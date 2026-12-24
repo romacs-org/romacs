@@ -47,6 +47,9 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (should (string-match-p "That's all\\." text)))
     ;; The grid keeps its cells' Markdown faces, its source on RET's side.
     (goto-char (point-min))
+    (search-forward "Name")
+    ;; A line stands in the middle of the space between its columns.
+    (should (equal '(7.5) (plist-get (cdr (get-text-property (1- (point)) 'romacs-block)) :columns)))
     (search-forward "ls")
     (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
     (search-forward "low")

@@ -254,6 +254,9 @@ fn grid_draws_a_table() {
     let drawn = grid("| a | bb |\n|---|---|\n| ccc | d |\n", 40, true, &no_refs, &narrow).expect("a table");
     assert_eq!(drawn.text, "  a     bb  \n  ccc   d\n");
     assert_eq!(drawn.natural_width, 12);
+    assert_eq!(drawn.starts, [8]);
+    // In 6 columns each has a panel of its own.
+    assert!(grid("| a | bb |\n|---|---|\n| ccc | d |\n", 6, true, &no_refs, &narrow).expect("a table").starts.is_empty());
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()

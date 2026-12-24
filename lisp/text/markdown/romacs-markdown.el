@@ -585,7 +585,7 @@ aliases and autoloads, else `fundamental-mode'."
 
 (defun romacs-markdown-table-grid (source width &optional labels links)
   "SOURCE, a pipe table, drawn at most WIDTH columns wide, faced.
-Return (GRID NATURAL-WIDTH PIECES), or nil when SOURCE holds no table.
+Return (GRID NATURAL-WIDTH PIECES STARTS), or nil when SOURCE holds no table.
 Columns share the width by what they hold and cells wrap at spaces; a
 table too wide for its narrowest columns is drawn as panels of columns,
 each with its header.  Labelled links render descriptively while
@@ -594,13 +594,14 @@ reference labels defined outside SOURCE.  LINKS, SOURCE's as
 `romacs-markdown-links-in-string' returns them, are tagged with
 `romacs-markdown-link-target' where GRID shows them.  PIECES says where
 SOURCE's text is in GRID: a vector of each stretch's offset in GRID, its
-offset in SOURCE and its length."
-  (pcase-let ((`(,grid ,natural ,pieces ,rules)
+offset in SOURCE and its length.  STARTS lists the column each of its
+columns but the first starts at, nil where panels each have their own."
+  (pcase-let ((`(,grid ,natural ,pieces ,rules ,starts)
                (romacs-markdown--table-grid source width romacs-markdown-faces
                                             (not romacs-markdown-link-descriptive) labels links)))
     (pcase-dolist (`(,beg . ,end) rules)
       (add-face-text-property beg end 'romacs-ui-ruled t grid))
-    (and grid (list grid natural pieces))))
+    (and grid (list grid natural pieces starts))))
 
 (provide 'romacs-markdown)
 ;;; romacs-markdown.el ends here

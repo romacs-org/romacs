@@ -522,7 +522,7 @@ back as Org's own rebuild makes it."
       (search-forward "| Muscle")
       (let ((header (org-display-tests--table-at-line)))
         (should header)
-        (should (eq (plist-get (overlay-get header 'romacs-org-table-meta) :kind) 'header-ruled))
+        (should (eq (plist-get (overlay-get header 'romacs-org-table-meta) :kind) 'header))
         (should (stringp (overlay-get header 'display))))
       ;; Raw editing opens the table; leaving it fits the table again.
       (romacs-org-table-toggle-raw)

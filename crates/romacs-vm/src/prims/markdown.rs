@@ -58,11 +58,12 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 // labels defined outside SOURCE. LINKS are SOURCE's links, each (BEG END
 // LABEL DEST) with offsets from 0: their text gets
 // `romacs-markdown-link-target' (LABEL . DEST), but for an empty DEST.
-// Return (GRID NATURAL-WIDTH PIECES RULES), or nil when SOURCE holds no
+// Return (GRID NATURAL-WIDTH PIECES RULES STARTS), or nil when SOURCE holds no
 // table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
 // stretch of SOURCE's text it shows, in GRID's order, as three elements,
-// its offset in GRID, its offset in SOURCE and its length, and RULES are
-// the lines ruled below, each (BEG . END), as wide as the table.
+// its offset in GRID, its offset in SOURCE and its length, RULES are
+// the lines ruled below, each (BEG . END), as wide as the table, and STARTS
+// is where each column but the first starts, nil with more panels than one.
 defsubr! { name = "romacs-markdown--table-grid", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value, links: Value) {
     cx.markdown_table_grid([source, width, faces, literal, labels, links])

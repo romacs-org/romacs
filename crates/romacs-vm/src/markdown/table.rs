@@ -24,6 +24,9 @@ pub(crate) struct Grid {
     pub links: Vec<(Range<usize>, usize)>,
     /// Each stretch of the source's own text, and where in the source it is.
     pub pieces: Vec<(Range<usize>, usize)>,
+    /// The column each of its columns but the first starts at; none where
+    /// it takes more panels than one.
+    pub starts: Vec<usize>,
 }
 
 /// The table read: its columns' alignments, and its rows, header first.
@@ -76,7 +79,9 @@ pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &
         if n > 0 {
             out.grid.text.push('\n');
         }
-        draw(&mut out, &table, n * panel, &share(wants, width, minimum), columns);
+        let widths = share(wants, width, minimum);
+        draw(&mut out, &table, n * panel, &widths, columns);
+        if count <= panel { out.grid.starts = starts(&widths); }
     }
     let Out { mut grid, mut spans } = out;
     if !source.ends_with('\n') {
@@ -98,6 +103,11 @@ fn text_width(text: &str, columns: &dyn Fn(char) -> usize) -> usize {
 /// The columns a panel with columns of WIDTHS takes, its insets included.
 fn drawn_width(widths: &[usize]) -> usize {
     2 * INSET + widths.iter().sum::<usize>() + GAP * widths.len().saturating_sub(1)
+}
+
+/// Where each column of a panel but the first starts, given their WIDTHS.
+fn starts(widths: &[usize]) -> Vec<usize> {
+    (1..widths.len()).map(|n| INSET + widths[..n].iter().sum::<usize>() + GAP * n).collect()
 }
 
 /// A grid being drawn, and the spans its runs come from.

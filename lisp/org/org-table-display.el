@@ -4,7 +4,8 @@
 
 ;;; Commentary:
 ;; Fit Org tables to every window showing them, align numeric columns and
-;; draw section rules on the preceding row, without changing the text.
+;; stand the table on a card with a line between its columns, without
+;; changing the text.
 ;; Each window gets its own row overlays (the `window' overlay property),
 ;; so views of one buffer at different widths each fit.  Editing a table
 ;; reveals its Org source in every window until point leaves it.
@@ -22,6 +23,7 @@
 (declare-function romacs-org--heading-nav "org.rs" (op pos))
 (defvar org-fold-core-change-hook)
 (require 'org-table-display-render)
+(require 'org-presentation-blocks)
 (require 'romacs-ui-motion)
 
 (defcustom romacs-org-table-transition-motion t
@@ -48,7 +50,8 @@
   "Character modification tick of the cached layouts.")
 
 (defvar-local romacs-org-table--views nil
-  "Alist (WINDOW . BODY-WIDTH) of the windows this buffer's tables are fitted to.")
+  "Alist (WINDOW . FIT) of the windows this buffer's tables are fitted to.
+FIT is `romacs-org-table--fit's.")
 
 (defvar-local romacs-org-table--editing nil
   "Cons (BEG-MARKER . END-MARKER) of the table currently open raw for editing.")
@@ -73,6 +76,11 @@
   "The window whose rows point acts on: the selected one when it shows
 the current buffer, else any window that does."
   (if (eq (window-buffer) (current-buffer)) (selected-window) (get-buffer-window nil t)))
+
+(defun romacs-org-table--fit (window)
+  "What tables in WINDOW fit to: (COLUMNS . PIXELS), how many columns of the
+buffer's own text it shows, and how wide one is: 1 where text is cells."
+  (cons (window-max-chars-per-line window) (window-font-width window)))
 
 (defun romacs-org-table--line-p ()
   "Non-nil when point's line is an Org table line: `|' after its indentation.
@@ -141,39 +149,32 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
 (defun romacs-org-table--row-kind (row idx header-idx body-num)
   "Classify ROW at IDX against HEADER-IDX and BODY-NUM."
   (cond ((eq row 'hline) 'hline)
-        ((and header-idx (= idx (1- header-idx))) 'header-ruled)
         ((and header-idx (< idx header-idx)) 'header)
         ((cl-oddp body-num) 'alt)
         (t nil)))
 
 ;;;; Per-window placement
 
-(defun romacs-org-table--make-overlay (window bol eol row widths kind collapse-p bottom-p indent right)
-  "Create one of WINDOW's fitted row overlays covering BOL..EOL."
-  (let ((ov (make-overlay bol (if collapse-p (min (point-max) (1+ eol)) eol) nil t nil))
-        (graphic (display-graphic-p (window-frame window))))
+(defun romacs-org-table--overlay (window beg end)
+  "A new overlay of the table display over BEG..END, for WINDOW alone."
+  (let ((ov (make-overlay beg end nil t nil)))
     (overlay-put ov 'romacs-org-table t)
     (overlay-put ov 'window window)
     (overlay-put ov 'evaporate t)
+    ov))
+
+(defun romacs-org-table--make-overlay (window line prep widths look)
+  "Create WINDOW's overlay for LINE, (BOL EOL ROW KIND BOTTOM), of table PREP.
+The table's columns are WIDTHS wide and LOOK is `romacs-org-table-look's.
+A rule takes no line: the row above it shows it."
+  (pcase-let* ((`(,bol ,eol ,row ,kind ,bottom) line) (rule (eq kind 'hline))
+               (ov (romacs-org-table--overlay window bol (if rule (min (point-max) (1+ eol)) eol))))
     (overlay-put ov 'priority 10)
-    (cond
-     (collapse-p
-      (overlay-put ov 'romacs-org-table-meta (list :row 'hline :kind 'hline))
-      (overlay-put ov 'invisible t))
-     ((eq row 'hline)
-      (let ((disp (if graphic
-                      (list 'space :width (romacs-org-table--span widths) :rule 'hairline)
-                    (romacs-org-table-render-hline widths indent))))
-        (when graphic
-          (unless (string-empty-p indent) (overlay-put ov 'before-string indent))
-          (overlay-put ov 'face 'romacs-org-table-rule))
-        (overlay-put ov 'romacs-org-table-meta (list :row 'hline :kind 'hline :disp disp))
-        (overlay-put ov 'display disp)))
-     (t
-      (let ((disp (romacs-org-table-render-row row widths kind indent bottom-p right)))
-        (overlay-put ov 'romacs-org-table-meta
-                     (list :row row :widths widths :right right :kind kind :indent indent :bottom bottom-p :disp disp))
-        (overlay-put ov 'display disp))))))
+    (overlay-put ov 'romacs-org-table-meta (list :kind kind :bottom bottom :look look))
+    (if rule (overlay-put ov 'invisible t)
+      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind))
+      (overlay-put ov 'display (romacs-org-table-render-row
+                                row widths kind (plist-get prep :indent) bottom (plist-get prep :right) (cadr look))))))
 
 (defun romacs-org-table--format-rows (lines)
   "Format and column-pad parsed rows in LINES."
@@ -189,8 +190,8 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
   (let ((index (make-vector (length lines) nil)) (body-num 0))
     (cl-loop for (bol eol) in lines for (row . rest) on rows for idx from 0
              for kind = (romacs-org-table--row-kind row idx header-idx body-num)
-             for bottom = (and (not (eq kind 'header-ruled))
-                               (or (null rest) (eq (car rest) 'hline)))
+             ;; Its box parts a header from the rows below it.
+             for bottom = (and (not (eq kind 'header)) (eq (car rest) 'hline) (cl-some #'consp rest))
              do (when (memq kind '(nil alt)) (cl-incf body-num))
              (aset index idx (list bol eol row kind bottom)))
     index))
@@ -233,26 +234,32 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
                                                   (>= (plist-get layout :end) beg)))))
          romacs-org-table--layouts)))
 
+(defun romacs-org-table--left (prep)
+  "The column table PREP is shown from: its prefix's width and its indent's."
+  (let ((prefix (org-presentation-blocks-prefix (plist-get prep :beg))))
+    (+ (if (stringp prefix) (string-width prefix) 0) (string-width (plist-get prep :indent)))))
+
 (defun romacs-org-table--place (prep window)
-  "Create WINDOW's visible row overlays for prepared table PREP."
-  (let* ((indent (plist-get prep :indent)) (stats (plist-get prep :stats))
-         (widths (romacs-org-table-solve-widths
-                  (car stats) (cdr stats) (- (window-body-width window) (string-width indent))))
-         (start (plist-get prep :beg)) (rows (plist-get prep :rows))
-         (right (plist-get prep :right)))
+  "Create WINDOW's visible row overlays for prepared table PREP, on a card."
+  (pcase-let* ((left (romacs-org-table--left prep)) (stats (plist-get prep :stats))
+         (`(,columns . ,unit) (alist-get window romacs-org-table--views))
+         (widths (romacs-org-table-solve-widths (car stats) (cdr stats) (- columns left)))
+         (look (romacs-org-table-look widths left unit))
+         (start (plist-get prep :beg)) (rows (plist-get prep :rows)))
+    (overlay-put (romacs-org-table--overlay window start (plist-get prep :end)) 'romacs-block (romacs-org-table-row-block look))
     (pcase-dolist (`(,beg . ,end) (alist-get window romacs-org-table--ranges))
       (when (and (< start end) (<= beg (plist-get prep :end)))
         (let ((idx (- (line-number-at-pos (max beg start)) (line-number-at-pos start))))
           (while (and (< idx (length rows)) (< (car (aref rows idx)) end))
-            (pcase-let ((`(,bol ,eol ,row ,kind ,bottom) (aref rows idx)))
-              (romacs-org-table--make-overlay
-               window bol eol row widths kind (and (> idx 0) (eq row 'hline)) bottom indent right))
+            (romacs-org-table--make-overlay window (aref rows idx) prep widths look)
             (cl-incf idx)))))))
 
 (defun romacs-org-table--render-block (layout windows)
   "Fit LAYOUT to WINDOWS unless the table is currently open raw."
   (unless (romacs-org-table--editing-contains-p (plist-get layout :beg) (plist-get layout :end))
-    (dolist (window windows) (romacs-org-table--place layout window))))
+    ;; A table of rules alone has no row to show them.
+    (when (cl-some (lambda (row) (consp (nth 2 row))) (plist-get layout :rows))
+      (dolist (window windows) (romacs-org-table--place layout window)))))
 
 (defun romacs-org-table--clear (&optional beg end windows)
   "Remove the table overlays over BEG..END, by default all, narrowed or not.
@@ -274,7 +281,7 @@ When WINDOWS is non-nil, remove only theirs."
         (let ((ranges (romacs-org-viewport-ranges window)) last)
           (setf (alist-get window romacs-org-table--ranges)
                 (cl-loop for (beg . end) in ranges collect (cons (copy-marker beg) (copy-marker end)))
-                (alist-get window romacs-org-table--views) (window-body-width window))
+                (alist-get window romacs-org-table--views) (romacs-org-table--fit window))
           (pcase-dolist (`(,beg . ,end) ranges)
             (goto-char beg)
             (while (and (< (point) end) (re-search-forward "^[ \t]*|" end t))
@@ -299,7 +306,7 @@ When WINDOWS is non-nil, remove only theirs."
   (let* ((window (car view))
          (old (alist-get window romacs-org-table--ranges))
          (new (romacs-org-viewport-ranges window)))
-    (and (eql (cdr view) (window-body-width window))
+    (and (equal (cdr view) (romacs-org-table--fit window))
          (= (length old) (length new))
          (cl-every (lambda (a b) (and (= (car a) (car b)) (= (cdr a) (cdr b)))) old new))))
 
@@ -413,24 +420,18 @@ not starting with `|' is never looked up."
   (when-let* ((window (or window (romacs-org-table--window))))
     (save-excursion
       (goto-char pos)
-      (cl-flet ((at (p) (cl-find-if (lambda (ov) (and (overlay-get ov 'romacs-org-table)
+      (cl-flet ((at (p) (cl-find-if (lambda (ov) (and (overlay-get ov 'romacs-org-table-meta)
                                                       (eq (overlay-get ov 'window) window)))
                                     (overlays-at p))))
         (and (romacs-org-table--line-p)
              (or (at pos) (and (eolp) (not (bolp)) (at (1- pos)))))))))
 
 (defun romacs-org-table--set-row-active (ov active)
-  "Set OV's display to highlighted when ACTIVE, else its resting display."
+  "Stand OV's row on the box of the row at point when ACTIVE, else on its own."
   (when (and ov (overlay-buffer ov))
-    (let* ((meta (overlay-get ov 'romacs-org-table-meta))
-           (kind (plist-get meta :kind)))
-      (unless (memq kind '(hline header header-ruled))
-        (overlay-put ov 'display
-                     (if active
-                         (romacs-org-table-render-row
-                          (plist-get meta :row) (plist-get meta :widths)
-                          'active (plist-get meta :indent) (plist-get meta :bottom) (plist-get meta :right))
-                       (plist-get meta :disp)))))))
+    (pcase-let (((map :kind :look) (overlay-get ov 'romacs-org-table-meta)))
+      (unless (memq kind '(hline header))
+        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind)))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the
@@ -551,8 +552,8 @@ rows in BEG..END."
     (romacs-org-table--cancel-settle-timers)
     (let ((ovs nil) (buf (current-buffer)) (idx 0))
       (dolist (ov (romacs-org-table--overlays-in beg (1+ end) (selected-window)))
-        (unless (memq (plist-get (overlay-get ov 'romacs-org-table-meta) :kind)
-                      '(hline header header-ruled))
+        (when-let* ((meta (overlay-get ov 'romacs-org-table-meta))
+                    ((not (memq (plist-get meta :kind) '(hline header)))))
           (push ov ovs)))
       (dolist (ov (sort ovs (lambda (a b) (< (overlay-start a) (overlay-start b)))))
         (when (< idx 6)
