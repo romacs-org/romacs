@@ -124,8 +124,8 @@ Of an item that is kept `digest' says what it is, empty until that is read, and
       (sqlite-pragma database "temp_store = MEMORY")
       ;; A checkpoint waits for the disk, so a scan's worker makes them
       ;; (`library-scan-checkpoint') and the session only past 400 MB of log.
+      ;; Nor is there a `journal_size_limit': the session would cut the log, 50 ms.
       (sqlite-pragma database "wal_autocheckpoint = 100000")
-      (sqlite-pragma database "journal_size_limit = 33554432")
       ;; 16 MiB holds what a search reads of 50,000 items.
       (sqlite-pragma database "cache_size = -16384")
       (with-sqlite-transaction database (dolist (form library--schema) (sqlite-execute database form)))

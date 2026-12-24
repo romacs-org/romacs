@@ -57,4 +57,5 @@ its own VM but for one test. The probes
 - Taking what a scan of 50,000 found as one message held the session for 126 ms.
   The worker sends a piece and waits until it is written.
 - SQLite waits for the disk where one does not expect it: for what a statement may
-  undo (`temp_store`), in a checkpoint, and in the first write after one.
+  undo (`temp_store`), in a checkpoint, in the first write after one, and to cut
+  the log then (`journal_size_limit`).
