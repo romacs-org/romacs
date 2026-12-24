@@ -18,6 +18,9 @@ pub(super) struct Laid {
     cursor: Option<(u64, Color)>,
     /// The room round its windows their ink reaches into (`paint_frame`).
     padding: u32,
+    /// The background its windows' separators are tinted from
+    /// (`separate_windows`), when a child frame draws them.
+    separators: Option<[u8; 3]>,
     pub(super) frame: FrameGlyphBuffer,
     /// Where in FRAME its windows end and its bars begin.
     bars: Bars,
@@ -130,6 +133,16 @@ impl Laid {
         Ok(())
     }
 
+    /// Its layout's identity, shown with SEPARATORS over its windows: others
+    /// are other glyphs, so another identity.
+    fn identity_with(&mut self, separators: Option<[u8; 3]>) -> u64 {
+        if self.separators != separators {
+            self.separators = separators;
+            self.frame.layout_identity = next_layout_identity();
+        }
+        self.frame.layout_identity
+    }
+
     /// Place the cursors and ends of NEXT's windows. A window whose point
     /// stayed keeps its own: nothing else of it moved.
     fn move_cursors(&mut self, next: &FrameSnapshot, store: &mut Store) -> Result<(), String> {
@@ -174,7 +187,7 @@ fn layout_retained(last: &mut Option<Laid>, snapshot: &Rc<FrameSnapshot>, paddin
         slot => {
             let (mut frame, bars, ends) = paint_frame(snapshot, presentation, cursor, padding, store)?;
             frame.layout_identity = next_layout_identity();
-            slot.insert(Laid { snapshot: Rc::clone(snapshot), cursor, padding, frame, bars, ends })
+            slot.insert(Laid { snapshot: Rc::clone(snapshot), cursor, padding, separators: None, frame, bars, ends })
         }
     };
     romacs_layout_input::cancel::check()?;
@@ -279,7 +292,10 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
         .map(|(id, root)| (id, child.cursor_color.map_or(root, color)));
     let padding = if child.radius > 0 { child.border } else { 0 };
     let (mut frame, ends) = layout_retained(last, &Rc::new(child_snapshot(snapshot, child)), padding, presentation, cursor, store)?;
-    frame.layout_identity = 0;
+    if let Some(laid) = last {
+        let separated = child.radius > 0 && child.windows.len() > 1;
+        frame.layout_identity = laid.identity_with(separated.then_some(child.background));
+    }
     frame.pointer_passthrough = child.pointer_passthrough;
     frame.background = color(child.background);
     frame.border_width = px::of(child.border);

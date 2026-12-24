@@ -58,8 +58,11 @@ pub(super) struct ChildContent {
     pub(crate) clip: Option<RoundedClip>,
 }
 
+mod picture;
 mod uploads;
 mod walk;
+pub use picture::GlyphPicture;
+pub(super) use picture::{Under, distinct_pages};
 pub(super) use uploads::{KeptArena, LayerUploads, Upload, upload};
 pub(super) use walk::{Tessellated, count_text};
 
@@ -156,7 +159,8 @@ impl WgpuRenderer {
     }
 
     /// Draw FRAME's content, a child frame's, onto VIEW over its root's
-    /// picture, where and as CONTENT says.
+    /// picture, where and as CONTENT says: from PICTURE, when given, if it
+    /// repeats what that holds, else kept there.
     pub(super) fn render_child_content(
         &mut self,
         view: &wgpu::TextureView,
@@ -164,6 +168,7 @@ impl WgpuRenderer {
         atlas: &mut WgpuGlyphAtlas,
         cursor_visible: bool,
         content: &ChildContent,
+        picture: Option<&mut GlyphPicture>,
     ) {
         let (width, height) = content.surface;
         let Ok(device_scale) = DeviceScale::new(self.scale_factor) else { return };
@@ -185,12 +190,20 @@ impl WgpuRenderer {
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
             offset: content.offset,
         };
-        let layers = self.collect_glyph_layers(&params, atlas);
+        let whole;
+        let layers = if let Some(picture) = picture {
+            let epoch = self.submissions.pin_epoch();
+            let (layers, uploads) = self.child_layers(&params, atlas, picture, epoch);
+            (layers, Some(uploads))
+        } else {
+            whole = self.collect_glyph_layers(&params, atlas);
+            (&whole, None)
+        };
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
-        let stats = self.draw_glyph_layers(&mut ctx, (&layers, None), atlas);
+        let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
         self.submit_commands([encoder.finish()]);
@@ -232,6 +245,6 @@ impl WgpuRenderer {
                 radius: clip_corner_radius,
             }),
         };
-        self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content);
+        self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content, None);
     }
 }

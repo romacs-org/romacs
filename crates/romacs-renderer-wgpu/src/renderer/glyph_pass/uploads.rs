@@ -1,7 +1,7 @@
 //! A glyph pass's rectangle and text layers in vertex buffers (`LayerUploads`):
-//! uploaded as the pass begins, or, the root pass's, once when its rows are
-//! assembled and drawn from there again by every frame that repeats it,
-//! which so uploads none of them.
+//! uploaded as the pass begins, or, for a pass that keeps its picture
+//! (`GlyphPicture`), once when it is made and drawn from there again by
+//! every frame that repeats it, which so uploads none of them.
 //!
 //! Those kept live in arenas of their own (`KeptArena`), apart from the
 //! frame's, which every frame resets. One is reset only when the layers

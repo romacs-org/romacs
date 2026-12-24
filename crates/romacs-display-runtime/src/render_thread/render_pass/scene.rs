@@ -90,7 +90,7 @@ pub(super) fn render_frame_content_overlays(
                 prepared,
                 (child_entry, child_frame, (render.emacs_frame_id, child_id)),
                 (dy, clip_in_root, alpha),
-                render.compositor.glyph_atlas.as_mut().unwrap(),
+                (render.compositor.glyph_atlas.as_mut().unwrap(), render.compositor.child_pictures.entry(child_id).or_default()),
                 (cursor_visible && !ghost, child_frame_style),
             );
             drawn.push((item, painted));
@@ -104,6 +104,7 @@ pub(super) fn render_frame_content_overlays(
     result?;
     // Only a pass that succeeded drew anything to fade or resume from.
     render.compositor.text_animations.finish_paint();
+    render.compositor.child_pictures.retain(|&id, _| drawn.iter().any(|(item, _)| item.id() == id));
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
     if render.compositor.child_frames.animating() {
         render.mark_dirty();
@@ -171,7 +172,8 @@ fn shown_child(
 }
 
 /// Draw PREPARED, ENTRY's frame (CHILD, frame ID of PARENT), its
-/// animations' overlays inside it: risen DY, cut to CLIP, at ALPHA.
+/// animations' overlays inside it: risen DY, cut to CLIP, at ALPHA, its
+/// glyphs from PICTURE when they repeat it.
 #[allow(clippy::too_many_arguments)]
 fn draw_child(
     renderer: &mut WgpuRenderer,
@@ -179,7 +181,7 @@ fn draw_child(
     prepared: romacs_renderer_wgpu::renderer::PreparedChildFrame<'_>,
     (entry, child, (parent, id)): (&ChildFrameEntry, &romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, (u64, u64)),
     (dy, clip, alpha): (f32, romacs_display_protocol::RootSurfaceRect, f32),
-    atlas: &mut romacs_renderer_wgpu::WgpuGlyphAtlas,
+    (atlas, picture): (&mut romacs_renderer_wgpu::WgpuGlyphAtlas, &mut romacs_renderer_wgpu::GlyphPicture),
     (cursor_visible, style): (bool, &ChildFrameStyle),
 ) {
     tracing::debug!(
@@ -199,7 +201,7 @@ fn draw_child(
         entry.abs_x,
         entry.abs_y + dy,
         clip,
-        atlas,
+        (atlas, Some(picture)),
         cursor_visible,
         style.corner_radius,
         style.shadow_enabled,
