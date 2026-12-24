@@ -356,16 +356,6 @@ and more to come.  QUERY is `library-query''s."
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
 
-(defun library-count (query limit)
-  "How many items QUERY finds, or one more than LIMIT when there are more.
-It may read every item, which is too much to do at every key."
-  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
-         (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver))) where)))
-    (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s LIMIT %d)"
-                                               (if (car all) (concat "WHERE " (car all)) "") (1+ limit))
-                     (cdr all)))
-        0)))
-
 (defun library-count-stored (query)
   "How many items QUERY finds if that is counted already, else nil.
 It is of everything and of one type, tag or source.  No item is looked at."

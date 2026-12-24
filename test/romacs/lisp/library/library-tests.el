@@ -176,9 +176,6 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
-    (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
-                           '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
-                   '(2 6 41 4 0)))
     ;; A count that is kept is what the search finds, and there is none of others.
     ;; An entry of no source, or of one without a name, is in the source "" of a search.
     (library-add "https://a.org" "Loose" :source "")
