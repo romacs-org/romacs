@@ -184,15 +184,13 @@ flate2 = "1"
 winit = { version = "=0.31.0-beta.3", default-features = false, features = [
     "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-cosmic-text",
 ] }
-# "glsl" gates ShaderSource::Glsl, which the render thread needs to compile
-# composed Shadertoy-dialect surface shaders (shader_surface.rs).
-wgpu = { version = "30", features = ["glsl"] }
+wgpu = "30"
 # Keep this on the same major version as wgpu, whose Vulkan backend it is.
 # Its `gpu-allocator` collaborator also exchanges nominal `windows` COM types,
 # so a Cargo update must keep the two on compatible Windows binding versions.
 wgpu-hal = { version = "30", features = ["vulkan"] }
-# Shader-surface WGSL/GLSL validation on the Lisp thread (same version wgpu embeds)
-naga = { version = "30", features = ["wgsl-in", "glsl-in"] }
+# Shader-surface WGSL validation (same version wgpu embeds)
+naga = { version = "30", features = ["wgsl-in"] }
 raw-window-handle = "0.6"
 
 wayland-backend = { version = "0.3.15", features = ["client_system", "dlopen"] }

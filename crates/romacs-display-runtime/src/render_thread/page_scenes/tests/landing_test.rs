@@ -239,7 +239,6 @@ mod gpu {
     use super::*;
     use romacs_renderer_wgpu::image_cache::ImageCache;
     use romacs_renderer_wgpu::scene_graph::{CacheSources, ScenePass};
-    use romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage;
     use romacs_renderer_wgpu::shader_surface_cache::ShaderSurfaceCache;
     use romacs_display_protocol::FrameGlyphBuffer;
     use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
@@ -299,7 +298,7 @@ mod gpu {
         let (width, height) = field_size();
         surfaces
             .create_shader(&device, images.bind_group_layout(), images.sampler(), FORMAT, FIELD_SURFACE,
-                           SurfaceShaderLanguage::Wgsl, field_wgsl(), &[], width, height, 1.0, false, None, None)
+                           field_wgsl(), &[], width, height, 1.0, None)
             .expect("field surface");
         render_surfaces(&device, &queue, &mut surfaces);
         let pass = ScenePass::new(&device, &queue, WgpuGlyphAtlas::new(&device).bind_group_layout());
@@ -307,9 +306,7 @@ mod gpu {
     }
 
     fn render_surfaces(device: &wgpu::Device, queue: &wgpu::Queue, surfaces: &mut ShaderSurfaceCache) {
-        let now = romacs_display_protocol::frame_time::observe_platform_now();
-        surfaces.render_pending(device, queue,
-                                romacs_display_protocol::frame_time::FrameSample::new(now, Duration::ZERO));
+        surfaces.render_pending(device, queue);
     }
 
     pub(super) fn wait(device: &wgpu::Device) {
@@ -393,8 +390,8 @@ mod gpu {
             let uniforms = surface_layout();
             gpu.surfaces
                 .create_shader(&gpu.device, gpu.images.bind_group_layout(), gpu.images.sampler(), FORMAT,
-                               MARK_SURFACE, SurfaceShaderLanguage::Wgsl, mark_wgsl(), &uniforms, size.0, size.1,
-                               1.0, false, None, Some(FIELD_SURFACE))
+                               MARK_SURFACE, mark_wgsl(), &uniforms, size.0, size.1,
+                               1.0, Some(FIELD_SURFACE))
                 .expect("mark surface");
             gpu.mark_size = Some(size);
         }
