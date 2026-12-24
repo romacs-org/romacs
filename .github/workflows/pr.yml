@@ -10,10 +10,10 @@ on:
 permissions:
   contents: read
 
-# Every push and pull request tests what works on each system. Beta moves faster
-# than that: one run goes on while the newest push waits, so whole commits pass.
+# Linux and ARM test every push. Macs are few and slow: on beta one run of each
+# Mac job goes on while the newest push waits. ci/full always runs whole.
 concurrency:
-  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref == 'refs/heads/beta' && 'beta' || github.sha }}
+  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -120,6 +120,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     name: macOS base crates and host layer
+    concurrency:
+      group: macos-${{ github.ref == 'refs/heads/beta' && 'beta' || github.run_id }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -183,8 +185,10 @@ jobs:
             grep -q "^test $name.* ok$" "$log" || { echo "no test ran for $name"; exit 1; }
           done
 
-  macos-gui:
-    name: macOS GUI and helpers
+  macos-app:
+    name: macOS app and helpers
+    concurrency:
+      group: macos-app-${{ github.ref == 'refs/heads/beta' && 'beta' || github.run_id }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -251,6 +255,27 @@ jobs:
             grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
             if grep -F 'skipped:' "$log"; then exit 1; fi
           done
+
+  macos-gui:
+    name: macOS GUI layer
+    concurrency:
+      group: macos-gui-${{ github.ref == 'refs/heads/beta' && 'beta' || github.run_id }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: brew install pkgconf fontconfig freetype coreutils
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Link the editor and companion binaries
+        run: |
+          source tools/lib/release-targets.sh
+          cargo build --locked "${release_targets[@]}"
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
