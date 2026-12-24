@@ -676,7 +676,7 @@ a shorter one's text."
   (romacs-list-rows--until
    (lambda ()
      (goto-char (point-max))
-     (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row)))) (forward-line -1))
+     (while (and (not (bobp)) (or (eobp) (not (romacs-list--stop-p)))) (forward-line -1))
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :more))))
    'more))
 
@@ -691,7 +691,7 @@ mark goes to its row as it comes (`romacs-list-rows--pop-mark')."
       (push-mark)
       (romacs-list-rows--show 'last (lambda ()
                                       (goto-char (point-max))
-                                      (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row))))
+                                      (while (and (not (bobp)) (or (eobp) (not (romacs-list--stop-p))))
                                         (forward-line -1))
                                       (romacs-list-rows--place (point))
                                       (when spot (romacs-list-rows--await (list (cons 'mark spot)))))))))
@@ -713,7 +713,7 @@ and put the mark on it, so the pop goes there."
   (push-mark)
   (romacs-list-rows--until
    (lambda ()
-     (goto-char (point-min))
+     (romacs-list-rows--place (point-min))
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :less))))
    'less))
 

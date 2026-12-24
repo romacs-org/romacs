@@ -21,6 +21,8 @@
 ;;                                  through `romacs-list-cells'
 ;;   `romacs-list-group-kind'       the :kind of a group's row: a rule
 ;;                                  before each group but the first
+;;   `romacs-list-stop-function'    whether point stops on a row: not on a
+;;                                  heading among a source's rows
 ;;   `romacs-list-empty-function'   the text shown with no rows
 ;;   `romacs-list-empty-mark'       an animation ID: a Romacs mark before it
 ;;   `romacs-list-hint-function'    the last line, WIDTH wide
@@ -92,6 +94,10 @@ called with no argument; nil: `romacs-list-redraw-function'.")
 (defvar-local romacs-list-group-kind nil
   "The :kind of a group's row: a rule goes before each such row but the
 first.  Nil: no groups.")
+
+(defvar-local romacs-list-stop-function #'always
+  "Whether row motion stops on a row, a function of it: for a source's
+row, of the row itself.")
 
 (defvar-local romacs-list-rule-face 'romacs-list-rule "The face of the rule before a group.")
 
@@ -670,14 +676,20 @@ another buffer now runs the list's window hooks too."
 
 ;;; Commands
 
+(defun romacs-list--stop-p ()
+  "Whether point is on a row that row motion stops on."
+  (when-let* ((row (romacs-list-row)))
+    (funcall romacs-list-stop-function (or (plist-get row :cells) row))))
+
 (defun romacs-list--step (step)
-  "Move one row forward (STEP > 0) or backward (STEP < 0), skipping non-rows."
+  "Move one row forward (STEP > 0) or backward (STEP < 0), skipping what
+is no stop (`romacs-list-stop-function')."
   (let ((start (point)) (current (romacs-list-row)))
     (forward-line step)
-    (while (and (or (not (romacs-list-row)) (and current (eq (romacs-list-row) current)))
+    (while (and (or (not (romacs-list--stop-p)) (and current (eq (romacs-list-row) current)))
                 (not (if (> step 0) (eobp) (bobp))))
       (forward-line step))
-    (if-let* ((bounds (romacs-list-row-bounds)))
+    (if-let* (((romacs-list--stop-p)) (bounds (romacs-list-row-bounds)))
         (goto-char (car bounds))
       (goto-char start))))
 
