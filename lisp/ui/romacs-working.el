@@ -119,9 +119,7 @@ error's, so a warm theme keeps its amber for waiting."
    (lambda (hue) (and hue (<= 160 hue 290)))
    #'null))
 
-(declare-function romacs-color-floor "romacs-theme" (fg bg minimum))
-
-(defun romacs-working--derive (&rest _)
+(defun romacs-working--derive ()
   "Make the running face the theme's colour for it, readable on its
 background, as its default spec: a theme's or the user's own spec still
 wins."
@@ -129,8 +127,7 @@ wins."
     (face-spec-set 'romacs-working-running (if colour `((t :foreground ,colour)) '((t :inherit default)))
                    'face-defface-spec)))
 
-(add-hook 'enable-theme-functions #'romacs-working--derive)
-(add-hook 'disable-theme-functions #'romacs-working--derive)
+(add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
 
 (defvar romacs-working--threads (make-hash-table :test #'equal)
