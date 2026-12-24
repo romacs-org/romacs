@@ -166,7 +166,13 @@ executable there running the shell SCRIPT; BINDINGS, of `let*', see them."
   ;; Loading asks nothing on a schedule: a probe can renew a sign-in.
   (should-not (cl-find-if (lambda (timer)
                             (string-prefix-p "romacs-agent--models" (format "%s" (timer--function timer))))
-                          timer-list)))
+                          timer-list))
+  (let ((noninteractive nil) (romacs-agent--models-timer nil))
+    (unwind-protect
+        (progn
+          (romacs-agent--models-watch)
+          (should-not romacs-agent--models-timer))
+      (when romacs-agent--models-timer (cancel-timer romacs-agent--models-timer)))))
 
 (defun romacs-agent-models-tests--claude-home (age)
   "A Claude configuration directory whose sign-in was written AGE seconds ago."

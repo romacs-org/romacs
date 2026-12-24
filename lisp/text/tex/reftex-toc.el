@@ -257,40 +257,40 @@ When called with a raw \\[universal-argument] prefix, rescan the document first.
       ;; buffer is empty - fill it with the table of contents
       (message "Building *toc* buffer...")
 
-      (setq buffer-read-only nil)
-      (insert (format
-"TABLE-OF-CONTENTS on %s
+      (setq buffer-read-only t)
+      (let ((buffer-read-only nil))
+	(insert (format
+		 "TABLE-OF-CONTENTS on %s
 SPC=view TAB=goto RET=goto+hide [q]uit [r]escan [l]abels [f]ollow [x]r [?]Help
 ------------------------------------------------------------------------------
 " (reftex--abbreviate-name reftex-last-toc-master)))
 
-      (if reftex-use-fonts
-          (put-text-property (point-min) (point) 'font-lock-face reftex-toc-header-face))
-      (cursor-intangible-mode 1)
-      (add-text-properties (point-min) (point)
-                           '(cursor-intangible t
-                             front-sticky (cursor-intangible)
-                             rear-nonsticky (cursor-intangible)))
-      (put-text-property (point-min) (1+ (point-min)) 'xr-alist xr-alist)
+	(if reftex-use-fonts
+            (put-text-property (point-min) (point) 'font-lock-face reftex-toc-header-face))
+	(cursor-intangible-mode 1)
+	(add-text-properties (point-min) (point)
+                             '(cursor-intangible t
+						 front-sticky (cursor-intangible)
+						 rear-nonsticky (cursor-intangible)))
+	(put-text-property (point-min) (1+ (point-min)) 'xr-alist xr-alist)
 
-      (setq offset
-            (reftex-insert-docstruct
-             this-buf
-             t ; include TOC
-             reftex-toc-include-labels
-             reftex-toc-include-index-entries
-             reftex-toc-include-file-boundaries
-             reftex-toc-include-context
-             nil ; counter
-             nil ; commented
-             here-I-am
-             ""     ; xr-prefix
-             t      ; a TOC buffer
-             ))
+	(setq offset
+              (reftex-insert-docstruct
+               this-buf
+               t ; include TOC
+               reftex-toc-include-labels
+               reftex-toc-include-index-entries
+               reftex-toc-include-file-boundaries
+               reftex-toc-include-context
+               nil ; counter
+               nil ; commented
+               here-I-am
+               ""     ; xr-prefix
+               t      ; a TOC buffer
+               ))
 
-      (run-hooks 'reftex-display-copied-context-hook)
-      (message "Building *toc* buffer...done.")
-      (setq buffer-read-only t))
+	(run-hooks 'reftex-display-copied-context-hook)
+	(message "Building *toc* buffer...done.")))
      (t
       ;; Only compute the offset
       (setq offset
