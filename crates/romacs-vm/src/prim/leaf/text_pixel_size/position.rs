@@ -75,9 +75,9 @@ impl Leaf<'_> {
         // glyph, X is on the right fringe (coordinates_in_window): its
         // posn counts X from the window's left edge, column 0, DX from the
         // fringe (make_lispy_position).
-        let [left_fringe, _] = self.vm.window_fringe_widths(w).map_err(Fault::Error)?.map(i64::from);
-        if area.right_fringe > 0 && x >= area.body_width && x < area.body_width + area.right_fringe {
-            let wx = x + left_fringe + area.left_margin * area.column;
+        let right_fringe = i64::from(area.sides.fringes[1]);
+        if (area.body_width..area.body_width + right_fringe).contains(&x) {
+            let wx = x + i64::from(area.sides.start());
             return self.lispy_position(w, Some("right-fringe"), (wx, y), &Posn { col: 0, dx: x - area.body_width, ..posn });
         }
         posn.object = self.display_object(w, area.buffer, p.pos)?.map(|object| match object {
@@ -191,8 +191,7 @@ impl Leaf<'_> {
         use crate::window::Part;
         let w = place.window;
         let area = self.windows().text_area(w, caller)?;
-        let [left_fringe, _] = self.vm.window_fringe_widths(w).map_err(Fault::Error)?.map(i64::from);
-        let text_x = place.x - left_fringe - area.left_margin * area.column;
+        let text_x = place.x - i64::from(area.sides.start());
         let y = place.y - area.tab_line - area.header_line; // GNU's text area: below both lines.
         let part = place.part.name();
         // The column of the text a fringe sits beside.
@@ -207,7 +206,7 @@ impl Leaf<'_> {
             // From the fringe's or margin's own edge, in the margin's columns.
             let right = matches!(place.part, Part::RightFringe | Part::RightMargin);
             let margin = matches!(place.part, Part::LeftMargin | Part::RightMargin);
-            let from = place.x - self.windows().side_edges(w, &area)?[usize::from(right)][usize::from(margin)];
+            let from = place.x - area.sides.edges(area.body_width)[usize::from(right)][usize::from(margin)];
             (p.col, p.dx) = if margin { (from / area.column.max(1), from % area.column.max(1)) } else { (0, from) };
             if !margin { p.dy = y; }
             p.object = None;

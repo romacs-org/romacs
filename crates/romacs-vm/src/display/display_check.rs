@@ -21,8 +21,9 @@ use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
 
 /// What a reused snapshot and the full build can differ in, in the order
 /// told; a cause's index is its bit in `DisplayState::check_told`.
-const CAUSES: [&str; 13] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks"];
+const CAUSES: [&str; 14] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks", "films"];
 const NO_BUILD: usize = 11;
+const COVERAGE: usize = CAUSES.len();
 
 /// At most this much of a text or a list is quoted in a diagnostic.
 const QUOTED: usize = 48;
@@ -74,6 +75,7 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (8, first_difference(&reused.wrap_flips, &rebuilt.wrap_flips)),
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
         (12, first_difference(&reused.blocks, &rebuilt.blocks)),
+        (13, first_difference(&reused.films, &rebuilt.films)),
         (9, (reused.line_numbers != rebuilt.line_numbers).then(|| format!("reused {:?}, rebuilt {:?}", reused.line_numbers, rebuilt.line_numbers))),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));
@@ -110,7 +112,7 @@ impl Vm {
     /// build does.
     pub(super) fn check_reuse(&mut self, window: Value, height: u32, reused: &WindowSnapshot) -> Result<()> {
         if !self.display_check() { return Ok(()); }
-        let found = match self.full_text(window, height) {
+        let found = match self.full_text(window, reused.id, height) {
             Ok(rebuilt) => differences(reused, &rebuilt, &rebuilt.faces.published(self.face_table(&rebuilt.table))),
             Err(error) if error == romacs_layout_input::cancel::STOPPED => return Err(error),
             Err(error) => vec![(NO_BUILD, error)],
@@ -125,12 +127,34 @@ impl Vm {
     }
     /// WINDOW's text as a full snapshot publishes it, converted afresh:
     /// the mini-window's with its overlay strings.
-    fn full_text(&mut self, window: Value, height: u32) -> Result<ShownText> {
+    fn full_text(&mut self, window: Value, id: u64, height: u32) -> Result<ShownText> {
         let w = self.window(window)?;
         let (buffer, mini) = (w.buffer, w.mini);
-        let mut shown = self.window_text_kept(window, height, None, false, None)?;
+        // A cut stays at its published byte. A snapshot through ZV
+        // claims to show the whole tail, including any missed append.
+        // Check clamps this limit to the current accessible end.
+        let old = &self.display_state.shown[&id];
+        let limit = if old.at_zv { usize::MAX } else { old.source_end };
+        let check = super::shown_text::QuerySize::Check(limit, None);
+        let mut shown = self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, None, false, None, check))?;
         if mini && !shown.has_segments() { self.splice_mini_window(window, buffer, &mut shown)?; }
         Ok(shown)
+    }
+    /// Independently check the rows the host actually laid out. A
+    /// synthetic empty row at a cut is not part of the published buffer.
+    pub(crate) fn check_painted_rows(&mut self, ends: &[crate::WindowEnd]) {
+        if !self.display_check() { return; }
+        for end in ends {
+            let Some(shown) = self.display_state.shown.get(&end.id) else { continue };
+            if shown.mini || shown.at_zv || end.body_height <= 0.0 { continue; }
+            let bottom = end.rows.iter().rev().find(|row| row.start < shown.len).map_or(0.0, |row| row.y + row.height);
+            if bottom < end.body_height {
+                let detail = format!("painted {bottom} of {} pixels before buffer end", end.body_height);
+                for (_, message) in self.display_state.new_mismatches(end.id, vec![(COVERAGE, detail)]) {
+                    self.display_diagnostic(format!("display-check: window {}: {message}", end.id));
+                }
+            }
+        }
     }
     /// What a diagnostic says of WINDOW besides its id: its buffer, and
     /// the counters a key holds for it, to look for the input that moved

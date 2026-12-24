@@ -17,10 +17,13 @@
 (require 'romacs-key-hint)
 (require 'seq)
 (require 'subr-x)
-(require 'url-parse)
-(require 'url-util)
 
 (defvar org-link-frame-setup)
+(declare-function url-filename "url-parse" (urlobj))
+(declare-function url-generic-parse-url "url-parse" (url))
+(declare-function url-host "url-parse" (urlobj))
+(declare-function url-target "url-parse" (urlobj))
+(declare-function url-unhex-string "url-util" (str &optional allow-newlines))
 (declare-function romacs-markdown--block-at "markdown.rs" (pos))
 (declare-function romacs-markdown--fontify-buffer "markdown.rs" (beg end faces))
 (declare-function romacs-markdown--links "markdown.rs" (beg end))
@@ -290,11 +293,13 @@ Return (PATH LINE . COL) when an existing file matches, or nil."
 
 (defun romacs-markdown--decode-url-path (raw)
   "Percent-decode URL path RAW into a UTF-8 string, even with mixed Unicode."
+  (require 'url-util)
   (decode-coding-string (url-unhex-string (encode-coding-string raw 'utf-8)) 'utf-8))
 
 (defun romacs-markdown--file-url-parts (dest &optional local-only)
   "Decode a local `file://' URL DEST into (PATH LINE . COL) or (:page PATH . PAGE).
 With LOCAL-ONLY, return nil before probing a decoded remote path."
+  (require 'url-parse)
   (let* ((parsed (url-generic-parse-url dest))
          (host (url-host parsed))
          (raw-path (romacs-markdown--decode-url-path (or (url-filename parsed) "")))

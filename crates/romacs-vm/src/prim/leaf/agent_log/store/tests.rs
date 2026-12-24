@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 thread_local! {
     /// The looks at a store this test's VM started.
     pub(super) static LOOKS: Cell<usize> = const { Cell::new(0) };
-    static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
 /// The host's clock, as far AHEAD as a test has moved it.

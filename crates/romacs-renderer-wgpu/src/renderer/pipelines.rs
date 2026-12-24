@@ -4,7 +4,7 @@
 
 use super::deferred_resource::DeferredResource;
 use super::resources::Pipelines;
-use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
+use crate::vertex::{BoxInstance, CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 type Pipeline = DeferredResource<wgpu::RenderPipeline>;
@@ -22,6 +22,7 @@ pub(super) const ROUNDED_RECT_SHADER: &str = draw_shader!("rounded_rect.wgsl");
 pub(super) const GLYPH_SHADER: &str = draw_shader!("glyph.wgsl");
 pub(super) const COVERAGE_SHADER: &str = draw_shader!("glyph_coverage.wgsl");
 pub(super) const IMAGE_SHADER: &str = draw_shader!("image.wgsl");
+pub(super) const BOX_SHADER: &str = draw_shader!("box.wgsl");
 
 #[derive(Clone, Copy)]
 enum GlyphCoverageMask {
@@ -68,6 +69,7 @@ struct Shaders {
     glyph: wgpu::ShaderModule,
     coverage: wgpu::ShaderModule,
     image: wgpu::ShaderModule,
+    text_box: wgpu::ShaderModule,
 }
 
 impl Shaders {
@@ -84,6 +86,7 @@ impl Shaders {
             glyph: module("Glyph Shader", GLYPH_SHADER),
             coverage: module("Coverage Glyph Shader", COVERAGE_SHADER),
             image: module("Image Shader", IMAGE_SHADER),
+            text_box: module("Text Box Shader", BOX_SHADER),
         }
     }
 }
@@ -134,13 +137,16 @@ impl PipelineKit {
             quad: self.quad("quad", alpha),
             background_quad: self.quad("background_quad", background_blend(false)),
             background_rounded_rect: self.rounded("background_rounded_rect", background_blend(true)),
-            transparent_glyph: self.coverage(GlyphCoverageMask::Grayscale, true),
+            transparent_glyph: self.transparent_glyph(),
             rounded_rect: self.rounded("rounded_rect", alpha),
             // SDF fills emit premultiplied RGB; border blending is straight.
             rounded_fill: self.rounded("rounded_fill", premultiplied),
+            box_fill: self.text_box("fs_fill", box_fill_blend()),
+            box_edge: self.text_box("fs_edge", premultiplied),
+            box_rail: self.text_box("fs_rail", premultiplied),
             glyph: self.glyph(),
-            grayscale_glyph: self.coverage(GlyphCoverageMask::Grayscale, false),
-            subpixel_glyph: self.coverage(GlyphCoverageMask::Subpixel, false),
+            grayscale_glyph: self.coverage(GlyphCoverageMask::Grayscale),
+            subpixel_glyph: self.coverage(GlyphCoverageMask::Subpixel),
             image: self.image(Some(alpha), "fs_main"),
             native_copy: self.image(None, srgb_native),
             composition: self.image(Some(premultiplied), "fs_copy"),
@@ -195,19 +201,32 @@ impl PipelineKit {
         self.build(Spec::new((label, &self.plain, shader), RoundedRectVertex::desc(), ("fs_main", Some(blend))))
     }
 
+    /// FRAGMENT's part of the boxes behind text.
+    fn text_box(&self, fragment: &'static str, blend: wgpu::BlendState) -> Pipeline {
+        let spec = Spec::new(("Text Box Pipeline", &self.plain, &self.shaders.text_box), BoxInstance::desc(), (fragment, Some(blend)));
+        self.build(Spec { topology: wgpu::PrimitiveTopology::TriangleStrip, ..spec })
+    }
+
     fn glyph(&self) -> Pipeline {
         let shader = &self.shaders.glyph;
         let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
         self.build(Spec::new(("Glyph Pipeline", &self.textured, shader), GlyphVertex::desc(), ("fs_main", blend)))
     }
 
-    /// Coverage glyphs in MASK's composite, or blended over what is there when TRANSPARENT.
-    fn coverage(&self, mask: GlyphCoverageMask, transparent: bool) -> Pipeline {
-        let fragment = if transparent { "fs_transparent" } else { mask.fragment_entry_point() };
-        let blend = transparent.then_some(wgpu::BlendState::ALPHA_BLENDING);
+    /// Coverage glyphs from MASK, right over the background each carries.
+    fn coverage(&self, mask: GlyphCoverageMask) -> Pipeline {
+        self.coverage_glyph(mask.fragment_entry_point(), wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+    }
+
+    /// Coverage glyphs from any mask as grayscale, over whatever is there.
+    fn transparent_glyph(&self) -> Pipeline {
+        self.coverage_glyph("fs_transparent", wgpu::BlendState::ALPHA_BLENDING)
+    }
+
+    fn coverage_glyph(&self, fragment: &'static str, blend: wgpu::BlendState) -> Pipeline {
         let shader = &self.shaders.coverage;
         let label = "Coverage Glyph Pipeline";
-        let spec = Spec::new((label, &self.textured, shader), CoverageGlyphInstance::desc(), (fragment, blend));
+        let spec = Spec::new((label, &self.textured, shader), CoverageGlyphInstance::desc(), (fragment, Some(blend)));
         self.build(Spec { topology: wgpu::PrimitiveTopology::TriangleStrip, ..spec })
     }
 
@@ -231,4 +250,15 @@ fn background_blend(premultiplied: bool) -> wgpu::BlendState {
             operation: wgpu::BlendOperation::Add,
         },
     }
+}
+
+/// A box's fill replaces what is under it by the constant's share of its
+/// colour and alpha, the frame's opacity, as background fills do.
+fn box_fill_blend() -> wgpu::BlendState {
+    let replace = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Constant,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    wgpu::BlendState { color: replace, alpha: replace }
 }

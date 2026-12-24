@@ -251,6 +251,7 @@ QUICK_TOOLS = {
     'tools/lib/gate_evidence.py': ('test_gate_evidence', 'test_dev_receipt'),
     'tools/gate': ('gate_test', 'gate_vm_test', 'test_gate_changed', 'test_gate_features'),
     'tools/lib/stage_usage.py': ('test_stage_usage', 'gate_test'),
+    'tools/lib/cached_cc.py': ('test_cached_cc', 'gate_test'),
     'tools/lib/agents_md.py': ('test_agents_md',),
     'tools/lib/ert_index.py': ('test_impact', 'test_module_ert'),
     'tools/lib/git_changes.py': ('test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),

@@ -78,9 +78,9 @@ and why."
         (reply (if (eq (plist-get event :failure) 'authentication) (romacs-agent--refused-text before event)
                  (plist-get event :text)))
         (cost (plist-get event :cost)))
-    (list :seq (or (plist-get event :seq) 0)
-          :turns (1+ (plist-get before :turns))
-          :reply reply :failed (plist-get event :error)
+    (list :seq (or (plist-get event :seq) 0) :turns (1+ (plist-get before :turns))
+          :reply reply
+          :failed (and (plist-get event :error) (or (and (not limit) (not (plist-get event :interrupted)) (romacs-agent--failure-reason (plist-get event :reason))) t))
           :limited (when limit
                      (append (list :provider (plist-get before :provider)
                                    :model (and (eq limit 'model) (plist-get before :model))
@@ -142,20 +142,17 @@ FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
-      ;; Made before the read: making it lets another turn write FILE.
-      (let ((temporary (romacs-mcp-private-temporary file)))
-        (unwind-protect
-            ;; Read with null and false kept: they are written back.
-            (when-let* ((manifest (with-temp-buffer
-                                    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-                                    (ignore-errors (json-parse-buffer :object-type 'hash-table
-                                                                      :null-object :null :false-object :false))))
-                        (fields (if (functionp (car fields)) (funcall (car fields)) fields))
-                        ((cl-loop for (name value) on fields by #'cddr
-                                  thereis (not (equal (gethash name manifest) value)))))
-              (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
-              (romacs-agent--write-json file manifest temporary))
-          (when (file-exists-p temporary) (delete-file temporary)))))))
+      ;; From the read to the write nothing waits, so no change is lost.
+      ;; Null and false are kept as read: they are written back.
+      (when-let* ((manifest (with-temp-buffer
+                              (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+                              (ignore-errors (json-parse-buffer :object-type 'hash-table
+                                                                :null-object :null :false-object :false))))
+                  (fields (if (functionp (car fields)) (funcall (car fields)) fields))
+                  ((cl-loop for (name value) on fields by #'cddr
+                            thereis (not (equal (gethash name manifest) value)))))
+        (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
+        (romacs-agent--write-json file manifest)))))
 
 (defun romacs-agent--update-manifest (session &optional then)
   "Write SESSION's title back to its manifest.
@@ -436,7 +433,7 @@ prompt a cold summary may not hold."
         (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
-      (when (stringp failed) (setf (romacs-agent-failed session) failed))
+      (when (stringp failed) (setf (romacs-agent-failed session) (or (romacs-agent--host-failure-reason failed) t)))
       state)))
 
 (defun romacs-agent--parse-ring-line (line)
@@ -763,7 +760,7 @@ record: a record an earlier definition made reads it the same."
   (when-let* ((dir (romacs-agent-dir session)))
     (file-exists-p (expand-file-name "stopped" dir))))
 
-(defun romacs-agent--set-stopped (session stopped &optional temporary)
+(defun romacs-agent--set-stopped (session stopped)
   "Mark SESSION STOPPED.  A string identifies the run and turn cut,
 `reaped' means asleep and nil removes the marker.
 Return non-nil when an existing stop marker was removed."
@@ -771,7 +768,7 @@ Return non-nil when an existing stop marker was removed."
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
           (let ((text (cond ((stringp stopped) stopped) ((eq stopped 'reaped) "reaped") (t ""))))
-            (romacs-mcp-write-private file (lambda () (insert text)) temporary))
+            (romacs-mcp-write-private file (lambda () (insert text))))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

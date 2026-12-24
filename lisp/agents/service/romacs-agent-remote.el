@@ -41,7 +41,10 @@ date from it: the same record for its id each time."
             (romacs-agent-provider session) (field "provider")
             (romacs-agent-model session) (field "model")
             (romacs-agent-options session) (append (when-let* ((parent (field "parent"))) (list :parent parent))
-                                                   (when-let* ((effort (field "effort"))) (list :effort effort)))
+                                                   (when-let* ((effort (field "effort"))) (list :effort effort))
+                                                   (when-let* ((objective (field "objective"))) (list :objective objective)))
+            ;; Its first line alone.
+            (romacs-agent-reply session) (field "reply")
             (romacs-agent-state session) (intern (or (field "state") "detached"))
             (romacs-agent-last-time session) (field "last_time")
             (romacs-agent-cost session) (field "cost")

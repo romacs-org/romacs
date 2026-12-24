@@ -127,26 +127,18 @@ ended or detached session is no harness running."
            (when-let* ((delay (romacs-agent-tools--reap-delay session)))
              (>= (- (float-time) (or (romacs-agent-last-time session) 0)) delay)))))
 
-(defun romacs-agent-tools--prepare-reap (session commit)
-  "Prepare SESSION's marker before COMMIT checks the run and stops it."
-  (let* ((dir (romacs-agent-dir session))
-         (temp (and dir (romacs-mcp-private-temporary (expand-file-name "stopped" dir)))))
-    (unwind-protect (funcall commit temp)
-      (when (and temp (file-exists-p temp)) (delete-file temp)))))
-
 (defun romacs-agent-tools--reap-loaded (session)
-  "Stop SESSION only if still due on the same connection after both waits."
+  "Stop SESSION only if still due on the same connection after the wait."
   (let ((connection (romacs-agent-connection session)))
     (when (and (romacs-agent-tools--reap-candidate-p session)
-               (not (romacs-agent-tools--working-p session)))
-      (romacs-agent-tools--prepare-reap
-       session (lambda (temp)
-                 (when (and (eq session (gethash (romacs-agent-id session) romacs-agent--sessions))
-                            (romacs-agent-tools--reap-watched-p session)
-                            (romacs-agent-tools--reap-candidate-p session)
-                            (eq connection (romacs-agent-connection session)))
-                   (romacs-agent-stop session t temp)
-                   (not (gethash session romacs-agent--pending-stops))))))))
+               ;; Looking at its processes waits: the rest is asked after.
+               (not (romacs-agent-tools--working-p session))
+               (eq session (gethash (romacs-agent-id session) romacs-agent--sessions))
+               (romacs-agent-tools--reap-watched-p session)
+               (romacs-agent-tools--reap-candidate-p session)
+               (eq connection (romacs-agent-connection session)))
+      (romacs-agent-stop session t)
+      (not (gethash session romacs-agent--pending-stops)))))
 
 (defun romacs-agent-tools--quiet-due (id)
   "Whether the unloaded session ID, its supervisor running
@@ -300,9 +292,9 @@ A slow manager or a killed client may still leave a stop in progress."
       (or (ignore-errors (romacs-agent--term-detached pid harness))
           (progn (funcall failed) nil)))))
 
-(defun romacs-agent-tools--stop-host (session found temp run)
-  "Mark unloaded SESSION asleep via TEMP and ask FOUND to stop RUN."
-  (romacs-agent--set-stopped session 'reaped temp)
+(defun romacs-agent-tools--stop-host (session found run)
+  "Mark unloaded SESSION asleep and ask FOUND to stop RUN."
+  (romacs-agent--set-stopped session 'reaped)
   (let* ((id (romacs-agent-id session)) (quiet (gethash id romacs-agent--quiet))
          (marker (romacs-agent-tools--sleep-marker session))
          (failed (lambda () (romacs-agent-tools--failed-host-stop session (cadr found) run marker quiet))))
@@ -357,12 +349,10 @@ stop was refused: looked at again."
           ((or (not (romacs-agent-tools--dir-idle-p id (romacs-agent-tools--current-status dir host manifest)))
                (romacs-agent-tools--working-p session))
            nil)
-          (t (romacs-agent-tools--prepare-reap
-              session (lambda (temp)
-                        (pcase (romacs-agent-tools--still-due id dir found (gethash "hostRun" host))
-                          ('t (unless (romacs-agent-stopped session)
-                                (and (romacs-agent-tools--stop-host session found temp (gethash "hostRun" host)) 'reaped)))
-                          ('none 'kept))))))))
+          (t (pcase (romacs-agent-tools--still-due id dir found (gethash "hostRun" host))
+               ('t (unless (romacs-agent-stopped session)
+                     (and (romacs-agent-tools--stop-host session found (gethash "hostRun" host)) 'reaped)))
+               ('none 'kept))))))
 
 (defun romacs-agent-tools--reap-unloaded ()
   "Stop to sleep each unloaded session's harness that is due

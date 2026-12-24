@@ -272,12 +272,11 @@ Validation has already read each child's last receipt."
         (romacs-agent--summary-stale (romacs-agent-id child))))
     (hash-table-keys changed)))
 
-(defun romacs-agent-tools--write-woken (child &optional temporary seq)
-  "Save CHILD's latest receipt, or SEQ using a prepared TEMPORARY."
+(defun romacs-agent-tools--write-woken (child &optional seq)
+  "Save CHILD's latest receipt, or SEQ."
   (romacs-mcp-write-private
    (romacs-agent-tools--woken-file child)
-   (lambda () (insert (number-to-string (or seq (gethash child romacs-agent-tools--woken-seqs)))))
-   temporary))
+   (lambda () (insert (number-to-string (or seq (gethash child romacs-agent-tools--woken-seqs)))))))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,

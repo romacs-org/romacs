@@ -24,6 +24,7 @@ mod chrome;
 mod faces;
 mod frame;
 mod pane_headers;
+mod films;
 mod fringe;
 mod frozen;
 mod glyphless;
@@ -71,7 +72,7 @@ fn metrics_snapshot(face: &Face) -> WindowSnapshot {
         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
         mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
-        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
+        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
     }
 }
 
@@ -198,13 +199,28 @@ impl Store {
         let before = self.check.then(|| frame.clone());
         let end = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(frame, next_face), kept, origin, padding, cursor))?;
         if let Some(mut whole) = before {
+            let filmed = !snapshot.films.is_empty();
+            if filmed { self.check_films(snapshot, frame, whole.clone(), (origin, padding), columns)?; }
             let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, cursor, no_font)?;
             // Its blocks are measured on the kept rows alone (`blocks`).
             whole.blocks.clone_from(&frame.blocks);
+            // It draws the text of the films, which `check_films` compared.
+            if filmed && whole.rows.glyphs().eq(frame.rows.glyphs()) { whole.rows = frame.rows.clone(); }
             if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             else if whole != *frame { self.mismatch(&format!("window {} paints otherwise than whole: {}", snapshot.id, differ(&whole, frame))); }
         }
         Ok(end)
+    }
+
+    /// Compare the films FRAME shows with those SNAPSHOT's window, laid out
+    /// with nothing kept, adds to BEFORE.
+    fn check_films(&mut self, snapshot: &WindowSnapshot, frame: &FrameGlyphBuffer, mut before: FrameGlyphBuffer, (origin, padding): ((f32, f32), ink::Room), columns: &dyn Columns) -> Result<(), String> {
+        let cache = std::mem::take(&mut self.cache);
+        let laid = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(&mut before, &mut 0), kept, origin, padding, None));
+        self.cache = cache;
+        laid?;
+        if !before.rows.films().eq(frame.rows.films()) { self.mismatch(&format!("window {} shows other films than laid out afresh", snapshot.id)); }
+        Ok(())
     }
 
     /// Every pass releases its cache pins, including an interrupted one.
@@ -228,6 +244,7 @@ impl Store {
 /// Where frames A and B, which should be equal, first differ.
 fn differ(a: &FrameGlyphBuffer, b: &FrameGlyphBuffer) -> String {
     if a.rows != b.rows {
+        if a.glyphs().eq(b.glyphs()) { return format!("films {:?} / {:?}", a.rows.films().collect::<Vec<_>>(), b.rows.films().collect::<Vec<_>>()); }
         let at = a.glyphs().zip(b.glyphs()).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len()));
         return format!("glyph {at} of {}/{}: {:?} / {:?}", a.len(), b.len(), a.rows.get(at), b.rows.get(at));
     }
@@ -481,6 +498,18 @@ fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f3
     Some((x + offset, end - x))
 }
 
+/// What the character under a box cursor of colour CURSOR draws in: its window's
+/// background (GNU's `x_set_cursor_gc`), or its foreground where the
+/// background cannot be read on the box and the foreground stands out more.
+fn cursor_ink(snapshot: &WindowSnapshot, cursor: Color) -> Color {
+    /// The contrast text is read at, WCAG AA's.
+    const READS: f64 = 4.5;
+    let Some(face) = snapshot.faces.first() else { return Color::BLACK };
+    let on_box = [cursor.r, cursor.g, cursor.b].map(Color::linear_component_to_srgb_u8);
+    let [background, foreground] = [face.background, face.foreground].map(|ink| contrast(ink, on_box));
+    color(if background >= READS || background >= foreground { face.background } else { face.foreground })
+}
+
 /// The window's cursor at RECT, CURSOR saying whether the window is
 /// selected and its colour, in a text area at OX, OY, BODY tall.
 fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, body_height): (f32, f32, f32), cursor: Option<(bool, Color)>, rect: Option<CursorRect>) {
@@ -508,6 +537,7 @@ fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, 
                 frame.add_cursor(window, ox + x, oy + y, width, height, style, color);
                 if let Some(published) = frame.window_cursors.last_mut() {
                     published.active = active;
+                    published.cursor_fg = cursor_ink(snapshot, color);
                     published.char_cell = cell.map(|cell| CharCell { x: ox + cell.x, ..cell });
                 }
             }

@@ -604,13 +604,13 @@ A `(:raw . STRING)' cell returns STRING as already-encoded JSON."
       (cdr object)
     (decode-coding-string (json-serialize object :false-object :false :null-object :null) 'utf-8)))
 
-(defun romacs-agent--write-json (file object &optional temporary)
+(defun romacs-agent--write-json (file object)
   "Write OBJECT as JSON to FILE in UTF-8, atomically, readable only by the user.
 Through a temporary file of this write's own, beside FILE: two processes
 writing FILE at once (a session's harness answering in each) never take
-each other's.  TEMPORARY is that file when the caller made it already."
+each other's."
   (let ((coding-system-for-write 'utf-8-unix))
-    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))) temporary)))
+    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))))))
 
 (defun romacs-agent--keep-json (file object)
   "Write OBJECT as JSON to FILE as `romacs-agent--write-json' does, unless

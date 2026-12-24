@@ -3,9 +3,10 @@
 
     tools/ci/hosted-checks COMMIT [--repo OWNER/NAME]
 
-Reads the runs of .github/workflows/pr.yml that tested COMMIT itself: a push
-to ci/full, or a manual run. A pull request's run tests its merge with the base,
-so it is no evidence for the commit. One run must have every job of REQUIRED
+Reads the runs of .github/workflows/pr.yml that tested COMMIT itself in
+full: a push to ci/full or a manual run. A push to beta skips the ARM release
+build, and a pull request's run tests its merge with the base. One run must
+have every job of REQUIRED
 succeed. Exits 0 when one has, 1 when a job failed, 2 when the checks are
 missing, unfinished or never got a runner. Needs an authenticated `gh`.
 """
@@ -16,8 +17,8 @@ import subprocess
 import sys
 
 WORKFLOW = 'pr.yml'
-# pr.yml's job names, held to that file by tools/tests/test_hosted_checks.py.
-REQUIRED = ('Source checks', 'Linux workspace', 'macOS base crates and host layer', 'macOS GUI and helpers')
+# The names of pr.yml's functional jobs, held to that file by tools/tests/test_hosted_checks.py.
+REQUIRED = ('Linux workspace', 'Linux editor', 'macOS check', 'ARM Linux release')
 PASSED, FAILED, INCOMPLETE = 0, 1, 2
 
 

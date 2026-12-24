@@ -16,7 +16,7 @@
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use romacs_display_protocol::display_rows::PlacedRow;
+use romacs_display_protocol::display_rows::{PlacedRow, RowFilm};
 use romacs_display_protocol::face::{Face, UnderlinePosition};
 use romacs_display_protocol::font::{ResolvedCharGlyph, ResolvedGlyph};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TreeConnector};
@@ -126,9 +126,13 @@ fn hash_face(h: &mut DefaultHasher, face: &Face) {
 pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f32) -> u64 {
     let key = match &segment.glyphs {
         Glyphs::Placed(placed) if placed.row.id.lasts() => placed_key(paints, placed, origin),
-        _ => segment.with_glyphs(|glyphs| glyphs_key(paints, glyphs, origin)),
+        _ => segment.with_glyphs(|glyphs| glyphs_key(paints, (glyphs, segment.films()), origin)),
     };
-    super::super::blocks::key(key, paints.frame, segment, origin)
+    // A cell of the frame's own background paints none.
+    let mut h = DefaultHasher::new();
+    key.hash(&mut h);
+    hash_color(&mut h, paints.frame.background);
+    super::super::blocks::key(h.finish(), paints.frame, segment, origin)
 }
 
 /// The key of a placed row: its id, where it is from ORIGIN, its clips'
@@ -146,11 +150,14 @@ fn placed_key(paints: &mut Paints<'_>, placed: &PlacedRow, origin: f32) -> u64 {
     h.finish()
 }
 
-/// The key of a row of GLYPHS: every glyph's content, its y from ORIGIN,
-/// its faces' paint, its clips' columns.
-fn glyphs_key(paints: &mut Paints<'_>, glyphs: &[&FrameGlyph], origin: f32) -> u64 {
+/// The key of a row of GLYPHS showing FILMS: every glyph's content, its y
+/// from ORIGIN, its faces' paint, its clips' columns.
+fn glyphs_key(paints: &mut Paints<'_>, (glyphs, films): (&[&FrameGlyph], &[RowFilm]), origin: f32) -> u64 {
     let mut h = DefaultHasher::new();
     1_u8.hash(&mut h);
+    for RowFilm { glyphs, film, column } in films {
+        (glyphs, film.id(), column).hash(&mut h);
+    }
     for glyph in glyphs {
         hash_glyph(&mut h, paints, glyph, origin);
     }
@@ -201,10 +208,10 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
         FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => hash_text(h, paints, glyph, origin),
         FrameGlyph::Stretch {
             window_id: _, slot_id: _,
-            tree, rule,
+            tree, rule, ink,
             row_role, clip_rect, x, y: top, width, height, bg, face_id, box_vertical_edges,
         } => {
-            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule).hash(h);
+            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule, ink).hash(h);
             hash_tree(h, tree.as_deref());
             hash_color(h, *bg);
             hash_columns(h, *clip_rect);

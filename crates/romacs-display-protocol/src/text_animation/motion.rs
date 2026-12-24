@@ -179,6 +179,10 @@ pub struct MotionOverlay {
     pub still: bool,
 }
 
+/// Where a frame lays a block: its rectangle, the clip of its anchor's
+/// glyph and its first row's height.
+pub type Block = (Rect, Option<Rect>, f32);
+
 /// A character or stretch as a window's text row lays it.
 struct Laid {
     x: f32,
@@ -209,7 +213,7 @@ impl TextAnimation {
     /// that character's glyph and its row's height; None where FRAME does
     /// not show it. Of FRAME's placed rows it reads its own alone.
     #[must_use]
-    pub fn anchored_block(&self, frame: &FrameGlyphBuffer) -> Option<(Rect, Option<Rect>, f32)> {
+    pub fn anchored_block(&self, frame: &FrameGlyphBuffer) -> Option<Block> {
         let (top, height) = self.rise?;
         let byte = self.row_byte?;
         // Past half a pixel, so the rows above and below, which end and
@@ -244,15 +248,11 @@ impl TextAnimation {
         right - x + cell * left.max(0.0)
     }
 
-    /// Its overlay in FRAME after MOVED seconds, still where STILL; None
-    /// for a kind not overlaid or a block FRAME does not show.
+    /// Its overlay in the block a frame lays it in (`Self::anchored_block`)
+    /// after MOVED seconds, still where STILL, for an overlaid kind.
     #[must_use]
-    pub fn overlay(&self, frame: &FrameGlyphBuffer, moved: f64, still: bool) -> Option<MotionOverlay> {
-        if !self.kind.overlaid() {
-            return None;
-        }
-        let (rect, clip, row_height) = self.anchored_block(frame)?;
-        Some(MotionOverlay { kind: self.kind.clone(), rect, clip, row_height, moved, still })
+    pub fn overlay(&self, (rect, clip, row_height): Block, moved: f64, still: bool) -> MotionOverlay {
+        MotionOverlay { kind: self.kind.clone(), rect, clip, row_height, moved, still }
     }
 }
 
@@ -270,15 +270,7 @@ pub fn clear_within(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
     };
     let plain = plain_faces(frame);
     frame.retain_glyphs(|glyph| !(inside(glyph) && char_face(glyph).is_some_and(|id| plain.contains(&id))));
-    frame.edit_glyphs(|glyph| {
-        if inside(glyph) {
-            match glyph {
-                FrameGlyph::Char { char, .. } => *char = ' ',
-                FrameGlyph::Shaped { span, .. } => span.glyphs = std::sync::Arc::default(),
-                _ => {}
-            }
-        }
-    });
+    frame.blank_glyphs(inside);
 }
 
 /// The faces of FRAME that paint nothing past its own background.

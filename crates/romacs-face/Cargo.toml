@@ -17,7 +17,8 @@ rustc-hash.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-trybuild = "1.0"
+# Programs that must not reach a theme's internals (tests/generation.rs).
+romacs-compile-fail = { path = "../romacs-compile-fail" }
 
 [lints]
 workspace = true

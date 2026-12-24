@@ -1665,7 +1665,6 @@ dependencies = [
  "qoi",
  "ravif",
  "rayon",
- "rgb",
  "tiff",
  "zune-core",
  "zune-jpeg",
@@ -3371,7 +3370,7 @@ dependencies = [
 name = "romacs-brand"
 version = "0.3.0"
 dependencies = [
- "trybuild",
+ "romacs-compile-fail",
 ]
 
 [[package]]
@@ -3406,6 +3405,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "romacs-compile-fail"
+version = "0.3.0"
+
+[[package]]
 name = "romacs-core"
 version = "0.3.0"
 dependencies = [
@@ -3425,6 +3428,7 @@ dependencies = [
  "nutype",
  "romacs-infra",
  "romacs-logo",
+ "romacs-motion",
  "romacs-snapshot",
  "rustc-hash 2.1.3",
  "serde",
@@ -3457,6 +3461,7 @@ dependencies = [
  "romacs-documents",
  "romacs-infra",
  "romacs-logo",
+ "romacs-motion",
  "romacs-record",
  "romacs-renderer-wgpu",
  "romacs-scene",
@@ -3500,10 +3505,10 @@ dependencies = [
 name = "romacs-face"
 version = "0.3.0"
 dependencies = [
+ "romacs-compile-fail",
  "romacs-snapshot",
  "rustc-hash 2.1.3",
  "thiserror 2.0.21",
- "trybuild",
 ]
 
 [[package]]
@@ -3637,6 +3642,7 @@ dependencies = [
  "romacs-font",
  "romacs-icon-font",
  "romacs-layout-input",
+ "romacs-motion",
  "romacs-store",
  "romacs-vm",
  "rustc-hash 2.1.3",
@@ -3652,6 +3658,7 @@ version = "0.3.0"
 dependencies = [
  "memchr",
  "romacs-display-protocol",
+ "romacs-motion",
  "romacs-snapshot",
 ]
 
@@ -3712,6 +3719,15 @@ dependencies = [
  "romacs-display-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "romacs-motion"
+version = "0.3.0"
+dependencies = [
+ "romacs-snapshot",
+ "rustc-hash 2.1.3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3798,6 +3814,7 @@ dependencies = [
  "romacs-infra",
  "romacs-logo",
  "romacs-model",
+ "romacs-motion",
  "romacs-renderer-wgpu",
  "romacs-scene",
  "romacs-test-fonts",
@@ -3885,6 +3902,7 @@ dependencies = [
  "romacs-agent-log",
  "romacs-allocator",
  "romacs-brand",
+ "romacs-compile-fail",
  "romacs-core",
  "romacs-display-protocol",
  "romacs-face",
@@ -3896,6 +3914,7 @@ dependencies = [
  "romacs-layout-input",
  "romacs-logo",
  "romacs-model",
+ "romacs-motion",
  "romacs-record",
  "romacs-regex",
  "romacs-remote",
@@ -3918,7 +3937,6 @@ dependencies = [
  "tempfile",
  "tree-sitter",
  "tree-sitter-language",
- "trybuild",
  "twox-hash",
  "unicase",
  "unicode-general-category",
@@ -3952,6 +3970,7 @@ dependencies = [
  "romacs-layout",
  "romacs-layout-input",
  "romacs-logo",
+ "romacs-motion",
  "romacs-record",
  "romacs-renderer-wgpu",
  "romacs-snapshot",
@@ -4226,15 +4245,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "serde_spanned"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6662b5879511e06e8999a8a235d848113e942c9124f211511b16466ee2995f26"
-dependencies = [
- "serde_core",
 ]
 
 [[package]]
@@ -4648,12 +4658,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "target-tuple"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
-
-[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4802,21 +4806,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
-name = "toml"
-version = "1.1.2+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81f3d15e84cbcd896376e6730314d59fb5a87f31e4b038454184435cd57defee"
-dependencies = [
- "indexmap",
- "serde_core",
- "serde_spanned",
- "toml_datetime",
- "toml_parser",
- "toml_writer",
- "winnow",
-]
-
-[[package]]
 name = "toml_datetime"
 version = "1.1.2+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4845,12 +4834,6 @@ checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
 dependencies = [
  "winnow",
 ]
-
-[[package]]
-name = "toml_writer"
-version = "1.1.1+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db"
 
 [[package]]
 name = "tracing"
@@ -5106,21 +5089,6 @@ checksum = "d0c99f2b92b677f1a18b6b232fa9329afb5758118238a7d0b29cae324ef50d5e"
 dependencies = [
  "cc",
  "tree-sitter-language",
-]
-
-[[package]]
-name = "trybuild"
-version = "1.0.121"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0cabaa10be1917331a313866bd94526343e03c77bcf69144b62b072ad35d47c"
-dependencies = [
- "glob",
- "serde",
- "serde_derive",
- "serde_json",
- "target-tuple",
- "termcolor",
- "toml",
 ]
 
 [[package]]

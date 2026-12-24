@@ -22,6 +22,7 @@ mod bands;
 mod bidi;
 mod blocks;
 mod faces;
+mod films;
 mod frame;
 mod measure;
 mod options;
@@ -115,6 +116,8 @@ pub(super) struct DisplayState {
     conversion: Option<publish::Conversion>,
     #[snapshot(fresh)]
     walks: BTreeMap<u64, shown_rows::Walk>,
+    #[snapshot(fresh)]
+    films: films::Films,
     /// Each window's key and point in `shown` when a frame last skipped the
     /// hooks (`Vm::defer_parse`), until the hooks run: they are told what
     /// changed since they last ran.

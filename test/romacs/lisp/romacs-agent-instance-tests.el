@@ -702,7 +702,7 @@ conversation is in `one'; `told' collects what a task is told."
 
 (defun romacs-agent-instance-tests--stop-at-wait (session wait)
   "Run the timers that could fall in WAIT before stopping SESSION."
-  (when (eq wait 'make-temp-file)
+  (when (eq wait 'romacs-agent--manifest-put)
     (romacs-agent-tools--hand-over session 9))
   (romacs-agent-tools--wake session)
   (should-not (gethash "lead" romacs-agent-tools--pending))
@@ -711,7 +711,7 @@ conversation is in `one'; `told' collects what a task is told."
 
 (ert-deftest romacs-agent-instance-stop-during-move-commit ()
   (dolist (message '(nil t))
-    (dolist (wait '(directory-files make-temp-file romacs-agent--enqueue-kept))
+    (dolist (wait '(directory-files romacs-agent--manifest-put romacs-agent--enqueue-kept))
       (romacs-agent-instance-tests--each-harness
         (when (or (eq harness 'claude) (not (eq wait 'directory-files)))
           (let* ((original (symbol-function wait))
@@ -739,7 +739,7 @@ conversation is in `one'; `told' collects what a task is told."
                            (when (and (not stopped)
                                       (pcase wait
                                         ('directory-files (string-prefix-p one arg))
-                                        ('make-temp-file (string-suffix-p "/manifest.json." arg))
+                                        ('romacs-agent--manifest-put (eq arg session))
                                         (_ t)))
                              (setq stopped t)
                              (romacs-agent-instance-tests--stop-at-wait session wait))))))

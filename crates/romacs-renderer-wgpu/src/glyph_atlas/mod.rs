@@ -8,6 +8,7 @@ mod composite;
 mod exact;
 mod exact_shaping;
 mod fallback;
+mod films;
 mod font_identity;
 mod frame_fonts;
 mod geometric;
@@ -264,6 +265,8 @@ pub struct WgpuGlyphAtlas {
     // default_resolved_font_id, which glyph_font_identity hashes into the
     // key. Cleared with the other caches (resolved-id reuse, metrics, DPI).
     whitespace_skip: FxHashSet<CachedGlyphKey>,
+    /// Films' places on the pages, by film and size.
+    films: films::Films,
     atlas_pages: GlyphAtlasPages,
     atlas_config: GlyphAtlasConfig,
     /// Exact outline faces layout resolved, by durable identity.
@@ -348,6 +351,7 @@ impl WgpuGlyphAtlas {
         Self {
             atlas_cache: FxHashMap::default(),
             atlas_composed_cache: FxHashMap::default(),
+            films: films::Films::default(),
             whitespace_skip: FxHashSet::default(),
             atlas_pages: GlyphAtlasPages::new(atlas_config),
             atlas_config,
@@ -579,6 +583,7 @@ impl WgpuGlyphAtlas {
         );
         self.atlas_cache.clear();
         self.atlas_composed_cache.clear();
+        self.films.clear();
         self.whitespace_skip.clear();
         self.atlas_pages.clear();
         self.cached_font_ascent = None;
@@ -635,6 +640,7 @@ impl WgpuGlyphAtlas {
             self.scale_factor = scale_factor;
             self.atlas_cache.clear();
             self.atlas_composed_cache.clear();
+            self.films.clear();
             self.whitespace_skip.clear();
             self.atlas_pages.clear();
             tracing::info!(
@@ -718,7 +724,11 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    pub(crate) fn subpixel_enabled(&self) -> bool {
+    /// Draw text for a display whose subpixels are in ORDER, until the font
+    /// catalog changes. Glyphs drawn before keep their place in the atlas.
+    pub fn set_subpixel_order(&mut self, order: FontconfigSubpixelOrder) { self.subpixel_order = order; }
+
+    pub fn subpixel_enabled(&self) -> bool {
         self.subpixel_order.allows_horizontal_subpixel()
     }
 

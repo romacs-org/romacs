@@ -1,13 +1,16 @@
 //! One text pass's characters tessellated through the glyph atlas into
 //! quads, batched by pipeline and atlas page in glyph order.
 
+use std::sync::Arc;
+
 use romacs_display_protocol::px;
+use romacs_motion::Film;
 use rustc_hash::FxHashSet;
 
 use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData, TextBlock};
 use romacs_display_protocol::present_trace::{self, Stage};
-use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
+use romacs_display_protocol::types::{Color, FaceId, Rect};
 
 use super::super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphAtlasHandle, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
@@ -15,6 +18,7 @@ use super::super::super::glyph_atlas::{
 use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
 use super::super::clip::{FacePaint, clip_geometry, moved};
+use super::super::films::{FilmMark, FilmPaint, FilmRuns, column_size};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::overhang::{PageRuns, clip_coverage, push_coverage};
@@ -30,6 +34,8 @@ pub(in crate::renderer) struct TextStreams {
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
+    /// The films, whose quads are made where their row is placed.
+    pub(super) films: Vec<FilmMark>,
     /// Which of the pass's characters, by its place among them, drew each
     /// coverage quad: the mask's, the subpixel's, then the overhang's.
     pub(super) owners: [Vec<u32>; 3],
@@ -65,23 +71,35 @@ impl TextStreams {
         self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));
     }
 
+    /// The films its characters show.
+    pub(in crate::renderer) fn films(&self) -> &[FilmMark] { &self.films }
+
+    /// Draw FILMS before all of its text, grayscale or not: a letter beside
+    /// one that leans into its cell is over it.
+    pub(in crate::renderer) fn put_films_under(&mut self, films: PageRuns<CoverageGlyphInstance>) {
+        if films.quads().is_empty() { return; }
+        let text = std::mem::replace(&mut self.mask, films);
+        self.mask.extend_mapped(&text, |_, quad| quad);
+    }
+
     /// The top and bottom of every quad it holds.
     pub(in crate::renderer) fn y_extents(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::quads);
         coverage.map(|quad| (quad.bounds[1], quad.bounds[3]))
             .chain(self.color.quads().iter().map(|v| (v[0].position[1], v[2].position[1])))
+            .chain(self.films.iter().map(FilmMark::reach))
     }
 
     /// The atlas entries its quads sample, a run's first for each run.
     pub(in crate::renderer) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::entries);
-        coverage.chain(self.color.entries())
+        coverage.chain(self.color.entries()).chain(self.films.iter().map(FilmMark::entry))
     }
 
     /// The bytes its quads hold.
     pub(in crate::renderer) fn bytes(&self) -> usize {
         let coverage = self.mask.quads().len() + self.subpixel.quads().len() + self.overhang.quads().len();
-        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads())
+        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads()) + size_of_val(&*self.films)
     }
 }
 
@@ -122,8 +140,9 @@ struct CharPaint<'g> {
     ink_clip: Option<Rect>,
     fg: [f32; 4],
     bg: [f32; 4],
-    /// Its window and that window's background, where a box shows behind it.
-    boxed: Option<(DisplayWindowId, Color)>,
+    /// The boxes behind it, and the colour it stands on where they are not.
+    boxes: &'g [&'g TextBlock],
+    base: Color,
 }
 
 /// The per-glyph atlas tessellation of one text pass.
@@ -135,6 +154,8 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     /// Where the looked-up keys are counted, when the stats count them.
     pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
+    /// The films its glyphs show.
+    pub(in crate::renderer) films: FilmRuns<'r>,
 }
 
 /// Whether FRAME's text may draw subpixel masks through ATLAS: only over
@@ -170,7 +191,7 @@ impl TextTessellator<'_, '_> {
         for (index, glyph) in glyphs.iter().enumerate() {
             if let FrameGlyph::Char { row_role, .. } | FrameGlyph::Shaped { row_role, .. } = glyph
                 && row_role.is_chrome() == want_overlay
-                && let Some(paint) = self.char_paint(index, glyph)
+                && let Some(paint) = self.char_paint(index, glyph, &[])
             {
                 let neighbors = [index.checked_sub(1).and_then(|i| glyphs.get(i)), glyphs.get(index + 1)];
                 self.tessellate_char::<INK_ONLY>(out, &paint, neighbors);
@@ -179,19 +200,40 @@ impl TextTessellator<'_, '_> {
     }
 
     /// Tessellate GLYPH, glyph INDEX, when a character, into its pass's
-    /// streams of OUT: the text rows', then the chrome rows'.
-    pub(in crate::renderer) fn tessellate_glyph(&mut self, out: &mut [TextStreams; 2], index: usize, glyph: &FrameGlyph, neighbors: [Option<&FrameGlyph>; 2]) {
+    /// streams of OUT, over BOXES: the text rows', then the chrome rows'.
+    pub(in crate::renderer) fn tessellate_glyph(&mut self, out: &mut [TextStreams; 2], (index, glyph): (usize, &FrameGlyph), neighbors: [Option<&FrameGlyph>; 2], boxes: &[&TextBlock]) {
         if let FrameGlyph::Char { row_role, .. } | FrameGlyph::Shaped { row_role, .. } = glyph
-            && let Some(paint) = self.char_paint(index, glyph)
+            && let Some(paint) = self.char_paint(index, glyph, boxes)
         {
             let streams = &mut out[usize::from(row_role.is_chrome())];
-            self.tessellate_char::<false>(streams, &paint, neighbors);
+            if !self.films.at(index).is_some_and(|(film, column)| self.film(streams, &paint, film, column)) {
+                self.tessellate_char::<false>(streams, &paint, neighbors);
+            }
             streams.own(index);
         }
     }
 
-    /// The face-derived paint of GLYPH, character INDEX.
-    fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph) -> Option<CharPaint<'g>> {
+    /// Add COLUMN of FILM in the cell of PAINT's character, in its paint, to
+    /// OUT; false where the atlas does not hold the film.
+    fn film(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, film: &Arc<Film>, column: u32) -> bool {
+        let (FrameGlyph::Char { x, y, width, height, .. }, scale) = (paint.glyph, self.renderer.scale_factor) else { return false };
+        let Some(size) = column_size((*width, *height), scale) else { return false };
+        let Some(entry) = self.atlas.film_cell(&self.renderer.device, film, size, column) else { return false };
+        let cell = Rect::new(x + self.params.offset.0, y + self.params.offset.1, *width, *height);
+        // A film keeps to the text area: nothing of it hangs over.
+        let paint = FilmPaint {
+            owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
+            clips: [paint.strict, paint.ink_clip],
+            paint: (paint.fg, paint.bg),
+            boxed: (!paint.boxes.is_empty()).then_some(paint.base),
+        };
+        out.films.push(FilmMark::new((film, column), (entry, size), (cell, scale), paint));
+        true
+    }
+
+    /// The face-derived paint of GLYPH, character INDEX, over BOXES: a
+    /// cursor's is put on when its row is where it is drawn (`extend_moved`).
+    fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph, boxes: &'g [&'g TextBlock]) -> Option<CharPaint<'g>> {
         let (FrameGlyph::Char { x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { x, y, baseline, width, height, face_id, clip_rect, .. }) = glyph else {
             return None;
         };
@@ -206,14 +248,6 @@ impl TextTessellator<'_, '_> {
         // physical pixels: the atlas key must be position-invariant or
         // scrolling re-rasterizes every glyph.
         let (x_int, y_int) = snap_glyph_origin((*x + offset.0) * sf, (*baseline + offset.1) * sf);
-        // The character under a visible filled box cursor is drawn inverse.
-        let (fg, bg) = match self.params.cursor_inverse_video {
-            Some(inverse) if self.params.cursor_visible && inverse.covers(glyph) => {
-                (inverse.paint.glyph_foreground, inverse.paint.body_background)
-            }
-            _ => (rf.fg, rf.bg),
-        };
-        let boxed = glyph.window_id().filter(|_| super::super::blocks::behind(self.params.frame_glyphs, glyph, bg)).map(|window| (window, bg));
         Some(CharPaint {
             index,
             glyph,
@@ -222,9 +256,10 @@ impl TextTessellator<'_, '_> {
             origin: (px::signed(i64::from(x_int)), px::signed(i64::from(y_int))),
             strict: moved(*clip_rect, offset),
             ink_clip: moved(glyph.ink_clip(), offset),
-            fg: coverage_foreground_color(fg, fg.a),
-            bg: coverage_background_color(bg),
-            boxed,
+            fg: coverage_foreground_color(rf.fg, rf.fg.a),
+            bg: coverage_background_color(rf.bg),
+            boxes: if super::super::blocks::behind(boxes, glyph, rf.bg) { boxes } else { &[] },
+            base: rf.bg,
         })
     }
 
@@ -368,15 +403,15 @@ impl TextTessellator<'_, '_> {
             out.color.push(entry, GlyphVertex::quad(quad.bounds, quad.uv, [1.0; 4]));
             return;
         }
-        let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
-        let Some((window, base)) = paint.boxed else {
-            push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+        let inside = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
+        if paint.boxes.is_empty() {
+            push_coverage((entry, quad), (paint.strict, paint.ink_clip), inside, &mut out.overhang);
             return;
-        };
-        for (piece, color) in super::super::blocks::pieces(self.params, window, base, ink) {
+        }
+        for (piece, color) in super::super::blocks::pieces(self.params, paint.boxes, paint.base, ink) {
             let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
             let part = CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part };
-            push_coverage((entry, part), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+            push_coverage((entry, part), (paint.strict, paint.ink_clip), inside, &mut out.overhang);
         }
     }
 }

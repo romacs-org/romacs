@@ -40,6 +40,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Drawing | [`romacs-scene`](crates/romacs-scene/src/lib.rs) → [render thread](crates/romacs-display-runtime/src/render_thread/) in [`romacs-display-runtime`](crates/romacs-display-runtime/src/lib.rs) → [`romacs-renderer-wgpu`](crates/romacs-renderer-wgpu/src/lib.rs) |
 | Faces, themes and fonts | [`romacs-face`](crates/romacs-face/src/lib.rs), [`romacs-font`](crates/romacs-font/src/lib.rs), [`romacs-icon-font`](crates/romacs-icon-font/src/lib.rs) |
 | Images and the logo | [`romacs-imaging`](crates/romacs-imaging/src/lib.rs), [`romacs-logo`](crates/romacs-logo/src/lib.rs), [assets](assets/) |
+| Looping pictures in text | [`romacs-motion`](crates/romacs-motion/src/lib.rs) says which picture shows and when it next changes. |
 | 3D models | [`romacs-model`](crates/romacs-model/src/lib.rs) parses OBJ and fits the camera. [GPU rendering](crates/romacs-renderer-wgpu/src/model/) draws it. |
 | [Surfaces from other processes](doc/external-surfaces.org) | [Frame records](crates/romacs-record/src/surface.rs) → [stream uploads](crates/romacs-display-runtime/src/external_frames.rs) and [`romacs-dmabuf`](crates/romacs-dmabuf/src/lib.rs) |
 
@@ -114,9 +115,10 @@ Follow a row from left to right. Links to tests open the examples.
   integration tests and hosts the VM-free source rules, and
   [`romacs-vm-gui-test-build`](crates/romacs-vm-gui-test-build/src/lib.rs)
   collects GUI integration tests at build time.
+  [`romacs-compile-fail`](crates/romacs-compile-fail/src/lib.rs) checks programs
+  the compiler must refuse with the libraries their test links.
 - [Bundled Lisp](lisp/bundled.json) lists runtime and package directories.
-  [Upstream changes](tools/lisp-upstream), [pins](ledger/) and
-  [deliberate differences](ledger/divergences/) track GNU compatibility.
+  [Upstream changes](tools/lisp-upstream) finds GNU Lisp changes worth porting.
 - [Commands](tools/), [shared checks](tools/lib/) and [their tests](tools/tests/)
   live together. See [benchmark inputs](test/bench/), [runtime data](etc/),
   [packaging](nix/), [release tooling](tools/package-release) and [docs](doc/).
@@ -156,7 +158,6 @@ not.
   tests that lay out what a real VM publishes.
 - `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
   its declared exclusions; `tools/check-derived` verifies it.
-- A deliberate difference from GNU is one file in `ledger/divergences/`.
 
 ## Cross-cutting concerns
 
@@ -167,7 +168,7 @@ not.
   itself with `UNSAFE(reason)`.
 - [Source checks](tools/lib/smells.py) require [every Rust target](doc/testing.md#rust)
   to build without compiler or Clippy warnings, including pedantic lints.
-- **GNU:** a source of behaviour, not of architecture.
+- **GNU:** a source of Lisp and ideas. Romacs owes it no match.
 - **Other languages:** the machine stays Rust and Emacs Lisp, one build with
   no foreign runtime. Another ecosystem (Pandoc, Python, the BEAM) comes in
   as an optional external service over a unix socket, or as a short C call

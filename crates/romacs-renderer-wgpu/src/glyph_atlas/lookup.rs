@@ -29,7 +29,7 @@ impl WgpuGlyphAtlas {
         .validated()
     }
 
-    fn upload_to_atlas_page(
+    pub(super) fn upload_to_atlas_page(
         queue: &wgpu::Queue,
         texture: &wgpu::Texture,
         content_rect: AtlasContentRect,
@@ -70,6 +70,7 @@ impl WgpuGlyphAtlas {
             entry.material_kind() == material && entry.entry().page() == evicted
         };
         self.atlas_cache.retain(|_, v| !on_page(v.handle.entry));
+        self.films.retain(|_, block| !on_page(block.entry));
         self.atlas_composed_cache.retain(|_, v| {
             !on_page(v.handle.entry) && !v.preedit.as_ref().is_some_and(|p| p.rest.iter().copied().any(on_page))
         });
@@ -153,7 +154,7 @@ impl WgpuGlyphAtlas {
     }
 
     /// The page ENTRY lives on, while it still holds ENTRY's generation.
-    fn live_page(&self, entry: AnyAtlasEntry) -> Result<&AtlasPage, GlyphAtlasError> {
+    pub(super) fn live_page(&self, entry: AnyAtlasEntry) -> Result<&AtlasPage, GlyphAtlasError> {
         let (material, glyph) = (entry.material_kind(), entry.entry());
         self.atlas_pages
             .page(material, glyph.page())

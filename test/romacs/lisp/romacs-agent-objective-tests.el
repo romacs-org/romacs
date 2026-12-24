@@ -77,30 +77,5 @@ Each as (TITLE OBJECTIVE)."
           (should-not (romacs-agent-objective-tests--found "undo"))
           (should (equal (romacs-agent-objective-tests--found "tree") '(("Elisp Tree Review" nil)))))))))
 
-;; Making a manifest's temporary file lets another turn run: the user's
-;; rename there and the objective are both kept, in either order.
-(ert-deftest romacs-agent-objective-keeps-a-rename-made-during-its-write ()
-  (dolist (renames '(t nil))
-    (romacs-agent-test-with-store
-      (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
-             (romacs-agent--children (make-hash-table :test #'equal))
-             (romacs-agent--summaries (make-hash-table :test #'equal))
-             (romacs-agent-event-functions nil)
-             (id "e115b000-0000-4000-8000-000000000003")
-             (session (romacs-agent-objective-tests--load id "claude"))
-             (say (lambda () (romacs-agent-set-objective session "Regexp engine")))
-             (rename (lambda () (romacs-agent-rename id "Regexps")))
-             (make (symbol-function 'make-temp-file)) (other (if renames rename say)))
-        (cl-letf (((symbol-function 'make-temp-file)
-                   (lambda (&rest arguments)
-                     (when other (funcall (prog1 other (setq other nil))))
-                     (apply make arguments))))
-          (funcall (if renames say rename)))
-        (should-not other)
-        (let ((kept (romacs-agent-objective-tests--load id "claude")))
-          (should (equal (list (romacs-agent-title kept) (plist-get (romacs-agent-options kept) :objective))
-                         '("Regexps" "Regexp engine"))))
-        (should-not (directory-files (romacs-agent-dir session) nil "\\.tmp\\'"))))))
-
 (provide 'romacs-agent-objective-tests)
 ;;; romacs-agent-objective-tests.el ends here

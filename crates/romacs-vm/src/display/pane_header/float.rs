@@ -141,7 +141,7 @@ impl Vm {
     pub(crate) fn float_pill_at(&mut self, window: Value, x: i64, y: i64) -> Result<Option<(i64, i64)>> {
         let id = self.window(window)?.id;
         let Some(record) = self.pane_headers.0.get(&id) else { return Ok(None) };
-        let [body, _] = self.window_text_insets(window)?;
+        let body = self.window_sides(window)?.start();
         let (dx, dy) = (x - i64::from(body + FLOAT_INSET_X), y - i64::from(FLOAT_INSET_Y));
         let inside = (0..i64::from(record.width)).contains(&dx) && (0..i64::from(record.height)).contains(&dy);
         if !inside || !record.state.look.is_some_and(HeaderLook::floating) { return Ok(None); }

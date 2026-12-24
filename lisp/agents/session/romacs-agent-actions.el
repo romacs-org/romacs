@@ -46,8 +46,8 @@ ACTION is a live mode line, `restart', or nil for a change by options alone."
          (line (and live (hash-table-p action) action))
          (restart (and live (eq action 'restart))))
     (when restart (romacs-agent--check-mode-relaunch session (plist-get options :mode)))
-    ;; A mode report during the send can fill in :plan-from.  The manifest
-    ;; write can wait for a reattachment, so save the current options last.
+    ;; A mode report during the send can fill in :plan-from,
+    ;; so save the current options last.
     (romacs-agent--take-options session options)
     (unwind-protect
         (progn

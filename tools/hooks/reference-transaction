@@ -1,8 +1,8 @@
 #!/bin/sh
 # Any session lands on beta itself: merge beta into its branch, check, then
 # move beta forward (git update-ref refs/heads/beta NEW OLD).  beta only moves
-# forward and is never deleted.  master only advances to beta on promotion with
-# ROMACS_LAND=1.  Once beta has moved, the main checkout, parked at beta's
+# forward and is never deleted.  master only advances on promotion, with
+# ROMACS_LAND=1, to a commit beta has.  Once beta has moved, the main checkout, parked at beta's
 # commit, follows it.  `tools/git-setup` installs this hook.
 zero=0000000000000000000000000000000000000000
 
@@ -56,8 +56,8 @@ while read -r old new ref; do
       case "$old" in $zero|"") old=$(git rev-parse -q --verify "$ref") || old= ;; esac
       [ "$old" = "$new" ] && continue
       if [ "$branch" = master ]; then
-        [ "${ROMACS_LAND:-}" = 1 ] && [ "$new" = "$(git rev-parse -q --verify refs/heads/beta)" ] || {
-          echo "romacs: promote the checked beta tip to master with ROMACS_LAND=1." >&2
+        [ "${ROMACS_LAND:-}" = 1 ] && git merge-base --is-ancestor "$new" refs/heads/beta 2>/dev/null || {
+          echo "romacs: promote a checked commit of beta to master with ROMACS_LAND=1." >&2
           exit 1; }
       fi
       [ -z "$old" ] || git merge-base --is-ancestor "$old" "$new" 2>/dev/null || {

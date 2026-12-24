@@ -315,6 +315,34 @@ impl Program {
     }
 }
 
+/// Whether FUNCTION is lowered in this run, now if it was not; else the run
+/// fails.
+#[inline]
+pub(super) fn ensure_lowered(en: &mut Engine<'_>, function: usize) -> bool {
+    !en.code.get(function).is_none_or(Code::is_none) || lower_now(en, function)
+}
+/// `ensure_lowered`'s lowering.  Out of line: the error a caller would hold
+/// has a stack address and drop glue, which can turn the caller's dispatch
+/// from a jump into a call.
+#[cold]
+#[inline(never)]
+fn lower_now(en: &mut Engine<'_>, function: usize) -> bool {
+    let lowered = lower_function(
+        en.vm,
+        &mut en.code,
+        &mut en.entries,
+        &mut en.inline_bodies,
+        &mut en.free_entries,
+        function,
+    );
+    if let Err(error) = lowered {
+        en.fatal_image_failure = true;
+        en.error = Some(error);
+        return false;
+    }
+    true
+}
+
 pub(super) fn lower_function(
     vm: &mut Vm,
     code: &mut Vec<Code>,

@@ -125,8 +125,7 @@ it in a multi-line list, or nil for `hl-line-face' across its lines.")
 
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner: the chat's working thread
-\(romacs-working.el), moving while the list has something live, or a still
-line when `rule'.")
+\(romacs-working.el), moving while the list has something live.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -180,7 +179,14 @@ There is none while the list's rows are still to come."
                             (text-property-search-forward 'romacs-list-row id
                                                           (lambda (id row) (equal id (plist-get row :id)))))))
             (goto-char (prop-match-beginning at))
-            (pos-bol))))))
+            (goto-char (pos-bol))
+            (romacs-list--to-text)
+            (point))))))
+
+(defun romacs-list--to-text ()
+  "Move past the blank lines that open a multi-line row and part it from
+the one before: point and the window's start are on what the row says."
+  (when romacs-list-multiline (skip-chars-forward "\n")))
 
 (defun romacs-list-goto (id)
   "Move to the row named ID, when it shows; return where it starts."
@@ -224,7 +230,7 @@ There is none while the list's rows are still to come."
 (defun romacs-list--back (spot &optional snap-row)
   "Where SPOT (`romacs-list--spot') is in the list drawn anew: its row,
 else the start of its line.  When SNAP-ROW is non-nil in a multi-line
-list, snap to the start of a row."
+list, snap to the start of a row motion stops on."
   (or (romacs-list--find (car spot))
       (save-excursion
         (goto-char (point-min))
@@ -232,7 +238,7 @@ list, snap to the start of a row."
         (if (not (and snap-row romacs-list-multiline))
             (point)
           (if-let* ((bounds (romacs-list-row-bounds)))
-              (car bounds)
+              (progn (goto-char (car bounds)) (romacs-list--to-text) (romacs-list--to-stop) (point))
             (romacs-list-next 1)
             (unless (romacs-list-row) (romacs-list-previous 1))
             (point))))))
@@ -317,17 +323,15 @@ native try a row, never all the rows' again."
   (cons 'romacs-list (current-buffer)))
 
 (defun romacs-list--banner-work (rows)
-  "The banner's work for ROWS: running while they have something live, or
-`rule' for one that is a line whatever goes on."
-  (cond ((eq romacs-list-banner 'rule) 'rule) ((funcall romacs-list-live-function rows) 'running) (t 'idle)))
+  "The banner's work for ROWS: running while they have something live."
+  (if (funcall romacs-list-live-function rows) 'running 'idle))
 
 (defun romacs-list--banner (work width)
-  "Return WIDTH columns of the banner for WORK, a rule when idle."
+  "Return the banner's line for WORK, WIDTH columns of it: a rule when idle."
   (require 'romacs-working)
-  (pcase work
-    ('rule (romacs-ui-rule :face romacs-list-rule-face))
-    ('idle (romacs-ui-rule :width width :face romacs-list-rule-face))
-    (_ (romacs-working-still width work))))
+  (concat (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
+            (romacs-working-still width work))
+          "\n"))
 
 ;;; Drawing
 
@@ -408,13 +412,13 @@ wanted now, defer the current row instead of rewriting its followers."
     (if update (goto-char start) (erase-buffer))
     (unless keep-banner
       (when update (delete-region (point-min) start))
-      (when work (insert (romacs-list--banner work width) "\n")))
+      (when work (insert (romacs-list--banner work width))))
     (cond (update (romacs-list--update-rows rows width))
           (rows (romacs-list--insert-rows rows width))
           (t (romacs-list--insert-empty)))
     (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
     (unless keep-banner
-      (if (memq work '(nil rule)) (romacs-list--stop-banner)
+      (if (null work) (romacs-list--stop-banner)
         (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)))
     (setq romacs-list--drawn-work work)))
 
@@ -436,7 +440,7 @@ row, in a level past its heading.  REUSE is as in `romacs-list-render'."
            (when (and (romacs-list--level) (cadr rows)) (romacs-list-next 1)))
           (t (forward-line (max 1 (1- line)))
              (if-let* ((bounds (romacs-list-row-bounds)))
-                 (goto-char (car bounds))
+                 (progn (goto-char (car bounds)) (romacs-list--to-text) (romacs-list--to-stop))
                (romacs-list-next 1)
                (unless (romacs-list-row) (romacs-list-previous 1)))))))
 
@@ -700,7 +704,7 @@ is no stop (`romacs-list-stop-function')."
                 (not (if (> step 0) (eobp) (bobp))))
       (forward-line step))
     (if-let* (((romacs-list--stop-p)) (bounds (romacs-list-row-bounds)))
-        (goto-char (car bounds))
+        (progn (goto-char (car bounds)) (romacs-list--to-text))
       (goto-char start))))
 
 (defun romacs-list--to-stop ()

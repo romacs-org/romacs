@@ -124,7 +124,8 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     ;; The Settled view too.
     (setq unread t)
     (romacs-agent-board-toggle-settled)
-    (should (equal (romacs-agent-board-store-tests--ids) '(reading)))
+    (should (equal (romacs-agent-board-store-tests--ids) nil))
+    (should (string-search "Reading sessions" (buffer-string)))
     (romacs-agent-board-store-tests--after-paint)
     (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
 
@@ -192,7 +193,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should (equal (romacs-agent-board-store-tests--ids) '("task")))
     (setq romacs-agent-board--words nil)
     (romacs-agent-board-toggle-settled)
-    (should (equal (romacs-agent-board-store-tests--ids) '("done" reading)))))
+    (should (equal (romacs-agent-board-store-tests--ids) '("done")))))
 
 (ert-deftest romacs-agent-board-store-window-grows-and-refills ()
   (romacs-agent-board-store-tests--with
@@ -213,6 +214,18 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
       (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0" "u2" "u3" "u4" "u5")))
       (should (= romacs-agent-board--more-sessions 0)))))
 
+;; Defect: at the only row drawn, moving on loaded nothing.
+(ert-deftest romacs-agent-board-store-moving-on-from-the-only-row-loads-more ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (cl-loop for i below 3 collect (romacs-agent-board-store-tests--row (format "u%d" i) (- 1e9 i) t)))
+    (let ((romacs-agent-board-window-limit 1))
+      (romacs-agent-board--show)
+      (romacs-agent-board-toggle-settled)
+      (romacs-agent-board--maybe-grow)
+      (should (equal (romacs-agent-board-store-tests--ids) '("u0")))
+      (let ((this-command 'romacs-list-next)) (romacs-agent-board--maybe-grow))
+      (should (equal (romacs-agent-board-store-tests--ids) '("u0" "u1"))))))
+
 (ert-deftest romacs-agent-board-store-every-view-paints-before-it-reads ()
   (romacs-agent-board-store-tests--with
     (setq stored (list (romacs-agent-board-store-tests--row "kept" 1e9)
@@ -223,7 +236,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (romacs-agent-board--show)
     (pcase-dolist (`(,settled ,words ,drawn ,then)
                    '((nil nil ("live2" "live1" "live0") ("live2" "live1" "live0" "kept" "other"))
-                     (nil ("Kept") nil ("kept")) (nil ("live 1") ("live1") ("live1")) (t nil (reading) ("done"))))
+                     (nil ("Kept") nil ("kept")) (nil ("live 1") ("live1") ("live1")) (t nil nil ("done"))))
       (setq unread t romacs-agent-board--settled settled romacs-agent-board--words words)
       (romacs-agent-board--redraw t)
       (should (equal (romacs-agent-board-store-tests--ids) drawn))
@@ -275,14 +288,14 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
                    (setq romacs-agent-board--words '("none"))
                    (funcall redraw)
                    (should (string-search "reading" header-line-format))
-                   (should-not (string-search "Nothing is settled" (buffer-string))))))
+                   (should-not (string-search "No match" (buffer-string))))))
         (setq unread t new (lambda () (cl-incf waits) (should-not ours)))
         (romacs-agent-board--show)
         (setq romacs-agent-board--settled t)
         (romacs-agent-board-store-tests--after-paint)
         (should (= waits 2))
         (should-not ours)
-        (should (string-search "Nothing is settled" (buffer-string)))))))
+        (should (string-search "No match" (buffer-string)))))))
 
 (ert-deftest romacs-agent-board-store-a-filter-key-reads-no-transcript-again ()
   (romacs-agent-board-store-tests--with
@@ -326,7 +339,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
     (should-not romacs-agent-history--listing)
     (romacs-agent-board-toggle-settled)
     (should-not romacs-agent-history--listing)
-    (should (equal (romacs-agent-board-store-tests--ids) '("done" "older" reading)))
+    (should (equal (romacs-agent-board-store-tests--ids) '("done" "older")))
     (romacs-agent-board-store-tests--after-paint)
     (should (equal (romacs-agent-board-store-tests--ids) '("done" "older" "/t/one.jsonl")))
     ;; A new one alone draws the view again.

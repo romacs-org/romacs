@@ -8,6 +8,8 @@
 //! return a new theme.
 
 mod common;
+#[path = "../../romacs-compile-fail/tests/support/refuses.rs"]
+mod refuses;
 
 use std::sync::Arc;
 
@@ -74,6 +76,5 @@ fn every_change_is_a_new_value_with_a_new_generation() {
 
 #[test]
 fn theme_internals_are_not_reachable_from_outside() {
-    let t = trybuild::TestCases::new();
-    t.compile_fail("tests/ui/*.rs");
+    refuses::refuses(&["tests/ui"]);
 }

@@ -18,6 +18,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::dynamic_buffer::VertexUpload;
+use super::films::FilmRuns;
 use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
 use super::glyph_pass::{GlyphLayers, LayerUploads};
 use super::overhang::draw_page_runs;
@@ -102,9 +103,10 @@ impl WgpuRenderer {
             frame_glyphs: frame,
             faces: &frame.faces,
             cursor_visible: false,
-            cursor_inverse_video: None,
+            inverse: vec![],
             device_scale,
             glyph_cull_bounds: Some(area),
+            drawable: area,
             offset: (0.0, 0.0),
         };
         let enable_subpixel = subpixel_allowed(atlas, frame);
@@ -113,6 +115,7 @@ impl WgpuRenderer {
             renderer: self, atlas, params: &params, enable_subpixel,
             seen: None,
             glyph_face_cache: None,
+            films: FilmRuns(&[]),
         }.tessellate::<true>(&mut out, false);
         out.ink.unwrap_or_default()
     }
@@ -212,7 +215,7 @@ impl WgpuRenderer {
             out.underline.end();
         } else {
             let color = rf.underline_color.unwrap_or(rf.fg);
-            let geometry = out.underline.geometry((window_id.get(), gx, gy, *width), ul_position, rf.underline == UnderlineStyle::Wave,
+            let geometry = out.underline.geometry((window_id.get(), gx, baseline_y, *width), ul_position, rf.underline == UnderlineStyle::Wave,
                                                   || ul_position.resolve(gy, *height, baseline_y, ul_thick));
             underline_segments(rf.underline, (gx, *width), (geometry.top_y, geometry.thickness),
                                |x, y, w, h| add_rect(vertices, x, y, w, h, &color));

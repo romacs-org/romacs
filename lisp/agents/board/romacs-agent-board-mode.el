@@ -23,6 +23,7 @@
 (require 'romacs-desktop-view)
 (require 'romacs-key-hint)
 (require 'romacs-list)
+(require 'romacs-list-whole)
 (require 'romacs-popup)
 
 (declare-function romacs-agent-history-open "romacs-agent-history" (item &optional action))
@@ -51,6 +52,11 @@
               ((or (memq this-command '(romacs-list-next romacs-list-previous))
                    (not (equal (cadr entry) (plist-get (romacs-list-row) :id))))))
     (romacs-agent-board--acknowledge)))
+
+(defun romacs-agent-board--show-whole ()
+  "Scroll to the entry a command moved to; a wheel leaves point be."
+  (when (memq this-command '(romacs-list-next romacs-list-previous))
+    (romacs-list-show-whole)))
 
 (defun romacs-agent-board--selected-row ()
   "Require a deliberate selection if the previous row disappeared."
@@ -343,6 +349,15 @@ A parent:ID term matches threads directly delegated by session ID."
 
 ;;; Projects
 
+(defun romacs-agent-board--stop-p (row)
+  "Whether motion stops on ROW: not on the heading of what shows under it."
+  (not (romacs-agent-board--heading-p row)))
+
+(defun romacs-agent-board--goto-stop (id)
+  "Move to the row named ID, or past it when motion does not stop there."
+  (romacs-list-goto id)
+  (when-let* ((row (romacs-list-row)) ((not (romacs-agent-board--stop-p row)))) (romacs-list-next)))
+
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
 threads it folds, show those, or fewer again."
@@ -356,26 +371,36 @@ threads it folds, show those, or fewer again."
     (when romacs-agent-board--words (user-error "A filter shows all it finds"))
     (setf (alist-get section romacs-agent-board--folds nil t #'equal) next)
     (romacs-agent-board--redraw)
-    (romacs-list-goto (or (and rest (eq next 'open)
-                               (cl-find-if-not (lambda (id) (member id shown))
-                                               (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
-                          (and rest (cons 'fold section))
-                          (cons 'section section)))
+    (romacs-agent-board--goto-stop
+     (or (and rest (eq next 'open)
+              (cl-find-if-not (lambda (id) (member id shown))
+                              (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+         (and rest (cons 'fold section))
+         (cons 'section section)))
+    ;; Here, as RET and a click fold too.
+    (romacs-list-show-whole)
     (romacs-list-highlight)
     (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-next-project (&optional n)
-  "Move to the Nth next project's heading (previous, N negative)."
+  "Move to the first thread of the Nth next project (previous, N negative),
+or to the heading of a folded one."
   (interactive "p" romacs-agent-board-mode)
   (let* ((n (or n 1)) (rows (romacs-list-shown-rows))
-         (rest (memq (romacs-list-row) (if (< n 0) (nreverse rows) rows)))
-         (headings (cl-loop for row in (cdr rest) when (eq (plist-get row :kind) 'section) collect (plist-get row :id))))
-    (when headings
-      (romacs-list-goto (nth (1- (min (abs n) (length headings))) headings))
+         (starts (cl-loop for (row next) on rows when (eq (plist-get row :kind) 'section)
+                          collect (if (romacs-agent-board--heading-p row) next row)))
+         (at (romacs-list-row))
+         ;; A click can put point on a heading: it stands for its first thread.
+         (at (if (and at (romacs-agent-board--heading-p at)) (cadr (memq at rows)) at))
+         (rest (cdr (memq at (if (< n 0) (reverse rows) rows))))
+         (to (seq-filter (lambda (row) (memq row starts)) rest)))
+    (when to
+      (romacs-list-goto (plist-get (nth (1- (min (abs n) (length to))) to) :id))
+      (romacs-list-show-whole 3)
       (romacs-list-highlight))))
 
 (defun romacs-agent-board-previous-project (&optional n)
-  "Move to the Nth previous project's heading."
+  "Move to the first thread of this project, or of the Nth previous one."
   (interactive "p" romacs-agent-board-mode)
   (romacs-agent-board-next-project (- (or n 1))))
 
@@ -386,7 +411,7 @@ threads it folds, show those, or fewer again."
         romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--show-view t)
   (goto-char (point-min))
-  (unless (romacs-list-row) (romacs-list-next 1))
+  (romacs-agent-board--goto-stop (plist-get (romacs-list-row) :id))
   (dolist (win (romacs-list-windows (current-buffer)))
     (set-window-start win (point-min) t))
   (romacs-list-highlight))
@@ -451,7 +476,8 @@ after it."
                  (and (> start (point-min))
                       (romacs-agent-board--near-end-p (window-end window t)))
                (and (not (memq this-command '(romacs-agents revert-buffer)))
-                    (> (point) (point-min))
+                    ;; Moving at the only row there is asks for more too.
+                    (or (> (point) (point-min)) (memq this-command '(romacs-list-next romacs-agent-board-next-project)))
                     (romacs-agent-board--near-end-p (point)))))
     (let ((romacs-agent-board--growing t)
           (base (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
@@ -473,17 +499,19 @@ after it."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "waiting worker"))
-                  (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+            ;; What every thread has comes first, to stay in its place as
+            ;; point moves.
+            (list (pcase kind
+                    ('nil nil)
+                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "open" "fold")))
+                    ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "hide" "show")))
+                    (_ '(romacs-agent-board-open . "open")))
+                  (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (pcase key
                     ('approval '(romacs-agent-board-approve . "approve"))
                     ('question '(romacs-agent-board-approve . "answer")))
-                  (pcase kind
-                    ('nil nil)
-                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "unfold" "fold")))
-                    ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "fewer" "show")))
-                    (_ '(romacs-agent-board-open . "open")))
-                  (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
+                  (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "worker"))
+                  (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
                   (when romacs-agent-board--has-finished
                     '(romacs-agent-board-settle-finished . "settle finished"))
@@ -495,12 +523,20 @@ after it."
 (defun romacs-agent-board--footer-string (width row)
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
 it, and what the thread runs on."
-  (let* ((right (if (eq (plist-get row :kind) 'thread)
-                    (romacs-truncate (propertize (romacs-agent-board-details row) 'face 'romacs-popup-also) (/ width 2))
-                  (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
+  (let* ((specs (romacs-agent-board--footer-specs row))
+         (right (pcase (plist-get row :kind)
+                  ('thread (romacs-truncate (propertize (romacs-agent-board-details row) 'face 'romacs-popup-also) (/ width 2)))
+                  ;; No row to walk on from: the way out.
+                  ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
+                  (_ "")))
          (limit (max 8 (- width (string-width right) 3)))
-         (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
-    (romacs-agent-board--align-right (concat " " left) right width)))
+         (hints (lambda (specs room) (romacs-key-hints specs 'romacs-popup-also room "  ")))
+         (left (if (not (memq (plist-get row :kind) '(section fold))) (funcall hints specs limit)
+                 ;; None to settle: the place stays empty, the rest where it is.
+                 (let ((first (concat (funcall hints (list (car specs)) limit) "  "
+                                      (make-string (+ 2 (string-width (funcall hints '((romacs-agent-board-settle . "settle")) nil))) ?\s))))
+                   (concat first (funcall hints (cdr specs) (max 0 (- limit (string-width first)))))))))
+    (romacs-agent-board--band (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."
@@ -567,14 +603,14 @@ it, and what the thread runs on."
               romacs-list-selection-box #'romacs-agent-board--selected-box
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
-              romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-board--empty
               romacs-list-empty-mark 'romacs-agent-board-mark
-              romacs-list-banner 'rule
+              romacs-list-stop-function #'romacs-agent-board--stop-p
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
+  (add-hook 'post-command-hook #'romacs-agent-board--show-whole nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)

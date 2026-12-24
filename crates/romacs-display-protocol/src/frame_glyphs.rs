@@ -4,6 +4,7 @@
 use crate::face::FrameFaceMap;
 use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
+use std::sync::Arc;
 
 pub use crate::cursor::CursorStyle;
 mod blocks;
@@ -53,7 +54,8 @@ pub struct FrameGlyphBuffer {
     /// The producer's identity for this frame's glyphs: two buffers with
     /// the same nonzero identity carry the same glyphs, faces and fonts,
     /// so one paints as the other but for their cursors and opacity. Zero
-    /// promises nothing.
+    /// promises nothing. Layout counts them up from one; the upper half
+    /// names layouts the render thread took covered text out of.
     pub layout_identity: u64,
 
     /// All glyphs to render this frame, row by row, shared by its copies
@@ -78,8 +80,9 @@ pub struct FrameGlyphBuffer {
 
     /// Rounded backgrounds behind chrome rows' text (`RoundedFill`).
     pub rounded_fills: Vec<RoundedFill>,
-    /// Boxes behind the windows' own text, outer ones before inner.
-    pub blocks: Vec<TextBlock>,
+    /// Boxes behind the windows' own text, outer ones before inner: shared,
+    /// so a frame drawn again shows them unchanged by their place alone.
+    pub blocks: Arc<Vec<TextBlock>>,
 
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
@@ -182,7 +185,7 @@ impl FrameGlyphBuffer {
             && background_alpha.to_bits() == other.background_alpha.to_bits()
             && *panes == other.panes
             && *rounded_fills == other.rounded_fills
-            && *blocks == other.blocks
+            && (Arc::ptr_eq(blocks, &other.blocks) || *blocks == other.blocks)
             && *fringe_bitmaps == other.fringe_bitmaps
             && *font_catalog_generation == other.font_catalog_generation
     }
@@ -202,6 +205,12 @@ impl FrameGlyphBuffer {
     /// Keep the glyphs KEEP says, in order, copying only the rows one goes from.
     pub fn retain_glyphs(&mut self, keep: impl FnMut(&FrameGlyph) -> bool) {
         self.rows.retain(keep);
+    }
+
+    /// Blank the glyphs INSIDE says for what is drawn over them: each keeps
+    /// its face and shows no text and no film.
+    pub fn blank_glyphs(&mut self, inside: impl Fn(&FrameGlyph) -> bool) {
+        self.rows.blank_rows(|_| true, inside);
     }
 
     /// Change every glyph with CHANGE, copying only the rows it changes.
