@@ -281,6 +281,28 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_line_number_measurement_does_not_report_stale_reuse() {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+        vm.set_layout_host(Some(Box::new(CancellableHost)));
+        vm.display_apply_layout(&[]).unwrap();
+        vm.eval_source(r#"(progn
+            (setq romacs-display-check t display-line-numbers 'relative)
+            (insert "one\ntwo\nthree\nfour\n")
+            (goto-char 9))"#).unwrap();
+        let first = vm.frame_snapshot(800, 280).unwrap();
+        let numbers = &first.windows[0].snapshot.line_numbers;
+        assert!(numbers.is_some());
+        let stopped = romacs_layout_input::cancel::with_probe(|| true, || vm.frame_snapshot(800, 280));
+        assert_eq!(stopped.unwrap_err(), romacs_layout_input::cancel::STOPPED);
+        assert!(count(&mut vm, "windows-reused") > 0);
+        let retry = vm.frame_snapshot(800, 280).unwrap();
+        assert_eq!(&retry.windows[0].snapshot.line_numbers, numbers);
+        assert_eq!(count(&mut vm, "check-mismatches"), 0);
+        assert!(vm.take_display_diagnostics().is_empty());
+    }
+
+    #[test]
     fn cancelled_layout_during_reuse_check_stops_without_stale_mismatch() {
         let mut vm = glyphless_vm();
         let first = romacs_layout_input::cancel::with_probe(|| false, || vm.frame_snapshot(800, 280)).unwrap();
