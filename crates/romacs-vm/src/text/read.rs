@@ -504,7 +504,7 @@ impl TextBody {
         Ok(self.store.props_ref_at(at.0).and_then(|(s, _)| s.get(sk)).map(|p| match &p.value {
             StoreVal::Nil => Value::NIL,
             StoreVal::Int(n) => Value::fixnum(*n).unwrap(),
-            _ => unreachable!("Text::property test helper only stores immediates"),
+            StoreVal::Handle(_) => unreachable!("Text::property test helper only stores immediates"),
         }))
     }
     #[cfg(test)]

@@ -19,6 +19,7 @@
 (require 'message)
 (require 'romacs-key-hint)
 (require 'romacs-mail)
+(require 'romacs-mail-address)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
 
@@ -382,7 +383,11 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   :lighter nil
   :keymap romacs-mail-compose-minor-mode-map
   (if romacs-mail-compose-minor-mode
-      (add-hook 'window-size-change-functions #'romacs-mail-send--decorate-separator nil t)
+      (progn
+        ;; Before Message's own, which has no people to offer and lets nothing after it try.
+        (add-hook 'completion-at-point-functions #'romacs-mail-address-at-point -10 t)
+        (add-hook 'window-size-change-functions #'romacs-mail-send--decorate-separator nil t))
+    (remove-hook 'completion-at-point-functions #'romacs-mail-address-at-point t)
     (remove-hook 'window-size-change-functions #'romacs-mail-send--decorate-separator t)))
 
 (with-eval-after-load 'flyspell
