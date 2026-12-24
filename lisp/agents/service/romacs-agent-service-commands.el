@@ -467,17 +467,30 @@ and its approval event, or nil."
     found))
 
 (defun romacs-agent-service--chosen (event answers)
-  "Recover the chosen labels and free text for EVENT from wire ANSWERS."
-  (cl-loop for (text . props) in (plist-get event :questions) for q from 1
-           for given = (and (hash-table-p answers) (gethash (format "q%d" q) answers))
-           when (hash-table-p given)
-           collect (cons text
-                         (append (cl-loop for option across (or (gethash "options" given) [])
-                                          for index = (and (stringp option) (string-prefix-p "o" option)
-                                                           (string-to-number (substring option 1)))
-                                          for label = (and index (> index 0) (nth (1- index) (plist-get props :options)))
-                                          when label collect label)
-                                 (let ((free (gethash "text" given))) (and (stringp free) (list free)))))))
+  "Decode wire ANSWERS for EVENT or refuse them before claiming the request."
+  (when-let* ((questions (plist-get event :questions)))
+    (unless (and (hash-table-p answers) (= (length questions) (hash-table-count answers)))
+      (user-error "Answer each question"))
+    (cl-loop for (text . props) in questions for q from 1
+             for given = (gethash (format "q%d" q) answers)
+             for options = (and (hash-table-p given) (gethash "options" given []))
+             for free = (and (hash-table-p given) (gethash "text" given :null))
+             for labels = (make-hash-table :test #'equal)
+             do (unless (and (vectorp options)
+                             (or (eq free :null)
+                                 (and (not (plist-get props :no-other)) (stringp free) (not (string-blank-p free))))
+                             (let ((n (+ (length options) (if (stringp free) 1 0))))
+                               (if (plist-get props :multi) (> n 0) (= n 1))))
+                  (user-error "Invalid answer to q%d" q))
+             do (cl-loop for label in (plist-get props :options) for i from 1
+                         do (puthash (format "o%d" i) label labels))
+             collect (cons text
+                           (append (cl-loop for id across options
+                                            for label = (gethash id labels)
+                                            unless label do (user-error "Unknown or repeated option for q%d" q)
+                                            do (remhash id labels)
+                                            collect label)
+                                   (and (stringp free) (list free)))))))
 
 (defun romacs-agent-service--answer-request (rpc params)
   "`agents/answer': session ID's request HANDLE answered: DECISION allow
