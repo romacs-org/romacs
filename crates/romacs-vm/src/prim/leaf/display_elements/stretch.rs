@@ -106,8 +106,8 @@ impl Source<'_, '_> {
         let Some(lines) = self.leaf.number_value(height).filter(|n| n.is_finite() && *n >= 0.0) else {
             return StretchWidth::Width { width, zero_ok };
         };
-        let height = px::extent64(lines * f64::from(self.leaf.vm.window_state.line));
-        let ascent = self.tree_get(plist, ":ascent").integer_value().filter(|n| (1..=100).contains(n));
+        let height = px::extent64(lines * f64::from(self.leaf.vm.window_state.line)).max(1);
+        let ascent = self.tree_get(plist, ":ascent").integer_value().filter(|n| (0..=100).contains(n));
         StretchWidth::Sized { width, height, ascent: ascent.and_then(|n| u8::try_from(n).ok()) }
     }
 

@@ -68,6 +68,14 @@ struct Ink {
     cluster_rise: (f32, f32),
 }
 
+impl Ink {
+    fn mark_stretch(&mut self, mark: usize, item: &Character<'_>) {
+        if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) {
+            self.images.push((mark, item.ascent));
+        }
+    }
+}
+
 #[derive(Default)]
 struct Cursor {
     rect: Option<CursorRect>,
@@ -485,10 +493,8 @@ impl Walk<'_> {
             Shown::Tab | Shown::Stretch(_) => {
                 let tab = matches!(item.shown, Shown::Tab);
                 if visible && (tab || width > 0.0) {
+                    self.ink.mark_stretch(mark, item);
                     self.stretch(frame, item, width);
-                    if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) {
-                        self.ink.images.push((mark, item.ascent));
-                    }
                 }
                 // A stretch cursor is no wider than a column.
                 let cell = self.chrome.metrics[0].2;

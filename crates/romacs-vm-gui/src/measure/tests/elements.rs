@@ -172,8 +172,8 @@ fn publication_reaches_what_the_rows_show() {
 /// The approximations stay within what the window shows: a measure
 /// ending before it starts is empty, a vertically scrolled window's end
 /// answers, a position rows below the text area is not visible, the
-/// recorded end stays within the text, a refusal counts the queried
-/// buffer's mode, and a unibyte buffer measures by its lines.
+/// recorded end stays within the text, and a unibyte buffer measures
+/// by its lines.
 #[test]
 fn approximations_stay_within_what_the_window_shows() {
     let mut h = hosted();
@@ -233,6 +233,17 @@ fn a_fractional_stretch_and_its_neighbors_survive_an_unsupported_width() {
     let short = (5 * column, line / 4);
     assert_eq!(sizes, [(19 * column, line), short, (column, line), short]);
     assert!(stretches[3].2 - paint.rows[1].y < stretches[1].2 - paint.rows[0].y, "100% ascent raises the space");
+}
+
+#[test]
+fn a_tall_space_below_the_baseline_moves_the_next_row() {
+    let mut h = hosted();
+    h.eval(r#"(progn (insert "a" (propertize " " 'display '(space :width 5 :height 2 :ascent 0)) "\nz") (goto-char 1))"#);
+    let paint = h.paint();
+    let height = px::truncate(paint.rows[0].height);
+    assert!(height > 2 * h.eval("(frame-char-height)").parse::<i64>().unwrap());
+    assert_eq!(h.eval("(cdr (window-text-pixel-size nil 1 3))"), height.to_string());
+    assert_eq!(h.eval("(cdr (nth 2 (posn-at-point 4)))"), height.to_string());
 }
 
 /// Composed text (a `composition` property, in the buffer or in a
