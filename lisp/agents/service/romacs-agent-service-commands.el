@@ -466,31 +466,40 @@ and its approval event, or nil."
              (romacs-agent-service--requests session))
     found))
 
+(defun romacs-agent-service--choice (id props given)
+  "Validate GIVEN for question ID with PROPS and return the chosen labels."
+  (let ((options (and (hash-table-p given) (gethash "options" given [])))
+        (free (and (hash-table-p given) (gethash "text" given :null)))
+        (labels (make-hash-table :test #'equal)))
+    (unless (and (vectorp options)
+                 (or (eq free :null)
+                     (and (not (plist-get props :no-other)) (stringp free) (not (string-blank-p free))))
+                 (let ((n (+ (length options) (if (stringp free) 1 0))))
+                   (if (plist-get props :multi) (> n 0) (= n 1))))
+      (user-error "Invalid answer to %s" id))
+    (cl-loop for label in (plist-get props :options) for i from 1
+             do (puthash (format "o%d" i) label labels))
+    (append (cl-loop for option across options
+                     for label = (gethash option labels)
+                     unless label do (user-error "Unknown or repeated option for %s" id)
+                     do (remhash option labels)
+                     collect label)
+            (and (stringp free) (list free)))))
+
 (defun romacs-agent-service--chosen (event answers)
   "Decode wire ANSWERS for EVENT or refuse them before claiming the request."
   (when-let* ((questions (plist-get event :questions)))
-    (unless (and (hash-table-p answers) (= (length questions) (hash-table-count answers)))
-      (user-error "Answer each question"))
-    (cl-loop for (text . props) in questions for q from 1
-             for given = (gethash (format "q%d" q) answers)
-             for options = (and (hash-table-p given) (gethash "options" given []))
-             for free = (and (hash-table-p given) (gethash "text" given :null))
-             for labels = (make-hash-table :test #'equal)
-             do (unless (and (vectorp options)
-                             (or (eq free :null)
-                                 (and (not (plist-get props :no-other)) (stringp free) (not (string-blank-p free))))
-                             (let ((n (+ (length options) (if (stringp free) 1 0))))
-                               (if (plist-get props :multi) (> n 0) (= n 1))))
-                  (user-error "Invalid answer to q%d" q))
-             do (cl-loop for label in (plist-get props :options) for i from 1
-                         do (puthash (format "o%d" i) label labels))
-             collect (cons text
-                           (append (cl-loop for id across options
-                                            for label = (gethash id labels)
-                                            unless label do (user-error "Unknown or repeated option for q%d" q)
-                                            do (remhash id labels)
-                                            collect label)
-                                   (and (stringp free) (list free)))))))
+    ;; Agy sends an empty form as a cancellation.
+    (unless (and (hash-table-p answers) (> (hash-table-count answers) 0))
+      (user-error "Supply an answer"))
+    (let ((chosen (cl-loop for (text . props) in questions for q from 1
+                           for id = (format "q%d" q)
+                           for given = (gethash id answers :missing)
+                           unless (and (eq given :missing) (plist-get props :optional))
+                           collect (cons text (romacs-agent-service--choice id props given)))))
+      (unless (= (length chosen) (hash-table-count answers))
+        (user-error "Unknown question"))
+      chosen)))
 
 (defun romacs-agent-service--answer-request (rpc params)
   "`agents/answer': session ID's request HANDLE answered: DECISION allow

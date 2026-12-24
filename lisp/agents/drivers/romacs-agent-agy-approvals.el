@@ -127,13 +127,16 @@
 
 (defun romacs-agent--agy-elicitation-questions (params)
   "Build Romacs `:questions' list from `elicitation/create' PARAMS, or nil."
-  (when-let* ((fields (romacs-agent--agy-elicitation-fields params)))
-    (mapcar (lambda (f)
-              (list (plist-get f :question)
-                    :header (plist-get f :header)
-                    :options (plist-get f :options)
-                    :multi (plist-get f :multi)))
-            fields)))
+  (when-let* ((fields (romacs-agent--agy-elicitation-fields params))
+              (schema (gethash "requestedSchema" params)))
+    (let ((required (gethash "required" schema [])))
+      (mapcar (lambda (f)
+                (list (plist-get f :question)
+                      :optional (and (vectorp required) (not (cl-find (plist-get f :id) required :test #'equal)))
+                      :header (plist-get f :header)
+                      :options (plist-get f :options)
+                      :multi (plist-get f :multi)))
+              fields))))
 
 (defun romacs-agent--agy-split-multi-answer (answer values &optional chosen)
   "Split CHOSEN labels or legacy comma-joined ANSWER into (SELECTED . EXTRA).
