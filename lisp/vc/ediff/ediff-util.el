@@ -772,10 +772,7 @@ buffers."
 	   (frame-live-p ediff-control-frame)
 	   (not ediff-use-long-help-message)
 	   (not (ediff-frame-iconified-p ediff-control-frame)))
-      (if (fboundp 'select-frame-set-input-focus)
-	  (select-frame-set-input-focus ediff-control-frame)
-	(raise-frame ediff-control-frame)
-	(select-frame ediff-control-frame)))
+      (select-frame-set-input-focus ediff-control-frame))
 
   ;; Redisplay whatever buffers are showing, if there is a selected difference
   (let ((control-frame ediff-control-frame)
@@ -1125,18 +1122,16 @@ of the current buffer."
 (defun ediff-file-checked-out-p (file)
   (or (not (featurep 'vc-hooks))
       (and (vc-backend file)
-	   (if (fboundp 'vc-state)
-	       (or (memq (vc-state file) '(edited needs-merge))
-		   (stringp (vc-state file)))))))
+	   (or (memq (vc-state file) '(edited needs-merge))
+	       (stringp (vc-state file))))))
 
 (defun ediff-file-checked-in-p (file)
   (and (featurep 'vc-hooks)
        ;; Only RCS and SCCS files are considered checked in
        (memq (vc-backend file) '(RCS SCCS))
-       (if (fboundp 'vc-state)
-	   (and
-	    (not (memq (vc-state file) '(edited needs-merge)))
-	    (not (stringp (vc-state file)))))))
+       (and
+	(not (memq (vc-state file) '(edited needs-merge)))
+	(not (stringp (vc-state file))))))
 
 (defun ediff-file-compressed-p (file)
   (require 'jka-compr)

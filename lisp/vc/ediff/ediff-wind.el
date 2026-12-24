@@ -163,12 +163,8 @@ In this case, Ediff will use those frames to display these buffers."
    ;; this blocks queries from  window manager as to where to put
    ;; ediff's control frame. we put the frame outside the display,
    ;; so the initial frame won't jump all over the screen
-   (cons 'top  (if (fboundp 'display-pixel-height)
-		   (1+ (display-pixel-height))
-		 3000))
-   (cons 'left (if (fboundp 'display-pixel-width)
-		   (1+ (display-pixel-width))
-		 3000))
+   (cons 'top  (1+ (display-pixel-height)))
+   (cons 'left (1+ (display-pixel-width)))
    )
   "Frame parameters for displaying Ediff Control Panel.
 Used internally---not a user option.")
@@ -1096,8 +1092,6 @@ Saves the old frame parameters in `ediff-wide-display-orig-parameters'.
 The frame to be resized is kept in `ediff-wide-display-frame'.
 This function modifies only the left margin and the width of the display.
 It assumes that it is called from within the control buffer."
-  (if (not (fboundp 'display-pixel-width))
-      (user-error "Can't determine display width"))
   (let* ((frame-A (window-frame ediff-window-A))
 	 (frame-A-params (frame-parameters frame-A))
 	 (cw (frame-char-width frame-A))
