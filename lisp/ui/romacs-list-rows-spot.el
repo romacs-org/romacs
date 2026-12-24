@@ -15,6 +15,14 @@
 
 (require 'cl-lib)
 (require 'romacs-list)
+(require 'romacs-list-rows-print)
+(require 'romacs-rows)
+
+;; The stretch, and what waits for rows in it (romacs-list-rows.el).
+(defvar romacs-list-rows-limit)
+(defvar romacs-list-rows--ends)
+(defvar romacs-list-rows--spots)
+(defvar romacs-list-rows--asked)
 
 ;;; The head and the foot
 
@@ -116,6 +124,69 @@ POSITION; return where."
 (defun romacs-list-rows--bol (window)
   "Beginning of WINDOW's current row in this buffer."
   (save-excursion (goto-char (window-point window)) (pos-bol)))
+
+;;; Where point, the windows and the mark are
+
+(defun romacs-list-rows--spot (&optional window)
+  "Where point is, or WINDOW's: (ID KEY LINE COLUMN), its row, how many lines
+of the window are above it and its column; nil on no row.  With no KEY, as
+some sources give none, it is found as rows come."
+  (save-excursion
+    (when window (goto-char (window-point window)))
+    (when-let* ((ends romacs-list-rows--ends)
+                (row (get-text-property (pos-bol) 'romacs-list-row)))
+      (let ((key (romacs-list-rows--key row)) (start (and window (window-start window))))
+        (list (get-text-property (pos-bol) 'romacs-list-id) key
+              (if (and start (<= start (point))) (min (window-body-height window) (count-lines start (pos-bol))) 0)
+              (current-column))))))
+
+(defun romacs-list-rows-spot ()
+  "The row at point as plain data, for `romacs-list-rows-show' to find it
+again in another session, or nil."
+  (romacs-list-rows--spot (get-buffer-window nil t)))
+
+(defun romacs-list-rows--key (row)
+  "The KEY of ROW, point's, where the source gives one for any row."
+  (when-let* ((key (romacs-rows-source-key romacs-list-rows--source)))
+    (funcall key row (cdr (plist-get romacs-list-rows--ends :first)) (count-lines (romacs-list-rows--from) (pos-bol)))))
+
+(defun romacs-list-rows--points ()
+  "Where each window and the mark are: each (WHERE . POSITION)."
+  `(,@(when (mark t) `((mark . ,(mark t))))
+    ,@(mapcar (lambda (window) (cons window (window-point window))) (romacs-list-windows (current-buffer)))))
+
+(defun romacs-list-rows--moves ()
+  "What has moved since the list was asked for, on a row: each (WHERE . SPOT)."
+  (let ((asked romacs-list-rows--asked))
+    (seq-filter #'cdr
+                (mapcar (pcase-lambda (`(,where . ,position))
+                          (cons where (and (not (eql position (cdr (assq where asked))))
+                                           (if (eq where 'mark) (save-excursion (goto-char position) (romacs-list-rows--spot))
+                                             (romacs-list-rows--spot where)))))
+                        (and asked (romacs-list-rows--points))))))
+
+(defun romacs-list-rows--window-spots ()
+  "Every window's spot, the selected one's first (or the earliest when all
+windows fit inside `romacs-list-rows-limit'), and the mark's."
+  (let* ((windows (romacs-list-windows (current-buffer)))
+         (windows (if (memq (selected-window) windows) (cons (selected-window) (delq (selected-window) windows)) windows))
+         (waiting (seq-filter (lambda (spot) (romacs-list-rows--here-p (car spot))) romacs-list-rows--spots))
+         (sorted (and (cdr windows) (not waiting)
+                      (sort (copy-sequence windows) (lambda (a b) (< (romacs-list-rows--bol a) (romacs-list-rows--bol b))))))
+         (windows (if (and sorted (< (count-lines (romacs-list-rows--bol (car sorted))
+                                                  (romacs-list-rows--bol (car (last sorted))))
+                                     romacs-list-rows-limit)) sorted windows)))
+    (seq-filter #'cdr
+                `(,@(if windows (mapcar (lambda (w) (cons w (or (cdr (assq w waiting)) (romacs-list-rows--spot w)))) windows)
+                      (list (cons nil (romacs-list-rows--spot))))
+                  ,@(when (and (mark t) (not (seq-some (lambda (spot) (markerp (car spot))) waiting)))
+                      (list (cons 'mark (save-excursion (goto-char (mark t)) (romacs-list-rows--spot)))))
+                  ,@(seq-remove (lambda (spot) (memq (car spot) windows)) waiting)))))
+
+(defun romacs-list-rows-spots ()
+  "Where each window showing the list is, for `romacs-list-rows-show' to put
+them back once other rows have shown."
+  (cons :windows (romacs-list-rows--window-spots)))
 
 (provide 'romacs-list-rows-spot)
 ;;; romacs-list-rows-spot.el ends here
