@@ -261,7 +261,8 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
          (library-database (expand-file-name "of/library.sqlite" folder)))
     (unwind-protect
         (progn
-          (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)))
+          (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
+                          (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
           (should-error (library-follow "0123456789ab::page=1") :type 'user-error)
           (should-not (directory-files folder nil "of"))

@@ -27,7 +27,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   one at its path is the same item, replaced.
 - A move is told only when one item gone and one new have the same digest.
 - A source that signals, or whose folder is not there, loses no item.
-- A lookup makes no database: read by `library--select`. A write makes it.
+- A lookup makes no database: read by `library--select`. A write makes it, and so
+  does `library-rows`, whose source needs one.
 - A page of rows looks at one stretch of the items for each `library--budget`, so
   it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
