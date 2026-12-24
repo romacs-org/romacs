@@ -64,17 +64,17 @@
                        "title" "task" "titleAuto" :false "harnessSession" "native" "argv" []
                        "options" (romacs-mcp--object "parent" parent))))
 
-(defun romacs-agent-dead-host-tests--start (harness dir id shell)
+(defun romacs-agent-dead-host-tests--start (harness dir id shell &optional journal)
   "Start the host of session ID in DIR, its HARNESS the command SHELL."
   (let ((host (romacs-agent--found-program "romacs-agent-host")) (socket (romacs-agent--host-socket id)))
     (unless host (ert-skip "no agent host"))
     (make-directory (file-name-directory socket) t)
     (prog1 (apply #'start-process "romacs-dead-host" nil host "--dir" dir "--socket" socket
                   "--note" (format "{\"type\":\"run\",\"harness\":\"%s\",\"provider\":\"%s\"}" harness harness)
-                  (append (unless (eq harness 'agy) '("--ring")) (list "--" "/bin/sh" "-c" shell)))
+                  (append (unless (or journal (eq harness 'agy)) '("--ring")) (list "--" "/bin/sh" "-c" shell)))
       (romacs-agent-dead-host-tests--wait "host" (lambda () (file-exists-p socket))))))
 
-(defun romacs-agent-dead-host-tests--with (harness shell fn)
+(defun romacs-agent-dead-host-tests--with (harness shell fn &optional journal)
   "Call FN with a run of HARNESS whose process is SHELL, attached, its
 wakes and events kept."
   (let* ((root (make-temp-file "romacs-dead-host-" t)) (runtime (romacs-test-socket-directory "dead"))
@@ -107,7 +107,7 @@ wakes and events kept."
                  (push text (romacs-agent-dead-host-tests--wakes run)) (funcall delivered) nil)))
       (unwind-protect
           (progn
-            (setf (romacs-agent-dead-host-tests--host run) (romacs-agent-dead-host-tests--start harness dir id shell))
+            (setf (romacs-agent-dead-host-tests--host run) (romacs-agent-dead-host-tests--start harness dir id shell journal))
             (romacs-agent-dead-host-tests--load run)
             (romacs-agent-dead-host-tests--wait
              "attachment" (lambda () (romacs-agent-caught-up (romacs-agent-dead-host-tests--session run))))
@@ -144,6 +144,52 @@ wakes and events kept."
   "How many turn ends RUN's parent was told: a wake can say several."
   (cl-loop for text in (romacs-agent-dead-host-tests--wakes run)
            sum (cl-count-if (lambda (line) (string-prefix-p "Delegated task " line)) (split-string text "\n"))))
+
+(defun romacs-agent-dead-host-tests--cut-exit (run harness)
+  "Refuse a second attachment to RUN, then lose HARNESS's exit record."
+  (romacs-agent-dead-host-tests--prompt run harness)
+  (let* ((romacs-agent--reattach-delays '(1))
+         (first (romacs-agent-dead-host-tests--session run))
+         (conn (romacs-agent-connection first))
+         (dir (romacs-agent-dir first))
+         (file (expand-file-name "journal.jsonl" dir)))
+    (romacs-agent-mark (romacs-agent-id first) 'owed t)
+    (set-process-filter conn #'ignore)
+    (set-process-sentinel conn #'ignore)
+    (romacs-agent--unpublish first)
+    (unwind-protect
+        (let ((child (romacs-agent-dead-host-tests--load run)))
+          (romacs-agent-dead-host-tests--wait "refusal" (lambda () (not (romacs-agent-connection child))))
+          (should (romacs-agent--partial-ends-p child))
+          (process-send-string conn (concat (json-serialize
+                                             (romacs-mcp--object "write" (cdr (assq harness romacs-agent-dead-host-tests--prompts))))
+                                            "\n"))
+          (romacs-agent-dead-host-tests--wait
+           "exit" (lambda () (not (process-live-p (romacs-agent-dead-host-tests--host run)))))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (goto-char (point-max))
+            (forward-line -1)
+            (should (looking-at "{\"exit\""))
+            (delete-region (+ 10 (point)) (point-max))
+            (write-region nil nil file nil 'silent))
+          (romacs-agent-dead-host-tests--settle)
+          (should-not (romacs-agent--partial-ends-p child))
+          (should (equal (romacs-agent-reply child) "all done"))
+          (should (= (romacs-agent-dead-host-tests--told run) 1))
+          (should-not (romacs-agent--owed-p child)))
+      (when (process-live-p conn) (delete-process conn)))))
+
+(ert-deftest romacs-agent-dead-host-refused-attachment-cut-exit ()
+  (dolist (harness '(claude codex))
+    (ert-info ((symbol-name harness))
+      (romacs-agent-dead-host-tests--with
+       harness
+       (format "while read -r line; do case \"$line\" in *go*) break;; esac; done; read -r again; %s echo '%s'"
+               (if (eq harness 'claude) ""
+                 "echo '{\"method\":\"item/completed\",\"params\":{\"threadId\":\"native\",\"turnId\":\"t1\",\"item\":{\"type\":\"agentMessage\",\"id\":\"m\",\"phase\":\"final_answer\",\"text\":\"all done\"}}}';")
+               (cdr (assq harness romacs-agent-dead-host-tests--done)))
+       (lambda (run) (romacs-agent-dead-host-tests--cut-exit run harness)) t))))
 
 (defun romacs-agent-dead-host-tests--exits (run)
   "How many exits RUN's session told."
