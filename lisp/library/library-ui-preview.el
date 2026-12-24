@@ -84,6 +84,8 @@ the notes' titles.")
          (let ((titles (and titles (library-ui-preview--named titles (max 8 room)))))
            (string-join (delq nil (list notes titles cards)) "  ")))))
 
+(defconst library-ui-preview-whole 7 "The lines a card tells of an item on, when WHOLE.")
+
 (defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
 last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
@@ -144,13 +146,22 @@ to say as well what there is not, so that every item takes as many lines."
               (top (posn-at-point at window)))
     (cons at (cdr (posn-x-y top)))))
 
+(defun library-ui-preview--top (window lines)
+  "The pixel of WINDOW's text that a layer of a card of LINES starts at."
+  (- (window-body-height window t) library-ui-preview--air
+     ;; A line over the card, for the box's edge and a gap.
+     (* (1+ lines) (frame-char-height (window-frame window)))))
+
+(defun library-ui-preview-fits-p (window)
+  "Whether the layer leaves WINDOW a whole row, the one at point, to show."
+  (>= (library-ui-preview--top window library-ui-preview-whole)
+      (window-default-line-height window)))
+
 (defun library-ui-preview--room (window lines)
   "The first row the layer of a card of LINES covers in WINDOW.
 It is as `library-ui-preview--row' has it, the lowest that leaves the card
 its place."
-  (let* ((y (max 0 (- (window-body-height window t) library-ui-preview--air
-                      ;; A line over the card, for the box's edge and a gap.
-                      (* (1+ lines) (frame-char-height (window-frame window))))))
+  (let* ((y (max 0 (library-ui-preview--top window lines)))
          (row (library-ui-preview--row window y)))
     ;; Where the text has ended there is no row to keep whole.
     (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
@@ -167,15 +178,18 @@ whether something had to move."
            (let ((lines (1+ (count-lines from (pos-bol)))))
              (if (and (symbolp this-command) (get this-command 'scroll-command))
                  (forward-line (- lines))
-               (set-window-start window (save-excursion (goto-char (window-start))
-                                                        (forward-line lines)
-                                                        (point)))))
+               ;; The row at point is one to show.
+               (set-window-start window (min (pos-bol)
+                                             (save-excursion (goto-char (window-start))
+                                                             (forward-line lines)
+                                                             (point))))))
            t))))
 
 (defun library-ui-preview-keep-clear (window)
   "Have this screen's layer, if it has one, cover no part of the row at
 WINDOW's point and of no other row a part, as they are displayed now."
   (when-let* ((layer library-ui-preview--layer) ((buffer-live-p layer))
+              ((library-ui-preview-fits-p window))
               (lines (buffer-local-value 'library-ui-preview--lines layer))
               (room (library-ui-preview--room window lines)))
     (when (library-ui-preview--uncover window (car room))

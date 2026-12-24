@@ -526,7 +526,7 @@ Idle timers run in no batch session by themselves."
                           '(:title "Linked" :id "linked" :type book)))
         (let ((lines (library-ui-preview-lines item width '((library-ui-cite . "cite")) t)))
           (should (equal (cons (plist-get item :title) (length lines))
-                         (cons (plist-get item :title) 7)))
+                         (cons (plist-get item :title) library-ui-preview-whole)))
           (should-not (string-search "\n" (string-join lines)))
           (dolist (line (cdr lines)) (should (<= (string-width line) width))))))
     (should (equal (substring-no-properties

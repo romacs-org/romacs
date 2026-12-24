@@ -163,9 +163,10 @@ selected item, `few' under a few results alone, or nil."
 (defun library-ui--id ()
   "The id of the item selected, or an error."
   (or (plist-get (library-ui--item) :id)
-      (user-error (cond ((eq romacs-list-pending t) "Still searching: no item is selected yet")
-                        ((romacs-list-pending-p) "Still looking for this window's item: none is selected yet")
-                        ("No item selected")))))
+      (user-error
+       (cond ((eq romacs-list-pending t) "Still searching: no item is selected yet")
+             ((romacs-list-pending-p) "Still looking for this window's item: none is selected yet")
+             ("No item selected")))))
 
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."
@@ -184,7 +185,8 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
          (height (and window (floor (window-body-height window) (library-ui-scale))))
          (few (and (library-ui--results-p) (cdr held)
                    (<= (car held) library-ui-inline-preview-max)))
-         (told (and item (list item few (car held) (library-ui-width) height))))
+         (fits (and window (display-graphic-p) (library-ui-preview-fits-p window)))
+         (told (and item (list item few (car held) (library-ui-width) height fits))))
     ;; Moving over what it tells already costs no more than this.
     (unless (and told (equal told library-ui--told))
       (setq library-ui--told told)
@@ -192,7 +194,7 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
              (under (and few (library-ui--lines item (library-ui-width))))
              (under (and under (or (null height) (<= (+ 7 (car held) (length under)) height))
                          under))
-             (over (and item asked window (not under) (display-graphic-p)
+             (over (and item asked fits (not under)
                         ;; Its text is the frame's size, whatever the screen's.
                         (library-ui--lines item (window-body-width window) t))))
         (romacs-list-rows-frame
@@ -336,7 +338,10 @@ in the Library since."
   (interactive nil library-ui-mode)
   (setf (library-ui--screen-preview library-ui--now) (not library-ui--telling))
   (setq library-ui--told nil)
-  (library-ui--sync))
+  (library-ui--sync)
+  (when (and (eq (library-ui--screen-preview library-ui--now) t)
+             (not library-ui--telling) (library-ui--item))
+    (message "The window is too low for the preview")))
 
 (defun library-ui-cite (id)
   "Copy a link to the item ID, the one selected."
