@@ -76,8 +76,9 @@ impl Motion {
 /// those in time after which they ask for all again.
 const LATE_FRAMES: u32 = 4;
 const TIMELY_FRAMES: u32 = 60;
-/// The longest wait, in ticks at `LOOP_RATE`, that is made of a shorter one.
-const LONGEST_SLOW: u64 = 4;
+/// The longest wait, in ticks at `LOOP_RATE`, that is made of a shorter one:
+/// two pictures of a film that holds each 99 ms.
+const LONGEST_SLOW: u64 = 6;
 
 /// How often loops draw: as asked, or half as often.
 #[derive(Debug, Default)]

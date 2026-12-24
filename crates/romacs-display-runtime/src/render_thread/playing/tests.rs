@@ -142,8 +142,9 @@ fn films_held_still_ask_for_nothing_and_go_on_at_once() {
 /// ends. A late frame or two change nothing.
 #[test]
 fn loops_ask_for_half_the_frames_where_frames_come_late() {
-    for hz in [60, 75, 120, 165] {
-        let mut window = Window::new(hz, &[&[66; 16]]);
+    let films: [&[u64]; 2] = [&[66; 16], &[99; 20]];
+    for (hz, film) in [60, 75, 120, 165].into_iter().flat_map(|hz| films.map(|film| (hz, film))) {
+        let mut window = Window::new(hz, &[film]);
         let (grid, _) = window.coordinator.grid_at(ID, FrameTick { frame_time: window.now, estimated_interval: SECOND }, window.hz);
         let tick = grid.start(1);
         let mut rates = vec![];
@@ -156,7 +157,7 @@ fn loops_ask_for_half_the_frames_where_frames_come_late() {
             rates.push(frames.len());
         }
         let halved = rates[1] * 2;
-        assert!(rates[0] == rates[2] && (rates[0] * 9 / 10..=rates[0] + 2).contains(&halved), "{hz} Hz: {rates:?}");
+        assert!(rates[0] == rates[2] && (rates[0] * 9 / 10..=rates[0] + 2).contains(&halved), "{hz} Hz, {} ms: {rates:?}", film[0]);
     }
     let run = |beside, holds: &[&[u64]], late_for: u32| {
         let mut window = Window::new(60, holds);
