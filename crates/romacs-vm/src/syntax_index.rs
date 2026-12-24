@@ -346,7 +346,7 @@ pub(crate) struct SyntaxIndex {
     /// Where values that generation does not count may be.
     #[snapshot(fresh)]
     pub(crate) unwatched: Unwatched,
-    /// Whether any value watched was no cons, so may be a syntax table: only
+    /// Whether any value watched was an object, so may be a syntax table: only
     /// then does a write to some char-table reach the text's syntax.
     #[snapshot(fresh)]
     pub(crate) names_tables: bool,
