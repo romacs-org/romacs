@@ -24,6 +24,7 @@ saying how many it holds.  A filtered list may go past it by a slice."
   :type 'natnum
   :group 'romacs-list)
 
+(defvar-local romacs-list-rows--view nil "What it shows of them, as `romacs-rows-ask' takes it.")
 (defvar-local romacs-list-rows--ends nil
   "The stretch, a plist: :first and :last, (ID . KEY) of its first and last
 row, :less and :more, whether rows come past them, :rows, how many it has,
@@ -32,7 +33,9 @@ when all of it was and the time: a row read anew alone tells nothing of the
 others.")
 (defvar-local romacs-list-rows--spots nil
   "What is to go to a row that has not come yet: each (WHERE . SPOT), WHERE a
-window, or for the mark a marker where the mark was left.")
+window, or for the mark a marker where the mark was left, SPOT as
+`romacs-list-rows--spot' has it and, for a window, where it is until then.")
+(defvar-local romacs-list-rows--moved nil "What had moved when the list was drawn: each (WHERE . SPOT).")
 (defvar-local romacs-list-rows--asked nil
   "Where the windows and the mark were when the list was asked for: what
 moves until it is drawn stays on the row it moved to.")
@@ -138,6 +141,65 @@ POSITION; return where."
   "Beginning of WINDOW's current row in this buffer."
   (save-excursion (goto-char (window-point window)) (pos-bol)))
 
+;;; What waits for its row
+
+(defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
+
+(defun romacs-list-rows--left-p (spot)
+  "Whether the window of SPOT was moved while it waited for its row."
+  (pcase-let ((`(,where ,_ ,_ ,_ ,_ ,at) spot)) (and at (/= at (window-point where)))))
+
+(defun romacs-list-rows--wait (spots)
+  "Have the windows and the mark of SPOTS wait for their rows, from where
+they are.  While more rows may come, a window has no current row there
+\(`romacs-list-pending'); past all of them it stays, for others to show."
+  (setq romacs-list-rows--spots
+        (mapcar (pcase-lambda (`(,where ,id ,key ,line ,column ,at))
+                  `(,where ,id ,key ,line ,column ,@(when (windowp where) (list (set-marker (or at (make-marker)) (window-point where))))))
+                spots)
+        romacs-list-pending
+        (and (or (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less))
+             (cl-loop for (where _ _ _ _ at) in romacs-list-rows--spots when at collect (cons where at)))))
+
+(defun romacs-list-rows--settle (from to &optional exhaust)
+  "Put what waits for rows in FROM..TO, but a window that moved since; with
+EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
+`:less' nil."
+  (let ((done (and exhaust (not romacs-list-rows--settling) romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
+    (romacs-list-rows--wait
+     (seq-remove (pcase-lambda ((and whole `(,where . ,spot)))
+                   (or (not (romacs-list-rows--here-p where))
+                       (romacs-list-rows--left-p whole)
+                       (when-let* ((at (romacs-list-rows--find (car spot) from to)))
+                         (if (markerp where) (progn (set-marker (mark-marker) (romacs-list-rows--put nil spot at)) (set-marker where nil))
+                           (romacs-list-rows--put where spot at)) t)
+                       (and done (windowp where))))
+                 romacs-list-rows--spots))))
+
+(defun romacs-list-rows--await (spots)
+  "Put the windows and the mark of SPOTS, or where they have moved since, on
+their rows, now or as they come."
+  (setq romacs-list-rows--spots
+        (mapcar (pcase-lambda (`(,where . ,spot)) (cons (if (eq where 'mark) (copy-marker (mark-marker)) where) spot))
+                (append romacs-list-rows--moved
+                        (seq-remove (lambda (spot) (or (null (car spot)) (assq (car spot) romacs-list-rows--moved)
+                                                       (and (markerp (car spot)) (assq 'mark romacs-list-rows--moved))))
+                                    spots)))
+        romacs-list-rows--moved nil)
+  (romacs-list-rows--settle (point-min) (point-max))
+  ;; No region ends at a row that does not show.
+  (when (seq-some (lambda (spot) (markerp (car spot))) romacs-list-rows--spots) (deactivate-mark)))
+
+(defun romacs-list-rows--stay ()
+  "Wait for no row in a window the user moved: it stays where it is."
+  (when (seq-some #'romacs-list-rows--left-p romacs-list-rows--spots)
+    (romacs-list-rows--wait (seq-remove #'romacs-list-rows--left-p romacs-list-rows--spots))))
+
+(defun romacs-list-rows--push-mark ()
+  "Leave the mark at point, and have it wait for no other row."
+  (push-mark)
+  (setq romacs-list-rows--spots (seq-remove (lambda (spot) (markerp (car spot))) romacs-list-rows--spots)))
+
 ;;; Where point, the windows and the mark are
 
 (defun romacs-list-rows--spot (&optional window)
@@ -178,13 +240,15 @@ again in another session, or nil."
                                              (romacs-list-rows--spot where)))))
                         (and asked (romacs-list-rows--points))))))
 
-(defun romacs-list-rows--window-spots ()
-  "Every window's spot, the selected one's first (or the earliest when all
-windows fit inside `romacs-list-rows-limit'), and the mark's."
+(defun romacs-list-rows--window-spots (&optional selected)
+  "Every window's spot, the selected one's first (or, but for SELECTED, the
+earliest when all windows fit inside `romacs-list-rows-limit'), and the mark's."
   (let* ((windows (romacs-list-windows (current-buffer)))
          (windows (if (memq (selected-window) windows) (cons (selected-window) (delq (selected-window) windows)) windows))
-         (waiting (seq-filter (lambda (spot) (romacs-list-rows--here-p (car spot))) romacs-list-rows--spots))
-         (sorted (and (cdr windows) (not waiting)
+         (waiting (cl-loop for spot in romacs-list-rows--spots
+                           when (and (romacs-list-rows--here-p (car spot)) (not (romacs-list-rows--left-p spot)))
+                           collect (take 5 spot)))
+         (sorted (and (cdr windows) (not waiting) (not selected)
                       (sort (copy-sequence windows) (lambda (a b) (< (romacs-list-rows--bol a) (romacs-list-rows--bol b))))))
          (windows (if (and sorted (< (count-lines (romacs-list-rows--bol (car sorted))
                                                   (romacs-list-rows--bol (car (last sorted))))

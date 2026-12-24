@@ -114,6 +114,26 @@
   "Take the list's turns until it grows no more."
   (romacs-list-rows-pending-tests--turns (lambda () (not (or romacs-list-rows--due (romacs-list-rows--wants))))))
 
+(defmacro romacs-list-rows-pending-tests--with (rows limit ids &rest body)
+  "BODY in a list of ROWS, LIMIT of them as text, full, a window on each of IDS.
+The first is selected, `two' is the second.  The key d puts the row it acts on
+in `done'."
+  (declare (indent 3) (debug t))
+  `(romacs-list-rows-tests--with (romacs-rows-sequence [])
+     (setq-local romacs-list-rows-limit ,limit)
+     (let* ((done nil) (two (split-window-below)) (keys (make-sparse-keymap)))
+       (set-keymap-parent keys (current-local-map))
+       (keymap-set keys "d" (lambda () (interactive) (setq done (plist-get (romacs-list-row) :id))))
+       (use-local-map keys)
+       (unwind-protect
+           (progn
+             (romacs-list-rows-show
+              (romacs-rows-sequence (romacs-list-rows-tests--rows ,rows)) nil
+              (cons :windows (cl-mapcar (lambda (window id) (list window id id 0 0)) (list (selected-window) two) ,ids)))
+             (romacs-list-rows-pending-tests--full)
+             ,@body)
+         (delete-window two)))))
+
 (ert-deftest romacs-list-rows-the-last-row-is-found-past-empty-stretches ()
   "Backward as forward: the end's page may have no row and yet more before."
   (romacs-list-rows-tests--with (romacs-list-rows-pending-tests--sparse 1000 (lambda (i) (< 299 i 500)))
@@ -124,6 +144,74 @@
     (romacs-list-rows-pending-tests--turns (lambda () (not romacs-list-rows--due)))
     (should (= (romacs-list-rows-pending-tests--id) 499))
     (should (= (plist-get (romacs-list-row) :id) 499))))
+
+(ert-deftest romacs-list-rows-a-jump-past-the-limit-leaves-one-mark ()
+  "To which the usual key goes back, whether the list was full before or not."
+  (dolist (full '(t nil))
+    (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 900))
+      (setq-local romacs-list-rows-limit 100)
+      (when full (romacs-list-rows-pending-tests--full))
+      (push-mark (romacs-list--find 1) t)
+      (execute-kbd-macro (kbd "n n n M->"))
+      (should (= (romacs-list-rows-pending-tests--id) 899))
+      (should (length= mark-ring 1))
+      (execute-kbd-macro (kbd "C-u C-SPC"))
+      (should (= (romacs-list-rows-pending-tests--id) 3)))))
+
+(ert-deftest romacs-list-rows-a-jump-moves-one-window ()
+  "The other goes back to its row where the new stretch has it."
+  (romacs-list-rows-pending-tests--with 900 200 '(41 101)
+    (execute-kbd-macro (kbd "M-<"))
+    (romacs-list-rows-pending-tests--full)
+    (should (= (romacs-list-rows-pending-tests--id) 0))
+    (should (= (romacs-list-rows-pending-tests--id two) 101))
+    ;; Past it, its row is waited for, also by the next jump.
+    (execute-kbd-macro (kbd "M->"))
+    (romacs-list-rows-pending-tests--full)
+    (should (= (romacs-list-rows-pending-tests--id) 899))
+    (execute-kbd-macro (kbd "C-x o d"))
+    (should-not done)
+    (execute-kbd-macro (kbd "C-x o C-u C-SPC"))
+    (romacs-list-rows-pending-tests--full)
+    (should (= (romacs-list-rows-pending-tests--id) 0))
+    (should (= (romacs-list-rows-pending-tests--id two) 101))))
+
+(ert-deftest romacs-list-rows-a-window-waiting-for-its-row-has-none ()
+  "Until that comes, or the user moves there."
+  (romacs-list-rows-pending-tests--with 900 100 '(38 798)
+    (should (romacs-list-rows-held))
+    (execute-kbd-macro (kbd "C-x o d"))
+    (should-not done)
+    (should-not (romacs-list-row-bounds))
+    (let ((line (line-number-at-pos)))
+      (execute-kbd-macro (kbd "n"))
+      (should (= (line-number-at-pos) (1+ line)))
+      (execute-kbd-macro (kbd "p"))
+      (should (= (line-number-at-pos) line)))
+    (execute-kbd-macro (kbd "d"))
+    (should (= done (romacs-list-rows-pending-tests--id)))
+    ;; It stays there.
+    (romacs-list-rows-redraw)
+    (romacs-list-rows-pending-tests--full)
+    (should (= (romacs-list-rows-pending-tests--id) done)))
+  ;; A row the list grows to is gone to, whatever ran meanwhile but motion.
+  (romacs-list-rows-pending-tests--with 900 1000 '(38 798)
+    (romacs-list-rows-redraw)
+    (execute-kbd-macro (kbd "C-x o d"))
+    (should-not done)
+    (romacs-list-rows-pending-tests--full)
+    (execute-kbd-macro (kbd "d"))
+    (should (= done 798))))
+
+(ert-deftest romacs-list-rows-a-filter-has-a-row-where-it-is-typed ()
+  "Its first, in a list with a window before that one too, and its own row
+no match while more may come."
+  (romacs-list-rows-pending-tests--with 5000 100 '(38 60)
+    (execute-kbd-macro (kbd "C-x o"))
+    (romacs-list-rows-tests--type '("title 1") nil)
+    (should (plist-get romacs-list-rows--ends :more))
+    (execute-kbd-macro (kbd "d"))
+    (should (= done 1))))
 
 (provide 'romacs-list-rows-pending-tests)
 ;;; romacs-list-rows-pending-tests.el ends here

@@ -163,8 +163,9 @@ selected item, `few' under a few results alone, or nil."
 (defun library-ui--id ()
   "The id of the item selected, or an error."
   (or (plist-get (library-ui--item) :id)
-      (user-error (if romacs-list-pending "Still searching: no item is selected yet"
-                    "No item selected"))))
+      (user-error (cond ((eq romacs-list-pending t) "Still searching: no item is selected yet")
+                        ((romacs-list-pending-p) "Still looking for this window's item: none is selected yet")
+                        ("No item selected")))))
 
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."

@@ -145,9 +145,15 @@ again of, once a second.")
 ;;; Rows in the buffer
 
 (defvar-local romacs-list-pending nil
-  "Non-nil while the rows asked for have not come (romacs-list-rows.el):
-those that still show are of what was asked for before, and none of them
-is the row at point to any command.")
+  "What waits for rows asked for (romacs-list-rows.el): t, the whole list,
+or some of its windows, each (WINDOW . PLACE) until it leaves PLACE.  What
+shows there is no row at point to any command.")
+
+(defun romacs-list-pending-p (&optional window)
+  "Whether the row of WINDOW, by default the selected one, is still to come."
+  (if-let* ((window (or window (selected-window))) (at (cdr-safe (assq window (ensure-list romacs-list-pending)))))
+      (and (eq (window-buffer window) (current-buffer)) (= at (window-point window)))
+    (eq romacs-list-pending t)))
 
 (defun romacs-list--row-at (position)
   "The row whose line POSITION is on, as its properties there say, or nil.
@@ -162,7 +168,7 @@ what names it: the row is made a plist, its :cells the source's."
   "The row on point's line, or nil: anywhere on it, its newline too, as a
 mark put over its first columns (`tabulated-list-put-tag') carries none.
 There is none while the list's rows are still to come."
-  (unless romacs-list-pending
+  (unless (romacs-list-pending-p)
     (let ((start (pos-bol)))
       (or (romacs-list--row-at start)
           (let* ((end (min (point-max) (1+ (pos-eol))))
@@ -482,10 +488,10 @@ and `romacs-list-selected-face', if it has that, the face of its text."
 (defun romacs-list--show-selected (overlay window face)
   "Give OVERLAY, in WINDOW alone, the look of the row at point: the list's
 `romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let* ((row (and (not romacs-list-pending) (get-text-property (overlay-start overlay) 'romacs-list-row)))
+  (let* ((row (and (not (romacs-list-pending-p window)) (get-text-property (overlay-start overlay) 'romacs-list-row)))
          (box (and row romacs-list-selection-box (funcall romacs-list-selection-box row))))
     (mapc #'delete-overlay (overlay-get overlay 'romacs-list-parts))
-    (cl-loop for (property value) on `( priority -50 romacs-block ,box face ,(unless romacs-list-selection-box face)
+    (cl-loop for (property value) on `( priority -50 romacs-block ,box face ,(and row (not romacs-list-selection-box) face)
                                         romacs-list-parts ,(and box (romacs-list--parts overlay box)))
              by #'cddr do (overlay-put overlay property value))
     (romacs-list--selected-in overlay window)))
@@ -537,15 +543,12 @@ does not highlight (`romacs-list--highlights-p')."
     (setq romacs-list--inactive-ovs kept)))
 
 (defun romacs-list--sync-cursor-face ()
-  "Use `romacs-list-row-marked-active' on the focused cursor overlay when
-point is on a row marked with a `romacs-list-marked' overlay, else
-`romacs-list-row'."
+  "Use `romacs-list-row-marked-active' on the focused cursor overlay on a
+row marked with a `romacs-list-marked' overlay, else `romacs-list-row'."
   (when (and (eq hl-line-face 'romacs-list-row)
              (overlayp (bound-and-true-p hl-line-overlay)))
-    (let ((marked (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked))
-                            (overlays-at (pos-bol)))))
-      (overlay-put hl-line-overlay 'face
-                   (if marked 'romacs-list-row-marked-active 'romacs-list-row)))))
+    (let ((marked (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked)) (overlays-at (pos-bol)))))
+      (overlay-put hl-line-overlay 'face (cond ((romacs-list-pending-p) nil) (marked 'romacs-list-row-marked-active) ('romacs-list-row))))))
 
 (defun romacs-list--focus (&rest _)
   "Show the row at point of the selected window in `hl-line-face', in it
@@ -712,7 +715,7 @@ is no stop (`romacs-list-stop-function')."
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)
-  (if romacs-list-pending (message "Still looking for the rows")
+  (if (eq romacs-list-pending t) (message "Still looking for the rows")
     (let ((step (if (< (or n 1) 0) -1 1)))
       (dotimes (_ (abs (or n 1)))
         (romacs-list--step step)))))
