@@ -71,6 +71,15 @@ impl Cast {
         let (pictures, changes): (_, Vec<_>) = self.iter().map(|shown| shown.film.at(grid, tick, shown.columns)).unzip();
         Play { pictures, next: changes.into_iter().flatten().min().map(|tick| grid.start(tick)) }
     }
+
+    /// What is shown T after GRID began where nothing moves: each film's
+    /// still. If a film would move, `next` is T itself, so that who lets it
+    /// move again draws at once.
+    #[must_use]
+    pub fn rest(&self, grid: Grid, t: Duration) -> Play {
+        let next = self.play(grid, t).next.map(|_| t);
+        Play { pictures: self.iter().map(|shown| shown.film.still()).collect(), next }
+    }
 }
 
 #[cfg(test)]

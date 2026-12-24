@@ -21,6 +21,8 @@ mod draw;
 mod documents;
 pub(crate) mod dynamic_buffer;
 pub mod external_surfaces;
+mod films;
+pub use films::FilmTime;
 mod frame_submission;
 mod paint;
 mod panes;
@@ -69,6 +71,7 @@ pub struct WgpuRenderer {
     pub(super) pipelines: Arc<Pipelines>,
     draw_parameters: draw::DrawParameterCache,
     submissions: frame_submission::FrameSubmissions,
+    films: films::FramePlay,
     /// Texture/media caches
     pub(super) caches: RenderCaches,
     /// Uploaded native models and their GPU budget (model/store.rs).
@@ -204,6 +207,7 @@ impl WgpuRenderer {
             pipelines: Arc::new(kit.pipelines()),
             draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
             submissions: frame_submission::FrameSubmissions::default(),
+            films: films::FramePlay::default(),
             caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default() },
             root_gpu_timer,
             pane_quads: 0,

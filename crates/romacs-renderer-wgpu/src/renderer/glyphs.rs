@@ -225,6 +225,7 @@ impl WgpuRenderer {
             whole = layers;
             (&whole, None)
         };
+        self.play_films(&layers.0.films, glyph_atlas);
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
         let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));

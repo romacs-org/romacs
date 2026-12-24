@@ -25,15 +25,22 @@ impl Print {
 }
 
 impl Film {
+    /// The size of its print for cells CELL pixels in size: none if it has none.
+    #[must_use]
+    pub fn print_size(&self, cell: Cell) -> Option<(u32, u32)> {
+        let width = self.columns().checked_mul(cell.width)?;
+        if [width, cell.height].iter().any(|side| !(1..=SIDE).contains(side)) { return None; }
+        let bytes = width as usize * cell.height as usize * self.pictures();
+        (bytes <= BYTES).then_some((width, cell.height))
+    }
+
     /// The film for cells CELL pixels in size, each pixel the mean of the
     /// samples it covers; no pixel mixes two columns. None for an empty
     /// cell, or one so large that the pictures would take too much memory.
     #[must_use]
     pub fn print(&self, cell: Cell) -> Option<Print> {
-        let width = self.columns().checked_mul(cell.width)?;
-        if [width, cell.height].iter().any(|side| !(1..=SIDE).contains(side)) { return None; }
+        let (width, _) = self.print_size(cell)?;
         let bytes = width as usize * cell.height as usize * self.pictures();
-        if bytes > BYTES { return None; }
         let row = self.columns() * self.cell().width;
         let (across, down) = (spans(row, width), spans(self.cell().height, cell.height));
         let mut pixels = Vec::with_capacity(bytes);

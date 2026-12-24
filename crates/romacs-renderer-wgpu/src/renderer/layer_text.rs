@@ -3,6 +3,7 @@
 //! overlay (mode-line/echo) text.
 
 use romacs_display_protocol::px;
+use romacs_motion::Cast;
 use super::geometry::add_rect;
 use romacs_display_protocol::types::{FaceId, Rect};
 
@@ -18,6 +19,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::vertex::{QUAD_VERTICES, RectInstance};
 use super::dynamic_buffer::VertexUpload;
+use super::films::FilmRuns;
 use super::frame_pass::{BoxSpan, FrameParams, FramePassCtx};
 use super::glyph_pass::{GlyphLayers, LayerUploads};
 use super::overhang::draw_page_runs;
@@ -113,6 +115,8 @@ impl WgpuRenderer {
             renderer: self, atlas, params: &params, enable_subpixel,
             seen: None,
             glyph_face_cache: None,
+            films: FilmRuns(&[]),
+            cast: Cast::default(),
         }.tessellate::<true>(&mut out, false);
         out.ink.unwrap_or_default()
     }

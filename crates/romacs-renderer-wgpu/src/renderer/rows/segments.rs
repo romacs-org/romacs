@@ -10,7 +10,7 @@
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
-use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow};
+use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow, RowFilm};
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
 
@@ -35,6 +35,14 @@ impl Segment<'_> {
     /// Whether it may hold a glyph in BOUNDS of WINDOW.
     pub(in crate::renderer) fn meets(&self, window: DisplayWindowId, bounds: Rect) -> bool {
         self.window == window && self.top < bounds.y + bounds.height && bounds.y < self.bottom
+    }
+
+    /// The films its glyphs show, by their places in it: a run's none.
+    pub(super) fn films(&self) -> &[RowFilm] {
+        match &self.glyphs {
+            Glyphs::Placed(placed) => &placed.row.films,
+            Glyphs::Loose(_) => &[],
+        }
     }
 
     /// WITH given its glyphs as the frame's, in order: a placed row's read

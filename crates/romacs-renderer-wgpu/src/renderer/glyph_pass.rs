@@ -94,6 +94,8 @@ pub(super) struct GlyphLayers {
     /// The frame's images and surfaces, whose pictures are looked up as they
     /// are drawn.
     pub(super) media: Vec<Media>,
+    /// The films its text draws.
+    pub(super) films: romacs_motion::Cast,
     /// The root frame's panes; a child frame draws none.
     pub(super) panes: super::panes::PaneVertices,
     /// The frame's glyph counts, before any is drawn.
@@ -211,6 +213,7 @@ impl WgpuRenderer {
             whole = self.collect_glyph_layers(&params, atlas);
             (&whole, None)
         };
+        self.play_films(&layers.0.films, atlas);
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);

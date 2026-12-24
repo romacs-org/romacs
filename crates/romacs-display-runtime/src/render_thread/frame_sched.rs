@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 
 use super::motion_clock::{Motion, MotionClock};
+use romacs_motion::Grid;
 
 /// The least expensive category of work capable of producing correct pixels,
 /// ordered by strength: merging two keeps the stronger, because every
@@ -559,6 +560,11 @@ impl FrameCoordinator {
         };
         let demand = FrameDemand { invalidation: Invalidation::Repaint, cadence: Cadence::At(at), reason: DemandReason::Motion };
         self.submit_demand(id, demand, now)
+    }
+
+    /// Where on its grid (`MotionClock::films_at`) window ID draws films at TICK.
+    pub(crate) fn films_at(&mut self, id: NativeWindowId, tick: FrameTick, hz: NonZeroU16) -> (Grid, Duration) {
+        self.window(id).motion.films_at(tick.frame_time, hz.into())
     }
 
     /// Withdraw a reason's demand (effect disabled, timer cancelled). Due

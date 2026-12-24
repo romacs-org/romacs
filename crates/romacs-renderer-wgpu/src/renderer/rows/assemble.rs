@@ -5,6 +5,7 @@
 
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::present_trace::Stage;
+use romacs_motion::Cast;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::frame_pass::FrameParams;
@@ -98,6 +99,7 @@ impl WgpuRenderer {
         cost::add(cost::ROWS_REUSED, kept);
         cost::add(cost::ROWS_TESSELLATED, stats.rows_tessellated);
         let mut out = self.direct_layers(params, &rows.direct);
+        out.films = Cast::union(keys.iter().filter_map(|key| cache.rows.get(key)).map(|row| &row.layers.films));
         for (segment, key) in rows.segments.iter().zip(keys) {
             if let Some(row) = cache.rows.get(&key) {
                 move_row(&mut out, params, (segment, origin(segment.top, period)), &row.layers);
@@ -140,12 +142,13 @@ impl WgpuRenderer {
             glyph_cull_bounds: None,
             offset: (params.offset.0, params.offset.1 - origin),
         };
+        let films: Vec<_> = segment.films().iter().map(|film| (0, film)).collect();
         segment.with_glyphs(|glyphs| {
             if open {
                 let opened: Vec<FrameGlyph> = glyphs.iter().map(|glyph| opened(glyph)).collect();
-                return self.tessellate(&row_params, opened.iter(), atlas, seen);
+                return self.tessellate(&row_params, opened.iter(), &films, atlas, seen);
             }
-            self.tessellate(&row_params, glyphs.iter().copied(), atlas, seen)
+            self.tessellate(&row_params, glyphs.iter().copied(), &films, atlas, seen)
         })
     }
 

@@ -3,10 +3,13 @@
 //! box runs), then a walk emitting every layer glyph by glyph into buckets
 //! kept in draw order.
 
+use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
+use romacs_motion::Cast;
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
+use super::super::films::FilmRuns;
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
@@ -33,12 +36,15 @@ pub(in crate::renderer) struct Tessellated {
     /// Tree connectors and rules.
     vectors: [StretchVectors; 2],
     media: Vec<Media>,
+    /// The films its text draws.
+    pub(in crate::renderer) films: Cast,
 }
 
 impl Tessellated {
     /// Add OTHER's layers after these, each after its own kind, moved DY
     /// down; its characters' coverage painted as PAINT gives the paint of
-    /// each by its place among them, when it gives one.
+    /// each by its place among them, when it gives one. Its films are left
+    /// to be joined for all the rows at once (`Cast::union`).
     pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
         self.backgrounds.extend_moved(&other.backgrounds, dy);
         extend_moved_rects(&mut self.borders, &other.borders, dy);
@@ -96,6 +102,7 @@ impl Tessellated {
             lines: self.lines.map(PassLines::finish),
             vectors: self.vectors,
             media: self.media,
+            films: self.films,
             panes: PaneVertices::default(),
             stats,
         }
@@ -103,12 +110,14 @@ impl Tessellated {
 }
 
 impl WgpuRenderer {
-    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, their text
-    /// through ATLAS, its keys counted in SEEN when the stats count them.
+    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, which show
+    /// FILMS, their text through ATLAS, its keys counted in SEEN when the
+    /// stats count them.
     pub(in crate::renderer) fn tessellate<'g>(
         &self,
         params: &FrameParams<'_>,
         glyphs: impl Iterator<Item = &'g FrameGlyph> + Clone,
+        films: &[(usize, &RowFilm)],
         atlas: &mut WgpuGlyphAtlas,
         seen: Option<&mut SeenGlyphKeys>,
     ) -> Tessellated {
@@ -116,7 +125,7 @@ impl WgpuRenderer {
         let mut out = Tessellated::default();
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
-        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
+        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None, films: FilmRuns(films), cast: Cast::default() };
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
@@ -125,6 +134,7 @@ impl WgpuRenderer {
             text.tessellate_glyph(&mut out.text, index, glyph, [previous, next]);
             previous = Some(glyph);
         }
+        out.films = text.cast;
         out
     }
 
@@ -149,7 +159,8 @@ impl WgpuRenderer {
         count_text(glyphs.iter(), &mut stats);
         crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
-        let tessellated = self.tessellate(params, glyphs.iter(), atlas, seen.as_mut());
+        let films: Vec<_> = params.frame_glyphs.rows.films().collect();
+        let tessellated = self.tessellate(params, glyphs.iter(), &films, atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
         tessellated.finish(stats)
     }

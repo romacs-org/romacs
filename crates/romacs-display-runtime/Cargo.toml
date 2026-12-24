@@ -37,6 +37,7 @@ libc.workspace = true
 
 romacs-display-protocol.workspace = true
 romacs-logo.workspace = true
+romacs-motion.workspace = true
 romacs-renderer-wgpu.workspace = true
 romacs-documents = { path = "../romacs-documents" }
 # Other processes' frame streams (`external_frames`).
