@@ -82,7 +82,7 @@
 (ert-deftest gnosis-test-links-plans-maintenance-drift ()
   "Source/index repairs and membership changes invalidate the original plan."
   (dolist (command '(gnosis-links-cleanup gnosis-links-sync))
-    (dolist (change '(text index node new-edge))
+    (dolist (change '(text explanation index node new-edge))
       (gnosis-test-with-db
         (gnosis-test-links-plans--seed)
         (gnosis-test-links-plans--node "valid")
@@ -93,6 +93,7 @@
                        (should-not gnosis-sqlite--transaction-dbs)
                        (pcase change
                          ('text (gnosis-update-thema 1 "Drug [[id:valid]]" nil '("A") "P" '("tag") '("valid")))
+                         ('explanation (gnosis-update-thema 1 "Drug [[id:lost][Source]]" nil '("A") "P [[id:valid]]" '("tag") '("lost" "valid")))
                          ('index (gnosis-sqlite-execute gnosis-db "DELETE FROM thema_links WHERE dest = ?" '("lost")))
                          ('node (gnosis-test-links-plans--node "lost"))
                          ('new-edge (gnosis--insert-into 'thema-links '([2 "lost"]))))

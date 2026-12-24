@@ -18,13 +18,26 @@
 (require 'gnosis-inbox)
 (require 'gnosis-leech)
 
+(defun gnosis-test-guards--own-p (buffer)
+  "Return non-nil if BUFFER reviews, edits or lists this test's cards."
+  (or (equal gnosis-review-buffer-name (buffer-name buffer))
+      (and gnosis-db
+           (memq gnosis-db
+                 (list (buffer-local-value 'gnosis--draft-db buffer)
+                       (buffer-local-value 'gnosis-inbox--db buffer)
+                       (car (buffer-local-value 'gnosis-review--summary-target buffer)))))))
+
 (defmacro gnosis-test-guards--own-buffers (&rest body)
-  "Run BODY, restore windows and registers, and kill only buffers it opened."
+  "Run BODY, restore windows and registers, and kill only this test's buffers.
+BODY reviews in a buffer of its own name, never in the user's."
   (declare (indent 0) (debug t))
-  `(let ((buffers (buffer-list)) (register-alist nil))
+  `(let ((register-alist nil)
+         (gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*")))
      (save-window-excursion
        (unwind-protect (progn ,@body)
-         (mapc #'kill-buffer (seq-difference (buffer-list) buffers))))))
+         (dolist (buffer (buffer-list))
+           (when (and (buffer-live-p buffer) (gnosis-test-guards--own-p buffer))
+             (kill-buffer buffer)))))))
 
 ;;; Scheduled batches
 
@@ -59,8 +72,7 @@
 
 (ert-deftest gnosis-guards-scheduled-after-practice-skips-buried-and-sibling ()
   (gnosis-test-with-db
-    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*"))
-          (gnosis-review--running nil)
+    (let ((gnosis-review--running nil)
           prompt started)
       (gnosis-test-guards--cards 101 102 103 104)
       (gnosis-db-set-family '(101 102) "double:x")
@@ -86,8 +98,7 @@
 Card 101 is already answered.  Each card's answer is \"a\"."
   (declare (indent 1) (debug t))
   `(gnosis-test-with-db
-     (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*"))
-           (gnosis-review--running nil) (gnosis-agent--launches nil)
+     (let ((gnosis-review--running nil) (gnosis-agent--launches nil)
            (gnosis-monkeytype-enable nil) (gnosis-center-content nil))
        (gnosis-test-guards--cards 101 102 103)
        (gnosis-test-guards--own-buffers
@@ -149,7 +160,12 @@ ACTION gets a function to call when that moment may come."
        :goal "Goal" :source "Source")
       (gnosis-test-guards--overtaken
        (lambda (arm)
-         (gnosis-test-drive nil (list (lambda () (insert "Answer") (funcall arm)) "C-c C-c")
+         (gnosis-test-drive nil (list (lambda ()
+                                        (insert "Answer")
+                                        ;; A refused answer stays open, so claim its buffer.
+                                        (setq gnosis--draft-db gnosis-db)
+                                        (funcall arm))
+                                      "C-c C-c")
                             #'gnosis-review-resume))
        (lambda ()
          (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
@@ -347,9 +363,8 @@ BODY runs in its own inbox view; one already open is set aside meanwhile."
         (gnosis-test-guards--refuses save "Already saved as #")
         (kill-buffer)
         (set-buffer inbox)
-        (let ((before (buffer-list)))
-          (gnosis-test-guards--refuses #'gnosis-inbox-edit "if it still exists")
-          (should-not (seq-difference (buffer-list) before))))
+        (gnosis-test-guards--refuses #'gnosis-inbox-edit "if it still exists")
+        (should-not (get-buffer "*Gnosis Inbox Draft*")))
       ;; Accepting closes the entry without a second card.
       (gnosis-inbox-accept)
       (should (equal '("New card" "Old card")

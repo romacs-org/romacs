@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'gnosis-study)
 (require 'gnosis-review)
+(require 'gnosis-test-helpers)
 (require 'gnosis-test-schema-v8)
 
 (defmacro gnosis-test-safety (&rest body)
@@ -53,17 +54,6 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
                                 (butlast row))
                               (cdr entry)))))
             trimmed)))
-
-(defun gnosis-test-safety-snapshot (file)
-  "Return schema/version and all table rows of FILE without initialization."
-  (let ((db (sqlite-open file)))
-    (unwind-protect
-        (list (sqlite-select db "PRAGMA user_version")
-              (sqlite-select db "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
-              (mapcar (lambda (row)
-                        (cons (car row) (sqlite-select db (format "SELECT * FROM %s ORDER BY 1" (car row)))))
-                      (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
-      (sqlite-close db))))
 
 (ert-deftest gnosis-db-safety-rejects-impostor-evidence-guards ()
   "Refuse same-name damaged guards without publishing or changing any facts."

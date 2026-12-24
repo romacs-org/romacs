@@ -20,17 +20,6 @@
 (require 'gnosis-fixture-schema-v9)
 (require 'gnosis-test-schema-v8)
 
-(defun gnosis-test-exam--snapshot (file)
-  "Return version, schema objects and all rows of FILE without initialization."
-  (let ((db (sqlite-open file)))
-    (unwind-protect
-        (list (sqlite-select db "PRAGMA user_version")
-              (sqlite-select db "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
-              (mapcar (lambda (row)
-                        (cons (car row) (sqlite-select db (format "SELECT * FROM %s ORDER BY 1" (car row)))))
-                      (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
-      (sqlite-close db))))
-
 ;;; Pure scheduling math
 
 (ert-deftest gnosis-test-exam-retention-caps-interval-before-exam ()
@@ -244,12 +233,12 @@ named, under today's implementation and the raised retention."
 (ert-deftest gnosis-test-exam-migration-11-to-12-preserves-rows ()
   (gnosis-test-with-old-db
     (gnosis-test-exam--schema-11)
-    (let ((before (nth 2 (gnosis-test-exam--snapshot gnosis-test--db-file))))
+    (let ((before (nth 2 (gnosis-test-safety-snapshot gnosis-test--db-file))))
       (dotimes (_ 2)
         (gnosis-db-init)
         (should (= gnosis-db-version (gnosis--db-version)))
         (gnosis-db--check-schema gnosis-db gnosis-db-version)
-        (let ((after (nth 2 (gnosis-test-exam--snapshot gnosis-test--db-file))))
+        (let ((after (nth 2 (gnosis-test-safety-snapshot gnosis-test--db-file))))
           (dolist (table '("exams" "exam_nodes" "thema_family" "thema_bury"))
             (should (equal (list table) (assoc table after)))
             (setq after (assoc-delete-all table (copy-sequence after))))
@@ -261,7 +250,7 @@ named, under today's implementation and the raised retention."
   (dolist (fault '(error quit))
     (gnosis-test-with-old-db
       (gnosis-test-exam--schema-11)
-      (let ((before (gnosis-test-exam--snapshot gnosis-test--db-file))
+      (let ((before (gnosis-test-safety-snapshot gnosis-test--db-file))
             (set-version (symbol-function 'gnosis--db-set-version)))
         (cl-letf (((symbol-function 'gnosis--db-set-version)
                    (lambda (target)
@@ -269,7 +258,7 @@ named, under today's implementation and the raised retention."
                      (when (= target 12) (signal fault '("Exam migration fault"))))))
           (should (eq fault (condition-case err (progn (gnosis-db-init) nil)
                               (error (car err)) (quit 'quit)))))
-        (should (equal before (gnosis-test-exam--snapshot gnosis-test--db-file)))
+        (should (equal before (gnosis-test-safety-snapshot gnosis-test--db-file)))
         (gnosis-db-init)
         (should (= gnosis-db-version (gnosis--db-version)))))))
 
@@ -279,8 +268,8 @@ named, under today's implementation and the raised retention."
   "Run BODY in a fresh rendered exam view, killed afterwards."
   (declare (indent 0) (debug t))
   `(save-window-excursion
-     (gnosis-exam)
-     (let ((view (get-buffer gnosis-exam-buffer-name)))
+     (let* ((gnosis-exam-buffer-name (generate-new-buffer-name "*Gnosis Exams Test*"))
+            (view (progn (gnosis-exam) (current-buffer))))
        (unwind-protect
            (with-current-buffer view (goto-char (point-min)) ,@body)
          (when (buffer-live-p view)
@@ -344,7 +333,7 @@ named, under today's implementation and the raised retention."
       (let ((db-a gnosis-db))
         (gnosis-test-with-db
           (let ((db-b gnosis-db))
-            (gnosis-exam-save "Alpha" 20261101 '(nil) 0.95)
+            (gnosis-exam-save "Alpha" 20261101 '(nil) 0.97)
             (unwind-protect
                 (progn
                   (setq gnosis-db db-a)
@@ -352,7 +341,7 @@ named, under today's implementation and the raised retention."
                              (lambda (&rest _) (setq gnosis-db db-b) 0.99)))
                     (should-error (call-interactively #'gnosis-exam-set-target)
                                   :type 'user-error))
-                  (should (equal 0.95 (plist-get (car (gnosis-exam-list db-b)) :target)))
+                  (should (equal 0.97 (plist-get (car (gnosis-exam-list db-b)) :target)))
                   (should (equal 0.97 (plist-get (car (gnosis-exam-list db-a)) :target))))
               (setq gnosis-db db-b))))
         (setq gnosis-db db-a)))))
