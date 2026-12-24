@@ -83,7 +83,7 @@ windows on them, stay as they are, and so does what shows TEXT already."
   "Move point off the head or the foot, where a click or a scroll may leave
 it, to the row next to it; over the first row show the head."
   (let ((from (romacs-list-rows--from)))
-    (when (and (not romacs-list-pending) (or (> from (point-min)) (< (romacs-list-rows--to) (point-max))) (get-text-property from 'romacs-list-row))
+    (when (and (not (romacs-list-pending-p)) (or (> from (point-min)) (< (romacs-list-rows--to) (point-max))) (get-text-property from 'romacs-list-row))
       (cond ((< (point) from) (goto-char from) (romacs-list--to-stop))
             ((>= (point) (romacs-list-rows--to)) (romacs-list-rows--to-last)))
       (when (and (= (pos-bol) from) (eq (window-buffer) (current-buffer)) (> (window-start) from))
@@ -146,8 +146,10 @@ POSITION; return where."
 (defvar romacs-list-rows--settling nil "Non-nil during synchronous redraw growth so fallback runs before drop.")
 
 (defun romacs-list-rows--left-p (spot)
-  "Whether the window of SPOT was moved while it waited for its row."
-  (pcase-let ((`(,where ,_ ,_ ,_ ,_ ,at) spot)) (and at (/= at (window-point where)))))
+  "Whether SPOT is of a window that moved while it waited for its row, or that
+shows the list no more."
+  (pcase-let ((`(,where ,_ ,_ ,_ ,_ ,at) spot))
+    (and at (or (not (romacs-list-rows--here-p where)) (/= at (window-point where))))))
 
 (defun romacs-list-rows--wait (spots)
   "Have the windows and the mark of SPOTS wait for their rows, from where
@@ -156,10 +158,12 @@ they are.  While more rows may come, a window has no current row there
   (setq romacs-list-rows--spots
         (mapcar (pcase-lambda (`(,where ,id ,key ,line ,column ,at))
                   `(,where ,id ,key ,line ,column ,@(when (windowp where) (list (set-marker (or at (make-marker)) (window-point where))))))
-                spots)
-        romacs-list-pending
-        (and (or (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less))
-             (cl-loop for (where _ _ _ _ at) in romacs-list-rows--spots when at collect (cons where at)))))
+                spots))
+  ;; While the whole list waits, none has.
+  (unless (eq romacs-list-pending t)
+    (setq romacs-list-pending
+          (and (or (plist-get romacs-list-rows--ends :more) (plist-get romacs-list-rows--ends :less))
+               (cl-loop for (where _ _ _ _ at) in romacs-list-rows--spots when at collect (cons where at))))))
 
 (defun romacs-list-rows--settle (from to &optional exhaust)
   "Put what waits for rows in FROM..TO, but a window that moved since; with
@@ -168,8 +172,7 @@ EXHAUST, drop unfound windows once an unfiltered source has both `:more' and
   (let ((done (and exhaust (not romacs-list-rows--settling) romacs-list-rows--ends (not (plist-get romacs-list-rows--view :filter)) (not (plist-get romacs-list-rows--ends :more)) (not (plist-get romacs-list-rows--ends :less)))))
     (romacs-list-rows--wait
      (seq-remove (pcase-lambda ((and whole `(,where . ,spot)))
-                   (or (not (romacs-list-rows--here-p where))
-                       (romacs-list-rows--left-p whole)
+                   (or (romacs-list-rows--left-p whole) (not (romacs-list-rows--here-p where))
                        (when-let* ((at (romacs-list-rows--find (car spot) from to)))
                          (if (markerp where) (progn (set-marker (mark-marker) (romacs-list-rows--put nil spot at)) (set-marker where nil))
                            (romacs-list-rows--put where spot at)) t)
@@ -191,7 +194,7 @@ their rows, now or as they come."
   (when (seq-some (lambda (spot) (markerp (car spot))) romacs-list-rows--spots) (deactivate-mark)))
 
 (defun romacs-list-rows--stay ()
-  "Wait for no row in a window the user moved: it stays where it is."
+  "Wait for no row in a window the user moved, which stays where it is, or closed."
   (when (seq-some #'romacs-list-rows--left-p romacs-list-rows--spots)
     (romacs-list-rows--wait (seq-remove #'romacs-list-rows--left-p romacs-list-rows--spots))))
 

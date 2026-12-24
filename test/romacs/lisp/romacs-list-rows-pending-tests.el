@@ -155,7 +155,7 @@ in `done'."
       (execute-kbd-macro (kbd "n n n M->"))
       (should (= (romacs-list-rows-pending-tests--id) 899))
       (should (length= mark-ring 1))
-      (execute-kbd-macro (kbd "C-u C-SPC"))
+      (let ((current-prefix-arg nil)) (execute-kbd-macro (kbd "C-u C-SPC")))
       (should (= (romacs-list-rows-pending-tests--id) 3)))))
 
 (ert-deftest romacs-list-rows-a-jump-moves-one-window ()
@@ -171,7 +171,7 @@ in `done'."
     (should (= (romacs-list-rows-pending-tests--id) 899))
     (execute-kbd-macro (kbd "C-x o d"))
     (should-not done)
-    (execute-kbd-macro (kbd "C-x o C-u C-SPC"))
+    (let ((current-prefix-arg nil)) (execute-kbd-macro (kbd "C-x o C-u C-SPC")))
     (romacs-list-rows-pending-tests--full)
     (should (= (romacs-list-rows-pending-tests--id) 0))
     (should (= (romacs-list-rows-pending-tests--id two) 101))))
@@ -212,6 +212,34 @@ no match while more may come."
     (should (plist-get romacs-list-rows--ends :more))
     (execute-kbd-macro (kbd "d"))
     (should (= done 1))))
+
+(ert-deftest romacs-list-rows-a-window-that-goes-waits-no-more ()
+  (romacs-list-rows-pending-tests--with 900 100 '(38 798)
+    (execute-kbd-macro (kbd "C-x 1 n d"))
+    (should (= done 39))
+    (should-not romacs-list-rows--spots)
+    (should (memq #'romacs-list-rows--stay post-command-hook))
+    (setq two (split-window-below))))
+
+(ert-deftest romacs-list-rows-one-window-waiting-leaves-the-head-to-another ()
+  "Which shows it over the first row, and moves off it."
+  (romacs-list-rows-pending-tests--with 900 100 '(38 798)
+    (romacs-list-rows-frame 'head "The head\n")
+    (execute-kbd-macro (kbd "M-<"))
+    (should (assq two romacs-list-pending))
+    (goto-char (point-min))
+    (execute-kbd-macro (kbd "C-a"))
+    (should (= (plist-get (romacs-list-row) :id) 0))))
+
+(ert-deftest romacs-list-rows-motion-in-a-waiting-window-is-no-answer-to-a-filter ()
+  "Its rows are no rows until one that matches is found."
+  (let ((romacs-rows--budget 0))
+    (romacs-list-rows-pending-tests--with 5000 100 '(38 798)
+      (execute-kbd-macro (kbd "C-x o"))
+      (romacs-list-rows--filter "title 4999" (romacs-list-rows--window-spots t))
+      (execute-kbd-macro (kbd "C-f d"))
+      (should-not done)
+      (should (eq romacs-list-pending t)))))
 
 (provide 'romacs-list-rows-pending-tests)
 ;;; romacs-list-rows-pending-tests.el ends here
