@@ -11,7 +11,7 @@ mod scroll;
 use crate::{LayoutEngine, test_fonts::face};
 use romacs_display_protocol::Color;
 use romacs_layout_input::{BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Stretch, StretchWidth, TextSlice,
+    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, Stretch, StretchWidth, TextSlice,
     TreeConnector, TreeNodeKind, UnderlineRules, WindowChrome, WindowSnapshot};
 
 /// N, a test's small count or byte, as `u32`.
@@ -132,7 +132,8 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     for &byte in &spaces {
         match rng.below(12) {
             0 => stretches.push(Stretch { byte, width: *rng.pick(&[StretchWidth::Width { width: 30, zero_ok: false }, StretchWidth::Width { width: 0, zero_ok: true },
-                StretchWidth::AlignTo(200), StretchWidth::AlignTo(10), StretchWidth::Width { width: 900, zero_ok: true }]), tree: rng.chance(50).then(|| tree(rng)), rule: None }),
+                StretchWidth::AlignTo(200), StretchWidth::AlignTo(10), StretchWidth::Width { width: 900, zero_ok: true },
+                StretchWidth::Sized { width: 30, height: 6, ascent: Some(0) }]), tree: rng.chance(50).then(|| tree(rng)), rule: None }),
             1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1,
                 source: (0, 0, 38, 30), full: (38, 30), relief: *rng.pick(&[0, 0, 2, -1]), relief_background: None }),
             _ => {}
@@ -213,7 +214,14 @@ fn generated_windows_lay_out_as_whole() {
     for seed in 1..400u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let count = rng.below(2) + 1;
-        let windows = (1..=count as u64).map(|id| snapshot(&mut rng, id)).collect();
+        let windows = (1..=count as u64).map(|id| {
+            let mut window = snapshot(&mut rng, id);
+            if seed.is_multiple_of(4) {
+                let space = std::sync::Arc::new(Prefix::Space(StretchWidth::Sized { width: 50, height: 50, ascent: Some(100) }));
+                window.prefixes.push(PrefixRun { bytes: 0..window.text.utf8.len(), line: Some(space.clone()), wrap: Some(space) });
+            }
+            window
+        }).collect();
         both(&mut engine, &frame(windows), seed);
     }
 }
