@@ -284,15 +284,41 @@ fn randomized_split_points_over_gnu_corpus_and_font_lock_agree() {
 fn what_failed_in_one_window_is_open_in_the_next() {
     let place = |found: Option<crate::Found>| found.map(|found| (found.start, found.end));
     let window = |text| Window { text, stop: 4, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
-    let pattern = regex_compile(r"\(?:a\|a\)*[c;]", false, false).expect("compiles");
-    for renewed in [false, true] {
-        let mut search = Search::default();
-        search.matcher().allowance = Some(0);
-        assert_eq!(search.find(&pattern, window(b"aabb"), 0, 3), Ok(None));
-        if renewed { search.renew(); }
-        let found = search.find(&pattern, window(b"dacb"), 0, 3).expect("an answer");
-        assert_eq!(place(found), Some((1, 3)), "renewed {renewed}");
+    // One that goes on in lockstep, and one whose leading loop fails.
+    for (source, how) in [(r"\(?:a\|a\)*[c;]", Some(0)), (r"[ab]*[c;]", Some(1))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        for renewed in [false, true] {
+            let mut search = Search::default();
+            search.matcher().allowance = how;
+            assert_eq!(search.find(&pattern, window(b"aabb"), 0, 3), Ok(None));
+            if renewed { search.renew(); }
+            let found = search.find(&pattern, window(b"dacb"), 0, 3).expect("an answer");
+            assert_eq!(place(found), Some((1, 3)), "{source} {how:?} renewed {renewed}");
+        }
     }
+}
+
+/// The leading loop fails wherever the last start's was entered, but only
+/// if nothing before it can tell the starts apart.
+#[test]
+fn an_anchored_run_leaves_where_a_later_start_failed() {
+    for (source, text, at) in [(r"^[^b]+\_<a", "cc\nac", Some(0)), (r"^[^b]*\_<a", "cc\nxac", None), (r"\_<[^b]+-a", "x-a-c", Some(0))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        let search = || find(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+        let found = search();
+        assert_eq!(found, every_start(search), "{source}");
+        assert_eq!(found.map(|(at, _)| at), at, "{source}");
+    }
+}
+
+/// The first turn here leaves no exit to try, the second hundreds: what those
+/// show is no news of the starts between the two.
+#[test]
+fn a_later_turn_tells_nothing_of_the_starts_before_it() {
+    let pattern = regex_compile(r"\(?:[ab]*\(?:xy\|y[ab]+\|bc\)\)+;", false, false).expect("compiles");
+    let text = format!("xy{};", "b".repeat(600));
+    let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+    assert_eq!(found.map(|(at, registers)| (at, registers.end[0])), Some((1, 603)));
 }
 
 /// Backward too, a start whose text goes on past the limit is no failure,

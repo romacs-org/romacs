@@ -180,7 +180,7 @@ impl Machine<'_> {
         let before = matcher.work;
         // What an attempt held is gone before the paths need room.
         matcher.drop_stacks();
-        if !matcher.busy() { matcher.start_busy(); }
+        if !matcher.busy() { matcher.start_busy(self.program); }
         matcher.pace = Pace::Broke;
         matcher.crowd.on = true;
         // A few bytes only for a test of where one look back meets the next.

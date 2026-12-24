@@ -43,6 +43,7 @@ const LARGE_WORK: u64 = 1 << 19;
 const ALONE_WORK_PER_BYTE: u64 = 64;
 
 const UNSET: usize = usize::MAX;
+const NOWHERE: (usize, usize) = (UNSET, 0);
 
 /// The work of setting or copying SLOTS slots.
 fn slot_work(slots: usize) -> i64 {
@@ -126,8 +127,14 @@ pub(crate) struct Matcher {
     /// Work paths did at once, which no attempt is charged with.
     apart: u64,
     pace: Pace,
+    /// [`Program::run`], once busy.
+    run: usize,
     /// The candidate being tried.
     at: usize,
+    /// The leading loop, entered from the first to the last of these, fails.
+    fails: (usize, usize),
+    /// Will be `fails` if the candidate fails.
+    passes: (usize, usize),
     dirty: bool,
     /// The work each attempt may do before lockstep goes on, if not what a
     /// search in use may: none at 0, all it needs at the most.
@@ -160,7 +167,10 @@ impl Matcher {
             read: 0..0,
             apart: 0,
             pace: Pace::Short,
+            run: UNSET,
             at: 0,
+            fails: NOWHERE,
+            passes: NOWHERE,
             dirty: false,
             #[cfg(test)]
             allowance: None,
@@ -296,7 +306,8 @@ impl Matcher {
     fn check(&mut self, subject: &Subject<'_>, d: usize) -> Result<(), End> {
         let program = &subject.pattern.program;
         if !self.busy() {
-            self.start_busy();
+            self.start_busy(program);
+            self.passes = self.passed_before(subject);
             if self.forced().is_none() {
                 // A loop may have overdrawn the fuel: that is owed a look.
                 self.unlooked -= self.fuel;
@@ -317,23 +328,41 @@ impl Matcher {
     }
 
     #[cold]
-    fn start_busy(&mut self) {
-        self.pace = Pace::Busy;
+    fn start_busy(&mut self, program: &Program) {
+        (self.pace, self.run) = (Pace::Busy, program.run);
         (self.covered, self.apart) = (0, 0);
         self.forget();
+    }
+
+    /// What the leading loop's fact would be had the search been busy when
+    /// this candidate entered it. Its frame is the lowest, unless that is of
+    /// a later turn round an outer loop: then it began further on.
+    fn passed_before(&self, subject: &Subject<'_>) -> (usize, usize) {
+        let program = &subject.pattern.program;
+        let Some(frame) = self.frames.first().filter(|frame| frame.pc as usize == program.run && frame.lo != BRANCH) else { return NOWHERE };
+        let Inst::Run { class, min, .. } = program.insts[program.run] else { return NOWHERE };
+        let (class, reader) = (&program.classes[class as usize], subject.reader());
+        let least = (0..min).fold(self.at, |d, _| if d < frame.lo { d + class.step(&reader, subject.text, d) } else { d });
+        if least == frame.lo { (self.at, frame.d) } else { NOWHERE }
     }
 
     #[cold]
     fn end_busy(&mut self) {
         self.crowd.renew();
-        self.pace = Pace::Short;
+        (self.pace, self.run) = (Pace::Short, UNSET);
         self.unlooked += QUANTUM - SHORT;
     }
 
     /// Nothing is known yet of this window.
     fn forget(&mut self) {
         self.read = self.at..self.at;
+        (self.fails, self.passes) = (NOWHERE, NOWHERE);
         self.crowd.enter();
+    }
+
+    /// Whether no match starts at POS, as other starts have shown.
+    fn is_past(&self, program: &Program, pos: usize) -> bool {
+        self.crowd.tried.contains(&pos) || self.fails.0 < pos && pos <= self.fails.1 && program.run_stands && !self.filters_off()
     }
 
     /// Charge for STEPS each less than an instruction's work.
@@ -368,7 +397,7 @@ impl Matcher {
         // The bytes a filter has passed over are cheap, but not free.
         self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
         self.at = pos;
-        if (!self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos])) || self.busy() && self.crowd.tried.contains(&pos) {
+        if (!self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos])) || self.busy() && self.is_past(program, pos) {
             // Many in a row must still hear `C-g`.
             self.breathe(subject)?;
             return Ok(None);
@@ -379,7 +408,7 @@ impl Matcher {
         #[cfg(test)]
         if let Some(work) = self.allowance && work < u64::MAX && !program.alone {
             self.settle(work.cast_signed());
-            if work == 0 && !self.busy() { self.start_busy(); }
+            if work == 0 && !self.busy() { self.start_busy(program); }
             if work == 0 { self.pace = Pace::Broke; }
         }
         let attempts = self.pace != Pace::Broke || program.alone || self.affords();
@@ -387,7 +416,10 @@ impl Matcher {
         let end = if attempts { machine.run::<false>(0, pos) } else { End::Spent };
         let found = match end {
             End::Found(end) => Found { start: pos, end },
-            End::Failed => return Ok(None),
+            End::Failed => {
+                if self.busy() { self.fails = self.passes; }
+                return Ok(None);
+            }
             End::Stopped(stop) => return Err(stop),
             End::Full if program.alone => return Err(Stop::GaveUp(STACK_FULL)),
             End::Spent | End::Full => match machine.together(pos, last)? {

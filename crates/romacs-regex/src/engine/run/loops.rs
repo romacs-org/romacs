@@ -15,12 +15,15 @@ impl Machine<'_> {
 
     /// Where LEFT more characters of CLASS from D end.
     #[inline]
-    fn pass(&mut self, class: &Class, from: usize, mut left: usize) -> Flow<usize> {
-        let (text, stop) = (self.subject.text, self.subject.stop);
+    fn pass<const LEADS: bool>(&mut self, class: &Class, from: usize, mut left: usize) -> Flow<usize> {
+        let (text, mut stop) = (self.subject.text, self.subject.stop);
+        // Where the last start entered it, that one's end is known.
+        let known = LEADS && from <= self.matcher.fails.0 && self.matcher.fails.0 < stop;
+        if known { stop = self.matcher.fails.0; }
         let mut d = from;
         loop {
             for _ in 0..left.min(STRETCH) {
-                if d >= stop { return if self.more { Err(self.read_to_end(from)) } else { Ok(d) }; }
+                if d >= stop { return if self.more && !known { Err(self.read_to_end(from)) } else { Ok(d) }; }
                 gap::step(1);
                 let len = class.step(&self.reader, text, d);
                 if len == 0 { return Ok(d); }
@@ -35,6 +38,20 @@ impl Machine<'_> {
     /// Enter the one-character loop at PC. Returns its first exit.
     #[inline]
     pub(super) fn run_loop(&mut self, pc: usize, d: usize) -> Flow<Option<usize>> {
+        if pc == self.matcher.run { self.leading_loop(pc, d) } else { self.enter_loop::<false>(pc, d) }
+    }
+
+    /// The loop every match begins with, entered at D. Entered anywhere from
+    /// `fails.0` to `fails.1` it fails: what it can exit to from there it
+    /// could from the first of them.
+    fn leading_loop(&mut self, pc: usize, d: usize) -> Flow<Option<usize>> {
+        let (from, to) = self.matcher.fails;
+        if from <= d && d <= to { return Ok(None); }
+        self.enter_loop::<true>(pc, d)
+    }
+
+    #[inline]
+    fn enter_loop<const LEADS: bool>(&mut self, pc: usize, d: usize) -> Flow<Option<usize>> {
         let Inst::Run { class, min, max, mode } = self.program.insts[pc] else { return Ok(None) };
         let class = &self.program.classes[class as usize];
         let (text, stop) = (self.subject.text, self.subject.stop);
@@ -47,8 +64,12 @@ impl Machine<'_> {
             lo += len;
         }
         if mode == Mode::Lazy { return self.lazy_exit(pc, lo, lo, true); }
-        let hi = self.pass(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
+        let hi = self.pass::<LEADS>(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
         self.passed(hi - d);
+        if LEADS && d == self.matcher.at {
+            let (from, to) = self.matcher.fails;
+            self.matcher.passes = (d, if hi == from { to } else { hi });
+        }
         if mode == Mode::Possessive || hi == lo { return Ok(Some(hi)); }
         let Some(at) = self.exit_below(pc, lo, hi)? else { return Ok(None) };
         if at > lo { self.push(pc, at, lo)?; }

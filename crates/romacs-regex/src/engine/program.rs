@@ -164,6 +164,9 @@ pub(crate) struct Program {
     /// What a search looks for before it tries a match.
     pub(crate) anchor: StartAnchor,
     pub(crate) scan: Option<ByteScan>,
+    /// See [`Program::leading_run`].
+    pub(crate) run: usize,
+    pub(crate) run_stands: bool,
     pub(crate) lead: Option<SyntaxLead>,
 }
 
@@ -377,14 +380,45 @@ impl Program {
             anchor: StartAnchor::None,
             scan: None,
             lead: None,
+            run: usize::MAX,
+            run_stands: false,
         };
         program.anchor = StartAnchor::of(&program);
         program.scan = ByteScan::new(program.first[0]);
         program.lead = SyntaxLead::of(&program);
+        if let Some((run, stands)) = program.leading_run() { (program.run, program.run_stands) = (run, stands); }
         let few = program.number_states();
         program.share_slots(captures);
         program.alone = program.backrefs || !few || program.room() > PATHS_ROOM;
         program
+    }
+
+    /// The instructions reached from PC with nothing read, past what BY says.
+    fn ahead(&self, pc: usize, by: impl Fn(&Inst) -> bool) -> Vec<usize> {
+        let (mut left, mut seen, mut found) = (vec![pc], vec![false; self.insts.len()], Vec::new());
+        while let Some(pc) = left.pop() {
+            if std::mem::replace(&mut seen[pc], true) { continue; }
+            match self.insts[pc] {
+                inst if by(&inst) || matches!(inst, Inst::Save(_) | Inst::Split { .. } | Inst::Jump(_)) => left.extend(inst.successors(pc)),
+                _ => found.push(pc),
+            }
+        }
+        found
+    }
+
+    /// The widest greedy loop over one character that a match may begin with,
+    /// in no other loop that counts or can be empty: where it fails does not
+    /// depend on the way there. Whether all a match can begin with is this
+    /// loop or what may follow it: then where no match starts, none starts at
+    /// a later character the loop passes from there.
+    fn leading_run(&self) -> Option<(usize, bool)> {
+        let leads = |inst: &Inst| matches!(inst, Inst::Run { min: 0..=1, max: 0, mode, .. } if *mode != Mode::Lazy);
+        if self.backrefs || !self.insts.iter().any(leads) { return None; }
+        let begins = self.ahead(0, |inst| matches!(inst, Inst::Assert(_)));
+        let run = begins.iter().copied().filter(|&pc| leads(&self.insts[pc]))
+            .max_by_key(|&pc| { let Inst::Run { class, .. } = self.insts[pc] else { return 0 }; self.classes[class as usize].first().0.iter().map(|w| w.count_ones()).sum() })?;
+        let after = self.ahead(run + 1, |_| false);
+        Some((run, begins.iter().all(|&at| at == run || after.contains(&at))))
     }
 
     /// Only an instruction several paths reach can be reached twice at one
