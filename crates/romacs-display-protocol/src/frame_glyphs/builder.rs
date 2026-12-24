@@ -12,12 +12,22 @@ use crate::types::{Color, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId}
 pub type GlyphAt = (f32, f32, u32);
 
 /// What a stretch draws besides its fill: the box edges it owns, a reply
-/// tree's connector and a `:rule` line.
+/// tree's connector and a `:rule` line; and whether its fill is INK, a
+/// mark's own, and not a cell's background.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StretchLook {
     pub edges: BoxVerticalEdges,
     pub tree: Option<Box<TreeConnector>>,
     pub rule: Option<RuleStyle>,
+    pub ink: bool,
+}
+
+impl StretchLook {
+    /// A mark's: a side of an outline, a strip of a relief.
+    #[must_use]
+    pub fn ink() -> Self {
+        Self { ink: true, ..Self::default() }
+    }
 }
 
 /// A frame being drawn into, and the window, row role and clip every glyph
@@ -148,6 +158,7 @@ impl<'a> FrameGlyphBuilder<'a> {
             box_vertical_edges: look.edges,
             tree: look.tree,
             rule: look.rule,
+            ink: look.ink,
         };
         self.frame.rows.push(glyph);
     }

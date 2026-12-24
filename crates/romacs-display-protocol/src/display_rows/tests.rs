@@ -37,7 +37,7 @@ fn a_raised_glyph_keeps_its_unraised_slot() {
 /// A stretch reads its fill from its extra, a composed character its text.
 #[test]
 fn extras_read_back_whole() {
-    let extras = vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None }, RowExtra::Composed { text: "e\u{301}".into(), base: 'e' }];
+    let extras = vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None, ink: true }, RowExtra::Composed { text: "e\u{301}".into(), base: 'e' }];
     let row = DisplayRow::new(vec![glyph(RowKind::Stretch, (0.0, 0.0, 0.0), 0, (0, RowInk::Face)), glyph(RowKind::Composed, (8.0, 0.0, 0.0), 1, (0, RowInk::Face))], extras);
     assert!(row.flags.composed && !row.flags.images);
     let glyphs: Vec<_> = placed((0.0, 0.0), row).glyphs().collect();

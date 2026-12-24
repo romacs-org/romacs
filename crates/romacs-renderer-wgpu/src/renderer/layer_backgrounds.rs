@@ -234,7 +234,7 @@ impl RowBgBandsBuilder {
                 extend_row_band(&mut entry, *y, bottom);
                 self.last_row = Some((key, entry.0, entry.1, entry.2, entry.3));
             }
-            FrameGlyph::Stretch { window_id, y, height, face_id, row_role, .. } if !row_role.is_chrome() => {
+            FrameGlyph::Stretch { window_id, y, height, face_id, row_role, ink: false, .. } if !row_role.is_chrome() => {
                 if let Some(bg) = self.banded_background(frame, faces, *face_id) {
                     self.stretches.push(((window_id.get(), bg), *y, *y + *height));
                 }
@@ -372,6 +372,10 @@ impl WgpuRenderer {
             FrameGlyph::Stretch { x, y, width, height, bg, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
                 Self::add_paint_rect(&mut out.chrome_stretch, bg, paint, dx, dy);
+            }
+            FrameGlyph::Stretch { x, y, width, height, bg, face_id, clip_rect, ink: true, .. } => {
+                let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
+                Self::add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
             }
             FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, clip_rect, .. } => {
                 if bare(*bg) { return; }

@@ -180,7 +180,7 @@ impl RowGlyph {
 pub enum RowExtra {
     Composed { text: Box<str>, base: char },
     Shaped(crate::font::ShapedSpan),
-    Stretch { bg: Color, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle> },
+    Stretch { bg: Color, tree: Option<Box<TreeConnector>>, rule: Option<RuleStyle>, ink: bool },
     /// SLOT its cell's x, y, width and height from the row's origin.
     Image { image: ImageId, source: ImageSourceRect, slot: [f32; 4] },
     /// The surface and how its texture fits the glyph.

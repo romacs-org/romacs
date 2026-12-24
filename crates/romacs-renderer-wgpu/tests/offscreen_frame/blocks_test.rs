@@ -71,6 +71,30 @@ fn a_box_lies_over_its_window_and_under_a_face_s_background() {
     assert_eq!(seen, [BASE, FILL, FILL, BASE, FILL, BASE, FILL, BAND, FILL, BASE].map(rgb));
 }
 
+/// The outline of a missing glyph in a highlight, in the window's own
+/// colour: a mark, which no box and no bare background stands in for.
+#[test]
+fn an_outline_in_the_background_s_colour_draws_over_a_highlight_and_a_box() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let outlined = |blocks: &[TextBlock], look: &StretchLook| {
+        let mut shown = frame(1.0, &BLANK, blocks);
+        let mut builder = FrameGlyphBuilder::new(&mut shown);
+        builder.set_draw_context(WINDOW, GlyphRowRole::Text, None);
+        for (at, size) in [((74.0, 10.0), (8.0, 1.0)), ((74.0, 19.0), (8.0, 1.0)), ((74.0, 10.0), (1.0, ROW)), ((81.0, 10.0), (1.0, ROW))] {
+            builder.add_stretch((at.0, at.1, builder.slot_row(10.0)), size, BASE, FaceId::new(1), look.clone());
+        }
+        shown
+    };
+    let boxed = [block(Rect::new(10.0, 5.0, 80.0, 30.0))];
+    for blocks in [&[][..], &boxed] {
+        let (cells, marks) = (outlined(blocks, &StretchLook::default()), outlined(blocks, &StretchLook::ink()));
+        let seen = colours(&mut h, &marks, 1.0, &[(73, 14), (74, 14), (78, 10), (78, 14), (78, 19), (81, 14), (82, 14)]);
+        assert_eq!(seen, [BAND, BASE, BASE, BAND, BASE, BASE, BAND].map(rgb), "over {} boxes", blocks.len());
+        let mut rows = RowCache::default();
+        for shown in [&cells, &marks, &marks] { rows_equal_whole(&mut h, &mut rows, shown, 1.0, false, "outlined"); }
+    }
+}
+
 #[test]
 fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };

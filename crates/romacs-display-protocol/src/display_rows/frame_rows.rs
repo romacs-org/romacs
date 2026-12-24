@@ -504,7 +504,7 @@ mod frame_rows_tests {
                 window_id: DisplayWindowId::new(1), row_role: GlyphRowRole::ModeLine, clip_rect: None,
                 slot_id: DisplaySlotId { window_id: DisplayWindowId::new(1), row: 40, col: i },
                 x: f32::from(i) * 8.0, y: 640.0, width: 8.0, height: 16.0, bg: Color::BLACK,
-                face_id: FaceId::new(2), box_vertical_edges: BoxVerticalEdges::Both, tree: None, rule: None,
+                face_id: FaceId::new(2), box_vertical_edges: BoxVerticalEdges::Both, tree: None, rule: None, ink: false,
             });
         }
         assert_eq!(rows.len(), 415);

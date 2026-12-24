@@ -205,10 +205,10 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
         FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => hash_text(h, paints, glyph, origin),
         FrameGlyph::Stretch {
             window_id: _, slot_id: _,
-            tree, rule,
+            tree, rule, ink,
             row_role, clip_rect, x, y: top, width, height, bg, face_id, box_vertical_edges,
         } => {
-            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule).hash(h);
+            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule, ink).hash(h);
             hash_tree(h, tree.as_deref());
             hash_color(h, *bg);
             hash_columns(h, *clip_rect);
