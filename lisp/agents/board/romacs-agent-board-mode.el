@@ -476,7 +476,8 @@ after it."
                  (and (> start (point-min))
                       (romacs-agent-board--near-end-p (window-end window t)))
                (and (not (memq this-command '(romacs-agents revert-buffer)))
-                    (> (point) (point-min))
+                    ;; Moving at the only row there is asks for more too.
+                    (or (> (point) (point-min)) (memq this-command '(romacs-list-next romacs-agent-board-next-project)))
                     (romacs-agent-board--near-end-p (point)))))
     (let ((romacs-agent-board--growing t)
           (base (or romacs-agent-board--window-size romacs-agent-board-window-limit)))
