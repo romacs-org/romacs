@@ -6,22 +6,21 @@
   (require 'romacs-agent-marks-reap-tests))
 
 (ert-deftest romacs-agent-reap-race-loaded ()
-  (let ((stop (symbol-function 'romacs-agent-stop))
-        (make (symbol-function 'romacs-mcp-private-temporary)))
+  (let ((stop (symbol-function 'romacs-agent-stop)))
     (dolist (change '(busy relaunch competing))
       (romacs-agent-reap-tests--with
         (let ((calls 0) nested)
           (cl-letf (((symbol-function 'romacs-agent-stop) stop)
                     ((symbol-function 'romacs-agent--stop-harness) (lambda (&rest _) (cl-incf calls)))
-                    ((symbol-function 'romacs-mcp-private-temporary)
-                     (lambda (path)
-                       (prog1 (funcall make path)
-                         (unless nested
-                           (setq nested t)
-                           (pcase change
-                             ('busy (setf (romacs-agent-state review) 'running))
-                             ('relaunch (setf (romacs-agent-connection review) (romacs-agent-connection lane)))
-                             ('competing (romacs-agent-tools--reap-settled review))))))))
+                    ((symbol-function 'romacs-agent-tools--working-p)
+                     (lambda (_)
+                       (unless nested
+                         (setq nested t)
+                         (pcase change
+                           ('busy (setf (romacs-agent-state review) 'running))
+                           ('relaunch (setf (romacs-agent-connection review) (romacs-agent-connection lane)))
+                           ('competing (romacs-agent-tools--reap-settled review))))
+                       nil)))
             (romacs-agent-tools--reap-settled review)
             (should (= calls (if (eq change 'competing) 1 0)))
             (should (eq (romacs-agent-stopped review) (eq change 'competing)))))))))
@@ -33,20 +32,20 @@
              (pid (process-id (car (push (romacs-agent-marks-reap-tests--host id) children))))
              (dir (romacs-agent-marks-reap-tests--dir id :unit "romacs-agent-test-b" :pid pid
                                                       :settled romacs-agent--inactive-settlement))
-             (make (symbol-function 'romacs-mcp-private-temporary)) nested)
-        (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
-                   (lambda (path)
-                     (prog1 (funcall make path)
-                       (unless nested
-                         (setq nested t)
-                         (pcase change
-                           ('busy (romacs-agent-marks-reap-tests--status dir :state "running"))
-                           ('relaunch
-                            (dolist (name '("host.json" "status.json"))
-                              (let* ((file (expand-file-name name dir)) (obj (romacs-agent--read-json file)))
-                                (puthash "hostRun" "new" obj)
-                                (romacs-agent--write-json file obj))))
-                           ('competing (romacs-agent-tools--reap-host id))))))))
+             (nested nil))
+        (cl-letf (((symbol-function 'romacs-agent-tools--working-p)
+                   (lambda (_)
+                     (unless nested
+                       (setq nested t)
+                       (pcase change
+                         ('busy (romacs-agent-marks-reap-tests--status dir :state "running"))
+                         ('relaunch
+                          (dolist (name '("host.json" "status.json"))
+                            (let* ((file (expand-file-name name dir)) (obj (romacs-agent--read-json file)))
+                              (puthash "hostRun" "new" obj)
+                              (romacs-agent--write-json file obj))))
+                         ('competing (romacs-agent-tools--reap-host id))))
+                     nil)))
           (romacs-agent-tools--reap-host id)
           (should (= (length systemctl) (if (eq change 'competing) 1 0)))
           (should (eq (romacs-agent-marks-reap-tests--reaped-p dir) (eq change 'competing))))))))

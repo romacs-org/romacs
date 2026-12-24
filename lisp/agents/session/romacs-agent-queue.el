@@ -110,7 +110,7 @@ take their single row off the queue before launching."
           (when (and (processp connection) (process-get connection 'ring-host))
             (condition-case err
                 (apply #'romacs-agent-store-queued-update (romacs-agent-id session) parts)
-              ;; Cancellation can clear the file while its replacement is prepared.
+              ;; Cancellation can clear the file while the store is looked up.
               (user-error (if (romacs-agent-cancelled session) (throw 'defer-input nil)
                             (signal (car err) (cdr err))))))
           (setq marked t)
