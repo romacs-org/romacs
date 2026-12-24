@@ -299,6 +299,10 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
+(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
+  "How a list of a source's rows shows its filter in `mode-line-process',
+a function of it or nil.  `ignore' where the header says it.")
+
 (defun romacs-list-read-filter (initial show)
   "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
 its text as it is typed and once read.  Quitting shows INITIAL again."

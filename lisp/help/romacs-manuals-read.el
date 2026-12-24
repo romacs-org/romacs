@@ -7,10 +7,11 @@
 ;; There may be tens of thousands, so a worker VM reads them:
 ;; `romacs-manuals-read' takes and returns plain data.
 ;;
-;; A row is [(KIND TARGET NAME) NAME WHERE TEXT ICON]: KIND `info' or `man'
-;; and TARGET what that reader opens, WHERE the man section or the guide a
-;; chapter is in, TEXT what it is about and ICON a heading's alone.  What
-;; names a row has its NAME too: a chapter is about more than one thing.
+;; A row is [(KIND TARGET NAME) NAME WHERE TEXT LABEL ICON]: KIND `info' or
+;; `man' and TARGET what that reader opens, WHERE the man section or the
+;; guide a chapter is in, TEXT what it is about, LABEL the NAME and WHERE as
+;; shown and ICON a heading's alone.  What names a row has its NAME too: a
+;; chapter is about more than one thing.
 
 ;;; Code:
 
@@ -28,6 +29,15 @@
 (defun romacs-manuals-read--text (text)
   "TEXT on one line, without its final period."
   (string-remove-suffix "." (string-trim (replace-regexp-in-string "[ \t\n]+" " " text))))
+
+(defface romacs-manuals-where '((t :inherit romacs-ui-row-muted))
+  "A man page's section or the guide a chapter is in, after its name.")
+
+(defun romacs-manuals-read-row (kind target name where text)
+  "The row of the manual NAME, which KIND's reader opens as TARGET."
+  (vector (list kind target name) name where text
+          (if where (concat name (propertize (concat "(" where ")") 'face 'romacs-manuals-where)) name)
+          nil))
 
 (defun romacs-manuals-read--sorted (rows)
   "ROWS as a vector, by name in any case, each once."
@@ -52,12 +62,11 @@ Guides to another editor and its packages are not offered first."
       (if (match-beginning 5) (setq heading (match-string 5))
         (let* ((file (match-string 2)) (node (string-trim (match-string 3)))
                (group (romacs-manuals-read--info-group node heading)) (name (match-string 1)))
-          (push (cons group (vector (list 'info (format "(%s)%s" file (if (equal node "") "Top" node)) name)
-                                    name (and (eq group 'chapters) file)
-                                    (let ((text (save-match-data (romacs-manuals-read--text (match-string 4)))))
-                                      ;; Many a chapter says no more than what it is called.
-                                      (if (equal text "") (and (eq group 'chapters) node) text))
-                                    nil))
+          (push (cons group (romacs-manuals-read-row
+                             'info (format "(%s)%s" file (if (equal node "") "Top" node)) name (and (eq group 'chapters) file)
+                             (let ((text (save-match-data (romacs-manuals-read--text (match-string 4)))))
+                               ;; Many a chapter says no more than what it is called.
+                               (if (equal text "") (and (eq group 'chapters) node) text))))
                 entries))))
     (nreverse entries)))
 
@@ -71,8 +80,9 @@ Guides to another editor and its packages are not offered first."
   (cl-loop while (re-search-forward romacs-manuals-read--man nil t)
            collect (let ((name (match-string 1)) (section (match-string 2)))
                      (cons (romacs-manuals-read--man-group section)
-                           (vector (list 'man (concat name "(" section ")") name) name section
-                                   (unless (equal (match-string 3) "(unknown subject)") (match-string 3)) nil)))))
+                           (romacs-manuals-read-row
+                            'man (concat name "(" section ")") name section
+                            (unless (equal (match-string 3) "(unknown subject)") (match-string 3)))))))
 
 (defun romacs-manuals-read (directories program &optional stamp)
   "The manuals in the Info DIRECTORIES and those the man PROGRAM lists.

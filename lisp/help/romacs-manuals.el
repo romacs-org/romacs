@@ -18,6 +18,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-list-rows)
 (require 'romacs-manual)
+(require 'romacs-manuals-read)
 
 (declare-function info-initialize "info" ())
 (declare-function romacs-tutorial "romacs-tutorial" (&optional restart))
@@ -27,11 +28,11 @@
 (defconst romacs-manuals--groups
   '((romacs "Romacs" romacs) (guides "Guides" info) (commands "Commands" term)
     (administration "Administration" process) (formats "File formats" text) (concepts "Concepts" help)
-    (more-guides "More guides" info t) (chapters "Guide chapters" document t) (programming "Programming" data t))
+    (more-guides "More guides" info t) (chapters "Guide chapters" tag t) (programming "Programming" data t))
   "The groups in order: (GROUP TITLE ICON QUIET).
 A QUIET one lists its manuals only when filtered.")
 
-(defface romacs-manuals-heading '((t :inherit romacs-ui-section-heading))
+(defface romacs-manuals-heading '((t :inherit (romacs-ui-mark-accent romacs-ui-section-heading)))
   "The title of a group of manuals.")
 
 (defface romacs-manuals-count '((t :inherit romacs-ui-row-muted))
@@ -51,8 +52,8 @@ A QUIET one lists its manuals only when filtered.")
     (while (string-match "^\\* \\(.+\\)$" text start)
       (let ((title (match-string 1 text)))
         (setq start (match-end 0))
-        (push (vector (list 'romacs title title) title nil (romacs-manuals--about (cdr (assoc title sections))) nil) rows)))
-    (vconcat (vector (vector '(romacs nil "Tutorial") "Tutorial" nil "Learn the everyday keys by using them" nil))
+        (push (romacs-manuals-read-row 'romacs title title nil (romacs-manuals--about (cdr (assoc title sections)))) rows)))
+    (vconcat (list (romacs-manuals-read-row 'romacs nil "Tutorial" nil "Learn the everyday keys by using them"))
              (nreverse rows))))
 
 (defun romacs-manuals--about (body)
@@ -77,33 +78,38 @@ has it, and the others.  A FILTER of more than a word has no best."
 
 (defun romacs-manuals--heading (group count shown)
   "The row of GROUP's heading, with COUNT manuals, SHOWN or not."
-  (pcase-let ((`(,name ,title ,icon . ,_) group))
-    (vector (list 'heading name)
-            (concat (propertize title 'face 'romacs-manuals-heading) "  "
-                    (propertize (romacs-manuals--count count) 'face 'romacs-manuals-count))
-            nil (unless shown "Listed when you filter")
-            (romacs-icon icon))))
+  (pcase-let ((`(,name ,title ,icon . ,_) group)
+              (face (if shown 'romacs-manuals-heading 'romacs-manuals-count)))
+    (vector (list 'heading name) nil nil nil
+            (concat (propertize title 'face face) "  "
+                    (propertize (romacs-manuals--count count) 'face 'romacs-manuals-count)
+                    (unless shown (concat "  " (romacs-key-hints '((romacs-list-rows-filter . "to list")) 'romacs-manuals-count))))
+            ;; Bold, a glyph is wider than its place.
+            (romacs-icon icon (if shown 'romacs-ui-mark-accent face)))))
 
-(defun romacs-manuals--group-rows (group rows filter)
-  "GROUP's part of a list filtered by FILTER, or nil: (RANK . LINES).
-ROWS are all its manuals and RANK the place of its best tier."
+(defun romacs-manuals--part (group rows filter)
+  "GROUP's part of a list filtered by FILTER, or nil: (RANK SHOWN . LINES).
+ROWS are all its manuals, RANK the place of its best tier, SHOWN whether
+the LINES after its heading's are listed."
   (let* ((tiers (and filter (romacs-manuals--tiers rows filter)))
          (found (if filter (apply #'append tiers) (append rows nil)))
          (shown (or filter (not (nth 3 group)))))
     (when found
-      (cons (or (cl-position-if #'identity tiers) 0)
-            `([(gap ,(car group)) nil nil nil nil]
-              ,(romacs-manuals--heading group (length found) shown)
-              ,@(and shown found))))))
+      `(,(or (cl-position-if #'identity tiers) 0) ,shown
+        ,(romacs-manuals--heading group (length found) shown) ,@(and shown found)))))
 
 (defun romacs-manuals--rows (manuals filter)
   "The list's rows for MANUALS, (GROUP . ROWS) each, matching FILTER or nil.
 Groups keep their order, but one that has what FILTER names comes first."
   (let ((parts (cl-loop for group in romacs-manuals--groups
-                        for part = (romacs-manuals--group-rows group (cdr (assq (car group) manuals)) filter)
+                        for part = (romacs-manuals--part group (cdr (assq (car group) manuals)) filter)
                         when part collect part)))
-    ;; The first group has no gap before it.
-    (vconcat (cdr (mapcan #'cdr (sort parts :key #'car))))))
+    (vconcat (cl-loop for before = nil then part
+                      for part in (sort parts :key #'car)
+                      ;; Headings alone stand together.
+                      when (and before (or (cadr before) (cadr part)))
+                      collect (vector (list 'gap (caddr part)) nil nil nil nil nil)
+                      append (cddr part)))))
 
 (defun romacs-manuals--source (manuals)
   "The source of the list's rows for MANUALS."
@@ -122,6 +128,7 @@ Groups keep their order, but one that has what FILTER names comes first."
 (defun romacs-manuals--show (&optional keep)
   "Show the manuals there are in the current list.
 With KEEP, its filter and each window's row stay."
+  (romacs-manuals--fit)
   (romacs-list-rows-show
    (romacs-manuals--source (cons (cons 'romacs (romacs-manuals--romacs)) (cdr romacs-manuals--installed)))
    (and keep (list :filter (romacs-list-rows-filter-text))) keep))
@@ -203,16 +210,29 @@ With KEEP, its filter and each window's row stay."
   "Whether ROW is a manual, not a heading or the gap before it."
   (not (memq (car (aref row 0)) '(heading gap))))
 
+(defun romacs-manuals--fit ()
+  "Set the list's columns for its width."
+  (setq romacs-list-rows-columns
+        `(("" 5 2) ("Manual" 4 ,(max 20 (min 36 (/ (romacs-list-columns (current-buffer)) 3)))) ("About" 3 fill :face romacs-ui-muted))))
+
+(defun romacs-manuals--redraw (&rest _)
+  "Draw the list again, as after its width changed."
+  (romacs-manuals--fit)
+  (romacs-list-rows-redraw))
+
 (defun romacs-manuals--empty ()
   "What the list says when it has no row."
   (propertize "  No manual matches the filter." 'face 'shadow))
 
 (defun romacs-manuals--said ()
-  "How many manuals there are, and when filtered how many match."
-  (let ((all (cl-loop for (_ . rows) in (cdr romacs-manuals--installed) sum (length rows))))
-    (concat (and (romacs-list-rows-filter-text)
-                 (concat (romacs-manuals--count (seq-count #'romacs-manuals--stop-p romacs-manuals--shown)) " of "))
-            (romacs-manuals--count all) " manuals")))
+  "How many manuals there are, or the filter and how many match it."
+  (if-let* ((filter (romacs-list-rows-filter-text)))
+      (concat (propertize (concat "/" (string-replace "%" "%%" filter)) 'face 'romacs-manuals-heading) "  "
+              (propertize (concat (romacs-manuals--count (seq-count #'romacs-manuals--stop-p romacs-manuals--shown)) " found")
+                          'face 'bold))
+    (propertize (concat (romacs-manuals--count (cl-loop for (_ . rows) in (cdr romacs-manuals--installed) sum (length rows)))
+                        " manuals")
+                'face 'bold)))
 
 (defun romacs-manuals--header ()
   "The header line: what goes on, then hints in what is left."
@@ -220,7 +240,7 @@ With KEEP, its filter and each window's row stay."
    (concat " "
            (cond (romacs-manuals--error (propertize (string-replace "%" "%%" romacs-manuals--error) 'face 'error))
                  (romacs-manuals--installed
-                  (propertize (romacs-manuals--said) 'face 'bold))
+                  (romacs-manuals--said))
                  (t (propertize "Looking for installed manuals..." 'face 'shadow)))
            "   ")
    '((romacs-manuals-open . "read") (romacs-list-rows-filter . "filter") (romacs-manuals-next-group . "next group")
@@ -241,8 +261,8 @@ With KEEP, its filter and each window's row stay."
   "Every manual there is to read: Romacs's, guides and man pages.
 \\{romacs-manuals-mode-map}"
   :interactive nil
-  (setq-local romacs-list-rows-columns '(("" 4 2) ("Manual" 1 28) ("In" 2 10 :face romacs-ui-row-muted)
-                                         ("About" 3 fill :face romacs-ui-muted))
+  (setq-local romacs-list-redraw-function #'romacs-manuals--redraw
+              romacs-list-filter-lighter-function #'ignore
               romacs-list-stop-function #'romacs-manuals--stop-p
               romacs-list-empty-function #'romacs-manuals--empty
               header-line-format '((:eval (romacs-manuals--header)))))

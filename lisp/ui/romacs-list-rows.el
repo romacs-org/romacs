@@ -362,7 +362,7 @@ SOURCE's, as `romacs-list-rows-redraw' keeps them.  KEEP a spot
 
 (defun romacs-list-rows--use (source view)
   "Make SOURCE, VIEW of it, the list's rows, none of them shown yet."
-  (setq mode-line-process (romacs-list-filter-lighter (plist-get view :filter)))
+  (setq mode-line-process (funcall romacs-list-filter-lighter-function (plist-get view :filter)))
   (setq romacs-list-rows--source source romacs-list-rows--view view romacs-list-rows--ends nil
         romacs-list-rows--spots nil romacs-list-rows--jump nil romacs-list-rows--rests nil romacs-list-rows--due nil
         romacs-list-rows--asked nil romacs-list-rows--named nil)
@@ -615,7 +615,7 @@ region, whose rows these are no more, is not active."
         (due romacs-list-rows--due) (rests romacs-list-rows--rests) (asked romacs-list-rows--asked) (done nil))
     (setq romacs-list-rows--view (plist-put (plist-put (copy-sequence view) :filter filter)
                                             :cells (mapcar #'cadr romacs-list-rows-columns))
-          mode-line-process (romacs-list-filter-lighter filter))
+          mode-line-process (funcall romacs-list-filter-lighter-function filter))
     (deactivate-mark)
     (unwind-protect (progn (romacs-list-rows--show-spots spots t) (setq done t))
       (unless done
