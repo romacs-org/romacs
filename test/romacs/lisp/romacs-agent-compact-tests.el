@@ -137,6 +137,32 @@
     (should (equal (romacs-agent--claude-injected "<local-command-stdout>Total cost: $1</local-command-stdout>" nil)
                    '((:type status :text "Total cost: $1" :parent nil))))))
 
+(ert-deftest romacs-agent-loaded-skill-shows-one-paragraph ()
+  (require 'romacs-agent-log)
+  (require 'romacs-agent-wire)
+  (let* ((session (romacs-agent--make :id "c" :harness 'claude :state 'running))
+         (body (concat "Base directory for this skill: /s/loop\n\n# loop\n\nReview the change\nin a loop.\n\n## Budget\n\n"
+                       (mapconcat (lambda (n) (format "- rule %d" n)) (number-sequence 1 200) "\n")))
+         (events (romacs-agent-compact-tests--events
+                  session
+                  (list (romacs-mcp--object
+                         "type" "user" "isSynthetic" t
+                         "message" (romacs-mcp--object
+                                    "content" (vector (romacs-mcp--object "type" "text" "text" body))))))))
+    (with-temp-buffer
+      (romacs-agent-log-mode)
+      (setq romacs-agent-log--session session
+            romacs-agent-log--end (copy-marker (point-min) t)
+            romacs-agent-log--input (point-min-marker))
+      ;; As a chat of a remote session draws it too.
+      (dolist (event (append (json-parse-string (json-serialize (romacs-agent-wire-unit events))) nil))
+        (romacs-agent-log-draw session (romacs-agent-wire-decode event)))
+      (goto-char (point-min))
+      (should (search-forward "· Review the change in a loop.\n" nil t))
+      (should-not (string-search "rule" (buffer-string)))
+      (should (<= (count-lines (point-min) romacs-agent-log--end) 3))
+      (should (equal (cdr (get-text-property (match-beginning 0) 'romacs-agent-log-full)) body)))))
+
 (ert-deftest romacs-agent-automatic-compaction-summary-is-blocks ()
   (let ((session (romacs-agent--make :harness 'claude)))
     (should (equal (romacs-agent-compact-tests--events

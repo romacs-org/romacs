@@ -201,6 +201,17 @@ Choose `--mode batch` or `--mode gui` and `--only NAME ...`. With a frame-pointe
 build, `--record` captures call graphs for overruns. The gate's `scaling`
 test runs the batch probes.
 
+Lisp that reads state, waits and then writes it can lose what another turn
+wrote meanwhile. Add its two operations as a pair to
+`crates/romacs-vm-gui/harness/turn_stress/pairs.el` and run
+`python3 crates/romacs-vm-gui/harness/turn_stress_live.py --pair NAME`. It lets
+the second in at each wait of the first and wants the result of running them
+one after the other. `--load FILE` plants the defect the pair must catch.
+
+A small state machine with pure transitions is better searched than sampled:
+`crates/romacs-core/src/claims/model.rs` visits every state a few turns can
+reach and compares each call with a plain description of its meaning.
+
 Report selected, started and terminal results separately, including setup
 refusals, assertion failures, timeouts and abnormal exits. SIGKILL alone
 does not establish OOM. Reuse evidence only with identical relevant source,
