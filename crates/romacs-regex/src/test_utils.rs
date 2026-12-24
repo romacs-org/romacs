@@ -49,8 +49,16 @@ pub(crate) fn every_start<R>(run: impl FnOnce() -> R) -> R {
     lab(|lab| lab.every_start = true, run).0
 }
 
-/// Whether ONE is OTHER, or wants the text from an earlier start: that a scan
-/// may, which tells only where no path was under way.
+/// Whether ONE is as good as OTHER for a search forward from START: the same,
+/// or both want more text and ONE wants it from an earlier place.
+///
+/// `More(at)` says that no match begins before `at`, and that the caller is to
+/// search on from there with more text. From an earlier place it looks again
+/// at starts that fail again, and finds the same match: that costs time, no
+/// more. A scan may answer so, as it knows where no path was under way, not
+/// which start the living paths come from. A later place is never right: the
+/// starts between would not be tried, and a match from one of them be lost.
+/// Nor is one before START, where no match was asked for.
 pub(crate) fn as_good(one: &Answer, other: &Answer, start: usize) -> bool {
     one == other || matches!((one, other), (Err(Stop::More(one)), Err(Stop::More(other))) if (start..*other).contains(one))
 }
