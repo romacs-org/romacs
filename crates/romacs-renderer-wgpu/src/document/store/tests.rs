@@ -131,6 +131,24 @@ fn opened(pages: usize) -> (DocumentStore, Arc<Source>, Host, Instant) {
 }
 
 #[test]
+fn an_unchanged_jump_still_answers_the_latest_request() {
+    let (mut store, _, mut host, now) = opened(10);
+    assert!(matches!(store.take_events().last(), Some((1, DocumentEvent::Moved(place))) if place.goto == Some(0)));
+    for sequence in [7, 9] {
+        store.update(1, DocumentChange::Goto { page: 1, y: None, center: false, sequence });
+    }
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 1 && place.goto == Some(9)));
+    store.update(1, DocumentChange::Goto { page: 1, y: None, center: false, sequence: 10 });
+    store.wheel(1, 45.0);
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.top > 0.0 && place.goto.is_none()));
+    store.update(1, DocumentChange::Zoom(1.1));
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.goto == Some(0)));
+}
+
+#[test]
 fn opening_tells_lisp_and_draws_the_first_page() {
     let (mut store, source, host, _) = opened(10);
     let events = store.take_events();
@@ -172,7 +190,7 @@ fn the_first_page_is_asked_for_before_every_page_size() {
 #[test]
 fn real_sizes_keep_the_page_shown() {
     let (mut store, _, mut host, now) = opened_uneven(&[2]);
-    store.update(1, DocumentChange::Goto { page: 7, y: Some(50.0), center: false });
+    store.update(1, DocumentChange::Goto { page: 7, y: Some(50.0), center: false, sequence: 1 });
     store.tick(now, &mut host);
     let (before, top) = (store.docs[&1].place().unwrap(), store.docs[&1].top);
     until_sized(&mut store, &mut host, now);
@@ -186,7 +204,7 @@ fn real_sizes_keep_the_page_shown() {
 #[test]
 fn real_sizes_keep_the_gap_above_the_page_gone_to() {
     let (mut store, _, mut host, now) = opened_uneven(&[6]);
-    store.update(1, DocumentChange::Goto { page: 7, y: None, center: false });
+    store.update(1, DocumentChange::Goto { page: 7, y: None, center: false, sequence: 1 });
     store.tick(now, &mut host);
     until_sized(&mut store, &mut host, now);
     let doc = &store.docs[&1];
@@ -228,7 +246,7 @@ fn a_scroll_eases_to_its_target_and_then_tells_where_it_is() {
     assert!(frames > 5 && frames < 120, "eased over {frames} frames");
     let events = store.take_events();
     // Three screens down (2160 px) the top third is on page 4 (tops 12, 800, 1588, 2376).
-    assert!(matches!(events.as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 4));
+    assert!(matches!(events.as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 4 && place.goto.is_none()));
 }
 
 /// View 1's place after scrolling five screens for 48 ms, each 8 ms ticked
@@ -293,7 +311,7 @@ fn a_jump_is_told_while_another_view_scrolls() {
         for _ in 0..3 { store.tick(now, &mut host); }
         store.take_events();
         store.update(scrolling, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
-        store.update(jumping, DocumentChange::Goto { page: 3, y: None, center: false });
+        store.update(jumping, DocumentChange::Goto { page: 3, y: None, center: false, sequence: 1 });
         store.tick(now + Duration::from_millis(8), &mut host);
         store.tick(now + Duration::from_millis(16), &mut host);
         assert!(matches!(store.take_events().as_slice(), [(id, DocumentEvent::Moved(place))] if *id == jumping && place.page == 3), "pair {pair}");
@@ -304,7 +322,7 @@ fn a_jump_is_told_while_another_view_scrolls() {
 fn goto_before_opening_lands_once_open() {
     let mut store = DocumentStore::default();
     store.create(1, (600, 800));
-    store.update(1, DocumentChange::Goto { page: 7, y: None, center: false });
+    store.update(1, DocumentChange::Goto { page: 7, y: None, center: false, sequence: 1 });
     store.sender().send(Message::Opened(1, Ok(opening(source(10), 10)))).unwrap();
     let mut host = Host::default();
     store.tick(Instant::now(), &mut host);
@@ -320,7 +338,7 @@ fn zoom_keeps_the_place_and_shows_the_old_picture_meanwhile() {
     let mut host = Host::default();
     store.tick(Instant::now(), &mut host);
     store.tick(Instant::now(), &mut host);
-    store.update(1, DocumentChange::Goto { page: 4, y: Some(100.0), center: false });
+    store.update(1, DocumentChange::Goto { page: 4, y: Some(100.0), center: false, sequence: 1 });
     store.update(1, DocumentChange::Zoom(2.0));
     store.tick(Instant::now(), &mut host);
     let place = store.take_events().into_iter().rev().find_map(|(_, e)| match e { DocumentEvent::Moved(p) => Some(p), _ => None }).unwrap();
@@ -364,7 +382,7 @@ fn a_drag_selects_and_a_click_follows_a_link() {
 fn pictures_past_the_limit_are_dropped_far_ones_first() {
     let (mut store, _, mut host, now) = opened(80);
     for page in 1..=60 {
-        store.update(1, DocumentChange::Goto { page, y: None, center: false });
+        store.update(1, DocumentChange::Goto { page, y: None, center: false, sequence: 1 });
         store.tick(now, &mut host);
     }
     let held = store.docs[&1].held.len();
@@ -408,7 +426,7 @@ fn free_cancels_and_releases_the_target() {
 fn a_place_lisp_sent_the_view_to_is_found_again_in_the_real_sizes() {
     let real = std::iter::once((576.0, 776.0)).chain(std::iter::repeat_n((576.0, 1200.0), 9)).collect();
     let (mut store, _, mut host, now) = opening_source(Source { pages: 10, real: Some(real), ..Source::default() });
-    store.update(1, DocumentChange::Goto { page: 7, y: Some(1000.0), center: false });
+    store.update(1, DocumentChange::Goto { page: 7, y: Some(1000.0), center: false, sequence: 1 });
     store.tick(now, &mut host);
     until_sized(&mut store, &mut host, now);
     let doc = &store.docs[&1];
@@ -420,7 +438,7 @@ fn a_place_lisp_sent_the_view_to_is_found_again_in_the_real_sizes() {
 fn a_centered_jump_keeps_its_point_when_the_preceding_page_shrinks() {
     let (mut store, _, mut host, now) = opened_uneven(&[6]);
     store.tick(now, &mut host);
-    store.update(1, DocumentChange::Goto { page: 7, y: Some(60.0), center: true });
+    store.update(1, DocumentChange::Goto { page: 7, y: Some(60.0), center: true, sequence: 1 });
     let doc = &store.docs[&1];
     assert_eq!(doc.column.page_at(doc.top).unwrap().0 + 1, 6);
     until_sized(&mut store, &mut host, now);
@@ -433,7 +451,7 @@ fn a_centered_jump_keeps_its_point_when_the_preceding_page_shrinks() {
 fn a_pending_jump_centers_in_the_resized_view_even_if_the_estimate_was_right() {
     let (mut store, _, mut host, now) = opened_uneven(&[]);
     store.tick(now, &mut host);
-    store.update(1, DocumentChange::Goto { page: 7, y: Some(60.0), center: true });
+    store.update(1, DocumentChange::Goto { page: 7, y: Some(60.0), center: true, sequence: 1 });
     store.update(1, DocumentChange::Resize { width: 600, height: 480 });
     until_sized(&mut store, &mut host, now);
     let doc = &store.docs[&1];
@@ -444,7 +462,7 @@ fn a_pending_jump_centers_in_the_resized_view_even_if_the_estimate_was_right() {
 #[test]
 fn scrolling_supersedes_a_pending_bookmark() {
     let (mut store, _, mut host, now) = opened_uneven(&[2]);
-    store.update(1, DocumentChange::Goto { page: 7, y: Some(50.0), center: false });
+    store.update(1, DocumentChange::Goto { page: 7, y: Some(50.0), center: false, sequence: 1 });
     store.tick(now, &mut host);
     store.wheel(1, 80.0);
     until_sized(&mut store, &mut host, now);
@@ -482,7 +500,7 @@ fn showing_an_already_uploaded_page_starts_the_size_scan() {
     store.tick(now, &mut host);
     store.tick(now, &mut host);
     assert_eq!(store.docs[&1].sizes_from, Sizes::Estimated);
-    store.update(1, DocumentChange::Goto { page: 2, y: None, center: false });
+    store.update(1, DocumentChange::Goto { page: 2, y: None, center: false, sequence: 1 });
     store.tick(now, &mut host);
     assert_eq!(host.draws.last().unwrap().pages[0].key.page, 2);
     assert_eq!(store.docs[&1].sizes_from, Sizes::Asked);
