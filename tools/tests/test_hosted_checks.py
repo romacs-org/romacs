@@ -34,22 +34,22 @@ class HostedChecksTests(unittest.TestCase):
 
     def test_every_job_must_pass_in_one_run(self):
         self.assertEqual(self.judged(run())[0], checks.PASSED)
-        # d6c679a8d4's run: only the macOS base job failed.
-        state, text = self.judged(run(layer='failure'))
+        # d6c679a8d4's run: only the macOS job failed.
+        state, text = self.judged(run(build='failure'))
         self.assertEqual(state, checks.FAILED)
-        self.assertIn('macOS base crates and host layer: failure', text)
-        halves = self.judged(run(8, layer='cancelled'), run(7, helpers='cancelled'))
+        self.assertIn('macOS build: failure', text)
+        halves = self.judged(run(8, build='cancelled'), run(7, release='cancelled'))
         self.assertEqual(halves[0], checks.INCOMPLETE)
-        self.assertEqual(self.judged(run(8, layer='no runner'), run(7))[0], checks.PASSED)
+        self.assertEqual(self.judged(run(8, build='no runner'), run(7))[0], checks.PASSED)
 
     def test_what_did_not_run_never_passes(self):
         self.assertEqual(self.judged()[0], checks.INCOMPLETE)
         for said in (None, 'skipped', 'cancelled', 'in_progress', 'no runner'):
-            self.assertEqual(self.judged(run(layer=said))[0], checks.INCOMPLETE, said)
+            self.assertEqual(self.judged(run(build=said))[0], checks.INCOMPLETE, said)
         # 50892049697: no macOS runner. A job that failed is not hidden by one that never ran.
-        self.assertIn('gh run rerun 7 --failed', self.judged(run(layer='no runner'))[1])
-        self.assertEqual(self.judged(run(layer='no runner', helpers='failure'))[0], checks.FAILED)
-        self.assertEqual(self.judged(run(8, layer='no runner'), run(7, layer='timed_out'))[0], checks.FAILED)
+        self.assertIn('gh run rerun 7 --failed', self.judged(run(build='no runner'))[1])
+        self.assertEqual(self.judged(run(build='no runner', release='failure'))[0], checks.FAILED)
+        self.assertEqual(self.judged(run(8, build='no runner'), run(7, build='timed_out'))[0], checks.FAILED)
 
     def test_the_required_jobs_are_the_workflows(self):
         text = (ROOT / '.github/workflows/pr.yml').read_text()

@@ -69,7 +69,8 @@ your branch, as does `romacs_dev_guide` given a worktree.
   A new crate needs a real dependency or ownership boundary.
 - Linux and macOS share one policy. Put `cfg` on the smallest native
   operation that differs, never on a copy of the policy or its test. Select a
-  test of such code for both systems in `.github/workflows/pr.yml`.
+  test of such code for Linux in `.github/workflows/pr.yml` and for macOS in
+  `.github/workflows/macos.yml`, which a Mac of ours runs before a promotion.
 - Prefer safe APIs in `Cargo.lock` such as rustix, memmap2, libloading and
   tree-sitter. Confine unavoidable unsafe code to one small safe wrapper per
   module. Immediately above each new site put `// SAFETY:` with the proof and
@@ -191,7 +192,8 @@ cargo clippy --locked -p CRATE --all-targets --keep-going -- -W clippy::pedantic
   remote. Run full GitHub checks on the frozen commit with
   `git push github CHECKED_REV:refs/heads/ci/full`.
   Wait for `tools/ci/hosted-checks CHECKED_REV` to pass: a job that
-  failed or never got a runner is no pass. Always verify both tips, then
+  failed or never got a runner is no pass. Run the jobs of
+  `.github/workflows/macos.yml` on a Mac of ours. Always verify both tips, then
   fast-forward master with the expected old tip.
 
   ```sh
