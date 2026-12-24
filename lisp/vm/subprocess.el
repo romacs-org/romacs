@@ -338,18 +338,16 @@ out once `romacs-process-send-nowait' with no STRING answers t."
           (set-buffer buffer)
           (let ((mark (process-mark proc))
                 (opoint (point))
-                before tem)
+                before)
             (if (not enable-multibyte-characters)
                 (setq msg (encode-coding-string msg locale-coding-system t)))
             (if (marker-buffer mark) (goto-char mark) (goto-char (point-max)))
             (setq before (point))
-            (setq tem buffer-read-only)
-            (setq buffer-read-only nil)
-            (insert "\nProcess ")
-            (insert (process-name proc))
-            (insert " ")
-            (insert msg)
-            (setq buffer-read-only tem)
+            (let ((buffer-read-only nil))
+              (insert "\nProcess ")
+              (insert (process-name proc))
+              (insert " ")
+              (insert msg))
             (set-marker mark (point) buffer)
             (if (>= opoint before)
                 (goto-char (+ opoint (- (point) before)))
@@ -375,6 +373,12 @@ CONTEXT through `command-error-function', then the pause."
         (apply function args)
       (error (romacs--process-error (if (consp err) err (cons 'error err)) context)))))
 
+(defun romacs--keep-deactivate-mark (buffer value)
+  "Set `deactivate-mark' back to VALUE after a callback called in BUFFER.
+It is buffer-local: when the callback killed BUFFER, another is current,
+whose own value stands."
+  (if (eq buffer (current-buffer)) (setq deactivate-mark value)))
+
 ;; read_process_output is `romacs--read-process-output' (prims/process_read.rs):
 ;; output its default filter takes with no Lisp run goes in there, the rest
 ;; comes here.
@@ -384,10 +388,11 @@ to PROC's filter; NREAD.  FROM-WAIT applies the wait loop's end-of-file and
 error handling."
   ;; A framed process's TEXT is the list of frames the read completed.
   (if (and (>= nread 0) (or (stringp text) (consp text)))
-      (let ((odeactivate deactivate-mark))
-        (save-current-buffer
-          (romacs--dispose-process-output proc text))
-        (setq deactivate-mark odeactivate)))
+      (let ((buffer (current-buffer)) (odeactivate deactivate-mark))
+        (unwind-protect
+            (save-current-buffer
+              (romacs--dispose-process-output proc text))
+          (romacs--keep-deactivate-mark buffer odeactivate))))
   (if from-wait
       (romacs--proc-read-done proc nread (if (< nread 0) text 0)))
   nread)
@@ -445,17 +450,18 @@ reports it."
 
 (defun romacs--exec-sentinel (proc reason)
   "exec_sentinel: call PROC's sentinel with REASON."
-  (let ((odeactivate deactivate-mark)
+  (let ((buffer (current-buffer))
+        (odeactivate deactivate-mark)
         (match-data (match-data)))
-    (save-current-buffer
-      (let ((inhibit-quit t)
-            (last-nonmenu-event t)
-            (romacs--filtering proc))
-        (unwind-protect
+    (unwind-protect
+        (save-current-buffer
+          (let ((inhibit-quit t)
+                (last-nonmenu-event t)
+                (romacs--filtering proc))
             (romacs--process-dispatch (process-sentinel proc) (list proc reason)
-                                      "error in process sentinel: ")
-          (set-match-data match-data t))))
-    (setq deactivate-mark odeactivate)))
+                                      "error in process sentinel: ")))
+      (set-match-data match-data t)
+      (romacs--keep-deactivate-mark buffer odeactivate))))
 
 (defun romacs--status-notify (deleting wait-proc)
   "status_notify: run the sentinel of each process whose status changed,
@@ -536,11 +542,12 @@ in order, after the key.  Nil runs them all.")
   "Run the ripe TIMER for `romacs--timer-check', as keyboard.c
 timer_check_2 does: triggered first, in case its Lisp fails to reschedule
 it, with quits held and `deactivate-mark' kept."
-  (let ((old-deactivate-mark deactivate-mark))
+  (let ((buffer (current-buffer)) (old-deactivate-mark deactivate-mark))
     (romacs--timer-aset timer 0 t)
-    (let ((inhibit-quit t))
-      (funcall 'timer-event-handler timer))
-    (setq deactivate-mark old-deactivate-mark)
+    (unwind-protect
+        (let ((inhibit-quit t))
+          (funcall 'timer-event-handler timer))
+      (romacs--keep-deactivate-mark buffer old-deactivate-mark))
     (setq romacs--timers-run (1+ romacs--timers-run))))
 
 ;;;; Waiting
