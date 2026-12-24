@@ -114,7 +114,7 @@ fn motion_spec_names_are_stable_for_diagnostics() {
 fn motion_spec_round_trips_through_json() {
     let spec = MotionSpec::Tween(TweenSpec {
         duration: MotionDuration::from_secs_f32(0.3).expect("positive"),
-        easing: TransitionEasing::Spring,
+        easing: TransitionEasing::EaseInOutCubic,
         bezier: None,
     });
     let json = serde_json::to_string(&spec).expect("serialize");
@@ -199,9 +199,6 @@ fn easing_apply() {
     // Linear
     let v = TransitionEasing::Linear.apply(0.5);
     assert!((v - 0.5).abs() < 0.001);
-
-    // Spring: should converge to 1.0
-    assert!(TransitionEasing::Spring.apply(0.8) > 0.95);
 }
 
 #[test]
@@ -213,8 +210,6 @@ fn easing_default_is_ease_out_quad() {
 fn easing_roundtrip() {
     let easings = [
         TransitionEasing::EaseOutQuad,
-        TransitionEasing::EaseOutCubic,
-        TransitionEasing::Spring,
         TransitionEasing::Linear,
         TransitionEasing::EaseInOutCubic,
     ];
@@ -234,21 +229,13 @@ fn easing_clamps_input() {
     assert_eq!(TransitionEasing::EaseOutQuad.apply(-0.5).to_bits(), 0.0_f32.to_bits());
     // Values > 1 should clamp to 1
     assert_eq!(TransitionEasing::Linear.apply(2.0).to_bits(), 1.0_f32.to_bits());
-    assert_eq!(TransitionEasing::EaseOutCubic.apply(1.5).to_bits(), 1.0_f32.to_bits());
-    // Spring at clamped t=1 is very close to 1.0 but uses exponential decay
-    let spring_at_max = TransitionEasing::Spring.apply(10.0);
-    assert!(
-        (spring_at_max - 1.0).abs() < 0.01,
-        "Spring at clamped max should be ~1.0, got {spring_at_max}"
-    );
+    assert_eq!(TransitionEasing::EaseInOutCubic.apply(1.5).to_bits(), 1.0_f32.to_bits());
 }
 
 #[test]
 fn easing_all_boundaries() {
     let easings = [
         TransitionEasing::EaseOutQuad,
-        TransitionEasing::EaseOutCubic,
-        TransitionEasing::Spring,
         TransitionEasing::Linear,
         TransitionEasing::EaseInOutCubic,
     ];
@@ -259,15 +246,8 @@ fn easing_all_boundaries() {
             at_zero.abs() < 0.001,
             "{easing:?} at t=0 should be ~0, got {at_zero}"
         );
-        // Spring uses exponential decay: 1-(1+w)*e^(-w) which doesn't
-        // reach exactly 1.0 at t=1.0 for finite omega. Use wider tolerance.
-        let tolerance = if *easing == TransitionEasing::Spring {
-            0.01
-        } else {
-            0.001
-        };
         assert!(
-            (at_one - 1.0).abs() < tolerance,
+            (at_one - 1.0).abs() < 0.001,
             "{easing:?} at t=1 should be ~1, got {at_one}"
         );
     }
@@ -277,8 +257,6 @@ fn easing_all_boundaries() {
 fn easing_monotonicity() {
     let easings = [
         TransitionEasing::EaseOutQuad,
-        TransitionEasing::EaseOutCubic,
-        TransitionEasing::Spring,
         TransitionEasing::Linear,
         TransitionEasing::EaseInOutCubic,
     ];
@@ -294,22 +272,6 @@ fn easing_monotonicity() {
             prev = val;
         }
     }
-}
-
-#[test]
-fn easing_ease_out_cubic_deceleration() {
-    // Ease-out cubic should produce > 0.5 at t=0.5 (front-loaded)
-    let mid = TransitionEasing::EaseOutCubic.apply(0.5);
-    assert!(
-        mid > 0.5,
-        "EaseOutCubic at 0.5 should be > 0.5, got {mid}"
-    );
-    // And it should be larger than EaseOutQuad at the same point
-    let quad_mid = TransitionEasing::EaseOutQuad.apply(0.5);
-    assert!(
-        mid > quad_mid,
-        "EaseOutCubic({mid}) should > EaseOutQuad({quad_mid}) at t=0.5"
-    );
 }
 
 #[test]
