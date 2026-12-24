@@ -292,13 +292,15 @@
   "Another database opened while an image is chosen receives no files."
   (gnosis-test-image-authoring-with-db
     (save-window-excursion
-      (let ((file (gnosis-test-image--file)) (owner gnosis-db) (gnosis-save-hook nil))
+      (let ((file (gnosis-test-image--file)) (owner gnosis-db) (gnosis-save-hook nil)
+            (register-alist nil) draft)
         (gnosis-test-with-db
           (let ((other gnosis-db))
             (unwind-protect
                 (progn
                   (setq gnosis-db owner)
                   (gnosis-add-thema "basic" "Question" "Hint" "Answer" "Explanation")
+                  (setq draft (current-buffer))
                   (goto-char (point-min)) (search-forward "Question")
                   (let ((before (buffer-string)))
                     (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
@@ -311,7 +313,7 @@
                     (setq gnosis-db database)
                     (should-not (gnosis-test-image-authoring-resources))))
               (setq gnosis-db other)
-              (gnosis-test-image-authoring-kill-drafts))))))))
+              (when (buffer-live-p draft) (kill-buffer draft)))))))))
 
 (ert-deftest gnosis-test-image-authoring-managed-confinement-controls ()
   (gnosis-test-image-authoring-with-db
