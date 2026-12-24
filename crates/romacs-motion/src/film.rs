@@ -15,7 +15,8 @@ const CELL: Cell = Cell { width: 32, height: 64 };
 const FRAMES: usize = 64;
 /// No hold is shorter than a tick of a display's capped grid need be.
 const HOLD: Range<Duration> = Duration::from_millis(30)..Duration::from_mins(1);
-const SAMPLES: usize = 64 << 10;
+/// The most samples in all of a film's frames.
+pub const MAX_SAMPLES: usize = 64 << 10;
 
 /// A size for each text column: samples in a film, pixels on a screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,7 +40,7 @@ pub enum Refusal {
     Cell(Cell),
     #[error("a film has 1 to {FRAMES} frames, not {0}")]
     Frames(usize),
-    #[error("a film has at most {SAMPLES} samples in all its frames, not {0}")]
+    #[error("a film has at most {MAX_SAMPLES} samples in all its frames, not {0}")]
     Samples(usize),
     #[error("frame {frame} is held {} ms, not {} to {}", hold.as_millis(), HOLD.start.as_millis(), HOLD.end.as_millis())]
     Hold { frame: usize, hold: Duration },
@@ -155,10 +156,10 @@ impl Film {
 fn check(columns: u32, cell: Cell, frames: &[Frame], still: usize) -> Result<(), Refusal> {
     let within = |size: u32, most: u32| (1..=most).contains(&size);
     if !within(columns, COLUMNS) { return Err(Refusal::Columns(columns)); }
-    if !within(cell.width, CELL.width) || !within(cell.height, CELL.height) { return Err(Refusal::Cell(cell)); }
     if frames.is_empty() || frames.len() > FRAMES { return Err(Refusal::Frames(frames.len())); }
+    if !within(cell.width, CELL.width) || !within(cell.height, CELL.height) { return Err(Refusal::Cell(cell)); }
     let expected = (columns * cell.width * cell.height) as usize;
-    if expected * frames.len() > SAMPLES { return Err(Refusal::Samples(expected * frames.len())); }
+    if expected * frames.len() > MAX_SAMPLES { return Err(Refusal::Samples(expected * frames.len())); }
     if still >= frames.len() { return Err(Refusal::Still { still, frames: frames.len() }); }
     for (at, frame) in frames.iter().enumerate() {
         if frame.hold < HOLD.start || frame.hold > HOLD.end { return Err(Refusal::Hold { frame: at, hold: frame.hold }); }

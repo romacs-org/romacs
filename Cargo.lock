@@ -3905,6 +3905,7 @@ dependencies = [
  "romacs-layout-input",
  "romacs-logo",
  "romacs-model",
+ "romacs-motion",
  "romacs-record",
  "romacs-regex",
  "romacs-remote",
