@@ -1,4 +1,12 @@
+//! byte-run.el's obsolescence declarations, on the prelude and that file alone.
 use romacs_vm::Vm;
+
+fn declarations() -> Vm {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.load_file(&romacs_vm::host::runtime_lisp("elisp/byte-run.el").unwrap()).unwrap();
+    vm
+}
 
 fn check(vm: &mut Vm, source: &str, expected: &str) {
     let actual = match vm.eval_source(source) {
@@ -10,7 +18,7 @@ fn check(vm: &mut Vm, source: &str, expected: &str) {
 
 #[test]
 fn obsolete_function_metadata_preserves_and_replaces_properties() {
-    check(&mut Vm::new(), r#"(progn
+    check(&mut declarations(), r#"(progn
       (put 'old 'unrelated '(keep))
       (make-obsolete 'old 'new "31")
       (setq previous (get 'old 'byte-obsolete-info))
@@ -21,7 +29,7 @@ fn obsolete_function_metadata_preserves_and_replaces_properties() {
 
 #[test]
 fn obsolete_variable_metadata_keeps_optional_access_verbatim() {
-    check(&mut Vm::new(), r#"(progn
+    check(&mut declarations(), r#"(progn
       (put 'old 'unrelated 99)
       (make-obsolete-variable 'old 'new "31")
       (setq previous (get 'old 'byte-obsolete-variable))
@@ -32,7 +40,7 @@ fn obsolete_variable_metadata_keeps_optional_access_verbatim() {
 
 #[test]
 fn obsolete_constant_and_non_symbol_errors_do_not_write_properties() {
-    check(&mut Vm::new(), r#"(list
+    check(&mut declarations(), r#"(list
       (condition-case nil (make-obsolete nil 'x "32") (error 'constant))
       (condition-case nil (make-obsolete-variable t 'x "32") (error 'constant))
       (condition-case nil (make-obsolete 3 'x "32") (wrong-type-argument 'type))
@@ -43,7 +51,7 @@ fn obsolete_constant_and_non_symbol_errors_do_not_write_properties() {
 
 #[test]
 fn obsolete_alias_macro_installs_alias_and_repeats_parameter_evaluation() {
-    check(&mut Vm::new(), r#"(progn
+    check(&mut declarations(), r#"(progn
       (setq old-count 0 new-count 0)
       (defun target (x) (+ x 7))
       (list
@@ -57,7 +65,7 @@ fn obsolete_alias_macro_installs_alias_and_repeats_parameter_evaluation() {
 
 #[test]
 fn advertised_convention_uses_resolved_function_identity_and_returns_signature() {
-    check(&mut Vm::new(), r#"(progn
+    check(&mut declarations(), r#"(progn
       (defun target (x) x)
       (defalias 'alias 'target)
       (list (set-advertised-calling-convention 'alias '(a &optional b) "32")
@@ -67,7 +75,7 @@ fn advertised_convention_uses_resolved_function_identity_and_returns_signature()
             (hash-table-weakness advertised-signature-table)
             (get 'alias 'advertised-calling-convention)))"#,
       "((a &optional b) missing 1 eq key nil)");
-    check(&mut Vm::new(), r"(progn
+    check(&mut declarations(), r"(progn
       (set-advertised-calling-convention 'not-defined '(x) nil)
       (list (gethash nil advertised-signature-table)
             (set-advertised-calling-convention 17 '(z) nil)
@@ -77,7 +85,7 @@ fn advertised_convention_uses_resolved_function_identity_and_returns_signature()
 
 #[test]
 fn advertised_convention_replaces_shared_alias_key_not_function_definition() {
-    check(&mut Vm::new(), r#"(progn
+    check(&mut declarations(), r#"(progn
       (defun target (x) (+ x 1))
       (defalias 'alias 'target)
       (set-advertised-calling-convention 'alias '(old) "31")
@@ -88,7 +96,7 @@ fn advertised_convention_replaces_shared_alias_key_not_function_definition() {
 
 #[test]
 fn metadata_survives_counted_moving_collections_through_existing_owners() {
-    let mut vm = Vm::new();
+    let mut vm = declarations();
     vm.set_collection_floor(usize::MAX);
     check(&mut vm, r#"(progn
       (dotimes (i 80) (copy-sequence "dead"))
