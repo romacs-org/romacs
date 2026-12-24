@@ -20,8 +20,6 @@ pub enum GlyphRowRole {
     HeaderLine,
     /// Mode-line row.
     ModeLine,
-    /// Minibuffer/echo text row.
-    Minibuffer,
     /// Frame-level tab-bar row.
     TabBar,
     /// A text row's line-number gutter: drawn with the text, but no

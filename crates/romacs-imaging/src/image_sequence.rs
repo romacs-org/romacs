@@ -155,8 +155,7 @@ impl SequenceCacheEntry {
 struct ImageSequenceCacheState {
     entries: HashMap<ImageSequenceId, SequenceCacheEntry>,
     in_flight: HashMap<ImageSequenceId, usize>,
-    individually_retired: HashSet<ImageSequenceId>,
-    retired_through: Option<ImageSequenceId>,
+    retired: HashSet<ImageSequenceId>,
     total_bytes: usize,
     access_clock: u64,
     hits: u64,
@@ -170,9 +169,7 @@ impl ImageSequenceCacheState {
     }
 
     fn is_retired(&self, sequence: ImageSequenceId) -> bool {
-        self.retired_through
-            .is_some_and(|retired_through| sequence <= retired_through)
-            || self.individually_retired.contains(&sequence)
+        self.retired.contains(&sequence)
     }
 
     /// The resident entry for `sequence`, if any.
@@ -204,7 +201,7 @@ impl ImageSequenceCacheState {
         *count -= 1;
         if *count == 0 {
             self.in_flight.remove(&sequence);
-            self.individually_retired.remove(&sequence);
+            self.retired.remove(&sequence);
         }
     }
 }
@@ -353,32 +350,11 @@ impl ImageSequenceCache {
     }
 
     pub fn retire(&self, retirement: ImageSequenceRetirement) {
+        let ImageSequenceRetirement::One(sequence) = retirement;
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match retirement {
-            ImageSequenceRetirement::One(sequence) => {
-                state.remove(sequence);
-                if state.in_flight.contains_key(&sequence) {
-                    state.individually_retired.insert(sequence);
-                }
-            }
-            ImageSequenceRetirement::AllocatedThrough(sequence) => {
-                let retired_through = state
-                    .retired_through
-                    .map_or(sequence, |current| current.max(sequence));
-                state.retired_through = Some(retired_through);
-                state
-                    .individually_retired
-                    .retain(|id| *id > retired_through);
-                let expired = state
-                    .entries
-                    .keys()
-                    .copied()
-                    .filter(|id| *id <= retired_through)
-                    .collect::<Vec<_>>();
-                for id in expired {
-                    state.remove(id);
-                }
-            }
+        state.remove(sequence);
+        if state.in_flight.contains_key(&sequence) {
+            state.retired.insert(sequence);
         }
     }
 
