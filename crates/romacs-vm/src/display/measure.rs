@@ -18,7 +18,7 @@ pub(super) struct ElementFaces {
     pub(super) run: (usize, usize, FaceHandle, Vec<Value>),
     /// The text's `romacs-film` over RUN, and what was shown under one.
     film: Value,
-    pub(super) marked: Vec<super::films::Marked>,
+    pub(super) marks: super::films::Marks,
     /// No `char-property-alias-alist' entry or `default-text-properties'
     /// can give text a face.
     plain: bool,
@@ -32,7 +32,7 @@ impl ElementFaces {
     /// Note that the buffer's text at byte AT, in RUN, shows as itself at
     /// display bytes DISPLAY.
     pub(super) fn shows(&mut self, display: std::ops::Range<usize>, at: usize) {
-        super::films::mark(&mut self.marked, self.film, display, at);
+        self.marks.note(self.film, display, at);
     }
 
     pub(super) fn add_region(&mut self, range: std::ops::Range<usize>, face: Value) {
@@ -62,7 +62,7 @@ impl ElementFaces {
             && !aliases.into_iter().any(|entry| vm.cons_pair(entry).is_ok_and(|(key, _)| key == face));
         let spell = vm.spell_paint(buffer, span);
         Ok(ElementFaces { buffer, face, overlays: OverlayCursor::new(overlays), end, spell,
-            run: (0, 0, FaceHandle(0), vec![]), film: Value::NIL, marked: vec![], plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
+            run: (0, 0, FaceHandle(0), vec![]), film: Value::NIL, marks: super::films::Marks::default(), plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
     }
 }
 

@@ -5,8 +5,22 @@ pub mod support;
 
 use romacs_display_protocol::display_rows::{FrameRow, RowId, RowKind};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::FrameSnapshot;
+use romacs_layout_input::{Columns, FrameSnapshot, Query, Reply, TextView, WindowCtx};
 use std::rc::Rc;
+
+/// The layout that paints, which tells the VM what a window can show.
+struct Host(LayoutEngine);
+impl romacs_vm::LayoutHost for Host {
+    fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn Columns) -> Result<romacs_layout_input::Measured, String> {
+        self.0.measure(input, columns)
+    }
+    fn lay_out(&mut self, frame: &FrameSnapshot, columns: &dyn Columns) -> Result<Vec<romacs_layout_input::WindowEnd>, String> {
+        self.0.lay_out(frame, columns)
+    }
+    fn query(&mut self, view: &dyn TextView, window: &WindowCtx<'_>, columns: &dyn Columns, query: Query) -> Result<Reply, String> {
+        self.0.query(view, window, columns, query)
+    }
+}
 
 struct Show {
     vm: romacs_vm::Vm,
@@ -47,6 +61,7 @@ impl Show {
     /// their columns, and what INSERT inserts.
     fn new(columns: u32, insert: &str) -> Self {
         let mut vm = romacs_vm::Vm::new();
+        vm.set_layout_host(Some(Box::new(Host(LayoutEngine::new().unwrap()))));
         let (line, column) = support::set_geometry(&mut vm, 800, 400);
         let size = (columns * column + 16, 12 * line);
         vm.set_frame_geometry(size.0, size.1, line, column).unwrap();
@@ -201,6 +216,52 @@ fn a_kept_row_is_not_reused_under_other_columns() {
     show.after("(put-text-property 2 3 'invisible t)");
     show.after("(remove-text-properties 5 6 '(romacs-film nil))");
     show.after("(delete-region 3 4)");
+}
+
+/// A definition can have the memory of one that a collection freed.
+#[test]
+fn a_film_is_not_taken_for_one_a_collection_freed() {
+    let mut show = Show::new(40, r#"(insert "x" (mark 'three "......") "y")"#);
+    for round in 0..60 {
+        let columns = 1 + round % 4;
+        show.eval("(put 'three 'romacs-film nil)");
+        show.eval("(garbage-collect)");
+        let shown: String = "012345".chars().zip("0123".chars().take(columns).cycle()).map(|(_, column)| column).collect();
+        assert_eq!(show.reads(&format!(r#"(film 'three {columns} "{}")"#, &"0f8a"[..columns])), [format!("x{shown}y")], "round {round}");
+    }
+}
+
+/// Of a long truncated line only what the window can show is read.
+#[test]
+fn a_long_truncated_line_shows_its_marks_wherever_it_is_scrolled() {
+    let mut show = Show::new(40, r#"(progn (setq truncate-lines t) (let ((n 0)) (while (< n 9000) (insert (format "%04d" n) (mark 'three "....") "||") (setq n (1+ n)))))"#);
+    for unit in [0, 2000, 5000, 8990] {
+        let at = unit * 10;
+        let rows = show.reads(&format!("(progn (goto-char {}) (set-window-hscroll nil {at}))", at + 12));
+        assert!(rows[0].contains(&format!("{:04}0120||{:04}0120||", unit + 1, unit + 2)), "{unit}: {rows:?}");
+    }
+}
+
+/// An edit in a mark moves its films alone: past the mark the line keeps
+/// its rows, as it does where nothing is marked.
+#[test]
+fn an_edit_in_a_mark_wraps_the_rows_an_edit_wraps() {
+    let rest = "lorem ipsum dolor sit amet ".repeat(100);
+    let wrapped = |property: &str| {
+        let mut show = Show::new(60, &format!(r#"(progn (setq word-wrap t) (insert "abcd" (propertize "0123456789" '{property} 'three) "{rest}"))"#));
+        let (line, column) = support::set_geometry(&mut show.vm, 800, 400);
+        show.size.1 = 60 * line;
+        show.vm.set_frame_geometry(show.size.0, show.size.1, line, column).unwrap();
+        assert!(show.after("nil").len() > 40);
+        ["(progn (goto-char 8) (delete-char 1) (insert \"-\"))", "(progn (goto-char 8) (insert \"-\"))", "(delete-region 8 9)"].map(|edit| {
+            let before = show.engine.counts().0.rows_wrapped;
+            show.after(edit);
+            show.engine.counts().0.rows_wrapped - before
+        })
+    };
+    let unmarked = wrapped("help-echo");
+    assert_eq!(unmarked[0], 1);
+    assert_eq!(wrapped("romacs-film"), unmarked);
 }
 
 /// Marks of one film that touch are one; of two films, two. Defining a film

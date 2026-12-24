@@ -9,7 +9,6 @@ use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row, Shift, Standing, St
 use romacs_display_protocol::call_count::add;
 use crate::faces::Fonts;
 use crate::films;
-use romacs_layout_input::FilmRun;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -175,14 +174,14 @@ fn common_end(old: &LineText, new: &LineText, from: usize) -> Option<usize> {
         && tail(&old.labels, old_start, |l| l.0).iter().map(|l| (shift.at(l.0), l.1)).eq(tail(&new.labels, start, |l| l.0).iter().copied())
         && tail(&old.stretches, old_start, |s| s.byte).iter().map(|s| romacs_layout_input::Stretch { byte: shift.at(s.byte), ..*s }).eq(tail(&new.stretches, start, |s| s.byte).iter().copied())
         && tail(&old.images, old_start, |i| i.byte).iter().map(|i| romacs_layout_input::InlineImage { byte: shift.at(i.byte), ..*i })
-            .eq(tail(&new.images, start, |i| i.byte).iter().copied())
-        && films::past(old, old_start).map(|run| FilmRun { bytes: shift.at(run.bytes.start)..shift.at(run.bytes.end), ..run }).eq(films::past(new, start));
+            .eq(tail(&new.images, start, |i| i.byte).iter().copied());
     // Each character's face: the runs reaching past START, cut there.
     let old_runs = &old.runs[old.runs.partition_point(|run| run.end <= old_start)..];
     let new_runs = &new.runs[new.runs.partition_point(|run| run.end <= start)..];
     let same_runs = old_runs.iter().map(|run| Run { start: shift.at(run.start.max(old_start)), end: shift.at(run.end), slot: run.slot })
         .eq(new_runs.iter().map(|run| Run { start: run.start.max(start), end: run.end, slot: run.slot }));
-    (same && same_runs).then_some(start)
+    // Films wrap nothing: past the last that differs, the rows are alike.
+    (same && same_runs).then(|| films::common_end(old, new, shift, start))
 }
 
 impl Cache {

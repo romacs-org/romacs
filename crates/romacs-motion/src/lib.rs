@@ -14,6 +14,6 @@ mod grid;
 mod print;
 
 pub use cast::{Cast, Play, Showing};
-pub use film::{Cell, Film, Frame, MAX_FRAMES, MAX_SAMPLES, Refusal};
+pub use film::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal};
 pub use grid::Grid;
 pub use print::Print;

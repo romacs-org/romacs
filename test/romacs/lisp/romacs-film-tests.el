@@ -20,6 +20,7 @@
                      ("do not divide" :columns 2 :frames ((30 "fff")))
                      ("frame 1 is not drawn as large" :columns 1 :frames ((30 "ff" "ff") (30 "ffff")))
                      ("frame 0 are not equally long" :columns 1 :frames ((30 "ff" "f" "fff")))
+                     ("frame 0 has no rows" :columns 1 :frames ((30)))
                      ("frame 0 has an empty row" :columns 1 :frames ((30 "" "")))
                      ("no hexadecimal digit" :columns 1 :frames ((30 "#")))
                      ("no frame 1" :columns 1 :still 1 :frames ((30 "f")))
@@ -27,12 +28,23 @@
                      ("1 to 64 frames" :columns 1)))
       (should (string-match-p why (cadr (should-error (apply define film) :type 'error)))))
     (should-error (funcall define :columns 1 :frames '((30 . "f"))) :type 'wrong-type-argument)
-    ;; Rows, or frames, sharing one string: refused at the third, not read a
-    ;; thousand times.
+    ;; Rows, or frames, sharing one string: refused at the third.
     (let ((row (make-string 30000 ?f)))
-      (dolist (frames (list `((30 . ,(make-list 1000 row))) (make-list 1000 (list 30 row))))
+      (dolist (frames (list `((30 . ,(make-list 60 row))) (make-list 60 (list 30 row))))
         (should (string-match-p "not 90000" (cadr (should-error (funcall define :columns 1 :frames frames)))))))
+    ;; More than a film can have is not read to its end, which can be none.
+    (let ((frames (list '(30 "f"))) (rows (list "f")))
+      (nconc frames frames)
+      (nconc rows rows)
+      (should (string-match-p "more than 64 frames" (cadr (should-error (funcall define :columns 1 :frames frames)))))
+      (should (string-match-p "frame 1 has more than 64 rows"
+                              (cadr (should-error (funcall define :columns 1 :frames `((30 "f") (30 . ,rows))))))))
     (should (eq (get name 'romacs-film) kept))))
+
+(ert-deftest romacs-film-loads-where-yanking-keeps-no-property ()
+  (let ((yank-excluded-properties t)
+        (text-property-default-nonsticky (copy-sequence text-property-default-nonsticky)))
+    (should (load "romacs-film" nil t))))
 
 (ert-deftest romacs-film-typed-and-yanked-text-is-no-mark ()
   (with-temp-buffer

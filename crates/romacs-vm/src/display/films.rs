@@ -1,5 +1,5 @@
 //! The films a window's text shows. A walk notes the text it reads under a
-//! `romacs-film` property (`mark`), which it finds where it reads a face;
+//! `romacs-film` property (`Marks`), which it finds where it reads a face;
 //! what was noted then becomes runs of films (`Vm::film_runs`).
 use super::{ByteOffset, Result, Value, Vm};
 use crate::properties::Key;
@@ -15,6 +15,31 @@ pub(super) struct Marked {
     film: Value,
     display: Range<usize>,
     buffer: usize,
+    /// The walk read the text before it, which is of another mark or none.
+    starts: bool,
+}
+
+/// What a walk shows as itself of the text it reads, as far as films go.
+#[derive(Default)]
+pub(super) struct Marks {
+    list: Vec<Marked>,
+    /// The buffer byte the walk's last text ends at.
+    read: Option<usize>,
+}
+
+impl Marks {
+    /// Note the text at display bytes DISPLAY, which is the buffer's from
+    /// byte BUFFER, under the property FILM.
+    pub(super) fn note(&mut self, film: Value, display: Range<usize>, buffer: usize) {
+        let follows = self.read.replace(buffer + display.len()) == Some(buffer);
+        if film == Value::NIL { return; }
+        let last = self.list.last_mut().filter(|last| last.film == film && last.buffer + last.display.len() == buffer);
+        let starts = follows && last.is_none();
+        match last {
+            Some(last) if last.display.end == display.start => last.display.end = display.end,
+            _ => self.list.push(Marked { film, display, buffer, starts }),
+        }
+    }
 }
 
 /// The films the last windows showed, by the compiled definition each was
@@ -23,15 +48,22 @@ pub(super) struct Marked {
 pub(super) struct Films {
     collections: u64,
     read: FxHashMap<u64, Option<Arc<romacs_motion::Film>>>,
+    /// Those read before the last collection, by id: a definition read
+    /// again gives the film the windows have.
+    before: FxHashMap<u64, Arc<romacs_motion::Film>>,
 }
 
-/// Add to MARKED the text at display bytes DISPLAY, which is the buffer's
-/// from byte BUFFER, under the property FILM.
-pub(super) fn mark(marked: &mut Vec<Marked>, film: Value, display: Range<usize>, buffer: usize) {
-    if film == Value::NIL { return; }
-    match marked.last_mut() {
-        Some(last) if last.film == film && last.display.end == display.start && last.buffer + last.display.len() == buffer => last.display.end = display.end,
-        _ => marked.push(Marked { film, display, buffer }),
+impl Films {
+    /// Forget which definition each was read from after COLLECTIONS.
+    fn collected(&mut self, collections: u64) {
+        if self.collections == collections { return; }
+        self.collections = collections;
+        self.before = self.read.drain().filter_map(|(_, film)| film.map(|film| (film.id(), film))).collect();
+    }
+
+    /// FILM, as it was read before the last collection if it was.
+    fn known(&self, film: romacs_motion::Film) -> Arc<romacs_motion::Film> {
+        self.before.get(&film.id()).filter(|before| ***before == film).cloned().unwrap_or_else(|| Arc::new(film))
     }
 }
 
@@ -43,12 +75,12 @@ pub(super) fn within(films: &[FilmRun], from: usize, to: usize) -> Vec<FilmRun> 
 }
 
 impl Vm {
-    /// The runs of films that MARKED, text of BUFFER shown in UTF8, shows.
-    pub(super) fn film_runs(&mut self, buffer: Value, marked: Vec<Marked>, utf8: &str) -> Result<Vec<FilmRun>> {
+    /// The runs of films that MARKS, of BUFFER's text shown in UTF8, show.
+    pub(super) fn film_runs(&mut self, buffer: Value, marks: Marks, utf8: &str) -> Result<Vec<FilmRun>> {
         let mut runs = vec![];
-        for Marked { film, display, buffer: at } in marked {
+        for Marked { film, display, buffer: at, starts } in marks.list {
             let Some(film) = self.film(film)? else { continue };
-            let mut column = film.column(self.marked_before(buffer, at)?);
+            let mut column = if starts { 0 } else { film.column(self.marked_before(buffer, at)?) };
             let mut start = display.start;
             // A line starts the film again.
             for line in utf8[display].split('\n') {
@@ -76,11 +108,9 @@ impl Vm {
         if Key::of(name).is_none() { return Ok(None); }
         let compiled = self.symbol_property(name, Key::ROMACS_FILM.symbol())?;
         let films = &mut self.display_state.films;
-        if films.collections != self.gc.stats.collections {
-            *films = Films { collections: self.gc.stats.collections, read: FxHashMap::default() };
-        }
+        films.collected(self.gc.stats.collections);
         if let Some(film) = films.read.get(&compiled.0) { return Ok(film.clone()); }
-        let film = crate::prim::prims::film::read(self, compiled).map(Arc::new);
+        let film = crate::prim::prims::film::read(self, compiled).map(|film| self.display_state.films.known(film));
         self.display_state.films.read.insert(compiled.0, film.clone());
         Ok(film)
     }

@@ -11,7 +11,8 @@ use crate::Grid;
 /// The limits a definition is held to: a film that would be dear to play
 /// cannot be made.
 const COLUMNS: u32 = 16;
-const CELL: Cell = Cell { width: 32, height: 64 };
+/// The most samples of one column.
+pub const MAX_CELL: Cell = Cell { width: 32, height: 64 };
 /// The most frames of a film.
 pub const MAX_FRAMES: usize = 64;
 /// No hold is shorter than a tick of a display's capped grid need be.
@@ -37,7 +38,7 @@ pub struct Frame {
 pub enum Refusal {
     #[error("a film has 1 to {COLUMNS} columns, not {0}")]
     Columns(u32),
-    #[error("a film's column has 1 to {} by 1 to {} samples, not {} by {}", CELL.width, CELL.height, .0.width, .0.height)]
+    #[error("a film's column has 1 to {} by 1 to {} samples, not {} by {}", MAX_CELL.width, MAX_CELL.height, .0.width, .0.height)]
     Cell(Cell),
     #[error("a film has 1 to {MAX_FRAMES} frames, not {0}")]
     Frames(usize),
@@ -162,7 +163,7 @@ fn check(columns: u32, cell: Cell, frames: &[Frame], still: usize) -> Result<(),
     let within = |size: u32, most: u32| (1..=most).contains(&size);
     if !within(columns, COLUMNS) { return Err(Refusal::Columns(columns)); }
     if frames.is_empty() || frames.len() > MAX_FRAMES { return Err(Refusal::Frames(frames.len())); }
-    if !within(cell.width, CELL.width) || !within(cell.height, CELL.height) { return Err(Refusal::Cell(cell)); }
+    if !within(cell.width, MAX_CELL.width) || !within(cell.height, MAX_CELL.height) { return Err(Refusal::Cell(cell)); }
     let expected = (columns * cell.width * cell.height) as usize;
     if expected * frames.len() > MAX_SAMPLES { return Err(Refusal::Samples(expected * frames.len())); }
     if still >= frames.len() { return Err(Refusal::Still { still, frames: frames.len() }); }
