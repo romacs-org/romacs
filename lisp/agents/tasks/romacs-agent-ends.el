@@ -79,6 +79,16 @@ A tentative local write (turn-open sent) is not proof of a new turn."
   (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
       (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
 
+(defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
+
+(defun romacs-agent--stop-note (session turn)
+  "Honor a stop of SESSION's TURN only once, before a later run."
+  (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
+             (romacs-agent--open-work-p session)
+             (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+             (not (romacs-agent-cancelled session)))
+    romacs-agent--stop-exit))
+
 (defun romacs-agent--owe-input (session own)
   "Mark delegated work before SESSION sends OWN, including continuations.
 A deferred write is still owed.  Only payment or recovery clears the
