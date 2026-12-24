@@ -29,6 +29,7 @@
 (ert-deftest romacs-mail-divider-is-never-in-the-mail-sent ()
   "The file handed to the daemon has the words typed and no rule."
   (ert-with-temp-directory dir
+    :suffix "-rmail"
     (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
           (romacs-mail--conn (romacs-mail--conn-make))
