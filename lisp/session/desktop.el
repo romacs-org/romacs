@@ -840,7 +840,7 @@ buffer, which is (in order):
   (set-buffer buffer)
   `(
     ;; base name of the buffer; replaces the buffer name if managed by uniquify
-    ,(and (fboundp 'uniquify-buffer-base-name) (uniquify-buffer-base-name))
+    ,(uniquify-buffer-base-name)
     ;; basic information
     ,(desktop-file-name (buffer-file-name) desktop-dirname)
     ,(buffer-name)
