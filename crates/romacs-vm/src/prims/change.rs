@@ -194,8 +194,9 @@ fn modify(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<V
     loop {
         if let Some((f, rest)) = cx.pair(saved[FUNCTIONS]) {
             saved[FUNCTIONS] = rest;
-            if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL
-                && let Some(at) = cx.hold_position(position(saved[PRESERVE])?)? { saved[HELD] = Value::expect_fixnum(at); }
+            if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL {
+                saved[HELD] = Value::expect_fixnum(cx.hold_position(position(saved[PRESERVE])?)?);
+            }
             return Ok(Some((f, vec![saved[BEG], saved[END]])));
         }
         let Some((functions, rest)) = cx.pair(saved[HOOKS]) else { break };
@@ -350,8 +351,8 @@ fn rebounce(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 fn hold(cx: &mut Leaf<'_>, saved: &mut [Value], from: usize) -> Answer<()> {
     for i in [2, 0, 1].into_iter().filter(|&i| i >= from) {
         if saved[BEG_HOLD + i] != Value::NIL { continue; }
-        if let Some(p) = saved[S_BEG + i].integer_value() && let Some(at) = cx.hold_position(p)? {
-            saved[BEG_HOLD + i] = Value::expect_fixnum(at);
+        if let Some(p) = saved[S_BEG + i].integer_value() {
+            saved[BEG_HOLD + i] = Value::expect_fixnum(cx.hold_position(p)?);
         }
     }
     Ok(())
@@ -434,7 +435,9 @@ fn before_change(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value
         if let Some(at) = saved[RESET].index_value() { cx.disarm_reset(at); }
     }
     saved[S_PHASE] = Value::expect_fixnum(OVERLAY);
-    if cx.has_overlays()? {
+    // With their buffer killed, BEG and END are no place in the current one.
+    let live = saved[BEG_HOLD].index_value().is_none_or(|at| cx.hold_is_live(at));
+    if live && cx.has_overlays()? {
         let (beg, end) = (fetch(cx, saved, 0)?, fetch(cx, saved, 1)?);
         let pairs: Vec<Value> = cx.overlay_change_hooks(position(beg)?, position(end)?)?.into_iter()
             .map(|(prop, ov)| cx.cons(prop, ov)).collect();

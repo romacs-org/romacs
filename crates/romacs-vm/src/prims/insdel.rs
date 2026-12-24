@@ -523,8 +523,17 @@ fn replace_range(cx, from: Value, to: Value, source: Value, adjust: Value) -> Ne
 }}
 
 fn replace_prepared(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let (preserved, overlays) = cx.pair(before).expect("romacs--before-change value");
-    replace_edit(cx, preserved.integer_value().expect("preserved position"), saved, overlays)
+    let (from, overlays) = preserved(cx, before)?;
+    replace_edit(cx, from, saved, overlays)
+}
+
+/// The position `romacs--before-change` was given to preserve, where the
+/// hooks moved it, and the overlay hooks it found. A hook can kill the
+/// buffer that held the position.
+pub(crate) fn preserved(cx: &Leaf<'_>, before: Value) -> std::result::Result<(i64, Value), Fault> {
+    let (position, overlays) = cx.pair(before).expect("romacs--before-change value");
+    let position = position.integer_value().ok_or_else(|| Fault::Error("Marker does not point anywhere".into()))?;
+    Ok((position, overlays))
 }
 
 /// The text a replacement inserts: SOURCE itself, or BUFFER's BEG..END.

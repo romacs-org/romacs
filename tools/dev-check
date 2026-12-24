@@ -45,8 +45,9 @@
               The gate profile is non-incremental. Only an explicit incremental
               build needs a sibling target for codegen-sensitive tests.
               Python tools with dedicated suites run those files directly.
-              The rules that run the compiler (SLOW_RULES) and the live
-              harnesses are left to tools/gate, and the summary names them.
+              The rules that run the compiler (SLOW_RULES) are left to
+              tools/gate. The live harnesses run separately
+              (crates/romacs-vm-gui/harness/NAME_live.py). The summary names both.
               A change the map cannot place reaches everything: the stage runs
               the structural and non-incremental tests here and leaves the full
               check to tools/gate.
@@ -340,11 +341,11 @@ def plan(answer, root, structural=None):
     return impact.runs(answer, root, leave=impact.SLOW_RULES, structural=structural)
 
 
-def gate_runs(answer):
-    """What tools/gate runs of ANSWER that this check does not, as text."""
+def left(answer):
+    """What this check does not run of ANSWER, as text: tools/gate's and the live harnesses."""
     slow = ', '.join(name.split('::')[1] for name in impact.SLOW_RULES)
     harnesses = ', '.join(sorted(answer['harnesses']))
-    return f'the gate runs {slow}' + (f' and the harnesses {harnesses}' if harnesses else '')
+    return f'the gate runs {slow}' + (f'; live harnesses separate: {harnesses}' if harnesses else '')
 
 
 def toolchain_path(env):
@@ -511,7 +512,7 @@ def run_tests(root, names, threads):
         return 'SKIP', f'the change reaches everything ({why}): the structural rules and non-incremental tests hold ({spent}); tools/gate runs the full check', [
             'fix: run `python3 tools/gate full` for the whole suite here']
     reached = f'{len(answer["packages"])} package(s) and {len(answer["files"])} test file(s) reached'
-    return 'ok', f'{reached} hold ({spent}); {gate_runs(answer)}', []
+    return 'ok', f'{reached} hold ({spent}); {left(answer)}', []
 
 
 def execute(root, runs, threads, separate, target):

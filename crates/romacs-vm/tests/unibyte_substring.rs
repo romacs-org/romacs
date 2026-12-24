@@ -3,6 +3,7 @@
 //! `copy_intervals_to_string`), and such a string inserts back with them
 //! (insdel.c `insert_from_string_1`, `graft_intervals_into_buffer`), a byte
 //! above 127 becoming its raw-byte character in a multibyte buffer.
+//! `set-buffer-multibyte` keeps the properties on their text both ways.
 //! Against pinned GNU in batch.
 use romacs_vm::Vm;
 include!("support/eval.rs");
@@ -21,6 +22,17 @@ const CASES: &str = r#"
 (let ((src (get-buffer-create " romacs-unibyte-src"))) (with-current-buffer src (set-buffer-multibyte nil) (insert "ab\377cd") (put-text-property 2 4 'p 1)) (prog1 (with-temp-buffer (insert-buffer-substring src 2 5) (list (buffer-string) (char-after 2) (get-text-property 1 'p) (get-text-property 3 'p))) (kill-buffer src)))
 (let ((s (with-temp-buffer (set-buffer-multibyte nil) (insert "x\377y") (put-text-property 1 3 'p 1) (buffer-substring 1 4)))) (with-temp-buffer (set-buffer-multibyte nil) (insert s s) (list (buffer-string) (get-text-property 4 'p) (get-text-property 6 'p))))
 (with-temp-buffer (set-buffer-multibyte nil) (insert "ab\377cd") (put-text-property 2 4 'p 1) (let ((s (delete-and-extract-region 2 5))) (list s (multibyte-string-p s) (buffer-string))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 195 169)) (put-text-property 1 3 'p 1) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 97 195 169 98)) (put-text-property 2 4 'p 1) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 97 195 169 98)) (put-text-property 3 5 'c 2) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 97 227 129 130 98)) (put-text-property 2 3 'a 1) (put-text-property 3 4 'b 1) (put-text-property 4 5 'c 1) (put-text-property 5 6 'd 1) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 128 195 169 255 99)) (put-text-property 1 5 'p 1) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 128 195 169 255 99)) (put-text-property 1 3 'p 1) (put-text-property 4 5 'q 2) (set-buffer-multibyte 'to) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string 97 195 169 98)) (put-text-property 2 4 (make-symbol "u") 1) (set-buffer-multibyte t) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (insert (string 97 233 98)) (put-text-property 2 3 'p 1) (set-buffer-multibyte nil) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (insert (string 97 233 12354 98)) (put-text-property 1 3 'p 1) (put-text-property 3 4 'q 2) (set-buffer-multibyte nil) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (insert (string 97 #x3fffe9 233 98)) (put-text-property 2 4 'p 1) (set-buffer-multibyte nil) (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))
+(with-temp-buffer (insert (string 97 233 98)) (put-text-property 2 3 'p 1) (buffer-enable-undo) (setq buffer-undo-list nil) (set-buffer-multibyte nil) (let ((undo buffer-undo-list)) (apply (nth 1 (car undo)) (nthcdr 2 (car undo))) (list undo enable-multibyte-characters (list (append (buffer-string) nil) (let (all) (dotimes (i (buffer-size)) (push (text-properties-at (1+ i)) all)) (nreverse all))))))
 "#;
 
 #[test]
@@ -34,10 +46,25 @@ fn unibyte_buffer_text_keeps_its_properties_as_pinned_gnu() {
         let expected = String::from_utf8(output.stdout).unwrap();
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
+        vm.set_collection_floor(1);
         let actual = eval_display(&mut vm, &source);
         if actual.as_deref() != Ok(expected.as_str()) {
             failures.push(format!("{expression}\n  GNU    {expected}\n  Romacs {actual:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The text after a joined character keeps its own properties, where GNU
+/// may give it a joined byte's (ledger/divergences/STORE-RECODE-PROPS.md).
+#[test]
+fn a_joined_bytes_properties_do_not_reach_the_text_after_it() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    for (bytes, end) in [("48 49 50 51 52 195 169 120", 7), ("97 195 169 98", 3)] {
+        let source = format!("(with-temp-buffer (set-buffer-multibyte nil) (insert (unibyte-string {bytes}))
+            (put-text-property 1 {end} 'p 'lead) (put-text-property {end} (1+ {end}) 'p 'continuation) (set-buffer-multibyte t)
+            (list (get-text-property 1 'p) (get-text-property (1- {end}) 'p) (get-text-property {end} 'p)))");
+        assert_eq!(eval_display(&mut vm, &source).as_deref(), Ok("(lead lead nil)"), "{bytes}");
+    }
 }

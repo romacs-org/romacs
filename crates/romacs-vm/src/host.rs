@@ -61,7 +61,7 @@ pub use env::{
     BUILD_TREES, EnvList, LAUNCH_COLOURS, LAUNCH_MARKERS, RUNTIME_RECORD, SOURCE_LINK, env_snapshot, getenv, has_marker, inherited_env, lisp_env,
     one_test_process, own_arguments, per_process_env, runtime_lisp, runtime_root, source_directory, take_marker,
 };
-pub(crate) use env::RUNTIME_EPOCH;
+pub(crate) use env::{RUNTIME_EPOCH, found_runtime};
 
 pub use fs::{
     FsUsage, Ids, Input, Probe, absolute, access, canonicalize, entry_type, file_metadata, metadata,

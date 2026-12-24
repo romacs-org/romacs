@@ -219,9 +219,20 @@ class Run(unittest.TestCase):
         skip_summary = json.loads((out / 'summary.json').read_text())
         self.assertEqual(skip_status, 0)
         self.assertIsNone(skip_summary['skipped']['ok'])
-        self.assertEqual(json.loads((out / 'report.json').read_text()), {'status': 'PASS', 'failed': []})
+        self.assertEqual(json.loads((out / 'report.json').read_text()),
+                         {'status': 'PASS', 'failed': [], 'skipped': ['skipped']})
         self.assertEqual(agent_runner.report({'bad': {'ok': []}, 'raw': 'nope'}),
                          {'status': 'FAIL', 'failed': ['bad', 'raw']})
+        self.assertEqual(agent_runner.report({'bare': {'skipped': 'bus'}}),
+                         {'status': 'FAIL', 'failed': [], 'skipped': ['bare']})
+
+    def test_a_run_that_only_skipped_did_not_pass(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = agent_runner.run(['skipped'], workflow, sweep, types.SimpleNamespace(jobs=1), out)
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads((out / 'report.json').read_text()),
+                         {'status': 'FAIL', 'failed': [], 'skipped': ['skipped']})
 
     def test_all_passing(self):
         for jobs in (1, 3):
