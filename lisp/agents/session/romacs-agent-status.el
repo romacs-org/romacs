@@ -149,11 +149,14 @@ task's row says it, as a state key."
 
 (defun romacs-agent-ui--child-row (child)
   "Delegated session CHILD as a row: its state's :key, and the one it
-shows once nothing goes on in it, :inactive."
+shows once nothing goes on in it, :inactive.  Its :harness and :model
+are those it runs on now."
   (let* ((key (if (romacs-agent-settled-p child) 'settled (romacs-agent-ui--state-key child)))
          (unit (and (eq key 'watching) (romacs-agent-watch-unit child))))
     (list :session child :key key :inactive (romacs-agent-ui--inactive-key child key)
           :title (romacs-agent-title child) :time (romacs-agent-last-time child)
+          :harness (romacs-agent-harness child)
+          :model (or (romacs-agent-model child) (plist-get (romacs-agent-options child) :model))
           :unit unit :activity (and unit (nth 2 (romacs-agent-ui--state-of key unit))))))
 
 (defun romacs-agent-ui--inactive-key (session key)
