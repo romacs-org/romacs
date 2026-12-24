@@ -72,6 +72,10 @@ repository = "https://git.thanosapollo.org/romacs"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
+# Only Clippy reads these; a plain build ignores them.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
 [workspace.dependencies]
 # Internal crates
 romacs-allocator = { path = "crates/romacs-allocator" }
