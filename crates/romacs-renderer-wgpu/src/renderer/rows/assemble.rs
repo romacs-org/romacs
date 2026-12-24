@@ -153,7 +153,7 @@ impl WgpuRenderer {
     fn direct_layers(&self, params: &FrameParams<'_>, direct: &[&FrameGlyph]) -> Tessellated {
         let (mut out, bands) = (Tessellated::default(), RowBgBands::default());
         for &glyph in direct {
-            self.push_glyph(&mut out, params, &bands, glyph);
+            self.push_glyph(&mut out, params, (&bands, &[]), glyph);
         }
         out
     }

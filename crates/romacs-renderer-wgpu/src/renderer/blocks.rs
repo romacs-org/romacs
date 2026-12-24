@@ -31,24 +31,57 @@ fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
     (left < right).then(|| Rect::new(left, bounds.y, right - left, bounds.height))
 }
 
-/// Whether a box shows behind GLYPH of FRAME, whose background is BG: it
-/// then paints none of its own. None shows behind the window's chrome.
-pub(super) fn behind(frame: &FrameGlyphBuffer, glyph: &FrameGlyph, bg: Color) -> bool {
-    if frame.blocks.is_empty() { return false; }
-    if glyph.row_role().is_some_and(GlyphRowRole::is_chrome) { return false; }
-    let Some((window, cell)) = glyph.window_id().zip(glyph.box_rect()) else { return false };
-    frame.blocks.iter().any(|block| {
-        block.window == window && block.base == bg && columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell))
+/// The boxes of a frame near the glyph last asked about, outer ones first.
+/// Glyphs arrive row by row, so each row looks through the frame's boxes
+/// once and its glyphs only through its own.
+pub(super) struct RowBoxes<'f> {
+    frame: &'f FrameGlyphBuffer,
+    /// The window and the rows BOXES were picked for.
+    row: Option<(DisplayWindowId, f32, f32)>,
+    boxes: Vec<&'f TextBlock>,
+}
+
+impl<'f> RowBoxes<'f> {
+    pub(super) fn new(frame: &'f FrameGlyphBuffer) -> Self {
+        Self { frame, row: None, boxes: vec![] }
+    }
+
+    /// The boxes that may lie under GLYPH or its ink: none under the
+    /// window's chrome.
+    pub(super) fn under(&mut self, glyph: &FrameGlyph) -> &[&'f TextBlock] {
+        if self.frame.blocks.is_empty() || glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { return &[]; }
+        let Some((window, cell)) = glyph.window_id().zip(glyph.box_rect()) else { return &[] };
+        let kept = self.row.is_some_and(|(of, top, bottom)| of == window && top <= cell.y - REACH && cell.bottom() + REACH <= bottom);
+        if !kept { self.pick(window, cell); }
+        &self.boxes
+    }
+
+    /// Pick the boxes of WINDOW a row and more around CELL, so that the smaller
+    /// and larger characters of its row find theirs too.
+    fn pick(&mut self, window: DisplayWindowId, cell: Rect) {
+        let room = cell.height + REACH;
+        let (top, bottom) = (cell.y - room, cell.bottom() + room);
+        crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
+        self.boxes.clear();
+        self.boxes.extend(self.frame.blocks.iter().filter(|block| block.window == window && top < block.bounds.bottom() && block.bounds.y < bottom));
+        self.boxes.sort_by_key(|block| block.depth);
+        self.row = Some((window, top, bottom));
+    }
+}
+
+/// Whether one of BOXES shows behind GLYPH, whose background is BG: it then
+/// paints none of its own.
+pub(super) fn behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -> bool {
+    !boxes.is_empty() && glyph.box_rect().is_some_and(|cell| {
+        boxes.iter().any(|block| block.base == bg && columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell)))
     })
 }
 
-/// INK, where a character of WINDOW with the background BASE draws in
+/// INK, where a character over BOXES with the background BASE draws in
 /// PARAMS' target, cut into parts that each stand on one colour.
-pub(super) fn pieces(params: &FrameParams<'_>, window: DisplayWindowId, base: Color, ink: Rect) -> Vec<(Rect, Color)> {
+pub(super) fn pieces(params: &FrameParams<'_>, boxes: &[&TextBlock], base: Color, ink: Rect) -> Vec<(Rect, Color)> {
     let mut pieces = vec![(ink, base)];
-    let mut blocks: Vec<_> = params.frame_glyphs.blocks.iter().filter(|block| block.window == window && block.base == base).collect();
-    blocks.sort_by_key(|block| block.depth);
-    for block in blocks {
+    for block in boxes.iter().filter(|block| block.base == base) {
         let bounds = placed(block, params);
         let Some(clip) = moved(Some(block.clip), params.offset).filter(|_| bounds.intersects(&ink)) else { continue };
         let rail = Rect::new(bounds.x, bounds.y, RAIL.min(bounds.width), bounds.height);

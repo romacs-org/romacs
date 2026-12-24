@@ -3,10 +3,11 @@
 //! box runs), then a walk emitting every layer glyph by glyph into buckets
 //! kept in draw order.
 
-use romacs_display_protocol::frame_glyphs::FrameGlyph;
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, TextBlock};
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
+use super::super::blocks::RowBoxes;
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
@@ -117,20 +118,22 @@ impl WgpuRenderer {
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
         let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
+        let mut rows = RowBoxes::new(params.frame_glyphs);
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
-            self.push_glyph(&mut out, params, &bands, glyph);
+            let boxes = rows.under(glyph);
+            self.push_glyph(&mut out, params, (&bands, boxes), glyph);
             let next = glyphs.peek().map(|(_, g)| *g);
-            text.tessellate_glyph(&mut out.text, index, glyph, [previous, next]);
+            text.tessellate_glyph(&mut out.text, (index, glyph), [previous, next], boxes);
             previous = Some(glyph);
         }
         out
     }
 
-    /// Add GLYPH's background, border, lines, marks and media, as BANDS make its row, to OUT.
-    pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
-        Self::push_background(&mut out.backgrounds, params, bands, glyph);
+    /// Add GLYPH's background, border, lines, marks and media, as ROW, its background bands and the boxes under it, makes them, to OUT.
+    pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, row: (&RowBgBands, &[&TextBlock]), glyph: &FrameGlyph) {
+        Self::push_background(&mut out.backgrounds, params, row, glyph);
         Self::push_border(&mut out.borders, glyph, params.offset);
         let Some(role) = glyph.row_role() else { return };
         let pass = usize::from(role.is_chrome());
