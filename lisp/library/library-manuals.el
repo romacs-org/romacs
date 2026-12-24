@@ -5,29 +5,18 @@
 ;;; Commentary:
 ;; Worker-safe Library source over `romacs-manuals-read'.  Turns Info
 ;; guides, Info chapters, and system man pages into Library items of
-;; type `manual' whose `:place' is a standard bookmark record.  Opening
-;; an Info manual uses GNU's `Info-bookmark-jump'; opening a man page
-;; uses `library-manuals-man-jump'.
+;; type `manual' whose `:place' is a standard bookmark record, for GNU's
+;; `Info-bookmark-jump' and `Man-bookmark-jump' to open.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-manuals-read)
 
-(declare-function Info-bookmark-jump "info" (bookmark))
+(declare-function Man-translate-references "man" (ref))
 (declare-function info-initialize "info" ())
 (defvar Info-directory-list)
 (defvar Info-additional-directory-list)
-(defvar Man-notify-method)
-
-;;;###autoload
-(defun library-manuals-man-jump (bookmark)
-  "Open the man page recorded in BOOKMARK."
-  (let ((page (alist-get 'man-page bookmark))
-        (Man-notify-method 'friendly))
-    (unless (and (stringp page) (not (string-empty-p page)))
-      (user-error "Manual bookmark has no man page"))
-    (man page)))
 
 (defun library-manuals--info-place (target)
   "Parse Info TARGET like \"(file)Node\" into an Info bookmark record."
@@ -59,7 +48,8 @@
       ('man
        (list (concat "man:" target) title
              :type 'manual :tags tags
-             :place `((man-page . ,target) (handler . library-manuals-man-jump))))
+             ;; As `man' itself notes them, for its command line.
+             :place `((man-args . ,(Man-translate-references target)) (handler . Man-bookmark-jump))))
       (_ nil))))
 
 ;;;###autoload
@@ -67,6 +57,7 @@
   "Scan installed Info manuals and man pages for Library SOURCE.
 SOURCE is the source plist (`:directories', `:program' optional).
 Runs in a worker VM and returns a list of (PATH TITLE . PLIST) rows."
+  (require 'man)
   (let* ((dirs (or (plist-get source :directories)
                    (progn
                      (require 'info)
@@ -82,10 +73,6 @@ Runs in a worker VM and returns a list of (PATH TITLE . PLIST) rows."
              nconc (cl-loop for row across rows
                             for item = (library-manuals--row-to-item group row)
                             when item collect item))))
-
-(defconst library-manuals-source
-  '("Manuals" :type manual :scan library-manuals-scan)
-  "Default `library-sources' entry for installed Info and man manuals.")
 
 (provide 'library-manuals)
 ;;; library-manuals.el ends here

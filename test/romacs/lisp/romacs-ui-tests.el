@@ -421,5 +421,24 @@ Nord's frost cyan on info.")
     (dolist (pair '((flymake-error . flymake-warning) (flymake-error-echo . flymake-warning-echo)))
       (should (romacs-ui-faces--apart-p (funcall hue (cdr pair)) (list (funcall hue (car pair))) 30)))))
 
+(ert-deftest romacs-ui-progress-says-in-text-what-it-draws ()
+  "None is filled at 0, all at 1 alone, and a copy has bar characters only."
+  (dolist (graphic '(nil t))
+    (cl-letf (((symbol-function 'display-graphic-p) (lambda (&optional _) graphic)))
+      (pcase-dolist (`(,progress . ,text) '((0.0 . "──────────") (0.001 . "━─────────") (0.5 . "━━━━━─────")
+                                            (0.999 . "━━━━━━━━──") (1.0 . "━━━━━━━━━━")))
+        (let ((bar (romacs-ui-progress progress 10)))
+          (should (equal (substring-no-properties bar) text))
+          (when graphic
+            ;; Drawn, a run is as wide as its characters.  The last leaves the
+            ;; pixel of the last character, which would show in a run's face.
+            (let ((widths (cl-loop for at = 0 then (next-single-property-change at 'display bar)
+                                   while at collect (plist-get (cdr (get-text-property at 'display bar)) :width)))
+                  (filled (cl-count ?━ text)))
+              (unless (memq filled '(0 10)) (should (= (car widths) filled)))
+              (should (equal (last widths) '((1))))
+              (should (< 9.5 (apply #'+ (butlast widths)) 10))
+              (should-not (get-text-property 9 'face bar)))))))))
+
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

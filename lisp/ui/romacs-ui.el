@@ -183,6 +183,35 @@ rails on lines one under another meet with no notch."
       (propertize "▌" 'face face 'display '(space :width 1 :rule rail))
     (propertize "▌" 'face face)))
 
+(defun romacs-ui--progress-run (text face)
+  "TEXT, a stretch of a progress bar, as a thin line in FACE."
+  (if (display-graphic-p)
+      (propertize text 'face `(:inherit ,face :inverse-video t)
+                  'display `(space :width ,(length text) :height 0.16 :ascent 100))
+    (propertize text 'face face)))
+
+(defun romacs-ui--progress-end (bar height)
+  "BAR, on a graphic display, on a line HEIGHT high: the thin runs give it none.
+Its last character does, a pixel wide, which the run before it leaves."
+  (when (display-graphic-p)
+    (let* ((last (1- (length bar))) (run (or (previous-single-property-change last 'face bar) 0)))
+      (put-text-property run last 'display `(space :width ,(- last run -0.8) :height 0.16 :ascent 100) bar)
+      (set-text-properties last (1+ last) `(display (space :width (1) :height ,height :ascent 100)) bar)))
+  bar)
+
+(defun romacs-ui-progress (progress width &optional fill-face track-face align)
+  "A progress bar WIDTH columns wide, 4 at least, for PROGRESS in 0.0..1.0.
+Its text says the same: `━' for what is done, `─' for what is not.  None is
+filled at 0 alone, and all of it at 1 alone.  ALIGN `top' has it sit close
+under the line above, else it is in the middle of its line."
+  (let* ((width (max 4 width)) (progress (max 0.0 (min 1.0 (float progress))))
+         (filled (cond ((= progress 0.0) 0) ((= progress 1.0) width)
+                       (t (max 1 (min (- width 2) (round (* progress width))))))))
+    (romacs-ui--progress-end
+     (concat (romacs-ui--progress-run (make-string filled ?━) (or fill-face 'romacs-ui-accent))
+             (romacs-ui--progress-run (make-string (- width filled) ?─) (or track-face 'romacs-ui-rule)))
+     (if (eq align 'top) 0.28 0.58))))
+
 (defun romacs-ui-state-slots (glyphs)
   "Lay GLYPHS (strings or nil) in fixed two-column slots from column 1.
 An empty slot uses two plain spaces so unmarked rows stay on the native

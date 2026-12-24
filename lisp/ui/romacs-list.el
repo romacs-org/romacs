@@ -74,6 +74,9 @@ the marked wash tint while lifting cleanly above unfocused marked rows.")
 row: the kit's calmer band (`romacs-ui-row-inactive'), so a pane out of
 focus does not shout; the focused row's until the theme derives it.")
 
+(defface romacs-list-pending '((t :inherit shadow))
+  "Rows shown until those asked for come (`romacs-list-pending')." :group 'romacs-list)
+
 (defface romacs-list-rule '((t :inherit romacs-ui-rule))
   "The rule before a list's group.")
 
@@ -141,6 +144,11 @@ again of, once a second.")
 
 ;;; Rows in the buffer
 
+(defvar-local romacs-list-pending nil
+  "Non-nil while the rows asked for have not come (romacs-list-rows.el):
+those that still show are of what was asked for before, and none of them
+is the row at point to any command.")
+
 (defun romacs-list--row-at (position)
   "The row whose line POSITION is on, as its properties there say, or nil.
 A line of a source's row (romacs-list-rows.el) holds the row itself, and
@@ -152,12 +160,14 @@ what names it: the row is made a plist, its :cells the source's."
 
 (defun romacs-list-row ()
   "The row on point's line, or nil: anywhere on it, its newline too, as a
-mark put over its first columns (`tabulated-list-put-tag') carries none."
-  (let ((start (pos-bol)))
-    (or (romacs-list--row-at start)
-        (let* ((end (min (point-max) (1+ (pos-eol))))
-               (at (next-single-property-change start 'romacs-list-row nil end)))
-          (and (< at end) (romacs-list--row-at at))))))
+mark put over its first columns (`tabulated-list-put-tag') carries none.
+There is none while the list's rows are still to come."
+  (unless romacs-list-pending
+    (let ((start (pos-bol)))
+      (or (romacs-list--row-at start)
+          (let* ((end (min (point-max) (1+ (pos-eol))))
+                 (at (next-single-property-change start 'romacs-list-row nil end)))
+            (and (< at end) (romacs-list--row-at at)))))))
 
 (defun romacs-list--find (id)
   "Where the line of the row named ID starts, or nil."
@@ -180,13 +190,12 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
   "Return (START . END) covering all lines of the row at POSITION, or nil."
   (save-excursion
     (when position (goto-char position))
-    (when-let* ((row (romacs-list-row)))
+    (when (romacs-list-row)
+      ;; The property itself: `romacs-list-row' makes a source's row anew.
       (let* ((bol (pos-bol))
-             (at (if (eq (romacs-list--row-at bol) row) bol
+             (at (if (get-text-property bol 'romacs-list-row) bol
                    (next-single-property-change bol 'romacs-list-row nil (min (point-max) (1+ (pos-eol))))))
-             (start (if (eq (get-text-property at 'romacs-list-row) row)
-                        (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min))
-                      bol))
+             (start (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min)))
              (end (or (next-single-property-change at 'romacs-list-row) (point-max))))
         (goto-char start)
         (setq start (pos-bol))
@@ -299,25 +308,7 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
-(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
-  "How a list of a source's rows shows its filter in `mode-line-process',
-a function of it or nil.  `ignore' where the header says it.")
-
-(defun romacs-list-read-filter (initial show)
-  "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
-its text as it is typed and once read.  Quitting shows INITIAL again."
-  (let ((done nil))
-    (unwind-protect
-        (progn (funcall show (minibuffer-with-setup-hook
-                                 (lambda ()
-                                   (add-hook 'post-command-hook
-                                             (lambda ()
-                                               (with-demoted-errors "Filter: %S"
-                                                 (funcall show (minibuffer-contents-no-properties))))
-                                             nil t))
-                               (read-from-minibuffer "Filter: " initial)))
-               (setq done t))
-      (unless done (funcall show initial)))))
+(autoload 'romacs-list-read-filter "romacs-list-filter")
 
 ;;; The banner
 
@@ -464,50 +455,66 @@ single-line lists keep emoji slack."
          (multi (buffer-local-value 'romacs-list-multiline buffer)))
     (max 1 (- raw (if multi 1 3)))))
 
+(defun romacs-list--drop-selected (overlay)
+  "Delete OVERLAY, a selected row's, and those of the boxes in it."
+  (dolist (each (cons overlay (overlay-get overlay 'romacs-list-parts))) (delete-overlay each)))
+
 (defun romacs-list--clear-selection ()
   "Remove the whole-row selection overlay in the current buffer."
-  (when (overlayp romacs-list--selection-ov) (delete-overlay romacs-list--selection-ov))
-  (setq romacs-list--selection-ov nil))
+  (when romacs-list--selection-ov (setq romacs-list--selection-ov (romacs-list--drop-selected romacs-list--selection-ov))))
 
-(defun romacs-list--show-selected (overlay face)
-  "Give OVERLAY the look of the row at point: the list's
+(defun romacs-list--parts (overlay box)
+  "Overlays drawing again, on BOX, OVERLAY's, the boxes its row's text has:
+where that has the property `romacs-list-selected', its box when selected,
+and `romacs-list-selected-face', if it has that, the face of its text."
+  (cl-loop with at = (overlay-start overlay) with end = (overlay-end overlay)
+           while (setq at (text-property-not-all at end 'romacs-list-selected nil))
+           for own = (get-text-property at 'romacs-list-selected)
+           for face = (get-text-property at 'romacs-list-selected-face)
+           for part = (make-overlay at (setq at (next-single-property-change at 'romacs-list-selected nil end)))
+           do (overlay-put part 'priority -40) (overlay-put part 'romacs-block (list box own)) (overlay-put part 'face face)
+           collect part))
+
+(defun romacs-list--selected-in (overlay window)
+  "Show OVERLAY, a selected row's, and the boxes in it in WINDOW alone."
+  (dolist (each (cons overlay (overlay-get overlay 'romacs-list-parts))) (overlay-put each 'window window)))
+
+(defun romacs-list--show-selected (overlay window face)
+  "Give OVERLAY, in WINDOW alone, the look of the row at point: the list's
 `romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
-    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
-    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
+  (let* ((row (and (not romacs-list-pending) (get-text-property (overlay-start overlay) 'romacs-list-row)))
+         (box (and row romacs-list-selection-box (funcall romacs-list-selection-box row))))
+    (mapc #'delete-overlay (overlay-get overlay 'romacs-list-parts))
+    (cl-loop for (property value) on `( priority -50 romacs-block ,box face ,(unless romacs-list-selection-box face)
+                                        romacs-list-parts ,(and box (romacs-list--parts overlay box)))
+             by #'cddr do (overlay-put overlay property value))
+    (romacs-list--selected-in overlay window)))
 
 (defun romacs-list--sync-selection ()
   "Update the multi-line row selection overlay at point, the only one its
 window shows: a command may run in a window selected for it alone, as a
 drawer's, and no window change function then says that it is."
-  (if-let* ((bounds (romacs-list-row-bounds)))
-      (progn
-        (if (overlayp romacs-list--selection-ov)
-            (move-overlay romacs-list--selection-ov (car bounds) (cdr bounds))
-          (setq romacs-list--selection-ov (make-overlay (car bounds) (cdr bounds) nil t nil)))
-        (romacs-list--show-selected romacs-list--selection-ov hl-line-face)
-        (overlay-put romacs-list--selection-ov 'window (selected-window))
-        (overlay-put romacs-list--selection-ov 'priority -50))
-    (romacs-list--clear-selection))
+  (pcase (romacs-list-row-bounds)
+    ('nil (romacs-list--clear-selection))
+    (`(,start . ,end)
+     (if (overlayp romacs-list--selection-ov) (move-overlay romacs-list--selection-ov start end)
+       (setq romacs-list--selection-ov (make-overlay start end nil t nil)))
+     (romacs-list--show-selected romacs-list--selection-ov (selected-window) hl-line-face)))
   (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows)))
   (force-mode-line-update))
 
 (defun romacs-list--window-row (window)
   "Where the row at WINDOW's point is, (START . END): its line, or its
 lines in a multi-line list."
-  (save-excursion
-    (goto-char (window-point window))
-    (or (and romacs-list-multiline (romacs-list-row-bounds))
-        (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
+  (or (and romacs-list-multiline (romacs-list-row-bounds (window-point window)))
+      (save-excursion (goto-char (window-point window)) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
 
 (defun romacs-list--inactive-overlay (window)
   "The overlay of the row at point of WINDOW, unfocused, moved onto it."
   (let ((overlay (or (cdr (assq window romacs-list--inactive-ovs)) (make-overlay 1 1)))
         (row (romacs-list--window-row window)))
     (move-overlay overlay (car row) (cdr row) (current-buffer))
-    (overlay-put overlay 'window window)
-    (overlay-put overlay 'priority -50)
-    (romacs-list--show-selected overlay (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
+    (romacs-list--show-selected overlay window (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
     overlay))
 
 (defun romacs-list--highlights-p ()
@@ -526,7 +533,7 @@ does not highlight (`romacs-list--highlights-p')."
   (let* ((windows (and (romacs-list--highlights-p) windows))
          (kept (mapcar (lambda (window) (cons window (romacs-list--inactive-overlay window))) windows)))
     (dolist (pair romacs-list--inactive-ovs)
-      (unless (memq (car pair) windows) (delete-overlay (cdr pair))))
+      (unless (memq (car pair) windows) (romacs-list--drop-selected (cdr pair))))
     (setq romacs-list--inactive-ovs kept)))
 
 (defun romacs-list--sync-cursor-face ()
@@ -547,7 +554,7 @@ moved it there, and the row at point of each other window showing the
 list in `romacs-list-row-inactive' (`romacs-list--unfocus').  A window
 change function, which runs in the list's buffer."
   (dolist (overlay (list (bound-and-true-p hl-line-overlay) romacs-list--selection-ov))
-    (when (overlayp overlay) (overlay-put overlay 'window (selected-window))))
+    (when (overlayp overlay) (romacs-list--selected-in overlay (selected-window))))
   (when (eq (window-buffer (selected-window)) (current-buffer))
     (cond (romacs-list-multiline (romacs-list--sync-selection))
           ((bound-and-true-p hl-line-mode)
@@ -654,8 +661,7 @@ while the list shows one; else stop."
   (romacs-list--stop-ticker)
   (romacs-list--stop-banner)
   (romacs-list--clear-selection)
-  (mapc (lambda (pair) (delete-overlay (cdr pair))) romacs-list--inactive-ovs)
-  (setq romacs-list--inactive-ovs nil))
+  (romacs-list--unfocus nil))
 
 ;;; Windows
 
@@ -706,9 +712,10 @@ is no stop (`romacs-list-stop-function')."
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)
-  (let ((step (if (< (or n 1) 0) -1 1)))
-    (dotimes (_ (abs (or n 1)))
-      (romacs-list--step step))))
+  (if romacs-list-pending (message "Still looking for the rows")
+    (let ((step (if (< (or n 1) 0) -1 1)))
+      (dotimes (_ (abs (or n 1)))
+        (romacs-list--step step)))))
 
 (defun romacs-list-previous (&optional n)
   "Move to the Nth previous row."
