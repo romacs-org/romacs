@@ -2627,7 +2627,9 @@ channel, as a plist.  It must return a string or nil.")
                  :org-export--crossrefs-ht
                  :org-export--ordinal-cache
                  :org-export--table-cache
-                 :org-export--sibling-cache))
+                 :org-export--sibling-cache
+                 :org-md--toc-headlines
+                 :org-md--linked-headlines))
       (when (plist-get info k)
         (plist-put info k nil)))))
 

@@ -204,46 +204,76 @@ Assume BACKEND is `md'."
 
 ;;; Internal functions
 
+;; Kept on INFO only while the tree is transcoded: until then a filter may
+;; still change it.  A filter called later drops them again
+;; (`org-export--invalidate-transcoding-caches').
+(defun org-md--memo (info property build)
+  "Return PROPERTY of INFO, from BUILD the first time it is asked for."
+  (or (plist-get info property)
+      (let ((value (funcall build)))
+	(when (plist-get info :org-export--transcoding)
+	  (plist-put info property value))
+	value)))
+
+(defun org-md--toc-keyword-headlines (keyword info)
+  "Return the headlines a table of contents at KEYWORD refers to, or nil.
+INFO is a plist used as a communication channel."
+  (let ((case-fold-search t)
+	(value (org-element-property :value keyword)))
+    (when (and (equal "TOC" (org-element-property :key keyword))
+	       (string-match-p "\\<headlines\\>" value))
+      (org-export-collect-headlines
+       info
+       (and (string-match "\\<[0-9]+\\>" value)
+	    (string-to-number (match-string 0 value)))
+       (and (string-match-p "\\<local\\>" value) keyword)))))
+
+(defun org-md--toc-headlines (info)
+  "Return a hash table of the headlines tables of contents refer to.
+INFO is a plist used as a communication channel."
+  (let ((referred (make-hash-table :test #'eq)))
+    (when (plist-get info :with-toc)
+      (dolist (headline (org-export-collect-headlines
+			 info (plist-get info :with-toc)))
+	(puthash headline t referred)))
+    ;; A table of contents in the text counts for the headlines below the
+    ;; one whose first section holds it.
+    (org-element-map (plist-get info :parse-tree) 'keyword
+      (lambda (keyword)
+	(when-let* ((headlines (org-md--toc-keyword-headlines keyword info))
+		    (section (org-element-lineage keyword 'section))
+		    (holder (org-element-parent section))
+		    ((eq section (car (org-element-contents holder)))))
+	  (dolist (headline headlines)
+	    (when (memq holder (org-element-lineage headline))
+	      (puthash headline t referred)))))
+      info)
+    referred))
+
+(defun org-md--linked-headlines (info)
+  "Return a hash table whose keys include every headline a link refers to.
+INFO is a plist used as a communication channel."
+  (let ((referred (make-hash-table :test #'eq)))
+    (org-element-map (plist-get info :parse-tree) 'link
+      (lambda (link)
+	;; Ignore broken links.
+	(condition-case nil
+	    (puthash (org-export-resolve-id-link link info) t referred)
+	  (org-link-broken nil)))
+      info)
+    referred))
+
 (defun org-md--headline-referred-p (headline info)
   "Non-nil when HEADLINE is being referred to.
 INFO is a plist used as a communication channel.  Links and table
 of contents can refer to headlines."
-  (unless (org-element-property :footnote-section-p headline)
-    (or
-     ;; Global table of contents includes HEADLINE.
-     (and (plist-get info :with-toc)
-	  (memq headline
-		(org-export-collect-headlines info (plist-get info :with-toc))))
-     ;; A local table of contents includes HEADLINE.
-     (cl-some
-      (lambda (h)
-	(let ((section (car (org-element-contents h))))
-	  (and
-	   (org-element-type-p section 'section)
-	   (org-element-map section 'keyword
-	     (lambda (keyword)
-	       (when (equal "TOC" (org-element-property :key keyword))
-		 (let ((case-fold-search t)
-		       (value (org-element-property :value keyword)))
-		   (and (string-match-p "\\<headlines\\>" value)
-			(let ((n (and
-				  (string-match "\\<[0-9]+\\>" value)
-				  (string-to-number (match-string 0 value))))
-			      (local? (string-match-p "\\<local\\>" value)))
-			  (memq headline
-				(org-export-collect-headlines
-				 info n (and local? keyword))))))))
-	     info t))))
-      (org-element-lineage headline))
-     ;; A link refers internally to HEADLINE.
-     (org-element-map (plist-get info :parse-tree) 'link
-       (lambda (link)
-	 (equal headline
-                ;; Ignore broken links.
-                (condition-case nil
-                    (org-export-resolve-id-link link info)
-                  (org-link-broken nil))))
-       info t))))
+  (and (not (org-element-property :footnote-section-p headline))
+       (or (gethash headline
+		    (org-md--memo info :org-md--toc-headlines
+				  (lambda () (org-md--toc-headlines info))))
+	   (gethash headline
+		    (org-md--memo info :org-md--linked-headlines
+				  (lambda () (org-md--linked-headlines info)))))))
 
 (defun org-md--headline-title (style level title &optional anchor tags)
   "Generate a headline title in the preferred Markdown headline style.
