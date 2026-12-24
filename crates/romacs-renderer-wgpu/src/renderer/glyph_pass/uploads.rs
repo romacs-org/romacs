@@ -1,7 +1,7 @@
 //! A glyph pass's rectangle and text layers in vertex buffers (`LayerUploads`):
-//! uploaded as the pass begins, or, the root pass's, once when its rows are
-//! assembled and drawn from there again by every frame that repeats it,
-//! which so uploads none of them.
+//! uploaded as the pass begins, or, for a pass that keeps its picture
+//! (`GlyphPicture`), once when it is made and drawn from there again by
+//! every frame that repeats it, which so uploads none of them.
 //!
 //! Those kept live in arenas of their own (`KeptArena`), apart from the
 //! frame's, which every frame resets. One is reset only when the layers
@@ -15,6 +15,8 @@ use super::super::dynamic_buffer::{FrameVertexArena, VertexUpload};
 use super::super::layer_backgrounds::at_opacity;
 use super::super::layer_text::TextUploads;
 use super::super::VertexArenas;
+use super::super::panes::PaneUploads;
+use super::vectors::VectorUploads;
 use super::GlyphLayers;
 
 /// Vertices or instances in a buffer, and how many.
@@ -27,6 +29,13 @@ impl Upload {
     /// Draw it, rectangles, as instanced quads through PIPELINE.
     pub(in crate::renderer) fn draw_quads(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
         self.draw_quad_range(pass, pipeline, 0..self.count);
+    }
+
+    /// Draw it, a triangle list's vertices, through PIPELINE.
+    pub(in crate::renderer) fn draw_vertices(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, self.upload.buffer_slice());
+        pass.draw(0..self.count, 0..1);
     }
 
     /// Draw the rectangles in RANGE, as `draw_quads`.
@@ -82,6 +91,8 @@ pub(in crate::renderer) struct LayerUploads {
     pub(in crate::renderer) box_edges: [Option<Upload>; 2],
     pub(in crate::renderer) text: [TextUploads; 2],
     pub(in crate::renderer) lines: [Option<Upload>; 2],
+    pub(in crate::renderer) vectors: [VectorUploads; 2],
+    pub(in crate::renderer) panes: PaneUploads,
 }
 
 impl LayerUploads {
@@ -100,6 +111,8 @@ impl LayerUploads {
             box_fills: [quads(&at_opacity(fill_0, opacity)), quads(&at_opacity(fill_1, opacity))],
             box_edges: [quads(&layers.box_edges[0]), quads(&layers.box_edges[1])],
             lines: [quads(&layers.lines[0]), quads(&layers.lines[1])],
+            vectors: layers.vectors.each_ref().map(|vectors| vectors.upload((device, queue, &mut *arenas))),
+            panes: layers.panes.upload((device, queue, &mut *arenas)),
             text: layers.text.each_ref().map(|streams| streams.upload(device, queue, arenas)),
         }
     }
@@ -113,6 +126,8 @@ impl LayerUploads {
         }
         kept.drawn_in(epoch);
         let uploads = Self::new(layers, opacity, (device, queue, &mut kept.arenas));
+        // Nothing reads these again once they are uploaded.
+        (layers.vectors, layers.panes) = Default::default();
         layers.stats.glyph_vertex_buffer_creations = uploads.text_count();
         layers.stats.buffers_created = usize::try_from(kept.arenas.buffers_created_since_snapshot()).unwrap_or(usize::MAX);
         uploads

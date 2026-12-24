@@ -129,7 +129,7 @@ impl FrameGlyphBuffer {
     /// whole, so one added to the frame is placed here on purpose: compared
     /// (lengths bit for bit), or named with why a pass's pixels do not
     /// depend on it. The renderer keeps the compared fields of the frame it
-    /// last drew (`setting_of` in its row cache).
+    /// last drew (`setting_of` in its `GlyphPicture`).
     // SMELL(long-function): the exhaustive field list forces each new field
     // to declare whether it affects the glyph pass.
     #[must_use]

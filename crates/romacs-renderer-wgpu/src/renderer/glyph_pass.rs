@@ -12,6 +12,7 @@ use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::RectInstance;
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
+use super::layer_media::Media;
 use super::layer_text::TextStreams;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
 use super::super::vertex::Uniforms;
@@ -58,9 +59,14 @@ pub(super) struct ChildContent {
     pub(crate) clip: Option<RoundedClip>,
 }
 
+mod picture;
 mod uploads;
+mod vectors;
 mod walk;
-pub(super) use uploads::{KeptArena, LayerUploads, Upload, upload};
+pub use picture::GlyphPicture;
+pub(super) use picture::{Under, distinct_pages};
+pub(super) use uploads::{KeptArena, LayerUploads, Upload, Uploading, upload};
+use vectors::StretchVectors;
 pub(super) use walk::{Tessellated, count_text};
 
 /// The layers a glyph pass draws, its cursors apart.
@@ -83,6 +89,13 @@ pub(super) struct GlyphLayers {
     pub(super) text: [TextStreams; 2],
     /// The text rows' underlines, overlines and strike-throughs, then the chrome rows'.
     pub(super) lines: [Vec<RectInstance>; 2],
+    /// The text rows' tree connectors and rules, then the chrome rows'.
+    vectors: [StretchVectors; 2],
+    /// The frame's images and surfaces, whose pictures are looked up as they
+    /// are drawn.
+    pub(super) media: Vec<Media>,
+    /// The root frame's panes; a child frame draws none.
+    pub(super) panes: super::panes::PaneVertices,
     /// The frame's glyph counts, before any is drawn.
     pub(super) stats: GlyphRenderStats,
 }
@@ -122,6 +135,7 @@ impl WgpuRenderer {
     ///   3. text rows' boxes, vectors, text and lines, then their media
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
+    ///   6. the root's panes, over everything its windows drew (VM2-PANE-CHROME)
     ///
     /// Its rectangles and text are drawn from KEPT, uploaded before, when given.
     pub(super) fn draw_glyph_layers(
@@ -148,6 +162,7 @@ impl WgpuRenderer {
         self.draw_selection_band(ctx);
         self.draw_text_and_overlay_passes(ctx, (layers, uploads), atlas, &mut stats);
         self.draw_cursor_layer(ctx, &chrome);
+        self.pane_quads += uploads.panes.draw(ctx);
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
         stats.glyph_texture_uploads = atlas.cache_misses_this_frame;
@@ -156,7 +171,8 @@ impl WgpuRenderer {
     }
 
     /// Draw FRAME's content, a child frame's, onto VIEW over its root's
-    /// picture, where and as CONTENT says.
+    /// picture, where and as CONTENT says: from PICTURE, when given, if it
+    /// repeats what that holds, else kept there.
     pub(super) fn render_child_content(
         &mut self,
         view: &wgpu::TextureView,
@@ -164,6 +180,7 @@ impl WgpuRenderer {
         atlas: &mut WgpuGlyphAtlas,
         cursor_visible: bool,
         content: &ChildContent,
+        picture: Option<&mut GlyphPicture>,
     ) {
         let (width, height) = content.surface;
         let Ok(device_scale) = DeviceScale::new(self.scale_factor) else { return };
@@ -185,12 +202,20 @@ impl WgpuRenderer {
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
             offset: content.offset,
         };
-        let layers = self.collect_glyph_layers(&params, atlas);
+        let whole;
+        let layers = if let Some(picture) = picture {
+            let epoch = self.submissions.pin_epoch();
+            let (layers, uploads) = self.child_layers(&params, atlas, picture, epoch);
+            (layers, Some(uploads))
+        } else {
+            whole = self.collect_glyph_layers(&params, atlas);
+            (&whole, None)
+        };
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
-        let stats = self.draw_glyph_layers(&mut ctx, (&layers, None), atlas);
+        let stats = self.draw_glyph_layers(&mut ctx, layers, atlas);
         drop(ctx);
         stats.log_if_enabled();
         self.submit_commands([encoder.finish()]);
@@ -232,6 +257,6 @@ impl WgpuRenderer {
                 radius: clip_corner_radius,
             }),
         };
-        self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content);
+        self.render_child_content(view, frame, glyph_atlas, cursor_visible, &content, None);
     }
 }

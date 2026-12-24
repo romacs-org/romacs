@@ -19,7 +19,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use romacs_display_protocol::display_rows::PlacedRow;
 use romacs_display_protocol::face::{Face, UnderlinePosition};
 use romacs_display_protocol::font::{ResolvedCharGlyph, ResolvedGlyph};
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TreeConnector};
 use romacs_display_protocol::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap;
 
@@ -182,6 +182,17 @@ fn hash_columns(h: &mut DefaultHasher, clip: Option<Rect>) {
     clip.map(|clip| [clip.x, clip.width].map(f32::to_bits)).hash(h);
 }
 
+/// Hash the connector TREE draws.
+fn hash_tree(h: &mut DefaultHasher, tree: Option<&TreeConnector>) {
+    tree.is_some().hash(h);
+    let Some(tree) = tree else { return };
+    let TreeConnector { step_px, lane, parent, cont, child, rails, active_rails, active_branch, node, rail_color, active_color, node_color } = tree;
+    (step_px, lane, parent, cont, child, rails, active_rails, active_branch, node).hash(h);
+    for color in [rail_color, active_color, node_color] {
+        hash_color(h, *color);
+    }
+}
+
 /// Hash what GLYPH paints into its row, its y from ORIGIN, its face by
 /// what it paints in PAINTS' frame.
 fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph, origin: f32) {
@@ -190,35 +201,34 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
         FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => hash_text(h, paints, glyph, origin),
         FrameGlyph::Stretch {
             window_id: _, slot_id: _,
-            // Drawn every frame from the frame's own glyphs (`rule.rs`).
-            tree: _, rule: _,
+            tree, rule,
             row_role, clip_rect, x, y: top, width, height, bg, face_id, box_vertical_edges,
         } => {
-            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits()).hash(h);
+            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule).hash(h);
+            hash_tree(h, tree.as_deref());
             hash_color(h, *bg);
             hash_columns(h, *clip_rect);
             paints.of(*face_id).hash(h);
         }
         FrameGlyph::Image {
             window_id: _, slot_id: _,
-            // Its texture is drawn every frame (`layer_media.rs`); a row
-            // holds only its box and the face background behind it.
-            image_id: _, source_rect: _, slot_rect: _, x: _, y: _, width: _, height: _,
+            // Told by the cell its box is.
+            slot_rect: _,
+            image_id, source_rect, x, y: top, width, height,
             row_role, clip_rect, box_rect, face_id, box_vertical_edges,
         } => {
             (2_u8, row_role, box_vertical_edges, box_rect.x.to_bits(), y(box_rect.y)).hash(h);
             [box_rect.width, box_rect.height].map(f32::to_bits).hash(h);
+            (image_id, source_rect, x.to_bits(), y(*top), width.to_bits(), height.to_bits()).hash(h);
             hash_columns(h, *clip_rect);
             paints.of(*face_id).hash(h);
         }
         FrameGlyph::Surface {
             window_id: _, slot_id: _,
-            // Its texture, placed as its presentation fits it, is drawn
-            // every frame (`layer_media.rs`), as an image's is.
-            surface_id: _, presentation: _,
+            surface_id, presentation,
             row_role, clip_rect, x, y: top, width, height, face_id, box_vertical_edges,
         } => {
-            (3_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits()).hash(h);
+            (3_u8, surface_id, presentation, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits()).hash(h);
             hash_columns(h, *clip_rect);
             paints.of(*face_id).hash(h);
         }

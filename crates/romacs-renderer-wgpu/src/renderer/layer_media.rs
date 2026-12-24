@@ -1,7 +1,7 @@
 //! Inline media draw phases of `render_frame_glyphs` (z-order step 7):
 //! images and shader surfaces.
 
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
+use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::surface_fit::{
     SurfaceFilter, SurfaceFit, SurfacePlacement, surface_clip, surface_place,
 };
@@ -13,6 +13,34 @@ use romacs_display_protocol::{ImageId, Rect};
 use super::super::vertex::GlyphVertex;
 use super::WgpuRenderer;
 use super::frame_pass::FramePassCtx;
+
+/// An image or surface glyph of a frame and how far past its place it draws,
+/// kept with the frame's layers. What it names is looked up at each draw,
+/// as a video, a page or a document changes with no new layout.
+#[derive(Clone)]
+pub(super) struct Media {
+    glyph: FrameGlyph,
+    offset: (f32, f32),
+}
+
+impl Media {
+    /// GLYPH's, OFFSET past its place; None when it is neither.
+    pub(super) fn of(glyph: &FrameGlyph, offset: (f32, f32)) -> Option<Self> {
+        matches!(glyph, FrameGlyph::Image { .. } | FrameGlyph::Surface { .. }).then(|| Self { glyph: glyph.clone(), offset })
+    }
+
+    /// It, DY further down.
+    pub(super) fn moved(&self, dy: f32) -> Self {
+        Self { glyph: self.glyph.clone(), offset: (self.offset.0, self.offset.1 + dy) }
+    }
+
+    /// The top and bottom of its box.
+    pub(super) fn y_extent(&self) -> Option<(f32, f32)> {
+        let (FrameGlyph::Image { y, height, .. } | FrameGlyph::Surface { y, height, .. }) = &self.glyph else { return None };
+        let top = y + self.offset.1;
+        Some((top, top + height))
+    }
+}
 
 /// Keep the vertices contiguous for one arena upload. Binding keys stay in
 /// presentation order, one for each six-vertex quad.
@@ -45,8 +73,8 @@ impl<Key: Copy> MediaBatch<Key> {
     }
 }
 
-/// The quads of FRAME's surface glyphs that SURFACES holds, `offset` past
-/// their places (a child frame's origin), each placed as its presentation
+/// The quads of MEDIA's surface glyphs that SURFACES holds, each its offset
+/// past its place (a child frame's origin), placed as its presentation
 /// fits its texture (`surface_place`, which the hit test shares) and
 /// clipped to its clip rect, at `scale` device pixels per logical one,
 /// with the filter it samples through. Every visible glyph's surface is
@@ -55,12 +83,11 @@ impl<Key: Copy> MediaBatch<Key> {
 /// differently.
 pub(super) fn surface_quads(
     surfaces: &mut ShaderSurfaceCache,
-    frame: &FrameGlyphBuffer,
-    offset: (f32, f32),
+    media: &[Media],
     scale: f32,
 ) -> MediaBatch<(u32, SurfaceFilter)> {
     let mut quads = MediaBatch::new();
-    for glyph in frame.rows.glyphs_where(|flags| flags.surfaces) {
+    for Media { glyph, offset } in media {
         let FrameGlyph::Surface {
             surface_id,
             presentation,
@@ -70,7 +97,7 @@ pub(super) fn surface_quads(
             height,
             clip_rect,
             ..
-        } = &*glyph
+        } = glyph
         else {
             continue;
         };
@@ -89,7 +116,7 @@ pub(super) fn surface_quads(
             continue;
         }
         surfaces.mark_drawn(id);
-        quads.push((id, presentation.filter), placement, offset);
+        quads.push((id, presentation.filter), placement, *offset);
     }
     quads
 }
@@ -161,12 +188,11 @@ fn image_placement(rect: Rect, clip: Option<Rect>) -> Option<SurfacePlacement> {
 
 fn image_quads(
     images: &ImageCache,
-    frame: &FrameGlyphBuffer,
-    offset: (f32, f32),
+    media: &[Media],
     chrome: bool,
 ) -> MediaBatch<ImageId> {
     let mut quads = MediaBatch::new();
-    for glyph in frame.rows.glyphs_where(|flags| flags.images) {
+    for Media { glyph, offset } in media {
         let FrameGlyph::Image {
             row_role,
             image_id,
@@ -177,7 +203,7 @@ fn image_quads(
             height,
             clip_rect,
             ..
-        } = &*glyph
+        } = glyph
         else {
             continue;
         };
@@ -201,44 +227,34 @@ fn image_quads(
             "Rendering image {image_id} at ({x}, {y}) size {width}x{height} (clipped to {})",
             placed.rect.height
         );
-        quads.push(*image_id, placed, offset);
+        quads.push(*image_id, placed, *offset);
     }
     quads
 }
 
 impl WgpuRenderer {
-    /// The buffer's inline media over its text and under chrome (a
+    /// MEDIA of the buffer's rows, inline, over its text and under chrome (a
     /// floating pane header's pill shows over a browser or a document):
     /// its images, then its shader surfaces.
-    pub(super) fn draw_buffer_media(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
-        // A frame without images is not looked through.
-        if ctx.params.frame_glyphs.has_images() {
-            self.draw_inline_images(ctx, false);
-        }
-        self.draw_inline_surfaces(ctx);
+    pub(super) fn draw_buffer_media(&mut self, ctx: &mut FramePassCtx<'_, '_>, media: &[Media]) {
+        self.draw_inline_images(ctx, media, false);
+        self.draw_inline_surfaces(ctx, media);
     }
 
-    /// Draw inline images on top of text: chrome rows' (CHROME) over
+    /// Draw MEDIA's images on top of text: chrome rows' (CHROME) over
     /// chrome backgrounds, or the others'.
-    pub(super) fn draw_inline_images(&mut self, ctx: &mut FramePassCtx<'_, '_>, chrome: bool) {
-        let quads = image_quads(
-            &self.caches.image,
-            ctx.params.frame_glyphs,
-            ctx.params.offset,
-            chrome,
-        );
+    pub(super) fn draw_inline_images(&mut self, ctx: &mut FramePassCtx<'_, '_>, media: &[Media], chrome: bool) {
+        let quads = image_quads(&self.caches.image, media, chrome);
         let upload = self
             .arenas
             .image
             .upload(&self.device, &self.queue, quads.vertices.as_flattened());
 
-        // Pipeline + uniforms are set even with zero images: the surface
-        // phase that follows inherits this pipeline state.
-        let render_pass = &mut ctx.pass;
-        render_pass.set_pipeline(ctx.pipes.image());
         let Some(upload) = upload else {
             return;
         };
+        let render_pass = &mut ctx.pass;
+        render_pass.set_pipeline(ctx.pipes.image());
         render_pass.set_vertex_buffer(0, upload.buffer_slice());
         for (id, range) in quads.draws() {
             if let Some(cached) = self.caches.image.get(id) {
@@ -248,7 +264,7 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw inline shader surfaces (image pipeline, alpha blended; a
+    /// Draw MEDIA's shader surfaces (image pipeline, alpha blended; a
     /// premultiplied surface through the composition pipeline). Also
     /// stamps each composited surface as recently drawn so its animation
     /// demand and iTime clock stay live only while visible.
@@ -256,12 +272,11 @@ impl WgpuRenderer {
     /// `iMouse` is not touched here. Deciding which surface the pointer is over
     /// is a hit test against the presentation; the compositor resolves it and
     /// calls `surface_mouse_hover`.
-    pub(super) fn draw_inline_surfaces(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
+    pub(super) fn draw_inline_surfaces(&mut self, ctx: &mut FramePassCtx<'_, '_>, media: &[Media]) {
         self.caches.surface.note_composite();
         let quads = surface_quads(
             &mut self.caches.surface,
-            ctx.params.frame_glyphs,
-            ctx.params.offset,
+            media,
             self.scale_factor,
         );
         let image = &self.caches.image;

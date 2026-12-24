@@ -3,12 +3,14 @@
 //! background, its corners rounded into that background, and an edge one
 //! device pixel wide round it.
 //!
-//! Owns: the device-pixel geometry of that chrome and its one draw. Must
+//! Owns: the device-pixel geometry of that chrome and its draw, kept with
+//! the root pass's layers (`GlyphLayers`). Must
 //! not: move or animate a pane; the layout's rectangles are drawn as given.
 
 use super::geometry::add_rect;
-use super::WgpuRenderer;
-use crate::vertex::{RectVertex, RoundedRectVertex};
+use super::frame_pass::FramePassCtx;
+use super::glyph_pass::{Upload, Uploading, upload};
+use crate::vertex::{RectInstance, RoundedRectVertex};
 use romacs_display_protocol::{Color, FrameGlyphBuffer, Pane, Rect};
 
 #[cfg(test)]
@@ -102,18 +104,19 @@ fn corner_quad(out: &mut Vec<RoundedRectVertex>, corner: &Corner, color: Color, 
     out.extend([v(x0, y0), v(x1, y0), v(x0, y1), v(x1, y0), v(x1, y1), v(x0, y1)]);
 }
 
-/// The vertices of PANES's chrome: dims, edges, and the corners'
-/// rounded-rect quads.
-struct PaneVertices {
-    dims: Vec<RectVertex>,
-    edges: Vec<RectVertex>,
+/// The panes' chrome: dims, edges, and the corners' rounded-rect quads.
+#[derive(Default)]
+pub(super) struct PaneVertices {
+    dims: Vec<RectInstance>,
+    edges: Vec<RectInstance>,
     rounded: Vec<RoundedRectVertex>,
 }
 
-impl WgpuRenderer {
-    fn pane_vertices(&self, frame: &FrameGlyphBuffer) -> PaneVertices {
-        let geometry = pane_geometry(&frame.panes, frame.background, self.scale_factor);
-        let mut out = PaneVertices { dims: Vec::new(), edges: Vec::new(), rounded: Vec::new() };
+impl PaneVertices {
+    /// FRAME's, on the device pixels of SCALE.
+    pub(super) fn of(frame: &FrameGlyphBuffer, scale: f32) -> Self {
+        let geometry = pane_geometry(&frame.panes, frame.background, scale);
+        let mut out = Self::default();
         for (rect, color) in &geometry.dims {
             add_rect(&mut out.dims, rect.x, rect.y, rect.width, rect.height, color);
         }
@@ -127,29 +130,32 @@ impl WgpuRenderer {
         out
     }
 
-    /// Draw VERTICES into `RENDER_PASS` with DRAW's uniforms: the dims, then
-    /// the corners over them, then the edges. The number of quads.
-    fn draw_pane_vertices(&mut self, render_pass: &mut wgpu::RenderPass<'_>, vertices: &PaneVertices,
-                          draw: &super::draw::DrawParameters) -> usize {
-        render_pass.set_bind_group(0, draw.binding(), &[]);
-        let pipelines = std::sync::Arc::clone(&self.pipelines);
-        self.draw_rect_vertex_layer(render_pass, &pipelines.rect, &vertices.dims);
-        if let Some(upload) = self.arenas.rounded.upload(&self.device, &self.queue, &vertices.rounded) {
-            render_pass.set_pipeline(&self.pipelines.rounded_rect);
-            render_pass.set_vertex_buffer(0, upload.buffer_slice());
-            render_pass.draw(0..crate::vertex::draw_count(&vertices.rounded), 0..1);
+    pub(super) fn upload(&self, (device, queue, arenas): Uploading<'_>) -> PaneUploads {
+        PaneUploads {
+            dims: upload(device, queue, &mut arenas.quad, &self.dims),
+            rounded: upload(device, queue, &mut arenas.rounded, &self.rounded),
+            edges: upload(device, queue, &mut arenas.quad, &self.edges),
         }
-        self.draw_rect_vertex_layer(render_pass, &pipelines.rect, &vertices.edges);
-        (vertices.dims.len() + vertices.edges.len() + vertices.rounded.len()) / 6
     }
+}
 
-    /// Draw FRAME's panes into `RENDER_PASS`, the root glyph pass, after its
-    /// content, with DRAW the pass's uniforms: so the root picture, its
-    /// retained copy and its GPU time include them. The number of quads.
-    pub(super) fn draw_panes(&mut self, render_pass: &mut wgpu::RenderPass<'_>, frame: &FrameGlyphBuffer,
-                             draw: &super::draw::DrawParameters) -> usize {
-        if frame.panes.is_empty() { return 0; }
-        let vertices = self.pane_vertices(frame);
-        self.draw_pane_vertices(render_pass, &vertices, draw)
+/// `PaneVertices` in vertex buffers.
+#[derive(Default)]
+pub(super) struct PaneUploads {
+    dims: Option<Upload>,
+    rounded: Option<Upload>,
+    edges: Option<Upload>,
+}
+
+impl PaneUploads {
+    /// Draw the dims, then the corners over them, then the edges, after the
+    /// root pass's content: so the root picture, its retained copy and its
+    /// GPU time include them. The number of quads.
+    pub(super) fn draw(&self, ctx: &mut FramePassCtx<'_, '_>) -> usize {
+        if let Some(dims) = &self.dims { dims.draw_quads(&mut ctx.pass, ctx.pipes.quad()); }
+        if let Some(rounded) = &self.rounded { rounded.draw_vertices(&mut ctx.pass, ctx.pipes.rounded_rect()); }
+        if let Some(edges) = &self.edges { edges.draw_quads(&mut ctx.pass, ctx.pipes.quad()); }
+        let count = |upload: &Option<Upload>| upload.as_ref().map_or(0, |upload| upload.count as usize);
+        count(&self.dims) + count(&self.edges) + count(&self.rounded) / 6
     }
 }

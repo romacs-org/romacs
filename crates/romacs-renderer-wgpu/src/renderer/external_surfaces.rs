@@ -67,6 +67,11 @@ mod tests {
 
     use crate::gpu_policy::test_gpu;
 
+    /// FRAME's media, OFFSET past their places.
+    fn media(frame: &FrameGlyphBuffer, offset: (f32, f32)) -> Vec<super::super::layer_media::Media> {
+        frame.rows.glyphs().filter_map(|glyph| super::super::layer_media::Media::of(&glyph, offset)).collect()
+    }
+
     /// A page's surface draws its texture 1:1 from the glyph's top-left,
     /// short of a larger glyph, clipped in the glyph's space and only then
     /// moved to the child frame's origin.
@@ -84,7 +89,7 @@ mod tests {
         frame.edit_glyphs(|glyph| if let FrameGlyph::Surface { clip_rect, .. } = glyph {
             *clip_rect = Some(Rect { x: 4.0, y: 0.0, width: 100.0, height: 100.0 });
         });
-        let quads = super::super::layer_media::surface_quads(&mut renderer.caches.surface, &frame, (100.0, 200.0), 1.0);
+        let quads = super::super::layer_media::surface_quads(&mut renderer.caches.surface, &media(&frame, (100.0, 200.0)), 1.0);
         let [quad] = quads.vertices.as_slice() else { panic!("one quad, got {}", quads.vertices.len()) };
         assert_eq!(quads.keys.len(), 1);
         let (top_left, bottom_right) = (quad[0], quad[2]);
@@ -109,7 +114,7 @@ mod tests {
         let mut frame = FrameGlyphBuffer::with_size(64.0, 64.0);
         let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
         frame_b.add_surface((SurfaceId::new(7), presentation), (0.0, 0.0, frame_b.slot_row(0.0)), (20.0, 20.0), romacs_display_protocol::FaceId::new(0));
-        let quads = super::super::layer_media::surface_quads(&mut renderer.caches.surface, &frame, (0.0, 0.0), 1.0);
+        let quads = super::super::layer_media::surface_quads(&mut renderer.caches.surface, &media(&frame, (0.0, 0.0)), 1.0);
         let [quad] = quads.vertices.as_slice() else { panic!("one quad, got {}", quads.vertices.len()) };
         assert_eq!(quads.keys, [(7, SurfaceFilter::Nearest)]);
         assert_eq!((quad[0].position, quad[0].tex_coords), ([0.0, 5.0], [0.0, 0.0]));

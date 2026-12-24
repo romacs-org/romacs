@@ -41,7 +41,6 @@ impl PassPipelines {
         Self { all: Arc::clone(all) }
     }
 
-    pub(crate) fn rect(&self) -> &wgpu::RenderPipeline { &self.all.rect }
     pub(crate) fn quad(&self) -> &wgpu::RenderPipeline { &self.all.quad }
     pub(crate) fn background_quad(&self) -> &wgpu::RenderPipeline { &self.all.background_quad }
     pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline { &self.all.rounded_rect }
@@ -75,9 +74,10 @@ pub(crate) struct VertexArenas {
     /// Textured quads drawn through the image pipelines (inline/floating
     /// images, videos, `WebViews`, blits, transition quads).
     pub(crate) image: FrameVertexArena<GlyphVertex>,
-    /// Solid-color vertex quads (overlays, rules, panes, effects).
+    /// Solid-color vertex quads (overlays, effects).
     pub(crate) rect: FrameVertexArena<RectVertex>,
-    /// Solid-color instanced quads (backgrounds, cursors, decorations).
+    /// Solid-color instanced quads (backgrounds, cursors, decorations,
+    /// rules, panes).
     pub(crate) quad: FrameVertexArena<RectInstance>,
     /// SDF rounded-rect quads (box fills/borders, scroll thumbs, masks).
     pub(crate) rounded: FrameVertexArena<RoundedRectVertex>,

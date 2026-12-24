@@ -756,6 +756,7 @@ impl GuiFrameWindowManager {
             render.reported_presentation = 0;
             // Retained cursorless root picture: texture + view + bind group.
             render.compositor.root_picture = None;
+            render.compositor.child_pictures.clear();
             render.native_content_src = None;
             render.compositor.dirty = true;
         });

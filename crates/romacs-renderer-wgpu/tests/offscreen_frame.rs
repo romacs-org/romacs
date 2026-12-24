@@ -15,6 +15,8 @@ use romacs_display_protocol::face::BoxVerticalEdges;
 mod blocks_test;
 #[path = "offscreen_frame/boxes_test.rs"]
 mod boxes_test;
+#[path = "offscreen_frame/child_replay_test.rs"]
+mod child_replay_test;
 #[path = "offscreen_frame/cursor_test.rs"]
 mod cursor_test;
 #[path = "offscreen_frame/gl33_test.rs"]

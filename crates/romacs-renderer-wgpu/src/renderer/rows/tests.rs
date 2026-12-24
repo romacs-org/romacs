@@ -9,6 +9,7 @@ use romacs_display_protocol::{
 };
 
 use super::RowCache;
+use super::super::glyph_pass::{ChildContent, GlyphPicture};
 use crate::WgpuRenderer;
 use crate::cost;
 use crate::glyph_atlas::WgpuGlyphAtlas;
@@ -30,9 +31,9 @@ fn frame(rows: &[(char, f32)], identity: u64) -> FrameGlyphBuffer {
     frame
 }
 
-/// FRAME drawn through ROWS: rows tessellated and frames replayed.
-fn draw(renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas, rows: &mut RowCache, frame: &FrameGlyphBuffer) -> (u64, u64) {
-    let target = renderer.device().create_texture(&wgpu::TextureDescriptor {
+/// A new texture to draw on.
+fn target(renderer: &WgpuRenderer) -> wgpu::TextureView {
+    renderer.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("rows-test-target"),
         size: wgpu::Extent3d { width: SIZE, height: SIZE, depth_or_array_layers: 1 },
         mip_level_count: 1,
@@ -41,8 +42,12 @@ fn draw(renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas, rows: &mut RowC
         format: wgpu::TextureFormat::Bgra8UnormSrgb,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
-    });
-    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    }).create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// FRAME drawn through ROWS: rows tessellated and frames replayed.
+fn draw(renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas, rows: &mut RowCache, frame: &FrameGlyphBuffer) -> (u64, u64) {
+    let view = target(renderer);
     let Ok(SurfaceState::Drawable(surface)) = SurfaceState::from_device_size(SIZE, SIZE, DeviceScale::ONE) else {
         unreachable!("a test target is drawable")
     };
@@ -91,9 +96,9 @@ fn retained_text_capacity_stays_flat_across_submissions() {
     let mut rows = RowCache::default();
     let glyphs = vec![('M', 0.0); 5000];
     let mut text = frame(&glyphs, 7);
-    assert_eq!(rows.kept.text_bytes(), 0);
+    assert_eq!(rows.picture.text_bytes(), 0);
     draw(&mut renderer, &mut atlas, &mut rows, &text);
-    let capacity = rows.kept.text_bytes();
+    let capacity = rows.picture.text_bytes();
     eprintln!("retained text bytes for 5000 glyphs: {capacity}");
     assert_eq!(capacity, 5000 * size_of::<crate::vertex::CoverageGlyphInstance>() as u64);
     for identity in [7, 8, 8, 9] {
@@ -104,7 +109,45 @@ fn retained_text_capacity_stays_flat_across_submissions() {
         let uploaded = call_count::of(cost::BYTES_UPLOADED) - before;
         assert_eq!(replayed, u64::from(replay));
         assert_eq!(uploaded == 0, replay);
-        assert_eq!(rows.kept.text_bytes(), capacity);
+        assert_eq!(rows.picture.text_bytes(), capacity);
         assert_eq!(renderer.glyph_stats.buffers_created, 0);
     }
+}
+
+/// Draw CHILD's content through PICTURE: child frames replayed and glyphs walked.
+fn draw_child(renderer: &mut WgpuRenderer, atlas: &mut WgpuGlyphAtlas, picture: &mut GlyphPicture, child: &FrameGlyphBuffer) -> (u64, u64) {
+    let target = target(renderer);
+    let content = ChildContent { surface: (SIZE, SIZE), offset: (0.0, 0.0), alpha: 1.0, scissor: None, clip: None };
+    atlas.set_current_frame_fonts(child.font_bindings());
+    let counts = || [cost::CHILD_REPLAYS, cost::GLYPHS_WALKED].map(call_count::of);
+    let before = counts();
+    renderer.render_child_content(&target, child, atlas, false, &content, Some(picture));
+    let after = counts();
+    (after[0] - before[0], after[1] - before[1])
+}
+
+#[test]
+fn a_child_whose_atlas_page_was_evicted_is_walked_again() {
+    let Ok(mut renderer) = test_gpu::renderer(SIZE, SIZE) else {
+        println!("skipped: no GPU");
+        return;
+    };
+    let mut atlas = WgpuGlyphAtlas::new(renderer.device());
+    // One page per material, room for one glyph.
+    atlas.shrink(12, 1);
+    let (mut rows, mut picture) = (RowCache::default(), GlyphPicture::default());
+    let (blank, child) = (frame(&[], 1), frame(&[('M', 0.0)], 7));
+    draw(&mut renderer, &mut atlas, &mut rows, &blank);
+    assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (0, 1));
+    draw(&mut renderer, &mut atlas, &mut rows, &blank);
+    assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (1, 0), "its page still holds its glyph");
+    // The root's glyph takes the only page and pins it: the child is walked,
+    // lacks its glyph, and is not kept.
+    draw(&mut renderer, &mut atlas, &mut rows, &frame(&[('W', 20.0)], 2));
+    for _ in 0..2 {
+        assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (0, 1), "its page went to the root's glyph");
+    }
+    draw(&mut renderer, &mut atlas, &mut rows, &blank);
+    assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (0, 1), "walked whole");
+    assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (1, 0), "and kept again");
 }
