@@ -132,7 +132,7 @@ class Lint(unittest.TestCase):
         self.assertEqual(check.lisp_files(names, ROOT, {'lisp/editing/simple.el'}), ['lisp/elisp/tools/romacs-lint.el'])
 
     def test_the_loaddefs_stage_runs_only_for_lisp_and_themes(self):
-        self.assertEqual(check.loaddefs(ROOT, {'crates/romacs-vm/src/gc.rs', 'lisp/GENERATED'}),
+        self.assertEqual(check.loaddefs(ROOT, {'crates/romacs-vm/src/gc.rs', 'lisp/GENERATED'}, None),
                          ('ok', 'no Lisp or theme file changed', []))
 
     def test_the_macos_stage_checks_native_changes_and_never_passes_unrun(self):
