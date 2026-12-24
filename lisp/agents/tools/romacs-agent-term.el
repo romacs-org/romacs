@@ -287,28 +287,67 @@ Signals `user-error' if BUFFER is not running."
        "bracketed_paste" (if (and encoded-text bracketed (or paste (string-search "\n" text))) t :false)
        "running" (if (with-current-buffer buf (romacs-term-running-p)) t :false)))))
 
-(defun romacs-agent-term--check-empty-prompt (buffer session state)
-  "Refuse BUFFER/SESSION unless it is at an empty shell prompt per STATE/OSC 133."
-  (let ((shell-fg (and (plist-get state :shell-foreground) t))
-        (alternate (and (plist-get state :alternate) t)))
-    (when (or (not shell-fg) alternate)
-      (user-error "Terminal %s is not at a shell prompt (pass require_prompt: false to send anyway)"
-                  (buffer-name buffer)))
-    (when-let* ((marks (and (fboundp 'romacs--term-marks) (ignore-errors (romacs--term-marks session))))
-                (last-mark (car (last marks))))
-      (let ((input (nth 1 last-mark))
-            (output (nth 2 last-mark)))
-        (when output
-          (user-error "Terminal %s is not at a shell prompt (pass require_prompt: false to send anyway)"
-                      (buffer-name buffer)))
-        (when (integerp input)
-          (with-current-buffer buffer
-            (save-restriction
-              (widen)
-              (when (and (>= input (point-min)) (<= input (point-max))
-                         (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
-                (user-error "Terminal %s has non-empty input at prompt (pass require_prompt: false to send anyway)"
-                            (buffer-name buffer))))))))))
+(defun romacs-agent-term--check-empty-prompt (buffer session state &optional waited)
+  "Require an empty prompt in BUFFER for SESSION, with OSC marks if WAITED."
+  (unless (and (plist-get state :shell-foreground) (not (plist-get state :alternate)))
+    (user-error "Terminal %s is not at a shell prompt" (buffer-name buffer)))
+  (let* ((mark (car (last (ignore-errors (romacs--term-marks session)))))
+         (input (nth 1 mark)))
+    (with-current-buffer buffer
+      (save-restriction
+        (widen)
+        (let ((known (and (integerp input) (<= (point-min) input (point-max)))))
+          (when (or (nth 2 mark) (and waited (or (not known) (nth 3 mark) (nth 4 mark))))
+            (user-error "Terminal %s needs an idle shell prompt%s"
+                        (buffer-name) (if waited " with OSC 133 integration" "")))
+          (when (and known (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
+            (user-error "Terminal %s has non-empty input at prompt" (buffer-name))))))))
+
+(defvar-local romacs-agent-term--pending-run nil
+  "A waited run (SESSION . STATE) until both its command and wait end.")
+
+(defun romacs-agent-term--clear-run ()
+  (setq romacs-agent-term--pending-run nil)
+  (remove-hook 'romacs-term-command-finished-functions #'romacs-agent-term--command-ended t))
+
+(defun romacs-agent-term--finish-run (run event)
+  ;; A timeout or cancellation retires only the wait. Its command can
+  ;; still emit a completion, even with no change in the prompt marks.
+  (when (eq run romacs-agent-term--pending-run)
+    (if (or (eq (cdr run) 'waiting) (eq (cdr run) event))
+        (setcdr run event)
+      (romacs-agent-term--clear-run))))
+
+(defun romacs-agent-term--command-ended (_exit)
+  (when romacs-agent-term--pending-run
+    (romacs-agent-term--finish-run romacs-agent-term--pending-run 'completed)))
+
+(defun romacs-agent-term--waited-run (buffer session payload ms)
+  "Reserve SESSION in BUFFER before sending PAYLOAD and wait up to MS."
+  (with-current-buffer buffer
+    (when (eql session (car romacs-agent-term--pending-run))
+      (user-error "A waited command on %s is still pending" (buffer-name)))
+    (let* ((args (romacs-mcp--object "until_command_done" t "until_exit" t "timeout_ms" ms))
+           (wait (romacs-agent-term-wait-start buffer args))
+           (run (cons session 'waiting))
+           sent)
+      (unless (eq (car-safe wait) 'romacs-mcp--deferred)
+        (user-error "Terminal exited or wait expired before sending"))
+      (unwind-protect
+          (progn
+            (add-hook 'romacs-term-command-finished-functions #'romacs-agent-term--command-ended nil t)
+            (setq romacs-agent-term--pending-run run)
+            (romacs--term-send session payload)
+            (setq sent t))
+        (unless sent
+          (romacs-agent-term--clear-run)
+          (funcall (nth 3 wait))))
+      (romacs-mcp-defer
+       (nth 1 wait) (nth 2 wait)
+       (lambda ()
+         (when (buffer-live-p buffer)
+           (with-current-buffer buffer (romacs-agent-term--finish-run run 'retired)))
+         (funcall (nth 3 wait)))))))
 
 (defun romacs-agent-term--run (arguments)
   "Run a shell command atomically in ARGUMENTS' terminal."
@@ -319,24 +358,17 @@ Signals `user-error' if BUFFER is not running."
       (user-error "command must be a non-empty string"))
     (pcase-let* ((`(,session . ,state) (romacs-agent-term--require-running buf))
                  (shell-fg (and (plist-get state :shell-foreground) t)))
-      (when require-prompt
-        (romacs-agent-term--check-empty-prompt buf session state))
-      (let* ((bracketed (and (plist-get state :bracketed-paste) t))
-             (payload (concat (romacs-agent-term--encode-text command nil bracketed) "\r"))
-             (ms (romacs-mcp-arg arguments "wait_ms"))
-             (wait (and ms (romacs-agent-term-wait-start
-                            buf (romacs-mcp--object "until_command_done" t "until_exit" t "timeout_ms" ms))))
-             sent)
-        (when (and wait (not (eq (car-safe wait) 'romacs-mcp--deferred)))
-          (user-error "Terminal exited or wait expired before sending"))
-        (unwind-protect
-            (progn (romacs--term-send session payload) (setq sent t))
-          (when (and wait (not sent)) (funcall (nth 3 wait))))
-        (or wait
-            (romacs-mcp--object
-             "buffer" (buffer-name buf) "command" command "sent" t
-             "shell_foreground" (if shell-fg t :false)
-             "running" (if (with-current-buffer buf (romacs-term-running-p)) t :false)))))))
+      (let* ((ms (romacs-mcp-arg arguments "wait_ms"))
+             (bracketed (and (plist-get state :bracketed-paste) t))
+             (payload (concat (romacs-agent-term--encode-text command nil bracketed) "\r")))
+        (when (or ms require-prompt)
+          (romacs-agent-term--check-empty-prompt buf session state ms))
+        (if ms (romacs-agent-term--waited-run buf session payload ms)
+          (romacs--term-send session payload)
+          (romacs-mcp--object
+           "buffer" (buffer-name buf) "command" command "sent" t
+           "shell_foreground" (if shell-fg t :false)
+           "running" (if (with-current-buffer buf (romacs-term-running-p)) t :false)))))))
 
 (defun romacs-agent-term--wait (arguments)
   "Wait non-blockingly on ARGUMENTS' terminal via `romacs-agent-term-wait-start'."
@@ -377,7 +409,8 @@ Signals `user-error' if BUFFER is not running."
 (romacs-mcp-register-instance-tool "term_run"
   "Send a shell command plus Enter atomically to a running terminal. Refuses terminals not at a shell prompt unless require_prompt is false. \
 With wait_ms (1..300000), start a term_wait before sending and return its result for OSC 133 completion or exit. \
-Use an exclusive shell with integration. A timeout does not stop the command."
+This always needs an empty OSC 133 prompt, even with require_prompt false. Use an exclusive shell. \
+A timeout leaves the command running and blocks another waited run until completion."
   (append romacs-agent-term--target-props '(("command" . "string") ("require_prompt" . "boolean") ("wait_ms" . "integer")))
   '("command") #'romacs-agent-term--run)
 
