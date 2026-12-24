@@ -11,6 +11,21 @@ const SETUP: &str = r"
 (define-coding-system-alias 'coding-string-alias 'coding-string-utf8)
 ";
 
+// VM2-CODING-DOS-LOOKAHEAD: keep the byte GNU reads past on retry or EOF.
+const DOS_LOOKAHEAD: &[(&str, &str)] = &[
+    ("(unibyte-string 13 195)", "[13 4194243]"),
+    ("(unibyte-string 13 244)", "[13 4194292]"),
+    ("(unibyte-string 13 244 128)", "[13 4194292 4194176]"),
+    ("(unibyte-string 13 195 65)", "[13 4194243 65]"),
+    ("(unibyte-string 13 255 65)", "[13 4194303 65]"),
+    ("(unibyte-string 13 13)", "[13 13]"),
+    ("(unibyte-string 13 195 13 10)", "[13 4194243 10]"),
+    ("(string 13 4194243 233)", "[13 4194243 233]"),
+    ("(string 13 4194243 4194303)", "[13 4194243 4194303]"),
+    ("(string 13 4194243 4194175 65 66)", "[13 4194243 4194175 65 66]"),
+    ("(unibyte-string 97 13 255 98 13 10)", "[97 13 4194303 98 10]"),
+];
+
 fn expressions() -> Vec<String> {
     let mut cases = Vec::new();
     for operation in ["encode-coding-string", "decode-coding-string"] {
@@ -30,7 +45,12 @@ fn expressions() -> Vec<String> {
             cases.push(format!("(let ((result ({operation} {source} 'coding-string-utf8))) (list (multibyte-string-p result) (vconcat result)))"));
         }
     }
-    for source in ["(string 13 233)", "(string 13 233 65)", "(string 13 233 10)", "(string 13 233 13)", "(unibyte-string 13 195 169)", "(unibyte-string 13 195)", "(unibyte-string 13 244)", "(unibyte-string 13 244 128)", "(unibyte-string 13 195 65)", "(unibyte-string 13 255 65)", "(unibyte-string 13 13)", "(unibyte-string 13 13 65)", "(unibyte-string 13 10)", "(unibyte-string 13)", "(unibyte-string 13 195 169 13 10)", "(unibyte-string 13 195 13 10)", "(string 13 4194243 233)", "(string 13 4194243 4194303)", "(string 13 4194243 4194175 65 66)"] {
+    for (source, _) in DOS_LOOKAHEAD {
+        for coding in ["'coding-string-utf8", "'coding-string-utf8-unix"] {
+            cases.push(format!("(let ((result (decode-coding-string {source} {coding}))) (list (vconcat result) last-coding-system-used))"));
+        }
+    }
+    for source in ["(string 13 233)", "(string 13 233 65)", "(string 13 233 10)", "(string 13 233 13)", "(unibyte-string 13 195 169)", "(unibyte-string 13 13 65)", "(unibyte-string 13 10)", "(unibyte-string 13)", "(unibyte-string 13 195 169 13 10)"] {
         for coding in ["'coding-string-utf8-dos", "'coding-string-utf8", "'coding-string-utf8-unix"] {
             cases.push(format!("(let ((result (decode-coding-string {source} {coding}))) (list (vconcat result) last-coding-system-used))"));
         }
@@ -52,7 +72,7 @@ fn expressions() -> Vec<String> {
     // character and a raw byte, and a long run with CRs inside it and at its end.
     for source in [
         "(unibyte-string 97 98 13 10 99 100)", "(unibyte-string 13 10 97 98 13 13 10 99)", "(unibyte-string 97 13 97 13 10 97)",
-        "(unibyte-string 97 98 99 13)", "(unibyte-string 97 13 195 169 13 10 98)", "(unibyte-string 97 13 255 98 13 10)",
+        "(unibyte-string 97 98 99 13)", "(unibyte-string 97 13 195 169 13 10 98)",
         "(unibyte-string 13 13 13 10 10 97)", "(string 97 98 13 10 233 13 10 99)",
     ] {
         for coding in ["'coding-string-utf8-dos", "'coding-string-utf8", "'coding-string-utf8-unix"] {
@@ -128,14 +148,28 @@ fn lazy_coding_definitions_keep_arguments_and_bindings_across_collection() {
 }
 
 #[test]
-fn utf8_dos_lookahead_and_unibyte_internal_escapes_follow_gnu() {
+fn utf8_dos_round_trips_bytes_after_cr() {
     let mut vm = Vm::new();
     vm.eval_source(SETUP).unwrap();
+    for tail in ["13", "13 13", "13 10", "13 255", "13 195 65", "13 244 128"] {
+        let source = format!("(let ((bytes (unibyte-string 97 {tail})) (coding 'coding-string-utf8-dos))
+            (equal bytes (encode-coding-string (decode-coding-string bytes coding) coding)))");
+        assert!(vm.eval_source(&source).unwrap().is_t(), "{tail}");
+    }
+}
+
+#[test]
+fn utf8_dos_lookahead_and_unibyte_internal_escapes() {
+    let mut vm = Vm::new();
+    vm.eval_source(SETUP).unwrap();
+    for (source, expected) in DOS_LOOKAHEAD {
+        let expression = format!("(list (vconcat (decode-coding-string {source} 'coding-string-utf8-dos)) last-coding-system-used)");
+        let result = eval_display(&mut vm, &expression).unwrap();
+        assert_eq!(result, format!("({expected} coding-string-utf8-dos)"), "{source}");
+    }
     for (source, expected) in [
         ("(decode-coding-string (string 13 233) 'coding-string-utf8-dos)", "[13]"),
         ("(decode-coding-string (unibyte-string 13 195 169) 'coding-string-utf8-dos)", "[13 233]"),
-        ("(decode-coding-string (unibyte-string 13 244) 'coding-string-utf8-dos)", "[13]"),
-        ("(decode-coding-string (unibyte-string 13 244 128) 'coding-string-utf8-dos)", "[13 4194176]"),
         ("(encode-coding-string (unibyte-string 192 160) 'coding-string-utf8-unix)", "[160]"),
         ("(encode-coding-string (unibyte-string 193 191) 'coding-string-utf8-unix)", "[255]"),
     ] {

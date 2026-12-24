@@ -45,6 +45,7 @@ mod pipelines;
 mod resources;
 mod rows;
 pub use rows::RowCache;
+pub use glyph_pass::GlyphPicture;
 mod scene_placements;
 mod scissor;
 mod snapshot_pool;

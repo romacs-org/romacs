@@ -8,6 +8,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-popup)
+(require 'romacs-mail-send)
 (require 'romacs-complete)
 (require 'romacs-layer)
 (load (expand-file-name "../../../lisp/session/romacs-startup.el"
@@ -53,6 +54,32 @@
   (dolist (toast romacs-layer--toasts)
     (cancel-timer (nth 2 toast))
     (apply (timer--function (nth 2 toast)) (timer--args (nth 2 toast)))))
+
+(defvar romacs-gui-quit-requested)
+
+(ert-deftest romacs-gui-confirm-asks-before-closing-with-mail-in-flight ()
+  (romacs-gui-confirm-tests--with-toasts
+    (let ((romacs-gui-quit-requested nil)
+          (romacs-mail--conn (romacs-mail--conn-make))
+          (noninteractive nil))
+      (cl-letf (((symbol-function 'romacs-mail--socket-live-p) #'always)
+                ((symbol-function 'romacs-checkpoint--clear) #'ignore))
+        (romacs-mail-request "send" nil #'ignore)
+        (romacs-gui-quit)
+        (should-not romacs-gui-quit-requested)
+        (should (string-match-p "Mail" (car (romacs-gui-confirm-tests--shown))))
+        (romacs-gui-answer-no)
+        (should-not romacs-gui-quit-requested)
+        (setq buffer-file-name "/fixture")
+        (set-buffer-modified-p t)
+        (cl-letf (((symbol-function 'romacs-term-any-running-p) #'always))
+          (romacs-gui-quit)
+          (let ((shown (romacs-gui-confirm-tests--shown)))
+            (should (= 1 (length shown)))
+            (should (string-match-p "Mail" (car shown)))
+            (should (string-match-p "Running terminals" (car shown))))
+          (romacs-gui-answer-yes)
+          (should romacs-gui-quit-requested))))))
 
 (ert-deftest romacs-gui-confirm-shows-its-question-until-answered ()
   ;; While `y' discards everything, the question asking so is on screen.

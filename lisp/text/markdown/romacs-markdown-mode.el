@@ -137,23 +137,28 @@ number when ordered, an empty box when a task.  Outside a list, a newline."
 ;;; Tables
 
 (defun romacs-markdown--table-at (pos)
-  "The table holding POS, as (BEG . END), or nil."
+  "The table holding POS, as (BEG END . DEPTH), or nil.
+DEPTH is its nesting in lists and quotes."
   (save-restriction
     (widen)
     (pcase-let ((`(,beg . ,end) (romacs-markdown--block-at pos)))
-      (seq-some (pcase-lambda (`(,kind ,tbeg ,tend . ,_))
-                  (and (eq kind 'table) (<= tbeg pos) (<= pos tend) (cons tbeg tend)))
+      (seq-some (pcase-lambda (`(,kind ,tbeg ,tend . ,plist))
+                  (and (eq kind 'table) (<= tbeg pos) (<= pos tend)
+                       (cons tbeg (cons tend (plist-get plist :depth)))))
                 (romacs-markdown-blocks beg end)))))
 
 (defun romacs-markdown-align-table ()
   "Align the columns of the table at point, its cells padded to each
-column's widest on the side its delimiter row names."
+column's widest on the side its delimiter row names.  A table in a list
+or quote, or with a row longer than its header, is an error."
   (interactive "*" romacs-markdown-mode)
-  (pcase-let* ((`(,beg . ,end) (or (romacs-markdown--table-at (point)) (user-error "No table at point")))
+  (pcase-let* ((`(,beg ,end . ,depth) (or (romacs-markdown--table-at (point)) (user-error "No table at point")))
                (beg (save-excursion (goto-char beg) (line-beginning-position)))
                (indent (buffer-substring-no-properties beg (save-excursion (goto-char beg) (skip-chars-forward " \t") (point))))
                (source (buffer-substring-no-properties beg end))
-               (aligned (or (romacs-markdown--table-align source) (user-error "No table at point")))
+               (aligned (cond ((> depth 0) (user-error "Cannot align a table in a list or quote"))
+                              ((romacs-markdown--table-align source))
+                              (t (user-error "No table at point"))))
                (row (count-lines beg (line-beginning-position)))
                (cell (save-excursion (let ((n 0) (here (point))) (beginning-of-line)
                                        (while (search-forward "|" here t) (setq n (1+ n)))

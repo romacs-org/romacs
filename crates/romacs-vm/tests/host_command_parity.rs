@@ -53,7 +53,7 @@ fn eval(vm: &mut Vm, source: &str) -> String {
     eval_display(vm, source).unwrap_or_else(|error| format!("VM-ERROR {error}"))
 }
 
-/// KEY run by HOST (`romacs--run-host-command` or the fixture): its value,
+/// KEY run by HOST (`romacs--host-command` or the fixture): its value,
 /// `this-command` after it, and the log.
 fn run(vm: &mut Vm, host: &str, key: &str) -> String {
     eval(vm, &format!("(progn (setq hp-log nil unread-command-events '({key}))
@@ -67,7 +67,7 @@ fn same(key: &str, prepare: &str) -> String {
     let mut vm = gnu_lisp::gnu_lisp(&[]);
     eval(&mut vm, SETUP);
     eval(&mut vm, prepare);
-    let native = run(&mut vm, "romacs--run-host-command", key);
+    let native = run(&mut vm, "romacs--host-command", key);
     let lisp = run(&mut vm, "hp-old-host-command", key);
     assert_eq!(native, lisp, "{key} after {prepare}: native, then the Lisp it replaced");
     native

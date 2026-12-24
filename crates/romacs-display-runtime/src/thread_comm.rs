@@ -16,9 +16,7 @@ mod input_delivery;
 use input_delivery::pointer_delivery;
 pub(crate) use input_delivery::is_lossy_input_event;
 pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_input, user_input_root};
-use romacs_display_protocol::{
-    ImageId, ImageLoadToken,
-};
+use romacs_display_protocol::ImageId;
 pub use romacs_display_protocol::VisualConfig;
 
 /// Selection addressed by a clipboard request.
@@ -287,10 +285,9 @@ pub(crate) enum WindowCommand {
 /// Asset and embedded-content commands.
 #[derive(Debug)]
 pub(crate) enum AssetCommand {
-    /// Load image from encoded data bytes (PNG, JPEG, SVG, etc.)
-    /// Already-completed CPU semantics; the renderer only establishes residency.
+    /// Upload already decoded pixels to the renderer.
     ImageLoadDecoded {
-        load: ImageLoadToken,
+        image: ImageId,
         decoded: std::sync::Arc<romacs_renderer_wgpu::image_cache::SemanticImageDecoded>,
     },
     /// Retire an image after its last render presentation releases it.

@@ -280,8 +280,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   focused one, =romacs-floater-focused-frame=), runs
   =romacs-floater-hide-functions=, and never selects a dead or invisible
   frame; =:keep-focus= leaves focus to a caller that hands it back itself,
-  as =romacs-input= does (=romacs-input--restore-focus=, through
-  =romacs-floater-return-focus=).  Toasts hide theirs (=romacs-layer-hide=).
+  as =romacs-input= does through =romacs-floater-return-focus=.
+  Toasts hide theirs (=romacs-layer-hide=).
 - A layer shown eases in (120 ms); one hidden or deleted fades out quicker
   (90 ms), sinking 3 px from how it was last drawn, its animated marks
   frozen in it and below the layers that were above it, as a picture only:

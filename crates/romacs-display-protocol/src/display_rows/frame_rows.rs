@@ -93,6 +93,7 @@ impl FrameRow {
 
     /// Its glyphs, as a frame's.
     pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
+        crate::call_count::add(super::GLYPHS_READ, self.len() as u64);
         (0..self.len()).filter_map(|at| self.glyph(at))
     }
 
@@ -102,6 +103,7 @@ impl FrameRow {
             Self::Loose { glyphs, .. } => &glyphs[..],
             Self::Placed(_) => &[],
         };
+        crate::call_count::add(super::GLYPHS_READ, run.len() as u64);
         let placed = matches!(self, Self::Placed(_)).then(|| self.glyphs().map(Cow::Owned));
         run.iter().map(Cow::Borrowed).chain(placed.into_iter().flatten())
     }

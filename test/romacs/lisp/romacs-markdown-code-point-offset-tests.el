@@ -33,7 +33,7 @@ put it."
 
 (ert-deftest romacs-markdown-code-point-offset-sums-the-prefixes-it-passes ()
   ;; Point's offset is BEFORE plus the prefix of each line up to its own.
-  (let ((prefixes '("> " ">" " > " ">  " "")))
+  (let ((prefixes '(("> " . 0) (">" . 0) (" > " . 0) (">  " . 0) ("" . 0))))
     (should (= (romacs-markdown-code--point-offset "" prefixes "") 2))
     (should (= (romacs-markdown-code--point-offset "ab" prefixes "") (+ 2 2)))
     (should (= (romacs-markdown-code--point-offset "a\nbc\n\nd" prefixes "")
@@ -44,7 +44,9 @@ put it."
     (should (= (romacs-markdown-code--point-offset "a\nb\nc\nd\ne\n" prefixes "0123456")
                7))
     (should (= (romacs-markdown-code--point-offset "\n" nil "abc") 3))
-    (should (equal prefixes '("> " ">" " > " ">  " "")))))
+    (should (equal prefixes '(("> " . 0) (">" . 0) (" > " . 0) (">  " . 0) ("" . 0))))
+    (should (= (romacs-markdown-code--point-offset " " '(("\t" . 2)) "") 1))
+    (should (= (romacs-markdown-code--point-offset "  foo" '(("\t" . 2)) "") 4))))
 
 (ert-deftest romacs-markdown-code-point-offset-deep-row-irregular-prefixes ()
   ;; A line far down a block whose lines carry prefixes of mixed widths:

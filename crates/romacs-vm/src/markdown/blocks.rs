@@ -9,14 +9,22 @@ pub(crate) enum BlockKind {
     /// An ATX or setext heading of this level.
     Heading(u8),
     /// A code block, with its fence's language (None when indented or
-    /// unnamed), its text's range, and each line's content range.
-    Code { language: Option<String>, body: Range<usize>, lines: Vec<Range<usize>> },
+    /// unnamed), its text's range, and its lines.
+    Code { language: Option<String>, body: Range<usize>, lines: Vec<CodeLine> },
     Table,
     /// A list item, ordered or not.
     Item { ordered: bool },
     Quote,
     Rule,
     Html,
+}
+
+/// A line of a code block: its text, after PAD spaces that a tab before it
+/// leaves once the block's containers and fence took their columns of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CodeLine {
+    pub range: Range<usize>,
+    pub pad: usize,
 }
 
 /// A block of KIND over RANGE (bytes), DEPTH its nesting in containers
@@ -59,7 +67,7 @@ pub(crate) fn blocks(text: &str) -> Vec<Block> {
                 }
             }
             Event::Rule => out.push(Block { kind: BlockKind::Rule, range, depth }),
-            Event::Text(_) => {
+            Event::Text(content) => {
                 // A code block's text: its body runs from its first text to its last,
                 // and each line keeps its parser-derived content range.
                 if let Some(&(Some(index), _)) = open.last()
@@ -70,7 +78,7 @@ pub(crate) fn blocks(text: &str) -> Vec<Block> {
                     }
                     body.end = body.end.max(range.end);
                     body.start = body.start.min(range.start);
-                    record_code_lines(text, lines, range);
+                    record_code_lines(text, lines, range, &content);
                 }
             }
             _ => {}
@@ -104,19 +112,24 @@ fn code(text: &str, kind: &CodeBlockKind<'_>, range: &Range<usize>) -> BlockKind
     }
 }
 
-/// Append RANGE's physical line segments to LINES, merging chunks on the same line.
-fn record_code_lines(text: &str, lines: &mut Vec<Range<usize>>, range: Range<usize>) {
+/// Append RANGE's physical line segments to LINES, merging chunks on the
+/// same line. CONTENT without a RANGE is the spaces a tab leaves a new line.
+fn record_code_lines(text: &str, lines: &mut Vec<CodeLine>, range: Range<usize>, content: &str) {
+    if range.is_empty() && !content.is_empty() {
+        lines.push(CodeLine { range, pad: content.len() });
+        return;
+    }
     let mut at = range.start;
     while at < range.end {
         let piece_end = text[at..range.end].find('\n').map_or(range.end, |i| at + i + 1);
-        if let Some(last) = lines.last_mut()
+        if let Some(CodeLine { range: last, .. }) = lines.last_mut()
             && !text[last.clone()].ends_with('\n')
             && (at <= last.end || !text[last.end..at].contains('\n'))
         {
             last.start = last.start.min(at);
             last.end = last.end.max(piece_end);
         } else {
-            lines.push(at..piece_end);
+            lines.push(CodeLine { range: at..piece_end, pad: 0 });
         }
         at = piece_end;
     }

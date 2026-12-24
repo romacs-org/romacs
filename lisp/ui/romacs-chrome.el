@@ -170,12 +170,8 @@ frame; by default the selected frame): the frame layers show over."
     frame))
 
 (defun romacs-chrome--hex (color)
-  "COLOR, a colour name, as #RRGGBB, or nil when it is unknown; a
-#RRGGBB as written (`--batch' has no display to read a colour's values)."
-  (if (and (stringp color) (string-match-p "\\`#[[:xdigit:]]\\{6\\}\\'" color))
-      (downcase color)
-    (when-let* ((values (and color (color-values color))))
-      (apply #'format "#%02x%02x%02x" (mapcar (lambda (v) (ash v -8)) values)))))
+  "Return COLOR as lowercase #rrggbb, or nil for an unknown colour."
+  (when-let* ((hex (romacs-color-hex color))) (downcase hex)))
 
 ;; Chrome colours and themes.  Every chrome colour is a face: the focus
 ;; edge (`romacs-pane-focus', by default `romacs-layer-glow'), the
@@ -243,10 +239,7 @@ derived is left out."
   "The colour Romacs's R draws in on the pane headers: the mark's red where
 it reaches the 3:1 contrast WCAG asks of graphics on the frame's
 background, which the headers are drawn on, else the default foreground."
-  (let* ((bg (face-background 'default nil t))
-         ;; A named colour (tango's "grey75") as #rrggbb, which the contrast takes.
-         (hex (and (stringp bg) (color-defined-p bg)
-                   (apply #'format "#%02x%02x%02x" (mapcar (lambda (c) (/ c 256)) (color-values bg))))))
+  (let ((hex (romacs-color-hex (face-background 'default nil t))))
     (if (and hex (fboundp 'romacs-color-contrast)
              (>= (romacs-color-contrast romacs-chrome-mark-red hex) 3.0))
         romacs-chrome-mark-red

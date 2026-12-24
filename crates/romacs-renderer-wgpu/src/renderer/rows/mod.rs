@@ -20,17 +20,12 @@
 //!
 //! A frame's layers are uploaded once, when they are assembled; a frame
 //! that repeats the last one draws them from where they are, so it uploads
-//! none of its rows' rectangles or text (`glyph_pass::LayerUploads`).
+//! none of its rows' rectangles or text (`GlyphPicture`).
 
-use romacs_display_protocol::font::FontCatalogGeneration;
-use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use rustc_hash::FxHashMap;
 
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
-use super::cursor_presentation::InverseVideoCell;
-use super::frame_pass::FrameParams;
-use super::glyph_pass::{GlyphLayers, KeptArena, LayerUploads, Tessellated};
-use super::layer_text::subpixel_allowed;
+use super::glyph_pass::{GlyphPicture, Tessellated, Under, distinct_pages};
 
 mod assemble;
 mod key;
@@ -54,33 +49,8 @@ pub struct RowCache {
     /// The frames assembled so far: a replay draws none, and ages no row.
     frame: u64,
     bytes: usize,
-    /// The layers the last frame drew, their rectangles and text uploaded to KEPT,
-    /// and what makes another frame the same.
-    layers: GlyphLayers,
-    uploads: LayerUploads,
-    kept: KeptArena,
-    shown: Option<Shown>,
-}
-
-/// What a row's instances depend on besides its key: the device scale,
-/// the raster policy, the atlas pages and the font catalog.
-#[derive(Clone, Copy, PartialEq)]
-struct Under {
-    scale: u32,
-    subpixel: bool,
-    pages: u64,
-    catalog: FontCatalogGeneration,
-}
-
-impl Under {
-    fn of(scale: f32, frame: &FrameGlyphBuffer, atlas: &WgpuGlyphAtlas) -> Self {
-        Self {
-            scale: scale.to_bits(),
-            subpixel: subpixel_allowed(atlas, frame),
-            pages: atlas.pages_epoch(),
-            catalog: frame.font_catalog_generation,
-        }
-    }
+    /// What the last frame drew, whole, and what makes another the same.
+    picture: GlyphPicture,
 }
 
 /// One kept row: what it draws from its origin, and what that samples.
@@ -119,78 +89,13 @@ impl Row {
     }
 }
 
-/// ENTRIES, one for each atlas page they name.
-fn distinct_pages(entries: impl Iterator<Item = AnyAtlasEntry>) -> Vec<AnyAtlasEntry> {
-    let mut pages: Vec<AnyAtlasEntry> = Vec::new();
-    for entry in entries {
-        if !pages.iter().any(|page| page.page_id_value() == entry.page_id_value()) {
-            pages.push(entry);
-        }
-    }
-    pages
-}
-
-/// What makes a frame draw as the last one did: one nonzero layout
-/// identity (the layout's promise of the same glyphs and tables), the same
-/// setting, the same character drawn inverse; and the pages it sampled.
-struct Shown {
-    setting: FrameGlyphBuffer,
-    inverse: Option<InverseVideoCell>,
-    pages: Vec<AnyAtlasEntry>,
-}
-
-/// What FRAME sets for its glyphs (`FrameGlyphBuffer::sets_glyphs_like`)
-/// and its layout identity, without them.
-fn setting_of(frame: &FrameGlyphBuffer) -> FrameGlyphBuffer {
-    FrameGlyphBuffer {
-        width: frame.width,
-        height: frame.height,
-        char_width: frame.char_width,
-        char_height: frame.char_height,
-        font_pixel_size: frame.font_pixel_size,
-        background: frame.background,
-        background_alpha: frame.background_alpha,
-        panes: frame.panes.clone(),
-        rounded_fills: frame.rounded_fills.clone(),
-        blocks: frame.blocks.clone(),
-        fringe_bitmaps: frame.fringe_bitmaps.clone(),
-        font_catalog_generation: frame.font_catalog_generation,
-        layout_identity: frame.layout_identity,
-        ..FrameGlyphBuffer::default()
-    }
-}
-
 impl RowCache {
     /// Begin a frame drawn UNDER: the rows kept under anything else go.
     fn begin(&mut self, under: Under) {
         if self.under != Some(under) {
             self.rows.clear();
-            (self.bytes, self.shown, self.under) = (0, None, Some(under));
+            (self.bytes, self.under) = (0, Some(under));
         }
-    }
-
-    /// Whether PARAMS' frame draws as the last one did, its pages pinned in ATLAS.
-    fn repeats(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> bool {
-        let frame = params.frame_glyphs;
-        self.shown.as_ref().is_some_and(|shown| {
-            frame.layout_identity != 0
-                && shown.setting.layout_identity == frame.layout_identity
-                && shown.setting.sets_glyphs_like(frame)
-                && shown.inverse == params.cursor_inverse_video
-                && shown.pages.iter().all(|&entry| atlas.pin_live(entry))
-        })
-    }
-
-    /// Keep LAYERS as what PARAMS' frame drew, to draw again for a frame
-    /// that repeats it when they are WHOLE (no glyph refused a slot).
-    fn show(&mut self, params: &FrameParams<'_>, layers: GlyphLayers, whole: bool) {
-        let frame = params.frame_glyphs;
-        self.shown = (whole && frame.layout_identity != 0).then(|| Shown {
-            setting: setting_of(frame),
-            inverse: params.cursor_inverse_video,
-            pages: distinct_pages(layers.entries()),
-        });
-        self.layers = layers;
     }
 
     /// The row under KEY, when this frame has drawn or tessellated it.

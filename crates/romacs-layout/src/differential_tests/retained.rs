@@ -162,6 +162,9 @@ fn a_child_frame_is_laid_out_again_only_when_its_glyphs_change() {
     let (again, _) = children(&mut engine, &root, 2, 2);
     assert_eq!(engine.counts().0, laid, "a child whose glyphs stayed was walked");
     assert!(shares_fonts(&first[0], &again[0]) && shares_fonts(&first[1], &again[1]));
+    let identities = |frames: &[FrameGlyphBuffer]| [frames[0].layout_identity, frames[1].layout_identity];
+    assert!(!identities(&first).contains(&0));
+    assert_eq!(identities(&again), identities(&first), "the same glyphs are the same layout");
     assert_eq!((again[0].frame_placement.outer_in_parent().x(), again[0].background), (30.0, crate::color([40; 3])));
     std::sync::Arc::make_mut(&mut root.children[0].windows[0].snapshot).point_byte = 2;
     children(&mut engine, &root, 3, 2);
@@ -171,12 +174,13 @@ fn a_child_frame_is_laid_out_again_only_when_its_glyphs_change() {
 }
 
 /// A rounded layer of two windows, a picker's input over its list, shows the
-/// line between them without copying the rows it keeps.
+/// line between them without copying the rows it keeps. A blink is the same
+/// layout; another line, or none, is another.
 #[test]
 fn a_blink_shares_the_rows_of_a_layer_of_two_windows() {
     let mut engine = crate::test_fonts::engine();
     let mut root = frame(vec![multilingual()]);
-    let mut picker = layer(7, WindowSnapshot { id: 2, ..multilingual() });
+    let mut picker = ChildFrameSnapshot { border: 0, ..layer(7, WindowSnapshot { id: 2, ..multilingual() }) };
     let mut list = layer(7, WindowSnapshot { id: 3, ..multilingual() }).windows.remove(0);
     list.y += picker.windows[0].snapshot.height;
     picker.height += list.snapshot.height;
@@ -191,6 +195,13 @@ fn a_blink_shares_the_rows_of_a_layer_of_two_windows() {
         let Some(FrameGlyph::Background { bounds, .. }) = frame.rows.last() else { panic!("no line between the windows") };
         assert_eq!((Px(bounds.y), Px(bounds.height)), (Px(line), Px(1.0)));
     }
+    assert_eq!(blinked[0].layout_identity, first[0].layout_identity);
+    root.children[0].background = [40; 3];
+    let (tinted, _) = children(&mut engine, &root, 3, 2);
+    root.children[0].radius = 0;
+    let (square, _) = children(&mut engine, &root, 4, 2);
+    assert!(square[0].len() < tinted[0].len(), "a square child parts no windows");
+    assert!(tinted[0].layout_identity != first[0].layout_identity && square[0].layout_identity != tinted[0].layout_identity);
 }
 
 /// Change something of CHILD: its place, its dressing, its windows' size,
@@ -227,10 +238,13 @@ fn retained_child_frames_equal_fresh_ones() {
             if rng.chance(40) && !root.children.is_empty() { hidden.push(root.children.remove(0)); }
             if rng.chance(60) && !hidden.is_empty() { root.children.push(hidden.remove(0)); }
             let (presentation, selected) = (seed * 100 + step, 1 + rng.next() % 4);
-            let kept = children(&mut engine, &root, presentation, selected);
+            let mut kept = children(&mut engine, &root, presentation, selected);
             assert_eq!(engine.children.len(), root.children.len(), "only the children shown are kept");
             engine.children.clear();
-            assert!(kept == children(&mut engine, &root, presentation, selected), "seed {seed}, step {step}");
+            let mut fresh = children(&mut engine, &root, presentation, selected);
+            // Each fresh layout has an identity of its own.
+            for frame in kept.0.iter_mut().chain(&mut fresh.0) { frame.layout_identity = 0; }
+            assert!(kept == fresh, "seed {seed}, step {step}");
         }
     }
 }

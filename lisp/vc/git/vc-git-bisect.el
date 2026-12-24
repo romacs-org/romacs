@@ -41,32 +41,13 @@ progress, whatever other operation is.  From files, no process."
                    (and (not (plist-get state :first-bad))
                         (vc-git--review-file (expand-file-name "BISECT_EXPECTED_REV" git-dir))))))))
 
-(defun vc-git--bisect-run (root args callback &optional output)
-  "Run git ARGS in ROOT as an operation's git runs (`vc-git--ops-run');
-return a stopper.  CALLBACK gets git's output, both streams, and nil, or
-nil and that output when git failed.  OUTPUT, a function, gets the
-output as it comes too."
-  (let* ((default-directory (file-name-as-directory root))
-         (process-environment (append vc-git--ops-environment process-environment))
-         (out (generate-new-buffer " *vc-git-bisect*" t))
-         (process (make-process
-                   :name "vc-git-bisect" :buffer out :noquery t :connection-type 'pipe :coding 'utf-8-unix
-                   :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
-                   :filter (lambda (_process text)
-                             (when (buffer-live-p out) (with-current-buffer out (goto-char (point-max)) (insert text)))
-                             (when output (funcall output text)))
-                   :sentinel (lambda (process _)
-                               (unless (process-live-p process)
-                                 (let ((text (string-trim (with-current-buffer out (buffer-string)))))
-                                   (let ((kill-buffer-query-functions nil)) (kill-buffer out))
-                                   (if (and (eq (process-status process) 'exit) (zerop (process-exit-status process)))
-                                       (funcall callback text nil)
-                                     (funcall callback nil (if (string-empty-p text)
-                                                               (format "git ended: %s %s" (process-status process)
-                                                                       (process-exit-status process))
-                                                             text)))))))))
-    (process-send-eof process)
-    (lambda () (when (process-live-p process) (delete-process process)))))
+(defun vc-git--bisect-run (root args callback)
+  "Run git ARGS in ROOT and give CALLBACK the step's text and error."
+  (let (chunks)
+    (vc-git--ops-run root args
+                     (lambda (error)
+                       (funcall callback (unless error (string-trim (apply #'concat (nreverse chunks)))) error))
+                     nil (lambda (text) (push text chunks)))))
 
 (defun vc-git-ops-bisect (root action args callback)
   "Start ACTION of a bisect in ROOT: `start' with ARGS (BAD GOOD...),
@@ -80,9 +61,8 @@ stopper."
   "Start bisecting ROOT's commits with shell COMMAND, run at each: exit
 status 0 good, 125 skip, other bad.  OUTPUT gets the output as it comes;
 CALLBACK nil, or the output when it failed.  Return a stopper."
-  (vc-git--bisect-run root (list "bisect" "run" shell-file-name shell-command-switch command)
-                      (lambda (_text error) (funcall callback error))
-                      output))
+  (vc-git--ops-run root (list "bisect" "run" shell-file-name shell-command-switch command)
+                   callback nil output))
 
 (provide 'vc-git-bisect)
 ;;; vc-git-bisect.el ends here

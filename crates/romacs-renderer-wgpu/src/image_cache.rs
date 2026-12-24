@@ -6,7 +6,7 @@
 //! holds the textures under an LRU memory cap.
 
 use romacs_display_protocol::{
-    ImageId, ImageLoadToken, ImageRasterExtent, RetainedImageSet,
+    ImageId, ImageRasterExtent, RetainedImageSet,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -224,10 +224,9 @@ impl ImageCache {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        load: ImageLoadToken,
+        image: ImageId,
         decoded: &SemanticImageDecoded,
     ) {
-        let image = load.image();
         self.residency.cancel_retirement(image);
         self.release(image);
         let raster = decoded.geometry.raster();

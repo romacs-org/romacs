@@ -819,7 +819,7 @@ layer it was asked from is anchored to."
     (unwind-protect
         (romacs-input-tests--as-composer
           (select-window input)
-          (should (eq (romacs-input--default-anchor-window) home)))
+          (should (eq (romacs-layer-workspace-window) home)))
       (select-window home) (delete-window input))))
 
 (ert-deftest romacs-input-follow-writes-no-pill-of-a-hidden-owner ()

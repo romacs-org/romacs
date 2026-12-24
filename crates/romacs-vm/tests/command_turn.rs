@@ -73,7 +73,7 @@ fn every_open_turn_is_closed_on_every_exit() {
 fn a_throw_to_top_level_reenters_by_the_prologue_turn() {
     let mut vm = logged();
     let ran = eval(&mut vm, "(progn (setq ct-log nil top-level '(push 'top-level-form ct-log) unread-command-events '(f9))
-        (list (romacs--run-host-command) (reverse ct-log)))");
+        (list (romacs--host-command) (reverse ct-log)))");
     assert_eq!(ran, "((ct-top) ((start command [f9]) (end command (throw top-level nil)) \
         (start command nil) top-level-form (end command (normal nil))))");
 }
@@ -215,7 +215,7 @@ fn a_report_that_throws_to_top_level_reenters_by_the_top_level_turn() {
     let mut vm = logged();
     let ran = eval(&mut vm, "(progn (setq ct-log nil top-level '(push 'top-level-form ct-log) unread-command-events '(f6)
           command-error-function (lambda (data _context _signal) (push (list 'report (car data)) ct-log) (top-level)))
-        (list (romacs--run-host-command) this-command (reverse ct-log)))");
+        (list (romacs--host-command) this-command (reverse ct-log)))");
     assert_eq!(ran, "((ct-bad error \"boom\") nil ((start command [f6]) bad (end command (error (error \"boom\"))) \
         (start command nil) (report error) (end command (throw top-level nil)) \
         (start command nil) top-level-form (end command (normal nil))))");
@@ -237,7 +237,7 @@ fn an_end_hook_replaces_the_escape_and_heap_values_survive_it() {
     assert_eq!(thrown, "((1 \"xxx\" [2]) ((start command nil) (end command (normal nil)) \
         (start command [f4]) (end command (throw ct-out (1 \"xxx\" [2])))))");
     let replaced = eval(&mut vm, "(progn (setq ct-replace 'yes unread-command-events '(f4))
-        (prog1 (catch 'replaced (catch 'ct-out (romacs--run-host-command))) (setq ct-replace nil)))");
+        (prog1 (catch 'replaced (catch 'ct-out (romacs--host-command))) (setq ct-replace nil)))");
     assert_eq!(replaced, "r");
 }
 

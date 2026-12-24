@@ -12,9 +12,7 @@ mod common;
 use std::sync::Arc;
 
 use common::*;
-use romacs_face::{
-    ActiveTheme, Attribute, Background, Deffaces, FaceCache, Remap, Theme, ThemeSpec,
-};
+use romacs_face::{Attribute, Background, Deffaces, Theme, ThemeSpec};
 
 fn theme() -> Theme {
     let mut df = Deffaces::default();
@@ -72,77 +70,6 @@ fn every_change_is_a_new_value_with_a_new_generation() {
     );
     // A clone is the same value: same generation, same data.
     assert_eq!(t0.clone().generation(), t0.generation());
-}
-
-#[test]
-fn a_cached_measurement_cannot_outlive_a_default_face_rewrite() {
-    let mut cache = FaceCache::new();
-    let none = Remap::empty();
-    let mut active = ActiveTheme::new(theme());
-    let before = cache
-        .realize(active.get(), &none, "s86-big")
-        .unwrap()
-        .unwrap();
-    assert_eq!(attrs_get(&before, Attribute::Height), d("150"));
-    // The sync: rewrite the frame's default face.
-    let synced = active
-        .get()
-        .with_face_attribute("default", ":height", &d("200"))
-        .unwrap();
-    active.switch(synced);
-    let after = cache
-        .realize(active.get(), &none, "s86-big")
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        attrs_get(&after, Attribute::Height),
-        d("300"),
-        "stale face served after the default face changed"
-    );
-    assert_eq!((cache.hits(), cache.misses()), (0, 2));
-    // Asking again under the same value is a hit.
-    cache.realize(active.get(), &none, "s86-big").unwrap();
-    assert_eq!(cache.hits(), 1);
-}
-
-#[test]
-fn switching_back_to_an_earlier_theme_reuses_its_entries() {
-    let mut cache = FaceCache::new();
-    let none = Remap::empty();
-    let light = theme();
-    let dark = light
-        .with_face_attribute("default", ":background", &d("\"black\""))
-        .unwrap();
-    let mut active = ActiveTheme::new(light.clone());
-    let a = cache.realize(active.get(), &none, "bold").unwrap().unwrap();
-    let previous = active.switch(dark);
-    let b = cache.realize(active.get(), &none, "bold").unwrap().unwrap();
-    active.switch(previous);
-    let c = cache.realize(active.get(), &none, "bold").unwrap().unwrap();
-    assert_eq!(attrs_get(&a, Attribute::Background), d("\"white\""));
-    assert_eq!(attrs_get(&b, Attribute::Background), d("\"black\""));
-    assert!(
-        Arc::ptr_eq(&a, &c),
-        "the earlier theme's entry should be reused"
-    );
-    cache.retain(&[light.generation()]);
-    assert_eq!(cache.len(), 1);
-}
-
-#[test]
-fn remapping_is_part_of_the_key() {
-    let mut cache = FaceCache::new();
-    let t = theme();
-    let r1 = Remap::from_alist(&d("((bold :height 2.0 bold))")).unwrap();
-    let r2 = Remap::from_alist(&d("((bold :height 2.0 bold))")).unwrap();
-    assert_ne!(r1.generation(), r2.generation());
-    let plain = cache
-        .realize(&t, &Remap::empty(), "s86-big")
-        .unwrap()
-        .unwrap();
-    let remapped = cache.realize(&t, &r1, "s86-big").unwrap().unwrap();
-    assert_eq!(attrs_get(&plain, Attribute::Height), d("150"));
-    assert_eq!(attrs_get(&remapped, Attribute::Height), d("300"));
 }
 
 #[test]
