@@ -183,6 +183,25 @@ rails on lines one under another meet with no notch."
       (propertize "▌" 'face face 'display '(space :width 1 :rule rail))
     (propertize "▌" 'face face)))
 
+(defun romacs-ui-progress (progress width &optional fill-face track-face)
+  "A continuous progress bar WIDTH columns wide for PROGRESS in 0.0..1.0.
+Uses fractional-height `(space ...)' stretches on a graphic display and
+`━' characters underneath for batch and plain-text copy."
+  (let* ((w (max 2 width))
+         (p (max 0.0 (min 1.0 (float progress))))
+         (filled (max 1 (min w (round (* p w)))))
+         (rest (- w filled))
+         (ff (or fill-face 'romacs-ui-accent))
+         (tf (or track-face 'romacs-ui-rule))
+         (seg (lambda (n face)
+                (when (> n 0)
+                  (if (display-graphic-p)
+                      (propertize (make-string n ?━)
+                                  'face `(:inherit ,face :inverse-video t)
+                                  'display `(space :width ,n :height 0.16 :ascent 100))
+                    (propertize (make-string n ?━) 'face face))))))
+    (concat (funcall seg filled ff) (funcall seg rest tf))))
+
 (defun romacs-ui-state-slots (glyphs)
   "Lay GLYPHS (strings or nil) in fixed two-column slots from column 1.
 An empty slot uses two plain spaces so unmarked rows stay on the native

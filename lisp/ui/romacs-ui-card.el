@@ -60,15 +60,15 @@ The boxes TEXT has already are drawn on it."
 as :face, :edge, :rail, :radius, :extent and :id."
   (romacs-ui-on-block text (cons 'romacs-block look)))
 
-(cl-defun romacs-ui-tag (text &key look on (edge t))
+(cl-defun romacs-ui-tag (text &key look on (edge t) face)
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
 a key and what it does.  Without one its text keeps its own faces, on the
-surface of ON, the look of the card it is on.  With EDGE nil, draws a soft
-fill alone without an outline.  Inset 3 px top and bottom so adjacent rows
-of tags keep clear air."
+surface of ON, the look of the card it is on (or FACE when given).  With
+EDGE nil, draws a soft fill alone without an outline.  Inset 3 px top and
+bottom so adjacent rows of tags keep clear air."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face (or look on))
+                     :face (or face (romacs-ui-surface-face (or look on)))
                      :edge edge :radius 9 :extent 'inline :bleed '(0 . -3))))
 
 (defun romacs-ui-card--padded (text)

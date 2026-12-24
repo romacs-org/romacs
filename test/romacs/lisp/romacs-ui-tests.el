@@ -421,5 +421,12 @@ Nord's frost cyan on info.")
     (dolist (pair '((flymake-error . flymake-warning) (flymake-error-echo . flymake-warning-echo)))
       (should (romacs-ui-faces--apart-p (funcall hue (cdr pair)) (list (funcall hue (car pair))) 30)))))
 
+(ert-deftest romacs-ui-progress-renders-width-and-fallback ()
+  (let ((bar (romacs-ui-progress 0.5 10)))
+    (should (= (length (substring-no-properties bar)) 10))
+    (should (equal (substring-no-properties bar) "━━━━━━━━━━"))
+    (should (eq (get-text-property 0 'face bar) 'romacs-ui-accent))
+    (should (eq (get-text-property 9 'face bar) 'romacs-ui-rule))))
+
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

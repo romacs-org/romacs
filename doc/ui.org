@@ -644,8 +644,10 @@ the words alone.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, inset 3 px
   vertically so consecutive rows of tags keep clear air (pass =:edge nil=
-  for a soft fill without an outline).  Header and mode lines draw no
-  boxes: a badge there is a pill or a chip.
+  for a soft fill without an outline, =:face= for a custom surface face).
+  Header and mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-progress= draws a continuous horizontal progress bar via
+  fractional-height =(space ...)= stretches (falling back to =━= in batch).
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.

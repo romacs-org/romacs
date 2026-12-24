@@ -85,7 +85,9 @@
     (lambda (_ids _opened)
       (let ((text (buffer-string))
             (hdr (library-ui--header)))
+        (should (string-search "Your library is empty" text))
         (should (string-search "library-sources" text))
+        (should-not (string-search "type:book" text))
         (should-not (string-search "Continue" text))
         (should (string-search "add" hdr))
         (should (string-search "refresh" hdr))
@@ -176,16 +178,20 @@
       (let ((text (buffer-string)))
         (should (string-search "2 results" text))
         (should (string-search "p. 118" text))
-        (should (bound-and-true-p hl-line-mode))
-        ;; Preview is visible inline: item keys live in preview card, not duplicated in header.
+        ;; Selected row uses romacs-list-selection-box plus nested selected-tag overlays.
+        (should-not (bound-and-true-p hl-line-mode))
+        (should (consp library-ui--sel-ovs))
+        ;; Header keeps screen keys only; item keys live in the preview card.
         (let ((hdr (library-ui--header)))
+          (should (string-search "preview" hdr))
           (should-not (string-search "cite" hdr))
           (should-not (string-search "done" hdr))
           (should (string-search "cite" text))
+          (should (string-search "Book" text))
           (should (string-search "Left at p. 118 of 280" text)))
-        ;; Turning preview off moves cite/done/tag into the header line.
+        ;; Even when preview is off, header stays focused without c/d/t clutter.
         (let ((library-ui-preview nil))
-          (should (string-search "cite" (library-ui--header)))))
+          (should-not (string-search "cite" (library-ui--header)))))
       ;; Row tags use soft fill with no border (:edge nil).
       (let* ((row (library-ui--result-row (library-item "demo:atlas") nil 100))
              (pos (string-search "botany" row))
@@ -198,18 +204,19 @@
              (pos (string-search "Éléments" buf-str)))
         (should pos)
         (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
-      ;; Unknown field shows inline in search bar without shifting rows or hiding matches.
+      ;; Unknown field shows plain ignored text inline without shifting rows or hiding matches.
       (library-ui--set-query "bogus:123 coastal")
       (let ((text (buffer-string)))
-        (should (string-search "Unknown: bogus:123" text))
+        (should (string-search "bogus:123 ignored" text))
+        (should-not (string-search "bogus:123 ?" text))
         (should (string-search "Atlas of Coastal Flora" text))
         ;; Search line sits on line 2 and first result on line 4 (never pushed down).
         (should (string-search "Atlas of Coastal Flora" (nth 3 (split-string text "\n")))))
-      ;; While prompting, unfinished `type:' is neutral, no Unknown, and uses stored total.
+      ;; While prompting, unfinished `type:' is neutral, no ignored note, and uses stored total.
       (let ((library-ui--prompting t))
         (library-ui--set-query "type:")
         (let ((text (buffer-string)))
-          (should-not (string-search "Unknown:" text))
+          (should-not (string-search "ignored" text))
           (should-not (string-search "type: ?" text))
           (should (string-search "4 results" text))))
       ;; Half-typed tag prefix `(begins . TEXT)' routes through idle `library-count' cleanly.
@@ -275,8 +282,9 @@
     (should line)
     (should (string-search "Research" line)))
   (let* ((tags (cl-loop for i from 1 to 20 collect (cons (format "subj-%02d" i) i)))
-         (res (library-ui-home--subject-lines tags 100 3)))
-    (should (= (cdr res) 8)))
+         (res (library-ui-home--columns tags 100 'subject 4)))
+    (should (= (length (car res)) 5))
+    (should (= (length (cdr res)) 4)))
   ;; Narrow window fits 2 columns for subjects instead of collapsing to 1.
   (should (= (library-ui-home--auto-cols 30 50) 2)))
 
