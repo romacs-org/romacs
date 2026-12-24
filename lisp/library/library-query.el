@@ -122,7 +122,7 @@ word; :phrase when that is quoted; :foreign when the field is no field."
 
 ;;;; Values
 
-(defun library-query--named (text names whole)
+(defun library-query-named (text names whole)
   "Those of NAMES, each (VALUE . ITS NAMES), that TEXT names.
 It is the one so named, else those whose name starts so, unless WHOLE."
   (let ((one (seq-filter (lambda (name) (member text (cdr name))) names)))
@@ -151,18 +151,15 @@ Of WHOLE names alone, unless nil.  KNOWN is `library-query-parse''s."
   (cond ((equal text "") nil)
         ((equal field "year") (library-query--year text))
         ((equal field "type")
-         (library-query--named (library-query-fold text)
+         (library-query-named (library-query-fold text)
                                (mapcar (lambda (type) (cons (car type) (library-query-type-names (car type)))) library-types)
                                whole))
         ((equal field "is")
-         (library-query--named (library-query-fold text) (mapcar (lambda (state) (list state state)) library-query-states) whole))
-        (t (let ((text (if (equal field "tag") (library-query-tag text) text)))
-             (cond ((equal text "") nil)
-                   (known (library-query--named
-                           (library-query-fold text)
-                           (mapcar (lambda (name) (cons (car name) (mapcar #'library-query-fold name))) (funcall known field))
-                           whole))
-                   (t (list text)))))))
+         (library-query-named (library-query-fold text) (mapcar (lambda (state) (list state state)) library-query-states) whole))
+        ((equal field "tag") (let ((tag (library-query-tag text)))
+                               (cond ((equal tag "") nil) (known (funcall known field tag whole)) (t (list tag)))))
+        (known (funcall known field (library-query-fold text) whole))
+        (t (list text))))
 
 (defun library-query--word (token)
   "The term TOKEN, a word or phrase, is, or nil when it says nothing."
@@ -194,9 +191,9 @@ of a word), :not when it leaves out, :values, any of which will do, and
 half typed or no name of anything, each (BEG . END).  :words are the words
 and phrases a match has, folded, to mark them.
 
-KNOWN, called with \"tag\" or \"in\", returns the names there are, each
-\(NAME OTHER-NAME...).  Then a name that is none of them stands for those
-it begins, or is unknown.
+KNOWN, called with \"tag\" or \"in\", a name as it is folded and whether that
+must be a WHOLE name, returns the names there are that it stands for: the
+one so named, else, unless WHOLE, those it begins.  For none it is unknown.
 `library-query' passes it; without it any name is taken as it is."
   (let ((parsed (mapcar (lambda (token) (library-query--term token known)) (library-query--tokens text))))
     (let ((terms (delq nil (mapcar #'car parsed))))
@@ -273,8 +270,9 @@ Each is ((NAME...) VALUE COUNT ICON); the names are dropped."
 (defun library-query-candidates (text pos values)
   "What may stand at POS in the search TEXT: (BEG END CANDIDATES), or nil.
 BEG to END is what a candidate replaces, each (VALUE COUNT ICON).  VALUES,
-called with a field, returns its candidates, the most used first, each
-\((NAME...) VALUE COUNT ICON)."
+called with a field and what is typed of its value, folded, returns the
+field's candidates, the most used first, each ((NAME...) VALUE COUNT ICON).
+Those that do not have it in a NAME are dropped here."
   (let* ((token (seq-find (lambda (token) (<= (plist-get token :beg) pos (plist-get token :end))) (library-query--tokens text)))
          (field (plist-get token :field))
          (piece (seq-find (pcase-lambda (`(,beg ,end ,_)) (<= beg pos end)) (plist-get token :pieces))))
@@ -284,7 +282,7 @@ called with a field, returns its candidates, the most used first, each
              (list (car piece) (cadr piece)
                    (seq-remove (lambda (candidate) (member (car candidate) others))
                                (mapcar (pcase-lambda (`(,value . ,rest)) (cons (library-query--quoted value) rest))
-                                       (library-query--matching typed (funcall values field)))))))
+                                       (library-query--matching typed (funcall values field typed)))))))
           ((and token (or field (plist-get token :phrase) (null piece))) nil)
           (t (let* ((beg (if piece (car piece) pos)) (typed (downcase (substring text beg pos))))
                (list beg (if piece (cadr piece) pos)

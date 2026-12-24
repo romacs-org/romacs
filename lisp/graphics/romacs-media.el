@@ -10,6 +10,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-surface)
 (defvar romacs-pane-header)
+(defvar bookmark-make-record-function)
 (defvar romacs-mode-menu-key)
 (declare-function romacs-media-client-open "romacs-media-client" (source on-ready on-status on-error))
 (declare-function romacs-media-client-close "romacs-media-client" ())
@@ -27,6 +28,10 @@
 (defvar-local romacs-media--playback nil)
 (defvar-local romacs-media--playlist nil)
 (defvar-local romacs-media--index 0)
+(defvar-local romacs-media--first 0 "The index in the playlist of the first item the player was given.")
+(defvar-local romacs-media--time 0 "Seconds into what plays, or where it is to begin.")
+(defvar-local romacs-media--duration nil "The seconds what plays has, or nil if not known.")
+(defvar-local romacs-media--begin nil "Whether it is still to go to `romacs-media--time'.")
 
 (defun romacs-media--track (id)
   (unless (equal id "no") id))
@@ -66,12 +71,13 @@
   (setq romacs-media--surface id))
 
 (defun romacs-media--status (status)
-  (when-let* ((index (alist-get 'index status))
+  (when-let* ((index (and (alist-get 'index status) (+ romacs-media--first (alist-get 'index status))))
               ((and romacs-media--playlist (/= index romacs-media--index)
                     (<= 0 index) (< index (length romacs-media--playlist)))))
     (romacs-media--track-at index)
     (romacs-media-bar-close)
     (romacs-media--show "Opening…"))
+  (romacs-media--timed (alist-get 'time status) (alist-get 'duration status))
   (let ((summary (romacs-media--summary status)))
     (unless (equal summary romacs-media--playback)
       (setq romacs-media--playback summary)
@@ -91,6 +97,14 @@
                  ((get-text-property (point-min) 'display) "Opening…"))))
       (when (and text (not (equal text (buffer-string))))
         (romacs-media--show text))))))
+
+(defun romacs-media--timed (time duration)
+  "Note that TIME of DURATION has played, first going where it is to begin."
+  (when (and time duration)
+    (if (not romacs-media--begin) (setq romacs-media--time time)
+      (setq romacs-media--begin nil)
+      (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
+    (setq romacs-media--duration duration)))
 
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
@@ -115,12 +129,13 @@
   (condition-case err
       (if (not (display-graphic-p))
           (romacs-media--failed "Playback needs a graphical display")
-        (romacs-media-client-open (or romacs-media--playlist romacs-media--source) #'romacs-media--ready
+        (romacs-media-client-open (if romacs-media--playlist (substring romacs-media--playlist romacs-media--first) romacs-media--source)
+                                  #'romacs-media--ready
                                   #'romacs-media--status #'romacs-media--failed))
     (error (romacs-media--failed (error-message-string err)))))
 
 (defun romacs-media--track-at (index)
-  (setq romacs-media--index index
+  (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--begin nil
         romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
                          (file-name-nondirectory romacs-media--source)) t))
@@ -136,7 +151,15 @@
   "Play the previous item in this playlist."
   (interactive nil romacs-media-mode)
   (when (zerop romacs-media--index) (user-error "No previous playlist item"))
-  (romacs-media-client-command "playlist-prev"))
+  (if (> romacs-media--index romacs-media--first) (romacs-media-client-command "playlist-prev")
+    ;; The player was given none before this one.
+    (romacs-media--play-from (1- romacs-media--index))))
+
+(defun romacs-media--play-from (index)
+  "Play the playlist anew from its item INDEX."
+  (setq romacs-media--first index)
+  (romacs-media--track-at index)
+  (romacs-media--open))
 
 (defun romacs-media-toggle-pause ()
   "Pause or resume playback."
@@ -316,6 +339,7 @@
   (buffer-disable-undo)
   (romacs-media--guard)
   (setq-local romacs-pane-header 'replace
+              bookmark-make-record-function #'romacs-media-bookmark-record
               header-line-format
               '(:eval (romacs-key-hints-after
                        (concat (romacs-media--menu-hint) " Menu  ")
@@ -338,7 +362,9 @@
              (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
     (romacs-media--player (expand-file-name file) t)))
 
-(defun romacs-media--player (source visit &optional playlist)
+(defun romacs-media--player (source visit &optional playlist first)
+  "A new player of SOURCE, its buffer; with VISIT one that visits the file.
+PLAYLIST, a list of files, plays from the one at FIRST, or 0."
   (require 'romacs-media-client)
   (with-current-buffer (if visit (create-file-buffer source) (generate-new-buffer "*Media*"))
     (when visit
@@ -348,12 +374,38 @@
     (romacs-media-mode)
     (if playlist
         (progn
-          (setq romacs-media--playlist (vconcat playlist))
-          (romacs-media--track-at 0))
+          (setq romacs-media--playlist (vconcat playlist) romacs-media--first (or first 0))
+          (romacs-media--track-at romacs-media--first))
       (setq romacs-media--source source))
     (romacs-media--open)
     (when visit (run-hooks 'find-file-hook))
     (current-buffer)))
+
+;;;; Bookmarks
+
+;;;###autoload
+(defun romacs-media-bookmark-record ()
+  "A bookmark of what plays and how far it is.
+What has all but ended begins again.  In a playlist `part' is the index of
+what plays and `parts-count' how many there are."
+  (let ((ended (and romacs-media--duration (> romacs-media--time (* 0.98 romacs-media--duration)))))
+    `(,(file-name-nondirectory romacs-media--source)
+      (,(if (string-match-p "\\`https?://" romacs-media--source) 'location 'filename) . ,romacs-media--source)
+      (time . ,(if ended 0 romacs-media--time))
+      ,@(and romacs-media--duration (not ended) `((duration . ,romacs-media--duration)))
+      ,@(and romacs-media--playlist `((part . ,romacs-media--index) (parts-count . ,(length romacs-media--playlist))))
+      (handler . romacs-media-bookmark-jump))))
+
+;;;###autoload
+(defun romacs-media-bookmark-jump (bookmark)
+  "Play what BOOKMARK names from its time.
+Its `parts', files, are what it is one of: all of them are the playlist."
+  (let-alist (cdr bookmark)
+    (let ((source (or .filename .location)) (time (or .time 0)))
+      ;; A buffer that visits it already is only told where to begin.
+      (unless (and (derived-mode-p 'romacs-media-mode) (equal source buffer-file-name))
+        (set-buffer (romacs-media--player source (not (or .parts .location)) .parts (seq-position .parts source))))
+      (setq romacs-media--time time romacs-media--begin (> time 0)))))
 
 (defun romacs-media-play-files (files)
   "Play readable local media in FILES in order, returning the player buffer.

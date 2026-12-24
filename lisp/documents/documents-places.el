@@ -61,7 +61,7 @@
 (defun documents-bookmark-record ()
   "A bookmark of the place shown."
   `(,(format "%s, p. %d" (documents--title) documents--page)
-    (filename . ,buffer-file-name) (page . ,documents--page) (top . ,documents--top)
+    (filename . ,buffer-file-name) (page . ,documents--page) (top . ,documents--top) (pages . ,documents--pages)
     (handler . documents-bookmark-jump)))
 
 ;;;###autoload
