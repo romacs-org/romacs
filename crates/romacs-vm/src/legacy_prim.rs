@@ -26,10 +26,10 @@ impl Primitive {
             Op::Cons => cons,
             Op::Length => length,
             Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump | Op::Bignump => Vm::surface_primitive,
-            Op::List | Op::Member | Op::Stringp | Op::ExpandFileName | Op::FileDirectoryP
-            | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
-            // Only the image ordinals remain. Both public names resolve to generated leaves.
-            Op::BareSymbol | Op::Nconc => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            Op::List | Op::Member | Op::Stringp | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
+            // Only the image ordinals remain. Each public name resolves to a generated primitive.
+            Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
+            | Op::LookupKey | Op::InsertInherit | Op::Widen => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal | Op::CustomVariableP
@@ -38,7 +38,6 @@ impl Primitive {
             Op::Provide | Op::Featurep => feature,
             Op::CacheStats | Op::CacheClear | Op::CacheEntries => |vm, p, _, n| vm.cache_primitive(p, n),
             Op::ProcessLines => |vm, _, start, n| vm.process_lines(start, n),
-            Op::Message => message,
             Op::Apply | Op::Throw | Op::Signal => |_, _, _, _| Err("primitive requires executor adapter".into()),
             Op::Load | Op::Require | Op::Eval | Op::Macroexpand | Op::AutoloadDoLoad | Op::ReadHostEvent
             | Op::FormatModeLine | Op::EvalToplevel => borrowed,
@@ -53,17 +52,17 @@ fn editor_kernel(p: Op) -> Kernel {
     match p {
         Op::TempBuffer | Op::GetBuffer | Op::SwitchToBuffer | Op::EmacsLispMode | Op::MenuBarMode
         | Op::ForceModeLineUpdate | Op::LocateLibrary | Op::Daemonp | Op::DaemonInitialized => Vm::eval_buffer_primitive,
-        Op::DefineKey | Op::MakeSparseKeymap | Op::Keymapp | Op::LookupKey | Op::GlobalSetKey
+        Op::DefineKey | Op::MakeSparseKeymap | Op::Keymapp | Op::GlobalSetKey
         | Op::CurrentGlobalMap | Op::UseLocalMap | Op::Kbd => Vm::keymap_primitive,
         Op::Get | Op::Put | Op::RawPropertiesAt | Op::GetCharProperty | Op::BufferSubstring
-        | Op::InsertInherit | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize
+        | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize
         | Op::YankPropertyRun | Op::YankFontLockFace | Op::YankCategory | Op::GetProperty
         | Op::MakeMarker | Op::SetMarker | Op::CopyMarker | Op::MarkerPosition | Op::MarkerBuffer
         | Op::MarkerInsertionType | Op::SetMarkerInsertionType | Op::InsertBeforeMarkers
         | Op::MakeOverlay | Op::MoveOverlay | Op::DeleteOverlay | Op::OverlayStart | Op::OverlayEnd
         | Op::OverlayGet | Op::OverlayPut | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange
         | Op::RemoveOverlays => Vm::annotation_primitive,
-        Op::Insert | Op::DeleteRegion | Op::Substring | Op::Narrow | Op::Widen | Op::CharToByte
+        Op::Insert | Op::DeleteRegion | Op::Substring | Op::Narrow | Op::CharToByte
         | Op::ByteToChar | Op::SetMultibyte | Op::BufferString | Op::ByteString | Op::DecodeUtf8
         | Op::StringToBytes | Op::IsMultibyte | Op::InsertFileBytes | Op::EncodeBufferUtf8
         | Op::DecodeBufferUtf8 => Vm::buffer_primitive,
@@ -169,18 +168,4 @@ impl Vm {
             _ => Err(prim::Fault::Wrong("sequencep", value)),
         }
     }
-}
-
-/// The legacy image entry writes the same octets GNU writes to stderr.
-fn message(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
-    let echo = vm.slot(prim::ECHO_AREA_MESSAGE);
-    if n != 0 && vm.mutator.stack[start] == Value::NIL {
-        vm.set_var(echo, Value::NIL);
-        return Ok(Value::NIL);
-    }
-    let value = vm.format_string(start, n)?;
-    vm.set_var(echo, value);
-    let view = vm.str_view(value).ok_or("message: format made no string")?;
-    prim::prims::message::write_to_stderr(view);
-    Ok(value)
 }

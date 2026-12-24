@@ -4,10 +4,9 @@
 //!
 //! GNU 32.0.50 supplied the expected minibuffer contents through
 //! `ert-simulate-keys` with a `post-command-hook` recording `buffer-string`
-//! in the minibuffer (evidence: crates/romacs-vm-gui/evidence/prompt/
-//! gnu-prompt.el and gnu-prompt.out). GNU printed, for keys "a b c RET" at
-//! "Name: ": RESULT "abc", contents "Name: " "Name: a" "Name: ab" "Name: abc";
-//! for "a C-g" at "P: ": (quit (minibuffer-quit)).
+//! in the minibuffer. GNU printed, for keys "a b c RET" at "Name: ": RESULT
+//! "abc", contents "Name: " "Name: a" "Name: ab" "Name: abc"; for "a C-g" at
+//! "P: ": (quit (minibuffer-quit)).
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::cell::RefCell;
 use std::collections::VecDeque;

@@ -23,3 +23,6 @@ rustix = { workspace = true, features = ["process"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

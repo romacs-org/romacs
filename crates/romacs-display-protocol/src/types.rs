@@ -466,20 +466,6 @@ pub enum CursorLookStyle {
     Soft,
 }
 
-// ---------------------------------------------------------------------------
-// Easing (t in 0.0..=1.0, returns 0.0..=1.0)
-// ---------------------------------------------------------------------------
-
-/// Ease-out exponential: `1 − 2^(−10t)` — sharp deceleration.
-#[must_use]
-pub fn ease_out_expo(t: f32) -> f32 {
-    if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - 2f32.powf(-10.0 * t)
-    }
-}
-
 #[cfg(test)]
 mod tests;
 

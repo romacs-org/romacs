@@ -82,9 +82,8 @@ fn conditionals_select_gnus_branch_and_symbol_strings_are_literal() {
         "symbol string is literal, GNU xdisp.c"
     );
     // Conditionals are GNU's now (xdisp.c:28849): an unbound symbol selects
-    // the else branch -- GNU 32.0.50 formats `(missing "yes" "no")` as "no"
-    // (crates/romacs-vm-gui/evidence/tierb/gnu/mode-line.txt). Before the
-    // Tier B engine this asserted the staged subset's refusal instead.
+    // the else branch -- GNU 32.0.50 formats `(missing "yes" "no")` as "no".
+    // Before the Tier B engine this asserted the staged subset's refusal instead.
     vm.eval_source(r#"(setq mode-line-format '(missing "yes" "no"))"#)
         .unwrap();
     assert_eq!(

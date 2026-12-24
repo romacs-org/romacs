@@ -310,11 +310,17 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 
 #[test]
 fn retired_kernels_report_their_own_image_names() {
-    use crate::Primitive::{BareSymbol, Nconc};
+    use crate::Primitive::{BareSymbol, ExpandFileName, FileDirectoryP, InsertInherit, LookupKey, Message, Nconc, Widen};
     let mut vm = Vm::new();
     for (p, error) in [
         (BareSymbol, "retired primitive #:vm2-bare-symbol"),
         (Nconc, "retired primitive #:vm2-nconc"),
+        (Message, "retired primitive #:vm2-message"),
+        (ExpandFileName, "retired primitive #:vm2-expand-file-name"),
+        (FileDirectoryP, "retired primitive #:vm2-file-directory-p"),
+        (LookupKey, "retired primitive #:vm2-lookup-key"),
+        (InsertInherit, "retired primitive #:vm2-insert-and-inherit"),
+        (Widen, "retired primitive #:vm2-widen"),
     ] {
         for engine in [false, true] {
             let result = call_kernel(&mut vm, p, &[Value::NIL], engine);

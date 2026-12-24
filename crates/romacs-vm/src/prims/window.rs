@@ -623,7 +623,7 @@ fn previous_window(cx; optional window: Value, minibuf: Value, all_frames: Value
 defsubr! { name = "redraw-frame", gnu = "dispnew.c:3243", effect = Global,
 fn redraw_frame(cx; optional frame: Value) {
     // Validate the frame before scheduling the redraw.
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     cx.windows().redraw_display();
     Ok(Value::NIL)
 }}

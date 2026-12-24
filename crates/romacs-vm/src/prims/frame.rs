@@ -230,7 +230,7 @@ defsubr! { name = "modify-frame-parameters", gnu = "frame.c:4243", effect = Glob
 fn modify_frame_parameters(cx, frame: Value, alist: Value) {
     // list_length validates ALIST, Fcar and Fcdr split each element, then
     // entries are stored in reverse order, each before its handler runs.
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     let mut elements = Vec::new();
     let mut seen = HashSet::default();
     let mut tail = alist;

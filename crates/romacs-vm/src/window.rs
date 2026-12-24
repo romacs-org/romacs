@@ -529,7 +529,7 @@ impl<'a> Windows<'a> {
     }
 
     /// GNU `decode_live_frame`: nil is the selected frame, else `CHECK_LIVE_FRAME`.
-    fn live_frame(&mut self, v: Value) -> std::result::Result<(), Fault> {
+    pub(crate) fn live_frame(&mut self, v: Value) -> std::result::Result<(), Fault> {
         if v == Value::NIL || matches!(self.vm.object_if(v), Some(Object::Frame(f)) if f.live) {
             Ok(())
         } else {

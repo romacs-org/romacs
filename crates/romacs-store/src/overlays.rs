@@ -288,7 +288,8 @@ impl Overlays {
 
     /// A..B deleted; the overlays it emptied that evaporate are deleted and
     /// returned, for the VM to detach.
-    pub fn delete_text(&mut self, a: usize, b: usize) -> Vec<OverlayId> {
+    #[cfg(test)]
+    pub(crate) fn delete_text(&mut self, a: usize, b: usize) -> Vec<OverlayId> {
         self.delete_text_report(a, b).0
     }
 

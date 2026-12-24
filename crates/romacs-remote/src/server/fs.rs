@@ -479,38 +479,6 @@ fn go_on(cancelled: &AtomicBool) -> Result<(), RpcError> {
     Ok(())
 }
 
-pub fn project_files(root: &Path, ignores: &[String], max_entries: u32, cancelled: &AtomicBool) -> Result<Response, RpcError> {
-    let limit = max_entries.max(1) as usize;
-    let mut out = Vec::new();
-    let mut queue = VecDeque::new();
-    queue.push_back(root.to_path_buf());
-    while let Some(dir) = queue.pop_front() {
-        let Ok(rd) = fs::read_dir(&dir) else { continue };
-        for entry in rd.flatten() {
-            go_on(cancelled)?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name == ".git" || name == "target" || name == "node_modules" || ignores.iter().any(|ig| ig == &name) {
-                continue;
-            }
-            let p = entry.path();
-            let Ok(ft) = entry.file_type() else { continue };
-            if ft.is_dir() {
-                queue.push_back(p);
-            } else if ft.is_file()
-                && let Ok(rel) = p.strip_prefix(root)
-            {
-                out.push(rel.to_string_lossy().into_owned());
-                if out.len() >= limit {
-                    out.sort();
-                    return Ok(Response::TextList(out));
-                }
-            }
-        }
-    }
-    out.sort();
-    Ok(Response::TextList(out))
-}
-
 pub fn grep_dir(
     root: &Path,
     pattern: &str,
@@ -693,10 +661,9 @@ mod tests {
         std::fs::write(dir.path().join("f"), "needle").unwrap();
         let walk = |cancelled| {
             let flag = AtomicBool::new(cancelled);
-            [project_files(dir.path(), &[], 9, &flag), grep_dir(dir.path(), "needle", false, 9, &flag)]
-                .map(|answer| answer.is_ok())
+            grep_dir(dir.path(), "needle", false, 9, &flag).is_ok()
         };
-        assert_eq!(walk(false), [true, true]);
-        assert_eq!(walk(true), [false, false]);
+        assert!(walk(false));
+        assert!(!walk(true));
     }
 }

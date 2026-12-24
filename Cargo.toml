@@ -55,14 +55,6 @@ resolver = "2"
 # dependencies, never members, and not counted as our code.
 exclude = ["crates/vendor"]
 
-# Configuration for cross-rs (`cross`), folded in from a root-level
-# Cross.toml; cargo itself ignores metadata.* tables.
-[workspace.metadata.cross.build.env]
-passthrough = ["CARGO_INCREMENTAL"]
-
-[workspace.metadata.cross.target.x86_64-pc-windows-gnu]
-image = "ghcr.io/cross-rs/x86_64-pc-windows-gnu:edge"
-
 [workspace.package]
 version = "0.3.0"
 edition = "2024"
@@ -80,6 +72,10 @@ repository = "https://git.thanosapollo.org/romacs"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
+# Only Clippy reads these; a plain build ignores them.
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+
 [workspace.dependencies]
 # Internal crates
 romacs-allocator = { path = "crates/romacs-allocator" }
@@ -96,8 +92,8 @@ romacs-infra = { path = "crates/romacs-infra" }
 romacs-dmabuf = { path = "crates/romacs-dmabuf" }
 
 # Logging / tracing
-tracing = { version = "0.1", features = ["attributes"] }
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }
 tracing-test = "0.2.6"
 
 # Concurrency & threading
@@ -150,7 +146,7 @@ serde_json = "1"
 # No heapless: the default feature pulls a version outside the lock.
 postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
 thiserror = "2.0"
-bitflags = { version = "2.0", features = ["serde"] }
+bitflags = "2.0"
 bytemuck = { version = "1.18", features = ["derive"] }
 memmap2 = "0.9"
 # The default features without `avif`: it is only an encoder, nothing calls it,
@@ -168,7 +164,8 @@ image-extras = { version = "0.1", default-features = false, features = ["xpm"] }
 # `tRNS` mask. Same version `image` itself builds against, so the tree gains
 # no second copy.
 png = "0.18"
-imagesize = "0.15"
+# The version usvg links.
+imagesize = "0.14"
 # Tests only: `image`'s JPEG encoder writes baseline frames, and the decoder's
 # progressive-JPEG test needs a progressive one.
 jpeg-encoder = "0.7"
@@ -217,7 +214,8 @@ swash = "0.2.9"
 # Exact-face shaping of clusters layout leaves to the renderer.
 harfrust = "0.5.2"
 ttf-parser = "0.25"
-arboard = "3.4"
+# Text only: images are read natively (romacs-display-runtime `clipboard`).
+arboard = { version = "3.4", default-features = false }
 # macOS's application around the windows (romacs-display-runtime
 # `macos_app`). Versions track the objc2 generation winit already pulls in,
 # so the graph keeps a single objc2.
@@ -228,7 +226,6 @@ smithay-clipboard = "0.7.3"
 
 
 smallvec = "1.13"
-static_assertions = "1.1"
 
 # Dev / test
 proptest = "1.6"
