@@ -201,8 +201,9 @@ impl Vm {
         members
     }
 
-    /// Markers and overlays follow the text. A terminal's indirect buffers
-    /// park theirs in the dormant buffer and reclaim them on return.
+    /// Markers, overlays and held positions follow the text. A terminal's
+    /// indirect buffers park theirs in the dormant buffer and reclaim them
+    /// on return.
     fn retarget_referrers(
         &mut self,
         members: Vec<usize>,
@@ -238,6 +239,11 @@ impl Vm {
             *owner = destination;
             self.note_referrer(destination, i);
         }
+        self.retarget_holds(|owner| {
+            if owner == other { primary }
+            else if owner == primary || outgoing.iter().any(|s| s.buffer == owner) { other }
+            else { owner }
+        });
     }
 
     /// A self-swap still ticks twice. Window markers stay with the buffer,

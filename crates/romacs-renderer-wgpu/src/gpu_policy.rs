@@ -48,13 +48,15 @@ pub fn radv_perftest(current: Option<&str>) -> Option<String> {
 }
 
 /// The power preference `ROMACS_GPU` asks for: `low` or `integrated` prefer
-/// an integrated GPU, anything else (or nothing) a discrete one.
+/// an integrated GPU, anything else (or nothing) a discrete one. A value it
+/// does not know is said once, not again when a lost device is replaced.
 pub(crate) fn power_preference() -> wgpu::PowerPreference {
     match std::env::var("ROMACS_GPU").as_deref() {
         Ok("low" | "integrated") => wgpu::PowerPreference::LowPower,
         Ok("high" | "discrete") | Err(_) => wgpu::PowerPreference::HighPerformance,
         Ok(other) => {
-            tracing::warn!("ROMACS_GPU={other}: unrecognized, preferring a discrete GPU");
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::warn!(target: "romacs_options", "ROMACS_GPU={other}: unrecognized, preferring a discrete GPU"));
             wgpu::PowerPreference::HighPerformance
         }
     }

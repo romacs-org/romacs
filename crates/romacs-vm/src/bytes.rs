@@ -332,6 +332,10 @@ impl ByteBuffer {
     /// its text as a zero-copy [`Piece`] (dropping op-log retention).
     pub(crate) fn take_piece_unmodified(&mut self) -> Result<Piece> {
         let len = self.len_bytes();
+        // First, as it can fail, and by the bytes it still mirrors.
+        if let Some(mirror) = &mut self.mirror {
+            mirror.replace(&(ByteOffset(0)..ByteOffset(len)), &[], false)?;
+        }
         let piece = self.store.text().to_piece();
         let markers: Vec<_> = if self.store.markers().is_empty() {
             Vec::new()
@@ -346,10 +350,6 @@ impl ByteBuffer {
         self.restriction = ByteOffset(0)..ByteOffset(0);
         self.had_intervals = false;
         self.has_uninterned_key = false;
-        if let Some(mirror) = &mut self.mirror {
-            let mlen = mirror.text.len_bytes();
-            let _ = mirror.replace(&(ByteOffset(0)..ByteOffset(mlen)), &[], false);
-        }
         Ok(piece)
     }
     /// BYTES become the empty buffer's text, every marker staying at BEG.

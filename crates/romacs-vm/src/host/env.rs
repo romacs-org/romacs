@@ -110,7 +110,8 @@ pub fn runtime_lisp(path: &str) -> Result<PathBuf, String> {
 /// true name ([`true_tree`]): every file of the tree is then named one way
 /// in every session, as what is keyed by the names of the files a build
 /// read (a compile identity, `world::store::lisp_digest`) needs.
-pub(super) fn found_runtime() -> Result<PathBuf, String> {
+// HOST(block): finds the runtime tree, reading its record by path once per process: a FIFO blocks
+pub(crate) fn found_runtime() -> Result<PathBuf, String> {
     static FOUND: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     let root = FOUND.get_or_init(|| located_runtime().map(|root| true_tree(&root))).as_ref().map_err(String::clone)?;
     if building() {

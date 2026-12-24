@@ -207,3 +207,20 @@ fn quit_is_latched_while_inhibited_and_polled_when_uninhibited() {
                 (quit 'quit))
               quit-flag)))");
 }
+
+/// `Fassq` compares the alist's names with `EQ`, and `eval_sub` a local
+/// special's: a symbol with position is its symbol only while the flag is set.
+#[test]
+fn a_positioned_name_binds_its_symbol_only_while_the_flag_is_set() {
+    for flag in ["t", "nil"] {
+        for form in [
+            "(eval 'ebs-x (list (cons (position-symbol 'ebs-x 1) 42)))",
+            "(eval '(+ ebs-x 1) (list (cons (position-symbol 'ebs-x 1) 42)))",
+            "(eval '(progn (setq ebs-x 6) ebs-x) (list (cons (position-symbol 'ebs-x 1) 42)))",
+            "(eval '(let ((ebs-s 99)) (symbol-value 'ebs-s)) (list (position-symbol 'ebs-s 1)))",
+            "(eval 'ebs-x (list (cons (position-symbol 'ebs-y 1) 7) (cons 'ebs-x 42)))",
+        ] {
+            compare(&format!("(let ((symbols-with-pos-enabled {flag})) (condition-case e {form} (error e)))"));
+        }
+    }
+}

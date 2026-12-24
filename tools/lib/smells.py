@@ -128,7 +128,6 @@ TODO = re.compile(r'\b(?:TODO|FIXME|XXX|HACK)\b(?!\([\w.-]*#\d+\))')
 DEFSUBR = re.compile(r'\bdefsubr\s*!\s*\{\s*name\s*=')
 ENGINE = re.compile(r'crates/romacs-vm/src/threaded(?:/\w+)*\.rs')
 TEST_FILE = re.compile(r'_tests?\.rs$')
-CFG_TEST = re.compile(r'#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]')
 # A place that holds a VM, its register file or its mutator's context: a
 # field path, its segments plain names or a parenthesized dereference
 # (`(*vm).mutator`), behind an optional `&mut` and `*`.
@@ -182,22 +181,11 @@ def file_smells(src, long_file_lines=LONG_FILE_LINES):
 
 
 def without_tests(code):
-    """CODE, comments and literals already blank, with every `#[cfg(test)]`
-    item blanked too: from the attribute to its block's close or its `;`."""
+    """CODE, comments and literals already blank, with every item only tests
+    compile blanked too, its line breaks kept."""
     out = list(code)
-    for m in CFG_TEST.finditer(code):
-        end = m.end()
-        while end < len(code) and code[end] not in '{;':
-            end += 1
-        depth = 0
-        while end < len(code):
-            depth += {'{': 1, '}': -1}.get(code[end], 0)
-            end += 1
-            if depth == 0:
-                break
-        for i in range(m.start(), end):
-            if out[i] != '\n':
-                out[i] = ' '
+    for start, end in rust_functions.test_spans(code):
+        out[start:end] = [c if c == '\n' else ' ' for c in code[start:end]]
     return ''.join(out)
 
 
