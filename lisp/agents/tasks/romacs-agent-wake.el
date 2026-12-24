@@ -274,9 +274,10 @@ meanwhile go with it.  A settled parent's ends stay pending."
       (puthash id t romacs-agent-tools--waking)
       (run-at-time 0.5 nil (lambda ()
                              (remhash id romacs-agent-tools--waking)
-                             (when (and (eq (gethash id romacs-agent--sessions) parent)
-                                        (romacs-agent--goes-on-p parent))
-                               (romacs-agent-tools--flush parent)))))))
+                             (when-let* (((gethash id romacs-agent-tools--pending))
+                                         (current (romacs-agent-load-session id))
+                                         ((romacs-agent--goes-on-p current)))
+                               (romacs-agent-tools--flush current)))))))
 
 (defun romacs-agent-tools--all-pending-p (parent)
   "Whether PARENT still awaits work or an unpaid end from an \"all\" task."
@@ -513,7 +514,7 @@ for that parent: the ends it held may go now."
               (summary (romacs-agent-summary-held session))
               ((equal (romacs-agent-summary-wake-rule summary) "all"))
               ((not (romacs-agent-tools--at-work-p summary)))
-              (waiting (romacs-agent-loaded parent)))
+              (waiting (romacs-agent-load-session parent)))
     (romacs-agent-tools--wake-soon waiting)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--released)
@@ -522,14 +523,14 @@ for that parent: the ends it held may go now."
   "Recheck SESSION and its coordinators once the last worker finishes."
   (when (and (plist-get (romacs-agent-options session) :parent)
              (not (romacs-agent--watch-workers session)))
-    ;; A quiet coordinator between the worker and the held end has no
-    ;; wake of its own to prompt the next check.
-    (let (seen)
-      (while (and session (not (memq session seen)))
-        (push session seen)
-        (romacs-agent-tools--release-held session)
-        (romacs-agent-tools--released session nil)
-        (setq session (gethash (plist-get (romacs-agent-options session) :parent) romacs-agent--sessions))))))
+    ;; A quiet coordinator can unload while its child still works.
+    (let ((id (romacs-agent-id session)) seen)
+      (while (and id (not (member id seen)))
+        (push id seen)
+        (when-let* ((loaded (romacs-agent-loaded id)))
+          (romacs-agent-tools--release-held loaded)
+          (romacs-agent-tools--released loaded nil))
+        (setq id (when-let* ((row (romacs-agent-summary id))) (romacs-agent-summary-parent row)))))))
 
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
