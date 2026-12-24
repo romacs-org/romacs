@@ -296,6 +296,12 @@ where it got to.  Non-nil when it is there."
   (romacs-list-rows--grow-until #'ignore end)
   (not (or romacs-list-rows--due (romacs-list-rows--wants end))))
 
+(defun romacs-list-rows-reach (n)
+  "Have N rows after point's be text, as many as come now: for motion that
+is to pass the last there is text of."
+  (romacs-list-rows--grow-until
+   (lambda () (save-excursion (and (= (forward-line (1+ n)) 0) (<= (point) (romacs-list-rows--to))))) 'more))
+
 (defun romacs-list-rows--until (jump end)
   "Grow at END until JUMP returns non-nil, now or as rows come."
   (setq romacs-list-rows--jump nil)

@@ -146,6 +146,19 @@ overlays there have it, or nil."
 
 ;;; Every window put back
 
+(ert-deftest romacs-list-rows-reach-has-the-rows-motion-is-to-pass ()
+  "Those that are not text yet, as many as there are, and not all of them."
+  (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 5000))
+    (romacs-list-rows-frame 'foot "\nafter\n")
+    (romacs-list-goto 0)
+    (romacs-list-rows-reach 400)
+    (romacs-list-next 400)
+    (should (eql (plist-get (romacs-list-row) :id) 400))
+    (should (< (car (romacs-list-rows-held)) 2000))
+    (romacs-list-rows-reach 9999)
+    (romacs-list-next 9999)
+    (should (eql (plist-get (romacs-list-row) :id) 4999))))
+
 (ert-deftest romacs-list-rows-windows-go-back-to-their-rows ()
   "After other rows, each still there: also the first of them deleted."
   (dolist (delete '(nil t))
