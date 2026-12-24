@@ -41,35 +41,3 @@ pub use shader_surface::{
 pub use vertex::Uniforms;
 pub use glyph_atlas::{WgpuGlyphAtlas, allocator, pages, types};
 pub use shader_surface_cache::ShaderSurfaceCache;
-
-/// Whether the WGPU backend has a concrete rendering path for a graphical
-/// face feature.
-///
-/// Keep this match exhaustive: extending the shared capability domain should
-/// fail this crate's build until the renderer makes an explicit decision.
-#[must_use]
-pub const fn supports_graphical_face_attribute(
-    attribute: romacs_display_protocol::GraphicalFaceAttribute,
-) -> bool {
-    use romacs_display_protocol::{GraphicalFaceAttribute, UnderlineStyle};
-
-    match attribute {
-        GraphicalFaceAttribute::Foreground
-        | GraphicalFaceAttribute::Background
-        | GraphicalFaceAttribute::DistantForeground
-        | GraphicalFaceAttribute::Stipple
-        | GraphicalFaceAttribute::Underline(
-            UnderlineStyle::None
-            | UnderlineStyle::Line
-            | UnderlineStyle::Double
-            | UnderlineStyle::Wave
-            | UnderlineStyle::Dotted
-            | UnderlineStyle::Dashed,
-        )
-        | GraphicalFaceAttribute::Overline
-        | GraphicalFaceAttribute::StrikeThrough
-        | GraphicalFaceAttribute::Box
-        | GraphicalFaceAttribute::InverseVideo
-        | GraphicalFaceAttribute::Extend => true,
-    }
-}

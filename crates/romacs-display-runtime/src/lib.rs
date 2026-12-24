@@ -42,8 +42,6 @@ mod window_identity;
 
 pub mod render_thread;
 
-pub use romacs_renderer_wgpu::supports_graphical_face_attribute;
-
 /// Shader-surface composition/validation (re-exported so the frontend can
 /// naga-validate user WGSL on the Lisp thread without a renderer dependency).
 pub mod shader_surface {
