@@ -511,19 +511,6 @@ impl Service {
         Ok(id)
     }
 
-    /// Ask the helper to send a fresh baseline revision.
-    ///
-    /// # Errors
-    /// Returns an error if SESSION is unknown or queueing the refresh fails.
-    pub fn refresh(&mut self, session: u64) -> Result<(), String> {
-        let session = self.session(session)?;
-        let mut shared = session.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        shared.unacked = None;
-        shared.pending = None;
-        drop(shared);
-        session.commands.send(kind::REFRESH, Vec::new())
-    }
-
     /// Current projected plain text of SESSION (for service-level diagnostics/tests).
     ///
     /// # Errors
