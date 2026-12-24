@@ -35,6 +35,16 @@
        (list table projection (sqlite-select db (format "SELECT %s FROM %s ORDER BY 1" projection table)))))
    (sqlite-select db "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")))
 
+(ert-deftest gnosis-media-schema-fresh-alias-column-and-old-writer ()
+  (gnosis-test-safety
+    (gnosis--ensure-db)
+    (should (= gnosis-db-version (gnosis--db-version)))
+    (should (equal '("accepted_aliases" "TEXT" 0 nil 0)
+                   (cdr (assoc 6 (sqlite-select gnosis-db "PRAGMA table_info(themata)")))))
+    (gnosis--insert-into 'themata '([900 "basic" "Q" ("") ("A") "source"]))
+    (should-not (gnosis-get 'accepted-aliases 'themata '(= id 900)))
+    (should (equal "source" (gnosis-get 'source-guid 'themata '(= id 900))))))
+
 (ert-deftest gnosis-media-schema-upgrade-preserves-all-retained-columns ()
   (progn
     (dolist (archive '(nil t))
