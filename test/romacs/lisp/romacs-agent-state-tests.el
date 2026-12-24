@@ -89,7 +89,7 @@
                          '(approval question failed unstarted working waiting completed idle ended settled))
                  '(you you failed failed working working done idle idle idle)))
   (should (equal (substring-no-properties (romacs-agent-ui--kind-counts '(completed working approval idle working failed)))
-                 "◆1 ✗1 ●2 ✓1"))
+                 "◆1 ✘1 ●2 ✓1"))
   (should (eq (get-text-property 0 'face (romacs-agent-ui--mark 'you)) 'romacs-agent-approval))
   (should-not (romacs-agent-ui--kind-counts '(idle ended))))
 

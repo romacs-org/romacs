@@ -512,14 +512,16 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 (romacs-mcp-register-tool
  "romacs_task_status"
  "A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
-limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result, whole: the \
+limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result \
+(result:false for length only, resultId and resultOffset=nextResultOffset to continue a large result): the \
 tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, \
 watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \
 lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
 state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
 parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. queued: what waits for it, oldest first, each {firstLine, from, messageNumber, sentAt}; at its turn's end they go together as one turn. romacs_task_read reads its history."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
+ (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("result" . "boolean")
+                       ("resultOffset" . "integer") ("resultId" . "string")) '("taskId"))
  #'romacs-agent-tools--status-of
  (romacs-mcp--object "readOnlyHint" t))
 
@@ -529,18 +531,20 @@ parent: lastMessageRead, the last its last result's turn had (null: none known),
 (romacs_task_status's, its result's length alone), and items, chronological, each {position, itemId, type, status, \
 title, text, textTruncated, nextTextOffset, time}. view messages (default): prompts, messages from other sessions, \
 wakes, assistant messages (one still streaming says so); activity adds tool calls (name and argument, status, output), \
-turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100); before \
-earlierPosition reads older ones (null: none older), after nextPosition newer ones (after -1 from the start; hasMore: \
-newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is cut: itemId with textOffset \
-nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Positions count \
-from the read's start, the history's own unless historyCut (a long one is read from its end); itemIds name records, so \
-they hold as the log grows."
+turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100). Use beforeItemId with \
+earlierItemId for older items, afterItemId with nextItemId for newer items in the same view (after -1 from the start; hasMore: \
+newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is cut: use each page's returned itemId with textOffset \
+nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Numeric before/after \
+(earlierPosition/nextPosition) are relative to this snapshot and can skip items as history slides. IDs can expire \
+when records leave the window (historyCut) or the history source changes."
  (romacs-mcp--object
   "type" "object"
   "properties" (romacs-mcp--object
                 "instance" (romacs-mcp--object "type" "string") "taskId" (romacs-mcp--object "type" "string")
                 "view" (romacs-mcp--object "type" "string" "enum" ["messages" "activity"])
                 "limit" (romacs-mcp--object "type" "integer" "description" "Max 100.")
+                "beforeItemId" (romacs-mcp--object "type" "string")
+                "afterItemId" (romacs-mcp--object "type" "string")
                 "before" (romacs-mcp--object "type" "integer")
                 "after" (romacs-mcp--object "type" "integer" "description" "-1 reads from the start.")
                 "maxCharsPerItem" (romacs-mcp--object "type" "integer" "description" "Max 20000.")
@@ -603,7 +607,8 @@ activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status kee
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
 says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \
-(default 50, at most 200) from offset; total counts them all and nextOffset reads on. Read one whole with \
+(default 50, at most 200) from offset; total counts them all and nextOffset reads on. Pass prefixId=nextPrefixId to detect reordering. \
+If restart is true start over. Offset alone can skip or repeat tasks as activity changes. Read one whole with \
 romacs_task_status, its history with romacs_task_read; talk to one with romacs_task_send."
  (romacs-mcp--object
   "type" "object"
@@ -615,6 +620,7 @@ romacs_task_status, its history with romacs_task_read; talk to one with romacs_t
                           "anyOf" (vector (romacs-mcp--object "type" "string")
                                           (romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "string")))
                           "description" "A status or stateKey, or several (none: every task); active for running, waiting or watching.")
+                "prefixId" (romacs-mcp--object "type" "string")
                 "titleContains" (romacs-mcp--object "type" "string")
                 "limit" (romacs-mcp--object "type" "integer") "offset" (romacs-mcp--object "type" "integer"))
   "additionalProperties" :false)

@@ -125,7 +125,9 @@ messages before it that are not taken yet (`romacs-agent--claude-sent')."
                           ;; A replay may lack the user line.  A result proves work,
                           ;; but even a refused launch can send one before it is ready.
                           (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
-                                (romacs-agent--claude-result-events line api-error refused))))
+                                (romacs-agent--claude-result-events line api-error refused (plist-get context :model)))))
+              ("control_cancel_request"
+               (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))
@@ -207,9 +209,24 @@ subagent's: no event."
       (list (append (list :type 'task) (if id (list :id id) (list :task task))
                     (romacs-agent--claude-task-says line)))))))
 
+(defun romacs-agent--claude-retry (line)
+  "Describe the attempt and wait reported by Claude's retry LINE."
+  (let ((attempt (gethash "attempt" line))
+        (delay (gethash "retry_delay_ms" line))
+        (reset (or (gethash "resets_at" line)
+                   (cl-loop for detail being the hash-values of line
+                            thereis (and (hash-table-p detail) (gethash "resets_at" detail))))))
+    (concat "Retrying"
+            (when (numberp attempt) (format " (attempt %s)" attempt))
+            (when (numberp delay) (format " in %s ms" delay))
+            (when (numberp reset) (format-time-string " · usage limit resets %F %T UTC" reset t)))))
+
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
+    ("api_retry" (list (list :type 'status :text (romacs-agent--claude-retry line))))
+    ("informational" (when (stringp (gethash "content" line))
+                       (list (list :type 'status :text (gethash "content" line)))))
     ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)
@@ -268,10 +285,25 @@ Keep API errors until turn end."
           (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
         (romacs-agent--value (gethash "result" result))))))
 
-(defun romacs-agent--claude-result-events (line api-error &optional refused)
+(defun romacs-agent--claude-context-window (usage model)
+  "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
+  (when (hash-table-p usage)
+    (let ((name (and (stringp model) (string-remove-prefix "claude-" model)))
+          exact matches largest)
+      (maphash (lambda (key data)
+                 (let ((size (and (hash-table-p data) (gethash "contextWindow" data))))
+                   (when (numberp size)
+                     (setq largest (max size (or largest 0)))
+                     (cond ((equal key model) (setq exact size))
+                           ((and (stringp key) (equal name (string-remove-prefix "claude-" key)))
+                            (push size matches))))))
+               usage)
+      (or exact (and (length= matches 1) (car matches)) largest))))
+
+(defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode a Claude Code result LINE, API-ERROR the code its turn's API
 error said (`romacs-agent--claude-assistant-events'), or nil; REFUSED,
-its account refused a request of the turn
+its account refused a request of the turn on MODEL
 \(`romacs-agent--claude-rate-limit-event')."
   (list (list :type 'done :cost (gethash "total_cost_usd" line)
               :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
@@ -288,13 +320,7 @@ its account refused a request of the turn
                        ('nil (and refused (not api-error) t)))
               :reason (romacs-agent--claude-reason line)
               :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
-              :context-window (let ((usage (gethash "modelUsage" line)) (window nil))
-                                (when (hash-table-p usage)
-                                  (maphash (lambda (_ model)
-                                             (let ((size (and (hash-table-p model) (gethash "contextWindow" model))))
-                                               (when (numberp size) (setq window (max size (or window 0))))))
-                                           usage))
-                                window))))
+              :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
 
 ;;; Control requests and replies
 
@@ -319,12 +345,23 @@ its account refused a request of the turn
     (let ((tool (gethash "tool_name" request))
           (input (gethash "input" request)))
       (list :type 'approval :request-id id :tool tool :input input
+            :once-only (eq (gethash "suppress_always_allow_rule" request) t)
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))
+
+(defun romacs-agent--claude-cancel (id context)
+  "Retire Claude request ID in CONTEXT without inventing a user answer."
+  (let ((owed (plist-get context :owed)))
+    (cond ((plist-get context :approval)
+           (list (list :type 'answered :request-id id :how 'harness)))
+          ((cl-find id owed :key #'cadr :test #'equal)
+           (list (list :type 'handshake :state (list :owed (cl-remove id owed :key #'cadr :test #'equal))))))))
 
 (defun romacs-agent--claude-control-request (owed id request)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."
   (pcase (gethash "subtype" request)
+    ("elicitation"
+     (list (list :type 'handshake :state (list :owed (append owed (list (list :elicitation id)))))))
     ("hook_callback"
      (list (list :type 'handshake
                  :state (list :owed (append owed (list (list :hook id request)))))))

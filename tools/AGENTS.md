@@ -50,7 +50,7 @@ Checks and runners for branches and builds.
   `--gate-run DIR` can verify a full gate in place of the Rust stage (see `doc/testing.md`).
 - `tools/lib/nonincremental_tests.txt` lists Nextest cases that need non-incremental codegen.
 - `tools/lib/nonincremental_harnesses.txt` lists live harnesses with instruction budgets.
-  Forge, not `tools/gate`, runs them, on a `CARGO_INCREMENTAL=0` editor build.
+  `tools/gate` does not run them. Run them on a `CARGO_INCREMENTAL=0` editor build.
 - `tools/lib/nonincremental_ert.txt` lists ERT cases with instruction or runtime budgets.
   Judge those cases on an editor built with `CARGO_INCREMENTAL=0`.
 - Prefer work (instructions, paints) in live harness verdicts because load stretches wall time.

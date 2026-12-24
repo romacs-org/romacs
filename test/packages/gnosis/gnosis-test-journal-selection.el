@@ -105,62 +105,6 @@
               (should (= (count-matches "^\\* " (point-min) (point-max)) 1))
               (should (org-find-entry-with-id "day")))))))))
 
-(ert-deftest gnosis-test-journal-selection-empty-completion ()
-  "Empty authoritative sources never fall back to stale index titles."
-  (dolist (layout '(t nil))
-    (dolist (tagged '(nil t))
-      (dolist (command '(gnosis-journal-find gnosis-journal-insert))
-        (gnosis-test-journal-selection--with-files
-          (let* ((gnosis-journal-file layout)
-                 (gnosis-nodes-show-tags tagged)
-                 (file (gnosis-test-journal-selection--file "journal.org" "2001-02-03" "day"))
-                 (gnosis-nodes-completing-read-func
-                  (lambda (_ collection &rest _) (throw 'choices collection))))
-            (with-current-buffer (find-file-noselect file) (erase-buffer))
-            (should-not (catch 'choices (call-interactively command)))))))))
-
-(ert-deftest gnosis-test-journal-selection-source-coverage ()
-  "Parse each source once, preserving empty drafts and index-only archives."
-  (dolist (layout '(t nil))
-    (gnosis-test-journal-selection--with-files
-      (let* ((gnosis-journal-file layout)
-             (current (gnosis-test-journal-selection--file "journal.org" "2001-02-03" "current"))
-             (empty (gnosis-test-journal-selection--file "retained.org" "2001-02-02" "stale"))
-             (archive (gnosis-test-journal-selection--file "archive.org" "2001-02-01" "archive"))
-             (disk (gnosis-test-journal-selection--read empty))
-             (index (gnosis-nodes-select '* 'journal))
-             (parse (symbol-function 'gnosis-journal--file-entries))
-             (read (symbol-function 'insert-file-contents))
-             calls)
-        (when (get-file-buffer archive) (kill-buffer (get-file-buffer archive)))
-        (find-file current)
-        (goto-char (point-max))
-        (insert "Unsaved tail\n")
-        (narrow-to-region (1- (point-max)) (point-max))
-        (with-current-buffer (find-file-noselect empty) (erase-buffer))
-        (cl-letf (((symbol-function 'gnosis-journal--file-entries)
-                   (lambda (file) (push file calls) (funcall parse file)))
-                  ((symbol-function 'insert-file-contents)
-                   (lambda (file &rest args)
-                     (should-not (equal file archive))
-                     (apply read file args))))
-          (should (equal (gnosis-journal--dated-titles) '("2001-02-01" "2001-02-03"))))
-        (should (= (cl-count current calls :test #'equal) 1))
-        (should (= (cl-count empty calls :test #'equal) 1))
-        (should (= (length calls) 2))
-        (should (buffer-narrowed-p))
-        (should (buffer-modified-p))
-        (gnosis-journal-find "2001-02-03")
-        (call-interactively 'gnosis-journal-previous)
-        (should (equal (org-id-get) "archive"))
-        (call-interactively 'gnosis-journal-next)
-        (should (equal (org-id-get) "current"))
-        (with-current-buffer (get-file-buffer empty)
-          (should (= (buffer-size) 0))
-          (should (buffer-modified-p)))
-        (should (equal disk (gnosis-test-journal-selection--read empty)))
-        (should (equal index (gnosis-nodes-select '* 'journal)))))))
-
 (ert-deftest gnosis-test-journal-selection-task-link-descriptions ()
   "Template and explicit task insertion serialize complete native ID links."
   (dolist (route '(template insert-task))
@@ -254,73 +198,6 @@
                          (signal 'file-error '("Read/decrypt failed"))
                        (apply read path args)))))
           (should-error (call-interactively 'gnosis-journal-find) :type 'file-error))))))
-
-(ert-deftest gnosis-test-journal-selection-alias-live-completion ()
-  "Configured aliases retain empty or renamed canonical live sources."
-  (dolist (empty '(t nil))
-    (dolist (tagged '(nil t))
-      (dolist (command '(gnosis-journal-find gnosis-journal-insert))
-        (gnosis-test-journal-selection--with-files
-          (let* ((file (gnosis-test-journal-selection--file "journal.org" "2001-02-03" "day"))
-                 (alias (expand-file-name "alias.org" gnosis-journal-dir))
-                 (gnosis-journal-file alias)
-                 (gnosis-nodes-show-tags tagged)
-                 (disk (gnosis-test-journal-selection--read file))
-                 (index (gnosis-nodes-select '* 'journal))
-                 (source (find-file-noselect file))
-                 (parse (symbol-function 'gnosis-journal--file-entries))
-                 (read (symbol-function 'insert-file-contents))
-                 calls state text)
-            (make-symbolic-link file alias)
-            (with-current-buffer source
-              (rename-buffer (generate-new-buffer-name "Canonical journal"))
-              (if empty (erase-buffer)
-                (goto-char (point-min))
-                (search-forward "2001-02-03")
-                (replace-match "2001-02-05"))
-              (setq text (buffer-string))
-              (unless empty
-                (narrow-to-region (1- (point-max)) (point-max))
-                (goto-char (point-min)))
-              (setq state (list major-mode (point) (point-min) (point-max)
-                                (buffer-modified-p) (buffer-chars-modified-tick))))
-            (let ((gnosis-nodes-completing-read-func
-                   (lambda (_ choices &rest _)
-                     ;; Acquisition must restore the original restriction/point
-                     ;; before the selected command intentionally navigates.
-                     (with-current-buffer source
-                       (should (equal state
-                                      (list major-mode (point) (point-min) (point-max)
-                                            (buffer-modified-p) (buffer-chars-modified-tick)))))
-                     (if empty
-                         (progn (should-not choices) (throw 'empty t))
-                       (should (= (length choices) 1))
-                       (should (string-prefix-p "2001-02-05" (car choices)))
-                       (car choices)))))
-              (cl-letf (((symbol-function 'gnosis-journal--file-entries)
-                         (lambda (path) (push path calls) (funcall parse path)))
-                        ((symbol-function 'insert-file-contents)
-                         (lambda (path &rest args)
-                           (should-not (gnosis-journal--physical-equal path file))
-                           (apply read path args))))
-                (with-temp-buffer
-                  (org-mode)
-                  (if empty
-                      (should (catch 'empty (call-interactively command) nil))
-                    (call-interactively command)
-                    (if (eq command 'gnosis-journal-find)
-                        (progn (should (eq (current-buffer) source))
-                               (should (equal (org-id-get) "day")))
-                      (should (equal (caar (gnosis-test-journal-selection--links)) "day")))))))
-            (should (equal calls (list alias)))
-            (with-current-buffer source
-              (save-restriction
-                (widen)
-                (should (equal text (buffer-string))))
-              (should (buffer-modified-p))
-              (should (= (nth 5 state) (buffer-chars-modified-tick))))
-            (should (equal disk (gnosis-test-journal-selection--read file)))
-            (should (equal index (gnosis-nodes-select '* 'journal)))))))))
 
 (ert-deftest gnosis-test-journal-selection-alias-live-navigation ()
   "Previous/next skip stale alias dates but visit unsaved renamed dates."

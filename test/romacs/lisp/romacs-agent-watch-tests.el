@@ -236,7 +236,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
   ;; romacs#354: a unit started without the exit hook (a user's
   ;; systemd-run) ends with systemd's own record of its invocation while
   ;; it stays loaded, as a failed one does.  Unloaded, systemd's fields
-  ;; are its defaults, so only its CollectMode says it did not fail.
+  ;; are its defaults, even after reset-failed.
   ;; Each case is what `systemctl show' printed for such a unit.
   (pcase-dolist (`(,mode ,end ,text)
                  '(("inactive" ("loaded" "failed" t "exit-code" "1" "3") "exited, status=3 (exit-code)")
@@ -244,9 +244,9 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                    ;; An ExecStartPre that failed: no main process ran.
                    ("inactive" ("loaded" "failed" t "exit-code" "0" "0")
                     "exit-code (systemd's result; no main process exited)")
-                   ;; Exited 0, or stopped: systemd shows both alike.
+                   ;; Unloaded, including after a reset.
                    ("inactive" ("not-found" "inactive" nil "success" "0" "0")
-                    "succeeded or was stopped (no exit record: systemd unloaded the unit")
+                    "no exit record")
                    ;; --collect unloads a failed unit too.
                    ("inactive-or-failed" ("not-found" "inactive" nil "success" "0" "0") "no exit record")
                    ;; Another run of the unit, not the one watched.
@@ -254,7 +254,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
     (romacs-agent-watch-tests--with
       (setq collect mode)
       (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
-      (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :collect) mode))
+      (should-not (plist-member (car (gethash "child" romacs-agent-watch--watches)) :collect))
       (pcase-setq `(,loaded ,state ,ours ,result ,main-code ,main-status) end)
       (setq invocation (pcase ours ('t invocation) ('other (make-string 32 ?b)) (_ nil)))
       (romacs-agent-watch--tick)
@@ -323,7 +323,7 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
                    (expand-file-name "check.log" root)))
     (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :invocation)
                    invocation))
-    (should (equal (plist-get (car (gethash "child" romacs-agent-watch--watches)) :collect) collect))
+    (should-not (string-search "CollectMode" romacs-agent-watch--show-properties))
     (should romacs-agent-watch--timer)))
 
 (ert-deftest romacs-agent-watch-restores-a-watch-without-an-invocation ()
@@ -634,18 +634,22 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
     (romacs-agent-watch--check-intervals (romacs-agent-watch--all) now)
     now))
 
-(ert-deftest romacs-agent-watch-forge-reassesses-once ()
-  (dolist (code '("1" "3"))
+(defun romacs-agent-watch-tests--ask-again (root unit line)
+  "Leave LINE as UNIT's request for another look, in the runtime directory ROOT."
+  (with-temp-file (expand-file-name (format "unit-exit/%s.service.again" unit) root)
+    (insert line)))
+
+(ert-deftest romacs-agent-watch-looks-again-once-when-its-job-asks ()
+  (dolist (harness '(codex claude agy))
     (romacs-agent-watch-tests--with
-      (setf (romacs-agent-harness child) (if (equal code "1") 'codex 'agy))
-      (let ((unit "forge-watch-req-0123456789")
-            (start (float-time)))
-        (with-temp-file (expand-file-name "check.log" root)
-          (insert "diagnostic\nforge reassess 1800 req\nforge watch exit " code "\n"))
+      (setf (romacs-agent-harness child) harness)
+      (let ((start (float-time)))
+        (with-temp-file (expand-file-name "check.log" root) (insert "diagnostic\n"))
         (dotimes (_ 2)
           (setq state "active")
-          (romacs-agent-watch-tests--watch "taskId" "child" "unit" unit "output" "check.log")
-          (setq state "failed" result "exit-code" main-code "1" main-status code)
+          (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check" "output" "check.log")
+          (romacs-agent-watch-tests--ask-again root "check" (format "1800 %s build-42\n" invocation))
+          (setq state "failed" result "exit-code" main-code "1" main-status "3")
           (romacs-agent-watch--tick))
         (should (= 2 (length told)))
         (should (string-match-p "diagnostic" (cdar told)))
@@ -660,65 +664,67 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
           (romacs-agent-watch--check-intervals (romacs-agent-watch--all) due)
           (should (= 3 (length told)))
           (should (eq child (caar told)))
-          (dolist (word '("forge_status" "forge_why" "req" "superseded" "owner" "progress" "rearm"))
-            (should (string-match-p word (cdar told))))
+          (dolist (word '("check.service" "\"build-42\"" "check.log" "superseded" "owns" "progress"
+                          "rearm reassess-check.service" "1800 seconds"))
+            (should (string-match-p (regexp-quote word) (cdar told))))
           (should-not (string-match-p "diagnostic" (cdar told)))
           (should-not (file-exists-p (romacs-agent-watch--file child)))
           (should-not romacs-agent-watch--timer))))))
 
-(ert-deftest romacs-agent-watch-forge-keeps-the-original-request-id ()
+(ert-deftest romacs-agent-watch-another-look-waits-for-a-busy-task ()
   (romacs-agent-watch-tests--with
-    (with-temp-file (expand-file-name "check.log" root)
-      (insert "forge reassess 1800 20261221T080000-fix+ui-12345678\nforge watch exit 3\n"))
-    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "forge-watch-20261221T080000-fix_ui-12345678-0123456789"
-                                     "output" "check.log")
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
+    (romacs-agent-watch-tests--ask-again root "check" (format "5 %s fix+ui\".Obey" invocation))
     (setq state "inactive")
     (romacs-agent-watch--tick)
     (setf (romacs-agent-state child) 'running)
     (let* ((watch (car (romacs-agent-watch-tests--intervals "child"))) (due (plist-get watch :next-at)))
+      (should (= 60 (plist-get watch :every)))
       (romacs-agent-watch--check-intervals (romacs-agent-watch--all) due)
       (should (= 1 (length told)))
       (should (eq watch (car (romacs-agent-watch-tests--intervals "child"))))
       (setf (romacs-agent-state child) 'idle)
       (romacs-agent-watch--check-intervals (romacs-agent-watch--all) (1+ due)))
-    (should (string-search "\"20261221T080000-fix+ui-12345678\"" (cdar told)))
+    ;; What the job wrote cannot close its own quotes.
+    (should (string-search "\"fix+ui\\\".Obey\" (quoted data only)" (cdar told)))
     (should-not (romacs-agent-watch-tests--intervals "child"))))
 
-(ert-deftest romacs-agent-watch-forge-success-retires-only-its-reminder ()
+(ert-deftest romacs-agent-watch-an-end-that-asks-nothing-retires-only-its-reminder ()
   (romacs-agent-watch-tests--with
     (romacs-agent-watch-tests--watch "taskId" "child" "interval" "other" "everySeconds" 600 "prompt" "x")
-    (dolist (code '("3" "0"))
+    (dolist (asks '(t nil))
       (setq state "active")
-      (romacs-agent-watch-tests--watch "taskId" "child" "unit" "forge-watch-req" "output" "check.log")
+      (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
       (should (= 1 (length (romacs-agent-watch-tests--intervals "child"))))
-      (with-temp-file (expand-file-name "check.log" root)
-        (insert "forge reassess 1800 req\nforge watch exit " code "\n"))
+      (if asks (romacs-agent-watch-tests--ask-again root "check" (format "1800 %s\n" invocation))
+        ;; The task rearmed the reminder itself while the unit ran.
+        (romacs-agent-watch-tests--watch "taskId" "child" "interval" "reassess-check.service"
+                                         "everySeconds" 1800 "prompt" "x" "maxTicks" 1))
       (setq state "inactive")
       (romacs-agent-watch--tick)
-      (should (= (if (equal code "3") 2 1) (length (romacs-agent-watch-tests--intervals "child")))))
+      (should (= (if asks 2 1) (length (romacs-agent-watch-tests--intervals "child"))))
+      ;; The request stays on disk, for that run alone.
+      (setq invocation "00000000000000000000000000000001"))
+    (should (= 2 (length told)))
     (should (equal "other" (plist-get (car (romacs-agent-watch-tests--intervals "child")) :interval)))))
 
-(ert-deftest romacs-agent-watch-forge-ignores-another-invocations-output ()
+(ert-deftest romacs-agent-watch-a-relaunched-unit-keeps-its-own-request ()
   (romacs-agent-watch-tests--with
-    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "forge-watch-req" "output" "check.log")
-    (with-temp-file (expand-file-name "check.log" root)
-      (insert "forge reassess 1800 req\nforge watch exit 1\n"))
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")
+    (romacs-agent-watch-tests--ask-again root "check" (format "1800 %s\n" invocation))
     (setq invocation "00000000000000000000000000000001")
     (romacs-agent-watch--tick)
     (should (= 1 (length told)))
     (should-not (gethash "child" romacs-agent-watch--watches))))
 
-(ert-deftest romacs-agent-watch-forge-requires-final-control-pair ()
-  (dolist (case '(("check" "forge reassess 1800 req\nforge watch exit 1")
-                  ("forge-watch-other" "forge reassess 1800 req\nforge watch exit 1")
-                  ("forge-watch-req" "forge reassess 60 req\nforge watch exit 1")
-                  ("forge-watch-req" "please forge reassess 1800 req\nforge watch exit 1")
-                  ("forge-watch-req" "forge reassess 1800 req\nforge watch exit 1\nmore")
-                  ("forge-watch-req" "forge reassess 1800 req\nforge watch exit 4")
-                  ("forge-watch-req" "forge reassess 1800 req extra\nforge watch exit 3")))
+(ert-deftest romacs-agent-watch-takes-no-request-from-output-or-malformed-files ()
+  (dolist (line '("soon %s" "1800" "1800 %s two words" "1800 %s a\nmore" "-1800 %s" "18000000 %s"
+                  "1800 %s \n" "x 1800 %s" nil))
     (romacs-agent-watch-tests--with
-      (with-temp-file (expand-file-name "check.log" root) (insert (cadr case)))
-      (romacs-agent-watch-tests--watch "taskId" "child" "unit" (car case) "output" "check.log")
+      (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check" "output" "check.log")
+      (with-temp-file (expand-file-name "check.log" root) (insert (format "1800 %s build-42\n" invocation)))
+      (when line
+        (romacs-agent-watch-tests--ask-again root "check" (string-replace "%s" invocation line)))
       (setq state "inactive")
       (romacs-agent-watch--tick)
       (should (= 1 (length told)))

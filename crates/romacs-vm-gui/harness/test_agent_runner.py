@@ -1,6 +1,6 @@
 """agent_runner: workflows one at a time or several at once, each in its own
 base, process and session; their results in the order asked for, the files
-Forge reads; a crash or a failed exit fails only its own workflow, and
+a caller reads; a crash or a failed exit fails only its own workflow, and
 nothing a workflow started outlives it."""
 import atexit
 import contextlib
@@ -94,8 +94,7 @@ def sweep(base):
 
 
 def agent_results(folder, expected):
-    """Forge's reading of a run (projects/romacs/check): the failed
-    workflows, or None without complete, consistent evidence."""
+    """How a caller reads a run: the failed workflows, or None without complete, consistent evidence."""
     try:
         summary = json.loads((folder / 'summary.json').read_text())
         report = json.loads((folder / 'report.json').read_text())

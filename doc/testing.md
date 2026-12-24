@@ -27,7 +27,9 @@ tests explicitly or expect their form counts to be checked at the full gate.
 For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
-evidence.
+evidence. After an edit to the root `Cargo.toml`, or to `Cargo.lock` without a
+crate's manifest, quick still tests the changed crates but ends incomplete:
+other crates may be affected.
 
 ## Rust
 
@@ -66,9 +68,7 @@ Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default
 `dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
 `gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
 which only a `--profile gate` build judges. Landing does not run them, so run
-those your change affects before submitting. Under Forge the same three builds
-are `forge focus CRATE [FILTER]`, `forge focus CRATE [FILTER] --optimized` and,
-for the gate build, `forge check tests -p CRATE --lib` or `--test TARGET`.
+those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui the gate builds groups of integration files
 together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,

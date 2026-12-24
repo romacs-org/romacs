@@ -220,9 +220,9 @@
         (should-not (romacs-agent-queue session)))
       (should (length= warnings 1))
       (should (eq (plist-get (car warnings) :type) 'error))
-      (should (string-search "\"first\", \"in flight\", \"last\"." (plist-get (car warnings) :text)))
+      (should (string-search "\"first\", \"last\"." (plist-get (car warnings) :text)))
       (should (equal before '("a" "b" "c" "d")))
-      (should (equal (mapcar #'romacs-agent-item-id (romacs-agent-store-queued id)) '("a" "c" "d")))
+      (should (equal (mapcar #'romacs-agent-item-id (romacs-agent-store-queued id)) '("a" "d")))
       (should (file-exists-p (expand-file-name (concat id ".queued") (romacs-agent--marks-dir)))))))
 
 (ert-deftest romacs-agent-kept-a-failed-load-leaves-it-unknown ()

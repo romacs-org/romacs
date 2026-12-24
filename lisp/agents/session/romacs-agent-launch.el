@@ -118,20 +118,34 @@ prompt as SESSION's harness reads it."
   "Commit a written REQUEST to SESSION, with its ANSWERING message id."
   (when (plist-get request :brief)
     (setf (romacs-agent-brief session) nil))
-  ;; The write can return before its echo.  A steer keeps its turn's owner.
-  (cond ((not (romacs-agent--turn-under-way-p session))
-         (setf (romacs-agent-state session) 'running
-               (romacs-agent-answering session) answering
-               (romacs-agent-own-turn session) (plist-get request :own))
-         (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
-        ((romacs-agent--background-waiting-p session)
-         (when-let* ((clear (romacs-agent--harness-get session :clear-background-waiting)))
-           (funcall clear session))
-         (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session)))))
-  (romacs-agent--apply-driver-state session '(:turn-open t))
+  ;; Commit before observers or the log can let a result arrive.
+  (unless (and (romacs-agent--echoed-p) (not (romacs-agent--turn-under-way-p session)))
+    ;; A harness event replaces this tentative opening with its own.
+    (unless (plist-get (romacs-agent-driver-state session) :turn-open)
+      (romacs-agent--apply-driver-state session '(:turn-open sent)))
+    ;; The write can return before its echo.  A steer keeps its turn's owner.
+    (cond ((not (romacs-agent--turn-under-way-p session))
+           (setf (romacs-agent-state session) 'running
+                 (romacs-agent-answering session) answering
+                 (romacs-agent-own-turn session) (plist-get request :own))
+           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
+          ((romacs-agent--background-waiting-p session)
+           (when-let* ((clear (romacs-agent--harness-get session :clear-background-waiting)))
+             (funcall clear session))
+           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))))
   (romacs-agent--after-write "romacs-agent-input-functions"
                             (lambda () (romacs-agent--run-hook 'romacs-agent-input-functions
                                                                session (plist-get request :id)))))
+
+(defun romacs-agent--commit-request (session id)
+  "Claim ID only if SESSION can still take the prepared input."
+  (when (eq session (car romacs-agent--writing))
+    (unless (and (romacs-agent--may-write-p session (cadr romacs-agent--writing))
+                 (eq romacs-agent--dispatch-connection (romacs-agent-connection session)))
+      (throw 'defer-input nil))
+    ;; A control line used this number during preparation.  Encode again.
+    (unless (= id (romacs-agent--next-request-id session)) (throw 'defer-input t)))
+  (setf (romacs-agent-requests session) id))
 
 (defun romacs-agent--input (session text &optional images messages own queued joined skills)
   "Write TEXT to SESSION's persistent harness, with the attached IMAGES.
@@ -142,12 +156,13 @@ The harness reads the delivery envelopes and any renewal brief.  The
 journal keeps the original text, file paths, and metadata for replay.
 SKILLS lists names to invoke only on the wire.
 Both encodings use the same request id and turn uuid."
-  (let* ((romacs-agent--message-uuid (romacs-agent--uuid))
+  (let* ((connection (romacs-agent-connection session))
+         (romacs-agent--message-uuid (romacs-agent--uuid))
          (compact (romacs-agent--compact-input session text images own messages))
          (encode (romacs-agent--harness-get session :input))
          (text (if compact (string-trim text) text))
          (images (romacs-agent--sendable-images images))
-         (id (romacs-agent-request-id session))
+         (id (romacs-agent--next-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
          (brief (and (romacs-agent--work-turn-p own)
@@ -165,16 +180,18 @@ Both encodings use the same request id and turn uuid."
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
       (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
-      (romacs-agent-checkpoint-before-input session)
+      (let ((fence (romacs-agent-checkpoint-before-input session)))
+        (unwind-protect
+            (progn (romacs-agent--commit-request session id) (setq fence nil))
+          (when fence (romacs-agent-checkpoint-deferred session fence))))
       (romacs-agent--sent (lambda () (romacs-agent--line session wire record))))
     ;; Written: what fails after is said, never a failed write.
-    (romacs-agent--after-write
-     "romacs-agent--input-sent"
-     (lambda ()
-       (when (stringp turn-uuid)
-         (puthash session turn-uuid romacs-agent--turn-uuids)
-         (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" id "uuid" turn-uuid)))
-       (romacs-agent--input-sent session request answering)))))
+    (when (eq connection (romacs-agent-connection session))
+      (when (stringp turn-uuid) (puthash session turn-uuid romacs-agent--turn-uuids))
+      (romacs-agent--after-write "romacs-agent--input-sent"
+                                 (lambda () (romacs-agent--input-sent session request answering)))
+      (when (stringp turn-uuid)
+        (romacs-agent--romacs-log session (romacs-mcp--object "type" "sent" "request" id "uuid" turn-uuid))))))
 
 (defun romacs-agent--turn (session text &optional images messages)
   "Run one turn of SESSION's per-turn harness on prompt TEXT with the
@@ -351,11 +368,15 @@ launch finds by its harness's driver in the directory the harness gets
 \(`romacs-agent--home-stamp'): a refusal or a turn gone through in this
 run is of that login (`romacs-agent--attempt-stamp').  And whether it was
 resumed for a message (`romacs-agent-resume')."
-  (let ((stamp (romacs-agent--home-stamp (romacs-agent-harness session) (romacs-agent-config-dir session))))
+  (let ((stamp (romacs-agent--home-stamp (romacs-agent-harness session) (romacs-agent-config-dir session)))
+        (message (plist-get (romacs-agent-driver-state session) :for-message)))
     (json-serialize
      (romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
                          "harness" (symbol-name (romacs-agent-harness session))
-                         "forMessage" (if (plist-get (romacs-agent-driver-state session) :for-message) t :false)
+                         "forMessage" (if message t :false)
+                         ;; Only this resume makes Claude's first init a turn start.
+                         "resumeTurn" (if (and (not message) (romacs-agent-interrupted session)
+                                               (eq (romacs-agent-harness session) 'claude)) t :false)
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))
@@ -410,7 +431,8 @@ to it."
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
     (if (and (memq tracking '(unit unit-or-setsid))
-             (romacs-agent--launch-unit unit command))
+             (progn (romacs-agent--end-unit-stop unit t)
+                    (romacs-agent--launch-unit unit command)))
         (setf (romacs-agent-unit session) unit)
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
@@ -694,6 +716,13 @@ that turn, or a /compact waits, which goes with no word before it."
 (defvar romacs-agent--resume-target-function nil
   "Function of a renewing session to apply its journaled harness before launch.")
 
+(defun romacs-agent--rearm-switch (session)
+  "Leave SESSION's choice for its next harness, retiring the old restart."
+  (let ((switch (romacs-agent-pending-selection session)))
+    (when (eq (plist-get switch :state) 'restarting)
+      (setf (romacs-agent-pending-selection session)
+            (append '(:state armed) (romacs-agent--without switch '(:state :stopped :restart :awaiting :waiting)))))))
+
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
@@ -701,6 +730,7 @@ is moved."
     (funcall romacs-agent--resume-target-function session))
   (romacs-agent--check-resume session)
   (remhash session romacs-agent--relaunching)
+  (romacs-agent--rearm-switch session)
   (romacs-agent--rehome session)
   (romacs-agent--refork session)
   ;; A lost host may have left no exit record before this reset.
