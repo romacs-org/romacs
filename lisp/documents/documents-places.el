@@ -25,6 +25,7 @@
 (defvar documents--pages)
 (defvar documents--top)
 (defvar documents--pending)
+(defvar documents--destination)
 (defvar desktop-buffer-mode-handlers)
 
 ;;;; Registers
@@ -59,10 +60,12 @@
 
 ;;;###autoload
 (defun documents-bookmark-record ()
-  "A bookmark of the place shown."
-  `(,(format "%s, p. %d" (documents--title) documents--page)
-    (filename . ,buffer-file-name) (page . ,documents--page) (top . ,documents--top) (pages . ,documents--pages)
-    (handler . documents-bookmark-jump)))
+  "A bookmark of the place shown, or of the one the view is still on its way to."
+  (pcase-let ((`(,page . ,top) (or (and (integerp (car-safe documents--pending)) documents--pending)
+                                   documents--destination (cons documents--page documents--top))))
+    `(,(format "%s, p. %d" (documents--title) page)
+      (filename . ,buffer-file-name) (page . ,page) (top . ,top) (pages . ,documents--pages)
+      (handler . documents-bookmark-jump))))
 
 ;;;###autoload
 (defun documents-bookmark-jump (bookmark)

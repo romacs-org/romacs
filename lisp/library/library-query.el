@@ -194,6 +194,7 @@ and phrases a match has, folded, to mark them.
 KNOWN, called with \"tag\" or \"in\", a name as it is folded and whether that
 must be a WHOLE name, returns the names there are that it stands for: the
 one so named, else, unless WHOLE, those it begins.  For none it is unknown.
+Tags that begin with TEXT may be one value, (begins . TEXT), however many.
 `library-query' passes it; without it any name is taken as it is."
   (let ((parsed (mapcar (lambda (token) (library-query--term token known)) (library-query--tokens text))))
     (let ((terms (delq nil (mapcar #'car parsed))))
@@ -213,6 +214,14 @@ one so named, else, unless WHOLE, those it begins.  For none it is unknown.
                    years " OR ")
         (cl-loop for (low . high) in years append (delq nil (list low high)))))
 
+(defun library-query--tags (values)
+  "The condition that a tag is one of VALUES or begins as one says."
+  (let ((names (seq-filter #'stringp values)) (starts (mapcar #'cdr (seq-filter #'consp values))))
+    (cons (string-join (append (and names (list (format "tag IN (%s)" (library-query--marks names))))
+                               (mapcar (lambda (_) "(tag >= ? AND tag < ? || char(1114111))") starts))
+                       " OR ")
+          (append names (mapcan (lambda (start) (list start start)) starts)))))
+
 (defun library-query--condition (term)
   "What an item TERM finds meets, its :not aside: (SQL . VALUES)."
   (let ((values (plist-get term :values)))
@@ -225,9 +234,8 @@ one so named, else, unless WHOLE, those it begins.  For none it is unknown.
                                (pcase state ("reading" "(opened IS NOT NULL AND done IS NULL)") ("done" "done IS NOT NULL")
                                       (_ "(opened IS NULL AND done IS NULL)")))
                              values " OR ")))
-      ("tag" (cons (format "EXISTS (SELECT 1 FROM tags WHERE tags.path = items.path AND tags.tag IN (%s))"
-                           (library-query--marks values))
-                   values)))))
+      ("tag" (pcase-let ((`(,sql . ,values) (library-query--tags values)))
+               (cons (format "EXISTS (SELECT 1 FROM tags WHERE tags.path = items.path AND (%s))" sql) values))))))
 
 (defun library-query-where (query)
   "What the items QUERY finds meet: (WHERE . ARGS), SQL over `items'.
@@ -247,8 +255,8 @@ the rest of QUERY needs to look only at them."
            unless (or (null field) (plist-get term :not)
                       (and (equal field "is") (member "new" (plist-get term :values))))
            collect (if (equal field "tag")
-                       (cons (format "SELECT path FROM tags WHERE tag IN (%s)" (library-query--marks (plist-get term :values)))
-                             (plist-get term :values))
+                       (let ((condition (library-query--tags (plist-get term :values))))
+                         (cons (concat "SELECT path FROM tags WHERE " (car condition)) (cdr condition)))
                      (let ((condition (library-query--condition term)))
                        (cons (concat "SELECT path FROM items WHERE " (car condition)) (cdr condition))))))
 
@@ -256,7 +264,7 @@ the rest of QUERY needs to look only at them."
 
 (defun library-query--quoted (value)
   "VALUE as it is written in a search."
-  (if (string-match-p "[,\"[:space:]]" value) (format "\"%s\"" (string-replace "\"" "\\\"" value)) value))
+  (if (string-match-p "[,\"[:space:]]" value) (format "\"%s\"" (replace-regexp-in-string "[\"\\]" "\\\\\\&" value)) value))
 
 (defun library-query--matching (typed candidates)
   "Those of CANDIDATES TYPED names, those it begins first.

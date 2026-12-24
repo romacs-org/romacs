@@ -73,18 +73,21 @@ It is then listed and goes on where it was left.  Batch runs keep none."
 
 (defun library--counting (name event field value sign)
   "A trigger NAME that at EVENT adds SIGN one to the count of FIELD's VALUE."
+  ;; One statement: OR IGNORE here would be what the statement outside says.
   (format "CREATE TRIGGER IF NOT EXISTS %s AFTER %s BEGIN
-             INSERT OR IGNORE INTO counts VALUES ('%s', ifnull(%s, ''), 0);
-             UPDATE counts SET n = n %s 1 WHERE field = '%s' AND value = ifnull(%s, ''); END"
-          name event field value sign field value))
+             INSERT INTO counts VALUES ('%s', ifnull(%s, ''), %s1)
+               ON CONFLICT (field, value) DO UPDATE SET n = n + excluded.n; END"
+          name event field value sign))
 
 (defconst library--schema
   (append
    ;; With row numbers the small indexes hold those and not the long paths.
    '("CREATE TABLE IF NOT EXISTS items (path TEXT PRIMARY KEY, title TEXT NOT NULL, words TEXT NOT NULL, type TEXT,
-        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT, place TEXT, opened REAL, done REAL)"
-     "CREATE TABLE IF NOT EXISTS tags (tag TEXT, path TEXT, mine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tag, path)) WITHOUT ROWID"
+        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT, sought INTEGER,
+        place TEXT, opened REAL, done REAL)"
+     "CREATE TABLE IF NOT EXISTS tags (tag TEXT, path TEXT, found INTEGER NOT NULL, mine INTEGER NOT NULL, PRIMARY KEY (tag, path)) WITHOUT ROWID"
      "CREATE TABLE IF NOT EXISTS counts (field TEXT, value TEXT, n INTEGER NOT NULL, PRIMARY KEY (field, value)) WITHOUT ROWID"
+     "CREATE INDEX IF NOT EXISTS counts_tags ON counts (n DESC, value) WHERE field = 'tag' AND n > 0"
      ;; A search reads this one from end to end, so it has all a row is told by.
      "CREATE INDEX IF NOT EXISTS items_words ON items (words, path, type, year, source)"
      "CREATE INDEX IF NOT EXISTS items_type ON items (type)"
@@ -92,6 +95,7 @@ It is then listed and goes on where it was left.  Batch runs keep none."
      "CREATE INDEX IF NOT EXISTS items_source ON items (source)"
      "CREATE INDEX IF NOT EXISTS items_opened ON items (opened) WHERE opened IS NOT NULL"
      "CREATE INDEX IF NOT EXISTS items_done ON items (done) WHERE done IS NOT NULL"
+     "CREATE INDEX IF NOT EXISTS items_unread ON items (id) WHERE digest = ''"
      "CREATE INDEX IF NOT EXISTS tags_path ON tags (path)"
      "CREATE TRIGGER IF NOT EXISTS items_go AFTER DELETE ON items BEGIN DELETE FROM tags WHERE path = OLD.path; END"
      "CREATE TRIGGER IF NOT EXISTS items_move AFTER UPDATE OF path ON items WHEN OLD.path <> NEW.path
@@ -104,7 +108,9 @@ It is then listed and goes on where it was left.  Batch runs keep none."
             collect (library--counting (concat field "_to") change field (concat "NEW." field) "+")
             collect (library--counting (concat field "_from") change field (concat "OLD." field) "-")))
   "What makes the database.
-Of `tags', what is `mine' the user or an agent wrote and no scan touches.
+A tag is `found' if a scan gave it, `mine' if the user or an agent did, or both.
+Of an item that is kept `digest' says what it is, empty until that is read, and
+`sought' that a scan did not find it anywhere.
 `counts' says how many items have each type, source and tag.")
 
 (defun library--database ()
@@ -139,7 +145,7 @@ Looking makes none: links are looked up for who never had a Library."
 (defvar library--scan nil "The scan under way, its worker's job.")
 
 (defun library--extensions ()
-  "The extensions of files that can be items, as `library-scan-extensions' has them."
+  "The extensions of items, as `library-scan-extensions' has them."
   (list (bound-and-true-p documents-extensions) (bound-and-true-p romacs-media-extensions)))
 
 (defun library--sources ()
@@ -156,7 +162,9 @@ Looking makes none: links are looked up for who never had a Library."
        ON CONFLICT (path) DO UPDATE SET title = excluded.title, words = excluded.words, type = excluded.type,
          year = excluded.year, source = excluded.source, place = ifnull(place, excluded.place)"
     "DELETE FROM tags WHERE mine = 0 AND path IN (SELECT value ->> 0 FROM json_each(?))"
-    "INSERT OR IGNORE INTO tags SELECT tag.value, entry.value ->> 0, 0 FROM json_each(?) entry, json_each(entry.value, '$[6]') tag")
+    "UPDATE tags SET found = 0 WHERE path IN (SELECT value ->> 0 FROM json_each(?))"
+    "INSERT INTO tags SELECT tag.value, entry.value ->> 0, 1, 0 FROM json_each(?) entry, json_each(entry.value, '$[6]') tag WHERE tag.value IS NOT NULL
+       ON CONFLICT (tag, path) DO UPDATE SET found = 1")
   "What makes items what the entries of a batch say, but for what is the user's.
 An id is a row's own: what takes the path of one that is no more has another.")
 
@@ -173,7 +181,7 @@ An id is a row's own: what takes the path of one that is no more has another.")
 One made there meanwhile that is kept has the path."
   (pcase-let ((`(,old ,digest ,path . ,_) move))
     (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)
-    (library--do "UPDATE OR IGNORE items SET path = ? WHERE path = ? AND digest = ?" path old digest)
+    (library--do "UPDATE OR IGNORE items SET path = ?, sought = NULL WHERE path = ? AND digest = ?" path old digest)
     (library--write-entry (cddr move))))
 
 (defun library--step (step)
@@ -181,8 +189,10 @@ One made there meanwhile that is kept has the path."
   (pcase step
     (`(write . ,batch) (library--write-batch batch))
     (`(move . ,move) (library--write-move move))
-    ;; One that is kept stays, to be found again.
-    (`(gone . ,path) (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path))))
+    (`(gone ,path . ,digest)
+     (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)
+     ;; One that is kept stays, to be found again.
+     (when digest (library--do "UPDATE items SET sought = 1 WHERE path = ? AND digest = ? AND digest <> ''" path digest)))))
 
 (defun library--write (steps worker)
   "Take STEPS for a few milliseconds and the rest in later turns.
@@ -208,6 +218,8 @@ Then WORKER, which found them, sends more.  If one fails the scan ends."
       (pcase-dolist (`(,name . ,why) (isolate-await job)) (message "Library: %s: %s" name why))
     ((error quit) (message "Library: %s" (error-message-string err))))
   (isolate-retire (isolate-future-isolate job))
+  ;; Its disk may be there now.
+  (pcase-dolist (`(,id ,path) (library--select "SELECT id, path FROM items WHERE digest = ''")) (library--identify id path))
   (run-hooks 'library-refresh-hook))
 
 ;;;###autoload
@@ -265,22 +277,20 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 (defun library--tags-named (name whole)
   "The tags there are that NAME stands for, as `library--known' has it."
   (cl-flet ((tags (condition &rest values)
-              (mapcar #'car (apply #'library--select (concat "SELECT value FROM counts WHERE field = 'tag' AND n > 0 AND " condition) values))))
+              (mapcar #'car (apply #'library--select (concat "SELECT value FROM counts WHERE field = 'tag' AND n > 0 AND " condition " LIMIT 1") values))))
     (or (tags "value = ?" name)
         (and-let* ((tag (cdr (assoc name library-tag-names)))) (tags "value = ?" (library-query-tag tag)))
-        (unless whole (tags "value >= ?1 AND value < ?1 || char(1114111)" name)))))
+        (and (not whole) (tags "value >= ?1 AND value < ?1 || char(1114111)" name) (list (cons 'begins name))))))
 
 (defun library--known (field name whole)
-  "The names of FIELD, \"tag\" or \"in\", that NAME stands for now.
-FIELD, NAME and WHOLE are as `library-query-parse' says."
+  "The names of FIELD that NAME, a WHOLE one or not, stands for now."
   (if (equal field "tag") (library--tags-named name whole)
     (library-query-named name (mapcar (pcase-lambda (`(,source ,_)) (list source (library-query-fold source))) (library--counts "source"))
                          whole)))
 
 (defun library-query (text)
-  "What the search TEXT says of the items there are.
-It is `library-query-parse' of TEXT, a tag or source half typed standing
-for those it begins and one nothing has being unknown."
+  "What the search TEXT says of the items there are, a plist.
+As `library-query-parse' has it, a tag or source nothing has being unknown."
   (library-query-parse text #'library--known))
 
 (defconst library--few 1000 "The most items looked at one by one rather than in order.")
@@ -386,15 +396,21 @@ of them, which is too much to do at every key."
               (`((,all)) (library--select "SELECT ifnull(sum(n), 0) FROM counts WHERE field = 'type'")))
     `(("reading" ,(or reading 0) clock) ("done" ,(or done 0) check) ("new" ,(- (or all 0) (or reading 0) (or done 0)) library))))
 
+(defun library--tags-with (typed)
+  "The tags with TYPED in them, up to 200, those it begins first: ((TAG N)...)."
+  ;; From the most used on, so what many tags have is found at once.
+  (cl-flet ((tags (at limit)
+              (library--select (format "SELECT value, n FROM counts INDEXED BY counts_tags WHERE field = 'tag' AND n > 0
+                                          AND instr(value, ?) %s ORDER BY n DESC, value LIMIT %d" at limit) typed)))
+    (let ((first (tags "= 1" 200)))
+      (nconc first (and (< (length first) 200) (tags "> 1" (- 200 (length first))))))))
+
 (defun library--candidates (field typed)
-  "The values of FIELD, as `library-query-candidates' takes them.
-Of tags they are the first 200 with TYPED in them."
+  "The values of FIELD, TYPED in them, as `library-query-candidates' takes them."
   (pcase field
     ("type" (cl-loop for (type . n) in (library-count-by 'type) when type
                      collect (list (library-query-type-names type) (symbol-name type) n (library-type-get type :icon))))
-    ("tag" (mapcar (pcase-lambda (`(,tag ,n)) (list (list tag) tag n 'tag))
-                   (library--select "SELECT value, n FROM counts WHERE field = 'tag' AND n > 0 AND instr(value, ?1)
-                                     ORDER BY instr(value, ?1) > 1, n DESC, value LIMIT 200" typed)))
+    ("tag" (mapcar (pcase-lambda (`(,tag ,n)) (list (list tag) tag n 'tag)) (library--tags-with typed)))
     ("in" (cl-loop for (source n) in (library--counts "source") unless (equal source "")
                    collect (list (list (library-query-fold source)) source n
                                  (library-type-get (plist-get (cdr (assoc source library-sources)) :type) :icon))))
@@ -408,15 +424,18 @@ first.  A field's name, as \"tag:\", has no count or icon."
 
 ;;;; What the user says of an item
 
+(defvar library--reads (make-hash-table :test #'equal)
+  "The last read asked for of each item, by id, (ID . PATH), while it is under way.")
+
 (defun library-id (path)
   "The id of the item at PATH, which is kept from now on.
 Kept, it is found again when it moves, and its id with it."
   (pcase (library--select "SELECT id, digest FROM items WHERE path = ?" path)
     ('nil (user-error "The Library has no item %s" path))
     (`((,id ,digest))
-     (unless digest
-       (library--do "UPDATE items SET digest = '' WHERE path = ?" path)
-       (library--identify path))
+     (unless digest (library--do "UPDATE items SET digest = '' WHERE path = ?" path))
+     ;; What could not be read is tried again.
+     (when (and (member digest '(nil "")) (not (gethash id library--reads))) (library--identify id path))
      id)))
 
 (defun library--id (id-or-path)
@@ -441,8 +460,10 @@ taken off."
   (let* ((id (library--id id)) (path (plist-get (library-item id) :path)) (remove (library-scan-tags remove)))
     (with-sqlite-transaction (library--database)
       (dolist (tag (library-scan-tags add))
-        (library--do "INSERT INTO tags VALUES (?, ?, 1) ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag path))
-      (dolist (tag remove) (library--do "DELETE FROM tags WHERE tag = ? AND path = ? AND mine = 1" tag path)))
+        (library--do "INSERT INTO tags VALUES (?, ?, 0, 1) ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag path))
+      (dolist (tag remove)
+        (library--do "DELETE FROM tags WHERE tag = ? AND path = ? AND found = 0" tag path)
+        (library--do "UPDATE tags SET mine = 0 WHERE tag = ? AND path = ?" tag path)))
     (when-let* ((kept (seq-intersection remove (plist-get (library-item path) :tags))))
       (user-error "%s comes from the item's folder" (string-join kept ", ")))))
 
@@ -524,50 +545,74 @@ Of an item of many files each counts the same."
 
 ;;;; Opening
 
-(defvar library--awaited nil "(JOB . THEN) of the item asked for last, its probe and what to call, or nil.")
-(defvar library--opening nil "Whether the Library itself opens what is visited.")
+(cl-defstruct (library--request (:constructor library--request (id fields then)))
+  "An item asked for: its ID, a link's FIELDS or nil, and THEN, called once."
+  id fields then)
 
-(defvar library--unread nil "The paths a worker is still to read, of items that are to be known if they move.")
+(defvar library--awaited nil "The `library--request' asked for last, until it is done with.")
+(defvar library--opening nil "Whether the Library itself opens what is visited.")
+(defvar library--unread nil "What a worker is still to read, of `library--reads'.")
 (defvar library--reading nil "The worker's job that reads some now, or nil.")
 
-(defun library--identify (path)
-  "Have a worker learn what is at PATH, so that its item is known if it moves.
-One worker reads all that wait, then those that came meanwhile."
-  (when (file-name-absolute-p path) (cl-pushnew path library--unread :test #'equal))
+(defun library--read (id path)
+  "Note that what is at PATH, where the item ID is, is read now."
+  (puthash id (cons id path) library--reads))
+
+(defun library--identified (read digest)
+  "Note that what READ, of `library--read', found is DIGEST, nil if it failed.
+Not when it was asked again since, or the item is elsewhere now: then READ
+tells of another file."
+  (pcase-let ((`(,id . ,path) read))
+    (when (eq read (gethash id library--reads))
+      (remhash id library--reads)
+      (when digest (library--do "UPDATE items SET digest = ?, sought = NULL WHERE id = ? AND path = ?" digest id path)))))
+
+(defun library--identify (id path)
+  "Have a worker learn what is at PATH, so that the item ID is known if it moves."
+  (when (file-name-absolute-p path)
+    (push (library--read id path) library--unread)
+    (library--read-next)))
+
+(defun library--read-next ()
+  "Have one worker read all that wait, unless one does."
   (when (and library--unread (not library--reading))
-    (setq library--reading (isolate-spawn 'library-scan-identify-all library--unread (library--extensions) :require '(library-scan))
-          library--unread nil)
-    (isolate-on-done library--reading #'library--read)))
+    (let ((reads library--unread))
+      (setq library--unread nil
+            library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) :require '(library-scan)))
+      (isolate-on-done library--reading (lambda (job) (library--read-done job reads))))))
 
-(defun library--read (job)
-  "Note what JOB read, and read what waits."
+(defun library--read-done (job reads)
+  "Note what JOB found of READS, and read what waits."
   (setq library--reading nil)
-  (with-demoted-errors "Library: %S"
-    (pcase-dolist (`(,path . ,digest) (isolate-await job)) (library--identified path digest)))
-  (when library--unread (library--identify (car library--unread))))
-
-(defun library--identified (path digest)
-  "Note that the item at PATH is DIGEST."
-  (library--do "UPDATE items SET digest = ? WHERE path = ?" digest path))
+  (let ((digests (with-demoted-errors "Library: %S" (isolate-await job))))
+    (dolist (read reads) (library--identified read (cdr (assoc (cdr read) digests)))))
+  (library--read-next))
 
 (defun library--default-place (path parts)
-  "Where to begin PATH, whose PARTS a worker found if it is a folder."
+  "Where to begin PATH, whose PARTS a worker found if it is a folder to play."
   (cond ((string-match-p "\\`https?://" path) `((location . ,path) (handler . romacs-browser-bookmark-jump)))
         (parts `((filename . ,(concat path (car parts))) (handler . romacs-media-bookmark-jump)))
+        ;; A folder with nothing to play is shown as one.
         (t `((filename . ,path)))))
 
-(defun library--show (id path place probe fields)
-  "Show the item ID at PATH, at PLACE or from its start; its buffer.
-PROBE is what a worker found, (DIGEST . PARTS), or nil.  FIELDS, a link's,
-name another place."
-  (let* ((parts (cdr probe)) (place (or place (library--default-place path parts))))
+(defun library--place-in (path place parts)
+  "PLACE, where the item at PATH was left, as one there is among its PARTS."
+  (let ((place (or (and (or parts (not (directory-name-p path))) place) (library--default-place path parts))))
     (when parts
       (push (cons 'parts (mapcar (lambda (part) (concat path part)) parts)) place)
       ;; The part it was left in is gone.
       (unless (member (alist-get 'filename place) (alist-get 'parts place))
         (setf (alist-get 'filename place) (cadr (assq 'parts place)) (alist-get 'time place) 0)))
-    (when probe (library--identified path (car probe)))
-    (library--jump path (if (and fields (alist-get 'handler place)) (library--with-fields place fields path) place))
+    place))
+
+(defun library--show (item parts fields)
+  "Show ITEM where it was left or from its start; its buffer.
+PARTS are what a worker found in it to play.  FIELDS, a link's, name another
+place."
+  (pcase-let* (((map :id :path :place) item) (place (library--place-in path place parts))
+               ;; Before anything is shown, for a link to a part that is not there.
+               (linked (and fields (library--with-fields place fields path))))
+    (library--jump path (if (alist-get 'handler place) (or linked place) place))
     ;; Only the viewer can say how one never left anywhere goes to a place.
     (when (and fields (null (alist-get 'handler place)))
       (library--jump path (library--with-fields (append (library-scan-swap (library--place path) library-scan-mark path) place) fields path)))
@@ -578,20 +623,18 @@ name another place."
   "Show the item at PATH at PLACE."
   (let ((library--opening t)) (bookmark-jump (cons path place) #'pop-to-buffer-same-window)))
 
-(defun library--opened (then &rest arguments)
-  "Show an item as `library--show' does with ARGUMENTS and tell THEN."
-  (pcase-let ((`(,buffer . ,error) (condition-case err (cons (apply #'library--show arguments) nil)
-                                     (error (cons nil (error-message-string err))))))
-    (when error (message "Cannot open %s: %s" (cadr arguments) error))
-    (when then (funcall then buffer error))))
+(defun library--done-with (request buffer error)
+  "Tell REQUEST that BUFFER shows its item, or nil and why not, ERROR."
+  (when (eq request library--awaited) (setq library--awaited nil))
+  (when-let* ((then (library--request-then request)))
+    (setf (library--request-then request) nil)
+    (funcall then buffer error)))
 
 (defun library-open-cancel (&optional then)
   "Have the item asked for and not yet shown not be shown.
 Of the one opened with THEN alone, unless nil.  Its THEN is called."
-  (pcase-let ((`(,job . ,told) library--awaited))
-    (when (and job (or (null then) (eq then told)))
-      (setq library--awaited nil)
-      (when told (funcall told nil "Cancelled")))))
+  (when-let* ((request library--awaited) ((or (null then) (eq then (library--request-then request)))))
+    (library--done-with request nil "Cancelled")))
 
 ;;;###autoload
 (defun library-open (id-or-path &optional fields then)
@@ -599,25 +642,48 @@ Of the one opened with THEN alone, unless nil.  Its THEN is called."
 A worker reads it first, so a disk that sleeps or is gone keeps nothing
 waiting, and this returns at once.  THEN, if a function, is called once,
 with the buffer that shows it, or nil and why not, a string."
-  (pcase-let* ((id (library--id id-or-path)) ((map :path :title :place) (library-item id)))
-    (library-open-cancel)
-    (if (not (file-name-absolute-p path)) (library--opened then id path place nil fields)
-      (message "Opening %s..." title)
-      (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) :require '(library-scan))))
-        (setq library--awaited (cons job then))
-        (isolate-on-done job (lambda (job) (library--probed job id path place fields)))))
+  (let ((last library--awaited) (request (library--request (library--id id-or-path) fields then)))
+    ;; The last is told when this one is in its place: it may open another.
+    (setq library--awaited request)
+    (when last (library--done-with last nil "Cancelled"))
+    (library--probe request)
     nil))
 
-(defun library--probed (job id path place fields)
-  "Show the item ID, which JOB probed, if it is still the one asked for.
-PATH, PLACE and FIELDS are as `library--show' takes them."
-  (when (eq job (car library--awaited))
-    (let ((then (cdr library--awaited)))
-      (setq library--awaited nil)
-      (pcase (condition-case err (list (isolate-await job)) (error (error-message-string err)))
-        (`(,probe) (library--opened then id path place probe fields))
-        (reason (message "Cannot open %s: %s" path reason)
-                (when then (funcall then nil reason)))))))
+(defun library--probe (request)
+  "Read what REQUEST asks for where it is now, then show it."
+  (when (eq request library--awaited)
+    (pcase-let (((map :id :path :title) (library-item (library--request-id request))))
+      (cond ((null path) (library--done-with request nil "The Library has it no more"))
+            ((not (file-name-absolute-p path)) (library--deliver request nil))
+            (t (message "Opening %s..." title)
+               (let ((read (library--read id path)))
+                 (condition-case err
+                     (isolate-on-done (isolate-spawn 'library-scan-probe path (library--extensions) :require '(library-scan))
+                                      (lambda (job) (library--probed request read job)))
+                   (error (library--identified read nil)
+                          (library--done-with request nil (error-message-string err))))))))))
+
+(defun library--probed (request read job)
+  "Show what REQUEST asks for if JOB, its READ, tells of where it is now."
+  (let ((probe (condition-case err (isolate-await job) ((error quit) (error-message-string err))))
+        (current (eq request library--awaited)))
+    (library--identified read (car-safe probe))
+    (cond ((not current))
+          ;; It moved meanwhile, and something else may be there.
+          ((not (equal (cdr read) (plist-get (library-item (car read)) :path))) (library--probe request))
+          ((stringp probe) (message "Cannot open %s: %s" (cdr read) probe) (library--done-with request nil probe))
+          (t (library--deliver request (cdr probe))))))
+
+(defun library--deliver (request parts)
+  "Show what REQUEST asks for, with PARTS to play, and tell it."
+  (let ((item (library-item (library--request-id request))))
+    ;; What it runs may wait, and another be asked for.
+    (setq library--awaited nil)
+    (pcase-let ((`(,buffer . ,error)
+                 (condition-case err (cons (library--show item parts (library--request-fields request)) nil)
+                   ((error quit) (cons nil (error-message-string err))))))
+      (when error (message "Cannot open %s: %s" (plist-get item :path) error))
+      (library--done-with request buffer error))))
 
 ;;;; Files opened from elsewhere
 
@@ -649,7 +715,7 @@ PATH, PLACE and FIELDS are as `library--show' takes them."
         ;; Of a folder it may be another part that was left.
         (when (equal (alist-get 'filename place) buffer-file-name)
           (save-window-excursion (save-current-buffer (bookmark-handle-bookmark (cons path place)))))
-        (library--identify path)
+        (library--identify id path)
         (library--track id path)))))
 
 ;;;###autoload
@@ -684,13 +750,14 @@ For the hook of a mode whose files are items however they are opened."
   (setq place (seq-remove (lambda (cell) (memq (car cell) '(front-context-string rear-context-string))) place))
   (dolist (field (split-string fields "&" t) place)
     (when (string-match "\\`\\([a-z-]+\\)=\\(.*\\)" field)
-      (let* ((name (intern (match-string 1 field))) (text (url-unhex-string (match-string 2 field) t))
+      (let* ((name (intern (match-string 1 field))) (text (decode-coding-string (url-unhex-string (match-string 2 field) t) 'utf-8))
              (value (cond ((string-match-p "\\`-?[0-9.]+\\'" text) (string-to-number text))
                           ((string-prefix-p "./" text) (concat path (substring text 2)))
                           (t text))))
-        ;; A note names a place in the item: nothing to run, and no other file.
-        (unless (or (memq name library--unlinked) (eq name 'location)
-                    (and (eq name 'filename) (not (member value (alist-get 'parts place)))))
+        (when (and (eq name 'filename) (not (member value (alist-get 'parts place))))
+          (user-error "It has no part %s" (file-name-nondirectory value)))
+        ;; A note names a place in the item, and nothing to run.
+        (unless (or (memq name library--unlinked) (eq name 'location))
           (setf (alist-get name place) value))))))
 
 (defun library-link (&optional id-or-path whole)
