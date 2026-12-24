@@ -26,7 +26,7 @@ class StageUsage(unittest.TestCase):
 
     def wait_for(self, text):
         deadline = time.monotonic() + 20
-        while text not in self.path.read_text():
+        while not self.path.exists() or text not in self.path.read_text():
             self.assertLess(time.monotonic(), deadline, 'no sample was recorded')
             time.sleep(0.01)
 
@@ -48,11 +48,26 @@ class StageUsage(unittest.TestCase):
         self.assertIn('4s CPU, peak 2.0 GiB anonymous, 3.0 GiB total', reported[0])
 
     def test_figures_a_cgroup_does_not_give_are_null(self):
-        with stage_usage.Stages(self.path, lambda line: None, self.root / 'absent')('build'):
-            pass
-        build, = json.loads(self.path.read_text())
-        self.assertEqual([build[name] for name in ('cpu_seconds', 'peak_anon_bytes', 'peak_total_bytes')], [None] * 3)
-        self.assertTrue(build['ended'])
+        self.use('', 'x', 'max')
+        for cgroup in (self.root / 'absent', self.root):
+            with self.subTest(cgroup=cgroup):
+                with stage_usage.Stages(self.path, lambda line: None, cgroup)('build'):
+                    pass
+                build, = json.loads(self.path.read_text())
+                self.assertEqual([build[name] for name in ('cpu_seconds', 'peak_anon_bytes', 'peak_total_bytes')],
+                                 [None] * 3)
+                self.assertTrue(build['ended'])
+
+    def test_failed_writes_leave_the_stage_its_own_exception(self):
+        directory = self.root / 'run'
+        self.path = directory / 'stages.json'
+        stages = stage_usage.Stages(self.path, lambda line: None, self.root)
+        with mock.patch.object(stage_usage, 'INTERVAL', 0.01), \
+             self.assertRaisesRegex(KeyError, 'from the stage'), stages('build'):
+            directory.mkdir()  # The first write failed; a later sample succeeds.
+            self.wait_for('"ended": false')
+            directory.rename(self.root / 'gone')  # The last one fails too.
+            raise KeyError('from the stage')
 
     def test_a_run_killed_in_a_stage_leaves_its_figures(self):
         self.use(0, 1, 2)

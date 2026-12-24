@@ -740,9 +740,29 @@ class GateArguments(unittest.TestCase):
         run_dir = self.root / 'run'
         run_dir.mkdir()
         with mock.patch.object(gate, 'start_sccache', lambda: os.kill(os.getpid(), gate.signal.SIGHUP)), \
-             mock.patch.object(gate, 'spawn') as spawn:
+             mock.patch.object(gate, 'spawn') as spawn, contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(gate.launch(run_dir, 'g', self.launch_args(), ['--inner', 'build']), 143)
         spawn.assert_not_called()
+        self.assertIn('gate: RED (incomplete: cancelled, exit 143)', output.getvalue())
+
+    def test_a_cancel_during_the_spawn_stops_the_job_and_is_never_green(self):
+        ready, finished_anyway = self.root / 'ready', self.root / 'finished'
+        run_dir = self.root / 'run'
+        run_dir.mkdir()
+        script = ('import pathlib, signal, sys, time\n'
+                  'signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))\n'
+                  f'pathlib.Path({str(ready)!r}).touch()\n'
+                  f'time.sleep(5)\npathlib.Path({str(finished_anyway)!r}).touch()\n')
+
+        def spawn(command, environment):
+            job = subprocess.Popen([gate.sys.executable, '-c', script], start_new_session=True)
+            while not ready.exists():
+                time.sleep(0.01)
+            os.kill(os.getpid(), gate.signal.SIGTERM)
+            return job
+        with mock.patch.object(gate, 'spawn', spawn), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.launch(run_dir, 'g', self.launch_args(), ['--inner', 'build']), 143)
+        self.assertFalse(finished_anyway.exists(), 'the cancel never reached the job')
 
     def test_a_job_killed_by_a_signal_is_128_plus_it(self):
         run_dir = self.root / 'run'
@@ -752,7 +772,7 @@ class GateArguments(unittest.TestCase):
                  [gate.sys.executable, '-c', script], start_new_session=True)):
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(gate.launch(run_dir, 'g', self.launch_args(), ['--inner', 'build']), 143)
-        self.assertIn('gate: RED (incomplete: the job was stopped, exit 143', output.getvalue())
+        self.assertIn('gate: RED (incomplete: the job was stopped by signal 15, possibly out of memory (--mem 20G), exit 143', output.getvalue())
 
     def test_the_memory_cap_reaches_the_job_s_scope(self):
         cap = lambda cmd: next(w for w in cmd if w.startswith('MemoryMax='))

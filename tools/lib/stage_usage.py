@@ -7,7 +7,9 @@
 The file lists for each stage its wall and CPU seconds and its peak anonymous
 and total memory in bytes, sampled once a second. It is rewritten with each
 sample, so a run killed in a stage leaves the figures up to then, with
-`ended` false. A figure the cgroup does not give is null.
+`ended` false. A figure the cgroup does not give is null. Nothing that fails
+here stops a stage or replaces its result: a sample that cannot be kept is
+skipped.
 """
 import contextlib
 import json
@@ -28,7 +30,7 @@ def cgroup_path(text, root=CGROUPS):
 
 def counter(text, name):
     """The value of NAME in a flat keyed cgroup file's TEXT, or None."""
-    return next((int(line.split()[1]) for line in text.splitlines() if line.startswith(name + ' ')), None)
+    return next((attempt(int, line[len(name):]) for line in text.splitlines() if line.startswith(name + ' ')), None)
 
 
 def peak(old, new):
@@ -53,19 +55,23 @@ def summary(record):
 
 
 def read(path):
+    return attempt(path.read_text) or ''
+
+
+def attempt(action, *args):
+    """ACTION's result, or None if it failed: no measurement may fail a run."""
     try:
-        return path.read_text()
-    except OSError:
-        return ''
+        return action(*args)
+    except Exception:
+        return None
 
 
 def sample(cgroup):
     """The time and the use of CGROUP now, None for what it does not give."""
     def text(name):
         return read(cgroup / name) if cgroup else ''
-    total = text('memory.current').strip()
     return {'wall': time.monotonic(), 'cpu': counter(text('cpu.stat'), 'usage_usec'),
-            'anon': counter(text('memory.stat'), 'anon'), 'total': int(total) if total else None}
+            'anon': counter(text('memory.stat'), 'anon'), 'total': attempt(int, text('memory.current'))}
 
 
 class Stages:
@@ -81,14 +87,15 @@ class Stages:
         self.records.append({'stage': name, 'ended': False, 'peak_anon_bytes': None, 'peak_total_bytes': None})
         self._record(start, start)
         sampler = threading.Thread(target=self._follow, args=(start, stop), daemon=True)
-        sampler.start()
+        attempt(sampler.start)
         try:
             yield
         finally:
             stop.set()
-            sampler.join()
+            if sampler.is_alive():
+                sampler.join()
             self._record(start, sample(self.cgroup), ended=True)
-            self.report(summary(self.records[-1]))
+            attempt(self.report, summary(self.records[-1]))
 
     def _follow(self, start, stop):
         while not stop.wait(INTERVAL):
@@ -96,6 +103,9 @@ class Stages:
 
     def _record(self, start, now, ended=False):
         self.records[-1] = dict(updated(self.records[-1], start, now), ended=ended)
+        attempt(self._write)
+
+    def _write(self):
         partial = self.path.with_suffix('.tmp')
         partial.write_text(json.dumps(self.records, indent=1) + '\n')
         os.replace(partial, self.path)

@@ -930,11 +930,14 @@ def mirror_files(root):
 def frozen_module(root, name):
     """Load a selector from the submitted tree even if a local copy was imported."""
     import importlib.util
-    sys.dont_write_bytecode = True  # The mirror holds the frozen source alone.
     path = pathlib.Path(root) / 'tools/lib' / f'{name}.py'
     spec = importlib.util.spec_from_file_location(f'romacs_{name}', path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # The mirror holds the frozen source alone.
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
     return module
 
 
@@ -1264,33 +1267,55 @@ def spawn(command, environment):
     return subprocess.Popen(command, env=environment, start_new_session=True)
 
 
+def incomplete_end(code, cancelled, reported, mem):
+    """Why a job that exited CODE is incomplete, or None if the inner gate
+    REPORTED its own verdict."""
+    if cancelled:
+        return 'cancelled'
+    if code == 124:  # timeout's own exit
+        return f'the {DEADLINE_MINUTES}-minute deadline passed'
+    if code > 128:
+        return f'the job was stopped by signal {code - 128}, possibly out of memory (--mem {mem})'
+    return 'the job ended without a verdict' if code > 1 or (code and not reported) else None
+
+
 def launch(run_dir, group, args, inner_argv):
     """Run the job (`job_command') for the inner gate INNER_ARGV on the
-    group's queue lock; its exit.  The job runs in a session of its own,
-    told of every interrupt here (one before it starts: it never starts), so a
-    stop reaches it once, whoever sent it."""
+    group's queue lock; its exit, never 0 after a cancel."""
+    cancels = []
+    code = run_job(job_command(run_dir, args.mem, inner_argv), job_environment(group, args), group, cancels)
+    if cancels:
+        code = code or 128 + cancels[0]
+    reason = incomplete_end(code, bool(cancels), (run_dir / 'receipt.json').exists(), args.mem)
+    if reason:
+        print(f'gate: RED (incomplete: {reason}, exit {code}); logs in {run_dir}', flush=True)
+    return code
+
+
+def run_job(command, environment, group, cancels):
+    """COMMAND's exit, 0 if a cancel came before it started: it never starts.
+    The job runs in a session of its own, told of every interrupt here, each
+    added to CANCELS, so a stop reaches it once, whoever sent it."""
     job, pending = [], []
 
     def forward(number, _frame):
         number = signal.SIGTERM if number == signal.SIGHUP else number
+        cancels.append(number)
         if job:
             job[0].send_signal(number)
         else:
             pending.append(number)
     previous = {number: signal.signal(number, forward) for number in CANCEL}
     try:
-        command = job_command(run_dir, args.mem, inner_argv)
         with group_queue(group):
             start_sccache()
             if pending:
-                return 128 + pending[0]
-            job.append(spawn(command, job_environment(group, args)))
+                return 0
+            job.append(spawn(command, environment))
+            for number in pending:  # those that came during the spawn; later ones go straight to the job
+                job[0].send_signal(number)
             code = job[0].wait()
-            code = code if code >= 0 else 128 - code
-            if code > 2:  # not the inner gate's own exit, which explains itself
-                print(f'gate: RED (incomplete: the job was stopped, exit {code}: out of memory (--mem {args.mem}), '
-                      f'the {DEADLINE_MINUTES}-minute deadline or a cancel); logs in {run_dir}', flush=True)
-            return code
+            return code if code >= 0 else 128 - code
     finally:
         if job and job[0].poll() is None:  # this side went wrong: the job goes too
             job[0].terminate()
