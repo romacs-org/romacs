@@ -63,6 +63,9 @@
 (defconst romacs-agent-board--doing-columns 14
   "The most columns what a thread does takes: its title and time come first.")
 
+(defconst romacs-agent-board--doing-most 32
+  "The most it takes beside a note that leaves room.")
+
 (defconst romacs-agent-board--time-columns 4 "The columns of a thread's time.")
 
 (defun romacs-agent-board--age (time now)
@@ -346,9 +349,12 @@ while ROW works."
   "The second line of ROW, WIDTH columns wide: what it is about, and what
 it does at the right, where a tool that comes and goes moves nothing."
   (let* ((doing (romacs-agent-board-doing row))
-         (most (min romacs-agent-board--doing-columns (/ width 3)))
+         (whole (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)))
+         ;; A name may take what a short note leaves free, but no more than that.
+         (most (max (min romacs-agent-board--doing-columns (/ width 3))
+                    (min romacs-agent-board--doing-most (- whole 2 (string-width (romacs-agent-board--note row whole))))))
          (columns (cond ((eq (plist-get row :key) 'working) most) (doing (min most (string-width doing))) (t 0)))
-         (room (- (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)) columns (if (zerop columns) 0 2))))
+         (room (- whole columns (if (zerop columns) 0 2))))
     (romacs-agent-board--align-right
      (concat romacs-agent-board--indent (romacs-agent-board--note row room))
      (romacs-agent-board--cell #'romacs-agent-board-doing row columns) width t)))

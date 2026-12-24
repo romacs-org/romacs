@@ -11,7 +11,6 @@
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
 ;;   `romacs-ui-row-box'  a row of a list, or a section's heading
-;;   `romacs-ui-rule-line' a rule as wide as those rows' boxes
 ;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
 ;;                       and `romacs-ui-box-shown-code' in a view
 ;;
@@ -162,14 +161,9 @@ A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
 the next row's; the box of a plain row takes the whole of its last line,
 for letters that go below it.  A row SPACED starts
 with a blank line, which its box leaves out."
-  (let ((above (cond (spaced (- 1 (default-line-height))) (t -1)))
+  (let ((above (cond (spaced (- -1 (default-line-height))) (t -1)))
         (below (if card -7 0)))
     `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
-
-(defun romacs-ui-rule-line (face)
-  "A line of its own with a hairline in FACE halfway down, as wide as the
-boxes of the rows under it: `romacs-ui-rule' ends a column before them."
-  (romacs-ui-block " \n" :rule face :radius 0 :bleed `(0 . (0 . ,(- (/ (default-line-height) 2))))))
 
 ;;;; Code, in a buffer
 

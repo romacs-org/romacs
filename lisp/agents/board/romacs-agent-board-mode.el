@@ -411,7 +411,7 @@ or to the heading of a folded one."
         romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
   (romacs-agent-board--show-view t)
   (goto-char (point-min))
-  (unless (romacs-list-row) (romacs-list-next 1))
+  (romacs-agent-board--goto-stop (plist-get (romacs-list-row) :id))
   (dolist (win (romacs-list-windows (current-buffer)))
     (set-window-start win (point-min) t))
   (romacs-list-highlight))
@@ -594,10 +594,8 @@ it, and what the thread runs on."
               romacs-list-selection-box #'romacs-agent-board--selected-box
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
-              romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-board--empty
               romacs-list-empty-mark 'romacs-agent-board-mark
-              romacs-list-banner 'rule
               romacs-list-stop-function #'romacs-agent-board--stop-p
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)

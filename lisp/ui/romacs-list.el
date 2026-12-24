@@ -122,8 +122,7 @@ it in a multi-line list, or nil for `hl-line-face' across its lines.")
 
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner: the chat's working thread
-\(romacs-working.el), moving while the list has something live, or a still
-line when `rule'.")
+\(romacs-working.el), moving while the list has something live.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -326,18 +325,15 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
   (cons 'romacs-list (current-buffer)))
 
 (defun romacs-list--banner-work (rows)
-  "The banner's work for ROWS: running while they have something live, or
-`rule' for one that is a line whatever goes on."
-  (cond ((eq romacs-list-banner 'rule) 'rule) ((funcall romacs-list-live-function rows) 'running) (t 'idle)))
+  "The banner's work for ROWS: running while they have something live."
+  (if (funcall romacs-list-live-function rows) 'running 'idle))
 
 (defun romacs-list--banner (work width)
   "Return the banner's line for WORK, WIDTH columns of it: a rule when idle."
   (require 'romacs-working)
-  (pcase work
-    ('rule (require 'romacs-ui-card)
-           (romacs-ui-rule-line romacs-list-rule-face))
-    ('idle (concat (romacs-ui-rule :width width :face romacs-list-rule-face) "\n"))
-    (_ (concat (romacs-working-still width work) "\n"))))
+  (concat (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
+            (romacs-working-still width work))
+          "\n"))
 
 ;;; Drawing
 
@@ -424,7 +420,7 @@ wanted now, defer the current row instead of rewriting its followers."
           (t (romacs-list--insert-empty)))
     (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
     (unless keep-banner
-      (if (memq work '(nil rule)) (romacs-list--stop-banner)
+      (if (null work) (romacs-list--stop-banner)
         (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)))
     (setq romacs-list--drawn-work work)))
 

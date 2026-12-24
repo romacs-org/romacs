@@ -82,6 +82,21 @@ WIDTH columns wide."
           (should (if (= step 1) (> (window-start) (point-min))
                     (<= (window-start) (car (romacs-list-row-bounds (romacs-list--find '(section . needs))))))))))))
 
+;; Defect: a window too short for a heading and its first thread cut that thread.
+(ert-deftest romacs-agent-board-gallery-shows-the-entry-in-the-shortest-window ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw 55)
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (at &rest _) (<= (count-lines (window-start) at) 3))))
+        (goto-char (point-min))
+        (dotimes (_ (length (romacs-list-shown-rows)))
+          (romacs-list-next)
+          (romacs-list-show-whole)
+          (should (<= (window-start) (point)))
+          (should (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds))))))))))
+
 ;; Defect: shown again by RET, not TAB, a project at the bottom had its
 ;; first thread cut.
 (ert-deftest romacs-agent-board-gallery-ret-unfolds-in-sight ()

@@ -44,7 +44,10 @@ next shows either way."
       (while (and (< start top) (not (pos-visible-in-window-p (1- end))))
         (setq start (min top (cdr (or (romacs-list-row-bounds start)
                                       (cons nil (save-excursion (goto-char start) (forward-line 1) (point)))))))
-        (set-window-start nil start t)))))
+        (set-window-start nil start t))
+      ;; Too short for its heading too: the row itself comes first.
+      (unless (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds))))
+        (set-window-start nil (car (romacs-list-row-bounds)) t)))))
 
 (provide 'romacs-list-whole)
 ;;; romacs-list-whole.el ends here
