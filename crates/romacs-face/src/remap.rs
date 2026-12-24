@@ -2,9 +2,8 @@
 //!
 //! GNU applies remapping inside its recursive merge, cutting loops with a
 //! linked list of "named merge points" on the C stack. Here a remapping is
-//! a value with its own [`Generation`]; binding to a [`Theme`] produces an
-//! immutable [`View`]. C merge points are replayed iteratively, preserving
-//! transitive remapping barriers.
+//! bound to a [`Theme`] to produce an immutable [`View`]. C merge points
+//! are replayed iteratively, preserving transitive remapping barriers.
 //! Cycles between distinct remapping entries are rejected at binding;
 //! inheritance backreferences use GNU's normal/remap hiding rules.
 
@@ -15,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::attr::{Attribute, Attrs, validate_raw as validate};
 use crate::datum::{BoundedDatum, Datum};
 use crate::spec::{FaceDef, FaceError};
-use crate::theme::{Base, Generation, Theme, resolve_reset};
+use crate::theme::{Base, Theme, resolve_reset};
 
 /// One face reference, as `merge_face_ref` (xfaces.c) accepts them.
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
@@ -172,7 +171,6 @@ impl FaceSource for Theme {
 /// An immutable `face-remapping-alist`.
 #[derive(Debug, romacs_snapshot::Snapshot)]
 pub struct Remap {
-    generation: Generation,
     entries: FxHashMap<Arc<str>, Vec<Layer>>,
     order: Vec<Arc<str>>,
 }
@@ -181,7 +179,6 @@ impl Remap {
     #[must_use]
     pub fn empty() -> Arc<Remap> {
         Arc::new(Remap {
-            generation: Generation::mint(),
             entries: FxHashMap::default(),
             order: Vec::new(),
         })
@@ -210,11 +207,7 @@ impl Remap {
                 layers
             });
         }
-        Ok(Arc::new(Remap {
-            generation: Generation::mint(),
-            entries,
-            order,
-        }))
+        Ok(Arc::new(Remap { entries, order }))
     }
 
     fn normalized(&self, source: &impl FaceSource) -> Result<Arc<Self>, FaceError> {
@@ -225,16 +218,11 @@ impl Remap {
                 .or_insert_with(|| self.entries[name].clone());
         }
         let normalized = Remap {
-            generation: self.generation,
             entries,
             order: self.order.clone(),
         };
         check_remap_cycles(source, &normalized)?;
         Ok(Arc::new(normalized))
-    }
-
-    pub fn generation(&self) -> Generation {
-        self.generation
     }
 
     #[must_use]
@@ -271,7 +259,6 @@ impl Remap {
     /// is REF where MATCHES says the window's PARAMETER is VALUE, else nothing.
     pub fn for_window(&self, matches: &dyn Fn(&str, &Datum) -> bool) -> Arc<Remap> {
         Arc::new(Remap {
-            generation: Generation::mint(),
             entries: self
                 .entries
                 .iter()

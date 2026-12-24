@@ -9,7 +9,7 @@
 //!   exist if the graph has a cycle. There is no recursive merge anywhere a
 //!   cyclic input could reach: Lisp structure is converted to an acyclic,
 //!   depth/size-bounded [`BoundedDatum`] at every data boundary.
-//! * Every theme, remapping and palette carries a [`Generation`] minted at
+//! * Every theme and palette carries a [`Generation`] minted at
 //!   construction. Changing anything yields a new value with a new
 //!   generation, so caches keyed by generation cannot serve
 //!   stale data and need no manually bumped counter.
