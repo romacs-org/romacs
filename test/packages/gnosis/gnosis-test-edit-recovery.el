@@ -215,5 +215,69 @@
               (kill-buffer source))
             (when (buffer-live-p origin) (kill-buffer origin))))))))
 
+(ert-deftest gnosis-edit-recovery-native-retired-review ()
+  (skip-unless (not noninteractive))
+  (dolist (action '(gnosis-review-action--edit gnosis-review-action--view-link))
+    (dolist (transition '(mode file dead nested))
+      (gnosis-test-with-db
+        (let* ((gnosis-nodes-dir gnosis-dir)
+               (file (expand-file-name "retired-source.org" gnosis-dir))
+               origin destination before pending stopped nested-returned
+               (prior-hook (default-value 'post-command-hook))
+               (return
+                (lambda ()
+                  (interactive)
+                  (should (> (recursion-depth) 0))
+                  (setq destination (current-buffer))
+                  (switch-to-buffer origin)
+                  (pcase transition
+                    ((or 'mode 'nested) (text-mode) (gnosis-mode))
+                    ('file
+                     (set-visited-file-name (expand-file-name "foreign.org" gnosis-dir) t)
+                     (set-visited-file-name nil t))
+                    ('dead (kill-buffer origin)))
+                  (when (buffer-live-p origin)
+                    (let ((inhibit-read-only t))
+                      (erase-buffer) (insert "Successor review text")))
+                  (when (eq transition 'nested)
+                    (let ((unread-command-events (listify-key-sequence (kbd "C-M-c"))))
+                      (recursive-edit)
+                      (setq nested-returned t)))))
+               (bind-return (lambda () (local-set-key (kbd "<f12>") return))))
+          (with-temp-file file
+            (insert ":PROPERTIES:\n:ID: retired-source\n:END:\n#+title: Retired source\n\nText.\n"))
+          (gnosis-nodes-update-file file)
+          (gnosis-add-thema-fields "basic" "Question" nil '("old")
+                                   "[[id:retired-source][Source]]" nil 0
+                                   '("retired-source") nil 222)
+          (setq origin (gnosis-review--setup-buffer '(222) 'practice))
+          (unwind-protect
+              (progn
+                (switch-to-buffer origin)
+                (gnosis-test-content--state 'practice)
+                (setq pending (cdr (gnosis-test-content--answer "basic"))
+                      before (gnosis-test-content--evidence))
+                (let ((gnosis-edit-mode-hook (list bind-return))
+                      (gnosis-link-view-mode-hook (list bind-return))
+                      (unread-command-events (listify-key-sequence (kbd "<f12> C-g"))))
+                  (condition-case nil (funcall action t 222 pending)
+                    ((error quit) (setq stopped t))))
+                (should stopped)
+                (should destination)
+                (should (eq nested-returned (eq transition 'nested)))
+                (should (equal prior-hook (default-value 'post-command-hook)))
+                (should (equal before (gnosis-test-content--evidence)))
+                (should (= (recursion-depth) 0))
+                (when (buffer-live-p origin)
+                  (with-current-buffer origin
+                    (should (equal (buffer-string) "Successor review text")))))
+            (keymap-popup-dismiss)
+            (when (buffer-live-p destination)
+              (with-current-buffer destination (set-buffer-modified-p nil))
+              (kill-buffer destination))
+            (when (buffer-live-p origin)
+              (with-current-buffer origin (set-buffer-modified-p nil))
+              (kill-buffer origin))))))))
+
 (provide 'gnosis-test-edit-recovery)
 ;;; gnosis-test-edit-recovery.el ends here

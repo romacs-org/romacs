@@ -111,6 +111,14 @@
           (org-open-at-point)))
       (should (equal opened (list (list id 5)))))))
 
+(ert-deftest gnosis-test-cite-open-reports-unknown-source ()
+  "Following a citation of an unknown source signals before navigating."
+  (gnosis-test-cite--with-vault
+    (let (opened)
+      (gnosis-test-cite--recording-open opened
+        (should-error (gnosis-library-cite-open "gone::3") :type 'gnosis-library-cite-error))
+      (should-not opened))))
+
 (ert-deftest gnosis-test-cite-open-validates-around-navigation ()
   "VALIDATE runs before and after opening the cited page."
   (gnosis-test-cite--with-vault
@@ -135,6 +143,20 @@
                   ((symbol-function 'read-number) (lambda (&rest _) 9)))
           (call-interactively #'gnosis-library-cite-insert))
         (should (equal (buffer-string) (gnosis-library-citation id 9)))))))
+
+;;; Refusals
+
+(ert-deftest gnosis-test-cite-read-refuses-empty-selection ()
+  "Empty input at the source prompt refuses before asking for a page."
+  (gnosis-test-cite--with-vault
+    (gnosis-test-cite--source)
+    (with-temp-buffer
+      (org-mode)
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) ""))
+                ((symbol-function 'read-number)
+                 (lambda (&rest _) (error "Page asked after an empty selection"))))
+        (should-error (call-interactively #'gnosis-library-cite-insert) :type 'user-error))
+      (should (equal (buffer-string) "")))))
 
 ;;; Inbox approval
 

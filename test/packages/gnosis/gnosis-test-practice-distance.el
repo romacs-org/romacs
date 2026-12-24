@@ -83,5 +83,12 @@
                        (gnosis-review-state-remaining
                         (gnosis-review--advance state 101 nil t "cap" nil 1))))))))
 
+(ert-deftest gnosis-distance-option-default-and-custom-validation ()
+  (should (= 10 (eval (car (get 'gnosis-practice-retry-distance 'standard-value)) t)))
+  (dolist (value '(0 -1 nil 1.5 "10"))
+    (should-error (funcall (get 'gnosis-practice-retry-distance 'custom-set)
+                          'gnosis-practice-retry-distance value)
+                  :type 'user-error)))
+
 (provide 'gnosis-test-practice-distance)
 ;;; gnosis-test-practice-distance.el ends here
