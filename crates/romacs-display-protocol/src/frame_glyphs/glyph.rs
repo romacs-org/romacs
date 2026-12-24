@@ -201,6 +201,11 @@ pub enum FrameGlyph {
         /// The rule a `(space ... :rule STYLE)` draws along its middle.
         #[serde(default)]
         rule: Option<super::RuleStyle>,
+        /// Whether BG is a mark's colour (a missing glyph's outline, an
+        /// image's relief), painted whatever it stands on, and not the
+        /// background of a cell.
+        #[serde(default)]
+        ink: bool,
     },
 
     /// Image glyph

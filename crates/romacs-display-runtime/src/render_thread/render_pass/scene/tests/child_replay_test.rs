@@ -5,9 +5,11 @@ use super::*;
 use romacs_display_protocol::{PresentationId, call_count};
 use romacs_renderer_wgpu::cost;
 
-/// The child frame, laid out as IDENTITY, sent with PRESENTATION.
+/// The child frame, laid out as IDENTITY, sent with PRESENTATION: its one
+/// cell in another colour than the frame's, which would leave it unpainted.
 fn sent(identity: u64, presentation: u64) -> FrameGlyphBuffer {
     let mut child = picture(43, 42, 64.0);
+    child.background = Color::BLACK;
     (child.layout_identity, child.presentation_id) = (identity, PresentationId::new(presentation));
     crate::render_thread::place_frame(&mut child, DisplayFrameId::new(43), DisplayFrameId::new(42), 8.0, 8.0, 1, 0.0, Color::BLACK, 1.0);
     child

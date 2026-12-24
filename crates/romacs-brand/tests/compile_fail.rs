@@ -3,13 +3,14 @@
 //! one rule (a heap value out of a leaf or past its request, the engine after
 //! its dispatch, a permission into a leaf or across VMs) and its `.stderr` pins
 //! WHICH error rejects it, so an unrelated failure (a typo, a missing import)
-//! cannot pass for the property. `rooting/pass/` is the positive control.
-//!
-//! This crate depends on nothing, so these build in seconds on every lane.
+//! cannot pass for the property. `rooting/pass/` is the positive control, a
+//! module of this test.
+#[path = "rooting/pass/orchestrate.rs"]
+mod orchestrate;
+#[path = "../../romacs-compile-fail/tests/support/refuses.rs"]
+mod refuses;
 
 #[test]
 fn the_compiler_enforces_the_rules() {
-    let t = trybuild::TestCases::new();
-    t.pass("tests/rooting/pass/*.rs");
-    t.compile_fail("tests/rooting/fail/*.rs");
+    refuses::refuses(&["tests/rooting/fail"]);
 }

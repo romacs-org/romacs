@@ -4,7 +4,7 @@ use super::{Fault, SearchResult, chunked, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
 use crate::line_events::Registers;
 use romacs_store::Cursor;
-use romacs_regex::{self as regex, Answer, CompiledPattern, Quit, Stop, SyntaxLookup};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Facts, Quit, Stop};
 
 #[derive(Clone, Copy)]
 pub(super) enum Subject {
@@ -70,10 +70,10 @@ pub(super) fn place_registers(registers: &mut Registers, mut at: impl FnMut(usiz
 
 /// GNU `at_dot` compares text pointers. A standalone string can never
 /// contain the buffer's point. GROUPS, if given, get those of the match.
-pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize,
+pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, facts: Option<&Facts<'_>>, bytes: &[u8], from: usize,
                    groups: Option<&mut Registers>) -> Answer {
     let mut search = regex::Search::default();
-    let found = search.find(pattern, whole(bytes, syntax, quit), from, bytes.len())?;
+    let found = search.find(pattern, whole(bytes, facts, quit), from, bytes.len())?;
     if let (Some(_), Some(groups)) = (found, groups) {
         groups.clear();
         groups.extend(search.groups());
@@ -82,14 +82,14 @@ pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn Synta
 }
 
 /// All of a string's BYTES.
-pub(super) fn whole<'a>(bytes: &'a [u8], syntax: &'a dyn SyntaxLookup, quit: Quit<'a>) -> regex::Window<'a> {
-    regex::Window { text: bytes, stop: bytes.len(), more: false, syntax, point: usize::MAX, quit }
+pub(super) fn whole<'a>(bytes: &'a [u8], facts: Option<&'a Facts<'a>>, quit: Quit<'a>) -> regex::Window<'a> {
+    regex::Window { text: bytes, stop: bytes.len(), more: false, base: 0, facts, mark: usize::MAX, quit }
 }
 
 /// The character of VIEW where a match starts, and with SAVE its registers.
-pub(super) fn string_match(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, view: StrView<'_>,
+pub(super) fn string_match(quit: Quit<'_>, pattern: &CompiledPattern, facts: Option<&Facts<'_>>, view: StrView<'_>,
                            origin: (usize, usize), mut save: Option<&mut Registers>) -> Result<Option<usize>, Stop> {
-    let Some(found) = find(quit, pattern, syntax, view.bytes, origin.0, save.as_deref_mut())? else { return Ok(None) };
+    let Some(found) = find(quit, pattern, facts, view.bytes, origin.0, save.as_deref_mut())? else { return Ok(None) };
     let mut position = string_positions(view, origin);
     if let Some(registers) = save && view.multibyte && view.chars != view.bytes.len() {
         place_registers(registers, &mut position);

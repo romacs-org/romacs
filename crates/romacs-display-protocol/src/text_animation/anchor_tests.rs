@@ -21,7 +21,7 @@ fn text(count: u16, byte: u32, x: f32, width: f32) -> Vec<RowGlyph> {
 
 fn place(frame: &mut FrameGlyphBuffer, (window, role): (i64, GlyphRowRole), origin: (f32, f32), glyphs: Vec<RowGlyph>) {
     let extras = vec![
-        RowExtra::Stretch { bg: Color::BLACK, tree: None, rule: None },
+        RowExtra::Stretch { bg: Color::BLACK, tree: None, rule: None, ink: false },
         RowExtra::Shaped(ShapedSpan { base: 'x', glyphs: std::sync::Arc::default() }),
     ];
     frame.rows.place(PlacedRow {

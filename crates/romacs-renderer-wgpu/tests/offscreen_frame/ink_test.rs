@@ -65,6 +65,30 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
     assert_eq!(overhang_seen(&read_back(&h)), (false, true, true, false), "child frame content");
 }
 
+/// xterm.c: characters of two sizes on one baseline are one underlined
+/// run, which keeps the line of its first.
+#[test]
+fn an_underline_runs_straight_under_characters_of_two_sizes() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    frame.background = Color::BLACK;
+    for (id, size, offset) in [(31, 24.0, 6), (32, 10.0, 2)] {
+        frame.set_face_with_font(FaceId::new(id), Color::BLACK, Some(Color::BLACK), "monospace", 400, false, size, 1, Some(Color::GREEN), 0, None, 0, None);
+        let face = frame.faces.get_mut(&FaceId::new(id)).unwrap();
+        face.underline_placement = romacs_display_protocol::face::UnderlinePosition::FontMetric { offset_from_baseline: offset };
+    }
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let row = frame_b.slot_row(10.0);
+    // Both on the baseline at 34.
+    frame_b.add_char('M', (16.0, 10.0, row), (16.0, 34.0, 24.0), FaceId::new(31), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('M', (32.0, 24.0, row), (16.0, 14.0, 10.0), FaceId::new(32), romacs_display_protocol::BoxVerticalEdges::Both);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
+    let pixels = read_back(&h);
+    let line = |x| (0..H).find(|&y| green(px(&pixels, x, y)));
+    assert_eq!([line(20), line(40)], [Some(40); 2]);
+}
+
 /// Paint the whole target COLOR.
 fn clear(h: &mut Harness, color: Color) {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
@@ -384,4 +408,95 @@ fn a_rounded_layers_content_leaves_its_hairline_whole_at_a_scale_of_two() {
             assert_eq!(px(&filled, at.0, at.1), px(&bare, at.0, at.1), "content over the hairline at {x}, {y}");
         }
     }
+}
+
+/// The pixels of two lines of text in INK on PAPER, sRGB pixels both.
+fn words(h: &mut Harness, ink: u32, paper: u32) -> Vec<u8> {
+    let (ink, paper) = (Color::from_pixel(ink), Color::from_pixel(paper));
+    let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    frame.background = paper;
+    let face = FaceId::new(33);
+    frame.set_face_with_font(face, ink, Some(paper), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    for (y, line) in [(4.0, "gW&s%"), (34.0, "ax/@k")] {
+        for (col, ch) in line.chars().enumerate() {
+            // Apart, so that no pixel holds the ink of two.
+            builder.add_char(ch, (4.0 + 18.0 * px::count(col), y, builder.slot_row(y)), (10.0, 18.0, 14.0), face, romacs_display_protocol::BoxVerticalEdges::Both);
+        }
+    }
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+    super::row_cache_test::whole(h, &frame, 1.0, false)
+}
+
+/// Defect: text blended in linear light, too thin or too bold, or a channel
+/// its two colours share tinted. Each channel is mixed in sRGB by its own
+/// share of the mask, which white text on black shows as it is.
+#[test]
+fn text_at_rest_is_its_two_colours_mixed_as_gnu_mixes_them() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mask = words(&mut h, 0x00ff_ffff, 0);
+    let partly = mask.chunks_exact(4).filter(|p| p[..3].iter().any(|&c| (32..224).contains(&c))).count();
+    assert!(partly > 100, "soft edges to compare, not {partly}");
+    for (ink, paper) in [(0x0000_0000, 0x00ff_ffff), (0x00d8_dee9, 0x002e_3440), (0x0080_40ff, 0x0080_ff40), (0x00ff_4040, 0x00fd_f6e3), (0x0030_3030, 0x0028_2828), (0, 0x0080_8080), (0x002e_3440, 0x00e6_ecfa)] {
+        let shown = words(&mut h, ink, paper);
+        for (at, (got, mask)) in shown.chunks_exact(4).zip(mask.chunks_exact(4)).enumerate() {
+            assert_eq!(got[3], 255, "pixel {at}");
+            // Blue first, as the target stores them and a pixel value ends.
+            for channel in 0..3 {
+                let [ink, paper] = [ink, paper].map(|pixel| f32::from(pixel.to_le_bytes()[channel]));
+                let mixed = paper + (ink - paper) * f32::from(mask[channel]) / 255.0;
+                let off = (f32::from(got[channel]) - mixed).abs();
+                assert!(off <= 1.0, "{ink} on {paper}, channel {channel} of pixel {at}: {} for {mixed}, mask {}", got[channel], mask[channel]);
+            }
+        }
+    }
+}
+
+/// A letter that leans out of its cell, under a filled cursor of the text's
+/// own colour: what is past the cursor's box shows as without a cursor, and
+/// what is on it is in the cursor's own text colour.
+/// Defect: all of it in that colour, which is the window's: the tip vanished.
+#[test]
+fn ink_that_leans_out_of_a_box_cursor_keeps_its_own_colour() {
+    let mut h = try_harness().expect("ink needs a GPU adapter");
+    let mut leaning = 0;
+    for (scale, letter) in [1.0, 1.25].into_iter().flat_map(|scale| ['f', 'j', 'y'].map(|letter| (scale, letter))) {
+        let mut frame = FrameGlyphBuffer::with_size(SIZE.0 / scale, SIZE.1 / scale);
+        frame.background = Color::WHITE;
+        let face = FaceId::new(31);
+        frame.set_face_with_font(face, Color::BLACK, Some(Color::WHITE), "serif", 400, true, 20.0, 0, None, 0, None, 0, None);
+        let mut add = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        add.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        add.add_char(letter, (24.0, 8.0, add.slot_row(8.0)), (8.0, 28.0, 21.0), face, romacs_display_protocol::BoxVerticalEdges::Both);
+        let bare = frame.clone();
+        let cursor = Rect::new(24.0, 8.0, 8.0, 28.0);
+        frame.window_cursors.push(WindowCursor {
+            window_id: DisplayWindowId::new(1), x: cursor.x, y: cursor.y, width: cursor.width, height: cursor.height, style: CursorStyle::FilledBox,
+            color: Color::BLACK, cursor_fg: Color::WHITE, active: true,
+            char_cell: Some(romacs_display_protocol::CharCell { x: cursor.x, width: cursor.width, byte: None }),
+        });
+        h.renderer.set_scale_factor(scale);
+        h.atlas.set_scale_factor(scale);
+        h.atlas.set_current_frame_fonts(frame.font_bindings());
+        let [with, without] = [&frame, &bare].map(|frame| {
+            let (texture, view) = make_tex(&h.renderer, "cursor");
+            h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping_for_scale(frame, W, H, scale), true);
+            read_tex(&h.renderer, &texture)
+        });
+        let mut inverse = 0;
+        for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))) {
+            let (at, there) = (px(&with, x, y), px(&without, x, y));
+            let middle = |x: u32| (px::of(x) + 0.5) / scale;
+            let on = (cursor.x..cursor.right()).contains(&middle(x)) && (cursor.y..cursor.bottom()).contains(&middle(y));
+            if on { inverse += u32::from(at[1] > 128); continue; }
+            leaning += u32::from(there[1] < 160);
+            assert_eq!(at, there, "{letter} at {scale}: {x}, {y} is past the cursor");
+        }
+        assert!(inverse > 0, "{letter} at {scale} shows on the cursor");
+    }
+    assert!(leaning > 0, "no letter leans out of its cell");
 }

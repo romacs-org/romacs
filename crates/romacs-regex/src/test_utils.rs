@@ -1,10 +1,10 @@
 //! Helpers shared by this crate's tests.
 
+use crate::engine::facts::{Facts, Tables};
 use crate::engine::gap;
 use crate::engine::pattern::{CompiledPattern, MatchRegisters};
 use crate::engine::run::Stop;
 use crate::engine::search::{STARTS, Search, Window};
-use crate::engine::syntax::SyntaxLookup;
 use std::cell::Cell;
 
 /// A search's answer with its registers: where the match starts, or ends when
@@ -88,30 +88,40 @@ fn heard() -> impl Fn() -> bool {
     }
 }
 
+/// The first match in WINDOW from START to LAST, whose own probe goes unasked.
+pub(crate) fn find_in(pattern: &CompiledPattern, window: Window<'_>, start: usize, last: usize) -> Answer {
+    let quit = heard();
+    search(pattern, window.text, |search| search.find(pattern, Window { quit: &quit, ..window }, start, last).map(|found| found.map(|found| (found.start, search.registers()))))
+}
+
+/// The match at AT in WINDOW.
+pub(crate) fn match_in(pattern: &CompiledPattern, window: Window<'_>, at: usize) -> Answer {
+    let quit = heard();
+    search(pattern, window.text, |search| search.match_at(pattern, Window { quit: &quit, ..window }, at).map(|found| found.map(|found| (found.end, search.registers()))))
+}
+
 /// The first match that starts within RANGE bytes of START, back from it
 /// when RANGE is negative, and ends by STOP.
 pub(crate) fn find_within(
-    pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, (stop, more): (usize, bool), syntax: &dyn SyntaxLookup, point: usize,
+    pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, (stop, more): (usize, bool), tables: &dyn Tables, mark: usize,
 ) -> Answer {
     let last = if range < 0 { start.saturating_sub(range.unsigned_abs()) } else { start.saturating_add(range.unsigned_abs()) };
-    let quit = heard();
-    search(pattern, text, |search| search.find(pattern, Window { text, stop, more, syntax, point, quit: &quit }, start, last).map(|found| found.map(|found| (found.start, search.registers()))))
+    find_in(pattern, Window { text, stop, more, base: 0, facts: Some(&Facts::new(tables)), mark, quit: &|| false }, start, last)
 }
 
 /// [`find_within`], the match ending within the range forward, by START
 /// backward. With MORE, the text goes on past the range, or its end backward.
 pub(crate) fn find(
-    pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, syntax: &dyn SyntaxLookup, point: usize, more: bool,
+    pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, tables: &dyn Tables, mark: usize, more: bool,
 ) -> Answer {
     let stop = if range >= 0 { start.saturating_add(range.unsigned_abs()) } else if more { text.len() } else { start };
-    find_within(pattern, text, start, range, (stop, more), syntax, point)
+    find_within(pattern, text, start, range, (stop, more), tables, mark)
 }
 
 pub(crate) fn match_at(
-    pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, syntax: &dyn SyntaxLookup, point: usize, more: bool,
+    pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, tables: &dyn Tables, mark: usize, more: bool,
 ) -> Answer {
-    let quit = heard();
-    search(pattern, text, |search| search.match_at(pattern, Window { text, stop, more, syntax, point, quit: &quit }, at).map(|found| found.map(|found| (found.end, search.registers()))))
+    match_in(pattern, Window { text, stop, more, base: 0, facts: Some(&Facts::new(tables)), mark, quit: &|| false }, at)
 }
 
 fn given(answer: Answer) -> Option<(usize, MatchRegisters)> {
@@ -119,13 +129,13 @@ fn given(answer: Answer) -> Option<(usize, MatchRegisters)> {
 }
 
 /// [`find`]'s answer, which there must be.
-pub(crate) fn re_search(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, syntax: &dyn SyntaxLookup, point: usize) -> Option<(usize, MatchRegisters)> {
-    given(find(pattern, text, start, range, syntax, point, false))
+pub(crate) fn re_search(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, tables: &dyn Tables, mark: usize) -> Option<(usize, MatchRegisters)> {
+    given(find(pattern, text, start, range, tables, mark, false))
 }
 
 /// [`match_at`]'s answer, which there must be.
-pub(crate) fn re_match(pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, syntax: &dyn SyntaxLookup, point: usize) -> Option<(usize, MatchRegisters)> {
-    given(match_at(pattern, text, at, stop, syntax, point, false))
+pub(crate) fn re_match(pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, tables: &dyn Tables, mark: usize) -> Option<(usize, MatchRegisters)> {
+    given(match_at(pattern, text, at, stop, tables, mark, false))
 }
 
 /// Why ANSWER is that a search gave up.

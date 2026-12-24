@@ -90,6 +90,7 @@ impl Leaf<'_> {
             {
                 let text = self.vm.text_at(index).map_err(Fault::Error)?;
                 let syntax = crate::regexp::VmSyntax::new(self.vm, source);
+                let facts = romacs_regex::Facts::new(&syntax);
                 let mut cached;
                 let mut local;
                 let cursor = match text {
@@ -102,7 +103,7 @@ impl Leaf<'_> {
                     let next = if forward { cursor.char_at_byte(store, at) } else { cursor.char_before_byte(store, at) };
                     let (code, width) = next.ok_or_else(|| Fault::Error("index out of range".into()))?;
                     let start = if forward { at } else { at - width };
-                    if !take(syntax.code_syntax_at(code, start - range.start.0)) {
+                    if !take(facts.class_at(code, start - range.start.0)) {
                         return Ok((index, ByteOffset(at), moved));
                     }
                     at = if forward { at + width } else { start };

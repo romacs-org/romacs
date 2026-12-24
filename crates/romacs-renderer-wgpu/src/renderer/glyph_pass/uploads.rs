@@ -15,6 +15,7 @@ use super::super::dynamic_buffer::{FrameVertexArena, VertexUpload};
 use super::super::layer_backgrounds::at_opacity;
 use super::super::layer_text::TextUploads;
 use super::super::VertexArenas;
+use super::super::blocks::BoxUploads;
 use super::super::panes::PaneUploads;
 use super::vectors::VectorUploads;
 use super::GlyphLayers;
@@ -85,6 +86,7 @@ pub(in crate::renderer) type Uploading<'a> = (&'a wgpu::Device, &'a wgpu::Queue,
 #[derive(Default)]
 pub(in crate::renderer) struct LayerUploads {
     pub(in crate::renderer) backgrounds: Option<Upload>,
+    pub(in crate::renderer) boxes: BoxUploads,
     pub(in crate::renderer) fringes: Option<Upload>,
     pub(in crate::renderer) overlay_backgrounds: Option<Upload>,
     pub(in crate::renderer) box_fills: [Option<Upload>; 2],
@@ -111,6 +113,7 @@ impl LayerUploads {
             box_fills: [quads(&at_opacity(fill_0, opacity)), quads(&at_opacity(fill_1, opacity))],
             box_edges: [quads(&layers.box_edges[0]), quads(&layers.box_edges[1])],
             lines: [quads(&layers.lines[0]), quads(&layers.lines[1])],
+            boxes: layers.boxes.upload(device, queue, &mut arenas.boxes),
             vectors: layers.vectors.each_ref().map(|vectors| vectors.upload((device, queue, &mut *arenas))),
             panes: layers.panes.upload((device, queue, &mut *arenas)),
             text: layers.text.each_ref().map(|streams| streams.upload(device, queue, arenas)),
@@ -127,7 +130,7 @@ impl LayerUploads {
         kept.drawn_in(epoch);
         let uploads = Self::new(layers, opacity, (device, queue, &mut kept.arenas));
         // Nothing reads these again once they are uploaded.
-        (layers.vectors, layers.panes) = Default::default();
+        (layers.vectors, layers.panes, layers.boxes) = Default::default();
         layers.stats.glyph_vertex_buffer_creations = uploads.text_count();
         layers.stats.buffers_created = usize::try_from(kept.arenas.buffers_created_since_snapshot()).unwrap_or(usize::MAX);
         uploads

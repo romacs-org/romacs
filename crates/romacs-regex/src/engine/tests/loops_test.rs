@@ -5,7 +5,7 @@
 
 use crate::engine::pattern::{MatchRegisters, regex_compile, register_position};
 use crate::engine::run::Stop;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{find, re_search, allowing};
 
 const WAYS: [Option<u64>; 3] = [None, Some(0), Some(20)];
@@ -34,7 +34,7 @@ fn match_data(text: &[u8], registers: &MatchRegisters) -> Vec<i64> {
 /// The match data of a forward search, or why it gave up.
 fn string_match(pattern: &str, text: &str) -> Result<Option<Vec<i64>>, Stop> {
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
-    let found = find(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false)?;
+    let found = find(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false)?;
     Ok(found.map(|(_, regs)| match_data(text.as_bytes(), &regs)))
 }
 
@@ -103,7 +103,7 @@ fn a_loop_entered_again_begins_anew() {
     ] {
         let compiled = regex_compile(pattern, posix, false).expect("pattern compiles");
         for how in WAYS {
-            let found = allowing(how, || re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0));
+            let found = allowing(how, || re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0));
             let data = match_data(text.as_bytes(), &found.expect("a match").1);
             assert_eq!(data, expected, "{how:?} {pattern:?} on {text:?}");
         }
