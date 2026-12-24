@@ -221,7 +221,7 @@ refused otherwise.  Its transcript is found as the history finds one."
 (defconst romacs-agent-tools--row-result 300
   "The most of a task's result a row of romacs_task_list carries.")
 
-(defconst romacs-agent-tools--row-dropped '("next" "workers" "activity" "turnStartedAt" "contextUsed" "contextWindow")
+(defconst romacs-agent-tools--row-dropped '("next" "activity" "turnStartedAt" "contextUsed" "contextWindow")
   "The fields of a task's record (`romacs-agent-tools--task') a row of
 romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 
@@ -230,7 +230,7 @@ romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 it: its result's head and length, its workers counted (workerCount, and
 activeWorkers still going on), what it changes and shares with the
 caller (`romacs-agent-colleagues-describe'), and no advice."
-  (let* ((task (romacs-agent-tools--task summary)) (result (gethash "result" task)))
+  (let* ((task (romacs-agent-tools--task summary t)) (result (gethash "result" task)))
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
     (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
       (romacs-agent-tools--preview limit "text"))
