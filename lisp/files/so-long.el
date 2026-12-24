@@ -535,9 +535,6 @@
 (defvar so-long--set-auto-mode nil ; internal use
   "Non-nil while `set-auto-mode' is executing.")
 
-(defvar so-long--hack-local-variables-no-mode nil ; internal use
-  "Non-nil to prevent `hack-local-variables' applying a `mode' variable.")
-
 (defvar-local so-long--inhibited nil ; internal use
   "When non-nil, prevents the `set-auto-mode' advice from calling `so-long'.")
 (put 'so-long--inhibited 'permanent-local t)
@@ -1550,16 +1547,6 @@ This is the `so-long-revert-function' for `so-long-mode'."
     (unless so-long-original-mode
       (error "Original mode unknown"))
     (funcall so-long-original-mode)
-    ;; Emacs 26+ has already called `hack-local-variables' (during
-    ;; `run-mode-hooks'; provided there was a `buffer-file-name'), but for older
-    ;; versions we need to call it here.  In Emacs 26+ the revised 'HANDLE-MODE'
-    ;; argument is set to `no-mode' (being the non-nil-and-non-t behavior),
-    ;; which we mimic here by binding `so-long--hack-local-variables-no-mode',
-    ;; in order to prevent a local 'mode' variable from clobbering the major
-    ;; mode we have just called.
-    (when (< emacs-major-version 26)
-      (let ((so-long--hack-local-variables-no-mode t))
-        (hack-local-variables)))
     ;; Restore minor modes.
     (so-long-restore-minor-modes)
     ;; Restore overridden variables.
@@ -1735,42 +1722,6 @@ major mode is a member (or derivative of a member) of `so-long-target-modes'.
            (so-long)
          (funcall so-long-invisible-buffer-function))))
 
-(defun so-long--hack-one-local-variable (orig-fun var val)
-  ;; Advice, enabled with:
-  ;; (advice-add 'hack-one-local-variable :around
-  ;;             #'so-long--hack-one-local-variable)
-  "Prevent the original major mode being restored after `so-long-mode'.
-
-This advice is not enabled in Romacs, which initializes file and directory
-local variables each time the major mode is set.
-
-If the local `mode' pseudo-variable is used, `set-auto-mode-0' will call it
-firstly, and subsequently `hack-one-local-variable' may call it again.
-
-Usually `hack-one-local-variable' tries to avoid processing that second call,
-by testing the value against `major-mode'; but as we may have changed the
-major mode to `so-long-mode' by this point, that protection is insufficient
-and so we need to perform our own test.
-
-We likewise need to support an equivalent of the `no-mode' behavior in 26.1+
-to ensure that `so-long-mode-revert' will not restore a file-local mode again
-after it has already reverted to the original mode."
-  (if (eq var 'mode)
-      ;; Adapted directly from `hack-one-local-variable'
-      (let ((mode (intern (concat (downcase (symbol-name val))
-                                  "-mode"))))
-        (unless (or so-long--hack-local-variables-no-mode
-                    (let ((origmode (so-long-original 'major-mode)))
-                      ;; We bind origmode because (indirect-function nil) is an
-                      ;; error in Emacs versions < 25.1, and so we need to test
-                      ;; it first.
-                      (and origmode
-                           (eq (indirect-function mode)
-                               (indirect-function origmode)))))
-          (funcall orig-fun var val)))
-    ;; VAR is not the 'mode' pseudo-variable.
-    (funcall orig-fun var val)))
-
 (defun so-long-deferred ()
   "Arrange to call `so-long' if the current buffer is displayed in a window."
   ;; The first time that a window-configuration change results in the buffer
@@ -1902,17 +1853,11 @@ configure the behavior."
         (advice-add 'hack-local-variables :around
                     #'so-long--hack-local-variables)
         (advice-add 'set-auto-mode :around
-                    #'so-long--set-auto-mode)
-        (when (< emacs-major-version 26)
-          (advice-add 'hack-one-local-variable :around
-                      #'so-long--hack-one-local-variable)))
+                    #'so-long--set-auto-mode))
     ;; Disable
     (so-long--disable)
     (advice-remove 'hack-local-variables #'so-long--hack-local-variables)
-    (advice-remove 'set-auto-mode #'so-long--set-auto-mode)
-    (when (< emacs-major-version 26)
-      (advice-remove 'hack-one-local-variable
-                     #'so-long--hack-one-local-variable))))
+    (advice-remove 'set-auto-mode #'so-long--set-auto-mode)))
 
 (put 'global-so-long-mode 'variable-documentation
      "Non-nil if the so-long library's automated functionality is enabled.
@@ -2028,9 +1973,6 @@ If it appears in `%s', you should remove it."
   (when (version< so-long-version "1.0")
     (remove-hook 'change-major-mode-hook 'so-long-change-major-mode)
     (require 'advice)
-    ;; `ad-find-advice' is a macro in Emacs 26 and earlier.
-    (eval-when-compile (when (< emacs-major-version 27)
-                         (require 'advice)))
     (declare-function ad-find-advice "advice")
     (declare-function ad-remove-advice "advice")
     (declare-function ad-activate "advice")
