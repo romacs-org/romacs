@@ -21,6 +21,8 @@ struct Window {
     beside: Motion,
     allows: bool,
     hz: NonZeroU16,
+    /// How late its wakes are.
+    late: Duration,
     began: EventTime,
     now: EventTime,
     /// When each frame was drawn, and the pictures it showed.
@@ -34,7 +36,7 @@ impl Window {
         for holds in holds { cast.show(&film(holds), Cell { width: 8, height: 16 }, 0); }
         let now = observe_platform_now();
         let mut window = Self { coordinator: FrameCoordinator::new(), play: Playing::default(), cast, beside: Motion::default(),
-                                allows: true, hz: NonZeroU16::new(hz).unwrap(), began: now, now, drawn: vec![] };
+                                allows: true, hz: NonZeroU16::new(hz).unwrap(), late: LATE, began: now, now, drawn: vec![] };
         window.draw();
         window
     }
@@ -58,12 +60,18 @@ impl Window {
             let service = self.coordinator.service_deadlines(self.now);
             match service.wake {
                 _ if asked || !service.redraw.is_empty() => self.draw(),
-                LoopWake::At(at) if at.event_time() < end => self.now = at.event_time().plus(LATE),
+                LoopWake::At(at) if at.event_time() < end => self.now = at.event_time().plus(self.late),
                 _ => break,
             }
         }
         self.now = self.now.max(end);
         self.drawn[before..].to_vec()
+    }
+
+    /// Run the loop to the next frame, in spans that end on no tick: one that
+    /// did would draw at once, not late.
+    fn step(&mut self) {
+        while self.run(Duration::from_micros(4_700)).is_empty() {}
     }
 }
 
@@ -126,4 +134,52 @@ fn films_held_still_ask_for_nothing_and_go_on_at_once() {
     }
     let mut still = Window::new(60, &[&[40]]);
     assert_eq!(still.run(SECOND * 60).len(), 0, "a film of one picture");
+}
+
+/// Where frames come late a film and a loop ask for half as many and show
+/// what is due then, at the pace they had; where they come in time again,
+/// for all. What holds longer is never late for it, nor is a motion that
+/// ends. A late frame or two change nothing.
+#[test]
+fn loops_ask_for_half_the_frames_where_frames_come_late() {
+    for hz in [60, 75, 120, 165] {
+        let mut window = Window::new(hz, &[&[66; 16]]);
+        let (grid, _) = window.coordinator.grid_at(ID, FrameTick { frame_time: window.now, estimated_interval: SECOND }, window.hz);
+        let tick = grid.start(1);
+        let mut rates = vec![];
+        for late in [LATE, tick * 5 / 4, LATE] {
+            window.late = late;
+            // Time to change pace, then to count.
+            window.run(SECOND * 12);
+            let frames = window.run(SECOND * 12);
+            assert!(frames.iter().all(|(at, shown)| *shown == window.cast.play(grid, *at).pictures), "{hz} Hz: another picture than the time's");
+            rates.push(frames.len());
+        }
+        let halved = rates[1] * 2;
+        assert!(rates[0] == rates[2] && (rates[0] * 9 / 10..=rates[0] + 2).contains(&halved), "{hz} Hz: {rates:?}");
+    }
+    let run = |beside, holds: &[&[u64]], late_for: u32| {
+        let mut window = Window::new(60, holds);
+        window.beside = beside;
+        let tick = Duration::from_secs(1) / 30;
+        for _ in 0..20 {
+            window.late = tick * 5 / 4;
+            for _ in 0..late_for {
+                window.step();
+                // A key's frame before the next is due says nothing of it.
+                window.run(Duration::from_millis(1));
+                window.draw();
+            }
+            window.late = LATE;
+            window.step();
+        }
+        window.late = LATE;
+        window.run(SECOND).len()
+    };
+    let looping = Motion::looping(LOOP_RATE);
+    assert_eq!(run(looping, &[], 0), 30);
+    assert_eq!(run(looping, &[], 3), 30, "never four in a row");
+    assert_eq!(run(looping, &[], 4), 15);
+    assert_eq!(run(Motion::one_shot(), &[], 4), 60, "it ends");
+    assert_eq!(run(Motion::default(), &[&[200, 200]], 4), run(Motion::default(), &[&[200, 200]], 0), "a long hold");
 }
