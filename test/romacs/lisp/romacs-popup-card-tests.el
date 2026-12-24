@@ -19,8 +19,8 @@ naming no key goes last."
                                            (cons "C-x <left>" "") (cons "C-x TAB" "") (cons "C-x M-x" "") (cons "C-x 0 .. 9" ""))
                                      #'romacs-popup-key-order))
                  '("C-x a .. z" "C-x 0 .. 9" "C-x TAB" "C-x <left>" "C-x C-f" "C-x C-<left>" "C-x M-x" "REM")))
-  ;; A card's key carries its event: no parsing.
-  (should (eq (romacs-popup--key-event (propertize "x" 'romacs-popup-event 'f12)) 'f12)))
+  ;; A card's key carries its rank: no parsing.
+  (should (equal (romacs-popup--key-rank (propertize "x" 'romacs-popup-rank '(4))) '(4))))
 
 (ert-deftest romacs-popup-card-a-command-remapped-to-a-function ()
   "With `which-key-compute-remaps', a command remapped to a function
