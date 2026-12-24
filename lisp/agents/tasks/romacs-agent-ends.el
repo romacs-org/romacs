@@ -287,6 +287,34 @@ hands them on again.")
 pruned again only once more of them are delivered.  An end answered goes
 as it is (`romacs-agent-tools--answer').")
 
+(defvar romacs-agent-tools--wake-seqs (make-hash-table :test #'eq :weakness 'key)
+  "Wake message to carried end sequence, private to the queue item.")
+
+(defvar romacs-agent-tools--wait-claims (make-hash-table :test #'eq)
+  "Children whose wait replies are in flight.  Their wakes stay ordered.")
+
+(defun romacs-agent--wake-barriers (pending later)
+  "Index each child's oldest end in PENDING or in LATER queue items.
+An earlier wake refused during a wait can be back in either place
+when that wait fails.  A receipt for a later end would erase it."
+  (let ((oldest (make-hash-table :test #'equal)))
+    (cl-flet ((note (id seq) (puthash id (min seq (gethash id oldest seq)) oldest)))
+      (pcase-dolist (`(,child ,seq . ,_) pending) (note (romacs-agent-id child) seq))
+      (dolist (item later)
+        (dolist (message (romacs-agent-item-messages item))
+          (when-let* ((seq (gethash message romacs-agent-tools--wake-seqs)))
+            (note (plist-get (plist-get message :from) :session) seq)))))
+    oldest))
+
+(defun romacs-agent--wake-blocked-p (child end blocked)
+  "Whether CHILD's END must wait, recording that in BLOCKED for later ends."
+  (let ((id (romacs-agent-id child)))
+    (or (< (gethash id blocked (car end)) (car end))
+        (when (or (gethash child romacs-agent-tools--wait-claims)
+                  (romacs-agent--superseded-p child end)
+                  (and (nth 4 end) (romacs-agent--worker-pending-p child)))
+          (puthash id (car end) blocked)))))
+
 (defun romacs-agent-tools--in-order (ends)
   "ENDS, each (CHILD . END), with each child's in the order of their seqs,
 in the places its ends had: one given back to wait after a later end of

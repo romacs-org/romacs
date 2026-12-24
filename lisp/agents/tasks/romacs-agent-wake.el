@@ -107,9 +107,6 @@ the plan it offers waits on its user; else completed."
               (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
         (t "completed")))
 
-(defvar romacs-agent-tools--wake-seqs (make-hash-table :test #'eq :weakness 'key)
-  "Wake message to carried end sequence, private to the queue item.")
-
 (defun romacs-agent-tools--wake-message (summary end)
   "The record (`romacs-agent-make-message') of the wake of the turn END of
 the session SUMMARY says: a child's result, answering the message its
@@ -306,9 +303,6 @@ which the chat reads."
             (append (mapcar (lambda (end) (romacs-agent-tools--wake-message (summary (car end)) (cdr end))) ends)
                     (mapcar (lambda (copy) (romacs-agent-tools--copy-message (car copy) (cdr copy))) copies))))))
 
-(defvar romacs-agent-tools--wait-claims (make-hash-table :test #'eq)
-  "Children whose wait replies are in flight.  Their wakes stay ordered.")
-
 (defun romacs-agent--end-in-flight-p (child seq parent)
   "Whether PARENT is sending CHILD's end SEQ or waiting for its echo.
 The queue owns the reservation.  Deferral or proof of non-delivery
@@ -374,7 +368,11 @@ last.  Its tasks' copies ride it, given back should it go unwanted."
                     parent (car content)
                     ;; Delivered only once the parent's harness has it.
                     (lambda () (romacs-agent-tools--delivered-ends id (car state)))
-                    (lambda () (romacs-agent-tools--wake-still parent item state))
+                    (lambda ()
+                      ;; Admission can dispatch before delivery returns the item.
+                      (unless item
+                        (setq item (cl-find (cdr content) (romacs-agent-queue parent) :key #'romacs-agent-item-messages)))
+                      (romacs-agent-tools--wake-still parent item state))
                     (cdr content)
                     ;; The queue joins results until the driver can accept them.
                     'next))))
@@ -382,37 +380,35 @@ last.  Its tasks' copies ride it, given back should it go unwanted."
       (with-demoted-errors "romacs-agent: receipt: %S" (romacs-agent-tools--answer (car item) (cadr item))))))
 
 (defun romacs-agent-tools--wake-still (parent item state)
-  "Whether PARENT's wake ITEM goes, asked as it would: STATE, (ENDS .
-COPIES), says what it carries.  It goes while PARENT goes on (not
-settled: its ends wait till it is brought back) with the ends still
-wanted, rebuilt in its place should a wait have answered one, so each
-child's ends still go in order.  Else it is dropped, and, once, the
-ends still wanted wait with its copies for the next wake."
-  (let ((wanted (cl-loop for end in (car state) for child = (car end)
-                         when (and (romacs-agent-tools--wanted-p child (cadr end))
-                                   (equal (romacs-agent-id parent) (plist-get (romacs-agent-options child) :parent)))
-                         collect end)))
-    (if (and wanted (romacs-agent--goes-on-p parent) (or item (equal wanted (car state)))
-             (not (cl-loop for (child . end) in wanted
-                           thereis (or (gethash child romacs-agent-tools--wait-claims)
-                                       (romacs-agent--superseded-p child end)
-                                       (and (nth 4 end) (romacs-agent--worker-pending-p child))))))
-        (progn
-          (unless (equal wanted (car state))
-            (let ((content (romacs-agent-tools--wake-content wanted (cdr state))))
-              (setf (car state) wanted
-                    (romacs-agent-item-text item) (car content)
-                    (romacs-agent-item-messages item) (cdr content))))
-          t)
-      (let ((id (romacs-agent-id parent)))
-        ;; Older than any end come since: the pending list's tail.
-        (puthash id (append (gethash id romacs-agent-tools--pending) (reverse wanted)) romacs-agent-tools--pending)
+  "Keep the ready ends in PARENT's wake ITEM, described by STATE.
+Give back blocked ends and later ends of the same child.  Copies travel
+with the ready part, or go back too when nothing can be sent."
+  (let* ((id (romacs-agent-id parent))
+         (later (and (cl-some (lambda (entry) (cdr (romacs-agent-ends (car entry)))) (car state))
+                     (cdr (memq item (romacs-agent-queue parent)))))
+         (blocked (romacs-agent--wake-barriers (gethash id romacs-agent-tools--pending) later))
+         (ready nil) (held nil))
+    (dolist (entry (car state))
+      (pcase-let ((`(,child . ,end) entry))
+        (when (and (romacs-agent-tools--wanted-p child (car end))
+                   (equal id (plist-get (romacs-agent-options child) :parent)))
+          (if (or (not (romacs-agent--goes-on-p parent))
+                  (romacs-agent--wake-blocked-p child end blocked))
+              (push entry held)
+            (push entry ready)))))
+    (when held
+      (puthash id (append (gethash id romacs-agent-tools--pending) held) romacs-agent-tools--pending)
+      (romacs-agent-tools--wake-soon parent))
+    (setq ready (nreverse ready))
+    (unless (equal ready (car state))
+      (setcar state ready)
+      (if ready
+          (let ((content (romacs-agent-tools--wake-content ready (cdr state))))
+            (setf (romacs-agent-item-text item) (car content)
+                  (romacs-agent-item-messages item) (cdr content)))
         (puthash id (append (cdr state) (gethash id romacs-agent-tools--copies)) romacs-agent-tools--copies)
-        ;; Given back: a check asked again finds nothing left to give.
-        (setcar state nil)
-        (setcdr state nil)
-        (when wanted (romacs-agent-tools--wake-soon parent)))
-      nil)))
+        (setcdr state nil)))
+    (and ready t)))
 
 (defun romacs-agent-tools--deliver (session text delivered &optional valid messages kind)
   "Give SESSION's harness TEXT as its next message, then call DELIVERED;
