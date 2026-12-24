@@ -207,6 +207,10 @@
   (setf (romacs-agent-seq session) 5)
   (unless (eq (romacs-agent-harness session) 'agy)
     (should (romacs-agent--ring-launch-p session))
+    (romacs-agent-kept-tests--write dir (list (romacs-agent-kept-tests--record
+                                              6 "note" (romacs-mcp--object "type" "plan" "on" t))))
+    (setf (romacs-agent-seq session) 6)
+    (should (romacs-agent--ring-launch-p session))
     (let ((romacs-agent-providers (list (cons "agy" root))))
       (should (string-search "memory alone"
                              (cadr (should-error (romacs-agent-renew--check-switch
