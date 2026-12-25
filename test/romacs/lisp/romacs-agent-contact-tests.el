@@ -74,6 +74,121 @@
   (romacs-agent--raise session (list :type 'done :seq (cl-incf (romacs-agent-seq session)) :text "Done"))
   (romacs-agent--dispatch session))
 
+(defmacro romacs-agent-contact-tests--logging (&rest body)
+  "Run BODY with independent contacts and the timers workers need."
+  (declare (indent 0))
+  `(let ((start-timer (symbol-function 'run-at-time)))
+     (romacs-agent-contact-tests--with
+       (let ((romacs-agent-contact t)
+             (romacs-agent-messages--store nil))
+         (cl-letf (((symbol-function 'run-at-time) start-timer))
+           ,@body)))))
+
+(defun romacs-agent-contact-tests--messages (&rest args)
+  "Read one correspondence page through the tool's deferred reply."
+  (let* ((request (romacs-agent-messages (apply #'romacs-mcp--object args)))
+         (poll (nth 1 request))
+         (deadline (+ (float-time) 150))
+         answer)
+    (while (and (not (setq answer (funcall poll))) (< (float-time) deadline))
+      (sleep-for 0.01))
+    (should answer)
+    (car answer)))
+
+(ert-deftest romacs-agent-contact-correspondence ()
+  (romacs-agent-contact-tests--logging
+    (let* ((id (gethash "messageId" (romacs-agent-contact-tests--send peer)))
+           (romacs-mcp--active (list :peer (romacs-agent-connection peer)))
+           (reply (romacs-agent-tools--reply (romacs-mcp--object "messageId" id "text" "You go first.")))
+           (first (romacs-agent-contact-tests--messages "limit" 1))
+           (row (aref (gethash "messages" first) 0))
+           (rest (romacs-agent-contact-tests--messages "cursor" (gethash "nextCursor" first)))
+           (original (aref (gethash "messages" rest) 0)))
+      (should (equal (gethash "messageId" reply) (gethash "messageId" row)))
+      (should (equal id (gethash "inReplyTo" row)))
+      (should (equal (gethash "from" row) (romacs-agent-id peer)))
+      (should (equal (gethash "to" row) (romacs-agent-id sender)))
+      (should (equal (gethash "text" row) "You go first."))
+      (should (equal (gethash "messageId" original) id))
+      (should (equal (gethash "lastObserved" original) "delivered"))
+      (should (equal (gethash "text" original) "Who runs next?"))
+      (should (= (length (gethash "messages" rest)) 1))
+      (should (equal (gethash "messages" (romacs-agent-contact-tests--messages
+                                         "session" (romacs-agent-id other))) [])))))
+
+(ert-deftest romacs-agent-contact-queued-correspondence ()
+  (romacs-agent-contact-tests--logging
+    (cl-letf (((symbol-function 'romacs-agent--encodable-p) #'ignore))
+      (should (equal "discarded" (gethash "delivery" (romacs-agent-contact-tests--send peer)))))
+    (setf (romacs-agent-state peer) 'running)
+    (let* ((old (romacs-agent-tools--message-to sender peer "wait" "queue"))
+           (new (romacs-agent-tools--message-to sender peer "instead" "replace" nil t))
+           (item (car (romacs-agent-queue peer)))
+           (rows (gethash "messages" (romacs-agent-contact-tests--messages "kind" "all"))))
+      (should (= 2 (length rows)))
+      (should (equal (gethash "messageId" old) (gethash "messageId" (aref rows 1))))
+      (should (equal "superseded" (gethash "lastObserved" (aref rows 1))))
+      (should (equal "queued" (gethash "lastObserved" (aref rows 0))))
+      (should (eq t (gethash "byUser" (aref rows 0))))
+      ;; The dequeue must resolve the stored ID even with no in-memory history.
+      (setq romacs-agent-messages--store nil)
+      (romacs-agent--dequeue peer item)
+      (let ((row (aref (gethash "messages" (romacs-agent-contact-tests--messages "contains" "instead")) 0)))
+        (should (equal (gethash "messageId" new) (gethash "messageId" row)))
+        (should (equal "dropped" (gethash "lastObserved" row)))))))
+
+(ert-deftest romacs-agent-contact-correspondence-drivers ()
+  (romacs-agent-contact-tests--logging
+    (let ((long (concat (make-string 1024 ?λ) "last page")))
+      (dolist (harness '(codex agy))
+        (let ((target (if (eq harness 'codex) peer other)) line)
+          (setf (romacs-agent-harness target) harness
+                (romacs-agent-driver target) nil
+                (romacs-agent-harness-session target) "th"
+                (romacs-agent-driver-state target) (list :thread "th" :sent "thread" :ready t))
+          (cl-letf (((symbol-function 'romacs-agent--line)
+                     (lambda (_ wire &optional _record) (setq line wire))))
+            (let* ((ack (romacs-agent-tools--message-to sender target long "auto"))
+                   (id (gethash "messageId" ack))
+                   (rows (gethash "messages" (romacs-agent-contact-tests--messages "session" (romacs-agent-id target))))
+                   (offset (gethash "nextTextOffset" (aref rows 0)))
+                   (page (romacs-agent-contact-tests--messages "messageId" id "textOffset" offset)))
+              (should (string-search id (prin1-to-string line)))
+              (should (= 1024 offset))
+              (should (equal "last page" (gethash "text" (aref (gethash "messages" page) 0)))))))))))
+
+(ert-deftest romacs-agent-contact-correspondence-retention ()
+  (romacs-agent-contact-tests--logging
+    (let ((sent (float-time))
+          (from (list :session (romacs-agent-id sender))))
+      (dolist (id '("old" "a" "b"))
+        (let ((message (list :id id :kind "external" :from from
+                             :sent (if (equal id "old") (- sent (* 8 86400)) sent))))
+          (romacs-agent-messages-observe peer message id (lambda () 'queued))))
+      (dolist (wake '((:state "done") (:to "another") nil))
+        (let* ((msg (list :id (format "unknown-%S" wake) :from from :wake wake :sent sent :kind "external"))
+               (item (romacs-agent-item "other" :messages (list msg))))
+          (when wake (romacs-agent-messages-observe peer msg "automatic" (lambda () 'queued)))
+          (romacs-agent-sent-record peer item 'delivered)))
+      (let* ((first (romacs-agent-contact-tests--messages "limit" 1))
+             (cursor (gethash "nextCursor" first))
+             (next (romacs-agent-contact-tests--messages "cursor" cursor)))
+        (should (equal cursor "b"))
+        (should (equal '("a") (mapcar (lambda (m) (gethash "messageId" m)) (gethash "messages" next))))))))
+
+(ert-deftest romacs-agent-contact-correspondence-unavailable ()
+  (romacs-agent-contact-tests--logging
+    (let ((dir (expand-file-name "correspondence" (romacs-agent--state-root))))
+      (write-region "blocked" nil dir nil 'silent)
+      (should (equal "sent" (gethash "delivery" (romacs-agent-contact-tests--send peer))))
+      (should (eq t (gethash "incomplete" (romacs-agent-contact-tests--messages))))
+      (delete-file dir)
+      (should (equal "sent" (gethash "delivery" (romacs-agent-contact-tests--send other))))
+      (let ((page (romacs-agent-contact-tests--messages)))
+        (should (eq t (gethash "incomplete" page)))
+        (should (= 1 (length (gethash "messages" page))))
+        (should (= 2 (length wires)))))))
+
 (ert-deftest romacs-agent-contact-first-message-and-replies ()
   (romacs-agent-contact-tests--with
     (should-error (romacs-agent-contact-tests--send peer) :type 'user-error)
