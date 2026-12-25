@@ -12,7 +12,7 @@
 (require 'json)
 (require 'romacs-agent-rpc)
 
-(defvar server-name)                    ; server.el, which a listener loads
+(defvar server-name)                    ; server.el
 
 (defgroup romacs-mcp nil
   "Native owner-controlled MCP endpoint."
@@ -75,6 +75,7 @@ rather than broken.  Errors in them are dropped: the call's answer stands.")
 
 (defun romacs-mcp-identity ()
   "Return the stable process identity, independent of endpoint restarts."
+  (require 'server)
   (unless romacs-mcp--boot
     (setq romacs-mcp--boot
           (format "%s:%s:%s" (emacs-pid) (float-time) (random))))

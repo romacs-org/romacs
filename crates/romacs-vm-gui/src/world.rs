@@ -486,6 +486,19 @@ mod tests {
         }
     }
 
+    /// A launch's world holds the libraries it preloads, loaded without an
+    /// error, and none of GNU's server, whose directories are each process's.
+    #[test]
+    fn a_launch_s_world_holds_its_preloaded_libraries() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let dir = startup::lisp_root(&startup::lisp_dir()).unwrap();
+            let (mut vm, _, events) = build_world(&dir).unwrap();
+            assert_eq!(events["lisp_errors"], json!([]), "{events}");
+            let held = vm.eval_source("(list (featurep 'romacs-agent) (featurep 'server))").unwrap().display().unwrap();
+            assert_eq!(held, "(t nil)");
+        }).unwrap().join().unwrap();
+    }
+
     /// Whether every page of this program's code and constants, and of the
     /// image it maps, is this process's own (in memory or in swap).
     #[cfg(target_os = "linux")]
