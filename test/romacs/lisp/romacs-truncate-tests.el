@@ -1,5 +1,6 @@
 ;;; romacs-truncate-tests.el --- Text kept within its width -*- lexical-binding: t; -*-
 (require 'ert)
+(require 'cl-lib)
 (require 'romacs-truncate)
 (require 'romacs-attach)
 (require 'romacs-layer)
@@ -19,6 +20,41 @@
     (should (equal (romacs-truncate "abc" 8) "abc"))
     (should (equal (romacs-truncate "abc" -1) ""))
     (should (equal (romacs-truncate "abc" 5 ?\s) "abc  "))))
+
+(ert-deftest romacs-truncate-keeps-joined-characters-whole ()
+  "An emoji of several characters is wider or narrower than their sum."
+  (let ((truncate-string-ellipsis "…"))
+    (dolist (glyph '("1\ufe0f\u20e3" "👨\u200d👩\u200d👧" "漢" "e\u0301"))
+      (let* ((text (apply #'concat (make-list 5 glyph))) (full (string-width text)))
+        (should (equal (romacs-truncate text full) text))
+        (dotimes (width full)
+          (dolist (cut (list (romacs-truncate text width) (romacs-truncate-start text width)
+                             (romacs-truncate-words text width)))
+            (should (<= (string-width cut) width))
+            (should (string-empty-p (string-replace glyph "" (string-replace "…" "" cut)))))
+          (should (= (string-width (romacs-truncate text width ?\s)) width)))))))
+
+(ert-deftest romacs-truncate-a-line-of-a-longer-text ()
+  (let ((truncate-string-ellipsis "…"))
+    (should (equal (romacs-first-line nil) ""))
+    (should (equal (romacs-first-line " \n\n  first  \nsecond") "first"))
+    (should (equal (romacs-first-line "first line\nsecond" 6) "first…"))
+    (should (equal (romacs-one-line nil 8) ""))
+    (should (equal (romacs-one-line " (a\n   b)\n" 8) "(a b)"))
+    (should (equal (romacs-one-line "(a\n   b c d)" 8) "(a b c …"))
+    ;; What it leaves unread still shows as cut, and blanks alone do not.
+    (let ((gap (make-string 9000 ?\n)))
+      (should (equal (romacs-one-line (concat "a" gap "b") 8) "a…"))
+      (should (equal (romacs-one-line (concat "a" gap) 8) "a")))))
+
+(ert-deftest romacs-truncate-reads-no-more-than-it-shows ()
+  (let ((text (concat "start " (make-string 100000 ?x))) (read 0))
+    (cl-letf* ((split (symbol-function 'split-string))
+               ((symbol-function 'split-string)
+                (lambda (string &rest rest) (cl-incf read (length string)) (apply split string rest))))
+      (romacs-one-line text 60))
+    (should (<= read 480))
+    (should (<= (length (romacs-first-line text)) 4096))))
 
 (ert-deftest romacs-truncate-a-chip-s-name-fits-its-width ()
   (let ((truncate-string-ellipsis "..."))
