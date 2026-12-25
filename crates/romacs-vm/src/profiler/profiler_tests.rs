@@ -187,10 +187,11 @@ fn function_equal_and_its_hash_test() {
 /// A burst of CPU followed by a wait is charged to the burst: a sample
 /// counts only while the thread runs, so a wait never takes the samples
 /// of the work before it; a sampler that charged late lost about half of
-/// them to the wait. The bursts are timed by the wall clock, so a loaded
-/// host gives them fewer samples: rounds of 100 run until 40 have been
-/// taken, which an unloaded host does in about one round. Only a sampler
-/// that sees no burst at all goes the whole minute without them.
+/// them to the wait. The wait's own call is work too, a tenth of a
+/// millisecond in an unoptimized build, so each burst is a millisecond of
+/// CPU time (the process's, so the test runs alone), and 200 samples keep
+/// chance from closing the gap between that tenth and the quarter that
+/// fails. Only a sampler that sees no burst goes the whole minute without.
 // Linux's: it holds the sampler to Linux's test of running, a thread CPU
 // clock that moves between two reads. macOS's sampler reads the Mach run
 // state, which charges these millisecond waits more than the bursts
@@ -198,21 +199,22 @@ fn function_equal_and_its_hash_test() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_burst_before_a_wait_is_charged_to_the_burst() {
+    if !crate::alone_tests::in_child() { return; }
     let mut vm = Vm::new();
     let source = r"
       (progn
-        (defalias 'pt-burst (lambda () (let ((end (+ (float-time) 0.0002)) (n 0)) (while (< (float-time) end) (setq n (1+ n))) n)))
+        (defalias 'pt-burst (lambda () (let ((end (+ (float-time (get-internal-run-time)) 0.001))) (while (< (float-time (get-internal-run-time)) end)))))
         (defalias 'pt-wait (lambda () (sleep-for 0.001)))
         (let ((burst 0) (wait 0) (deadline (+ (float-time) 60)))
           (profiler-cpu-start 1000000)
           ;; A log taken while the profiler runs restarts it.
-          (while (and (< (+ burst wait) 40) (< (float-time) deadline))
+          (while (and (< (+ burst wait) 200) (< (float-time) deadline))
             (dotimes (_ 100) (pt-burst) (pt-wait))
             (maphash (lambda (k v) (cond ((memq 'pt-burst (append k nil)) (setq burst (+ burst v)))
                                          ((memq 'pt-wait (append k nil)) (setq wait (+ wait v)))))
                      (profiler-cpu-log)))
           (profiler-cpu-stop)
-          (list (>= (+ burst wait) 40) (< (* 3 wait) burst) burst wait)))";
+          (list (>= (+ burst wait) 200) (< (* 3 wait) burst) burst wait)))";
     let result = eval(&mut vm, source);
     assert!(result.starts_with("(t t "), "{result}");
 }
