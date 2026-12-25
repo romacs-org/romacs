@@ -779,9 +779,8 @@ red.
 - Hues: =romacs-ui-hue-faces=, 8 Oklch hues 45° apart (20° to 335°) at
   5.5:1: they tell keys apart and mean nothing.  =romacs-ui-hue-assign= keeps keys shown
   together apart, where =romacs-ui-hue-face= goes by the hash alone.
-  =romacs-ui-hue-quiet= names a hue's calmer face, for what is at rest.  On a light background a
-  hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
-  lighter, so lightness keeps it from its neighbours.
+  On a light background a hue the gamut leaves under chroma 0.1 at 5.5:1
+  (teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
   =romacs-ui-band= (the row at point in a table).
 - Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for
