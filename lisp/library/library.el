@@ -20,6 +20,7 @@
 (require 'cl-lib)
 (require 'bookmark)
 (require 'isolate)
+(require 'library-parts)
 (require 'library-scan)
 (require 'library-store)
 (require 'url-util)
@@ -68,7 +69,8 @@ When it was asked is no part of that, and a file's name is a whole one."
 If that is LATE, not when it was opened again since."
   (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
                        (if late " AND (opened IS NULL OR opened < ?2)" ""))
-               (prin1-to-string place) opened id))
+               (prin1-to-string place) opened id)
+  (library--write-part id place))
 
 (defun library-save ()
   "Save the place of the item the current buffer shows, if it moved."
@@ -112,9 +114,19 @@ If another Romacs has the database locked it is saved later."
   (with-demoted-errors "Library: %S"
     (library--do "UPDATE items SET opened = ?, digest = ifnull(digest, '') WHERE id = ?" (float-time) id))
   (add-hook 'kill-buffer-hook #'library--leave -90 t)
+  (add-hook 'romacs-media-played-functions #'library--played nil t)
   (add-hook 'kill-emacs-hook #'library-save-all)
   (unless library--timer
     (setq library--timer (run-with-timer library-save-interval library-save-interval #'library-save-all))))
+
+(defun library--played (file)
+  "Note that the part FILE of the item this buffer plays is done.
+Return nil to be told again: another Romacs has the database locked."
+  (pcase-let ((`(,id . ,path) library--item))
+    (or (not (and (directory-name-p path) (string-prefix-p path file)))
+        (condition-case err (progn (library-part-done id (list (substring file (length path)))) t)
+          (sqlite-locked-error nil)
+          (error (message "Library: %s" (error-message-string err)) t)))))
 
 (defun library--clock (seconds)
   "SECONDS as 14:30 or 1:02:03."

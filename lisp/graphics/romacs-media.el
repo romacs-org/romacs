@@ -33,6 +33,12 @@
 (defvar-local romacs-media--duration nil "The seconds what plays has, or nil if not known.")
 (defvar-local romacs-media--begin nil "Whether it is still to go to `romacs-media--time'.")
 
+(defvar romacs-media-played-functions nil
+  "Functions told of a file once nine tenths of it have played.
+Each is called in the player's buffer.  While one returns nil all are told
+again as it plays on.")
+(defvar-local romacs-media--played nil "Whether `romacs-media-played-functions' were told of what plays.")
+
 (defun romacs-media--track (id)
   (unless (equal id "no") id))
 
@@ -104,7 +110,9 @@
     (if (not romacs-media--begin) (setq romacs-media--time time)
       (setq romacs-media--begin nil)
       (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
-    (setq romacs-media--duration duration)))
+    (setq romacs-media--duration duration)
+    (when (and (not romacs-media--played) (> duration 0) (> romacs-media--time (* 0.9 duration)))
+      (setq romacs-media--played (run-hook-with-args-until-failure 'romacs-media-played-functions romacs-media--source)))))
 
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
@@ -139,7 +147,7 @@
 
 (defun romacs-media--track-at (index)
   (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--begin nil
-        romacs-media--source (aref romacs-media--playlist index))
+        romacs-media--played nil romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
                          (file-name-nondirectory romacs-media--source)) t))
 
