@@ -577,7 +577,7 @@
         (romacs-agent-composer-slash-clear chat)
         (kill-buffer chat)))))
 
-(ert-deftest romacs-agent-composer-accounts-for-attach-tray-and-link-display ()
+(ert-deftest romacs-agent-composer-size-follows-its-text-alone ()
   (let* ((session (romacs-agent--make :id "fc-att-lines" :harness 'agy :provider "agy" :state 'idle :caught-up t))
          (chat (generate-new-buffer " *test-fc-att-lines*")))
     (unwind-protect
@@ -600,7 +600,14 @@
                                         :lines)
                              1))
                   (delete-overlay ov))
-                ;; Redisplaying the attachment tray refits an open floating composer.
+                ;; Attachments are drawn outside it: nothing but their marks is in it.
+                (let ((romacs-agent-log-attach--reading t) (file (make-temp-file "shot" nil ".png")))
+                  (unwind-protect
+                      (progn (romacs-attach-set-items (list (romacs-attach-item file)))
+                             (should-not (seq-some (lambda (overlay) (overlay-get overlay 'before-string))
+                                                   (overlays-in (point-min) (point-max)))))
+                    (delete-file file)))
+                ;; Their change refits an open floating composer, and so their card.
                 (cl-letf (((symbol-function 'romacs-agent-composer-fit)
                            (lambda (b &rest _) (when (eq b comp) (cl-incf fit-calls)))))
                   (let ((romacs-agent-log-attach--reading t))
