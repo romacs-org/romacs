@@ -22,6 +22,7 @@
 (require 'romacs-mail-address)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
+(require 'romacs-mail-tag)
 (require 'romacs-ui)
 
 (declare-function mml-attach-file "mml" (file &optional type description disposition))

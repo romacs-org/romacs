@@ -31,12 +31,7 @@ impl SharedState {
         let (messages, all) = read_counts(conn)?;
         match threads {
             Some(threads) => self.refresh_index(conn, threads, all)?,
-            None => {
-                let read = self.reload_index(conn);
-                // What changed is not known: no answer from before holds.
-                self.answers.clear();
-                read?;
-            }
+            None => self.reload_index(conn)?,
         }
         *self.index_status() = IndexStatus { messages, threads: all, indexing: None };
         Ok(messages)
@@ -56,16 +51,13 @@ impl SharedState {
             if index.refresh_threads(conn, threads).is_err() {
                 *index = FastIndex::load(conn)?;
             }
-            self.answers.taken_in(conn);
         }
         Ok(())
     }
 
     fn reload_index(&self, conn: &Connection) -> Result<(), MailError> {
         let read = FastIndex::load(conn)?;
-        let mut index = lock::write(&self.fast_index)?;
-        *index = read;
-        self.answers.taken_in(conn);
+        *lock::write(&self.fast_index)? = read;
         Ok(())
     }
 }

@@ -1,16 +1,16 @@
 //! Tag mutation in `SQLite` and Maildir flag mirroring (honoring `readonly`).
 
-use crate::db::bitset::Bitset;
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
-use crate::db::name::refuse_several;
+use crate::db::bitset::Bitset;
+use crate::db::name::{mark, refuse_several};
 use crate::db::search::{params_to_values, parse_for};
 use crate::db::tags::update_message_excluded_mask;
 use crate::db::threads::refresh_one_thread;
 use crate::maildir::{FlagRenames, is_archive_export_folder, plan_flag_rename};
 use crate::model::MailError;
 use crate::query::compiler::compile_message_where;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::FxHashSet;
 use std::path::Path;
 
@@ -53,6 +53,8 @@ pub struct TagEdit<'a> {
     pub query: &'a str,
     /// When true, exclude default `spam`/`deleted`/`muted` unless named in `query`.
     pub shown: bool,
+    /// The messages that were shown (`FastIndex::seen`): with other ones matching, change none.
+    pub seen: Option<&'a str>,
     /// Tags to add to matching messages.
     pub add: &'a [String],
     /// Tags to remove from matching messages.
@@ -83,6 +85,7 @@ pub fn apply_tags_shown(
     let edit = TagEdit {
         query,
         shown,
+        seen: None,
         add,
         remove,
         clock: Clock { now: now_unix, utc_offset },
@@ -104,7 +107,14 @@ pub fn apply_tags_with_index(
     let expr = parse_for(conn, edit.query, edit.clock)?;
     refuse_several(conn, &expr)?;
     let targets = if let Some(fi) = fast {
-        numbered(fi, &eval::matching(fi, conn, &expr, edit.clock, edit.shown)?)
+        let set = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
+        if let Some(seen) = edit.seen {
+            refuse_changed(conn, fi, &set, seen)?;
+        }
+        set.iter()
+            .filter(|&id| fi.is_live(id))
+            .filter_map(|id| i64::try_from(id).ok().map(|mid| (mid, fi.thread_of(id))))
+            .collect()
     } else {
         let (msg_where, args) = compile_message_where(
             edit.query,
@@ -117,12 +127,20 @@ pub fn apply_tags_with_index(
     apply_tags_to(conn, targets, edit.add, edit.remove, edit.readonly)
 }
 
-/// The `(message, thread)` numbers of the mail of `set` that is there.
-pub(crate) fn numbered(fi: &FastIndex, set: &Bitset) -> Vec<(i64, i64)> {
-    set.iter()
-        .filter(|&id| fi.is_live(id))
-        .filter_map(|id| i64::try_from(id).ok().map(|mid| (mid, fi.thread_of(id))))
-        .collect()
+/// Refuse a change to `set` unless it is what was `seen`, and still that mail:
+/// what goes from the database leaves its number to other mail.
+fn refuse_changed(conn: &Connection, fi: &FastIndex, set: &Bitset, seen: &str) -> Result<(), MailError> {
+    if fi.seen(set) != seen {
+        return Err(MailError::Changed);
+    }
+    let mut name = conn.prepare_cached("SELECT name FROM messages WHERE id = ?1")?;
+    for id in set.iter().filter(|&id| fi.is_live(id)) {
+        let now = name.query_row([i64::try_from(id).unwrap_or(0)], |row| Ok(mark(row.get_ref(0)?.as_str_or_null()?.unwrap_or_default())));
+        if now.optional()? != fi.mark_of(id) {
+            return Err(MailError::Changed);
+        }
+    }
+    Ok(())
 }
 
 /// Apply `add` and `remove` tags to the given `(message, thread)` ids, mirroring
@@ -322,6 +340,7 @@ mod tests {
         let edit_shown = TagEdit {
             query: "tag:inbox and date:2023-11-14..2023-11-15",
             shown: true,
+            seen: None,
             add: &["marked".into()],
             remove: &[],
             clock,
@@ -337,6 +356,7 @@ mod tests {
         let edit_all = TagEdit {
             query: "tag:inbox",
             shown: false,
+            seen: None,
             add: &["all-hit".into()],
             remove: &[],
             clock,

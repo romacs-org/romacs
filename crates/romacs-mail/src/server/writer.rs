@@ -1,10 +1,10 @@
 //! The daemon's only writable connection, search slots and Maildir rescan schedule.
 
-use super::{Reply, SearchCmd, SharedState, TagCmd, Which, WriteCmd, answers, rescan};
+use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
-use crate::db::search::{drop_search_result, search_matching};
-use crate::db::tag::{TagEdit, TagResult, apply_tags_to, apply_tags_with_index};
+use crate::db::search::{drop_search_result, execute_search};
+use crate::db::tag::{TagEdit, apply_tags_with_index};
 use crate::lock;
 use crate::model::{MailConfig, MailError};
 use crate::sync::store::{CommitOutcome, SyncCommit, apply_commit_with_partial};
@@ -98,12 +98,8 @@ impl Writer {
             self.next_search_id += 1;
             id
         });
-        let result = lock::read(&self.shared.fast_index).and_then(|index| {
-            let (mut reply, matched) =
-                search_matching(&mut self.conn, Some(&index), &cmd.query, cmd.clock, id, cmd.limit)?;
-            reply.answer = matched.map(|set| self.shared.answers.keep(id.to_string(), set, &index));
-            Ok(reply)
-        });
+        let result = lock::read(&self.shared.fast_index)
+            .and_then(|index| execute_search(&mut self.conn, Some(&index), &cmd.query, cmd.clock, id, cmd.limit));
         let _ = cmd.reply.send(result);
     }
 
@@ -121,7 +117,17 @@ impl Writer {
     }
 
     fn tag(&mut self, cmd: &TagCmd) {
-        let result = self.change_tags(cmd);
+        let edit = TagEdit {
+            query: &cmd.query,
+            shown: cmd.shown,
+            seen: cmd.seen.as_deref(),
+            add: &cmd.add,
+            remove: &cmd.remove,
+            clock: cmd.clock,
+            readonly: lock::hold(&self.shared.config).readonly,
+        };
+        let result = lock::read(&self.shared.fast_index)
+            .and_then(|index| apply_tags_with_index(&mut self.conn, Some(&index), &edit));
         match result {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.
@@ -138,22 +144,6 @@ impl Writer {
             }
             Err(err) => {
                 let _ = cmd.reply.send(Err(err));
-            }
-        }
-    }
-
-    fn change_tags(&mut self, cmd: &TagCmd) -> Result<TagResult, MailError> {
-        let readonly = lock::hold(&self.shared.config).readonly;
-        match &cmd.which {
-            Which::Query(query) => {
-                let (shown, clock) = (cmd.shown, cmd.clock);
-                let edit = TagEdit { query, shown, add: &cmd.add, remove: &cmd.remove, clock, readonly };
-                let index = lock::read(&self.shared.fast_index)?;
-                apply_tags_with_index(&mut self.conn, Some(&index), &edit)
-            }
-            Which::Shown(name, part) => {
-                let targets = answers::targets(&self.shared, &self.conn, name, part, cmd.shown, cmd.clock)?;
-                apply_tags_to(&mut self.conn, targets, &cmd.add, &cmd.remove, readonly)
             }
         }
     }

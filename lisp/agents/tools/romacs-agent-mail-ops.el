@@ -20,7 +20,7 @@
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
 (declare-function romacs-mail-request "romacs-mail" (method params &optional callback admit))
 (declare-function romacs-mail-index-db "romacs-mail" ())
-(declare-function romacs-mail-tag-message "romacs-mail" (name add remove))
+(declare-function romacs-mail-tag-message "romacs-mail-tag" (name add remove))
 (declare-function romacs-mail-term "romacs-mail" (field name))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
@@ -342,15 +342,16 @@ Never loads `romacs-mail' when it is not already loaded."
   "Return (QUERY . DEFAULT-SHOWN) for `mail_tag' ARGUMENTS and FOLDERS."
   (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
                                       (romacs-agent-mail--names arguments "threads"))))
-        (message (romacs-agent-mail--one-name arguments "message" "message_id"))
+        (messages (or (romacs-agent-mail--names arguments "messages")
+                      (ensure-list (romacs-agent-mail--one-name arguments "message" "message_id"))))
         (has-filter (cl-some (lambda (k) (romacs-mcp-arg arguments k)) romacs-agent-mail--filter-fields)))
-    (when (cdr (delq nil (list threads message has-filter)))
-      (user-error "Give threads, a message or a query with filters, not more than one of them: nothing was changed"))
+    (when (cdr (delq nil (list threads messages has-filter)))
+      (user-error "Give threads, messages or a query with filters, not more than one of them: nothing was changed"))
     (cond
      (threads (cons (mapconcat (lambda (name) (romacs-mail-term 'thread name)) threads " or ") nil))
-     (message (cons (romacs-mail-term 'id message) nil))
+     (messages (cons (mapconcat (lambda (name) (romacs-mail-term 'id name)) messages " or ") nil))
      (has-filter (cons (romacs-agent-mail--change-query arguments folders) t))
-     (t (user-error "Specify target: thread, threads, message, query, or filter fields")))))
+     (t (user-error "Specify target: thread, threads, message, messages, query, or filter fields")))))
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)
   "Preview threads matching QUERY for `mail_tag' dry-run without mutating tags."
@@ -359,7 +360,6 @@ Never loads `romacs-mail' when it is not already loaded."
                         ;; What `tag' would change, hidden mail too unless SHOWN.
                         "change" (if shown query (format "(%s) and %s" query romacs-agent-mail--any-excluded))
                         "utc_offset" (romacs-agent-mail--utc-offset)
-                        "limit" 10
                         (and (integerp slot) (list "replace" slot)))))
     (romacs-agent-mail--rpc
      "search" params
@@ -373,6 +373,7 @@ Never loads `romacs-mail' when it is not already loaded."
                          "dry_run" t "query" query "shown" (if shown t :false)
                          "add" (vconcat add) "remove" (vconcat remove)
                          "matching_threads" total
+                         "seen" (gethash "seen" res)
                          "preview" (vconcat (mapcar #'romacs-agent-mail--format-thread rows)))))
            (romacs-agent-mail--release-slot used))))
      (lambda (err) (romacs-agent-mail--release-slot slot) (funcall reject err)))))
@@ -380,10 +381,11 @@ Never loads `romacs-mail' when it is not already loaded."
 (defun romacs-agent-mail--tag (arguments)
   "Apply tag actions or add/remove lists to matching mail, with optional dry-run."
   (require 'romacs-mail)
-  (romacs-agent-mail--refuse-blank arguments (append romacs-agent-mail--name-fields romacs-agent-mail--filter-fields))
+  (romacs-agent-mail--refuse-blank arguments (append '("seen") romacs-agent-mail--name-fields romacs-agent-mail--filter-fields))
   (pcase-let* ((`(,add . ,remove) (romacs-agent-mail--action-tags arguments))
                (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
                (shown-arg (romacs-agent-mail--bool-arg arguments "shown"))
+               (seen (romacs-agent-mail--seen-arg arguments))
                (need-folders (not (null (romacs-mcp-arg arguments "account")))))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
@@ -397,7 +399,7 @@ Never loads `romacs-mail' when it is not already loaded."
                 (romacs-agent-mail--tag-dry-run query shown add remove resolve reject)
               (romacs-agent-mail--rpc
                "tag" (romacs-agent-rpc-object
-                      "change" query "shown" (if shown t :false)
+                      "change" query "shown" (if shown t :false) "seen" (or seen :null)
                       "utc_offset" (romacs-agent-mail--utc-offset)
                       "add" (vconcat add) "remove" (vconcat remove))
                (lambda (res)

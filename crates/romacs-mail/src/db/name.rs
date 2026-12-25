@@ -24,6 +24,13 @@ pub fn name(message_id: &str, senders: &str, date: Option<i64>) -> String {
     format!("{message_id}~{}", &data_encoding::HEXLOWER.encode(&stamp)[..STAMP])
 }
 
+/// A number for `name`, to tell sets of mails apart by their sum.
+#[must_use]
+pub fn mark(name: &str) -> u64 {
+    let digest = Sha256::digest(name);
+    digest.iter().take(8).fold(0, |mark, &byte| mark << 8 | u64::from(byte))
+}
+
 /// The Message-ID in `name`, or nothing when that is not a mail's name.
 #[must_use]
 pub fn message_id(name: &str) -> Option<&str> {

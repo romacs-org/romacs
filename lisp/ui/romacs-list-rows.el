@@ -517,6 +517,10 @@ narrowed list only when ASKED: it is widened."
     (and romacs-list-rows--ends (eql romacs-list-drawn-width width)
          (equal romacs-list-rows--printed (romacs-list-rows--spec romacs-list-rows-columns width)))))
 
+(defun romacs-list-rows-drawn-p ()
+  "Whether the list shows its rows as its source last said they changed."
+  (null romacs-list-rows--due))
+
 (defun romacs-list-rows-current-p ()
   "Whether the list, but for rows its source named, shows what a draw would."
   (and (memq (car romacs-list-rows--due) '(nil romacs-list-rows--renew)) (romacs-list-rows--laid-out-p)

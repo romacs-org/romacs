@@ -1,10 +1,9 @@
 //! Search compilation execution, result materialization, thread count, and page reads.
 
-use crate::db::bitset::Bitset;
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of};
+use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of, messages_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -73,7 +72,9 @@ pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
         .collect()
 }
 
-/// [`search_matching`], without the messages.
+/// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`.
+/// With `limit`, only the newest `limit` threads are materialized and
+/// `total` says how many match: a live search's list as one types.
 ///
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db` on failure.
@@ -85,36 +86,18 @@ pub fn execute_search(
     search_id: i64,
     limit: Option<usize>,
 ) -> Result<SearchReply, MailError> {
-    search_matching(conn, fast, query, clock, search_id, limit).map(|(reply, _)| reply)
-}
-
-/// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`,
-/// with the messages that match when that was asked of the index in memory.
-/// With `limit`, only the newest `limit` threads are materialized and
-/// `total` says how many match: a live search's list as one types.
-///
-/// # Errors
-/// Returns `MailError::Query` or `MailError::Db` on failure.
-pub fn search_matching(
-    conn: &mut Connection,
-    fast: Option<&FastIndex>,
-    query: &str,
-    clock: Clock,
-    search_id: i64,
-    limit: Option<usize>,
-) -> Result<(SearchReply, Option<Bitset>), MailError> {
     let compiled = compile_search(query, clock.now, clock.utc_offset)?;
     if let CompiledSearch::Direct(reply) = compiled {
-        return Ok((reply, None));
+        return Ok(reply);
     }
     let expr = parse_for(conn, query, clock)?;
-    let mut matched = None;
+    let mut seen = None;
     let total = match (fast, compiled) {
         (Some(fi), _) => {
             let messages = eval::matching(fi, conn, &expr, clock, true)?;
             let (threads, total) = fi.newest_threads(&messages, limit);
             insert_threads(conn, search_id, &threads)?;
-            matched = Some(messages);
+            seen = (threads.len() == total).then(|| fi.seen(&messages));
             (limit.is_some()).then(|| i64::try_from(total).unwrap_or(i64::MAX))
         }
         (None, CompiledSearch::FtsFast { fts_match, excl_mask }) => {
@@ -127,18 +110,27 @@ pub fn search_matching(
         }
         (None, CompiledSearch::Direct(_)) => None,
     };
-    let reply = SearchReply {
+    Ok(SearchReply {
         mail: first_message_of("search_result_rows"),
+        mails: messages_of("search_result_rows"),
         thread: THREAD_OF.into(),
         from: "search_result_rows".into(),
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],
         search: Some(search_id),
         total,
+        seen,
         terms: expr.text_terms(),
-        answer: None,
-    };
-    Ok((reply, matched))
+    })
+}
+
+/// Which messages a search for `query` matches, as `SearchReply` has it.
+///
+/// # Errors
+/// Returns `MailError::Query` or `MailError::Db` on failure.
+pub fn seen_by(conn: &Connection, fast: &FastIndex, query: &str, clock: Clock) -> Result<String, MailError> {
+    let expr = parse_for(conn, query, clock)?;
+    Ok(fast.seen(&eval::matching(fast, conn, &expr, clock, true)?))
 }
 
 /// Replace slot `search_id` with `threads`, (newest, id) in list order.

@@ -451,8 +451,73 @@ a search leaves out what it does not list."
     (should (romacs-mail-identity-tests--tagged "deleted"))
     (with-current-buffer (romacs-mail-identity-tests--search "subject:plans" 1)
       (goto-char (point-min))
+      (should (romacs-list-rows-grow))
       (romacs-mail-tag-all '(("listed"))))
     (should (equal '("start") (romacs-mail-identity-tests--tagged "listed")))))
+
+;; Late mail comes, and no view has drawn it when the command is given.
+
+(defmacro romacs-mail-identity-tests--late (name &rest body)
+  "BODY once a reply NAME came to the last mail and views were not told."
+  (declare (indent 1) (debug t))
+  `(let ((romacs-mail-changed-functions nil))
+     (index (list (list (substring (secure-hash 'sha1 ,name) 0 9) ,name "Re: Plans" "In-Reply-To: <reply@example.org>")))
+     ,@body))
+
+(ert-deftest romacs-mail-identity-a-thread-is-changed-as-it-showed ()
+  "By a list's row, and by all of the thread or its archive key where it is open."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (let ((shown '("reply" "start")))
+      (pcase-dolist (`(,tag ,open ,act)
+                     `(("row" ,(lambda () (romacs-mail-identity-tests--search "subject:plans" 1)) ,(lambda () (romacs-mail-add-tag '("row"))))
+                       ("tree" ,(lambda () (romacs-mail-identity-tests--open "subject:plans" t)) ,(lambda () (romacs-mail-tag-all '(("tree")))))
+                       ("flat" ,(lambda () (romacs-mail-identity-tests--open "subject:plans")) ,(lambda () (romacs-mail-tag-all '(("flat")))))
+                       ("archived" ,(lambda () (romacs-mail-identity-tests--open "subject:plans" t)) romacs-mail-tree-archive-thread)))
+        (with-current-buffer (funcall open)
+          (goto-char (point-min))
+          (romacs-mail-point-seen)
+          (romacs-mail-identity-tests--late (concat "late-" tag) (funcall act))
+          (should (equal shown (romacs-mail-identity-tests--tagged tag)))
+          (push (concat "late-" tag) shown)
+          (setq shown (sort shown #'string<))
+          (kill-buffer))
+        (delete-other-windows)))))
+
+(ert-deftest romacs-mail-identity-all-of-an-outdated-list-is-refused ()
+  "And how to go on is said.  Its last answer stands for one the user looks at."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    ;; One is read straight from the index, one from a slot.
+    (dolist (query '("tag:inbox" "subject:plans"))
+      (with-current-buffer (romacs-mail-identity-tests--search query 1)
+        (goto-char (point-min))
+        (romacs-mail-point-seen)
+        (should (romacs-list-rows-grow))
+        (let ((said nil) (tag (concat "all-" (substring query 0 3))))
+          (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
+            (romacs-mail-identity-tests--late (concat "late-" (substring query 0 3))
+              (romacs-mail-tag-all (list (list tag))))
+            (should-not (romacs-mail-identity-tests--tagged tag))
+            (should (member "The list has changed; press g and look again" said))
+            (call-interactively (key-binding "g"))
+            (should (romacs-mail-e2e--wait (lambda () (not romacs-mail-search--pending))))
+            (should (romacs-list-rows-grow))
+            (romacs-mail-tag-all (list (list tag)))
+            (should (member (concat "late-" (substring query 0 3)) (romacs-mail-identity-tests--tagged tag)))))))))
+
+(ert-deftest romacs-mail-identity-a-list-told-of-late-mail-tags-it-too ()
+  "Also one read straight from the index, which needs no search to draw."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (let ((seen romacs-mail-search--seen))
+        (index '(("200" "late" "Re: Plans" "In-Reply-To: <reply@example.org>")))
+        (should (romacs-mail-e2e--wait (lambda () (not (equal seen romacs-mail-search--seen))))))
+      ;; Until it draws them it refuses.
+      (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error)
+      (should (romacs-list-rows-grow))
+      (romacs-mail-tag-all '(("all")))
+      (should (equal '("late" "reply" "start") (romacs-mail-identity-tests--tagged "all"))))))
 
 (ert-deftest romacs-mail-identity-all-is-what-is-drawn ()
   "Not what a view was just asked to show."

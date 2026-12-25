@@ -129,7 +129,7 @@ Return whether it was said."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (let* ((thread (romacs-mail-identity-tests--open "subject:plans"))
            (windows (romacs-mail-place-tests--two thread "reply" "start")))
-      (romacs-mail-tag-thread (romacs-mail-identity-tests--name "start") '("zzz") nil)
+      (romacs-mail-tag-named (romacs-mail-term 'thread (romacs-mail-identity-tests--name "start")) '("zzz") nil)
       (romacs-mail-place-tests--shows thread "zzz")
       (should (equal '("reply" "start") (mapcar #'romacs-mail-place-tests--id windows)))
       (should (bolp))

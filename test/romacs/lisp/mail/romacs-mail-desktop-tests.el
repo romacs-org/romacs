@@ -280,7 +280,7 @@ message left so."
             (funcall stale (romacs-agent-rpc-object
                             "rows" romacs-mail-desktop-tests--rows
                             "messages" (vconcat romacs-mail-desktop-tests--messages)
-                            "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
+                            "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                      nil)
             (with-current-buffer buffer
               (should-not (or romacs-mail-tree--rows romacs-mail-show--messages romacs-mail-search--source))
@@ -305,7 +305,7 @@ message left so."
               (funcall callback (romacs-agent-rpc-object
                                  "rows" romacs-mail-desktop-tests--rows
                                  "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
                        nil)))
           (should (equal (buffer-string) "my own words"))
           (should (derived-mode-p 'text-mode)))))))
@@ -328,7 +328,7 @@ message left so."
                                                  (romacs-agent-rpc-object
                                                   "rows" romacs-mail-desktop-tests--rows
                                                   "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                                  "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
+                                                  "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                                                  nil)
                                         nil)
                                ((error quit) err))))))
@@ -393,6 +393,17 @@ message left so."
   "The queries of the tag requests among REQUESTS."
   (mapcar (lambda (r) (or (gethash "change" (nth 1 r)) (gethash "query" (nth 1 r)))) (seq-filter (lambda (r) (equal (car r) "tag")) requests)))
 
+(defun romacs-mail-desktop-tests--thread-terms (buffer)
+  "The query a change of the thread BUFFER shows has: its messages.
+One message without its tree knows but the thread."
+  (with-current-buffer buffer
+    (pcase major-mode
+      ('romacs-mail-search-mode "id:\"<m1@example.org>\"")
+      ((or 'romacs-mail-tree-mode (guard (and romacs-mail-show--message-id (romacs-mail-show--tree-op :thread))))
+       (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 4 3 5))))
+      ((guard romacs-mail-show--message-id) "thread:\"<m1@example.org>\"")
+      (_ (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 3)))))))
+
 (ert-deftest romacs-mail-desktop-an-open-view-never-takes-the-mail-its-number-has-now ()
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree))
     (romacs-mail-desktop-tests--with
@@ -412,9 +423,10 @@ message left so."
         (romacs-mail-desktop-tests--settled buffer)
         (romacs-mail-desktop-tests--asks 1 "tag"
           (if (derived-mode-p 'romacs-mail-tree-mode) (romacs-mail-tree-archive-thread) (romacs-mail-show-archive-thread)))
-        (should (equal (romacs-mail-desktop-tests--tagged fake-requests) '("thread:\"<m1@example.org>\"")))))))
+        (should (equal (romacs-mail-desktop-tests--tagged fake-requests)
+                       (list (romacs-mail-desktop-tests--thread-terms buffer))))))))
 
-(ert-deftest romacs-mail-desktop-a-thread-is-changed-by-its-message-id-while-away ()
+(ert-deftest romacs-mail-desktop-a-thread-is-changed-by-its-messages-while-away ()
   "Its number is another thread's by the time the command goes out."
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree
                   (lambda () (romacs-mail-desktop-tests--search "*"))))
@@ -428,7 +440,8 @@ message left so."
               ('romacs-mail-show-mode (romacs-mail-show-archive-thread))
               ('romacs-mail-tree-mode (romacs-mail-tree-archive-thread))
               (_ (romacs-mail-archive)))))
-        (should (equal (romacs-mail-desktop-tests--tagged fake-requests) '("thread:\"<m1@example.org>\"")))))))
+        (should (equal (romacs-mail-desktop-tests--tagged fake-requests)
+                       (list (romacs-mail-desktop-tests--thread-terms buffer))))))))
 
 (ert-deftest romacs-mail-desktop-a-message-is-changed-by-its-message-id-while-away ()
   (romacs-mail-desktop-tests--with
@@ -485,7 +498,7 @@ the shown file's, by Message-ID and digest."
                  (lambda (method params id)
                    (if (not (equal method "search")) (funcall answer method params id)
                      (romacs-agent-rpc-result
-                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
+                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
                                                   "total" 3 "search" slot))))))
         (let ((buffer (romacs-mail-desktop-tests--search "*")))
           (romacs-desktop-view-goto (romacs-list-goto 3))

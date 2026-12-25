@@ -4,7 +4,7 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count};
+use crate::db::search::{clear_search_results, execute_count, seen_by};
 use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -36,7 +36,6 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-mod answers;
 mod find;
 mod identity;
 mod parts;
@@ -46,7 +45,7 @@ mod waiting;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod answer_tests;
+mod seen_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -104,18 +103,12 @@ struct SearchCmd {
     reply: Reply<SearchReply>,
 }
 
-/// The mail a `tag` is for.
-enum Which {
-    /// What this matches now.
-    Query(String),
-    /// Of the answer to a search, by its name.
-    Shown(String, answers::Part),
-}
-
 struct TagCmd {
-    which: Which,
-    /// Of a query, only what a search shows: less the default exclusions.
+    query: String,
+    /// Only what a search shows: less the default exclusions.
     shown: bool,
+    /// Which messages were shown, as a search says: none but those.
+    seen: Option<String>,
     add: Vec<String>,
     remove: Vec<String>,
     clock: Clock,
@@ -131,7 +124,6 @@ struct SharedState {
     index_status: Mutex<IndexStatus>,
     last_status_emit: Mutex<Option<Instant>>,
     fast_index: RwLock<FastIndex>,
-    answers: answers::Answers,
     /// No new clients.
     closing: AtomicBool,
     /// Nor any more commands for the writer.
@@ -186,7 +178,6 @@ impl SharedState {
             index_status: Mutex::new(IndexStatus { messages, threads, indexing: None }),
             last_status_emit: Mutex::new(None),
             fast_index: RwLock::new(fast_index),
-            answers: answers::Answers::new(),
             closing: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
             retirement: Retirement::new(),
@@ -331,7 +322,6 @@ type OpenIndex = (Connection, MailConfig, FastIndex, (i64, i64));
 fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<OpenIndex, MailError> {
     let conn = open_writer_telling(path, upgrading)?;
     clear_search_results(&conn)?;
-    conn.execute_batch(answers::NOTE_GONE)?;
     let config = load_config(&conn)?.unwrap_or_default();
     let fast_index = FastIndex::load(&conn)?;
     let counts = rescan::read_counts(&conn)?;
@@ -500,7 +490,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => self.which(params).and_then(|which| handle_tag(which, params, shared)),
+            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -552,20 +542,6 @@ impl Client {
         Ok(change)
     }
 
-    /// The mail a `tag` with `params` is for.
-    fn which(&self, params: &Value) -> Result<Which, MailError> {
-        let answer = match &params["answer"] {
-            Value::Null => return self.query(params).map(|query| Which::Query(query.to_owned())),
-            answer => answer.as_str().ok_or_else(|| MailError::Invalid(format!("answer is not a name: {answer}")))?,
-        };
-        let part = if params["query"].is_null() && params["change"].is_null() {
-            answers::Part::Matched
-        } else {
-            answers::Part::Within(self.query(params)?.to_owned())
-        };
-        Ok(Which::Shown(answer.to_owned(), part))
-    }
-
     fn search(&self, query: &str, params: &Value) -> Result<Value, MailError> {
         let shared = &self.shared;
         let replace = params["replace"].as_i64();
@@ -574,7 +550,8 @@ impl Client {
             if let Some(old) = replace {
                 let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
             }
-            reply.answer = Some(self.with_reader(|conn| answers::keep_direct(shared, conn, query, clock))?);
+            let index = lock::read(&shared.fast_index)?;
+            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
             reply
         } else {
             let (query, limit) = (query.to_owned(), limit(params));
@@ -688,13 +665,18 @@ fn keep_sent_copy(
     Ok(())
 }
 
-fn handle_tag(which: Which, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
+fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
+    let seen = match &params["seen"] {
+        Value::Null => None,
+        seen => Some(req_str(params, "seen").map(str::to_owned).map_err(|_| MailError::Invalid(format!("seen is no text: {seen}")))?),
+    };
     let count = shared.write(|reply| {
         WriteCmd::Tag(TagCmd {
-            which,
+            query: query.to_owned(),
             shown: params["shown"] == true,
+            seen,
             add,
             remove,
             clock: clock(params),
