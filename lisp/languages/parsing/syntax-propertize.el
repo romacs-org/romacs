@@ -365,9 +365,6 @@ A quit or a throw on the way keeps the slices finished."
         (setq syntax-propertize--done (max (point-max) pos))
       (setq-local parse-sexp-lookup-properties t)
       (when (< syntax-propertize--done (point-min))
-        (when (> syntax-propertize--done 0)
-          (message "Cannot syntax-propertize %d..%d because of narrowing!"
-                   syntax-propertize--done (point-min)))
         ;; *Usually* syntax-propertize is called via syntax-ppss which
         ;; takes care of adding syntax-ppss-flush-cache to b-c-f, but this
         ;; is not *always* the case, so since we share a single "flush" function
@@ -376,12 +373,18 @@ A quit or a throw on the way keeps the slices finished."
         (add-hook 'before-change-functions
 	          #'syntax-ppss-flush-cache 99 t))
       (save-excursion
-        (with-silent-modifications
-          (with-syntax-table (or syntax-ppss-table (syntax-table))
-            (make-local-variable 'syntax-propertize--done) ;Just in case!
-            ;; Make sure we let-bind it only buffer-locally.
-            (make-local-variable 'syntax-ppss--updated-cache)
-            (syntax-propertize--slices pos)))))))
+        (save-restriction
+          ;; Text before a narrowing is read as Font Lock would: passed over,
+          ;; it would count as read for good.
+          (when (and (< syntax-propertize--done (point-min))
+                     (not (bound-and-true-p font-lock-dont-widen)))
+            (widen))
+          (with-silent-modifications
+            (with-syntax-table (or syntax-ppss-table (syntax-table))
+              (make-local-variable 'syntax-propertize--done) ;Just in case!
+              ;; Make sure we let-bind it only buffer-locally.
+              (make-local-variable 'syntax-ppss--updated-cache)
+              (syntax-propertize--slices pos))))))))
 
 (defun syntax-propertize--slices (pos)
   "Propertize the text up to POS, a slice at a time."

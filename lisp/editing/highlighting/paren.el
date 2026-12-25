@@ -465,7 +465,7 @@ scroll, which no key holds."
       (let ((data 'interrupted))
         (while-no-input
           (setq data (and near (show-paren--enabled-p)
-                          (jit-lock--in-time (point) 'late
+                          (jit-lock--in-time (jit-lock--deadline (point)) 'late
                             (funcall show-paren-data-function)))))
         (pcase data
           ('interrupted nil)
@@ -479,7 +479,7 @@ Each run reads some text itself, unless the catch-up for redisplay does."
     (cancel-timer show-paren--again-timer))
   (jit-lock--carry-state)
   (setq show-paren--again-timer
-        (run-with-timer (if jit-lock--catch-up-timer show-paren-delay 0)
+        (run-with-timer (if (jit-lock--waiting-p) show-paren-delay 0)
                         nil #'show-paren-function)))
 
 (defun show-paren--show (data key)

@@ -382,7 +382,7 @@ is active."
 	       (vend (next-single-property-change start 'invisible nil cend)))
 	  ;; Presumably if we're called it means `start' is
 	  ;; not at EOB (nor invisible) and hence (> vend start).
-	  (jit-lock--in-time vend (jit-lock--defer start vend)
+	  (jit-lock--in-time (jit-lock--redisplay-deadline vend) (jit-lock--defer start vend)
 	    (jit-lock-fontify-now start vend)))
       ;; Record the buffer for later fontification.
       (unless (memq (current-buffer) jit-lock-defer-buffers)
@@ -737,7 +737,7 @@ Nothing is parsed while neither the text nor the line changed."
          (new-s-o-c
           (and same-line
                ;; If that takes long, nothing is known to have changed.
-               (jit-lock--in-time l-b-p-2 jit-lock--antiblink-string-or-comment
+               (jit-lock--in-time (jit-lock--deadline l-b-p-2) jit-lock--antiblink-string-or-comment
                  (nth 8 (save-excursion (syntax-ppss l-b-p-2)))))))
     (cond (;; Opened a new multiline string...
            (and same-line

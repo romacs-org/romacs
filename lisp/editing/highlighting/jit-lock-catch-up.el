@@ -8,38 +8,78 @@
 
 ;; What a text's colours are depends on all the text before it, and a mode may
 ;; take seconds a megabyte to read that.  Redisplay does not wait: it gives
-;; that `jit-lock-budget' a frame.  Text it is late for keeps the faces it has,
-;; marked `defer', while a timer reads on, a budget a round with keys served
-;; between.  When the text a window shows is reached, redisplay fontifies it.
+;; that a budget, `jit-lock-jump-budget' once and then none.  Text it is late
+;; for keeps the faces it has, marked `defer', while a timer reads on, a
+;; `jit-lock-budget' a round with keys served between.  When the text a window
+;; shows is reached, redisplay fontifies it.
+;;
+;; `jit-lock--waiting' is all there is to know of that wait.  A buffer is in it
+;; before any of its text is marked, one timer serves all that are, and each
+;; round takes its buffer out and either puts it back or removes all its marks.
 
 ;;; Code:
 
 (require 'syntax-propertize)
 
+(defvar jit-lock-mode)
+(defvar font-lock-dont-widen)
+
 (defvar jit-lock-budget 0.004
-  "Seconds of a frame that redisplay may read text before that shown.
-Half a frame of 120 a second, the rest left for its layout.  If nil,
-redisplay reads all of it at once.  Nearer text than one slice of
+  "Seconds that reading text before that shown may take, a round or a question.
+A round is one of the timer that reads on after redisplay gave up; Show Paren
+and the antiblink hook ask within a key.  Half a frame of 120 a second: the
+rest is left for keys and layout, so typing goes on meanwhile.  If nil,
+everyone reads all of it at once.  Nearer text than one slice of
 `syntax-propertize-slice-size' is always read, so a small file never shows
 plain first.")
 
-(defvar-local jit-lock--catch-up-timer nil
-  "The timer that reads on to the text windows show, or nil if none waits.")
+(defvar jit-lock-jump-budget 0.03
+  "Seconds redisplay may read text before that shown, once after a jump.
+All text and windows of that frame share it.  Enough for a jump within a file
+of 1 MB in a mode that reads fast, on a busy machine: that shows its colours at
+once, not a frame later.  More would hold every jump into cold text a mode
+reads slowly, which shows plain first anyway.")
+
+(defvar jit-lock--waiting nil
+  "The buffers with text marked `defer', the next to be read on first.")
+
+(defvar jit-lock--catch-up-timer nil
+  "The timer that reads on in the first of `jit-lock--waiting'.")
+
+(defvar jit-lock--frame-deadline nil
+  "When redisplay gives up reading in this frame, or nil if it has read none.
+The timer clears it, set along with it.")
+
+(defun jit-lock--waiting-p ()
+  "Whether the timer reads on in this buffer."
+  (memq (current-buffer) jit-lock--waiting))
+
+(defun jit-lock--far-p (end)
+  "Whether reading the text before END may take longer than a slice does."
+  (and jit-lock-budget (not noninteractive)
+       (> (- end syntax-propertize--done) syntax-propertize-slice-size)))
 
 (defun jit-lock--deadline (end)
   "When to give up reading the text before END, or nil for never.
 While the timer reads on, that is at once."
-  (and jit-lock-budget (not noninteractive)
-       (> (- end syntax-propertize--done) syntax-propertize-slice-size)
-       (if jit-lock--catch-up-timer 0 (+ (float-time) jit-lock-budget))))
+  (and (jit-lock--far-p end)
+       (if (jit-lock--waiting-p) 0 (+ (float-time) jit-lock-budget))))
 
-(defmacro jit-lock--in-time (end late &rest body)
-  "Return BODY's value, or LATE's if reading the text before END takes long."
+(defun jit-lock--redisplay-deadline (end)
+  "When redisplay gives up reading the text before END, or nil for never."
+  (and (jit-lock--far-p end)
+       (cond (jit-lock--frame-deadline)
+             ((jit-lock--waiting-p) 0)
+             (t (jit-lock--catch-up-later)
+                (setq jit-lock--frame-deadline (+ (float-time) jit-lock-jump-budget))))))
+
+(defmacro jit-lock--in-time (deadline late &rest body)
+  "Return BODY's value, or LATE's if reading text is not done by DEADLINE."
   (declare (indent 2) (debug t))
   (let ((value (make-symbol "value")))
     `(let (,value)
        (if (catch 'syntax-propertize-late
-             (let ((syntax-propertize-deadline (jit-lock--deadline ,end)))
+             (let ((syntax-propertize-deadline ,deadline))
                (setq ,value (progn ,@body)))
              nil)
            ,late
@@ -47,39 +87,61 @@ While the timer reads on, that is at once."
 
 (defun jit-lock--defer (start end)
   "Leave START to END as it is until the text before it is read."
+  (jit-lock--catch-up-later)
   (with-silent-modifications
-    (put-text-property start end 'fontified 'defer))
-  (jit-lock--catch-up-later))
+    (put-text-property start end 'fontified 'defer)))
 
 (defun jit-lock--catch-up-later ()
-  "Read on once keys had their turn, unless a timer waits for that already."
+  "Read on in this buffer once keys, and other buffers waiting, had their turn."
+  (unless (jit-lock--waiting-p)
+    (setq jit-lock--waiting (append jit-lock--waiting (list (current-buffer)))))
+  (jit-lock--catch-up-arm))
+
+(defun jit-lock--catch-up-arm ()
+  "Set the timer for the next round, unless it is set."
   (unless jit-lock--catch-up-timer
-    (setq jit-lock--catch-up-timer
-          (run-with-timer 0 nil #'jit-lock--catch-up (current-buffer)))))
+    (setq jit-lock--catch-up-timer (run-with-timer 0 nil #'jit-lock--catch-up))))
 
-(defun jit-lock--catch-up (buffer)
-  "Read BUFFER's text for one budget, up to what windows show of it `defer'.
-Then let redisplay fontify that, or wait for the next round."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (setq jit-lock--catch-up-timer nil)
-      (let ((end (jit-lock--deferred-end)))
-        (if (and end jit-lock-budget (jit-lock--read-on end))
-            (jit-lock--catch-up-later)
-          (jit-lock--undefer))))))
+(defun jit-lock--catch-up ()
+  "Do one round in the first of the buffers waiting, and see to the next."
+  (setq jit-lock--catch-up-timer nil jit-lock--frame-deadline nil)
+  (let ((buffer (pop jit-lock--waiting)))
+    (unwind-protect
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (jit-lock--catch-up-round)))
+      (when jit-lock--waiting (jit-lock--catch-up-arm)))))
 
-(defun jit-lock--read-on (end)
-  "Read the text before END for one budget; return non-nil if some is left."
-  (prog1 (catch 'syntax-propertize-late
-           (let ((syntax-propertize-deadline (+ (float-time) jit-lock-budget)))
-             (syntax-propertize end))
-           nil)
-    (jit-lock--carry-state)))
+(defun jit-lock--catch-up-round ()
+  "Read this buffer for one budget, up to what windows show of it `defer'.
+Then wait for the next round, or else let redisplay fontify that: when it is
+read, when nobody shows it or Jit Lock is off, and when reading fails."
+  (let ((left nil))
+    (unwind-protect
+        (condition-case quit
+            (setq left (jit-lock--read-on))
+          (quit (setq left t) (signal (car quit) (cdr quit))))
+      (if left (jit-lock--catch-up-later) (jit-lock--undefer)))))
+
+(defun jit-lock--read-on ()
+  "Read for one budget; return non-nil if text marked `defer' is still ahead.
+As Font Lock does, read what is before a narrowing too."
+  (save-restriction
+    (unless font-lock-dont-widen (widen))
+    (when-let* ((end (and jit-lock-mode jit-lock-budget (jit-lock--deferred-end)))
+                (deadline (+ (float-time) jit-lock-budget)))
+      ;; One slice whatever the time, so that no round leaves things as they were.
+      (syntax-propertize (min end (+ (max syntax-propertize--done (point-min))
+                                     syntax-propertize-chunk-size)))
+      (prog1 (jit-lock--in-time deadline t
+               (syntax-propertize end)
+               nil)
+        (jit-lock--carry-state)))))
 
 (defun jit-lock--carry-state ()
   "Take the parse state along to where the text is read.
 Otherwise the last round would parse it all."
-  (save-excursion (syntax-ppss (min syntax-propertize--done (point-max)))))
+  (when (>= syntax-propertize--done (point-min))
+    (save-excursion (syntax-ppss (min syntax-propertize--done (point-max))))))
 
 (defun jit-lock--deferred-end ()
   "The last window end over text marked `defer', or nil if no window shows any."
@@ -90,13 +152,15 @@ Otherwise the last round would parse it all."
           (setq last (max end (or last 0))))))))
 
 (defun jit-lock--undefer ()
-  "Let redisplay fontify the text marked `defer'."
-  (with-silent-modifications
-    (let ((pos (point-min)) end)
-      (while (setq pos (text-property-any pos (point-max) 'fontified 'defer))
-        (setq end (next-single-property-change pos 'fontified nil (point-max)))
-        (put-text-property pos end 'fontified nil)
-        (setq pos end)))))
+  "Let redisplay fontify the text marked `defer', outside a narrowing too."
+  (save-restriction
+    (widen)
+    (with-silent-modifications
+      (let ((pos (point-min)) end)
+        (while (setq pos (text-property-any pos (point-max) 'fontified 'defer))
+          (setq end (next-single-property-change pos 'fontified nil (point-max)))
+          (put-text-property pos end 'fontified nil)
+          (setq pos end))))))
 
 (provide 'jit-lock-catch-up)
 
