@@ -341,11 +341,17 @@ running the hook."
                             (push pair (cdr cache-pred))
                           (setcar cache-pred pair))
                       (if (or (null ppss-cache)
-                              (> (- (caar ppss-cache) pos)
+                              (> (- pos (caar ppss-cache))
                                  syntax-ppss-max-span))
                           (push pair ppss-cache)
                         (setcar ppss-cache pair)))))))))
 
+            ;; Small steps forward leave entries too, or the first question
+            ;; behind them would be parsed from far back.  See PT-BEST.
+            (when (and (> (- pos (or (caar ppss-cache) (point-min)))
+                          syntax-ppss-max-span)
+                       (not syntax-begin-function))
+              (push (cons pos ppss) ppss-cache))
             (setq syntax-ppss--updated-cache t)
             (setq ppss-last (cons pos ppss))
             (setcar cell ppss-last)
