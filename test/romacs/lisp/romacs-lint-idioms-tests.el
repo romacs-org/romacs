@@ -36,6 +36,7 @@
       (pcase-dolist (`(,code . ,answer)
                      `(("(if (featurep 'xemacs) (setq a 1))" . "false")
                        ("(when (fboundp 'process-list) (process-list))" . "true")
+                       ("(when (boundp 'timer-list) timer-list)" . "true")
                        (,(format "(when (< emacs-major-version %d) (print 1))" now) . "false")
                        (,(format "(when (>= emacs-major-version %d) (print 1))" now) . "true")
                        (,(format "(when (<= %d emacs-major-version) (print 1))" now) . "true")
@@ -46,6 +47,8 @@
                       "(when (fboundp 'no-such-function) (print 1))"
                       ;; Lisp a later file defines, and a primitive an older host lacks.
                       "(when (fboundp 'org-mode) (org-mode))"
+                      "(when (boundp 'org-directory) (print 1))"
+                      "(when (boundp 'mode-line-modes) (print 1))"
                       "(when (fboundp 'romacs--subr-effect) (print 1))"
                       "(when (fboundp 'thaw) (print 1))"
                       "(defun fboundp (x) x) (when (fboundp 'process-list) (print 1))"
