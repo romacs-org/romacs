@@ -283,13 +283,6 @@ When called from Lisp, if ARG is the symbol `marked', compress
 only the marked files, or none if no files are marked.
 
 (fn &optional ARG)" '(dired-mode))
-(autoload 'dired-do-byte-compile "dired-aux"
-"Byte compile marked (or next ARG) Lisp files.
-
-When called from Lisp, if ARG is the symbol `marked', byte-compile
-only the marked files, or none if no files are marked.
-
-(fn &optional ARG)" '(dired-mode))
 (autoload 'dired-do-load "dired-aux"
 "Load the marked (or next ARG) Lisp files.
 

@@ -10,6 +10,7 @@
 
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-quantity)
 
 (declare-function mailcap-extension-to-mime "mailcap" (extn))
 
@@ -224,7 +225,7 @@ else `application/octet-stream'."
           ((and max-bytes (> bytes max-bytes))
            (list item :refused (format "%s takes files up to %s" display (romacs-attach--size max-bytes))))
           ((and max-count (>= count max-count))
-           (list item :refused (format "%s takes at most %d attachments" display max-count)))
+           (list item :refused (format "%s takes at most %s" display (romacs-counted max-count "attachment"))))
           ((and max-total (> (+ total bytes) max-total))
            (list item :refused (format "%s takes at most %s in one message" display
                                        (romacs-attach--size max-total))))

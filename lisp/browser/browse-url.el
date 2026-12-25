@@ -44,14 +44,12 @@
 ;; browse-url-chrome                  Chrome      47.0.2526.111
 ;; browse-url-chromium                Chromium    3.0
 ;; browse-url-epiphany                GNOME Web (Epiphany)    Don't know
-;; browse-url-webpositive             WebPositive 1.2-alpha (Haiku R1/beta3)
 ;; browse-url-text-*                  Any text browser     0
 ;; browse-url-generic                 arbitrary
 ;; browse-url-default-macosx-browser  macOS browser
 ;; browse-url-xdg-open                freedesktop.org xdg-open
 ;; browse-url-kde                     KDE konqueror (kfm)
 ;; browse-url-elinks                  Elinks      Don't know (tried with 0.12.GIT)
-;; browse-url-default-android-browser Android     2.3.3 (should work on 2.2 too)
 ;; romacs-browser-browse-url          The Romacs browser (the default)
 
 ;; Browsers can cache web pages so it may be necessary to tell them to
@@ -169,9 +167,6 @@
     ,@(when (eq system-type 'darwin)
         (list '(function-item :tag "Default macOS browser"
                               :value browse-url-default-macosx-browser)))
-    ,@(when (eq system-type 'android)
-        (list '(function-item :tag "Default Android browser"
-                              :value browse-url-default-android-browser)))
     ,@(when (eq window-system 'pgtk)
         (list '(function-item :tag "Default GTK browser"
                               :value browse-url-default-gtk-browser)))
@@ -370,11 +365,6 @@ Defaults to the value of `browse-url-epiphany-arguments' at the time
   "A list of strings to pass to Qutebrowser when it starts up."
   :type '(repeat (string :tag "Argument"))
   :version "31.1")
-
-(defcustom browse-url-webpositive-program "WebPositive"
-  "The name by which to invoke WebPositive."
-  :type 'string
-  :version "29.1")
 
 (defcustom browse-url-mozilla-new-window-is-tab nil
   "Whether to open up new Mozilla windows in a tab or a new window.
@@ -928,11 +918,6 @@ invert the prefix arg instead."
                 ;; (setenv "WAYLAND_DISPLAY" dpy)
                 )
             (setenv "DISPLAY" dpy)))
-         ((featurep 'android)
-          ;; Avoid modifying the DISPLAY environment variable here,
-          ;; which interferes with any X server the user may have
-          ;; expressly set.
-          nil)
          (t
           (setenv "DISPLAY" dpy)))))
     (if (functionp function)
@@ -1068,8 +1053,6 @@ instead of `browse-url-new-window-flag'."
    (cond
     ((memq system-type '(darwin))
      'browse-url-default-macosx-browser)
-    ((eq system-type 'android)
-     'browse-url-default-android-browser)
     ((and (eq (frame-parameter nil 'window-system) 'pgtk)
           (not browse-url--inhibit-pgtk))
      'browse-url-default-gtk-browser)
@@ -1078,7 +1061,6 @@ instead of `browse-url-new-window-flag'."
     ((executable-find browse-url-chromium-program) 'browse-url-chromium)
     ((executable-find browse-url-kde-program) 'browse-url-kde)
     ((executable-find browse-url-chrome-program) 'browse-url-chrome)
-    ((executable-find browse-url-webpositive-program) 'browse-url-webpositive)
     ((executable-find browse-url-xterm-program) 'browse-url-text-xterm)
     ((bound-and-true-p romacs-browser--in-fallback)
      (user-error "No CEF runtime in `romacs-browser-cef-path', and no external browser found"))
@@ -1343,65 +1325,6 @@ used instead of `browse-url-new-window-flag'."
 (function-put 'browse-url-qutebrowser 'browse-url-browser-kind 'external)
 
 (defvar url-handler-regexp)
-
-;;;###autoload
-(defun browse-url-webpositive (url &optional _new-window)
-  "Ask the WebPositive WWW browser to load URL.
-Default to the URL around or before point.
-The optional argument NEW-WINDOW is not used."
-  (interactive (browse-url-interactive-arg "URL: "))
-  (setq url (browse-url-encode-url url))
-  (let* ((process-environment (browse-url-process-environment)))
-    (start-process (concat "WebPositive " url) nil "WebPositive" url)))
-
-(function-put 'browse-url-webpositive 'browse-url-browser-kind 'external)
-
-(declare-function haiku-roster-launch "haikuselect.c")
-
-;;;###autoload
-(defun browse-url-default-haiku-browser (url &optional _new-window)
-  "Browse URL with the system default browser.
-Default to the URL around or before point."
-  (interactive (browse-url-interactive-arg "URL: "))
-  (setq url (browse-url-encode-url url))
-  (let* ((scheme (save-match-data
-                   (if (string-match "\\(.+\\):/" url)
-                       (match-string 1 url)
-                     browse-url-default-scheme)))
-         (mime (concat "application/x-vnd.Be.URL." scheme)))
-    (haiku-roster-launch mime (vector url))))
-
-(function-put 'browse-url-default-haiku-browser
-              'browse-url-browser-kind 'external)
-
-(defcustom browse-url-android-share nil
-  "If non-nil, share URLs on Android systems instead of opening them.
-When non-nil, `browse-url-default-android-browser' will try to
-share the URL being browsed through programs such as mail clients
-and instant messengers instead of opening it in a web browser."
-  :type 'boolean
-  :version "30.1")
-
-(declare-function android-browse-url "../term/android-win")
-
-;;;###autoload
-(defun browse-url-default-android-browser (url &optional _new-window)
-  "Browse URL with the system default browser.
-If `browse-url-android-share' is non-nil, try to share URL using
-an external program instead.  Default to the URL around or before
-point."
-  (interactive (browse-url-interactive-arg "URL: "))
-  (unless browse-url-android-share
-    ;; The URL shouldn't be encoded if it's being shared through
-    ;; another program.
-    (setq url (browse-url-encode-url url)))
-  ;; Make sure the URL starts with an appropriate scheme.
-  (unless (string-match "\\(.+\\):/" url)
-    (setq url (concat browse-url-default-scheme "://" url)))
-  (android-browse-url url browse-url-android-share))
-
-(function-put 'browse-url-default-android-browser
-              'browse-url-browser-kind 'external)
 
 (declare-function x-gtk-launch-uri "pgtkfns.c")
 

@@ -262,8 +262,6 @@ so that they are registered at compile-time as well as run-time."
 
 ;;; Numbers.
 
-(define-obsolete-function-alias 'cl-floatp-safe 'floatp "24.4")
-
 (defalias 'cl-plusp #'plusp
   "Return t if NUMBER is positive.
 

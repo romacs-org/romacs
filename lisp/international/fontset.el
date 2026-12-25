@@ -696,34 +696,24 @@
 	       (nil . "microsoft-cp1251")
 	       (nil . "koi8-r"))
 
-     (arabic ,(if (featurep 'android)
-                  ;; The Android font driver does not support the
-                  ;; detection of OTF tags but all fonts installed on
-                  ;; Android with Arabic characters provide shaping
-                  ;; information required for displaying Arabic text.
-                  (font-spec :registry "iso10646-1" :script 'arabic)
-                (font-spec :registry "iso10646-1"
-			   :otf '(arab nil (init medi fina liga))))
+     (arabic ,(font-spec :registry "iso10646-1"
+			 :otf '(arab nil (init medi fina liga)))
 	     (nil . "MuleArabic-0")
 	     (nil . "MuleArabic-1")
 	     (nil . "MuleArabic-2")
 	     (nil . "ISO8859-6"))
      (mongolian ,(font-spec :registry "iso10646-1"
 			    :otf '(mong nil (init medi fina isol))))
-     (syriac ,(if (featurep 'android)
-                  (font-spec :registry "iso10646-1" :script 'syriac)
-                (font-spec :registry "iso10646-1"
-                           ;; Don't use isol, as it rejects Syriac fonts
-			   :otf '(syrc nil (init medi med2 fina fin2 fin3)))))
+     (syriac ,(font-spec :registry "iso10646-1"
+			 ;; Don't use isol, as it rejects Syriac fonts
+			 :otf '(syrc nil (init medi med2 fina fin2 fin3))))
      (nko ,(font-spec :registry "iso10646-1"
 		      :otf '(nko\  nil (init medi fina isol))))
 
      (hebrew ,(font-spec :registry "iso10646-1" :script 'hebrew)
 	     (nil . "ISO8859-8"))
 
-     (khmer ,(if (featurep 'android)
-                 (font-spec :registry "iso10646-1" :script 'khmer)
-               (font-spec :registry "iso10646-1" :otf '(khmr nil (pres)))))
+     (khmer ,(font-spec :registry "iso10646-1" :otf '(khmr nil (pres))))
 
      (kana (nil . "JISX0208*")
 	   (nil . "GB2312.1980-0")
@@ -754,12 +744,7 @@
 	  (nil . "JISX0213.2000-2")
 	  (nil . "JISX0213.2004-1")
 	  ,(font-spec :registry "iso10646-1" :lang 'ja)
-	  ,(font-spec :registry "iso10646-1" :lang 'zh)
-          ;; This is required on Android, as otherwise many TrueType
-          ;; fonts with CJK characters but no corresponding ``design
-          ;; language'' declaration can't be found.
-          ,@(and (featurep 'android)
-                 (list (font-spec :registry "iso10646-1" :script 'han))))
+	  ,(font-spec :registry "iso10646-1" :lang 'zh))
 
      (cjk-misc (nil . "GB2312.1980-0")
 	       (nil . "JISX0208*")
@@ -778,13 +763,7 @@
 	       (nil . "JISX0213.2000-1")
 	       (nil . "JISX0213.2000-2")
 	       ,(font-spec :registry "iso10646-1" :lang 'ja)
-	       ,(font-spec :registry "iso10646-1" :lang 'zh)
-               ;; This is required, as otherwise many TrueType fonts
-               ;; with CJK characters but no corresponding ``design
-               ;; language'' declaration can't be found.
-               ,@(and (featurep 'android)
-                      (list (font-spec :registry "iso10646-1"
-                                       :script 'cjk-misc))))
+	       ,(font-spec :registry "iso10646-1" :lang 'zh))
 
      (hangul (nil . "KSC5601.1987-0")
 	     ,(font-spec :registry "iso10646-1" :lang 'ko))

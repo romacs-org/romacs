@@ -972,11 +972,8 @@ corresponding to the new buffer shown in the window."
   (if (functionp tab-line-new-tab-choice)
       (funcall tab-line-new-tab-choice)
     (let ((tab-line-tabs-buffer-groups mouse-buffer-menu-mode-groups))
-      (if (and (consp event)
-               (display-popup-menus-p)
-               (not tty-menu-open-use-tmm))
+      (if (and (consp event) (display-popup-menus-p))
           (mouse-buffer-menu event) ; like (buffer-menu-open)
-        ;; tty menu doesn't support mouse clicks, so use tmm
         (tmm-prompt (mouse-buffer-menu-keymap))))))
 
 (defun tab-line-select-tab (&optional event)

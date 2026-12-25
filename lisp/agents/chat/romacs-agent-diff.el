@@ -26,6 +26,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-core)
+(require 'vc-git-environment)
 
 (declare-function vc-change-show "vc-change" (root base target &optional title))
 
@@ -35,19 +36,23 @@ project, for `romacs-agent-diff-turn'."
   :type 'boolean :group 'romacs-agent)
 
 (defconst romacs-agent-diff--script
-  "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  (concat vc-git-environment-unset "
 cd \"$1\" && root=$(git rev-parse --show-toplevel) && cd \"$root\" || exit 1
 real=$(git rev-parse --path-format=absolute --git-path index)
 cp -p \"$real\" \"$2\" 2>/dev/null || rm -f \"$2\"
 GIT_INDEX_FILE=\"$2\" git add -A >/dev/null 2>&1 && tree=$(GIT_INDEX_FILE=\"$2\" git write-tree)
 status=$?
 rm -f \"$2\"
-[ $status -eq 0 ] && printf '%s\\n%s\\n' \"$tree\" \"$root\""
+[ $status -eq 0 ] && printf '%s\\n%s\\n' \"$tree\" \"$root\"")
   "A checkpoint of the project at $1, through the private index $2: its
 tree and root, a line each.  The index starts as a copy of the user's,
 only for its cached file stats, keeping its time: git trusts a cached stat
 only when the file is older than the index, and a copy made now would
 make an edit of the same size, just made, look unchanged.")
+
+(defconst romacs-agent-diff--deadline 900
+  "The most seconds one checkpoint may take: the first of a large project
+stores each untracked file, 10000 in 200 seconds on a disk that is busy.")
 
 (defun romacs-agent-diff--file (session)
   (expand-file-name "checkpoints" (romacs-agent-dir session)))
@@ -73,7 +78,8 @@ time.  One at a time, each sees the project after the one before.")
 (defun romacs-agent-diff--snapshot (session turn edge &optional then)
   "Checkpoint SESSION's project as TURN's EDGE, in the background and
 after its snapshots before, then call THEN, when given, with the tree and
-root; nil when it is no git project or git fails.  Only a `start' or
+root; nil when it is no git project, or git fails or takes longer than
+`romacs-agent-diff--deadline'.  Only a `start' or
 `end' is kept."
   (let* ((id (romacs-agent-id session))
          (queued (gethash id romacs-agent-diff--queues :none))
@@ -116,18 +122,37 @@ THEN receives two nils."
         (when then (funcall then (car lines) (cadr lines))))
     (romacs-agent-diff--next session)))
 
+(defun romacs-agent-diff--expire (process project)
+  "PROCESS, a checkpoint of PROJECT, is past its deadline: end it, git and
+what git runs with it."
+  (message "romacs-agent checkpoint: git took over %d seconds in %s; this one is missing"
+           romacs-agent-diff--deadline (abbreviate-file-name project))
+  (delete-process process))
+
+(defun romacs-agent-diff--drop-index (index)
+  "Delete a checkpoint's private INDEX and its lock, which a killed git leaves."
+  (dolist (file (list index (concat index ".lock")))
+    (when (file-exists-p file) (ignore-errors (delete-file file)))))
+
 (defun romacs-agent-diff--run (session turn edge then)
   "Take SESSION's snapshot now (`romacs-agent-diff--snapshot')."
-  (let ((output (generate-new-buffer " *romacs-agent-checkpoint*")))
+  (let ((output (generate-new-buffer " *romacs-agent-checkpoint*")) (timer nil))
     (condition-case err
-        (let ((index (make-temp-name (expand-file-name "checkpoint-index-" (romacs-agent-dir session)))))
-          (make-process
-           :name "romacs-agent-checkpoint" :buffer output :noquery t :connection-type 'pipe
-           :command (list "sh" "-c" romacs-agent-diff--script "sh" (expand-file-name (romacs-agent-cwd session)) index)
-           :sentinel
-           (lambda (process _)
-             (unless (process-live-p process)
-               (romacs-agent-diff--finish session turn edge then output (eq (process-exit-status process) 0))))))
+        (let* ((index (make-temp-name (expand-file-name "checkpoint-index-" (romacs-agent-dir session))))
+               (project (expand-file-name (romacs-agent-cwd session)))
+               (process
+                (make-process
+                 :name "romacs-agent-checkpoint" :buffer output :noquery t :connection-type 'pipe
+                 :command (list "sh" "-c" romacs-agent-diff--script "sh" project index)
+                 :sentinel
+                 (lambda (process _)
+                   (unless (process-live-p process)
+                     (when timer (cancel-timer timer))
+                     (romacs-agent-diff--drop-index index)
+                     (romacs-agent-diff--finish session turn edge then output
+                                                (and (eq (process-status process) 'exit)
+                                                     (eq (process-exit-status process) 0))))))))
+          (setq timer (run-at-time romacs-agent-diff--deadline nil #'romacs-agent-diff--expire process project)))
       (error
        (message "romacs-agent checkpoint: %s" (error-message-string err))
        (run-at-time 0 nil #'romacs-agent-diff--finish session turn edge then output nil)))))

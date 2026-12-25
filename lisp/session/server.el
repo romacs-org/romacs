@@ -296,42 +296,16 @@ If local sockets are not supported, this is nil.")
 
 (define-error 'server-running-external "External server running")
 
-(defun server-clients-with (property value)
-  "Return a list of clients with PROPERTY set to VALUE."
-  (let (result)
-    (dolist (proc server-clients)
-      (when (equal value (process-get proc property))
-	(push proc result)))
-    result))
-
 (defun server-add-client (proc)
   "Create a client for process PROC, if it doesn't already have one.
 New clients have no properties."
   (add-to-list 'server-clients proc))
 
-(defmacro server-with-environment (env vars &rest body)
-  "Evaluate BODY with environment variables VARS set to those in ENV.
-The environment variables are then restored to their previous values.
-
-VARS should be a list of strings.
-ENV should be in the same format as `process-environment'."
-  (declare (indent 2))
-  (let ((var (make-symbol "var"))
-	(value (make-symbol "value")))
-    `(let ((process-environment process-environment))
-       (dolist (,var ,vars)
-         (let ((,value (getenv-internal ,var ,env)))
-           (push (if (stringp ,value)
-                     (concat ,var "=" ,value)
-                   ,var)
-                 process-environment)))
-       (progn ,@body))))
-
 (defun server-delete-client (proc &optional noframe)
-  "Delete PROC, including its buffers, terminals and frames.
+  "Delete PROC, including its buffers and frames.
 If NOFRAME is non-nil, let the frames live.
 If NOFRAME is the symbol \\='dont-kill-client, also don't
-delete PROC or its terminals, just kill its buffers: this is
+delete PROC, just kill its buffers: this is
 for when `find-alternate-file' calls this via `kill-buffer-hook'.
 Updates `server-clients'."
   (server-log (concat "server-delete-client" (if noframe " noframe")) proc)
@@ -371,17 +345,6 @@ Updates `server-clients'."
 
       (or (eq noframe 'dont-kill-client)
           (setq server-clients (delq proc server-clients)))
-
-      ;; Delete the client's tty, unless we are explicitly told not.
-      (unless (or ;; 'find-alternate-file' caused the last client
-                  ;; buffer to be killed, but we will reuse the client
-                  ;; for another buffer.
-                  (eq noframe 'dont-kill-client)
-                  (process-get proc 'no-delete-terminal))
-	(let ((terminal (process-get proc 'terminal)))
-	  ;; Only delete the terminal if it is non-nil.
-	  (when (and terminal (eq (terminal-live-p terminal) t))
-	    (delete-terminal terminal))))
 
       ;; Delete the client's process (or don't).
       (unless (eq noframe 'dont-kill-client)
@@ -441,11 +404,7 @@ If CLIENT is non-nil, add a description of it to the logged message."
 
 (defun server--on-display-p (frame display)
   (and (equal (frame-parameter frame 'display) display)
-       ;; Note: TTY frames still get a `display' parameter set to the value of
-       ;; $DISPLAY.  This is useful when running from that tty frame
-       ;; sub-processes that want to connect to the X server, but that means we
-       ;; have to be careful here not to be tricked into thinking those frames
-       ;; are on `display'.
+       ;; The frame of a session without a window is on no display.
        (not (eq (framep frame) t))))
 
 (defun server-select-display (display)
@@ -508,16 +467,6 @@ If CLIENT is non-nil, add a description of it to the logged message."
                      (frame-list))))
       (server-log (format "server-handle-delete-frame, frame %s" frame) proc)
       (server-delete-client proc 'noframe)))) ; Let delete-frame delete the frame later.
-
-(defun server-handle-suspend-tty (terminal)
-  "Notify the client process that its tty device is suspended."
-  (dolist (proc (server-clients-with 'terminal terminal))
-    (server-log (format "server-handle-suspend-tty, terminal %s" terminal)
-                proc)
-    (condition-case nil
-	(server-send-string proc "-suspend \n")
-      (file-error                       ;The pipe/socket was closed.
-       (ignore-errors (server-delete-client proc))))))
 
 (defun server-unquote-arg (arg)
   "Remove &-quotation from ARG.
@@ -732,7 +681,6 @@ the `server-process' variable."
 	;; Make sure there is a safe directory in which to place the socket.
 	(server-ensure-safe-dir (file-name-directory server-file))
         (with-file-modes ?\700
-	  (add-hook 'suspend-tty-functions #'server-handle-suspend-tty)
 	  (add-hook 'delete-frame-functions #'server-handle-delete-frame)
 	  (add-hook 'kill-emacs-query-functions
                     #'server-kill-emacs-query-function)
@@ -885,37 +833,6 @@ Server mode runs a process that accepts commands from the
 QTEXT must be already quoted."
   (server-send-string proc (concat "-print " qtext "\n")))
 
-(defun server-create-tty-frame (tty type proc &optional parameters)
-  (unless tty
-    (error "Invalid terminal device"))
-  (unless type
-    (error "Invalid terminal type"))
-  (let ((frame
-         (server-with-environment
-             (process-get proc 'env)
-             '("LANG" "LC_CTYPE" "LC_ALL"
-               ;; For tgetent(3); list according to ncurses(3).
-               "BAUDRATE" "COLUMNS" "ESCDELAY" "HOME" "LINES"
-               "NCURSES_ASSUMED_COLORS" "NCURSES_NO_PADDING"
-               "NCURSES_NO_SETBUF" "TERM" "TERMCAP" "TERMINFO"
-               "TERMINFO_DIRS" "TERMPATH"
-               ;; rxvt wants these
-               "COLORFGBG" "COLORTERM")
-           (server--create-frame
-            ;; Ignore nowait here; we always need to
-            ;; clean up opened ttys when the client dies.
-            nil proc
-            `((window-system . nil)
-              (tty . ,tty)
-              (tty-type . ,type)
-              ,@parameters)))))
-
-    ;; ttys don't use the `display' parameter, but callproc.c does to set
-    ;; the DISPLAY environment on subprocesses.
-    (set-frame-parameter frame 'display
-                         (getenv-internal "DISPLAY" (process-get proc 'env)))
-    frame))
-
 (defun server-create-window-system-frame (display nowait proc parent-id
 						  &optional parameters)
   (let* ((display (or display
@@ -956,18 +873,6 @@ QTEXT must be already quoted."
            (server-send-string proc "-window-system-unsupported \n")
            nil))))
 
-(defun server-create-dumb-terminal-frame (nowait proc &optional parameters)
-  ;; If the destination is a dumb terminal, we can't really run Emacs
-  ;; in its tty.  So instead, we use whichever terminal is currently
-  ;; selected.  This situation typically occurs when `emacsclient' is
-  ;; running inside something like an Emacs shell buffer (bug#25547).
-  (let ((frame (server--create-frame nowait proc parameters)))
-    ;; The client is not the exclusive owner of this terminal, so don't
-    ;; delete the terminal when the client exits.
-    ;; FIXME: Maybe we just shouldn't set the `terminal' property instead?
-    (process-put proc 'no-delete-terminal t)
-    frame))
-
 (defun server--create-frame (nowait proc parameters)
   (add-to-list 'frame-inherited-parameters 'client)
   ;; When `nowait' is set, flag frame as client-created, but use
@@ -991,7 +896,6 @@ QTEXT must be already quoted."
     (server-log (format "%s created" frame) proc)
     (select-frame frame)
     (process-put proc 'frame frame)
-    (process-put proc 'terminal (frame-terminal frame))
     frame))
 
 (defun server-goto-toplevel (proc)
@@ -1087,17 +991,14 @@ The following commands are accepted by the server:
   Open a new X frame.
 
 `-tty DEVICENAME TYPE'
-  Open a new tty frame at the client.
+  Describes the terminal the client runs on.  Romacs has no frames
+  on text terminals, so this is an error, except that a client on a
+  \"dumb\" terminal gets an ordinary frame.
 
 `-suspend'
-  Suspend this tty frame.  The client sends this string in
-  response to SIGTSTP and SIGTTOU.  The server must cease all I/O
-  on this tty until it gets a -resume command.
-
 `-resume'
-  Resume this tty frame.  The client sends this string when it
-  gets the SIGCONT signal and it is the foreground process on its
-  controlling tty.
+  Do nothing.  The client sends these when it is stopped and
+  continued, for a server that draws on its terminal.
 
 `-ignore COMMENT'
   Do nothing, but put the comment in the server log.
@@ -1111,8 +1012,7 @@ The following commands are accepted by the client:
   used to forward window change signals to it.
 
 `-window-system-unsupported'
-  Signals that the server does not support creating X frames;
-  the client must try again with a tty frame.
+  Signals that the server does not support creating X frames.
 
 `-print STRING'
   Print STRING on stdout.  Used to send values
@@ -1125,11 +1025,7 @@ The following commands are accepted by the client:
   still reads it, from older servers.
 
 `-error DESCRIPTION'
-  Signal an error and delete process PROC.
-
-`-suspend'
-  Suspend this terminal, i.e., stop the client process.
-  Sent when the user presses \\[suspend-frame]."
+  Signal an error and delete process PROC."
   ;; Push this to the end of the list, so the list is in the order in which
   ;; we need to process it.
   ;; This implies an O(N²) worst-case, which is not good:
@@ -1187,10 +1083,6 @@ The following commands are accepted by the client:
       (server--message-sit-for 2 "Authentication failed")
       (server-send-string
        proc (concat "-error " (server-quote-arg "Authentication failed") "\n"))
-      (let ((terminal (process-get proc 'terminal)))
-        ;; Only delete the terminal if it is non-nil.
-        (when (and terminal (eq (terminal-live-p terminal) t))
-	  (delete-terminal terminal)))
       ;; Before calling `delete-process', give emacsclient time to
       ;; receive the error string and shut down on its own.
       ;; FIXME: Why do we wait 1s here but 5s in the other one?
@@ -1276,25 +1168,12 @@ The following commands are accepted by the client:
 		     (setq dontkill t
 			   tty-name 'window-system)))
 
-                ;; -resume:  Resume a suspended tty frame.
-                ("-resume"
-                 (let ((terminal (process-get proc 'terminal)))
-                   (setq dontkill t)
-                   (push (lambda ()
-                           (when (eq (terminal-live-p terminal) t)
-                             (resume-tty terminal)))
-                         commands)))
-
-                ;; -suspend:  Suspend the client's frame.  (In case we
-                ;; get out of sync, and a C-z sends a SIGTSTP to
-                ;; emacsclient.)
-                ("-suspend"
-                 (let ((terminal (process-get proc 'terminal)))
-                   (setq dontkill t)
-                   (push (lambda ()
-                           (when (eq (terminal-live-p terminal) t)
-                             (suspend-tty terminal)))
-                         commands)))
+                ;; A stopped or continued client says so.  There is no
+                ;; terminal to give back, but a command must be there, or
+                ;; the request reads as one for the initial buffer.
+                ((or "-suspend" "-resume")
+                 (setq dontkill t)
+                 (push #'ignore commands))
 
                 ;; -ignore COMMENT:  Noop; useful for debugging emacsclient.
                 ;; (The given comment appears in the server log.)
@@ -1302,7 +1181,7 @@ The following commands are accepted by the client:
                  (setq dontkill t)
                  (pop args-left))
 
-		;; -tty DEVICE-NAME TYPE:  Open a new tty frame.
+		;; -tty DEVICE-NAME TYPE:  The client's terminal.
 		;; (But if we see -window-system later, use that.)
                 ("-tty"
                  (setq tty-name (pop args-left)
@@ -1382,17 +1261,16 @@ The following commands are accepted by the client:
 					   terminal-frame)))))
 		    (setq tty-name nil tty-type nil)
 		    (if display (server-select-display display)))
+                   ;; A client inside something like a shell buffer gets an
+                   ;; ordinary frame (bug#25547).
                    ((equal tty-type "dumb")
-                    (server-create-dumb-terminal-frame nowait proc
-                                                       frame-parameters))
+                    (server--create-frame nowait proc frame-parameters))
 		   ((eq tty-name 'window-system)
 		    (server-create-window-system-frame display nowait proc
 						       parent-id
 						       frame-parameters))
-		   ;; When resuming on a tty, tty-name is nil.
 		   (tty-name
-		    (server-create-tty-frame tty-name tty-type proc
-                                             frame-parameters))
+		    (error "Romacs has no text-terminal frames; use -c"))
 
                    ;; If there won't be a current frame to use, fall
                    ;; back to trying to create a new one.
@@ -1447,11 +1325,7 @@ invocations of \"emacs\".")
   ;; including code that needs to wait.
   (with-local-quit
     (condition-case err
-        (let ((buffers (server-visit-files files proc nowait))
-              ;; On Android, the Emacs server generally can't provide
-              ;; feedback to the user except by means of dialog boxes,
-              ;; which are displayed in the GUI emacsclient wrapper.
-              (use-dialog-box-override (featurep 'android)))
+        (let ((buffers (server-visit-files files proc nowait)))
           (mapc 'funcall (nreverse commands))
           (let ((server-eval-args-left (nreverse evalexprs)))
             (while server-eval-args-left
@@ -1521,10 +1395,6 @@ invocations of \"emacs\".")
 			     (error-message-string err))
 		  "\n"))
     (server-log (error-message-string err) proc)
-    (let ((terminal (process-get proc 'terminal)))
-      ;; Only delete the terminal if it is non-nil.
-      (when (and terminal (eq (terminal-live-p terminal) t))
-	(delete-terminal terminal)))
     ;; Before calling `delete-process', give emacsclient time to
     ;; receive the error string and shut down on its own.
     ;; FIXME: Why do we wait 5s here but 1s in the other one?

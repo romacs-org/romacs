@@ -446,7 +446,6 @@ Entry to view-mode runs the normal hook `view-mode-hook'."
   (setq-local read-only-mode--state t))
 
 
-(define-obsolete-function-alias 'view-mode-enable 'view-mode "24.4")
 (defun view-mode-disable ()
   "Turn off View mode."
   (declare (obsolete view-mode "24.4"))

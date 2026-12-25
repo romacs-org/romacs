@@ -16,6 +16,7 @@
 ;;; Code:
 
 (require 'vc-ops-core)
+(require 'romacs-quantity)
 
 ;;;; Merge
 
@@ -147,9 +148,9 @@ of each commit after BASE up to REVISION."
 and overwriting OVERWRITTEN untracked ones."
   (format "Reset hard to %s%s? " (vc-change-short id)
           (mapconcat #'identity
-                     (delq nil (list (and (> lost 0) (format ", losing the changes of %d files" lost))
+                     (delq nil (list (and (> lost 0) (concat ", losing the changes of " (romacs-counted lost "file")))
                                      (and (> overwritten 0)
-                                          (format ", overwriting %d untracked paths in its way" overwritten))))
+                                          (format ", overwriting %s in its way" (romacs-counted overwritten "untracked path")))))
                      "")))
 
 (defun vc-ops--reset-hard-step (root revision finish)

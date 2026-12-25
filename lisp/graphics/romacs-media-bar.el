@@ -44,7 +44,8 @@ keeps it visible until the pointer leaves."
 (defun romacs-media--clock (seconds)
   (if seconds
       (let ((n (truncate seconds)))
-        (format "%d:%02d" (/ n 60) (% n 60)))
+        (if (< n 3600) (format "%d:%02d" (/ n 60) (% n 60))
+          (format "%d:%02d:%02d" (/ n 3600) (/ (% n 3600) 60) (% n 60))))
     "--:--"))
 
 (defun romacs-media-bar--duration (status)

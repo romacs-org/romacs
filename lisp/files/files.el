@@ -1042,8 +1042,6 @@ See `file-symlink-p' to distinguish symlinks."
 		       (read-file-name "Load file: " nil nil 'lambda))))
   (load (expand-file-name file) nil nil t))
 
-(defvar comp-eln-to-el-h)
-
 (defun locate-file (filename path &optional suffixes predicate)
   "Search for FILENAME through PATH.
 If found, return the absolute file name of FILENAME; otherwise
@@ -2960,8 +2958,6 @@ unless NOMODES is non-nil."
 	       (not (eq (get major-mode 'mode-class) 'special)))
       (view-mode-enter))
     (run-hooks 'find-file-hook)))
-
-(define-obsolete-function-alias 'report-errors 'with-demoted-errors "25.1")
 
 (defun normal-mode (&optional find-file)
   "Choose the major mode for this buffer automatically.
@@ -4957,9 +4953,6 @@ Return the new class name, which is a symbol named DIR."
     (dir-locals-set-directory-class dir class-name success)
     class-name))
 
-(define-obsolete-function-alias 'dir-locals-read-from-file
-  'dir-locals-read-from-dir "25.1")
-
 (defcustom enable-remote-dir-locals nil
   "Non-nil means dir-local variables will be applied to remote files."
   :version "24.3"
@@ -6865,14 +6858,7 @@ into NEWNAME instead."
 	      (follow-flag (unless follow 'nofollow)))
 	  (if modes (set-file-modes newname modes follow-flag))
 	  (when times
-            ;; When built for an Android GUI build, don't attempt to
-            ;; set file times for a file within /content, as the
-            ;; Android VFS layer does not provide means to change file
-            ;; timestamps.
-            (when (or (not (and (eq system-type 'android)
-                                (featurep 'android)))
-                      (not (string-prefix-p "/content/" newname)))
-                (set-file-times newname times follow-flag))))))))
+            (set-file-times newname times follow-flag)))))))
 
 
 ;; At time of writing, only info uses this.

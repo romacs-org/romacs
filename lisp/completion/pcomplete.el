@@ -1121,11 +1121,6 @@ See the documentation for `pcomplete-here'."
   (setq pcomplete-last-window-config nil
 	pcomplete-window-restore-timer nil))
 
-(define-obsolete-function-alias 'pcomplete-event-matches-key-specifier-p
-  #'eq "27.1")
-
-(define-obsolete-function-alias 'pcomplete-read-event #'read-event "27.1")
-
 (defun pcomplete-show-completions (completions)
   "List in help buffer sorted COMPLETIONS.
 Typing SPC flushes the help buffer."
