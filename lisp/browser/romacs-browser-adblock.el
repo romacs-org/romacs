@@ -159,13 +159,15 @@ The call waits: only the last push begun says the helper is current."
                (not (eql romacs-browser-adblock--synced (plist-get status :generation))))
       (ignore-errors (romacs-browser-adblock--sync page)))))
 
-(defun romacs-browser-adblock--refresh-badge (page)
-  "Query PAGE's adblock status and refresh this buffer's mode-line badge."
-  (let ((status (ignore-errors
-                  (romacs-browser-call page "Romacs.adblock.status" (list :page page) 2))))
-    (when status
-      (setq romacs-browser-adblock--page-status status)
-      (force-mode-line-update))))
+(defun romacs-browser-adblock--refresh-badge (_)
+  "Ask for this buffer's page's adblock status and show it in the mode line."
+  (when-let* ((page romacs-browser-page)
+              (status (ignore-errors
+                        (romacs-browser-call page "Romacs.adblock.status" (list :page page) 2)))
+              ;; The buffer may show another page since.
+              ((eq page romacs-browser-page)))
+    (setq romacs-browser-adblock--page-status status)
+    (force-mode-line-update)))
 
 (defun romacs-browser-adblock--on-event (page type _plist)
   "React to PAGE's event TYPE for adblock sync and mode-line updates."
@@ -175,8 +177,7 @@ The call waits: only the last push begun says the helper is current."
     ('state
      (romacs-browser-adblock--ensure-synced page))
     ('load-finished
-     (when (eq page romacs-browser-page)
-       (romacs-browser-adblock--refresh-badge page)))))
+     (romacs-browser--after-batch #'romacs-browser-adblock--refresh-badge))))
 
 (defun romacs-browser-adblock--badge ()
   "Return the mode-line adblock badge string for this browser buffer."

@@ -355,6 +355,31 @@ with no live buffer only runs `romacs-browser-page-functions'."
   "Hook run when a whole batch of events has reached the page hooks.
 A function here may wait on a page: newer events are delivered meanwhile.")
 
+(defvar romacs-browser--due nil
+  "The calls that wait for the current batch of events to be delivered,
+oldest first, each ((BUFFER . FUNCTION) . ARG).")
+
+(defun romacs-browser--after-batch (function &optional arg)
+  "Call FUNCTION with ARG in this buffer once the current events are
+delivered: a wait on a page amid them would hold up every other page's.
+However often one batch asks, it is one call, with ARG if any of them
+gave one.  Outside a batch, as when a loaded page is shown, call it now."
+  (let ((key (cons (current-buffer) function)))
+    (if-let* ((due (assoc key romacs-browser--due)))
+        (when arg (setcdr due arg))
+      (setq romacs-browser--due (append romacs-browser--due (list (cons key arg))))))
+  (romacs-browser--run-due))
+
+(defun romacs-browser--run-due ()
+  "Make the calls due, leaving the rest to the end of a newer batch of
+events that started while one of them waited."
+  (while (and romacs-browser--due (not romacs-browser--dispatching))
+    (pcase-let ((`((,buffer . ,function) . ,arg) (pop romacs-browser--due)))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (funcall function arg))))))
+
+(add-hook 'romacs-browser-dispatched-hook #'romacs-browser--run-due)
+
 (defun romacs--browser-dispatch ()
   "Deliver pending events in order and return non-nil if any ran.
 A hook can park.  Leave newer events queued until this batch ends.  After
