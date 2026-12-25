@@ -70,10 +70,6 @@
       (setq form `(cons ,(car args) ,form)))
     form))
 
-;;;###autoload
-(define-obsolete-function-alias 'cl--compiler-macro-cXXr
-  #'internal--compiler-macro-cXXr "25.1")
-
 ;;; Some predicates for analyzing Lisp forms.
 ;; These are used by various
 ;; macro expanders to optimize the results in certain common cases.
@@ -2674,14 +2670,6 @@ values.  For compatibility, (cl-values A B C) is a synonym for (list A B C).
 (defmacro cl-the (type form)
   "Return FORM.  If type-checking is enabled, assert that it is of TYPE."
   (declare (indent 1) (debug (cl-type-spec form)))
-  ;; When native compiling possibly add the appropriate type hint.
-  (when (and (boundp 'byte-native-compiling)
-             byte-native-compiling)
-    (setf form
-          (cl-case type
-            (fixnum `(comp-hint-fixnum ,form))
-            (cons `(comp-hint-cons ,form))
-            (otherwise form))))
   (if (not (or (not (macroexp-compiling-p))
                (< cl--optimize-speed 3)
                (= cl--optimize-safety 3)))

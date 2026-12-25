@@ -152,7 +152,7 @@
     (romacs-agent-ui--summarize-children session)
     (should (equal (mapcar (lambda (row) (plist-get row :key)) (romacs-agent-children-rows session))
                    '(working settled)))
-    (should (equal (romacs-agent-children-summary session) "1 threads live"))))
+    (should (equal (romacs-agent-children-summary session) "1 thread live"))))
 
 (ert-deftest romacs-agent-summary-live-and-settled-children ()
   (romacs-agent-summary-tests--with-chat session

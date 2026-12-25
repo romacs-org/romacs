@@ -28,6 +28,7 @@
 (require 'romacs-agent-board-order)
 (require 'romacs-list)
 (require 'romacs-popup)
+(require 'romacs-quantity)
 
 ;;; Faces and options
 
@@ -366,7 +367,7 @@ Each row is a plist of :kind (`thread', `history' or `more'),
          (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
                    romacs-agent-board--more-sessions))
          (said (or (romacs-agent-board--at-work rows)
-                   (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
+                   (propertize (romacs-counted count "session") 'face 'romacs-popup-also))))
     ;; A narrow board has no room for it beside its name.
     (if (and (>= width 48) (romacs-agent-board--calm-p rows))
         (concat (propertize "nothing needs you · " 'face 'romacs-popup-also) said)

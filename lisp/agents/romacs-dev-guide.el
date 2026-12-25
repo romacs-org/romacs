@@ -28,6 +28,8 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-call)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defconst romacs-dev-guide--effects
   '((pure . "depends on its arguments alone")
@@ -56,7 +58,7 @@
 (defun romacs-dev-guide--summary (symbol)
   "The first line of the function SYMBOL's docstring, or nil."
   (let ((doc (ignore-errors (documentation symbol t))))
-    (and doc (not (string-empty-p doc)) (car (split-string doc "\n")))))
+    (and doc (not (string-empty-p doc)) (romacs-first-line doc))))
 
 (defun romacs-dev-guide--file (symbol)
   "The file that defines the function SYMBOL, from the source tree, or nil."
@@ -96,7 +98,7 @@
                                           (cond ((stringp new) (concat ": " new)) (new (format ": use `%s'" new)) (t "")))))
                   (and hint (format "  callers are told: %s" hint)))
             (mapcar (lambda (line) (concat "  " line)) (seq-take lines 16))
-            (and (> (length lines) 16) (list (format "  ... %d more lines: (documentation '%s)" (- (length lines) 16) symbol)))))
+            (and (> (length lines) 16) (list (format "  ... %s: (documentation '%s)" (romacs-counted (- (length lines) 16) "more line") symbol)))))
      "\n")))
 
 (defun romacs-dev-guide--functions ()
@@ -157,8 +159,7 @@ name."
               (seq-take hits limit))
       (list (cond ((null hits) (format "nothing here has %s in its name or docstring" (string-join words " and ")))
                   ((> (length hits) limit) (format "... %d more: add a word, or ask for one by name" (- (length hits) limit)))
-                  (t (format "%d function%s; ask for one by name for its arguments and docstring"
-                             (length hits) (if (= (length hits) 1) "" "s"))))))
+                  (t (concat (romacs-counted (length hits) "function") "; ask for one by name for its arguments and docstring")))))
      "\n")))
 
 (defun romacs-dev-guide-search (query &optional limit functions)

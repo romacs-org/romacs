@@ -179,8 +179,23 @@ Return captured warnings as a list of (TYPE MESSAGE)."
                   (lambda (&rest _) (error "Simulated rename failure"))))
          (should-error (romacs-save-editing-style 'emacs)))
        (should (equal (romacs-editing-style-tests--read-raw pref) "vim\n"))
-       (should-not (directory-files dir nil "\\`\\.editing-style-"))
+       (should-not (directory-files dir nil "\\.tmp\\'"))
        (should-not (featurep 'evil))))))
+
+(ert-deftest romacs-editing-style-save-writes-through-a-link ()
+  "As a preference kept with other dotfiles is, its mode its own."
+  (romacs-editing-style-tests--call-with-env
+   (lambda (dir)
+     (let ((pref (expand-file-name "editing-style" dir)) (kept (expand-file-name "kept" dir)))
+       (make-directory dir t)
+       (write-region "vim\n" nil kept nil 'silent)
+       (set-file-modes kept #o640)
+       (make-symbolic-link "kept" pref)
+       (romacs-save-editing-style 'emacs)
+       (should (equal (file-symlink-p pref) "kept"))
+       (should (equal (romacs-editing-style-tests--read-raw kept) "emacs\n"))
+       (should (= (file-modes kept) #o640))
+       (should (equal (directory-files dir nil "kept") '("kept")))))))
 
 (ert-deftest romacs-editing-style-leader-has-live-prefixes ()
   (require 'romacs-evil-leader)

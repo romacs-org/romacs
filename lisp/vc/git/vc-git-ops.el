@@ -19,39 +19,26 @@
 (autoload 'vc-change-path "vc-change-root")
 
 (defconst vc-git--ops-environment
-  '("GIT_TERMINAL_PROMPT=0" "GIT_EDITOR=true" "GIT_SEQUENCE_EDITOR=true" "GIT_MERGE_AUTOEDIT=no")
-  "What every operation's git runs with: no terminal prompt, no editor.")
-
-(defun vc-git--ops-done (process out callback)
-  "PROCESS ended: give CALLBACK nil, or OUT's text when it failed."
-  (let ((text (and (buffer-live-p out) (string-trim (with-current-buffer out (buffer-string))))))
-    (when (buffer-live-p out) (let ((kill-buffer-query-functions nil)) (kill-buffer out)))
-    (funcall callback
-             (unless (and (eq (process-status process) 'exit) (zerop (process-exit-status process)))
-               (if (or (null text) (string-empty-p text))
-                   (format "git ended: %s %s" (process-status process) (process-exit-status process))
-                 text)))))
+  ;; The locks are git's own to take, and literal pathspecs would reach what
+  ;; git runs: hooks, a bisect's command, and `stash push -u', whose clean
+  ;; of the stashed files then matches none.
+  '("GIT_TERMINAL_PROMPT=0" "GIT_EDITOR=true" "GIT_SEQUENCE_EDITOR=true" "GIT_MERGE_AUTOEDIT=no"
+    "GIT_LITERAL_PATHSPECS")
+  "What every operation's git runs with: no terminal prompt, no editor,
+pathspecs as git reads them.")
 
 (defun vc-git--ops-run (root args callback &optional environment output)
   "Run git ARGS in ROOT, its input closed; return a stopper.
 CALLBACK gets nil, or git's output, both streams, when it fails.
 ENVIRONMENT, variables as `process-environment' has them, comes first.
 OUTPUT, when non-nil, receives each chunk as it arrives."
-  (let* ((default-directory (file-name-as-directory root))
-         (process-environment (append environment vc-git--ops-environment process-environment))
-         (out (generate-new-buffer " *vc-git-ops*" t))
-         (process (make-process
-                   :name "vc-git-ops" :buffer out :noquery t :connection-type 'pipe :coding 'utf-8-unix
-                   :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
-                   :filter (when output
-                             (lambda (_process text)
-                               (when (buffer-live-p out)
-                                 (with-current-buffer out (goto-char (point-max)) (insert text)))
-                               (funcall output text)))
-                   :sentinel (lambda (process _)
-                               (unless (process-live-p process) (vc-git--ops-done process out callback))))))
-    (process-send-eof process)
-    (lambda () (when (process-live-p process) (delete-process process)))))
+  (vc-git--async root args (lambda (_out error) (funcall callback error))
+                 :input "" :joined t :environment (append environment vc-git--ops-environment)
+                 :filter (when output
+                           (lambda (process text)
+                             (when (buffer-live-p (process-buffer process))
+                               (with-current-buffer (process-buffer process) (goto-char (point-max)) (insert text)))
+                             (funcall output text)))))
 
 (defun vc-git--ops-then (fail then)
   "A git callback of (OUT ERROR) for a step of an operation: ERROR goes to

@@ -90,7 +90,8 @@ the resulting string may be narrower than END-COLUMN.
 If ELLIPSIS is non-nil, it should be a string which will replace the
 end of STR (including any padding) if it extends beyond END-COLUMN,
 unless the display width of STR is equal to or less than the display
-width of ELLIPSIS.  If it is non-nil and not a string, then ELLIPSIS
+width of ELLIPSIS, or ELLIPSIS is wider than the columns asked for: STR
+is then cut without it.  If it is non-nil and not a string, then ELLIPSIS
 defaults to `truncate-string-ellipsis', or to three dots when it's nil.
 
 If ELLIPSIS-TEXT-PROPERTY is non-nil, a too-long string will not
@@ -118,9 +119,11 @@ be truncated, but instead the elided parts will be covered by a
       (when (and padding (> column start-column))
 	(setq head-padding (make-string (- column start-column) padding)))
       (setq from-idx idx)
-      (when (>= end-column column)
+      (if (< end-column column)
+	  (when ellipsis (setq ellipsis ""))
 	(if (and (< end-column str-width)
-		 (> str-width ellipsis-width))
+		 (> str-width ellipsis-width)
+		 (<= column (- end-column ellipsis-width)))
 	    (setq end-column (- end-column ellipsis-width))
 	  (setq ellipsis ""))
 	(condition-case nil

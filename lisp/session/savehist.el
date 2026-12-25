@@ -440,8 +440,6 @@ Does nothing if Savehist mode is off."
   (when savehist-mode
     (savehist-save t)))
 
-(define-obsolete-function-alias 'savehist-trim-history #'identity "27.1")
-
 (defun savehist-printable (value)
   "Return non-nil if VALUE is printable."
   (cond

@@ -3946,11 +3946,6 @@ Ediff Control Panel to restore highlighting."
 	(key-description desc)
       (format "M-x %s" func-def))))
 
-(define-obsolete-function-alias 'ediff-kill-bottom-toolbar #'ignore "27.1")
-(define-obsolete-function-alias 'ediff-make-bottom-toolbar #'ignore "27.1")
-(define-obsolete-function-alias 'ediff-deactivate-mark #'deactivate-mark "27.1")
-(define-obsolete-function-alias 'ediff-nuke-selective-display #'ignore "27.1")
-(define-obsolete-function-alias 'ediff-add-to-history #'add-to-history "27.1")
 (define-obsolete-function-alias 'ediff-minibuffer-with-setup-hook #'minibuffer-with-setup-hook "28.1")
 (define-obsolete-function-alias 'ediff-copy-list #'copy-sequence "28.1")
 (define-obsolete-function-alias 'ediff-union #'seq-union "28.1")

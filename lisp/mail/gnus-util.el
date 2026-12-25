@@ -543,9 +543,6 @@ If N, return the Nth ancestor instead."
   (and buffer (buffer-live-p (setq buffer (get-buffer buffer)))
        buffer))
 
-(define-obsolete-function-alias 'gnus-buffer-exists-p
-  #'gnus-buffer-live-p "27.1")
-
 (defun gnus-horizontal-recenter ()
   "Recenter the current buffer horizontally."
   (if (< (current-column) (/ (window-width) 2))
@@ -919,10 +916,6 @@ ARG is passed to the first function."
        (get-buffer gnus-group-buffer)
        (with-current-buffer gnus-group-buffer
 	 (eq major-mode 'gnus-group-mode))))
-
-(define-obsolete-function-alias 'gnus-remove-if #'seq-remove "27.1")
-
-(define-obsolete-function-alias 'gnus-remove-if-not #'seq-filter "27.1")
 
 (defun gnus-grep-in-list (word list)
   "Find if a WORD matches any regular expression in the given LIST."

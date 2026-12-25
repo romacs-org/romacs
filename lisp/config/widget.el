@@ -55,8 +55,6 @@ does not give is CLASS's.  Return NAME."
   (put name 'widget-documentation doc)
   name)
 
-(define-obsolete-function-alias 'widget-plist-member #'plist-member "26.1")
-
 (defun widget-type (widget)
   "The name of WIDGET's type, a symbol."
   (car widget))

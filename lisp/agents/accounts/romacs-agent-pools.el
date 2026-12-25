@@ -19,6 +19,7 @@
 (require 'romacs-agent-attach)
 (require 'romacs-agent-selection)
 (require 'romacs-agent-launch)
+(require 'romacs-quantity)
 
 ;;; Asking spent accounts again
 
@@ -240,7 +241,7 @@ nil when its harness cannot say."
               (`(:error ,why) (format "usage not known: %s" why))
               (_ "no usage to ask"))
             (pcase models
-              (`(:models ,rows) (format "%d models" (length rows)))
+              (`(:models ,rows) (romacs-counted (length rows) "model"))
               (`(:error ,why) (format "models not asked: %s" why))
               (_ "models not asked")))))
 

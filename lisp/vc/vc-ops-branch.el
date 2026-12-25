@@ -17,6 +17,7 @@
 ;;; Code:
 
 (require 'vc-ops-core)
+(require 'romacs-quantity)
 
 (declare-function vc-status "vc-status" (&optional directory))
 (declare-function vc-reflog "vc-reflog" ())
@@ -72,7 +73,7 @@ commit asked about; then FINISH."
                (funcall finish (format "%s is checked out in %s: remove that worktree first"
                                        name (abbreviate-file-name (plist-get entry :worktree)))))
               ((> (or (plist-get entry :ahead) 0) 0)
-               (vc-ops-ask finish (format "%s has %d commits HEAD lacks; delete it anyway? " name (plist-get entry :ahead))
+               (vc-ops-ask finish (format "%s has %s HEAD lacks; delete it anyway? " name (romacs-counted (plist-get entry :ahead) "commit"))
                            (lambda () (vc-ops--drop-branch root name (plist-get entry :id) finish))))
               (t (vc-ops-step finish root 'ops-branch-delete name finish))))))))
 
@@ -240,7 +241,7 @@ repository; no worktree holding a directory in use is removed."
 
 (defun vc-ops--commits (count)
   "COUNT commits as a question's aside, or nothing when none."
-  (if (and count (> count 0)) (format " (%d commits)" count) ""))
+  (if (and count (> count 0)) (format " (%s)" (romacs-counted count "commit")) ""))
 
 (keymap-popup-define vc-ops-branch-map
   "Branch"

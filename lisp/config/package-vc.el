@@ -659,8 +659,6 @@ building documentation and marking the package as installed."
         ;; E.g. for multi-package installs, we should first install all packages
         ;; and then compile them.
         (package--compile compile-desc)
-        (when package-native-compile
-          (package--native-compile-async compile-desc))
         ;; After compilation, load again any files loaded by
         ;; `package-activate-1', so that we use the byte-compiled
         ;; definitions.  This time we'll use `compile-desc' straight

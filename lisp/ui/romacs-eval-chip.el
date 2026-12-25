@@ -20,6 +20,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'subr-x)
 (require 'romacs-popup)
+(require 'romacs-truncate)
 
 (defgroup romacs-eval-chip nil
   "Evaluation results shown after the evaluated sexp."
@@ -123,11 +124,11 @@ sequence ends it, with no hook run for each key.")
 
 (defun romacs-eval-chip--text (text window)
   "TEXT's first line, cut to the chip's width in WINDOW."
-  (let* ((line (car (split-string text "\n")))
+  (let* ((line (romacs-first-line text))
          (room (max 20 (min romacs-eval-chip-max-width (- (window-body-width window) 4)))))
     (concat "⇒ " (if (or (> (string-width line) room) (string-match-p "\n" text))
                      (let ((dots (truncate-string-ellipsis)))
-                       (concat (truncate-string-to-width line (- room (string-width dots))) dots))
+                       (concat (romacs-truncate-head line (- room (string-width dots))) dots))
                    line))))
 
 (defun romacs-eval-chip--columns (chip window)

@@ -231,24 +231,44 @@ pub fn default_index_path() -> PathBuf {
     base.join("romacs/mail/index.sqlite")
 }
 
-/// Default Unix socket path: `$XDG_RUNTIME_DIR/romacs/services/mail.sock`.
+/// Default Unix socket path: `services/mail.sock` in [`runtime_dir`].
 #[must_use]
 pub fn default_socket_path() -> PathBuf {
-    runtime_dir().join("romacs/services/mail.sock")
+    runtime_dir(std::env::var_os("XDG_RUNTIME_DIR")).join("services/mail.sock")
 }
 
-/// Default temp directory for large bodies and extracted parts: `$XDG_RUNTIME_DIR/romacs/mail/tmp`.
+/// Default temp directory for large bodies and extracted parts: `mail/tmp` in [`runtime_dir`].
 #[must_use]
 pub fn default_tmp_dir() -> PathBuf {
-    runtime_dir().join("romacs/mail/tmp")
+    runtime_dir(std::env::var_os("XDG_RUNTIME_DIR")).join("mail/tmp")
 }
 
-fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|v| !v.is_empty()).map_or_else(|| std::env::temp_dir().join("romacs-runtime"), PathBuf::from)
+/// `romacs` in LOGIN, `$XDG_RUNTIME_DIR`, else `/tmp/romacs-UID`: where Lisp
+/// looks (`romacs-mail-runtime.el`).  An empty or relative LOGIN is none.
+fn runtime_dir(login: Option<std::ffi::OsString>) -> PathBuf {
+    let tmp = if cfg!(target_os = "macos") { "/private/tmp" } else { "/tmp" };
+    login.map(PathBuf::from).filter(|dir| dir.is_absolute()).map_or_else(
+        || Path::new(tmp).join(format!("romacs-{}", rustix::process::geteuid().as_raw())),
+        |dir| dir.join("romacs"),
+    )
 }
 
 fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .filter(|v| !v.is_empty()).map_or_else(|| PathBuf::from("."), PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_dir_without_a_login_directory_is_the_users_in_tmp() {
+        let own = format!("tmp/romacs-{}", rustix::process::geteuid().as_raw());
+        for login in [None, Some(""), Some("run"), Some("~/run")] {
+            let dir = runtime_dir(login.map(Into::into));
+            assert!(dir.is_absolute() && dir.ends_with(&own), "{login:?}: {}", dir.display());
+        }
+        assert_eq!(runtime_dir(Some("/run/user/7".into())), Path::new("/run/user/7/romacs"));
+    }
 }
