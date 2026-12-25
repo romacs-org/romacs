@@ -1388,6 +1388,13 @@ This function modifies STRUCT."
 	 ((and (= p item) (not beforep) split-line-p)
 	  (setcar e (+ p item-size))
 	  (setcar (nthcdr 6 e) (+ end size-offset)))
+	 ;; Sub-items above the split point move down with the text
+	 ;; around them.  What was cut lies below them, but for blank
+	 ;; lines at their end: they still end within the item.
+	 ((< p pos)
+	  (setcar e (+ p item-size))
+	  (setcar (nthcdr 6 e)
+		  (min (+ end item-size) (+ item-end size-offset))))
 	 ;; Items starting after modified item fall into two
 	 ;; categories.
 	 ;;
