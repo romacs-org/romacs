@@ -136,7 +136,8 @@ Each top-level entry, and what it holds:
   `crates/romacs-layout/lean/`.
 - `Cargo.toml` and `Cargo.lock`: the workspace; `.cargo/`: Cargo and
   cargo-deny configuration; `.config/`: nextest; `rust-toolchain.toml`.
-- `flake.nix` and `flake.lock`: the toolchain and packages.
+- `flake.nix` and `flake.lock`: the toolchain and packages; `.envrc`: its
+  tools on PATH through direnv, by `tools/agent-env`.
 - `Makefile`: the gates and Lisp checks; `.github/`: CI.
 - `.dir-locals.el`: the repository's Emacs directory-local settings.
 - `.gitattributes`, `.gitignore`, `README.md`, `CONTRIBUTING.org`, `AGENTS.md`,

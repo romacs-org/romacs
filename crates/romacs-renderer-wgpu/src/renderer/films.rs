@@ -12,11 +12,12 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
-use romacs_motion::{Cast, Cell, Film, Grid};
+use romacs_motion::{Cast, Cell, Change, Film, Grid};
 
 use super::WgpuRenderer;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::CoverageGlyphInstance;
+use super::blocks::{pieces, repainted};
 use super::frame_pass::FrameParams;
 use super::glyphs::coverage_background_color;
 use super::layer_text::CoveragePaint;
@@ -37,7 +38,7 @@ pub struct PlayTime {
 #[derive(Default)]
 pub(super) struct FramePlay {
     time: Option<PlayTime>,
-    next: Option<Duration>,
+    change: Option<Change<Duration>>,
 }
 
 /// The films of a run of glyphs, found as the glyphs are read in order:
@@ -66,8 +67,6 @@ impl<'f> FilmRuns<'f> {
 /// no window: the row's place does.
 #[derive(Clone)]
 pub(super) struct FilmMark {
-    /// Its character's place among the pass's.
-    owner: u32,
     film: Arc<Film>,
     column: u32,
     /// The device pixels the film has for each column, and this one's in the atlas.
@@ -93,17 +92,26 @@ pub(super) struct PlacedFilms {
 
 impl PlacedFilms {
     /// Add MARK, a character's of SEGMENT in PASS, in PARAMS' target at SCALE:
-    /// nothing where no pixel of it is drawn.
-    pub(super) fn add<'f>(&mut self, pass: usize, mark: &FilmMark, segment: &Segment<'f>, (params, scale): (&FrameParams<'f>, f32)) {
+    /// nothing where no pixel of it is drawn. What of it stands on CURSOR, a
+    /// filled box where it is drawn, has the paint of that: a film's whole
+    /// pixels and the box may end one apart, and a film beside it may touch it.
+    pub(super) fn add<'f>(&mut self, pass: usize, mark: &FilmMark, segment: &Segment<'f>, (params, scale): (&FrameParams<'f>, f32), cursor: Option<(Rect, CoveragePaint)>) {
         let Some(quad) = mark.quad(params, scale) else { return };
         self.cast.show(&mark.film, mark.size, mark.column);
         let out = &mut self.quads[pass];
-        let Some(base) = mark.boxed else { return out.push(mark.entry, quad) };
         let [left, top, right, bottom] = quad.bounds;
         let ink = Rect::new(left, top, right - left, bottom - top);
-        for (piece, color) in super::blocks::pieces(params, segment.boxes(params.frame_glyphs), base, ink) {
-            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
-            out.push(mark.entry, CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part });
+        let cursor = cursor.filter(|(at, _)| at.intersects(&ink));
+        if mark.boxed.is_none() && cursor.is_none() { return out.push(mark.entry, quad); }
+        let (fg, _) = mark.paint;
+        let mut parts = mark.boxed.map_or_else(|| vec![(ink, mark.paint)], |base| {
+            let boxes = pieces(params, segment.boxes(params.frame_glyphs), base, ink);
+            boxes.into_iter().map(|(part, color)| (part, (fg, coverage_background_color(color)))).collect()
+        });
+        if let Some((at, paint)) = cursor { parts = parts.into_iter().flat_map(|part| repainted(part, at, paint)).collect(); }
+        for (part, (fg_color, bg_color)) in parts {
+            let Some(cut) = clip_coverage(quad, Some(&part)) else { continue };
+            out.push(mark.entry, CoverageGlyphInstance { fg_color, bg_color, ..cut });
         }
     }
 }
@@ -111,7 +119,6 @@ impl PlacedFilms {
 /// What a character draws a film in.
 #[derive(Clone, Copy)]
 pub(super) struct FilmPaint {
-    pub(super) owner: u32,
     pub(super) clips: [Option<Rect>; 2],
     pub(super) paint: CoveragePaint,
     pub(super) boxed: Option<Color>,
@@ -156,25 +163,17 @@ impl FilmMark {
     /// Column COLUMN of FILM, at ENTRY of the atlas in SIZE, in CELL of a
     /// target at SCALE, in what PAINT says.
     pub(super) fn new((film, column): (&Arc<Film>, u32), (entry, size): (AnyAtlasEntry, Cell), (cell, scale): (Rect, f32), paint: FilmPaint) -> Self {
-        let FilmPaint { owner, clips, paint, boxed } = paint;
+        let FilmPaint { clips, paint, boxed } = paint;
         let clip = clips.into_iter().flatten().reduce(both);
         let shown = clip.map_or(cell, |clip| both(cell, clip));
         let reach = ((shown.y * scale).floor() / scale, (shown.bottom() * scale).ceil() / scale);
-        Self { owner, film: film.clone(), column, size, entry, cell, clip, reach, paint, boxed }
+        Self { film: film.clone(), column, size, entry, cell, clip, reach, paint, boxed }
     }
 
-    /// It, DY further down, painted as PAINT gives its owner's paint, else as it was.
-    pub(super) fn moved(&self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) -> Self {
+    /// It, DY further down.
+    pub(super) fn moved(&self, dy: f32) -> Self {
         let down = |rect: Rect| Rect { y: rect.y + dy, ..rect };
-        let new = paint.and_then(|paint| paint(self.owner));
-        Self {
-            cell: down(self.cell),
-            clip: self.clip.map(down),
-            reach: (self.reach.0 + dy, self.reach.1 + dy),
-            paint: new.unwrap_or(self.paint),
-            boxed: self.boxed.filter(|_| new.is_none()),
-            ..self.clone()
-        }
+        Self { cell: down(self.cell), clip: self.clip.map(down), reach: (self.reach.0 + dy, self.reach.1 + dy), ..self.clone() }
     }
 
     pub(super) fn reach(&self) -> (f32, f32) { self.reach }
@@ -200,14 +199,14 @@ impl FilmMark {
 impl WgpuRenderer {
     /// Draw the films of the next frame, root and child frames alike, at TIME.
     pub fn set_play_time(&mut self, time: PlayTime) {
-        self.films = FramePlay { time: Some(time), next: None };
+        self.films = FramePlay { time: Some(time), change: None };
     }
 
-    /// How long after the frame's time a film it drew next changes; if films
-    /// do not move, no time where one would.
-    pub fn take_play_wait(&mut self) -> Option<Duration> {
-        let FramePlay { time, next } = std::mem::take(&mut self.films);
-        next.zip(time).map(|(next, time)| next.saturating_sub(time.at))
+    /// How long after the frame's time a film it drew changes; if films do
+    /// not move, no time where one would.
+    pub fn take_play_wait(&mut self) -> Option<Change<Duration>> {
+        let FramePlay { time, change } = std::mem::take(&mut self.films);
+        change.zip(time).map(|(change, time)| change.map(|at| at.saturating_sub(time.at)))
     }
 
     /// Have ATLAS hold the picture of each of CAST for the frame being drawn:
@@ -219,6 +218,6 @@ impl WgpuRenderer {
         };
         let play = if moving { cast.play(grid, at) } else { cast.rest(grid, at) };
         for (showing, picture) in cast.iter().zip(play.pictures) { atlas.show_film(&self.queue, showing, picture); }
-        self.films.next = self.films.next.into_iter().chain(play.next).min();
+        self.films.change = self.films.change.into_iter().chain(play.change).reduce(Change::first);
     }
 }

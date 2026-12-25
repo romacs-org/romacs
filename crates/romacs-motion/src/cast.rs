@@ -28,13 +28,31 @@ impl Showing {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cast(Vec<Showing>);
 
+/// When something changes: next, and where only every second change is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Change<T> {
+    pub next: T,
+    /// The next but one if that shows another picture than now, else the next:
+    /// who draws at these alone never draws the same twice running.
+    pub slow: T,
+}
+
+impl<T: Ord> Change<T> {
+    /// It with each time as TO makes it.
+    pub fn map<U>(self, to: impl Fn(T) -> U) -> Change<U> { Change { next: to(self.next), slow: to(self.slow) } }
+
+    /// The first of this and OTHER, each way.
+    #[must_use]
+    pub fn first(self, other: Self) -> Self { Self { next: self.next.min(other.next), slow: self.slow.min(other.slow) } }
+}
+
 /// What a cast shows at one time.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Play {
     /// The picture of each film, in the cast's order.
     pub pictures: Vec<usize>,
-    /// When the first of them next changes in a column drawn: none if never.
-    pub next: Option<Duration>,
+    /// When the first of them changes in a column drawn: none if never.
+    pub change: Option<Change<Duration>>,
 }
 
 impl Cast {
@@ -54,16 +72,16 @@ impl Cast {
     pub fn play(&self, grid: Grid, t: Duration) -> Play {
         let tick = grid.tick(t);
         let (pictures, changes): (_, Vec<_>) = self.iter().map(|shown| shown.film.at(grid, tick, shown.columns)).unzip();
-        Play { pictures, next: changes.into_iter().flatten().min().map(|tick| grid.start(tick)) }
+        Play { pictures, change: changes.into_iter().flatten().reduce(Change::first).map(|change| change.map(|tick| grid.start(tick))) }
     }
 
     /// What is shown T after GRID began where nothing moves: each film's
-    /// still. If a film would move, `next` is T itself, so that who lets it
+    /// still. If a film would move, `change` is T itself, so that who lets it
     /// move again draws at once.
     #[must_use]
     pub fn rest(&self, grid: Grid, t: Duration) -> Play {
-        let next = self.play(grid, t).next.map(|_| t);
-        Play { pictures: self.iter().map(|shown| shown.film.still()).collect(), next }
+        let change = self.play(grid, t).change.map(|change| change.map(|_| t));
+        Play { pictures: self.iter().map(|shown| shown.film.still()).collect(), change }
     }
 }
 
@@ -91,14 +109,14 @@ mod tests {
         let mut t = Duration::from_hours(30) + Duration::from_micros(12_345);
         for _ in 0..200 {
             let play = shown.play(grid, t);
-            let next = play.next.unwrap();
+            let next = play.change.unwrap().next;
             assert!(next > t && next == grid.start(grid.tick(next)));
             let last = next.checked_sub(Duration::from_nanos(1)).unwrap();
             assert_eq!(shown.play(grid, last), play);
             assert_ne!(shown.play(grid, next).pictures, play.pictures);
             t = next;
         }
-        assert_eq!(cast(&[(&still, SMALL, 0)]).play(grid, t), Play { pictures: vec![0], next: None });
-        assert_eq!(Cast::default().play(grid, t).next, None);
+        assert_eq!(cast(&[(&still, SMALL, 0)]).play(grid, t), Play { pictures: vec![0], change: None });
+        assert_eq!(Cast::default().play(grid, t).change, None);
     }
 }
