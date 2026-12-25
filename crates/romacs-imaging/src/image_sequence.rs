@@ -108,46 +108,20 @@ impl ImageSequenceResolution {
     }
 }
 
-enum SequenceCacheEntry {
-    Animated {
-        sequence: Arc<DecodedImageSequence>,
-        last_access: u64,
-    },
+struct SequenceCacheEntry {
+    sequence: Arc<DecodedImageSequence>,
+    last_access: u64,
 }
 
 impl SequenceCacheEntry {
-    const fn last_access(&self) -> u64 {
-        match self {
-            Self::Animated { last_access, .. } => *last_access,
-        }
-    }
-
     fn memory_size(&self) -> usize {
-        match self {
-            Self::Animated { sequence, .. } => sequence.decoded_bytes,
-        }
-    }
-
-    fn sequence(&self) -> Arc<DecodedImageSequence> {
-        match self {
-            Self::Animated { sequence, .. } => Arc::clone(sequence),
-        }
-    }
-
-    fn touch(&mut self, stamp: u64) {
-        match self {
-            Self::Animated { last_access, .. } => {
-                *last_access = stamp;
-            }
-        }
+        self.sequence.decoded_bytes
     }
 
     fn resolve(&self, frame: ImageFrameIndex) -> ImageSequenceResolution {
-        match self {
-            Self::Animated { sequence, .. } => sequence
-                .frame(frame)
-                .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame),
-        }
+        self.sequence
+            .frame(frame)
+            .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame)
     }
 }
 
@@ -180,7 +154,7 @@ impl ImageSequenceCacheState {
             return None;
         };
         self.hits = self.hits.saturating_add(1);
-        entry.touch(stamp);
+        entry.last_access = stamp;
         Some(entry)
     }
 
@@ -319,7 +293,7 @@ impl ImageSequenceCache {
         if let Some(entry) = state.entries.get(&sequence) {
             // A duplicate decode must return the same sequence every subsequent
             // hit will serve, including its frame count and delay metadata.
-            return entry.sequence();
+            return Arc::clone(&entry.sequence);
         }
         let memory_size = decoded.decoded_bytes;
         if memory_size > self.max_bytes {
@@ -330,7 +304,7 @@ impl ImageSequenceCache {
                 .entries
                 .iter()
                 .filter(|(_, entry)| entry.memory_size() > 0)
-                .min_by_key(|(id, entry)| (entry.last_access(), **id))
+                .min_by_key(|(id, entry)| (entry.last_access, **id))
                 .map(|(id, _)| *id)
             else {
                 break;
@@ -341,7 +315,7 @@ impl ImageSequenceCache {
         state.total_bytes = state.total_bytes.saturating_add(memory_size);
         state.entries.insert(
             sequence,
-            SequenceCacheEntry::Animated {
+            SequenceCacheEntry {
                 sequence: Arc::clone(&decoded),
                 last_access: stamp,
             },
