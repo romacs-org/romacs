@@ -26,6 +26,7 @@ pub(crate) enum Kind {
     ByteBuffer,
     HashTable,
     Obarray,
+    #[expect(dead_code, reason = "never made: `prims/key_description.rs` still matches it")]
     SyntaxTable,
     CharTable,
     SubCharTable,
@@ -139,7 +140,6 @@ impl Leaf<'_> {
             Some(data::Object::ByteBuffer(_)) => Kind::ByteBuffer,
             Some(data::Object::HashTable(_)) => Kind::HashTable,
             Some(data::Object::Obarray(_)) => Kind::Obarray,
-            Some(data::Object::SyntaxTable(_)) => Kind::SyntaxTable,
             Some(data::Object::CharTable(_)) => Kind::CharTable,
             Some(data::Object::SubCharTable(_)) => Kind::SubCharTable,
             Some(data::Object::Window(_)) => Kind::Window,

@@ -195,8 +195,7 @@ fn auto_save_delay_at(vm: &mut Vm, events: i64, last: i64) -> Done<Option<f64>> 
 /// `romacs-gc-idle-delay` seconds with no input pending, and more than
 /// 1/`romacs-gc-idle-factor` of the way to an automatic collection. `IN_LISP`,
 /// a wait inside Lisp, counts only the objects allocated (all a collection
-/// there reclaims). IDLE: the seconds idle, None when not idle. Some(0.0)
-/// to collect now, Some(seconds) until then.
+/// there reclaims). Some(0.0) to collect now, Some(seconds) until then.
 fn collect_due(vm: &mut Vm, in_lisp: bool) -> Option<f64> {
     // The heap's arithmetic first: the clock, the delay and the input polls
     // only once it is enough.

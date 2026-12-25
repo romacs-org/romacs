@@ -178,7 +178,7 @@ impl Display {
         Self { lose_device_hook: Some(Box::new(hook)), ..self }
     }
     fn open_uncached(entity: &FontEntity, pixel_size: i64) -> Option<OpenedFont> {
-        let metrics = romacs_font::probe::probe_font_px_metrics(&entity.file, entity.index, u32::try_from(pixel_size).ok()?.max(1), None)?;
+        let metrics = romacs_font::probe::probe_font_px_metrics(&entity.file, entity.index, u32::try_from(pixel_size).ok()?.max(1))?;
         Some(OpenedFont {
             entity: entity.clone(),
             pixel_size: i64::from(metrics.pixel_size),

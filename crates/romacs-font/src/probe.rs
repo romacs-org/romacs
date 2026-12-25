@@ -46,7 +46,7 @@ use freetype::Library;
 use freetype::face::LoadFlag;
 use freetype::freetype_sys as ft;
 
-#[expect(unsafe_code, reason = "FreeType's variation calls, which freetype-rs does not wrap")]
+#[expect(unsafe_code, reason = "FreeType's FT_Get_MM_Var, which freetype-rs does not wrap")]
 mod variations;
 
 pub(crate) fn open_face(library: &Library, file: &str, selector: u32) -> Option<freetype::Face> {
@@ -67,17 +67,12 @@ fn probe_px_metrics(
     file: &str,
     face_index: u32,
     pixel_size: u32,
-    wght: Option<f32>,
 ) -> Option<Measured> {
     let library = Library::init().ok()?;
-    let mut face = open_face(&library, file, face_index)?;
-    // Variable fonts: GNU probes the MATCHED named instance (the
-    // cairo scaled font carries the fontconfig pattern's wght), not
-    // the default instance — thin/bold advances differ from regular
-    // at real sizes.
-    if let Some(wght) = wght {
-        apply_wght_axis(&library, &mut face, wght);
-    }
+    // Variable fonts: GNU probes the MATCHED named instance, not the
+    // default instance (thin/bold advances differ from regular at real
+    // sizes). `face_index` selects it in its high bits.
+    let face = open_face(&library, file, face_index)?;
     let start = pixel_size.max(1);
     for psize in start..=start.saturating_add(15) {
         if let Some(found) = probe_at_exact_px(&face, psize)
@@ -96,14 +91,6 @@ fn probe_px_metrics(
 )]
 fn design_units(value: ft::FT_Fixed) -> f32 {
     value as f32 / 65536.0
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "FreeType takes 16.16 units, truncating fractional bits and saturating at FT_Fixed bounds"
-)]
-fn fixed_units(value: f32) -> ft::FT_Fixed {
-    (f64::from(value) * 65536.0) as ft::FT_Fixed
 }
 
 /// Decode the complete axis tuple selected by a Fontconfig/FreeType
@@ -137,23 +124,6 @@ pub fn named_instance_variation_coords(
         .filter_map(|(axis, value)| FontVariationCoord::try_new(u32::try_from(axis.tag).ok()?, design_units(*value)))
         .collect()
 }
-
-/// Set the `wght` design axis (OT axis units == CSS weight), leaving
-/// all other axes at their defaults. No-op for non-variable fonts.
-fn apply_wght_axis(library: &Library, face: &mut freetype::Face, wght: f32) {
-    let Some(var) = variations::of(library, face) else {
-        return;
-    };
-    let coords: Vec<ft::FT_Fixed> = var
-        .axes
-        .iter()
-        .map(|axis| if axis.tag == WGHT { fixed_units(wght) } else { axis.default })
-        .collect();
-    variations::set_design_coordinates(face, &coords);
-}
-
-/// The `wght` axis tag.
-const WGHT: ft::FT_ULong = u32::from_be_bytes(*b"wght") as ft::FT_ULong;
 
 /// Hinted 26.6 advances and extents round half up in the Cairo driver.
 pub(crate) fn hinted_pixels(value: impl Into<i64>) -> i64 {
@@ -390,7 +360,7 @@ pub fn observe_file<A: Clone + Eq + std::hash::Hash, V: Clone>(
     Some(value)
 }
 
-type PxMetricsCache = std::sync::Mutex<FileCache<(u32, u32, Option<u32>), Measured>>;
+type PxMetricsCache = std::sync::Mutex<FileCache<(u32, u32), Measured>>;
 type OtfCapabilityCache = std::sync::Mutex<FileCache<u32, Option<OtfCapability>>>;
 
 fn px_metrics_cache() -> &'static PxMetricsCache {
@@ -406,20 +376,20 @@ fn otf_capability_cache() -> &'static OtfCapabilityCache {
 /// Probe `file`[`face_index`] like GNU `font_open_entity` (see
 /// `probe_px_metrics`), once per unchanged file and arguments (see
 /// `FileCache`).
+#[must_use]
 pub fn probe_font_px_metrics(
     file: &str,
     face_index: u32,
     pixel_size: u32,
-    wght: Option<f32>,
 ) -> Option<FontPxMetrics> {
-    observe_file(px_metrics_cache(), file, (face_index, pixel_size, wght.map(f32::to_bits)), || {
-        probe_px_metrics(file, face_index, pixel_size, wght)
+    observe_file(px_metrics_cache(), file, (face_index, pixel_size), || {
+        probe_px_metrics(file, face_index, pixel_size)
     }).map(|found| found.metrics)
 }
 
 /// Keep an existing ASCII measurement with this opening of the file.
-/// A cache miss, a different file during open, a variation override or a
-/// bumped size leaves the layout engine to resolve the actual characters.
+/// A cache miss, a different file during open or a bumped size leaves the
+/// layout engine to resolve the actual characters.
 pub(crate) fn scalable_face(
     library: &Library, file: &str, selector: u32, px: u32,
 ) -> Option<(freetype::Face, Option<i64>)> {
@@ -429,7 +399,7 @@ pub(crate) fn scalable_face(
     face.set_pixel_sizes(0, px).ok()?;
     let ascii = before.filter(|id| Some(id) == FontFileIdentity::for_file(file).as_ref())
         .and_then(|id| px_metrics_cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-            .hit(file, &(selector, px, None), Some(&id)))
+            .hit(file, &(selector, px), Some(&id)))
         .filter(|found| found.metrics.pixel_size == px)
         .and_then(|found| found.ascii);
     Some((face, ascii))

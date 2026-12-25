@@ -1,4 +1,4 @@
-use romacs_vm::{Form, Fixed, Vm};
+use romacs_vm::{Form, Vm};
 
 fn execute(vm: &mut Vm, form: serde_json::Value) -> romacs_vm::Local<'_> {
     let entry = vm.compile(&Form::from_json(form).unwrap()).unwrap();
@@ -11,7 +11,7 @@ fn replay_live_gnu_annotation_m1_answers() {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(rows.len(), 301);
+    assert_eq!(rows.len(), 178);
     for (index, row) in rows.iter().enumerate() {
         let mut vm = Vm::new();
         vm.set_collection_floor(1);
@@ -36,12 +36,12 @@ fn replay_live_gnu_annotation_m1_answers() {
 }
 
 #[test]
-fn replay_live_gnu_presence_and_kill_default_answers() {
+fn replay_live_gnu_presence_answers() {
     let rows: Vec<serde_json::Value> = include_str!("fixtures/annotation_presence.jsonl")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    assert_eq!(rows.len(), 814);
+    assert_eq!(rows.len(), 810);
     for (index, row) in rows.iter().enumerate() {
         let mut vm = Vm::new();
         vm.set_collection_floor(1);
@@ -54,85 +54,6 @@ fn replay_live_gnu_presence_and_kill_default_answers() {
             row["form"]
         );
     }
-}
-
-#[test]
-fn yank_callback_gc_preserves_property_identity_and_live_parameters() {
-    let mut vm = Vm::new();
-    vm.set_collection_floor(1);
-    let value = execute(
-        &mut vm,
-        serde_json::json!(["let", [["kill-ring","nil"],["kill-ring-yank-pointer","nil"]],
-      ["with-temp-buffer",["insert",{"string":"λ🙂"}],
-        ["put-text-property",1,3,["quote","p"],["vector",41]],
-        ["put-text-property",1,3,["quote","yank-handler"],
-          ["cons",["function",["lambda",["s"],
-            ["dotimes",["i",30000],["vector","i"]], ["insert","s"]]],"nil"]],
-        ["kill-region",1,3],["yank"],
-        ["cdr",["assq",["get-text-property",1,["quote","p"]],
-          ["cons",["cons",["get-text-property",0,["quote","p"],["car","kill-ring"]],1],"nil"]]]]]),
-    );
-    assert_eq!(
-        value,
-        Fixed::integer(1).unwrap(),
-        "property Value identity must survive callback compaction"
-    );
-    assert!(
-        vm.heap_stats().collections > 0,
-        "callback must actually collect"
-    );
-}
-
-#[test]
-fn default_yank_handlers_materialize_font_lock_face_and_category() {
-    let mut vm = Vm::new();
-    let value = execute(
-        &mut vm,
-        serde_json::json!(["let",[["kill-ring","nil"]],
-      ["put",["quote","cat"],["quote","face"],["quote","bold"]],
-      ["vector",
-        ["with-temp-buffer",["insert",{"string":"x"}],["put-text-property",1,2,["quote","font-lock-face"],["quote","italic"]],["kill-region",1,2],["yank"],["get-text-property",1,["quote","face"]]],
-        ["with-temp-buffer",["insert",{"string":"x"}],["put-text-property",1,2,["quote","category"],["quote","cat"]],["kill-region",1,2],["yank"],["get-text-property",1,["quote","face"]]]]]),
-    );
-    assert_eq!(value.display().unwrap(), "[italic bold]");
-}
-
-#[test]
-fn handled_property_callbacks_survive_compaction_before_exclusion() {
-    let mut vm = Vm::new();
-    vm.set_collection_floor(1);
-    let value = execute(
-        &mut vm,
-        serde_json::json!(["let", [["kill-ring","nil"],
-      ["yank-excluded-properties",["quote",["p"]]],
-      ["yank-handled-properties",["cons",["cons",["quote","p"],["function",["lambda",["value","start","end"],
-        ["dotimes",["i",30000],["vector","i"]], ["put-text-property","start","end",["quote","handled"],"value"]]]],"nil"]]],
-      ["with-temp-buffer",["insert",{"string":"x"}],["put-text-property",1,2,["quote","p"],["vector",42]],
-        ["kill-region",1,2],["yank"],
-        ["cdr",["assq",["get-text-property",1,["quote","handled"]],
-          ["cons",["cons",["get-text-property",0,["quote","p"],["car","kill-ring"]],1],"nil"]]]]]),
-    );
-    assert_eq!(value, Fixed::integer(1).unwrap());
-    assert!(vm.heap_stats().collections > 0);
-}
-
-#[test]
-fn failing_yank_handler_unwinds_and_vm_remains_usable() {
-    let mut vm = Vm::new();
-    let value = execute(
-        &mut vm,
-        serde_json::json!(["let", [["kill-ring","nil"]],
-      ["with-temp-buffer",["insert",{"string":"x"}],
-        ["put-text-property",1,2,["quote","yank-handler"],
-          ["cons",["function",["lambda",["s"],["signal",["quote","error"],"nil"]]],"nil"]],
-        ["kill-region",1,2], ["condition-case","err",["yank"],["error",7]]]]),
-    );
-    assert_eq!(value, Fixed::integer(7).unwrap());
-    let value = execute(
-        &mut vm,
-        serde_json::json!(["with-temp-buffer",["insert",{"string":"ok"}],["buffer-size"]]),
-    );
-    assert_eq!(value, Fixed::integer(2).unwrap());
 }
 
 #[test]

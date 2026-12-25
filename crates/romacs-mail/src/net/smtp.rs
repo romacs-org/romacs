@@ -302,7 +302,9 @@ pub fn parse_smtp_line(raw: &str) -> Result<(u16, bool, String), NetError> {
             format!("malformed SMTP reply: {trimmed:?}"),
         ));
     }
-    let code: u16 = trimmed[..3].parse().map_err(|_| {
+    // Byte 3 can be inside a character, and then the code is no number.
+    let code: Option<u16> = trimmed.get(..3).and_then(|code| code.parse().ok());
+    let code = code.ok_or_else(|| {
         NetError::new(
             ErrorKind::Smtp,
             format!("non-numeric SMTP reply code: {trimmed:?}"),
@@ -407,6 +409,11 @@ mod tests {
             received
         });
         (port, handle)
+    }
+
+    #[test]
+    fn a_reply_whose_code_ends_inside_a_character_is_an_error() {
+        assert_eq!(parse_smtp_line("25\u{e9} ok").expect_err("no code").kind, ErrorKind::Smtp);
     }
 
     #[test]

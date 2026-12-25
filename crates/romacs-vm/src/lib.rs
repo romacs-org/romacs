@@ -213,7 +213,6 @@ mod save_excursion;
 mod map_list;
 mod closure_key;
 mod numbers;
-mod metadata;
 mod variable_definitions;
 mod variable_runtime;
 mod char_widths;
@@ -253,8 +252,6 @@ mod surface;
 mod tails;
 mod prim;
 mod point_reads;
-mod completion_generation;
-pub use completion_generation::advance_completion_generation;
 
 #[derive(Clone, romacs_snapshot::Snapshot)]
 struct Closure {

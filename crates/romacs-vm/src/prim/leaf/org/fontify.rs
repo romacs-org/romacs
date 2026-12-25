@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::presentation::{MappedSpan, collect_spans};
+use super::syms::sub_slice;
 use super::window::{FontifyChunk, plan_fontify_chunks, widen_to_lines};
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, align_byte_floor, read_byte_slice};
 use crate::buffer::bulk_runs::{ByteCharMapper, PropRunBatch};
@@ -206,7 +207,7 @@ impl Leaf<'_> {
             if idx != 0 && idx.is_multiple_of(POLL_STRIDE) {
                 self.vm.native_poll()?;
             }
-            let raw = slice_bytes(slice, base, &link.raw);
+            let raw = sub_slice(slice, base, &link.raw);
             let is_bracket = link.kind == LinkKind::Bracket;
             let bucket = &mut cache[usize::from(is_bracket)];
             if let Some(&cached) = bucket.get(raw) {
@@ -299,7 +300,7 @@ impl Leaf<'_> {
         let mut mapper = ByteCharMapper::new(store_text);
         let start_val = Value::integer(mapper.char_of_byte(write_range.start)).map_err(Fault::Error)?;
         let end_val = Value::integer(mapper.char_of_byte(write_range.end)).map_err(Fault::Error)?;
-        let mut list = self.org_presentation_records(spans, Value::NIL)?;
+        let mut list = self.org_presentation_records(spans)?;
         for (idx, sb) in blocks.into_iter().rev().enumerate() {
             if idx != 0 && idx.is_multiple_of(POLL_STRIDE) {
                 self.vm.native_poll()?;
@@ -369,7 +370,7 @@ fn collect_src_blocks(
         let b_start = sb.body.start.max(write_chunk.start);
         let b_end = sb.body.end.min(write_chunk.end);
         if b_start < b_end {
-            let lang_bytes = slice_bytes(slice, base, &sb.lang);
+            let lang_bytes = sub_slice(slice, base, &sb.lang);
             let lang = (!lang_bytes.is_empty()).then(|| lang_bytes.to_vec());
             out.push(MappedSrcBlock {
                 lang,
@@ -472,12 +473,4 @@ fn hexify_into(bytes: &[u8], out: &mut Vec<u8>) {
             out.push(HEX[usize::from(b & 0x0f)]);
         }
     }
-}
-
-#[inline]
-pub(super) fn slice_bytes<'a>(slice: &'a [u8], base: usize, range: &Range<usize>) -> &'a [u8] {
-    if range.start < base || range.end < range.start || range.end > base + slice.len() {
-        return &[];
-    }
-    &slice[(range.start - base)..(range.end - base)]
 }

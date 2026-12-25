@@ -76,8 +76,7 @@ impl OpenFile {
     }
 
     /// GNU's load of a compiled file (lread.c Fload with `compiled`), running
-    /// COMPILED's units in order. NAMED is the file's name as openp found it, PATH
-    /// its resolved one. Its bindings are Fload's, in its order: the loads in
+    /// COMPILED's units in order. Its bindings are Fload's, in its order: the loads in
     /// progress, `lexical-binding` nil (the variable; each unit keeps the dialect it
     /// was compiled in), the unescaped-literal list, the file names,
     /// `load-in-progress`, then readevalloop's `current-load-list` and

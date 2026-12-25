@@ -362,7 +362,7 @@ impl WgpuRenderer {
         }
         let mark = mark_vertices(badge.mark, Color { a: 1.0, ..accent }, glitch);
         let layers = MaskLayers { rounded, rects, mark };
-        self.draw_mask_layers(view, (screen, 1.0), &layers, Some(&texture), None);
+        self.draw_mask_layers(view, screen, &layers, Some(&texture), None);
         if let (Some(atlas), Some(line), Some(origin)) = (atlas, line, badge.text) {
             self.draw_badge_line(view, atlas, line, origin, screen);
         }

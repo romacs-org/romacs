@@ -6,7 +6,7 @@ fn string_to_syntax(cx, string: Value) { cx.string_to_syntax(string) }}
 defsubr! { name = "syntax-table-p", gnu = "syntax.c:984", effect = Pure,
 fn syntax_table_p(cx, object: Value) {
     use crate::prim::leaf::Kind;
-    let table = matches!(cx.kind(object), Kind::CharTable | Kind::SyntaxTable)
+    let table = cx.kind(object) == Kind::CharTable
         && cx.char_table_subtype(object)? == cx.known_symbol(Known::SyntaxTable);
     Ok(if table { Value::TRUE } else { Value::NIL })
 }}

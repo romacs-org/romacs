@@ -131,10 +131,6 @@ impl SpleenFixtures {
     pub fn woff(&self) -> PathBuf {
         self.root.join(Self::FILES[4])
     }
-    #[must_use]
-    pub fn woff2(&self) -> PathBuf {
-        self.root.join(Self::FILES[5])
-    }
 }
 
 /// The Spleen fixtures.

@@ -1,8 +1,7 @@
 //! Tests for `ShaderSurfaceCache`, focused on DPI rescale on monitor change.
 
-use super::{ShaderRate, ShaderSurfaceCache};
+use super::ShaderSurfaceCache;
 use crate::image_cache::ImageCache;
-use crate::shader_surface::SurfaceShaderLanguage;
 
 #[test]
 fn clamp_size_is_a_pure_function_of_logical_size_and_scale() {
@@ -55,14 +54,11 @@ fn rescale_resamples_shader_surfaces_and_round_trips_without_drift() {
         image.sampler(),
         format,
         1,
-        SurfaceShaderLanguage::Wgsl,
         TRIVIAL_WGSL,
         &[],
         200,
         120,
         1.0,
-        true,
-        None, // fps: uncapped
         None, // channel0
     );
     let Ok((w0, h0)) = created else {
@@ -102,9 +98,19 @@ fn rescale_resamples_shader_surfaces_and_round_trips_without_drift() {
     assert_eq!(down, vec![(1, 200, 120)]);
 }
 
+/// Install surface ID over a texture rendered elsewhere, without a shader.
+fn install_rendered(cache: &mut ShaderSurfaceCache, device: &wgpu::Device, image: &ImageCache, id: u32) {
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let (texture, view) = ShaderSurfaceCache::make_texture(device, 4, 4, format, false);
+    let (layout, sampler) = (image.bind_group_layout(), image.sampler());
+    let prepared = ShaderSurfaceCache::prepare_rendered(device, layout, sampler, texture, view, (4, 4), (4, 4))
+        .expect("a rendered surface");
+    cache.install_prepared(id, prepared);
+}
+
 #[test]
-fn rescale_leaves_pixel_surfaces_untouched() {
-    let Some((device, queue)) = try_device() else {
+fn rescale_leaves_rendered_textures_untouched() {
+    let Some((device, _queue)) = try_device() else {
         eprintln!("skipping: no headless wgpu adapter");
         return;
     };
@@ -112,23 +118,9 @@ fn rescale_leaves_pixel_surfaces_untouched() {
     let mut cache = ShaderSurfaceCache::new(&device);
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-    // A 4x4 RGBA pixel surface (content-defined, no shader pipeline).
-    let data = vec![0u8; 4 * 4 * 4];
-    cache
-        .create_pixels(
-            &device,
-            &queue,
-            image.bind_group_layout(),
-            image.sampler(),
-            7,
-            &data,
-            4,
-            4,
-        )
-        .expect("create pixel surface");
-
-    // Pixel surfaces carry their own fixed-resolution data, so DPI rescale
-    // must not touch them (nothing reported).
+    // Whoever rendered the texture chose its size, so a DPI rescale must not
+    // touch it (nothing reported).
+    install_rendered(&mut cache, &device, &image, 7);
     let rescaled = cache.rescale(
         &device,
         image.bind_group_layout(),
@@ -138,57 +130,8 @@ fn rescale_leaves_pixel_surfaces_untouched() {
     );
     assert!(
         rescaled.is_empty(),
-        "pixel surfaces must be skipped by DPI rescale, got {rescaled:?}"
+        "surfaces without a shader must be skipped by DPI rescale, got {rescaled:?}"
     );
-}
-
-#[test]
-fn shader_demand_takes_max_cap_and_uncapped_forces_full_rate() {
-    let Some((device, _queue)) = try_device() else {
-        eprintln!("skipping: no headless wgpu adapter");
-        return;
-    };
-    let image = ImageCache::new(&device);
-    let mut cache = ShaderSurfaceCache::new(&device);
-    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let make = |cache: &mut ShaderSurfaceCache, id: u32, fps: Option<u32>| -> bool {
-        cache
-            .create_shader(
-                &device,
-                image.bind_group_layout(),
-                image.sampler(),
-                format,
-                id,
-                SurfaceShaderLanguage::Wgsl,
-                TRIVIAL_WGSL,
-                &[],
-                64,
-                64,
-                1.0,
-                true,
-                fps,
-                None,
-            )
-            .is_ok()
-    };
-
-    // Nothing composited yet → no sustained animation demand.
-    assert_eq!(cache.shader_demand(), None);
-
-    // Two capped surfaces, both composited → highest cap wins.
-    if !make(&mut cache, 1, Some(10)) {
-        eprintln!("skipping: device rejected the trivial pipeline");
-        return;
-    }
-    assert!(make(&mut cache, 2, Some(30)));
-    cache.mark_drawn(1);
-    cache.mark_drawn(2);
-    assert_eq!(cache.shader_demand(), Some(ShaderRate::Capped(30)));
-
-    // An uncapped active surface forces the full display rate.
-    assert!(make(&mut cache, 3, None));
-    cache.mark_drawn(3);
-    assert_eq!(cache.shader_demand(), Some(ShaderRate::Display));
 }
 
 /// SOL-REVIEW-3 SHOULD 1: a full-render-only workload (no retained build
@@ -196,26 +139,14 @@ fn shader_demand_takes_max_cap_and_uncapped_forces_full_rate() {
 /// one after another keeps no history of their references.
 #[test]
 fn references_do_not_accumulate_without_a_retained_build() {
-    let Some((device, queue)) = try_device() else {
+    let Some((device, _queue)) = try_device() else {
         eprintln!("skipping: no headless wgpu adapter");
         return;
     };
     let image = ImageCache::new(&device);
     let mut cache = ShaderSurfaceCache::new(&device);
-    let data = vec![255u8; 4 * 4 * 4];
     for id in 1..=200 {
-        cache
-            .create_pixels(
-                &device,
-                &queue,
-                image.bind_group_layout(),
-                image.sampler(),
-                id,
-                &data,
-                4,
-                4,
-            )
-            .expect("create pixel surface");
+        install_rendered(&mut cache, &device, &image, id);
         // A full frame composites the glyph: referenced and drawn.
         cache.note_composite();
         cache.note_referenced(id);

@@ -66,7 +66,7 @@ impl Configured {
 
 impl Vm {
     /// The compile process: compile SOURCE, publish its artifact in the
-    /// configured store and say where on standard output, with whether an
+    /// configured store and return where, with whether an
     /// artifact whose inputs hold was there already (then nothing compiles),
     /// and why its compile failed, if it did. Why it loads as source is said
     /// on standard error, a held artifact's as a fresh one's. The walk's

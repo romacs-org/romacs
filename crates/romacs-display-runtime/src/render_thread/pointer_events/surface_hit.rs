@@ -3,8 +3,7 @@
 //! The one route from a pointer position to a surface
 //! ([`RenderApp::resolve_surface_hit`]): placed as the renderer draws it
 //! (`surface_place`), the pointer names a point of its texture as a
-//! fraction. Models, document views, a shader's `iMouse` and Lisp's surface
-//! pointer events all take that point, from one hit test per pointer
+//! fraction. Models, document views and Lisp's surface pointer events all take that point, from one hit test per pointer
 //! event, so a letterbox bar takes no click and `(u, v)` is what the GPU
 //! shows there under every `:fit` and `:aspect`.
 
@@ -47,7 +46,7 @@ pub(in crate::render_thread) struct SurfaceHit {
 }
 
 /// Whose a surface under the pointer is: a native model's, a document
-/// view's, or anything else's (a shader's, another process's pictures),
+/// view's, or anything else's (another process's pictures),
 /// whose pointer Lisp gets while it subscribed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::render_thread) enum SurfaceRole {

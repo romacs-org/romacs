@@ -347,7 +347,6 @@ impl CodeRefs for Encoder<'_> {
 
 fn object_kind(o: &Object) -> &'static str {
     match o {
-        Object::SyntaxTable(_) => "syntax table",
         Object::Window(_) => "window",
         Object::Frame(_) => "frame",
         Object::Terminal(_) => "terminal",

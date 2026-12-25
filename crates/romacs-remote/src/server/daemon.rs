@@ -297,7 +297,10 @@ pub fn run_tailscale_direct(bind_ip: Option<&str>, port: u16) -> Result<(), Stri
 
     accept_each(listener.incoming(), |stream| {
         let _ = thread::Builder::new().name("romacs-ts-conn".into()).spawn(move || {
-            let _ = handle_tailscale_client(stream, token);
+            let peer = stream.peer_addr().map_or_else(|_| "a client".to_owned(), |peer| peer.to_string());
+            if let Err(why) = handle_tailscale_client(stream, token) {
+                let _ = writeln!(io::stderr(), "romacs-remote: {peer}: {why}");
+            }
         });
     });
     Ok(())

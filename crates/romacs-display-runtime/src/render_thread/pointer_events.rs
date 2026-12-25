@@ -290,44 +290,20 @@ impl RenderApp {
         self.flush_model_events();
     }
 
-    /// iMouse click state (docs/display-engine/SHADER_SURFACES.md): a press
-    /// over a surface routes its place into that surface's iMouse.zw; any
-    /// release ends the pressed surface's click. Render-thread internal,
-    /// like hover; a no-op for a surface that is no shader.
-    fn route_shader_button(&mut self, pressed: bool, hit: Option<SurfaceHitAt>) {
-        let Some(renderer) = self.renderer.as_mut() else { return };
-        if !pressed {
-            renderer.surface_mouse_release();
-        } else if let Some(hit) = hit {
-            renderer.surface_mouse_press(hit.id, hit.u, hit.v);
-        }
-    }
-
-    /// The pointer moved over HIT: a document selection drag follows it, a
-    /// model's wheel fraction ends when it leaves that model, and a
-    /// shader's iMouse hover takes its place. Whether a redraw is due.
+    /// The pointer moved over HIT: a document selection drag follows it, and
+    /// a model's wheel fraction ends when it leaves that model. Whether a
+    /// redraw is due.
     fn route_surface_motion(
         hit: Option<SurfaceHitAt>,
         document_press: Option<u32>,
         documents: &mut romacs_renderer_wgpu::document::DocumentStore,
         model_wheel: &mut ModelWheel,
-        renderer: Option<&mut romacs_renderer_wgpu::WgpuRenderer>,
     ) -> bool {
         // A press on a document view drags a selection over it.
         let dirty = document_press
             .zip(hit)
             .is_some_and(|(id, hit)| hit.id == id && documents.motion(id, (hit.u, hit.v)));
         model_wheel.pointer_over(hit.map(|hit| hit.id));
-        // iMouse hover state: resolved here rather than while drawing,
-        // because which surface the pointer is over is a question about the
-        // composition (`resolve_surface_hit`). Outside every surface nothing
-        // is written, so iMouse persists at the last hover position.
-        if let Some(renderer) = renderer
-            && renderer.has_shader_surfaces()
-            && let Some(hit) = hit
-        {
-            renderer.surface_mouse_hover(hit.id, hit.u, hit.v);
-        }
         dirty
     }
 
@@ -338,7 +314,6 @@ impl RenderApp {
         self.document_press.is_some()
             || self.model_wheel.pending_model().is_some()
             || self.surface_pointers.subscribed
-            || self.renderer.as_ref().is_some_and(romacs_renderer_wgpu::WgpuRenderer::has_shader_surfaces)
     }
 
     /// Whether a button or wheel asks which surface it is over.
@@ -384,7 +359,6 @@ impl RenderApp {
             self.route_model_button(window_id, state, hit);
             self.route_document_button(state, hit);
         }
-        self.route_shader_button(pressed, hit);
         let Some(at) = at else { return };
         if number <= 5 {
             let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
@@ -421,14 +395,13 @@ impl RenderApp {
     }
 
     /// BUTTON came up while captured: what its press made before the
-    /// capture began ends, as an uncaptured release ends it: a model's
-    /// drag, a document's selection, a shader's click.
+    /// capture began ends, as an uncaptured release ends it: a model's drag
+    /// or a document's selection.
     fn end_press_before_capture(&mut self, window_id: WindowId, number: u8) {
         if number == 1 {
             self.route_model_button(window_id, ElementState::Released, None);
             self.route_document_button(ElementState::Released, None);
         }
-        self.route_shader_button(false, None);
     }
 
     pub(super) fn handle_cursor_moved(
@@ -454,8 +427,7 @@ impl RenderApp {
         // A model orbit owns the motion of its capture: it is not
         // forwarded to Lisp, so no drag tracking can start (design §5.1).
         let model_owned = self.models.motion(frame_id, (f64::from(lx), f64::from(ly)));
-        let renderer = self.renderer.as_mut();
-        if Self::route_surface_motion(at.hit, self.document_press, &mut self.documents, &mut self.model_wheel, renderer)
+        if Self::route_surface_motion(at.hit, self.document_press, &mut self.documents, &mut self.model_wheel)
             && let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id)
         {
             window_state.render.mark_dirty();

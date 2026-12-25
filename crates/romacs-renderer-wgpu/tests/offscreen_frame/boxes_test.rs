@@ -75,7 +75,6 @@ fn child_frame_box_line_width_is_one_device_pixel_at_two_x_scale() {
     };
     let scale = 2.0;
     h.renderer.set_scale_factor(scale);
-    h.renderer.resize(W, H);
     let frame = boxed_stretch_frame(scale, FaceId::new(23));
 
     h.renderer.render_frame_content(

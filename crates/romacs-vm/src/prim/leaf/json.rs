@@ -179,9 +179,9 @@ impl Leaf<'_> {
         Ok(())
     }
 
-    fn json_out_string(&self, out: &mut Vec<u8>, string: Value, skip: usize) -> std::result::Result<(), Fault> {
+    fn json_out_string(&self, out: &mut Vec<u8>, string: Value) -> std::result::Result<(), Fault> {
         let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
-        out_string(out, view.bytes(), view.is_multibyte(), skip).ok_or_else(|| Fault::Wrong("json-value-p", string))
+        out_string(out, view.bytes(), view.is_multibyte(), 0).ok_or_else(|| Fault::Wrong("json-value-p", string))
     }
 
     /// `json_out_something`.
@@ -201,7 +201,7 @@ impl Leaf<'_> {
                 let Some(data::Object::Bignum(n)) = self.vm.object_if(v) else { unreachable!("bignum") };
                 out.extend_from_slice(n.to_string().as_bytes());
             }
-            Kind::String | Kind::Bytes => self.json_out_string(out, v, 0)?,
+            Kind::String | Kind::Bytes => self.json_out_string(out, v)?,
             Kind::Cons => self.json_out_cons(out, depth, conf, v)?,
             Kind::Float => {
                 let Some(data::Object::Float(x)) = self.vm.object_if(v) else { unreachable!("float") };
@@ -230,7 +230,7 @@ impl Leaf<'_> {
             let Some(index) = table.next_used(next) else { break };
             let Some((key, value)) = table.entry(index) else { unreachable!("occupied hash slot") };
             if next > 0 { out.push(b','); }
-            self.json_out_string(out, key, 0)?;
+            self.json_out_string(out, key)?;
             out.push(b':');
             self.json_out(out, depth, conf, value)?;
             next = index + 1;
@@ -308,15 +308,15 @@ impl Leaf<'_> {
         Ok(out)
     }
 
-    /// Parse INPUT, GNU internal bytes; the value and the bytes it used.
-    fn json_parse(&mut self, input: Input<'_>, multibyte: bool, args: &[Value], whole: bool) -> std::result::Result<(Value, usize), Fault> {
+    /// Parse the whole of INPUT, GNU internal bytes; the value and the bytes it used.
+    fn json_parse(&mut self, input: Input<'_>, multibyte: bool, args: &[Value]) -> std::result::Result<(Value, usize), Fault> {
         let conf = self.json_config(args, true)?;
-        parser::parse(self, input, multibyte, conf, whole)
+        parser::parse(self, input, multibyte, conf, true)
     }
 
     pub fn json_parse_string(&mut self, string: Value, args: &[Value]) -> super::super::Out {
         let view = self.vm.str_view(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
-        Ok(self.json_parse(Input::String(string), view.is_multibyte(), args, true)?.0)
+        Ok(self.json_parse(Input::String(string), view.is_multibyte(), args)?.0)
     }
 
     /// `Fjson_parse_buffer`: from point to the end of the accessible region;
