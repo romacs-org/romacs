@@ -287,6 +287,13 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(found, self.found('both', 'both'))
         self.assertEqual(pins.keys() & env.keys(), {'ROMACS_GATE_FONTCONFIG'})
 
+    def test_half_a_group_in_a_profile_already_on_path_hides_no_whole_one(self):
+        shutil.copy(self.root / 'both/cargo', self.root / 'both/weston')
+        tools, ready = self.profile('cargo', 'cargo-nextest', 'weston')  # No rustc, no Xvfb.
+        found, env = self.stripped(ready, PATH=os.pathsep.join([str(tools), str(self.root / 'both')]))
+        self.assertEqual(found, self.found('both', 'profile/bin'))
+        self.assertEqual(shutil.which('weston', path=env['PATH']), str(self.root / 'both/weston'))
+
     def test_without_nix_the_tools_come_from_the_hosts_defaults_then_path(self):
         for failing in ('exit 1', f'echo {self.root}/absent/bin', 'true'):
             with self.subTest(agent_env=failing):

@@ -147,5 +147,8 @@ def prepare_shell(root):
     env.update(host | flake | caller)
     if fonts := env.get('ROMACS_GATE_FONTCONFIG'):
         env.setdefault('FONTCONFIG_FILE', fonts)
-    path = [*chosen_directories(env), *([directory] if directory else []), env.get('PATH', os.defpath)]
+    inherited = env.get('PATH', os.defpath).split(os.pathsep)
+    if directory and directory != str(tools):  # .envrc may have put the partial profile itself there.
+        inherited = [place for place in inherited if Path(place).resolve() != tools.resolve()]
+    path = [*chosen_directories(env), *([directory] if directory else []), *inherited]
     env['PATH'] = with_cargo_home(os.pathsep.join(dict.fromkeys(path)), env)

@@ -176,10 +176,15 @@ class GateTools(unittest.TestCase):
             with self.subTest(missing=missing):
                 shutil.rmtree(self.root / 'profile', ignore_errors=True)
                 tools, _ = self.flake(*({'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY} - {missing}))
-                found = self.job()
                 rust, display = (tools, on_path) if missing == 'Xvfb' else (on_path, tools)
-                self.assertEqual(found['path'], [rust, rust, display, display])
-                self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))
+                # .envrc puts the profile on PATH, by a link of its own.
+                (self.root / 'link').unlink(missing_ok=True)
+                (self.root / 'link').symlink_to(self.root / 'profile')
+                for before in ('', f'{tools}:', f'{self.root}/link/bin/:{tools}:'):
+                    with self.subTest(before=before):
+                        found = self.job(PATH=f'{before}{on_path}:{os.defpath}')
+                        self.assertEqual(found['path'], [rust, rust, display, display])
+                        self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))
 
     def test_an_agent_env_that_does_not_answer_is_stopped(self):
         tools = self.programs('profile/bin', 'cargo')
