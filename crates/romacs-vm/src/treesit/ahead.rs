@@ -393,12 +393,13 @@ impl Vm {
         Ok(own)
     }
     /// BUFFER is about to be killed: nothing takes the trees its threads
-    /// parse, so they stop.
+    /// parse, so they stop. The early parse is its base's when it has one.
     pub(crate) fn treesit_stop_threads(&mut self, buffer: Value) -> crate::Result<()> {
         for (_, core, _) in self.treesit_own_parsers(buffer)? {
             core.borrow_mut().ahead = None;
         }
-        if let data::Object::Buffer(text) = self.object_mut(buffer)? {
+        if let data::Object::Buffer(text) = self.object_mut(buffer)?
+            && text.base == Value::NIL {
             text.treesit.early = None;
         }
         Ok(())
