@@ -110,7 +110,7 @@ Reading one, binding one around a call and setting a hook are not writes."
 (ert-deftest romacs-lint-own-tests-guard-of-host ()
   "A guard is settled once the generation of hosts began with its primitive.
 A younger one may be missing from a host that runs this Lisp."
-  (let ((root (file-name-as-directory (make-temp-file "romacs-lint-host-" t))))
+  (let* ((above (file-name-as-directory (make-temp-file "romacs-lint-host-" t))) (root (concat above "tree/")))
     (unwind-protect
         (cl-flet ((commit (path text)
                     (let ((file (expand-file-name path root)))
@@ -119,23 +119,28 @@ A younger one may be missing from a host that runs this Lisp."
                     (dolist (arguments '(("add" "-A") ("-c" "user.name=t" "-c" "user.email=t@t" "-c" "commit.gpgsign=false"
                                                        "commit" "-q" "-m" "x")))
                       (should (zerop (apply #'call-process "git" nil nil nil "-C" root arguments)))))
-                  (hints ()
+                  (hints (root)
                     (mapcar #'car (romacs-lint-own-findings
                                    '((1 . (defun a () (when (fboundp 'romacs--subr-effect) (pcase 1 (_ (fboundp 'romacs--rust-definition))))))
                                      (2 . (fboundp 'romacs-lint-own-findings))
                                      (3 . (fboundp 'romacs-owntest-none)))
                                    "" root)))
                   (site (name) (nth 2 (romacs--rust-definition (symbol-function name) nil))))
-          (should-not (hints))
+          (make-directory root)
+          (should-not (hints root))
           (should (zerop (call-process "git" nil nil nil "init" "-q" root)))
           (commit "crates/romacs-vm/src/prims/subr.rs" (site 'romacs--subr-effect))
-          (should-not (hints))
+          (should-not (hints root))
           (commit "etc/romacs-runtime-epoch.d/2026-01-01-a" "x")
           (commit "crates/romacs-vm/src/prims/subr.rs" (concat (site 'romacs--subr-effect) "\n" (site 'romacs--rust-definition)))
-          (should (equal (hints) '(1)))
+          (should (equal (hints root) '(1)))
           (commit "etc/romacs-runtime-epoch.d/2026-01-02-b" "x")
-          (should (equal (hints) '(1 1))))
-      (delete-directory root t))))
+          (should (equal (hints root) '(1 1)))
+          ;; There the one commit has both, however young they are.
+          (should (zerop (call-process "git" nil nil nil "clone" "-q" "--depth" "1"
+                                       (concat "file://" root) (concat above "shallow"))))
+          (should-not (hints (concat above "shallow/"))))
+      (delete-directory above t))))
 
 (provide 'romacs-lint-own-tests)
 ;;; romacs-lint-own-tests.el ends here

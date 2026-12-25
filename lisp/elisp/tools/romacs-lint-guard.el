@@ -6,10 +6,10 @@
 ;; without some C function.  The answer never changes here, so the test and
 ;; the branch it rules out are dead.
 ;;
-;; Every machine has its primitives and the variables Rust holds before it
-;; reads any Lisp, so a guard of one is settled in the first file of the
-;; bootstrap too.  What Lisp defines comes with a file, and nothing here
-;; says when.
+;; Every machine has its primitives before it reads any Lisp, so a guard of
+;; one is settled in the first file of the bootstrap too.  What Lisp defines
+;; comes with a file, and nothing here says when.  Nor is a variable settled
+;; by Rust holding it: `makunbound' works on those.
 ;;
 ;; A primitive only Romacs has may be younger than the host: an installed
 ;; one runs newer Lisp of its own generation (etc/romacs-runtime-epoch.d).
@@ -30,11 +30,6 @@
        (let ((doc (internal-subr-documentation (symbol-function name))))
          (and (integerp doc) (> doc 0)))))
 
-(defun romacs-lint-guard--variable-p (name)
-  "Is NAME a variable of GNU's that Rust holds?  None can be made unbound."
-  (let ((doc (and (symbolp name) (get name 'variable-documentation))))
-    (and (integerp doc) (> doc 0) (romacs--rust-definition name 'defvar))))
-
 (defun romacs-lint-guard--version (op number)
   "The settled answer, `true' or `false', to OP of the major version and NUMBER.
 Nil while a later version could still change it."
@@ -49,7 +44,6 @@ Nil while a later version could still change it."
   (pcase form
     (`(featurep (quote ,(or 'xemacs 'sxemacs))) 'false)
     (`(fboundp (,(or 'quote 'function) ,(pred romacs-lint-guard--primitive-p))) 'true)
-    (`(boundp (quote ,(pred romacs-lint-guard--variable-p))) 'true)
     (`(,op emacs-major-version ,(and number (pred integerp))) (romacs-lint-guard--version op number))
     (`(,op ,(and number (pred integerp)) emacs-major-version)
      (romacs-lint-guard--version (alist-get op '((< . >) (> . <) (<= . >=) (>= . <=) (= . =))) number))))
@@ -80,10 +74,12 @@ A head that OWN defines asks something else."
 (defun romacs-lint-guard-lasting (names root)
   "Those of the primitives NAMES every host that may run the tree at ROOT has.
 Such a host has what Rust had when its generation's last fragment was
-committed.  None when the tree has no history to say so."
+committed.  None when the tree has no history to say so, or a shallow one,
+whose oldest commit seems to have made everything."
   (when-let* ((sites (cl-loop for name in names
                               for site = (romacs--rust-definition (symbol-function name) nil)
                               when site collect (cons name site)))
+              ((equal "false" (romacs-lint-guard--git root "rev-parse" "--is-shallow-repository")))
               (began (romacs-lint-guard--git root "log" "-1" "--format=%H" "--" romacs-lint-guard--generation))
               ((not (string-empty-p began)))
               (registered (apply #'romacs-lint-guard--git root "grep" "-h" "-F"
