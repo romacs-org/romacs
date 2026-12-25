@@ -226,6 +226,15 @@
           (should (<= (string-width line) 10)))
         (should-not (string-match-p "\r\\|old\\|progress" (buffer-string)))))))
 
+(ert-deftest romacs-agent-log-live-output-that-fits-stays-whole ()
+  "A joined emoji is as wide as it shows, not as its parts are."
+  (romacs-agent-log-thinking-tests--with-chat
+    (let ((romacs-agent-log-output-width 10) (line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
+      (should (< (string-width line) 10))
+      (draw :type 'tool :state 'started :name "Bash" :id "a")
+      (draw :type 'tool-output :id "a" :text line)
+      (should (string-search line (buffer-string))))))
+
 (ert-deftest romacs-agent-log-live-output-narrower-than-ellipsis ()
   (dolist (harness '(claude codex agy))
     (dolist (width '(0 1 2))

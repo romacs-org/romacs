@@ -421,8 +421,8 @@ def load_ledger(path: pathlib.Path = LEDGER, plans: dict | None = None) -> dict[
 # GNU: extraction and the oracle baseline
 
 def emacs() -> str:
-    # The gate exports the pinned oracle as ROMACS_FORCE_ORACLE_PATH.
-    return os.environ.get('GNU_EMACS') or os.environ.get('ROMACS_FORCE_ORACLE_PATH') or 'emacs'
+    return (os.environ.get('GNU_EMACS') or os.environ.get('ROMACS_GNU_ORACLE')
+            or os.environ.get('ROMACS_FORCE_ORACLE_PATH') or 'emacs')
 
 
 def gnu_env(scratch: pathlib.Path) -> dict:
