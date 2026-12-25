@@ -162,10 +162,12 @@ fn a_small_edit_shows_for_one_frame_before_its_parse() {
     // It counts hook calls, and a collection between frames tells every
     // window: one now, at rest, puts the next past the last frame.
     vm.collect_garbage();
-    let collections = vm.heap_stats().collections;
+    let (collections, parses) = (vm.heap_stats().collections, romacs_vm::treesit_parses_on_this_thread());
     vm.frame_snapshot(800, 600).unwrap();
     let counts = |vm: &mut Vm| {
         assert_eq!(vm.heap_stats().collections, collections, "a collection came between the frames");
+        let told = eval_display(vm, "parsed").unwrap();
+        assert_eq!((romacs_vm::treesit_parses_on_this_thread() - parses).to_string(), told, "a parse Lisp was not told of");
         eval_display(vm, "(list parsed pre (> fontified 0))").unwrap()
     };
     assert_eq!(counts(&mut vm), "(1 1 t)");
