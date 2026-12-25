@@ -51,7 +51,7 @@
 (defun lk-own () "A user's binding of a Greek key." (interactive))
 (global-set-key [?\C-ω] #'lk-own)
 
-(defun lk-next () "The popup's command." (interactive))
+(defun lk-next () "The popup's and the menu's command." (interactive) (lk-note 'next))
 (keymap-popup-define lk-popup-map "A popup." :group "Move" "n" ("Next" lk-next))
 (global-set-key [f7] (lambda () (interactive) (keymap-popup lk-popup-map)))
 
