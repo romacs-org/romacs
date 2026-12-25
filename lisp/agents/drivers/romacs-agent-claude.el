@@ -530,16 +530,6 @@ environment."
                                                   (file-expand-wildcards (expand-file-name (format "projects/*/%s" id) home))))
                         (list (concat "file-history/" id) (concat "session-env/" id))))))
 
-(defconst romacs-agent--claude-project-max 200
-  "The longest project name Claude Code files under projects/ as it is:
-a longer one is cut there and given a hash this cannot make.")
-
-(defun romacs-agent--claude-project (directory)
-  "The directory under projects/ where Claude Code files the
-conversations run in DIRECTORY: its path, each character but an ASCII
-letter or digit a hyphen."
-  (replace-regexp-in-string "[^A-Za-z0-9]" "-" (directory-file-name (expand-file-name directory))))
-
 (defun romacs-agent--claude-cwd-copies (home session froms to)
   "The copies, (SOURCE . TARGET) under HOME, that let SESSION's Claude
 Code conversation resume from TO, where Claude Code looks: its transcript
@@ -563,11 +553,12 @@ name is longer than Claude Code keeps."
   "Path to SESSION's active Claude Code harness log, or nil."
   (when-let* ((home (romacs-agent--home 'claude (romacs-agent-config-dir session)))
               (id (romacs-agent--native-id session)))
-    (or (romacs-agent-claude-history--find home id)
-        (when-let* ((cwd (romacs-agent-cwd session))
-                    (proj (romacs-agent--claude-project cwd))
-                    ((<= (length proj) romacs-agent--claude-project-max)))
-          (expand-file-name (format "projects/%s/%s.jsonl" proj id) home)))))
+    ;; Its first launch writes the manifest: before it, a session begun here
+    ;; has no log to look for in every project.
+    (or (and (or (romacs-agent-harness-session session)
+                 (file-exists-p (expand-file-name "manifest.json" (romacs-agent-dir session))))
+             (romacs-agent-claude-history--find home id (romacs-agent-cwd session)))
+        (romacs-agent-claude-history--file home id (romacs-agent-cwd session)))))
 
 (defun romacs-agent--claude-mode-kind (mode)
   "Claude Code's permission MODE among every harness's (`romacs-agent-mode-kind')."
@@ -620,7 +611,7 @@ name is longer than Claude Code keeps."
   :resume-environment '("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
   :native-id-p #'romacs-agent--uuid-p
   :log-path #'romacs-agent--claude-log-path
-  :history '(:find romacs-agent-claude-history--find
+  :history '(:find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
              :keep romacs-agent-claude-history--keep
              :events romacs-agent-claude-history--events
              :page-events romacs-agent-claude-history--page-events))
