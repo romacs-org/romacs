@@ -7,12 +7,9 @@
 
 `run' records, on BIN, the ERT outcome of every test of the units and the end
 state of every journey, each journey twice, in DIR/run.json.  The units are
-the tree's check modules (`make check-list'), GNU's suites for the interface
-(simple-tests, minibuffer-tests, keymap-tests, kmacro-tests, window-tests,
-help-fns-tests, isearch-tests, register-tests) and the
-external packages FILE names.  `compare' prints the packages percentage, the
-interface percentages (journeys, and GNU's suites' baseline-passing tests)
-and every miss with its reason; it exits 1 when anything is missed.
+the tree's check modules (`make check-list') and the external packages FILE
+names.  `compare' prints the packages percentage, the interface journeys'
+percentage and every miss with its reason; it exits 1 when anything is missed.
 
 TREE (default: this checkout) supplies the suites and the runner; give a
 checkout of BIN's own commit, so the suites match the Lisp BIN ships.  An
@@ -22,8 +19,7 @@ suites run on.
 The units file is JSON, kept outside the repository since it names a user's
 packages and paths:
 
-  {"NAME": {"gnu": ["lisp/savehist-tests.el"],        GNU suites under test/gnu/test
-            "tests": ["/abs/pkg/test/pkg-tests.el"],   external ERT files
+  {"NAME": {"tests": ["/abs/pkg/test/pkg-tests.el"],   external ERT files
             "load": ["/abs/pkg/lisp"],                 their load-path
             "require": "pkg"}}                         the feature, checked when no ERT runs
 
@@ -96,7 +92,7 @@ def compare(args):
     print(f"base {base['sha256'][:12]} ({base.get('tree_commit', '')[:12]})  "
           f"cand {cand['sha256'][:12]} ({cand.get('tree_commit', '')[:12]})")
     print(compat_compare.render(result))
-    missed = (any(not u['passed'] for u in result['packages']) or result['suite_misses']
+    missed = (any(not u['passed'] for u in result['packages'])
               or any(j['verdict'] == 'miss' for j in result['journeys']))
     return 1 if missed else 0
 

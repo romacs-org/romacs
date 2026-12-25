@@ -145,7 +145,12 @@ as though it were Eshell syntax."
                              (forward-char 1))))))))
              (goto-char (if (and result go) (match-end 0) start))
              result)))
-      (unless (or eshell-current-argument eshell-current-quoted)
+      (unless (or eshell-current-argument eshell-current-quoted
+                  ;; `findbeg1' parses the rest of the input, at every
+                  ;; argument: call it only with an operator to find.
+                  (not (save-match-data
+                         (save-excursion
+                           (re-search-forward "\\*[|<>]" nil t)))))
         (let ((beg (point)) end
               (next-marked (findbeg1 "\\(?:\\=\\|\\s-\\)\\(\\*[|<>]\\)"))
               (next-unmarked

@@ -249,10 +249,9 @@ control).  See \"cc-mode.el\" for more info."
 			     #'c-electric-pair-inhibit-predicate))))))
 	    (setq c-initialization-ok t)
 	    ;; Connect up with Emacs's electric-indent-mode, for >= Emacs 24.4
-            (when (fboundp 'electric-indent-local-mode)
-	      (add-hook 'electric-indent-mode-hook 'c-electric-indent-mode-hook)
-              (add-hook 'electric-indent-local-mode-hook
-                        'c-electric-indent-local-mode-hook))
+            (add-hook 'electric-indent-mode-hook 'c-electric-indent-mode-hook)
+            (add-hook 'electric-indent-local-mode-hook
+                      'c-electric-indent-local-mode-hook)
 	    ;; Setup hideshow variables
 	    (setq-local hs-block-start-regexp "\\s(\\|{\\|\"")
 	    (setq-local hs-block-end-regexp "\\s)\\|}\\|\"")
@@ -362,12 +361,9 @@ control).  See \"cc-mode.el\" for more info."
 			     ;; here?
 			     'c-indent-line-or-region
 			     c-mode-base-map global-map)
-  (when (fboundp 'comment-indent-new-line)
-    ;; indent-new-comment-line has changed name to
-    ;; comment-indent-new-line in Emacs 21.
-    (substitute-key-definition 'comment-indent-new-line
-			       'c-indent-new-comment-line
-			       c-mode-base-map global-map))
+  (substitute-key-definition 'comment-indent-new-line
+			     'c-indent-new-comment-line
+			     c-mode-base-map global-map)
 
   ;; RMS says don't make these the default.
   ;; (April 2006): RMS has now approved these commands as defaults.
@@ -740,8 +736,7 @@ that requires a literal mode spec at compile time."
   (when (boundp 'electric-indent-inhibit) (setq electric-indent-inhibit t))
   ;; CC-mode should obey Emacs's generic preferences, tho only do it if
   ;; Emacs's generic preferences can be set per-buffer (Emacs>=24.4).
-  (when (fboundp 'electric-indent-local-mode)
-    (setq c-electric-flag electric-indent-mode))
+  (setq c-electric-flag electric-indent-mode)
 
 ;;   ;; Put submode indicators onto minor-mode-alist, but only once.
 ;;   (or (assq 'c-submode-indicators minor-mode-alist)
@@ -752,9 +747,6 @@ that requires a literal mode spec at compile time."
 
   ;; Install the functions that ensure that various internal caches
   ;; don't become invalid due to buffer changes.
-  (when (featurep 'xemacs)
-    (make-local-hook 'before-change-functions)
-    (make-local-hook 'after-change-functions))
   (add-hook 'before-change-functions 'c-before-change nil t)
   (setq c-just-done-before-change nil)
   ;; FIXME: We should use the new `depth' arg in Emacs-27 (e.g. a depth of -10
@@ -2263,8 +2255,7 @@ with // and /*, not more generic line and block comments."
        (setq c-open-string-opener nil)
        ;; A workaround for syntax-ppss's failure to notice syntax-table text
        ;; property changes.
-       (when (fboundp 'syntax-ppss)
-	 (setq c-syntax-table-hwm most-positive-fixnum))
+       (setq c-syntax-table-hwm most-positive-fixnum)
        (save-match-data
 	 (save-excursion
 	   ;; Are we inserting/deleting stuff in the middle of an
@@ -2449,8 +2440,7 @@ with // and /*, not more generic line and block comments."
 		   c-before-font-lock-functions)))))
   ;; A workaround for syntax-ppss's failure to notice syntax-table text
   ;; property changes.
-      (when (fboundp 'syntax-ppss)
-	(syntax-ppss-flush-cache c-syntax-table-hwm)))))
+      (syntax-ppss-flush-cache c-syntax-table-hwm))))
 
 (defun c-doc-fl-decl-start (pos)
   ;; If the line containing POS is in a doc comment continued line (as defined
@@ -2781,9 +2771,6 @@ This function is called from `c-common-init', once per mode initialization."
 
   (make-local-variable 'font-lock-fontify-region-function)
   (setq font-lock-fontify-region-function 'c-font-lock-fontify-region)
-
-  (if (featurep 'xemacs)
-      (make-local-hook 'font-lock-mode-hook))
   (add-hook 'font-lock-mode-hook 'c-after-font-lock-init nil t))
 
 ;; Emacs 22 and later.
@@ -2903,8 +2890,6 @@ opening \" and the next unescaped end of line."
 ;;;###autoload (add-to-list 'auto-mode-alist '("\\.i\\'" . c-mode))
 ;;;###autoload (add-to-list 'auto-mode-alist '("\\.ii\\'" . c++-mode))
 
-(unless (fboundp 'prog-mode) (defalias 'prog-mode 'fundamental-mode))
-
 
 ;; Support for C++
 
@@ -2954,8 +2939,6 @@ Key bindings:
   (setq abbrev-mode t)
   (c-init-language-vars-for 'objc-mode)
   (c-common-init 'objc-mode)
-  (when (featurep 'xemacs)
-    (easy-menu-add c-objc-menu))
   (cc-imenu-init nil 'cc-imenu-objc-function)
   (c-run-mode-hooks 'c-mode-common-hook))
 
@@ -3006,8 +2989,6 @@ Key bindings:
   (c-initialize-cc-mode t)
   (c-init-language-vars-for 'idl-mode)
   (c-common-init 'idl-mode)
-  (when (featurep 'xemacs)
-    (easy-menu-add c-idl-menu))
   ;;(cc-imenu-init cc-imenu-idl-generic-expression) ;TODO
   (c-run-mode-hooks 'c-mode-common-hook))
 
@@ -3052,8 +3033,6 @@ Key bindings:
   (setq	abbrev-mode t)
   (c-init-language-vars-for 'pike-mode)
   (c-common-init 'pike-mode)
-  (when (featurep 'xemacs)
-    (easy-menu-add c-pike-menu))
   ;;(cc-imenu-init cc-imenu-pike-generic-expression) ;TODO
   (c-run-mode-hooks 'c-mode-common-hook))
 

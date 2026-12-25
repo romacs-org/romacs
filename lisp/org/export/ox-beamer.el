@@ -1064,9 +1064,7 @@ is non-nil."
   (interactive)
   (org-export-to-buffer 'beamer "*Org BEAMER Export*"
     async subtreep visible-only body-only ext-plist
-    (if (fboundp 'major-mode-remap)
-        (major-mode-remap 'latex-mode)
-      #'LaTeX-mode)))
+    (major-mode-remap 'latex-mode)))
 
 ;;;###autoload
 (defun org-beamer-export-to-latex

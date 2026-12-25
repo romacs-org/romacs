@@ -57,7 +57,7 @@ fn gc_keeps_saved_state() {
 }
 
 #[test]
-fn gnu_test_remove_overlays_after_subr() {
+fn remove_overlays_after_subr() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
@@ -65,13 +65,9 @@ fn gnu_test_remove_overlays_after_subr() {
     for file in ["debug-early.el", "byte-run.el", "backquote.el", "subr.el"] {
         vm.load_file(&library(&root, file)).unwrap();
     }
-    vm.load_file(&root.join("test/gnu/harness/romacs-mini-ert.el")).unwrap();
-    let file = std::fs::read_to_string(root.join("test/gnu/test/src/buffer-tests.el")).unwrap();
-    let start = file.find("(ert-deftest test-remove-overlays ()").unwrap();
-    let end = start + file[start..].find("\n(defun test-kill-buffer-auto-save").unwrap();
-    vm.eval_source(&file[start..end]).unwrap();
-    let actual = eval_display(&mut vm, "(progn (romacs-gnu-tests--run 0) romacs-gnu-tests--last)");
-    assert_eq!(actual.as_deref(), Ok("(passed)"), "SAVE_EXCURSION_GNU_REMOVE_OVERLAYS: {actual:?}");
+    let actual = eval_display(&mut vm, "(progn (fset 'overlays-count (lambda (beg end) (length (overlays-in beg end)))) (append (with-temp-buffer (insert \"foo\") (make-overlay (point) (point)) (list (overlays-count (point-min) (point-max)) (progn (remove-overlays) (overlays-count (point-min) (point-max))))) (with-temp-buffer (insert \"foo\") (goto-char 2) (make-overlay (point) (point)) (list (overlays-count 1 2) (progn (narrow-to-region 1 2) (overlays-count 1 2)) (overlays-count 2 2) (overlays-count (point-max) (point-max)) (progn (remove-overlays) (overlays-count (point-min) (point-max)))))))");
+    // An empty overlay counts at the end of the accessible text alone.
+    assert_eq!(actual.as_deref(), Ok("(1 0 0 0 1 1 0)"), "SAVE_EXCURSION_REMOVE_OVERLAYS: {actual:?}");
 }
 
 #[test]

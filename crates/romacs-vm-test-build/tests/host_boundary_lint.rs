@@ -52,7 +52,6 @@ const CRATES: &[&str] = &[
     "crates/romacs-layout-input",
     "crates/romacs-display-protocol",
     "crates/romacs-regex",
-    "crates/romacs-gnu-tests",
     "crates/romacs-agent-log",
 ];
 const BOUNDARY: &str = "crates/romacs-vm/src/host.rs";

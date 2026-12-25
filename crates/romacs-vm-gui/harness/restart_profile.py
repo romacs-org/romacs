@@ -95,7 +95,7 @@ SAMPLES = [  # (a library for kind el, else a source relative to the repository;
     ('romacs-gui-loadup', 'el'), ('files', 'el'),
     ('crates/vendor/tree-sitter/src/parser.c', 'c'), ('crates/vendor/tree-sitter/src/subtree.c', 'c'),
     ('crates/vendor/tree-sitter/src/node.c', 'c'),
-    ('AGENTS.md', 'md'), ('ledger/divergences/README.md', 'md'), ('crates/romacs-vm-gui/harness/README.md', 'md'),
+    ('AGENTS.md', 'md'), ('doc/testing.md', 'md'), ('crates/romacs-vm-gui/harness/README.md', 'md'),
     ('crates/romacs-vm-gui/harness/parity_live.py', 'py'), ('crates/romacs-vm-gui/harness/restart_live.py', 'py'),
     ('tools/test-ert', 'py'),
     ('Cargo.toml', 'toml'), ('README.md', 'md'), ('subr', 'el'), ('startup', 'el'),

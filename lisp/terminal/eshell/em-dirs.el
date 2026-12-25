@@ -204,9 +204,6 @@ Thus, this does not include the current directory.")
 
   (add-hook 'eshell-parse-argument-hook
 	    #'eshell-parse-user-reference nil t)
-  (if (eshell-under-windows-p)
-      (add-hook 'eshell-parse-argument-hook
-		#'eshell-parse-drive-letter nil t))
 
   (when (eshell-using-module 'eshell-cmpl)
     (add-hook 'pcomplete-try-first-hook
@@ -269,16 +266,6 @@ Thus, this does not include the current directory.")
     (forward-char)
     (char-to-string (char-before))))
 
-(defun eshell-parse-drive-letter ()
-  "An argument beginning with X:[^/] is a drive letter reference."
-  (when (and (not eshell-current-argument)
-	     (looking-at "\\([A-Za-z]:\\)\\([^/\\]\\|\\'\\)"))
-    (goto-char (match-end 1))
-    (let* ((letter (match-string 1))
-	   (regexp (concat "\\`" letter))
-	   (path (eshell-find-previous-directory regexp)))
-      (concat (or path letter) "/"))))
-
 (defvar pcomplete-stub)
 (defvar pcomplete-last-completion-raw)
 (declare-function pcomplete-actual-arg "pcomplete")
@@ -320,8 +307,6 @@ Thus, this does not include the current directory.")
   "Change output from `pwd' to be cleaner."
   (let ((dir default-directory))
     (when (and (eq (aref dir (1- (length dir))) ?/)
-               (not (and (eshell-under-windows-p)
-                         (string-match "\\`[A-Za-z]:[\\/]\\'" dir)))
                (length> (file-local-name dir) 1))
       (setq dir (substring dir 0 -1)))
     (funcall (or eshell-pwd-convert-function #'identity) dir)))
@@ -370,7 +355,7 @@ in the minibuffer:
   (setq args (flatten-tree args))
   (let ((path (car args))
 	(subpath (car (cdr args)))
-	(case-fold-search (eshell-under-windows-p))
+	(case-fold-search nil)
 	handled)
     (if (numberp path)
 	(setq path (number-to-string path)))

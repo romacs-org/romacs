@@ -1257,6 +1257,19 @@ work on `python-indent-calculate-indentation' instead."
               (message "Can't guess python-indent-offset, using defaults: %s"
                        python-indent-offset))))))))
 
+(defvar python-indent--last-string nil
+  "While a region is indented, (START . DOCSTRING-P) of its last string.")
+
+(defun python-indent--docstring-p (start)
+  "Return non-nil if point is in a docstring, in the string from START.
+The lines of one string share the answer while a region is indented."
+  (cond ((null python-indent--last-string) (python-info-docstring-p))
+        ((eq start (car python-indent--last-string))
+         (cdr python-indent--last-string))
+        (t (setq python-indent--last-string
+                 (cons start (and (python-info-docstring-p) t)))
+           (cdr python-indent--last-string))))
+
 (defun python-indent-context ()
   "Get information about the current indentation context.
 Context is returned in a cons with the form (STATUS . START).
@@ -1340,7 +1353,7 @@ keyword
        ;; Inside a string.
        ((let ((start (python-syntax-context 'string ppss)))
           (when start
-            (cons (if (python-info-docstring-p)
+            (cons (if (python-indent--docstring-p start)
                       :inside-docstring
                     :inside-string) start))))
        ;; Inside a paren.
@@ -1616,12 +1629,18 @@ level."
               (>= (+ (line-beginning-position)
                      (current-indentation))
                   (point)))))
+    ;; Whether the statement closes a block is asked before the line
+    ;; moves: a syntax question after an edit has a tree-sitter mode
+    ;; compare its whole tree.
     (save-excursion
-      (indent-line-to
-       (python-indent-calculate-indentation previous))
-      (python-info-dedenter-opening-block-message))
+      (let ((closes-block (python-info-dedenter-statement-p)))
+        (indent-line-to
+         (python-indent-calculate-indentation previous))
+        (when closes-block
+          (python-info-dedenter-opening-block-message))))
     (when follow-indentation-p
-      (back-to-indentation))))
+      (forward-line 0)
+      (skip-chars-forward " \t\f"))))
 
 (defun python-indent-calculate-levels ()
   "Return possible indentation levels."
@@ -1659,6 +1678,35 @@ the mark is active, and ARG is 1."
 
 (put 'python-indent-dedent-line-backspace 'delete-selection 'supersede)
 
+(defun python-indent--region-line-p ()
+  "Return non-nil if `python-indent-region' should indent the current line.
+Point is at the start of the line."
+  (and (not (eolp))
+       ;; Skip if previous line is empty or a comment.
+       (save-excursion
+         (let ((line-is-comment-p (python-info-current-line-comment-p)))
+           (forward-line -1)
+           (not (or (and (python-info-current-line-comment-p)
+                         ;; Unless this line is a comment too.
+                         (not line-is-comment-p))
+                    (python-info-current-line-empty-p)))))
+       ;; Don't mess with strings, unless it's the
+       ;; enclosing set of quotes or a docstring.
+       (let ((string (python-syntax-context 'string)))
+         (or (not string)
+             (equal (syntax-after
+                     (+ (1- (point))
+                        (current-indentation)
+                        (python-syntax-count-quotes (char-after) (point))))
+                    (string-to-syntax "|"))
+             (python-indent--docstring-p string)))
+       ;; Skip if current line is a block start, a
+       ;; dedenter or block ender.
+       (save-excursion
+         (back-to-indentation)
+         (not (looking-at
+               (python-rx (or block-start dedenter block-ender)))))))
+
 (defun python-indent-region (start end)
   "Indent a Python region automagically.
 
@@ -1669,39 +1717,19 @@ Called from a program, START and END specify the region to indent."
       (setq end (point-marker))
       (goto-char start)
       (or (bolp) (forward-line 1))
-      (while (< (point) end)
-        (or (and (bolp) (eolp))
-            (when (and
-                   ;; Skip if previous line is empty or a comment.
-                   (save-excursion
-                     (let ((line-is-comment-p
-                            (python-info-current-line-comment-p)))
-                       (forward-line -1)
-                       (not
-                        (or (and (python-info-current-line-comment-p)
-                                 ;; Unless this line is a comment too.
-                                 (not line-is-comment-p))
-                            (python-info-current-line-empty-p)))))
-                   ;; Don't mess with strings, unless it's the
-                   ;; enclosing set of quotes or a docstring.
-                   (or (not (python-syntax-context 'string))
-                       (equal
-                        (syntax-after
-                         (+ (1- (point))
-                            (current-indentation)
-                            (python-syntax-count-quotes (char-after) (point))))
-                        (string-to-syntax "|"))
-                       (python-info-docstring-p))
-                   ;; Skip if current line is a block start, a
-                   ;; dedenter or block ender.
-                   (save-excursion
-                     (back-to-indentation)
-                     (not (looking-at
-                           (python-rx
-                            (or block-start dedenter block-ender))))))
-              (python-indent-line)))
-        (forward-line 1))
-      (move-marker end nil))))
+      (syntax-propertize end)
+      (unwind-protect
+          ;; Indentation changes no string, so the syntax properties stay
+          ;; right.  Asking for them again after each line it changes would
+          ;; have a tree-sitter mode compare the whole tree every time.
+          (let ((syntax-propertize-function nil)
+                (python-indent--last-string (list nil)))
+            (while (< (point) end)
+              (when (python-indent--region-line-p)
+                (indent-line-to (python-indent-calculate-indentation)))
+              (forward-line 1)))
+        (syntax-ppss-flush-cache start)
+        (move-marker end nil)))))
 
 (defun python-indent-shift-left (start end &optional count)
   "Shift lines contained in region START END by COUNT columns to the left.
@@ -2728,17 +2756,14 @@ of `exec-path'."
   (let ((new-path (copy-sequence
                    (if (file-remote-p default-directory)
                        python-shell-remote-exec-path
-                     exec-path)))
-
-        ;; Windows and POSIX systems use different venv directory structures
-        (virtualenv-bin-dir (if (eq system-type 'windows-nt) "Scripts" "bin")))
+                     exec-path))))
     (python-shell--add-to-path-with-priority
      new-path python-shell-exec-path)
     (if (not python-shell-virtualenv-root)
         new-path
       (python-shell--add-to-path-with-priority
        new-path
-       (list (expand-file-name virtualenv-bin-dir python-shell-virtualenv-root)))
+       (list (expand-file-name "bin" python-shell-virtualenv-root)))
       new-path)))
 
 (defun python-shell-tramp-refresh-remote-path (vec paths)
@@ -2859,15 +2884,8 @@ Do not set this variable directly, instead use
 `python-shell-prompt-set-calculated-regexps'.")
 
 (defalias 'python--parse-json-array
-  (if (fboundp 'json-parse-string)
-      (lambda (string)
-        (json-parse-string string :array-type 'list))
-    (require 'json)
-    (defvar json-array-type)
-    (declare-function json-read-from-string "json" (string))
-    (lambda (string)
-      (let ((json-array-type 'list))
-        (json-read-from-string string))))
+  (lambda (string)
+    (json-parse-string string :array-type 'list))
   "Parse the JSON array in STRING into a Lisp list.")
 
 (defun python-shell-prompt-detect ()
@@ -3702,15 +3720,10 @@ there for compatibility with CEDET.")
     temp-file-name))
 
 (defalias 'python-shell--encode-string
-  (let ((fun (if (and (fboundp 'json-serialize)
-                      (>= emacs-major-version 28))
-                 'json-serialize
-               (require 'json)
-               'json-encode-string)))
-    (lambda (text)
-      (if (stringp text)
-          (funcall fun text)
-        (signal 'wrong-type-argument (list 'stringp text)))))
+  (lambda (text)
+    (if (stringp text)
+        (json-serialize text)
+      (signal 'wrong-type-argument (list 'stringp text))))
   "Encode TEXT as a valid Python string.")
 
 (defun python-shell--convert-file-name-to-send (process file-name)
@@ -4279,10 +4292,8 @@ def __PYTHON_EL_wrap_completer():
   "Completion string code must work for (i)pdb.")
 
 (defcustom python-shell-completion-native-disabled-interpreters
-  ;; PyPy's readline cannot handle some escape sequences yet.  Native
-  ;; completion doesn't work on w32 (Bug#28580).
-  (if (eq system-type 'windows-nt) '("")
-    '("pypy"))
+  ;; PyPy's readline cannot handle some escape sequences yet.
+  '("pypy")
   "List of disabled interpreters.
 When a match is found, native completion is disabled."
   :version "28.1"
@@ -5279,8 +5290,7 @@ The skeleton will be bound to python-skeleton-NAME."
   (declare (indent 2))
   (let* ((name (symbol-name name))
          (function-name (intern (concat "python-skeleton--" name)))
-         (msg (funcall (if (fboundp 'format-message) #'format-message #'format)
-                       "Add `%s' clause? " name)))
+         (msg (format-message "Add `%s' clause? " name)))
     (when (not skel)
       (setq skel
             `(< ,(format "%s:" name) \n \n
@@ -5588,12 +5598,7 @@ Interactively, prompt for symbol."
    (let ((symbol (python-eldoc--get-symbol-at-point))
          (enable-recursive-minibuffers t))
      (list (read-string
-            ;; `format-prompt' is new in Emacs 28.1.
-            (if (fboundp 'format-prompt)
-                (format-prompt "Describe symbol" symbol)
-              (if symbol
-                  (format "Describe symbol (default %s): " symbol)
-                "Describe symbol: "))
+            (format-prompt "Describe symbol" symbol)
             nil nil symbol))))
   (message (python-eldoc--get-doc-at-point symbol)))
 
@@ -7098,30 +7103,15 @@ implementations: `python-mode' and `python-ts-mode'."
                       #'python-eldoc-function))))
   (eldoc-add-command-completions "python-indent-dedent-line-backspace")
 
-  (if (< emacs-major-version 31)
-      (dolist (mode '(python-mode python-ts-mode))
-        (add-to-list
-         'hs-special-modes-alist
-         `(,mode
-           ,python-nav-beginning-of-block-regexp
-           ;; Use the empty string as end regexp so it doesn't default to
-           ;; "\\s)".  This way parens at end of defun are properly hidden.
-           ""
-           "#"
-           python-hideshow-forward-sexp-function
-           nil
-           python-nav-beginning-of-block
-           python-hideshow-find-next-block
-           python-info-looking-at-beginning-of-block)))
-    (setq-local hs-block-start-regexp python-nav-beginning-of-block-regexp)
-    ;; Use the empty string as end regexp so it doesn't default to
-    ;; "\\s)".  This way parens at end of defun are properly hidden.
-    (setq-local hs-block-end-regexp "")
-    (setq-local hs-c-start-regexp "#")
-    (setq-local hs-forward-sexp-function #'python-hideshow-forward-sexp-function)
-    (setq-local hs-find-block-beginning-function #'python-nav-beginning-of-block)
-    (setq-local hs-find-next-block-function #'python-hideshow-find-next-block)
-    (setq-local hs-looking-at-block-start-predicate #'python-info-looking-at-beginning-of-block))
+  (setq-local hs-block-start-regexp python-nav-beginning-of-block-regexp)
+  ;; Use the empty string as end regexp so it doesn't default to
+  ;; "\\s)".  This way parens at end of defun are properly hidden.
+  (setq-local hs-block-end-regexp "")
+  (setq-local hs-c-start-regexp "#")
+  (setq-local hs-forward-sexp-function #'python-hideshow-forward-sexp-function)
+  (setq-local hs-find-block-beginning-function #'python-nav-beginning-of-block)
+  (setq-local hs-find-next-block-function #'python-hideshow-find-next-block)
+  (setq-local hs-looking-at-block-start-predicate #'python-info-looking-at-beginning-of-block)
 
   (setq-local outline-regexp (python-rx (* space) block-start))
   (setq-local outline-level
@@ -7176,9 +7166,8 @@ implementations: `python-mode' and `python-ts-mode'."
                 treesit-sexp-thing 'sexp
                 treesit-sexp-thing-down-list 'list)
 
-    (when (>= emacs-major-version 31)
-      (setq-local hs-treesit-things '(or defun sexp))
-      (setq-local hs-adjust-block-end-function #'python-ts-hs-adjust-block-end-fn))
+    (setq-local hs-treesit-things '(or defun sexp))
+    (setq-local hs-adjust-block-end-function #'python-ts-hs-adjust-block-end-fn)
 
     (setq-local syntax-propertize-function #'python--treesit-syntax-propertize)
 
@@ -7191,8 +7180,7 @@ implementations: `python-mode' and `python-ts-mode'."
       (add-to-list 'auto-mode-alist (cons python--auto-mode-alist-regexp 'python-ts-mode))
       (add-to-list 'interpreter-mode-alist '("python[0-9.]*" . python-ts-mode)))))
 
-(when (fboundp 'derived-mode-add-parents) ; Emacs 30.1
-  (derived-mode-add-parents 'python-ts-mode '(python-mode)))
+(derived-mode-add-parents 'python-ts-mode '(python-mode))
 
 ;; Romacs deleted the regex Python mode: its name is this mode's.
 ;;;###autoload

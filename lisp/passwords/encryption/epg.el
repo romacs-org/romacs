@@ -615,13 +615,12 @@ callback data (if any)."
     ;; Set GPG_TTY and TERM for pinentry-curses.  Note that we can't
     ;; use `terminal-name' here to get the real pty name for the child
     ;; process, though /dev/fd/0" is not portable.
-    (unless (memq system-type '(ms-dos windows-nt))
-      (with-temp-buffer
-	(condition-case nil
-	    (when (= (call-process "tty" "/dev/fd/0" t) 0)
-	      (delete-char -1)
-	      (setq terminal-name (buffer-string)))
-	  (file-error))))
+    (with-temp-buffer
+      (condition-case nil
+	  (when (= (call-process "tty" "/dev/fd/0" t) 0)
+	    (delete-char -1)
+	    (setq terminal-name (buffer-string)))
+	(file-error)))
     (when terminal-name
       (setq process-environment
 	    (cons (concat "GPG_TTY=" terminal-name)
@@ -652,8 +651,7 @@ callback data (if any)."
 			  (epg-context-program context)
 			  (mapconcat #'identity args " ")))))
     (with-current-buffer buffer
-      (if (fboundp 'set-buffer-multibyte)
-	  (set-buffer-multibyte nil))
+      (set-buffer-multibyte nil)
       (setq-local epg-last-status nil)
       (setq-local epg-read-point (point-min))
       (setq-local epg-process-filter-running nil)
@@ -732,8 +730,7 @@ callback data (if any)."
 (defun epg-read-output (context)
   "Read the output file CONTEXT and return the content as a string."
   (with-temp-buffer
-    (if (fboundp 'set-buffer-multibyte)
-	(set-buffer-multibyte nil))
+    (set-buffer-multibyte nil)
     (if (file-exists-p (epg-context-output-file context))
 	(let ((coding-system-for-read 'binary))
 	  (insert-file-contents (epg-context-output-file context))
@@ -754,10 +751,21 @@ callback data (if any)."
 
 (defun epg-wait-for-completion (context)
   "Wait until the `epg-gpg-program' process completes."
-  (while (eq (process-status (epg-context-process context)) 'run)
-    (accept-process-output (epg-context-process context) 1))
-  ;; This line is needed to run the process-filter right now.
-  (sleep-for 0.1)
+  (let ((process (epg-context-process context))
+        (errors (get-buffer-process (epg-context-error-buffer context)))
+        (limit nil))
+    (while (eq (process-status process) 'run)
+      (accept-process-output process 1))
+    ;; Ended, it left the rest of its output in its pipe: all of that goes
+    ;; to the filter now.
+    (accept-process-output process 0)
+    (setq limit (+ (float-time) 0.1))
+    ;; An agent it started can hold its standard error open for good.  No
+    ;; other process's filter, nor a timer, may use up its time.  What
+    ;; waits there is read even when a pause here has.
+    (while (and errors (process-live-p errors)
+                (progn (accept-process-output errors (max 0 (- limit (float-time))) nil 0)
+                       (< (float-time) limit)))))
   ;; Restore Emacs frame on text terminal, when pinentry-curses has terminated.
   (if (with-current-buffer (process-buffer (epg-context-process context))
 	(and epg-agent-file

@@ -126,59 +126,50 @@
     ["Search comment backward"	log-edit-comment-search-backward
      :help "Search backwards through comment history for substring match of str"]))
 
-(defvar log-edit-tool-bar-map
+(defconst log-edit--tool-bar-items
+  '((find-file "new" nil :label "New File" :vert-only t)
+    (menu-find-file-existing "open" nil :label "Open" :vert-only t)
+    (dired "diropen" nil :vert-only t)
+    (kill-this-buffer "close" nil :vert-only t)
+    separator-1
+    (log-edit-done "commit" t :help "Exit log buffer and commit the changes")
+    separator-2
+    (log-edit-insert-changelog
+     "load-changelog" t :help "Produce log message from ChangeLog file")
+    (log-edit-generate-changelog-from-diff
+     "gen-changelog" t :help "Generate log message skeleton from diffs")
+    (log-edit-add-to-changelog
+     "ins-changelog" t :help "Insert this log message into ChangeLog file")
+    separator-3
+    (log-edit-show-diff
+     "view-diff" t :help "View diffs for the files to be committed")
+    (log-edit-show-files
+     "info" t :help "View list of files to be committed")
+    separator-4
+    (undo "undo" nil)
+    separator-5
+    ([cut] "cut" nil)
+    ([copy] "copy" nil)
+    ([paste] "paste" nil))
+  "The tool bar's items: a separator's name, or (COMMAND ICON OWN . PROPS).
+COMMAND is a command or its key in the Edit menu.  With OWN it comes from
+`log-edit-mode-map', and never has a label beside its icon.")
+
+(defvar log-edit-tool-bar-map nil
+  "Like the default `tool-bar-map', but with additions for Log-Edit mode.
+The first Log-Edit buffer makes it when it is nil.")
+
+(defun log-edit--make-tool-bar-map ()
+  "The tool bar of `log-edit--tool-bar-items', as a keymap."
   (let ((map (make-sparse-keymap)))
-    (tool-bar-local-item-from-menu 'find-file "new" map
-                                   nil :label "New File"
-			           :vert-only t)
-    (tool-bar-local-item-from-menu 'menu-find-file-existing "open" map
-                                   nil :label "Open" :vert-only t)
-    (tool-bar-local-item-from-menu 'dired "diropen" map nil :vert-only t)
-    (tool-bar-local-item-from-menu 'kill-this-buffer "close" map nil
-                                   :vert-only t)
-    (define-key-after map [separator-1] menu-bar-separator)
-    (tool-bar-local-item-from-menu 'log-edit-done "commit"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "Exit log buffer and commit the changes")
-    (define-key-after map [separator-2] menu-bar-separator)
-    (tool-bar-local-item-from-menu 'log-edit-insert-changelog
-                                   "load-changelog"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "Produce log message from ChangeLog file")
-    (tool-bar-local-item-from-menu 'log-edit-generate-changelog-from-diff
-                                   "gen-changelog"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "Generate log message skeleton from diffs")
-    (tool-bar-local-item-from-menu 'log-edit-add-to-changelog
-                                   "ins-changelog"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "Insert this log message into ChangeLog file")
-    (define-key-after map [separator-3] menu-bar-separator)
-    (tool-bar-local-item-from-menu 'log-edit-show-diff
-                                   "view-diff"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "View diffs for the files to be committed")
-    (tool-bar-local-item-from-menu 'log-edit-show-files
-                                   "info"
-                                   map log-edit-mode-map :vert-only t
-                                   :help
-                                   "View list of files to be committed")
-    (define-key-after map [separator-4] menu-bar-separator)
-    (tool-bar-local-item-from-menu 'undo "undo" map nil)
-    (define-key-after map [separator-5] menu-bar-separator)
-    (tool-bar-local-item-from-menu (lookup-key menu-bar-edit-menu [cut])
-                                   "cut" map nil)
-    (tool-bar-local-item-from-menu (lookup-key menu-bar-edit-menu [copy])
-                                   "copy" map nil)
-    (tool-bar-local-item-from-menu (lookup-key menu-bar-edit-menu [paste])
-                                   "paste" map nil)
-    map)
-  "Like the default `tool-bar-map', but with additions for Log-Edit mode.")
+    (dolist (item log-edit--tool-bar-items map)
+      (pcase item
+        ((pred symbolp) (define-key-after map (vector item) menu-bar-separator))
+        (`(,command ,icon ,own . ,props)
+         (apply #'tool-bar-local-item-from-menu
+                (if (vectorp command) (lookup-key menu-bar-edit-menu command) command)
+                icon map (and own log-edit-mode-map)
+                (if own (append '(:vert-only t) props) props)))))))
 
 (defcustom log-edit-confirm 'changed
   "If non-nil, `log-edit-done' will request confirmation.
@@ -620,8 +611,9 @@ the \\[vc-prefix-map] prefix for VC commands, for example).
   (add-hook 'kill-buffer-hook 'log-edit-remember-comment nil t)
   (hack-dir-local-variables-non-file-buffer)
   (cursor-intangible-mode 1)
-  ;; Replace the tool bar map with `log-edit-tool-bar-map'.
-  (setq-local tool-bar-map log-edit-tool-bar-map))
+  (setq-local tool-bar-map
+              (or log-edit-tool-bar-map
+                  (setq log-edit-tool-bar-map (log-edit--make-tool-bar-map)))))
 
 (defun log-edit--insert-filled-defuns (func-names)
   "Insert FUNC-NAMES, following ChangeLog formatting."
@@ -1248,7 +1240,7 @@ for more details."
 Return non-nil if it is."
   ;; Code adapted from add-change-log-entry.
   (let ((name (or (and (boundp 'add-log-full-name) add-log-full-name)
-		  (and (fboundp 'user-full-name) (user-full-name))
+		  (user-full-name)
 		  (and (boundp 'user-full-name) user-full-name)))
         (mail (or (and (boundp 'add-log-mailing-address) add-log-mailing-address)
 		  ;;(and (fboundp 'user-mail-address) (user-mail-address))

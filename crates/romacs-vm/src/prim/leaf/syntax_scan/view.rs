@@ -96,7 +96,7 @@ pub(crate) fn watch_syntax_properties(
         if let Some(i) = value.index_if(3).filter(|&i| i < conses.len()) {
             conses.watch.watch(i, crate::list_index::Kind::Syntax as usize);
         }
-        named |= !value.tag_is(3);
+        named |= value.object_index_if().is_some();
     }
     let mut index = text.syntax.borrow_mut();
     index.names_tables |= named;

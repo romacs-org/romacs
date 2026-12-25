@@ -86,7 +86,7 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
          ;; Waiting on its watches alone, its turn is over: its result too.
          (cond ((and (equal status "completed") (nth 4 (car (romacs-agent-ends child)))
-                     (romacs-agent--worker-pending-p child) (<= (float-time) deadline)) nil)
+                     (romacs-agent--worker-pending-p child t) (<= (float-time) deadline)) nil)
                ((or (member status '("completed" "failed" "limited"))
                     (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((result (when (romacs-agent-tools--claim-end child seq parent)
@@ -100,12 +100,16 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
                 (let ((ack (romacs-agent-tools--ack child))) (puthash "waitTimedOut" t ack) (list ack))))))
      deadline)))
 
-(defun romacs-agent-tools--wake-waits (_session _event)
-  "A wait answers when its child's status changes: every session event
-asks the woken deferred requests again (`romacs-mcp-defer')."
-  (romacs-mcp-deferred-wake))
+(defun romacs-agent-tools--wake-waits (_session &optional event)
+  "A wait answers when its child's status changes or its last worker
+goes: a session's EVENT, or its worker rows changed, asks the woken
+deferred requests again (`romacs-mcp-defer').  A stream's increment
+changes neither (`romacs-agent--increments')."
+  (unless (memq (plist-get event :type) romacs-agent--increments)
+    (romacs-mcp-deferred-wake)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--wake-waits)
+(add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--wake-waits)
 
 (defun romacs-agent-tools--delegated (child arguments arrived prompted)
   "What romacs_delegate_task ARGUMENTS, arrived at ARRIVED, answer with

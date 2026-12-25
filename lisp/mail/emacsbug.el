@@ -61,7 +61,6 @@
 (declare-function x-server-vendor "xfns.c" (&optional terminal))
 (declare-function x-server-version "xfns.c" (&optional terminal))
 (declare-function message-sort-headers "message" ())
-(declare-function w32--os-description "w32-fns" ())
 (defvar message-strip-special-text-properties)
 
 (defun report-emacs-bug-can-use-osx-open ()
@@ -109,9 +108,6 @@ This requires either the macOS \"open\" command, or the freedesktop
 			   (concat "mailto:" to)))
 	(error "Subject, To or body not found")))))
 
-(defvar report-emacs-bug--os-description nil
-  "Cached value of operating system description.")
-
 (defun report-emacs-bug--os-description ()
   "Return a string describing the operating system, or nil."
   (cond ((eq system-type 'darwin)
@@ -127,9 +123,6 @@ This requires either the macOS \"open\" command, or the freedesktop
                                       (if os " ")
                                       (match-string 1)))))))
            os))
-        ((eq system-type 'windows-nt)
-         (or report-emacs-bug--os-description
-             (setq report-emacs-bug--os-description (w32--os-description))))
         ((eq system-type 'berkeley-unix)
          (with-temp-buffer
            (when
@@ -147,7 +140,6 @@ This requires either the macOS \"open\" command, or the freedesktop
          ;; This is a short string containing the Android version,
          ;; build number, and window system distributor.
          (symbol-value 'android-build-fingerprint))
-        ;; TODO Cygwin, Solaris (usg-unix-v).
         (t
          (or (let ((file "/etc/os-release"))
                (and (file-readable-p file)

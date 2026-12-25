@@ -122,12 +122,7 @@ and print the result."
 		 (string :tag "Single argument")
                  (repeat :tag "Multiple arguments" (string :tag "Argument"))))
 
-(defcustom print-region-function
-  (if (memq system-type '(ms-dos windows-nt))
-      (progn
-        (declare-function w32-direct-print-region-function "dos-w32")
-        #'w32-direct-print-region-function)
-    #'call-process-region)
+(defcustom print-region-function #'call-process-region
   "Function to call to print the region on a printer.
 See definition of `print-region-1' for calling conventions."
   :type 'function)

@@ -1647,6 +1647,59 @@ the current start-tag or the current comment or the current cdata, ..."
 (defvar sgml-whitespace-sensitive-tags nil
   "List of tags where the contents shouldn't be reindented.")
 
+(defun sgml--maybe-whitespace-sensitive-p ()
+  "Return nil if surely no `sgml-whitespace-sensitive-tags' enclose point.
+Look only at the 100 nearest such tags: past that `sgml-get-context',
+which stops at an enclosing tag, can be the cheaper one to ask."
+  (let ((here (point))
+        (tag-re (concat "<\\(/?\\)\\("
+                        (regexp-opt sgml-whitespace-sensitive-tags)
+                        "\\)\\_>\\([ \t\n]*>\\)?"))
+        (left 100)
+        tags open)
+    (save-excursion
+      (while (and (< 0 left) (re-search-backward tag-re nil t))
+        (decf left)
+        (push (point) tags))
+      (or (zerop left)
+          (catch 'maybe
+            ;; TAGS ascends, so each `syntax-ppss' goes on from the last.
+            (dolist (tag tags)
+              (let ((ppss (syntax-ppss tag)))
+                (goto-char tag)
+                (looking-at tag-re)
+                (let ((name (downcase (match-string-no-properties 2))))
+                  (cond
+                   ((nth 4 ppss))       ; commented out
+                   ((= (match-beginning 1) (match-end 1))
+                    (incf (alist-get name open 0 nil #'equal)))
+                   ;; In a tag or CDATA a close tag may be only text.
+                   ((not (and (match-end 3) (<= (match-end 3) here)
+                              (zerop (car ppss)) (not (nth 8 ppss))))
+                    (throw 'maybe t))
+                   ((< 0 (alist-get name open 0 nil #'equal))
+                    (decf (alist-get name open 0 nil #'equal)))))))
+            (cl-some (lambda (count) (< 0 (cdr count))) open))))))
+
+(defun sgml--whitespace-sensitive-p ()
+  "Return non-nil if point is in one of `sgml-whitespace-sensitive-tags'."
+  (when sgml-whitespace-sensitive-tags
+    (let ((case-fold-search t))
+      ;; `sgml-get-context' parses every earlier sibling, so ask it only
+      ;; when a search cannot tell.  XML drops a close tag that does not
+      ;; match, so there a closed element can still count as open.
+      (and (if sgml-xml-mode
+               (save-excursion
+                 (re-search-backward
+                  (concat "</?" (regexp-opt sgml-whitespace-sensitive-tags) "\\_>")
+                  nil t))
+             (sgml--maybe-whitespace-sensitive-p))
+           (cl-some (lambda (tag)
+                      (and (sgml-tag-name tag)
+                           (assoc-string (sgml-tag-name tag)
+                                         sgml-whitespace-sensitive-tags t)))
+                    (save-excursion (sgml-get-context)))))))
+
 (defun sgml-calculate-indent (&optional lcon)
   "Calculate the column to which this line should be indented.
 LCON is the lexical context, if any."
@@ -1660,11 +1713,7 @@ LCON is the lexical context, if any."
 
   (pcase-exhaustive (car lcon)
 
-    ((or (guard (let ((case-fold-search t))
-              (cl-find (concat "\\`" (regexp-opt sgml-whitespace-sensitive-tags) "\\'")
-                       (save-excursion (sgml-get-context))
-                       :test #'string-match-p
-                       :key #'sgml-tag-name)))
+    ((or (guard (sgml--whitespace-sensitive-p))
          ;; We don't know how to indent it.  Let's be honest about it.
          'pi 'cdata)
      nil)
@@ -1750,18 +1799,6 @@ LCON is the lexical context, if any."
 	      (skip-chars-forward " \t\n")
 	      (< (point) here) (sgml-at-indentation-p))
 	 (current-column))
-	;; ;; If the parsing failed, try to recover.
-	;; ((and (null context) (bobp)
-	;; 	(not (eq (char-after here) ?<)))
-	;;  (goto-char here)
-	;;  (if (and (looking-at "--[ \t\n]*>")
-	;; 	    (re-search-backward "<!--" nil t))
-	;;      ;; No wonder parsing failed: we're in a comment.
-	;;      (sgml-calculate-indent (prog2 (goto-char (match-end 0))
-	;; 				  (sgml-lexical-context)
-	;; 				(goto-char here)))
-	;;    ;; We have no clue what's going on, let's be honest about it.
-	;;    nil))
 	;; Otherwise, just follow the rules.
 	(t
 	 (goto-char there)
@@ -2451,11 +2488,10 @@ To work around that, do:
   (setq-local sentence-end-base "[.?!][]\"'”)}]*\\(<[^>]*>\\)*")
   (add-hook 'completion-at-point-functions #'html-mode--complete-at-point nil t)
 
-  (when (fboundp 'libxml-parse-html-region)
-    (defvar css-class-list-function)
-    (setq-local css-class-list-function #'html-current-buffer-classes)
-    (defvar css-id-list-function)
-    (setq-local css-id-list-function #'html-current-buffer-ids))
+  (defvar css-class-list-function)
+  (setq-local css-class-list-function #'html-current-buffer-classes)
+  (defvar css-id-list-function)
+  (setq-local css-id-list-function #'html-current-buffer-ids)
 
   (setq imenu-create-index-function #'html-imenu-index)
   (yank-media-handler 'text/html #'html-mode--html-yank-handler)

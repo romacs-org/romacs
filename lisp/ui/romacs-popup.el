@@ -698,10 +698,16 @@ DIMENSIONS is (LINES . COLUMNS)."
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."
-  (romacs-popup--card-hooks nil)
-  (setq romacs-popup--card nil)
-  (when (buffer-live-p which-key--buffer)
-    (romacs-popup-hide which-key--buffer)))
+  ;; which-key calls this before every command.  `romacs-popup--card' is
+  ;; set before the card's hooks are added and outlives them.
+  (when romacs-popup--card
+    (romacs-popup--card-hooks nil)
+    (setq romacs-popup--card nil))
+  (when-let* ((buffer which-key--buffer)
+              (frame (gethash buffer romacs-layer--frames))
+              ((frame-live-p frame))
+              ((frame-visible-p frame)))
+    (romacs-popup-hide buffer)))
 
 (defun romacs-popup-which-key-max-dimensions (_selected-window-width)
   "The most which-key's panel shows, as (LINES . COLUMNS)."

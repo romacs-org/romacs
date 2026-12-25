@@ -6551,16 +6551,6 @@ comment at the start of cc-engine.el for more info."
 	     (goto-char (c-previous-single-property-change
 			 (point) 'face nil (point-min)))) ; No limit.  FIXME, perhaps?  2020-12-07.
 
-	   ;; XEmacs doesn't fontify the quotes surrounding string
-	   ;; literals.
-	   (and (featurep 'xemacs)
-		(eq (get-text-property (point) 'face)
-		    'font-lock-string-face)
-		(not (bobp))
-		(progn (backward-char)
-		       (not (looking-at c-string-limit-regexp)))
-		(forward-char))
-
 	   ;; Don't trust the literal to contain only literal faces
 	   ;; (the font lock package might not have fontified the
 	   ;; start of it at all, for instance) so check that we have
@@ -13201,8 +13191,7 @@ comment at the start of cc-engine.el for more info."
   (when lim
     (let (old-elt
 	  (new-elt (list lim start end result))
-	  (cur-ptr c-laomib-cache)
-	  size)
+	  (cur-ptr c-laomib-cache))
 
       ;; If there is an elt which overlaps with the new element, remove it.
       (while (and (setq old-elt (assq lim cur-ptr))
@@ -13213,11 +13202,7 @@ comment at the start of cc-engine.el for more info."
 	(setq c-laomib-cache (delq old-elt c-laomib-cache)))
 
       ;; Don't let the cache grow indefinitely.
-      (cond
-       ((fboundp 'ntake)		; >= Emacs 29.1
-	(setq c-laomib-cache (ntake 49 c-laomib-cache)))
-       ((>= (setq size (length c-laomib-cache)) 50)
-	(setq c-laomib-cache (butlast c-laomib-cache (- size 49)))))
+      (setq c-laomib-cache (ntake 49 c-laomib-cache))
     (push new-elt c-laomib-cache))))
 
 (defun c-laomib-fix-elt (lwm elt paren-state)

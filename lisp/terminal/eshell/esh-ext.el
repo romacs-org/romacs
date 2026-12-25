@@ -57,15 +57,13 @@ loaded into memory, thus beginning a new process."
   :type '(repeat string)
   :group 'eshell-ext)
 
-(defcustom eshell-force-execution
-  (not (null (memq system-type '(windows-nt ms-dos))))
+(defcustom eshell-force-execution nil
   "If non-nil, try to execute files regardless of execute permissions.
-This can be useful on systems like Windows, where the operating system
-doesn't support the execution bit for shell scripts; or in cases where
-you want to associate an interpreter with a particular kind of script
-file, but the language won't let you but a `#!' interpreter line in
-the file, and you don't want to make it executable since nothing else
-but Eshell will be able to understand
+This can be useful on file systems that have no execution bit; or in
+cases where you want to associate an interpreter with a particular kind
+of script file, but the language won't let you put a `#!' interpreter
+line in the file, and you don't want to make it executable since nothing
+else but Eshell will be able to understand
 `eshell-interpreter-alist'."
   :type 'boolean
   :group 'eshell-ext)
@@ -90,34 +88,9 @@ but Eshell will be able to understand
 	(setq list (cdr list)))
       file)))
 
-(defcustom eshell-windows-shell-file
-  (if (eshell-under-windows-p)
-      (if (string-match "\\(cmdproxy\\|sh\\)\\.\\(com\\|exe\\)"
-			shell-file-name)
-	  (or (eshell-search-path "cmd.exe")
-	      (eshell-search-path "command.com"))
-	shell-file-name))
-  "The name of the shell command to use for DOS/Windows batch files.
-This defaults to nil on non-Windows systems, where this variable is
-wholly ignored."
-  :type '(choice file (const nil))
-  :group 'eshell-ext)
-
 (autoload 'eshell-parse-command "esh-cmd")
 
-(defsubst eshell-invoke-batch-file (&rest args)
-  "Invoke a .BAT or .CMD file on MS-DOS/MS-Windows systems."
-  ;; since CMD.EXE can't handle forward slashes in the initial
-  ;; argument...
-  (setcar args (subst-char-in-string ?/ ?\\ (car args)))
-  (throw 'eshell-replace-command
-	 (eshell-parse-command
-	  (eshell-quote-argument eshell-windows-shell-file)
-	  (cons "/c" args))))
-
-(defcustom eshell-interpreter-alist
-  (if (eshell-under-windows-p)
-      '(("\\.\\(bat\\|cmd\\)\\'" . eshell-invoke-batch-file)))
+(defcustom eshell-interpreter-alist nil
   "An alist defining interpreter substitutions.
 Each member is a cons cell of the form:
 
