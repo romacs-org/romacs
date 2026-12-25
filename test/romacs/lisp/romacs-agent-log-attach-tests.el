@@ -54,7 +54,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
 (defun romacs-agent-log-attach-tests--shown (files)
   "Assert that FILES are exactly the chips and image overlays in the draft."
   (should (equal (mapcar (lambda (item) (plist-get item :path)) romacs-attach-items) files))
-  (let ((overlays romacs-agent-log-images--composer))
+  (let ((overlays romacs-agent-log-images--composer) (number 0))
     (should (= (length overlays) (length files)))
     (save-excursion
       (goto-char romacs-agent-log--input)
@@ -66,7 +66,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
                    (should (= (overlay-end overlay) (point)))
                    (should (equal (overlay-get overlay 'romacs-agent-log-image) file))
                    (should (equal (overlay-get overlay 'display)
-                                  (concat (romacs-agent-glyph 'image) " " (file-name-nondirectory file))))))
+                                  (romacs-agent-log-images--label (number-to-string (cl-incf number)))))))
                files overlays))))
 
 (defun romacs-agent-log-attach-tests--key (key)
@@ -493,11 +493,9 @@ PNG files in a fresh directory, and `composer' its draft's text."
       (insert (link a) " " (link b) " " (link spaced)))
     (romacs-agent-log-attach-sync)
     (let ((tray (overlay-get romacs-agent-log-attach--overlay 'before-string)))
-      (should (= (length (split-string tray "  " t "\n")) 3))
-      (should (= (cl-count ?\s tray) 4))
-      ;; A chip's size keeps its own face over the chip's.
-      (should (seq-some (lambda (i) (equal (get-text-property i 'face tray) '(romacs-attach-badge romacs-attach-chip)))
-                        (number-sequence 0 (1- (length tray))))))))
+      ;; After them the last one in words, on a line of one piece too.
+      (should (= (length (split-string tray "  " t "\n")) 4))
+      (should (= (cl-count ?\s tray) 6)))))
 
 (ert-deftest romacs-agent-log-attach-undo-brings-back-the-link-alone ()
   ;; A removal undone puts its link back as written, where it was; a link

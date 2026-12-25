@@ -5,6 +5,9 @@ use std::path::PathBuf;
 #[path = "support/source_only_bootstrap.rs"]
 mod source_only_bootstrap;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
+#[path = "support/load_steps.rs"]
+mod load_steps;
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 use source_only_bootstrap::lisp_path::{library, load_path};
 
 fn prepared(source_only: Option<&SourceOnlyEmacsLisp>) -> (Vm, PathBuf) {
@@ -31,34 +34,18 @@ fn real_pcase_allows_real_gv_to_load_completely() {
     assert!(result.is_ok(), "GNU gv.el must load after GNU pcase.el: {result:?}");
     assert_eq!(vm.eval_source("(list (featurep 'pcase) (featurep 'gv) (car (symbol-function 'gv-define-expander)) (car (symbol-function 'pcase-defmacro)))").unwrap().display().unwrap(), "(t t macro macro)");
     let report = vm.load_report();
-    for (name, count) in [("pcase.el", 52), ("gv.el", 176)] {
-        let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
-            .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}"))).collect();
-        assert_eq!(steps.len(), count, "measured GNU source form count for {name}");
-        assert!(steps.iter().all(|s| s["status"] == "ok"), "all GNU forms must execute: {name}");
+    for file in ["/pcase.el", "/gv.el"] {
+        assert_file_completed(&report, file);
     }
 }
 
 fn assert_identity_frontier(vm: &mut Vm) {
     assert_eq!(vm.eval_source("(list (fboundp 'cl--block-wrapper) (symbol-function 'cl--block-wrapper) (fboundp 'cl--block-throw) (symbol-function 'cl--block-throw) (fboundp 'identity) (cl--block-wrapper 42))").unwrap().display().unwrap(), "(t identity t throw t 42)");
     let report = vm.load_report();
-    for (name, completed, ordinal, head) in [
-        ("cl-lib.el", 90, 91, "(unless (load \"cl-loaddefs\""),
-        ("cl-macs.el", 156, 157, "(define-inline cl-typep "),
-    ] {
-        let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
-            .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}"))).collect();
-        assert_eq!(steps.iter().filter(|s| s["status"] == "ok").count(), completed, "remeasure {name}");
-        assert_eq!(steps.len(), completed + 1, "attempted forms for {name}");
-        let failure = steps.iter().find(|s| s["status"] != "ok").unwrap();
-        assert_eq!(failure["ordinal"], ordinal);
-        assert!(failure["source"].as_str().unwrap().starts_with(head), "failing form of {name}: {failure}");
-        if name == "cl-macs.el" {
-            assert_eq!(failure["error"], "(void-function define-inline)");
-        } else {
-            assert!(failure["error"].as_str().unwrap().ends_with("(void-function define-inline)"));
-        }
-    }
+    let blocker = "(void-function define-inline)";
+    assert_file_stopped_at(&report, "/cl-lib.el", "(unless (load \"cl-loaddefs\"", blocker);
+    let cause = assert_file_stopped_at(&report, "/cl-macs.el", "(define-inline cl-typep ", blocker);
+    assert_eq!(cause["error"], blocker, "cl-macs is where the call fails, not a file that loads it");
 }
 
 #[test]
@@ -82,13 +69,8 @@ fn real_ert_frontier_after_identity() {
     assert!(result.is_err(), "remeasure ert if the frontier advances");
     assert_identity_frontier(&mut vm);
     let report = vm.load_report();
-    let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
-        .filter(|s| s["file"].as_str().unwrap().ends_with("/ert.el")).collect();
-    assert_eq!(steps.len(), 1, "ERT attempts its first require only");
-    assert_eq!(steps[0]["status"], "error");
-    assert_eq!(steps[0]["ordinal"], 1);
-    assert_eq!(steps[0]["source"], "(require 'cl-lib)");
-    assert!(steps[0]["error"].as_str().unwrap().ends_with("(void-function define-inline)"));
+    let failed = assert_file_stopped_at(&report, "/ert.el", "(require 'cl-lib)", "(void-function define-inline)");
+    assert_eq!(failed["source"], "(require 'cl-lib)");
 }
 
 #[test]
@@ -96,8 +78,6 @@ fn real_pcase_and_gv_allow_real_rx_to_load_completely() {
     let (mut vm, root) = prepared(None);
     vm.load_file(&library(&root, "gv.el")).unwrap();
     vm.load_file(&library(&root, "rx.el")).unwrap();
-    assert_eq!(vm.eval_source("(featurep 'rx)").unwrap().display().unwrap(), "t");
-    let report = vm.load_report();
-    assert_eq!(report["steps"].as_array().unwrap().iter()
-        .filter(|s| s["file"].as_str().unwrap().ends_with("/rx.el") && s["status"] == "ok").count(), 86);
+    assert_eq!(vm.eval_source("(list (featurep 'rx) (fboundp 'rx-to-string))").unwrap().display().unwrap(), "(t t)");
+    assert_file_completed(&vm.load_report(), "/rx.el");
 }

@@ -18,8 +18,9 @@ What counts, summed over the workspace (`report` shows each crate's share):
               unsafe sites, and those without a SAFETY: comment
               (tools/lib/unsafe_census.py says what annotates a site)
   lint L      every rustc and Clippy warning of `cargo clippy --workspace
-              --all-targets -- -W clippy::pedantic`, each distinct diagnostic
-              once, however many targets compile its code. Lints are capped
+              --all-targets`, each distinct diagnostic once, however many
+              targets compile its code. The root Cargo.toml chooses the
+              lints, and every package must inherit them. Lints are capped
               at warn, so a deny-by-default lint is counted rather than
               stopping the count. Every warning fails the check, including
               pedantic lints and compiler warnings without a lint code.
@@ -154,7 +155,7 @@ VM_REPLACEMENT = re.compile(
     # engine's raw pointers name too.
     r'|\.mutator(?:_rest)?\s*=(?!=)')
 CLIPPY = ('cargo', 'clippy', '--locked', '--offline', '--workspace', '--all-targets',
-          '--message-format=json', '--', '-W', 'clippy::pedantic', '--cap-lints', 'warn')
+          '--message-format=json', '--', '--cap-lints', 'warn')
 UNNAMED_WARNING = 'compiler warning: '
 # How each count's new instance is declared where it occurs, for the failure.
 DECLARE = {
@@ -408,14 +409,25 @@ def tracked(root):
     return [name for name in listed.split('\0') if name and (Path(root) / name).exists()]
 
 
+def without_lints(root, names):
+    """The directories of ROOT's packages among NAMES that do not take the workspace's lints. Cargo makes
+    a package another reaches by path a member unlisted, so each of ours counts unless it is a workspace itself."""
+    manifests = {str(Path(n).parent): tomllib.loads((Path(root) / n).read_text()) for n in names
+                 if Path(n).name == 'Cargo.toml' and not n.startswith(unsafe_census.VENDOR)}
+    return sorted(directory for directory, manifest in manifests.items() if 'workspace' not in manifest
+                  and manifest.get('lints', {}).get('workspace') is not True)
+
+
 def layout(root, strays):
     """{'root': [top-level entries], 'members_outside_crates': [...],
-    'generated': [undeclared ...], 'legacy_primitives': N, 'primitives_outside_prims': N}."""
+    'packages_without_lints': [...], 'generated': [undeclared ...],
+    'legacy_primitives': N, 'primitives_outside_prims': N}."""
     names = tracked(root)
     members = tomllib.loads((Path(root) / 'Cargo.toml').read_text())['workspace']['members']
     primitives = primitive_index.primitives(Path(root).resolve() / 'crates/romacs-vm/src').values()
     return {'root': sorted({name.split('/', 1)[0] for name in names}),
             'members_outside_crates': sorted(m for m in members if not m.startswith('crates/')),
+            'packages_without_lints': without_lints(root, names),
             'legacy_primitives': sum('variant' in p for p in primitives),
             'primitives_outside_prims': sum(strays.values()),
             'vm_replacements': sum(len(vm_replacements((Path(root) / n).read_text())) for n in names
@@ -509,6 +521,8 @@ def rules(root, now):
              for entry in now['layout']['root'] if entry not in names]
     found.extend(f'workspace member {member} is outside crates/; move it there'
                  for member in now['layout']['members_outside_crates'])
+    found.extend(f'package {package} does not inherit the workspace lints; add `[lints] workspace = true`'
+                 for package in now['layout']['packages_without_lints'])
     return found + [warning_problem(name, count) for name, count in sorted(now['lints'].items()) if count]
 
 
