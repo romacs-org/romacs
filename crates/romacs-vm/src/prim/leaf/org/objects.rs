@@ -520,7 +520,7 @@ fn object_inner_range(obj: &Object) -> Option<Range<usize>> {
 /// `org-element-object-restrictions`.  Otherwise it is plain text.
 fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
     match kind {
-        ObjectKind::LineBreak => ![syms.headline, syms.table_cell, syms.radio_target].contains(&holder),
+        ObjectKind::LineBreak => ![syms.headline, syms.list.item, syms.table_cell, syms.radio_target].contains(&holder),
         ObjectKind::StatisticsCookie { .. } => ![syms.table_cell, syms.radio_target].contains(&holder),
         ObjectKind::Link { .. } | ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => holder != syms.radio_target,
         _ => true,

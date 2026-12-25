@@ -163,6 +163,22 @@ pub(crate) fn element_chain_at(bytes: &[u8], base: usize, target_byte: usize, cf
         .expect("unstopped poll cannot interrupt")
 }
 
+/// Parse the elements right in the section `bytes`, or give it to the Lisp parser.
+pub(crate) fn parse_section_elements(
+    bytes: &[u8],
+    base: usize,
+    start: RangeStart,
+    cfg: &Config,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Vec<Element>, OrgInterrupted> {
+    if has_returned_blank(bytes, poll)? {
+        cache.hand_over();
+        return Ok(Vec::new());
+    }
+    parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, cache, poll)
+}
+
 /// Return outermost-to-innermost elements containing `target_byte` iteratively
 /// (O(1) stack, shared O(log N) block-end cache, quittable).  Return none where
 /// the Lisp parser must answer.
@@ -174,12 +190,9 @@ pub(crate) fn element_chain_at_in_polled(
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
-    if has_returned_blank(bytes, poll)? {
-        return Ok(Vec::new());
-    }
     let mut cache = ScanCache::default();
     let mut chain = Vec::new();
-    let elems = parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, &mut cache, poll)?;
+    let elems = parse_section_elements(bytes, base, start, cfg, &mut cache, poll)?;
     for elem in elems {
         let covers = target_byte >= elem.begin
             && (target_byte < elem.end || (target_byte == elem.end && elem.end == base + bytes.len()));

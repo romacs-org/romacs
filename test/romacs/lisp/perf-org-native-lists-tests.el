@@ -66,6 +66,38 @@
                  (and (zerop (forward-line 1)) (not (eobp)))))))
     (should (> answered 800))))
 
+(ert-deftest perf-org-native-random-lists-in-whole-parses ()
+  "Random lists, always the same, give the tree that Lisp gives, most of it natively."
+  (random "perf-org-native-list-trees")
+  (let ((native 0))
+    (dotimes (i 160)
+      (with-temp-buffer
+        (insert (perf-org-native--list-text))
+        (let ((inhibit-message t)) (org-mode))
+        (when (zerop (% i 4))
+          (forward-line (- (random (count-lines 1 (point-max)))))
+          (narrow-to-region (pos-bol) (point-max)))
+        (ert-info ((format "%S" (buffer-string)))
+          (pcase-dolist (`(,granularity . ,keep)
+                         '((object) (object . t) (element) (element . t) (greater-element)))
+            (should-not (perf-org-native--parse-difference granularity keep))))
+        (let ((parsed (romacs-org--parse-region (point-min) (point-max) 'object
+                                                (org-romacs-engine--config))))
+          (when (and (consp parsed) (org-element-map (car parsed) 'item #'identity nil t)
+                     (not (assq 'section (mapcar #'car (cdr parsed)))))
+            (cl-incf native)))))
+    (should (> native 80))))
+
+(ert-deftest perf-org-native-odd-lists-in-whole-parses ()
+  "Lists that Lisp ends in its own way give the tree that Lisp gives."
+  (dolist (text '("- a\n\r \n- b\n" "- a\n  #+begin_a.b\n- b\n  #+end_axb\n"
+                  "- a \\\\\n  b\n- t \\\\ :: x\n" "- a :: b\n- [[id:x][c]] :: d\n\n\n- e :: f\n"))
+    (with-temp-buffer
+      (insert text)
+      (let ((inhibit-message t)) (org-mode))
+      (dolist (granularity '(object element))
+        (should-not (perf-org-native--parse-difference granularity nil))))))
+
 (ert-deftest perf-org-native-huge-counter-is-lisps ()
   "Lisp reads the counter that no fixnum holds."
   (with-temp-buffer

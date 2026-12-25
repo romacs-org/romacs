@@ -117,6 +117,22 @@ Return the facts of the tree, and whether the engine built all of it."
       nil nil nil t t)
     left))
 
+(defun perf-org-native--list-identities (tree granularity)
+  "Say of each list and item of TREE, in order, whose `:structure' it has.
+Number the structures as they first appear.  Say too if an item's tag is
+the very string in its row, as it is in a tree of GRANULARITY `element'."
+  (let (seen)
+    (org-element-map tree '(plain-list item)
+      (lambda (node)
+        (let* ((structure (org-element-property :structure node))
+               (row (assq (org-element-begin node) structure)))
+          (unless (memq structure seen)
+            (setq seen (append seen (list structure))))
+          (list (length (memq structure seen))
+                (or (not (eq granularity 'element))
+                    (eq (org-element-type node) 'plain-list)
+                    (eq (org-element-property :tag node) (nth 5 row)))))))))
+
 (defun perf-org-native--parse-difference (granularity keep-deferred)
   "Return what the engine and Lisp read differently in this buffer, or nil.
 Both parse it at GRANULARITY with KEEP-DEFERRED.  With it both must defer
@@ -125,9 +141,10 @@ leave a deferred value, whose buffer can be gone when it is read."
   (let* ((parse (lambda (native)
                   (let* ((org-romacs-native-engine native)
                          (tree (org-element-parse-buffer granularity nil keep-deferred)))
-                    (cons (if keep-deferred
+                    (list (if keep-deferred
                               (let ((perf-org-native--raw t)) (perf-org-native--tree-sig tree))
                             (perf-org-native--deferred tree))
+                          (perf-org-native--list-identities tree granularity)
                           (perf-org-native--tree-sig tree)))))
          (native (funcall parse t))
          (lisp (funcall parse nil)))

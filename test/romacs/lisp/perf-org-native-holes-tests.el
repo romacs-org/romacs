@@ -131,9 +131,9 @@ Look at a random part of it if NARROW."
       (should (eq 'fallback (org-romacs-engine--parse-buffer nil nil nil))))))
 
 (ert-deftest perf-org-native-holes-are-small ()
-  "Odd text costs its own paragraph or cell, and an odd element its section."
+  "Odd text costs its own paragraph, tag or cell, and an odd element its section."
   (with-temp-buffer
-    (insert "* A $1 $2\nplain\n\nodd $1 $2\n\n| a | $1 $2 |\n* B\nplain\n* C\n- list\n** D\nplain\n")
+    (insert "* A $1 $2\nplain\n\nodd $1 $2\n\n| a | $1 $2 |\n* B\nplain\n* C\nCLOCK: x\n** D\n- $1 $2 :: *b*\n  - odd $1 $2\n\n  #+begin_quote\n  - q\n  #+end_quote\n")
     (org-mode)
     (should (equal (mapcar (lambda (hole)
                              (list (org-element-type (car hole))
@@ -141,7 +141,7 @@ Look at a random part of it if NARROW."
                            (cdr (romacs-org--parse-region (point-min) (point-max) 'object
                                                           (org-romacs-engine--config))))
                    '((paragraph "odd $1 $2\n") (table-cell "$1 $2")
-                     (section "- list\n"))))))
+                     (section "CLOCK: x\n") (paragraph "odd $1 $2\n") (item "$1 $2"))))))
 
 (provide 'perf-org-native-holes-tests)
 ;;; perf-org-native-holes-tests.el ends here

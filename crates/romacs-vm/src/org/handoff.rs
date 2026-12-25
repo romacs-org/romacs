@@ -51,6 +51,12 @@ pub(super) fn has_colonless_end(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<
     Ok(false)
 }
 
+/// Whether a block's `name` can match others: Lisp looks for the end of a block
+/// in a list with the name as a regexp.
+pub(super) fn is_pattern(name: &[u8]) -> bool {
+    name.iter().any(|b| b".*+?[^$\\".contains(b))
+}
+
 /// Match `+--+---+`.
 fn is_table_el_border(rest: &[u8]) -> bool {
     rest.len() > 2

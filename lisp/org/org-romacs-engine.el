@@ -245,9 +245,9 @@ headline, and blanks without a newline as a paragraph."
           (progn (goto-char end) (or (bolp) (eolp)))))))
 
 (defun org-romacs-engine--fill-hole (granularity keep-deferred node beg end)
-  "Give NODE its contents, in BEG..END, from the Lisp parser at GRANULARITY.
-A section lacks its elements, any other node its objects.  Resolve
-deferred properties unless KEEP-DEFERRED."
+  "Give NODE what it lacks, in BEG..END, from the Lisp parser at GRANULARITY.
+A section lacks its elements, an item the objects of its tag, any other
+node its objects.  Resolve deferred properties unless KEEP-DEFERRED."
   (let* ((type (org-element-type node))
          (filled
           (if (eq type 'section)
@@ -258,7 +258,9 @@ deferred properties unless KEEP-DEFERRED."
                  'top-comment)
                nil granularity nil node)
             (org-element--parse-objects
-             beg end node (org-element-restriction type)))))
+             beg end (unless (eq type 'item) node) (org-element-restriction type) node))))
+    (when (eq type 'item)
+      (org-element-put-property node :tag filled))
     (unless keep-deferred
       (org-romacs-engine--resolve-all filled))))
 
