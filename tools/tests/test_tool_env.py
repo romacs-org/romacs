@@ -1,4 +1,5 @@
 """tools/lib/tool_env.py: whose tools the job of a real tools/gate gets."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,12 +8,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('tool_env', ROOT / 'tools/lib/tool_env.py')
+tool_env = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tool_env)
 DISPLAY = ('weston', 'Xvfb', 'xauth', 'xdpyinfo', 'labwc', 'wtype')
 # In place of systemd-run: what the frozen gate it is given would run.
 JOB = '''#!{python}
-import json, os, pathlib, runpy, subprocess, sys
+import json, os, pathlib, runpy, shutil, subprocess, sys
 frozen = next(word for word in sys.argv if word.endswith('/gate'))
 gate = runpy.run_path(frozen)
 home = pathlib.Path(os.environ['HOME'])
@@ -21,6 +26,8 @@ found['fonts'] = gate['test_env'](home, home / 'private')['FONTCONFIG_FILE']
 # What cargo nextest is in each, told by the directory it was made in.
 found['nextest'] = [subprocess.check_output(gate['nextest_options'](home)[:2], env=e, text=True).strip()
                     for e in (gate['env'](), gate['test_env'](home, home / 'private'))]
+found['path'] = [str(pathlib.Path(shutil.which(name, path=gate['gate_path']())).resolve().parent)
+                 for name in ('cargo', 'rustc', 'weston', 'Xvfb')]
 (home / 'job.json').write_text(json.dumps(found))
 '''
 
@@ -83,7 +90,7 @@ class GateTools(unittest.TestCase):
         tools, fonts = self.flake('cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY)
         expected = {'TOOLCHAIN': tools, 'NEXTEST': tools, 'DISPLAY_TOOLS': tools, 'SCCACHE': f'{tools}/sccache',
                     'LABWC': f'{tools}/labwc', 'WTYPE': f'{tools}/wtype', 'fonts': fonts,
-                    'nextest': ['profile/bin'] * 2}
+                    'nextest': ['profile/bin'] * 2, 'path': [tools] * 4}
         self.assertEqual(self.job(), expected)
         self.pins(ROMACS_TOOLCHAIN_BIN='/pinned', ROMACS_GATE_FONTCONFIG='/pinned/fonts.conf')
         self.assertEqual(self.job(), expected)
@@ -159,14 +166,38 @@ class GateTools(unittest.TestCase):
         tools, _ = self.flake('cargo', 'rustc', 'cargo-nextest', 'sccache')
         Path(tools, 'cargo').chmod(0o644)
         found = self.job()
-        self.assertEqual((found['TOOLCHAIN'], found['NEXTEST'], found['LABWC'], found['WTYPE']),
-                         (rust, tools, '/pinned/labwc', f'{on_path}/wtype'))
+        self.assertEqual((found['TOOLCHAIN'], found['nextest'], found['LABWC'], found['WTYPE']),
+                         (rust, ['profile/bin'] * 2, '/pinned/labwc', f'{on_path}/wtype'))
+
+    def test_half_a_group_in_the_flake_hides_no_whole_one_on_path(self):
+        on_path = str(self.root / 'path')
+        # A cargo without its rustc, then a weston without its Xvfb.
+        for missing, setting in (('rustc', 'TOOLCHAIN'), ('Xvfb', 'DISPLAY_TOOLS')):
+            with self.subTest(missing=missing):
+                shutil.rmtree(self.root / 'profile', ignore_errors=True)
+                tools, _ = self.flake(*({'cargo', 'rustc', 'cargo-nextest', 'sccache', *DISPLAY} - {missing}))
+                found = self.job()
+                rust, display = (tools, on_path) if missing == 'Xvfb' else (on_path, tools)
+                self.assertEqual(found['path'], [rust, rust, display, display])
+                self.assertEqual((found[setting], found['nextest']), (on_path, ['profile/bin'] * 2))
+
+    def test_an_agent_env_that_does_not_answer_is_stopped(self):
+        tools = self.programs('profile/bin', 'cargo')
+        self.agent_env(f'sleep 15 & wait; touch {self.root}/survived; echo {tools}')
+        with mock.patch.object(tool_env, 'AGENT_ENV_SECONDS', 0.5, create=True), \
+             mock.patch('sys.stderr') as stderr:
+            self.assertIsNone(tool_env.agent_tools(self.repo))
+        self.assertIn('tools/agent-env', ''.join(call.args[0] for call in stderr.write.call_args_list))
+        self.assertFalse((self.root / 'survived').exists())
 
     def test_help_and_usage_errors_build_no_tools(self):
         self.flake('cargo')
         self.assertEqual(self.gate('--help').returncode, 0)
-        self.assertEqual(self.gate('focused').returncode, 2)
-        self.assertFalse((self.root / 'asked').exists())
+        for args in (['focused'], ['reuse'], ['reuse', 'dir', 'build'], ['reuse', 'dir', 'full', 'all()', 'more'],
+                     ['--mem', 'lots', 'full'], ['--mem', '0', 'build']):
+            with self.subTest(args=args):
+                self.assertEqual(self.gate(*args).returncode, 2)
+                self.assertFalse((self.root / 'asked').exists())
         self.gate('reuse', 'absent')
         self.assertTrue((self.root / 'asked').exists())
 

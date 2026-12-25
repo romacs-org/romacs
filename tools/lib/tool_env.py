@@ -13,7 +13,9 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
+import sys
 import tempfile
 
 # What names each tool: where it is in the flake's profile (nix/agent-tools.nix),
@@ -44,46 +46,69 @@ def host_pins():
     return pins
 
 
+# Above the time tools/agent-env gives its build.
+AGENT_ENV_SECONDS = 660
+
+
 def agent_tools(root):
     """The bin directory of ROOT's pinned tools, built if missing, or None when this
     host cannot have them; tools/agent-env says why on stderr."""
     try:
-        done = subprocess.run([str(root / 'tools/agent-env'), '--wait'], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, text=True)
+        # A session of its own, so that a stop reaches the build it started too.
+        with subprocess.Popen([str(root / 'tools/agent-env'), '--wait'], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True, start_new_session=True) as asked:
+            try:
+                answer, _ = asked.communicate(timeout=AGENT_ENV_SECONDS)
+            except BaseException:
+                os.killpg(asked.pid, signal.SIGKILL)
+                raise
+    except subprocess.TimeoutExpired:
+        print(f'romacs: tools/agent-env gave no tools in {AGENT_ENV_SECONDS} s', file=sys.stderr)
+        return None
     except OSError:
         return None
-    tools = Path(done.stdout.strip())
-    return tools if done.returncode == 0 and tools.is_absolute() and tools.is_dir() else None
+    tools = Path(answer.strip())
+    return tools if asked.returncode == 0 and tools.is_absolute() and tools.is_dir() else None
 
 
 def executable(path):
     return path.is_file() and os.access(path, os.X_OK)
 
 
-def agent_pins(profile):
-    """The settings of PINS that PROFILE can serve: every program there and executable."""
-    def serves(place, programs):
-        if programs:
-            return all(executable(place / program) for program in programs)
-        return executable(place) if place.parent.name == 'bin' else place.is_file()
-    return {name: str(profile / place) for name, (place, programs) in PINS.items()
-            if serves(profile / place, programs)}
-
-
-def nextest_alone(directory):
-    """A directory with DIRECTORY's cargo-nextest and nothing else. Its name is that
-    of the program, so that two gates with one nextest have the same PATH."""
-    target = (Path(directory) / 'cargo-nextest').resolve()
+def linked(programs):
+    """A directory with PROGRAMS, {name: path}, and nothing else. Its name is that of
+    what it has, so that two gates with the same tools have the same PATH."""
+    links = {name: Path(path).resolve() for name, path in programs.items()}
+    key = hashlib.sha256(repr(sorted((name, str(target)) for name, target in links.items())).encode()).hexdigest()[:16]
     cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-    alone = cache / 'romacs/nextest' / hashlib.sha256(os.fsencode(target)).hexdigest()[:16]
-    link = alone / 'cargo-nextest'  # Cargo finds its commands by name, whatever TARGET's is.
-    if not (link.is_symlink() and link.readlink() == target):
-        alone.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=alone) as scratch:
-            fresh = Path(scratch) / 'cargo-nextest'
-            fresh.symlink_to(target)
-            fresh.replace(link)
-    return str(alone)
+    directory = cache / 'romacs/tools' / key
+    stale = {name: target for name, target in links.items()
+             if not ((directory / name).is_symlink() and (directory / name).readlink() == target)}
+    if stale:
+        directory.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=directory) as scratch:
+            for name, target in stale.items():
+                (Path(scratch) / name).symlink_to(target)
+                (Path(scratch) / name).replace(directory / name)
+    return str(directory)
+
+
+def flake_tools(tools):
+    """(DIRECTORY, SETTINGS) of the flake's bin directory TOOLS: the settings of PINS it
+    can serve, every program there and executable. DIRECTORY leaves out the programs
+    of a group it has only in part, which would hide a whole one on PATH."""
+    whole, partial = {}, set()
+    for name, (place, programs) in PINS.items():
+        path = tools.parent / place
+        if programs and not all(executable(path / program) for program in programs):
+            partial.update(program for program in programs if executable(path / program))
+        elif programs or (executable(path) if path.parent == tools else path.is_file()):
+            whole[name] = str(path)
+    if partial:
+        directory = linked({path.name: path for path in tools.iterdir() if executable(path) and path.name not in partial})
+        whole = {name: directory if path == str(tools) else path for name, path in whole.items()}
+        return directory, whole
+    return str(tools), whole
 
 
 def nextest_directory(env):
@@ -93,7 +118,7 @@ def nextest_directory(env):
     if not nextest or nextest == rust or not executable(Path(nextest) / 'cargo-nextest'):
         return nextest
     collide = (rust and executable(Path(rust) / 'cargo-nextest')) or executable(Path(nextest) / 'cargo')
-    return nextest_alone(nextest) if collide else nextest
+    return linked({'cargo-nextest': Path(nextest) / 'cargo-nextest'}) if collide else nextest
 
 
 def chosen_directories(env):
@@ -118,9 +143,9 @@ def prepare_shell(root):
     if env.get('FONTCONFIG_FILE'):
         caller.setdefault('ROMACS_GATE_FONTCONFIG', env['FONTCONFIG_FILE'])
     tools = None if PINS.keys() <= caller.keys() else agent_tools(root)
-    flake = agent_pins(tools.parent) if tools else {}
+    directory, flake = flake_tools(tools) if tools else (None, {})
     env.update(host | flake | caller)
     if fonts := env.get('ROMACS_GATE_FONTCONFIG'):
         env.setdefault('FONTCONFIG_FILE', fonts)
-    path = [*chosen_directories(env), *([str(tools)] if tools else []), env.get('PATH', os.defpath)]
+    path = [*chosen_directories(env), *([directory] if directory else []), env.get('PATH', os.defpath)]
     env['PATH'] = with_cargo_home(os.pathsep.join(dict.fromkeys(path)), env)

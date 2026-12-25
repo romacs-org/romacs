@@ -359,7 +359,8 @@ def environment_identity(src, inputs=None):
              **{name: str(pathlib.Path(DISPLAY_TOOLS) / name)
                 for name in ('weston', 'Xvfb', 'xauth', 'xdpyinfo')}}
     for name, command in tools.items():
-        if not pathlib.Path(command).is_file():
+        # One that cannot run is passed over on PATH for another, which this would not name.
+        if not pathlib.Path(command).is_file() or not (name == 'gui-fontconfig' or os.access(command, os.X_OK)):
             raise MissingTool(name)
     tools = {name: f'{path}:{digest(path)}' for name, path in tools.items()}
     fp = hashlib.sha256(json.dumps([hashes, tools, configs, out('rustc', '-vV', env=e).decode()],
@@ -920,8 +921,6 @@ def reuse(wt, args, group):
         receipt = json.loads((pathlib.Path(args.rest[0]) / 'receipt.json').read_text())
         mode = args.rest[1] if len(args.rest) > 1 else 'full'
         expr = args.rest[2] if len(args.rest) > 2 else 'all()'
-        if len(args.rest) > 3 or mode not in ('full', 'focused', 'changed'):
-            raise ValueError('unsupported coverage')
         tree = freeze(wt, staged=True) if args.staged else out('git', 'rev-parse', 'HEAD^{tree}', cwd=wt).decode().strip()
         if not args.staged and out('git', 'status', '--porcelain', cwd=wt):
             reason = 'dirty worktree'
@@ -1132,12 +1131,18 @@ def arguments():
     for name in (args.group, args.lane):
         if name is not None and not GROUP.fullmatch(name):
             ap.error(f'--lane and --group are names ({GROUP.pattern}), not paths: {name!r}')
+    try:
+        gibibytes(args.mem)
+    except ValueError as error:
+        ap.error(str(error))
     if args.inner:
         return args
     if args.mode == 'focused' and len(args.rest) != 1:
         ap.error('focused requires one nextest expression')
     if args.mode == 'changed' and len(args.rest) > 1:
         ap.error('changed takes at most one base revision')
+    if args.mode == 'reuse' and not (1 <= len(args.rest) <= 3 and args.rest[1:2] in ([], ['full'], ['focused'], ['changed'])):
+        ap.error('reuse takes RUN_DIR [full|focused|changed [EXPR]]')
     if args.mode not in ('focused', 'reuse', 'changed') and args.rest:
         ap.error('unexpected mode arguments')
     return args
@@ -1178,7 +1183,7 @@ def gibibytes(value):
     """A --mem value (bytes, or a K/M/G/T count) in whole GiB, rounded up."""
     match = re.fullmatch(r'([1-9][0-9]*)([KMGT]?)', value)
     if not match:
-        raise SystemExit(f'gate: --mem {value!r}: a positive count of bytes or K/M/G/T')
+        raise ValueError(f'--mem {value!r}: a positive count of bytes or K/M/G/T')
     size = int(match[1]) * 1024 ** ' KMGT'.index(match[2] or ' ')
     return -(-size // 1024 ** 3)
 
