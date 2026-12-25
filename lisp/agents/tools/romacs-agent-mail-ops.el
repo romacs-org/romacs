@@ -339,7 +339,8 @@ Never loads `romacs-mail' when it is not already loaded."
   "The arguments that choose mail by what it is.")
 
 (defun romacs-agent-mail--tag-target (arguments folders)
-  "Return (QUERY . DEFAULT-SHOWN) for `mail_tag' ARGUMENTS and FOLDERS."
+  "Return (QUERY DEFAULT-SHOWN BY-NAME) for `mail_tag' ARGUMENTS and FOLDERS.
+BY-NAME when QUERY names each message, so that it can reach no other."
   (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
                                       (romacs-agent-mail--names arguments "threads"))))
         (messages (or (romacs-agent-mail--names arguments "messages")
@@ -348,9 +349,9 @@ Never loads `romacs-mail' when it is not already loaded."
     (when (cdr (delq nil (list threads messages has-filter)))
       (user-error "Give threads, messages or a query with filters, not more than one of them: nothing was changed"))
     (cond
-     (threads (cons (mapconcat (lambda (name) (romacs-mail-term 'thread name)) threads " or ") nil))
-     (messages (cons (mapconcat (lambda (name) (romacs-mail-term 'id name)) messages " or ") nil))
-     (has-filter (cons (romacs-agent-mail--change-query arguments folders) t))
+     (threads (list (mapconcat (lambda (name) (romacs-mail-term 'thread name)) threads " or ") nil nil))
+     (messages (list (mapconcat (lambda (name) (romacs-mail-term 'id name)) messages " or ") nil t))
+     (has-filter (list (romacs-agent-mail--change-query arguments folders) t nil))
      (t (user-error "Specify target: thread, threads, message, messages, query, or filter fields")))))
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)
@@ -393,8 +394,10 @@ Never loads `romacs-mail' when it is not already loaded."
        (romacs-agent-mail--with-folders
         need-folders
         (lambda (folders)
-          (pcase-let* ((`(,query . ,default-shown) (romacs-agent-mail--tag-target arguments folders))
+          (pcase-let* ((`(,query ,default-shown ,by-name) (romacs-agent-mail--tag-target arguments folders))
                        (shown (if shown-arg (eq shown-arg t) default-shown)))
+            (unless (or dry-run seen by-name)
+              (user-error "Search or dry-run first and pass its seen, so that only the mail you saw changes: nothing was changed"))
             (if dry-run
                 (romacs-agent-mail--tag-dry-run query shown add remove resolve reject)
               (romacs-agent-mail--rpc

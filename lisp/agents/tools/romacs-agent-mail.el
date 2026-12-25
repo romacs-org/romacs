@@ -113,9 +113,9 @@ Useful for resolving recipient addresses before composing or filtering."
 mark_read [-unread], mark_unread [+unread], flag [+flagged], unflag [-flagged], spam [+spam -inbox], not_spam [-spam], \
 delete [+deleted -inbox], undelete [-deleted], mute [+muted -inbox], unmute [-muted]). Requires one target (thread \
 or threads, message or messages, or query with structured filters; none of them empty) and at least one of action, add, or remove. \
-Pass seen, as mail_search gave it for each thread (an array for several) or as dry_run gave it for the same target: \
-when mail has come, gone or changed place since, nothing is changed and the error says so; without it the change \
-reaches what is there by now. Mirrors \
+Threads and a query need seen: search or dry-run first and pass its seen, as mail_search gave it for each thread \
+(an array for several) or as dry_run gave it for the same target. When mail has come, gone or changed place since, \
+nothing is changed and the error says so. Messages by name need none. Mirrors \
 unread/flagged/replied/deleted to Maildir flags and retrains spam on +spam/-spam. dry_run true previews matching \
 threads without changing anything."
   (append `(("thread" . ,romacs-agent-mail--name) ("threads" . ,romacs-agent-mail--str-or-list)

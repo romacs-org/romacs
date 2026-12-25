@@ -483,6 +483,21 @@ a search leaves out what it does not list."
           (kill-buffer))
         (delete-other-windows)))))
 
+(ert-deftest romacs-mail-identity-a-late-reply-keeps-its-thread-in-the-inbox ()
+  "Archived by a row drawn before it came, the row comes back with it."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (romacs-mail-identity-tests--late "late" (romacs-mail-archive))
+      (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (should (equal '("late") (romacs-mail-identity-tests--tagged "inbox")))
+      (should (romacs-mail-e2e--wait
+               (lambda ()
+                 (goto-char (point-min))
+                 (and (romacs-list-rows-grow) (length= (romacs-list-shown-rows) 1)
+                      (string-search "late" (plist-get (nth 1 (funcall romacs-mail-point-function)) :mails)))))))))
+
 (ert-deftest romacs-mail-identity-all-of-an-outdated-list-is-refused ()
   "And how to go on is said.  Its last answer stands for one the user looks at."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
@@ -560,8 +575,17 @@ a search leaves out what it does not list."
       (romacs-mail-search--run "subject:more" t)
       (should (romacs-mail-e2e--wait (lambda () romacs-mail-search--partial)))
       (goto-char (point-min))
-      (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error)
-      (should-not (romacs-mail-identity-tests--tagged "all")))))
+      (romacs-mail-point-seen)
+      (should (string-search "Not all of this shows" (cadr (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error))))
+      (should-not (romacs-mail-identity-tests--tagged "all"))
+      ;; What it says to do does it: a list read again has them all.
+      (romacs-mail-search-refresh)
+      (should (romacs-mail-e2e--wait (lambda () (not (or romacs-mail-search--pending romacs-mail-search--partial)))))
+      (should (romacs-list-rows-grow))
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (romacs-mail-tag-all '(("all")))
+      (should (length= (romacs-mail-identity-tests--tagged "all") (1+ romacs-mail-search-live-limit))))))
 
 (ert-deftest romacs-mail-identity-tags-go-to-what-was-at-point-when-they-were-asked-for ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
