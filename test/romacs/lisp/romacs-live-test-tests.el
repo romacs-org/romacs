@@ -42,6 +42,7 @@ runner, which is run by python3: git keeps it not executable)."
                         "else:\n"
                         "    print('FAIL       test/romacs/lisp/beta-tests.el  1/2 skipped=0 0.1s')\n"
                         "    print('   FAILED  2/2  beta-breaks (0.01 sec) at x')\n"
+                        "    print('1 unexpected results:')\n"
                         "    print('   FAILED  beta-breaks')\n"
                         "    print('ERT complete: files=1 failed=1')\n"
                         "    sys.exit(1)\n")))
@@ -56,7 +57,8 @@ runner, which is run by python3: git keeps it not executable)."
           (with-current-buffer buffer
             (should (= (line-number-at-pos) 2)) ; Its first card's title.
             (should (string-match-p "^alpha   ✓ passed  +1 file, 4 jobs\nPASS .*  3/3 0.1s\n" (buffer-string)))
-            (should (string-match-p "^beta   ✗ 1 failed \nFAIL " (buffer-string)))
+            (should (string-match-p "^beta   ✗ 1 failed \nFAIL       .*\n           ✗ beta-breaks (0.01 sec) at x\nERT complete"
+                                    (buffer-string)))
             (goto-char (point-min))
             (search-forward "FAIL ")
             (should (eq (get-text-property (match-beginning 0) 'face) 'romacs-live-test-fail))
