@@ -89,7 +89,7 @@ impl RenderApp {
         let config = configure_surface(&surface, &adapter, &device, size);
         let format = config.format;
         let mut renderer = WgpuRenderer::with_device(
-            device.clone(), queue.clone(), size.width, size.height, format, px::narrow(scale),
+            device.clone(), queue.clone(), format, px::narrow(scale),
         );
         tracing::info!("wgpu initialized: {}x{}, format: {:?}", size.width, size.height, format);
 

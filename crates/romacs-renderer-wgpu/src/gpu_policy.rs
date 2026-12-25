@@ -295,14 +295,15 @@ pub mod test_gpu {
         pollster::block_on(super::request_renderer_device(adapter()?, label)).ok()
     }
 
-    /// An offscreen renderer WIDTH by HEIGHT on a device of its own.
+    /// An offscreen renderer on a device of its own. Every draw takes its
+    /// own target's size, so the size given here changes nothing.
     ///
     /// # Errors
     /// Returns an error when no suitable offscreen device is available.
-    pub fn renderer(width: u32, height: u32) -> Result<crate::WgpuRenderer, String> {
+    pub fn renderer(_width: u32, _height: u32) -> Result<crate::WgpuRenderer, String> {
         let (device, queue) =
             renderer_device("Romacs Test Device").ok_or("no usable GPU adapter for a test renderer")?;
-        Ok(crate::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), width, height))
+        Ok(crate::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue)))
     }
 
     /// Whether the renderer's device on this adapter draws 3D models.
@@ -328,9 +329,9 @@ pub mod test_gpu {
     ///
     /// # Errors
     /// Returns an error when no suitable offscreen device is available.
-    pub fn gl33_renderer(width: u32, height: u32) -> Result<crate::WgpuRenderer, String> {
+    pub fn gl33_renderer(_width: u32, _height: u32) -> Result<crate::WgpuRenderer, String> {
         let (device, queue) = gl33_device().ok_or("no usable GPU adapter for a test renderer")?;
-        Ok(crate::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), width, height))
+        Ok(crate::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue)))
     }
 }
 

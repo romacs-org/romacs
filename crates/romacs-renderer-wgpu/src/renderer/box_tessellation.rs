@@ -11,16 +11,8 @@ use romacs_display_protocol::types::{Color, Rect};
 
 use super::super::vertex::RectInstance;
 use super::WgpuRenderer;
+use super::clip::moved;
 use super::frame_pass::BoxSpan;
-
-fn offset_clip(clip: Option<Rect>, offset_x: f32, offset_y: f32) -> Option<Rect> {
-    clip.map(|clip| Rect {
-        x: clip.x + offset_x,
-        y: clip.y + offset_y,
-        width: clip.width,
-        height: clip.height,
-    })
-}
 
 /// The top-left and bottom-right colours of a sharp box, as pgtkterm.c
 /// draws them: a line in `BOX_COLOR`; a raised or pressed button's relief
@@ -63,7 +55,7 @@ impl WgpuRenderer {
         super::clip::clip_new_rects(
             vertices,
             start,
-            offset_clip(span.clip, offset_x, offset_y).as_ref(),
+            moved(span.clip, (offset_x, offset_y)).as_ref(),
         );
     }
 
@@ -86,7 +78,7 @@ impl WgpuRenderer {
         let side_width = face
             .box_vertical_line_width
             .map_or(border_width, |width| width.logical_geometry(device_scale).paint_thickness().get());
-        let clip = offset_clip(span.clip, offset_x, offset_y);
+        let clip = moved(span.clip, (offset_x, offset_y));
         let x = span.x + offset_x;
         let y = span.y + offset_y;
 

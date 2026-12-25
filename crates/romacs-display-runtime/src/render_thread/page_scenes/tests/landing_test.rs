@@ -574,7 +574,7 @@ mod gpu {
         let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: false, still: true,
                                         kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
-                                                     std::sync::Arc::new(queue.clone()), w, h, FORMAT, 1.0);
+                                                     std::sync::Arc::new(queue.clone()), FORMAT, 1.0);
         let mut atlas = WgpuGlyphAtlas::new(&device);
         let mut scene = PageScene::new();
         scene.prepare(&page_frame, &animation, 0.0, None, 1.0, &mut renderer);
@@ -680,7 +680,7 @@ mod gpu {
         let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: top > -rows.cast_signed(),
                                                    still: true, kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
-                                                     std::sync::Arc::new(queue.clone()), w, h, FORMAT, 1.0);
+                                                     std::sync::Arc::new(queue.clone()), FORMAT, 1.0);
         let mut atlas = WgpuGlyphAtlas::new(&device);
         let mut animations = TextAnimations::default();
         // One frame of the render thread: the evaluator's animations, the
