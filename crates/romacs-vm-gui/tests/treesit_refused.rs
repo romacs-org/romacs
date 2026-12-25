@@ -99,9 +99,8 @@ fn frames_go_on_without_a_tree() {
             let keyword = "(save-excursion (goto-char (point-max)) (search-backward \"val\") (get-text-property (point) 'face))";
             assert_eq!(printed(&mut vm, keyword), "font-lock-keyword-face", "typed {typed}: without a tree");
             vm.eval_source("(delete-char -1)").unwrap();
-            settled(&mut vm);
-            assert_eq!(printed(&mut vm, "(list (treesit-node-type (treesit-buffer-root-node)) (text-property-any (point-min) (point-max) 'fontified nil))"),
-                       "(\"source_file\" nil)", "typed {typed}: the tree is back");
+            coloured(&mut vm);
+            assert_eq!(printed(&mut vm, "(treesit-node-type (treesit-buffer-root-node))"), "\"source_file\"", "typed {typed}: the tree is back");
             assert_eq!(printed(&mut vm, keyword), "font-lock-keyword-face", "typed {typed}: from the tree");
             vm.eval_source("(kill-buffer \"shown\")").unwrap();
         }
@@ -110,18 +109,28 @@ fn frames_go_on_without_a_tree() {
 
 /// A shown buffer named NAME of TEXT in MODE, its frames settled.
 fn shown(vm: &mut Vm, name: &str, text: &str, mode: &str) {
+    visited(vm, name, text, mode);
+    settled(vm);
+}
+
+/// The same before its first frame.
+fn visited(vm: &mut Vm, name: &str, text: &str, mode: &str) {
     vm.set_background_wake(std::sync::Arc::new(|| {}));
     vm.eval_source(&format!("(progn (require 'kotlin-ts-mode) (require 'js) (set-window-buffer nil (get-buffer-create {name:?})) (set-buffer {name:?}) \
         (insert {text:?}) ({mode}) (font-lock-mode 1) (jit-lock-register #'font-lock-fontify-region) \
         (setq-local fontification-functions '(jit-lock-function)) (goto-char (point-min)))")).unwrap();
-    settled(vm);
 }
 
-/// The frames a session shows until its text, which has a tree, has its
-/// faces: a parse that ended before can settle the first of them.
+/// The frames a session shows until all of its text, which has a tree, is
+/// fontified.
 fn coloured(vm: &mut Vm) {
-    settled(vm);
-    while printed(vm, "(romacs--treesit-parsing-p)") == "t" { settled(vm); }
+    for _ in 0..40_000 {
+        vm.land_treesit();
+        frame(vm);
+        if printed(vm, "(or (romacs--treesit-parsing-p) (text-property-any (point-min) (point-max) 'fontified nil))") == "nil" { return; }
+        std::thread::sleep(std::time::Duration::from_micros(500));
+    }
+    panic!("the text never got its faces");
 }
 
 /// The face of the last WORD of the current buffer.
@@ -143,11 +152,28 @@ fn another_parser_without_a_tree_costs_no_faces() {
             vm.eval_source(edit).unwrap();
             settled(&mut vm);
             coloured(&mut vm);
-            assert_eq!(printed(&mut vm, "(text-property-any (point-min) (point-max) 'fontified nil)"), "nil", "{edit}");
             assert_eq!(face(&mut vm, "function"), "font-lock-keyword-face", "{edit}");
         }
         vm.eval_source("(treesit-font-lock-fontify-region (point-min) (point-max))").unwrap();
         assert_eq!(face(&mut vm, "return"), "font-lock-keyword-face");
+    });
+}
+
+/// While the first parse of such a text runs, the evaluator tries the rows
+/// a window shows once, not again for each frame.
+#[test]
+fn a_view_given_up_is_not_tried_again() {
+    on_evaluator(|| {
+        let mut vm = bootstrapped();
+        let more = "fun f(a: Int): Int {\n    return a + 1\n}\n".repeat(25_000);
+        visited(&mut vm, "view", &(kotlin("#") + &more), "kotlin-ts-mode");
+        let parses = romacs_vm::treesit_parses_on_this_thread();
+        for _ in 0..5 {
+            vm.eval_source("(put-text-property (point-min) (point-max) 'line-prefix (number-to-string (random)))").unwrap();
+            frame(&mut vm);
+        }
+        assert_eq!(printed(&mut vm, "(romacs--treesit-parsing-p)"), "t");
+        assert_eq!(romacs_vm::treesit_parses_on_this_thread() - parses, 1);
     });
 }
 
@@ -163,7 +189,6 @@ fn a_refusal_ends_with_its_narrowing() {
         assert_eq!(printed(&mut vm, root), "endless");
         vm.eval_source("(widen)").unwrap();
         coloured(&mut vm);
-        assert_eq!(printed(&mut vm, "(text-property-any (window-start) (point-max) 'fontified nil)"), "nil");
         assert_eq!(face(&mut vm, "last"), "font-lock-variable-name-face");
         assert_eq!(printed(&mut vm, root), "\"source_file\"");
     });
