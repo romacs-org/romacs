@@ -354,6 +354,14 @@ fn record_input(cx, event: Value; optional command: Value) -> Value {
     Value::NIL
 }}
 
+// The Latin event of the key that typed EVENT under a layout that writes no
+// Latin, or nil: only the last key the host delivered has one, and none
+// while a macro runs (command_loop/keyseq/latin.rs).
+defsubr! { name = "romacs-latin-key", gnu = "romacs:keyboard", effect = Global,
+fn latin_key(cx, event: Value) -> Value {
+    crate::command_loop::latin_key(cx.vm_mut(), event).unwrap_or(Value::NIL)
+}}
+
 defsubr! { name = "ding", gnu = "dispnew.c:6854", effect = Global,
 fn ding(cx; optional arg: Value) -> Next {
     // dispnew.c Fding and bitch_at_user: batch writes BEL to stdout. A

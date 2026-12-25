@@ -270,6 +270,9 @@ pub(crate) struct Reads {
     pub(super) callouts: u64,
     /// The reads outside a key sequence that asked for input so far.
     pub(crate) asked: u64,
+    /// The character the last host key typed under a layout that writes no
+    /// Latin, and that key's event on a Latin one.
+    pub(crate) foreign: Option<Box<(i64, crate::CommandEvent)>>,
 }
 
 impl Reads {
