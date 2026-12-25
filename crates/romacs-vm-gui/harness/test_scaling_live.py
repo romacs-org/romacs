@@ -1,10 +1,13 @@
 """scaling_live.py's pure parts: exponents, verdicts, overrides and parsing."""
+import argparse
+import itertools
 import math
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import scaling_live as s
 
@@ -96,22 +99,85 @@ class Verdict(unittest.TestCase):
 class BatchSessions(unittest.TestCase):
     PROBE = {'name': 'a', 'n': 100, 'k': 4, 'budget': 1.25, 'gui': False, 'steps': 1}
 
+    def run_probe(self, work, **probe):
+        """The row of a probe whose session at N and OFFSET counts WORK(n, offset), and its sessions."""
+        ran = []
+
+        def session(probe, n, offset):
+            ran.append((n, offset))
+            return {'instructions': work(n, offset)}
+        rows = s.run_batch_probes(session, [{**self.PROBE, **probe}], 2)
+        return rows['a'], sorted(ran)
+
+    ALL = [(n, offset) for n in (100, 400) for offset in s.HEAP_OFFSETS]
+
     def test_a_probe_s_sessions_run_side_by_side_and_each_size_keeps_its_median(self):
         together = threading.Barrier(2 * len(s.HEAP_OFFSETS), timeout=30)
 
         def session(probe, n, offset):
             together.wait()  # broken unless every session of the one probe is under way at once
             return {'instructions': n * 100_000 + (offset == 1000)}
-        rows = s.run_batch_probes(session, [self.PROBE], 2 * len(s.HEAP_OFFSETS))
+        rows = s.run_batch_probes(session, [{**self.PROBE, 'slope': 200_000}], 2 * len(s.HEAP_OFFSETS))
         self.assertEqual((rows['a']['work_n'], rows['a']['work_kn'], rows['a']['status']), (10_000_000, 40_000_000, 'PASS'))
+
+    def test_an_exponent_well_within_budget_needs_one_offset(self):
+        row, ran = self.run_probe(lambda n, offset: n * 100_000)
+        self.assertEqual((row['status'], ran), ('PASS', [(100, 0), (400, 0)]))
+        self.assertEqual(self.run_probe(lambda n, offset: 10**7, budget=0.15)[1], [(100, 0), (400, 0)])
+        self.assertEqual(self.run_probe(lambda n, offset: 10**7, budget=0.09)[1], self.ALL)
+
+    def test_quadratic_work_fails_after_every_offset(self):
+        row, ran = self.run_probe(lambda n, offset: n * n * 1000)
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 2.0, self.ALL))
+        row, ran = self.run_probe(lambda n, offset: n * n * 1000, known='tickets.md#x')
+        self.assertEqual((row['status'], ran), ('KNOWN', self.ALL))
+
+    def test_one_offset_over_budget_is_corrected_by_the_median(self):
+        row, ran = self.run_probe(lambda n, offset: n * 100_000 * (2 if (n, offset) == (400, 0) else 1))
+        self.assertEqual((row['status'], row['exponent'], ran), ('PASS', 1.0, self.ALL))
+
+    def test_an_exponent_just_within_budget_is_confirmed(self):
+        # The first offset says 1.17, the other two 1.3: over budget.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.17)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        # Unrounded 1.1504 rounds to 1.150, yet sits at/above budget - CONFIRM_BAND (1.15): must confirm.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.1504)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        # Exact boundary budget - CONFIRM_BAND (1.15) is also confirmed.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.15)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        self.assertEqual(self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** 1.14))[1], [(100, 0), (400, 0)])
+
+    def test_a_slope_probe_always_runs_every_offset(self):
+        # The first offset alone would read no growth where the median's is over budget.
+        row, ran = self.run_probe(lambda n, offset: 10**7 + (4 * n if offset else 0), slope=3.0)
+        self.assertEqual((row['status'], row['slope'], ran), ('FAIL', 4.0, self.ALL))
 
     def test_a_refused_session_fails_its_probe_alone(self):
         def session(probe, n, offset):
-            if probe['name'] == 'a' and offset == 5000:
+            if probe['name'] == 'a' and n == 400:
                 raise s.Refused('hung')
             return {'instructions': n * 100_000}
         rows = s.run_batch_probes(session, [self.PROBE, {**self.PROBE, 'name': 'b'}], 2)
         self.assertEqual((rows['a']['status'], rows['a']['reason'], rows['b']['status']), ('FAIL', 'hung', 'PASS'))
+
+
+class Shards(unittest.TestCase):
+    def test_the_shards_of_the_probe_files_hold_each_probe_once(self):
+        names = [path.stem for path in (s.HERE / 'scaling/probes').glob('*.el')]
+        probes = [{'name': name} for name in names]
+        shards = [[p['name'] for p in s.sharded(probes, s.shard_of(f'{i}/4'))] for i in range(4)]
+        self.assertEqual(sorted(sum(shards, [])), sorted(names))
+        self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
+        self.assertEqual(s.sharded(probes[::-1], (1, 4)), s.sharded(probes, (1, 4)))
+        for subsystem in ('agent-', 'gc-'):
+            counts = [sum(name.startswith(subsystem) for name in shard) for shard in shards]
+            self.assertLessEqual(max(counts) - min(counts), 1, subsystem)
+
+    def test_a_shard_outside_its_count_is_refused(self):
+        for text in ('4/4', '-1/4', '1', '1/', '/4', 'a/4', '0/0'):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                s.shard_of(text)
 
 
 class Parsing(unittest.TestCase):
@@ -221,6 +287,71 @@ class SessionResult(unittest.TestCase):
                 s.session_result('p-3', -9, out, 'killed')
             out.write_text('{"name": "p", "n": 3, "instructions": 7}')
             self.assertEqual(s.session_result('p-3', 0, out, '')['instructions'], 7)
+
+
+class Home(unittest.TestCase):
+    def test_a_session_leaves_nothing_to_the_next(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / 'home-0'
+            s.make_home(home)
+            (home / 'tmp/big.jsonl').write_text('x')
+            (home / 'state/romacs').mkdir()
+            s.empty_home(home)
+            self.assertEqual(sorted(p.name for p in home.rglob('*')), ['cache', 'config', 'data', 'run', 'state', 'tmp'])
+
+    def test_cleanup_failure_propagates_and_never_reuses_dirty_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            counter = itertools.count()
+            seen = []
+
+            def fake_batch(binary, own, form, timeout, **kw):
+                seen.append(own)
+                (own / 'tmp/dirty').write_text('x')
+                return [{'instructions': 10**7}]
+
+            with mock.patch.object(s, 'batch', side_effect=fake_batch), \
+                 mock.patch.object(s.shutil, 'rmtree', side_effect=OSError('busy')):
+                with self.assertRaisesRegex(OSError, 'busy'):
+                    s.run_in_session_home(root, counter, Path('bin'), root / 'store', 5, PROBE, 10, 0)
+            with mock.patch.object(s, 'batch', side_effect=fake_batch):
+                s.run_in_session_home(root, counter, Path('bin'), root / 'store', 5, PROBE, 10, 0)
+            self.assertEqual(len(seen), 2)
+            self.assertNotEqual(seen[0], seen[1])
+            self.assertTrue((seen[0] / 'tmp/dirty').exists())
+            self.assertFalse(seen[1].exists())
+
+    def test_gui_world_preparation_runs_after_batch_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'out'
+            order = []
+            probes = [{'name': 'b', 'n': 10, 'k': 4, 'budget': 1.25, 'gui': False},
+                      {'name': 'g', 'n': 10, 'k': 4, 'budget': 1.25, 'gui': True}]
+
+            def fake_prepare(binary, home, timeout, store=None, gui=True):
+                order.append(('prepare', gui, home.name))
+
+            def fake_batch(binary, home, form, timeout, **kw):
+                if form == '(scaling-list)':
+                    return probes
+                order.append(('batch', home.name))
+                return [{'instructions': 10**7}]
+
+            def fake_gui(binary, homes, gui_probes, timeout):
+                order.append(('gui', [h.name for h in homes]))
+                return {'g': {'name': 'g', 'n': 10, 'k': 4, 'budget': 1.25, 'known': None, 'gui': True, 'status': 'PASS'}}
+
+            argv = ['scaling_live.py', '--binary', '/bin/true', '--output', str(out), '--mode', 'all', '--jobs', '2']
+            with mock.patch.object(sys, 'argv', argv), \
+                 mock.patch.object(s, 'prepare', side_effect=fake_prepare), \
+                 mock.patch.object(s, 'batch', side_effect=fake_batch), \
+                 mock.patch.object(s, 'run_gui_probes', side_effect=fake_gui):
+                self.assertEqual(s.main(), 0)
+            batch_idx = max(i for i, item in enumerate(order) if item[0] == 'batch')
+            gui_prep_idx = order.index(('prepare', True, 'home-0'))
+            gui_run_idx = order.index(('gui', ['home-0']))
+            self.assertLess(batch_idx, gui_prep_idx)
+            self.assertLess(gui_prep_idx, gui_run_idx)
 
 
 class World(unittest.TestCase):

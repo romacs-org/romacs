@@ -832,7 +832,8 @@ class Nonincremental(unittest.TestCase):
         costs = {cmd[cmd.index('-p') + 1]: cmd[-1] for cmd, incremental in runs if incremental == '0'}
         self.assertEqual(set(costs), {'romacs-vm', 'romacs-vm-gui'})
         self.assertIn(self.EXACT, costs['romacs-vm'])
-        self.assertIn('scaling::batch_probes_scale_within_their_budgets', costs['romacs-vm-gui'])
+        for shard in range(4):
+            self.assertIn(f'scaling::batch_probes_scale_within_their_budgets_{shard})', costs['romacs-vm-gui'])
 
     def test_the_rest_is_incomplete_and_names_the_command_that_runs_it(self):
         # romacs#385: never a pass, never "none needed"; exit 2 and the gate's command.

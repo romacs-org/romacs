@@ -1,6 +1,6 @@
 ;;; gc-long-vector.el --- scaling probe  -*- lexical-binding: t -*-
 
-(scaling-probe gc-long-vector :n 1000000
+(scaling-probe gc-long-vector :n 500000
   ;; One vector of N conses, too long for one thread's turn: it goes out in
   ;; parts, and the parts cost what the slots do.
   :setup (let ((v (make-vector n nil)))

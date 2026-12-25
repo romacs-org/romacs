@@ -41,10 +41,15 @@
 mod source_files;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// The host class census (L1-0), over this scanner's rows and HOST comments.
 #[path = "support/host_classes.rs"]
 mod host_classes;
+/// Where a text spells the lint's APIs.
+#[path = "support/spellings.rs"]
+mod spellings;
+use spellings::Spellings;
 
 const CRATES: &[&str] = &[
     "crates/romacs-vm",
@@ -203,6 +208,8 @@ const APIS: &[Api] = &[
     api!("dynamic:saved", ".dynamic[", ".dynamic.iter*", ".dynamic.first", ".dynamic.last", ".dynamic.get*", ".dynamic.pop",
          ".dynamic.push", "mutator.dynamic{"),
 ];
+
+static API_SPELLINGS: LazyLock<Spellings> = LazyLock::new(|| Spellings::new(APIS));
 
 /// The delayed list of the B3 world trace (`--world-trace`): startup
 /// computes these, and the fence keeps every later access off them.
@@ -678,49 +685,6 @@ fn compact(view: &[u8], toks: &[(usize, Tok)]) -> Compact {
     out
 }
 
-/// The offsets in TEXT at which API is spelled.
-fn spellings(api: &Api, text: &[u8]) -> Vec<usize> {
-    let mut out = Vec::new();
-    for needle in api.needles {
-        let (stem, prefix) = needle.strip_suffix('*').map_or((*needle, false), |s| (s, true));
-        let qualified = stem.starts_with(|c: char| c.is_ascii_uppercase()).then(|| stem.replacen("::", ">::", 1));
-        for form in std::iter::once(stem.to_owned()).chain(qualified) {
-            let form = form.as_bytes();
-            out.extend((0..text.len()).filter(|&i| text[i..].starts_with(form) && spelled(api, form, prefix, text, i)));
-        }
-    }
-    out
-}
-
-fn spelled(api: &Api, needle: &[u8], prefix: bool, text: &[u8], i: usize) -> bool {
-    let before = &text[..i];
-    let end = i + needle.len();
-    // host.rs's own items (`host::read_dir`, `host::OpenOptions`) share a
-    // plain name with an API; no path reaches an API through it.
-    let host = before.strip_suffix(b"host::").is_some_and(|b| !b.last().is_some_and(|&c| ident(c)));
-    let through_host = host && !needle.windows(2).any(|w| w == b"::");
-    let left = !ident(needle[0]) || (!before.last().is_some_and(|&b| ident(b)) && !through_host);
-    let right = prefix || !ident(needle[needle.len() - 1]) || !text.get(end).is_some_and(|&b| ident(b));
-    let exempt = (!api.unless_after.is_empty() && before.ends_with(api.unless_after.as_bytes()))
-        || (!api.unless_before.is_empty() && text[end..].starts_with(api.unless_before.as_bytes()))
-        || (api.unless_pure && pure_items(&text[end..]));
-    left && right && !exempt
-}
-
-/// Whether REST starts with a pure `fs` item, or a `{…}` group of them.
-fn pure_items(rest: &[u8]) -> bool {
-    let group = rest.first() == Some(&b'{');
-    let body = if group {
-        let Some(close) = rest.iter().position(|&b| b == b'}') else { return false };
-        &rest[1..close]
-    } else {
-        &rest[..rest.iter().position(|&b| !ident(b)).unwrap_or(rest.len())]
-    };
-    let names: Vec<&str> = std::str::from_utf8(body).unwrap_or("").split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|n| !n.is_empty()).collect();
-    !names.is_empty() && names.iter().all(|n| PURE_FS.contains(n) || n.ends_with("Ext"))
-}
-
 /// One leaf of a `use` tree: its full path, and how it is bound.
 #[derive(Debug, PartialEq)]
 struct Import {
@@ -823,9 +787,9 @@ fn violations(rel: &str, v: &Views) -> Vec<Violation> {
     let toks = tokens(&v.code);
     let (code, text) = (compact(&v.code, &toks), compact(&v.text, &toks));
     let mut sites: Vec<(usize, &'static str)> = Vec::new();
-    for api in APIS.iter().filter(|a| !a.owners.contains(&rel)) {
-        let view = if api.strings { &text } else { &code };
-        sites.extend(spellings(api, &view.text).into_iter().map(|i| (view.at[i], api.name)));
+    for (view, strings) in [(&code, false), (&text, true)] {
+        sites.extend(API_SPELLINGS.find(&view.text).into_iter()
+            .filter(|(_, api)| api.strings == strings && !api.owners.contains(&rel)).map(|(i, api)| (view.at[i], api.name)));
     }
     for import in imports(&v.code, &toks) {
         let root = import.path.first().map_or("", String::as_str);
@@ -841,7 +805,7 @@ fn violations(rel: &str, v: &Views) -> Vec<Violation> {
         };
         sites.extend(form.map(|api| (import.at, api)));
         let spelling = import.path.join("::").into_bytes();
-        sites.extend(APIS.iter().filter(|a| !a.strings && !spellings(a, &spelling).is_empty()).map(|a| (import.at, a.name)));
+        sites.extend(API_SPELLINGS.find(&spelling).into_iter().filter(|(_, api)| !api.strings).map(|(_, api)| (import.at, api.name)));
     }
     sites.extend(type_aliases(&v.code, &toks).into_iter().map(|at| (at, TYPE_ALIAS)));
     let newlines: Vec<usize> = v.code.iter().enumerate().filter(|&(_, &b)| b == b'\n').map(|(i, _)| i).collect();
@@ -930,6 +894,8 @@ const DESCRIPTOR: &[Api] = &[
          "rustix::process::setsid", "libc::signal", "libc::sigaction", "libc::atexit", "libc::getrlimit",
          "rustix::process::getrlimit"),
 ];
+
+static DESCRIPTOR_SPELLINGS: LazyLock<Spellings> = LazyLock::new(|| Spellings::new(DESCRIPTOR));
 
 /// A host access that must carry one class, WHAT naming it without a line:
 /// `fn NAME`, `HOST(APIS)`, or an operation and its site's text. EFFECT: a host.rs
@@ -1142,11 +1108,11 @@ fn descriptor_operations(rel: &str, src: &str, v: &Views) -> Vec<Row> {
     let newlines: Vec<usize> = v.code.iter().enumerate().filter(|&(_, &b)| b == b'\n').map(|(i, _)| i).collect();
     let line = |at: usize| newlines.partition_point(|&n| n < at) + 1;
     let raw: Vec<&str> = src.split('\n').collect();
-    let mut rows: Vec<Row> = DESCRIPTOR.iter().flat_map(|api| spellings(api, &code.text).into_iter().map(|i| {
+    let mut rows: Vec<Row> = DESCRIPTOR_SPELLINGS.find(&code.text).into_iter().map(|(i, api)| {
         let at = line(code.at[i]);
         let text: String = raw[at - 1].trim().chars().take(80).collect();
         Row { path: rel.to_owned(), line: at, what: format!("{} `{text}`", api.name), effect: false }
-    })).collect();
+    }).collect();
     rows.sort();
     rows.dedup();
     rows
