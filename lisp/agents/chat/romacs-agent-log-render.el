@@ -608,17 +608,20 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
     (concat (if-let* ((cols (romacs-agent-log--track-width doing)))
                 ;; The sweep paints its own line at the row's midpoint.
                 (propertize (make-string cols ?\s) 'face 'romacs-agent-log-rule)
-              (concat (propertize "      " 'face line)
-                      (propertize "  " 'face (if accent (list accent line) line))))
+              (when (or label accent)
+                (concat (propertize "      " 'face line)
+                        (propertize "  " 'face (if accent (list accent line) line)))))
             (when label
               (let ((face (pcase (car doing)
                             ('waiting 'romacs-agent-log-ask)
                             ('failed 'romacs-agent-log-denied)
                             (_ (or accent 'romacs-agent-log-rule)))))
                 (concat " " (propertize label 'face (list face 'bold)) " ")))
-            ;; What is last stands off the composer, which covers the rest,
-            ;; by the space between two cards at least.
-            (apply #'propertize "\n" 'face line (and romacs-agent-log--floating '(line-spacing 0.36))))))
+            (propertize "\n" 'face line))))
+
+(defconst romacs-agent-log--under-page "\n\n"
+  "The rows that end a floating chat's page, for its composer to cover: with
+the last of them at the window's bottom, all above is clear of it.")
 
 (defun romacs-agent-log--sweep (_window)
   "Draw light only before the label, while its marker is live."
@@ -655,7 +658,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
                            (concat romacs-agent-log--jobs "\n"))))
          (old (- (if romacs-agent-log--floating (point-max) romacs-agent-log--input) start))
          (prompt (if romacs-agent-log--floating
-                     rows
+                     (concat rows romacs-agent-log--under-page)
                    (concat rows (propertize (concat (romacs-agent-glyph 'composer) " ")
                                             'face (if romacs-agent-log--sending 'romacs-agent-compose-sending
                                                     'romacs-agent-log-prompt))))))

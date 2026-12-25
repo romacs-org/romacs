@@ -161,5 +161,21 @@ they show."
                 (should (= (string-width (romacs-agent-log--live-line (make-string 300 ?x))) (- columns 6)))))
           (setopt romacs-agent-log-width old))))))
 
+;; Defect: at some window heights the composer cut the page's last line in half.
+(ert-deftest romacs-agent-log-fit-a-floating-page-ends-in-the-rows-its-composer-covers ()
+  (romacs-agent-log-fit-tests--with 80
+    (setq romacs-agent-log--floating t)
+    (cl-letf (((symbol-function 'romacs-agent-composer-refresh-header) #'ignore))
+      (dolist (waiting (list "" "a message that waits\n"))
+        (let ((romacs-agent-log-separator-rows-function (lambda () waiting)))
+          (romacs-agent-log--separator t))
+        (goto-char (point-max))
+        ;; Its keys, its text and its two rims, of three rows' height.
+        (dotimes (_ (1+ romacs-agent-composer-min-lines))
+          (should (looking-at-p "$"))
+          (should (bolp))
+          (forward-line -1))
+        (should (looking-at-p "$"))))))
+
 (provide 'romacs-agent-log-fit-tests)
 ;;; romacs-agent-log-fit-tests.el ends here
