@@ -29,6 +29,7 @@
     (tool-output id text)
     (task id task (state symbol) background activity summary title subagent)
     (status text full parent)
+    (steps (steps list) note parent)
     (error text parent)
     (done text error (limit symbol) interrupted duration cost reason)
     (exit status)

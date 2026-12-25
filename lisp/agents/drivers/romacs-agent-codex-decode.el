@@ -391,7 +391,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ("item/mcpToolCall/progress"
        (when-let* ((message (romacs-agent--value (gethash "message" params))))
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
-      ("turn/plan/updated" (list (list :type 'status :text (romacs-agent--codex-plan params (plist-get context :marks)))))
+      ("turn/plan/updated" (romacs-agent-driver-steps (gethash "plan" params) "step" (gethash "explanation" params)))
       ("skills/changed" '((:type skills-changed)))
       ("account/updated" '((:type record-state :state (:driver-state (:usage-read nil :usage-account nil)))))
       ("account/rateLimits/updated"
@@ -479,15 +479,6 @@ Only an ordinary turn carries a change of effort."
                   :state (list :renew-block
                                (when (and status (not (equal status "complete")))
                                  (cons thread "Codex keeps the unfinished goal on this thread"))))))))
-
-(defun romacs-agent--codex-plan (params marks)
-  "Format a plan update from PARAMS, using MARKS by step status."
-  (let ((steps (mapconcat (lambda (step)
-                            (concat (or (alist-get (gethash "status" step) marks nil nil #'equal)
-                                        (alist-get 'default marks)) " "
-                                    (gethash "step" step)))
-                          (gethash "plan" params) "  ")))
-    (concat "Plan: " (if-let* ((why (romacs-agent--value (gethash "explanation" params)))) (concat why "  ") "") steps)))
 
 (defun romacs-agent--codex-token-usage-events (state params)
   "Decode context usage PARAMS with the previous window in STATE."
