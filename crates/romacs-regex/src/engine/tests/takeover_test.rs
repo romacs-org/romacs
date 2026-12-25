@@ -79,7 +79,7 @@ fn burning(tree: &Tree, rng: &mut Rng) -> Tree {
 fn random_tree(rng: &mut Rng, case: usize, letters: &'static [char]) -> (Tree, usize, usize) {
     let (loop_kinds, empty) = if case.is_multiple_of(3) { (COUNTED, 2) } else { (LOOPS, 4) };
     loop {
-        let mut maker = Maker { rng, letters, loop_kinds, empty, groups: 0, closed: Vec::new(), loops: 0 };
+        let mut maker = Maker { rng, letters, sets: super::SETS, loop_kinds, empty, groups: 0, closed: Vec::new(), loops: 0 };
         let tree = if case.is_multiple_of(2) { maker.nested_pattern() } else { maker.sequence(2) };
         let (groups, loops) = (maker.groups, maker.loops);
         if !again(&tree) { return (tree, groups, loops); }

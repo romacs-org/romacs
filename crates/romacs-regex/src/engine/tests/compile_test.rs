@@ -1,6 +1,6 @@
 //! The limits a pattern compiles under, and positions out of range.
 
-use crate::engine::pattern::regex_compile;
+use crate::engine::pattern::{regex_compile, regex_compile_lisp};
 use crate::standard::Standard;
 use crate::test_utils::{re_match, re_search};
 
@@ -86,6 +86,20 @@ fn out_of_bounds_starts_cannot_become_match_registers() {
 fn backreference_cannot_read_beyond_the_physical_input() {
     let pattern = regex_compile(r"\(a\)\1", false).expect("backreference");
     assert!(re_match(&pattern, b"a", 0, usize::MAX, &Standard, 0).is_none());
+}
+
+/// A letter and a raw byte are as many bytes as a longer letter and the start
+/// of another, which reads as that raw byte.
+#[test]
+fn a_backreference_does_not_end_inside_a_character() {
+    let source = [r"\(в".as_bytes(), b"\xC1\xA1", br"\)\1"].concat();
+    let pattern = regex_compile_lisp(&crate::EmacsStr::multibyte(&source), true).expect("backreference");
+    let end = |rest: &[u8]| {
+        let text = [&source[2..6], rest].concat();
+        re_search(&pattern, &text, 0, text.len().cast_signed(), &Standard, 0).map(|(at, regs)| (at, regs.end[0]))
+    };
+    assert_eq!(end("\u{1c80}\u{1c80}".as_bytes()), None);
+    assert_eq!(end(&["В".as_bytes(), b"\xC1\xA1"].concat()), Some((0, 8)));
 }
 
 /// However its members come, a set keeps them in order and apart, so that

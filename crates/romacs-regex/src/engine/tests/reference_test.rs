@@ -32,6 +32,21 @@ const SETS: &[Set] = &[
     Set::Class { class: SyntaxClass::Whitespace, negate: false }, Set::Class { class: SyntaxClass::Whitespace, negate: true },
     Set::Class { class: SyntaxClass::Word, negate: false }, Set::Class { class: SyntaxClass::Word, negate: true },
 ];
+/// Every small letter that shares its capital with another, each beside that
+/// other and the capital.
+const SHARED: &[&[char]] = &[
+    &['σ', 'ς', 'Σ', 'ς', 'β', 'ϐ', 'Β', 'a', ' '],
+    &['θ', 'ϑ', 'Θ', 'φ', 'ϕ', 'Φ', 'π', 'ϖ', 'Π'],
+    &['κ', 'ϰ', 'Κ', 'ρ', 'ϱ', 'Ρ', 'ε', 'ϵ', 'Ε'],
+    &['ι', '\u{345}', '\u{1fbe}', 'Ι', 'μ', '\u{b5}', 'Μ', 'ṡ', 'ẛ', 'Ṡ'],
+    &['в', '\u{1c80}', 'В', 'д', '\u{1c81}', 'Д', 'о', '\u{1c82}', 'О', 'с', '\u{1c83}', 'С'],
+    &['т', '\u{1c84}', '\u{1c85}', 'Т', 'ъ', '\u{1c86}', 'Ъ', 'ѣ', '\u{1c87}', 'Ѣ', 'ꙋ', '\u{1c88}', 'Ꙋ'],
+];
+const SHARED_SETS: &[Set] = &[
+    Set::Between('α', 'ω'), Set::Between('ς', 'ς'), Set::Between('Α', 'Ρ'), Set::Between('а', 'я'), Set::Between('ϐ', 'ϱ'),
+    Set::AnyOf("ςϐ\u{b5}"), Set::AnyOf("ΣΘΤ"), Set::NoneOf("σρт"), Set::NoneOf("ς\u{1c82}"), Set::NotNewline, Set::Word,
+    Set::Class { class: SyntaxClass::Word, negate: false },
+];
 const SYNTAXES: &[SyntaxClass] = &[SyntaxClass::Word, SyntaxClass::Whitespace, SyntaxClass::Whitespace, SyntaxClass::Symbol, SyntaxClass::Punctuation];
 const BOUNDARIES: &[Boundary] = &[
     Boundary::Line, Boundary::LineEnd, Boundary::Text, Boundary::TextEnd, Boundary::Point, Boundary::Word,
@@ -49,6 +64,7 @@ const COUNTED: &[(u32, Option<u32>, bool)] = &[(0, None, false), (0, None, true)
 struct Maker<'r> {
     rng: &'r mut Rng,
     letters: &'static [char],
+    sets: &'static [Set],
     loop_kinds: &'static [(u32, Option<u32>, bool)],
     /// One group in so many can match empty.
     empty: usize,
@@ -72,7 +88,7 @@ impl Maker<'_> {
         match self.rng.below(if few { 12 } else { 20 }) {
             0 if !self.closed.is_empty() => { let group = self.rng.below(self.closed.len()); Tree::Again(self.closed[group]) }
             1 | 2 => Tree::Set(Set::NotNewline),
-            12..=15 => Tree::Set(self.one(SETS)),
+            12..=15 => Tree::Set(self.one(self.sets)),
             16 | 17 => Tree::At(self.one(BOUNDARIES)),
             _ => Tree::Char(self.one(self.letters)),
         }
@@ -167,6 +183,8 @@ enum Shape {
     /// A few sets that ask the syntax table, mostly folded: what a search
     /// for the first of them passes over.
     Classes,
+    /// Letters that share a capital, mostly folded.
+    Shared,
 }
 
 /// A search forward from `start` to `stop`, one backward to `back`, and a
@@ -251,8 +269,9 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
             crate::test_utils::match_at(pattern, bytes, start, stop, syntax, point, true),
         ]
     });
-    let one = early((None, None));
-    for how in [(Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(12), None)] {
+    // Attempts alone say which start wants more; a scan may name an earlier place.
+    let one = early((Some(u64::MAX), None));
+    for how in [(None, None), (Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(12), None)] {
         let other = early(how);
         assert!(as_good(&other[0], &one[0], start, (text.as_bytes(), true)) && other[1..] == one[1..], "early {how:?} {:?} (fold {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
             plain.tree.source(), plain.fold);
@@ -274,16 +293,21 @@ fn compare_random(seed: u64, patterns: usize, shape: Shape) -> Tally {
     let mut rng = Rng(seed);
     let mut tally = Tally::default();
     for case in 0..patterns {
-        let letters = if case % 4 == 0 || shape == Shape::Classes { MANY } else { FEW };
+        let letters = match shape {
+            Shape::Shared => SHARED[case % SHARED.len()],
+            Shape::Classes => MANY,
+            _ => if case % 4 == 0 { MANY } else { FEW },
+        };
+        let sets = if shape == Shape::Shared { SHARED_SETS } else { SETS };
         let (loop_kinds, empty) = if shape == Shape::Nested && case % 2 == 0 { (COUNTED, 2) } else { (LOOPS, 8) };
-        let mut maker = Maker { rng: &mut rng, letters, loop_kinds, empty, groups: 0, closed: Vec::new(), loops: 0 };
+        let mut maker = Maker { rng: &mut rng, letters, sets, loop_kinds, empty, groups: 0, closed: Vec::new(), loops: 0 };
         let tree = match shape {
-            Shape::Mixed => maker.sequence(2),
+            Shape::Mixed | Shape::Shared => maker.sequence(2),
             Shape::Nested => maker.nested_pattern(),
             Shape::Classes => maker.classes(),
         };
         let (groups, loops) = (maker.groups, maker.loops);
-        let fold = (rng.below(3) == 0) != (shape == Shape::Classes);
+        let fold = (rng.below(3) == 0) != matches!(shape, Shape::Classes | Shape::Shared);
         let pattern = regex_compile(&tree.source(), fold).unwrap_or_else(|_| panic!("{:?} compiles", tree.source()));
         for _ in 0..8 {
             let text: Vec<char> = (0..rng.below(13)).map(|_| letters[rng.below(letters.len())]).collect();
@@ -314,12 +338,20 @@ fn sets_that_ask_the_syntax_table_answer_as_the_plain_matcher() {
     assert!(tally.compared > 45_000 && tally.matched > 20_000, "{tally:?}");
 }
 
+/// However a search goes, it passes over no letter that only the case table
+/// makes the same as the pattern's.
+#[test]
+fn letters_that_share_a_capital_answer_as_the_plain_matcher() {
+    let tally = compare_random(0x2026_1225, 6000, Shape::Shared);
+    assert!(tally.compared > 45_000 && tally.matched > 15_000, "{tally:?}");
+}
+
 /// More of the above: `SEED=N cargo test ... -- --ignored many_random_trees`.
 #[test]
 #[ignore = "a survey"]
 fn many_random_trees() {
     let seed = std::env::var("SEED").ok().and_then(|seed| seed.parse().ok()).unwrap_or(1);
-    for shape in [Shape::Nested, Shape::Mixed, Shape::Classes] { println!("{:?}", compare_random(seed, 40_000, shape)); }
+    for shape in [Shape::Nested, Shape::Mixed, Shape::Classes, Shape::Shared] { println!("{:?}", compare_random(seed, 40_000, shape)); }
 }
 
 /// An empty iteration in one round of a counted loop ends the inner loop in

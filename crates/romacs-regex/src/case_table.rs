@@ -73,31 +73,32 @@ impl EmacsText for EmacsStr<'_> {
     }
 }
 
-/// The built-in downcase the matcher's standard canon uses: Unicode
-/// lowercase (first char of the mapping), except for the listed codes, which
-/// stay themselves.
-pub(crate) fn downcase_code(code: u32) -> u32 {
-    if preserve_emacs_downcase_payload(code) {
-        return code;
+/// What a search that ignores case takes CODE for: its lower case, or for a
+/// small letter that shares its capital with another, as final sigma does with
+/// sigma, that other one. The standard case table's canonical characters.
+pub(crate) fn canonical_code(code: u32) -> u32 {
+    match code {
+        0xb5 => 0x3bc,
+        0x345 | 0x1fbe => 0x3b9,
+        0x3c2 => 0x3c3,
+        0x3d0 => 0x3b2,
+        0x3d1 => 0x3b8,
+        0x3d5 => 0x3c6,
+        0x3d6 => 0x3c0,
+        0x3f0 => 0x3ba,
+        0x3f1 => 0x3c1,
+        0x3f5 => 0x3b5,
+        0x1c80 => 0x432,
+        0x1c81 => 0x434,
+        0x1c82 => 0x43e,
+        0x1c83 => 0x441,
+        0x1c84 | 0x1c85 => 0x442,
+        0x1c86 => 0x44a,
+        0x1c87 => 0x463,
+        0x1c88 => 0xa64b,
+        0x1e9b => 0x1e61,
+        // Dotted I and the Kelvin sign are no capital of an ASCII letter.
+        0x130 | 0x212a => code,
+        _ => char::from_u32(code).and_then(|c| c.to_lowercase().next()).map_or(code, u32::from),
     }
-    char::from_u32(code)
-        .and_then(|c| c.to_lowercase().next())
-        .map_or(code, u32::from)
-}
-
-fn preserve_emacs_downcase_payload(code: u32) -> bool {
-    matches!(
-        code,
-        304 | 7305
-            | 8490
-            | 42955
-            | 42956
-            | 42958
-            | 42962
-            | 42964
-            | 42970
-            | 42972
-            | 68944..=68965
-            | 93856..=93880
-    )
 }
