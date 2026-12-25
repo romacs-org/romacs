@@ -1292,7 +1292,7 @@ the row it leaves would not glow there."
             (should (equal (plist-get (cdr (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)) :id) 3))))))))
 
 (ert-deftest romacs-list-rows-filter-as-typed-kept-or-quit ()
-  (let ((rows (romacs-list-rows-tests--rows 90)))
+  (let ((rows (romacs-list-rows-tests--rows 90)) (romacs-rows--budget 1))
     (romacs-list-rows-tests--with (romacs-rows-sequence rows)
       (romacs-list-goto 30)
       (should (equal (romacs-list-rows-tests--type '("title 4" "title 41" "title 4") nil)
