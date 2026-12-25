@@ -318,10 +318,7 @@ index of lines, which the mode line reads, where a window shows it."
 
 (defun romacs-search-floater--width (window)
   "The columns of the floater's text at WINDOW's bottom, inside its gutters."
-  (pcase-let ((`(,left ,_ ,right ,_) (window-edges window t nil t)))
-    (max 20 (- (/ (- right left 24 (* 2 (plist-get (alist-get 'hints romacs-popup-look) :padding)))
-                  (frame-char-width (window-frame window)))
-               3))))
+  (max 20 (- (romacs-popup-window-columns 'hints window) 3)))
 
 (defun romacs-search-floater-show (session)
   "Show SESSION's floater at its window's bottom, as its state has it."
