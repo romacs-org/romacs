@@ -506,6 +506,32 @@
       (should (eql (romacs-keeper-close-orphans) 0))
       (romacs-keeper-close handle 9))))
 
+;; An orphan its owner gave no name gets a plain one, and those after it
+;; come back too.
+(ert-deftest keeper-a-nameless-orphan-comes-back ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-keeper-enabled t) (session 0) (buffers nil)
+           (handles (mapcar (lambda (metadata)
+                              (let ((handle (plist-get (romacs-keeper-spawn
+                                                        "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
+                                                        :environment '("PATH=/usr/bin:/bin") :metadata metadata)
+                                                       :handle)))
+                                (romacs-keeper-release handle)
+                                handle))
+                            '("" nil "*named*"))))
+      (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) (cl-incf session)))
+                ((symbol-function 'romacs--term-close) #'ignore)
+                ((symbol-function 'romacs--term-running-p) #'ignore)
+                ((symbol-function 'romacs-term--bound) #'ignore))
+        (unwind-protect
+            (progn
+              (setq buffers (romacs-term-adopt-orphans))
+              (should (equal (mapcar (lambda (buffer) (buffer-local-value 'romacs-term-handle buffer)) buffers)
+                             handles)))
+          (mapc #'kill-buffer buffers))))))
+
 ;; After a crash every shell left running comes back in a buffer of its
 ;; own: two of one name, one whose helper was stopped and continued, and
 ;; for one this build cannot read, the reason.

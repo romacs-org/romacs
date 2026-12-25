@@ -370,16 +370,22 @@ Its resume command (OSC 7577) waits for `romacs-term-resume'; nothing runs it."
         (funcall attach)))
     buffer))
 
+(defun romacs-term-keep--buffer-name (row)
+  "Return the name the terminal in the keeper's ROW had, or a plain one."
+  (let ((name (decode-coding-string (or (plist-get row :metadata) "") 'utf-8)))
+    (if (string-empty-p name) "*romacs-term*" name)))
+
 (defun romacs-term-keep--adopt-orphan (row)
   "Reattach the terminal in the keeper's ROW in a new buffer, and return that.
 It takes over no buffer of the same name: that one may hold another
 terminal, or say why one did not come back."
-  (with-current-buffer (generate-new-buffer (decode-coding-string (plist-get row :metadata) 'utf-8))
-    (romacs-term--prepare default-directory)
+  (with-current-buffer (generate-new-buffer (romacs-term-keep--buffer-name row))
     (condition-case err
-        (romacs-term--reattach (list :handle (plist-get row :handle)
-                                     :incarnation (plist-get romacs-keeper-attachment :incarnation)
-                                     :columns 80 :rows 24))
+        (progn
+          (romacs-term--prepare default-directory)
+          (romacs-term--reattach (list :handle (plist-get row :handle)
+                                       :incarnation (plist-get romacs-keeper-attachment :incarnation)
+                                       :columns 80 :rows 24)))
       (error
        (unless romacs-term-session (romacs-term--ended (error-message-string err) 'error))))
     (current-buffer)))
