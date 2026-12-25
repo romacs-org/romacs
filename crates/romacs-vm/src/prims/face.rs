@@ -83,7 +83,7 @@ pub(super) fn facep(cx: &mut Leaf<'_>, face: Value) -> Result<bool, Fault> {
     Ok(cx.face_lookup(face, Value::NIL)? != Value::NIL)
 }
 
-defsubr! { name = "internal-lisp-face-p", gnu = "xfaces.c:3120", effect = Reads,
+defsubr! { name = "internal-lisp-face-p", gnu = "xfaces.c:3120", effect = Global,
 fn internal_lisp_face_p(cx, face: Value; optional frame: Value) {
     let face = resolve(cx, face, true)?;
     let frame = cx.face_frame(frame, false)?;
@@ -203,7 +203,7 @@ pub(super) fn merge_in_global(cx: &mut Leaf<'_>, face: Value, frame: Value) -> O
     Ok(Value::NIL)
 }
 
-defsubr! { name = "face-font", gnu = "xfaces.c:4423", effect = Reads,
+defsubr! { name = "face-font", gnu = "xfaces.c:4423", effect = Global,
 fn face_font(cx, face: Value; optional frame: Value, character: Value) {
     if frame == Value::TRUE {
         // The face's defaults for new frames: (bold), (italic) or both.
@@ -237,7 +237,7 @@ fn face_font(cx, face: Value; optional frame: Value, character: Value) {
     Ok(match super::font::face_font(cx, &name, ch)? { Some(font) => cx.font_name_string(&font)?, None => Value::NIL })
 }}
 
-defsubr! { name = "internal-get-lisp-face-attribute", gnu = "xfaces.c:4230", effect = Reads,
+defsubr! { name = "internal-get-lisp-face-attribute", gnu = "xfaces.c:4230", effect = Global,
 fn internal_get_lisp_face_attribute(cx, face: Value, attribute: Value; optional frame: Value) {
     let frame = if frame == Value::TRUE { Value::NIL } else { cx.face_frame(frame, true)? };
     let resolved = resolve(cx, face, true)?;
@@ -454,7 +454,7 @@ fn romacs_frame_shares_faces_p(cx; optional frame: Value) {
     Ok(Value::from_bool(cx.frame_shares_faces(frame)?))
 }}
 
-defsubr! { name = "internal-lisp-face-equal-p", gnu = "xfaces.c:4382", effect = Reads,
+defsubr! { name = "internal-lisp-face-equal-p", gnu = "xfaces.c:4382", effect = Global,
 fn internal_lisp_face_equal_p(cx, face1: Value, face2: Value; optional frame: Value, inherit: Value) {
     // FRAME t: the defaults for new frames; nil: the selected frame.
     let frame = if frame == Value::TRUE { Value::NIL } else { cx.face_frame(frame, true)? };
@@ -491,7 +491,7 @@ fn internal_lisp_face_equal_p(cx, face1: Value, face2: Value; optional frame: Va
     Ok(Value::from_bool(equal))
 }}
 
-defsubr! { name = "internal-lisp-face-empty-p", gnu = "xfaces.c:4600", effect = Reads,
+defsubr! { name = "internal-lisp-face-empty-p", gnu = "xfaces.c:4600", effect = Global,
 fn internal_lisp_face_empty_p(cx, face: Value; optional frame: Value) {
     // FRAME t: the defaults for new frames; nil: the selected frame.
     let frame = if frame == Value::TRUE { Value::NIL } else { cx.face_frame(frame, true)? };

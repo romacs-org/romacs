@@ -421,9 +421,9 @@ mod tests {
     }
 }
 
-defsubr! { name = "sxhash", gnu = "fns.c:4166", effect = Pure,
+defsubr! { name = "sxhash", gnu = "fns.c:4166", effect = Reads,
 fn sxhash(cx, value: Value) { cx.sxhash_quittable(value) }}
-defsubr! { name = "sxhash-equal", gnu = "fns.c:4166", effect = Pure,
+defsubr! { name = "sxhash-equal", gnu = "fns.c:4166", effect = Reads,
 fn sxhash_equal(cx, value: Value) { cx.sxhash_quittable(value) }}
 
 defsubr! { name = "sxhash-eq", gnu = "fns.c:5617", effect = Reads,
@@ -438,7 +438,7 @@ fn sxhash_eql(cx, value: Value) {
 // GNU also mixes each string interval's plist into the hash, which breaks
 // that contract for equal plists in another order or split; the `equal'
 // hash keeps it, and hash values are never comparable across Emacsen.
-defsubr! { name = "sxhash-equal-including-properties", gnu = "fns.c:5649", effect = Pure,
+defsubr! { name = "sxhash-equal-including-properties", gnu = "fns.c:5649", effect = Reads,
 fn sxhash_equal_including_properties(cx, value: Value) { cx.sxhash_quittable(value) }}
 defsubr! { name = "fillarray", gnu = "fns.c:3308", effect = MutatesArgs,
 fn fillarray(cx, array: Value, item: Value) {

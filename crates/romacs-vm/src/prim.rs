@@ -36,6 +36,8 @@ pub(crate) use leaf::{
 #[cfg(test)]
 pub(crate) use leaf::{NO_RUNS, RUN_CHARS};
 
+/// What a primitive does besides giving a value. One that mutates or calls may
+/// compare with `equal`, so read a marker's position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Effect {
     /// Result depends only on arguments; no observable writes. Stageable.
@@ -497,13 +499,16 @@ pub(crate) fn generated(v: Value) -> Option<&'static PrimDesc> {
 pub(crate) const LEAF_ARGUMENTS: usize = 8;
 
 /// Leaves that write and still run with no activation, audited: they run no
-/// Lisp, read no frame and do not collect. `intern` may make a symbol;
+/// Lisp, read no frame and do not collect. `intern` may make a symbol, and so
+/// may a face query, of a face's name in a string;
 /// `romacs--timer-stop-idle` ends idleness, once or twice a key; the point
 /// motions, including syntax skips, write only point, and `set-buffer` only
 /// the current buffer's cell (or makes `*scratch*`).
 pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--timer-stop-idle",
     "forward-char", "backward-char", "skip-syntax-forward", "skip-syntax-backward",
-    "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char"];
+    "forward-line", "beginning-of-line", "end-of-line", "set-buffer", "goto-char",
+    "face-font", "font-face-attributes", "internal-get-lisp-face-attribute", "internal-lisp-face-empty-p",
+    "internal-lisp-face-equal-p", "internal-lisp-face-p", "romacs--face-attr-match-p"];
 
 /// Whether a call site may run D with ARGC arguments and no activation:
 /// nothing can see the missing frame. Stack readers are `Body::Call` primitives

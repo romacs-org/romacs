@@ -8,10 +8,10 @@ impl Primitive {
         match self {
             Op::Abs | Op::Integerp | Op::Fixnump
             | Op::Cons | Op::Car | Op::Cdr | Op::CarSafe | Op::Length | Op::List | Op::Vector | Op::Aref
-            | Op::CopySequence | Op::Append | Op::Assq | Op::Member | Op::Memq | Op::Nth
-            | Op::Null | Op::Consp | Op::Symbolp | Op::Stringp | Op::Eq | Op::DeepEqual | Op::Windowp
-            | Op::ByteString | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes | Op::IsMultibyte | Op::Kbd
-            | Op::CopyHashTable | Op::Gethash | Op::HashTableCount | Op::HashTableP
+            | Op::CopySequence | Op::Append | Op::Assq | Op::Memq | Op::Nth
+            | Op::Null | Op::Consp | Op::Symbolp | Op::Stringp | Op::Eq | Op::Windowp
+            | Op::ByteString | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes | Op::IsMultibyte
+            | Op::CopyHashTable | Op::HashTableCount | Op::HashTableP
             | Op::HashTableTest | Op::HashTableSize | Op::HashTableWeakness | Op::HashTableRehashSize
             | Op::HashTableRehashThreshold
             | Op::MakeMarker | Op::MakeSparseKeymap | Op::MakeInterpretedClosure
@@ -20,9 +20,10 @@ impl Primitive {
             Op::Format | Op::DisplayError => Effect::Settings,
             Op::Apply => Effect::Calls,
             Op::Nreverse | Op::Aset | Op::Setcar | Op::Setcdr | Op::Puthash | Op::Remhash | Op::Clrhash => Effect::MutatesArgs,
-            // A marker's position counts as a number, and the name of a hash table's test is a property of a symbol.
+            // A marker counts as a number and is `equal' by its position. The name of a hash table's test is a
+            // property of a symbol.
             Op::Add | Op::Div | Op::Sub | Op::Mul | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Max | Op::Min
-            | Op::MakeHashTable
+            | Op::DeepEqual | Op::Member | Op::Gethash | Op::MakeHashTable
             | Op::Substring | Op::BufferSubstring | Op::BufferString | Op::CharToByte | Op::ByteToChar
             | Op::GetProperty | Op::RawPropertiesAt | Op::GetCharProperty | Op::GetBuffer
             | Op::MarkerPosition | Op::MarkerBuffer | Op::MarkerInsertionType | Op::OverlayStart | Op::OverlayEnd
@@ -43,7 +44,8 @@ impl Primitive {
             | Op::SwitchToBuffer | Op::YankFontLockFace | Op::YankCategory
             | Op::SetMarker | Op::CopyMarker | Op::SetMarkerInsertionType | Op::MakeOverlay | Op::MoveOverlay
             | Op::DeleteOverlay | Op::OverlayPut | Op::SetSyntaxTable | Op::ModifySyntaxEntry
-            | Op::Load | Op::Require | Op::Defalias | Op::Put | Op::Fset | Op::Set | Op::Makunbound
+            // `kbd' interns the names of the keys it reads.
+            | Op::Kbd | Op::Load | Op::Require | Op::Defalias | Op::Put | Op::Fset | Op::Set | Op::Makunbound
             | Op::MakeLocalVariable | Op::MakeVariableBufferLocal | Op::DefineError | Op::DefineHashTableTest
             | Op::AutoloadDoLoad | Op::Macroexpand | Op::EvalToplevel | Op::CacheClear
             | Op::SetWindowVscroll | Op::DeleteWindowInternal | Op::SetWindowMargins | Op::SetWindowParameter

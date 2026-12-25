@@ -16,7 +16,7 @@ fn json_insert(cx, object: Value; rest args) -> Next {
     Ok(Step::Call { f: cx.intern("insert"), args: vec![text], then: super::RETURN_NIL, saved: vec![] })
 }}
 
-defsubr! { name = "json-parse-string", gnu = "json.c:1665", effect = Pure,
+defsubr! { name = "json-parse-string", gnu = "json.c:1665", effect = Global,
 fn json_parse_string(cx, string: Value; rest args) {
     cx.quittable(|cx| cx.json_parse_string(string, args))
 }}
