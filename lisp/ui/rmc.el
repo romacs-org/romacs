@@ -235,7 +235,7 @@ Usage example:
                             ;; input-decode-map (bug#75886).
                             (key (romacs-key-or-latin
                                   (read-key)
-                                  (lambda (key) (or (assq key prompt-choices) (romacs-query-replace-key-p key))))))
+                                  (lambda (key) (or (assq key prompt-choices) (lookup-key query-replace-map (vector key) t))))))
                         (when (eq key ?\C-g)
                           (signal 'quit nil))
                         key)
