@@ -53,21 +53,27 @@
       (kill-buffer source))))
 
 (ert-deftest romacs-agent-complete-paths-outside-from-home ()
-  ;; An open file outside the project is `~/...', found by its full path too.
-  (let ((source (generate-new-buffer "outside.el"))
-        (session (romacs-agent--make :cwd "/usr/"))
-        (state (romacs-agent-complete-paths-tests--state "src/"))
-        (file (expand-file-name "~/elsewhere/outside.el")))
+  ;; An open file outside the project is `~/...', and typed in full by
+  ;; either name it comes before a longer one.
+  (let* ((session (romacs-agent--make :cwd "/usr/"))
+         (state (romacs-agent-complete-paths-tests--state "src/"))
+         (file (expand-file-name "~/elsewhere/outside.el"))
+         (buffers (mapcar (lambda (name)
+                            (with-current-buffer (generate-new-buffer "outside")
+                              (setq buffer-file-name name)
+                              (current-buffer)))
+                          (list (concat file ".bak") file))))
     ;; The tests' home can be in /tmp.
     (setf (romacs-agent-complete--key (romacs-agent-complete-state-paths state)) '("/usr/" . project))
     (unwind-protect
-        (progn
-          (with-current-buffer source (setq buffer-file-name file))
-          (dolist (query (list "outside" "~/elsewhere/" file))
-            (should (equal (romacs-agent-complete-discover session ?@ query state)
-                           '(("@~/elsewhere/outside.el" "open file"))))))
-      (with-current-buffer source (setq buffer-file-name nil))
-      (kill-buffer source))))
+        (cl-letf (((symbol-function 'buffer-list) (lambda (&rest _) buffers)))
+          (dolist (query (list "~/elsewhere/outside.el" file))
+            (should (equal (romacs-agent-complete-query session ?@ query state nil)
+                           '(("@~/elsewhere/outside.el" "open file")
+                             ("@~/elsewhere/outside.el.bak" "open file"))))))
+      (dolist (buffer buffers)
+        (with-current-buffer buffer (setq buffer-file-name nil))
+        (kill-buffer buffer)))))
 
 (ert-deftest romacs-agent-complete-paths-region ()
   (let ((source (generate-new-buffer "selected-file"))

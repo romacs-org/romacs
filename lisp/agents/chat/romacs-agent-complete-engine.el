@@ -122,11 +122,13 @@ STATE holds discovery results.  FACTS describes slash position, draft
 status, attachment effects and supported picker IDs.  Each row contains
 text, description and optionally a picker ID, the symbol `fetch' or a
 zero-argument function resolving a live reference."
-  (romacs-agent-complete--rank
-   (if (eq trigger ?/)
-       (romacs-agent-complete--slash-rows session facts)
-     (romacs-agent-complete-discover session trigger query state))
-   trigger query))
+  ;; A file outside the project is a `~/...' row, however it is typed.
+  (let ((query (if (eq trigger ?@) (abbreviate-file-name query) query)))
+    (romacs-agent-complete--rank
+     (if (eq trigger ?/)
+         (romacs-agent-complete--slash-rows session facts)
+       (romacs-agent-complete-discover session trigger query state))
+     trigger query)))
 
 (provide 'romacs-agent-complete-engine)
 ;;; romacs-agent-complete-engine.el ends here

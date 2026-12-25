@@ -162,7 +162,7 @@ reads the last one's matches, not the index."
           (unless (or (gethash file seen) (and directory (not (string-empty-p suffix))))
             (push (list (concat "@" file suffix) (if directory "directory" "file")) rows))))
       (append (mapcar (lambda (key) (assoc key buffers))
-                      (romacs-agent-complete-paths--matches (abbreviate-file-name name) (mapcar #'car buffers)))
+                      (romacs-agent-complete-paths--matches name (mapcar #'car buffers)))
               (nreverse rows)))))
 
 (provide 'romacs-agent-complete-paths)
