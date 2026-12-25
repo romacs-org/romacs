@@ -307,14 +307,14 @@ fn programming_buffers_number_their_lines_relatively() {
     ]);
 }
 
-/// Long lines wrap at words in text, Org and code buffers, while a list
-/// keeps truncating (VM2-WRAP-DEFAULT); the switch and -Q give GNU's back.
 const WRAPS: &str = "(mapcar (lambda (mode)
     (with-current-buffer (get-buffer-create (format \"w-%s\" mode)) (funcall mode)
       (list mode truncate-lines word-wrap (and visual-line-mode t))))
     '(text-mode org-mode emacs-lisp-mode tabulated-list-mode))";
 const GNU_WRAPS: &str = "((text-mode nil nil nil) (org-mode t nil nil) (emacs-lisp-mode nil nil nil) (tabulated-list-mode t nil nil))";
 
+/// Long lines wrap at words in text, Org and code buffers, while a list
+/// keeps truncating (VM2-WRAP-DEFAULT); the switch and -Q give GNU's back.
 #[test]
 fn long_lines_wrap_at_words_and_lists_truncate() {
     let report = on_evaluator(move || {
