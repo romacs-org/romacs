@@ -25,7 +25,8 @@
     "#+a:b: c\n"
     "#+begin: foo bar  \nx\n#+end:\n"
     "#+begin_quote\n#+end_quote\n"
-    ":a%:\nx\n:end:\n")
+    ":a%:\nx\n:end:\n"
+    "ID: x, File: y\n")
   "Texts the native engine builds itself.")
 
 (defconst perf-org-native--handed-over
@@ -48,6 +49,9 @@
      "- a\n  \\begin{eq}\nout\n  \\end{eq}\nmore\n"
      "[fn:1] a\n#+begin_quote\nx\n\n\n#+begin_src sh\n#+end_quote\n\n\nq\n#+end_src\n"
      "[[~/notes.org]] [[~][home]]\n"
+     "[FN:a] b\n"
+     "Http://a.bc/d <MAILTO:a@b.c> <File: x>\n"
+     "#+begin_export html\n,* a\n#+end_export\n"
      "x [fn:a$] [fn:b'] [fn:c!] y\n"
      "*http://a.bc* \\foo{*b*} $a$ b\n"
      "a_\\foo *b*\n"
@@ -137,6 +141,7 @@
 (ert-deftest perf-org-native-far-from-the-top ()
   "What stands far below the top of a long text knows how the text begins."
   (dolist (text (list (concat (make-string 5000 ?\n) "text\n")
+                      (concat "* A\n" (make-string 300 ?\n) "** B")
                       (concat (mapconcat #'identity (make-list 7000 "some words\n\n\n")) "late\n")))
     (with-temp-buffer
       (insert text)

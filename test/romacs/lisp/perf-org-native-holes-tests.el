@@ -20,18 +20,30 @@
    "=code= $x$ and [#A]" "$5 $6 ~a~" "[#A] COMMENT" "COMMENT DONE z" "todo comment x" "TODO  [#A]  COMMENT  w  :a:" "x :a: y :b:" "TODO TODO"]
   "Titles, plain and odd.")
 
+(defconst perf-org-native--blank-run (concat (make-string 300 ?\n) " \t\n")
+  "More blank lines than the engine reads ahead below a headline.")
+
 (defconst perf-org-native--openers
   ["" "" "\n" "\n\n" "SCHEDULED: <2024-01-01 Mon>\n" "DEADLINE: <2024-01-01 Mon> CLOSED: [2024-01-02 Tue]\n"
    ":PROPERTIES:\n:ID: x\n:END:\n" "SCHEDULED: <2024-01-01 Mon>\n:PROPERTIES:\n:ID: x\n:END:\n"
    "# comment\n:PROPERTIES:\n:ID: x\n:END:\n" "#+title: T\n"]
   "What may stand right below a headline or at the top of a document.")
 
+(defconst perf-org-native--blocks
+  ["src sh" "example" "export html" "comment" "quote" "center" "verse" "note"]
+  "What can follow `#+begin_'.")
+
+(defconst perf-org-native--block-lines
+  [",* x\n" "  ,* x\n" ",#+end_src\n" ",,* x\n" ",,,#+y\n" ",x\n" ",#x\n" "\n" "x *b*\n"]
+  "Lines of a block, most of them escaped.")
+
 (defconst perf-org-native--chunks
   ["Some *ordinary* text, =code=.\n" "Two lines\nof /text/.\n" "[[https://a.bc/d][a *link*]]\n"
    "Prices $5 and $6.\n" "See http://a.bc/x*y* z.\n" "A_1 \\alpha{} [fn:1] {{{m(a)}}}\n" "λόγος ^{α} x_é\n"
    "| a | $1 $2 | [1/2] |\n|---+---|\n|  | \\beta | *b* |\n" "| a |\n#+tblfm: $1=2\n"
    "- item\n  - inner *b*\n    text\n- [X] tag :: x\n" "1. one\n\n   two\n2. [@4] three\n" "* \n" "*"
-   "[fn:1] A note\n  with \\alpha.\n" "[fn:2] Another.\n\n\n" "#+begin_verse\na_1\n  b $x$\n#+end_verse\n"
+   "[fn:1] A note\n  with \\alpha.\n" "[fn:2] Another.\n\n\n" "[cite:@k] src_sh[:a b]{ls} call_f(x) @@html:b@@ <https://a.b/c> [[https://a.b/c]]\n"
+   "https://a.b/c [[id:x]] [[file:x]] \\frac12 \\begin x\n" "#+begin_verse\na_1\n  b $x$\n#+end_verse\n"
    "#+begin_quote\nq \\alpha\n\n- in a quote\n#+end_quote\n" "#+begin_quote\nplain *q*\n#+end_quote\n"
    ":drw:\ntext http://a.bc/a(b)c\n:end:\n" "#+begin: x y\n$a$ b\n#+end:\n" "#+begin: x\ny\n#+end\n"
    "#+caption: c\n[[file:a.png]]\n" "#+begin_src sh -n\nls\n#+end_src\n" "#+begin_src sh\nls\n#+end_src\n"
@@ -48,16 +60,31 @@
   (let ((case-fold-search t)
         (recase (perf-org-native--pick [identity identity upcase downcase capitalize])))
     (replace-regexp-in-string
-     "#\\+[a-z_]+\\|:[a-z]+:\\|\\\\\\(?:begin\\|end\\){[a-z]+}\\|\\<[a-z]+:\\( \\|$\\)"
+     "#\\+[a-z_]+\\|:[a-z]+:\\|\\\\\\(?:begin\\|end\\){[a-z]+}\\|\\<[a-z]+\\(?::\\|_[a-z]*[[{(]\\)"
      recase text t t)))
+
+(defun perf-org-native--block ()
+  "Return a random block, most lines of it escaped."
+  (let ((kind (perf-org-native--pick perf-org-native--blocks)))
+    (format "#+begin_%s\n%s#+end_%s\n" kind
+            (mapconcat (lambda (_) (perf-org-native--pick perf-org-native--block-lines))
+                       (make-list (random 4) nil) "")
+            (car (split-string kind)))))
+
+(defun perf-org-native--opener ()
+  "Return what stands right below a headline, rarely after many blank lines."
+  (concat (if (zerop (random 12)) perf-org-native--blank-run "")
+          (perf-org-native--pick perf-org-native--openers)))
 
 (defun perf-org-native--random-document (headings)
   "Return a document of about HEADINGS nested sections of mixed pieces."
   (let ((body (lambda ()
                 (apply #'concat
                        (mapcar #'perf-org-native--recase
-                               (cons (perf-org-native--pick perf-org-native--openers)
-                                     (mapcar (lambda (_) (perf-org-native--pick perf-org-native--chunks))
+                               (cons (perf-org-native--opener)
+                                     (mapcar (lambda (_)
+                                               (if (zerop (random 8)) (perf-org-native--block)
+                                                 (perf-org-native--pick perf-org-native--chunks)))
                                              (make-list (random 6) nil))))))))
     (concat (funcall body)
             (mapconcat (lambda (_)
@@ -95,10 +122,10 @@ Look at a random part of it if NARROW."
         (should-not (perf-org-native--document-difference text (zerop (% i 3))))))))
 
 (ert-deftest perf-org-native-cut-lines-are-lisp ()
-  "A narrowing that cuts a line leaves the parse to Lisp."
-  (dolist (part '((2 . 9) (1 . 2) (1 . 6)))
+  "A narrowing that cuts a line or shows blanks leaves the parse to Lisp."
+  (dolist (part '((2 . 9) (1 . 2) (1 . 6) (12 . 14)))
     (with-temp-buffer
-      (insert "** A b\ntext\n")
+      (insert "** A b\ntext\n \t")
       (org-mode)
       (narrow-to-region (car part) (cdr part))
       (should (eq 'fallback (org-romacs-engine--parse-buffer nil nil nil))))))
