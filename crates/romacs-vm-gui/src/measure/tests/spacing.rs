@@ -71,6 +71,31 @@ fn a_row_grows_by_its_spacing_and_its_cursor_does_not() {
     assert_eq!(heights(&h.paint())[..3], [2 * text; 3]);
 }
 
+/// What Lisp is told of a zoomed buffer's font is what is painted, in the
+/// buffer alone that is zoomed: text sized by it, as a table fitted to
+/// `window-max-chars-per-line`, had the columns of the text unzoomed.
+#[test]
+fn a_zoomed_buffer_says_the_font_it_is_painted_in() {
+    let mut h = windowed();
+    h.eval(r#"(progn (erase-buffer) (insert "mmmmmmmmmmm\nm") (goto-char 11) (set-window-start nil 1))"#);
+    let frame_font = h.eval("(frame-parameter nil 'font)");
+    let mut columns = Vec::new();
+    for zoom in ["1.0", "1.44", "2.0", "0.7"] {
+        h.eval(&format!("(setq-local line-spacing 0.3 face-remapping-alist '((default (:height {zoom}) default)))"));
+        let paint = h.paint();
+        let (x, _, _, height) = paint.cursor.unwrap();
+        let (width, height) = (px::truncate(x / 10.0), px::truncate(height));
+        for (told, painted) in [
+            ("(list (default-font-width) (window-font-width))", format!("({width} {width})")),
+            ("(list (default-font-height) (window-default-font-height) (window-font-height))", format!("({height} {height} {height})")),
+        ] { assert_eq!(h.eval(told), painted, "{zoom}: {told}"); }
+        columns.push(h.eval("(window-max-chars-per-line)").parse::<i64>().unwrap());
+        assert_eq!(h.eval("(with-temp-buffer (face-font 'default))"), frame_font, "{zoom}");
+        assert_eq!(h.eval("(frame-parameter nil 'font)"), frame_font, "{zoom}");
+    }
+    assert!(columns[0] > columns[1] && columns[1] > columns[2] && columns[3] > columns[0], "{columns:?}");
+}
+
 /// Text put in a buffer from the minibuffer, as an agent's reply is, is
 /// measured by the rows of the buffer, not by the mini-window's.
 #[test]

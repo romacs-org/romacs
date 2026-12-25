@@ -175,19 +175,26 @@ pub(super) fn open_entity(cx: &mut Leaf<'_>, entity: &FontEntity, pixels: i64) -
 /// The frame's font's name while the frame is on a display: the default
 /// face's font, the one its ASCII characters draw with.
 pub(crate) fn frame_font(cx: &mut Leaf<'_>) -> Result<Option<String>, Fault> {
-    face_font(cx, "default", ' ')
+    if !cx.has_font_host() { return Ok(None); }
+    let Ok(request) = cx.default_font_request() else { return Ok(None) };
+    request_font(cx, &request, ' ')
 }
 
 /// xfaces.c `Fface_font` on a display: the name of the font the face FACE
-/// draws CH with, as painting resolves it from the face's family and
-/// pixel size. None without a display, or for a face painting cannot
-/// realize.
+/// draws CH with in the current buffer, as painting resolves it from the
+/// face's family and pixel size. None without a display, or for a face
+/// painting cannot realize.
 pub(crate) fn face_font(cx: &mut Leaf<'_>, face: &str, ch: char) -> Result<Option<String>, Fault> {
     if !cx.has_font_host() { return Ok(None); }
-    let Ok(request) = cx.face_font_request(face) else { return Ok(None) };
+    let Ok(request) = cx.buffer_face_font_request(face) else { return Ok(None) };
+    request_font(cx, &request, ch)
+}
+
+/// The name of the font REQUEST draws CH with.
+fn request_font(cx: &mut Leaf<'_>, request: &crate::FaceFont, ch: char) -> Result<Option<String>, Fault> {
     let key = request.key();
     if ch == ' ' && let Some(name) = cx.cached_face_font(&key) { return Ok(Some(name)); }
-    let Some((opened, _)) = cx.with_font_host(|host| host.char_font(&request, ch)).flatten() else { return Ok(None) };
+    let Some((opened, _)) = cx.with_font_host(|host| host.char_font(request, ch)).flatten() else { return Ok(None) };
     // font_build_object's name: the entity's XLFD at the opened size.
     let entity = make_entity(cx, &opened.entity)?;
     let name = unparse_xlfd(cx, entity, opened.pixel_size);

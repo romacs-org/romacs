@@ -117,7 +117,19 @@ impl Leaf<'_> {
     /// FACE's font request (family, pixel size, weight, slant, width), as
     /// painting realizes it.
     pub(crate) fn face_font_request(&self, face: &str) -> std::result::Result<crate::FaceFont, Fault> {
-        let face = self.vm.display_face(face).map_err(Fault::Error)?;
-        Ok(crate::FaceFont { family: face.family, pixel_size: face.pixel_size, weight: face.weight, italic: face.italic, width: face.width })
+        Ok(request_of(self.vm.display_face(face).map_err(Fault::Error)?))
     }
+    /// FACE's font request in the current buffer, whose
+    /// `face-remapping-alist` may zoom it.
+    pub(crate) fn buffer_face_font_request(&mut self, face: &str) -> std::result::Result<crate::FaceFont, Fault> {
+        let window = self.vm.selected_window_value().map_err(Fault::Error)?;
+        match self.vm.remapped_face(window, face).map_err(Fault::Error)? {
+            Some(remapped) => Ok(request_of(remapped)),
+            None => self.face_font_request(face),
+        }
+    }
+}
+
+fn request_of(face: romacs_layout_input::Face) -> crate::FaceFont {
+    crate::FaceFont { family: face.family, pixel_size: face.pixel_size, weight: face.weight, italic: face.italic, width: face.width }
 }
