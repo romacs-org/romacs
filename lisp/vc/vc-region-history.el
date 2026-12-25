@@ -25,6 +25,7 @@
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-commit)
+(require 'vc-request)
 (require 'romacs-quantity)
 
 (declare-function vc-blame-revision "vc-blame" (root revision file &optional line))

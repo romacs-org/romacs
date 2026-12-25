@@ -268,13 +268,22 @@ scratch one a command makes for itself is, and the file's stays whole."
                                   ;; The second answers before its start returns.
                                   (funcall run #'step 'one
                                            (lambda () (funcall run #'step 'two (lambda () (funcall run #'step 'three)))))))))
-      (funcall (chain))
+      (let ((stop (chain)))
+        (funcall stop)
+        ;; Stopped again, it stops nothing more.
+        (funcall stop))
       (should (equal (reverse began) '(one two three)))
       (should (equal stopped '(three)))
       ;; Stopped as a step has ended, before its answer is read: no other starts.
       (funcall next)
       (should (equal (car began) 'three))
-      (should failed))))
+      (should failed)
+      ;; Stopped while a step starts: that step is stopped once it has.
+      (let* ((stop nil) (start nil))
+        (setq stopped nil
+              stop (vc-git--steps #'ignore (lambda (run) (setq start (lambda () (funcall run #'step 'late (lambda () (funcall stop))))))))
+        (funcall start)
+        (should (equal stopped '(late)))))))
 
 (ert-deftest vc-git-that-cannot-start-leaves-no-buffer ()
   (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))

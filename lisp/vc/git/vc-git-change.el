@@ -201,10 +201,12 @@ and gives FAIL an error instead."
     (funcall body (lambda (function &rest args)
                     (if stopped (funcall fail "Stopped")
                       (let* ((step (cl-incf newest)) (this (apply function args)))
-                        (when (= step newest) (setq stop this))))))
+                        (cond ((not stopped) (when (= step newest) (setq stop this)))
+                              ;; Stopped as it started, with nothing to stop yet.
+                              (this (funcall this)))))))
     (lambda ()
       (setq stopped t)
-      (when stop (funcall stop)))))
+      (when stop (funcall (prog1 stop (setq stop nil)))))))
 
 (defun vc-git--change-output (callback parse)
   "A git callback giving CALLBACK its output read by PARSE, or the error."
