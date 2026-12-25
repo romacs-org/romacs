@@ -1,7 +1,7 @@
 //! What a selection leaves glowing from frame to frame: rows of 20 px,
 //! four of them shown at a time out of a longer list. A selected row is laid
-//! out again in its own face, which fills the rest of its line, so it has
-//! another id in each frame and one glyph more.
+//! out again in its own face, which fills the rest of its line, with a bar
+//! before it, so it has another id in each frame and one glyph more.
 use super::*;
 use romacs_display_protocol::display_rows::{Look, PlacedRow, RowExtra, RowGlyph, RowInk};
 use romacs_display_protocol::frame_time::observe_platform_now;
@@ -20,9 +20,10 @@ struct List {
 
 /// A row that reads as character CH, laid out just now, SELECTED or not.
 fn row(ch: u32, selected: bool) -> Arc<DisplayRow> {
-    let glyph = RowGlyph { x: 0.0, y: 0.0, dy: 0.0, width: 8.0, height: HIGH, ascent: 12.0, ch, byte: 0, slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face) };
-    let rest = RowGlyph { x: 8.0, width: 192.0, ch: 0, kind: RowKind::Stretch, ..glyph };
-    let (glyphs, extras) = if selected { (vec![glyph, rest], vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None, ink: false }]) } else { (vec![glyph], vec![]) };
+    let glyph = RowGlyph { x: 8.0, y: 0.0, dy: 0.0, width: 8.0, height: HIGH, ascent: 12.0, ch, byte: 0, slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face) };
+    let mark = RowGlyph { x: 0.0, ch: u32::from(if selected { '\u{258E}' } else { ' ' }), ..glyph };
+    let rest = RowGlyph { x: 16.0, width: 184.0, ch: 0, kind: RowKind::Stretch, ..glyph };
+    let (glyphs, extras) = if selected { (vec![mark, glyph, rest], vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None, ink: false }]) } else { (vec![mark, glyph], vec![]) };
     Arc::new(DisplayRow::new(glyphs, extras).lasting())
 }
 
@@ -36,7 +37,7 @@ impl List {
             let selected = boxes.iter().any(|block| (block.bounds.y - top(at)).abs() < 1.0);
             frame.rows.place(PlacedRow {
                 origin: (0.0, top(at)), window: WINDOW, role: GlyphRowRole::Text, clip: None, ink_clip: None, cell: (8.0, HIGH),
-                palette: Arc::from([FaceId::default(); 3]), row: if selected { row(line.glyphs[0].ch, true) } else { Arc::clone(line) },
+                palette: Arc::from([FaceId::default(); 3]), row: if selected { row(line.glyphs[1].ch, true) } else { Arc::clone(line) },
             });
         }
         frame.blocks = boxes.into();

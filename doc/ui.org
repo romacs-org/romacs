@@ -705,9 +705,10 @@ frame.  The box it was stays on the row it left and fades in 90 ms, from
 about a quarter of its strength: nothing moves, and a held key never shows
 a row late.  Each window has one such glow at most, of the last row that was
 drawn as selected.  It goes with its text as that scrolls, and there is none
-where that text is gone, nor after a theme switch, nor with
-=romacs-animation= off.  On a card with a fill of its own, which says its
-state, the outline alone glows.
+where that text is gone or reads otherwise, nor after a theme switch, nor
+with =romacs-animation= off.  A list may mark its selected row with signs or
+a number in the first eight columns.  On a card with a fill of its own, which
+says its state, the outline alone glows.
 
 =romacs-list= gives every list's row at point such a box, and a picker's
 layer the row its =romacs-layer-selection= parameter names.  Any other view asks

@@ -26,6 +26,8 @@ use super::motion_clock::Motion;
 const START: f32 = 0.28;
 /// How long it lasts, in seconds.
 const LASTS: f32 = 0.09;
+/// The columns a list may mark its selected row in, before what it says.
+const MARKS: f32 = 8.0;
 
 /// A row of text, and where it is.
 #[derive(Clone)]
@@ -211,16 +213,18 @@ fn lines_of(frame: &FrameGlyphBuffer, window: DisplayWindowId) -> Arc<[Line]> {
 
 fn near(a: (f32, f32), b: (f32, f32)) -> bool { (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5 }
 
-/// Whether A and B show the same characters in the same places, in whatever
-/// faces: a selected row's may fill the rest of its line besides.
-fn reads_as(a: &Arc<DisplayRow>, b: &Arc<DisplayRow>) -> bool {
-    Arc::ptr_eq(a, b) || inked(a).eq(inked(b))
-}
+/// Whether A and B read the same, in whatever faces.
+fn reads_as(a: &Arc<DisplayRow>, b: &Arc<DisplayRow>) -> bool { Arc::ptr_eq(a, b) || said(a).eq(said(b)) }
 
-/// The glyphs of ROW but its stretches: what and where each is.
-fn inked(row: &DisplayRow) -> impl Iterator<Item = (RowKind, u32, Option<u32>)> {
-    row.glyphs.iter().filter(|glyph| glyph.kind != RowKind::Stretch)
-        .map(|glyph| (glyph.kind, glyph.x.to_bits(), (glyph.kind == RowKind::Char).then_some(glyph.ch)))
+/// What ROW says and where, but what its being selected may change: the
+/// stretch that fills its line, and the signs and numbers in its first
+/// columns, as a bar or its line's number.
+fn said(row: &DisplayRow) -> impl Iterator<Item = (RowKind, u32, Option<char>)> {
+    row.glyphs.iter().filter_map(|glyph| {
+        let ch = if glyph.kind == RowKind::Char { char::from_u32(glyph.ch) } else { None };
+        let marks = glyph.x < MARKS * glyph.width && ch.is_some_and(|ch| !ch.is_alphabetic());
+        (glyph.kind != RowKind::Stretch && !marks).then_some((glyph.kind, glyph.x.to_bits(), ch))
+    })
 }
 
 /// How far down the text went from the lines OLD to NEW, as every row of
