@@ -381,15 +381,11 @@ any non-plan mode under bypass is reported as `bypass'."
 
 ;;; Session updates
 
-(defun romacs-agent--agy-plan-status (entries marks)
-  "Format ACP plan ENTRIES vector using MARKS alist."
-  (concat "Plan: "
-          (mapconcat (lambda (entry)
-                       (let ((status (and (hash-table-p entry) (gethash "status" entry)))
-                             (content (and (hash-table-p entry) (or (gethash "content" entry) ""))))
-                         (concat (or (alist-get status marks nil nil #'equal) (alist-get 'default marks))
-                                 " " content)))
-                     entries "  ")))
+(defun romacs-agent--agy-tool-steps (raw-name input)
+  "The `steps' event of a call of tool RAW-NAME that ended well with INPUT,
+in a list, or nil when it gave no step list."
+  (and (equal raw-name "update_steps") (hash-table-p input)
+       (romacs-agent-driver-steps (gethash "steps" input) "title")))
 
 (defun romacs-agent--agy-tool-events (context update)
   "Decode ACP `tool_call' or `tool_call_update' UPDATE with CONTEXT."
@@ -408,20 +404,20 @@ any non-plan mode under bypass is reported as `bypass'."
                                             (plist-get state :retired-subagents) raw-name))
                    (input (if (and (not has-input) saved) (cddr saved) parsed-input))
                    (patch (romacs-agent--agy-tool-patch state id raw-name input shown ended))
-                   (plan-entries (and (equal raw-name "update_steps") (not failed)
-                                      (or (not shown) has-input)
-                                      (romacs-agent--agy-update-steps-entries input))))
+                   (steps (and ended (not failed) (romacs-agent--agy-tool-steps raw-name input)))
+                   ;; A step list says all its call does: the call is told
+                   ;; only once it failed or gave none.
+                   (untold (and (not shown) (or steps (and (equal raw-name "update_steps") (not ended))))))
         (append
          (when patch (list (list :type 'handshake :state patch)))
          (unless shown (romacs-agent--agy-close-message state (plist-get context :reply)))
-         (unless shown
+         (unless (or shown untold)
            (let ((sub (and (equal raw-name "invoke_subagent") (romacs-agent--agy-subagent-tool name input))))
              (list (append (list :type 'tool :state 'started :id id :name name :input input)
                            (when sub (list :subagent sub))))))
-         (when (and plan-entries (plist-get context :marks))
-           (list (list :type 'status :text (romacs-agent--agy-plan-status plan-entries (plist-get context :marks)))))
+         steps
          (romacs-agent--agy-subagent-start raw-name id input update shown failed state)
-         (when ended
+         (when (and ended (not untold))
            (list (append (list :type 'tool :state (if failed 'failed 'completed) :id id
                                :output (romacs-agent--agy-output update))
                          (when (or has-input (not shown)) (list :input input)))))
@@ -506,8 +502,7 @@ message with words, as Codex's: `:reply-msg', else an open message (live load)."
                (list (list :type 'mode :permission-mode (romacs-agent--agy-effective-mode mode (plist-get state :bypass))))))
             ("config_option_update" (romacs-agent--agy-config-update state update))
             ("plan"
-             (when-let* ((entries (romacs-agent--value (gethash "entries" update))) ((vectorp entries)))
-               (list (list :type 'status :text (romacs-agent--agy-plan-status entries (plist-get ctx :marks))))))
+             (romacs-agent-driver-steps (gethash "entries" update) "content"))
             ("session_info_update"
              (when-let* ((title (romacs-agent--agy-non-blank (gethash "title" update))))
                (list (list :type 'title :title title))))

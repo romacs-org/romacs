@@ -208,22 +208,6 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
      (content (romacs-agent--agy-content-text content))
      (t ""))))
 
-(defun romacs-agent--agy-update-steps-entries (args)
-  "Convert `update_steps' ARGS into an ACP plan entries vector, or nil."
-  (when-let* ((steps (and (hash-table-p args) (romacs-agent--value (gethash "steps" args))))
-              ((vectorp steps))
-              ((> (length steps) 0)))
-    (let ((entries
-           (cl-loop for step across steps
-                    when (and (hash-table-p step) (stringp (romacs-agent--value (gethash "title" step))))
-                    collect (let ((st (romacs-agent--value (gethash "status" step))))
-                              (romacs-mcp--object
-                               "content" (romacs-agent--value (gethash "title" step))
-                               "status" (cond ((equal st "done") "completed")
-                                              ((stringp st) st)
-                                              (t "pending")))))))
-      (when entries (vconcat entries)))))
-
 (defun romacs-agent--agy-tool-has-input-p (update)
   "Whether ACP tool_call/tool_call_update UPDATE carries input arguments."
   (or (hash-table-p (gethash "args" update))
