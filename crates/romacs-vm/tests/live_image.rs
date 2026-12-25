@@ -10,11 +10,14 @@
 //! without a wait (`isolate_take_live_image`).
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use romacs_vm::Vm;
 use romacs_vm::world::arena::{self, Arena};
 use romacs_vm::world::save::{Stepped, Written};
 use serde_json::{Value as Json, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -246,11 +249,8 @@ fn act_in_role() -> bool {
     true
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!("romacs-live-image-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).unwrap();
-    scratch
+fn scratch(name: &str) -> tempfile::TempDir {
+    disk_tempdir(&format!("live-image-{name}-"))
 }
 
 #[test]
@@ -258,7 +258,8 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     if act_in_role() {
         return;
     }
-    let dir = scratch("session");
+    let temp = scratch("session");
+    let dir = temp.path().to_path_buf();
     let mut vm = session(&dir);
     assert_eq!(eval(&mut vm, "(progn (set-time-zone-rule 19800) (car (current-time-zone 0)))"), "19800");
     ask(&mut vm);
@@ -338,7 +339,6 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     crowded();
     #[cfg(target_os = "linux")]
     after_a_zygote(&dir);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A database and a result set the session has not used since it made them

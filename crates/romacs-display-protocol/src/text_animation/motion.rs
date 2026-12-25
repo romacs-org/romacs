@@ -172,15 +172,15 @@ pub struct MotionOverlay {
     pub kind: TextAnimationKind,
     pub rect: Rect,
     pub clip: Option<Rect>,
-    /// The height of the row the block is laid out on, for a kind drawn
-    /// along its first row.
-    pub row_height: f32,
+    /// How far down its first row a line struck through the text there is,
+    /// for a kind drawn along that row.
+    pub strike: f32,
     pub moved: f64,
     pub still: bool,
 }
 
 /// Where a frame lays a block: its rectangle, the clip of its anchor's
-/// glyph and its first row's height.
+/// glyph and how far down its first row a line struck through it is.
 pub type Block = (Rect, Option<Rect>, f32);
 
 /// A character or stretch as a window's text row lays it.
@@ -192,26 +192,28 @@ struct Laid {
     /// The byte of the character it shows.
     byte: Option<u32>,
     stretch: bool,
+    face: FaceId,
+    ascent: f32,
 }
 
 /// What GLYPH lays in WINDOW's text; None for any other glyph.
 fn laid(glyph: &FrameGlyph, window: u64) -> Option<Laid> {
-    let (FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, .. }
-        | FrameGlyph::Stretch { slot_id, row_role, x, y, width, clip_rect, .. }) = glyph else { return None };
+    let (FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, face_id, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, face_id, .. }
+        | FrameGlyph::Stretch { slot_id, row_role, x, y, width, clip_rect, face_id, .. }) = glyph else { return None };
     if !row_role.is_text_row() || slot_id.window_id.get().cast_unsigned() != window { return None; }
-    let byte = match glyph {
-        FrameGlyph::Char { byte, .. } | FrameGlyph::Shaped { byte, .. } => *byte,
-        _ => None,
+    let (byte, ascent) = match glyph {
+        FrameGlyph::Char { byte, ascent, .. } | FrameGlyph::Shaped { byte, ascent, .. } => (*byte, *ascent),
+        _ => (None, 0.0),
     };
-    Some(Laid { x: *x, y: *y, width: *width, clip: *clip_rect, byte, stretch: matches!(glyph, FrameGlyph::Stretch { .. }) })
+    Some(Laid { x: *x, y: *y, width: *width, clip: *clip_rect, byte, stretch: matches!(glyph, FrameGlyph::Stretch { .. }), face: *face_id, ascent })
 }
 
 impl TextAnimation {
     /// Its block in FRAME, placed where its anchor's character is laid
     /// (`row_byte` on the row its RISE names), as wide as its columns are
     /// laid out in its own window (`Self::laid_width`), with the clip of
-    /// that character's glyph and its row's height; None where FRAME does
-    /// not show it. Of FRAME's placed rows it reads its own alone.
+    /// that character's glyph and how far down its row a line struck through
+    /// it is; None where FRAME does not show it. Of FRAME's placed rows it reads its own alone.
     #[must_use]
     pub fn anchored_block(&self, frame: &FrameGlyphBuffer) -> Option<Block> {
         let (top, height) = self.rise?;
@@ -223,7 +225,10 @@ impl TextAnimation {
             .flat_map(FrameRow::glyph_refs).filter_map(|glyph| laid(&glyph, self.window)).collect();
         let anchor = row.iter().find(|glyph| glyph.byte == Some(byte) && glyph.y > top - 0.5 && glyph.y < top + height.max(1.0))?;
         let rect = Rect::new(anchor.x, top, self.laid_width(&row, anchor), height * px::of(self.rows.max(1)));
-        Some((rect, anchor.clip, height))
+        // As the renderer strikes a stretch through: a third of its font's
+        // ascent over the baseline.
+        let ascent = frame.faces.get(&anchor.face).map_or(anchor.ascent, |face| px::signed(i64::from(face.font_ascent)));
+        Some((rect, anchor.clip, anchor.y - top + ascent * 2.0 / 3.0))
     }
 
     /// The width its COLS columns take in ROW, its window's glyphs there,
@@ -251,8 +256,8 @@ impl TextAnimation {
     /// Its overlay in the block a frame lays it in (`Self::anchored_block`)
     /// after MOVED seconds, still where STILL, for an overlaid kind.
     #[must_use]
-    pub fn overlay(&self, (rect, clip, row_height): Block, moved: f64, still: bool) -> MotionOverlay {
-        MotionOverlay { kind: self.kind.clone(), rect, clip, row_height, moved, still }
+    pub fn overlay(&self, (rect, clip, strike): Block, moved: f64, still: bool) -> MotionOverlay {
+        MotionOverlay { kind: self.kind.clone(), rect, clip, strike, moved, still }
     }
 }
 

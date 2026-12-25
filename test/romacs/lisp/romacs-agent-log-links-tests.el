@@ -27,7 +27,7 @@
              romacs-agent-log--end (point-min-marker)
              romacs-agent-log--input (point-min-marker))
        (set-marker-insertion-type romacs-agent-log--end t)
-       (cl-letf (((symbol-function 'romacs-agent-log-tables--window-width) (lambda () width)))
+       (cl-letf (((symbol-function 'romacs-agent-log-fit--window-width) (lambda () width)))
          (save-window-excursion
            (set-window-buffer (selected-window) (current-buffer))
            (cl-flet* ((draw (&rest event) (romacs-agent-log-draw session event))
@@ -117,8 +117,8 @@
       (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
         ;; Exact match beats substring ([a] must open two.example, not one.example).
         (goto-char (point-min))
-        (search-forward "\n  a ")
-        (goto-char (+ (match-beginning 0) 3))
+        (search-forward "\na ")
+        (goto-char (+ (match-beginning 0) 1))
         (romacs-agent-log-open)
         (should (equal opened "https://two.example"))
         ;; Repeated identical labels match by occurrence index.
@@ -223,7 +223,7 @@
 (ert-deftest romacs-agent-log-links-wrapped-adjacent-and-cached-table-links ()
   ;; S1: wrapped cell link vs adjacent cell with suffix label, adjacent links
   ;; in one cell, and O(1) Eldoc without reparsing the table.
-  (romacs-agent-log-links-tests--with 24
+  (romacs-agent-log-links-tests--with 20
     (reply (concat "| A | B |\n|---|---|\n"
                    "| [one two shared](https://long.example) | [shared](https://short.example) |\n"
                    "| [a](https://a.example)[b](https://b.example) | x |\n"))
@@ -242,8 +242,8 @@
         (should (equal opened "https://long.example"))
         ;; Adjacent links [a](...)[b](...) remain distinct.
         (goto-char (point-min))
-        (search-forward "\n  ab ")
-        (goto-char (+ (match-beginning 0) 3))
+        (search-forward "\nab ")
+        (goto-char (+ (match-beginning 0) 1))
         (romacs-agent-log-open)
         (should (equal opened "https://a.example"))
         (forward-char 1)
@@ -391,19 +391,18 @@
         (backward-char 1)
         (romacs-agent-log-open)
         (should (equal opened "https://real.test")))))
-  ;; S2 R2: incoming preview resolves reference defined beyond 4096-char cutoff.
+  ;; A preview's reference defined past it opens nothing: what defines it may
+  ;; be an example's.  The whole message, which the picker reads, can tell.
   (romacs-agent-log-links-tests--with 80
-    (let ((big (concat "See [guide][r].\n\n" (make-string 4200 ?a) "\n\n[r]: https://right.example\n")))
-      (draw :type 'arrival :from "Peer" :state "message" :text big :full big)
+    (let ((big (concat "See [guide][r].\n\n" (make-string 4200 ?a) "\n\n```\n[r]: https://wrong.example\n```\n\n[r]: https://right.example\n")))
+      (draw :type 'arrival :from "Peer" :state "message" :text big)
       (goto-char (point-min))
-      (should-not (search-forward "[guide][r]" nil t))
-      (goto-char (point-min))
-      (search-forward "guide")
+      (search-forward "[guide")
       (backward-char 1)
-      (let (opened)
-        (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
-          (romacs-agent-log-open)
-          (should (equal opened "https://right.example"))))))
+      (should-not (romacs-agent-log-links-at (point)))
+      (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (ert-fail (list "opened" url)))))
+        (ignore-errors (romacs-agent-log-open)))
+      (should (equal (romacs-agent-log-links--collect-span (point-min) romacs-agent-log--end) '(("guide" . "https://right.example"))))))
   ;; S6 R2: narrowed picker on a link-free second reply does not offer reply 1's link.
   (romacs-agent-log-links-tests--with 80
     (reply "First [one](https://one.example).\n")

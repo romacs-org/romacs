@@ -205,8 +205,8 @@
                     (min 7.0 (* 0.85 (romacs-color-contrast (plist-get colours :fg) bg)))))))))
 
 (ert-deftest romacs-ui-tests-card-note-reads-on-every-surface ()
-  "What is written small on a card reads there, whatever its tint, and
-never stands out over the card's own text."
+  "What is written small on a card reads there, whatever its tint, as a
+key does, and never stands out over the card's own text."
   (dolist (palette romacs-ui-tests--themes)
     (let* ((specs (romacs-ui-faces-derive (cdr palette)))
            (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground))
@@ -214,7 +214,11 @@ never stands out over the card's own text."
                         when (string-prefix-p "romacs-ui-surface" (symbol-name face))
                         collect (cons (romacs-color-contrast (plist-get (cdr palette) :fg) (plist-get look :background))
                                       (romacs-color-contrast note (plist-get look :background)))))
-           (least (min 4.5 (* 0.85 (apply #'min (mapcar #'car on))))))
+           (least (min 4.5 (* 0.85 (apply #'min (mapcar #'car on)))))
+           (key (plist-get (cdr (assq 'romacs-ui-card-key specs)) :foreground)))
+      (cl-loop for (face . look) in specs
+               when (string-prefix-p "romacs-ui-surface" (symbol-name face))
+               do (should (>= (+ 0.01 (romacs-color-contrast key (plist-get look :background))) 4.5)))
       (pcase-dolist (`(,text . ,small) on)
         (should (>= (+ 0.01 small) least))
         (should (< small text))))))

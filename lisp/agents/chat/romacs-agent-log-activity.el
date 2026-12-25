@@ -25,17 +25,7 @@
 (require 'romacs-working)
 (require 'romacs-list-select)
 (require 'romacs-ui-card)
-
-(defface romacs-agent-log-subagent '((t :inherit font-lock-keyword-face :weight bold))
-  "The name and animation of a running harness subagent in chat.
-Its colour is derived from the theme (`romacs-working-colour').")
-
-(defun romacs-agent-log-activity--derive ()
-  "Make the subagent face's colour one that is not nearly the theme's error."
-  (romacs-faces-derive 'romacs-agent-log-subagent
-                       (list :weight 'bold :foreground (romacs-working-colour 'font-lock-keyword-face))))
-(add-hook 'romacs-chrome-faces-functions #'romacs-agent-log-activity--derive)
-(romacs-agent-log-activity--derive)
+(require 'romacs-quantity)
 
 (defface romacs-agent-log-delegated-work '((t :inherit font-lock-type-face))
   "The animation of a thread delegated by Romacs.")
@@ -67,17 +57,12 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
   "The `cursor-type' to have again off a thread's row, in a list, or nil.")
 (defvar-local romacs-agent-log-activity--card nil
   "How many columns wide the threads' card is.")
-(defvar-local romacs-agent-log-activity--columns nil
-  "The columns the states and models on that card have.")
 (defvar-local romacs-agent-log-activity--format nil
-  "Width, the card's, truncation style, the key bindings used in job hover
+  "The card's width, truncation style, the key bindings used in job hover
 text, and when the round began.")
 
 (defvar romacs-agent-log-activity--buffers (make-hash-table :test #'eq)
   "Live buffers currently displaying an activity view.")
-
-(defconst romacs-agent-log-activity--cols 4
-  "How many columns a native subagent's thread fills.")
 
 (defun romacs-agent-log-activity--running-p (row)
   "Whether session worker ROW belongs in the live subagent view."
@@ -122,11 +107,6 @@ background: no subagent, no thread, shown (not :hidden), running."
   "Whether TEXT, a worker's, starts with the mark of one at work."
   (get-text-property 0 'romacs-agent-worker text))
 
-(defun romacs-agent-log-activity--lead (row width)
-  "What comes before the title of ROW, no thread, when WIDTH has room for it."
-  (when (> width (+ romacs-agent-log-activity--cols 8))
-    (concat (romacs-agent-log-activity--mark row romacs-agent-log-activity--cols 'romacs-agent-log-subagent) "⠀⠀")))
-
 (defun romacs-agent-log-activity--note (text face)
   "TEXT in FACE over the note's, after the dot that parts it from what it follows."
   (let ((note (copy-sequence text)))
@@ -154,14 +134,23 @@ MODEL comes last, and only where all of it fits in what these leave."
                         'help-echo (string-join (delq nil (list title activity model)) " · ")
                         'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
-(defun romacs-agent-log-activity--subagent-line (row width &optional default)
-  "Draw the native subagent ROW within WIDTH columns, titled DEFAULT
-\(\"Subagent\") when it has no title."
-  (concat (romacs-agent-log-activity--line (or (plist-get row :title) default "Subagent")
-                                  (or (plist-get row :activity-row) (plist-get row :activity) "Working")
-                                  (romacs-agent-log-activity--lead row width)
-                                  width 'romacs-agent-log-subagent)
-          "\n"))
+(defconst romacs-agent-log-activity--doing-columns 15
+  "The columns a harness worker's title leaves for what it does, which
+changes all the time.")
+
+(defun romacs-agent-log-activity--worker-line (row)
+  "Draw harness worker ROW on its group's card: its mark, its title, and
+what it does at the right edge."
+  (let* ((group (romacs-agent-log-activity--group row)) (quiet (romacs-agent-log-activity--silent-p row))
+         (title (or (plist-get row :title) (cadr (assq group romacs-agent-log-activity--kinds))))
+         (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet "Quiet" "Working"))))
+    (propertize (romacs-ui-card
+                 nil :id group
+                 :head (romacs-agent-log-threads-row
+                        (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note) title
+                        (romacs-agent-log-threads-doing doing quiet)
+                        romacs-agent-log-activity--doing-columns romacs-agent-log-activity--card))
+                'help-echo (concat title " · " (or (plist-get row :activity) "Working")))))
 
 (defun romacs-agent-log-activity--slot (row)
   "Draw the state of thread ROW, with a fixed gap before the icon."
@@ -206,12 +195,15 @@ MODEL comes last, and only where all of it fits in what these leave."
                            line))
     (propertize line 'romacs-agent-log-delegated-thread id)))
 
-(defun romacs-agent-log-activity--heading (title count width)
-  "Draw TITLE and COUNT within WIDTH when COUNT is positive."
-  (when (> count 0)
-    (concat (propertize (truncate-string-to-width (format "%s (%d)" title count) (max 1 (1- width)))
-                        'face 'romacs-agent-log-note)
-            "\n")))
+(defconst romacs-agent-log-activity--kinds
+  '((Subagents "Subagent" "subagent") (Commands "Command" "command"))
+  "The harness's own workers, each on a card of its own: (GROUP TITLE ONE),
+the TITLE of one without any and what ONE is called where they are counted.")
+
+(defun romacs-agent-log-activity--head (group rows)
+  "The first line of GROUP's card, for ROWS."
+  (romacs-ui-card nil :id group :airy t
+                  :head (romacs-ui-card-head (romacs-counted (length rows) (nth 2 (assq group romacs-agent-log-activity--kinds))))))
 
 (defvar-keymap romacs-agent-log-round-map
   :doc "Keys on a line that counts threads: the menu's, which offers them."
@@ -225,9 +217,7 @@ MODEL comes last, and only where all of it fits in what these leave."
   "The line of the threads' card for ROW."
   (let* ((mark (and (eq (romacs-agent-log-threads-key row) 'working)
                     (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note)))
-         (line (romacs-agent-log-threads-line
-                row mark
-                romacs-agent-log-activity--columns romacs-agent-log-activity--card))
+         (line (romacs-agent-log-threads-line row mark romacs-agent-log-activity--card))
          (unit (plist-get row :unit)))
     (when unit
       (add-text-properties 0 (length line) (list 'romacs-agent-log-job-unit unit) line))
@@ -342,6 +332,9 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log--separator-field (text)
   "TEXT as read-only chrome, including its boundary with the composer."
+  (when romacs-agent-log--chrome-face
+    (setq text (copy-sequence text))
+    (add-face-text-property 0 (length text) romacs-agent-log--chrome-face t text))
   (propertize (romacs-agent-log--sealed text) 'field 'romacs-agent-log-separator))
 
 (defun romacs-agent-log-activity--close ()
@@ -359,10 +352,9 @@ Dead or stale entries are pruned."
   "The key for ROW, distinguishing a delegated session from a tool."
   (or (plist-get row :tool) (cons 'session (romacs-agent-log-threads-id row))))
 
-(defun romacs-agent-log-activity--line-text (row width)
-  "Draw one visible ROW including its newline, a worker of the harness at WIDTH."
-  (if (plist-get row :tool)
-      (romacs-agent-log-activity--subagent-line row width (unless (plist-get row :subagent) "Command"))
+(defun romacs-agent-log-activity--line-text (row)
+  "Draw one visible ROW including its newline."
+  (if (plist-get row :tool) (romacs-agent-log-activity--worker-line row)
     (romacs-agent-log-activity--thread-line row)))
 
 (defun romacs-agent-log-activity--replace (ewoc node text row)
@@ -431,40 +423,33 @@ Dead or stale entries are pruned."
   (and (eq (romacs-agent-log-activity--group old) (romacs-agent-log-activity--group row))
        (equal (plist-get old :started) (plist-get row :started))))
 
-(defun romacs-agent-log-activity--title (title rows width)
-  "Sealed TITLE with the count of ROWS at WIDTH."
-  (romacs-agent-log--separator-field
-   (romacs-agent-log-activity--heading (symbol-name title) (length rows) width)))
+(defun romacs-agent-log-activity--title (title rows)
+  "Sealed first line of TITLE's card, for ROWS."
+  (romacs-agent-log--separator-field (romacs-agent-log-activity--head title rows)))
 
 ;;; What it says, as entries: (KEY TEXT ROW) each
 
-(defun romacs-agent-log-activity--row-entry (row width)
-  "The entry of ROW at WIDTH."
+(defun romacs-agent-log-activity--row-entry (row)
+  "The entry of ROW."
   (list (romacs-agent-log-activity--id row)
-        (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width)) row))
-
-(defun romacs-agent-log-activity--card-columns (threads)
-  "The columns of the rows THREADS show, on their card as wide as it is."
-  (romacs-agent-log-threads-columns (romacs-agent-log-threads-shown threads) romacs-agent-log-activity--card
-                                    (romacs-agent-log-threads-over-p threads)))
+        (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row)) row))
 
 (defun romacs-agent-log-activity--thread-entries (threads)
   "What THREADS say on their card, if there are any."
   (when (> (romacs-agent-log-threads-total threads) 0)
-    (setq romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads))
     (let ((more (romacs-agent-log-threads-more threads romacs-agent-log-activity--card)))
       `((Threads ,(romacs-agent-log--separator-field
                    (romacs-agent-log-activity--counted (romacs-agent-log-threads-head threads))))
-        ,@(mapcar (lambda (row) (romacs-agent-log-activity--row-entry row nil)) (romacs-agent-log-threads-shown threads))
+        ,@(mapcar #'romacs-agent-log-activity--row-entry (romacs-agent-log-threads-shown threads))
         ,@(when more
             (list (list 'more (romacs-agent-log--separator-field (romacs-agent-log-activity--counted more)))))))))
 
-(defun romacs-agent-log-activity--group-entries (groups width)
-  "What GROUPS say at WIDTH."
+(defun romacs-agent-log-activity--group-entries (groups)
+  "What GROUPS say."
   (cl-loop for (title . rows) in groups
            when rows
-           collect (list title (romacs-agent-log-activity--title title rows width))
-           and append (mapcar (lambda (row) (romacs-agent-log-activity--row-entry row width)) rows)))
+           collect (list title (romacs-agent-log-activity--title title rows))
+           and append (mapcar #'romacs-agent-log-activity--row-entry rows)))
 
 (defun romacs-agent-log-activity--of-threads-p (key)
   "Whether the node of KEY is one the threads fill."
@@ -472,7 +457,7 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--reconcile (entries mine at)
   "Have the first nodes, those whose key MINE holds for, say ENTRIES.
-The view opens at AT for its first entry and closes with its last."
+The view opens at AT for its first entry."
   (when (and entries (not romacs-agent-log-activity--view)) (romacs-agent-log-activity--open at))
   (when-let* ((ewoc (car romacs-agent-log-activity--view)))
     (let ((keep (make-hash-table :test #'equal)) (node (ewoc-nth ewoc 0)))
@@ -484,55 +469,62 @@ The view opens at AT for its first entry and closes with its last."
           (setq node next)))
       (setq node (ewoc-nth ewoc 0))
       (pcase-dolist (`(,key ,text ,row) entries)
-        (setq node (romacs-agent-log-activity--put ewoc node key text row))))
-    (when (zerop (hash-table-count romacs-agent-log-activity--nodes)) (romacs-agent-log-activity--close))))
+        (setq node (romacs-agent-log-activity--put ewoc node key text row))))))
 
 (defun romacs-agent-log-activity--part ()
-  "Have one blank line between the threads' card and the lines under it."
+  "Have one blank line between each two cards, and close the view when it
+has none."
   (when-let* ((ewoc (car romacs-agent-log-activity--view)))
-    (cl-flet ((node (key) (gethash key romacs-agent-log-activity--nodes)))
-      (let ((gap (node 'gap)) (below (or (node 'Subagents) (node 'Commands))))
-        (if (and below (node 'Threads))
-            (unless gap (romacs-agent-log-activity--put ewoc below 'gap (romacs-agent-log--separator-field "\n")))
-          (when gap (romacs-agent-log-activity--remove ewoc gap)))))))
+    (let ((above nil))
+      (dolist (title '(Threads Subagents Commands))
+        (let* ((key (cons 'gap title)) (gap (gethash key romacs-agent-log-activity--nodes))
+               (node (gethash title romacs-agent-log-activity--nodes)))
+          (if (and node above)
+              (unless gap (romacs-agent-log-activity--put ewoc node key (romacs-agent-log--separator-field "\n")))
+            (when gap (romacs-agent-log-activity--remove ewoc gap)))
+          (when node (setq above t)))))
+    (when (zerop (hash-table-count romacs-agent-log-activity--nodes)) (romacs-agent-log-activity--close))))
 
-(defun romacs-agent-log-activity--sync (rows since width at)
-  "Read ROWS afresh, the round begun SINCE, and say them at WIDTH from AT."
+(defun romacs-agent-log-activity--sync (rows since at)
+  "Read ROWS afresh, the round begun SINCE, and say them from AT."
   (let ((threads (romacs-agent-log-threads-of rows since)) (groups (romacs-agent-log-activity--groups rows)))
     (setq romacs-agent-log-activity--threads threads romacs-agent-log-activity--groups groups)
     (romacs-agent-log-activity--reconcile
      (append (romacs-agent-log-activity--thread-entries threads)
-             (romacs-agent-log-activity--group-entries groups width))
+             (romacs-agent-log-activity--group-entries groups))
      #'always at)))
 
 (defun romacs-agent-log-activity--after (title)
-  "The first node of the next visible group after TITLE."
+  "The first node after TITLE's group: the next one's, or the blank line over it."
   (let ((tail (memq (assq title romacs-agent-log-activity--groups) romacs-agent-log-activity--groups)))
-    (seq-some (lambda (group) (gethash (car group) romacs-agent-log-activity--nodes)) (cdr tail))))
+    (seq-some (lambda (group)
+                (or (gethash (cons 'gap (car group)) romacs-agent-log-activity--nodes)
+                    (gethash (car group) romacs-agent-log-activity--nodes)))
+              (cdr tail))))
 
-(defun romacs-agent-log-activity--count (ewoc group width)
-  "Update just GROUP's heading in EWOC, at WIDTH."
+(defun romacs-agent-log-activity--count (ewoc group)
+  "Update just the first line of GROUP's card in EWOC."
   (let* ((title (car group)) (rows (cdr group))
          (node (gethash title romacs-agent-log-activity--nodes)))
     (if rows
         (romacs-agent-log-activity--put ewoc (or node (romacs-agent-log-activity--after title))
-                                        title (romacs-agent-log-activity--title title rows width))
+                                        title (romacs-agent-log-activity--title title rows))
       (when node (romacs-agent-log-activity--remove ewoc node)))))
 
-(defun romacs-agent-log-activity--place (ewoc node from to rest at row width)
-  "Put harness worker ROW, whose NODE was in group FROM, in EWOC at WIDTH.
+(defun romacs-agent-log-activity--place (ewoc node from to rest at row)
+  "Put harness worker ROW, whose NODE was in group FROM, in EWOC.
 It is the ATth of group TO, before what is there among REST, the others."
   (let* ((next (nth at rest)) (title (car to))
          (before (if next (gethash (romacs-agent-log-activity--id next) romacs-agent-log-activity--nodes)
                    (romacs-agent-log-activity--after title))))
     (setcdr to (append (take at rest) (list row) (nthcdr at rest)))
-    (unless (eq from to) (romacs-agent-log-activity--count ewoc to width))
-    (pcase-let ((`(,key ,text ,row) (romacs-agent-log-activity--row-entry row width)))
+    (unless (eq from to) (romacs-agent-log-activity--count ewoc to))
+    (pcase-let ((`(,key ,text ,row) (romacs-agent-log-activity--row-entry row)))
       (romacs-agent-log-activity--put
        ewoc (if (and node (eq from to) (eq before (ewoc-next ewoc node))) node before) key text row))))
 
-(defun romacs-agent-log-activity--move (node row width at)
-  "Place harness worker ROW at WIDTH, keeping NODE if its neighbours fit.
+(defun romacs-agent-log-activity--move (node row at)
+  "Place harness worker ROW, keeping NODE if its neighbours fit.
 The view opens at AT.  Nil when only a full read tells its place."
   (let* ((old (and node (nth 2 (ewoc-data node))))
          (from (assq (romacs-agent-log-activity--group old) romacs-agent-log-activity--groups))
@@ -546,16 +538,15 @@ The view opens at AT.  Nil when only a full read tells its place."
           (unless to (romacs-agent-log-activity--remove ewoc node))
           (unless (eq from to)
             (setcdr from (remq old (cdr from)))
-            (romacs-agent-log-activity--count ewoc from width)))
-        (when to (romacs-agent-log-activity--place ewoc node from to rest place row width))
-        (when (zerop (hash-table-count romacs-agent-log-activity--nodes)) (romacs-agent-log-activity--close)))
+            (romacs-agent-log-activity--count ewoc from)))
+        (when to (romacs-agent-log-activity--place ewoc node from to rest place row)))
       t)))
 
-(defun romacs-agent-log-activity--redraw (node row width)
-  "Have NODE say ROW at WIDTH."
+(defun romacs-agent-log-activity--redraw (node row)
+  "Have NODE say ROW."
   (romacs-agent-log-activity--replace
    (car romacs-agent-log-activity--view) node
-   (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width)) row))
+   (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row)) row))
 
 (defun romacs-agent-log-activity--node (change)
   "The node of the worker of CHANGE, or nil."
@@ -573,29 +564,28 @@ What a thread does draws its own line alone.  The view opens at AT."
           ('moved (setq moved t) (when node (romacs-agent-log-activity--remove ewoc node)))
           ('counted (setq moved t))
           (_ (when node (push (cons node row) drawn))))))
-    (if (or moved
-            (and drawn (not (equal romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads)))))
+    (if moved
         (romacs-agent-log-activity--reconcile
          (romacs-agent-log-activity--thread-entries threads) #'romacs-agent-log-activity--of-threads-p at)
-      (pcase-dolist (`(,node . ,row) drawn) (romacs-agent-log-activity--redraw node row nil)))))
+      (pcase-dolist (`(,node . ,row) drawn) (romacs-agent-log-activity--redraw node row)))))
 
-(defun romacs-agent-log-activity--update-worker (change width at)
-  "Apply CHANGE to a worker of the harness at WIDTH, looking up only its own
-node on progress.  The view opens at AT.  Nil when only a full read will do."
+(defun romacs-agent-log-activity--update-worker (change at)
+  "Apply CHANGE to a worker of the harness, looking up only its own node on
+progress.  The view opens at AT.  Nil when only a full read will do."
   (let ((node (romacs-agent-log-activity--node change)))
     (pcase-let ((`(,old . ,row) change))
       (if (not (romacs-agent-log-activity--same-position old row))
-          (romacs-agent-log-activity--move node row width at)
-        (when node (romacs-agent-log-activity--redraw node row width))
+          (romacs-agent-log-activity--move node row at)
+        (when node (romacs-agent-log-activity--redraw node row))
         t))))
 
-(defun romacs-agent-log-activity--update (changes width at)
-  "Apply CHANGES at WIDTH.  The view opens at AT.
+(defun romacs-agent-log-activity--update (changes at)
+  "Apply CHANGES.  The view opens at AT.
 Nil when only a full read will do."
   (let ((threads nil))
     (when (cl-loop for change in changes
                    always (if (romacs-agent-log-threads-id (or (cdr change) (car change))) (push change threads)
-                            (romacs-agent-log-activity--update-worker change width at)))
+                            (romacs-agent-log-activity--update-worker change at)))
       (when threads (romacs-agent-log-activity--update-threads (nreverse threads) at))
       t)))
 
@@ -666,15 +656,15 @@ buffer, or WIDTH while none does."
   (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
          (since (romacs-agent-round-at session))
          (card (romacs-agent-log-activity--card-width width))
-         (style (list width card truncate-string-ellipsis (romacs--keymap-generation) since))
+         (style (list card truncate-string-ellipsis (romacs--keymap-generation) since))
          (same (equal style romacs-agent-log-activity--format))
          (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--version))))
     (unless (and same (eql version romacs-agent-log-activity--version))
       (let ((saved (romacs-agent-log-activity--anchors)))
         (setq romacs-agent-log-activity--card card)
         (save-excursion
-          (unless (and changes (romacs-agent-log-activity--update changes width at))
-            (romacs-agent-log-activity--sync (romacs-agent-crew-all crew) since width at))
+          (unless (and changes (romacs-agent-log-activity--update changes at))
+            (romacs-agent-log-activity--sync (romacs-agent-crew-all crew) since at))
           (romacs-agent-log-activity--part))
         (when saved (romacs-agent-log-activity--restore saved)))
       (romacs-agent-log-activity--show-cursor)
@@ -699,7 +689,7 @@ Whether any is at work, so that this is to be asked again."
       (let ((saved (romacs-agent-log-activity--anchors)))
         (save-excursion
           (dolist (node stale)
-            (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)) (car romacs-agent-log-activity--format))))
+            (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)))))
         (when saved (romacs-agent-log-activity--restore saved))))
     working))
 

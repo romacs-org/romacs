@@ -45,8 +45,8 @@ impl Vm {
     /// untraced, it reads those changed since the restore; every other
     /// starts reached in the code marks, as an old one does to a minor, and of
     /// its lowered code only the functions it entered are read: the values
-    /// there are its own, the image's. A process that restored
-    /// none, as a builder, has nothing to read.
+    /// there are the image's own, primitives, or symbols never reclaimed. A
+    /// process that restored none, as a builder, has nothing to read.
     pub(crate) fn image_roots(&mut self, pending: &mut Vec<Value>, code: &mut Vec<usize>, code_marks: &mut [AtomicBool]) {
         if self.world_image.entries == [0; 4] {
             return;
@@ -63,10 +63,13 @@ impl Vm {
             *code_marks[id].get_mut() = true;
         }
         // Their call sites, in every program the collection retires code in.
-        let code_marks = &*code_marks;
-        let marked = |id: usize| code_marks[id].load(Ordering::Relaxed);
-        for program in self.programs() {
-            program.entered(marked, |callee| if !marked(callee) { code.push(callee); });
+        // While an engine runs every live function is a root (`code_pins`).
+        if self.mutator.stack.at_rest() {
+            let code_marks = &*code_marks;
+            let marked = |id: usize| code_marks[id].load(Ordering::Relaxed);
+            for program in self.programs() {
+                program.entered(marked, |callee| if !marked(callee) { code.push(callee); });
+            }
         }
         code.extend_from_slice(self.functions.image_touched());
     }

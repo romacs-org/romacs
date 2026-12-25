@@ -46,7 +46,7 @@ Checks and runners for branches and builds.
 
 ## Decisions
 - `make quick` omits dependent crates but checks VM source rules and
-  Rust readers of bootstrap Lisp. A standalone tool
+  the Rust tests of bootstrap and startup Lisp. A standalone tool
   in `PYTHON_ONLY` reaches its Python suite in the small gate and dev-check.
 - `tools/dev-check` runs selected tests except `SLOW_RULES`. For everything it runs
   structural and non-incremental tests and exits 2 pending a full gate. On clean HEAD

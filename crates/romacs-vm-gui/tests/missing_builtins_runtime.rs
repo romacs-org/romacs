@@ -1,8 +1,11 @@
 //! GNU DEFUNs whose Romacs definitions need the whole runtime (Lisp ones
 //! among them) or read what it loads, in `romacs-vm-gui -Q --batch' against
 //! pinned GNU's `emacs -Q --batch': one form a line, each printed.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+use fast_tempdir::fast_tempdir;
 use std::process::Command;
 
 /// `suspend-emacs` stops the process group, between its two hooks, as
@@ -11,8 +14,8 @@ use std::process::Command;
 #[test]
 fn suspend_emacs_stops_between_its_hooks() {
     use std::os::unix::process::CommandExt;
-    let dir = std::env::temp_dir().join(format!("romacs-suspend-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = fast_tempdir("suspend-");
+    let dir = temp.path().to_path_buf();
     let form = "(progn (add-hook 'suspend-hook (lambda () (princ \"before\\n\")))
                        (add-hook 'suspend-resume-hook (lambda () (princ \"after\\n\")))
                        (prin1 (suspend-emacs)))";

@@ -6,10 +6,13 @@
 //! gives its builder's.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 #[path = "support/compiled_uses.rs"]
 mod compiled_uses;
+use disk_tempdir::disk_tempdir;
 use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
@@ -68,8 +71,8 @@ fn artifacts(root: &Path) -> std::collections::BTreeMap<std::path::PathBuf, std:
 
 #[test]
 fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-store-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-store-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     compiled_store::seed(&root.join("store"));
     let lib = |name: &str, text: &str| {
@@ -110,7 +113,6 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let warm = artifacts(&root);
     assert_eq!(session(&root, "f", &[("PATH", path), world]), expected(2, path));
     assert_eq!(compiled(&warm), 0, "the PATH a compile read holds again");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Prints a session's compiled-Lisp store placement and whether its boot took from that store.
@@ -123,8 +125,8 @@ const PLACED: &str = "(let* ((stats (romacs-compiled-lisp-stats)) (placed (equal
 /// and its boot takes what a seeded store holds.
 #[test]
 fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-placed-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-placed-");
+    let root = temp.path().to_path_buf();
     let seed = root.join("seed");
     compiled_store::seed(&seed);
     let cases = [
@@ -169,15 +171,14 @@ fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
         assert_eq!(lisp.join("home").exists(), flag, "{name}");
         assert_eq!(lisp.exists(), flag, "{name}");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// The builder of a cold store that `ROMACS_WORLD_STORE` names is started
 /// with `--world-store`, and still places no compiled Lisp beside it.
 #[test]
 fn a_world_builder_places_no_compiled_lisp_beside_the_worlds() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-builder-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-builder-");
+    let root = temp.path().to_path_buf();
     let (home, worlds) = (root.join("home"), root.join("stores/worlds"));
     std::fs::create_dir_all(home.join("tmp")).unwrap();
     std::fs::create_dir_all(&worlds).unwrap();
@@ -192,7 +193,6 @@ fn a_world_builder_places_no_compiled_lisp_beside_the_worlds() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(std::fs::read_dir(&worlds).unwrap().next().is_some(), "the world was built there");
     assert!(!root.join("stores/lisp").exists());
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A user's library on `load-path` with no `.elc` compiles into the store
@@ -204,8 +204,8 @@ fn a_world_builder_places_no_compiled_lisp_beside_the_worlds() {
 /// starting a compile.
 #[test]
 fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-spellings-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compiled-spellings-");
+    let root = temp.path().to_path_buf();
     compiled_store::seed(&root.join("store"));
     // (name, the process's directory under its HOME, `default-directory`
     // under it, the load-path entry as Lisp): the two directories agree for
@@ -245,7 +245,6 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
         assert_eq!(artifacts(&root), compiled, "{name}: the second session compiled again");
         assert!(taken() > before, "{name}: the second session did not load t-sib-a's artifact");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Loads the user twice: as it is, after an edit of each file its compile
@@ -302,13 +301,12 @@ fn reload_session(root: &Path, setting: &str) -> String {
 /// read, was edited, or the name it had leads to another.
 #[test]
 fn a_library_reloaded_after_its_inputs_changed_is_not_the_old_artifact() {
-    let root = std::env::temp_dir().join(format!("romacs-reload-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("reload-");
+    let root = temp.path().to_path_buf();
     compiled_store::seed(&root.join("store"));
     for (setting, second) in [("off", "nil"), ("on", "t")] {
         let want: String = ["old \"old\"", "edited \"old\"", "edited \"edited\"", "linked \"edited\""]
             .map(|user| format!("({user}) nil\n({user}) {second}\n")).concat();
         assert_eq!(reload_session(&root, setting), want, "{setting}");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }

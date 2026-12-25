@@ -1,5 +1,5 @@
 //! Allocation and exhaustion in the same live zygote.
-use super::{Vm, eval, exhausted, numbers};
+use super::{Vm, eval, exhausted, fast_tempdir, numbers};
 
 pub(super) fn collections(vm: &mut Vm) {
     let job = |count: u32, keep: bool| format!(
@@ -63,7 +63,8 @@ pub(super) fn no_code_after_exhaustion(vm: &mut Vm) {
     // or `post-gc-hook' that grows past the budget ends the child there, and
     // nothing after (each marker file the job would write stays absent). The
     // reply is the spawner's, an ordinary error.
-    let marker = std::env::temp_dir().join(format!("romacs-memory-{}", std::process::id()));
+    let temp = fast_tempdir("memory-");
+    let marker = temp.path().join("marker");
     let quoted = serde_json::to_string(&marker).unwrap();
     let grow = "(let ((i 0) kept) (while (< i 100) (setq kept (cons (make-string 1000000 ?x) kept)) (setq i (1+ i))))";
     for (name, body) in [

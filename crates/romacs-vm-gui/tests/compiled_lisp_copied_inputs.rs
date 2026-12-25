@@ -7,8 +7,11 @@
 //! would still recompile it.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::Command;
 
@@ -36,8 +39,8 @@ fn session(root: &Path, name: &str) -> usize {
 #[test]
 fn compiled_lisp_holds_over_a_copy_of_the_files_it_stat() {
     use std::os::unix::fs::MetadataExt;
-    let root = std::env::temp_dir().join(format!("romacs-copied-inputs-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("copied-inputs-");
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     compiled_store::seed(&root.join("store"));
     let data = root.join("lib/t-copied.dat");
@@ -55,5 +58,4 @@ fn compiled_lisp_holds_over_a_copy_of_the_files_it_stat() {
     std::fs::rename(root.join("lib/t-copied.new"), &data).unwrap();
     assert_ne!(std::fs::metadata(&data).unwrap().ino(), inode, "a copy");
     assert_eq!(session(&root, "b"), 0, "the session after the copy took the artifact");
-    let _ = std::fs::remove_dir_all(&root);
 }

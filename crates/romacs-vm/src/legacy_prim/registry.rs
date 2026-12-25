@@ -1,6 +1,8 @@
-//! Legacy primitive ordinals in executable images. Keep this order, even
-//! for retired names. Each row gives the Lisp name and its (minimum,
-//! maximum) argument counts. None means unbounded.
+//! Legacy primitives by ordinal. A row may move or go: compiled Lisp and
+//! world images hold ordinals, but only for the build that wrote them
+//! (`COMPILER_ID` hashes this file, a world's key the executable), and what
+//! crosses builds holds none. Each row gives the Lisp name and its
+//! (minimum, maximum) argument counts. None means unbounded.
 //! New primitives use `defsubr!` in `src/prims/`.
 macro_rules! legacy {
     ($($variant:ident = $name:literal, $arity:expr;)+) => {

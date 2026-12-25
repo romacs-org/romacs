@@ -44,6 +44,9 @@ enum Plain {
     Kept,
     /// Its buffer's first parse has not landed: it takes stopgap faces.
     First,
+    /// Its buffer's text has no tree until it changes: what has no faces
+    /// yet takes stopgap ones.
+    Refused,
 }
 
 /// What fontifying a window's text ahead of its layout did
@@ -330,9 +333,13 @@ impl Vm {
     fn redisplay_window_fontify(&mut self, root: usize, buffer_slot: usize, text_height: u32, plan: Option<Plain>, ahead: Ahead) -> Result<bool> {
         match plan {
             None | Some(Plain::Kept) => return Ok(true),
+            Some(Plain::Refused) => {
+                self.treesit_stopgap(root, text_height, "romacs-treesit--refused")?;
+                return Ok(true);
+            }
             Some(Plain::First) => {
                 let Some(view) = self.treesit_view_tree(root, buffer_slot, text_height)? else {
-                    self.treesit_stopgap(root, text_height)?;
+                    self.treesit_stopgap(root, text_height, "romacs-treesit--stopgap")?;
                     return Ok(true);
                 };
                 let shown = self.redisplay_window_fontify_range(root, buffer_slot, text_height, Ahead::Not);
@@ -446,28 +453,33 @@ impl Vm {
         let (from, to) = (b.byte_of_char(CharOffset(start - 1))?.0, b.byte_of_char(CharOffset(end - 1))?.0);
         self.treesit_view_begin(buffer, from, to)
     }
-    /// The window in ROOT, waiting for its first parse, takes the stopgap
-    /// faces of the rows it shows (`romacs-treesit--stopgap`,
+    /// The window in ROOT, waiting for its first parse or refused one, takes
+    /// the stopgap faces FUNCTION gives the rows it shows (`romacs-treesit--stopgap`,
     /// `lisp/languages/treesit/romacs-treesit.el`): lexical faces from the syntax table
     /// and the mode's keywords, which the landing's fontification replaces.
-    fn treesit_stopgap(&mut self, root: usize, text_height: u32) -> Result<()> {
+    fn treesit_stopgap(&mut self, root: usize, text_height: u32, function: &str) -> Result<()> {
         let window = self.var(root);
         let Some((start, end)) = self.displayed_range(window, text_height)? else { return Ok(()) };
         let args = [window, Value::integer(start)?, Value::integer(end)?];
-        let call = "(lambda (window start end) (when (fboundp 'romacs-treesit--stopgap) (romacs-treesit--stopgap window start end)))";
+        let call = format!("(lambda (window start end) (when (fboundp '{function}) ({function} window start end)))");
         // REENTRY(call_prepared_source_raw, clean): the arguments are fixnums and the window, which slots[root] holds and nothing reads back after the call
-        if let Err(error) = self.call_prepared_source_raw(call, &args) {
+        if let Err(error) = self.call_prepared_source_raw(&call, &args) {
             self.display_state.diagnostics.get_mut().push(format!("fontification: {error}"));
         }
         Ok(())
     }
-    /// Whether the window in ROOT fontifies now, keeps the faces it has
+    /// Whether the window in ROOT fontifies now, cannot (its text has no
+    /// tree), keeps the faces it has
     /// for the frame a landing parse wakes (`land_treesit`), or waits for
     /// the first parse of the buffer in `BUFFER_SLOT`: fontifying would wait
     /// for the parse.
     fn treesit_parse_pending(&mut self, root: usize, buffer_slot: usize) -> Result<Plain> {
         let id = self.window(self.var(root))?.id;
         let buffer = self.var(buffer_slot);
+        if self.treesit_refused(buffer)? {
+            if let Some(text) = self.treesit_text_of(buffer)? { text.unshown.fontified(); }
+            return Ok(Plain::Refused);
+        }
         if self.treesit_first_running(buffer)? {
             self.display_state.parses.wait_for_landing(id);
             return Ok(Plain::First);

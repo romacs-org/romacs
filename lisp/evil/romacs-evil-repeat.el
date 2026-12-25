@@ -14,6 +14,7 @@
 (defconst romacs-evil-agent--actions
   '(;; Answers
     romacs-agent-log-allow romacs-agent-log-allow-always romacs-agent-log-deny
+    romacs-agent-log-pick-option
     romacs-agent-log-proceed
     ;; Messages and turns
     romacs-agent-log-send romacs-agent-log-steer romacs-agent-log-queue

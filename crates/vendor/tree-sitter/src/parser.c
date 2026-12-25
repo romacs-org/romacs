@@ -1732,6 +1732,7 @@ static unsigned ts_parser__condense_stack(TSParser *self) {
 
 static bool ts_parser__balance_subtree(TSParser *self) {
   Subtree finished_tree = self->finished_tree;
+  self->parse_state.balancing = true;
 
   // If we haven't canceled balancing in progress before, then we want to clear the tree stack and
   // push the initial finished tree onto it. Otherwise, if we're resuming balancing after a
