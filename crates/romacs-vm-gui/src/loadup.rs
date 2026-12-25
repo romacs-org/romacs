@@ -17,8 +17,7 @@
 //!
 //! Load sites are found in the file's text by [`load_sites`]: an open paren,
 //! the symbol `load`, then whitespace, outside strings, comments and character
-//! literals. Their number and names are cross-checked against GNU's own reader
-//! by evidence/loadup/gnu-probe/sites.el.
+//! literals.
 //!
 //! [`installed_load_path`] is GNU's `load-path` when `ROMACS_LISP_DIR` names
 //! GNU's original tree: ledger/divergences VM2-LP1.

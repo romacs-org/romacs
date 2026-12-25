@@ -20,3 +20,6 @@ webpki-roots = "0.26"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

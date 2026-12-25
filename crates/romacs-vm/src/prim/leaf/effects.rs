@@ -56,7 +56,6 @@ impl Leaf<'_> {
                 PropertyKind::Boolean => ("boolean", &[]),
                 PropertyKind::Number => ("number", &[]),
                 PropertyKind::UnitInterval => ("unit-interval", &[]),
-                PropertyKind::Seconds => ("seconds", &[]),
                 PropertyKind::Symbol(names) => ("symbol", names),
             };
             let mut entry = vec![self.intern(&format!(":{}", property.property.replace('_', "-"))), self.intern(kind)];

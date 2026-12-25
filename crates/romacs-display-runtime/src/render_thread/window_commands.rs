@@ -89,11 +89,10 @@ impl RenderApp {
         }
     }
 
-    /// Ask the compositor to show FRAME's window to the user, URGENT or not.
-    fn request_attention(&self, frame: u64, urgent: bool) {
+    /// Ask the compositor to show FRAME's window to the user.
+    fn request_attention(&self, frame: u64) {
         if let Some(window) = self.frame_windows.get(frame).and_then(|ws| ws.window()) {
-            let attention = if urgent { UserAttentionType::Critical } else { UserAttentionType::Informational };
-            window.request_user_attention(Some(attention));
+            window.request_user_attention(Some(UserAttentionType::Informational));
         }
     }
 
@@ -106,7 +105,7 @@ impl RenderApp {
         // Cancel CPU preparation immediately, not after GPU readiness.
         self.frame_windows.reject_ready(pointer_frame, "Native frame creation cancelled");
         if let Some(window) = self.frame_windows.get_mut(pointer_frame) {
-            window.render.cancel_pointer_interaction();
+            window.render.clear_pointer_hover();
         }
         if self.frame_windows.is_primary_frame_id(pointer_frame) {
             self.cancel_gpu_startup();
@@ -152,20 +151,16 @@ impl RenderApp {
                 self.frame_windows.set_fullscreen(frame.raw_id(), state);
                 self.replay_pending_primary(frame);
             }
-            WindowCommand::RequestAttention { frame, urgent } => self.request_attention(frame.raw_id(), urgent),
+            WindowCommand::RequestAttention { frame } => self.request_attention(frame.raw_id()),
             WindowCommand::RealizeFrame {
                 frame,
                 width,
                 height,
                 title,
-                visual,
                 adopt_primary,
                 request,
             } => {
                 let id = frame.raw_id();
-                if let Some(visual) = visual {
-                    self.handle_config(crate::thread_comm::ConfigCommand::SetVisualConfig(visual));
-                }
                 self.prepare_frame(id, width, height, title, adopt_primary);
                 if let Some(request) = request {
                     self.frame_windows.await_ready(id, request);

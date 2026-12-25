@@ -388,8 +388,7 @@ impl Vm {
 
     /// Whether an isolate's pending interrupt or termination quits here,
     /// taken if so: at an engine safepoint, or at a worker's wait that it
-    /// ended (`process_select`), which reaches no safepoint before it waits
-    /// again.
+    /// ended, which reaches no safepoint before it waits again.
     pub(crate) fn isolate_quit_taken(&mut self) -> bool {
         if !self.mutator.process_signals { return false; }
         // A termination quits once, whatever `inhibit-quit' says: the
@@ -472,7 +471,7 @@ impl Vm {
     /// is exiting, and exit closes its descriptors before its pidfd turns
     /// readable, so the wait goes on for the death that follows.
     /// EXTRA, polled beside them, ends the wait when one is ready, read by
-    /// nothing here: an owner's loop waits on its processes so (`process_wait_fds`).
+    /// nothing here: a worker's loop waits on its processes so (`process_wait_fds`).
     pub(crate) fn isolate_wait(&mut self, timeout: Option<std::time::Duration>, extra: &[(RawFd, i16)]) -> Result<bool> {
         // Interrupted or terminating: no wait, but what the sockets hold is
         // still read (the frame naming the interrupt's job is there).

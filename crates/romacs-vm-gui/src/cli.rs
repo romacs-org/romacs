@@ -102,7 +102,6 @@ pub(super) struct Session {
     pub socket: Option<String>,
     pub geometry: Option<(u32, u32)>,
     pub live: bool,
-    pub g1: bool,
     pub force_gc: bool,
     pub floor: Option<usize>,
 }
@@ -111,7 +110,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             init: Init::User, restart: Restart::default(), server: Server::default(),
-            socket: None, geometry: None, live: true, g1: false, force_gc: false, floor: None,
+            socket: None, geometry: None, live: true, force_gc: false, floor: None,
         }
     }
 }
@@ -340,7 +339,6 @@ impl Options {
             "--serve-frame" => session.server.frame = true,
             "--serve-landing" => session.server.landing = true,
             "--gc-between-snapshot-and-paint" => session.force_gc = true,
-            "--g1" => session.g1 = true,
             _ => return self.launch_option(arg, remaining),
         }
         Ok(true)
@@ -479,7 +477,7 @@ mod tests {
 
     #[test]
     fn restart_repeats_launch_options_without_one_shot_flags() {
-        let args = ["--loadup", "--quick", "--serve-frame", "--geometry", "900x640", "--g1",
+        let args = ["--loadup", "--quick", "--serve-frame", "--geometry", "900x640",
                     "--wayland", "probe", "--live", "--gc-floor", "123"];
         let Command::Session(options) = parse(args.map(str::to_owned).into()).unwrap() else { panic!("expected a session") };
         assert_eq!(options.session.restart.flags, ["--loadup", "--quick", "--geometry", "900x640",

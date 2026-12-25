@@ -177,17 +177,17 @@ impl WgpuRenderer {
         self.create_texture_bind_group(&texture.create_view(&wgpu::TextureViewDescriptor::default()))
     }
 
-    /// Draw LAYERS over VIEW, SCREEN device pixels, at ALPHA, cut to
-    /// SCISSOR when given, the mark's quads sampling MASK.
+    /// Draw LAYERS over VIEW, SCREEN device pixels, cut to SCISSOR
+    /// when given, the mark's quads sampling MASK.
     pub(super) fn draw_mask_layers(
         &mut self,
         view: &wgpu::TextureView,
-        (screen, alpha): ([f32; 2], f32),
+        screen: [f32; 2],
         layers: &MaskLayers,
         mask: Option<&wgpu::BindGroup>,
         scissor: Option<SurfaceScissor>,
     ) {
-        let draw = self.parameters_with_alpha(screen, alpha);
+        let draw = self.parameters(screen);
         let quads = mask.and_then(|mask| Some((self.arenas.image.upload(&self.device, &self.queue, &layers.mark)?, mask)));
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Mark Mask Encoder") });
         {

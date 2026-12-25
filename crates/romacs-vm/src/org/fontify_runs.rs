@@ -10,7 +10,7 @@ use super::{OrgInterrupted, OrgPoll};
 
 pub(super) const NO_LINK: u32 = u32::MAX;
 
-/// Org font-lock face identifier mapped to GNU Emacs Org face symbols by Wave 2.
+/// Org font-lock face identifier named by the Org face symbol it stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum FaceKind {
     Level(u8), Hide, Todo, Done, Priority, Tag, SpecialKeyword,
@@ -18,11 +18,11 @@ pub(crate) enum FaceKind {
     BlockBeginLine, BlockEndLine, Block, Quote, Verse, Comment, Drawer,
     PropertyValue, MetaLine, DocumentInfoKeyword, DocumentTitle, DocumentInfo,
     Table, Checkbox, CheckboxStatisticsTodo, CheckboxStatisticsDone,
-    Footnote, Date, Macro, Target, LatexAndRelated, Cite, ListDt,
+    Footnote, Date, Macro, Target, Cite, ListDt,
     HeadlineDone, HeadlineTodo,
 }
 
-const FACE_NAMES: [&str; 46] = [
+const FACE_NAMES: [&str; 45] = [
     "org-level-1", "org-level-2", "org-level-3", "org-level-4",
     "org-level-5", "org-level-6", "org-level-7", "org-level-8",
     "org-hide", "org-todo", "org-done", "org-priority", "org-tag", "org-special-keyword",
@@ -31,13 +31,13 @@ const FACE_NAMES: [&str; 46] = [
     "font-lock-comment-face", "org-drawer", "org-property-value", "org-meta-line",
     "org-document-info-keyword", "org-document-title", "org-document-info", "org-table",
     "org-checkbox", "org-checkbox-statistics-todo", "org-checkbox-statistics-done",
-    "org-footnote", "org-date", "org-macro", "org-target", "org-latex-and-related",
+    "org-footnote", "org-date", "org-macro", "org-target",
     "org-cite", "org-list-dt", "org-headline-done", "org-headline-todo",
 ];
 
 impl FaceKind {
     /// Every distinct [`FaceKind`], in canonical index order.
-    pub(crate) const ALL: [Self; 46] = [
+    pub(crate) const ALL: [Self; 45] = [
         Self::Level(1), Self::Level(2), Self::Level(3), Self::Level(4),
         Self::Level(5), Self::Level(6), Self::Level(7), Self::Level(8),
         Self::Hide, Self::Todo, Self::Done, Self::Priority, Self::Tag, Self::SpecialKeyword,
@@ -46,7 +46,7 @@ impl FaceKind {
         Self::Comment, Self::Drawer, Self::PropertyValue, Self::MetaLine,
         Self::DocumentInfoKeyword, Self::DocumentTitle, Self::DocumentInfo, Self::Table,
         Self::Checkbox, Self::CheckboxStatisticsTodo, Self::CheckboxStatisticsDone,
-        Self::Footnote, Self::Date, Self::Macro, Self::Target, Self::LatexAndRelated,
+        Self::Footnote, Self::Date, Self::Macro, Self::Target,
         Self::Cite, Self::ListDt, Self::HeadlineDone, Self::HeadlineTodo,
     ];
 
@@ -65,8 +65,8 @@ impl FaceKind {
             Self::DocumentTitle => 31, Self::DocumentInfo => 32, Self::Table => 33,
             Self::Checkbox => 34, Self::CheckboxStatisticsTodo => 35, Self::CheckboxStatisticsDone => 36,
             Self::Footnote => 37, Self::Date => 38, Self::Macro => 39, Self::Target => 40,
-            Self::LatexAndRelated => 41, Self::Cite => 42, Self::ListDt => 43,
-            Self::HeadlineDone => 44, Self::HeadlineTodo => 45,
+            Self::Cite => 41, Self::ListDt => 42,
+            Self::HeadlineDone => 43, Self::HeadlineTodo => 44,
         }
     }
 

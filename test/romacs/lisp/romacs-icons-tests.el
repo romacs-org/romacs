@@ -266,7 +266,6 @@
                    (documents-mode . "nf-md-book_open_page_variant")
                    (romacs-pass-menu-mode . "nf-md-shield_key_outline")
                    (romacs-model-view-mode . "nf-md-cube_outline")
-                   (romacs-shader-playground-mode . "nf-fa-paint_brush")
                    (romacs-live-ledger-mode . "nf-fa-bolt")
                    (gnosis-dashboard-mode . "nf-md-brain")
                    (gnosis-study-mode . "nf-md-cards_outline")))

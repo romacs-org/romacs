@@ -74,10 +74,6 @@ impl Grid {
 /// Most frequent colour.
 #[must_use]
 pub fn mode_of(px: &[Rgb]) -> Rgb {
-    mode(px)
-}
-
-fn mode(px: &[Rgb]) -> Rgb {
     let mut counts: Vec<(Rgb, u32)> = Vec::new();
     for &p in px {
         match counts.iter_mut().find(|(c, _)| *c == p) {
@@ -228,16 +224,10 @@ fn median(mut v: Vec<u8>) -> u8 {
     v[v.len() / 2]
 }
 
-/// Read one cell. `x0, y0` is its top-left pixel.
-#[must_use]
-pub fn read_cell(cap: &Capture, model: &FontModel, x0: i32, y0: i32) -> CellRead {
-    read_cell_masked(cap, model, x0, y0, &[])
-}
-
-/// Read one cell, ignoring the pixels flagged in `masked` (row-major over the
-/// cell; empty means none). Masked pixels are ink a neighbouring glyph
-/// legitimately lays into this cell: italic feet, a `%` wider than its
-/// advance.
+/// Read one cell, its top-left pixel at `x0, y0`, ignoring the pixels flagged
+/// in `masked` (row-major over the cell; empty means none). Masked pixels are
+/// ink a neighbouring glyph legitimately lays into this cell: italic feet, a
+/// `%` wider than its advance.
 #[must_use]
 pub fn read_cell_masked(
     cap: &Capture,
@@ -253,7 +243,7 @@ pub fn read_cell_masked(
             px.push(cap.get(x0 + x, y0 + y).unwrap_or(Rgb([0, 0, 0])));
         }
     }
-    let bg = mode(&px);
+    let bg = mode_of(&px);
     for (pixel, &ignore) in px.iter_mut().zip(masked) {
         if ignore {
             *pixel = bg;

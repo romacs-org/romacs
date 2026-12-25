@@ -204,18 +204,7 @@ impl Leaf<'_> {
 
     /// FRAME's memo table, made if CREATE (see `face_spec::recalc`).
     pub(crate) fn face_memos(&mut self, frame: Value, create: bool) -> super::super::Out {
-        let root = self.vm.known_captured(Known::Vm2FrameFaceMemos);
-        let mut table = self.vm.var(root);
-        if table == Value::UNBOUND || table == Value::NIL {
-            if !create { return Ok(Value::NIL); }
-            table = self.face_table_new(hash::Weakness::Key);
-            self.vm.set_var(root, table);
-        }
-        if let Some(local) = self.vm.declaration_hash_get(table, frame).map_err(Fault::Error)? { return Ok(local); }
-        if !create { return Ok(Value::NIL); }
-        let local = self.face_table_new(hash::Weakness::None);
-        self.vm.declaration_hash_put(table, frame, local).map_err(Fault::Error)?;
-        Ok(local)
+        self.frame_table(Known::Vm2FrameFaceMemos, frame, create)
     }
 
     /// TABLE's entry for FACE: a memo, or a frame's lface; nil for none.
@@ -297,13 +286,19 @@ impl Leaf<'_> {
     /// Nil denotes the global registry. Frame registries are ephemeron values:
     /// a dead frame cannot be kept alive by its own face attributes.
     pub(crate) fn face_table(&mut self, frame: Value, create: bool) -> super::super::Out {
-        // The defaults' symbol makes its table when first named, so not at startup.
-        let root = if frame == Value::NIL { self.vm.known_slot(Known::FaceNewFrameDefaults) } else { self.vm.known_captured(Known::Vm2FrameFaceTables) };
         if frame == Value::NIL {
+            // The defaults' symbol makes its table when first named, so not at startup.
+            let root = self.vm.known_slot(Known::FaceNewFrameDefaults);
             let table = self.vm.variable_value(root).map_err(Fault::Error)?;
             return if self.kind(table) == Kind::HashTable { Ok(table) }
                 else { Err(Fault::Wrong("hash-table-p", table)) };
         }
+        self.frame_table(Known::Vm2FrameFaceTables, frame, create)
+    }
+
+    /// FRAME's table in the weak table of frames ROOT holds, both made if CREATE.
+    fn frame_table(&mut self, root: Known, frame: Value, create: bool) -> super::super::Out {
+        let root = self.vm.known_captured(root);
         let mut table = self.vm.var(root);
         if table == Value::UNBOUND || table == Value::NIL {
             if !create { return Ok(Value::NIL); }

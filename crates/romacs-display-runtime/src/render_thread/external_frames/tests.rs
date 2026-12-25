@@ -205,7 +205,7 @@ fn a_page_painting_asks_frames_only_of_the_window_showing_it() {
     const SPAN: Duration = Duration::from_secs(3);
     let Some((device, queue)) = crate::external_frames::helper_tests::importing_device() else { return };
     let (mut app, _emacs) = app();
-    let renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(Arc::new(device.clone()), Arc::new(queue.clone()), 800, 600);
+    let renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(Arc::new(device.clone()), Arc::new(queue.clone()));
     app.renderer = Some(renderer);
     app.external_frames.generation = 1;
     two_frames(&mut app, (1, 40), (2, 41));
