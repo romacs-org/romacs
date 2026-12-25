@@ -7,7 +7,7 @@
 use super::geometry::add_rect;
 use romacs_display_protocol::DeviceScale;
 use romacs_display_protocol::face::{BoxType, Face};
-use romacs_display_protocol::types::{Color, Rect};
+use romacs_display_protocol::types::Color;
 
 use super::super::vertex::RectInstance;
 use super::WgpuRenderer;

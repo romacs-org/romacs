@@ -675,7 +675,6 @@ mod gpu {
             return;
         };
         let (cols, rows) = (110_u16, 36_u32);
-        let (w, h) = (10 + u32::from(cols) * 9, 40 + rows * 22);
         let frame = std::sync::Arc::new(super::super::super::tests::frame(1, rows, cols));
         let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: top > -rows.cast_signed(),
                                                    still: true, kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
