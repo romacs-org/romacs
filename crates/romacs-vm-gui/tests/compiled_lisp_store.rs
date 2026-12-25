@@ -113,8 +113,8 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Prints a session's compiled-Lisp store placement and whether its boot took from it.
-const PLACED: &str = "(let ((stats (romacs-compiled-lisp-stats))) (prin1 (list 'placed (equal (plist-get stats :store) (getenv \"EXPECTED_LISP\")) (> (or (plist-get stats :taken) 0) 0))))";
+/// Prints a session's compiled-Lisp store placement and whether its boot took from that store.
+const PLACED: &str = "(let* ((stats (romacs-compiled-lisp-stats)) (placed (equal (plist-get stats :store) (getenv \"EXPECTED_LISP\")))) (prin1 (list 'placed placed (and placed (> (or (plist-get stats :taken) 0) 0)))))";
 
 /// `ROMACS_WORLD_STORE` places a batch session's worlds alone, here a store
 /// that is refused, so the session boots from source and starts no builder.
