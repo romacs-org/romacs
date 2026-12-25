@@ -22,8 +22,9 @@ fn custom_loads_and_files_frontier_is_pinned() {
     }
     assert_eq!(vm.eval_source("(featurep 'custom)").unwrap().display().unwrap(), "t");
     let error = vm.load_file(&library(&root, "files.el")).map(drop).unwrap_err();
-    assert!(error.ends_with("(void-function bound-and-true-p)"), "CUSTOM_FILES_FRONTIER_MOVED: {error}");
-    assert_file_stopped_at(&vm.load_report(), &canonical("files.el"), "(define-minor-mode auto-save-visited-mode", "(void-function bound-and-true-p)");
+    let report = vm.load_report();
+    let failed = assert_file_stopped_at(&report, &canonical("files.el"), "(define-minor-mode auto-save-visited-mode", "(void-function bound-and-true-p)");
+    assert!(error.contains(&format!(" form {}: ", failed["ordinal"])) && error.ends_with("(void-function bound-and-true-p)"), "CUSTOM_FILES_FRONTIER_MOVED: {error}");
     // A completion pin for custom; an attribution pin, NOT a usability claim,
     // for files. The missing functions are GNU Lisp defined after the form it stops at.
     let result = vm.eval_source("(list (fboundp 'defgroup) (fboundp 'find-file) (fboundp 'find-file-noselect) (fboundp 'read-file-name) (fboundp 'locate-file))").unwrap().display().unwrap();

@@ -193,8 +193,9 @@ fn subr_cold_frontier_is_pinned() {
         assert_eq!(vm.eval_source(&format!("(featurep '{feature})")).unwrap().display().unwrap(), "t", "{name}");
     }
     let error = vm.load_file(&library(&root, "files.el")).map(drop).unwrap_err();
-    assert!(error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
-    assert_file_stopped_at(&vm.load_report(), &canonical("files.el"), "(define-minor-mode auto-save-visited-mode", "(void-function bound-and-true-p)");
+    let report = vm.load_report();
+    let failed = assert_file_stopped_at(&report, &canonical("files.el"), "(define-minor-mode auto-save-visited-mode", "(void-function bound-and-true-p)");
+    assert!(error.contains(&format!(" form {}: ", failed["ordinal"])) && error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
     // Native defgroup is a compiler form, not a callable function cell.
     assert_eq!(vm.eval_source("(fboundp 'defgroup)").unwrap().display().unwrap(), "nil", "FILES_DEFGROUP_ATTRIBUTION_CHANGED");
 }

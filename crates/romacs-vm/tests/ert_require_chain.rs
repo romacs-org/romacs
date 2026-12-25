@@ -22,11 +22,12 @@ fn ordered_real_ert_dependency_frontier() {
     let error = vm
         .load_file(&library(&root, "cl-lib.el"))
         .unwrap_err();
+    let report = vm.load_report();
+    let failed = assert_file_stopped_at(&report, "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function bound-and-true-p)");
     assert!(
-        error.ends_with("(void-function bound-and-true-p)"),
+        error.contains(&format!(" form {}: ", failed["ordinal"])) && error.ends_with("(void-function bound-and-true-p)"),
         "ORDERED_CL_LIB_FRONTIER: {error}"
     );
-    assert_file_stopped_at(&vm.load_report(), "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function bound-and-true-p)");
     // A separate dependency diagnosis, not permission to resume this failed chain.
     let bindings = vm.load_file(&library(&root, "bindings.el"));
     assert!(bindings.is_ok(), "ORDERED_BINDINGS_COMPLETE: {bindings:?}");
