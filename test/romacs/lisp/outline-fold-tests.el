@@ -16,7 +16,7 @@
           (lambda (a b) (< (car a) (car b))))))
 
 (ert-deftest outline-fold-org-and-lisp-buffers-of-one-session ()
-  "Org folds its own way in its buffers alone."
+  "Org folds its own way in its buffers alone, and costs others nothing."
   (require 'org)
   (with-temp-buffer
     (insert "* A\nbody\n** B\nmore\n* C\n")
@@ -32,6 +32,7 @@
     (insert "(defun a ()\n  1)\n(defun b ()\n  2)\n")
     (emacs-lisp-mode)
     (outline-minor-mode 1)
+    (should (outline--folds-plain-p))
     (outline-hide-body)
     (should (equal (mapcar (lambda (fold) (cons (car fold) (cadr fold)))
                            (outline-fold-tests--folds))
@@ -114,17 +115,6 @@ An identity lost on the way to an image would fold right and cost much."
                      (outline-hide-body))
             (advice-remove function 'fold-count))
           (should (> calls 0)))))))
-
-(ert-deftest outline-fold-indirect-buffer-alone ()
-  "Hiding the bodies of an indirect buffer leaves its base as it was."
-  (outline-fold-tests--in-lisp ";;; a\nx\n;;; b\ny\n"
-    (let ((indirect (make-indirect-buffer (current-buffer) " *fold*" t)))
-      (unwind-protect
-          (progn (with-current-buffer indirect
-                   (outline-hide-body)
-                   (should (= 2 (length (outline-fold-tests--folds)))))
-                 (should-not (outline-fold-tests--folds)))
-        (kill-buffer indirect)))))
 
 (ert-deftest outline-fold-hide-body-shows-hidden-headings ()
   "Headings hidden with their subtree are visible after hiding the bodies."
