@@ -216,7 +216,7 @@ class Toolchain(unittest.TestCase):
 
     def stripped(self, agent_env, **env):
         """What a check finds with ENV alone and the tools/agent-env script AGENT_ENV: its
-        cargo, and the settings it gives its commands."""
+        cargo and cargo-nextest, and the settings it gives its commands."""
         script = self.root / 'tools/agent-env'
         script.parent.mkdir(exist_ok=True)
         script.write_text(f'#!/bin/sh\n{agent_env}\n')
@@ -225,64 +225,94 @@ class Toolchain(unittest.TestCase):
              patch.object(check, 'gate', check.load_gate):
             check.prepare_shell(self.root)
             path = check.toolchain_path(os.environ)
-            return path and shutil.which('cargo', path=path), dict(os.environ)
+            return path and tuple(shutil.which(tool, path=path) for tool in ('cargo', 'cargo-nextest')), dict(os.environ)
 
-    def test_a_stripped_shell_has_the_flakes_tools(self):
+    def profile(self, *programs):
+        """A profile of the flake's with PROGRAMS and the fonts, and the agent-env that names it."""
         tools = self.root / 'profile/bin'
+        shutil.rmtree(tools.parent, ignore_errors=True)
         tools.mkdir(parents=True)
-        for name in ('cargo', 'cargo-nextest', 'labwc'):
+        for name in programs:
             shutil.copy(self.root / 'both/cargo', tools / name)
         fonts = self.root / 'profile/etc/fonts/fonts.conf'
         fonts.parent.mkdir(parents=True)
         fonts.write_text('')
-        ready = f'[ "$1" = --wait ] && echo {tools}'
-        cargo, env = self.stripped(ready)
-        self.assertEqual(cargo, str(tools / 'cargo'))
-        self.assertEqual((env['ROMACS_TEST_LABWC'], env['ROMACS_GATE_FONTCONFIG']), (str(tools / 'labwc'), str(fonts)))
-        self.assertNotIn('ROMACS_TEST_WTYPE', env, 'a tool the profile lacks is not named')
-        both = str(self.root / 'both')
-        self.assertEqual(self.stripped(ready, PATH=both)[0], str(tools / 'cargo'), 'before one on PATH')
-        cargo, env = self.stripped(ready, ROMACS_TOOLCHAIN_BIN=both, ROMACS_TEST_LABWC='/chosen')
-        self.assertEqual((cargo, env['ROMACS_TEST_LABWC']), (both + '/cargo', '/chosen'), "the caller's settings win")
+        return tools, f'[ "$1" = --wait ] && echo {tools}'
 
-    def test_without_nix_the_tools_come_from_path(self):
-        both = str(self.root / 'both')
-        for failing in ('exit 1', f'echo {self.root}/absent/bin'):
+    def found(self, cargo, nextest):
+        return str(self.root / cargo / 'cargo'), str(self.root / nextest / 'cargo-nextest')
+
+    def test_a_stripped_shell_has_the_flakes_tools(self):
+        tools, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
+        flake = self.found('profile/bin', 'profile/bin')
+        found, env = self.stripped(ready)
+        self.assertEqual(found, flake)
+        self.assertEqual((env['ROMACS_TEST_LABWC'], env['ROMACS_GATE_FONTCONFIG']),
+                         (str(tools / 'labwc'), str(self.root / 'profile/etc/fonts/fonts.conf')))
+        self.assertEqual(self.stripped(ready, PATH=str(self.root / 'both'))[0], flake, 'before those on PATH')
+
+    def test_the_callers_settings_win_over_the_flake_and_path(self):
+        _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
+        rust, nextest, both = (str(self.root / name) for name in ('rust', 'nextest', 'both'))
+        flake = 'profile/bin'
+        for agent_env, rest in ((ready, flake), ('exit 1', 'both')):
+            for named, expected in (
+                    ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': nextest}, ('rust', 'nextest')),
+                    ({'ROMACS_TOOLCHAIN_BIN': rust}, ('rust', rest)),
+                    ({'ROMACS_NEXTEST_BIN': nextest}, (rest, 'nextest')),
+                    ({'ROMACS_TOOLCHAIN_BIN': both, 'ROMACS_NEXTEST_BIN': nextest}, ('both', 'nextest')),
+                    ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': both}, ('rust', 'both'))):
+                with self.subTest(rest=rest, named=named):
+                    found, env = self.stripped(agent_env, PATH=both, ROMACS_TEST_LABWC='/chosen', **named)
+                    self.assertEqual(found, self.found(*expected))
+                    self.assertEqual(env['ROMACS_TEST_LABWC'], '/chosen')
+                    self.assertEqual({name: env[name] for name in named}, named)
+
+    def test_only_tools_that_run_are_named(self):
+        both, pins = str(self.root / 'both'), check.AGENT_PINS
+        # macOS's profile: no display tools.
+        _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'sccache')
+        _, env = self.stripped(ready)
+        self.assertEqual(pins.keys() - env.keys(), {'ROMACS_DISPLAY_TOOLS', 'ROMACS_TEST_LABWC', 'ROMACS_TEST_WTYPE'})
+        # A cargo that cannot run, no cargo-nextest and half the display tools: PATH's serve.
+        tools, ready = self.profile('cargo', 'rustc', 'weston', 'labwc')
+        (tools / 'cargo').chmod(0o644)
+        (tools / 'labwc').chmod(0o644)
+        found, env = self.stripped(ready, PATH=both)
+        self.assertEqual(found, self.found('both', 'both'))
+        self.assertEqual(pins.keys() & env.keys(), {'ROMACS_GATE_FONTCONFIG'})
+
+    def test_without_nix_the_tools_come_from_path_then_the_hosts_defaults(self):
+        for failing in ('exit 1', f'echo {self.root}/absent/bin', 'true'):
             with self.subTest(agent_env=failing):
-                self.assertEqual(self.stripped(failing, PATH=both)[0], both + '/cargo')
+                self.assertEqual(self.stripped(failing, PATH=str(self.root / 'both'))[0], self.found('both', 'both'))
                 self.assertIsNone(self.stripped(failing)[0])
-
-    def test_a_path_that_has_both_is_kept(self):
-        both = str(self.root / 'both')
-        self.assertEqual(check.toolchain_path({'PATH': both, 'ROMACS_TOOLCHAIN_BIN': '/x', 'CARGO_HOME': '/h'}),
-                         os.pathsep.join([both, '/h/bin']))
-
-    def test_the_pins_complete_a_path_that_lacks_them(self):
-        env = {'PATH': '/usr/bin', 'ROMACS_TOOLCHAIN_BIN': str(self.root / 'rust'), 'ROMACS_NEXTEST_BIN': str(self.root / 'nextest'),
-               'HOME': '/u'}
-        self.assertEqual(check.toolchain_path(env),
-                         os.pathsep.join(['/usr/bin', str(self.root / 'rust'), str(self.root / 'nextest'), '/u/.cargo/bin']))
+                host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'nextest'))[0]
+                self.assertEqual(host, self.found('rust', 'nextest'))
+                host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'both'))[0]
+                self.assertEqual(host, self.found('both', 'both'), 'after PATH')
 
     def test_cargos_home_comes_last_so_it_does_not_win(self):
         # Cargo puts its home's bin before PATH only when PATH lacks it.
         both = str(self.root / 'both')
+        self.assertEqual(check.toolchain_path({'PATH': both, 'CARGO_HOME': '/h'}), os.pathsep.join([both, '/h/bin']))
         self.assertEqual(check.toolchain_path({'PATH': os.pathsep.join(['/h/bin', both]), 'CARGO_HOME': '/h'}),
                          os.pathsep.join(['/h/bin', both]))
 
     def test_the_stage_runs_on_the_toolchains_path_and_puts_its_callers_back(self):
-        seen, keep = [], {name: os.environ.get(name) for name in ('PATH', 'ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN', 'CARGO_HOME')}
+        seen, keep = [], {name: os.environ.get(name) for name in ('PATH', 'CARGO_HOME')}
         real = check.run_tests
         check.run_tests = lambda root, names, threads: seen.append(os.environ['PATH']) or ('ok', 'ran', [])
         try:
-            os.environ.update(PATH='/nowhere', ROMACS_TOOLCHAIN_BIN=str(self.root / 'rust'),
-                              ROMACS_NEXTEST_BIN=str(self.root / 'nextest'), CARGO_HOME='/h')
+            path = os.pathsep.join([str(self.root / 'rust'), str(self.root / 'nextest')])
+            os.environ.update(PATH=path, CARGO_HOME='/h')
             self.assertEqual(check.tests(ROOT, ['crates/romacs-vm/src/gc.rs'], 1), ('ok', 'ran', []))
-            self.assertEqual(seen, [os.pathsep.join(['/nowhere', str(self.root / 'rust'), str(self.root / 'nextest'), '/h/bin'])])
-            self.assertEqual(os.environ['PATH'], '/nowhere')
-            del os.environ['ROMACS_TOOLCHAIN_BIN']
+            self.assertEqual(seen, [os.pathsep.join([path, '/h/bin'])])
+            self.assertEqual(os.environ['PATH'], path)
+            os.environ['PATH'] = str(self.root / 'nextest')
             status, _, _ = check.tests(ROOT, ['crates/romacs-vm/src/gc.rs'], 1)
             self.assertEqual(status, 'SKIP')
-            self.assertEqual((os.environ['PATH'], len(seen)), ('/nowhere', 1))
+            self.assertEqual((os.environ['PATH'], len(seen)), (str(self.root / 'nextest'), 1))
         finally:
             check.run_tests = real
             for name, value in keep.items():
@@ -310,7 +340,7 @@ class Toolchain(unittest.TestCase):
     def test_neither_way_is_no_toolchain(self):
         self.assertIsNone(check.toolchain_path({'PATH': '/usr/bin'}))
         # cargo without nextest runs no test.
-        self.assertIsNone(check.toolchain_path({'PATH': '/usr/bin', 'ROMACS_TOOLCHAIN_BIN': str(self.root / 'rust')}))
+        self.assertIsNone(check.toolchain_path({'PATH': str(self.root / 'rust')}))
 
 
 class Tests(unittest.TestCase):

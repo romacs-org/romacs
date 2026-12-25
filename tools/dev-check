@@ -56,9 +56,9 @@ One line a stage and one a finding, each with its fix. Exit 1 when a stage
 fails, 2 when a check is incomplete.
 
 cargo, cargo-nextest and the display tools are the flake's (tools/agent-env
---wait, which builds them when missing). A ROMACS_* setting of the caller's wins,
-and one naming the toolchain (ROMACS_TOOLCHAIN_BIN, ROMACS_NEXTEST_BIN) leaves its
-PATH as it is. Without Nix they come from PATH, then from the host's defaults in
+--wait, which builds them when missing). The caller's ROMACS_* settings win over
+them (ROMACS_TOOLCHAIN_BIN, ROMACS_NEXTEST_BIN). What the flake lacks, as without
+Nix, comes from PATH, then from the host's defaults in
 environment.d/40-romacs-pins.conf, which tools/gate reads.
 """
 import argparse
@@ -336,11 +336,14 @@ def left(answer):
     return f'the gate runs {slow}' + (f'; live harnesses separate: {harnesses}' if harnesses else '')
 
 
-# What names each of the flake's tools, and where it is in their profile (nix/agent-tools.nix).
+# What names each of the flake's tools: where it is in their profile (nix/agent-tools.nix),
+# and, for a directory, the programs it must have.
 AGENT_PINS = {
-    'ROMACS_TOOLCHAIN_BIN': 'bin', 'ROMACS_NEXTEST_BIN': 'bin', 'ROMACS_DISPLAY_TOOLS': 'bin',
-    'ROMACS_TEST_LABWC': 'bin/labwc', 'ROMACS_TEST_WTYPE': 'bin/wtype', 'ROMACS_SCCACHE': 'bin/sccache',
-    'ROMACS_GATE_FONTCONFIG': 'etc/fonts/fonts.conf',
+    'ROMACS_TOOLCHAIN_BIN': ('bin', ('cargo', 'rustc')),
+    'ROMACS_NEXTEST_BIN': ('bin', ('cargo-nextest',)),
+    'ROMACS_DISPLAY_TOOLS': ('bin', ('weston', 'Xvfb', 'xauth', 'xdpyinfo')),
+    'ROMACS_TEST_LABWC': ('bin/labwc', ()), 'ROMACS_TEST_WTYPE': ('bin/wtype', ()),
+    'ROMACS_SCCACHE': ('bin/sccache', ()), 'ROMACS_GATE_FONTCONFIG': ('etc/fonts/fonts.conf', ()),
 }
 
 
@@ -357,40 +360,52 @@ def agent_tools(root):
     except OSError:
         return None
     tools = Path(done.stdout.strip())
-    return tools if done.returncode == 0 and (tools / 'cargo').is_file() else None
+    return tools if done.returncode == 0 and tools.is_absolute() and tools.is_dir() else None
 
 
-def agent_environment(env, tools):
-    """What ENV lacks to use the pinned TOOLS: their settings, and them first on PATH
-    unless ENV names a toolchain of its own."""
-    pins = {name: str(tools.parent / place) for name, place in AGENT_PINS.items()
-            if name not in env and (tools.parent / place).exists()}
-    if not {'ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN'} & env.keys():
-        pins['PATH'] = os.pathsep.join([str(tools), env.get('PATH', os.defpath)])
-    return pins
+def executable(path):
+    return path.is_file() and os.access(path, os.X_OK)
+
+
+def agent_pins(profile):
+    """The settings of AGENT_PINS that PROFILE can serve: every program there and executable."""
+    def serves(place, programs):
+        if programs:
+            return all(executable(place / program) for program in programs)
+        return executable(place) if place.parent.name == 'bin' else place.is_file()
+    return {name: str(profile / place) for name, (place, programs) in AGENT_PINS.items()
+            if serves(profile / place, programs)}
+
+
+def chosen_directories(env):
+    """The directories ENV names for cargo and cargo-nextest, one that also has the
+    other's program after one that has only its own, so neither hides the other."""
+    named = [(env[name], other) for name, other in (('ROMACS_TOOLCHAIN_BIN', 'cargo-nextest'), ('ROMACS_NEXTEST_BIN', 'cargo'))
+             if env.get(name)]
+    return [directory for directory, _ in sorted(named, key=lambda item: executable(Path(item[0]) / item[1]))]
 
 
 def prepare_shell(root):
-    """Give this check and its commands ROOT's pinned tools, then the gate's host pins.
-    The gate reads its settings as it loads, so the tools come first."""
+    """Give this check and its commands their tools: what the caller names, ROOT's pinned
+    tools, the caller's PATH, then the gate's host pins, which its own prepare_shell
+    adds. The gate reads its settings as it loads, so the others come first."""
+    path = chosen_directories(os.environ)
     if tools := agent_tools(root):
-        os.environ.update(agent_environment(os.environ, tools))
+        path.append(str(tools))
+        os.environ.update(agent_pins(tools.parent) | os.environ)
+    os.environ['PATH'] = os.pathsep.join([*path, os.environ.get('PATH', os.defpath)])
     gate().prepare_shell()
 
 
 def toolchain_path(env):
-    """The PATH ENV's commands find cargo and cargo-nextest on: ENV's own, with
-    the pinned directories (ROMACS_TOOLCHAIN_BIN, ROMACS_NEXTEST_BIN) after it
-    when it lacks either; None when neither way has both. Cargo looks for a
-    subcommand in its home's bin before PATH unless PATH names that directory,
-    so the PATH ends with it: the cargo-nextest found here is the one run."""
+    """ENV's PATH (prepare_shell orders it) when it has cargo and cargo-nextest, else None.
+    Cargo looks for a subcommand in its home's bin before PATH unless PATH names that
+    directory, so the result ends with it: the cargo-nextest found here is the one run."""
     path = env.get('PATH', '')
-    pins = [env[name] for name in ('ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN') if env.get(name)]
+    if not all(shutil.which(tool, path=path) for tool in ('cargo', 'cargo-nextest')):
+        return None
     home = os.path.join(env.get('CARGO_HOME') or os.path.join(env.get('HOME', ''), '.cargo'), 'bin')
-    for candidate in (path, os.pathsep.join([path, *pins]) if pins else None):
-        if candidate is not None and all(shutil.which(tool, path=candidate) for tool in ('cargo', 'cargo-nextest')):
-            return candidate if home in candidate.split(os.pathsep) else os.pathsep.join([candidate, home])
-    return None
+    return path if home in path.split(os.pathsep) else os.pathsep.join([path, home])
 
 
 def failures(log):

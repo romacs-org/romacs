@@ -592,7 +592,7 @@ signal.pause()
             return submit(pool, fn, path, *args)
 
         with patch.object(executor, 'submit', record), patch.dict(
-                run.__globals__, prepared_store=lambda *a: (None, [], 'fixture'),
+                run.__globals__, prepared_store=lambda *a: nullcontext((None, [], 'fixture')),
                 run_suite=lambda path, *a: dict(path=path, status='pass'),
                 report=lambda result, logs: reported.append(result['path'])):
             results = run(args, files, self.binary, [], lambda: False)
@@ -789,17 +789,84 @@ if {builds!r} and '--world-build' in sys.argv:
         self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
                          'no store, none inherited from the runner')
 
+    def swept_store(self):
+        """A shared store a cleanup took the marker of, its images left."""
+        shared = self.home / 'swept' / 'worlds'
+        shared.mkdir(parents=True, mode=0o700)
+        (shared / ('a' * 64 + '.rwi')).write_text('image')
+        return shared
+
     def test_a_refused_store_is_replaced_for_the_run_and_left_alone(self):
-        # A cleanup took the marker of the store every checkout shares and left its
-        # images: the host refuses it, and each file booted from source.
-        refused = self.home / 'swept' / 'worlds'
-        refused.mkdir(parents=True, mode=0o700)
-        (refused / ('a' * 64 + '.rwi')).write_text('image')
-        result = self.invoke('--selector', 'fixture-pass', '--store', str(refused.parent))
+        shared, logs = self.swept_store(), self.home / 'logs'
+        with patch.dict(os.environ, ROMACS_DIAGNOSTICS='1'):
+            result = self.invoke('--selector', 'fixture-pass', '--store', str(shared.parent), '--logs', str(logs))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('ERT batch world: prepared', result.stdout)
-        self.assertRegex(result.stderr, rf'(?s)WARNING: .*{refused}.*is no world store.*; fix: ')
-        self.assertEqual([p.name for p in refused.iterdir()], ['a' * 64 + '.rwi'])
+        self.assertRegex(result.stderr, rf'(?s)WARNING: .*{shared}.*is no world store.*; fix: .*move that directory away')
+        log, = logs.iterdir()
+        booted = [json.loads(line.partition(': ')[2]) for line in log.read_text().splitlines()
+                  if line.startswith('romacs-world: ') and '"mode"' in line]
+        self.assertEqual([boot['mode'] for boot in booted], ['restored'], 'the suite itself, not only its preparation')
+        store = Path(booted[0]['store'])
+        self.assertEqual((store.name, store.parent.parent), ('worlds', shared.parent), 'beside the shared store')
+        self.assertNotEqual(store, shared)
+        self.assertEqual([p.name for p in shared.parent.iterdir()], ['worlds'], 'the run removed its own store')
+        self.assertEqual([p.name for p in shared.iterdir()], ['a' * 64 + '.rwi'])
+
+    def failing_host(self, shared, own='pass'):
+        """A host that dies of SIGSEGV on the store SHARED, runs the Python OWN on any other,
+        and records each store a world is asked of."""
+        host, record = self.home / 'failing-host', self.home / 'stores'
+        host.write_text(f'''#!{sys.executable}
+import os, pathlib, resource, signal, sys
+if '--world-build' in sys.argv:
+    store = pathlib.Path(sys.argv[sys.argv.index('--world-store') + 1])
+    with open({str(record)!r}, 'a') as stores:
+        stores.write(f'{{store}}\\n')
+    if store == pathlib.Path({str(shared)!r}):
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        os.kill(os.getpid(), signal.SIGSEGV)
+    {own}
+    (store / 'w.rwi').write_text('')
+''')
+        host.chmod(0o700)
+        return host, lambda: [Path(line) for line in record.read_text().splitlines() if line != str(shared)]
+
+    def test_a_crash_on_the_shared_store_is_no_refusal_of_it(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared)
+        result = self.invoke('--store', str(shared.parent), binary=host)
+        self.assertIn('ERT batch world: prepared', result.stdout)
+        self.assertIn(f'made no world in {shared}: exit -11: ', result.stderr)
+        self.assertNotIn('move that directory', result.stderr)
+        self.assertEqual({store.parent.parent for store in own_stores()}, {shared.parent})
+
+    def test_both_failures_are_told_when_the_runs_own_store_fails_too(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared, own="sys.exit('no room for it')")
+        result = self.invoke('--store', str(shared.parent), binary=host)
+        for output in (result.stdout, result.stderr):
+            self.assertIn('from source', output)
+            self.assertIn('exit -11: ', output)
+            self.assertIn('; and in a store of its own, exit 1: no room for it', output)
+        self.assertNotIn('move that directory', result.stderr)
+        self.assertTrue(own_stores())
+        self.assertEqual([p.name for p in shared.parent.iterdir()], ['worlds'])
+
+    @unittest.skipIf(os.geteuid() == 0, 'root writes anywhere')
+    def test_the_runs_own_store_is_in_its_scratch_when_the_shared_disk_is_read_only(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared)
+        shared.parent.chmod(0o500)
+        self.addCleanup(shared.parent.chmod, 0o700)
+        scratch = self.home / 'scratch'
+        scratch.mkdir()
+        with patch.dict(os.environ, TMPDIR=str(scratch)):
+            result = self.invoke('--store', str(shared.parent), binary=host)
+        self.assertIn('ERT batch world: prepared', result.stdout, result.stderr)
+        self.assertTrue(own_stores())
+        self.assertTrue(all(store.is_relative_to(scratch) for store in own_stores()))
+        self.assertEqual(list(scratch.iterdir()), [], 'nothing is left')
 
     def test_timeout_kills_the_process_group(self):
         fake = self.home / 'hanging-host'
