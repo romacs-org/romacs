@@ -10,6 +10,7 @@
 ;;; Code:
 
 (require 'romacs-pass)
+(require 'romacs-faces)
 (require 'romacs-key-hint)
 (require 'romacs-list)
 (require 'romacs-list-whole)
@@ -28,6 +29,22 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
 
 (defface romacs-authenticator-code '((t :inherit romacs-ui-section-heading))
   "A revealed one-time password.")
+
+(defface romacs-authenticator-ending '((t :inherit romacs-ui-warning :weight semibold))
+  "The last seconds of a code shown.
+Its colour is the kit's warning, made to read on the selected row too.")
+
+(defun romacs-authenticator--derive ()
+  "Give `romacs-authenticator-ending' the theme's warning at 4.5:1 on its row."
+  (let ((warning (romacs-color-hex (face-foreground 'romacs-ui-warning nil t)))
+        (grounds (delq nil (mapcar (lambda (face) (romacs-color-hex (face-background face nil t)))
+                                   '(romacs-list-row default)))))
+    (when (and warning grounds)
+      (romacs-faces-derive 'romacs-authenticator-ending
+                           (list :weight 'semibold :foreground (romacs-color-floor-on warning grounds 4.5))))))
+;; Once the kit has its colours.
+(add-hook 'romacs-chrome-faces-functions #'romacs-authenticator--derive 90)
+(romacs-authenticator--derive)
 
 (defvar romacs-authenticator--writing nil)
 (defvar-local romacs-authenticator--request nil)
@@ -55,14 +72,14 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
     (setq romacs-authenticator--overlay nil)))
 
 (defun romacs-authenticator--display (code remaining)
-  "CODE in two halves and a pill of its REMAINING seconds."
+  "CODE in two halves and its REMAINING seconds, their last digit in one place."
   (let ((split (/ (length code) 2)))
     (romacs-pass--secret
      (concat (propertize (concat (substring code 0 split) " " (substring code split))
                          'face 'romacs-authenticator-code)
              "  "
-             ;; A pill has its own ground, so it reads on the selected row too.
-             (romacs-ui-pill (format "%2ds" remaining) :tone (if (<= remaining 5) 'warning 'muted))))))
+             (propertize (format "%2ds" remaining)
+                         'face (if (<= remaining 5) 'romacs-authenticator-ending 'romacs-ui-muted))))))
 
 (defun romacs-authenticator--tick (buffer request start)
   (when (buffer-live-p buffer)
@@ -148,8 +165,9 @@ or after `romacs-pass-clear-seconds', whichever comes first."
   (interactive nil romacs-authenticator-mode)
   (romacs-pass-otp (romacs-authenticator--account)))
 
-(defconst romacs-authenticator--code-width 16
-  "The columns a code of eight digits and its seconds take.")
+(defconst romacs-authenticator--code-width 12
+  "The columns a code of six digits and its seconds take.
+One of eight has the two more it needs from what a list leaves free.")
 
 (defconst romacs-authenticator--head 5 "The columns before a name: it starts under the heading's.")
 
@@ -165,7 +183,7 @@ the name leaves room."
                  (1+ room))
            (cons (lambda (_) (propertize "••• •••" 'romacs-authenticator-dots t
                                          ;; Dim there alone: a code over it is not.
-                                         'display (propertize "••• •••" 'face 'romacs-ui-row-muted)))
+                                         'display (propertize "••• •••" 'face 'romacs-ui-muted)))
                  7))
      nil width (make-string romacs-authenticator--head ?\s))))
 
