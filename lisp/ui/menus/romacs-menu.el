@@ -28,15 +28,17 @@ of keymaps, each a pane, or (TITLE PANE...), each PANE (TITLE ITEM...)
 with each ITEM (STRING . VALUE) or a nonselectable string.  For a keymap
 menu the value is the list of events leading to the chosen item, which
 is not executed; for a pane menu the chosen ITEM's VALUE.  Getting rid of
-the menu quits, unless a mouse event popped it, when the value is nil."
+the menu quits, unless a mouse event popped it, when the value is nil.
+Without a display there is no menu, and the value is nil too."
   (when position
     (unless (or (eq position t) (consp position))
       (signal 'wrong-type-argument (list 'consp position)))
-    (require 'romacs-click-menu)
-    (let ((chosen (romacs-click-menu-read menu position)))
-      (cond (chosen (car chosen))
-            ((romacs-menu--mouse-p position) nil)
-            (t (signal 'quit nil))))))
+    (when (display-graphic-p)
+      (require 'romacs-click-menu)
+      (let ((chosen (romacs-click-menu-read menu position)))
+        (cond (chosen (car chosen))
+              ((romacs-menu--mouse-p position) nil)
+              (t (signal 'quit nil)))))))
 
 (defun x-popup-dialog (position contents &optional _header)
   "Pop up a dialog box and return user's selection.

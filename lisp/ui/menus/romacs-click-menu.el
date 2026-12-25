@@ -21,6 +21,8 @@
 (require 'romacs-menu)
 (require 'romacs-ui)
 
+(defvar romacs--kbd-macro-events)
+
 (defgroup romacs-click-menu nil
   "Menus shown where one clicks."
   :group 'romacs-popup)
@@ -79,10 +81,10 @@ its value, a submenu's its keymap; its PATH, the events that lead to it."
           (guard (stringp label)))
      (let* ((properties (cdr rest)) (filter (plist-get properties :filter))
             (definition (if filter (funcall filter (car rest)) (car rest))))
-       (cond ((string-prefix-p "--" label) (romacs-click-menu--row :kind 'rule))
-             ((and (plist-member properties :visible)
+       (cond ((and (plist-member properties :visible)
                    (not (romacs-click-menu--ask (plist-get properties :visible))))
               nil)
+             ((string-prefix-p "--" label) (romacs-click-menu--row :kind 'rule))
              (t (romacs-click-menu--item label definition path properties)))))
     (`(,(and label (pred stringp)) . ,definition)
      (if (string-prefix-p "--" label) (romacs-click-menu--row :kind 'rule)
@@ -192,6 +194,9 @@ nobody can choose, or nil, a rule."
 ;;;; The menu shown
 
 (defvar-local romacs-click-menu--place nil "Where the menu was asked for, (X . Y) in the root's pixels.")
+(defvar-local romacs-click-menu--origin nil
+  "The window and buffer the menu was asked for in, (WINDOW . BUFFER): what
+its items ask about the buffer, they ask of that one.")
 (defvar-local romacs-click-menu--above nil "The menus this submenu is in, innermost first: (ROWS . POINT).")
 (defvar-local romacs-click-menu--now nil "The rows shown.")
 (defvar-local romacs-click-menu--choice nil "What was chosen, (CONTENT), or nil.")
@@ -286,13 +291,24 @@ first row one can choose.  Its frame, or nil."
   (interactive nil romacs-click-menu-mode)
   (when-let* ((row (romacs-click-menu--here)) ((eq (romacs-click-menu-row-kind row) 'submenu))
               (back (concat (alist-get 'back romacs-click-menu-glyphs "") " " (romacs-click-menu-row-label row))))
-    (push (cons romacs-click-menu--now (point)) romacs-click-menu--above)
-    (romacs-click-menu--show
-     `(,(romacs-click-menu--row :kind 'back :label back) ,(romacs-click-menu--row :kind 'rule)
-       ,@(seq-remove (lambda (row) (eq (romacs-click-menu-row-kind row) 'title))
-                     (romacs-click-menu--keymap-rows (romacs-click-menu-row-content row) (romacs-click-menu-row-path row)))))
-    ;; Off the way back, which comes first.
-    (romacs-click-menu--step 1)))
+    (if-let* ((rows (romacs-click-menu--below row romacs-click-menu--origin)))
+        (progn
+          (push (cons romacs-click-menu--now (point)) romacs-click-menu--above)
+          (romacs-click-menu--show `(,(romacs-click-menu--row :kind 'back :label back)
+                                     ,(romacs-click-menu--row :kind 'rule) ,@(cdr rows)))
+          ;; Off the way back, which comes first.
+          (romacs-click-menu--step 1))
+      (romacs-click-menu-quit))))
+
+(defun romacs-click-menu--below (row origin)
+  "The rows of the submenu ROW opens, without its title, as (t ROW...); nil
+when ORIGIN, what they are about, is gone or shows another buffer."
+  (pcase-let ((`(,window . ,buffer) origin))
+    (when (and (window-live-p window) (eq (window-buffer window) buffer))
+      (with-selected-window window
+        (cons t (seq-remove (lambda (row) (eq (romacs-click-menu-row-kind row) 'title))
+                            (romacs-click-menu--keymap-rows (romacs-click-menu-row-content row)
+                                                            (romacs-click-menu-row-path row))))))))
 
 (defun romacs-click-menu-leave ()
   "Go back to the menu this submenu is in."
@@ -335,14 +351,14 @@ root frame's pixels: an event's, ((X Y) WINDOW) or t, the pointer's."
   "Show MENU, as `x-popup-menu' takes it, at POSITION and wait for an answer:
 \(VALUE), an item's, or nil when the menu was closed."
   (let ((rows (romacs-click-menu--rows menu)) (place (romacs-click-menu--pixels position)) (this-command this-command)
-        (buffer (generate-new-buffer " *romacs-click-menu*")))
+        (origin (cons (selected-window) (window-buffer))) (buffer (generate-new-buffer " *romacs-click-menu*")))
     (unwind-protect
         (progn
           ;; The release of the press that opened it is no click.
           (when (romacs-menu--mouse-p position) (romacs--pointer-spend position))
           (when (with-current-buffer buffer
                   (romacs-click-menu-mode)
-                  (setq romacs-click-menu--place place)
+                  (setq romacs-click-menu--place place romacs-click-menu--origin origin)
                   (and rows (romacs-click-menu--show rows)))
             (romacs-popup-take-keys buffer)
             (romacs-floater-read-keys buffer)
@@ -352,14 +368,22 @@ root frame's pixels: an event's, ((X Y) WINDOW) or t, the pointer's."
 
 (defun romacs-click-menu (event)
   "Show the keymap that the click EVENT is bound to as a menu, and go on with
-what is chosen there: EVENT and the item's own events are read as keys."
+what is chosen there: EVENT and the item's own events are read as keys.
+A keyboard macro gets those and not the way to them through the menu."
   (declare (completion ignore))
   (interactive "e")
-  (setq prefix-arg current-prefix-arg)
-  (when-let* ((keys (this-single-command-keys)) (map (key-binding keys)) ((keymapp map))
-              (chosen (car (romacs-click-menu-read map event))))
-    (setq unread-command-events
-          (append (mapcar (lambda (key) (cons 'no-record key)) (cons event chosen)) unread-command-events))))
+  (let* ((map (key-binding (this-single-command-keys))) (recorded romacs--kbd-macro-events)
+         (chosen (and (keymapp map) (car (romacs-click-menu-read map event)))))
+    (if chosen
+        (progn
+          (setq prefix-arg current-prefix-arg
+                unread-command-events (append (mapcar (lambda (key) (cons 'no-record key)) (cons event chosen))
+                                              unread-command-events))
+          (when defining-kbd-macro (setq romacs--kbd-macro-events (append (reverse chosen) recorded))))
+      (cancel-kbd-macro-events)
+      ;; What closed the menu goes on, unrecorded: it was, on its way in.
+      (dolist (key unread-command-events)
+        (when (eq (car-safe key) 'no-record) (store-kbd-macro-event (cdr key)))))))
 
 (provide 'romacs-click-menu)
 ;;; romacs-click-menu.el ends here

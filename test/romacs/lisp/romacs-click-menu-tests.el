@@ -42,6 +42,8 @@ the choice behind it, it is that item's prefix."
                      (sub "More" keymap (deep "Deep" . ignore))
                      (rule-2 menu-item "--") (rule-1 menu-item "--")
                      (off menu-item "Off" ignore :button (:toggle . nil) :keys "Z")
+                     ;; A rule nobody is to see parts nothing.
+                     (hidden-rule menu-item "--" nil :visible nil)
                      (on menu-item "On" ignore :button (:toggle . state) :enable nil)
                      (gone menu-item "Gone" ignore :visible nil)
                      (start menu-item "--")))
