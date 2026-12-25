@@ -80,7 +80,8 @@ variable, not both, and excuses only that the function is not defined."
     (should (romacs-lint-tests--some "`romacs-lint-tests--nowhere' is not defined" findings))
     (should (romacs-lint-tests--some "`romacs-lint-tests--unset' is a free variable" findings))
     (should (romacs-lint-tests--some "`car' called with 2 arguments" findings))
-    (should (= (length findings) 3)))
+    (should (romacs-lint-tests--some "`(fboundp 'car)' is always true" findings))
+    (should (= (length findings) 4)))
   ;; A guard is around one call, not every call of the function.
   (should (equal (length (romacs-lint-tests--lint
                           romacs-lint-tests--cookie
