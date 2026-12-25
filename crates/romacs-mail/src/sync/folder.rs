@@ -30,6 +30,8 @@ pub const TEST_SUBJECT_PREFIX_ENV: &str = "ROMACS_MAIL_TEST_STORE_ONLY_SUBJECT_P
 
 const UIDS_PER_FETCH: usize = 500;
 const MAX_STORE_UID_SET_BYTES: usize = 7_500;
+/// So many messages withheld in a row are the folder's trouble, not theirs.
+const MAX_WITHHELD_IN_A_ROW: usize = 10;
 
 /// One server folder to sync.
 #[derive(Debug, Clone)]
@@ -197,14 +199,14 @@ impl FolderJob {
         incoming.drop_rows = plan.drop_rows;
         let guard = WriteGuard::from_env(self.mode);
         let done = stage_new_messages(client, self, plan.new, &mut incoming)
-            .and_then(|()| push_flag_batches(client, &plan.flags, &guard, &mut incoming));
-        if done.is_ok() {
+            .and_then(|withheld| push_flag_batches(client, &plan.flags, &guard, &mut incoming).map(|()| withheld));
+        if done.as_ref().is_ok_and(Vec::is_empty) {
             incoming.highest = incoming.highest.max(mark);
         }
         // Publish even a partial pass, but only upload after incoming publication succeeds.
         let (uidvalidity, highest) = (incoming.uidvalidity, incoming.highest);
         let outcome = host.commit(incoming).map_err(folder_err)?;
-        done?;
+        let withheld = done?;
         if !plan.uploads.is_empty() {
             let mut outgoing = self.commit(uidvalidity, highest);
             let uploaded = carry_out_uploads(client, self, plan.uploads, &guard, &mut outgoing);
@@ -221,7 +223,10 @@ impl FolderJob {
                 &outcome.new_threads,
             );
         }
-        Ok(())
+        match withheld.first() {
+            None => Ok(()),
+            Some(why) => Err(FolderError::Folder(format!("{} new not given, asked again each pass: {why}", withheld.len()))),
+        }
     }
 }
 
@@ -339,18 +344,34 @@ impl WriteGuard {
     }
 }
 
+/// Stage the new mail.  What the server withholds holds up no later mail, but
+/// the mark stays below it, so the next pass asks again.  Returns why each was
+/// withheld.
 fn stage_new_messages<S: Read + Write>(
     client: &mut ImapClient<S>,
     job: &FolderJob,
     new: Vec<NewMsg>,
     commit: &mut SyncCommit,
-) -> Result<(), FolderError> {
+) -> Result<Vec<String>, FolderError> {
+    let mut withheld = Vec::new();
+    let mut in_a_row = 0;
     for n in new {
         let (base, flags) = if let Some(f) = n.present {
             commit.new_files.push(f.path);
             (f.base, f.flags)
         } else {
-            let body = client.uid_fetch_body(n.uid)?;
+            let body = match client.uid_fetch_body(n.uid) {
+                Err(refused) if refused.kind == ErrorKind::ImapRefused => {
+                    withheld.push(format!("UID {}: {}", n.uid, refused.message));
+                    in_a_row += 1;
+                    if in_a_row == MAX_WITHHELD_IN_A_ROW {
+                        break;
+                    }
+                    continue;
+                }
+                body => body?,
+            };
+            in_a_row = 0;
             let base = download_base(commit.uidvalidity, n.uid);
             let staged = stage_delivery(&job.dir, &base, &n.flags.letters(), &crlf_to_lf(&body))
                 .map_err(folder_err)?;
@@ -362,9 +383,11 @@ fn stage_new_messages<S: Read + Write>(
             base,
             flags,
         });
-        commit.highest = commit.highest.max(n.uid);
+        if withheld.is_empty() {
+            commit.highest = commit.highest.max(n.uid);
+        }
     }
-    Ok(())
+    Ok(withheld)
 }
 
 struct StoreBatch {
@@ -612,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_complete_first_pass_advances_past_adopted_mail_and_announces() {
+    fn only_a_complete_first_pass_advances_past_adopted_mail() {
         let tmp = tempfile::tempdir().expect("tmp");
         let job = FolderJob {
             account: "A".into(),
@@ -644,6 +667,7 @@ mod tests {
                     highest: 4,
                     rows: vec![10, 4]
                 },
+                Effect::Arrived(1),
                 Effect::Commit {
                     highest: 10,
                     rows: vec![10, 4, 5]
