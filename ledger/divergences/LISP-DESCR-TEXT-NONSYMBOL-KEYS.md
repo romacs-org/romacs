@@ -1,5 +1,0 @@
-## Observable by a package: upstream, newer than the oracle
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| LISP-DESCR-TEXT-NONSYMBOL-KEYS | Non-symbol keys in `describe-property-list` (called by `describe-text-properties`, `describe-char` and `C-u C-x =`) | Pinned GNU 32.0.50 (`45b0f7699df`) passes each property key to `symbol-name`, so `describe-property-list`, `describe-text-properties` and `describe-char` signal `(wrong-type-argument symbolp KEY)` on any non-symbol overlay or text property key | Formats each key with `(format "%S" key)` in `lisp/help/descr-text.el` (ported from GNU Emacs `1222d9fd65f`, Bug#82409), so non-symbol overlay keys and plists render without error; Romacs text property keys remain symbol-only in the VM (`crates/romacs-vm/src/buffer/plan.rs`). `test/romacs/lisp/descr-text-tests.el` | Upstream, newer than the oracle: restores support for non-symbol property keys regressed when `symbol-name` replaced `format`. | <!-- symbols: describe-property-list, describe-text-properties, describe-char -->

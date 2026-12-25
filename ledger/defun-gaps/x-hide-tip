@@ -1,4 +1,0 @@
-platform: X11 build only (Romacs frames are Wayland, pgtk-style)
-called: lisp/mouse.el mouse-drag-and-drop-region
-called: lisp/mouse.el mouse-drag-and-drop-region-hide-tooltip
-called: lisp/tooltip.el tooltip-hide

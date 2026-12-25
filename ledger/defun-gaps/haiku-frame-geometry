@@ -1,2 +1,0 @@
-platform: Haiku build only
-called: lisp/frame.el frame-geometry

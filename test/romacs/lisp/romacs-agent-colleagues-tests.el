@@ -236,6 +236,38 @@ edits, of those who work elsewhere."
       (romacs-agent-colleagues-tests--round)
       (should (string-search "both.el" (or (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a) ""))))))
 
+(ert-deftest romacs-agent-colleagues-untold-news-waits-for-a-later-answer ()
+  "Past three colleagues an answer leaves the rest to the next, and one
+settled then until it is back, for each reader of one comparison."
+  (romacs-agent-colleagues-tests--with
+    (let* ((titles '("Ada" "Bea" "Cyd" "Dov" "Eve" "Fay")) (away nil)
+           (ids (cl-loop for i from 1 to 6 collect (format "c0113a90-0000-4000-8000-00000000000%d" i)))
+           (present (symbol-function 'romacs-agent-colleagues--present-p)))
+      (cl-loop for title in titles for id in ids for root = (expand-file-name (concat "w" title) base)
+               do (romacs-agent-colleagues-tests--git main "worktree" "add" "-q" "-b" title root)
+               (if (equal title "Ada") (romacs-agent-colleagues-tests--git root "rm" "-q" "both.el")
+                 (romacs-agent-colleagues-tests--edit root "both.el" 3))
+               (if (equal title "Bea") (romacs-agent-colleagues-tests--git root "rm" "-q" "old.el")
+                 (romacs-agent-colleagues-tests--edit root "old.el" 3))
+               (romacs-agent-colleagues-tests--works (romacs-agent-colleagues-tests--session id 'claude title main) root))
+      (romacs-agent-colleagues-tests--round)
+      (cl-letf (((symbol-function 'romacs-agent-colleagues--present-p)
+                 (lambda (id) (and (not (equal id away)) (funcall present id))))
+                ((symbol-function 'romacs-agent-colleagues--compare) (lambda () (error "Compared again"))))
+        (cl-flet ((told (reader)
+                    (let ((line (or (romacs-agent-colleagues-line reader) "")))
+                      (cl-remove-if-not (lambda (title) (string-search (format "\"%s\" is also" title) line)) titles))))
+          (pcase-dolist (`(,reader . ,others) `((,(nth 0 ids) . ,(remove "Ada" titles)) (,(nth 1 ids) . ,(remove "Bea" titles))))
+            (setq away (nth 5 ids))
+            (let ((first (told reader)) (second (told reader)))
+              (should (= 3 (length first)))
+              (should (= 1 (length second)))
+              (should-not (told reader))
+              (setq away nil)
+              (should (equal (told reader) '("Fay")))
+              (should-not (told reader))
+              (should (equal (sort (append first second (list "Fay")) #'string<) others)))))))))
+
 (ert-deftest romacs-agent-colleagues-a-look-during-a-round-is-answered ()
   "While worktrees are scanned, one of them gone, a look has the last round's."
   (romacs-agent-colleagues-tests--with

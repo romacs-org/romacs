@@ -252,7 +252,7 @@ impl Vm {
     /// What `window_change_record` keeps, for the run's gate: the selected
     /// frame, and each frame with its selected window and its windows'
     /// buffers, pixel boxes and what their body sizes also depend on (their
-    /// parameters and fringes, whether their buffers show a mode or header
+    /// parameters, margins and fringes, whether their buffers show a mode or header
     /// line and where its pane header puts it, the frame's divider widths and
     /// pane header style, whether a window system is open, the faces' revision
     /// the frame's line and column, the device scale). The numbers, then the objects,
@@ -268,11 +268,12 @@ impl Vm {
             objects.extend([frame, f.selected]);
             let mut pending = vec![f.root, f.minibuffer];
             while let Some(window) = pending.pop() {
-                let (placement, Ok(w)) = (self.window_header_placement(window)? as u64, self.window(window)) else { continue };
+                let (placement, Ok(sides)) = (self.window_header_placement(window)? as u64, self.window_sides(window)) else { continue };
+                let w = self.window(window)?;
                 let buffer = w.buffer;
                 numbers.extend([u64::from(w.x), u64::from(w.y), u64::from(w.width), u64::from(w.height),
-                                u64::from(w.left_margin), u64::from(w.right_margin), w.parameters.len() as u64, placement]);
-                numbers.extend(self.window_fringe_widths(window).unwrap_or_default().map(u64::from));
+                                w.parameters.len() as u64, placement]);
+                numbers.extend(sides.margins.into_iter().chain(sides.fringes).map(u64::from));
                 objects.extend([window, buffer]);
                 objects.extend(w.parameters.iter().flat_map(|&(k, v)| [k, v]));
                 pending.extend(w.children.iter().copied());
