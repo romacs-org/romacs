@@ -116,7 +116,8 @@ before it, or \"\"."
   (propertize (vc-status-render--pad name vc-status-render--label-width) 'face 'vc-status-label))
 
 (defun vc-status-render--escape-ml (text)
-  "Escape percent signs in TEXT for `header-line-format'."
+  "Escape percent signs in TEXT for `header-line-format', before it has
+faces: what is replaced loses them."
   (string-replace "%" "%%" text))
 
 ;;;; Header line (persistent, zero key hints)
@@ -192,15 +193,15 @@ scanning DATA's files."
          (wt (vc-status-render--worktrees-summary worktrees))
          (parts (delq nil
                       (list (concat (vc-status-render--icon-space 'worktree 'vc-status-worktree-path)
-                                    (propertize (abbreviate-file-name (directory-file-name (or root "")))
+                                    (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
                                                 'face 'vc-status-worktree-path))
                             (when data
-                              (concat (if branch (vc-ref-tag-words 'current branch) (vc-ref-tag-words 'head "detached"))
+                              (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
                                       (unless (string-empty-p ab) (concat " " ab))))
                             (unless (string-empty-p tree) (string-trim-left tree))
                             wt
                             (when busy-p (propertize "..." 'face 'vc-status-label))))))
-    (vc-status-render--escape-ml (concat " " (string-join parts "   ")))))
+    (concat " " (string-join parts "   "))))
 
 ;;;; Header block (Magit-style, zero key hints)
 
