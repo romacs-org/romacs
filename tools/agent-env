@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Print the directory of the flake's pinned tools (nix/agent-tools.nix) and
+# answer at once: .envrc puts it on PATH for agents and shells.
+#
+# The directory is named by what defines the tools, so checkouts that agree
+# share one, and its link keeps the tools from Nix's garbage collection.
+# When it is missing a build starts in the background and the tools appear
+# there once done, on the PATH of those already running too. The limits stop
+# a build that has to compile something large: see the log beside it.
+#
+#   tools/agent-env          print the directory, start its build if missing
+#   tools/agent-env --wait   build it here, and fail when that fails
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+key=$(cat flake.nix flake.lock rust-toolchain.toml nix/agent-tools.nix nix/modules/overlays.nix | git hash-object --stdin)
+store=${XDG_CACHE_HOME:-$HOME/.cache}/romacs/agent-env
+link=$store/$key
+
+# Build under a lock taken with the flock options given. macOS has no flock.
+build() {
+  mkdir -p "$store"
+  exec 9>"$link.lock"
+  if command -v flock >/dev/null; then flock "$@" 9 || exit 0; fi
+  [ -x "$link/bin/cargo" ] ||
+    nix build --extra-experimental-features 'nix-command flakes' \
+      --max-jobs 2 --cores 2 --timeout 600 --out-link "$link" .#agent-tools
+}
+
+case ${1:-} in
+--wait) build >&2 ;;
+--build)
+  # One build for the agents that start together; its log is its own.
+  build --nonblock
+  ;;
+'')
+  if [ ! -x "$link/bin/cargo" ]; then
+    mkdir -p "$store"
+    echo "romacs: building the pinned tools, log in $link.log" >&2
+    # Closed descriptors: direnv waits for whoever holds its pipes.
+    nohup tools/agent-env --build </dev/null >>"$link.log" 2>&1 3>&- 4>&- 9>&- &
+  fi
+  ;;
+*)
+  echo "usage: tools/agent-env [--wait]" >&2
+  exit 2
+  ;;
+esac
+echo "$link/bin"

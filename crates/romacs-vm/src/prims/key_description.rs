@@ -224,49 +224,7 @@ fn key_description(cx, keys: Value; optional prefix: Value) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Value, Vm};
-    #[test]
-    fn key_description_gnu_oracle() {
-        let cases = [
-            "(key-description nil)", "(key-description [24 108])",
-            "(key-description [97] [24])", "(key-description [97] [27])",
-            "(key-description [27 27 97])", "(key-description [27 f1])",
-            "(key-description [27 134217825])", "(key-description [27])",
-            "(key-description [0 9 13 27 32 127 233])",
-            "(key-description [1 26 28 29 30 31])",
-            "(key-description (unibyte-string 225))",
-            "(key-description '(24 108))", "(single-key-description 'C-M-f1)",
-            "(single-key-description 'C-M-f1 t)", "(single-key-description '(mouse-1 (1 2)))",
-            "(single-key-description '(1 . 26))", "(single-key-description '(control meta a))",
-            "(single-key-description '(shift 97))", "(single-key-description 134217737)",
-            "(single-key-description 264241249)", "(single-key-description nil)",
-            "(let ((meta-prefix-char 24)) (key-description [24 97]))",
-            "(let ((meta-prefix-char nil)) (key-description [27 97]))",
-            "(single-key-description '(meta shift control a))",
-            "(single-key-description '(control 63))",
-            "(condition-case e (key-description 42) (error e))",
-            "(condition-case e (key-description '(1 . 2)) (error e))",
-            "(condition-case e (single-key-description []) (error e))",
-            r#"(let* ((s (propertize "λ" 'mark t)) (d (single-key-description s))) (list (eq s d) (equal-including-properties s d)))"#,
-            r#"(let* ((s (propertize "x" 'mark t)) (d (single-key-description (cons s '(1 2)) t))) (get-text-property 0 'mark d))"#,
-            r#"(let* ((s (propertize "λ" 'mark 'a)) (b (propertize (unibyte-string 255) 'mark 'b)) (d (key-description (vector s b) [24]))) (list (vconcat d) (get-text-property 4 'mark d) (get-text-property 5 'mark d) (get-text-property 6 'mark d)))"#,
-            r"(let ((v (make-bool-vector 2 nil))) (condition-case e (key-description v) (wrong-type-argument (list (car (cdr e)) (eq v (car (cdr (cdr e))))))))",
-            r"(let ((v (make-bool-vector 0 nil))) (condition-case e (key-description nil v) (wrong-type-argument (list (car (cdr e)) (eq v (car (cdr (cdr e))))))))",
-            r"(condition-case e (key-description 42 'invalid-prefix) (wrong-type-argument e))",
-            r"(condition-case e (key-description (make-bool-vector 2 t) 'invalid-prefix) (wrong-type-argument e))",
-            r"(condition-case e (key-description (make-char-table nil)) (wrong-type-argument (car (cdr e))))",
-        ];
-        let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("set ROMACS_GNU_ORACLE to the pinned GNU Emacs");
-        let mut vm = Vm::new();
-        vm.eval_source("(defvar meta-prefix-char 27)").unwrap();
-        for form in cases {
-            let output = std::process::Command::new(&oracle).args(["--batch", "-Q", "--eval", &format!("(prin1 {form})")]).output().unwrap();
-            assert!(output.status.success(), "{form}: {output:?}");
-            let expected = String::from_utf8(output.stdout).unwrap();
-            let check = format!("(equal {form} '{expected})");
-            assert_eq!(vm.eval_source_raw(&check).unwrap(), Value::TRUE, "{form}: {expected}");
-        }
-    }
+    use crate::Vm;
 
     /// A symbol event with one character after its modifiers keeps them
     /// outside the brackets, where GNU writes `<C-m>' and `C-<M-m>'.

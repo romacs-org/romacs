@@ -3,8 +3,6 @@
 //! their order, this VM's own record, and a child's, which a live session's
 //! checkpoint relies on to tell it alive
 //! (lisp/session/restart/romacs-checkpoint-write.el `romacs-checkpoint--proc-info`).
-//! On Linux `substrate_oracle.rs` compares the values with pinned GNU's;
-//! this needs no GNU.
 use romacs_vm::Vm;
 
 /// The branch's keys, last consed first.
