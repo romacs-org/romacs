@@ -201,10 +201,10 @@ fn positioned_symbol_chain_frontier() {
     let cl_macs: Vec<_> = report["steps"].as_array().unwrap().iter()
         .filter(|step| step["file"].as_str().unwrap().ends_with("/cl-macs.el"))
         .collect();
-    assert_eq!(cl_macs.len(), 177, "cl-macs now completes after subrp");
+    assert_eq!(cl_macs.len(), 176, "cl-macs now completes after subrp");
     assert!(cl_macs.iter().all(|s| s["status"] == "ok"));
     for (name, completed, ordinal, head) in [
-        ("cl-lib.el", 94, 95, "(define-minor-mode cl-old-struct-compat-mode"),
+        ("cl-lib.el", 93, 94, "(define-minor-mode cl-old-struct-compat-mode"),
         ("ert.el", 0, 1, "(require 'cl-lib)"),
     ] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()

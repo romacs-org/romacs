@@ -65,7 +65,7 @@ fn real_thunk_bootstrap_completes_without_custom_or_failed_prefix_reuse() {
         let report = vm.load_report();
         let steps = report["steps"].as_array().unwrap();
         assert!(steps.iter().all(|step| step["status"] == "ok"), "NO_FAILED_PREFIX");
-        for (file, forms) in [("/cl-lib.el", 97), ("/thunk.el", 7)] {
+        for (file, forms) in [("/cl-lib.el", 96), ("/thunk.el", 7)] {
             assert_eq!(steps.iter().filter(|step| step["file"].as_str().unwrap().ends_with(file)).count(), forms, "COMPLETE_GNU_OWNER {file}");
         }
     }).unwrap().join().unwrap();

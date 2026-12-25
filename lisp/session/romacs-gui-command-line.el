@@ -143,16 +143,13 @@ The GUI shows *Romacs* there with `romacs-gui-loadup-startup-screen'.
         (if (> count 0) 'concise 'full)))))
 
 (defun romacs-gui-loadup-notice-frame-settings ()
-  "`frame-notice-user-settings' for Romacs's one frame.
-On a window system `frame-initialize' (frame.el) makes the initial
-frame from `initial-frame-alist' and `default-frame-alist' before the
-init runs, and `frame-notice-user-settings' applies what the init
-changed.  The host made Romacs's frame with no `frame-initial-frame', so
-it first gets the alists as the init left them, the earlier alist
-winning, as `frame-notice-user-settings' gives a frame without a window
-system; then that function runs."
+  "Apply the user's frame settings to Romacs's one frame.
+The host makes that frame before the init runs, so it gets the alists as
+the init left them, with or without a window system, the earlier alist
+winning.  `frame-notice-user-settings' leaves this to us, as the frame is
+no `frame-initial-frame'; it then runs to mark the settings noticed."
   (when (fboundp 'frame-notice-user-settings)
-    (when (and frame-notice-user-settings initial-window-system (null frame-initial-frame))
+    (when (and frame-notice-user-settings (null frame-initial-frame))
       (modify-frame-parameters
        nil (append initial-frame-alist
                    (cdr (assq initial-window-system

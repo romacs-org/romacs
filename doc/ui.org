@@ -203,7 +203,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =panel=   | Modal key menu (=keymap-popup=, =which-key= pages)   | Centred above the minibuffer  | 8 / 10 px    | No (caller's active keymap)          |
 | =palette= | Centred prompt or picker (=romacs-complete=, ask)  | Centred or explicit pixel top | 8 / 10 px    | No (minibuffer or =take-keys=)         |
 | =cursor=  | Short inline chip after point (=romacs-eval-chip=) | =(at WINDOW POS)=               | 6 / 4 px     | No                                   |
-| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 6 / 4 px     | No                                   |
+| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 8 / 10 px    | No                                   |
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
 | =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
