@@ -38,5 +38,13 @@
         (text "[{\"a\":1},[null,2]]"))
     (should (equal (json-pretty-print-tests--minimized text) text))))
 
+(ert-deftest json-pretty-print-keeps-what-stands-between-values ()
+  "Every value before and after every other, with each kind of blank."
+  (let ((values '("1" "-2.5" "true" "null" "\"a\"" "[3]" "{\"b\":4}")))
+    (dolist (blank '("\n" "\r\n" "\r" " \t "))
+      (let ((text (mapconcat (lambda (value) (string-join values (concat blank value blank)))
+                             values blank)))
+        (should (equal (json-pretty-print-tests--minimized text) text))))))
+
 (provide 'json-pretty-print-tests)
 ;;; json-pretty-print-tests.el ends here

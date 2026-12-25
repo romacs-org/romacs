@@ -791,6 +791,7 @@ MAX-SECS.")
 
 (defun json--read-to-print (strings)
   "Read the JSON value at point so that it prints as it was written.
+Leave point right after it.
 Its objects keep their order and every key.  Their keys are strings if
 STRINGS is non-nil, as a sort predicate expects, and else keywords,
 which `json-read' reads much faster."
@@ -798,7 +799,10 @@ which `json-read' reads much faster."
         (json-key-type (if strings 'string 'keyword))
         ;; A list of plists would print as an object.
         (json-array-type 'vector))
-    (json-read)))
+    (prog1 (json-read)
+      ;; `json-read' goes past the blanks after a number or keyword, and
+      ;; without them it would run into the next value.
+      (skip-chars-backward "\t\n\r "))))
 
 (defun json-pretty-print (begin end &optional minimize)
   "Pretty-print selected region.
@@ -826,7 +830,7 @@ With prefix argument MINIMIZE, minimize it instead."
             (goto-char begin)
             (while
                 (progn
-                  (skip-chars-forward " \t\n")
+                  (json-skip-whitespace)
                   (condition-case nil
                       (let ((beg (point))
                             (json (json--read-to-print sorts))
