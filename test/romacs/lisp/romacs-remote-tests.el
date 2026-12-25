@@ -402,7 +402,7 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
       (romacs-remote)
       (with-current-buffer "*romacs-remote*"
         (should (derived-mode-p 'romacs-remote-mode))
-        (should (string-match-p "Active Connections" (buffer-string))))
+        (should (string-match-p "Connections" (buffer-string))))
       (kill-buffer "*romacs-remote*"))))
 
 (ert-deftest romacs-remote-test-dashboard-lists-tailscale-peers ()

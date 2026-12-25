@@ -163,7 +163,7 @@ The heading is TITLE with ICON, a `romacs-icon' role or a string."
 (defun romacs-remote--rows (connections peers hosts note)
   "The dashboard's rows of CONNECTIONS, Tailscale PEERS and ssh HOSTS.
 NOTE says why there is no peer."
-  (append (romacs-remote--section 'connections "Active connections" (romacs-remote--glyph "nf-md-power_plug_outline")
+  (append (romacs-remote--section 'connections "Connections" (romacs-remote--glyph "nf-md-power_plug_outline")
                                   (mapcar #'romacs-remote--connection-row connections) "None")
           '((:id (tailscale gap) :kind gap))
           (romacs-remote--section 'tailscale "Tailscale peers" (romacs-remote--glyph "nf-md-share_variant_outline")
@@ -189,8 +189,7 @@ NOTE says why there is no peer."
   "WIDTHS of columns by their RANKS, nil for each that ROOM has no place for.
 The columns go whole, the highest rank first."
   (let ((widths (copy-sequence widths)))
-    (while (and (seq-some #'identity widths)
-                (> (romacs-remote--taken widths) room))
+    (while (> (romacs-remote--taken widths) (max 0 room))
       (let ((worst (cl-loop with at = nil for w in widths for rank in ranks for i from 0
                             when (and w (or (null at) (> rank (nth at ranks)))) do (setq at i)
                             finally return at)))
@@ -213,7 +212,7 @@ leave names less than a third of the line.  A host without columns has
 the line for its name, and no say here."
   (let* ((hosts (seq-filter (lambda (row) (plist-get row :columns)) rows))
          (longest (apply #'max 1 (mapcar (lambda (row) (string-width (plist-get row :name))) hosts)))
-         (room (- width romacs-remote--head))
+         (room (max 0 (- width romacs-remote--head)))
          (sections (mapcar (lambda (group)
                              (cons (car group)
                                    (romacs-remote--section-widths (mapcar (lambda (row) (plist-get row :columns)) (cdr group))
@@ -237,12 +236,13 @@ After a label numbers end at one place, and what is none starts there."
   "The host's ROW as a line WIDTH wide, in the columns of its section."
   (pcase-let* ((columns (plist-get row :columns))
                (`(,shared . ,sections) romacs-remote--layout)
-               (name-width (if columns shared (- width romacs-remote--head)))
+               (room (max 0 (- width romacs-remote--head)))
+               (name-width (if columns shared room))
                (widths (alist-get (car (plist-get row :id)) sections))
                (more (1- romacs-remote--gap)))
     (romacs-list-cells
-     (cons (cons (lambda (_) (romacs-truncate (propertize (plist-get row :name) 'face 'romacs-remote-host) name-width))
-                 (min (+ name-width more) (- width romacs-remote--head)))
+     (cons (cons (lambda (_) (propertize (romacs-truncate (plist-get row :name) name-width) 'face 'romacs-remote-host))
+                 (min (+ name-width more) room))
            (cl-loop for column in columns for w in widths
                     when w collect (let ((text (romacs-remote--column column w))) (cons (lambda (_) text) (+ w more)))))
      ;; The last column's gap is past the line, where it says nothing.
@@ -391,11 +391,13 @@ last heard of stay."
 
 (defun romacs-remote--act (function)
   "Call FUNCTION with the host's row at point, refresh, return its value.
-FUNCTION may wait for the host, and the dashboard be killed meanwhile."
+FUNCTION may wait for the host, and the dashboard be killed meanwhile,
+or its buffer be put to another use."
   (let ((dashboard (current-buffer)))
     (prog1 (funcall function (romacs-remote--ui-row-target))
       (when (buffer-live-p dashboard)
-        (with-current-buffer dashboard (romacs-remote-refresh))))))
+        (with-current-buffer dashboard
+          (when (derived-mode-p 'romacs-remote-mode) (romacs-remote-refresh)))))))
 
 (defun romacs-remote-ui-open ()
   "Open the remote directory on the current dashboard line."

@@ -122,6 +122,28 @@ name is cut only for want of room."
     (should (string-match-p "rpcs 3\\'" (car (funcall shown 62))))
     (should (string-match-p "linux\\'" (cadr (funcall shown 51))))))
 
+(ert-deftest romacs-remote-ui-draws-in-a-sliver ()
+  "A window too narrow for a name still draws, as a resize must not fail."
+  (romacs-remote-ui-tests--with (list "ssh:a") (list "x")
+    (dolist (width (number-sequence 1 23))
+      (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) width)))
+        (romacs-remote--redraw)
+        (dolist (line (split-string (buffer-string) "\n"))
+          (unless (get-text-property 0 'romacs-list-row line) (should (string-empty-p line))))
+        (should (equal (romacs-remote-ui-tests--id) '(connections "ssh:a")))))))
+
+(ert-deftest romacs-remote-ui-late-answer-leaves-another-mode-alone ()
+  "A host that answers once the buffer has another use changes nothing in it."
+  (romacs-remote-ui-tests--with (list "ssh:a") nil
+    (cl-letf (((symbol-function 'romacs--remote-ping)
+               (lambda (_path)
+                 (let ((inhibit-read-only t)) (erase-buffer) (text-mode) (insert "notes"))
+                 840)))
+      (setq romacs-remote-ui-tests--asked nil)
+      (romacs-remote-ui-ping)
+      (should (equal (buffer-string) "notes"))
+      (should-not romacs-remote-ui-tests--asked))))
+
 (ert-deftest romacs-remote-ui-motion-stops-on-hosts-alone ()
   (romacs-remote-ui-tests--with (list "ssh:a") (list "x")
     (should (equal (romacs-remote-ui-tests--id) '(connections "ssh:a")))
