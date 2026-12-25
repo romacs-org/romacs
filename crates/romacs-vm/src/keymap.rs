@@ -229,7 +229,6 @@ impl Vm {
             // access_keymap_1: a vector binds each character below its
             // length, a nil slot an explicit nil that shadows a parent.
             Some(Object::Vector(slots)) => event.index_value().and_then(|c| slots.get(c).copied()).map(Element::Binding),
-            Some(Object::SyntaxTable(_)) => return Err("dense keymaps are not supported".into()),
             _ => None,
         })
     }
@@ -565,7 +564,7 @@ impl Vm {
             if i + 1 == events.len() { self.keymap_store(map, event, value, remove)?; return Ok(value); }
             // Fdefine_key: a range must be a leaf.
             if event.tag_is(3) { return Err("Key sequence contains invalid event".into()); }
-            let binding = self.keymap_access(map, event, false, false)?;
+            let binding = self.keymap_access(map, event)?;
             map = if binding == Value::NIL {
                 let prefix = self.sparse_keymap(Value::NIL);
                 self.keymap_store(map, event, prefix, false)?;

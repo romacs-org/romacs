@@ -213,9 +213,6 @@ impl PartialEq for TableEdits {
 }
 
 impl ShownKey {
-    /// OTHER shows what this showed (GNU's test that a window's current
-    /// matrix is up to date: its buffer's text, overlays and narrowing,
-    /// its start, size, scroll and faces), whatever Lisp ran between.
     pub(super) fn same_size(&self, other: &Self) -> bool {
         self.geometry == other.geometry
     }
@@ -224,6 +221,9 @@ impl ShownKey {
     pub(super) fn same_view(&self, other: &Self) -> bool {
         (self.shows, self.start, self.geometry) == (other.shows, other.start, other.geometry)
     }
+    /// OTHER shows what this showed (GNU's test that a window's current
+    /// matrix is up to date: its buffer's text, overlays and narrowing,
+    /// its start, size, scroll and faces), whatever Lisp ran between.
     pub(super) fn same_display(&self, other: &Self) -> bool {
         (self.shows, self.modiff, self.accessible, self.start, self.overlays, self.geometry, self.min_hscroll, self.suspended)
             == (other.shows, other.modiff, other.accessible, other.start, other.overlays, other.geometry, other.min_hscroll, other.suspended)

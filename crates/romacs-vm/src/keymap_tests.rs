@@ -193,10 +193,9 @@ fn keymap_walk_reads_the_live_outer_tail_after_an_embedded_filter_signals() {
 #[test]
 fn native_key_lookups_stop_at_a_menu_filter() {
     let mut vm = Vm::new();
-    check(&mut vm, r#"(setq m '(keymap (f1 menu-item "M" command :filter identity)) key [f1]) nil"#, "nil");
-    let (map, key, event) = (vm.var(vm.names["m"]), vm.var(vm.names["key"]), vm.intern("f1"));
+    check(&mut vm, r#"(setq m '(keymap (f1 menu-item "M" command :filter identity))) nil"#, "nil");
+    let (map, event) = (vm.var(vm.names["m"]), vm.intern("f1"));
     let error = "keymap menu filter must be evaluated";
-    assert_eq!(vm.key_lookup_native(map, key, false), Err(error.into()));
     assert_eq!(vm.lookup_one_event(map, event, false, false), Err(error.into()));
     check(&mut vm, "(condition-case e (define-key m [f1 f2] 'new) (error e))",
           r#"(error "keymap menu filter must be evaluated (Romacs VM define-key does not)")"#);

@@ -303,10 +303,10 @@ pub(super) fn primitive(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: us
 }
 
 // eval, load, require, macroexpand, autoload-do-load and the host read run
-// Lisp with this frame suspended (`call_suspended`). The work, and the copy of
-// ARGS it owns, live in `reentrant_step`, so this handler keeps its sibling-call
-// dispatch: a frame kept here per call grew the native stack with every `eval`
-// a Lisp loop made (eval-buffer's readevalloop, one per top-level form).
+// Lisp with this frame suspended. The work, and the copy of ARGS it owns, live
+// in `loader_body`, so the handler keeps its sibling-call dispatch: a frame
+// kept here per call grew the native stack with every `eval` a Lisp loop made
+// (eval-buffer's readevalloop, one per top-level form).
 /// Run a native Lisp caller with this frame suspended and its arguments rooted.
 #[inline(never)]
 fn loader_body<'x, 'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (pc, call): (Pc<'x>, Box<(Primitive, usize, usize)>)) -> Continue<'x> {

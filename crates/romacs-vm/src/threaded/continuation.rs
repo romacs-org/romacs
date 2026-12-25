@@ -243,7 +243,7 @@ fn reserve_activation(e: &mut Engine<'_>, pc: Pc<'_>, bound: usize, width: usize
         fail(e, "register storage exhausted");
         return None;
     };
-    if need > e.vm.mutator.stack.len() && grow_registers(e, e.regs, need).is_none() {
+    if need > e.vm.mutator.stack.len() && grow_registers(e, need).is_none() {
         fail(e, "register storage exhausted");
         return None;
     }
@@ -516,9 +516,7 @@ pub(super) fn t2_dispatch(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: 
             enter_native::<true>(&mut e, pc, Value::reference(Primitive::Apply as usize, 6), start, argc);
             // A continuation's callee starts after its own layout.
             let at = base + k_width(e.reg(K_SAVED_N), e.reg(K_ARGS_N));
-            let regs = e.regs;
-            let (r, offset) = t2_prepare_apply(&mut e, regs, base + start, argc, at);
-            if r.is_null() { return Value::UNBOUND; }
+            let Some(offset) = t2_prepare_apply(&mut e, base + start, argc, at) else { return Value::UNBOUND; };
             let (target, count) = (e.apply_function.expect("the spread's function"), e.spread_end - offset);
             t2_dispatch(e, pc, target, offset - base, count)
         }

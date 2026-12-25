@@ -121,7 +121,7 @@ pub(super) fn direct_generic(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     }
     // GNU eval.c:3158-3160 names the called SYMBOL, not its cell's value.
     if !(target.tag_is(4) || target.tag_is(6)) {
-        let condition = uncallable_condition(en, target);
+        let condition = uncallable_condition(target);
         return raise_called(en, condition, slot_idx);
     }
     // Direct closures always resolve/refresh here: `direct` already checked the
@@ -376,7 +376,7 @@ fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
 }
 
 /// `EntryCache::simple_arity` of a leaf site, plus its argument count; the
-/// leaf's body is in `function` (`prim::site_leaf`).
+/// leaf's body is in `cached` (`prim::site_leaf`).
 pub(super) const LEAF_ENTRY: usize = usize::MAX / 2;
 /// `EntryCache::simple_arity` of a generic site that remembered its symbol's
 /// leaf (`remember_leaf`), plus its argument count.

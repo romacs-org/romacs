@@ -210,14 +210,11 @@ pub(super) struct WindowState {
     pub column: u32,
     /// The last frame identity or stacking rank handed out (`frame.rs`).
     pub next_frame: u64,
-    /// An owner's: its frames are laid out for its master's display, so
-    /// they show fringes with no display open here (`display_host.rs`).
-    pub laid_for_display: bool,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
-        Self { next: 1, change_seen: Vec::new(), select_count: 0, line: 20, column: 10, next_frame: 1, laid_for_display: false }
+        Self { next: 1, change_seen: Vec::new(), select_count: 0, line: 20, column: 10, next_frame: 1 }
     }
 }
 

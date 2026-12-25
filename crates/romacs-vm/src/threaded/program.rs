@@ -161,10 +161,10 @@ pub(super) fn release_requests(e: &mut Engine<'_>) {
         e.vm.release_request_entry(id);
     }
 }
-/// Private lowering is appended once and GC-forwarded in place. Retain it across externally
-/// submitted forms instead of relowering the complete retained world per eval.
 /// The call sites a forgotten program keeps room for (`forget_code`).
 pub(super) const SPARE_SITES: usize = 1 << 14;
+/// Private lowering is appended once and GC-forwarded in place. Retain it across externally
+/// submitted forms instead of relowering the complete retained world per eval.
 #[derive(Default)]
 pub(crate) struct Program {
     pub(super) code: Vec<Code>,

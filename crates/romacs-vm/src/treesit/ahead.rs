@@ -375,7 +375,7 @@ impl Vm {
             } else {
                 let Some(text) = self.treesit_text_of(buffer)? else { return Ok(false) };
                 let reader = Reader::new(Some(text.body()), view.visible);
-                let Ok(Some(tree)) = native.borrow_mut().parse_within(Some(&old), &reader, &mut budget) else { return Ok(false) };
+                let Ok(Some(tree)) = native.borrow_mut().parse_within(&old, &reader, &mut budget) else { return Ok(false) };
                 parsed.push((view.clone(), tree.duplicate()));
                 tree
             };
