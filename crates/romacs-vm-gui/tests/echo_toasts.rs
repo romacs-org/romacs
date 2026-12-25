@@ -4,7 +4,8 @@
 //! leaves the shown message again (eldoc's pre-command refresh) keeps its
 //! toast, neither hidden nor rebuilt, and up longer; other faces or text
 //! replace it; no message, C-g and a minibuffer hide it; the same text of
-//! another kind is another toast; a claimed message hides its toast.
+//! another kind is another toast; a claimed message hides its toast. Toasts
+//! and popups show all their lines whatever `line-spacing` other text has.
 #[path = "support/output.rs"]
 mod output;
 use output::printed;
@@ -192,4 +193,33 @@ fn a_message_a_command_leaves_again_keeps_its_toast() {
         "stale false true true",
         "stale true ((\"sig: (A B)\") nil t (stack) \"sig: (A B)\")",
     ]);
+}
+
+/// The pixels a layer of five lines has, its buffer made by OWN, and those
+/// its text takes; then the same of a toast of two lines.
+fn layer_heights(s: &mut Session, own: &str) -> [[i64; 2]; 2] {
+    let shown = printed(&mut s.vm, &format!("(let ((romacs-layer-toast-lines 2) (buffer (generate-new-buffer \"popup\"))
+        (heights (lambda (frame) (let ((window (frame-root-window frame)))
+          (format \"%d %d \" (window-body-height window t) (cdr (window-text-pixel-size window)))))))
+      (with-current-buffer buffer (insert \"1\\n2\\n3\\n4\\n5\") (setq mode-line-format nil) {own})
+      (romacs-layer-toast (format \"%s\\ntwo\" (buffer-name buffer)))
+      (intern (concat (funcall heights (romacs-layer-show buffer :position 'center :columns 9 :lines 5))
+                      (funcall heights (romacs-layer--frame-of (car (car romacs-layer--toasts)))))))"));
+    let heights: Vec<i64> = shown.replace('\\', "").split_whitespace().map(|n| n.parse().unwrap()).collect();
+    [[heights[0], heights[1]], [heights[2], heights[3]]]
+}
+
+/// A menu, a card or a toast sized in lines keeps them all in sight when all
+/// text, or the frame's, has room between rows, and is as tall as its rows
+/// when its own buffer asks for some.
+#[test]
+fn a_layer_shows_all_its_lines_whatever_the_line_spacing() {
+    on_evaluator(|| {
+        let mut s = session();
+        s.paint();
+        let close = layer_heights(&mut s, "");
+        printed(&mut s.vm, "(progn (setq-default line-spacing 1.0) (modify-frame-parameters nil '((line-spacing . 9))))");
+        assert_eq!(layer_heights(&mut s, ""), close);
+        assert_eq!(layer_heights(&mut s, "(setq line-spacing 4)")[0], close[0].map(|height| height + 5 * 4));
+    });
 }

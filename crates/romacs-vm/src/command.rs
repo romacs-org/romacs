@@ -6,16 +6,39 @@ use crate::brand::{Gc, Mx};
 pub enum CommandEvent {
     Character(i64),
     Named(String),
+    /// The character TYPED under a layout that writes no Latin, and the
+    /// event of the same key on a Latin one, which a shortcut may mean
+    /// (`command_loop/keyseq/latin.rs`).
+    Foreign { typed: i64, latin: Box<CommandEvent> },
     /// A wheel or button event at a pixel of the top frame: the reader
     /// makes it Lisp's event, its position and click count with it
     /// (`romacs--pointer-event`).
     Pointer(PointerEvent),
 }
 impl CommandEvent {
+    /// The event on a Latin layout: what a prompt of Latin letters asks.
+    #[must_use]
+    pub fn latin(&self) -> &Self {
+        if let Self::Foreign { latin, .. } = self { latin } else { self }
+    }
+    /// The key, AGE after it was pressed, as the event a read of the host
+    /// returns. The reader may ask for its Latin event until the next key.
+    pub(super) fn read_value(self, vm: &mut Vm, age: std::time::Duration) -> Result<Value> {
+        vm.reads.foreign = None;
+        match self {
+            Self::Character(code) => Value::integer(code),
+            Self::Named(name) => Ok(vm.intern(&name)),
+            Self::Pointer(event) => event.value(vm, age),
+            Self::Foreign { typed, latin } => {
+                vm.reads.foreign = Some(Box::new((typed, *latin)));
+                Value::integer(typed)
+            }
+        }
+    }
     /// The key as the keymaps' event, or None for a pointer.
     pub(super) fn key_value(&self, vm: &mut Vm) -> Option<Result<Value>> {
         Some(match self {
-            Self::Character(code) => Value::integer(*code),
+            Self::Character(code) | Self::Foreign { typed: code, .. } => Value::integer(*code),
             Self::Named(name) => Ok(vm.intern(name)),
             Self::Pointer(_) => return None,
         })
@@ -385,8 +408,8 @@ impl Vm {
         // Nothing is queued until the write below, so a bad event leaves no trace.
         for event in events.iter().rev() {
             let event = match event {
-                CommandEvent::Character(c) if *c < 0 => return Err("invalid event".into()),
-                CommandEvent::Character(c) => Value::integer(*c)?,
+                CommandEvent::Character(c) | CommandEvent::Foreign { typed: c, .. } if *c < 0 => return Err("invalid event".into()),
+                CommandEvent::Character(c) | CommandEvent::Foreign { typed: c, .. } => Value::integer(*c)?,
                 CommandEvent::Named(name) if name.is_empty() => return Err("empty event symbol".into()),
                 CommandEvent::Named(name) => self.intern(name),
                 CommandEvent::Pointer(_) => return Err("a pointer event needs a host keyboard".into()),

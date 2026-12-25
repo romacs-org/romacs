@@ -63,6 +63,9 @@ mod tests {
         assert!(!is_quit_char(&key('G', ROMACS_CTRL_MASK | ROMACS_SHIFT_MASK)), "C-S-g is a key");
         let released = InputEvent::Key { key: FrontendKey::Character('g'), modifiers: ROMACS_CTRL_MASK, pressed: false, emacs_frame_id: 1 };
         assert!(!is_quit_char(&released));
+        let greek = |modifiers| InputEvent::Key { key: FrontendKey::Foreign { typed: 'γ', latin: 'g' }, modifiers, pressed: true, emacs_frame_id: 1 };
+        assert!(is_quit_char(&greek(ROMACS_CTRL_MASK)), "the same key under a Greek layout");
+        assert!(!is_quit_char(&greek(0)), "typed as text");
     }
 
     #[test]
