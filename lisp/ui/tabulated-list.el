@@ -547,15 +547,11 @@ Check the current row, the previous one and the next row."
 
 ;;; Romacs: each window keeps its row through a print
 
-(defun tabulated-list--places ()
-  "What a print keeps of the windows showing the list, for each
-\(WINDOW ID LINE COLUMN ABOVE): its point's, and the lines it shows above."
-  (mapcar (lambda (window)
-            (save-excursion
-              (goto-char (window-point window))
-              (list window (tabulated-list-get-id) (line-number-at-pos) (current-column)
-                    (count-lines (min (window-start window) (pos-bol)) (pos-bol)))))
-          (romacs-list-windows (current-buffer))))
+(defun tabulated-list--place (window)
+  "What a print keeps of WINDOW, point being its own: (ID LINE COLUMN ABOVE),
+its entry, line and column, and the lines it shows above."
+  (list (tabulated-list-get-id) (line-number-at-pos) (current-column)
+        (count-lines (min (window-start window) (pos-bol)) (pos-bol))))
 
 (defun tabulated-list--find (id)
   "Where the entry named ID starts, or nil."
@@ -565,21 +561,18 @@ Check the current row, the previous one and the next row."
       (when-let* ((match (text-property-search-forward 'tabulated-list-id id #'equal)))
         (prop-match-beginning match)))))
 
-(defun tabulated-list--restore (places)
-  "Show each window's entry again after a print, where it was in the window.
-PLACES is as `tabulated-list--places' gave it.  An entry that is gone
+(defun tabulated-list--to-place (window place)
+  "Move to PLACE after a print, where it was in WINDOW.
+PLACE is as `tabulated-list--place' gave it.  An entry that is gone
 leaves its line.  The selected window's point is the print's to move."
-  (pcase-dolist (`(,window ,id ,line ,column ,above) places)
-    (save-excursion
-      (unless (eq window (selected-window))
-        (if-let* ((at (tabulated-list--find id))) (goto-char at)
-          (goto-char (point-min))
-          (forward-line (1- line)))
-        (when (and (eobp) (not (bobp))) (forward-line -1))
-        (move-to-column column)
-        (set-window-point window (point)))
-      (forward-line (- above))
-      (set-window-start window (pos-bol) t))))
+  (pcase-let ((`(,id ,line ,column ,above) place))
+    (unless (eq window (selected-window))
+      (if-let* ((at (tabulated-list--find id))) (goto-char at)
+        (goto-char (point-min))
+        (forward-line (1- line)))
+      (when (and (eobp) (not (bobp))) (forward-line -1))
+      (move-to-column column))
+    (set-window-start window (save-excursion (forward-line (- above)) (pos-bol)) t)))
 
 (defun tabulated-list-print (&optional remember-pos update)
   "Populate the current Tabulated List mode buffer.
@@ -600,6 +593,15 @@ last print.  The only difference in outcome is that tags will not
 be removed from entries that haven't changed (see
 `tabulated-list-put-tag').  Don't use this immediately after
 changing `tabulated-list-sort-key'."
+  (prog1 (if remember-pos
+             (romacs-list-keep-places #'tabulated-list--place #'tabulated-list--to-place
+                                      (lambda () (tabulated-list--print t update)))
+           (tabulated-list--print nil update))
+    ;; No command follows a print that none made: the row it left point on.
+    (romacs-list-highlight)))
+
+(defun tabulated-list--print (remember-pos update)
+  "`tabulated-list-print', but for the windows' places and the highlight."
   (let ((inhibit-read-only t)
         (groups (if (functionp tabulated-list-groups)
 		    (funcall tabulated-list-groups)
@@ -610,7 +612,6 @@ changing `tabulated-list-sort-key'."
         (sorter (tabulated-list--get-sorter))
         (entry-id (and remember-pos (tabulated-list-get-id)))
         (saved-col (current-column))
-        (places (and remember-pos (tabulated-list--places)))
         saved-pt)
     ;; Sort the entries, if necessary.
     (when sorter
@@ -652,13 +653,10 @@ changing `tabulated-list-sort-key'."
       (delete-region (point) (point-max)))
     (set-buffer-modified-p nil)
     ;; If REMEMBER-POS was specified, move to the "old" location.
-    (prog1 (if saved-pt
-	       (progn (goto-char saved-pt)
-		      (move-to-column saved-col))
-	     (goto-char (point-min)))
-      (tabulated-list--restore places)
-      ;; No command follows a print that none made: the row it left point on.
-      (romacs-list-highlight))))
+    (if saved-pt
+	(progn (goto-char saved-pt)
+	       (move-to-column saved-col))
+      (goto-char (point-min)))))
 
 (defun tabulated-list-print-entries (entries sorter update entry-id)
   "Print ENTRIES at point, as `tabulated-list-print' does, UPDATE with

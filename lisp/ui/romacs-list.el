@@ -383,6 +383,18 @@ frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
 
+(defun romacs-list-keep-places (at back draw)
+  "Call DRAW, which draws the current buffer's list anew, and return its value.
+Each window showing the list stays at its place: AT, called with the window
+and point at its own, says what that is, and BACK, called with the window
+and what AT said once the list is drawn, moves point to where it is now."
+  (let ((places (mapcar (lambda (window)
+                          (cons window (save-excursion (goto-char (window-point window)) (funcall at window))))
+                        (romacs-list-windows (current-buffer)))))
+    (prog1 (funcall draw)
+      (pcase-dolist (`(,window . ,place) places)
+        (set-window-point window (save-excursion (funcall back window place) (point)))))))
+
 (defun romacs-list-columns (buffer)
   "The columns BUFFER's list has: its narrowest window's, else the
 selected frame's.  Multi-line lists reserve only the truncation column;
