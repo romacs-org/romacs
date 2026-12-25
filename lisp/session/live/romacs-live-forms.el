@@ -263,6 +263,18 @@ not."
       (walk map []))
     (nreverse flat)))
 
+(defun romacs-live-forms-library-keymaps (files library variables)
+  "Load FILES, then LIBRARY, and return what it alone binds in the keymap
+VARIABLES it defines, as an alist of variable to its flattened keymap.
+Each is unbound first: a world may hold the library already, its keymaps
+filled by the files that build on it."
+  (dolist (file files) (load file nil t))
+  (mapc #'makunbound variables)
+  (load library nil t)
+  (mapcar (lambda (var)
+            (cons var (and (boundp var) (keymapp (symbol-value var)) (romacs-live-forms-keymap-flat (symbol-value var)))))
+          variables))
+
 (defun romacs-live-forms-user-bindings (current defaults)
   "The bindings of CURRENT, a keymap flattened RAW, that DEFAULTS (the same
 map as its library alone makes it, flattened) does not have: the keys the

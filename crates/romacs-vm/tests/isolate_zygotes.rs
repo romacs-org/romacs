@@ -8,6 +8,9 @@
 // Linux's: worker VMs need `SOCK_SEQPACKET` and pidfds, and refuse to start elsewhere (src/host/isolate.rs).
 #![cfg(target_os = "linux")]
 
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 include!("support/eval_or_error.rs");
 #[path = "isolate_zygotes/job_memory.rs"]
@@ -188,8 +191,8 @@ fn kills_and_deaths_settle_and_leave_no_process() {
 #[test]
 fn a_child_its_zygote_never_reported_runs_nothing() {
     let mut vm = vm();
-    let file = std::env::temp_dir().join(format!("zygote-effect-{}", std::process::id()));
-    let _ = std::fs::remove_file(&file);
+    let temp = fast_tempdir("zygote-effect-");
+    let file = temp.path().join("effect");
     // The zygote reports its spare as usual, then stalls between forking
     // the next child and reporting it, and is killed there; that child
     // already holds a job whose effect is a line appended to FILE. The job
@@ -219,7 +222,6 @@ fn a_child_its_zygote_never_reported_runs_nothing() {
     assert_eq!(out, "(wrote nil nil)");
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(std::fs::read_to_string(&file).unwrap_or_default(), "x\n", "the job ran other than once");
-    let _ = std::fs::remove_file(&file);
     eval(&mut vm, "(isolate-kill-all)");
 }
 
@@ -291,10 +293,8 @@ fn a_result_accepted_before_a_memory_death_stays_the_reply() {
     let mut vm = vm();
     eval(&mut vm, "(setq isolate-job-memory-headroom (* 16 1024 1024))");
     ready_zygote(&mut vm);
-    let replied = std::env::temp_dir().join(format!("romacs-replied-{}", std::process::id()));
-    let survived = std::env::temp_dir().join(format!("romacs-survived-{}", std::process::id()));
-    let _ = std::fs::remove_file(&replied);
-    let _ = std::fs::remove_file(&survived);
+    let temp = fast_tempdir("replied-");
+    let [replied, survived] = ["replied", "survived"].map(|name| temp.path().join(name));
     let out = eval(&mut vm, &format!("(let ((events nil))
                                         (let* ((isolate-error-functions (list (lambda (_iso event _data) (push event events))))
                                                (f (isolate-spawn '(lambda ()
@@ -311,8 +311,6 @@ fn a_result_accepted_before_a_memory_death_stays_the_reply() {
                                           (list value {AWAIT_GONE} events)))",
         replied = serde_json::to_string(&replied).unwrap(), survived = serde_json::to_string(&survived).unwrap()));
     let files = (replied.exists(), survived.exists());
-    let _ = std::fs::remove_file(&replied);
-    let _ = std::fs::remove_file(&survived);
     assert_eq!(out, "(finished t nil)", "the accepted result stays; the child's death settled within 30 s, and no news");
     assert_eq!(files, (true, false), "the child replied, then ended for its memory");
     eval(&mut vm, "(isolate-kill-all)");
@@ -368,8 +366,8 @@ fn a_memory_death_ends_the_commands_its_job_started() {
     let mut vm = vm();
     eval(&mut vm, "(setq isolate-job-memory-headroom (* 16 1024 1024))");
     ready_zygote(&mut vm);
-    let pidfile = std::env::temp_dir().join(format!("romacs-memory-command-{}", std::process::id()));
-    let _ = std::fs::remove_file(&pidfile);
+    let temp = fast_tempdir("memory-command-");
+    let pidfile = temp.path().join("pid");
     let quoted = serde_json::to_string(&pidfile).unwrap();
     let script = serde_json::to_string(&format!("echo $$ > {}; exec sleep 60", pidfile.display())).unwrap();
     let out = eval(&mut vm, &format!("(let* ((f (isolate-spawn '(lambda ()
@@ -386,7 +384,6 @@ fn a_memory_death_ends_the_commands_its_job_started() {
     let pid: i64 = std::fs::read_to_string(&pidfile).expect("the command started").trim().parse().unwrap();
     let ended = settles(|| !process_exists(pid));
     if !ended { let _ = std::process::Command::new("kill").arg("-9").arg(pid.to_string()).status(); }
-    let _ = std::fs::remove_file(&pidfile);
     assert!(ended, "the command's group ended with the job");
 }
 
@@ -400,10 +397,8 @@ fn an_interrupted_job_past_its_budget_gets_the_memory_reply() {
     let mut vm = vm();
     eval(&mut vm, "(setq isolate-job-memory-headroom (* 16 1024 1024))");
     ready_zygote(&mut vm);
-    let name = |what: &str| std::env::temp_dir().join(format!("romacs-interrupted-{what}-{}", std::process::id()));
-    let (started, go) = (name("started"), name("go"));
-    let _ = std::fs::remove_file(&started);
-    let _ = std::fs::remove_file(&go);
+    let temp = fast_tempdir("interrupted-");
+    let [started, go] = ["started", "go"].map(|name| temp.path().join(name));
     let (started_name, go_name) = (serde_json::to_string(&started).unwrap(), serde_json::to_string(&go).unwrap());
     let out = eval(&mut vm, &format!("(progn
                                         (setq ij-f (isolate-spawn '(lambda ()
@@ -428,8 +423,6 @@ fn an_interrupted_job_past_its_budget_gets_the_memory_reply() {
     }
     assert!(!process_exists(pid), "the child ended");
     let out = eval(&mut vm, "(condition-case e (isolate-await ij-f 30) (error (car e)))");
-    let _ = std::fs::remove_file(&started);
-    let _ = std::fs::remove_file(&go);
     assert_eq!(out, "isolate-memory-exhausted", "the reply behind the reset");
     eval(&mut vm, "(isolate-kill-all)");
 }
@@ -444,8 +437,8 @@ fn a_child_blocked_in_a_primitive_ends_within_seconds_of_sigterm() {
     // ends it.
     // The job writes READY from inside the primitive: the signal comes once
     // it blocks there.
-    let ready = std::env::temp_dir().join(format!("romacs-blocked-{}", std::process::id()));
-    let _ = std::fs::remove_file(&ready);
+    let temp = fast_tempdir("blocked-");
+    let ready = temp.path().join("ready");
     let ready_lisp = serde_json::to_string(&ready).unwrap();
     let out = eval(&mut vm, &format!("(let* ((f (isolate-spawn '(lambda () (romacs--test-block 10 {ready_lisp}))))
                                     (id (romacs--isolate-id (isolate-future-isolate f)))
@@ -454,7 +447,6 @@ fn a_child_blocked_in_a_primitive_ends_within_seconds_of_sigterm() {
                                (unless (file-exists-p {ready_lisp}) (error \"the job never reached its wait\"))
                                (romacs--isolate-signal id 15)
                                (romacs--isolate-pid id))"));
-    let _ = std::fs::remove_file(&ready);
     let child: i64 = out.parse().unwrap_or_else(|_| panic!("{out}"));
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(process_exists(child), "the child ended on the flag, not the alarm");

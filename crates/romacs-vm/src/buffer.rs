@@ -403,6 +403,7 @@ impl Vm {
     pub(crate) fn kill_buffer_model(&mut self, value: Value) -> Result<()> {
         if !self.buffer_state(value)?.live || self.minibuffer_window_buffer() == Some(value) { return Ok(()); }
         self.kill_indirect_buffers(value)?;
+        self.treesit_stop_threads(value)?;
         // A live buffer is registered under its name alone (rename_buffer_model).
         if let Some(slot) = self.buffer_state(value)?.name_slot
             && self.var(slot) == value

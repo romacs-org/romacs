@@ -61,8 +61,8 @@ COUNTING = 'counting'
 # package name -> its folded targets
 FOLDED = {'romacs-vm': (ALL, GNU, COUNTING), 'romacs-vm-gui': (ALL,)}
 # package name -> {file: its test that pins how far bootstrap Lisp loads}: the
-# modules that are targets of their own too, so `make quick` builds one of them
-# instead of `all` for an edit of that Lisp (impact.py).
+# modules that the manifest also declares as targets of their own. `make quick`
+# runs them in `all`, with the other load chains (impact.BOOTSTRAP_TESTS).
 FRONTIERS = {'romacs-vm': {
     'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
     'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',

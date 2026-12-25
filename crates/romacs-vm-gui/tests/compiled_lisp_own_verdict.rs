@@ -7,6 +7,9 @@
 //! a private HOME, an empty store, no `--world-store`.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,8 +64,8 @@ fn compiled_nested(stderr: &str, file: &Path) -> bool {
 
 #[test]
 fn a_preloaded_file_with_a_planted_error_gets_its_own_verdict_in_an_empty_store() {
-    let root = std::env::temp_dir().join(format!("romacs-compile-own-verdict-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-own-verdict-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     let file = tree.join(PRELOADED);
     plant(&file);
@@ -75,20 +78,18 @@ fn a_preloaded_file_with_a_planted_error_gets_its_own_verdict_in_an_empty_store(
             "a planted error passed silently:\n{said}");
     assert!(stdout.lines().last().is_some_and(|line| line.starts_with("romacs-compile: compiled ")),
             "FILE's own compile, not a held artifact of another process's:\n{said}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_clean_preloaded_file_compiles_in_an_empty_store() {
-    let root = std::env::temp_dir().join(format!("romacs-compile-own-clean-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-own-clean-");
+    let root = temp.path().to_path_buf();
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let (ok, stdout, stderr) = compile(&root, "clean", &tree, PRELOADED);
     let said = format!("{stdout}{stderr}");
     assert!(ok, "{said}");
     assert!(!compiled_nested(&stderr, &tree.join(PRELOADED)), "the boot compiled FILE in a process of its own:\n{said}");
     assert!(stdout.lines().last().is_some_and(|line| line.starts_with("romacs-compile: compiled ")), "{said}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A compile process whose boot compiles another preloaded file that fails
@@ -98,8 +99,8 @@ fn a_clean_preloaded_file_compiles_in_an_empty_store() {
 /// names.
 #[test]
 fn a_nested_compile_failure_reaches_the_compile_that_started_it() {
-    let root = std::env::temp_dir().join(format!("romacs-compile-nested-failure-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-nested-failure-");
+    let root = temp.path().to_path_buf();
     let tree = tree_copy(&root);
     let broken = tree.join(PRELOADED);
     plant(&broken);
@@ -121,5 +122,4 @@ fn a_nested_compile_failure_reaches_the_compile_that_started_it() {
     let broken_name = broken.display().to_string();
     let noted = log.lines().filter(|line| line.starts_with("romacs: ") && line.contains(&broken_name) && line.contains("end-of-file"));
     assert!(noted.count() <= 1, "{log}");
-    let _ = std::fs::remove_dir_all(&root);
 }

@@ -769,6 +769,17 @@ class Select(unittest.TestCase):
         for name in ('prelude', 'isolate-worker', 'subr', 'romacs-commands', 'help-fns'):
             self.assertFalse(any(rx.match(f'lisp/vm/{name}.el') for rx in impact.PATH_GATED.values()), name)
 
+    def test_the_primitive_registry_reaches_the_artifacts_that_hold_its_ordinals(self):
+        registry = 'crates/romacs-vm/src/legacy_prim/registry.rs'
+        self.assertTrue((ROOT / registry).is_file())
+        artifacts = {'romacs-vm-gui::lisp_tree_compiles'} | {
+            test for test in impact.PATH_GATED if '::compiled_lisp_' in test and not test.endswith('_install')}
+        landing = self.select(registry, landing=True)
+        self.assertIn('romacs-vm', landing['packages'])
+        self.assertLessEqual(artifacts, landing['files'].keys())
+        for found in (landing, self.select(registry)):
+            self.assertTrue((artifacts | {'romacs-vm::o7m_function_codec'}).isdisjoint(found['leave']))
+
     def test_a_gated_test_runs_only_for_its_paths(self):
         gated, install = 'romacs-vm-gui::lisp_tree_compiles', 'romacs-vm-gui::compiled_lisp_install'
         terms = ' | '.join(impact.test_file(test, self.root) for test in sorted(impact.PATH_GATED))

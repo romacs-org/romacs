@@ -10,15 +10,16 @@ use std::ops::Range;
 use super::elements::{
     AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, IndexedBlockKind, Mode, PlanningData,
     SrcHeader, find_subslice, is_blank_line, is_clock_line, is_comment_line, is_diary_sexp_line,
-    is_drawer_end, is_fixed_width_line, is_horizontal_rule, is_latex_env_close, is_planning_line,
+    is_fixed_width_line, is_horizontal_rule, is_latex_env_close, is_planning_line,
     is_table_line, line_bounds, parse_affiliated_keyword, parse_block_open, parse_drawer_open,
     parse_footnote_def_start, parse_keyword_line, parse_latex_env_open, parse_list_item_start,
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
 use super::headline::{headline_level, parse_headline};
-use super::handoff::needs_lisp;
-use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
-use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
+use super::handoff::{has_returned_blank, needs_lisp};
+use super::list_rows::{descend_list, parse_plain_list};
+use super::scanner_cache::{ScanCache, find_block_close, find_drawer_close, find_latex_close, skip_enclosed_block};
+use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
 
 pub(super) struct LineCtx<'a> {
@@ -130,9 +131,6 @@ pub(crate) fn parse_elements_in_range(
             elem.mode = mode;
             mode = mode.after(elem);
         }
-        if out.last().is_some_and(|last| matches!(last.kind, ElementKind::Headline(_))) {
-            cache.reset_section();
-        }
         pos = next.max(next_pos);
     }
     Ok(out)
@@ -176,6 +174,9 @@ pub(crate) fn element_chain_at_in_polled(
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
+    if has_returned_blank(bytes, poll)? {
+        return Ok(Vec::new());
+    }
     let mut cache = ScanCache::default();
     let mut chain = Vec::new();
     let elems = parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, &mut cache, poll)?;
@@ -231,6 +232,12 @@ fn descend_element(
             }
             ElementKind::DynamicBlock { .. } | ElementKind::Drawer { .. } => {
                 let Some(next) = descend_container(&mut elem, target, root_bytes, root_base, cfg, cache, poll, chain)? else {
+                    return Ok(());
+                };
+                elem = next;
+            }
+            ElementKind::PlainList { .. } => {
+                let Some(next) = descend_list(elem, target, root_bytes, root_base, cfg, cache, poll, chain)? else {
                     return Ok(());
                 };
                 elem = next;
@@ -299,7 +306,7 @@ fn parse_step(
     let (aff_start, post_aff, affiliated) = collect_affiliated(bytes, pos, base, poll)?;
     let (eff_end, eff_next) = line_bounds(bytes, post_aff);
     let eff_line = &bytes[post_aff..eff_end];
-    if post_aff > pos && (post_aff >= bytes.len() || is_blank_line(eff_line) || headline_level(eff_line).is_some()) {
+    if post_aff > pos && (post_aff >= bytes.len() || takes_no_affiliated(eff_line)) {
         return emit_orphan_affiliated(bytes, pos, post_aff, base, cache, poll, out);
     }
     if needs_lisp(eff_line) {
@@ -317,6 +324,11 @@ fn parse_step(
     let next = elem.end.saturating_sub(base);
     out.push(elem);
     Ok(next)
+}
+
+/// Whether affiliated keywords above `line` are elements of their own.
+fn takes_no_affiliated(line: &[u8]) -> bool {
+    is_blank_line(line) || headline_level(line).is_some() || is_comment_line(line) || is_clock_line(line)
 }
 
 fn emit_orphan_affiliated(
@@ -557,39 +569,18 @@ fn parse_drawer(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<Element>, OrgInterrupted> {
-    let whole_root = ctx.bytes.len() == ctx.root_bytes.len();
-    if whole_root && cache.has(NO_DRAWER_END) {
-        return Ok(None);
-    }
-    let mut cur = ctx.next_pos;
-    let (mut body_end, mut after_close) = (None, ctx.next_pos);
-    let mut props = Vec::new();
-    while cur < ctx.bytes.len() {
+    let close = find_drawer_close(ctx.root_bytes, ctx.next_pos, ctx.bytes.len(), cache, poll)?;
+    let Some((body_end, after_close)) = close else { return Ok(None) };
+    let (mut cur, mut props) = (ctx.next_pos, Vec::new());
+    while is_prop && cur < body_end {
         poll.tick()?;
         let (lend, lnext) = line_bounds(ctx.bytes, cur);
-        let line = &ctx.bytes[cur..lend];
-        if is_drawer_end(line) {
-            body_end = Some(cur);
-            after_close = lnext;
-            break;
-        }
-        if headline_level(line).is_some() {
-            break;
-        }
-        if is_prop {
-            match parse_node_property(line, ctx.base + cur, ctx.base + lnext) {
-                Some(prop) => props.push(prop),
-                None => is_prop = false,
-            }
+        match parse_node_property(&ctx.bytes[cur..lend], ctx.base + cur, ctx.base + lnext) {
+            Some(prop) => props.push(prop),
+            None => is_prop = false,
         }
         cur = lnext;
     }
-    let Some(body_end) = body_end else {
-        if whole_root {
-            cache.flags |= NO_DRAWER_END;
-        }
-        return Ok(None);
-    };
     let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, after_close, poll)?;
     let kind = if is_prop {
         ElementKind::PropertyDrawer { properties: props }
@@ -660,23 +651,33 @@ pub(super) fn parse_paragraph(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
-    let mut cur = ctx.next_pos;
-    while cur < ctx.bytes.len() {
+    let text_end = paragraph_end(ctx.root_bytes, ctx.next_pos..ctx.bytes.len(), cache, poll)?;
+    let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, text_end, poll)?;
+    Ok(ctx.elem(ElementKind::Paragraph, end_rel, Some((ctx.pos, text_end)), post_blank))
+}
+
+/// Where the text of a paragraph ends whose second line would start `rest`.
+pub(super) fn paragraph_end(
+    root_bytes: &[u8],
+    rest: Range<usize>,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<usize, OrgInterrupted> {
+    let mut cur = rest.start;
+    while cur < rest.end {
         poll.tick()?;
-        let (lend, lnext) = line_bounds(ctx.bytes, cur);
-        let line = &ctx.bytes[cur..lend];
-        if ends_paragraph(ctx.root_bytes, line, lnext, ctx.bytes.len(), cache, poll)? {
+        let (lend, lnext) = line_bounds(&root_bytes[..rest.end], cur);
+        if ends_paragraph(root_bytes, &root_bytes[cur..lend], lnext, rest.end, cache, poll)? {
             break;
         }
         cur = lnext;
     }
-    let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, cur, poll)?;
-    Ok(ctx.elem(ElementKind::Paragraph, end_rel, Some((ctx.pos, cur)), post_blank))
+    Ok(cur)
 }
 
 /// Whether `line` ends the paragraph above it.  A line that opens a block,
 /// drawer or environment does only if its close is in `root_bytes[lnext..end_limit]`.
-pub(super) fn ends_paragraph(
+fn ends_paragraph(
     root_bytes: &[u8],
     line: &[u8],
     lnext: usize,

@@ -4,8 +4,11 @@
 //! out, and the child runs in a session of its own with no signal blocked
 //! and SIGINT, SIGQUIT, SIGPIPE, SIGXFSZ and SIGPROF at their defaults,
 //! whatever Romacs itself was started with.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+use fast_tempdir::fast_tempdir;
 
 const ENVIRONMENT: &str = r#"(let ((process-environment '("RA=1" "RB" "RA=2" "RB=3" "RC=4" "RC=5" "RD=" "PATH=/usr/bin:/bin")))
   (princ (with-temp-buffer (call-process "/usr/bin/env" nil t) (buffer-string))))"#;
@@ -20,8 +23,8 @@ const IGNORING: &str = r#"trap '' INT QUIT PIPE XFSZ PROF; exec "$@""#;
 const RESET: u64 = 1 << 1 | 1 << 2 | 1 << 12 | 1 << 24 | 1 << 26;
 
 fn romacs(source: &str) -> String {
-    let home = std::env::temp_dir().join(format!("romacs-call-process-env-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
+    let temp = fast_tempdir("call-process-env-");
+    let home = temp.path().to_path_buf();
     let output = std::process::Command::new("/bin/sh").args(["-c", IGNORING, "sh", installed::romacs(), "--batch", "--eval", source])
         .env("HOME", &home).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

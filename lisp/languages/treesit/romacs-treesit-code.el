@@ -12,6 +12,7 @@
 ;; per buffer and language.  A block that only grew since the last call, as
 ;; a reply streams in, is parsed again from what it was.
 ;; `romacs-treesit-fontify-string' does the same for text in no buffer.
+;; Code whose grammar has no tree for it (`treesit-parse-error') stays plain.
 
 ;;; Code:
 
@@ -88,7 +89,13 @@ start of TEXT already."
     (let ((inhibit-read-only t))
       (romacs-treesit--code-text text)
       (with-silent-modifications
-        (treesit-font-lock-fontify-region (1+ from) (1+ to))))))
+        (romacs-treesit--code-region (1+ from) (1+ to))))))
+
+(defun romacs-treesit--code-region (start end)
+  "Fontify START..END of the current hidden buffer, plain when it has no tree."
+  (condition-case nil
+      (treesit-font-lock-fontify-region start end)
+    (treesit-parse-error (remove-list-of-text-properties start end '(face)))))
 
 (defun romacs-treesit--add-faces (code start end offset)
   "Prepend CODE's faces on START..END onto the current buffer shifted by OFFSET."
@@ -215,6 +222,12 @@ BEFORE snapshots START..SPLIT when GROWN-POS leaves more than
                       (buffer-substring start split))))
     (list start end split before)))
 
+(defun romacs-treesit--code-changed-regions ()
+  "What the parse of the current buffer's code changed: all, with no tree."
+  (condition-case nil
+      (treesit-parser-changed-regions treesit-primary-parser)
+    (treesit-parse-error (list (cons (point-min) (point-max))))))
+
 (defun romacs-treesit--code-changed (code from &optional grown-pos)
   "Fontify what changed in the hidden buffer CODE, whose text from FROM on
 is new: that, and what its parse says the new text changed before it, in
@@ -226,7 +239,7 @@ the ranges to replay, as (START . END) positions there."
       (pcase-dolist (`(,start . ,end)
                      (sort (mapcar #'romacs-treesit--code-lines
                                    (cons (cons from (point-max))
-                                         (treesit-parser-changed-regions treesit-primary-parser)))
+                                         (romacs-treesit--code-changed-regions)))
                            (lambda (a b) (< (car a) (car b)))))
         (if (and ranges (<= start (cdar ranges)))
             (setcdr (car ranges) (max end (cdar ranges)))
@@ -236,7 +249,7 @@ the ranges to replay, as (START . END) positions there."
                               ranges)))
         (with-silent-modifications
           (pcase-dolist (`(,start ,end ,split ,before) prepared)
-            (treesit-font-lock-fontify-region start end)
+            (romacs-treesit--code-region start end)
             (when before
               (let ((same (romacs-treesit--unchanged-prefix
                            before (buffer-substring start split))))

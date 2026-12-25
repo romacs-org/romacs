@@ -3538,13 +3538,7 @@ Romacs exits.")
 
 (defvar org-babel-temporary-stable-directory
   (unless noninteractive
-    (let (dir)
-      (while (or (not dir) (file-exists-p dir))
-        (setq dir (expand-file-name
-                   (format "babel-stable-%d" (random 1000))
-                   temporary-file-directory)))
-      (make-directory dir)
-      dir))
+    (make-temp-file "babel-stable-" t))
   "Directory to hold temporary files created to execute code blocks.
 Used by `org-babel-temp-file'.  This directory will be removed when
 Romacs exits.")

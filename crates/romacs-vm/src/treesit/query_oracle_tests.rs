@@ -274,7 +274,7 @@ fn run_states(
     language: &Language,
     queries: &[Option<Query>],
 ) {
-    let mut parser = tree_sitter::Parser::new();
+    let mut parser = crate::treesit::native::runtime_parser();
     parser
         .set_language(&language.0)
         .expect("compatible grammar");
@@ -302,7 +302,7 @@ fn run_states(
 fn query_oracle_preserves_match_and_capture_order() {
     let language = language("json");
     let bytes = b"[1, 2]";
-    let mut parser = tree_sitter::Parser::new();
+    let mut parser = crate::treesit::native::runtime_parser();
     parser
         .set_language(&language.0)
         .expect("compatible grammar");
@@ -356,7 +356,7 @@ fn query_oracle_record() {
 
 fn json_tree(source: &str) -> (Language, tree_sitter::Tree) {
     let language = language("json");
-    let mut parser = tree_sitter::Parser::new();
+    let mut parser = crate::treesit::native::runtime_parser();
     parser.set_language(&language.0).expect("JSON grammar");
     let tree = parser.parse(source, None).expect("JSON tree");
     (language, tree)
