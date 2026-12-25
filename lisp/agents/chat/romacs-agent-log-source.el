@@ -538,16 +538,18 @@ chat's prompts now, up to the same one; as it is while that is not drawn."
   "Put above what the current chat shows the turns DRAW draws of SESSION,
 called in a chat of its own: the live end is untouched.  They begin at
 FROM, nil at the session's start."
-  (let* ((width (romacs-agent-log-tables--width))
+  (let* ((width (romacs-agent-log-fit-width))
          (text-map romacs-agent-log--text-map)
+         (descriptive romacs-markdown-link-descriptive)
          (thinking nil) (prompts nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
                      (funcall romacs-agent-log-page-init-function)
                    (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
                                romacs-agent-log--thinking-applied nil))
-                 (setq-local romacs-agent-log-tables--target width
-                             romacs-agent-log--text-map text-map
+                 (romacs-agent-log-fit-to width)
+                 (setq-local romacs-agent-log--text-map text-map
+                             romacs-markdown-link-descriptive descriptive
                              romacs-agent-log--session session
                              romacs-agent-log--end (point-max-marker)
                              romacs-agent-log--input (point-max-marker))

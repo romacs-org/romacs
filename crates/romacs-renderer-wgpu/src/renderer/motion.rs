@@ -112,12 +112,11 @@ fn glow(k: u16, comet: bool) -> f32 {
     (-0.5 * spread * spread).exp()
 }
 
-/// A hairline along the first row of BLOCK (each row ROW device pixels
-/// tall) in COLOUR, with a light in ACCENT whose centre is HEAD of the way
-/// along it, a comet's for a looping sweep (LOOPING).
-fn sweep_paint(block: Rect, row: f32, scale: f32, (colour, accent): ([u8; 3], [u8; 3]), (head, looping): (Option<f32>, bool)) -> OverlayPaint {
+/// A hairline along BLOCK at Y, a device pixel, in COLOUR, with a light in
+/// ACCENT whose centre is HEAD of the way along it, a comet's for a looping
+/// sweep (LOOPING).
+fn sweep_paint(block: Rect, y: f32, scale: f32, (colour, accent): ([u8; 3], [u8; 3]), (head, looping): (Option<f32>, bool)) -> OverlayPaint {
     let thick = scale.round().max(1.0);
-    let y = (block.y + row.min(block.height) / 2.0).floor();
     let mut rects = vec![(Rect::new(block.x, y, block.width, thick), linear(colour, 1.0))];
     if let Some(head) = head {
         let span = (block.width * SWEEP_SPAN).max(1.0);
@@ -170,7 +169,9 @@ pub(super) fn overlay_paint(overlay: &MotionOverlay, offset: (f32, f32), scale: 
         }
         TextAnimationKind::RuleSweep { colour, accent, looping, .. } => {
             let head = (!still).then(|| sweep_head(moved, looping)).flatten();
-            sweep_paint(block, overlay.row_height * scale, scale, (colour, accent), (head, looping))
+            // The pixel a line through the text beside it falls on.
+            let y = ((overlay.rect.y + offset.1 + overlay.strike) * scale - 0.5).ceil();
+            sweep_paint(block, y, scale, (colour, accent), (head, looping))
         }
         TextAnimationKind::Flash { colour, duration_ms, .. } => {
             flash_paint(block, scale, colour, if still { 0.0 } else { flash_alpha(moved, duration_ms) })

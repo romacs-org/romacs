@@ -771,6 +771,8 @@ as `org-src-fontify-natively' is non-nil."
                  (lambda (old-table) (or old-table new-table))
                  org-buffer))
               (set-buffer-modified-p nil)))
+        ;; The block's code has no tree: it stays plain.
+        (treesit-parse-error nil)
         (error
          (message "Native code fontification error in %S at pos%d\n Error: %S"
                   (current-buffer) start

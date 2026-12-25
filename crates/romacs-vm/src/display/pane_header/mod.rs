@@ -78,6 +78,25 @@ impl Vm {
         Ok((last.unwrap_or(selected), false))
     }
 
+    /// The window of top-level frame ROOT a focused layer belongs to, by
+    /// id: its `romacs-layer-anchor`, or that of the layer it is itself
+    /// anchored in; 0, no window's id, for a layer of the whole frame.
+    pub(super) fn layer_pane(&mut self, root: Value) -> Result<u64> {
+        let mut window = self.real_selected_window()?;
+        let mut frame = self.window(window)?.frame;
+        // Layers go a few deep; a cycle of anchors ends here too.
+        for _ in 0..8 {
+            if frame == root { break; }
+            let anchor = self.frame_parameter_of(frame, "romacs-layer-anchor")?;
+            let Some(anchor) = anchor.filter(|&w| self.window(w).is_ok_and(crate::window::Window::live)) else { return Ok(0) };
+            window = anchor;
+            let w = self.window(window)?;
+            if w.frame == root && !w.mini { return Ok(w.id); }
+            frame = w.frame;
+        }
+        Ok(0)
+    }
+
     /// Structural hash of VALUE, a format (up to BUDGET nodes), invariant
     /// across garbage collections, which move objects: neither the title
     /// nor a pane header is recomputed for a collection alone.

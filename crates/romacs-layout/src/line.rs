@@ -11,7 +11,7 @@ use crate::shaping::ShapedLine;
 use romacs_layout_input::cluster::{cluster_end, is_composition_joiner};
 use romacs_layout_input::{FaceRun, FilmRun, InlineImage, LineNumbers, Slice, Stretch, TextView, WindowSnapshot};
 use std::borrow::Cow;
-mod prefixes;
+pub(crate) mod prefixes;
 pub(crate) use prefixes::{Decoration, PrefixRun, Script as PrefixScript};
 use std::cell::OnceCell;
 use std::hash::{Hash, Hasher};
@@ -353,7 +353,7 @@ impl LineView {
             ghostly: false,
         };
         (line.shows, line.simple) = shows(&line)?;
-        line.simple &= line.levels.is_none() && line.prefixes.is_empty();
+        line.simple &= line.levels.is_none();
         line.ghostly = line.shows.iter().skip(1).any(|shows| !shows.used);
         romacs_layout_input::cancel::check()?;
         Ok(line)

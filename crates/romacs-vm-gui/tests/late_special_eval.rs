@@ -3,10 +3,13 @@
 //! is made, as GNU's interpreter decides at each `let' (eval.c Flet), even
 //! when an earlier part of the same form made it special: a `require', an
 //! `eval-buffer' or an `eval' of a `defvar' (VM2-LATE-SPECIAL1).
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 #[path = "support/compiled_uses.rs"]
 mod compiled_uses;
+use disk_tempdir::disk_tempdir;
 use compiled_uses::uses;
 use std::process::Command;
 
@@ -21,7 +24,8 @@ use std::process::Command;
 /// the file, lexically where GNU loads it compiled, and Romacs alike.
 #[test]
 fn late_specials_in_loaded_files_bind_as_gnu() {
-    let root = std::env::temp_dir().join(format!("romacs-late-special-files-{}", std::process::id()));
+    let temp = disk_tempdir("late-special-files-");
+    let root = temp.path().to_path_buf();
     let fixtures = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/late-special"));
     let (source, home) = (root.join("source"), root.join("home"));
     for dir in [&source, &home.join("config"), &home.join("tmp")] { std::fs::create_dir_all(dir).unwrap(); }
@@ -72,5 +76,4 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
     assert_eq!(run_probe(romacs, &source, true, &explicit(&source)), "(2 2)", "Romacs loading the .el beside an .elc and a store");
     assert_eq!(run_stored(), compiled_answer, "Romacs compiling through the store");
     assert_eq!(run_stored(), compiled_answer, "Romacs loading the store's artifact");
-    let _ = std::fs::remove_dir_all(&root);
 }

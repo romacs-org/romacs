@@ -12,6 +12,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-log-source)
 
 (defvar-local romacs-agent-log-place--carried nil
@@ -63,12 +64,6 @@ what it was restored with."
   "Show the chat's windows at PLACES once it is drawn."
   (setq romacs-agent-log-place--carried places))
 
-(defun romacs-agent-log--show-end (window)
-  "WINDOW at the chat's end, its composer, on its bottom line."
-  (with-selected-window window
-    (goto-char (point-max))
-    (recenter -1)))
-
 (defun romacs-agent-log-place-show ()
   "Show the chat, drawn now, where its windows were, each at its end where
 they were there or that is not drawn."
@@ -77,7 +72,7 @@ they were there or that is not drawn."
     (dolist (window (get-buffer-window-list nil nil t))
       (let* ((place (pop places))
              (start (and place (romacs-agent-log-place--find (car place)))))
-        (if (null start) (romacs-agent-log--show-end window)
+        (if (null start) (romacs-agent-log-foot-show-end window)
           (set-window-start window start)
           (set-window-point window (or (romacs-agent-log-place--find (cdr place)) start)))))))
 

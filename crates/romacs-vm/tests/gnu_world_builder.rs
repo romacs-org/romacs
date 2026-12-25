@@ -1,6 +1,9 @@
 //! The GNU test executable's world builder and its cold-store regression.
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
+use disk_tempdir::disk_tempdir;
 
 use romacs_vm::world::{arena, store};
 use std::{fs, process::Command};
@@ -33,19 +36,16 @@ fn an_early_temp_writer_restores_the_gnu_world() {
         return;
     }
 
-    let (dir, reservation) = romacs_vm::host::temp_file(&std::env::temp_dir().join("gnu-world-test-XXXXXX")).unwrap();
-    drop(reservation);
-    fs::remove_file(&dir).unwrap();
-    fs::create_dir(&dir).unwrap();
+    let temp = disk_tempdir("gnu-world-test-");
+    let dir = temp.path();
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "gnu_world_builder::an_early_temp_writer_restores_the_gnu_world", "--nocapture"])
         .env(CHILD, "1")
         .env("NEXTEST_EXECUTION_MODE", "process-per-test")
-        .env("TMPDIR", &dir)
+        .env("TMPDIR", dir)
         .env(gnu_lisp::TEST_WORLD_STORE, dir.join("worlds"))
         .env_remove("ROMACS_WORLD")
         .output();
-    fs::remove_dir_all(&dir).unwrap();
 
     let output = output.unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

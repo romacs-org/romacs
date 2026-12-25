@@ -16,7 +16,8 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
-(require 'romacs-agent-log-rounds)
+(require 'romacs-agent-log-fit)
+(require 'romacs-agent-log-quote)
 (require 'romacs-truncate)
 
 (cl-defstruct (romacs-agent-log-step-list (:constructor romacs-agent-log-steps--make) (:copier nil))
@@ -48,13 +49,17 @@ each is under, nil for the session's own, to its `romacs-agent-log-step-list'.")
 (defconst romacs-agent-log-steps--indent "  "
   "What a step and the note are set in by, under their plan's line.")
 
-(defun romacs-agent-log-steps--row (step width)
-  "STEP on one row of at most WIDTH columns, set in under its plan's line,
-dim unless it is under way."
-  (let* ((mark (concat romacs-agent-log-steps--indent (romacs-agent-log-steps--mark step)))
-         (text (romacs-one-line (plist-get step :text) (- width (string-width mark)))))
-    (concat mark (if (equal (plist-get step :status) "doing") text
-                   (propertize text 'face 'romacs-agent-log-note)))))
+(defun romacs-agent-log-steps--row (mark text &optional face)
+  "MARK and TEXT in FACE as one row, set in under its plan's line and cut to
+the page as a tool's row is."
+  (let ((text (romacs-agent-log--one-line text)))
+    (propertize (concat romacs-agent-log-steps--indent mark (if face (propertize text 'face face) text))
+                'romacs-agent-log-fit #'romacs-agent-log--fit-row)))
+
+(defun romacs-agent-log-steps--step-row (step)
+  "STEP's row, dim unless it is under way."
+  (romacs-agent-log-steps--row (romacs-agent-log-steps--mark step) (plist-get step :text)
+                               (unless (equal (plist-get step :status) "doing") 'romacs-agent-log-note)))
 
 (defun romacs-agent-log-steps--full (steps note)
   "All of STEPS and NOTE, uncut, as RET shows them."
@@ -63,9 +68,9 @@ dim unless it is under way."
                      (mapcar (lambda (step) (concat (romacs-agent-log-steps--mark step) (plist-get step :text))) steps))
              "\n"))
 
-(defun romacs-agent-log-steps--text (shown width)
-  "What SHOWN, (STEPS NOTE OPEN), reads as in WIDTH columns: a line that
-counts the steps done, a tick when all are, and, OPEN, its note and a row for each step."
+(defun romacs-agent-log-steps--text (shown)
+  "What SHOWN, (STEPS NOTE OPEN), reads as: a line that counts the steps
+done, a tick when all are, and, OPEN, its note and a row for each step."
   (pcase-let* ((`(,steps ,note ,open) shown)
                (done (cl-count-if #'romacs-agent-log-steps--done-p steps))
                (all (= done (length steps)))
@@ -77,10 +82,8 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
                                        (romacs-agent-glyph (if open 'board-open 'board-closed)))
                                'face face))
            (when open
-             (append (when note
-                       (list (propertize (concat romacs-agent-log-steps--indent (romacs-one-line note (- width 2)))
-                                         'face 'romacs-agent-log-note)))
-                     (mapcar (lambda (step) (romacs-agent-log-steps--row step width)) steps))))
+             (append (when note (list (romacs-agent-log-steps--row "" note 'romacs-agent-log-note)))
+                     (mapcar #'romacs-agent-log-steps--step-row steps))))
      "\n")))
 
 (defun romacs-agent-log-steps--render (block)
@@ -88,8 +91,7 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
   (pcase-let* ((`(,steps ,note ,_) (romacs-agent-log-step-list-shown block))
                (depth (romacs-agent-log-step-list-depth block))
                (text (concat (romacs-agent-log-step-list-lead block)
-                             (romacs-agent-log-steps--text (romacs-agent-log-step-list-shown block)
-                                                           (romacs-agent-log--row-limit depth))
+                             (romacs-agent-log-steps--text (romacs-agent-log-step-list-shown block))
                              "\n" (if (zerop depth) "\n" "")))
                (text (romacs-agent-log--indent
                       (romacs-agent-log--entry text 'steps (romacs-agent-log-step-list-event block)) depth)))
@@ -97,6 +99,12 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
                 'romacs-agent-log-full (cons nil (romacs-agent-log-steps--full steps note)))))
 
 ;;; The block in the transcript
+
+(defun romacs-agent-log-steps--fit (block)
+  "Cut BLOCK's rows to the width there is."
+  (romacs-agent-log-fit--range (cons (marker-position (romacs-agent-log-step-list-start block))
+                                     (marker-position (romacs-agent-log-step-list-end block)))
+                               (romacs-agent-log-fit-known-width)))
 
 (defun romacs-agent-log-steps--there-p (block)
   "Whether BLOCK's text is still where it was drawn."
@@ -126,6 +134,7 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
       (romacs-agent-log--put text parent)
       (setf (romacs-agent-log-step-list-start block) start
             (romacs-agent-log-step-list-end block) (copy-marker (+ start (length text))))
+      (romacs-agent-log-steps--fit block)
       ;; What an earlier call puts after it goes before the block.
       (set-marker-insertion-type start t)
       block)))
@@ -140,13 +149,14 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
       ;; Its first and last characters stay: the markers of what is
       ;; before and after it are at its edges.
       (romacs-agent-log--writing
-        (romacs-agent-log-rounds--replace-quote (1+ start) (1- end) (substring text 1 -1))
+        (romacs-agent-log-quote--replace (1+ start) (1- end) (substring text 1 -1))
         ;; Its mark became another: put after the old one, which then goes.
         (if (eq (char-after start) (aref text 0))
             (put-text-property start (1+ start) 'face (get-text-property 0 'face text))
           (save-excursion (goto-char (1+ start)) (insert (substring text 0 1)))
           (delete-region start (1+ start)))
-        (put-text-property start end 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full text))))))
+        (put-text-property start end 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full text)))
+      (romacs-agent-log-steps--fit block))))
 
 ;;; The divider
 

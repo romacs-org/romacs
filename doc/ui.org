@@ -220,6 +220,8 @@ function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
 ran or its text or window changed is not shown.  A help that fails to show is
 told once in =*Messages*= and tried again when the text or the handler changes.
+A pane under a focused layer of its own, as a chat under its composer, is lit as
+the selected one is.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -241,6 +243,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   =[header-line mouse-1]= bindings answer the pane header's =tab-line=
   clicks), and when narrow dropping its last whole segments (parted by
   two spaces or =·=) without =…=, cutting a lone long segment with =…=
+  (a string that knows better names a narrower one as its first
+  character's =romacs-header-narrower=, and that one the next)
   — and suppresses the separate =header-line= band
   (=window-header-line-height= returns 0).  A segment list without
   =header-line= shows no header line there and leaves the tab its usual
@@ -515,7 +519,7 @@ long-form Gnosis =agent-eval= responses):
 (cl-defun romacs-input-create
     (&key owner buffer (min-lines 1) (max-lines 10)
           (align 'center) (side-inset 16) (bottom-inset 22)
-          header-fn rim-fn pill-fn
+          header-fn rim-fn pill-fn cover-fn
           placeholder on-pill-click)
   ...)
 #+end_src
@@ -554,6 +558,15 @@ Operations on a =romacs-input-session= struct:
   tracked so the pill reappears automatically when geometry permits.  When
   =PILL-FN= returns =nil=, hides the pill and clears pending-pill tracking
   (leaving any suspended-for-room tracking intact).
+- =COVER-FN=, called in =OWNER= with =(WINDOW PIXELS)= whenever what the input
+  or its pill covers may have changed: the window it is over and how much of
+  it from its bottom edge, =nil= and 0 once it covers none.  A chat ends its
+  page in one row as high in that window alone (=romacs-agent-log-foot-cover=),
+  so that its last line stands clear.  Paging in =WINDOW= keeps the lines the
+  input covers there (the window parameter =romacs-covered-lines=); the
+  owner's other windows page and end as they do without an input.
+- A buffer's own =line-spacing= spaces its rows in the input, which grows by
+  them.  Under a header its first row starts with a few pixels of air.
 - =(romacs-input-refresh-header session)= — recomputes =header-line-format= and
   rim/glow frame parameters without full refit.
 - =(romacs-input-visible-p session)= / =(romacs-input-pill-visible-p session)= —
@@ -693,7 +706,8 @@ the words alone.
   copied: =━= for what is done and =─= for what is not.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
-  columns, and =romacs-ui-table-row= a row on it, filled or ruled.
+  columns, and =romacs-ui-table-row= a row on it, filled or ruled.  A
+  table on no card has =romacs-ui-ruled-row=, a hairline under a row.
 - =romacs-ui-row-box= is one row of a list, or a section's heading.
 
 A view asks for one of these and never writes a =romacs-block= itself: how
@@ -703,10 +717,11 @@ A box inside another is drawn on it.  Leave a blank line above and below a
 card: it grows a few pixels into each, and stays inside its rows beside
 text.
 
-What a look says is the same everywhere.  The user's words are an accent
-bubble.  A message that came in is a card in its sender's hue, one that went
-out is an outline.  A question that waits is a warning card, a plan an
-accent one, code a plain one.
+What a look says is the same everywhere.  In a chat only the threads, code
+and what waits for the user stand on a card, the last on a warning one; a
+message that went out has an outline.  The rest is text: the user's words
+in the accent, a message that came in dim under a head in its sender's hue,
+a plan under an accent head.
 
 ** Blocks
 

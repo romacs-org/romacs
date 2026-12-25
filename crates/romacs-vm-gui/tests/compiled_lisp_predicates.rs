@@ -6,9 +6,12 @@
 //! compiled Lisp off, the same function is interpreted.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
-use std::path::{Path, PathBuf};
+use disk_tempdir::disk_tempdir;
+use std::path::Path;
 use std::process::Command;
 
 const LIBRARY: &str = ";;; -*- lexical-binding: t -*-
@@ -50,24 +53,18 @@ const FORM: &str = r#"(let ((result
 const COMPILED: &str = r##"3 compiled-closure t t nil nil t compiled closure "#<compiled-closure>" t t"##;
 
 /// A fresh directory for one test's sessions and store, removed on drop.
-struct Root(PathBuf);
+struct Root(tempfile::TempDir);
 
 impl Root {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("romacs-compiled-predicates-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let temp = disk_tempdir(&format!("compiled-predicates-{name}-"));
+        let root = temp.path();
         std::fs::create_dir_all(root.join("lib")).unwrap();
         std::fs::write(root.join("lib/hk.el"), LIBRARY).unwrap();
         // Beside an `.elc', GNU would load compiled code, so Romacs does.
         std::fs::write(root.join("lib/hk.elc"), "").unwrap();
         compiled_store::seed(&root.join("store"));
-        Self(root)
-    }
-}
-
-impl Drop for Root {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(temp)
     }
 }
 
@@ -98,13 +95,13 @@ fn session(root: &Path, name: &str, on: bool) -> (u64, u64, String) {
 #[test]
 fn a_function_from_an_artifact_is_a_compiled_closure() {
     let root = Root::new("on");
-    let (_, compiled, cold) = session(&root.0, "cold", true);
+    let (_, compiled, cold) = session(root.0.path(), "cold", true);
     assert_eq!(compiled, 1, "the first session compiles the library alone: {cold}");
     assert_eq!(cold, COMPILED, "the session that compiled it");
-    let (taken, compiled, warm) = session(&root.0, "warm", true);
+    let (taken, compiled, warm) = session(root.0.path(), "warm", true);
     assert_eq!((taken >= 1, compiled), (true, 0), "the second session took no artifact or compiled again: {warm}");
     assert_eq!(warm, COMPILED, "the session that took its artifact");
-    let (taken, compiled, off) = session(&root.0, "off", false);
+    let (taken, compiled, off) = session(root.0.path(), "off", false);
     assert_eq!((taken, compiled), (0, 0), "compiled Lisp off: {off}");
     // How it prints and what help says of it are the interpreter's.
     assert!(off.starts_with("3 interpreted-function nil t nil t nil interpreted closure "), "compiled Lisp off: {off}");

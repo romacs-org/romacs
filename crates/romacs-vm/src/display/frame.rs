@@ -125,6 +125,7 @@ impl Vm {
     /// shows pane headers (VM2-PANE-CHROME), while the frame's panes hold
     /// the input focus; otherwise none has it (0, no
     /// window's id), and the focus colour stays for the headers and the logo.
+    /// The pane a focused layer belongs to is lit still (`layer_pane`).
     pub(crate) fn pane_chrome(&mut self, frame: Value) -> Result<romacs_layout_input::FrameChrome> {
         let radius = self.frame_parameter_of(frame, "romacs-pane-radius")?
             .and_then(Value::integer_value).and_then(|r| u32::try_from(r).ok()).unwrap_or(0);
@@ -140,8 +141,9 @@ impl Vm {
         let style = self.frame_style(frame)?;
         let (owner, focused) = self.active_pane_window(frame)?;
         let selected = if focused { self.window(owner)?.id } else { 0 };
+        let lit = if focused { selected } else { self.layer_pane(frame)? };
         let minibuffer = self.window(self.frame(frame)?.minibuffer)?.id;
-        Ok(romacs_layout_input::FrameChrome { internal_border: self.host_border(frame), radius, dim, focus, border, cursor, selected, minibuffer, style, ..Default::default() })
+        Ok(romacs_layout_input::FrameChrome { internal_border: self.host_border(frame), radius, dim, focus, border, cursor, selected, lit, minibuffer, style, ..Default::default() })
     }
     /// FRAME's parameter NAME, if it has one.
     pub(crate) fn frame_parameter_of(&mut self, frame: Value, name: &str) -> Result<Option<Value>> {
@@ -287,6 +289,8 @@ impl Vm {
         let selection = self.frame_parameter_of(frame, "romacs-layer-selection")?
             .and_then(Value::integer_value).and_then(|row| u32::try_from(row).ok());
         let shadow = self.frame_parameter_of(frame, "romacs-layer-shadow")?.is_some_and(|v| v != Value::NIL);
+        let ground = self.frame_parameter_of(frame, "romacs-layer-ground")?
+            .and_then(Value::integer_value).and_then(|below| u32::try_from(below).ok());
         let pointer_passthrough = self.frame_parameter_of(frame, "romacs-layer-pointer-passthrough")? == Some(Value::TRUE);
         let outline = match self.frame_parameter_of(frame, "romacs-layer-outline-face")?.and_then(|v| self.symbol_name_of(v)) {
             Some(face) if face != "nil" => Some(self.display_face(&face)?.foreground),
@@ -314,7 +318,7 @@ impl Vm {
         Ok(Some(romacs_layout_input::ChildFrameSnapshot {
             id, x, y, width, height, border, border_color,
             background, background_alpha, windows,
-            selection, radius, glow, shadow, pointer_passthrough, outline, cursor_color,
+            selection, radius, glow, shadow, ground, pointer_passthrough, outline, cursor_color,
         }))
     }
     /// The exact list returned by the family setter, held in a lazy traced slot.

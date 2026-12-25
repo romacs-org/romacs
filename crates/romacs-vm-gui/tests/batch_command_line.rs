@@ -4,8 +4,11 @@
 //! Romacs session boots from its batch world in that HOME's cache
 //! (src/batch.rs), which a first session prepares in the store
 //! `--world-build` made.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::Command;
 
@@ -50,8 +53,8 @@ fn run(binary: &str, dir: &Path, args: &[String], world: bool) -> (Option<i32>, 
 #[test]
 fn batch_writers_leave_the_init_alone() {
     let romacs = installed::romacs();
-    let dir = std::env::temp_dir().join(format!("romacs-batch-init-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = disk_tempdir("batch-init-");
+    let dir = temp.path().to_path_buf();
     let init = dir.join("init.el");
     std::fs::write(&init, INIT).unwrap();
     let program = format!("(progn (disable-command 'forward-word)
@@ -64,7 +67,6 @@ fn batch_writers_leave_the_init_alone() {
     assert!(!dir.join(".emacs").exists(), "a batch program made ~/.emacs");
     assert_eq!(std::fs::read_to_string(&init).unwrap(), INIT);
     assert!(!dir.join("custom.el").exists(), "a batch program wrote custom.el");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// A live edit to the macro alone refreshes both source callers, including
@@ -107,7 +109,8 @@ fn stored(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
 #[test]
 fn batch_startup_beside_a_huge_directory() {
     let romacs = installed::romacs();
-    let dir = std::env::temp_dir().join(format!("romacs-batch-huge-{}", std::process::id()));
+    let temp = disk_tempdir("batch-huge-");
+    let dir = temp.path().to_path_buf();
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     for index in 0..4100 {
@@ -117,7 +120,6 @@ fn batch_startup_beside_a_huge_directory() {
         "(princ (format \"%S\\n\" (list (file-name-case-insensitive-p default-directory) (abbreviate-file-name default-directory) (file-name-case-insensitive-p \"../entry-7\"))))"]
         .iter().map(ToString::to_string).collect();
     let actual = run(romacs, &home, &args, true);
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!((actual.0, actual.1.as_str()), (Some(0), "(nil \"~/\" nil)\n"), "Romacs stderr {}", actual.2);
 }
 
@@ -132,11 +134,10 @@ fn batch_without_worlds_boots_from_source() {
     let args: Vec<String> = ["-Q", "--batch", "--eval", "(progn (princ (list noninteractive window-system (length command-line-args))) (kill-emacs 4))"]
         .iter().map(ToString::to_string).collect();
     for world in [false, true] {
-        let dir = std::env::temp_dir().join(format!("romacs-batch-source-{}-{world}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let temp = disk_tempdir(&format!("batch-source-{world}-"));
+        let dir = temp.path().to_path_buf();
         let actual = run(romacs, &dir, &args, world);
         let store = dir.join("cache/romacs/worlds-2").exists();
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((actual.0, actual.1.as_str()), (Some(4), "(t nil 3)"), "worlds {world}: Romacs stderr {}", actual.2);
         assert!(!store, "a session (worlds {world}) made a store");
     }
@@ -149,8 +150,8 @@ fn batch_without_worlds_boots_from_source() {
 /// rebuilding nothing.
 #[test]
 fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
-    let dir = std::env::temp_dir().join(format!("romacs-batch-locales-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let temp = disk_tempdir("batch-locales-");
+    let dir = temp.path().to_path_buf();
     std::fs::create_dir_all(dir.join("cache/romacs")).unwrap();
     std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(dir.join("cache/romacs/worlds-2")).unwrap();
     let form = "(princ (list noninteractive current-language-environment locale-coding-system (terminal-coding-system)))";
@@ -182,7 +183,6 @@ fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
     for lang in ["C", "C.UTF-8", "C", "C.UTF-8"] { check(lang); }
     let again: Vec<_> = stored(&dir, "rwi").iter().map(|image| std::fs::metadata(image).unwrap().modified().unwrap()).collect();
     let used = stored(&dir, "use").len();
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert_eq!((used, again.len(), again == images), (1, 1, true), "every locale restored the one world, none rebuilt");
 }
@@ -269,8 +269,8 @@ fn a_batch_world_restores_under_another_processor_affinity() {
     };
     let modified = |path: &Path| std::fs::metadata(path).unwrap().modified().unwrap();
     for (build, restore) in [(&narrow, &wide), (&wide, &narrow)] {
-        let dir = std::env::temp_dir().join(format!("romacs-batch-cpus-{}-{}", std::process::id(), build.len()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let temp = disk_tempdir(&format!("batch-cpus-{}-", build.len()));
+        let dir = temp.path().to_path_buf();
         let mut store = std::fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(store.recursive(true), 0o700);
         store.create(dir.join("cache/romacs/worlds-2")).unwrap();
@@ -291,7 +291,6 @@ fn a_batch_world_restores_under_another_processor_affinity() {
             }
         }
         assert_eq!((stored(&dir, "rwi"), modified(&image[0])), (image, built_at), "the world was not rebuilt");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -300,11 +299,10 @@ fn a_batch_world_restores_under_another_processor_affinity() {
 /// (`arena::heap_is_image`) as a session does.
 #[test]
 fn a_process_booted_from_source_times_its_collections() {
-    let dir = std::env::temp_dir().join(format!("romacs-batch-from-source-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = disk_tempdir("batch-from-source-");
+    let dir = temp.path().to_path_buf();
     let args: Vec<String> = ["-Q", "--batch", "--eval", "(progn (garbage-collect) (princ (list (> gc-elapsed 0.0))))"]
         .iter().map(ToString::to_string).collect();
     let (status, stdout, stderr) = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), &dir, &args, false);
-    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((status, stdout.as_str()), (Some(0), "(t)"), "{stderr}");
 }

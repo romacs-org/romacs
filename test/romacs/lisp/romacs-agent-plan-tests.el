@@ -471,15 +471,15 @@
           ;; A replayed plan the session no longer offers takes no y.
           (let ((romacs-agent-log--replaying t))
             (romacs-agent-log-draw session '(:type plan :text "0. old" :proceed t :seq 1)))
-          (should-not (text-property-not-all (point-min) (point-max) 'romacs-agent-log-proceed nil))
+          (should-not (text-property-not-all (point-min) (point-max) 'romacs-agent-log-offer nil))
           (should-error (romacs-agent-log-proceed) :type 'user-error)
           (should (plist-get (romacs-agent-options session) :plan))
           (offer 2 "1. do it")
-          (goto-char (text-property-not-all (point-min) (point-max) 'romacs-agent-log-proceed nil))
+          (goto-char (text-property-not-all (point-min) (point-max) 'romacs-agent-log-offer nil))
           (call-interactively (lookup-key (get-text-property (point) 'keymap) "y"))
           (should-not (romacs-agent-log--proceed-offered))
           ;; Its row offers it no more: its keys are the transcript's again.
-          (should-not (get-text-property (point) 'romacs-agent-log-proceed))
+          (should-not (get-text-property (point) 'romacs-agent-log-offer))
           (should-not (eq (get-text-property (point) 'keymap) romacs-agent-log-plan-map))
           ;; The plan's own text whole.
           (should (string-match-p "1\\. do it\n" (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
@@ -506,7 +506,7 @@
           (should (eq (plist-get (romacs-agent-log--header-inputs session) :state) 'question))
           ;; A failed turn says it failed, the offer or not.
           (setf (romacs-agent-failed session) t)
-          (should (equal (cdr (romacs-agent-log--doing session)) "failed"))
+          (should (equal (cdr (romacs-agent-log--doing session)) "Failed"))
           (setf (romacs-agent-failed session) nil)
           (let ((romacs-agent-event-functions nil))
             (romacs-agent--raise session '(:type rolled-back :to 1 :turns 1 :prompt "x" :seq 5)))
@@ -516,9 +516,9 @@
           (offer 6 "4. last")
           ;; Only the plan offered now takes y: the rows before it, the transcript's keys.
           (should (equal (let ((at (point-min)) (seqs nil))
-                           (while (setq at (text-property-not-all at (point-max) 'romacs-agent-log-proceed nil))
-                             (push (get-text-property at 'romacs-agent-log-proceed) seqs)
-                             (setq at (next-single-property-change at 'romacs-agent-log-proceed nil (point-max))))
+                           (while (setq at (text-property-not-all at (point-max) 'romacs-agent-log-offer nil))
+                             (push (get-text-property at 'romacs-agent-log-offer) seqs)
+                             (setq at (next-single-property-change at 'romacs-agent-log-offer nil (point-max))))
                            seqs)
                          '(6)))
           (save-restriction

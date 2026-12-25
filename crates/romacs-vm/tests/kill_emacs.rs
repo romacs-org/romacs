@@ -3,6 +3,9 @@
 //! ARG's, else success). With no session host the VM refuses, so a library
 //! embedder's process is never ended. romacs-vm-gui's `batch_command_line.rs`
 //! compares the batch session's exit statuses with pinned GNU.
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 
 /// The exit code a session host received, by unwinding out of the VM. These
@@ -39,8 +42,8 @@ fn kill_emacs_runs_its_hook_then_ends_the_session_with_args_code() {
 /// `command_errors_live.py` compares the written auto-save with pinned GNU.)
 #[test]
 fn kill_emacs_auto_saves_then_unlocks_modified_files() {
-    let root = std::env::temp_dir().join(format!("romacs-kill-emacs-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let temp = fast_tempdir("kill-emacs-");
+    let root = temp.path().to_path_buf();
     let (file, lock) = (root.join("target"), root.join(".#target"));
     let q = |p: &std::path::Path| format!("{:?}", p.to_str().unwrap());
     let mut vm = Vm::new();
