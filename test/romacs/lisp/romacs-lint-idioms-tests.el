@@ -46,6 +46,8 @@
                       "(when (fboundp 'no-such-function) (print 1))"
                       ;; Lisp a later file defines, and a primitive an older host lacks.
                       "(when (fboundp 'org-mode) (org-mode))"
+                      ;; Rust holds it, and `makunbound' still works on it.
+                      "(when (boundp 'timer-list) timer-list)"
                       "(when (fboundp 'romacs--subr-effect) (print 1))"
                       "(when (fboundp 'thaw) (print 1))"
                       "(defun fboundp (x) x) (when (fboundp 'process-list) (print 1))"

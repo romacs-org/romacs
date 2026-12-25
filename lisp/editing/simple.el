@@ -8083,15 +8083,7 @@ If the default font is remapped (see `face-remapping-alist'), the
 function returns the height of the remapped face.
 This function uses the definition of the default face for the currently
 selected frame."
-  (let ((default-font (face-font 'default)))
-    (cond
-     ((and (display-multi-font-p)
-	   ;; Avoid calling font-info if the frame's default font was
-	   ;; not changed since the frame was created.  That's because
-	   ;; font-info is expensive for some fonts, see bug #14838.
-	   (not (string= (frame-parameter nil 'font) default-font)))
-      (aref (font-info default-font) 3))
-     (t (frame-char-height)))))
+  (- (romacs--line-height) (romacs--line-height nil 'spacing)))
 
 (defun default-font-width ()
   "Return the width in pixels of the current buffer's default face font.

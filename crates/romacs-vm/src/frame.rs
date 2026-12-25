@@ -30,7 +30,6 @@ enum FrameFilter {
     VisibleOrIconified,
     Window { window: Value, owner: Value },
 }
-#[expect(clippy::struct_excessive_bools, reason = "snapshots preserve separate live, visibility, iconification and minibuffer flags")]
 #[derive(Clone, romacs_snapshot::Snapshot)]
 // GC_PUBLIC: frame accessors
 pub(super) struct Frame {

@@ -13,7 +13,6 @@ tools/lib/smells.py holds every undeclared file over LONG_FILE_LINES to its
 merge-base: no new file may cross the limit, and no file already over it may
 grow.
 """
-import json
 import sys
 from pathlib import Path
 
@@ -61,45 +60,6 @@ def rust_long(src, lexed=None, limit=LONG_FILE_LINES):
         return None
     notes = '\n'.join(text for _, _, text in comments)
     return None if MARK.search(notes) else lines
-
-
-def census(rust_sources, lisp_sources, limit=LONG_FILE_LINES):
-    """{path: lines} of undeclared over-LIMIT files among RUST_SOURCES and LISP_SOURCES."""
-    found = {}
-    rust = [(path, text, unsafe_census.lex(text)) for path, text in sorted(rust_sources)
-            if rust_functions.own(path)]
-    tests = set().union(*(rust_functions.test_modules(path, text, lex[0]) for path, text, lex in rust))
-    for path, text, lex in rust:
-        if path in tests:
-            continue
-        lines = rust_long(text, lex, limit)
-        if lines is not None:
-            found[path] = lines
-    for path, text in sorted(lisp_sources):
-        lines = lisp_long(text, limit)
-        if lines is not None:
-            found[path] = lines
-    return found
-
-
-def working_lisp_sources(root):
-    """(path, text) of Romacs's own Lisp in the working tree at ROOT."""
-    layout_path = Path(root) / lisp_functions.LAYOUT
-    if not layout_path.is_file():
-        return []
-    layout = json.loads(layout_path.read_text())
-    return lisp_functions.working_sources(root, layout)
-
-
-def tree_census(root, limit=LONG_FILE_LINES):
-    """census of the working tree at ROOT."""
-    return census(rust_functions.working_sources(root), working_lisp_sources(root), limit)
-
-
-def commit_census(root, commit, limit=LONG_FILE_LINES):
-    """census of COMMIT's tree, read from git's objects."""
-    _, lisp = lisp_functions.commit_sources(root, commit)
-    return census(rust_functions.commit_sources(root, commit), lisp, limit)
 
 
 def moves(base, tree):

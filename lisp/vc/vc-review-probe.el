@@ -17,6 +17,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'vc)
+(require 'vc-change-root)
 
 ;;;###autoload
 (put 'vc-review-trunk 'safe-local-variable #'stringp)
@@ -45,13 +46,6 @@ variables set, else the option `vc-review-trunk'; nil to find it."
   (or (seq-some #'vc-review-probe--dir-trunk directories)
       (default-value 'vc-review-trunk)))
 
-(defun vc-review-cancel (handle)
-  "Stop HANDLE, what a backend call returned: a process, a function
-stopping it, or a list of them."
-  (dolist (item (ensure-list handle))
-    (cond ((functionp item) (funcall item))
-          ((and (processp item) (process-live-p item)) (delete-process item)))))
-
 ;;;; The queue
 
 (cl-defstruct (vc-review-probe-queue
@@ -76,7 +70,7 @@ waiting probe of another goes to DROPPED instead of running."
     (setf (vc-review-probe-queue-stopped queue) t
           (vc-review-probe-queue-waiting queue) nil
           (vc-review-probe-queue-running queue) 0)
-    (mapc #'vc-review-cancel (vc-review-probe-queue-handles queue))
+    (mapc #'vc-change-cancel (vc-review-probe-queue-handles queue))
     (setf (vc-review-probe-queue-handles queue) nil)))
 
 (defun vc-review-probes-of (row &optional known)

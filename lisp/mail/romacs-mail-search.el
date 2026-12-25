@@ -149,8 +149,8 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
          (author (romacs-mail-search--author authors (and text hit) unread-p narrow column))
          (title (romacs-mail-search--subject-and-hit
                  (romacs-mail-find-subject subject unread-p) total text budget narrow char-px))
-         (body (concat author (propertize " " 'display `(space :align-to ,column)) title
-                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w)) chips))
+         (body (concat author (propertize " " 'display `(space :align-to ,(romacs-mail-find-align column char-px))) title
+                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w char-px)) chips))
          (state (romacs-ui-state-slots
                  (list (and unread-p (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
                        (romacs-mail-find-secondary-mark tags attach))))
@@ -169,16 +169,16 @@ HITS maps a thread id to why it matched."
                   (if (> start 0) (seq-subseq raw-rows start) raw-rows)))
          (metrics (romacs-mail-find-buffer-metrics buf))
          (first-key (plist-get page :first))
-         (idx 0)
-         (formatted (vconcat
-                     (mapcar (lambda (raw)
-                               (prog1 (romacs-mail-search--format-row
-                                       raw (funcall key-fn raw first-key idx)
-                                       hidden (car metrics) (cdr metrics)
-                                       (let ((hit (and hits (gethash (nth 0 raw) hits))))
-                                         (and (hash-table-p hit) hit)))
-                                 (setq idx (1+ idx))))
-                             slice))))
+         ;; Measured as the list shows them.
+         (formatted (with-current-buffer (if (buffer-live-p buf) buf (current-buffer))
+                      (vconcat
+                       (seq-map-indexed
+                        (lambda (raw idx)
+                          (let ((hit (and hits (gethash (nth 0 raw) hits))))
+                            (romacs-mail-search--format-row
+                             raw (funcall key-fn raw first-key idx) hidden
+                             (car metrics) (cdr metrics) (and (hash-table-p hit) hit))))
+                        slice)))))
     (list :rows formatted
           :first (plist-get page :first)
           :last (plist-get page :last)

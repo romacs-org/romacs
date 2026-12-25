@@ -16,7 +16,6 @@ use std::sync::atomic::AtomicBool;
 
 /// A page's state as the host's mirror last saw it.
 #[derive(Clone, Debug, Default, PartialEq)]
-#[expect(clippy::struct_excessive_bools, reason = "independent page flags, as the helper reports them")]
 pub struct BrowserPageState {
     pub url: String,
     pub title: String,

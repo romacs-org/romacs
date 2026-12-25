@@ -18,10 +18,12 @@
 (require 'keymap-popup)
 (require 'romacs-sections)
 (require 'vc-change)
+(require 'vc-request)
 (require 'vc-change-marks)
 (require 'vc-status-render)
 (require 'vc-ops)
 (require 'vc-review-probe)
+(require 'vc-worktree-rows)
 
 (declare-function vc-status "vc-status" (&optional directory))
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
@@ -36,8 +38,8 @@ Worktrees owned by a live agent are always shown."
   :group 'vc-status)
 
 (defvar-local vc-status-worktrees--gen 0 "Generation counter dropping stale worktree answers.")
-(defvar-local vc-status-worktrees--review nil "What stops the merge base looked up to open a review from here.")
-(defvar-local vc-status-worktrees--jobs nil "Running backend handles for worktree queries.")
+(defvar-local vc-status-worktrees--review nil "The merge base looked up to open a review from here (`vc-request').")
+(defvar-local vc-status-worktrees--listing nil "The listing's backend call under way (`vc-request').")
 (defvar-local vc-status-worktrees--loading nil
   "Non-nil while `review-work' is in flight, or its rows are yet to be asked.")
 (defvar-local vc-status-worktrees--queue nil "The queue asking the worktrees their state (vc-review-probe.el).")
@@ -58,26 +60,11 @@ standing until the next one replaces it.")
 
 ;;;; Pure selection and ordering
 
-(defun vc-status-worktrees--newest (rows)
-  "Return ROWS sorted by :time descending, entries without time last."
-  (sort (copy-sequence rows)
-        (lambda (a b) (> (or (plist-get a :time) -1) (or (plist-get b :time) -1)))))
-
-(defun vc-status-worktrees--decorate (wt probes marks)
-  "Enrich raw worktree plist WT with PROBES, MARKS and :settled."
-  (let* ((path (plist-get wt :path))
-         (probe (and probes (gethash path probes)))
-         (target (or (plist-get wt :branch) (plist-get wt :head)))
-         (progress (and marks (vc-change-marks-progress marks target (plist-get wt :head))))
-         (row (append (list :target target)
-                      (and progress (list :progress progress))
-                      ;; The listing counts a branch: counts probed are of the
-                      ;; detached head it had before.
-                      (if (plist-get wt :branch) (list :dirty (plist-get probe :dirty)) probe)
-                      wt))
-         (settled (not (or (> (or (plist-get row :ahead) 0) 0)
-                           (memq (plist-get row :dirty) '(modified untracked))))))
-    (append (list :settled settled) row)))
+(defun vc-status-worktrees--row (worktree probes marks)
+  "WORKTREE as a row, with what PROBES learnt of it and its progress in MARKS."
+  (let* ((row (vc-worktree-row worktree (and probes (gethash (plist-get worktree :path) probes))))
+         (progress (vc-change-marks-progress marks (plist-get row :target) (plist-get row :head))))
+    (append (and progress (list :progress progress)) row)))
 
 (defun vc-status-worktrees-select (worktrees trunk probes marks limit)
   "Select and order WORKTREES for display against TRUNK.
@@ -87,9 +74,9 @@ non-agent rows.
 Return (:shown :probe :more :total :active :agents :trunk): :probe are
 the rows to ask, those shown and the ones the listing alone puts first.
 A state kept in PROBES takes no other worktree's turn to be asked."
-  (let* ((rows (mapcar (lambda (w) (vc-status-worktrees--decorate w probes marks)) worktrees))
-         (owned (vc-status-worktrees--newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
-         (rest (vc-status-worktrees--newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
+  (let* ((rows (mapcar (lambda (w) (vc-status-worktrees--row w probes marks)) worktrees))
+         (owned (vc-worktree-newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
+         (rest (vc-worktree-newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
          (room (max 0 (- limit (length owned))))
          (active (seq-remove (lambda (r) (plist-get r :settled)) rest))
          (shown (if (or owned active)
@@ -121,20 +108,14 @@ what `vc-status-worktrees-select' gave for the last good listing, with an
 (defun vc-status-worktrees-stop ()
   "Cancel all in-flight worktree queries, actions and timers in this buffer."
   (vc-status-worktrees--stop-listing)
-  (vc-status-worktrees--stop-review))
-
-(defun vc-status-worktrees--stop-review ()
-  "Drop the review waiting to open: forgotten first, as a git killed
-answers at once, from inside its stopper."
-  (vc-change-cancel (prog1 vc-status-worktrees--review (setq vc-status-worktrees--review nil))))
+  (vc-request-drop 'vc-status-worktrees--review))
 
 (defun vc-status-worktrees--stop-listing ()
   "Cancel the listing, its worktrees' queries and the redraw to come."
   (cl-incf vc-status-worktrees--gen)
   (setq vc-status-worktrees--loading nil)
   (vc-review-probe-stop vc-status-worktrees--queue)
-  (mapc #'vc-review-cancel vc-status-worktrees--jobs)
-  (setq vc-status-worktrees--jobs nil)
+  (vc-request-drop 'vc-status-worktrees--listing)
   (when (timerp vc-status-worktrees--timer)
     (cancel-timer vc-status-worktrees--timer)
     (setq vc-status-worktrees--timer nil)))
@@ -244,7 +225,7 @@ the last good one and its trunk, and says why."
          (error (plist-get work :error))
          (rows (unless error
                  (condition-case failure
-                     (list (vc-status-worktrees--candidates (plist-get work :worktrees)
+                     (list (vc-status-worktrees--candidates (plist-get (vc-worktree-against work trunk) :worktrees)
                                                             (vc-change-root vc-change--change)))
                    (error (setq error (error-message-string failure)) nil)
                    (quit (vc-status-worktrees--give-up gen) (signal 'quit nil))))))
@@ -268,24 +249,14 @@ the last good one and its trunk, and says why."
       (setq vc-status-worktrees--loading nil)
       (vc-status-worktrees--probe-shown))))
 
-(defun vc-status-worktrees--while-current (function)
-  "A callback applying FUNCTION in this buffer, unless a newer refresh came."
-  (let ((buffer (current-buffer)) (gen vc-status-worktrees--gen))
-    (lambda (value)
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (when (eql gen vc-status-worktrees--gen) (funcall function value)))))))
-
 (defun vc-status-worktrees--query (fn args land)
   "Ask backend function FN with ARGS; LAND gets its answer in this buffer,
 unless a newer refresh came.  A query that cannot start is a failed listing."
-  (let ((gen vc-status-worktrees--gen)
-        (answer (vc-status-worktrees--while-current land))
-        (failed (vc-status-worktrees--while-current #'vc-status-worktrees--landed)))
+  (let ((gen vc-status-worktrees--gen))
     (condition-case failure
-        (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list answer)))
-              vc-status-worktrees--jobs)
-      (error (funcall failed (list :error (error-message-string failure))))
+        (apply #'vc-request 'vc-status-worktrees--listing land (vc-change-backend-name vc-change--change) fn args)
+      (error (when (eql gen vc-status-worktrees--gen)
+               (vc-status-worktrees--landed (list :error (error-message-string failure)))))
       (quit (vc-status-worktrees--give-up gen) (signal 'quit nil)))))
 
 (defun vc-status-worktrees--list (main trunk)
@@ -370,8 +341,8 @@ changes when no commits are ahead, or open its status when clean."
          (target (plist-get row :target))
          (trunk vc-status-worktrees--trunk)
          (ahead (or (plist-get row :ahead) 0))
-         (dirty (memq (plist-get row :dirty) '(modified untracked))))
-    (vc-status-worktrees--stop-review)
+         (dirty (vc-worktree-changed-p row)))
+    (vc-request-drop 'vc-status-worktrees--review)
     (cond
      ((and (> ahead 0) trunk) (vc-status-worktrees--review-from-base path trunk target))
      (dirty (vc-change-show path "HEAD" :worktree))
@@ -379,19 +350,14 @@ changes when no commits are ahead, or open its status when clean."
 
 (defun vc-status-worktrees--review-from-base (path trunk target)
   "Show the change of TARGET, in the worktree PATH, since it left TRUNK."
-  (let ((buffer (current-buffer)) (stop nil))
-    (setq stop (vc-call-backend
-                (vc-change-backend-name vc-change--change) 'change-merge-base path trunk target
-                (lambda (base error)
-                  (when (and (buffer-live-p buffer)
-                             (eq stop (buffer-local-value 'vc-status-worktrees--review buffer)))
-                    (with-current-buffer buffer (setq vc-status-worktrees--review nil))
-                    (if error
-                        (message "No common ancestor of %s and %s: %s" trunk target error)
-                      (with-current-buffer (vc-change-show path base target)
-                        (setq vc-change-progress-name target)
-                        (vc-change-record-progress))))))
-          vc-status-worktrees--review stop)))
+  (vc-request 'vc-status-worktrees--review
+              (lambda (base error)
+                (if error
+                    (message "No common ancestor of %s and %s: %s" trunk target error)
+                  (with-current-buffer (vc-change-show path base target)
+                    (setq vc-change-progress-name target)
+                    (vc-change-record-progress))))
+              (vc-change-backend-name vc-change--change) 'change-merge-base path trunk target))
 
 (defun vc-status-worktrees-uncommitted ()
   "Show the uncommitted changes of the worktree at point (HEAD to disk)."
@@ -421,29 +387,20 @@ changes when no commits are ahead, or open its status when clean."
   (interactive nil vc-status-mode)
   (dired (plist-get (vc-status-worktrees--require) :path)))
 
+(defun vc-status-worktrees--repository ()
+  "Where what is done to a worktree runs: the main one, or this one."
+  (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
+
 (defun vc-status-worktrees-land ()
   "Fast-forward land the worktree at point's commit into the trunk."
   (interactive nil vc-status-mode)
-  (let* ((row (vc-status-worktrees--require))
-         (target (plist-get row :target))
-         (trunk (or vc-status-worktrees--trunk (user-error "The trunk is not known yet")))
-         (ahead (or (plist-get row :ahead) 0))
-         (behind (or (plist-get row :behind) 0))
-         (head (plist-get row :head))
-         (root (or vc-status-worktrees--main-root (vc-change-root vc-change--change))))
-    (cond ((> behind 0) (user-error "%s lacks %d commits of %s: rebase it onto %s first" target behind trunk trunk))
-          ((zerop ahead) (user-error "%s has no commit %s lacks" target trunk)))
-    (vc-ops-run root (format "Landing %s" target) (format "landed %s into %s" target trunk)
-                (lambda (finish)
-                  (vc-ops-ask finish (format "Land %d commits of %s into %s? " ahead target trunk)
-                              (lambda () (vc-ops-step finish root 'ops-land head trunk finish)))))))
+  (vc-ops-land (vc-status-worktrees--repository) (vc-status-worktrees--require) vc-status-worktrees--trunk))
 
 (defun vc-status-worktrees-drop ()
   "Drop the worktree at point and its branch after confirmation."
   (interactive nil vc-status-mode)
-  (let* ((row (vc-status-worktrees--require))
-         (root (or vc-status-worktrees--main-root (vc-change-root vc-change--change))))
-    (vc-ops-drop root (plist-get row :path) (plist-get row :branch)
+  (let ((row (vc-status-worktrees--require)))
+    (vc-ops-drop (vc-status-worktrees--repository) (plist-get row :path) (plist-get row :branch)
                  (plist-get row :head) (plist-get row :ahead))))
 
 (defun vc-status-worktrees-remove ()

@@ -24,7 +24,6 @@ pub(super) struct CharArgs {
 
 /// What `read_char` knows of the event it took, between its steps.
 #[derive(Clone, Copy, Default)]
-#[expect(clippy::struct_excessive_bools, reason = "`read_char`'s own flags, one field each as the Lisp port's locals")]
 struct Taken {
     reread: bool,
     recorded: bool,
