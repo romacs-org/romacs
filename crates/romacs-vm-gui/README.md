@@ -24,7 +24,7 @@ From the repository root, build the host and pixel oracle and check the harness.
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo test -p romacs-layout --test layout
-cargo test -p romacs-vm-gui --test font_diagnostic -- --nocapture
+cargo test -p romacs-vm-gui --test all -- font_diagnostic:: --nocapture
 cargo build -p romacs-vm-gui -p romacs-gui-oracle
 G1A_ORACLE="$CARGO_TARGET_DIR/debug/romacs-gui-oracle" \
   python3 -m unittest discover -s crates/romacs-vm-gui/harness -p test_live_oracle.py -v

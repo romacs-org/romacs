@@ -3,6 +3,18 @@ name = "romacs-vm-gui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+autotests = false
+
+# Every test target. Any other file under tests/ is a module of `all`
+# (tools/lib/test_modules.py, which holds this list to its own).
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+
+# The file of tests/all/standalone.txt.
+[[test]]
+name = "bold_metrics"
+path = "tests/bold_metrics.rs"
 
 [build-dependencies]
 data-encoding.workspace = true

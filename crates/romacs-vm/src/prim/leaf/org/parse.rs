@@ -245,7 +245,8 @@ impl Leaf<'_> {
         ) else {
             return Err(self.org_handle_interrupted());
         };
-        if !self.org_populate_iterative(pctx, view, mapper, &mut cache, elems, sec_node)? {
+        let built = self.org_populate_iterative(pctx, view, mapper, &mut cache, elems, sec_node)?;
+        if !built || cache.is_handed_over() {
             return Ok(SectionResult::Fallback);
         }
         Ok(SectionResult::Built(sec_node))

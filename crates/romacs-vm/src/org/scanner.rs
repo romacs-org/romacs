@@ -16,7 +16,8 @@ use super::elements::{
     parse_latex_env_open, parse_list_item_start, parse_src_header, skip_indent, split_first_word,
     trim_end_ws, trimmed_range,
 };
-use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close};
+use super::handoff::needs_lisp;
+use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -171,7 +172,8 @@ pub(crate) fn element_chain_at(bytes: &[u8], base: usize, target_byte: usize, cf
 }
 
 /// Return outermost-to-innermost elements containing `target_byte` iteratively
-/// (O(1) stack, shared O(log N) block-end cache, quittable).
+/// (O(1) stack, shared O(log N) block-end cache, quittable).  Return none where
+/// the Lisp parser must answer.
 pub(crate) fn element_chain_at_in_polled(
     bytes: &[u8],
     base: usize,
@@ -190,6 +192,9 @@ pub(crate) fn element_chain_at_in_polled(
             descend_element(elem, target_byte, bytes, base, cfg, &mut cache, poll, &mut chain)?;
             break;
         }
+    }
+    if cache.is_handed_over() {
+        chain.clear();
     }
     Ok(chain)
 }
@@ -301,7 +306,10 @@ fn parse_step(
     let (eff_end, eff_next) = line_bounds(bytes, post_aff);
     let eff_line = &bytes[post_aff..eff_end];
     if post_aff > pos && (post_aff >= bytes.len() || is_blank_line(eff_line) || headline_level(eff_line).is_some()) {
-        return emit_orphan_affiliated(bytes, pos, post_aff, base, poll, out);
+        return emit_orphan_affiliated(bytes, pos, post_aff, base, cache, poll, out);
+    }
+    if needs_lisp(eff_line) {
+        cache.hand_over();
     }
     let ctx = LineCtx {
         root_bytes, bytes, base, aff_start, pos: post_aff,
@@ -310,7 +318,7 @@ fn parse_step(
     };
     let elem = match try_parse_structured(&ctx, cache, poll)? {
         Some(e) => e,
-        None => parse_paragraph(&ctx, poll)?,
+        None => parse_paragraph(&ctx, cache, poll)?,
     };
     let next = elem.end.saturating_sub(base);
     out.push(elem);
@@ -322,6 +330,7 @@ fn emit_orphan_affiliated(
     start: usize,
     end: usize,
     base: usize,
+    cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
     out: &mut Vec<Element>,
 ) -> Result<usize, OrgInterrupted> {
@@ -337,6 +346,10 @@ fn emit_orphan_affiliated(
         let elem = if let Some((key, value)) = parse_keyword_line(&bytes[cur..lend], base + cur) {
             plain_elem(ElementKind::Keyword { key, value }, base + cur, base + elem_end, post_blank)
         } else {
+            if end >= bytes.len() {
+                // Lisp makes a keyword of `#+caption[a b]: c` where its container ends.
+                cache.hand_over();
+            }
             let mut p = plain_elem(ElementKind::Paragraph, base + cur, base + elem_end, post_blank);
             (p.contents_begin, p.contents_end) = (Some(base + cur), Some(base + lnext));
             p
@@ -373,10 +386,9 @@ fn try_parse_structured(
     if ctx.pos >= ctx.bytes.len() || is_blank_line(ctx.line) || headline_level(ctx.line).is_some() {
         return Ok(None);
     }
-    if let Some((kind, name, rest)) = parse_block_open(ctx.line)
-        && let Some(elem) = parse_block(ctx, kind, name, rest, cache, poll)?
-    {
-        return Ok(Some(elem));
+    if let Some((kind, name, rest)) = parse_block_open(ctx.line) {
+        // Unclosed, it starts a paragraph, never a keyword.
+        return parse_block(ctx, kind, name, rest, cache, poll);
     }
     if let Some((name, is_prop)) = parse_drawer_open(ctx.line)
         && let Some(elem) = parse_drawer(ctx, name, is_prop && ctx.property_drawer_ok, cache, poll)?
@@ -394,8 +406,8 @@ fn try_parse_structured(
     if parse_list_item_start(ctx.line).is_some() {
         return Ok(Some(parse_plain_list(ctx, cache, poll)?));
     }
-    if parse_footnote_def_start(ctx.line).is_some() && ctx.affiliated.is_empty() {
-        return Ok(Some(parse_footnote_def(ctx.root_bytes, ctx.bytes, ctx.pos, ctx.base, cache, poll)?));
+    if parse_footnote_def_start(ctx.line).is_some() {
+        return Ok(Some(parse_footnote_def(ctx, poll)?));
     }
     try_parse_simple_element(ctx, poll)
 }
@@ -483,6 +495,9 @@ fn parse_block(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<Element>, OrgInterrupted> {
+    if kind == IndexedBlockKind::Dynamic {
+        cache.meet_dynamic_block(ctx.root_bytes, poll)?;
+    }
     let Some((body_end, after_close)) = find_block_close(
         ctx.root_bytes, ctx.next_pos, ctx.bytes.len(), kind, name, cache, poll,
     )? else {
@@ -517,6 +532,8 @@ fn build_block_kind(
         }
         IndexedBlockKind::Dynamic => {
             let (dname, arguments) = split_first_word(rest, rest_base);
+            // Lisp keeps the blanks after them.
+            let arguments = arguments.map(|r| r.start..(rest_base + rest.len()));
             let name_r = dname.unwrap_or(rest_base..rest_base);
             (ElementKind::DynamicBlock { name: name_r, arguments }, Some((ctx.next_pos, body_end)))
         }
@@ -649,13 +666,17 @@ fn scan_matching_lines(
     Ok(cur)
 }
 
-pub(super) fn parse_paragraph(ctx: &LineCtx<'_>, poll: &mut OrgPoll<'_>) -> Result<Element, OrgInterrupted> {
+pub(super) fn parse_paragraph(
+    ctx: &LineCtx<'_>,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Element, OrgInterrupted> {
     let mut cur = ctx.next_pos;
     while cur < ctx.bytes.len() {
         poll.tick()?;
         let (lend, lnext) = line_bounds(ctx.bytes, cur);
         let line = &ctx.bytes[cur..lend];
-        if is_blank_line(line) || starts_new_element(line) {
+        if ends_paragraph(ctx.root_bytes, line, lnext, ctx.bytes.len(), cache, poll)? {
             break;
         }
         cur = lnext;
@@ -664,8 +685,28 @@ pub(super) fn parse_paragraph(ctx: &LineCtx<'_>, poll: &mut OrgPoll<'_>) -> Resu
     Ok(ctx.elem(ElementKind::Paragraph, end_rel, Some((ctx.pos, cur)), post_blank))
 }
 
-pub(crate) fn starts_new_element(line: &[u8]) -> bool {
+/// Whether `line` ends the paragraph above it.  A line that opens a block,
+/// drawer or environment does only if its close is in `root_bytes[lnext..end_limit]`.
+pub(super) fn ends_paragraph(
+    root_bytes: &[u8],
+    line: &[u8],
+    lnext: usize,
+    end_limit: usize,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<bool, OrgInterrupted> {
+    if needs_lisp(line) {
+        cache.hand_over();
+    }
+    Ok(is_blank_line(line)
+        || starts_new_element(line)
+        || skip_enclosed_block(root_bytes, lnext, end_limit, line, cache, poll)?.is_some())
+}
+
+/// Whether `line` alone tells that a new element starts there.
+fn starts_new_element(line: &[u8]) -> bool {
     headline_level(line).is_some()
+        || matches!(line, b"*" | [b'*', b'\t', ..])
         || is_comment_line(line)
         || is_fixed_width_line(line)
         || is_table_line(line)
@@ -673,11 +714,22 @@ pub(crate) fn starts_new_element(line: &[u8]) -> bool {
         || is_clock_line(line)
         || is_diary_sexp_line(line)
         || parse_list_item_start(line).is_some()
-        || parse_block_open(line).is_some()
-        || parse_drawer_open(line).is_some()
         || parse_footnote_def_start(line).is_some()
-        || parse_latex_env_open(line).is_some()
-        || parse_keyword_line(line, 0).is_some()
+        || parse_affiliated_keyword(line, 0).is_some_and(|aff| !has_nested_bracket(line, &aff))
+        || parse_keyword_line(line, 0).is_some_and(|(key, _)| !is_bracketed_keyword(line, key))
+}
+
+/// Match `#+caption[a[b]: c`, whose key Lisp takes for `caption[a` here.
+fn has_nested_bracket(line: &[u8], keyword: &AffiliatedKeyword) -> bool {
+    keyword.opt_value.clone().is_some_and(|opt| {
+        line[opt].iter().take_while(|b| !b.is_ascii_whitespace()).any(|&b| b == b'[')
+    })
+}
+
+/// Match `#+KEY[...]:`, which ends a paragraph only if affiliated.
+fn is_bracketed_keyword(line: &[u8], key: Range<usize>) -> bool {
+    let start = key.start;
+    memchr::memchr(b'[', &line[key]).is_some_and(|at| at > 0 && find_subslice(&line[start + at..], b"]:").is_some())
 }
 
 pub(super) fn consume_blank_lines(bytes: &[u8], mut pos: usize, poll: &mut OrgPoll<'_>) -> Result<(usize, usize), OrgInterrupted> {

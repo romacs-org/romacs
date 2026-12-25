@@ -14511,6 +14511,11 @@ penultimate step during initialization.
 (register-definition-prefixes "java-ts-mode" '("java-"))
 
 
+;;; Generated autoloads from ../editing/highlighting/jit-lock-catch-up.el
+
+(register-definition-prefixes "jit-lock-catch-up" '("jit-lock-"))
+
+
 ;;; Generated autoloads from ../files/jka-compr.el
 
 (defvar jka-compr-inhibit nil
@@ -24055,6 +24060,11 @@ and `sc-post-hook' is run after the guts of this function.")
 
 (push '(svg 1 1) package--builtin-versions)
 (register-definition-prefixes "svg" '("svg-"))
+
+
+;;; Generated autoloads from ../languages/parsing/syntax-propertize.el
+
+(register-definition-prefixes "syntax-propertize" '("internal--syntax-propertize" "syntax-"))
 
 
 ;;; Generated autoloads from ../system/system-sleep.el
