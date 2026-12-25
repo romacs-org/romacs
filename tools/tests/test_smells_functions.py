@@ -129,12 +129,18 @@ class CheckFunctionsTest(RepoTest):
         with mock.patch.object(smells, 'counting', lambda modules=None: 'another way'):
             self.assertEqual(self.held(), ([], [OWN_LISP, OWN_RUST]))
 
+    def test_records_that_do_not_read_are_measured_again(self):
+        _, path = smells.kept_records()
+        for text in ('null', '{'):
+            path.write_text(text)
+            self.assertEqual(self.held(), ([], [OWN_LISP, OWN_RUST]))
+
 
 def static(name, held='Mutex<u8>'):
     return f'static {name}: {held} = make();\n'
 
 
-def struct(name, fields, types=('u8', 'bool', 'String')):
+def struct(name, fields, types=('bool', '[u8; 1 << 4]', 'HashMap<u8, u8>')):
     return f'struct {name} {{\n' + ''.join(f'    pub f{n}: {types[n % len(types)]},\n' for n in range(fields)) + '}\n'
 
 
@@ -159,7 +165,7 @@ class StateTest(RepoTest):
         self.write('crates/a/src/held.rs', 'pub struct Held { log: Mutex<u8> }\npub type Shared = RwLock<u8>;\n')
         self.commit()
         for new in (static('NEW'), 'static mut NEW: u8 = 0;\n', static('NEW', 'OnceLock<Mutex<u8>>'),
-                    static('NEW', 'OnceLock<held::Held>'), static('NEW', 'Shared'), static('NEW', '[AtomicU8; 2]'),
+                    static('NEW', 'OnceLock<held::Held>'), static('NEW', 'Shared'), static('NEW', '[AtomicU8; 1 << 4]'),
                     'thread_local! {\n    ' + static('NEW', 'RefCell<Option<String>>') + '}\n',
                     'fn f() {\n    ' + static('NEW', 'Cell<u8>') + '}\n'):
             with self.subTest(new):
@@ -168,8 +174,11 @@ class StateTest(RepoTest):
                                   'new: NEW (crates/a/src/lib.rs:')
 
     def test_what_is_read_only_declared_or_a_tests_is_no_mutable_static(self):
-        self.rust(static('TABLE', 'LazyLock<Vec<u8>>'), static('MADE', 'OnceLock<HashMap<&\'static str, Cellar>>'),
+        self.rust(static('TABLE', 'LazyLock<Vec<u8>>'), static('BITS', '[u8; 1 << 4]'),
+                  static('MADE', 'OnceLock<HashMap<&\'static str, Cellar>>'),
                   '// SMELL(mutable-static): the handler of a signal reads it\n', static('FLAG', 'AtomicBool'),
+                  '// SMELL(mutable-static): the open calls of this thread\nstd::thread_local! {\n    /// Depth.\n    ',
+                  static('DEPTH', 'Cell<u8>'), '    ', static('OPEN', 'RefCell<Vec<u8>>'), '}\n',
                   '#[cfg(test)]\nmod tests {\n', static('SEEN'), '}\n// static OLD: Mutex<u8>\n')
         self.write('crates/romacs-allocator/src/lib.rs', static('HEAP'))
         self.assert_rises()

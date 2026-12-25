@@ -45,6 +45,7 @@ SCOPE = 'crates/'
 TEST_DIRS = ('tests', 'benches', 'examples')
 FN = re.compile(r'\bfn\s+(r#)?([A-Za-z_][A-Za-z0-9_]*)')
 BRACKET = re.compile(r'[{}()\[\]]')
+DELIMITER = re.compile(r'[{}()\[\]<>,;=]')
 ATTR = re.compile(r'#\s*\[')
 NEXT_ATTR = re.compile(r'\s*#\s*\[')
 TEST_NAME = re.compile(r'\s*(?:test|tokio::test)\s*')
@@ -96,31 +97,35 @@ def matching(code, open_at):
     return pairs(code).get(open_at, len(code))
 
 
+def top_level(code, at, end, stops):
+    """The offsets from AT to END of CODE's characters in STOPS, some of `{,;=`,
+    outside any bracket and generic argument list, up to the end of the bracket
+    AT is in. An angle bracket inside a bracket opens no list (`[u8; 1 << 4]`).
+    """
+    depth, angle = 0, 0
+    for m in DELIMITER.finditer(code, at, end):
+        i, c = m.start(), m.group()
+        if c in stops and depth == 0 and angle == 0:
+            yield i
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            depth -= 1
+            if depth < 0:
+                return
+        elif c == '<' and depth == 0:
+            angle += 1
+        elif c == '>' and depth == 0 and code[i - 1] not in '-=':
+            angle = max(0, angle - 1)
+
+
 def body_start(code, at):
     """The offset of the `{` opening the body of the item whose head starts
     at AT, or None for one with no body (`;` first).  Brackets, parentheses
     and generic arguments are stepped over, a const argument's braces with
     them (`-> S<{ N + 1 }>`)."""
-    depth, angle, i, n = 0, 0, at, len(code)
-    while i < n:
-        c = code[i]
-        if c in '([':
-            depth += 1
-        elif c in ')]':
-            depth -= 1
-        elif c == '<' and depth == 0:
-            angle += 1
-        elif c == '>' and depth == 0 and code[i - 1] not in '-=':
-            angle = max(0, angle - 1)
-        elif c == '{':
-            if depth == 0 and angle == 0:
-                return i
-            i = matching(code, i)
-            continue
-        elif c == ';' and depth == 0 and angle == 0:
-            return None
-        i += 1
-    return None
+    start = next(top_level(code, at, len(code), '{;'), None)
+    return start if start is not None and code[start] == '{' else None
 
 
 def item_end(code, at):

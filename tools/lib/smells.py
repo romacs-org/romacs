@@ -537,9 +537,10 @@ def kept_records():
     """({key: record} of the last check's files, the path they are kept at)."""
     path = kept('source records', counting(SOURCE_COUNTING))
     try:
-        return json.loads(path.read_text()), path
+        records = json.loads(path.read_text())
     except (OSError, ValueError):
-        return {}, path
+        records = None
+    return records if isinstance(records, dict) else {}, path
 
 
 def working_records(root, records):

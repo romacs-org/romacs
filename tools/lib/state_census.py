@@ -16,7 +16,8 @@ symbols, pipelines), not state.
 tools/lib/smells.py holds both to the merge-base: the statics' number may not
 rise, and a struct that becomes wide, or is and gains a field, is a warning. A
 deliberate one is declared in the comment lines directly above it:
-`SMELL(mutable-static): reason`, `SMELL(wide-struct): reason`.
+`SMELL(mutable-static): reason`, `SMELL(wide-struct): reason`. Above a
+`thread_local!` it declares the statics in it.
 """
 import re
 import sys
@@ -33,24 +34,11 @@ ALLOCATOR = 'crates/romacs-allocator/'
 CELLS = re.compile(r'\b(?:Atomic\w+|Mutex|RwLock|Condvar|Cell|RefCell|UnsafeCell|ArcSwap\w*|DashMap)\b')
 STATIC = re.compile(r"(?<!['\w])static\s+(mut\s+)?([A-Za-z_]\w*)\s*:(?!:)")
 ALIAS = re.compile(r'\btype\s+([A-Za-z_]\w*)[^=;{]*=([^;]*);')
+THREAD_LOCAL = re.compile(r'\bthread_local\s*!\s*[{(\[]')
 STRUCT = re.compile(r'\bstruct\s+([A-Za-z_]\w*)')
 IDENTIFIER = re.compile(r'[A-Za-z_]\w*')
 STATIC_MARK = re.compile(r'\bSMELL\(mutable-static\):[ \t]*\S')
 STRUCT_MARK = re.compile(r'\bSMELL\(wide-struct\):[ \t]*\S')
-
-
-def top_level(code, at, end, stops):
-    """The offsets from AT to END of CODE's characters in STOPS outside any
-    bracket or generic argument list."""
-    depth = 0
-    for i in range(at, end):
-        c = code[i]
-        if c in stops and depth == 0:
-            yield i
-        elif c in '([{<':
-            depth += 1
-        elif c in ')]}' or (c == '>' and code[i - 1] not in '-='):
-            depth -= 1
 
 
 def without_attributes(code, at):
@@ -70,7 +58,7 @@ def field_types(code, at):
         if start < 0:
             return []
     end, types = rust_functions.matching(code, start) - 1, []
-    for comma in [*top_level(code, start + 1, end, ','), end]:
+    for comma in [*rust_functions.top_level(code, start + 1, end, ','), end]:
         field, test = without_attributes(code, start + 1)
         text = code[field:comma]
         if text.strip() and not test:
@@ -88,15 +76,18 @@ def rust_file(path, src, lexed):
     line_of, note = unsafe_census.annotator(src, code, comments)
     tests = rust_functions.test_spans(code)
 
-    def undeclared(m, mark):
-        return not mark.search(note(rust_functions.head(code, m.start())))
+    def undeclared(at, mark):
+        return not mark.search(note(at))
 
+    declared = [(m.start(), rust_functions.matching(code, m.end() - 1)) for m in THREAD_LOCAL.finditer(code)
+               if not undeclared(m.start(), STATIC_MARK)]
     statics, wide = [], []
     cells = [m[1] for m in ALIAS.finditer(code) if CELLS.search(m[2])]
     for m in STATIC.finditer(code):
-        if path.startswith(ALLOCATOR) or rust_functions.inside(tests, m.start()) or not undeclared(m, STATIC_MARK):
+        if path.startswith(ALLOCATOR) or rust_functions.inside([*tests, *declared], m.start()) \
+                or not undeclared(rust_functions.head(code, m.start()), STATIC_MARK):
             continue
-        held = code[m.end():next(top_level(code, m.end(), len(code), '=;'), len(code))]
+        held = code[m.end():next(rust_functions.top_level(code, m.end(), len(code), '=;'), len(code))]
         statics.append([m[2], line_of(m.start()) + 1, bool(m[1] or CELLS.search(held)),
                         sorted(set(IDENTIFIER.findall(held)))])
     for m in STRUCT.finditer(code):
@@ -105,7 +96,7 @@ def rust_file(path, src, lexed):
         types = field_types(code, m.end())
         if any(CELLS.search(held) for held in types):
             cells.append(m[1])
-        if len(types) > WIDE_FIELDS and len(set(types)) > TABLE_TYPES and undeclared(m, STRUCT_MARK):
+        if len(types) > WIDE_FIELDS and len(set(types)) > TABLE_TYPES and undeclared(rust_functions.head(code, m.start()), STRUCT_MARK):
             wide.append([m[1], line_of(m.start()) + 1, len(types)])
     return {'statics': statics, 'cells': cells, 'wide': wide}
 
