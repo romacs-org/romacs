@@ -22,8 +22,8 @@
 ;;       on a commit's line :id :short :parents :refs :author :time
 ;;       :subject, :refs each (KIND . NAME), KIND `current', `head',
 ;;       `branch', `remote', `tag' or `other'.
-;;   `log-message ROOT ID CALLBACK'  the commit's message and what it
-;;       changed, as (TEXT ERROR).
+;;   `commit-info ROOT ID CALLBACK'  the commit's message, people and what
+;;       it changed, as (INFO ERROR), shown by vc-commit.el.
 ;;
 ;; A commit's change opens in the change view (vc-change.el), from its
 ;; first parent; a marked commit and the one at point show the change
@@ -39,6 +39,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
 (require 'romacs-icons-roles)
+(require 'romacs-quantity)
 (require 'vc-change)
 (require 'vc-commit)
 (require 'vc-log-bisect)
@@ -149,7 +150,7 @@ ref's name, for filters, tags shown or not."
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
                 (vc-log-graph--text graph (plist-get record :refs) (plist-get record :subject) width)
-                (plist-get record :author) (vc-change-age (plist-get record :time) now) index record width
+                (plist-get record :author) (romacs-age (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))
 
@@ -557,23 +558,17 @@ or nil with no commit marked."
 
 (defun vc-log-graph-describe ()
   "Inspect the commit at point's full message, trailers and diffstat.
-With a backend providing `commit-info', display or toggle a `vc-commit-mode'
-inspector window that follows point as you navigate; otherwise show
-`log-message' in the echo area."
+Display or toggle a `vc-commit-mode' inspector window that follows point
+as you navigate."
   (interactive nil vc-log-graph-mode)
-  (let ((id (aref (vc-log-graph--commit) 0)))
-    (if (vc-find-backend-function vc-log-graph--backend 'commit-info)
-        (let* ((win (vc-log-graph--inspector-window))
-               (buf (and win (window-buffer win))))
-          (if (and win buf (equal id (buffer-local-value 'vc-commit--id buf))
-                   (> (length (window-list)) 1))
-              (delete-window win)
-            (vc-commit-show vc-log-graph--root vc-log-graph--backend id
-                            (vc-log-filter-highlight-regexp vc-log-graph--scope))))
-      (push (vc-call-backend vc-log-graph--backend 'log-message vc-log-graph--root id
-                             (vc-log-graph--current (current-buffer) vc-log-graph--feed
-                                                    (lambda (_feed text error) (message "%s" (or error text)))))
-            vc-log-graph--stops))))
+  (let* ((id (aref (vc-log-graph--commit) 0))
+         (win (vc-log-graph--inspector-window))
+         (buf (and win (window-buffer win))))
+    (if (and win buf (equal id (buffer-local-value 'vc-commit--id buf))
+             (> (length (window-list)) 1))
+        (delete-window win)
+      (vc-commit-show vc-log-graph--root vc-log-graph--backend id
+                      (vc-log-filter-highlight-regexp vc-log-graph--scope)))))
 
 (defun vc-log-graph--stay ()
   "Go to the log's end no more once it is read: another command ran."

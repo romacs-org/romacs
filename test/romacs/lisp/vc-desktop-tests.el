@@ -248,7 +248,7 @@ restored, unseen."
   "However taking the answer ends, the view keeps its recipe and its key."
   (vc-desktop-tests--with-repo
     (dolist (condition '(error quit))
-      (pcase-dolist (`(,fn . ,step) '((status . vc-status--fingerprint) (change-resolve . vc-change--read-marks)
+      (pcase-dolist (`(,fn . ,step) '((status . vc-status--facts) (change-resolve . vc-change--read-marks)
                                       (log-graph . vc-log-graph--feed-land)))
         (let ((view (vc-desktop-tests--restored root fn)) (ended nil))
           (cl-letf* ((call (symbol-function 'vc-call-backend))

@@ -60,8 +60,6 @@ space, a tracked path that starts like a rename's score; untracked files.")
     (should (equal files '((:section conflict :file "a b.txt" :status unmerged :conflict "UU"))))))
 
 (ert-deftest vc-git-status-parse-logs ()
-  (should (equal (vc-git-status-parse-log "7baeb67\x1f\ local\nabc\x1f\ a\x1f\ b\n")
-                 '((:id "7baeb67" :subject "local") (:id "abc" :subject "a\x1f\ b"))))
   (should (equal (vc-git-status-parse-stashes "stash@{0}\x1f\ 9de7f96\x1f\ WIP on main: 7baeb67 local\n")
                  '((:name "stash@{0}" :id "9de7f96" :subject "WIP on main: 7baeb67 local"))))
   (should (equal (vc-git-status-parse-timed-stashes "stash@{0}\x1f\ 9de7f96\x1f\ 1700000000\x1f\ WIP on main\n")
