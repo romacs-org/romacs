@@ -768,6 +768,25 @@ that holds the git whose command line has the word `hold' names, until
                                  "deleted")))
       (should (equal (vc-status-tests--read root "c.txt") "new\n")))))
 
+;; Other names of one file go with it; what is saved meanwhile stops the rest.
+
+(ert-deftest vc-status-discard-stops-at-a-file-saved-while-it-deletes ()
+  (vc-status-tests--with-repo
+    (make-directory (expand-file-name "d" root))
+    (vc-status-tests--write root "d/a" "old\n")
+    (add-name-to-file (expand-file-name "d/a" root) (expand-file-name "d/b" root))
+    (dolist (file '("d/c" "d/e")) (vc-status-tests--write root file "old\n"))
+    (vc-status-tests--open root)
+    (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+    (let ((delete (symbol-function 'delete-file)))
+      (cl-letf (((symbol-function 'delete-file)
+                 (lambda (&rest args)
+                   (apply delete args)
+                   (when (string-suffix-p "/d/b" (car args)) (vc-status-tests--write root "d/c" "newer work\n")))))
+        (should (string-match-p "d/c changed.*deleted 2 of 4" (or (vc-status-tests--do #'vc-status-discard) "deleted")))))
+    (should (equal (directory-files (expand-file-name "d" root) nil "\\`[^.]") '("c" "e")))
+    (should (equal (vc-status-tests--read root "d/c") "newer work\n"))))
+
 (ert-deftest vc-status-discard-deletes-nothing-once-a-link-is-in-the-way ()
   (vc-status-tests--with-repo
     (let ((sub (expand-file-name "d/sub" root)) (moved (expand-file-name "moved" scratch)))

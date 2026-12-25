@@ -26,6 +26,12 @@
 backend names it: one starting with a tilde is no home directory."
   (expand-file-name (concat "./" file) root))
 
+(defun vc-change-unlinked-path (file root)
+  "FILE's path under ROOT, a true name; refused once a link leads there."
+  (let* ((path (vc-change-path file root)) (parent (file-name-directory path)))
+    (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
+    path))
+
 (defvar vc-change-revision-history nil
   "Revisions read for change views.")
 

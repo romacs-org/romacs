@@ -530,26 +530,27 @@ argument), the Untracked section's too.  Conflicts are left alone."
     (ignore-errors (delete-directory dir)))
   (ignore-errors (delete-directory directory)))
 
-(defun vc-status--unlinked-path (file root)
-  "FILE's path under ROOT, a true name; refused once a link leads there."
-  (let* ((path (vc-change-path file root)) (parent (file-name-directory path)))
-    (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
-    path))
+(defun vc-status--delete-files (entries root)
+  "Delete ENTRIES' files under ROOT, all checked first and each again right
+before its own delete.  One refused or failing then says what is gone."
+  (let ((check (lambda (entry) (vc-change-check-disk entry) (vc-change-unlinked-path (plist-get entry :file) root)))
+        (gone 0))
+    (mapc check entries)
+    (condition-case err
+        (dolist (entry entries)
+          (let ((path (funcall check entry)))
+            (when (or (file-symlink-p path) (file-regular-p path)) (delete-file path delete-by-moving-to-trash)))
+          (cl-incf gone))
+      (t (error "%s (deleted %d of %d, kept the rest)" (error-message-string err) gone (length entries))))))
 
 (defun vc-status--delete (status change root entries &optional directory)
-  "Delete ENTRIES' files, untracked ones, or none if one changed since it was
-listed, then refresh STATUS.  ROOT is a true name from before the question."
+  "Delete ENTRIES under ROOT, its true name before asking, then refresh STATUS."
   (with-current-buffer status
-    (vc-change-write
-     "discarded"
-     (lambda ()
-       (dolist (entry entries) (vc-change-check-disk entry) (vc-status--unlinked-path (plist-get entry :file) root))
-       (dolist (entry entries)
-         (let ((path (vc-status--unlinked-path (plist-get entry :file) root)))
-           (when (or (file-symlink-p path) (file-regular-p path))
-             (delete-file path delete-by-moving-to-trash))))
-       (when directory (vc-status--remove-empty-directories (vc-status--unlinked-path directory root)))
-       (vc-change-applied status change "discarded" nil)))))
+    (vc-change-write "discarded"
+      (lambda ()
+        (vc-status--delete-files entries root)
+        (when directory (vc-status--remove-empty-directories (vc-change-unlinked-path directory root)))
+        (vc-change-applied status change "discarded" nil)))))
 
 (defun vc-status--confirm-delete (status change root directory files error)
   "Ask to delete FILES in ROOT's DIRECTORY, then do; ERROR says why listing failed."
