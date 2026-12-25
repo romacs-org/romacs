@@ -296,7 +296,7 @@ fn parse_step(
     let (aff_start, post_aff, affiliated) = collect_affiliated(bytes, pos, base, poll)?;
     let (eff_end, eff_next) = line_bounds(bytes, post_aff);
     let eff_line = &bytes[post_aff..eff_end];
-    if post_aff > pos && (post_aff >= bytes.len() || is_blank_line(eff_line) || headline_level(eff_line).is_some()) {
+    if post_aff > pos && (post_aff >= bytes.len() || takes_no_affiliated(eff_line)) {
         return emit_orphan_affiliated(bytes, pos, post_aff, base, cache, poll, out);
     }
     if needs_lisp(eff_line) {
@@ -314,6 +314,11 @@ fn parse_step(
     let next = elem.end.saturating_sub(base);
     out.push(elem);
     Ok(next)
+}
+
+/// Whether affiliated keywords above `line` are elements of their own.
+fn takes_no_affiliated(line: &[u8]) -> bool {
+    is_blank_line(line) || headline_level(line).is_some() || is_comment_line(line) || is_clock_line(line)
 }
 
 fn emit_orphan_affiliated(
