@@ -405,7 +405,13 @@ fn a_style_reaches_the_snapshot() {
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style nil)");
     assert_eq!(style(&mut vm), flat);
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25])");
-    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25] });
+    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25], ..flat });
+    // The eighth, what a selection leaves, is a word of its own.
+    assert!(flat.afterglow);
+    for (word, glows) in [("nil", false), ("glow", true)] {
+        eval(&mut vm, &format!("(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25 {word}])"));
+        assert_eq!(style(&mut vm).afterglow, glows, "{word}");
+    }
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [6 24])");
     assert_eq!(style(&mut vm), flat);
 }

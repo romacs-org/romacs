@@ -31,6 +31,8 @@
 (require 'cl-lib)
 (require 'romacs-ui-faces)
 (require 'romacs-icons-roles)
+;; It requires this file: loaded at the first tag, not with a view of none.
+(autoload 'romacs-ui-tag "romacs-ui-card")
 
 ;;;; Rules
 
@@ -165,13 +167,13 @@ label's and two), then VALUE.  A row whose VALUE is nil or empty is left out."
 (cl-defun romacs-ui-section-heading (title &key icon count open meta rule)
   "A section heading line: a `▾' chevron when OPEN, else `▸', ICON (a
 string or a `romacs-icon' role), TITLE in `romacs-ui-section-heading', COUNT
-in a muted pill, META muted after it, and with RULE a trailing hairline to
+in a muted tag, META muted after it, and with RULE a trailing hairline to
 the right edge (RULE t) or to RULE, an `:align-to' position.  Its line has
 no newline: `romacs-sections-insert' takes it as a heading."
   (concat (propertize (if open "▾" "▸") 'face 'romacs-ui-rule-label) " "
           (romacs-ui--icon icon 'romacs-ui-section-heading)
           (propertize title 'face 'romacs-ui-section-heading)
-          (if count (concat " " (romacs-ui-pill (format "%s" count) :tone 'muted)) "")
+          (if count (concat " " (romacs-ui-tag (format "%s" count) :look 'muted)) "")
           (if meta (concat "  " (romacs-ui--muted meta 'romacs-ui-rule-label)) "")
           (if rule (concat " " (romacs-ui-rule :align-to (if (eq rule t) 'right rule))) "")))
 
