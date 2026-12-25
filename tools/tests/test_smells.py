@@ -215,8 +215,8 @@ class GeneratedTest(unittest.TestCase):
             self.assertFalse(smells.says_generated(root, 'vanished.json.pending'))
 
 
-def now(allows=2, todos=1, long_file_sizes=None, root=('crates', 'tools'), outside=(), legacy=5,
-        strays=2, generated=('fixture.txt',), sites=4, undocumented=1, declared=0, crate='a', replacements=0,
+def now(allows=2, todos=1, long_file_sizes=None, root=('crates', 'tools'), outside=(), unlinted=(),
+        legacy=5, strays=2, generated=('fixture.txt',), sites=4, undocumented=1, declared=0, crate='a', replacements=0,
         functions=()):
     """A measure of a tree, its smells in CRATE, `sources' its source_census.summary."""
     found = smells.lisp_functions.joined(
@@ -226,7 +226,8 @@ def now(allows=2, todos=1, long_file_sizes=None, root=('crates', 'tools'), outsi
     return {'crates': {crate: Counter(allows=allows, todos=todos)}, 'sources': sources,
             'unsafe': {crate: Counter(sites=sites, undocumented=undocumented, declared=declared)},
             'lints': Counter(),
-            'layout': {'root': list(root), 'members_outside_crates': list(outside), 'legacy_primitives': legacy,
+            'layout': {'root': list(root), 'members_outside_crates': list(outside),
+                       'packages_without_lints': list(unlinted), 'legacy_primitives': legacy,
                        'primitives_outside_prims': strays, 'generated': list(generated),
                        'vm_replacements': replacements},
             'strays': {}, 'lints_by_crate': {}}
@@ -402,6 +403,10 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(self.rules(self.TOP, outside=('tests/x',)),
                          ['workspace member tests/x is outside crates/; move it there'])
 
+    def test_every_package_inherits_the_lints(self):
+        self.assertEqual(self.rules(self.TOP, unlinted=('crates/x',)),
+                         ['package crates/x does not inherit the workspace lints; add `[lints] workspace = true`'])
+
     def test_the_tree_keeps_its_rules(self):
         lay = smells.layout(ROOT, {})
         self.assertEqual(smells.rules(ROOT, {'layout': lay, 'lints': {}}), [])
@@ -482,7 +487,7 @@ class ClippyTreeTest(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ('cargo', 'clippy', '--locked', '--offline', '--workspace',
                                                  '--all-targets', '--message-format=json', '--',
-                                                 '-W', 'clippy::pedantic', '--cap-lints', 'warn'))
+                                                 '--cap-lints', 'warn'))
         self.assertEqual(run.call_args.kwargs['env']['CARGO_TARGET_DIR'], str(tree))
 
     def test_a_failed_command_never_supplies_counts(self):
@@ -670,7 +675,7 @@ class TwoLanesTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.write('Cargo.toml', '[workspace]\nmembers = ["crates/romacs-vm"]\n')
-        self.write('crates/romacs-vm/Cargo.toml', '[package]\nname = "romacs-vm"\n')
+        self.write('crates/romacs-vm/Cargo.toml', '[package]\nname = "romacs-vm"\n[lints]\nworkspace = true\n')
         self.write('crates/romacs-vm/src/lib.rs', 'const PRIMITIVES: &[(&str, Primitive)] = &[\n    ("car", Primitive::Car),\n];\n')
         self.write('crates/romacs-vm/src/prims/data.rs', 'defsubr! { name = "cdr" }\n')
         self.write(smells.ARCHITECTURE, '## Top level\n\n`crates/`, `Cargo.toml`, `ARCHITECTURE.md`\n')
@@ -731,6 +736,13 @@ class TwoLanesTest(unittest.TestCase):
                 self.assertEqual(problems, [
                     f'smells: lint {code}: {count}, none allowed; fix: remove {count}, or '
                     f'declare it as `#[expect({code}, reason = "...")]` on the item' for code in codes] if count else [])
+
+    def test_a_package_the_workspace_does_not_list_must_inherit_the_lints(self):
+        self.write('crates/helper/Cargo.toml', '[package]\nname = "helper"\n')
+        self.write('crates/alone/Cargo.toml', '[package]\nname = "alone"\n[workspace]\n')
+        self.write('crates/vendor/up/Cargo.toml', '[package]\nname = "up"\n')
+        self.assertEqual(self.check(), (1, [
+            'smells: package crates/helper does not inherit the workspace lints; add `[lints] workspace = true`']))
 
     def test_a_cold_merge_base_never_runs_clippy(self):
         self.write('crates/romacs-vm/src/extra.rs', self.LIB)
