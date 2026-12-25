@@ -23,8 +23,9 @@
               is added or grows, beside the merge-base's (tools/lib/smells.py
               check-functions: tools/lib/lisp_functions.py measures), nor one of
               the workspace's non-test Rust over 50 (tools/lib/rust_functions.py),
-              and unwrap()/expect( calls and undocumented unsafe sites in that
-              Rust do not rise.
+              and unwrap()/expect( calls, undocumented unsafe sites and mutable
+              statics (tools/lib/state_census.py) in that Rust do not rise. A
+              struct over 15 fields that is new or grows is a warning.
   lint        tools/romacs-lint on the runtime Lisp files the change touches:
               what it adds since the merge-base, as the Lisp tier holds it.
               It runs a Romacs: --binary, else $ROMACS_TEST_BINARY, else with
@@ -227,14 +228,15 @@ def gate_git_roots(root):
 
 def functions(root, trunk):
     """(STATUS, SUMMARY, FINDINGS): no long Lisp or Rust function is added or
-    grows, and the Rust floors do not rise."""
+    grows, and the Rust floors and mutable statics do not rise. A wide struct
+    is printed as a warning."""
     try:
         found = smells.functions_held_to_base(root, trunk)
     except (ValueError, subprocess.CalledProcessError) as exc:
         return 'SKIP', 'the functions were not measured', [f'{exc}; fix: merge the trunk in, or name it with --trunk']
     if found:
         return 'FAIL', f'{len(found)} failing function finding(s)', found
-    return 'ok', 'no long Lisp or Rust function added or grown, no Rust floor risen', []
+    return 'ok', 'no long Lisp or Rust function added or grown, no Rust floor or mutable static risen; wide structs only warn', []
 
 
 # The lint.
@@ -277,7 +279,10 @@ def lint_command(root, files, base, binary):
 def lint(root, names, trunk, binary):
     """(STATUS, SUMMARY, FINDINGS) of the lint on the Lisp among the changed paths NAMES:
     what the branch adds since its merge-base with TRUNK, the base the paths were taken from."""
-    base = git(root, 'merge-base', 'HEAD', trunk).stdout.strip()
+    try:
+        base = git_changes.merge_base(root, trunk)
+    except ValueError as exc:
+        return 'SKIP', 'the Lisp was not linted', [str(exc)]
     files = lisp_files(names, root, moved_unchanged(root, base))
     if not files:
         return 'ok', 'no runtime Lisp file changed', []
