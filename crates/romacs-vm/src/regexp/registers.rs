@@ -1,6 +1,25 @@
 //! Match registers, Lisp match data and string or buffer slices.
 use super::{Fault, MatchState, SearchResult, fixnum, search};
-use crate::{HashSet, Value, Vm, data::Object, line_events::Registers, prim, tails::TailEnd};
+use crate::{HashSet, Value, Vm, data::Object, prim, tails::TailEnd, text_access::TextRef};
+
+/// How the byte offsets of a match, from 0, become Lisp's positions.
+#[derive(Clone, Copy)]
+pub(super) enum Offsets {
+    /// Each byte is a character, the first at this position.
+    Bytes(usize),
+    /// Counted in this string, from a byte by the match and its character.
+    String(Value, (usize, usize)),
+    /// Counted in the buffer at this index.
+    Buffer(usize),
+}
+
+impl Offsets {
+    /// Those in TEXT, the buffer at INDEX.
+    #[inline]
+    pub(super) fn of_buffer(index: usize, text: TextRef<'_>) -> Self {
+        if !text.multibyte() || text.store_text().is_ascii() { Self::Bytes(1) } else { Self::Buffer(index) }
+    }
+}
 
 /// `set-match-data` can store a negative end in a native register.
 /// Recover the signed Lisp position before arithmetic or clipping.
@@ -140,26 +159,34 @@ impl Vm {
         }
         Ok(())
     }
-    /// Empty registers for a search to fill.
-    pub(super) fn registers_room(&self) -> Registers {
-        let mut room = self.mutator_rest.regexp_cache.registers.take();
-        room.clear();
-        room
-    }
-    /// Publish character registers and their rooted buffer together, unless
-    /// there is no match in them. Those they replace, or they, are the
-    /// next search's room.
-    pub(super) fn regexp_publish(&mut self, mut registers: Registers, buffer: Value) {
+    /// Publish the match with GROUPS, byte offsets that OFFSETS places, and
+    /// its rooted BUFFER, nil for a string, together.
+    #[inline]
+    pub(super) fn regexp_publish(&mut self, buffer: Value, offsets: Offsets, groups: impl Iterator<Item = Option<(usize, usize)>>) -> SearchResult<()> {
+        let first = if let Offsets::Bytes(first) = offsets { first } else { 0 };
         let state = &mut self.mutator.regexp;
-        let matched = !registers.is_empty();
-        if matched {
-            std::mem::swap(&mut state.groups, &mut registers);
-            state.succeeded = true;
-        }
-        self.mutator_rest.regexp_cache.registers.set(registers);
-        if !matched { return; }
+        state.succeeded = true;
+        state.groups.clear();
+        // Most often one: a loop costs less than `extend`.
+        for group in groups { state.groups.push(group.map(|(start, end)| (start + first, end + first))); }
         let slot = self.search_slots().match_buffer;
-        self.set_var(slot, buffer);
+        // Most matches are in the buffer of the last.
+        if self.var(slot) != buffer { self.set_var(slot, buffer); }
+        if let Offsets::Bytes(_) = offsets { Ok(()) } else { self.place_match(offsets) }
+    }
+    /// The byte offsets published, as positions.
+    #[inline(never)]
+    fn place_match(&mut self, offsets: Offsets) -> SearchResult<()> {
+        match offsets {
+            Offsets::Bytes(_) => Ok(()),
+            Offsets::Buffer(index) => search::place_buffer_registers(TextRef::of(&self.objects[index])?, &mut self.mutator.regexp.groups),
+            Offsets::String(string, near) => {
+                let mut groups = std::mem::take(&mut self.mutator.regexp.groups);
+                search::place_registers(&mut groups, search::string_positions(self.regexp_subject(string)?, near));
+                self.mutator.regexp.groups = groups;
+                Ok(())
+            }
+        }
     }
 
     pub(super) fn regexp_match_string(&mut self, group: Value, string: Value) -> SearchResult<Value> {

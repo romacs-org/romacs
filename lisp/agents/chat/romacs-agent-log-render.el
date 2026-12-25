@@ -711,6 +711,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
         (romacs-agent-log--writing
           (romacs-agent-log-activity-set romacs-agent-log--session romacs-agent-log-row-width end)
           (set-marker romacs-agent-log--end end))
+        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
         (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
                    (not (eq (null prior) (null (romacs-agent-log-activity-bounds)))))
           (romacs-agent-log--separator t))))))
@@ -759,16 +760,20 @@ the composer's mark in it, is written again, a narrowed chat's too."
 
 ;;; The clock
 
-;; One timer redraws the header of every shown chat whose turn runs, once
-;; a second; it ends when none runs.
+;; One timer redraws, once a second, the header of every shown chat whose
+;; turn runs and the marks of its workers that fell silent.  It ends when no
+;; turn runs and no worker is at work.
 (defvar romacs-agent-log--ticker nil
   "Timer refreshing elapsed-time headers for visible running chats.")
 
 (defun romacs-agent-log--tick ()
-  "Refresh headers of visible running chats and stop when none run."
+  "Refresh headers and marks of visible running chats and stop when none run."
   (let ((running nil))
     (dolist (window (window-list-1 nil 'nomini 'visible))
       (with-current-buffer (window-buffer window)
+        (when (and (derived-mode-p 'romacs-agent-log-mode)
+                   (romacs-agent-log--writing (romacs-agent-log-activity-tick)))
+          (setq running t))
         (when (and (derived-mode-p 'romacs-agent-log-mode)
                    (romacs-agent-composer--busy-p (current-buffer)))
           (setq running t)

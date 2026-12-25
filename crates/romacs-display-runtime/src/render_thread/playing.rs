@@ -10,6 +10,7 @@
 //! goes on at once when it may.
 
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_motion::Change;
 use romacs_renderer_wgpu::renderer::PlayTime;
 
 use super::RenderApp;
@@ -19,7 +20,7 @@ use super::motion_clock::Motion;
 #[derive(Default)]
 pub(crate) struct Playing {
     /// When what the last frame drew changes: none if nothing does.
-    change: Option<EventTime>,
+    change: Option<Change<EventTime>>,
     unfocused: bool,
     occluded: bool,
 }
@@ -53,6 +54,6 @@ impl RenderApp {
     /// Keep when what that frame drew next changes.
     pub(super) fn note_play_change(&mut self, id: NativeWindowId, plan: &FramePlan) {
         let Some((renderer, window)) = self.renderer.as_mut().zip(self.frame_windows.get_mut(id.0)) else { return };
-        window.render.compositor.playing.change = renderer.take_play_wait().map(|wait| plan.tick.frame_time.plus(wait));
+        window.render.compositor.playing.change = renderer.take_play_wait().map(|change| change.map(|wait| plan.tick.frame_time.plus(wait)));
     }
 }

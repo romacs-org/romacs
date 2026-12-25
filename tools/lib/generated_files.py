@@ -14,7 +14,8 @@ One exception, by necessity: lisp/'s loaddefs files, which tools/lisp-loaddefs
 makes from the tree, stay committed, because loadup loads them before anything
 could make them.
 tools/dev-check regenerates them into a scratch copy and fails when they differ,
-and a merge conflict in one resolves by running the tool again.
+and a merge conflict in one resolves by taking either side and running the tool
+again: the Romacs that runs it boots from them.
 
 usage: generated_files.py check [--root ROOT]
 """

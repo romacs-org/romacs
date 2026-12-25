@@ -115,7 +115,8 @@ your branch, as does `romacs_dev_guide` given a worktree.
 ## Checks
 
 From the repository root use the prepared environment, keeping HOME and
-Cargo settings. Never enter `nix develop`. If Cargo is unavailable, ask the
+Cargo settings. `.envrc` puts the flake's tools on PATH. Without direnv use
+`PATH=$(tools/agent-env):$PATH`. If Cargo is still unavailable, ask the
 maintainer for the prepared environment. See
 [test commands and evidence](doc/testing.md) for selectors and costs.
 
