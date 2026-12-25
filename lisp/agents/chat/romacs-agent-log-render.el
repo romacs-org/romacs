@@ -58,15 +58,14 @@ as it waits for an answer and once it has one."
       (cons (concat who " " open) (concat who " " settled)))))
 
 (defun romacs-agent-log--ask-command (event)
-  "Pair the exact command with its directory or description for approval EVENT.
+  "The exact command approval EVENT is for, with its directory or description.
 Keep the JSON view for other arguments or ambiguous control characters."
   (when-let* (((equal (plist-get event :tool) "Bash"))
               (input (plist-get event :input)) ((hash-table-p input))
               (command (gethash "command" input)) ((stringp command))
               ((not (string-match-p "[[:cntrl:]]" (string-replace "\n" "" command)))))
     (let ((cwd (gethash "cwd" input)) (note (gethash "description" input)))
-      (when (and (or cwd note)
-                 (= (hash-table-count input) (+ 1 (if cwd 1 0) (if note 1 0)))
+      (when (and (= (hash-table-count input) (+ 1 (if cwd 1 0) (if note 1 0)))
                  (cl-every (lambda (s) (and (stringp s) (not (string-match-p "[[:cntrl:]]" s))))
                            (delq nil (list cwd note))))
         (let* ((prefix (concat (romacs-agent-glyph 'shell) " "))
@@ -110,7 +109,7 @@ call's input, or nil for a plan, shown above it."
         (body (romacs-agent-log--ask-body event))
         (head (romacs-agent-log--ask-head event)))
     (concat (propertize (romacs-ui-card-head (car head) :look 'warning :icon (romacs-agent-glyph 'asks))
-                        'romacs-agent-log-settled (concat "· " (cdr head)))
+                        'romacs-agent-log-settled (cdr head))
             (if why (concat "\n  " (propertize why 'face 'romacs-ui-card-note)) "")
             ;; Its question and choices in the text's own face: the
             ;; decision reads first, after the heading.
@@ -178,6 +177,16 @@ call's input, or nil for a plan, shown above it."
                 (apply #'propertize (substring-no-properties text 1) rest))
         (put-text-property start (point) 'romacs-agent-log-fit #'romacs-agent-log--fit-row)))))
 
+(defun romacs-agent-log--settle-lines (start end)
+  "Take the card's indentation off what the request START..END says under
+its heading."
+  (save-excursion
+    (goto-char start)
+    (while (and (zerop (forward-line 1)) (< (point) end)
+                (not (get-text-property (point) 'romacs-agent-log-answer))
+                (looking-at "  "))
+      (delete-region (point) (match-end 0)))))
+
 (defun romacs-agent-log--settle-ask (id)
   "The request ID answered: a few quiet lines of the page, no card."
   (when-let* ((ask (romacs-agent-log--ask-of id)))
@@ -190,6 +199,7 @@ call's input, or nil for a plan, shown above it."
           (save-excursion
             (goto-char at)
             (delete-region (max start (pos-bol)) (min end (pos-bol 2)))))
+        (romacs-agent-log--settle-lines start end)
         ;; Its answer stays as it reads, the rest steps back, heading and all.
         (put-text-property start (or (text-property-any start end 'romacs-agent-log-answer t) end) 'face 'romacs-ui-card-note)
         ;; It answers nothing any more: no card, no keys, no request.

@@ -57,7 +57,7 @@
     (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
           :answers #s(hash-table test equal data ("Which one?" "Blue")))
     (draw :type 'answered :request-id "q" :behavior "allow")
-    (should (string-match-p "^· The agent asked you:\n  Which one\\?\n✓ answered: Blue\n" (shown)))))
+    (should (string-match-p "^The agent asked you:\nWhich one\\?\n✓ answered: Blue\n" (shown)))))
 
 (ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
   ;; Who answered is its last line, whether or not words came after it.
@@ -75,7 +75,7 @@
     (draw :type 'answered :request-id "r" :behavior "allow")
     (should (string-match-p "allowed by you\n\nMeanwhile" (shown)))
     ;; It asks nothing any more, nor warns.
-    (should (string-match-p "^· The agent asked to run: \\$ make\n✓ allowed by you\n" (shown)))
+    (should (string-match-p "^The agent asked to run: \\$ make\n✓ allowed by you\n" (shown)))
     (should-not (string-search "wants to run" (shown)))
     (should-not (string-search "not recorded" (shown)))))
 
