@@ -115,6 +115,7 @@ animations of the frame it shows.")
 (defvar romacs-animate--display nil
   "Whether the display animates, as it last said (`romacs--display-animates').")
 
+;; SMELL(impure-predicate): romacs-animate--display, the answer while the display cannot say
 (defun romacs-animate--display-p ()
   "Whether the display draws animation frame by frame.
 Not in batch, nor on a software rasterizer, every headless harness's,
