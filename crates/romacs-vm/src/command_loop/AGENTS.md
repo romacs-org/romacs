@@ -36,8 +36,10 @@ input streams, command step (`step.rs`) and turn (`turn.rs`).
 - Follow maps are taken at GNU's three points only. `test_undefined` and the
   final remap reuse them only while no Lisp ran since and the first event
   had no position.
-- When the contract of a Lisp helper the reader calls by name changes,
-  add a fragment to `etc/romacs-runtime-epoch.d`.
+- `crates/romacs-vm/src/command_loop/keyseq/latin.rs`: a Greek key's own
+  binding wins, then its Latin letter's. A letter alone is text unless its
+  command refuses it (`romacs-refuses-key`).
+- A changed contract of a Lisp helper called by name needs a fragment.
 
 ## Tests
 - `cargo test --profile gate --locked --offline -p romacs-vm --lib command_loop::`
@@ -48,13 +50,11 @@ input streams, command step (`step.rs`) and turn (`turn.rs`).
   and `set_a_variables::` rows, with nextest (a process a test).
 
 ## Traps
-- `(t . E)` and `(no-record . E)` are decoded twice: by `read_char` for the
-  queues, and by `idle.rs`'s `host_input` for an event a timer queued during
-  the host wait (beta's rows).
+- `(t . E)` and `(no-record . E)` are decoded twice: by `read_char` (queues)
+  and by `idle.rs`'s `host_input` (queued by a timer in the host wait).
 
 ## Decisions
 - The reads are a field of their own, at rest (`Vm::reads`), not inside
   `InputStream`: only an image's root may hold at-rest fields.
-- Writes to watched variables are requests right after the leaf that made
-  them (`store`, `flush`), so their watchers run where the Lisp reader's
-  `setq` ran them.
+- Writes to watched variables come right after the leaf that made them
+  (`store`, `flush`), so watchers run where the Lisp reader's `setq` ran them.

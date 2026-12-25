@@ -93,12 +93,6 @@ and unreadMessages, those that result predates."
       (puthash "unreadMessages" (vconcat (cdr read)) object))
     object))
 
-(defun romacs-agent-task-read-workers-active (summary)
-  "How many of the session SUMMARY says's workers still go on: their state
-key one of `romacs-agent-ui--live-keys'."
-  (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-ui--live-keys))
-               (romacs-agent-summary-children-rows summary)))
-
 ;;; Reading: a session's latest events, bounded
 
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))

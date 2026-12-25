@@ -1,0 +1,300 @@
+//! `line-spacing`: rows stand apart by it, and what Lisp is told, where a
+//! click lands and how far a command moves follow the rows as painted.
+use super::*;
+
+/// A frame of 20 lines on a window system, which alone has line spacing,
+/// without fringes: x counts from the window's edge as it is painted.
+fn windowed() -> Hosted {
+    let mut h = hosted();
+    h.vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
+    assert!(h.vm.open_display());
+    h.eval("(modify-frame-parameters nil '((left-fringe . 0) (right-fringe . 0)))");
+    h
+}
+
+fn heights(paint: &Paint) -> Vec<i64> { paint.rows.iter().map(|row| px::truncate(row.height)).collect() }
+
+#[test]
+fn spaced_rows_answer_as_they_are_painted() {
+    let mut h = windowed();
+    for spacing in ["3", "0.5", "nil"] {
+        h.eval(&format!("(setq line-spacing {spacing})"));
+        for insert in [
+            r#"(insert "short\n\nwrapped " (make-string 70 ?w) "\nend")"#,
+            r#"(insert "a\tb " (propertize "BIG" 'face 'hosted-big) " and small\nnext")"#,
+        ] { agree(&mut h, insert); }
+    }
+}
+
+/// After FORM each row is ABOVE and BELOW taller than its text, Lisp is told
+/// so, and the cursor is as tall as the text.
+fn check_room(h: &mut Hosted, form: &str, above: i64, below: i64) {
+    h.eval(form);
+    let paint = h.paint();
+    let text = h.eval("(default-font-height)").parse::<i64>().unwrap();
+    let row = text + above + below;
+    assert_eq!(heights(&paint)[..3], [row; 3], "{form}");
+    for told in ["(default-line-height)", "(window-default-line-height)"] {
+        assert_eq!(h.eval(told), row.to_string(), "{form}: {told}");
+    }
+    let (_, y, _, height) = paint.cursor.unwrap();
+    assert_eq!((px::truncate(y - paint.rows[1].y), px::truncate(height)), (above, text), "{form}");
+}
+
+/// The odd pixel is above the text. Setting the variable or the frame's
+/// parameter alone moves the rows, on text that stays as it is.
+#[test]
+fn a_row_grows_by_its_spacing_and_its_cursor_does_not() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    h.eval(r#"(progn (erase-buffer) (insert "one\ntwo\nthree") (goto-char 5) (set-window-start nil 1))"#);
+    for (form, above, below) in [
+        ("(setq line-spacing 3)", 2, 1),
+        ("(setq line-spacing '(1 . 4))", 1, 4),
+        ("(setq line-spacing nil)", 0, 0),
+        ("(modify-frame-parameters nil '((line-spacing . 4)))", 2, 2),
+        ("(modify-frame-parameters nil '((line-spacing . 7)))", 4, 3),
+        ("(modify-frame-parameters nil '((line-spacing . nil)))", 0, 0),
+        ("(progn (modify-frame-parameters nil '((line-spacing . 4))) (setq line-spacing 0))", 0, 0),
+        ("(modify-frame-parameters nil '((line-spacing . nil)))", 0, 0),
+        ("(setq line-spacing 1.0)", line - line / 2, line / 2),
+        // Each part is made pixels by itself.
+        ("(setq line-spacing '(2 . 0.5))", 2, line / 2),
+        // More than two lines of room is two lines of it.
+        ("(setq line-spacing 70000)", line, line),
+    ] { check_room(&mut h, form, above, below); }
+    // A fraction is of the row a zoom made.
+    h.eval("(setq-local line-spacing nil face-remapping-alist '((default (:height 2.0) default)))");
+    let text = heights(&h.paint())[0];
+    assert!(text > line, "{text} > {line}");
+    h.eval("(setq line-spacing 1.0)");
+    assert_eq!(heights(&h.paint())[..3], [2 * text; 3]);
+}
+
+/// Text put in a buffer from the minibuffer, as an agent's reply is, is
+/// measured by the rows of the buffer, not by the mini-window's.
+#[test]
+fn a_buffer_measured_from_the_minibuffer_keeps_its_room() {
+    let mut h = windowed();
+    h.eval("(setq line-spacing 6)");
+    let told = h.eval("(default-line-height)");
+    assert_eq!(h.eval("(let ((buffer (current-buffer))) (with-selected-window (minibuffer-window) (with-current-buffer buffer (default-line-height))))"), told);
+}
+
+/// Room between rows does not make the display publish a whole long line.
+#[test]
+fn a_long_line_with_room_is_published_in_part() {
+    let mut h = windowed();
+    h.eval("(progn (erase-buffer) (insert (make-string 80000 ?x)) (goto-char 40000) (setq noninteractive nil truncate-partial-width-windows nil line-spacing 0.5))");
+    let line = i64::from(h.vm.canonical_cell().0);
+    assert_eq!(heights(&h.paint())[1], line + line / 2);
+    let published = h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.text.utf8.len();
+    assert!(published < 16 * 1024, "{published} bytes");
+}
+
+/// The mark at the left of a scrolled row stands on the text's baseline,
+/// also on a row the window's top cuts.
+#[test]
+fn the_left_truncation_mark_stands_with_its_text() {
+    let mut h = windowed();
+    h.eval(r#"(progn (erase-buffer) (dotimes (_ 5) (insert "abcdefghij\n")) (goto-char 8) (set-window-start nil 1)
+        (setq auto-hscroll-mode nil truncate-lines t line-spacing '(9 . 0)) (set-window-hscroll nil 3) (set-window-vscroll nil 4 t))"#);
+    let paint = h.paint();
+    let place = |ch| paint.glyphs.iter().filter(|glyph| glyph.0 == ch && glyph.5 == GlyphRowRole::Text).map(|glyph| (glyph.2, glyph.4)).collect::<Vec<_>>();
+    assert_eq!(place('$').len(), 5);
+    assert_eq!(place('$'), place('e'));
+}
+
+/// Scrolling by pixels moves the text by as many, although a row's glyphs
+/// stand below its top by their room.
+#[test]
+fn precision_scrolling_moves_by_the_pixels_asked_for() {
+    let mut h = windowed();
+    h.eval("(require 'pixel-scroll)");
+    for spacing in ["'(6 . 0)", "5"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing}) (dotimes (_ 60) (insert "plain\n")) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#));
+        h.paint();
+        let mut moved = 0;
+        for delta in [5, 40, 3, 71, 20] {
+            h.eval(&format!("(pixel-scroll-precision-scroll-down-page {delta})"));
+            h.paint();
+            moved += delta;
+            assert_eq!(h.eval("(+ (window-vscroll nil t) (* (1- (line-number-at-pos (window-start))) (default-line-height)))"), moved.to_string(), "{spacing}");
+        }
+    }
+}
+
+/// The slices of a picture in a chat, each on a row with a prefix, meet: a
+/// slice is as tall as a row with its spacing and stands on the same
+/// baseline, whichever way the spacing divides.
+#[test]
+fn a_sliced_picture_has_no_seams() {
+    let mut h = windowed();
+    for spacing in ["0", "1", "2", "3", "4", "5", "'(8 . 0)", "'(0 . 7)", "'(2 . 9)"] {
+        h.eval(&format!(r#"(progn (setq line-spacing {spacing}) (erase-buffer)
+            (let* ((line (default-line-height))
+                   (spec (list 'image :type 'svg :width 40 :height (* 3 line) :ascent 'center
+                               :data "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='90'><rect width='40' height='90'/></svg>")))
+              (dotimes (row 3)
+                (insert (propertize " " 'display (list (list 'slice 0 (* row line) 40 line) spec)) "\n")))
+            (put-text-property 1 (point-max) 'line-prefix "| ")
+            (goto-char 1) (set-window-start nil 1))"#));
+        let line = h.eval("(default-line-height)").parse::<i64>().unwrap();
+        assert_eq!(heights(&h.paint())[..3], [line; 3], "spacing {spacing}");
+        // A press at the top of a slice is at the top of the picture.
+        let press = h.eval("(let ((posn (posn-at-x-y 30 0))) (list (cdr (posn-object-x-y posn)) (cdr (posn-object-width-height posn))))");
+        assert_eq!(press, format!("(0 {line})"), "spacing {spacing}");
+    }
+}
+
+/// A press in the room a row has is on that row, and the page a command
+/// moves by, the line it counts to and the margin it keeps are of the
+/// rows that fit, not of the more that would fit without the room.
+#[test]
+fn clicks_and_scrolling_count_the_rows_that_show() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    h.eval(r#"(progn (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i))) (goto-char 1) (setq line-spacing 1.0))"#);
+    h.paint();
+    let row_at = |h: &mut Hosted, y: i64| h.eval(&format!("(/ (1- (posn-point (posn-at-x-y 0 {y}))) 4)"));
+    assert_eq!([row_at(&mut h, line - 1), row_at(&mut h, 2 * line - 1), row_at(&mut h, 2 * line)], ["0", "0", "1"]);
+
+    let fit = h.eval("(/ (window-body-height nil t) (* 2 (frame-char-height)))").parse::<i64>().unwrap();
+    assert!((5..15).contains(&fit), "{fit}");
+    assert_eq!(h.eval("(progn (move-to-window-line -1) (/ (1- (point)) 4))"), (fit - 1).to_string());
+    assert_eq!(h.eval("(progn (goto-char 1) (scroll-up) (/ (1- (window-start)) 4))"), (fit - 2).to_string());
+    h.paint();
+    assert_eq!(h.eval("(progn (goto-char 401) (recenter -1) (- 100 (/ (1- (window-start)) 4)))"), (fit - 1).to_string());
+    // Rows past the end of the text count as tall as the others.
+    assert_eq!(h.eval("(progn (goto-char 797) (recenter -4) (- 199 (/ (1- (window-start)) 4)))"), (fit - 4).to_string());
+    h.paint();
+    assert_eq!(h.eval("(car (window-line-height -2))"), (2 * line).to_string());
+    h.eval("(progn (setq scroll-margin 2 scroll-conservatively 101) (goto-char 1) (set-window-start nil 1))");
+    h.paint();
+    h.eval(&format!("(goto-char {})", 1 + 4 * (fit - 2)));
+    h.paint();
+    assert_eq!(h.eval("(/ (1- (window-start)) 4)"), "1");
+}
+
+/// The mini-window keeps its rows together: it grows by whole lines.
+#[test]
+fn the_mini_window_has_no_room_between_rows() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    h.eval(r#"(progn (setq resize-mini-windows t) (setq-default line-spacing 4)
+        (with-current-buffer (window-buffer (minibuffer-window)) (erase-buffer) (insert "one\ntwo")))"#);
+    h.paint();
+    assert_eq!(h.eval("(cdr (window-text-pixel-size (minibuffer-window)))"), (2 * line).to_string());
+    assert_eq!(h.eval("(window-pixel-height (minibuffer-window))"), (2 * line).to_string());
+}
+
+/// A page down starts with the last two whole rows of the page before, and
+/// a page up ends with its first two, whatever the rows' heights: large
+/// text, headings and pictures as well as spacing. `(move-to-window-line -1)`
+/// is the last whole row.
+#[test]
+fn a_page_skips_no_row_however_tall() {
+    let mut h = windowed();
+    let picture = r#"(propertize " " 'display '(image :type svg :width 40 :height 90 :data "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='90'/>"))"#;
+    for (spacing, line) in [
+        ("nil", "(propertize text 'face '(:height 2.0))".to_owned()),
+        ("5", "(propertize text 'face '(:height 1.7))".to_owned()),
+        ("nil", "(propertize text 'face '(:height 0.6))".to_owned()),
+        ("0.5", "(if (= 0 (% i 5)) (propertize text 'face '(:height 2.5)) text)".to_owned()),
+        ("nil", format!("(if (= 0 (% i 5)) (concat {picture} text) text)")),
+    ] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing})
+            (dotimes (i 200) (let ((text (format "%03d\n" i))) (insert {line}))) (goto-char 1) (set-window-start nil 1))"#));
+        // The first and the last whole row as painted.
+        let page = |h: &mut Hosted| {
+            let paint = h.paint();
+            let body = h.eval("(window-body-height nil t)").parse::<f32>().unwrap();
+            let first = h.eval("(1- (line-number-at-pos (window-start)))").parse::<usize>().unwrap();
+            let last = first + paint.rows.iter().filter(|row| row.y + row.height <= body).count() - 1;
+            assert_eq!(h.eval("(save-excursion (move-to-window-line -1) (1- (line-number-at-pos)))"), last.to_string(), "{spacing} {line}");
+            (first, last)
+        };
+        let mut before = page(&mut h);
+        for _ in 0..3 {
+            h.eval("(scroll-up)");
+            let now = page(&mut h);
+            assert_eq!(now.0, before.1 - 1, "down: {spacing} {line}");
+            before = now;
+        }
+        for _ in 0..2 {
+            h.eval("(scroll-down)");
+            let now = page(&mut h);
+            assert!(now.0 < before.0 && now.1 > before.0, "up: {spacing} {line}: {now:?} {before:?}");
+            before = now;
+        }
+    }
+}
+
+/// The rows counted in a window are those it shows whole: not the row its
+/// top cuts, nor the one below that shows only as far as that was scrolled.
+/// Where a row is taller than the window it is the only one.
+#[test]
+fn a_cut_row_is_not_counted_as_shown() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    h.eval(r#"(progn (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i))) (goto-char 9) (set-window-start nil 5) (setq line-spacing 1.0) (set-window-vscroll nil 1 t))"#);
+    h.paint();
+    let fit = h.eval("(/ (1- (window-body-height nil t)) (* 2 (frame-char-height)))").parse::<i64>().unwrap();
+    let row = |h: &mut Hosted, form: &str| h.eval(&format!("(progn {form} (/ (1- (point)) 4))")).parse::<i64>().unwrap();
+    assert_eq!([row(&mut h, "(move-to-window-line 0)"), row(&mut h, "(move-to-window-line -1)")], [2, 1 + fit]);
+    assert_eq!(h.eval("(progn (scroll-up) (/ (1- (window-start)) 4))"), fit.to_string());
+
+    h.eval(&format!(r#"(let ((picture '(image :type svg :width 40 :height {} :data "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='90'/>")))
+        (erase-buffer) (insert "one\n" (propertize " " 'display picture) "\nthree\n") (goto-char 5) (set-window-start nil 5))"#, 40 * line));
+    for vscroll in [0, line] {
+        h.eval(&format!("(set-window-vscroll nil {vscroll} t)"));
+        assert!(heights(&h.paint())[0] > 20 * line);
+        for target in ["0", "nil", "-1"] {
+            assert_eq!(h.eval(&format!("(progn (move-to-window-line {target}) (point))")), "5", "{target} at {vscroll}");
+        }
+    }
+}
+
+/// A page over a truncated line reads what the window shows of it, however
+/// long it is. Painting reads all of one with a line number, so a page up,
+/// which lays out the window it leads to, does too.
+#[test]
+fn a_page_reads_no_more_of_a_long_line_than_shows() {
+    let mut h = windowed();
+    let read = |h: &mut Hosted, form: &str| h.eval(&format!("(progn (romacs--display-stats t) {form} (alist-get 'window-text-bytes (romacs--display-stats)))")).parse::<usize>().unwrap();
+    for numbers in ["nil", "t"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq truncate-lines t display-line-numbers {numbers} noninteractive nil)
+            (dotimes (i 200) (insert (if (= i 60) (make-string 2000000 ?x) (propertize (format "%03d" i) 'face 'bold)) "\n"))
+            (goto-char 1) (forward-line 50) (set-window-start nil (point)))"#));
+        h.paint();
+        let down = read(&mut h, "(scroll-up)");
+        assert!(down < 200_000, "down, numbers {numbers}: {down} bytes");
+        h.paint();
+        let up = read(&mut h, "(scroll-down)");
+        assert!(up < if numbers == "t" { 2_200_000 } else { 200_000 }, "up, numbers {numbers}: {up} bytes");
+        h.paint();
+    }
+}
+
+/// A zoom counts at once, before the window is painted again: where the
+/// window ends, the margin kept around point, the height
+/// Lisp is told and the row of a press.
+#[test]
+fn a_zoomed_row_counts_before_it_is_painted() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'picture) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i))) (goto-char 1) (set-window-start nil 1) (setq line-spacing 10))"#);
+    h.paint();
+    let told = h.eval("(progn (setq-local face-remapping-alist '((default (:height 2.0) default))) (window-end nil t))");
+    let row = heights(&h.paint())[0];
+    assert_eq!(told, h.eval("(window-end nil t)"));
+    assert_eq!(h.eval("(window-default-line-height)"), row.to_string());
+
+    let press = |h: &mut Hosted, y: i64| h.eval(&format!(
+        "(let ((posn (posn-at-x-y 0 {y}))) (picture-mouse-set-point (list 'mouse-1 posn)) (list (line-number-at-pos) (cdr (with-selected-window (minibuffer-window) (posn-col-row posn)))))"));
+    assert_eq!([press(&mut h, row - 1), press(&mut h, row)], ["(1 0)", "(2 1)"]);
+
+    let fit = h.eval("(window-body-height nil t)").parse::<i64>().unwrap() / row;
+    h.eval(&format!("(progn (setq scroll-margin 2 scroll-conservatively 101) (goto-char {}))", 1 + 4 * (fit - 2)));
+    h.paint();
+    assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
+}

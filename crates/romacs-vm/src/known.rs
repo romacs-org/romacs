@@ -280,6 +280,7 @@ known! {
     RomacsClearEcho = "romacs--clear-echo",
     RomacsHostInput = "romacs--host-input",
     RomacsReadBatchInput = "romacs--read-batch-input",
+    RomacsRefusesKey = "romacs-refuses-key",
     RomacsStoreKbdMacroChar = "romacs--store-kbd-macro-char",
     // What the change bracket and the change protocol read (insdel.rs, change_due.rs).
     InhibitReadOnly = "inhibit-read-only",
@@ -294,6 +295,7 @@ known! {
     UndoInhibitRecordPoint = "undo-inhibit-record-point",
     OverridingPlistEnvironment = "overriding-plist-environment",
     // What typing and the change bracket read (insdel.rs, typing.rs).
+    SelfInsertCommand = "self-insert-command",
     PostSelfInsertHook = "post-self-insert-hook",
     TranslationTableForInput = "translation-table-for-input",
     UndoAutoAmalgamate = "undo-auto-amalgamate",
@@ -530,6 +532,7 @@ known! {
     ScrollPreserveScreenPosition = "scroll-preserve-screen-position",
     NextScreenContextLines = "next-screen-context-lines",
     ScrollMargin = "scroll-margin",
+    LineSpacing = "line-spacing",
     ScrollConservatively = "scroll-conservatively",
     // simple.el `line-move' (prim/leaf/line_move.rs).
     LineMoveVisual = "line-move-visual",

@@ -987,8 +987,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "done" "Review" 'idle 2 :done-seq 2 :options '(:parent "lead"))
       (mk "failure" "Build" 'idle 3 :done-seq 2 :failed t :options '(:parent "lead"))
       (romacs-agent-ui--summarize-children lead)
-      (let* ((rows (romacs-agent-children-rows lead))
-             (summary (romacs-agent-ui--workers-summary rows)))
+      (let ((summary (romacs-agent-children-summary lead)))
         (should (equal (substring-no-properties summary) "1 failed · 1 thread live"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows
                                      (romacs-agent-board-tests--activity lead)))

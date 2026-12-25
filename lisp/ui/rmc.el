@@ -233,7 +233,9 @@ Usage example:
                             ;; Do NOT use read-event here.  That
                             ;; function does not consult
                             ;; input-decode-map (bug#75886).
-                            (key (read-key)))
+                            (key (romacs-key-or-latin
+                                  (read-key)
+                                  (lambda (key) (or (assq key prompt-choices) (lookup-key query-replace-map (vector key) t))))))
                         (when (eq key ?\C-g)
                           (signal 'quit nil))
                         key)
@@ -336,7 +338,7 @@ Usage example:
             (define-key map `[,(car char)] cmd-char))
           (define-key map [help-char] cmd-help)
           (unless show-help (define-key map [??] cmd-help))
-          (define-key map [remap self-insert-command] cmd-wrong)
+          (define-key map [remap self-insert-command] (romacs-refusing-command cmd-wrong))
 
           (when (fboundp 'set-text-conversion-style)
             (set-text-conversion-style text-conversion-style))
