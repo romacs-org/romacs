@@ -126,6 +126,8 @@
   (let ((open (romacs-ui-section-heading "Files" :count 3 :open t :rule t))
         (closed (romacs-ui-section-heading "Files" :icon "◆" :meta "+2")))
     (should (string-prefix-p "▾ Files  3  " (substring-no-properties open)))
+    (should (equal (delete-dups (romacs-ui-tests--runs open 'romacs-block))
+                   (delete-dups (romacs-ui-tests--runs (romacs-ui-tag "3" :look 'muted) 'romacs-block))))
     (should (equal (substring-no-properties closed) "▸ ◆ Files  +2"))
     (should (member '(space :align-to right :rule hairline) (romacs-ui-tests--runs open 'display)))
     (should-not (string-search "\n" open))))
