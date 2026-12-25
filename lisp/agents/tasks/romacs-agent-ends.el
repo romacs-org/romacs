@@ -121,6 +121,22 @@ A failed start can leave the brief queued, with no input to record."
   (or (> (or (plist-get (romacs-agent-driver-state session) :run) 0) (romacs-agent-done-seq session))
       (romacs-agent--open-work-p session)))
 
+(defun romacs-agent--cut-short-p (session)
+  "Whether an exit now cuts SESSION's work short.  An idle harness that goes
+ends nothing, and a start that failed has told its own end."
+  (and (not (memq (romacs-agent-state session) '(idle unstarted))) (romacs-agent--unfinished-run-p session)))
+
+(defun romacs-agent--ends-turn-p (session event)
+  "Whether EVENT, not applied to SESSION yet, ends a turn of it."
+  (pcase (plist-get event :type)
+    ((or 'done 'unstarted) t)
+    ('exit (romacs-agent--cut-short-p session))
+    ;; Said of a session whose state is ended by then.  One cancelled ended
+    ;; at that, not when it is stopped.
+    ('status (and (or (equal (plist-get event :text) "cancelled")
+                      (and (equal (plist-get event :text) "stopped") (not (romacs-agent-cancelled session))))
+                  (romacs-agent--open-work-p session)))))
+
 (defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
 
 (defun romacs-agent--stop-note (session turn)

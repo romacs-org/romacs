@@ -63,8 +63,9 @@ said, and owed still: written at its next catching up."
   (with-demoted-errors "Could not keep an agent's times: %S" (romacs-agent--manifest-soon session)))
 
 (defun romacs-agent--round-written (session item)
-  "Begin SESSION's round when ITEM, taken out of its queue, does."
-  (when (romacs-agent-round-begin session item) (romacs-agent--keep-round session)))
+  "Keep when SESSION's round began if ITEM, taken out of its queue, began it."
+  (when (and (eq (romacs-agent-item-held item) 'written) (romacs-agent-round-begins-p item))
+    (romacs-agent--keep-round session)))
 
 (add-hook 'romacs-agent-dequeued-functions #'romacs-agent--round-written)
 

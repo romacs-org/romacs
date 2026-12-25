@@ -19,14 +19,11 @@
 
 (require 'seq)
 (require 'romacs-agent-core)
-
-(defun romacs-agent-round--time (value)
-  "VALUE when it is a time, or nil: a manifest can hold anything."
-  (and (numberp value) value))
+(require 'romacs-agent-record)
 
 (defun romacs-agent-round-restore (session manifest)
   "Give SESSION the times MANIFEST kept, and return it."
-  (cl-flet ((kept (name) (romacs-agent-round--time (gethash name manifest))))
+  (cl-flet ((kept (name) (romacs-agent--time (gethash name manifest))))
     (setf (romacs-agent-created session) (kept "created")
           (romacs-agent-ended-at session) (kept "endedAt")
           (romacs-agent-round-at session) (kept "roundAt")))
@@ -38,28 +35,27 @@
         "endedAt" (or (romacs-agent-ended-at session) :null)
         "roundAt" (or (romacs-agent-round-at session) :null)))
 
-(defun romacs-agent-round--ends-p (session event)
-  "Whether EVENT, not applied to SESSION yet, ends a turn of it.
-An exit or a stop does only while a turn is open: an idle harness that
-goes ended nothing."
-  (pcase (plist-get event :type)
-    ((or 'done 'unstarted) t)
-    ((or 'exit (and 'status (guard (member (plist-get event :text) '("stopped" "cancelled")))))
-     (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session)))))
+(defun romacs-agent-round-note (session event replayed)
+  "Note when SESSION's turn ended: when EVENT, which ends it, was heard.
+Only a delegated session's is asked for.  A REPLAYED one moves none noted
+later, and says when or is left out.  Non-nil when noted."
+  (when (plist-get (romacs-agent-options session) :parent)
+    (let ((time (plist-get event :time)))
+      (when-let* ((at (if replayed
+                          (and time (max time (or (romacs-agent-ended-at session) time)))
+                        (or time (float-time)))))
+        (setf (romacs-agent-ended-at session) at)))))
 
-(defun romacs-agent-round-note (session event)
-  "Note when SESSION's turn ended, if EVENT, about to be applied, ends it.
-Only a delegated session's is asked for.  Non-nil when it did."
-  (when (and (plist-get (romacs-agent-options session) :parent) (romacs-agent-round--ends-p session event))
-    (setf (romacs-agent-ended-at session) (or (plist-get event :time) (float-time)))))
+(defun romacs-agent-round-begins-p (item)
+  "Whether ITEM begins a round when written: its user or its parent wrote it."
+  (or (romacs-agent-item-user item)
+      (seq-some (lambda (message) (equal (plist-get message :kind) "parent"))
+                (romacs-agent-item-messages item))))
 
-(defun romacs-agent-round-begin (session item)
-  "Begin SESSION's round if ITEM does, written to it now by its user or its
-parent.  Non-nil when it did."
-  (when (and (eq (romacs-agent-item-held item) 'written)
-             (or (romacs-agent-item-user item)
-                 (seq-some (lambda (message) (equal (plist-get message :kind) "parent"))
-                           (romacs-agent-item-messages item))))
+(defun romacs-agent-round-begin (session items)
+  "Begin SESSION's round, ITEMS written to it now, if one of them does.
+When it began, or nil."
+  (when (seq-some #'romacs-agent-round-begins-p items)
     (setf (romacs-agent-round-at session) (float-time))))
 
 (provide 'romacs-agent-round)

@@ -413,7 +413,7 @@ A new run can be the first evidence that the earlier supervisor died."
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
-        (open (romacs-agent--unfinished-run-p session)))
+        (cut (romacs-agent--cut-short-p session)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
@@ -424,7 +424,7 @@ A new run can be the first evidence that the earlier supervisor died."
                           (not (romacs-agent-renewing session))
                           (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
                           (romacs-agent--work-turn-p (romacs-agent-own-turn session))
-                          open))))
+                          cut))))
       (setf (romacs-agent-failed session) t
             (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
@@ -556,7 +556,10 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (when (memq (plist-get event :type) '(run exit unstarted))
     (setq event (cons :request-cutoff (cons (romacs-agent-requests session) event))))
   (romacs-agent--expire-contact session event)
-  (when (romacs-agent-round-note session event) (romacs-agent--keep-round session))
+  (when (and (romacs-agent--ends-turn-p session event)
+             (romacs-agent-round-note
+              session event (or (eq session romacs-agent--journal-replay) (romacs-agent--replaying-p session))))
+    (romacs-agent--keep-round session))
   (romacs-agent--apply-event session event)
   (if (memq (plist-get event :type) romacs-agent--increments)
       (romacs-agent-summary--retime session)
@@ -699,7 +702,7 @@ The original session acknowledges held notes during catch-up."
           (romacs-agent--record-echo session input))
         (let* ((decoded (romacs-agent--record-events session record input))
                (events (romacs-agent--apply-record-events session decoded))
-               (time (gethash "t" record)))
+               (time (romacs-agent--time (gethash "t" record))))
           ;; Its bookkeeping (a request withdrawn) raises no event.
           (unless (romacs-agent--increments-only-p record cursor decoded)
             (romacs-agent--summary-stale (romacs-agent-id session)))

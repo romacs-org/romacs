@@ -32,6 +32,12 @@
                 (should (equal (romacs-agent-round-tests--kept sender) (list 5.0 nil (romacs-agent-round-at sender))))
                 (romacs-agent-round-at sender))
               (from (kind) (list (list :id "m" :kind kind :text "News" :from '(:id "x")))))
+      ;; Observers wait for the answers to all who sent: the round does not.
+      (should (equal (round-after 90.0 (lambda ()
+                                         (romacs-agent-submit (romacs-agent-id sender) (list :draft-id (romacs-agent--uuid) :kind 'send :text "Go")
+                                                              #'ignore)
+                                         (romacs-agent-round-tests--at 95.0 (romacs-agent--release))))
+                     90.0))
       (should (equal (round-after 100.0 (lambda () (romacs-agent-contact-tests--submit sender "Go on"))) 100.0))
       ;; What another session says, a thread's result among it, and Romacs's own prompts.
       (dolist (send (list (lambda () (romacs-agent-send sender "News" nil nil nil (from "sibling")))
@@ -72,13 +78,41 @@
       (let ((row (romacs-agent-index-session (romacs-agent-id sender))))
         (should (equal (list (romacs-agent-created row) (romacs-agent-ended-at row)) '(5.0 60.0)))))))
 
+(ert-deftest romacs-agent-round-keeps-when-a-start-failed ()
+  "An exit before any input ends the thread's run, and says it failed."
+  (romacs-agent-contact-tests--with
+    (setf (romacs-agent-options sender) (list :parent (romacs-agent-id peer)) (romacs-agent-state sender) 'starting)
+    (romacs-agent--apply-driver-state sender '(:run 5))
+    (romacs-agent--raise sender (list :type 'exit :status 1 :seq 6 :time 30.0))
+    (should (equal (list (romacs-agent-failed sender) (romacs-agent-ended-at sender)) '(t 30.0)))))
+
+(ert-deftest romacs-agent-round-hears-an-end-from-the-journal ()
+  "A record heard again moves no end noted later, and one whose time cannot
+be read, or that has none, does not end now."
+  (romacs-agent-contact-tests--with
+    (setf (romacs-agent-options sender) (list :parent (romacs-agent-id peer)))
+    (dolist (case '((:null nil nil) (nil nil nil) ("soon" nil nil) (:null 60.0 60.0) (20.0 60.0 60.0) (70.0 60.0 70.0)))
+      (pcase-let ((`(,time ,kept ,ended) case))
+        (setf (romacs-agent-ended-at sender) kept (romacs-agent-state sender) 'running (romacs-agent-input-seq sender) 1000)
+        (let ((record (romacs-mcp--object "seq" (1+ (romacs-agent-seq sender)) "exit" 1)))
+          (when time (puthash "t" time record))
+          (romacs-agent--record-from-disk sender record))
+        (should (equal (romacs-agent-ended-at sender) ended))))))
+
 (ert-deftest romacs-agent-round-opens-a-chat-whose-times-it-cannot-read ()
   (romacs-agent-contact-tests--with
     (romacs-agent--manifest sender nil)
-    (romacs-agent--manifest-put sender "created" "soon" "endedAt" t "roundAt" [1])
-    (should (equal (romacs-agent-round-tests--kept sender) '(nil nil nil)))
-    (let ((row (romacs-agent-index-session (romacs-agent-id sender))))
-      (should-not (or (romacs-agent-created row) (romacs-agent-ended-at row))))))
+    (let ((file (expand-file-name "manifest.json" (romacs-agent-dir sender))))
+      (dolist (times '(("soon" t [1]) (:null :null :null)
+                       ;; An older build writes the first alone, or none did.
+                       (12.0 nil nil) (nil nil nil)))
+        (let ((manifest (with-temp-buffer (insert-file-contents file) (json-parse-buffer))))
+          (cl-loop for key in '("created" "endedAt" "roundAt") for time in times
+                   do (if time (puthash key time manifest) (remhash key manifest)))
+          (with-temp-file file (insert (json-serialize manifest))))
+        (let ((created (and (numberp (car times)) (car times))) (row (romacs-agent-index-session (romacs-agent-id sender))))
+          (should (equal (romacs-agent-round-tests--kept sender) (list created nil nil)))
+          (should (equal (list (romacs-agent-created row) (romacs-agent-ended-at row)) (list created nil))))))))
 
 (provide 'romacs-agent-round-tests)
 ;;; romacs-agent-round-tests.el ends here

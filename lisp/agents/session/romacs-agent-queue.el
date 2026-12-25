@@ -232,6 +232,11 @@ A ring may prune an input but never lowers its request counter."
     (romacs-agent--apply-driver-state session '(:turn-open nil)))
   (when (and (nth 3 group) (not (romacs-agent-brief session)))
     (setf (romacs-agent-brief session) (nth 3 group)))
+  ;; A round it began, none begun since.
+  (pcase-let ((`(,before . ,began) (nth 5 group)))
+    (when (and began (eql began (romacs-agent-round-at session)))
+      (setf (romacs-agent-round-at session) before)
+      (romacs-agent--keep-round session)))
   (dolist (item (car group))
     (setf (romacs-agent-item-held item) nil)
     (when-let* ((draft (gethash (romacs-agent-item-id item) romacs-agent--submit-drafts)))

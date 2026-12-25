@@ -106,7 +106,7 @@ note begins that its host STARTED (a time, within a minute), or nil."
                (record (and (or (= start 0) (> line (point-min)))
                             (romacs-agent--parse-line
                              (decode-coding-string (buffer-substring line (line-end-position)) 'utf-8))))
-               (time (and (hash-table-p record) (gethash "t" record))))
+               (time (and (hash-table-p record) (romacs-agent--time (gethash "t" record)))))
           (when (and (romacs-agent--note-p record "run") (numberp time) (<= (abs (- time started)) 60))
             (setq found (+ start line -1)))
           (goto-char line)))
