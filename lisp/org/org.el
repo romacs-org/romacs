@@ -100,6 +100,7 @@
 (require 'org-table)
 (require 'org-fold)
 (require 'org-romacs-engine nil t)
+(require 'org-romacs-engine-fontify nil t)
 (defvar org-romacs-native-engine)
 (defvar org-romacs-engine--read-only-cache-map)
 (require 'org-cycle)
