@@ -34,11 +34,32 @@ fn vm(zygotes: &str) -> Vm {
     vm
 }
 
+/// A stopped process, killed when this is dropped if it still is.
+struct Stopped(i32);
+
+impl Stopped {
+    fn signal(&self, signal: rustix::process::Signal) -> rustix::io::Result<()> {
+        rustix::process::kill_process(rustix::process::Pid::from_raw(self.0).unwrap(), signal)
+    }
+}
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        if state(self.0) == Some('T') { let _ = self.signal(rustix::process::Signal::KILL); }
+    }
+}
+
 /// Stop the process FORM names: no signal but SIGKILL ends it now.
-fn stop(vm: &mut Vm, form: &str) -> i32 {
-    let pid: i32 = eval(vm, form).parse().unwrap();
-    rustix::process::kill_process(rustix::process::Pid::from_raw(pid).unwrap(), rustix::process::Signal::STOP).unwrap();
-    pid
+fn stop(vm: &mut Vm, form: &str) -> Stopped {
+    let worker = Stopped(eval(vm, form).parse().unwrap());
+    worker.signal(rustix::process::Signal::STOP).unwrap();
+    worker
+}
+
+/// Process PID's state letter in /proc, None once it is gone.
+fn state(pid: i32) -> Option<char> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(") ")?.1.chars().next()
 }
 
 fn exists(pid: i32) -> bool {
@@ -53,7 +74,8 @@ fn a_job_past_its_interrupt_deadline_settles_while_its_worker_ignores_the_kill()
     assert_eq!(eval(&mut vm, "(isolate-await ran 20)"), "nil");
     eval(&mut vm, "(setq job (isolate-spawn '(lambda () (while t)) :isolate iso) heard nil
                          isolate-error-functions (list (lambda (_ event _data) (push event heard))))");
-    let pid = stop(&mut vm, "(pid-of iso)");
+    let worker = stop(&mut vm, "(pid-of iso)");
+    let pid = worker.0;
     eval(&mut vm, "(isolate-interrupt iso)");
     assert_eq!(eval(&mut vm, "(list (quick (lambda () (romacs--isolate-pump 0.01) (romacs--isolate-pump 0)))
                                     (aref job 3) (isolate-live-p iso) heard)"),
@@ -68,7 +90,8 @@ fn a_full_pool_replaces_an_idle_worker_that_ignores_its_end() {
     let mut vm = vm("nil");
     assert_eq!(eval(&mut vm, "(progn (setq isolate-pool-size 1 idle (isolate-warm '(isolate)))
                                 (pump-until (lambda () (and (aref idle 9) (null (aref idle 5))))))"), "t");
-    let pid = stop(&mut vm, "(pid-of idle)");
+    let worker = stop(&mut vm, "(pid-of idle)");
+    let pid = worker.0;
     assert_eq!(eval(&mut vm, "(list (quick (lambda () (setq job (isolate-spawn '+ 1 2)))) (isolate-await job 20))"), "(quick 3)");
     assert_eq!(eval(&mut vm, "(gone idle)"), "t");
     assert!(!exists(pid), "worker {pid} was never killed");
@@ -86,7 +109,8 @@ fn a_stale_zygote_that_ignores_its_signals_holds_no_submission() {
     // A job already waits for a child of the zygote, which is preparing.
     eval(&mut vm, "(setq isolate-pool-size 4 first (isolate-spawn '+ 1 2)
                          zygote (aref (gethash nil romacs--isolate-zygotes) 1))");
-    let pid = stop(&mut vm, "(pid-of zygote)");
+    let worker = stop(&mut vm, "(pid-of zygote)");
+    let pid = worker.0;
     assert_eq!(eval(&mut vm, "(progn (setq exec-path (cons \"/changed\" exec-path))
                                 (list (quick (lambda () (setq second (isolate-spawn '+ 3 4))))
                                       (isolate-await first 20) (isolate-await second 20)))"), "(quick 3 7)");
@@ -108,4 +132,27 @@ fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
               (mapcar (lambda (future) (nth 0 (thaw (nth 1 (aref future 6))))) romacs--isolate-waiting)))");
     assert_eq!(out, "(t (b c d later))");
     eval(&mut vm, "(isolate-kill-all)");
+}
+
+/// The session's end is the host's, after the close was accepted: it kills
+/// the worker with no evaluation, whose first safepoint would collect and
+/// run what a collection does.
+#[test]
+fn the_sessions_end_kills_a_retired_worker_and_runs_no_lisp() {
+    let mut vm = vm("nil");
+    assert_eq!(eval(&mut vm, "(progn (setq hooked nil isolate-pool-size 1 idle (isolate-warm '(isolate)))
+                                (pump-until (lambda () (and (aref idle 9) (null (aref idle 5))))))"), "t");
+    let worker = stop(&mut vm, "(pid-of idle)");
+    let pid = worker.0;
+    assert_eq!(eval(&mut vm, "(progn (isolate-retire idle) (garbage-collect)
+                                (setq post-gc-hook (list (lambda () (setq hooked t)))) (aref idle 3))"), "retired");
+    vm.set_gc_stress(1);
+    vm.shutdown_background_processes().unwrap();
+    assert_eq!(vm.variable_non_nil("hooked"), Some(false), "the end evaluated Lisp");
+    vm.set_gc_stress(0);
+    let ended = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        matches!(state(pid), None | Some('Z'))
+    });
+    assert!(ended, "worker {pid} outlived the session");
 }

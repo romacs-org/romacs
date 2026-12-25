@@ -7,15 +7,35 @@ pub fn fixture() -> PathBuf {
     romacs_infra::crate_root!().join("tests/fixtures/stopped-retired-worker.el")
 }
 
-/// Its session, run in ROOT, has ended: so must the worker. One left is
-/// killed here.
-pub fn assert_ended(root: &Path) {
-    let pid = std::fs::read_to_string(root.join("worker")).expect("the stopped worker's pid");
-    let runs = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
-    let ended = (0..100).any(|_| {
-        std::thread::sleep(Duration::from_millis(20));
-        !runs()
-    });
-    if !ended { let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status(); }
-    assert!(ended, "worker {pid} outlived its session");
+/// The worker of the session run in ROOT, killed when this is dropped if it
+/// is still stopped, however the test ends.
+pub struct StoppedWorker<'a> { root: &'a Path }
+
+impl<'a> StoppedWorker<'a> {
+    pub fn guard(root: &'a Path) -> Self { Self { root } }
+
+    /// The worker's pid, and its line in /proc while it is there.
+    fn process(&self) -> Option<(String, String)> {
+        let pid = std::fs::read_to_string(self.root.join("worker")).ok()?;
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        Some((pid, stat))
+    }
+
+    /// Its session has ended: so must the worker.
+    pub fn assert_ended(&self) {
+        let ended = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            let (_, stat) = self.process().expect("the stopped worker's pid");
+            stat.is_empty() || stat.contains(") Z ")
+        });
+        assert!(ended, "the worker outlived its session: {:?}", self.process());
+    }
+}
+
+impl Drop for StoppedWorker<'_> {
+    fn drop(&mut self) {
+        if let Some((pid, stat)) = self.process() && stat.contains(") T ") {
+            let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status();
+        }
+    }
 }

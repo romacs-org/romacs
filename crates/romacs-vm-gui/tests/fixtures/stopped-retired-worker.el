@@ -1,7 +1,7 @@
 ;;; stopped-retired-worker.el --- A retired worker that does not run -*- lexical-binding: t; -*-
 
-;; Stop an idle worker, retire it with a job it cannot take, and write its
-;; pid to the file `worker' (support/stopped_worker.rs).
+;; Write an idle worker's pid to the file `worker', stop it and retire it
+;; with a job it cannot take (support/stopped_worker.rs).
 
 (defun stopped-worker-wait (what done)
   "Pump until DONE returns non-nil, or fail naming WHAT."
@@ -24,10 +24,11 @@
                        (lambda () (and (romacs--isolate-get idle :hello)
                                        (null (romacs--isolate-get idle :pending)))))
   (let ((pid (romacs--isolate-pid (romacs--isolate-id idle))))
+    ;; First, so that a failure after the stop leaves none behind.
+    (write-region (number-to-string pid) nil "worker" nil 'silent)
     (unless (eql 0 (call-process "kill" nil nil nil "-STOP" (number-to-string pid)))
       (error "The worker was gone before it was stopped"))
     (stopped-worker-wait "the worker stops" (lambda () (stopped-worker-p pid)))
     (isolate-spawn 'list :require '(ring))
     (unless (and (eq (romacs--isolate-get idle :state) 'retired) (stopped-worker-p pid))
-      (error "The job did not retire the stopped worker"))
-    (write-region (number-to-string pid) nil "worker" nil 'silent)))
+      (error "The job did not retire the stopped worker"))))

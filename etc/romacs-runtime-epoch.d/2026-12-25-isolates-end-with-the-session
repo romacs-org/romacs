@@ -1,1 +1,1 @@
-romacs--isolate-end-session kills the retired isolates still there: kill-emacs calls it last, and so does a window that closes without kill-emacs.
+romacs--isolate-leave tells Rust that an isolate is live no more: the session's end kills those still there with no Lisp.

@@ -8,7 +8,8 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use romacs_infra::display::DisplaySession;
-use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt};
+use stopped_worker::StoppedWorker;
+use x11rb::protocol::xproto::{ClientMessageEvent, ConfigureWindowAux, ConnectionExt, EventMask};
 
 #[path = "support/display_test.rs"]
 mod display_test;
@@ -193,26 +194,54 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
 }
 
-/// The window's close runs no `kill-emacs`, but ends the workers as it does.
+/// The window's close runs no `kill-emacs`, but ends the workers as it
+/// does. CLOSE closes the window, its width given.
+fn close_ends_a_stopped_worker(root: &Path, display: &DisplaySession, close: impl FnOnce(u32) -> Result<(), Box<dyn std::error::Error>>) {
+    let read = |name| std::fs::read_to_string(root.join(name)).unwrap_or_default();
+    let worker = StoppedWorker::guard(root);
+    let mut child = launch(root, display, false).args(["--eval", r#"(run-at-time 0.5 nil (lambda ()
+        (add-hook 'kill-emacs-hook (lambda () (write-region "ran" nil "hook")))
+        (load (getenv "ROMACS_SMOKE_WORKER") nil t)
+        (write-region (format "%d\n" (frame-pixel-width)) nil "ready" nil 'silent)))"#])
+        .env("ROMACS_SMOKE_WORKER", stopped_worker::fixture()).spawn().unwrap();
+    let ready = until_ready(&mut child, || read("ready").ends_with('\n'));
+    let closed = if ready { close(read("ready").trim().parse().unwrap()) } else { Err("never ready".into()) };
+    if closed.is_err() { let _ = child.kill(); }
+    let status = child.wait().unwrap();
+    let log = read("editor.log");
+    closed.unwrap_or_else(|error| panic!("{error}: {log}"));
+    assert!(status.success() && log.contains("\"reason\":\"window-close\"") && !root.join("hook").exists(), "{log}");
+    worker.assert_ended();
+}
+
 #[test]
-fn closing_the_window_ends_a_retired_worker_that_does_not_run() {
+fn closing_the_wayland_window_ends_a_retired_worker_that_does_not_run() {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let root = dir.path();
     let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
         r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
     let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
-    let mut child = launch(root, &display, false).args(["--eval", r#"(run-at-time 0.5 nil (lambda ()
-        (add-hook 'kill-emacs-hook (lambda () (write-region "ran" nil "hook")))
-        (load (getenv "ROMACS_SMOKE_WORKER") nil t)))"#])
-        .env("ROMACS_SMOKE_WORKER", stopped_worker::fixture()).spawn().unwrap();
-    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
-    let ready = until_ready(&mut child, || root.join("worker").exists());
-    let close = display.isolated_command(root, "timeout").unwrap().arg("5").arg(wtype)
-        .args(["-M", "ctrl", "-k", "F12", "-m", "ctrl"]).status();
-    let status = child.wait().unwrap();
-    assert!(ready && close.unwrap().success() && status.success(), "{}", log());
-    assert!(log().contains("\"reason\":\"window-close\"") && !root.join("hook").exists(), "{}", log());
-    stopped_worker::assert_ended(root);
+    close_ends_a_stopped_worker(root, &display, |_| {
+        let status = display.isolated_command(root, "timeout")?.arg("5").arg(wtype)
+            .args(["-M", "ctrl", "-k", "F12", "-m", "ctrl"]).status()?;
+        if status.success() { Ok(()) } else { Err(format!("wtype close binding exited {status}").into()) }
+    });
+}
+
+#[test]
+fn closing_the_x11_window_ends_a_retired_worker_that_does_not_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let Some(display) = display_test::start_xvfb_or_skip(root) else { return };
+    let (name, authority) = display_test::x11_display_and_authority(&display);
+    close_ends_a_stopped_worker(root, &display, |width| {
+        let (x, screen) = display_test::connect_x11(name, &authority)?;
+        let window = display_test::find_viewable_window(&x, screen, width)?;
+        let atom = |name: &[u8]| -> Result<u32, Box<dyn std::error::Error>> { Ok(x.intern_atom(false, name)?.reply()?.atom) };
+        let close = ClientMessageEvent::new(32, window, atom(b"WM_PROTOCOLS")?, [atom(b"WM_DELETE_WINDOW")?, x11rb::CURRENT_TIME, 0, 0, 0]);
+        x.send_event(false, window, EventMask::NO_EVENT, close)?.check()?;
+        Ok(())
+    });
 }
 
 /// Wait for a frame drawn on the replacement device, independent of focus:

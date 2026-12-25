@@ -347,7 +347,10 @@ the thunks that notify and report it."
   (let* ((plan (romacs--isolate-transition (romacs--isolate-facts isolate) event))
          ;; [VALUE FOLLOW-UPS LATER CHILDREN]
          (out (vector (and plan t) nil nil nil)))
-    (when (car plan) (romacs--isolate-put isolate :state (car plan)))
+    ;; Every state a transition enters is one of a worker on its way out.
+    (when (car plan)
+      (romacs--isolate-put isolate :state (car plan))
+      (romacs--isolate-leave (romacs--isolate-id isolate)))
     (dolist (effect (cdr plan))
       (romacs--isolate-effect isolate event effect out))
     (aset out 1 (nreverse (aref out 1)))

@@ -10,12 +10,12 @@ impl Vm {
     pub fn set_background_wake(&mut self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) { self.process_jobs.set_wake(wake) }
 
     /// End the retired isolates, then cancel and settle background children,
-    /// before the native window shuts down.
+    /// before the native window shuts down. No Lisp runs.
     ///
     /// # Errors
     /// Returns an error if a background worker is still running one second after cancellation.
     pub fn shutdown_background_processes(&mut self) -> Result<()> {
-        self.end_isolates();
+        self.isolates.kill_leaving();
         self.process_jobs.shutdown()
     }
 
