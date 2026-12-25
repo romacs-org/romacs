@@ -4609,26 +4609,32 @@ For BOUND, MOVE, BACKWARD, LOOKING-AT, see the descriptions in
         (when move (goto-char (or bound (if backward (point-min) (point-max)))))
         nil))))
 
+;; The predicate is one regexp or the one made of Imenu's settings, which still
+;; judges each node found: a setting may have a filter.
 (defun treesit--outline-headings ()
   "List what `treesit-outline-search' finds from the start of the buffer.
-Return t unless a heading is a node of certain kinds, one to a line, in the
-buffer's only parser."
-  (let* ((regexp (and (not treesit-aggregated-outline-predicate)
-                      (stringp treesit-outline-predicate)
-                      treesit-outline-predicate))
-         (root (and regexp treesit-primary-parser
+Return t unless a heading is a node of certain kinds in the buffer's only
+parser."
+  (let* ((pred (and (not treesit-aggregated-outline-predicate)
+                    treesit-outline-predicate))
+         (imenu (eq pred #'treesit-outline-predicate--from-imenu))
+         (regexps (if imenu (mapcar #'cadr treesit-simple-imenu-settings)
+                    (and (stringp pred) (list pred))))
+         (root (and regexps treesit-primary-parser
                     (progn (treesit--pre-redisplay)
                            (treesit-parser-root-node treesit-primary-parser))))
-         (lang (and root (treesit-node-language root)))
-         (kinds (and lang (null (cdr (treesit-parser-list nil nil t)))
-                     (treesit--regexp-kinds lang regexp)))
-         (starts (mapcar (lambda (capture)
-                           (goto-char (aref capture 2))
-                           (pos-bol))
-                         (treesit--capture-kinds root kinds))))
-    (if (and kinds (cl-loop for (a b) on starts always (or (null b) (< a b))))
-        starts
-      t)))
+         (lang (and root (null (cdr (treesit-parser-list nil nil t)))
+                    (treesit-node-language root)))
+         (kinds (and lang (mapcar (lambda (regexp) (treesit--regexp-kinds lang regexp))
+                                  regexps))))
+    (if (or (null kinds) (memq nil kinds))
+        t
+      ;; The search goes on from the end of a heading's line.
+      (delete-consecutive-dups
+       (cl-loop for found in (treesit--capture-kinds
+                              root (seq-uniq (apply #'append kinds)))
+                when (or (not imenu) (funcall pred (aref found 1)))
+                collect (progn (goto-char (aref found 2)) (pos-bol)))))))
 
 (put 'treesit-outline-search 'outline-headings
      (cons (symbol-function 'treesit-outline-search) #'treesit--outline-headings))

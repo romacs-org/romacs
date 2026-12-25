@@ -55,9 +55,14 @@ jobs:
             for tests in file_watch:: isolate:: proc_table:: system_process:: world::arena::save:: world::save::; do
               cargo test --locked -p romacs-vm --lib -- "$tests" || exit
             done
-            cargo test --locked -p romacs-vm --test clipboard --test inotify --test process_attributes_native &&
-            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
-              --test live_image -- --test-threads=1 &&
+            for tests in clipboard:: process_attributes_native::; do
+              cargo test --locked -p romacs-vm --test all -- "$tests" || exit
+            done
+            cargo test --locked -p romacs-vm --test gnu -- inotify:: || exit
+            for tests in isolates:: isolate_interrupt:: isolate_lifecycle::; do
+              cargo test --locked -p romacs-vm --test all -- "$tests" --test-threads=1 || exit
+            done
+            cargo test --locked -p romacs-vm --test live_image -- --test-threads=1 &&
             # The live tests take the clipboard of a private display.
             xvfb-run -a bash -c 'ROMACS_CLIPBOARD_LIVE_TEST=1 ROMACS_TEST_X11_DISPLAY=$DISPLAY \
               cargo test --locked -p romacs-display-runtime --lib -- clipboard:: --test-threads=1 --nocapture'
@@ -79,7 +84,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
+      - name: Test the Lisp compiler's processes
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/compiler-tests.log"
+          for tests in compiled_lisp_no_world:: compile_parent::; do
+            cargo test --locked -p romacs-vm-gui --test all -- "$tests" 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
       - name: Test file watches and ACLs from Lisp
         run: |
           target/debug/romacs-vm-gui -Q --batch -l ert \

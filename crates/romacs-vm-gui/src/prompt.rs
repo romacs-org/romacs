@@ -77,8 +77,8 @@ pub struct Shared {
     /// The window was shown or hidden since the loop last looked: what it
     /// had in flight is gone with the old window.
     pub window_changed: bool,
-    /// A read took a button's press, and its release has not come.
-    pub pressed: bool,
+    /// The buttons a read took the press of, whose release has not come.
+    pub held: crate::native::Held,
     /// The window's title, and what it was last worked out on (title.rs).
     pub title: crate::title::Title,
     /// Top-level frame id of the event `next_event` last returned
@@ -269,8 +269,8 @@ pub fn closes(event: &InputEvent) -> bool {
 
 /// What one transport event means to a waiting prompt. By reference: a
 /// tracked event's receipt must not be cloned or dropped here, only consumed
-/// with the event itself. PAINTED is the frame on screen, and PRESSED
-/// whether a press a read took is held, for a pointer's.
+/// with the event itself. PAINTED is the frame on screen, and HELD
+/// the buttons a read took the press of, for a pointer's.
 /// A window's SCALE-FACTOR as the VM keeps its device scale.
 #[expect(clippy::cast_possible_truncation, reason = "a display scale factor fits in f32")]
 pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
@@ -296,10 +296,10 @@ fn event_frame_of(event: &InputEvent, painted: Option<&romacs_layout_input::Fram
     }
 }
 
-fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, pressed: bool) -> Option<HostEvent> {
+fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, held: crate::native::Held) -> Option<HostEvent> {
     match event {
         // A platform key keeps its ingress for the command step reading it.
-        InputEvent::Tracked { event, delivery } => match (classify(event, painted, pressed)?, delivery.ingress()) {
+        InputEvent::Tracked { event, delivery } => match (classify(event, painted, held)?, delivery.ingress()) {
             (HostEvent::Key(key), Some(ingress)) => Some(HostEvent::NativeKey(key, ingress)),
             (event, _) => Some(event),
         },
@@ -320,7 +320,7 @@ fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnaps
         )
         .map(HostEvent::Key),
         // A click on a bar is the loop's; one on a window is input.
-        event if crate::native::reaches_reader(event, painted, pressed) => crate::native::translate_pointer(event, painted).map(HostEvent::Key),
+        event if crate::native::reaches_reader(event, painted, held) => crate::native::translate_pointer(event, painted).map(HostEvent::Key),
         _ => None,
     }
 }
@@ -371,8 +371,8 @@ fn note(shared: &mut Shared, event: &HostEvent) {
         }
         HostEvent::DisplayLost => unreachable!("display loss ends the wait before input classification"),
         HostEvent::Key(CommandEvent::Pointer(ref event)) | HostEvent::NativeKey(CommandEvent::Pointer(ref event), _) => match event.action {
-            PointerAction::Press(_) => shared.pressed = true,
-            PointerAction::Release(_) => shared.pressed = false,
+            PointerAction::Press(button) => shared.held.press(button),
+            PointerAction::Release(button) => shared.held.release(button),
             PointerAction::Move | PointerAction::Wheel { .. } => {}
         },
         HostEvent::Focus(_) | HostEvent::WindowFailed | HostEvent::Key(_) | HostEvent::NativeKey(..) | HostEvent::Background
@@ -427,7 +427,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
         let (classified, frame) = {
             let shared = shared.borrow();
             let painted = pointer_snapshot(&shared, &event);
-            (classify(&event, painted, shared.pressed), event_frame_of(&event, painted))
+            (classify(&event, painted, shared.held), event_frame_of(&event, painted))
         };
         if let Some(classified) = classified {
             if let HostEvent::NativeKey(_, ingress) = &classified {
@@ -464,7 +464,7 @@ fn forget_window(shared: &mut Shared) {
     shared.window_changed = true;
     shared.in_flight = None;
     shared.painted = None;
-    shared.pressed = false;
+    shared.held = crate::native::Held::default();
 }
 
 impl GuiHost {
@@ -518,7 +518,7 @@ fn input_waits(shared: &Shared) -> bool {
         || shared.pending.iter().any(|event| {
             !special(event)
                 && !matches!(
-                    classify(event, pointer_snapshot(shared, event), shared.pressed),
+                    classify(event, pointer_snapshot(shared, event), shared.held),
                     None | Some(HostEvent::Resize { .. })
                 )
         })

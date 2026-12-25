@@ -79,22 +79,43 @@ pub fn translate_pointer(event: &InputEvent, painted: Option<&romacs_layout_inpu
     pointer(input, outside)
 }
 
-/// A wheel step or left-button edge or motion on a top-level frame.
+/// The buttons down whose press a read took, by their numbers in Lisp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held(u64);
+
+impl Held {
+    fn bit(button: u32) -> u64 { 1u64.checked_shl(button).unwrap_or(0) }
+    pub fn press(&mut self, button: u32) { self.0 |= Self::bit(button); }
+    pub fn release(&mut self, button: u32) { self.0 &= !Self::bit(button); }
+    /// Whether this read took EVENT's press, EVENT a button's release.
+    #[must_use]
+    pub fn released_by(self, event: &InputEvent) -> bool {
+        released(event).is_some_and(|button| self.0 & Self::bit(button) != 0)
+    }
+    #[must_use]
+    pub fn any(self) -> bool { self != Self::default() }
+}
+
+/// The display's BUTTON as Lisp numbers it: past the right one come the
+/// wheel's old names (`mouse-wheel-buttons`), so back is `mouse-8` and
+/// forward `mouse-9`, as on GNU's X and pgtk frames.
+fn lisp_button(button: u32) -> u32 { if button <= 3 { button } else { button + 4 } }
+
+/// A wheel step, button edge or motion on a top-level frame.
 /// The reader makes its position (`romacs--pointer-event`).
 fn pointer(input: &PositionedPointerInput, outside: bool) -> Option<CommandEvent> {
     let position = input.position;
     // A release on a child frame still ends its press, outside every window.
-    if outside && !matches!(input.action, PointerAction::Button { button: 1, pressed: false, .. }) { return None; }
+    if outside && !matches!(input.action, PointerAction::Button { pressed: false, .. }) { return None; }
     let (x, y) = if outside { (-1, -1) } else { (px::whole(position.x.trunc()), px::whole(position.y.trunc())) };
     let (modifiers, action) = match input.action {
         PointerAction::Move { .. } => (0, Action::Move),
-        PointerAction::Button { button: button @ 1, pressed: true, modifiers } => (modifiers, Action::Press(button)),
-        PointerAction::Button { button: button @ 1, pressed: false, modifiers } => (modifiers, Action::Release(button)),
+        PointerAction::Button { button, pressed: true, modifiers } => (modifiers, Action::Press(lisp_button(button))),
+        PointerAction::Button { button, pressed: false, modifiers } => (modifiers, Action::Release(lisp_button(button))),
         PointerAction::Scroll { delta, modifiers } => {
             let (ScrollDelta::Lines { x, y } | ScrollDelta::Pixels { lines: [x, y], .. }) = delta;
             (modifiers, wheel(x, y)?)
         }
-        PointerAction::Button { .. } => return None,
     };
     Some(CommandEvent::Pointer(PointerEvent {
         x, y, modifiers: prefix(modifiers), action,
@@ -132,17 +153,21 @@ pub fn motion(event: &InputEvent) -> bool {
     }))
 }
 
-/// A read takes motion only during a press it took, and its release anywhere.
+/// A read takes motion only during a press it took, one of HELD, and that
+/// button's release anywhere.
 #[must_use]
-pub fn reaches_reader(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, pressed: bool) -> bool {
-    if releases(event) { pressed } else { (pressed || !motion(event)) && on_window(event, painted) }
+pub fn reaches_reader(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, held: Held) -> bool {
+    if released(event).is_some() { held.released_by(event) } else { (held.any() || !motion(event)) && on_window(event, painted) }
 }
-/// Whether EVENT is the left button's release.
+/// The button EVENT releases, by its number in Lisp.
 #[must_use]
-pub fn releases(event: &InputEvent) -> bool {
-    matches!(unwrap_ref(event), InputEvent::PositionedPointer(PositionedPointerInput {
-        action: PointerAction::Button { button: 1, pressed: false, .. }, ..
-    }))
+pub fn released(event: &InputEvent) -> Option<u32> {
+    match unwrap_ref(event) {
+        &InputEvent::PositionedPointer(PositionedPointerInput {
+            action: PointerAction::Button { button, pressed: false, .. }, ..
+        }) => Some(lisp_button(button)),
+        _ => None,
+    }
 }
 
 /// A keysym: an ASCII or Unicode one is its character, the rest function
@@ -393,9 +418,11 @@ mod tests {
     #[test]
     fn pointer_routing_uses_frame_id_and_excludes_child_overlays() {
         let frame2 = snapshot(2, Some(24));
+        let mut down = Held::default();
+        down.press(1);
         let motion = tracked(pointer_event(2, 40.0, 50.0, PointerAction::Move { modifiers: 0 }));
-        assert!(!reaches_reader(&motion, Some(&frame2), false));
-        assert!(reaches_reader(&motion, Some(&frame2), true));
+        assert!(!reaches_reader(&motion, Some(&frame2), Held::default()));
+        assert!(reaches_reader(&motion, Some(&frame2), down));
         let press = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: true, modifiers: 0 });
         let release = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: false, modifiers: 0 });
         let wheel = |fid| pointer_event(fid, 40.0, 50.0, PointerAction::Scroll { delta: ScrollDelta::Lines { x: 0.0, y: -1.0 }, modifiers: 0 });
@@ -404,11 +431,11 @@ mod tests {
         assert!(!on_window(&press(2, 10.0), Some(&frame2)), "tab bar is excluded");
         assert!(!on_window(&press(3, 50.0), Some(&frame2)), "child overlay is excluded");
         assert!(!on_window(&press(3, 50.0), None), "unmatched child overlay is excluded");
-        assert!(reaches_reader(&tracked(press(2, 50.0)), Some(&frame2), false));
-        assert!(!reaches_reader(&press(3, 50.0), Some(&frame2), false));
-        assert!(releases(&tracked(release(3, 50.0))));
-        assert!(reaches_reader(&tracked(release(3, 50.0)), None, true));
-        assert!(!reaches_reader(&tracked(release(3, 50.0)), None, false));
+        assert!(reaches_reader(&tracked(press(2, 50.0)), Some(&frame2), Held::default()));
+        assert!(!reaches_reader(&press(3, 50.0), Some(&frame2), Held::default()));
+        assert_eq!(released(&tracked(release(3, 50.0))), Some(1));
+        assert!(reaches_reader(&tracked(release(3, 50.0)), None, down));
+        assert!(!reaches_reader(&tracked(release(3, 50.0)), None, Held::default()));
         assert_eq!(
             translate_pointer(&tracked(press(2, 50.0)), Some(&frame2)),
             Some(CommandEvent::Pointer(PointerEvent { x: 40, y: 50, modifiers: String::new(), action: Action::Press(1) })),

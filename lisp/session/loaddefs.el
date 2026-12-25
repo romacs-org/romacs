@@ -18122,12 +18122,6 @@ zero-hook typing when the Elisp element cache is empty, and fast local
 (custom-autoload 'org-romacs-native-engine "org-romacs-engine" t)
 (autoload 'org-romacs-engine--active-p "org-romacs-engine"
 "Return non-nil when the native Rust Org engine is eligible in current buffer.")
-(autoload 'org-romacs-engine--setup-font-lock "org-romacs-engine"
-"Route both fontifiers through Org so presentation can change at run time.")
-(autoload 'org-romacs-engine--fontify-region "org-romacs-engine"
-"Fontify Org region BEG..END via Rust, falling back to default font-lock.
-
-(fn BEG END &optional LOUDLY)")
 (autoload 'org-romacs-engine--skip-cache-hooks-p "org-romacs-engine"
 "Return non-nil when Elisp cache change hooks can be skipped in O(1).")
 (autoload 'org-romacs-engine--resolve-cache-element "org-romacs-engine"
@@ -18154,12 +18148,28 @@ Return `fallback' when VISIBLE-ONLY or ineligible; KEEP-DEFERRED keeps thunks.
 "Native O(log N) implementation of `org-end-of-subtree' (when ELEMENT is nil).
 
 (fn &optional INVISIBLE-OK TO-HEADING)")
-(autoload 'org-romacs-engine--cache-map "org-romacs-engine"
+(register-definition-prefixes "org-romacs-engine" '("org-romacs-engine--"))
+
+
+;;; Generated autoloads from ../org/org-romacs-engine-fontify.el
+
+(autoload 'org-romacs-engine--setup-font-lock "org-romacs-engine-fontify"
+"Route both fontifiers through Org so presentation can change at run time.")
+(autoload 'org-romacs-engine--fontify-region "org-romacs-engine-fontify"
+"Fontify Org region BEG..END via Rust, falling back to default font-lock.
+
+(fn BEG END &optional LOUDLY)")
+(register-definition-prefixes "org-romacs-engine-fontify" '("org-romacs-engine-"))
+
+
+;;; Generated autoloads from ../org/org-romacs-engine-map.el
+
+(autoload 'org-romacs-engine--cache-map "org-romacs-engine-map"
 "Native Rust fast path for headline `org-element-cache-map'.
 Returns `(:done . RESULT)' when handled, or nil to fall back to Elisp.
 
 (fn FUNC GRANULARITY RESTRICT-ELEMENTS NEXT-RE FAIL-RE FROM-POS TO-POS AFTER-ELEMENT LIMIT-COUNT NARROW)")
-(register-definition-prefixes "org-romacs-engine" '("org-romacs-engine-"))
+(register-definition-prefixes "org-romacs-engine-map" '("org-romacs-engine--"))
 
 
 ;;; Generated autoloads from ../org/org-src.el

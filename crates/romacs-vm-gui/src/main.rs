@@ -483,9 +483,9 @@ fn queue(host: &std::cell::RefCell<prompt::Shared>) -> std::cell::RefMut<'_, std
 /// loop's input: the event to queue for the Lisp
 /// reader, if LIVE, and the key or pointer it stands for. A pointer's is
 /// nothing without a host keyboard, or outside the windows of PAINTED, where
-/// the loop's own clicks have run; but a release ends a PRESSED one anywhere.
-fn command_input(event: InputEvent, key: Option<romacs_vm::CommandEvent>, live: bool, painted: &romacs_layout_input::FrameSnapshot, pressed: bool) -> (Option<InputEvent>, Option<romacs_vm::CommandEvent>) {
-    let read = native::reaches_reader(&event, Some(painted), pressed);
+/// the loop's own clicks have run; but the release of one HELD ends it anywhere.
+fn command_input(event: InputEvent, key: Option<romacs_vm::CommandEvent>, live: bool, painted: &romacs_layout_input::FrameSnapshot, held: native::Held) -> (Option<InputEvent>, Option<romacs_vm::CommandEvent>) {
+    let read = native::reaches_reader(&event, Some(painted), held);
     if matches!(event, InputEvent::PositionedPointer(_)) && !(live && read) { return (None, None); }
     let raw = match &event {
         &InputEvent::Key { ref key, modifiers, pressed, emacs_frame_id } if live =>
