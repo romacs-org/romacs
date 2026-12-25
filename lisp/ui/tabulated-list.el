@@ -593,22 +593,24 @@ last print.  The only difference in outcome is that tags will not
 be removed from entries that haven't changed (see
 `tabulated-list-put-tag').  Don't use this immediately after
 changing `tabulated-list-sort-key'."
-  (prog1 (if remember-pos
-             (romacs-list-keep-places #'tabulated-list--place #'tabulated-list--to-place
-                                      (lambda () (tabulated-list--print t update)))
-           (tabulated-list--print nil update))
-    ;; No command follows a print that none made: the row it left point on.
-    (romacs-list-highlight)))
-
-(defun tabulated-list--print (remember-pos update)
-  "`tabulated-list-print', but for the windows' places and the highlight."
-  (let ((inhibit-read-only t)
-        (groups (if (functionp tabulated-list-groups)
+  ;; These functions may wait: the places are those after them.
+  (let ((groups (if (functionp tabulated-list-groups)
 		    (funcall tabulated-list-groups)
 		  tabulated-list-groups))
 	(entries (if (functionp tabulated-list-entries)
 		     (funcall tabulated-list-entries)
-		   tabulated-list-entries))
+		   tabulated-list-entries)))
+    (prog1 (if remember-pos
+               (romacs-list-keep-places #'tabulated-list--place #'tabulated-list--to-place
+                                        (lambda () (tabulated-list--print groups entries t update)))
+             (tabulated-list--print groups entries nil update))
+      ;; No command follows a print that none made: the row it left point on.
+      (romacs-list-highlight))))
+
+(defun tabulated-list--print (groups entries remember-pos update)
+  "`tabulated-list-print' of GROUPS or ENTRIES, REMEMBER-POS and UPDATE its own.
+It leaves the windows' places and the highlight to that."
+  (let ((inhibit-read-only t)
         (sorter (tabulated-list--get-sorter))
         (entry-id (and remember-pos (tabulated-list-get-id)))
         (saved-col (current-column))

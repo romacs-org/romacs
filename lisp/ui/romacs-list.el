@@ -387,13 +387,18 @@ frame shows nothing."
   "Call DRAW, which draws the current buffer's list anew, and return its value.
 Each window showing the list stays at its place: AT, called with the window
 and point at its own, says what that is, and BACK, called with the window
-and what AT said once the list is drawn, moves point to where it is now."
-  (let ((places (mapcar (lambda (window)
-                          (cons window (save-excursion (goto-char (window-point window)) (funcall at window))))
-                        (romacs-list-windows (current-buffer)))))
+and what AT said once the list is drawn, moves point to where it is now.
+A window that shows the list no more by then is left alone."
+  (let* ((buffer (current-buffer))
+         (places (mapcar (lambda (window)
+                           (cons window (save-excursion (goto-char (window-point window)) (funcall at window))))
+                         (romacs-list-windows buffer))))
     (prog1 (funcall draw)
-      (pcase-dolist (`(,window . ,place) places)
-        (set-window-point window (save-excursion (funcall back window place) (point)))))))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (pcase-dolist (`(,window . ,place) places)
+            (when (and (window-live-p window) (eq (window-buffer window) buffer))
+              (set-window-point window (save-excursion (funcall back window place) (point))))))))))
 
 (defun romacs-list-columns (buffer)
   "The columns BUFFER's list has: its narrowest window's, else the
