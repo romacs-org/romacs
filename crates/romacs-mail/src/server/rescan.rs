@@ -480,7 +480,7 @@ mod tests {
         let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
         let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
         let found = |index: &FastIndex| {
-            execute_count(&reader, Some(index), "id:one@x.org", Clock { now: 0, utc_offset: 0 }).expect("count")
+            execute_count(&reader, index, "id:one@x.org", Clock { now: 0, utc_offset: 0 }).expect("count")
         };
         let over = |status: &StatusPayload| status.index.messages == 1 && status.index.indexing.is_none();
 

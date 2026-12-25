@@ -1,5 +1,5 @@
 //! Unit and integration tests for `romacs-mail`:
-//! MIME/HTML parsing, query compiler, recipient allowlist, Maildir flag renames,
+//! MIME/HTML parsing, query parser, recipient allowlist, Maildir flag renames,
 //! threading, incremental rescan, `import-notmuch`, and live Unix-socket JSON-RPC daemon.
 
 use romacs_mail::client::MailClient;
@@ -10,7 +10,8 @@ use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::eval::Clock;
 use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
 use romacs_mail::db::show::{extract_message_part, show_thread};
-use romacs_mail::db::tag::{apply_tags, apply_tags_shown};
+use crate::{apply_tags, loaded};
+use romacs_mail::db::tag::TagEdit;
 use romacs_mail::maildir::{
     IgnoreSet, discover_maildir_dirs, plan_flag_rename, resolve_sent_folder, stage_delivery,
     stale_sibling_dirs, tags_from_maildir_flags, write_sent_maildir_copy,
@@ -20,7 +21,7 @@ use romacs_mail::mime::html::html_to_text;
 use romacs_mail::mime::{extract_part, parse_for_index, parse_for_show};
 use romacs_mail::model::{MAX_INLINE_BODY_BYTES, MAX_LINE_BYTES, MailConfig};
 use romacs_mail::net::{NetError, allow_recipients};
-use romacs_mail::query::compiler::{CompiledSearch, compile_message_where, compile_search};
+use romacs_mail::query::compiler::direct_search;
 use romacs_mail::query::date::{days_from_civil, parse_date_range, parse_utc_offset_hhmm};
 use romacs_mail::query::parser::{Expr, Term, parse_query};
 use romacs_mail::server::{ServerPaths, start_server, start_server_with_rescan};
@@ -218,7 +219,7 @@ fn maildir_flags_ignore_and_pure_rename_planner() {
 }
 
 #[test]
-fn query_parser_dates_and_compiler() {
+fn query_parser_dates_and_direct_searches() {
     let now = 1_796_450_400; // 2026-12-05T06:00:00Z
     let b_today = parse_date_range("today", now, 0).expect("today");
     assert!(b_today.start.unwrap() <= now && now <= b_today.end.unwrap());
@@ -250,16 +251,11 @@ fn query_parser_dates_and_compiler() {
         assert!(parse_query(blank).is_err(), "in every mail: {blank}");
     }
 
-    // Direct fast paths
-    assert!(matches!(compile_search("*", now, 0).unwrap(), CompiledSearch::Direct(r) if r.from == "threads"));
-    assert!(matches!(compile_search("tag:inbox", now, 0).unwrap(), CompiledSearch::Direct(r) if r.from == "thread_tag_rows"));
-    // Pure FTS fast path
-    assert!(matches!(compile_search("from:alice emacs", now, 0).unwrap(), CompiledSearch::FtsFast { excl_mask: 7, .. }));
-    // Excluded tag named -> removed from excl_mask
-    let (sql_spam, args_spam) = compile_message_where("tag:spam", now, 0, true).unwrap();
-    assert!(sql_spam.contains("excluded_mask"));
-    // spam=1 named, so only deleted(2)|muted(4) = 6 remain excluded
-    assert_eq!(args_spam.last().unwrap().to_json(), json!(6));
+    // Lists kept as they are.
+    let direct = |query| direct_search(&parse_query(query).unwrap()).map(|reply| reply.from);
+    assert_eq!(direct("*").as_deref(), Some("threads"));
+    assert_eq!(direct("tag:inbox").as_deref(), Some("thread_tag_rows"));
+    assert_eq!(direct("tag:spam"), None, "its threads are not visible ones");
 }
 
 #[test]
@@ -319,13 +315,13 @@ fn index_threading_show_spill_and_parts() {
     assert_eq!(stats.messages_added, 3);
 
     let fast = FastIndex::load(&conn).expect("fast index");
-    assert_eq!(execute_count(&conn, Some(&fast), "*", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 2);
+    assert_eq!(execute_count(&conn, &fast, "*", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 2);
     assert_eq!(
-        execute_count(&conn, Some(&fast), "unique_keyword_alpha", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(),
+        execute_count(&conn, &fast, "unique_keyword_alpha", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(),
         1
     );
 
-    let search_all = execute_search(&mut conn, Some(&fast), "*", Clock { now: 1_800_000_000, utc_offset: 0 }, 1, None).unwrap();
+    let search_all = execute_search(&mut conn, &fast, "*", Clock { now: 1_800_000_000, utc_offset: 0 }, 1, None).unwrap();
     let p1 = read_thread_page(&conn, &search_all, 1).unwrap();
     assert_eq!(p1.len(), 1);
     assert_eq!(p1[0].subject, "Huge Mail");
@@ -410,8 +406,8 @@ fn assert_notmuch_import_excludes_spam(conn: &mut rusqlite::Connection) {
     assert_eq!(imported.messages_matched, 2);
     let fast = FastIndex::load(conn).unwrap();
     let clock = Clock { now: 1_800_000_000, utc_offset: 0 };
-    assert_eq!(execute_count(conn, Some(&fast), "*", clock).unwrap(), 1);
-    assert_eq!(execute_count(conn, Some(&fast), "tag:spam", clock).unwrap(), 1);
+    assert_eq!(execute_count(conn, &fast, "*", clock).unwrap(), 1);
+    assert_eq!(execute_count(conn, &fast, "tag:spam", clock).unwrap(), 1);
 }
 
 #[test]
@@ -1071,9 +1067,9 @@ fn sent_copy_writes_atomic_cur_s_and_indexes_sent_only() {
     assert_eq!(changed.len(), 1);
 
     let fast = FastIndex::load(&conn).expect("fast");
-    assert_eq!(execute_count(&conn, Some(&fast), "tag:sent", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 1);
-    assert_eq!(execute_count(&conn, Some(&fast), "tag:inbox", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
-    assert_eq!(execute_count(&conn, Some(&fast), "tag:unread", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
+    assert_eq!(execute_count(&conn, &fast, "tag:sent", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 1);
+    assert_eq!(execute_count(&conn, &fast, "tag:inbox", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
+    assert_eq!(execute_count(&conn, &fast, "tag:unread", Clock { now: 1_800_000_000, utc_offset: 0 }).unwrap(), 0);
 
     let msgs = show_thread(&conn, changed[0]).unwrap().into_reply(&scratch_tmp).expect("show");
     assert_eq!(msgs.len(), 1);
@@ -1494,25 +1490,19 @@ fn tag_shown_skips_what_a_search_hides() {
     index_maildir(&mut conn, &cfg, |_, _| {}).expect("index");
     apply_tags(&mut conn, "id:hidden@example.test", &["spam".into()], &[], 0, 0, true).unwrap();
 
+    let mut shown = |query: &str| {
+        let add = ["x".to_owned()];
+        let clock = Clock { now: 0, utc_offset: 0 };
+        let edit = TagEdit { query, shown: true, seen: None, change: false, add: &add, remove: &[], clock, readonly: true };
+        let index = loaded(&conn);
+        romacs_mail::db::tag::apply_tags(&mut conn, &index, &edit).unwrap().messages_changed
+    };
     // What the view shows: spam it does not name stays untouched.
-    let shown = apply_tags_shown(&mut conn, "subject:a or subject:hidden", true, &["x".into()], &[], 0, 0, true).unwrap();
-    assert_eq!(shown.messages_changed, 1);
+    assert_eq!(shown("subject:a or subject:hidden"), 1);
     // Narrowed to a filter's rows, as `*' sends it under `/'.
-    let within = apply_tags_shown(
-        &mut conn,
-        "(*) and (id:\"b@example.test\" or id:\"hidden@example.test\")",
-        true,
-        &["y".into()],
-        &[],
-        0,
-        0,
-        true,
-    )
-    .unwrap();
-    assert_eq!(within.messages_changed, 1);
+    assert_eq!(shown("(*) and (id:\"b@example.test\" or id:\"hidden@example.test\")"), 1);
     // Naming spam shows it; and the plain tag still reaches everything.
-    let named = apply_tags_shown(&mut conn, "tag:spam", true, &["z".into()], &[], 0, 0, true).unwrap();
-    assert_eq!(named.messages_changed, 1);
+    assert_eq!(shown("tag:spam"), 1);
     let all = apply_tags(&mut conn, "*", &["w".into()], &[], 0, 0, true).unwrap();
     assert_eq!(all.messages_changed, 3);
 }
@@ -1631,7 +1621,7 @@ fn pair(uid: u32, base: &str, flags: Flags) -> Pair {
 }
 
 fn message_count(conn: &Connection, query: &str) -> i64 {
-    execute_count(conn, None, query, Clock { now: 0, utc_offset: 0 }).expect("count")
+    execute_count(conn, &loaded(conn), query, Clock { now: 0, utc_offset: 0 }).expect("count")
 }
 
 #[test]
@@ -2290,9 +2280,10 @@ fn inbox_rescue_ignores_only_standalone_exports() {
             }
             let tags = message_tags(&conn, "rescue@example.test");
             assert_eq!(tags.iter().any(|tag| tag == "spam"), !rescued);
-            let query = execute_search(&mut conn, None, "tag:inbox", clock, 1, None).unwrap();
+            let index = loaded(&conn);
+            let query = execute_search(&mut conn, &index, "tag:inbox", clock, 1, None).unwrap();
             assert_eq!(read_thread_page(&conn, &query, 10).unwrap().len(), usize::from(rescued));
-            assert_eq!(execute_count(&conn, None, "tag:inbox", clock).unwrap(), i64::from(rescued));
+            assert_eq!(execute_count(&conn, &index, "tag:inbox", clock).unwrap(), i64::from(rescued));
             assert_eq!(std::fs::read_to_string(&copy).unwrap(), raw);
             index_maildir(&mut conn, &cfg, |_, _| {}).unwrap();
         }
