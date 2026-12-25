@@ -107,7 +107,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (let ((narrow (transcript)))
           (should-not (equal narrow wide))
           ;; Every line of both grids within the narrower width.
-          (dolist (line (split-string narrow "\n")) (should (<= (string-width line) 28))))
+          (dolist (line (split-string narrow "\n")) (should (<= (string-width line) 30))))
         (setq width 70)
         (romacs-agent-log-tables-refit)
         (should (equal (transcript) wide))))))
@@ -119,13 +119,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((drawn (lambda ()
                    (let ((start (text-property-not-all (point-min) (point-max) 'romacs-agent-log-table nil)))
                      (cdr (nth 1 (get-text-property start 'romacs-agent-log-table)))))))
-      (should (= (funcall drawn) 78))
+      (should (= (funcall drawn) 80))
       (save-window-excursion
         (delete-other-windows)
         (let ((window (split-window-right)))
           (set-window-buffer window (current-buffer))
           (romacs--run-window-change-functions)
-          (should (= (funcall drawn) (- (window-body-width window) 2))))))))
+          (should (= (funcall drawn) (window-body-width window))))))))
 
 (ert-deftest romacs-agent-log-tables-refits-when-the-narrower-window-switches-away ()
   (romacs-agent-log-tables-tests--with nil
@@ -138,13 +138,13 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
               (switch-to-buffer chat)
               (let* ((wide (selected-window))
                      (narrow (split-window-right (- (window-total-width) 25)))
-                     (width (- (window-body-width wide) 2))
+                     (width (window-body-width wide))
                      (source (concat "| A | B |\n|---|---|\n| one | " (make-string 90 ?b) " |\n"))
                      (grid (lambda (columns)
                              (substring-no-properties (romacs-agent-log-tables--grid source columns)))))
                 (reply source)
                 (romacs--run-window-change-functions)
-                (should (string-search (funcall grid (- (window-body-width narrow) 2)) (transcript)))
+                (should (string-search (funcall grid (window-body-width narrow)) (transcript)))
                 (set-window-buffer narrow other)
                 (romacs--run-window-change-functions)
                 (should (string-search (funcall grid width) (transcript)))))
@@ -607,7 +607,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                     (reply source))
                   (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "hidden-grid"))
                                  (substring-no-properties
-                                  (romacs-agent-log-tables--grid source (if drained 108 78)))))
+                                  (romacs-agent-log-tables--grid source (if drained 110 80)))))
                   (set-window-buffer (selected-window) chat)
                   (dolist (width '(110 95))
                     (setq body-width width)
@@ -617,7 +617,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
                     (romacs-agent-log-tables-refit)
                     (should (equal (cdr (romacs-agent-log-tables-tests--grid-near "hidden-grid"))
                                    (substring-no-properties
-                                    (romacs-agent-log-tables--grid source (- width 2)))))))))))))))
+                                    (romacs-agent-log-tables--grid source width))))))))))))))
 
 (defun romacs-agent-log-tables-tests--source (label &optional rows)
   (concat "| Name | Detail |\n|---|---|\n"

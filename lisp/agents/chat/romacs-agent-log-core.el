@@ -31,13 +31,13 @@ under its call; RET on it shows all of it."
   "Columns of each line of a message between sessions that show on its
 card, where a long line wraps.")
 
-(defcustom romacs-agent-log-output-width 96
+(defcustom romacs-agent-log-output-width 74
   "How many columns of each line of a tool's output a chat shows under
-its call, a longer one cut with an ellipsis: a line a screen row in a
-window of ordinary width.  RET on it shows all of it."
+its call, a longer one cut with an ellipsis: with its indent a line fills
+the chat's column (`romacs-measure').  RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
 
-(defcustom romacs-agent-log-row-width 96
+(defcustom romacs-agent-log-row-width 80
   "Maximum columns for a chat's tool, worker and queued message rows.
 A narrower window may wrap or truncate a row."
   :type 'natnum :group 'romacs-agent)
@@ -57,8 +57,8 @@ all reasoning; `hide' hides reasoning blocks completely."
   "How many lines of a reasoning block show in `summary' display."
   :type 'natnum :group 'romacs-agent)
 
-(defcustom romacs-agent-log-thinking-width 96
-  "Maximum columns of the last visible line of a reasoning summary."
+(defcustom romacs-agent-log-thinking-width 80
+  "Maximum columns of a line of a reasoning summary, its ellipsis too."
   :type 'natnum :group 'romacs-agent)
 
 ;;; Faces

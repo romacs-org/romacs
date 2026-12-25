@@ -83,6 +83,28 @@
                                                          (romacs-agent-log-width-tests--sans-threads text)))))
                  (cdr layouts) (cdr snapshots))))))
 
+(ert-deftest romacs-agent-log-width-clipped-lines-fill-the-column ()
+  ;; What the chat cuts to a width is cut to its column, not past it.
+  (romacs-agent-log-tests--with
+    (let ((long (make-string 300 ?x)))
+      (draw :type 'tool :state 'started :name "Bash" :id "c" :input (romacs-agent-log-tests--input "command" long))
+      (draw :type 'delta :text (format "| A | B |\n|---|---|\n| b | %s |\n" long))
+      (draw :type 'message-end)
+      (let ((texts (list (buffer-substring (point-min) romacs-agent-log--end)
+                         (romacs-agent-log--output long 'romacs-agent-log-denied (cons nil long))
+                         (romacs-agent-log--live-text (list (romacs-agent-log--live-line long)) 1 0))))
+        (dolist (text texts)
+          (should (<= 78 (apply #'max (mapcar #'string-width (split-string text "\n"))) romacs-measure))))
+      ;; A thought with the ellipsis that ends what is seen of it.
+      (dolist (thought (list (string-join (make-list 40 "word") " ") (concat "a" (string-join (make-list 25 "ab") " ") "\nMore.")))
+        (draw :type 'thinking :text thought)
+        (draw :type 'message-end))
+      (goto-char (point-min))
+      (should (equal (cl-loop for tail = (text-property-search-forward 'romacs-agent-log-thinking-tail t t)
+                              while tail for beg = (prop-match-beginning tail)
+                              collect (<= 70 (+ 3 (string-width (buffer-substring (save-excursion (goto-char beg) (pos-bol)) beg))) romacs-measure))
+                     '(t t))))))
+
 (ert-deftest romacs-agent-log-width-live-deltas-do-not-read-window-geometry ()
   (romacs-agent-log-width-tests--shown
     (let* ((width-reads 0) (window-searches 0)

@@ -77,7 +77,10 @@ Return nil if all of the reasoning fits."
   (when-let* (((< start end))
               (cutoff (romacs-agent-log--thinking-cutoff
                        (buffer-substring-no-properties start end)
-                       romacs-agent-log-thinking-lines romacs-agent-log-thinking-width)))
+                       romacs-agent-log-thinking-lines
+                       ;; Redisplay ends what it cuts in "...", and an emoji
+                       ;; may be drawn wider than its columns.
+                       (max 1 (- romacs-agent-log-thinking-width 4)))))
     (+ start cutoff)))
 
 (defun romacs-agent-log--apply-thinking-display ()

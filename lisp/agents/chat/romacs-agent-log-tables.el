@@ -30,12 +30,11 @@
   "The narrowest window body width, or the last layout width when hidden."
   (if-let* ((windows (get-buffer-window-list nil nil t)))
       (apply #'min (mapcar #'window-body-width windows))
-    (+ 2 (or romacs-agent-log-tables--target 78))))
+    (or romacs-agent-log-tables--target romacs-measure 80)))
 
 (defun romacs-agent-log-tables--width ()
-  "The columns a table may take: the narrowest window showing the chat,
-less a margin."
-  (max 20 (- (romacs-agent-log-tables--window-width) 2)))
+  "The columns a table may take: the narrowest window showing the chat."
+  (max 20 (romacs-agent-log-tables--window-width)))
 
 (defun romacs-agent-log-tables--grid (source width &optional labels links)
   "Draw SOURCE at WIDTH with external reference LABELS and resolved LINKS.
