@@ -1,4 +1,4 @@
-//! Integration tests for Wave 2 native Org VM primitives (`romacs-org--*`),
+//! Integration tests for the native Org VM primitives (`romacs-org--*`),
 //! `TextBody.org` edit sync, indirect buffers, narrowing, GC compaction, and `C-g`.
 use romacs_vm::{QuitSignal, Vm};
 use std::sync::Arc;

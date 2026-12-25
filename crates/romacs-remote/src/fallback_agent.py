@@ -473,22 +473,6 @@ def _go_on(cancel_ev):
         raise _Cancelled
 
 
-def _handle_project_files(root, ignores, max_entries, cancel_ev):
-    skip = {".git", "target", "node_modules"} | set(ignores)
-    out = []
-    for dp, dns, fns in os.walk(root):
-        _go_on(cancel_ev)
-        dns[:] = [d for d in dns if d not in skip]
-        for fn in fns:
-            rel = os.path.relpath(os.path.join(dp, fn), root)
-            out.append(rel)
-            if len(out) >= max_entries:
-                out.sort()
-                return {"TextList": out}
-    out.sort()
-    return {"TextList": out}
-
-
 def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     needle = pattern.lower() if ci else pattern
     matches = []
@@ -650,8 +634,6 @@ def _dispatch(out, rid, op, cancel_ev):
             return _error("Unsupported", "inotify requires native romacs-remote")
         if kind == "WatchRemove":
             return "Ok"
-        if kind == "ProjectFiles":
-            return _handle_project_files(p["root"], p["ignores"], p["max_entries"], cancel_ev)
         if kind == "Grep":
             return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"], cancel_ev)
         return _error("Unsupported", f"Unknown op {kind}")
@@ -716,7 +698,7 @@ def main():
         if isinstance(op, dict) and "ProcInput" in op:
             _queue_input(out, rid, op["ProcInput"])
             continue
-        blocking = isinstance(op, dict) and next(iter(op.keys())) in ("Exec", "Grep", "ProjectFiles", "ReadFile", "WriteFile")
+        blocking = isinstance(op, dict) and next(iter(op.keys())) in ("Exec", "Grep", "ReadFile", "WriteFile")
         if blocking:
             ev = threading.Event()
             with _in_flight_lock:

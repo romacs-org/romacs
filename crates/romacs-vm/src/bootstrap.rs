@@ -21,12 +21,6 @@ impl Vm {
             }
             (Op::Stringp, &[value]) => Ok(Value::from_bool(self.str_view(value).is_some())),
             (Op::Member, &[item, list]) => self.bootstrap_member(item, list),
-            (Op::ExpandFileName, [name, dir @ ..]) if dir.len() <= 1 => {
-                self.expand_file_name_legacy(*name, dir.first().copied().unwrap_or(Value::NIL))
-            }
-            (Op::FileDirectoryP, &[name]) => Ok(Value::from_bool(crate::host::probe(
-                crate::host::Probe::IsDir, self.source_string(name)?,
-            ))),
             _ => Err("wrong primitive arity".into()),
         }
     }

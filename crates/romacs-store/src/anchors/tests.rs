@@ -121,7 +121,7 @@ fn step(t: &mut Anchors, m: &mut Model, r: &mut Lcg, next: &mut u32, len: &mut u
         2 if !m.0.is_empty() => {
             let which = r.below(m.0.len());
             let (moved, pos) = (m.0[which].0, r.below(*len + 1));
-            assert!(t.set(moved, pos, bias));
+            assert!(t.index.move_to(moved, pos, bias == Bias::Right));
             m.0[which] = (moved, pos, bias);
         }
         3 if !m.0.is_empty() => {
@@ -197,7 +197,7 @@ fn the_first_edit_after_a_snapshot_copies_a_path() {
         let mid = m as usize * 2;
         let insert = copied(m, |t| t.insert(mid, 3, false));
         let delete = copied(m, |t| t.delete(mid / 2, mid + mid / 2));
-        let set = copied(m, |t| assert!(t.set(id(7), mid, Bias::Left)));
+        let set = copied(m, |t| assert!(t.index.move_to(id(7), mid, false)));
         for n in [insert, delete, set] {
             assert!(n <= 10 * log, "{m} anchors: {n} nodes copied");
         }

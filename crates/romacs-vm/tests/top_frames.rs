@@ -308,7 +308,7 @@ fn resize_root_sizes_the_frame_it_names() {
     let f = "(list (frame-native-width F) (frame-native-height F))";
     let before = eval(&mut vm, f);
     vm.resize_root(g, 500, 300).unwrap();
-    assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G) (frame-pixel-width G) (frame-pixel-height G) (eq (selected-frame) F))"), "(500 300 500 300 t)");
+    assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G) (eq (selected-frame) F))"), "(500 300 t)");
     assert_eq!(eval(&mut vm, f), before);
     let root = vm.native_roots().into_iter().find(|r| r.id == g).unwrap();
     assert_eq!((root.width, root.height), (500, 300));
@@ -331,8 +331,6 @@ fn focus_root_runs_the_focus_event() {
     vm.focus_root(g, true).unwrap();
     assert_eq!(eval(&mut vm, "(let ((e (romacs--take-unread-switch-frame))) (list (frame-parameter F 'last-focus-update) (frame-parameter G 'last-focus-update) seen (eq (selected-frame) F) (car-safe e) (eq (nth 1 e) G)))"),
                "(nil t (in out) t switch-frame t)");
-    let focused: Vec<(u64, bool)> = vm.native_roots().iter().map(|r| (r.id, r.focused)).collect();
-    assert_eq!(focused, [(g, true), (1, false)]);
 }
 
 /// Closing one of two roots' windows is `handle-delete-frame`'s; closing

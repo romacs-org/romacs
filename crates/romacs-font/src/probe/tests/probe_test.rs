@@ -36,7 +36,7 @@ fn noto_sans_fixture() -> Option<String> {
 /// (Xvfb, `(font-info (find-font (font-spec :family ...)))`).
 fn assert_gnu_probe(file: Option<String>, size: u32, expect: FontPxMetrics) {
     let Some(file) = file else { return };
-    let got = probe_font_px_metrics(&file, 0, size, None).expect("probe succeeds");
+    let got = probe_font_px_metrics(&file, 0, size).expect("probe succeeds");
     assert_eq!(got, expect, "probe of {file} at px={size}");
 }
 
@@ -106,8 +106,8 @@ fn gnu_parity_dejavu_sans_mono_px1() {
 }
 
 /// The variation data `FreeType` reads from a pinned variable font: its named
-/// instances' weights and axis tuples, and the `wght` the probe applies,
-/// seen in the glyph outline it draws.
+/// instances' weights and axis tuples, and the weight of the instance a
+/// selector opens, seen in the glyph outline it draws.
 #[test]
 fn noto_sans_mono_variations_reach_freetype() {
     let file = romacs_test_fonts::noto_sans_mono_variable().to_str().unwrap();
@@ -119,18 +119,15 @@ fn noto_sans_mono_variations_reach_freetype() {
     assert_eq!(coords(5), [(wght, 500f32.to_bits())]);
     assert_eq!(coords(9), [(wght, 900f32.to_bits())]);
     assert_eq!(coords(10), Vec::new(), "there are nine named instances");
-    // The stem of `l` thickens with the weight applied.
-    let stem = |weight: Option<f32>| {
+    // The stem of `l` thickens with the weight of the instance opened.
+    let stem = |instance: u32| {
         let library = Library::init().unwrap();
-        let mut face = library.new_face(file, 0).unwrap();
-        if let Some(weight) = weight {
-            apply_wght_axis(&library, &mut face, weight);
-        }
+        let face = open_face(&library, file, instance << 16).unwrap();
         face.set_pixel_sizes(64, 64).unwrap();
         face.load_char(usize::from(b'l'), LoadFlag::NO_HINTING).unwrap();
         let metrics = face.glyph().metrics();
         (metrics.width, metrics.horiBearingX)
     };
-    assert_eq!([None, Some(100.0), Some(700.0), Some(900.0)].map(stem),
+    assert_eq!([0, 1, 7, 9].map(stem),
                [(1884, 328), (1761, 410), (2007, 246), (2130, 164)]);
 }

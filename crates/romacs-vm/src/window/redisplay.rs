@@ -78,7 +78,7 @@ impl Vm {
     /// the window's `min_hscroll`. Remembers point as the window's old
     /// point. True when the hscroll changed. PUBLISHED, the window's last
     /// published snapshot with point at that byte of its text, places
-    /// point from its line (`point_line_snapshot`) without building the
+    /// point from its line without building the
     /// window's text and faces again.
     pub(crate) fn hscroll_window(&mut self, window: Value, published: Option<(&romacs_layout_input::WindowSnapshot, usize)>) -> Result<bool> {
         let w = self.window(window)?;

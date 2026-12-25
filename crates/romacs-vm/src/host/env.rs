@@ -39,14 +39,6 @@ pub fn one_test_process() -> bool {
     std::env::var_os("NEXTEST_EXECUTION_MODE").is_some_and(|mode| mode == "process-per-test")
 }
 
-/// This process's arguments after its executable's name: what a builder of
-/// a test's world runs this executable with, to run the same test again.
-// HOST(pure): reads the environment, the arguments or a path: a query
-#[must_use]
-pub fn own_arguments() -> Vec<OsString> {
-    std::env::args_os().skip(1).collect()
-}
-
 /// SHA-256 of the sorted, NUL-terminated epoch fragment names at build time.
 pub(crate) const RUNTIME_EPOCH: &str = env!("ROMACS_RUNTIME_EPOCH");
 

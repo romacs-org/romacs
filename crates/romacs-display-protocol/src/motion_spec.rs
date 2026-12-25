@@ -32,14 +32,6 @@ pub enum TransitionEasing {
     #[default]
     EaseOutQuad,
 
-    /// Ease-out cubic (stronger deceleration).
-    #[strum(to_string = "ease-out-cubic", serialize = "cubic")]
-    EaseOutCubic,
-
-    /// Critically damped spring (Neovide-style, natural feel).
-    #[strum(to_string = "spring", serialize = "damped")]
-    Spring,
-
     /// Linear interpolation.
     Linear,
 
@@ -61,44 +53,25 @@ pub enum TransitionEasing {
     /// this.
     #[strum(to_string = "cubic-bezier", serialize = "bezier")]
     CubicBezier,
-
-    /// Ease-out exponential: very fast start, long tail.
-    ///
-    /// niri's default for opening a window, which is what it is here for. The
-    /// implementation is [`crate::types::ease_out_expo`], which pins `t >= 1.0`
-    /// to exactly 1.0 -- the bare curve `1 - 2^(-10t)` reaches only 0.999 at
-    /// t = 1, and niri gets away with that because it forces the endpoint from
-    /// outside the curve.
-    #[strum(to_string = "ease-out-expo", serialize = "expo")]
-    EaseOutExpo,
 }
 
 impl TransitionEasing {
     /// Apply easing to a normalized time parameter t ∈ [0, 1].
     ///
-    /// Spring uses a critically damped approximation. For a cubic Bézier
-    /// with its own control points, use [`UnitBezier::apply`].
+    /// For a cubic Bézier with its own control points, use
+    /// [`UnitBezier::apply`].
     #[must_use]
     pub fn apply(&self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
             Self::EaseOutQuad => 1.0 - (1.0 - t).powi(2),
-            Self::EaseOutCubic => 1.0 - (1.0 - t).powi(3),
             Self::Linear | Self::CubicBezier => t,
-            Self::EaseOutExpo => crate::types::ease_out_expo(t),
             Self::EaseInOutCubic => {
                 if t < 0.5 {
                     4.0 * t * t * t
                 } else {
                     1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
                 }
-            }
-            Self::Spring => {
-                // Analytical critically-damped spring approximation.
-                // x(t) = 1 - (1 + ωt) * e^(-ωt)  where ω ≈ 8 for 150ms settle
-                let omega = 8.0;
-                let et = (-omega * t).exp();
-                1.0 - (1.0 + omega * t) * et
             }
         }
     }

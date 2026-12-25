@@ -30,10 +30,10 @@ pub(crate) fn shift_out(p: usize, range: &Range<usize>) -> usize {
 }
 
 /// A changed property segment: its range, the set before, the set after.
-pub type PropChange<V> = (Range<usize>, PropSet<V>, PropSet<V>);
+pub(crate) type PropChange<V> = (Range<usize>, PropSet<V>, PropSet<V>);
 
 /// Removed text with its property runs (each run's length and set).
-pub type Removed<V> = (Piece, Vec<(usize, PropSet<V>)>);
+pub(crate) type Removed<V> = (Piece, Vec<(usize, PropSet<V>)>);
 
 /// What an op changed: what the VM's undo records and its indexes
 /// (tree-sitter, syntax, search) need, so none of them reread the text.

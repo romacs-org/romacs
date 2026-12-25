@@ -240,7 +240,11 @@ pub(super) fn serve(socket: &Path, service: &Path, page: Option<&Path>) -> Resul
     let file = allowlist_file();
     for stream in accepted(listener.incoming()) {
         // Read anew for each caller: an edited allowlist counts at once.
-        let allowed = allowlist(&file);
+        // One that cannot be read allows no one.
+        let allowed = allowlist(&file).unwrap_or_else(|error| {
+            let _ = writeln!(std::io::stderr(), "romacs-relay: allowlist: {error}");
+            Vec::new()
+        });
         let (service, page) = (service.to_owned(), page.map(Path::to_owned));
         std::thread::spawn(move || serve_one(stream, &service, page.as_deref(), &allowed));
     }

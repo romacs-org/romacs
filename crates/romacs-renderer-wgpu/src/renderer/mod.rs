@@ -86,8 +86,6 @@ pub struct WgpuRenderer {
     pub(super) pane_quads: usize,
     /// Per-frame reusable vertex upload arenas
     pub(super) arenas: VertexArenas,
-    pub(super) width: u32,
-    pub(super) height: u32,
     /// Display scale factor (physical pixels / logical pixels)
     pub(super) scale_factor: f32,
     /// The bytes images and charged shader surfaces may hold before an
@@ -107,10 +105,6 @@ pub struct WgpuRenderer {
     /// it: the next glyph pass draws them, and them alone goes up for one.
     pub afterglow: Vec<romacs_display_protocol::frame_glyphs::TextBlock>,
     pub glyph_stats: GlyphRenderStats,
-    /// Absolute time this frame's animation samples target (the frame tick's
-    /// target presentation time). Set by the runtime before each render so
-    /// time-driven effects sample one consistent instant instead of reading
-    /// the wall clock mid-draw.
     /// The one time sample every effect in this frame dates itself to.
     ///
     /// Set once per frame from the scheduler's tick, so two effects drawn in
@@ -125,18 +119,11 @@ fn is_opaque(alpha: f32) -> bool {
 }
 
 impl WgpuRenderer {
-    /// An offscreen renderer WIDTH by HEIGHT on DEVICE and QUEUE: no surface,
+    /// An offscreen renderer on DEVICE and QUEUE: no surface,
     /// scale 1. Tests take theirs from `gpu_policy::test_gpu::renderer`.
     #[must_use]
-    pub fn offscreen(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>, width: u32, height: u32) -> Self {
-        Self::create_renderer_internal(
-            device,
-            queue,
-            None,
-            width,
-            height,
-            1.0,
-        )
+    pub fn offscreen(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> Self {
+        Self::create_renderer_internal(device, queue, None, 1.0)
     }
 
     /// Create a new `WgpuRenderer` using an existing device and queue.
@@ -150,19 +137,10 @@ impl WgpuRenderer {
     pub fn with_device(
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
-        width: u32,
-        height: u32,
         surface_format: wgpu::TextureFormat,
         scale_factor: f32,
     ) -> Self {
-        Self::create_renderer_internal(
-            device,
-            queue,
-            Some(surface_format),
-            width,
-            height,
-            scale_factor,
-        )
+        Self::create_renderer_internal(device, queue, Some(surface_format), scale_factor)
     }
 
     /// Internal helper that creates the renderer with the given device/queue.
@@ -176,8 +154,6 @@ impl WgpuRenderer {
         device: Arc<wgpu::Device>,
         queue: Arc<wgpu::Queue>,
         surface_format: Option<wgpu::TextureFormat>,
-        width: u32,
-        height: u32,
         scale_factor: f32,
     ) -> Self {
         // Create bind group layout
@@ -220,8 +196,6 @@ impl WgpuRenderer {
             scene_placements: scene_placements::ScenePlacements::default(),
             media_limit: DEFAULT_MEDIA_LIMIT,
             snapshots: SnapshotPool::new(GpuBudget::new()),
-            width,
-            height,
             scale_factor,
             cursor_look: romacs_display_protocol::CursorLookConfig::default(),
             cursor_focused: true,
@@ -232,15 +206,6 @@ impl WgpuRenderer {
                 std::time::Duration::from_millis(16),
             ),
         }
-    }
-
-    /// Resize the render target.
-    pub fn resize(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
-            return;
-        }
-        self.width = width;
-        self.height = height;
     }
 
     /// Update the display scale factor (for multi-monitor DPI changes)
@@ -269,14 +234,14 @@ impl WgpuRenderer {
         }
     }
 
-    /// Set the absolute time this frame's animation samples target
-    /// (the frame tick's target presentation time).
     /// The time sample this frame's effects must date themselves to.
     #[must_use]
     pub fn frame_sample(&self) -> romacs_display_protocol::frame_time::FrameSample {
         self.frame_sample
     }
 
+    /// Set the absolute time this frame's animation samples target
+    /// (the frame tick's target presentation time).
     pub fn set_frame_sample(&mut self, sample: romacs_display_protocol::frame_time::FrameSample) {
         self.frame_sample = sample;
     }
@@ -291,29 +256,14 @@ impl WgpuRenderer {
         &self.queue
     }
 
-    /// Get the current width.
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    /// Get the current height.
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// Get the current display scale factor.
     /// The pane chrome quads drawn since the last call (VM2-PANE-CHROME).
     pub fn take_pane_quads(&mut self) -> usize {
         std::mem::take(&mut self.pane_quads)
     }
 
+    /// Get the current display scale factor.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
-    }
-
-    /// Get the surface format
-    pub fn surface_format(&self) -> wgpu::TextureFormat {
-        self.surface_format
     }
 
     fn parameters(&self, size: [f32; 2]) -> draw::DrawParameters {
@@ -391,6 +341,4 @@ impl WgpuRenderer {
             ],
         })
     }
-
-    // ── Scroll Effect Implementations ─────────────────────────────────────
 }

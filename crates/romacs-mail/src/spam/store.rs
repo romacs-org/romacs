@@ -265,7 +265,7 @@ fn query_spam_candidates(conn: &Connection) -> Result<Vec<(i64, PathBuf)>, MailE
          )
          ORDER BY m.date DESC, m.id ASC LIMIT ?1",
     )?;
-    cap_rows(conn, stmt.query([i64::try_from(MAX_TRAIN).unwrap_or(i64::MAX)])?, None)
+    cap_rows(conn, stmt.query([i64::try_from(MAX_TRAIN).unwrap_or(i64::MAX)])?)
 }
 
 fn is_ham_excluded_folder(folder: &str) -> bool {
@@ -332,17 +332,17 @@ fn query_ham_candidates(conn: &Connection, spam_ids: &FxHashSet<i64>) -> Result<
     let mut bind: Vec<Value> = folders.into_iter().map(Value::Text).collect();
     bind.push(Value::Integer(MAX_HAM_SCAN));
     let mut stmt = conn.prepare(&sql)?;
-    cap_rows_with_path(stmt.query(params_from_iter(bind))?, Some(spam_ids))
+    cap_rows_with_path(stmt.query(params_from_iter(bind))?, spam_ids)
 }
 
 fn cap_rows_with_path(
     mut rows: rusqlite::Rows<'_>,
-    skip: Option<&FxHashSet<i64>>,
+    skip: &FxHashSet<i64>,
 ) -> Result<Vec<(i64, PathBuf)>, MailError> {
     let (mut per_sender, mut out) = (FxHashMap::<String, usize>::default(), Vec::new());
     while out.len() < MAX_TRAIN && let Some(row) = rows.next()? {
         let (id, from, path): (i64, Option<String>, Option<String>) = (row.get(0)?, row.get(1)?, row.get(2)?);
-        if skip.is_some_and(|s| s.contains(&id)) { continue; }
+        if skip.contains(&id) { continue; }
         if let Some(f) = from {
             let c = per_sender.entry(extract_addresses(&f).into_iter().next().unwrap_or_default()).or_insert(0);
             if *c >= MAX_PER_SENDER { continue; }
@@ -358,12 +358,10 @@ fn cap_rows_with_path(
 fn cap_rows(
     conn: &Connection,
     mut rows: rusqlite::Rows<'_>,
-    skip: Option<&FxHashSet<i64>>,
 ) -> Result<Vec<(i64, PathBuf)>, MailError> {
     let (mut per_sender, mut out) = (FxHashMap::<String, usize>::default(), Vec::new());
     while out.len() < MAX_TRAIN && let Some(row) = rows.next()? {
         let (id, from): (i64, Option<String>) = (row.get(0)?, row.get(1)?);
-        if skip.is_some_and(|s| s.contains(&id)) { continue; }
         if let Some(f) = from {
             let c = per_sender.entry(extract_addresses(&f).into_iter().next().unwrap_or_default()).or_insert(0);
             if *c >= MAX_PER_SENDER { continue; }

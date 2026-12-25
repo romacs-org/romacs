@@ -57,29 +57,9 @@ fn new_manager_is_empty() {
 }
 
 #[test]
-fn new_manager_frame_counter_starts_at_zero() {
-    let mgr = make_manager();
-    assert_eq!(mgr.frame_counter, 0);
-}
-
-#[test]
 fn empty_manager_hit_test_returns_none() {
     let mgr = make_manager();
     assert_eq!(mgr.hit_test(100.0, 100.0), None);
-}
-
-// ===================================================================
-// tick()
-// ===================================================================
-
-#[test]
-fn tick_increments_frame_counter() {
-    let mut mgr = make_manager();
-    assert_eq!(mgr.frame_counter, 0);
-    mgr.tick();
-    assert_eq!(mgr.frame_counter, 1);
-    mgr.tick();
-    assert_eq!(mgr.frame_counter, 2);
 }
 
 // ===================================================================
@@ -103,19 +83,6 @@ fn update_frame_inserts_single_frame() {
 }
 
 #[test]
-fn update_frame_sets_last_updated_to_current_counter() {
-    let mut mgr = make_manager();
-    mgr.tick(); // counter = 1
-    mgr.tick(); // counter = 2
-
-    let buf = make_child_buf(10, 0.0, 0.0, 100.0, 100.0, 0);
-    mgr.update_frame(buf);
-
-    let entry = mgr.frames.get(&10).unwrap();
-    assert_eq!(entry.last_updated, 2);
-}
-
-#[test]
 fn update_frame_replaces_existing_frame() {
     let mut mgr = make_manager();
 
@@ -132,23 +99,6 @@ fn update_frame_replaces_existing_frame() {
     assert_eq!((entry.abs_x, entry.abs_y), (30.0, 40.0));
     assert_eq!((entry.frame.width, entry.frame.height), (200.0, 80.0));
     assert_eq!(entry.frame.frame_placement.z_order(), 2);
-}
-
-#[test]
-fn update_frame_refreshes_liveness_for_identical_frame() {
-    let mut mgr = make_manager();
-    let buf = make_child_buf(42, 30.0, 40.0, 200.0, 80.0, 2);
-
-    mgr.update_frame(buf.clone());
-    mgr.tick();
-
-    mgr.update_frame(buf);
-
-    let entry = mgr.frames.get(&42).unwrap();
-    assert_eq!(
-        entry.last_updated, 1,
-        "the manager may refresh liveness without invalidating the rendered payload"
-    );
 }
 
 #[test]
@@ -698,140 +648,6 @@ fn hit_test_three_overlapping_layers() {
 }
 
 // ===================================================================
-// prune_stale()
-// ===================================================================
-
-#[test]
-fn prune_stale_removes_old_frames() {
-    let mut mgr = make_manager();
-
-    // Frame inserted at counter=0
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-
-    // Advance counter by 5
-    for _ in 0..5 {
-        mgr.tick();
-    }
-
-    // Frame inserted at counter=5
-    mgr.update_frame(make_child_buf(2, 0.0, 0.0, 100.0, 100.0, 1));
-
-    assert_eq!(mgr.frames.len(), 2);
-
-    // Prune frames not updated in last 3 cycles
-    // counter=5, threshold=5-3=2, so frame 1 (updated at 0) is stale
-    mgr.prune_stale(3);
-
-    assert_eq!(mgr.frames.len(), 1);
-    assert!(!mgr.frames.contains_key(&1));
-    assert!(mgr.frames.contains_key(&2));
-}
-
-#[test]
-fn prune_stale_keeps_recently_updated() {
-    let mut mgr = make_manager();
-
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-    mgr.tick(); // counter=1
-
-    // Frame updated at counter=0, max_age=5, threshold=1-5=0 (saturating)
-    // So threshold=0, frame updated at 0 >= 0, keep it
-    mgr.prune_stale(5);
-
-    assert_eq!(mgr.frames.len(), 1);
-}
-
-#[test]
-fn prune_stale_no_frames_is_noop() {
-    let mut mgr = make_manager();
-    mgr.tick();
-    mgr.prune_stale(1);
-    assert!(mgr.is_empty());
-}
-
-#[test]
-fn prune_stale_all_stale_leaves_empty() {
-    let mut mgr = make_manager();
-
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-    mgr.update_frame(make_child_buf(2, 0.0, 0.0, 100.0, 100.0, 1));
-
-    // Advance far past both frames
-    for _ in 0..100 {
-        mgr.tick();
-    }
-
-    mgr.prune_stale(1);
-    assert!(mgr.is_empty());
-    assert!(mgr.sorted_for_rendering().is_empty());
-}
-
-#[test]
-fn prune_stale_updates_render_order() {
-    let mut mgr = make_manager();
-
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 1));
-    mgr.tick(); // counter=1
-    mgr.tick(); // counter=2
-    mgr.tick(); // counter=3
-
-    mgr.update_frame(make_child_buf(2, 0.0, 0.0, 100.0, 100.0, 2));
-
-    // Frame 1 updated at 0, frame 2 updated at 3
-    // Prune with max_age=2: threshold=3-2=1, frame 1 (0 < 1) is stale
-    mgr.prune_stale(2);
-
-    let order = mgr.sorted_for_rendering();
-    assert_eq!(order.len(), 1);
-    assert_eq!(order[0], 2);
-}
-
-#[test]
-fn prune_stale_boundary_exact_threshold() {
-    let mut mgr = make_manager();
-
-    // counter=0, insert frame
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-
-    mgr.tick(); // counter=1
-    mgr.tick(); // counter=2
-
-    // max_age=2, counter=2, threshold=2-2=0
-    // Frame updated at 0 >= 0, so it should be kept (boundary case)
-    mgr.prune_stale(2);
-    assert_eq!(mgr.frames.len(), 1);
-}
-
-#[test]
-fn prune_stale_max_age_zero_removes_all_except_current() {
-    let mut mgr = make_manager();
-
-    // Insert at counter=0
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-
-    // max_age=0, counter=0, threshold=0-0=0
-    // Frame updated at 0 >= 0, keep
-    mgr.prune_stale(0);
-    assert_eq!(mgr.frames.len(), 1);
-
-    // Now tick and prune with 0
-    mgr.tick(); // counter=1
-    // threshold=1-0=1, frame updated at 0 < 1, stale
-    mgr.prune_stale(0);
-    assert!(mgr.is_empty());
-}
-
-#[test]
-fn prune_stale_saturating_sub_prevents_underflow() {
-    let mut mgr = make_manager();
-    // counter=0, max_age=1000 -- saturating_sub yields 0
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-    mgr.prune_stale(1000);
-    // Frame updated at 0 >= 0, so it should be kept
-    assert_eq!(mgr.frames.len(), 1);
-}
-
-// ===================================================================
 // render_order() after insertions and removals
 // ===================================================================
 
@@ -899,36 +715,6 @@ fn is_empty_after_insert_and_remove() {
 
     mgr.remove_frame(1);
     assert!(mgr.is_empty());
-}
-
-// ===================================================================
-// Combined: hit_test after prune_stale
-// ===================================================================
-
-#[test]
-fn hit_test_after_prune_stale() {
-    let mut mgr = make_manager();
-
-    // Insert two non-overlapping frames
-    mgr.update_frame(make_child_buf(1, 0.0, 0.0, 100.0, 100.0, 0));
-
-    // Advance and insert second
-    for _ in 0..10 {
-        mgr.tick();
-    }
-    mgr.update_frame(make_child_buf(2, 200.0, 0.0, 100.0, 100.0, 1));
-
-    // Prune frame 1 (stale)
-    mgr.prune_stale(3);
-    assert_eq!(mgr.frames.len(), 1);
-
-    // Hit test on frame 1's position should miss
-    assert_eq!(mgr.hit_test(50.0, 50.0), None);
-
-    // Hit test on frame 2's position should hit
-    let result = mgr.hit_test(250.0, 50.0);
-    assert!(result.is_some());
-    assert_eq!(result.unwrap().0, 2);
 }
 
 // ===================================================================
