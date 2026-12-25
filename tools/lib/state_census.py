@@ -9,9 +9,7 @@ only read is not state, and crates/romacs-allocator/, the global allocator, is
 left out.
 
 A wide struct is a Rust struct over WIDE_FIELDS fields, those only tests
-compile left out, or a `cl-defstruct` over as many slots, inherited ones left
-out. A Rust struct of at most TABLE_TYPES field types is a table (interned
-symbols, pipelines), not state.
+compile left out, or a `cl-defstruct` over as many slots, inherited ones left out.
 
 tools/lib/smells.py holds both to the merge-base: the statics' number may not
 rise, and a struct that becomes wide, or is and gains a field, is a warning. A
@@ -29,7 +27,6 @@ import rust_functions  # noqa: E402
 import unsafe_census  # noqa: E402
 
 WIDE_FIELDS = 15
-TABLE_TYPES = 2
 ALLOCATOR = 'crates/romacs-allocator/'
 CELLS = re.compile(r'\b(?:Atomic\w+|Mutex|RwLock|Condvar|Cell|RefCell|UnsafeCell|ArcSwap\w*|DashMap)\b')
 STATIC = re.compile(r"(?<!['\w])static\s+(mut\s+)?([A-Za-z_]\w*)\s*:(?!:)")
@@ -96,7 +93,7 @@ def rust_file(path, src, lexed):
         types = field_types(code, m.end())
         if any(CELLS.search(held) for held in types):
             cells.append(m[1])
-        if len(types) > WIDE_FIELDS and len(set(types)) > TABLE_TYPES and undeclared(rust_functions.head(code, m.start()), STRUCT_MARK):
+        if len(types) > WIDE_FIELDS and undeclared(rust_functions.head(code, m.start()), STRUCT_MARK):
             wide.append([m[1], line_of(m.start()) + 1, len(types)])
     return {'statics': statics, 'cells': cells, 'wide': wide}
 

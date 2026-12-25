@@ -194,10 +194,10 @@ class StateTest(RepoTest):
                           'RENAMED (crates/a/src/lib.rs:1), C (crates/b/src/lib.rs:2)')
 
     def test_a_struct_over_the_limit_that_is_new_or_grows_is_a_warning_and_no_failure(self):
-        self.rust(struct('Wide', 20), struct('Near', 15))
+        self.rust(struct('Wide', 20), struct('Near', 15, ('bool',)))
         self.write(OWN_LISP, defstruct('romacs-wide', 20) + defstruct('romacs-near', 15))
         self.commit()
-        self.rust(struct('Wide', 21), struct('Near', 16))
+        self.rust(struct('Wide', 21), struct('Near', 16, ('bool',)))
         self.write(OWN_LISP, defstruct('romacs-wide', 21) + defstruct('romacs-near', 16))
         self.assert_rises(warnings=[f'smells: warning: wide_structs: {line}' for line in (
             'crates/a/src/lib.rs:1: Wide grew to 21 fields from 20',
@@ -205,10 +205,10 @@ class StateTest(RepoTest):
             'crates/a/src/lib.rs:24: Near is new at 16 fields, over 15',
             'lisp/agents/romacs-a.el:25: romacs-near is new at 16 fields, over 15')])
 
-    def test_a_struct_that_shrinks_moves_declares_itself_or_is_a_table_passes(self):
+    def test_a_struct_that_shrinks_moves_or_declares_itself_passes(self):
         self.rust(struct('Wide', 20), struct('Moved', 20))
         self.commit()
-        self.rust(struct('Wide', 19), struct('Table', 40, ('usize', 'Option<usize>')),
+        self.rust(struct('Wide', 19),
                   '// SMELL(wide-struct): one row of the database\n#[derive(Clone)]\npub(crate) ', struct('Row', 30),
                   'struct Near {\n    #[cfg(test)]\n    probe: u8,\n    map: HashMap<u8, (u8, u8)>,\n',
                   struct('X', 14).split('\n', 1)[1])
