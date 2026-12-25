@@ -363,7 +363,7 @@ that many workers run."
   "Start a worker named NAME prepared with REQUIRE's features and their
 warm functions, booted from the live IMAGE of this session when given
 \(`romacs--isolate-handoff'): its isolate; `isolate-process-limit'
-without room for a process of KIND (`romacs--isolate-admit-p').  The world
+without room for a process of KIND (`romacs--isolate-make-room').  The world
 it boots from is (live . GENERATION) for an image, whose refusal forgets
 that image, never the world (`romacs--isolate-forget-world')."
   (romacs--isolate-check-process kind require)
@@ -422,7 +422,7 @@ the pool's bound."
           ((romacs--isolate-zygote-worker key t))
           ((romacs--isolate-zygote-live-p key) 'queued)
           ((and (romacs--isolate-zygotes-p) (null (gethash key romacs--isolate-zygotes))
-                (not (romacs--isolate-admit-p 'start key)))
+                (not (romacs--isolate-make-room 'start key)))
            'queued)
           (t (romacs--isolate-acquire-pooled require (length live))))))
 
@@ -441,7 +441,7 @@ At capacity, replace the oldest idle worker or return `queued'."
            ;; It counts as a process until it is reaped, so without one to
            ;; spare the job waits for its end.
            (when idle (romacs--isolate-end idle))
-           (if (romacs--isolate-admit-p 'start require)
+           (if (romacs--isolate-make-room 'start require)
                (romacs--isolate-pool-create require 'start)
              'queued)))))
 
@@ -471,7 +471,7 @@ zygote forks (Darwin, or `isolate-zygotes' nil): the session's last
 
 (defun romacs--isolate-pool-create (require kind)
   "A worker the pool makes for REQUIRE's features, admitted as KIND
-\(`romacs--isolate-admit-p'): one of the pool's (`pool'), or, for KIND
+\(`romacs--isolate-make-room'): one of the pool's (`pool'), or, for KIND
 `create', a `:fresh' job's, outside its bound (`fresh').  It boots from the
 session's live image where no zygote forks (`romacs--isolate-pool-image'),
 and is prepared with REQUIRE either way, so a world boot loads them."
