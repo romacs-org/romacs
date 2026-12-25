@@ -1255,16 +1255,9 @@ Return nil otherwise."
   "Update the tool bar."
   (when (and (boundp 'tool-bar-mode)
 	     tool-bar-mode)
-    (let* ((args nil)
-	   (func (cond ((fboundp 'tool-bar-update)
-			'tool-bar-update)
-		       ((fboundp 'force-window-update)
-			'force-window-update)
-		       ((fboundp 'redraw-frame)
-			(setq args (list (selected-frame)))
-			'redraw-frame)
-		       (t 'ignore))))
-      (apply func args))))
+    (if (fboundp 'tool-bar-update)
+        (tool-bar-update)
+      (force-window-update))))
 
 ;; Fixme: This has only one use (in gnus-agent), which isn't worthwhile.
 (defmacro gnus-mapcar (function seq1 &rest seqs2_n)

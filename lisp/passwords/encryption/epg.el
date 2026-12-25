@@ -615,13 +615,12 @@ callback data (if any)."
     ;; Set GPG_TTY and TERM for pinentry-curses.  Note that we can't
     ;; use `terminal-name' here to get the real pty name for the child
     ;; process, though /dev/fd/0" is not portable.
-    (unless (memq system-type '(ms-dos windows-nt))
-      (with-temp-buffer
-	(condition-case nil
-	    (when (= (call-process "tty" "/dev/fd/0" t) 0)
-	      (delete-char -1)
-	      (setq terminal-name (buffer-string)))
-	  (file-error))))
+    (with-temp-buffer
+      (condition-case nil
+	  (when (= (call-process "tty" "/dev/fd/0" t) 0)
+	    (delete-char -1)
+	    (setq terminal-name (buffer-string)))
+	(file-error)))
     (when terminal-name
       (setq process-environment
 	    (cons (concat "GPG_TTY=" terminal-name)
@@ -652,8 +651,7 @@ callback data (if any)."
 			  (epg-context-program context)
 			  (mapconcat #'identity args " ")))))
     (with-current-buffer buffer
-      (if (fboundp 'set-buffer-multibyte)
-	  (set-buffer-multibyte nil))
+      (set-buffer-multibyte nil)
       (setq-local epg-last-status nil)
       (setq-local epg-read-point (point-min))
       (setq-local epg-process-filter-running nil)
@@ -732,8 +730,7 @@ callback data (if any)."
 (defun epg-read-output (context)
   "Read the output file CONTEXT and return the content as a string."
   (with-temp-buffer
-    (if (fboundp 'set-buffer-multibyte)
-	(set-buffer-multibyte nil))
+    (set-buffer-multibyte nil)
     (if (file-exists-p (epg-context-output-file context))
 	(let ((coding-system-for-read 'binary))
 	  (insert-file-contents (epg-context-output-file context))

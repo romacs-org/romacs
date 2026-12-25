@@ -319,8 +319,7 @@ or \\[wdired-abort-changes] to abort changes")))
               (wdired--preprocess-files)
               (when wdired-allow-to-change-permissions
                 (wdired--preprocess-perms))
-              (when (fboundp 'make-symbolic-link)
-                (wdired--preprocess-symlinks))))
+              (wdired--preprocess-symlinks)))
           (forward-line))
         (when (eobp)
           (with-silent-modifications
@@ -372,13 +371,6 @@ or \\[wdired-abort-changes] to abort changes")))
           (while (string-match "\\(\\\\\\) " file start)
             (setq file (replace-match rep nil t file 1)
                   start (+ shift (match-end 0))))))
-    (when (eq system-type 'windows-nt)
-      (save-match-data
-	(let ((start 0))
-	  (while (string-match "\\\\" file start)
-	    (aset file (match-beginning 0) ?/)
-	    (setq start (match-end 0))))))
-
     ;; Hence we don't need to worry about converting `\\' back to `\'.
     (setq file (read (concat "\"" file "\""))))
   (and file buffer-file-coding-system
@@ -488,8 +480,7 @@ non-nil means return old filename."
 	some-file-names-unchanged
 	file-old file-new tmp-value)
     (save-excursion
-      (when (and wdired-allow-to-redirect-links
-		 (fboundp 'make-symbolic-link))
+      (when wdired-allow-to-redirect-links
 	(setq tmp-value (wdired-do-symlink-changes))
 	(setq errors (cdr tmp-value))
 	(setq changes (car tmp-value)))

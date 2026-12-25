@@ -674,7 +674,6 @@ When INNER is non-nil, do not try to match as list of containers."
                     ;; be time-consuming on slow connections or even
                     ;; fail completely when ssh connection is closed.
                     (not (file-remote-p associated))
-                    (fboundp 'file-attribute-inode-number)
                     (file-attribute-inode-number
                      (file-attributes associated)))))
        (when inode (plist-put rtn :inode inode))
@@ -697,8 +696,7 @@ When INNER is non-nil, do not try to match as list of containers."
                                 ;; Do not store :inode for remote files - it may
                                 ;; be time-consuming on slow connections or even
                                 ;; fail completely when ssh connection is closed.
-                                (not (file-remote-p file))
-                                (fboundp 'file-attribute-inode-number))
+                                (not (file-remote-p file)))
                        (file-attribute-inode-number
                         (file-attributes file))))
          (setq hash

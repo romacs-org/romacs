@@ -670,20 +670,8 @@ DIR is assumed to be a directory, verified by the caller."
 	  (setq b (get-buffer-create " *du-tmp*"))
           (set-buffer b)
           (erase-buffer)
-          (if (and (memq system-type '(windows-nt ms-dos))
-                   (fboundp 'w32-shell-dos-semantics)
-                   (w32-shell-dos-semantics))
-              (progn
-                ;; With Windows shells, 'cd' does not change the drive,
-                ;; and ';' is not reliable for running multiple
-                ;; commands, so use alternatives.  We quote the
-                ;; directory because otherwise pushd will barf on a
-                ;; directory with forward slashes.  Note that * will not
-                ;; skip dotfiles with Windows shells, unlike on Unix.
-                (insert "pushd \"" d "\" && du -sk * \n")
-                (message "Running `pushd \"%s\" && du -sk *'..." d))
-            (insert "cd " d ";du -sk * \n")
-            (message "Running `cd %s;du -sk *'..." d))
+          (insert "cd " d ";du -sk * \n")
+          (message "Running `cd %s;du -sk *'..." d)
           (call-process-region (point-min) (point-max) shell-file-name t
 			       (current-buffer) nil)
           (goto-char (point-min))

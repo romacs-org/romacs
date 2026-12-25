@@ -335,11 +335,9 @@ SWITCHES and TIME-INDEX give the full switch list and time data."
 		    (if (numberp (file-attribute-user-id file-attr))
 			(int-to-string (file-attribute-user-id file-attr))
 		      (file-attribute-user-id file-attr))
-		    (if (eq system-type 'ms-dos)
-			"root"		; everything is root on MSDOS.
-		      (if (numberp (file-attribute-group-id file-attr))
-			  (int-to-string (file-attribute-group-id file-attr))
-			(file-attribute-group-id file-attr)))
+		    (if (numberp (file-attribute-group-id file-attr))
+			(int-to-string (file-attribute-group-id file-attr))
+		      (file-attribute-group-id file-attr))
 		    (file-attribute-size file-attr))
 	    (find-lisp-format-time file-attr switches now)
 	    " "

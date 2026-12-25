@@ -4705,10 +4705,7 @@ instead of emitting a warning."
     ;; Check for each condition and set MSG.
     (catch 'term
       (when (not (treesit-available-p))
-        (setq msg (if (fboundp 'treesit-node-p)
-                      ;; Windows loads tree-sitter dynamically.
-                      "tree-sitter library is not available or failed to load"
-                    "Romacs is not compiled with tree-sitter library"))
+        (setq msg "tree-sitter library is not available or failed to load")
         (throw 'term nil))
       (when (> (position-bytes (max (point-min) (1- (point-max))))
                treesit-max-buffer-size)
@@ -5793,17 +5790,11 @@ If anything goes wrong, this function signals an `treesit-error'."
       (apply #'treesit--call-process-signal
              (if (file-exists-p "scanner.cc") c++ cc)
              nil t nil
-             (if (eq system-type 'cygwin)
-                 `("-shared" "-Wl,-dynamicbase"
-                   ,@(directory-files
-                      default-directory nil
-                      (rx bos (+ anychar) ".o" eos))
-                   "-o" ,lib-name)
-               `("-fPIC" "-shared"
-                 ,@(directory-files
-                    default-directory nil
-                    (rx bos (+ anychar) ".o" eos))
-                 "-o" ,lib-name)))
+             `("-fPIC" "-shared"
+               ,@(directory-files
+                  default-directory nil
+                  (rx bos (+ anychar) ".o" eos))
+               "-o" ,lib-name))
       ;; Copy out.
       (unless (file-exists-p out-dir)
         (make-directory out-dir t))

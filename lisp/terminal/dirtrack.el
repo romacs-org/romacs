@@ -29,11 +29,8 @@
 ;; Emacs shell-mode.  However, this package makes one strong
 ;; assumption: that you can customize your shell's prompt to contain
 ;; the current working directory.  Most shells do support this,
-;; including almost every type of Bourne and C shell on Unix, the
-;; native shells on Windows 9X (COMMAND.COM) and modern MS-Windows
-;; systems (cmd.exe), and most 3rd party MS-Windows shells.  If you
-;; cannot do this, or do not wish to, this package will be useless to
-;; you.
+;; including almost every type of Bourne and C shell.  If you cannot do
+;; this, or do not wish to, this package will be useless to you.
 ;;
 ;; Installation:
 ;;
@@ -64,10 +61,7 @@
 ;;
 ;; Examples:
 ;;
-;; 1) On MS-Windows, my prompt is set to emacs$S$P$G.
-;; 'dirtrack-list' is set to (list "^emacs \\([a-zA-Z]:.*\\)>" 1)
-;;
-;; 2) On Solaris running bash, my prompt is set like this:
+;; 1) On Solaris running bash, my prompt is set like this:
 ;;    PS1="\w\012emacs@\h(\!) [\t]% "
 ;;    'dirtrack-list' is set to (list "^\\([/~].*\\)\nemacs@[^%]+% *" 1 t)
 ;;
@@ -137,16 +131,11 @@ Second is a number, the regexp group to match."
   "Buffer in which to write directory tracking debug information."
   :type  'string)
 
-(defcustom dirtrack-directory-function
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      'dirtrack-windows-directory-function
-    'file-name-as-directory)
+(defcustom dirtrack-directory-function 'file-name-as-directory
   "Function to apply to the prompt directory for comparison purposes."
   :type  'function)
 
-(defcustom dirtrack-canonicalize-function
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      'downcase 'identity)
+(defcustom dirtrack-canonicalize-function 'identity
   "Function to apply to the default directory for comparison purposes."
   :type  'function)
 
@@ -159,18 +148,6 @@ Second is a number, the regexp group to match."
 ;; Functions
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-
-(defun dirtrack-windows-directory-function (dir)
-  "Return a canonical directory for comparison purposes.
-Such a directory is all lowercase, has forward-slashes as delimiters,
-and ends with a forward slash."
-  (file-name-as-directory (downcase (subst-char-in-string ?\\ ?/ dir))))
-
-(defun dirtrack-cygwin-directory-function (dir)
-  "Return a canonical directory taken from a Cygwin path for comparison purposes."
-  (if (string-match "/cygdrive/\\([A-Z]\\)\\(.*\\)" dir)
-      (concat (match-string 1 dir) ":" (match-string 2 dir))
-    dir))
 
 
 ;;;###autoload

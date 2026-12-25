@@ -2728,17 +2728,14 @@ of `exec-path'."
   (let ((new-path (copy-sequence
                    (if (file-remote-p default-directory)
                        python-shell-remote-exec-path
-                     exec-path)))
-
-        ;; Windows and POSIX systems use different venv directory structures
-        (virtualenv-bin-dir (if (eq system-type 'windows-nt) "Scripts" "bin")))
+                     exec-path))))
     (python-shell--add-to-path-with-priority
      new-path python-shell-exec-path)
     (if (not python-shell-virtualenv-root)
         new-path
       (python-shell--add-to-path-with-priority
        new-path
-       (list (expand-file-name virtualenv-bin-dir python-shell-virtualenv-root)))
+       (list (expand-file-name "bin" python-shell-virtualenv-root)))
       new-path)))
 
 (defun python-shell-tramp-refresh-remote-path (vec paths)
@@ -2859,15 +2856,8 @@ Do not set this variable directly, instead use
 `python-shell-prompt-set-calculated-regexps'.")
 
 (defalias 'python--parse-json-array
-  (if (fboundp 'json-parse-string)
-      (lambda (string)
-        (json-parse-string string :array-type 'list))
-    (require 'json)
-    (defvar json-array-type)
-    (declare-function json-read-from-string "json" (string))
-    (lambda (string)
-      (let ((json-array-type 'list))
-        (json-read-from-string string))))
+  (lambda (string)
+    (json-parse-string string :array-type 'list))
   "Parse the JSON array in STRING into a Lisp list.")
 
 (defun python-shell-prompt-detect ()
@@ -3702,15 +3692,10 @@ there for compatibility with CEDET.")
     temp-file-name))
 
 (defalias 'python-shell--encode-string
-  (let ((fun (if (and (fboundp 'json-serialize)
-                      (>= emacs-major-version 28))
-                 'json-serialize
-               (require 'json)
-               'json-encode-string)))
-    (lambda (text)
-      (if (stringp text)
-          (funcall fun text)
-        (signal 'wrong-type-argument (list 'stringp text)))))
+  (lambda (text)
+    (if (stringp text)
+        (json-serialize text)
+      (signal 'wrong-type-argument (list 'stringp text))))
   "Encode TEXT as a valid Python string.")
 
 (defun python-shell--convert-file-name-to-send (process file-name)
@@ -4279,10 +4264,8 @@ def __PYTHON_EL_wrap_completer():
   "Completion string code must work for (i)pdb.")
 
 (defcustom python-shell-completion-native-disabled-interpreters
-  ;; PyPy's readline cannot handle some escape sequences yet.  Native
-  ;; completion doesn't work on w32 (Bug#28580).
-  (if (eq system-type 'windows-nt) '("")
-    '("pypy"))
+  ;; PyPy's readline cannot handle some escape sequences yet.
+  '("pypy")
   "List of disabled interpreters.
 When a match is found, native completion is disabled."
   :version "28.1"
@@ -5279,8 +5262,7 @@ The skeleton will be bound to python-skeleton-NAME."
   (declare (indent 2))
   (let* ((name (symbol-name name))
          (function-name (intern (concat "python-skeleton--" name)))
-         (msg (funcall (if (fboundp 'format-message) #'format-message #'format)
-                       "Add `%s' clause? " name)))
+         (msg (format-message "Add `%s' clause? " name)))
     (when (not skel)
       (setq skel
             `(< ,(format "%s:" name) \n \n
@@ -5588,12 +5570,7 @@ Interactively, prompt for symbol."
    (let ((symbol (python-eldoc--get-symbol-at-point))
          (enable-recursive-minibuffers t))
      (list (read-string
-            ;; `format-prompt' is new in Emacs 28.1.
-            (if (fboundp 'format-prompt)
-                (format-prompt "Describe symbol" symbol)
-              (if symbol
-                  (format "Describe symbol (default %s): " symbol)
-                "Describe symbol: "))
+            (format-prompt "Describe symbol" symbol)
             nil nil symbol))))
   (message (python-eldoc--get-doc-at-point symbol)))
 
@@ -7098,30 +7075,15 @@ implementations: `python-mode' and `python-ts-mode'."
                       #'python-eldoc-function))))
   (eldoc-add-command-completions "python-indent-dedent-line-backspace")
 
-  (if (< emacs-major-version 31)
-      (dolist (mode '(python-mode python-ts-mode))
-        (add-to-list
-         'hs-special-modes-alist
-         `(,mode
-           ,python-nav-beginning-of-block-regexp
-           ;; Use the empty string as end regexp so it doesn't default to
-           ;; "\\s)".  This way parens at end of defun are properly hidden.
-           ""
-           "#"
-           python-hideshow-forward-sexp-function
-           nil
-           python-nav-beginning-of-block
-           python-hideshow-find-next-block
-           python-info-looking-at-beginning-of-block)))
-    (setq-local hs-block-start-regexp python-nav-beginning-of-block-regexp)
-    ;; Use the empty string as end regexp so it doesn't default to
-    ;; "\\s)".  This way parens at end of defun are properly hidden.
-    (setq-local hs-block-end-regexp "")
-    (setq-local hs-c-start-regexp "#")
-    (setq-local hs-forward-sexp-function #'python-hideshow-forward-sexp-function)
-    (setq-local hs-find-block-beginning-function #'python-nav-beginning-of-block)
-    (setq-local hs-find-next-block-function #'python-hideshow-find-next-block)
-    (setq-local hs-looking-at-block-start-predicate #'python-info-looking-at-beginning-of-block))
+  (setq-local hs-block-start-regexp python-nav-beginning-of-block-regexp)
+  ;; Use the empty string as end regexp so it doesn't default to
+  ;; "\\s)".  This way parens at end of defun are properly hidden.
+  (setq-local hs-block-end-regexp "")
+  (setq-local hs-c-start-regexp "#")
+  (setq-local hs-forward-sexp-function #'python-hideshow-forward-sexp-function)
+  (setq-local hs-find-block-beginning-function #'python-nav-beginning-of-block)
+  (setq-local hs-find-next-block-function #'python-hideshow-find-next-block)
+  (setq-local hs-looking-at-block-start-predicate #'python-info-looking-at-beginning-of-block)
 
   (setq-local outline-regexp (python-rx (* space) block-start))
   (setq-local outline-level
@@ -7176,9 +7138,8 @@ implementations: `python-mode' and `python-ts-mode'."
                 treesit-sexp-thing 'sexp
                 treesit-sexp-thing-down-list 'list)
 
-    (when (>= emacs-major-version 31)
-      (setq-local hs-treesit-things '(or defun sexp))
-      (setq-local hs-adjust-block-end-function #'python-ts-hs-adjust-block-end-fn))
+    (setq-local hs-treesit-things '(or defun sexp))
+    (setq-local hs-adjust-block-end-function #'python-ts-hs-adjust-block-end-fn)
 
     (setq-local syntax-propertize-function #'python--treesit-syntax-propertize)
 
@@ -7191,8 +7152,7 @@ implementations: `python-mode' and `python-ts-mode'."
       (add-to-list 'auto-mode-alist (cons python--auto-mode-alist-regexp 'python-ts-mode))
       (add-to-list 'interpreter-mode-alist '("python[0-9.]*" . python-ts-mode)))))
 
-(when (fboundp 'derived-mode-add-parents) ; Emacs 30.1
-  (derived-mode-add-parents 'python-ts-mode '(python-mode)))
+(derived-mode-add-parents 'python-ts-mode '(python-mode))
 
 ;; Romacs deleted the regex Python mode: its name is this mode's.
 ;;;###autoload

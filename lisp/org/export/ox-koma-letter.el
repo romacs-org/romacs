@@ -914,9 +914,7 @@ non-nil."
   (let (org-koma-letter-special-contents)
     (org-export-to-buffer 'koma-letter "*Org KOMA-LETTER Export*"
       async subtreep visible-only body-only ext-plist
-      (if (fboundp 'major-mode-remap)
-          (major-mode-remap 'latex-mode)
-        #'LaTeX-mode))))
+      (major-mode-remap 'latex-mode))))
 
 ;;;###autoload
 (defun org-koma-letter-export-to-latex

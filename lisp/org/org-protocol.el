@@ -369,8 +369,7 @@ returned list."
 	  ret)
       l)))
 
-(define-obsolete-function-alias 'org-protocol-flatten
-  (if (fboundp 'flatten-tree) 'flatten-tree 'org--flatten-tree)
+(define-obsolete-function-alias 'org-protocol-flatten 'flatten-tree
   "9.7"
   "Transform LIST into a flat list.
 

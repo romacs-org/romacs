@@ -358,29 +358,19 @@ t means show those messages."
 
 ;;; Utilities
 ;;
-(defconst recentf-case-fold-search
-  (memq system-type '(windows-nt cygwin))
-  "Non-nil if recentf searches and matches should ignore case.")
 
 (defun recentf-string-equal (s1 s2)
-  "Return non-nil if strings S1 and S2 have identical contents.
-Ignore case if `recentf-case-fold-search' is non-nil."
-  (if recentf-case-fold-search
-      (string-equal (downcase s1) (downcase s2))
-    (string-equal s1 s2)))
+  "Return non-nil if strings S1 and S2 have identical contents."
+  (string-equal s1 s2))
 
 (defun recentf-string-lessp (s1 s2)
-  "Return non-nil if string S1 is less than S2 in lexicographic order.
-Ignore case if `recentf-case-fold-search' is non-nil."
-  (if recentf-case-fold-search
-      (string-lessp (downcase s1) (downcase s2))
-    (string-lessp s1 s2)))
+  "Return non-nil if string S1 is less than S2 in lexicographic order."
+  (string-lessp s1 s2))
 
 (defun recentf-string-member (elt list)
   "Return non-nil if ELT is an element of LIST.
 The value is actually the tail of LIST whose car is ELT.
-ELT must be a string and LIST a list of strings.
-Ignore case if `recentf-case-fold-search' is non-nil."
+ELT must be a string and LIST a list of strings."
   (while (and list (not (recentf-string-equal elt (car list))))
     (setq list (cdr list)))
   list)
@@ -429,9 +419,7 @@ See also the option `recentf-auto-cleanup'.")
 ;;
 (defun recentf-push (filename)
   "Push FILENAME into the recent list, if it isn't there yet.
-If it is there yet, move it at the beginning of the list.
-If `recentf-case-fold-search' is non-nil, ignore case when comparing
-filenames."
+If it is there yet, move it at the beginning of the list."
   (let ((m (recentf-string-member filename recentf-list)))
     (and m (setq recentf-list (delq (car m) recentf-list)))
     (push filename recentf-list)))
@@ -460,7 +448,7 @@ NAME is first passed to the function `expand-file-name', then to
 (defun recentf-include-p (filename)
   "Return non-nil if FILENAME should be included in the recent list.
 That is, if it doesn't match any of the `recentf-exclude' checks."
-  (let ((case-fold-search recentf-case-fold-search)
+  (let ((case-fold-search nil)
         (checks recentf-exclude)
         (keepit t))
     (while (and checks keepit)
@@ -478,7 +466,7 @@ That is, if it doesn't match any of the `recentf-exclude' checks."
 (defun recentf-keep-p (filename)
   "Return non-nil if FILENAME should be kept in the recent list.
 That is, if it matches any of the `recentf-keep' checks."
-  (let* ((case-fold-search recentf-case-fold-search)
+  (let* ((case-fold-search nil)
          (checks recentf-keep)
          (keepit (null checks)))
     (while (and checks (not keepit))
@@ -636,7 +624,7 @@ It takes care of sub-menu elements in L and recursively apply FILTER
 to them.  It is guaranteed that FILTER receives only a list of single
 menu-elements (no sub-menu)."
   (if (and l (functionp filter))
-      (let ((case-fold-search recentf-case-fold-search)
+      (let ((case-fold-search nil)
             elts others)
         ;; split L into two sub-lists, one of sub-menus elements and
         ;; another of single menu elements.
@@ -981,7 +969,7 @@ Arrange them in sub-menus following rules in `recentf-arrange-rules'."
 (defun recentf-build-mode-rules ()
   "Convert `auto-mode-alist' to menu filter rules.
 Rules obey `recentf-arrange-rules' format."
-  (let ((case-fold-search recentf-case-fold-search)
+  (let ((case-fold-search nil)
         regexp rule-name rule rules)
     (dolist (mode auto-mode-alist)
       (setq regexp (car mode)
@@ -1466,16 +1454,15 @@ That is, remove duplicates, non-kept, and excluded files."
 	(ht (make-hash-table
 	     :size recentf-max-saved-items
 	     :test 'equal))
-	newlist key)
+	newlist)
     (dolist (f recentf-list)
-      (setq f (recentf-expand-file-name f)
-	    key (if recentf-case-fold-search (downcase f) f))
+      (setq f (recentf-expand-file-name f))
       (if (and (recentf-include-p f)
                (recentf-keep-p f)
-               (not (gethash key ht)))
+               (not (gethash f ht)))
 	  (progn
 	    (push f newlist)
-	    (puthash key t ht))
+	    (puthash f t ht))
         (setq n (1+ n))
         (message "File %s removed from the recentf list" f)))
     (message "Cleaning up the recentf list...done (%d removed)" n)

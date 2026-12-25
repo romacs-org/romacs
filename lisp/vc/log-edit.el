@@ -1248,7 +1248,7 @@ for more details."
 Return non-nil if it is."
   ;; Code adapted from add-change-log-entry.
   (let ((name (or (and (boundp 'add-log-full-name) add-log-full-name)
-		  (and (fboundp 'user-full-name) (user-full-name))
+		  (user-full-name)
 		  (and (boundp 'user-full-name) user-full-name)))
         (mail (or (and (boundp 'add-log-mailing-address) add-log-mailing-address)
 		  ;;(and (fboundp 'user-mail-address) (user-mail-address))

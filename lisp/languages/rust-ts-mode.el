@@ -480,8 +480,7 @@ delimiters < and >'s."
 (defun rust-ts-mode--prettify-symbols-compose-p (start end match)
   "Return non-nil if the symbol MATCH should be composed.
 See `prettify-symbols-compose-predicate'."
-  (and (fboundp 'prettify-symbols-default-compose-p)
-       (prettify-symbols-default-compose-p start end match)
+  (and (prettify-symbols-default-compose-p start end match)
        ;; Make sure || is not a closure with 0 arguments and && is not
        ;; a double reference.
        (pcase match
