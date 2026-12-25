@@ -155,7 +155,7 @@ A buffer without `vc-ops-refresh-function' is left alone."
 
 ;;;; Running
 
-(defun vc-ops--output (root doing text)
+(defun vc-ops-show-output (root doing text)
   "Show TEXT, the output of DOING in ROOT that failed, in a buffer of its own."
   (with-current-buffer (get-buffer-create (format "*vc-ops: %s*" (abbreviate-file-name (directory-file-name root))))
     (let ((inhibit-read-only t))
@@ -178,7 +178,7 @@ DONE, or why not (in a buffer of its own when LONG), and refreshes."
         (remhash key vc-ops--stops)
         (cond ((eq error 'cancel) (message "Left alone"))
               ((and error long) (message "Not %s: its output says why" done)
-                    (vc-ops--output root doing error))
+                    (vc-ops-show-output root doing error))
               (error (message "Not %s: %s" done error))
               (t (message "%s%s" (upcase (substring done 0 1)) (substring done 1))))
         (unless (eq error 'cancel) (vc-ops--changed key))))))

@@ -6,8 +6,7 @@
 ;;; Commentary:
 ;; What every `gnosis_*' MCP tool shares: reading JSON arguments into
 ;; Lisp values, serialising results, and registering one
-;; action-dispatched tool with a closed schema.  romacs-agent-gnosis.el
-;; and romacs-agent-gnosis-library.el both build on it.
+;; action-dispatched tool with a closed schema.
 
 ;;; Code:
 (require 'cl-lib)

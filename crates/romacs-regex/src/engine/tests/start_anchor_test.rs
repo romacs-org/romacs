@@ -7,7 +7,7 @@ use crate::standard::Standard;
 use crate::test_utils::{attempts, every_start, re_search};
 
 fn anchor_of(pattern: &str) -> StartAnchor {
-    regex_compile(pattern, false, false).expect("pattern compiles").program.anchor
+    regex_compile(pattern, false).expect("pattern compiles").program.anchor
 }
 
 #[test]
@@ -49,14 +49,14 @@ fn an_anchored_search_tries_line_starts_only() {
     let size = text.len().cast_signed();
     let line_starts = 1 + memchr::memchr_iter(b'\n', text).count() as u64;
     for pattern in ["^zzz", "\\(?:^ +\\*\\|^-\\) \\(q+\\)", "\\(^zzz\\|^yyy\\)"] {
-        let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+        let compiled = regex_compile(pattern, false).expect("pattern compiles");
         for (start, range) in [(0, size), (text.len(), -size)] {
             let (found, tried) = attempts(|| re_search(&compiled, text, start, range, &Standard, 0));
             assert_eq!(found, None);
             assert_eq!(tried, line_starts, "{pattern:?} from {start}");
         }
     }
-    let compiled = regex_compile("\\`zzz", false, false).expect("pattern compiles");
+    let compiled = regex_compile("\\`zzz", false).expect("pattern compiles");
     for (start, range, tries) in [(0, size, 1), (1, size - 1, 0), (text.len(), -size, 1), (text.len(), 1 - size, 0)] {
         let (_, tried) = attempts(|| re_search(&compiled, text, start, range, &Standard, 0));
         assert_eq!(tried, tries, "from {start} over {range}");
@@ -98,7 +98,7 @@ fn alternation_anchor_fuzz_agrees_with_the_exhaustive_oracle() {
         for _ in 0..rng.below(3) {
             pattern.push_str(atoms[rng.below(atoms.len())]);
         }
-        let Ok(compiled) = regex_compile(&pattern, false, false) else {
+        let Ok(compiled) = regex_compile(&pattern, false) else {
             continue;
         };
         if compiled.program.anchor != StartAnchor::None {

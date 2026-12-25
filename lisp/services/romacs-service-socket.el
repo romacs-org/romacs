@@ -12,6 +12,7 @@
 
 (require 'subr-x)
 (require 'romacs-service-core)
+(require 'xdg)
 
 (defcustom romacs-service-socket-directory nil
   "Override directory for private Romacs service sockets, or nil for default.
@@ -25,7 +26,7 @@ When nil, defaults to `$XDG_RUNTIME_DIR/romacs/services' (falling back to
   (if (and (stringp romacs-service-socket-directory)
            (not (string-empty-p romacs-service-socket-directory)))
       (expand-file-name romacs-service-socket-directory)
-    (romacs-service-core-socket-dir (getenv "XDG_RUNTIME_DIR") (user-uid))))
+    (romacs-service-core-socket-dir (xdg-runtime-dir) (user-uid))))
 
 (defun romacs-service--mkdir-0700 (path parents)
   "Create directory PATH (with PARENTS if non-nil) under a 0700 umask."
@@ -86,7 +87,7 @@ owned by `user-uid'; then give it mode 0700 and check that it took."
         (dolist (part (romacs-service--missing-ancestors dir))
           (romacs-service-ensure-private-dir part))
         (romacs-service-ensure-private-dir dir))
-    (let ((ancestors (romacs-service-core-private-ancestors (getenv "XDG_RUNTIME_DIR") (user-uid))))
+    (let ((ancestors (romacs-service-core-private-ancestors (xdg-runtime-dir) (user-uid))))
       (dolist (dir ancestors)
         (romacs-service-ensure-private-dir dir))
       (car (last ancestors)))))

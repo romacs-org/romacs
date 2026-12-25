@@ -10,6 +10,7 @@ do that job, wherever the code first came from.
 | Find text or complete a name | [search](search/) and [completion](completion/) |
 | Bind a key or use modal editing | [keys](keys/) and [evil](evil/) |
 | Draw a window, menu or theme | [ui](ui/) |
+| Find something to read or watch | [library](library/) |
 | Write notes or read documents | [org](org/), [text](text/) and [documents](documents/) |
 | Work with dates or numbers | [calendar](calendar/) and [calculator](calculator/) |
 | Edit code or parse a language | [languages](languages/) and [tree-sitter](languages/treesit/) |

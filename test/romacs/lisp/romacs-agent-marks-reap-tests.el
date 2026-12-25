@@ -125,6 +125,12 @@ socket, as a supervisor's does."
   (equal (ignore-errors (with-temp-buffer (insert-file-contents (expand-file-name "stopped" dir)) (buffer-string)))
          "reaped"))
 
+(defun romacs-agent-marks-reap-tests--socket (id)
+  "A supervisor's socket for session ID; its process, answering there."
+  (let ((socket (romacs-agent--host-socket id)))
+    (make-directory (file-name-directory socket) t)
+    (make-network-process :name "romacs-reap-socket" :family 'local :service socket :server t :noquery t)))
+
 ;;; Self-healing marks
 
 (ert-deftest romacs-agent-marks-reap-orphan-marks-pruned-at-start ()
@@ -547,6 +553,31 @@ those with a message kept waiting, \"kept\"."
       (should (equal systemctl '(("--user" "stop" "romacs-agent-test-b"))))
       (should (romacs-agent-marks-reap-tests--reaped-p dir))
       (should-not loaded))))
+
+(ert-deftest romacs-agent-marks-reap-a-start-clears-dead-sockets ()
+  ;; Supervisors killed before they removed their sockets: a start has them
+  ;; removed and lets their sessions go, loading none.  One that answers is
+  ;; kept and watched.
+  (romacs-agent-marks-reap-tests--with
+    (let* ((a romacs-agent-marks-reap-tests--a) (b romacs-agent-marks-reap-tests--b)
+           (c romacs-agent-marks-reap-tests--c) (end (+ (float-time) 20))
+           (dirs (list (romacs-agent-marks-reap-tests--dir a)
+                       (romacs-agent-marks-reap-tests--dir b :settled romacs-agent--inactive-settlement)
+                       (romacs-agent-marks-reap-tests--dir c))))
+      (dolist (id (list a b)) (delete-process (romacs-agent-marks-reap-tests--socket id)))
+      (push (romacs-agent-marks-reap-tests--socket c) children)
+      (should-not (romacs-agent--to-load dirs))
+      (cl-letf (((symbol-function 'romacs-agent--endpoint) #'ignore) (romacs-agent-restored-hook nil))
+        (romacs-agent--restore-tail))
+      (while (and (cl-some (lambda (id) (file-exists-p (romacs-agent--host-socket id))) (list a b)) (< (float-time) end))
+        (sleep-for 0.05))
+      (should (equal (mapcar (lambda (id) (file-exists-p (romacs-agent--host-socket id))) (list a b c)) '(nil nil t)))
+      (romacs-agent--quiet-tick)
+      (should-not loaded)
+      (should (equal (hash-table-keys romacs-agent--quiet) (list c)))
+      (romacs-agent-tools--reap-sweep)
+      (should (zerop (hash-table-count romacs-agent--settled-live)))
+      (should-not systemctl))))
 
 (ert-deftest romacs-agent-marks-reap-a-detached-host-only-when-it-is-its-own ()
   ;; With no unit, only a pid whose command names the session's socket is

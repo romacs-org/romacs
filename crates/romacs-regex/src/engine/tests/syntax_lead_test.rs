@@ -9,7 +9,7 @@ use crate::test_utils::{attempts, every_start, find_within, re_match, re_search}
 use crate::syntax_class::SyntaxClass;
 
 fn lead_of(pattern: &str, fold: bool) -> Option<(Vec<u8>, u16)> {
-    let compiled = regex_compile(pattern, false, fold).expect("pattern compiles");
+    let compiled = regex_compile(pattern, fold).expect("pattern compiles");
     compiled.program.lead.map(|lead| ((0..128u8).filter(|&byte| lead.bytes >> byte & 1 != 0).collect(), lead.classes))
 }
 
@@ -79,7 +79,7 @@ fn a_syntax_led_search_tries_its_classes_only() {
     let text = "a comment of words, (some) punctuation; and no fence at all\n".repeat(100);
     let text = text.as_bytes();
     let size = text.len().cast_signed();
-    let compiled = regex_compile("\\s|", false, false).unwrap();
+    let compiled = regex_compile("\\s|", false).unwrap();
     let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &Standard, 0));
     assert!(found.is_none());
     assert!(tried <= 1, "{tried} starts tried with no candidate");
@@ -122,7 +122,7 @@ fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
             pattern.push_str(leads[next(leads.len())]);
         }
         let pattern = format!("\\(?:{pattern}\\){}", rests[next(rests.len())]);
-        let Ok(compiled) = regex_compile(&pattern, false, false) else { continue };
+        let Ok(compiled) = regex_compile(&pattern, false) else { continue };
         if compiled.program.lead.is_some() {
             scanned += 1;
         }
@@ -161,7 +161,7 @@ fn a_folded_class_holds_both_cases_of_a_letter() {
     }
     for (changed, text, own) in [('a', "A", false), ('a', "a", true), ('A', "a", false), ('A', "A", true)] {
         for (source, matches) in [("[[:space:]]", true), ("[^[:space:]]", false), (r"\s-", own), (r"\S-", !own), (r"\s-\|[[:space:]]", true)] {
-            let pattern = regex_compile(source, false, true).expect("compiles");
+            let pattern = regex_compile(source, true).expect("compiles");
             let syntax = One(changed);
             let found = [
                 re_search(&pattern, text.as_bytes(), 0, 1, &syntax, 0).is_some(),

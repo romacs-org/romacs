@@ -176,7 +176,7 @@
   (require 'gnosis-agent-romacs)
   (let* ((notes (make-temp-file "gnosis-notes-dir-" t))
          (sub (expand-file-name "cardio" notes))
-         (lib (make-temp-file "gnosis-library-dir-" t))
+         (lib (make-temp-file "gnosis-documents-dir-" t))
          (pdf (expand-file-name "atlas.pdf" lib))
          (gnosis-nodes-dir notes)
          (gnosis-agent-romacs-provider "claude")

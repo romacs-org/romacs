@@ -25,6 +25,7 @@ pub(crate) mod stream;
 mod adjust;
 mod dispatch;
 mod idle;
+mod idle_round;
 mod keyremap;
 pub(super) mod keyseq;
 mod read_char;
@@ -35,14 +36,25 @@ mod reader_tests;
 
 pub(crate) use keyseq::latin::event as latin_key;
 pub(crate) use keyseq::{read_key_sequence, read_key_sequence_vs};
-pub(crate) use idle::{idle_round, process_idle};
+pub(crate) use idle::process_idle;
+pub(crate) use idle_round::idle_round;
 pub(crate) use dispatch::native as native_command;
-pub use idle::IdleRound;
+pub use idle_round::IdleRound;
 pub(crate) use read_char::read_filtered_event;
 pub(crate) use step::{command_loop_read, command_loop_step, command_turn, finish, reset};
 pub(crate) use turn::{call_quittable, command_loop_prologue, command_loop_recover, enter_quittable_call};
 pub(crate) use stream::{MAIN, Reads, Store, StreamId, Streams};
 use stream::Act;
+
+/// Refuse a public read of input while `inhibit-interaction` is set
+/// (minibuf.c `barf_if_interaction_inhibited`), before it touches any
+/// reader state.
+fn check_interaction(vm: &mut Vm) -> Done<()> {
+    if var(vm, Known::InhibitInteraction) == Value::NIL { return Ok(()); }
+    let condition = vm.known_symbol(Known::InhibitedInteraction);
+    signal(vm, crate::prim::Fault::Signal(condition, Value::NIL));
+    Err(())
+}
 
 impl Vm {
     /// The in-flight command variables parked with its keys.

@@ -5,6 +5,7 @@
 
 mod ast;
 mod fontify;
+mod headline;
 mod objects;
 mod parse;
 mod presentation;
@@ -37,7 +38,9 @@ pub(super) struct OrgPrimConfig {
     pub(super) archive_tag: String,
     pub(super) footnote_section: Option<String>,
     pub(super) headline_deferred: Value,
-    /// Leave deferred what the Lisp parser does.
+    /// What the properties read from a headline's line hold until Lisp reads them.
+    pub(super) title_deferred: Value,
+    /// Leave deferred whatever the Lisp parser does.
     pub(super) keep_deferred: bool,
     pub(super) data_deferred: Value,
     pub(super) link_abbrevs: Vec<(String, String)>,
@@ -208,6 +211,7 @@ impl Leaf<'_> {
             archive_tag: "ARCHIVE".to_owned(),
             footnote_section: Some("Footnotes".to_owned()),
             headline_deferred: Value::NIL,
+            title_deferred: Value::NIL,
             keep_deferred: false,
             data_deferred: Value::NIL,
             link_abbrevs: Vec::new(),
@@ -243,7 +247,8 @@ impl Leaf<'_> {
         if let Some(&v) = slots.get(8) { out.headline_deferred = v; }
         if let Some(&v) = slots.get(9) && v != Value::NIL { out.link_abbrevs = self.org_string_alist(v)?; }
         if let Some(&v) = slots.get(10) { out.data_deferred = v; }
-        if let Some(&v) = slots.get(11) { out.keep_deferred = v != Value::NIL; }
+        if let Some(&v) = slots.get(11) { out.title_deferred = v; }
+        if let Some(&v) = slots.get(12) { out.keep_deferred = v != Value::NIL; }
         Ok(())
     }
 

@@ -121,6 +121,8 @@ impl CommandLoop<'_> {
     fn idle(&mut self, vm: &mut Vm, retired: bool) -> Result<Option<exit::Exit>, String> {
         let host = self.session.host;
         let sender = self.session.sender;
+        // It came during the redisplay: the loop's top runs it.
+        if vm.debug_event_waiting() { return Ok(None); }
         // read_char: with no key to read, idle and run ripe timers;
         // after any ran, check again before blocking, redisplaying
         // if it left the frame stale (trigger.rs).
@@ -128,12 +130,20 @@ impl CommandLoop<'_> {
         // prompt) as a command may, so it gets the same handoff.
         let auto_save = retired || self.view.presentation.in_flight().is_none()
             || self.view.presentation.stalled(presentation::render_stall());
+        // A held button's motion is its drag's, not a look's.
+        let over = (!host.borrow().held.any() && self.hover.moved(|| sender.pointer_moved())).then(|| sender.pointer_over());
         let lent = self.view.lend();
         // Timers run non-command Lisp: the first C-g queues as an
         // ordinary key (like GNU's inhibit-quit), and a second C-g
         // while the same pass is still running force-quits it.
         let Some(idle) = run_non_command(vm, host, lent, sender, |vm| {
-            timers::idle_turns(vm, &mut self.waits, auto_save)
+            let mut idle = timers::idle_turns(vm, &mut self.waits, auto_save)?;
+            if let Some(place) = over {
+                let (changed, next) = self.hover.turn(vm, &mut self.waits, place, Instant::now())?;
+                idle.ran |= changed;
+                idle.delay = timers::sooner(idle.delay, next);
+            }
+            Ok(idle)
         })? else {
             return shutdown_editor(vm, sender, exit::Exit::new("window-close", "", 0)).map(Some);
         };
@@ -162,6 +172,20 @@ impl CommandLoop<'_> {
         Ok(self.wait(vm, idle.delay))
     }
 
+    /// A user signal `debug-on-event` names enters the debugger.
+    pub(super) fn debug_event(&mut self, vm: &mut Vm) -> Result<Option<exit::Exit>, String> {
+        if !vm.debug_event_waiting() { return Ok(None); }
+        let host = self.session.host;
+        let sender = self.session.sender;
+        let lent = self.view.lend();
+        let Some(ran) = run_non_command(vm, host, lent, sender, Vm::run_debug_event)? else {
+            return shutdown_editor(vm, sender, exit::Exit::new("window-close", "", 0)).map(Some);
+        };
+        if let Err(error) = ran { echo::show(vm, &error)?; }
+        self.trigger.after_lisp(vm, true, &mut self.view.presentation, &self.previous, sender, host)?;
+        Ok(None)
+    }
+
     fn wait(&self, vm: &mut Vm, delay: Option<Duration>) -> Option<exit::Exit> {
         let host = self.session.host;
         let sender = self.session.sender;
@@ -169,11 +193,8 @@ impl CommandLoop<'_> {
         // the processes: one ready wakes the loop to read it.
         let mut processes = vm.process_wait_fds();
         processes.extend(self.waits.fds());
-        // A termination signal whose wake other work took: back to the top.
-        if crate::termination_pending() { return None; }
-        // A user signal `debug-on-event' names sets `quit-flag': its
-        // quit key runs into the debugger.
-        vm.take_debug_event();
+        // A termination or debug signal whose wake other work took: back to the top.
+        if crate::termination_pending() || vm.debug_event_waiting() { return None; }
         if vm.take_quit_key() { host.borrow_mut().enqueue(quit::quit_key(vm.selected_root_id())); return None; }
         // A live image's pass steps here first, while nothing else is due.
         let next = timers::sooner(self.view.presentation.wait(presentation::render_stall()), delay);

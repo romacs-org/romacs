@@ -133,8 +133,8 @@ const MAX_UNION: usize = 4;
 /// Characters or operators read between looks for a quit.
 const POLL: usize = 64;
 
-pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Option<&CaseTranslation>, quit: Quit<'_>) -> Result<Program, RegexCompileError> {
-    let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, posix, nullable: false, reads_lookup: false };
+pub(crate) fn compile(bytes: &[u8], multibyte: bool, translate: Option<&CaseTranslation>, quit: Quit<'_>) -> Result<Program, RegexCompileError> {
+    let draft = Draft { insts: Vec::new(), pool: Vec::new(), classes: Vec::new(), groups: 0, slots: 0, nullable: false, reads_lookup: false };
     let mut parser = Parser {
         quit, bytes, pos: 0, multibyte, translate, fold: translate.map(Fold::new), draft, open: Vec::new(), arms: Arms::at(0), last: None, loops: 0,
     };

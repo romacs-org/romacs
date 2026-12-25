@@ -241,6 +241,7 @@ fn restore_state_needs_pcase_dolist_in_the_bare_prelude() {
 // files stops at the same form, now its 46th.
 // The commands that refuse a key at a y-or-n or a one-character prompt say so
 // by a property each, for its Latin letter to be tried: 525/525 (581).
+// The posix- names become aliases, four forms: 529/529 (585).
 // Sequential macroexp and pcase then complete; files needs custom's defgroup.
 fn subr_cold_frontier_is_pinned() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -265,9 +266,9 @@ fn subr_cold_frontier_is_pinned() {
         Err(error) => error.as_str(),
     };
     eprintln!("subr frontier measured: completed={completed}, total={}, failure={failure}", report["completed_forms"]);
-    assert_eq!(completed, 525, "subr frontier moved; re-measure, do not edit blindly: {failure}");
+    assert_eq!(completed, 529, "subr frontier moved; re-measure, do not edit blindly: {failure}");
     assert!(outcome.is_ok(), "{failure}");
-    assert_eq!(report["completed_forms"], 581, "{failure}");
+    assert_eq!(report["completed_forms"], 585, "{failure}");
     assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
     for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 45)] {
         let path = library(&root, name);

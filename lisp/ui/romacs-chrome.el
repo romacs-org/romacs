@@ -182,10 +182,10 @@ frame; by default the selected frame): the frame layers show over."
 
 ;; Chrome colours and themes.  Every chrome colour is a face: the focus
 ;; edge (`romacs-pane-focus', by default `romacs-layer-glow'), the
-;; hairline (`romacs-pane-border'), a layer's glow (`romacs-layer-glow'),
-;; the completion panel's selected row and matches
-;; (`romacs-complete-current', and `romacs-complete-match', which
-;; inherits the glow; its prompt inherits `shadow'), a glass layer's
+;; hairline (`romacs-pane-border'), a layer's glow (`romacs-layer-glow')
+;; and selected row (`romacs-layer-selection'), the completion panel's
+;; (`romacs-complete-current') and its matches (`romacs-complete-match',
+;; which inherits the glow; its prompt inherits `shadow'), a glass layer's
 ;; background (`romacs-layer-glass').  A theme that sets one of them is
 ;; obeyed.  For the ones it leaves unset the faces' default specs are
 ;; derived from faces every theme sets, again whenever a theme is enabled
@@ -236,7 +236,7 @@ derived is left out."
      `((romacs-layer-glow :foreground ,accent)
        (romacs-pane-border :foreground ,(romacs-chrome-mix 0.15))
        (romacs-layer-glass :background ,(romacs-chrome-mix 0.08))
-       (romacs-complete-current :background ,(romacs-chrome-mix 0.2) :extend t)
+       (romacs-layer-selection :background ,(romacs-chrome-mix 0.2) :extend t)
        (romacs-pane-header-mark :foreground ,(romacs-chrome--mark-color))))))
 
 (defconst romacs-chrome-mark-red "#ff5f59"

@@ -315,20 +315,20 @@ pub(crate) fn is_block_close(line: &[u8], kind: IndexedBlockKind, name: &[u8]) -
     trimmed[6..].eq_ignore_ascii_case(name)
 }
 
-/// True when `bytes` is a non-empty identifier of Unicode alphanumerics, `-`, or `_`.
+/// Match `[-_[:word:]]+`, the name of a footnote or drawer.  Org's syntax table
+/// has `$`, `%` and `'` for word constituents too.
 #[inline]
 pub(crate) fn is_word_ident(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
     }
     if bytes.is_ascii() {
-        return bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        return bytes.iter().all(|b| b.is_ascii_alphanumeric() || b"-_$%'".contains(b));
     }
-    std::str::from_utf8(bytes)
-        .is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+    std::str::from_utf8(bytes).is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || "-_$%'".contains(c)))
 }
 
-/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
+/// Match `^[ \t]*:[-_[:word:]]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
 /// if another follows.
 /// Returns `(name_without_colons, is_property_drawer)`.
 pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
@@ -385,9 +385,9 @@ pub(crate) fn holds_latex_end(line: &[u8]) -> bool {
     line.windows(5).any(|at| at.eq_ignore_ascii_case(b"\\end{"))
 }
 
-/// Match footnote definition at column 0: `^\[fn:[[:alnum:]_-]+\]`.
+/// Match footnote definition at column 0: `^\[fn:[-_[:word:]]+\]`, in any case.
 pub(crate) fn parse_footnote_def_start(line: &[u8]) -> Option<Range<usize>> {
-    if !line.starts_with(b"[fn:") {
+    if !starts_with_ignore_ascii_case(line, b"[fn:") {
         return None;
     }
     let close = memchr::memchr(b']', &line[4..])?;
@@ -551,7 +551,7 @@ pub(crate) fn is_diary_sexp_line(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_planning_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.starts_with(b"SCHEDULED:") || rest.starts_with(b"DEADLINE:") || rest.starts_with(b"CLOSED:")
+    [&b"SCHEDULED:"[..], b"DEADLINE:", b"CLOSED:"].iter().any(|kw| starts_with_ignore_ascii_case(rest, kw))
 }
 
 #[inline]
