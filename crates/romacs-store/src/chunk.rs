@@ -13,7 +13,7 @@ mod kept;
 use index::{Blocks, count_with_nl_blocks};
 pub(crate) use index::{count_internal_metrics, count_raw_metrics, walk_raw_bytes};
 
-pub(crate) use kept::Kept;
+pub(crate) use kept::{Kept, Proof};
 pub(crate) use ingest::{
     Mapper, ScanMode, chunks_from_raw_iter, chunks_from_string, scan_owned_chunks, scan_sources,
 };
@@ -456,7 +456,7 @@ impl Chunk {
         memchr::memchr_iter(b'\n', &self.raw_slice()[..raw_end]).count()
     }
 
-    fn gnu_offset(&self, raw: usize) -> usize {
+    pub(crate) fn gnu_offset(&self, raw: usize) -> usize {
         if self.is_expanded_raw() { raw + self.metric_at_raw(raw).0 } else { raw }
     }
 

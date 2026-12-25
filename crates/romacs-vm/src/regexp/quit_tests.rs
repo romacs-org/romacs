@@ -93,6 +93,28 @@ fn a_quit_in_one_look_stops_a_bidi_walks_later_ones() {
     assert_eq!(seen, [whole, [Some(1), None, None, None], whole]);
 }
 
+/// A text that a quit stops does not say that it knows nothing, which takes
+/// the search it saves.
+#[test]
+fn a_quit_is_the_answer_of_a_text_it_stops() {
+    let (mut vm, signal) = busy_vm();
+    let pattern = vm.eval_source_raw(r#""a""#).unwrap();
+    let pattern = vm.regexp_input(pattern).ok().unwrap();
+    let mut answers = Vec::new();
+    let mut ask = |vm: &mut Vm| vm.with_buffer_looking_at(true, std::slice::from_ref(&pattern), |_, _| None, |_, text, _, _| {
+        answers.push((text.last_blank(0..text.len()), text.last_letter(text.len()), text.poll()));
+    });
+    vm.eval_source_raw(r#"(insert "a\n\n1")"#).unwrap();
+    assert!(ask(&mut vm).is_ok());
+    // The edit forgets what the text kept.
+    vm.eval_source_raw(r#"(insert "1")"#).unwrap();
+    assert!(signal.interrupt());
+    let stopped = ask(&mut vm);
+    assert!(is_quit(&mut vm, &stopped));
+    let quit = romacs_core::bidi::Quit;
+    assert_eq!(answers, [(Ok(Some(2)), Ok(Some(1)), Ok(())), (Err(quit), Err(quit), Err(quit))]);
+}
+
 /// Whether short searches, of a string and of a buffer, each end in the quit
 /// that MAKE leaves due with no press counted.
 fn assert_short_searches_quit(vm: &mut Vm, signal: &QuitSignal, mut make: impl FnMut(&mut Vm)) {
