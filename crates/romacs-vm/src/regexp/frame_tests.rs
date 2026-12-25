@@ -1,5 +1,5 @@
-//! `looking-at`, `string-match` and their posix- kin run with no backtrace
-//! frame (`prim_call::NO_ACTIVATION`): nothing collects while they run, and
+//! `looking-at` and `string-match` run with no backtrace frame
+//! (`prim_call::NO_ACTIVATION`): nothing collects while they run, and
 //! whatever could see the frame sees it.
 use crate::{HostEvent, HostFrame, HostInput, Primitive, QuitSignal, Vm, WindowEnd};
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// condition and the calls of interest below it.
 const SETUP: &str = r#"(progn
   (defvar ft-seen nil)
-  (defvar ft-names '(looking-at string-match posix-looking-at posix-string-match ft-look ft-match ft-posix-look ft-posix-match))
+  (defvar ft-names '(looking-at string-match ft-look ft-match))
   (defun ft-debugger (&rest args)
     (let ((frames nil))
       (mapbacktrace (lambda (evaluated function arguments _flags)
@@ -20,8 +20,6 @@ const SETUP: &str = r#"(progn
   (defun ft-short (value) (if (and (stringp value) (> (length value) 20)) (list 'long (length value)) value))
   (defun ft-look (pattern) (looking-at pattern))
   (defun ft-match (pattern string) (string-match pattern string))
-  (defun ft-posix-look (pattern) (posix-looking-at pattern))
-  (defun ft-posix-match (pattern string) (posix-string-match pattern string))
   (defun ft-run (thunk)
     (setq ft-seen nil internal-when-entered-debugger -1)
     (let ((value (let ((debugger #'ft-debugger) (debug-ignored-errors nil) (debug-on-error t) (debug-on-quit t))
@@ -29,7 +27,7 @@ const SETUP: &str = r#"(progn
       (list value ft-seen)))
   (setq case-fold-search nil)
   (insert (make-string 40 ?a)) (goto-char 1)
-  (ft-look "a") (ft-match "a" "a") (ft-posix-look "a") (ft-posix-match "a" "a"))"#;
+  (ft-look "a") (ft-match "a" "a"))"#;
 
 /// A pattern whose match in 40 times `a` takes over a second, and is then given
 /// up. No character it needs is missing, or it would fail at once.
@@ -72,8 +70,6 @@ fn an_error_shows_the_matchs_frame() {
         ("(ft-match 1 \"a\")", wrong, "(string-match (1 \"a\")"),
         ("(ft-match \"a\" 1)", wrong, "(string-match (\"a\" 1)"),
         ("(ft-match \"[\" \"a\")", brackets, "(string-match (\"[\" \"a\")"),
-        ("(ft-posix-look 1)", wrong, "(posix-looking-at (1)"),
-        ("(ft-posix-match 1 \"a\")", wrong, "(posix-string-match (1 \"a\")"),
     ] {
         let (caller, arguments) = call[1..call.len() - 1].split_once(' ').unwrap();
         let primitive = primitive.replacen('(', "(t ", 1);
@@ -91,8 +87,6 @@ fn a_quit_shows_the_matchs_frame() {
     for (call, frames) in [
         (format!("(ft-look {SLOW})"), format!("((t looking-at ({SLOW})) (t ft-look ({SLOW})))")),
         (format!("(ft-match {SLOW} (buffer-string))"), format!("((t string-match ({SLOW} (long 40))) (t ft-match ({SLOW} (long 40))))")),
-        (format!("(ft-posix-look {SLOW})"), format!("((t posix-looking-at ({SLOW})) (t ft-posix-look ({SLOW})))")),
-        (format!("(ft-posix-match {SLOW} (buffer-string))"), format!("((t posix-string-match ({SLOW} (long 40))) (t ft-posix-match ({SLOW} (long 40))))")),
     ] {
         let press = signal.clone();
         let (seen, ()) = meanwhile(&mut vm, &format!("(ft-run (lambda () {call}))"), move || assert!(press.interrupt()));
@@ -175,7 +169,7 @@ fn nothing_collects_during_a_match() {
     vm.set_gc_stress(1);
     vm.set_collection_floor(1);
     let calls: Vec<(String, Primitive, bool)> = [("\"a+\"", true), ("\"b\"", true), (r#""\\(\\(a\\)a\\)+""#, true), ("\"[\"", false), ("7", false)].into_iter()
-        .flat_map(|(pattern, fine)| [Primitive::LookingAt, Primitive::StringMatch, Primitive::PosixLookingAt, Primitive::PosixStringMatch]
+        .flat_map(|(pattern, fine)| [Primitive::LookingAt, Primitive::StringMatch]
             .map(|p| (format!("(list {pattern} \"aéaab\")"), p, fine)))
         .chain([
             (r#"(progn (set-syntax-table (copy-syntax-table)) (modify-syntax-entry ?a "_") (list "\\sw" "aé"))"#.into(), Primitive::StringMatch, true),
@@ -186,7 +180,7 @@ fn nothing_collects_during_a_match() {
         let list = vm.eval_source_raw(&source).unwrap();
         let (pattern, rest) = vm.cons_pair(list).unwrap();
         let string = vm.cons_pair(rest).unwrap().0;
-        let args = if matches!(p, Primitive::LookingAt | Primitive::PosixLookingAt) { vec![pattern] } else { vec![pattern, string] };
+        let args = if p == Primitive::LookingAt { vec![pattern] } else { vec![pattern, string] };
         // First compiled here, then found.
         for _ in 0..2 {
             let before = vm.heap_stats().collections;

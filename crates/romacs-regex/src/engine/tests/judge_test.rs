@@ -32,7 +32,7 @@ fn run(pattern: &CompiledPattern, text: &str, (start, last): (usize, usize), loo
 
 fn check(case: Case, budget: u64) -> Run {
     let (source, text) = case.input();
-    let pattern = regex_compile(&source, case == Case::Longest, false).expect("compiles");
+    let pattern = regex_compile(&source, false).expect("compiles");
     let looks = usize::try_from(budget / 1024).unwrap_or(usize::MAX).clamp(1 << 12, 1 << 17);
     let result = run(&pattern, &text, case.bounds(text.len()), looks);
     let Run { answer, work, gap, .. } = result;
@@ -115,20 +115,11 @@ fn paths_with_many_groups_are_answered() {
 fn backward_search_filters_after_a_dense_run() {
     // A dense suffix can force a restart. The other MiB has no starts.
     let suffix = "a".repeat(4096);
-    let pattern = regex_compile(SPARSE, false, false).expect("compiles");
+    let pattern = regex_compile(SPARSE, false).expect("compiles");
     let dense = run(&pattern, &suffix, (suffix.len(), 0), 1 << 12);
     assert_eq!(dense.answer, Ok(None));
     let result = check(Case::Sparse, dense.work + (1 << 18));
     assert_eq!(result.answer, Ok(None));
-}
-
-#[test]
-fn posix_replaces_an_early_best_and_its_groups() {
-    let result = check(Case::Longest, 128 * 8192);
-    assert_eq!(result.answer, Ok(Some(Found { start: 0, end: 8192 })));
-    let regs = result.registers.expect("longest match");
-    assert_eq!(&regs.start[..], &[0, -1, -1, 0]);
-    assert_eq!(&regs.end[..], &[8192, -1, -1, 8192]);
 }
 
 fn repeat(id: usize, min: u32, body: Tree) -> Tree {
@@ -160,7 +151,7 @@ fn full_stack(case: Case) {
     let (source, text) = case.input();
     assert_eq!(tree.source(), source);
     let chars: Vec<_> = small.chars().collect();
-    let plain = Plain { tree: &tree, groups, loops: groups, fold: false, posix: false,
+    let plain = Plain { tree: &tree, groups, loops: groups, fold: false,
         table: &Changed::default(), text: &chars, stop: chars.len(), point: 0 };
     let expected = plain.find(0..=chars.len()).expect("small reference search");
     let result = check(case, 128 * text.len() as u64);
@@ -195,7 +186,7 @@ fn refbib_miss() { full_stack(Case::Refbib(false)); }
 fn a_quit_ends_a_long_search_at_once() {
     for case in [Case::Branches(false), Case::Refbib(true), Case::Burst(false)] {
         let (source, text) = case.input();
-        let pattern = regex_compile(&source, false, false).expect("compiles");
+        let pattern = regex_compile(&source, false).expect("compiles");
         let looks = |most: usize| {
             let seen = Cell::new(0);
             let quit = || { seen.set(seen.get() + 1); seen.get() >= most };
@@ -214,7 +205,7 @@ fn a_quit_ends_a_long_search_at_once() {
 /// after it, all those of FILLER or a few at the end, take long to fail.
 fn every_start_backward(filler: &str) {
     const LEN: usize = 4600;
-    let pattern = regex_compile(r"\(?:a\|aa\)*[;,]\|\(X.\)", false, false).expect("compiles");
+    let pattern = regex_compile(r"\(?:a\|aa\)*[;,]\|\(X.\)", false).expect("compiles");
     for at in 0..=LEN {
         let text = filler.repeat(at) + "X1" + &filler.repeat(LEN - at) + &"a".repeat(48);
         let mut search = Search::default();
@@ -232,7 +223,7 @@ fn no_start_is_lost_backward_among_starts_that_take_long() { every_start_backwar
 /// No doubling may take more than 2.5 times the work, as in `bound_test`, nor
 /// all four more than 24 times.
 fn growth(source: &str, unit: &str, first: usize) {
-    let pattern = regex_compile(source, false, false).expect("compiles");
+    let pattern = regex_compile(source, false).expect("compiles");
     for backward in [false, true] {
         let mut costs = [0; 5];
         for (i, cost) in costs.iter_mut().enumerate() {

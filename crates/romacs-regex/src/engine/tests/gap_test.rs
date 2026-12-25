@@ -12,7 +12,7 @@ use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{Rng, find, lab, match_at};
 
 fn compile(source: &str, fold: bool) -> Result<CompiledPattern, String> {
-    regex_compile_lisp_with_translation(&EmacsStr::new(source.as_bytes(), true), false, fold.then(CaseTranslation::standard), &gap::look).map_err(|error| format!("{error:?}"))
+    regex_compile_lisp_with_translation(&EmacsStr::new(source.as_bytes(), true), fold.then(CaseTranslation::standard), &gap::look).map_err(|error| format!("{error:?}"))
 }
 
 /// The longest gap of a search each way over TEXT, or a part of it, until

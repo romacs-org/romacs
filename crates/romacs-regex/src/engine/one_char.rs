@@ -397,7 +397,7 @@ mod tests {
     fn an_ascii_byte_answers_as_its_character() {
         for source in sources() {
             for fold in [false, true] {
-                let pattern = regex_compile(&source, false, fold).expect("compiles");
+                let pattern = regex_compile(&source, fold).expect("compiles");
                 for class in &pattern.program.classes {
                     for facts in [None, Some(&Facts::new(&Odd as &dyn Tables))] {
                         let reader = Reader { translate: pattern.translation(), facts, base: 0, multibyte: true, kin: pattern.program.kin.as_ref() };
