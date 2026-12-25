@@ -166,14 +166,17 @@ fn a_view_given_up_is_not_tried_again() {
     on_evaluator(|| {
         let mut vm = bootstrapped();
         let more = "fun f(a: Int): Int {\n    return a + 1\n}\n".repeat(25_000);
-        visited(&mut vm, "view", &(kotlin("#") + &more), "kotlin-ts-mode");
+        visited(&mut vm, "view", &(more + &kotlin("#")), "kotlin-ts-mode");
+        vm.eval_source("(goto-char (point-max))").unwrap();
         let parses = romacs_vm::treesit_parses_on_this_thread();
         for _ in 0..5 {
-            vm.eval_source("(put-text-property (point-min) (point-max) 'line-prefix (number-to-string (random)))").unwrap();
+            vm.eval_source("(put-text-property (- (point-max) 100) (point-max) 'line-prefix (number-to-string (random)))").unwrap();
             frame(&mut vm);
         }
-        assert_eq!(printed(&mut vm, "(romacs--treesit-parsing-p)"), "t");
-        assert_eq!(romacs_vm::treesit_parses_on_this_thread() - parses, 1);
+        let tried = romacs_vm::treesit_parses_on_this_thread() - parses;
+        assert!(!vm.land_treesit(), "the first parse ended before the frames did");
+        assert_eq!(tried, 1);
+        vm.eval_source("(kill-buffer \"view\")").unwrap();
     });
 }
 

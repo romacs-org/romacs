@@ -89,9 +89,12 @@ impl Bound {
 pub(super) struct Reads {
     /// The bytes it went through: a read that goes on where the last ended
     /// says that one was read to its end.
+    // CELL(Plain)
     over: Cell<usize>,
+    // CELL(Plain)
     last: Cell<(usize, usize)>,
     /// `over` when the parser last came further.
+    // CELL(Plain)
     since: Cell<usize>,
 }
 impl Reads {

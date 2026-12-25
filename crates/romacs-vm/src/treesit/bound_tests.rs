@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 /// A text read in runs of 4 KB, counting them.
 struct Text {
     text: String,
+    // CELL(Plain)
     reads: Cell<usize>,
 }
 impl Source for Text {
