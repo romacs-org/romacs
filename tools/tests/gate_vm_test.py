@@ -106,6 +106,12 @@ class WorkspaceInventory(unittest.TestCase):
                      'package(romacs-vm) + package(romacs-gui-oracle)'):
             self.assertEqual(gate.workspace_suites(metadata, expr)['display'],
                              ['romacs-gui-oracle', 'romacs-layout'], expr)
+        # Focused `all()' and `(all())' both select every crate, including ON_DEMAND;
+        # only mode='full' omits ON_DEMAND for `all()'.
+        self.assertEqual(gate.workspace_suites(metadata, 'all()', mode='full')['display'], ['romacs-layout'])
+        for expr in ('all()', '(all())'):
+            self.assertEqual(gate.workspace_suites(metadata, expr, mode='focused')['display'],
+                             ['romacs-gui-oracle', 'romacs-layout'], expr)
 
     def test_a_full_receipt_does_not_stand_for_the_capture_oracle(self):
         full = {'mode': 'full', 'expr': 'all()'}
@@ -264,7 +270,7 @@ class Receipts(unittest.TestCase):
                                       expr='all()', threads=1, display_threads=1,
                                       repeat=1, require=['romacs-vm::romacs_vm$probe'])
 
-            def completed(src, run_dir, expr, threads, run, t0, suites, repeat):
+            def completed(src, run_dir, expr, threads, run, t0, suites, repeat, mode='full'):
                 suites['vm'] = ['romacs-vm']
                 suites['display'] = ['romacs-face']
                 (run_dir / 'vm.jsonl').write_text(json.dumps(dict(

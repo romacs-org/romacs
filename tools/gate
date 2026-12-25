@@ -180,7 +180,7 @@ def excludes_on_demand(expr):
     return all(_branch_excludes_on_demand(b) for b in _split_top(expr, top, '|'))
 
 
-def workspace_suites(metadata, expr='all()'):
+def workspace_suites(metadata, expr='all()', mode='full'):
     """The packages EXPR's run builds and tests, by suite: the whole workspace,
     leaving out ON_DEMAND crates only for full (`all()') or when EXPR provably
     cannot select them."""
@@ -188,7 +188,7 @@ def workspace_suites(metadata, expr='all()'):
     packages = {p['name'] for p in metadata['packages'] if p['id'] in members}
     if len(packages) != len(members) or 'romacs-vm' not in packages:
         raise ValueError('invalid Romacs workspace inventory')
-    if expr == 'all()' or excludes_on_demand(expr):
+    if (mode == 'full' and expr == 'all()') or excludes_on_demand(expr):
         packages -= ON_DEMAND
     return {suite: sorted(names) for suite, names in (
         ('vm', packages - DISPLAY_PACKAGES), ('display', packages & DISPLAY_PACKAGES)) if names}
@@ -799,7 +799,7 @@ def run_default_suites(src, run_dir, scratch, suites, nextest, expr, threads, re
             process.wait()
 
 
-def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
     """Build and run the workspace suites nonincrementally."""
     SHORT.mkdir(parents=True, exist_ok=True)
     scratch = pathlib.Path(tempfile.mkdtemp(dir=SHORT))  # short: Unix socket names are <= 108 bytes
@@ -813,7 +813,7 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
             sh('cargo', 'metadata', '--format-version', '1', *flags, stdout=f, env=env(src), cwd=src)
         metadata = json.loads(metadata_path.read_text())
         entries = nonincremental_tests(src) if run else set()
-        suites.update(workspace_suites(metadata, expr))
+        suites.update(workspace_suites(metadata, expr, mode))
         stages = frozen_module(src, 'stage_usage').Stages(
             run_dir / 'stages.json', lambda line: print(f'gate: {line}', flush=True))
         with stages('build'):
@@ -987,7 +987,7 @@ def run_frozen(args, run_dir):
         if not build_only:
             provision_fixtures(src)
         threads = {'vm': args.threads, 'display': args.display_threads}
-        failed = build_and_run(src, run_dir, args.expr, threads, not build_only, t0, suites, args.repeat)
+        failed = build_and_run(src, run_dir, args.expr, threads, not build_only, t0, suites, args.repeat, args.mode)
         if failed is None:
             failure_path = run_dir / 'failure-reason.txt'
             reason = (failure_path.read_text().strip() if failure_path.exists() else None)

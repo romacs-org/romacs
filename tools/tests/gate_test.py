@@ -790,7 +790,7 @@ class Receipts(unittest.TestCase):
                 return finished(child.exitcode)
             return finished(admitted())
 
-        def build(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+        def build(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
             self.assertEqual(repeat, getattr(self, "repeat", 1))
             suites.update(FIXTURE_SUITES)
             self.captured.append((src / 'f.rs').read_text())
@@ -917,7 +917,7 @@ g = ns['gate_main'].__globals__
 root = pathlib.Path(sys.argv[2])
 g.update(HOME=root, CACHE=root / 'cache')
 g['environment_identity'] = lambda *a: ('fixture', {}, {})
-def build(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+def build(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
     assert not (src / '.git').exists(), 'test must execute a git-less mirror'
     assert (src / 'f.rs').is_file(), 'submitted file missing from mirror'
     suites.update({'vm': ['fixture']})
