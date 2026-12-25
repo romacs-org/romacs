@@ -127,13 +127,13 @@ impl Relay {
     /// Ask the server now listening about the lost call WIRE, unless it
     /// was asked already; false when its queue is full. Under the call's
     /// token: the writer skips a question whose call was cancelled.
-    pub(super) fn ask(state: &mut State, wire: &Id) -> bool {
+    pub(super) fn ask(state: &mut State, wire: &Id, now: Instant) -> bool {
         let Some(call) = state.calls.get(wire) else { return true };
         let (Place::Lost { since, asked: None }, Some(text)) = (call.place, question(call, &question_id(call.admission)))
         else { return true };
         let token = call.token;
         if !Self::send(state, text, Some((wire.clone(), token))) { return false; }
-        if let Some(call) = state.calls.get_mut(wire) { call.place = Place::Lost { since, asked: Some(Instant::now()) }; }
+        if let Some(call) = state.calls.get_mut(wire) { call.place = Place::Lost { since, asked: Some(now) }; }
         true
     }
 
@@ -141,15 +141,16 @@ impl Relay {
     /// question: Some, with the harness's answer if the call has one now.
     /// A call not executed, said within `LOOKUP_LIMIT` and the call's
     /// reply timeout, is held, and sent.
-    pub(super) fn looked_up(&self, state: &mut State, id: &Id, message: Option<&Json>) -> Option<Looked> {
+    pub(super) fn looked_up(&self, state: &mut State, id: &Id, message: Option<&Json>, now: Instant) -> Option<Looked> {
         let wire = state.calls.select(|call| asked(call).is_some() && question_id(call.admission) == *id).pop()?;
         let in_time = state.calls.get(&wire).is_some_and(|call| {
-            asked(call).is_some_and(|at| at.elapsed() < LOOKUP_LIMIT) && call.sent.elapsed() < self.config.reply_timeout
+            asked(call).is_some_and(|at| now.duration_since(at) < LOOKUP_LIMIT)
+                && now.duration_since(call.sent) < self.config.reply_timeout
         });
         let outcome = message.and_then(read);
         if outcome == Some(Outcome::NotExecuted) && in_time {
             if let Some(call) = state.calls.get_mut(&wire) { call.place = Place::Held; }
-            Self::send_held(state);
+            Self::send_held(state, now);
             return Some(Looked::Held);
         }
         let call = state.calls.remove(&wire)?;
@@ -189,7 +190,7 @@ mod tests {
     fn call(line: &str, wire: &str) -> Call {
         let message: Json = serde_json::from_str(line).unwrap();
         Call { wire: Id::name(wire), ..Call::new(Id::token("7"), message["method"].as_str().unwrap().to_owned(), line,
-                                                 Some(&message)) }
+                                                 Some(&message), Instant::now()) }
     }
 
     #[test]
@@ -258,12 +259,14 @@ mod tests {
         for (asked, made, replayed) in [(1, 1, true), (11, 11, false), (1, 40, false)] {
             let mut state = State::default();
             let mut lost = call(r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"t"}}"#, "w");
-            let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds)).unwrap();
+            let start = Instant::now();
+            let now = start + Duration::from_secs(50);
+            let ago = |seconds: u64| start + Duration::from_secs(50 - seconds);
             (lost.admission, lost.sent, lost.place) = (1, ago(made), Place::Lost { since: ago(asked), asked: Some(ago(asked)) });
             let wire = lost.wire.clone();
             state.calls.insert(lost);
             let not_executed = said(r#"{"outcome":"not executed"}"#);
-            let looked = relay(30).looked_up(&mut state, &question_id(1), Some(&not_executed)).unwrap();
+            let looked = relay(30).looked_up(&mut state, &question_id(1), Some(&not_executed), now).unwrap();
             assert_eq!(matches!(looked, Looked::Held), replayed);
             assert_eq!(state.calls.get(&wire).is_some_and(Call::held), replayed);
             if let Looked::Answer(answer) = looked { assert!(answer.contains("outcome unknown: Romacs stopped"), "{answer}"); }
@@ -287,7 +290,7 @@ mod tests {
             (lost.admission, lost.place) = (1, Place::Written(Instant::now()));
             assert!(Relay::ask_later(&mut state, &mut lost, Instant::now()));
             state.calls.insert(lost);
-            assert!(Relay::ask(&mut state, &wire));
+            assert!(Relay::ask(&mut state, &wire, Instant::now()));
             if cancel {
                 Relay::cancelled(&mut state, r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"#);
             }
@@ -324,14 +327,14 @@ mod tests {
             assert!(Relay::ask_later(&mut state, &mut lost, Instant::now()));
             state.calls.insert(lost);
         }
-        Relay::send_held(&mut state);
+        Relay::send_held(&mut state, Instant::now());
         let questions: Vec<_> = lines.try_iter().collect();
         assert_eq!(questions.len(), 12);
         assert!(questions.iter().all(|line| line.text.contains(TOOL)));
         let refused = json!({"error":{"code":-32000,"message":"Request not executed: too many calls waiting"}});
-        let answer = relay.looked_up(&mut state, &question_id(1), Some(&refused)).unwrap();
+        let answer = relay.looked_up(&mut state, &question_id(1), Some(&refused), Instant::now()).unwrap();
         assert!(matches!(answer, Looked::Answer(text) if text.contains("outcome unknown")));
-        Relay::send_held(&mut state);
+        Relay::send_held(&mut state, Instant::now());
         let next = lines.try_recv().unwrap();
         assert_eq!(next.call.unwrap().0, Id::token("13"));
         assert!(lines.try_recv().is_err());

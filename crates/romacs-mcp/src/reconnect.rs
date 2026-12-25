@@ -416,7 +416,7 @@ impl Relay {
             }
             return;
         };
-        self.admit(state, Call::new(id, method, line, message.as_ref()), message.as_ref(), framed);
+        self.admit(state, Call::new(id, method, line, message.as_ref(), Instant::now()), message.as_ref(), framed);
     }
 
     /// The harness's LINE, of METHOD, under ID if any, the server refuses as
@@ -467,8 +467,9 @@ impl Relay {
                 return self.to_harness(&refusal(&call.id, &call.method, "not executed: too many outstanding calls"));
             }
             call.place = Place::Held;
+            let now = call.sent;
             state.calls.insert(call);
-            return Self::send_held(&mut state);
+            return Self::send_held(&mut state, now);
         }
         let queued = Self::send(&state, call.text.clone(), Some((call.wire.clone(), call.token)));
         if call.method == "initialize" && let Some(m) = message {
@@ -524,7 +525,7 @@ impl Relay {
         let taken = message.is_some_and(|m| m.get("result").is_some());
         let replay = state.upstream.as_ref().map(|upstream| internal_id("initialize", upstream.number));
         if replay.as_ref() == Some(id) { return state.handshake.answered(Tag::Replay, taken); }
-        if let Some(looked) = self.looked_up(&mut state, id, message) {
+        if let Some(looked) = self.looked_up(&mut state, id, message, Instant::now()) {
             drop(state);
             if let Looked::Answer(answer) = looked { self.to_harness(&answer); }
             return;
@@ -558,7 +559,7 @@ impl Relay {
         let listed = Self::settle_silent(&mut state, now, &mut answers);
         // A full queue refused the last probe: try again while it matters.
         Self::probe(&mut state);
-        Self::send_held(&mut state);
+        Self::send_held(&mut state, now);
         let restarting = self.config.restart_pending.as_ref().is_some_and(|file| file.exists());
         if restarting { state.restart_seen = Some(now); }
         self.withdraw_late(&mut state, now, restarting, &mut answers);
@@ -715,9 +716,10 @@ impl Relay {
         for text in lines {
             if queue.try_send(Line { text, call: None }).is_err() { return false; }
         }
-        state.upstream = Some(Upstream { number, since: Instant::now(), queue, control });
+        let since = Instant::now();
+        state.upstream = Some(Upstream { number, since, queue, control });
         Self::probe(&mut state);
-        Self::send_held(&mut state);
+        Self::send_held(&mut state, since);
         drop(state);
         self.upstream_ready.notify_one();
         let relay = self.clone();
@@ -811,18 +813,18 @@ mod tests {
         let base = request(0).to_string().len();
         let fits = request(handshake::FRAME_LIMIT - base);
         let one = Id::token("1");
-        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &fits.to_string(), Some(&fits));
+        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &fits.to_string(), Some(&fits), Instant::now());
         assert!(wire_for(false, &mut call, Some(&fits), true) && call.wire == one);
         assert!(!wire_for(true, &mut call, Some(&fits), true) && call.wire == one);
         let short = request(1);
-        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &short.to_string(), Some(&short));
+        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &short.to_string(), Some(&short), Instant::now());
         call.admission = 7;
         assert!(wire_for(true, &mut call, Some(&short), true) && call.wire == Id::name("romacs-relay-u-7"));
         let crlf = format!("{short}\r");
-        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &crlf, Some(&short));
+        let mut call = Call::new(one.clone(), "tools/call".to_owned(), &crlf, Some(&short), Instant::now());
         assert!(wire_for(true, &mut call, Some(&short), false) && call.wire == one);
         let escaped = json!({"jsonrpc": "2.0", "id": "a\"b", "method": "ping"});
-        let mut call = Call::new(Id::name("a\"b"), "ping".to_owned(), &escaped.to_string(), Some(&escaped));
+        let mut call = Call::new(Id::name("a\"b"), "ping".to_owned(), &escaped.to_string(), Some(&escaped), Instant::now());
         assert!(!wire_for(true, &mut call, Some(&escaped), false));
     }
 
@@ -849,7 +851,7 @@ mod tests {
         // Sol's Round 7: an id past 64 bits, never rounded.
         let big = Id::token("18446744073709551617");
         assert!(invalid(&big, DUPLICATE).contains(r#""id":18446744073709551617,"#));
-        let call = Call { wire: Id::name("romacs-relay-u-3"), ..Call::new(big, "tools/list".to_owned(), "", None) };
+        let call = Call { wire: Id::name("romacs-relay-u-3"), ..Call::new(big, "tools/list".to_owned(), "", None, Instant::now()) };
         let reply = reply_for(&call, r#"{"jsonrpc":"2.0","id":"romacs-relay-u-3","result":{"tools":[]}}"#);
         assert!(reply.contains(r#""id":18446744073709551617,"#) && reply.contains(INSPECT_TOOL), "{reply}");
         let withdrawal = request(&internal_id("cancel", 3), "romacs/cancel", Some(r#"{"id":18446744073709551617}"#));
@@ -862,7 +864,7 @@ mod tests {
         let huge = format!("1{}", "0".repeat(309));
         let id = Id::token(&huge);
         for method in ["tools/call", "tools/list"] {
-            let call = Call { wire: Id::name("romacs-relay-u-3"), ..Call::new(id.clone(), method.to_owned(), "", None) };
+            let call = Call { wire: Id::name("romacs-relay-u-3"), ..Call::new(id.clone(), method.to_owned(), "", None, Instant::now()) };
             let line = format!(r#"{{"jsonrpc":"2.0","id":"romacs-relay-u-3","result":{{"n":{huge},"tools":[{{"n":{huge}}}]}}}}"#);
             let reply = reply_for(&call, &line);
             assert_eq!(Id::of(&reply), Some(id.clone()), "{reply}");
