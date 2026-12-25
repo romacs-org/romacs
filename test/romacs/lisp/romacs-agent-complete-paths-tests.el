@@ -52,6 +52,23 @@
               (should-error (funcall resolve) :type 'user-error))))
       (kill-buffer source))))
 
+(ert-deftest romacs-agent-complete-paths-outside-from-home ()
+  ;; An open file outside the project is `~/...', found by its full path too.
+  (let ((source (generate-new-buffer "outside.el"))
+        (session (romacs-agent--make :cwd "/usr/"))
+        (state (romacs-agent-complete-paths-tests--state "src/"))
+        (file (expand-file-name "~/elsewhere/outside.el")))
+    ;; The tests' home can be in /tmp.
+    (setf (romacs-agent-complete--key (romacs-agent-complete-state-paths state)) '("/usr/" . project))
+    (unwind-protect
+        (progn
+          (with-current-buffer source (setq buffer-file-name file))
+          (dolist (query (list "outside" "~/elsewhere/" file))
+            (should (equal (romacs-agent-complete-discover session ?@ query state)
+                           '(("@~/elsewhere/outside.el" "open file"))))))
+      (with-current-buffer source (setq buffer-file-name nil))
+      (kill-buffer source))))
+
 (ert-deftest romacs-agent-complete-paths-region ()
   (let ((source (generate-new-buffer "selected-file"))
         (session (romacs-agent--make :cwd "/tmp/"))
