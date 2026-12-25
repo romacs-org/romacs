@@ -34,7 +34,7 @@
   '((go-ts-mode . "package p\n\ntype A struct{ x int }\ntype I interface{ M() }\nfunc f() {\n\tg := func() { type L struct{} }\n}\nfunc (a A) M() {}\nvar v = 1\n")
     (typescript-ts-mode . "class A { m() { const f = () => 1; } }\ninterface I { x: number }\nenum E { a }\nfunction o() {\n  function i() { class Z {} }\n}\nconst c = 1;\n")
     (rust-ts-mode . "mod m {\n  struct S;\n  impl S {\n    fn a() {\n      fn b() {}\n    }\n  }\n}\nenum E { A }\nfn z() {}\n// c\n\nfn y() {\n}\n")
-    (rust-ts-mode . "fn z() {}\nfn y() {} fn x() {}\n"))
+    (rust-ts-mode . "fn z() {\n}\nfn y() {} fn x() {}\n"))
   "Sources with definitions in one another and side by side.")
 
 (defun treesit-imenu-tests--index (mode source)
@@ -71,9 +71,10 @@
   (dolist (regexp '("foo" "\\`foo" "\\`a.\\'" "\\`a\\|b\\'"
                     "\\`\\(?:a\\)\\|\\(?:b\\)\\'" "\\`\\(?:a\\)?\\'"))
     (should-not (treesit--regexp-words regexp)))
-  ;; "func" is a token of Go, which a regexp finds and a node pattern does not.
+  ;; "type" is a node of Python and a token too, which a regexp finds and a
+  ;; node pattern does not.
   (should (equal (treesit--regexp-kinds 'go "^type_spec$") '(type_spec)))
-  (should-not (treesit--regexp-kinds 'go "^func$")))
+  (should-not (treesit--regexp-kinds 'python "^type$")))
 
 (ert-deftest treesit-imenu-makes-no-walk-where-a-query-does ()
   "Go's index and Rust's folds come from the query."
