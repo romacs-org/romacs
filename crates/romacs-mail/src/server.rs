@@ -9,7 +9,7 @@ use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
 use crate::model::{
-    AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload,
+    AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload, SyncState,
 };
 use crate::net::{AccountConfig, send_message};
 use crate::now_unix;
@@ -217,7 +217,7 @@ impl SharedState {
             .map(|name| {
                 self.sync.status(&name).unwrap_or(AccountStatus {
                     name,
-                    state: "idle".into(),
+                    state: SyncState::Idle,
                     error: None,
                     last: None,
                 })
