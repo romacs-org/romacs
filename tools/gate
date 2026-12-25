@@ -196,8 +196,9 @@ def workspace_suites(metadata, expr='all()', mode='full'):
 
 BUILD_PREFIXES = ('CARGO_', 'RUST', 'ROMACS_', 'EMACS', 'LC_',
                   'PKG_CONFIG', 'SCCACHE_', 'CC_', 'CXX_', 'AR_', 'TARGET_CC', 'TARGET_AR')
+# Not LD_LIBRARY_PATH: a dev shell's libraries break the system's libcef.so.
 BUILD_NAMES = {'LANG', 'TZ', 'CC', 'CXX', 'AR', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS',
-               'LD_LIBRARY_PATH', 'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH'}
+               'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH'}
 
 
 def source_env_names(src):
@@ -517,7 +518,7 @@ def test_env(root, home, names=None):
              MAIL=f'{home}/home/mail',  # mspools.el needs a spool path before startup.
              CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', ROMACS_WORKSPACE_DIR=str(root),
              RUST_MIN_STACK='134217728', ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE,
-             FONTCONFIG_FILE=GUI_FONTCONFIG)
+             FONTCONFIG_FILE=GUI_FONTCONFIG, ROMACS_NO_OWN_PAGES='1')
     return e
 
 
@@ -633,9 +634,8 @@ def full_workers(threads, expr, repeat):
     return {'vm': threads['vm'] - 2, 'display': threads['display'] + 2}
 
 
-def display_group(limit):
-    if limit is None:
-        return ''
+def test_groups(limit):
+    """At most LIMIT graphics tests at once, and two that start a browser."""
     packages = '|'.join(sorted(DISPLAY_PACKAGES))
     return (f'[test-groups.graphics]\nmax-threads = {limit}\n'
             '[[profile.default.overrides]]\n'
@@ -643,10 +643,15 @@ def display_group(limit):
             'test-group = "graphics"\n'
             '[[profile.default.overrides]]\n'
             "filter = 'test(/^scaling::batch_probes_scale_within_their_budgets_[0-3]$/)'\n"
-            'priority = 50\n')
+            'priority = 50\n'
+            '[test-groups.browser]\nmax-threads = 2\n'
+            '[[profile.default.overrides]]\n'
+            "filter = 'binary_id(/^romacs-browser::helper$/)'\n"
+            'test-group = "browser"\n')
 
 
 def nextest_options(run_dir, display_limit=None):
+    display_limit = 4 if display_limit is None else display_limit
     config = run_dir / 'nextest.toml'
     # The frozen gate mirrors .config/nextest.toml without reading the checkout.
     def timeout(seconds):
@@ -657,7 +662,7 @@ def nextest_options(run_dir, display_limit=None):
 
     tree = 'every_file_of_the_lisp_tree_compiles_but_the_known_failures'
     install = 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
-    config.write_text('[profile.default]\n' + timeout(300)
+    config.write_text('[profile.default]\ntest-threads = 8\n' + timeout(300)
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
                                  '|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
@@ -665,7 +670,7 @@ def nextest_options(run_dir, display_limit=None):
                       + override(f'({tree}|{install})', 1800)
                       + 'threads-required = 4\n[[profile.default.overrides]]\n'
                       + f"filter = 'test(/(^|::){tree}$/)'\n"
-                      + 'success-output = "final"\n' + display_group(display_limit))
+                      + 'success-output = "final"\n' + test_groups(display_limit))
     return ['cargo', 'nextest', '--config-file', str(config), '--user-config-file', 'none']
 
 
@@ -806,8 +811,7 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='
     (run_dir / 'failure-reason.txt').unlink(missing_ok=True)
     try:
         workers = full_workers(threads, expr, repeat) if run else threads
-        limit = threads['display'] if workers != threads else None
-        nextest, flags = nextest_options(run_dir, limit), cargo_flags(src)
+        nextest, flags = nextest_options(run_dir, threads.get('display')), cargo_flags(src)
         metadata_path = run_dir / 'cargo-metadata.json'
         with metadata_path.open('w') as f:
             sh('cargo', 'metadata', '--format-version', '1', *flags, stdout=f, env=env(src), cwd=src)
@@ -1053,9 +1057,32 @@ def save_receipt(run_dir, receipt):
         f.write(data)
 
 
-def default_jobs():
+def host_ram_gib():
+    """The host's memory in whole GiB, or None where it does not say."""
+    try:
+        size = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+        if size > 0:
+            return size // 1024 ** 3
+    except (OSError, ValueError):
+        pass
+    try:
+        kib = re.search(r'^MemTotal:\s*(\d+) kB', pathlib.Path('/proc/meminfo').read_text(), re.M)
+    except OSError:
+        return None
+    return int(kib[1]) // 1024 ** 2 if kib else None
+
+
+def default_jobs(mem_gib=None):
+    """Compiler jobs: three quarters of the CPUs, at least four, where the
+    host's memory and the job's cap MEM_GIB have a GiB for each. The
+    stages.json of builds of 24 jobs peak at 11 GiB with their file cache,
+    under 0.5 GiB a job."""
     cpu = os.cpu_count() or 4
-    return min(cpu, max(8, cpu * 3 // 4))
+    limits = [cpu, max(4, cpu * 3 // 4)]
+    budgets = [gib for gib in (host_ram_gib(), mem_gib) if gib is not None]
+    if budgets:
+        limits.append(max(2, min(budgets)))
+    return min(limits)
 
 
 def default_threads():
@@ -1154,7 +1181,7 @@ def job_environment(group, args):
     the job's parallelism."""
     threads = args.threads + args.display_threads
     return dict(os.environ, CARGO_TARGET_DIR=str(group_dir(group) / 'target'),
-                CARGO_BUILD_JOBS=str(args.jobs or default_jobs()),
+                CARGO_BUILD_JOBS=str(args.jobs or default_jobs(gibibytes(args.mem))),
                 NEXTEST_TEST_THREADS=str(threads), RUST_TEST_THREADS=str(threads))
 
 

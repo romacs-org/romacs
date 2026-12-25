@@ -144,8 +144,8 @@ impl Needles {
     }
 
     /// Whether `text` holds every word.
-    #[must_use]
-    pub fn all_in(&self, text: &str) -> bool {
+    #[cfg(test)]
+    fn all_in(&self, text: &str) -> bool {
         self.all_in_folded(&fold(text))
     }
 

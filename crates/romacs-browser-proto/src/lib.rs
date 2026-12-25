@@ -63,7 +63,7 @@ const _: () = assert!(POPUP_BASE < POPUP_LIMIT, "a popup's id is a Lisp fixnum")
 /// the popup widget's records.
 pub const FRAME_VERSION: u16 = 5;
 
-/// Legacy v6-only control class, kept for existing v6 peers.
+/// The control class of a peer of v6 alone, which tests speak as.
 #[must_use] pub fn class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=VERSION) }
 /// Every control version a helper speaks, legacy v6 Linux peers' included.
 #[must_use] pub fn control_class() -> ClassRange { ClassRange::new(CLASS, NAME, VERSION..=WATCHED_VERSION) }

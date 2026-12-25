@@ -1,7 +1,7 @@
 //! editfns.c `Ftranslate_region_internal` over a multibyte buffer. Plan in
 //! batches only when no undo or change hook can observe individual edits.
 //! Otherwise read up to the next edit, resuming from the live text and table.
-use super::casing::char_offsets;
+use super::casing::{batch::{can_bulk, char_byte_len, encode_char}, char_offsets};
 use super::charset::{character, charset_character};
 use super::{Fault, Leaf, Value, data};
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
@@ -22,27 +22,6 @@ fn check_projected(projected: usize, old_bytes: usize, rep_bytes: usize) -> Resu
         return Err(Fault::Error("buffer too large".into()));
     }
     Ok(next)
-}
-
-#[inline]
-fn encode_char(c: u32, out: &mut Vec<u8>) -> usize {
-    if let Ok(b) = u8::try_from(c) && b < 0x80 {
-        out.push(b);
-        return 1;
-    }
-    let mut encoded = [0; 5];
-    let n = crate::lstring::char_string(c, &mut encoded);
-    out.extend_from_slice(&encoded[..n]);
-    n
-}
-
-#[inline]
-fn char_byte_len(c: u32) -> usize {
-    if c < 0x80 {
-        return 1;
-    }
-    let mut encoded = [0; 5];
-    crate::lstring::char_string(c, &mut encoded)
 }
 
 pub(crate) enum TranslationTable {
@@ -454,12 +433,7 @@ impl Leaf<'_> {
             return self.vm.text_at_mut(index).and_then(|mut t| t.overwrite(range, &plan.out_bytes))
                 .map_err(Fault::Error);
         }
-        let can_bulk = matches!(
-            &self.vm.objects[index],
-            data::Object::Buffer(b)
-                if b.store().overlays().is_empty() && b.base == Value::NIL && b.indirect.is_empty()
-        );
-        if can_bulk {
+        if can_bulk(self.vm, index) {
             self.apply_plan_bulk(index, plan)
         } else {
             self.apply_plan_stepwise(buffer, index, plan)

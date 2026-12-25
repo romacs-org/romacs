@@ -110,14 +110,14 @@ fn a_prompt_inside_any_entry_leaves_the_frame_to_repaint() {
     let mut vm = editor(Boot::LOADUP.frame, "lent");
     let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared::default()));
     host.borrow_mut().presentation = 3;
-    let shown = Shown { frame: frame(&mut vm, false, 1200, 800).unwrap(), ends: std::rc::Rc::default(), presentation: 3, tab_bar: vec![] };
+    let shown = Shown { frame: frame(&mut vm, 1200, 800).unwrap(), ends: std::rc::Rc::default(), presentation: 3, tab_bar: vec![] };
     let mut live = presentation::Presentation::default();
     let (mut width, mut height) = (10, 20);
     let lent = Lent { live: &mut live, width: &mut width, height: &mut height };
     // The callback's prompt: one presentation, then a dismissal that changes nothing.
     lent.run(&host, |_| host.borrow_mut().presentation += 1);
     assert!(live.ready(), "the prompt's presentation left no repaint scheduled");
-    let next = frame(&mut vm, false, 1200, 800).unwrap();
+    let next = frame(&mut vm, 1200, 800).unwrap();
     assert!(changed_frame(&mut vm, &shown, next, host.borrow().presentation, false).unwrap().is_some(),
         "the prompt-covered paint was kept");
 }

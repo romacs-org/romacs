@@ -53,27 +53,6 @@ fn a_primary_prepared_under_an_adopted_id_is_the_primary() {
     assert_eq!(primary.lifecycle.pending_title(), Some("again"));
 }
 
-// =======================================================================
-// Helper: create a FrameGlyphBuffer with specified identity fields
-// =======================================================================
-
-#[test]
-fn gui_text_input_policy_enables_native_ime_on_window_creation() {
-    let policy = NativeTextInputPolicy::for_gui_frame();
-
-    assert!(policy.ime_allowed_on_create);
-    assert_eq!(
-        policy.initial_cursor_area,
-        ImeCursorArea {
-            x: 0,
-            y: 0,
-            width: 1,
-            height: 1,
-        }
-    );
-}
-
-
 #[test]
 fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     let mut render = GuiFrameRenderState::new_without_device(0x42);

@@ -8,7 +8,7 @@
 //! bindings. A lexical pair already backed by a capture cell shares that
 //! cell with the evaluation. A signal or throw is handed back to the caller's
 //! engine unchanged, so `condition-case` and `catch` around `eval` see GNU's
-//! condition, data and tag (`threaded::reentrant_load`).
+//! condition, data and tag.
 //!
 //! As in `eval_sub`, bare symbols read their lexical binding or their
 //! current value cell. They, other atoms and quoted data need no compilation.

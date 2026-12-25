@@ -19,11 +19,9 @@ pub(super) fn apply(mut e: Eng<'_, '_>, pc: Pc<'_>, start: usize, argc: usize) -
     let base = e.frame_base();
     let at = base + e.vm.functions[e.function].regs.max(1);
     // Out of line: the Result's error drop would stop the tail dispatch.
-    let regs = e.regs;
-    let (r, offset) = t2_prepare_apply(&mut e, regs, base + start, argc, at);
-    if r.is_null() {
+    let Some(offset) = t2_prepare_apply(&mut e, base + start, argc, at) else {
         return Value::UNBOUND;
-    }
+    };
     let (target, count) = (e.apply_function.expect("the spread's function"), e.spread_end - offset);
     invoke_full(e, pc, target, offset - base, count)
 }
@@ -120,13 +118,11 @@ fn apply_leaf(mut e: Eng<'_, '_>, pc: Pc<'_>, start: usize, argc: usize, leaf: p
     let en: &mut Engine<'_> = &mut e;
     let base = en.frame_base();
     let at = base + en.vm.functions[en.function].regs.max(1);
-    let regs = en.regs;
-    let (r, offset) = t2_prepare_apply(en, regs, base + start, argc, at);
-    if r.is_null() {
+    let Some(offset) = t2_prepare_apply(en, base + start, argc, at) else {
         // Only the file's growth can fail here: raised once this returns.
         record_apply(en, pc, start, argc);
         return Value::UNBOUND;
-    }
+    };
     let (target, count) = (en.apply_function.take().expect("the spread's function"), en.spread_end - offset);
     en.spread_end = 0;
     en.call_flags &= !(CF_APPLY_FN | CF_SPREAD);
@@ -165,20 +161,16 @@ fn spread_failed(e: &mut Engine<'_>, start: usize, argc: usize, mut error: Strin
 /// unchanged), so the caller's registers move.
 #[cold]
 #[inline(never)]
-/// R is the running engine's current frame (`Engine::regs`), holding the
-/// registers the caller names.
 pub(super) fn t2_prepare_apply(
     e: &mut Engine<'_>,
-    r: *mut Value,
     start: usize,
     argc: usize,
     at: usize,
-) -> (*mut Value, usize) {
+) -> Option<usize> {
     // Two words, in registers: a wider result would come back through a
     // pointer into the caller's frame, which keeps `apply`'s dispatch from
     // being a tail call. The target goes to `apply_function`, the count is
-    // `spread_end` less the offset; a null frame is a failure, set.
-    let mut r = r;
+    // `spread_end` less the offset.
     loop {
         match e.vm.prepare_apply(start, argc, at) {
             Ok(Ok((target, offset, count))) => {
@@ -187,18 +179,17 @@ pub(super) fn t2_prepare_apply(
                 e.spread_end = offset + count;
                 e.apply_function = Some(target);
                 e.call_flags |= CF_SPREAD | CF_APPLY_FN;
-                return (r, offset);
+                return Some(offset);
             }
             Ok(Err(need)) => {
-                let Some(rebased) = grow_registers(e, r, need) else {
+                if grow_registers(e, need).is_none() {
                     fail(e, "register storage overflow");
-                    return (std::ptr::null_mut(), 0);
-                };
-                r = rebased;
+                    return None;
+                }
             }
             Err(error) => {
                 spread_failed(e, start, argc, error);
-                return (std::ptr::null_mut(), 0);
+                return None;
             }
         }
     }

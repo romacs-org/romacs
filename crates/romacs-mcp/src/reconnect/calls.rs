@@ -24,6 +24,7 @@ pub(super) enum Place {
     Lost { since: Instant, asked: Option<Instant> },
 }
 
+/// A call sent upstream and not answered.
 pub(super) struct Call {
     /// Its place in the order calls came; never changes.
     pub admission: u64,
