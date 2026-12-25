@@ -146,18 +146,29 @@ fn org_element_at_context_at_and_parse_region() {
                     (ctx-par (aref (car (cdr (car (cdr ctx)))) 17)))
                (goto-char (point-min))
                (search-forward "| *c1")
-               (let ((tbl (romacs-org--element-at (line-beginning-position) nil))
-                     (tree-hl (car (romacs-org--parse-region (point-min) (point-max) 'headline nil)))
-                     (holed (romacs-org--parse-region (point-min) (point-max) 'object nil)))
+               (let* ((tbl (romacs-org--element-at (line-beginning-position) nil))
+                      (tree-hl (car (romacs-org--parse-region (point-min) (point-max) 'headline nil)))
+                      (holed (romacs-org--parse-region (point-min) (point-max) 'object nil))
+                      (hole (car (cdr holed)))
+                      (alpha (car (cdr (cdr (cdr (car holed))))))
+                      (sub (car (cdr (cdr (cdr alpha))))))
                  (set-buffer (get-buffer-create " *org-ast-clean*"))
                  (erase-buffer)
                  (insert "* H1\nPara *bold*.\n#+begin_src rust\nfn f(){{}}\n#+end_src\n")
                  (let ((tree-obj (car (romacs-org--parse-region (point-min) (point-max) 'object nil))))
                    (list (car para) (car ctx) (car ctx-par) (car tbl)
                          (car tree-hl) (length (cdr (cdr tree-hl)))
-                         (car (car holed)) (mapcar (lambda (hole) (car (car hole))) (cdr holed)) (car tree-obj))))))"#
+                         (car (car holed)) (length (cdr holed)) (car (car hole)) (cdr hole)
+                         (eq (car hole) (car (cdr (cdr sub)))) (cdr (cdr (car hole)))
+                         (car tree-obj))))))"#
     );
-    assert_eq!(eval(&mut vm, &code), "(paragraph italic bold table org-data 2 org-data (section) org-data)");
+    // The switch of the source block leaves its section, and only that, to Lisp.
+    let at = |text| SAMPLE_ORG.find(text).unwrap() + 1;
+    let hole = format!("({} {})", at(":PROPERTIES:"), at("* Beta"));
+    assert_eq!(
+        eval(&mut vm, &code),
+        format!("(paragraph italic bold table org-data 2 org-data 1 section {hole} t nil org-data)")
+    );
 }
 
 #[test]
