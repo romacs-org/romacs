@@ -602,7 +602,7 @@ call's name, is its bar, its words as far in from that as any card's."
                                 (lambda (match)
                                   (let ((prefix (propertize bar 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full match))))
                                     ;; What holds a stretch whole holds its bars too.
-                                    (dolist (key '(romacs-agent-log-quote romacs-block))
+                                    (dolist (key '(romacs-agent-log-quoted romacs-block))
                                       (when-let* ((value (get-text-property 0 key match)))
                                         (put-text-property 0 (length prefix) key value prefix)))
                                     (when (get-text-property 0 'romacs-block match)

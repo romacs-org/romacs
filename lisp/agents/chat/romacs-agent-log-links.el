@@ -130,7 +130,7 @@ where each piece is (CLEAN-BEG CLEAN-END BUF-BEG BUF-END)."
           (widen)
           (cond
            ((get-text-property pos 'romacs-agent-log-table) nil)
-           ((get-text-property pos 'romacs-agent-log-quote) nil)
+           ((get-text-property pos 'romacs-agent-log-quoted) nil)
            (t
             (pcase-let* ((`(,start . ,end) (romacs-agent-log--entry-at pos))
                          (kind (get-text-property start 'romacs-agent-log-entry)))
@@ -198,8 +198,8 @@ where each piece is (CLEAN-BEG CLEAN-END BUF-BEG BUF-END)."
       ;; Non-text entries: incoming preview quotes and subagent replies.
       (let ((at start))
         (while (< at end)
-          (if-let* ((info (get-text-property at 'romacs-agent-log-quote)))
-              (let ((next (next-single-property-change at 'romacs-agent-log-quote nil end)))
+          (if-let* ((info (get-text-property at 'romacs-agent-log-quoted)))
+              (let ((next (next-single-property-change at 'romacs-agent-log-quoted nil end)))
                 (when (or (not vis-beg) (and (< at vis-end) (> next vis-beg)))
                   (if (and vis-beg vis-end (or (> vis-beg at) (< vis-end next)))
                       (setq acc (romacs-agent-log-links--collect-targets
@@ -207,7 +207,7 @@ where each piece is (CLEAN-BEG CLEAN-END BUF-BEG BUF-END)."
                     (setq acc (romacs-agent-log-links--record
                                (romacs-markdown-links-in-string (car info)) seen acc))))
                 (setq at next))
-            (let ((next (or (text-property-not-all at end 'romacs-agent-log-quote nil) end)))
+            (let ((next (or (text-property-not-all at end 'romacs-agent-log-quoted nil) end)))
               (let ((s (if vis-beg (max at vis-beg) at))
                     (e (if vis-end (min next vis-end) next)))
                 (when (< s e)

@@ -52,12 +52,12 @@ DEPTH is the subagent nesting depth (default 0) to draw it anew at."
                         (and cut (concat "\n" indent (romacs-agent-log--omission more))))))
     (add-face-text-property 0 (length quote) 'romacs-agent-log-other t quote)
     (if links
-        (propertize quote 'romacs-agent-log-quote (list body romacs-markdown-link-descriptive (or depth 0) indent))
+        (propertize quote 'romacs-agent-log-quoted (list body romacs-markdown-link-descriptive (or depth 0) indent))
       quote)))
 
 (defconst romacs-agent-log-quote--owned
   '(face invisible display fontified composition romacs-block romacs-agent-decor
-         romacs-agent-log-quote romacs-markdown-link-target
+         romacs-agent-log-quoted romacs-markdown-link-target
          romacs-agent-log-entry romacs-agent-log-round
          read-only front-sticky rear-nonsticky keymap)
   "Properties owned by a rendered quote.")
@@ -75,7 +75,7 @@ DEPTH is the subagent nesting depth (default 0) to draw it anew at."
 
 (defun romacs-agent-log-quote--again (at end)
   "The quote AT..END as links show now, with what the transcript marks there."
-  (pcase-let* ((`(,body ,_ ,depth ,indent) (get-text-property at 'romacs-agent-log-quote))
+  (pcase-let* ((`(,body ,_ ,depth ,indent) (get-text-property at 'romacs-agent-log-quoted))
                ;; Its last character: always its own words, never a
                ;; subagent's bar, which holds less.
                (outer (cl-loop for (k v) on (text-properties-at (1- end)) by #'cddr
@@ -99,9 +99,9 @@ DEPTH is the subagent nesting depth (default 0) to draw it anew at."
       (widen)
       (let ((at (point-min)))
         (while (and (< at romacs-agent-log--end)
-                    (setq at (text-property-not-all at romacs-agent-log--end 'romacs-agent-log-quote nil)))
-          (let ((end (next-single-property-change at 'romacs-agent-log-quote nil romacs-agent-log--end)))
-            (unless (eq (nth 1 (get-text-property at 'romacs-agent-log-quote)) romacs-markdown-link-descriptive)
+                    (setq at (text-property-not-all at romacs-agent-log--end 'romacs-agent-log-quoted nil)))
+          (let ((end (next-single-property-change at 'romacs-agent-log-quoted nil romacs-agent-log--end)))
+            (unless (eq (nth 1 (get-text-property at 'romacs-agent-log-quoted)) romacs-markdown-link-descriptive)
               (let ((fresh (romacs-agent-log-quote--again at end)))
                 (romacs-agent-log-quote--replace at end fresh)
                 (setq end (+ at (length fresh)))))
