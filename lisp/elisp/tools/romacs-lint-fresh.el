@@ -11,11 +11,12 @@
 ;; A place is a number, how far into a value one looks: 0 the object itself, 1
 ;; the conses after it too, 2 an object that those hold, 3 the conses after that,
 ;; and so on.  An origin is (PARAMETER . PLACE), what a parameter has at that
-;; place, the name of a variable from outside the function, or t where nobody can
-;; tell.  A value without origins was made here.
+;; place, the name of a variable from outside the function, a string or a #'NAME
+;; that the code holds, or t where nobody can tell.  A value without origins was
+;; made here.
 ;;
-;; Not seen: a value stored in a part of another (`(setcar (car x) y)') is not
-;; known to be in it.
+;; Not seen: that two variables hold one value, when each took it from a place
+;; of its own.  What is stored through one is not known to be in the other.
 
 ;;; Code:
 
@@ -36,9 +37,9 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--makers
   '(concat substring substring-no-properties mapconcat string-join make-string string propertize number-to-string
-    split-string char-to-string make-hash-table make-sparse-keymap make-bool-vector number-sequence copy-tree
-    json-parse-string)
-  "Functions whose value is new, as is all it holds.")
+    split-string char-to-string make-hash-table make-sparse-keymap make-bool-vector number-sequence
+    json-parse-string error user-error signal throw)
+  "Functions whose value is new, as is all it holds, or that never return.")
 
 (defconst romacs-lint-fresh--copies
   '((copy-sequence . 0) (reverse . 0) (copy-hash-table . 0) (copy-alist . 0) (cl-copy-list . 0) (butlast . 0)
@@ -48,7 +49,7 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 
 (defconst romacs-lint-fresh--tails
   '((cdr . 0) (cdr-safe . 0) (cddr . 0) (nthcdr . 1) (last . 0) (memq . 1) (member . 1) (memql . 1)
-    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (ntake . 1) (plist-put . 0) (cl-remove . 1)
+    (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (ntake . 1) (cl-remove . 1)
     (cl-remove-if . 1) (cl-remove-if-not . 1) (cl-remove-duplicates . 0) (identity . 0))
   "Functions whose value is that argument, or a tail of it.")
 
@@ -72,10 +73,11 @@ function returns by (NAME . PLACE), and OPEN those still being found."
     (`(while . ,_) nil)
     (_ 'itself)))
 
-(defun romacs-lint-fresh-values (form scope code)
+(defun romacs-lint-fresh--values (form scope code &optional item seen)
   "Each (FORM . SCOPE) that gives FORM its value in SCOPE of CODE.
-Variables and branches are followed, up to a parameter, a call or a constant."
-  (let ((pending (list (cons form scope))) (seen (make-hash-table :test #'eq)) found)
+Variables and branches are followed, up to a parameter, a call or a constant.
+Each variable is given ITEM too, another (FORM . SCOPE), unless it is in SEEN."
+  (let ((pending (list (cons form scope))) (seen (or seen (make-hash-table :test #'eq))) found)
     (while pending
       (pcase-let* ((`(,form . ,scope) (pop pending))
                    (cell (and (symbolp form) (cdr (assq form scope))))
@@ -83,11 +85,24 @@ Variables and branches are followed, up to a parameter, a call or a constant."
         (cond ((and cell (not (romacs-lint-fresh-cell-parameter cell)))
                (unless (gethash cell seen)
                  (puthash cell t seen)
-                 (setq pending (append (romacs-lint-fresh-cell-values cell) pending))))
+                 (setq pending (append (romacs-lint-fresh-cell-values cell) pending))
+                 (when item (push item (romacs-lint-fresh-cell-values cell)))))
               ((eq branches 'itself) (push (cons form scope) found))
               (t (let ((inner (gethash form (romacs-lint-fresh-code-scopes code) scope)))
                    (dolist (branch branches) (push (cons branch inner) pending)))))))
     (nreverse found)))
+
+(defun romacs-lint-fresh-store (target item scope code &optional seen)
+  "Note that TARGET's value in SCOPE of CODE now holds what ITEM's does.
+ITEM is a (FORM . SCOPE).  Every variable that TARGET is reached through holds
+it then, but for those SEEN."
+  (let ((seen (or seen (make-hash-table :test #'eq))))
+    (pcase-dolist (`((,head . ,arguments) . ,scope)
+                   (cl-remove-if-not #'consp (romacs-lint-fresh--values target scope code item seen) :key #'car))
+      (when-let* ((at (alist-get head romacs-lint-fresh--tails)))
+        (romacs-lint-fresh-store (nth at arguments) item scope code seen))
+      (when-let* ((at (alist-get head romacs-lint-fresh--parts)))
+        (romacs-lint-fresh-store (nth at arguments) `((list ,(car item)) . ,(cdr item)) scope code seen)))))
 
 ;; One step of a search gives a list of origins and of [FORM SCOPE PLACE]s to
 ;; look at next, so that each form is looked at once for each place.
@@ -99,7 +114,7 @@ Variables and branches are followed, up to a parameter, a call or a constant."
     (while pending
       (pcase-let ((`[,form ,scope ,place] (pop pending)))
         (if (> place romacs-lint-fresh--deepest) (puthash t t origins)
-          (pcase-dolist (`(,leaf . ,scope) (romacs-lint-fresh-values form scope code))
+          (pcase-dolist (`(,leaf . ,scope) (romacs-lint-fresh--values form scope code))
             (unless (memq place (gethash leaf seen))
               (push place (gethash leaf seen))
               (dolist (step (romacs-lint-fresh--leaf leaf scope place code))
@@ -110,8 +125,8 @@ Variables and branches are followed, up to a parameter, a call or a constant."
   "One step from FORM, a parameter, a constant or a call.
 SCOPE, PLACE and CODE are as in `romacs-lint-fresh-origins'."
   (pcase form
-    ((or 'nil 't (pred numberp) (pred keywordp) `(function . ,_) `(quote ,(and (pred atom) (pred (not stringp))))) nil)
-    ((pred stringp) (and (< place 2) (list t)))
+    ((or 'nil ''nil 't (pred numberp) (pred keywordp) `(function (lambda . ,_))) nil)
+    ((or `(,(or 'function 'quote) ,(pred symbolp)) (pred stringp)) (and (< place 2) (list form)))
     ((pred symbolp) (list (if (assq form scope) (cons form place) form)))
     (`(,(and head (pred symbolp)) . ,arguments)
      (romacs-lint-fresh--call head arguments place (lambda (form place) (list (vector form scope place))) code))
@@ -125,7 +140,9 @@ OF gives the step to an argument at a place.  CODE is as in
             (argument (table) (nth (alist-get head table) arguments)))
     (let ((held (and (> place 1) (- place 2))))
       (cond
-       ((or (memq head romacs-lint-fresh--makers) (and (eq head 'format) (cdr arguments))) nil)
+       ((or (memq head romacs-lint-fresh--makers) (and (memq head '(format copy-tree)) (cdr arguments))) nil)
+       ;; Without a second argument it leaves vectors and records alone.
+       ((eq head 'copy-tree) (list t))
        ((eq head 'cons)
         (append (and held (funcall of (car arguments) held)) (and (> place 0) (funcall of (cadr arguments) place))))
        ((memq head '(list vector record)) (and held (all arguments held)))
@@ -136,7 +153,10 @@ OF gives the step to an argument at a place.  CODE is as in
        ((eq head 'sort) (and (or held (= (length arguments) 2)) (funcall of (car arguments) (max 1 place))))
        ((assq head romacs-lint-fresh--copies) (and held (funcall of (argument romacs-lint-fresh--copies) place)))
        ((assq head romacs-lint-fresh--tails) (funcall of (argument romacs-lint-fresh--tails) (max 1 place)))
-       ((assq head romacs-lint-fresh--parts) (funcall of (argument romacs-lint-fresh--parts) (+ place 2)))
+       ((eq head 'plist-put) (append (funcall of (car arguments) (max 1 place)) (and held (funcall of (nth 2 arguments) held))))
+       ((assq head romacs-lint-fresh--parts)
+        (append (funcall of (argument romacs-lint-fresh--parts) (+ place 2))
+                (and (eq head 'gethash) (funcall of (nth 2 arguments) place))))
        ((memq head '(mapcar cl-mapcar seq-map)) (and held (romacs-lint-fresh--mapped arguments held of code)))
        ((memq head '(mapcan cl-mapcan)) (romacs-lint-fresh--mapped arguments (max 1 place) of code))
        (t (pcase (cons head arguments)
@@ -163,10 +183,10 @@ is as in `romacs-lint-fresh-origins'."
   (pcase (funcall (romacs-lint-fresh-code-definition code) name)
     (`(,parameters . ,_)
      (mapcan (lambda (origin)
-               (let ((at (and (consp origin) (cl-position (car origin) parameters))))
-                 (cond (at (funcall of (nth at arguments) (cdr origin)))
-                       ((consp origin) (list t))
-                       (t (list origin)))))
+               (pcase origin
+                 (`(,parameter . ,(and place (pred numberp)))
+                  (if-let* ((at (cl-position parameter parameters))) (funcall of (nth at arguments) place) (list t)))
+                 (_ (list origin))))
              (romacs-lint-fresh--result name place code)))
     (_ (list t))))
 

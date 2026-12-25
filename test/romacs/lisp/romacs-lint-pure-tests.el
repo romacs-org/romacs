@@ -48,19 +48,18 @@ Return its file."
     (romacs-lint-pure-tests--lint (apply #'romacs-lint-pure-tests--write "romacs-trial-core" ";; Purity: core" forms))))
 
 (ert-deftest romacs-lint-pure-tests-chain ()
-  "An effect is said once, where it is, with the calls that lead to it."
+  "An effect is said once, where it is, with the calls that lead down to it."
   (should (equal (romacs-lint-pure-tests--core
                   "(defun trial-top (x) (mapcar #'trial-middle x))"
                   "(defun trial-middle (x) (list x (trial-low x)))"
                   "(defun trial-low (x) (- (float-time) x))"
                   "(defun trial-other (x) (1+ x))")
-                 '("error: in trial-low: [purity-effect] trial-top -> trial-middle -> trial-low -> float-time: \
-`float-time' reads the machine's state; fix: pass what it gives in as an argument, or return what to do and let the \
-caller do it (2 more functions of the core reach it)")))
+                 '("error: in trial-low: [purity-effect] `float-time' reads the machine's state; \
+fix: pass what it gives in as an argument, or return what to do and let the caller do it")))
   ;; Through what Romacs inherits, whose source says what it does.
   (let ((found (romacs-lint-pure-tests--core "(defun trial-short (x) (abbreviate-file-name x))")))
     (should (= (length found) 1))
-    (should (string-match-p "trial-short -> abbreviate-file-name -> " (car found)))))
+    (should (string-match-p ", through abbreviate-file-name; fix:" (car found)))))
 
 (ert-deftest romacs-lint-pure-tests-violations ()
   "Each way to reach past a function's own values is one finding, of its kind."
@@ -86,21 +85,30 @@ caller do it (2 more functions of the core reach it)")))
             (argument put-text-property "(x) (put-text-property 0 1 'face 'bold x) x")
             (argument aset "(x) (setf (trial-item-width x) 3)")
             (argument mapcan "(x) (mapcan #'cdr x)")
+            (argument plist-put "(x) (plist-put x :width 3)")
+            ;; What a fresh value holds may still be the caller's.
+            (argument nreverse "(x) (nreverse (cons 1 x))")
+            (argument nreverse "(x) (nreverse (gethash 1 (make-hash-table) x))")
+            (argument nreverse "(x) (nreverse (plist-get (plist-put nil 'a x) 'a))")
+            (argument nreverse "(x) (let ((y (list 1 nil))) (setcar (cdr y) x) (nreverse (cadr y)))")
+            (argument nreverse "(x) (let* ((y (list nil)) (z y)) (setcar z x) (nreverse (car y)))")
+            (shared aset "(x) (let ((y (copy-tree x))) (setf (trial-item-width y) 3) y)")
             (shared setcar "(x) (let ((y '(1 2))) (setcar y x) y)")
             (effect nreverse "() (nreverse trial-words)")
             (effect puthash "(x) (with-memoization (gethash x trial--table) (1+ x))")
             (effect trial--table "(x) (gethash x trial--table)")
-            (effect trial--empty "(x) (gethash x trial--empty)")
-            (effect trial--depth "(x) (let ((trial--depth x)) (1+ x))")
-            (effect trial--depth "(x) (+ x trial--depth)")
+            (effect intern "(x) (intern (concat \"trial-\" x))")
+            (effect prin1-to-string "(x) (prin1-to-string x)")
+            (effect file-name-nondirectory "(x) (file-name-nondirectory x)")
+            (effect make-hash-table "(x) (make-hash-table :test x)")
+            (effect float-time "(x) (mapcar #'float-time x)")
+            (effect get-buffer "(x) (funcall (car (list #'get-buffer)) x)")
             (signal error "(x) (or x (error \"No x\"))")
             (signal user-error "(x) (or x (user-error \"No x\"))")
             (unresolved funcall "(x) (funcall (alist-get 'a trial-kinds) x)")
             (unresolved trial-kind "(x) (trial-kind x)")))
          (found (apply #'romacs-lint-pure-tests--core
                        "(defvar trial-width 3)" "(defcustom trial-option \"-\" \"Glyph.\")" "(defvar trial--table (make-hash-table))"
-                       ;; Filled as the file loads, and by a function later.
-                       "(puthash 1 2 trial--table)" "(defvar trial--empty (make-hash-table))" "(defvar trial--depth 1)"
                        "(defconst trial-words '(1 2))" "(defconst trial-kinds '((a . car)))"
                        "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
                        ;; Of two methods the first is judged too.
@@ -112,7 +120,7 @@ caller do it (2 more functions of the core reach it)")))
              do (ert-info ((format "%s: %S" code mine))
                   (should (= (length mine) 1))
                   (should (string-search (format "[purity-%s]" kind) (car mine)))
-                  (should (string-search (format ": `%s' " name) (car mine)))))
+                  (should (string-search (format "] `%s' " name) (car mine)))))
     (should (cl-some (lambda (text) (string-search "in trial-kind: [purity-effect]" text)) found))
     (should (= (length found) (1+ (length planted))))))
 
@@ -145,9 +153,12 @@ caller do it (2 more functions of the core reach it)")))
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"
-    "(defun trial-symbol (x) (intern (concat \"trial-\" x)))"
+    "(defun trial-kept (x) (list x #'point))"
+    "(defun trial-copied (x) (let ((new (copy-tree x t))) (setf (trial-item-width new) 3) new))"
+    "(defun trial-marked (x) (let ((new (cons 1 x))) (setcar new 2) new))"
+    "(defun trial-counted (x) (let ((n (make-hash-table :test 'equal))) (puthash x (mod (logand x 3) 2) n) n))"
     "(defun trial-shown (x) (format \"%s %d\" (upcase x) (string-width x)))"
-    "(defvar trial--table (make-hash-table))"
+    "(defconst trial--table (make-hash-table))"
     "(dolist (x '(1 2)) (puthash x (1+ x) trial--table))"
     "(defun trial-filled (x) (gethash x trial--table))"
     "(defvar trial--kinds (make-hash-table))"
@@ -163,17 +174,19 @@ caller do it (2 more functions of the core reach it)")))
     "(defun trial-invariant (x) (or x (error \"No x\")))")))
 
 (ert-deftest romacs-lint-pure-tests-other-files ()
-  "A core may call another core, and of an undeclared file nothing is known."
+  "A core may call another core with a pure function; of an undeclared file nothing is known."
   (dolist (marker '(";; Purity: core" nil))
     (romacs-lint-pure-tests--with-tree
-      (romacs-lint-pure-tests--write "romacs-trial-other" marker "(defun romacs-trial-other-twice (x) (* 2 x))")
+      (romacs-lint-pure-tests--write "romacs-trial-other" marker "(defun romacs-trial-other-each (f x) (mapcar f x))")
       (let ((found (romacs-lint-pure-tests--lint
                     (romacs-lint-pure-tests--write "romacs-trial-core" ";; Purity: core" "(require 'romacs-trial-other)"
-                                                   "(defun trial-a (x) (romacs-trial-other-twice x))"))))
+                                                   "(defun trial-a (x) (romacs-trial-other-each #'car x))"
+                                                   "(defun trial-b (x) (romacs-trial-other-each #'get-buffer x))"))))
         (unload-feature 'romacs-trial-other t)
-        (if marker (should-not found)
-          (should (= (length found) 1))
-          (should (string-match-p "\\`warning: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el" (car found))))))))
+        (should (string-match-p (if marker "in trial-b: \\[purity-effect\\] `get-buffer'"
+                                  "\\`warning: in trial-a: \\[purity-unresolved\\].*romacs-trial-other\\.el")
+                                (car found)))
+        (should (= (length found) (if marker 1 2)))))))
 
 (ert-deftest romacs-lint-pure-tests-marker ()
   "A file that drops its marker says so against the base, whatever it does."

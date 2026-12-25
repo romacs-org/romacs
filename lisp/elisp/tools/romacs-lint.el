@@ -206,10 +206,9 @@ A global may be declared SPECIAL or KNOWN from a guard."
   "Walk expanded or draft FORM, reporting events to EMIT.
 ENV maps lexical names to usage cells.  KNOWN holds guard facts and
 SPECIAL the file's special variables.  Report calls, references, free
-and unused names, state access and function entry and exit.  Draft
-events also carry original calls, unexpanded macro sites and, as `site',
-the form a call or function name is in with the unknown functions
-around it."
+and unused names, and state access.  Draft events also carry original
+calls, unexpanded macro sites and, as `site', the form a call or function
+name is in with the unknown functions around it."
   (pcase form
     ((or (pred keywordp) 'nil 't) nil)
     ((pred symbolp) (romacs-lint--variable form env known special emit))
