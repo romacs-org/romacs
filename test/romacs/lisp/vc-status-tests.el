@@ -1378,6 +1378,43 @@ that holds the git whose command line has the word `hold' names, until
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
 
+;; Looking up whose each worktree is runs others' Lisp, once git answered.
+
+(ert-deftest vc-status-owner-lookup-that-ends-early-ends-the-listing ()
+  (vc-status-tests--with-worktrees
+    (let ((rows (vc-status-tests--worktree-rows)) (call (symbol-function 'vc-git-review-work)))
+      (should rows)
+      (cl-flet ((refresh (look)
+                  "Refresh with LOOK for the first owner lookup, git's answer awaited."
+                  (let ((ended nil) (deadline (+ (float-time) 20)))
+                    (setq-local vc-review-owner-functions
+                                (list (lambda (path)
+                                        ;; The header asks whose this one is.
+                                        (when (string-search "/wt-" path)
+                                          (setq vc-review-owner-functions nil)
+                                          (funcall look)))))
+                    (cl-letf (((symbol-function 'vc-git-review-work)
+                               (lambda (root trunk callback)
+                                 (funcall call root trunk
+                                          (lambda (work)
+                                            (condition-case nil (funcall callback work) (quit nil))
+                                            (setq ended t))))))
+                      (vc-status-refresh)
+                      (while (and (not ended) (< (float-time) deadline)) (accept-process-output nil 0.02))
+                      (should ended)))))
+        (refresh (lambda () (signal 'quit nil)))
+        (should-not (vc-status-worktrees-busy-p))
+        (should (equal (vc-status-tests--worktree-rows) rows))
+        ;; A newer refresh goes on.
+        (refresh (lambda () (vc-status-refresh) (signal 'quit nil)))
+        (should (vc-status-worktrees-busy-p))
+        (vc-status-tests--settle)
+        (should (equal (vc-status-tests--worktree-rows) rows))
+        (refresh (lambda () (error "No owners")))
+        (vc-status-tests--settle)
+        (should (string-search "Listing failed: No owners" (buffer-string)))
+        (should (equal (vc-status-tests--worktree-rows) rows))))))
+
 (ert-deftest vc-status-says-why-looking-for-the-trunk-failed ()
   (vc-status-tests--with-worktrees
     (cl-letf (((symbol-function 'vc-git-review-trunk)

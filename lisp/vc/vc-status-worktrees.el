@@ -231,13 +231,23 @@ Their last answers stand until then; those of any other worktree go."
         (puthash path entry vc-status-worktrees--probes)))
     (vc-review-probe-add vc-status-worktrees--queue (mapcan #'vc-status-worktrees--probes-of rows))))
 
+(defun vc-status-worktrees--give-up (gen)
+  "Load listing GEN no more, the last good one left, unless a newer came."
+  (when (eql gen vc-status-worktrees--gen)
+    (setq vc-status-worktrees--loading nil)
+    (vc-status-worktrees--notify)))
+
 (defun vc-status-worktrees--landed (work &optional trunk)
   "Apply WORK, `review-work' against TRUNK.  A listing that failed leaves
 the last good one and its trunk, and says why."
   (let* ((gen vc-status-worktrees--gen)
          (error (plist-get work :error))
          (rows (unless error
-                 (list (vc-status-worktrees--candidates (plist-get work :worktrees) (vc-change-root vc-change--change))))))
+                 (condition-case failure
+                     (list (vc-status-worktrees--candidates (plist-get work :worktrees)
+                                                            (vc-change-root vc-change--change)))
+                   (error (setq error (error-message-string failure)) nil)
+                   (quit (vc-status-worktrees--give-up gen) (signal 'quit nil))))))
     ;; Finding them can run Lisp that refreshes: the newer listing goes on.
     (when (eql gen vc-status-worktrees--gen)
       (setq vc-status-worktrees--error error)
@@ -269,15 +279,14 @@ the last good one and its trunk, and says why."
 (defun vc-status-worktrees--query (fn args land)
   "Ask backend function FN with ARGS; LAND gets its answer in this buffer,
 unless a newer refresh came.  A query that cannot start is a failed listing."
-  (let ((answer (vc-status-worktrees--while-current land))
+  (let ((gen vc-status-worktrees--gen)
+        (answer (vc-status-worktrees--while-current land))
         (failed (vc-status-worktrees--while-current #'vc-status-worktrees--landed)))
     (condition-case failure
         (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list answer)))
               vc-status-worktrees--jobs)
       (error (funcall failed (list :error (error-message-string failure))))
-      (quit (setq vc-status-worktrees--loading nil)
-            (vc-status-worktrees--notify)
-            (signal 'quit nil)))))
+      (quit (vc-status-worktrees--give-up gen) (signal 'quit nil)))))
 
 (defun vc-status-worktrees--list (main trunk)
   "List MAIN's worktrees against TRUNK; without one, clear what was listed."
