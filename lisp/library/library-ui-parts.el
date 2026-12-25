@@ -24,6 +24,7 @@
   "Its parts, each (PART . `library-parts-named'), once they are read.")
 (defvar-local library-ui-parts--told "Reading…" "What to say while there is none.")
 (defvar-local library-ui-parts--header "" "How many are done, as last drawn.")
+(defvar-local library-ui-parts--reading nil "The last read asked for, an object of its own.")
 (defvar-local library-ui-parts--at nil "The part the item was left in when point last went there.")
 
 (defface library-ui-parts-group '((t :inherit bold))
@@ -76,23 +77,19 @@ KEPT is `library-parts-kept''s and CURRENT the part the item was left in."
 
 ;;;; The list
 
-(defun library-ui-parts--current ()
-  "The part the item was left in, or nil."
-  (let ((file (alist-get 'filename (plist-get (library-item library-ui-parts--id) :place))))
-    (and (stringp file) (string-prefix-p (plist-get (library-item library-ui-parts--id) :path) file)
-         (string-remove-prefix (plist-get (library-item library-ui-parts--id) :path) file))))
+(defun library-ui-parts--item () "The item this lists the parts of." (library-item library-ui-parts--id))
 
 (defun library-ui-parts--redraw (&optional anew)
   "Draw the list as the Library now knows it, its parts read ANEW if so."
-  (let* ((kept (library-parts-kept library-ui-parts--id)) (names library-ui-parts--names) (first (null romacs-list-drawn-width))
-         (rows (library-ui-parts--rows names kept (library-ui-parts--current))))
+  (let* ((item (library-ui-parts--item)) (kept (library-parts-kept item)) (names library-ui-parts--names)
+         (rows (library-ui-parts--rows names kept (library-part-left item))))
     (setq library-ui-parts--header (if names (format "%d of %d done" (library-ui-parts--done names kept) (length names)) ""))
     (romacs-list-render (current-buffer) rows)
-    (when (and anew (not first)) (library-ui-parts--read))))
+    (when anew (library-ui-parts--read))))
 
 (defun library-ui-parts--go-on ()
   "Move to the part the item was left in, else the first that is not done."
-  (let ((kept (library-parts-kept library-ui-parts--id)) (current (library-ui-parts--current)))
+  (let* ((item (library-ui-parts--item)) (kept (library-parts-kept item)) (current (library-part-left item)))
     (setq library-ui-parts--at current)
     (when-let* ((part (or (car (assoc current library-ui-parts--names))
                           (caar (seq-drop-while (lambda (name) (car (gethash (car name) kept))) library-ui-parts--names))
@@ -106,20 +103,21 @@ KEPT is `library-parts-kept''s and CURRENT the part the item was left in."
 (defun library-ui-parts--shown ()
   "Draw the list as it is shown again, at the part played meanwhile."
   (library-ui-parts--redraw)
-  (unless (equal library-ui-parts--at (library-ui-parts--current)) (library-ui-parts--go-on)))
+  (unless (equal library-ui-parts--at (library-part-left (library-ui-parts--item))) (library-ui-parts--go-on)))
 
 (defun library-ui-parts--read ()
   "Read what parts there are, and show them once they are known."
-  (let ((buffer (current-buffer)))
+  (let ((buffer (current-buffer)) (reading (setq library-ui-parts--reading (list library-ui-parts--id))))
     (library-parts-read
      library-ui-parts--id
      (lambda (parts why)
-       (when (buffer-live-p buffer)
+       ;; The buffer may be gone, be another thing now or have asked again.
+       (when (and (buffer-live-p buffer) (eq reading (buffer-local-value 'library-ui-parts--reading buffer)))
          (with-current-buffer buffer
            (let ((first (null library-ui-parts--names)))
              (setq library-ui-parts--told (or why "Nothing here to play"))
              (if why (message "Library: %s" why)
-               (setq library-ui-parts--names (mapcar (lambda (part) (cons part (library-parts-named part))) parts)))
+               (setq library-ui-parts--names (library-parts-all-named parts)))
              (library-ui-parts--redraw)
              (when first (library-ui-parts--go-on)))))))))
 
@@ -133,7 +131,7 @@ KEPT is `library-parts-kept''s and CURRENT the part the item was left in."
   (interactive (list (library-ui-parts--part)) library-ui-parts-mode)
   ;; What plays now is left where it is, not where it was last saved.
   (library-save-all)
-  (pcase-let ((`(,done ,time . ,_) (gethash part (library-parts-kept library-ui-parts--id))))
+  (pcase-let ((`(,done ,time . ,_) (gethash part (library-parts-kept (library-ui-parts--item)))))
     (library-open library-ui-parts--id
                   (format "filename=%s&time=%s" (url-hexify-string (concat "./" part)) (if done 0 (or time 0))))))
 
@@ -146,7 +144,7 @@ KEPT is `library-parts-kept''s and CURRENT the part the item was left in."
 (defun library-ui-parts-done (part)
   "Note that PART, the one at point, is done, or if it is that it is not."
   (interactive (list (library-ui-parts--part)) library-ui-parts-mode)
-  (library-part-done library-ui-parts--id (list part) (car (gethash part (library-parts-kept library-ui-parts--id))))
+  (library-part-done library-ui-parts--id (list part) (car (gethash part (library-parts-kept (library-ui-parts--item)))))
   (library-ui-parts--redraw))
 
 (defun library-ui-parts-done-to-here (part &optional undo)

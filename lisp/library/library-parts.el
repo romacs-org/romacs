@@ -42,7 +42,9 @@ and TITLE empty where the name says none."
          (group (and folder (file-name-nondirectory (directory-file-name folder))))
          (name (string-trim (file-name-sans-extension (file-name-nondirectory part))))
          (spaced (string-replace "_" " " name)))
-    (cond ((string-match library-parts--episode name)
+    (cond ((and (string-match library-parts--episode name)
+                ;; A lesson that leads with its number may have an E10 in its title.
+                (or (match-string 1 name) (not (save-match-data (string-match-p library-parts--led spaced)))))
            (let ((season (match-string 1 name)) (last (match-string 3 name))
                  (number (number-to-string (string-to-number (match-string 2 name))))
                  (title (library-parts--title (substring name (match-end 3)))))
@@ -56,15 +58,35 @@ and TITLE empty where the name says none."
            (list group (number-to-string (string-to-number (match-string 1 spaced))) ""))
           (t (list group nil (let ((title (library-parts--title name))) (if (equal title "") name title)))))))
 
+(defun library-parts-all-named (parts)
+  "PARTS, each (PART . `library-parts-named').
+Those that would read the same have the whole names of their files for titles."
+  (let ((names (mapcar (lambda (part) (cons part (library-parts-named part))) parts)) (seen (make-hash-table :test #'equal)))
+    (dolist (name names) (cl-incf (gethash (cdr name) seen 0)))
+    (mapcar (lambda (name)
+              (if (= (gethash (cdr name) seen) 1) name
+                (list (car name) (cadr name) (caddr name) (file-name-nondirectory (car name)))))
+            names)))
+
 ;;;; What is kept of them
 
-(defun library-parts-kept (id)
-  "What is kept of the parts of the item ID, a table by part.
+(defun library-part-left (item)
+  "The part ITEM was left in, or nil."
+  (let ((path (plist-get item :path)) (file (alist-get 'filename (plist-get item :place))))
+    (and (stringp file) (directory-name-p path) (string-prefix-p path file) (not (equal path file))
+         (substring file (length path)))))
+
+(defun library-parts-kept (item)
+  "What is kept of the parts of ITEM, a table by part.
 Each is (DONE TIME DURATION).
 DONE is when it was, and TIME and DURATION are seconds, or nil."
-  (let ((kept (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,part . ,facts) (library--select "SELECT part, done, time, duration FROM parts WHERE id = ?" id) kept)
-      (puthash part facts kept))))
+  (let ((kept (make-hash-table :test #'equal)) (left (library-part-left item)))
+    (pcase-dolist (`(,part . ,facts) (library--select "SELECT part, done, time, duration FROM parts WHERE id = ?" (plist-get item :id)))
+      (puthash part facts kept))
+    ;; It may have been left there before places of parts were kept.
+    (unless (or (null left) (cadr (gethash left kept)))
+      (let-alist (plist-get item :place) (puthash left (list (car (gethash left kept)) .time .duration) kept)))
+    kept))
 
 (defun library-part-done (id parts &optional undo)
   "Have PARTS of the item ID be done, or with UNDO not; where they were left stays."
@@ -74,13 +96,16 @@ DONE is when it was, and TIME and DURATION are seconds, or nil."
         (library--do "INSERT INTO parts (id, part, done) VALUES (?1, ?2, ?3) ON CONFLICT (id, part) DO UPDATE SET done = excluded.done"
                      id part (unless undo (float-time)))))))
 
-(defun library--write-part (id place)
-  "Save where the part that PLACE, of the item ID, is in was left, if it has parts."
+(defun library--write-part (id place saved)
+  "Save that the part PLACE, of the item ID, is in was left there at the time SAVED.
+Not one still loading or at its end, which have no duration to tell, nor
+over what was saved later."
   (let-alist place
-    (when (and .parts-count (stringp .filename) (string-prefix-p library-scan-mark .filename))
-      (library--do "INSERT INTO parts (id, part, time, duration) VALUES (?1, ?2, ?3, ?4)
-                      ON CONFLICT (id, part) DO UPDATE SET time = excluded.time, duration = ifnull(excluded.duration, duration)"
-                   id (substring .filename (length library-scan-mark)) .time .duration))))
+    (when (and .duration (stringp .filename) (string-prefix-p library-scan-mark .filename) (not (equal .filename library-scan-mark)))
+      (library--do "INSERT INTO parts (id, part, time, duration, saved) VALUES (?1, ?2, ?3, ?4, ?5)
+                      ON CONFLICT (id, part) DO UPDATE SET time = excluded.time, duration = excluded.duration, saved = excluded.saved
+                      WHERE excluded.saved >= ifnull(parts.saved, 0)"
+                   id (substring .filename (length library-scan-mark)) .time .duration saved))))
 
 ;;;; What there is of them
 
@@ -90,12 +115,15 @@ It is given their names, in the order they are played, and nil, or nil and why
 they could not be read."
   (let ((path (plist-get (library-item id) :path)))
     (unless (and path (directory-name-p path)) (user-error "It is no folder of things to play"))
-    (isolate-on-done
-     (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))
-     (lambda (job)
-       (pcase (condition-case err (isolate-await job) ((error quit) (error-message-string err)))
-         ((and (pred stringp) why) (funcall then nil why))
-         (`(,_ . ,parts) (funcall then parts nil)))))))
+    (let ((read (library--read id path)))
+      (isolate-on-done
+       (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))
+       (lambda (job)
+         (let ((probe (condition-case err (isolate-await job) ((error quit) (error-message-string err)))))
+           (with-demoted-errors "Library: %S" (library--identified read (car-safe probe)))
+           (cond ((not (equal path (plist-get (library-item id) :path))) (library-parts-read id then))
+                 ((stringp probe) (funcall then nil probe))
+                 (t (funcall then (cdr probe) nil)))))))))
 
 (provide 'library-parts)
 ;;; library-parts.el ends here

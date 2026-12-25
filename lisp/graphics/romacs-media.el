@@ -34,9 +34,11 @@
 (defvar-local romacs-media--begin nil "Whether it is still to go to `romacs-media--time'.")
 
 (defvar romacs-media-played-functions nil
-  "Functions told of a file once nine tenths of it have played.
-Each is called in the player's buffer.  While one returns nil all are told
-again as it plays on.")
+  "Functions told of a file, in the player's buffer, once it plays past nine
+tenths of it.")
+(defvar romacs-media-leave-hook nil
+  "Run in the player's buffer before it goes from one item of a playlist to another.
+A bookmark made here still is of the item that is left.")
 (defvar-local romacs-media--played nil "Whether `romacs-media-played-functions' were told of what plays.")
 
 (defun romacs-media--track (id)
@@ -107,12 +109,15 @@ again as it plays on.")
 (defun romacs-media--timed (time duration)
   "Note that TIME of DURATION has played, first going where it is to begin."
   (when (and time duration)
-    (if (not romacs-media--begin) (setq romacs-media--time time)
-      (setq romacs-media--begin nil)
-      (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
-    (setq romacs-media--duration duration)
-    (when (and (not romacs-media--played) (> duration 0) (> romacs-media--time (* 0.9 duration)))
-      (setq romacs-media--played (run-hook-with-args-until-failure 'romacs-media-played-functions romacs-media--source)))))
+    (let ((before romacs-media--time))
+      (if (not romacs-media--begin) (setq romacs-media--time time)
+        (setq romacs-media--begin nil)
+        (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
+      (setq romacs-media--duration duration)
+      ;; It plays when it goes on a little.  Going there while paused does not.
+      (when (and (not romacs-media--played) (> duration 0) (< 0 (- romacs-media--time before) 10) (>= romacs-media--time (* 0.9 duration)))
+        (setq romacs-media--played t)
+        (run-hook-with-args 'romacs-media-played-functions romacs-media--source)))))
 
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
@@ -146,6 +151,7 @@ again as it plays on.")
     (error (romacs-media--failed (error-message-string err)))))
 
 (defun romacs-media--track-at (index)
+  (when romacs-media--duration (run-hooks 'romacs-media-leave-hook))
   (setq romacs-media--index index romacs-media--time 0 romacs-media--duration nil romacs-media--begin nil
         romacs-media--played nil romacs-media--source (aref romacs-media--playlist index))
   (rename-buffer (format "*Media %d/%d · %s*" (1+ index) (length romacs-media--playlist)
