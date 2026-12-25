@@ -246,14 +246,14 @@ some are not reviewed; else the empty string."
       (format ", %d of its %s unreviewed" (- (cdr counts) (car counts)) (romacs-counted (cdr counts) "file"))
     ""))
 
-(cl-defun vc-ops-land (root row trunk &key base (counts (plist-get row :progress)))
+(cl-defun vc-ops-land (root row trunk &key (base (plist-get row :trunk-id)) (counts (plist-get row :progress)))
   "Move TRUNK, a branch, up to ROW's commit in ROOT's repository, after
 asking: to the commit ROW shows, whatever its branch did since; only a
 fast-forward, refused when TRUNK has commits the work lacks.  ROW is a
 worktree's or a branch's, with its :target, :head, :ahead and :behind.
 The question says how many of COUNTS, (REVIEWED . TOTAL) files, are not
-reviewed.  With BASE, the backend refuses unless ROW's commit still
-leaves TRUNK at BASE."
+reviewed.  With BASE, by default the commit TRUNK was at when ROW was
+listed, the backend refuses unless ROW's commit still leaves TRUNK there."
   (let ((target (plist-get row :target))
         (ahead (or (plist-get row :ahead) 0))
         (behind (or (plist-get row :behind) 0)))

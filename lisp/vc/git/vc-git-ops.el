@@ -195,7 +195,7 @@ CALLBACK gets nil or git's output: conflicts too.  Return a stopper."
 (defun vc-git--ops-land-why-not (trunk old fork base)
   "Why TRUNK, found at OLD, cannot move up to a commit leaving it at
 FORK, the work's view having compared from BASE; nil when it can."
-  (cond ((and base (not (equal fork base))) "the trunk changed; reopen the view")
+  (cond ((and base (not (equal fork base))) "the trunk changed; refresh or reopen the view")
         ((not (equal fork old)) (format "%s has commits the work lacks: not a fast-forward" trunk))))
 
 (cl-defun vc-git-ops-land (root revision trunk callback &key base)

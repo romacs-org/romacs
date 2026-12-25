@@ -10,10 +10,21 @@
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'seq)
+
 (defun vc-worktree-newest (rows)
   "ROWS sorted by :time, newest first, those without one last."
   (sort (copy-sequence rows)
         (lambda (a b) (> (or (plist-get a :time) -1) (or (plist-get b :time) -1)))))
+
+(defun vc-worktree-against (work trunk)
+  "WORK, a listing against TRUNK, its worktrees and branches each with the
+commit TRUNK was at then as :trunk-id; nil when TRUNK is no local branch."
+  (let ((id (plist-get (seq-find (lambda (b) (equal (plist-get b :name) trunk)) (plist-get work :branches)) :head)))
+    (cl-flet ((against (rows) (mapcar (lambda (row) (append (list :trunk-id id) row)) rows)))
+      (append (list :worktrees (against (plist-get work :worktrees)) :branches (against (plist-get work :branches)))
+              work))))
 
 (defun vc-worktree-changed-p (row)
   "Whether ROW's worktree is known to have uncommitted changes."

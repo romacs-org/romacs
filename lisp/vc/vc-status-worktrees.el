@@ -225,7 +225,7 @@ the last good one and its trunk, and says why."
          (error (plist-get work :error))
          (rows (unless error
                  (condition-case failure
-                     (list (vc-status-worktrees--candidates (plist-get work :worktrees)
+                     (list (vc-status-worktrees--candidates (plist-get (vc-worktree-against work trunk) :worktrees)
                                                             (vc-change-root vc-change--change)))
                    (error (setq error (error-message-string failure)) nil)
                    (quit (vc-status-worktrees--give-up gen) (signal 'quit nil))))))

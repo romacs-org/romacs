@@ -44,6 +44,7 @@
 (require 'vc-ops)
 (require 'vc-review-probe)
 (require 'vc-request)
+(require 'vc-worktree-rows)
 (require 'vc-review-view)
 (require 'romacs-quantity)
 
@@ -194,7 +195,7 @@ rows hold: worktrees, branches, and those with changes once known."
 (defun vc-review--landed (work)
   "Show WORK, the backend's answer, in place of the rows drawn, and ask
 the shown worktrees' state anew."
-  (setq vc-review--work (if (plist-get work :error) work (vc-review--owned work))
+  (setq vc-review--work (if (plist-get work :error) work (vc-review--owned (vc-worktree-against work vc-review--trunk)))
         vc-review--loading nil
         vc-review--probes (make-hash-table :test #'equal)
         vc-review--queue (vc-review-probe-queue-make vc-review--backend vc-review--root vc-review--trunk
