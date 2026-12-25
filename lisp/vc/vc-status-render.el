@@ -102,6 +102,17 @@ without a remote's HEAD and the names in EXCLUDE."
                       (member name exclude))
            collect (concat (vc-ref-tag kind name) " ")))
 
+(defun vc-status-render--age (time now)
+  "The cell that ends a row: how long before NOW its TIME was, or \"\".
+It ends at the window's edge, not after a count of columns: a subject in
+another script may be drawn wider than its columns."
+  (let ((age (vc-change-age time now)))
+    (if (string-empty-p age) ""
+      (let ((cell (concat "  " (vc-status-render--pad age 4 'right))))
+        (put-text-property 0 (- (length cell) (length age))
+                           'display `(space :align-to (- right ,(string-width age))) cell)
+        (propertize cell 'face 'vc-status-age)))))
+
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
   (let ((parts (delq nil
@@ -195,8 +206,7 @@ scanning DATA's files."
                                     (propertize (abbreviate-file-name (directory-file-name (or root "")))
                                                 'face 'vc-status-worktree-path))
                             (when data
-                              (concat (vc-status-render--icon-space 'vc-branch (if branch 'vc-change-ref 'warning))
-                                      (propertize (or branch "detached") 'face (if branch 'vc-change-ref 'warning))
+                              (concat (if branch (vc-ref-tag-words 'current branch) (vc-ref-tag-words 'head "detached"))
                                       (unless (string-empty-p ab) (concat " " ab))))
                             (unless (string-empty-p tree) (string-trim-left tree))
                             wt
@@ -250,7 +260,7 @@ scanning DATA's files."
                  (plist-get head :refs)
                  (delq nil (list branch "HEAD" (plist-get data :upstream)))))
          (short (and oid (propertize (or (plist-get head :short) (vc-change-short oid)) 'face 'vc-change-id)))
-         (age (vc-change-age (plist-get head :time) now))
+         (age (vc-status-render--age (plist-get head :time) now))
          (subject (or (plist-get data :subject) ""))
          (dist-w (plist-get cols :dist))
          (hash-col (+ vc-status-render--label-width (plist-get cols :tag) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
@@ -258,7 +268,7 @@ scanning DATA's files."
                          (vc-status-render--align hash-col)
                          (if short (concat short "  ") "")))
          (used (+ hash-col (if short (+ (string-width short) 2) 0)))
-         (age-w (if (string-empty-p age) 0 6))
+         (age-w (string-width age))
          (body-w (max 16 (- width used age-w)))
          (tags-text (romacs-ui-fit-chips extra (max 0 (- body-w (min (string-width subject) 24)))))
          (body (if oid
@@ -266,10 +276,7 @@ scanning DATA's files."
                     (concat tags-text (vc-status-render--truncate subject (max 12 (- body-w (string-width tags-text)))))
                     body-w)
                  (propertize "no commit yet" 'face 'vc-status-label))))
-    (concat prefix body
-            (unless (string-empty-p age)
-              (concat "  " (propertize (vc-status-render--pad age 4 'right) 'face 'vc-status-age)))
-            "\n")))
+    (concat prefix body age "\n")))
 
 (defun vc-status-render--upstream-row (data cols width)
   "Render the Upstream row of DATA aligned to COLS within WIDTH columns, or nil."
@@ -395,12 +402,11 @@ it, ruled to the edge: a function of whether the section is open, for
   "Render COMMIT, a rich commit plist, at NOW within WIDTH columns."
   (let* ((short (or (plist-get commit :short) (vc-change-short (or (plist-get commit :id) ""))))
          (author (or (plist-get commit :author) ""))
-         (age (vc-change-age (plist-get commit :time) now))
+         (age (vc-status-render--age (plist-get commit :time) now))
          (subject (or (plist-get commit :subject) ""))
          (show-author (and (>= width 68) (not (string-empty-p author))))
          (author-w (if show-author (min 15 (max 10 (/ width 7))) 0))
-         (age-w (if (string-empty-p age) 0 4))
-         (tail-w (+ (if show-author (+ 2 author-w) 0) (if (> age-w 0) (+ 2 age-w) 0)))
+         (tail-w (+ (if show-author (+ 2 author-w) 0) (string-width age)))
          (id-w (max 7 (string-width short)))
          (body-w (max 16 (- width 2 id-w 2 tail-w)))
          (tags (vc-status-render--tags (plist-get commit :refs)))
@@ -412,22 +418,19 @@ it, ruled to the edge: a function of whether the section is open, for
             (vc-status-render--pad (concat tags-text (vc-status-render--truncate subject subj-w)) body-w)
             (when show-author
               (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-status-author)))
-            (when (> age-w 0)
-              (concat "  " (propertize (vc-status-render--pad age age-w 'right) 'face 'vc-status-age))))))
+            age)))
 
 (defun vc-status-render-stash (stash now width)
   "Render STASH, a (:name :id :time :subject) plist, at NOW within WIDTH columns."
   (let* ((name (or (plist-get stash :name) ""))
-         (age (vc-change-age (plist-get stash :time) now))
-         (age-w (if (string-empty-p age) 0 4))
+         (age (vc-status-render--age (plist-get stash :time) now))
          (name-w (max 9 (string-width name)))
-         (subj-w (max 16 (- width 2 name-w 2 (if (> age-w 0) (+ 2 age-w) 0)))))
+         (subj-w (max 16 (- width 2 name-w 2 (string-width age)))))
     (concat "  "
             (propertize (vc-status-render--pad name name-w) 'face 'vc-status-stash)
             "  "
             (vc-status-render--pad (or (plist-get stash :subject) "") subj-w)
-            (when (> age-w 0)
-              (concat "  " (propertize (vc-status-render--pad age age-w 'right) 'face 'vc-status-age))))))
+            age)))
 
 ;;;; Worktree rows
 
@@ -446,7 +449,7 @@ it, ruled to the edge: a function of whether the section is open, for
 in at most WIDTH columns."
   (if-let* ((branch (plist-get row :branch))) (vc-ref-tag 'branch branch width)
     (let ((head (vc-change-short (or (plist-get row :head) ""))))
-      (vc-ref-tag 'head (if (string-empty-p head) "detached" head) width))))
+      (vc-ref-tag 'commit (if (string-empty-p head) "detached" head) width))))
 
 (defun vc-status-render--wt-counts (row)
   "Return the ahead/behind badge of worktree ROW, or `≡' when even."
@@ -498,7 +501,7 @@ in at most WIDTH columns."
          (where (vc-status-render--pad (vc-status-render--wt-where row (plist-get cols :branch)) (plist-get cols :branch)))
          (counts (vc-status-render--pad (vc-status-render--wt-counts row) (plist-get cols :counts) 'right))
          (prog (vc-status-render--wt-progress row))
-         (age (vc-change-age (plist-get row :time) now))
+         (age (vc-status-render--age (plist-get row :time) now))
          (owner-w (if owner (plist-get cols :owner) 0))
          (owner-tag (when (> owner-w 0)
                       (let ((badge (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
@@ -511,14 +514,13 @@ in at most WIDTH columns."
                                    'help-echo (abbreviate-file-name (or path "")))
                        "  " where "  " counts
                        (when prog (concat "  " prog))))
-         (tail-w (+ (if owner-tag (+ 2 owner-w) 0) (if (string-empty-p age) 0 6)))
+         (tail-w (+ (if owner-tag (+ 2 owner-w) 0) (string-width age)))
          (subj-w (max 12 (- width (string-width left) 2 tail-w)))
          (subject (propertize (vc-status-render--pad (or (plist-get row :subject) "") subj-w)
                               'face (if settled 'vc-status-worktree-settled 'default))))
     (concat left "  " subject
             (when owner-tag (concat "  " owner-tag))
-            (unless (string-empty-p age)
-              (concat "  " (propertize (vc-status-render--pad age 4 'right) 'face 'vc-status-age))))))
+            age)))
 
 (provide 'vc-status-render)
 ;;; vc-status-render.el ends here

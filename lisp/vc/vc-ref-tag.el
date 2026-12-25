@@ -17,26 +17,36 @@
 (require 'romacs-ui-card)
 
 (defconst vc-ref-tag--looks
-  '((current accent check) (head info commit)
+  '((current accent branch "*") (head accent commit)
     (bisect-first error error) (bisect-current warning search)
     (bisect-bad error error) (bisect-good success check) (bisect-skip muted missing)
-    (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree))
-  "Each kind of ref in the order they show: (KIND TONE ICON-ROLE); last
-`worktree', what a status says of a linked one.")
+    (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree) (commit muted commit))
+  "Each kind of ref in the order they show: (KIND TONE ICON-ROLE PLAIN), PLAIN
+its sign without icons where the role's symbol is another kind's: Git's own
+star for the branch checked out.  Last, what a status says of a linked
+`worktree', and the lone `commit' another worktree has checked out.")
 
-(defun vc-ref-tag--sign (role)
-  "ROLE's icon, its plain symbol where the vc views show no icons."
-  (if (romacs-icons-p 'vc) (romacs-icon role)
-    (let ((romacs-icons-source 'text)) (romacs-icon role))))
+(defun vc-ref-tag--sign (kind)
+  "KIND's icon and a space, its plain sign where the vc views show no icons."
+  (pcase-let ((`(,_ ,role ,plain) (alist-get kind vc-ref-tag--looks)))
+    (concat (cond ((romacs-icons-p 'vc) (romacs-icon role))
+                  (plain)
+                  (t (let ((romacs-icons-source 'text)) (romacs-icon role))))
+            " ")))
 
 (defun vc-ref-tag (kind name &optional width)
   "The ref NAME of KIND as a tag, NAME cut so that it takes at most WIDTH
 columns: cut from outside, a tag would lose its right edge."
-  (pcase-let* ((`(,tone ,role) (alist-get kind vc-ref-tag--looks))
-               (sign (concat (vc-ref-tag--sign role) " "))
-               (truncate-string-ellipsis "…")) ; One column, in every view.
+  (let ((sign (vc-ref-tag--sign kind))
+        (truncate-string-ellipsis "…")) ; One column, in every view.
     (romacs-ui-tag (concat sign (if width (romacs-truncate name (- width 2 (string-width sign))) name))
-                   :look tone)))
+                   :look (car (alist-get kind vc-ref-tag--looks)))))
+
+(defun vc-ref-tag-words (kind name)
+  "What the tag of the ref NAME of KIND says, in its colour, where no box is
+drawn: in a header line."
+  (propertize (concat (vc-ref-tag--sign kind) name)
+              'face (intern (format "romacs-ui-%s" (car (alist-get kind vc-ref-tag--looks))))))
 
 (defun vc-ref-tag-order (refs)
   "REFS, each (KIND . NAME), in the order their tags show, kind by kind."
