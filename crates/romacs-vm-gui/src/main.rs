@@ -507,7 +507,7 @@ fn tab_bar_click(shown: &Shown, event: &InputEvent) -> Option<String> {
     if position.target_frame_id != shown.frame.snapshot.id || position.y < 0.0 || position.y >= height || !(1..=3).contains(button) { return None; }
     let column = shown.tab_bar.iter().position(|&(x, width)| position.x >= x && position.x < x + width).unwrap_or(shown.tab_bar.len());
     let kind = if *pressed { "down-mouse" } else { "mouse" };
-    Some(format!("(romacs--tab-bar-click {column} '{kind}-{button})"))
+    Some(format!("(romacs--host-turn 'romacs--tab-bar-click {column} '{kind}-{button})"))
 }
 
 /// Keep a native key's delivery until the command loop reads it, which
@@ -697,12 +697,12 @@ fn service_native(vm: &mut Vm) -> Result<Native, String> {
     let mut native = Native { shown: vm.poll_terminal_output()?, ran: false };
     if vm.has_terminal_events() {
         native.ran = true;
-        if let Err(error) = vm.eval_source("(when (fboundp 'romacs-term--on-events) (romacs-term--on-events))") { echo::show(vm, &format!("Terminal event: {error}"))?; native.shown = true; }
+        if let Err(error) = vm.eval_source("(when (fboundp 'romacs-term--on-events) (romacs--host-turn 'romacs-term--on-events))") { echo::show(vm, &format!("Terminal event: {error}"))?; native.shown = true; }
     }
     if vm.parked_prompt().is_none() && vm.background_processes_ready() {
         native.ran = true;
         vm.enter_non_command_busy();
-        let outcome = vm.eval_source("(if (fboundp 'romacs-process-dispatch-ready) (romacs-process-dispatch-ready) (progn (romacs--process-ready) nil))")
+        let outcome = vm.eval_source("(if (fboundp 'romacs-process-dispatch-ready) (romacs--host-turn 'romacs-process-dispatch-ready) (progn (romacs--process-ready) nil))")
             .map(|value| !value.is_nil());
         vm.leave_busy();
         match outcome {

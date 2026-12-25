@@ -46,7 +46,7 @@ impl Vm {
     /// # Errors
     /// As `run_turn`'s.
     pub fn run_timer_turn(&mut self, id: TurnId) -> Result<Option<Step>> {
-        self.run_background_turn(id, "(romacs--timer-run-ripe)")
+        self.run_background_turn(id, "(romacs--host-turn 'romacs--timer-run-ripe)")
     }
 
     /// One round of process output between keys. Run filters and sentinels
@@ -61,7 +61,7 @@ impl Vm {
             if cx.reaped_status() { return Ok(Some(Step::Done)); }
             if cx.process_channels_quiet() { return Ok(None); }
         }
-        self.as_wait(|vm| vm.run_background_turn(id, "(let ((romacs--process-turn t)) (romacs--process-idle))"))
+        self.as_wait(|vm| vm.run_background_turn(id, "(let ((romacs--process-turn t)) (romacs--host-turn 'romacs--process-idle))"))
             .map(|pass| pass.unwrap_or(Some(Step::Done)))
     }
 
@@ -72,7 +72,7 @@ impl Vm {
     /// As `run_turn`'s.
     pub fn run_browser_turn(&mut self, id: TurnId) -> Result<Option<Step>> {
         if !self.browser_events_pending() { return Ok(None); }
-        self.run_background_turn(id, "(and (fboundp 'romacs--browser-dispatch) (romacs--browser-dispatch))")
+        self.run_background_turn(id, "(and (fboundp 'romacs--browser-dispatch) (romacs--host-turn 'romacs--browser-dispatch))")
     }
 
     fn run_background_turn(&mut self, id: TurnId, source: &str) -> Result<Option<Step>> {
@@ -101,7 +101,7 @@ impl Vm {
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();
         let outcome = self.run_parkable(id, "(and (fboundp 'romacs--run-window-change-functions)
-                                             (condition-case err (romacs--run-window-change-functions)
+                                             (condition-case err (romacs--host-turn 'romacs--run-window-change-functions)
                                                (error (message \"Error in window change functions: %S\" err))))");
         let wait = self.settle_turn(id, outer)?;
         // REENTRY(finish_request, collector): its value is not kept
