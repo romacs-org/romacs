@@ -385,9 +385,9 @@ pub(crate) fn holds_latex_end(line: &[u8]) -> bool {
     line.windows(5).any(|at| at.eq_ignore_ascii_case(b"\\end{"))
 }
 
-/// Match footnote definition at column 0: `^\[fn:[-_[:word:]]+\]`.
+/// Match footnote definition at column 0: `^\[fn:[-_[:word:]]+\]`, in any case.
 pub(crate) fn parse_footnote_def_start(line: &[u8]) -> Option<Range<usize>> {
-    if !line.starts_with(b"[fn:") {
+    if !starts_with_ignore_ascii_case(line, b"[fn:") {
         return None;
     }
     let close = memchr::memchr(b']', &line[4..])?;
