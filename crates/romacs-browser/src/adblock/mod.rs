@@ -55,7 +55,7 @@ impl From<ListEntry> for ListSpec {
 }
 
 /// Configured filter list URL and optional explicit trust override.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "ListEntry")]
 pub struct ListSpec {
     pub url: String,
@@ -84,6 +84,9 @@ pub struct ListMeta {
 /// Persisted metadata describing the active engine snapshot.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineMeta {
+    /// The lists the engine was asked for, those it is missing among them.
+    #[serde(default)]
+    pub asked: Vec<ListSpec>,
     #[serde(default)]
     pub lists: Vec<ListMeta>,
     #[serde(default)]

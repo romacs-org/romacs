@@ -50,13 +50,6 @@ struct PublishState {
     disabled_sites: HashSet<String>,
 }
 
-/// What a new configuration changed, and the epoch of what is built for it.
-struct Change {
-    lists: bool,
-    cache: bool,
-    epoch: u64,
-}
-
 /// Shared ad-blocker handle owning the lock-free state and background worker.
 pub struct Blocker {
     state: Arc<ArcSwap<BlockerState>>,
@@ -120,7 +113,7 @@ impl Blocker {
 
     /// Take CONFIG in place of the current configuration.
     pub fn configure(&self, config: &BlockerConfig) {
-        let Change { lists: lists_changed, cache: cache_changed, epoch } = self.update_config(config);
+        let (cache_changed, epoch) = self.update_config(config);
         if config.lists.is_empty() {
             self.publish_engine(epoch, Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
             return;
@@ -136,10 +129,10 @@ impl Blocker {
         } else {
             self.publish_policy();
         }
-        let latest = self.state.load();
-        if should_refresh(config, &latest.meta, lists_changed) {
+        if should_refresh(config, &self.state.load().meta, unix_now()) {
             self.trigger_refresh(None);
         }
+        self.worker.1.notify_one();
     }
 
     /// Queue a background refresh; optional `waiter` runs when that refresh ends.
@@ -154,9 +147,11 @@ impl Blocker {
         cv.notify_one();
     }
 
-    fn update_config(&self, config: &BlockerConfig) -> Change {
-        let (lock, cv) = &*self.worker;
-        let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    /// Note CONFIG: whether the engine is to be read from its cache, and the
+    /// epoch of what is built for it. The worker hears of it only once that
+    /// engine is there: its age says when the next refresh is due.
+    fn update_config(&self, config: &BlockerConfig) -> (bool, u64) {
+        let mut guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let lists = config.lists != guard.config.lists;
         let cache = config.cache_dir != guard.config.cache_dir;
         guard.config.clone_from(config);
@@ -166,8 +161,7 @@ impl Blocker {
         }
         pub_guard.enabled = config.enabled;
         pub_guard.disabled_sites.clone_from(&config.disabled_sites);
-        cv.notify_one();
-        Change { lists, cache, epoch: pub_guard.config_epoch }
+        (cache, pub_guard.config_epoch)
     }
 
     fn publish_engine(&self, epoch: u64, engine: Engine, meta: EngineMeta) {
@@ -232,17 +226,10 @@ fn spawn_worker(
         .ok()
 }
 
-fn should_refresh(config: &BlockerConfig, meta: &EngineMeta, lists_changed: bool) -> bool {
-    if !meta.ready || lists_changed {
-        return true;
-    }
-    let cached_urls: Vec<&str> = meta.lists.iter().map(|m| m.url.as_str()).collect();
-    let wanted_urls: Vec<&str> = config.lists.iter().map(|s| s.url.as_str()).collect();
-    if cached_urls != wanted_urls {
-        return true;
-    }
-    config.refresh_seconds > 0
-        && unix_now().saturating_sub(meta.last_updated) >= config.refresh_seconds
+/// Whether CONFIG, taken at NOW, needs its lists fetched, META that of the
+/// engine at hand: it is not theirs, or it is old. None are while disabled.
+fn should_refresh(config: &BlockerConfig, meta: &EngineMeta, now: u64) -> bool {
+    config.enabled && (!meta.ready || meta.asked != config.lists || next_refresh(config, meta, now, None) == Some(0))
 }
 
 fn worker_loop(
@@ -286,16 +273,10 @@ fn wait_for_job(
 ) -> Option<(BlockerConfig, Vec<Waiter>, u64)> {
     let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     while !guard.stop && !guard.refresh_needed {
-        let wait = next_periodic_wait(&guard.config, unix_now(), state.load().meta.last_updated, guard.retry);
-        match wait {
-            Some(dur) => {
-                let (next, res) = cv
-                    .wait_timeout(guard, dur)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard = next;
-                if res.timed_out() && !guard.config.lists.is_empty() {
-                    guard.refresh_needed = true;
-                }
+        match next_refresh(&guard.config, &state.load().meta, unix_now(), guard.retry) {
+            Some(0) => guard.refresh_needed = true,
+            Some(secs) => {
+                guard = cv.wait_timeout(guard, Duration::from_secs(secs)).unwrap_or_else(std::sync::PoisonError::into_inner).0;
             }
             None => {
                 guard = cv.wait(guard).unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -334,15 +315,17 @@ impl Retry {
     }
 }
 
-/// How long the worker sleeps from NOW to the next refresh by itself: the
-/// failed one's RETRY, else the interval since `LAST_UPDATED`.
-fn next_periodic_wait(config: &BlockerConfig, now: u64, last_updated: u64, retry: Option<Retry>) -> Option<Duration> {
-    if config.lists.is_empty() || config.refresh_seconds == 0 {
+/// The seconds from NOW to the next refresh by itself, if there is to be
+/// one: the failed one's RETRY, else the interval since the engine of META
+/// was built, which is a first retry's when that lacks a list.
+fn next_refresh(config: &BlockerConfig, meta: &EngineMeta, now: u64, retry: Option<Retry>) -> Option<u64> {
+    if !config.enabled || config.lists.is_empty() || config.refresh_seconds == 0 {
         return None;
     }
-    let (anchor, interval) = retry.map_or((last_updated, config.refresh_seconds), |retry| (retry.at, retry.wait));
-    let remaining = interval.saturating_sub(now.saturating_sub(anchor)).max(1);
-    Some(Duration::from_secs(remaining))
+    let short = meta.lists.len() < meta.asked.len();
+    let retry = retry.or_else(|| short.then(|| Retry::after(None, meta.last_updated, config.refresh_seconds)));
+    let (anchor, interval) = retry.map_or((meta.last_updated, config.refresh_seconds), |retry| (retry.at, retry.wait));
+    Some(interval.saturating_sub(now.saturating_sub(anchor)))
 }
 
 /// What a refresh that built an engine did.
@@ -371,6 +354,7 @@ fn run_refresh(
     let (engine, resource_count) = build_engine(&inputs, resources.as_deref())
         .inspect_err(|err| record_error(state, publish, epoch, err.clone()))?;
     let mut meta = EngineMeta {
+        asked: config.lists.clone(),
         network_rules: metas.iter().map(|list| list.network_rules).sum(),
         cosmetic_rules: metas.iter().map(|list| list.cosmetic_rules).sum(),
         lists: metas,
@@ -792,7 +776,8 @@ mod tests {
     fn a_failed_refresh_is_retried_soon_then_ever_later() {
         let lists = vec![ListSpec { url: "https://example.com/a.txt".into(), trusted: None }];
         let config = BlockerConfig { lists, ..BlockerConfig::default() };
-        let wait = |now, retry| next_periodic_wait(&config, now, 1000, retry).expect("a refresh is due").as_secs();
+        let mut meta = EngineMeta { last_updated: 1000, ..EngineMeta::default() };
+        let wait = |now, retry| next_refresh(&config, &meta, now, retry).expect("a refresh is due");
         let day = DEFAULT_REFRESH_SECONDS;
         assert_eq!(wait(1000, None), day);
         let first = Retry::after(None, 5000, day);
@@ -802,6 +787,8 @@ mod tests {
         let last = (0..20).fold(second, |retry, _| Retry::after(Some(retry), 9000, day));
         assert_eq!(wait(9000, Some(last)), day, "no later than a refresh");
         assert_eq!(Retry::after(None, 5000, 30).wait, 600, "nor sooner for a short interval");
+        meta.asked.clone_from(&config.lists);
+        assert_eq!(next_refresh(&config, &meta, 1100, None), Some(500), "a helper that ended meanwhile did not retry");
     }
 
     /// A list that is gone takes no other list with it, and while its last
