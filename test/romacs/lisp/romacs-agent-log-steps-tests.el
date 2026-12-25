@@ -148,8 +148,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
   ;; The list scrolls away in a long turn: the divider says where it is.
   (romacs-agent-log-steps-tests--with 'codex
     (cl-flet ((doing () (romacs-agent-log--separator)
-                (save-excursion (goto-char romacs-agent-log--end)
-                                (buffer-substring-no-properties (point) (line-end-position)))))
+                (buffer-substring-no-properties romacs-agent-log--end (point-max))))
       (should-not (string-search "·" (doing)))
       (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress") '("three" . "pending")))
       (should (string-search " Working · 2/3 two " (doing)))

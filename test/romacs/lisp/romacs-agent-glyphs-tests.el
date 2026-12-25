@@ -24,7 +24,7 @@
               (should (= (string-width mark) 1))
               (should-not (string-search "\uFE0F" mark))
               (when (symbolp default)
-                (should (eq font (<= #xE000 (aref mark 0))))))))))
+                (should (eq font (<= #xE000 (aref mark 0)))))))))))
   ;; A role left out of the table draws its default.
   (should (equal (romacs-agent-glyph 'skill) "§"))
   (should (eq (romacs-agent-glyph-face 'skill) 'romacs-agent-glyph-skill))
