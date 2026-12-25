@@ -92,6 +92,19 @@ fn work_over_quotes_stays_under_a_line() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+/// A text without a match is read about once, whatever each start would cost:
+/// attempts hand over early, also from within a loop, and none of the starts
+/// decided is asked about again.
+#[test]
+fn a_long_miss_is_read_once() {
+    let text = "2026-12-24 Fri word Number_7 [info] some.host Another thing, and more of it\n".repeat(4000);
+    // Work for each ten bytes.
+    let found: Vec<_> = [
+        r"\w+ .*(.*).*", r"^\([^@]+\)@", r"__[^@]+@\|e[^@]+@", ".*foo.*bar", r"\(?:\w+\s-+\)+zzz", r"[A-Z]\w+ [A-Z]\w+", r"\([^@]*?\)@", r"\w+@\w+",
+    ].into_iter().flat_map(|pattern| [true, false].map(|forward| (pattern, forward, 10 * work(pattern, &text, forward, None).0 / text.len() as u64))).collect();
+    assert!(found.iter().all(|&(_, forward, each)| each < if forward { 12 } else { 17 }), "{found:?}");
+}
+
 /// A generator of nested loops, alternations and counts over a few atoms.
 pub(super) struct Random(pub(super) u64);
 
@@ -203,7 +216,9 @@ fn runs_deep_in_empty_loops_are_followed_once() {
     let open: Vec<_> = (1..=65).map(|n| format!(r"\(?:\(?{n}:a?\)")).collect();
     let arms: Vec<_> = (0..55).map(|n| format!(r"\(?{}:a\{{0,6\}}\)b", 66 + n)).collect();
     let source = format!("{}\\(?:{}\\){}{}[;q]", open.concat(), arms.join(r"\|"), r"\)*".repeat(65), r"\(z\)".repeat(135));
-    let (Lab { peak, kept, .. }, gave_up) = run(&source, &"a".repeat(25), true, None);
+    // A scan would find that nothing matches, and hold no slots at all.
+    let run = || run(&source, &"a".repeat(25), true, None);
+    let (Lab { peak, kept, .. }, gave_up) = lab(|lab| lab.states = Some(0), run).0;
     assert!(!gave_up && peak <= 16 << 20 && kept <= peak / 4 && kept <= 2 << 20, "{peak} bytes, {kept} kept");
 }
 
