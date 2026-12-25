@@ -75,7 +75,7 @@ const SIDES: &[(&str, Side)] = &[
     ("input.peek_input", Through), ("input.wait_turn_input", Through), ("input.wait_turn_arrival", Through),
     ("input.clipboard_text", Through), ("input.set_clipboard_text", Through),
     ("input.clipboard_offers", Through), ("input.clipboard_image", Through), ("input.display_animates", Through),
-    ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
+    ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.pointer_over", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
     ("input.peer_scene", Own), ("input.redisplay_peer", Through), ("input.keep_reading", Own), ("input.asks", Own),
     ("input.discard_input", Through), ("input.display_lost", Cross),
@@ -118,7 +118,7 @@ const SIDES: &[(&str, Side)] = &[
     // queue of the rest, the latest rendered presentation, the lost images,
     // the adapter, the pointer, key-repeat timing and the model renderer.
     ("sender.input", Own), ("sender.discard_input", Own), ("sender.render_poll", Own), ("sender.take_lost_images", Own),
-    ("sender.lost_images_pending", Own), ("sender.software_adapter", Own), ("sender.pointer", Own),
+    ("sender.lost_images_pending", Own), ("sender.software_adapter", Own), ("sender.pointer", Own), ("sender.pointer_over", Own),
     ("sender.take_key_repeats", Own),
     ("sender.model_renderer_live", Own),
     // Other processes' frames: the render node and formats the input
@@ -264,6 +264,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn native_window(&mut self, root: u64, action: NativeWindow) -> Option<bool>;
         fn monitors(&mut self) -> Vec<romacs_display_protocol::Monitor>;
         fn pointer(&mut self) -> Option<(i32, i32)>;
+        fn pointer_over(&mut self) -> Option<(u64, (i32, i32))>;
         fn take_key_repeats(&mut self) -> Option<romacs_display_protocol::key_repeat_log::KeyRepeatCounts>;
         fn top_level_frames(&mut self) -> bool;
         fn asks(&mut self, prompt: Option<u64>);

@@ -66,6 +66,10 @@ impl TurnWaits {
         self.lisp.remove(&id)
     }
 
+    /// Whether turn ID is parked.
+    #[must_use]
+    pub fn holds(&self, id: TurnId) -> bool { self.waits.contains_key(&id) }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.waits.is_empty()
