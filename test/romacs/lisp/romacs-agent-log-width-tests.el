@@ -68,7 +68,7 @@
            (rows (list (list :session task :title title :key 'working)))
            (queued (romacs-agent-item (concat "Queued prompt " (make-string 230 ?q)) :kind 'next)))
       (setf (romacs-agent-queue session) (list queued)
-            (romacs-agent-children-rows session) rows)
+            (romacs-agent-crew session) (romacs-agent-crew-fill (romacs-agent-crew--make) rows))
       (draw :type 'input :text "Prompt in the transcript")
       (let* ((layouts '((40) (80) (200) (200 40)))
              (snapshots (mapcar #'romacs-agent-log-width-tests--snapshot layouts)))
@@ -151,8 +151,10 @@
 
 (ert-deftest romacs-agent-log-width-threads-fit-the-window-as-it-is-resized ()
   (romacs-agent-log-width-tests--shown
-    (setf (romacs-agent-children-rows session)
-          (list (list :id "w" :title "Worker" :key 'working :harness 'claude :model "claude-opus-5-6")))
+    (setf (romacs-agent-crew session)
+          (romacs-agent-crew-fill
+           (romacs-agent-crew--make)
+           (list (list :id "w" :title "Worker" :key 'working :harness 'claude :model "claude-opus-5-6"))))
     (cl-flet ((model-at (cols)
                 (set-frame-width (selected-frame) cols)
                 (romacs--run-window-change-functions)

@@ -2812,14 +2812,7 @@ as small) as possible, but don't signal an error."
     (let* ((frame (window-frame window))
 	   (root (frame-root-window frame))
 	   (height (window-pixel-height window))
-           ;; Take line-spacing into account if the line-spacing is
-           ;; configured as a cons cell with above > 0 to prevent
-           ;; mini-window jiggling.
-           (ls (or (buffer-local-value 'line-spacing (window-buffer window))
-		   (frame-parameter frame 'line-spacing)))
-           (min-height (+ (if (and (consp ls) (> (car ls) 0))
-                              (window-default-line-height window)
-                            (frame-char-height frame))
+           (min-height (+ (frame-char-height frame)
                           (- height (window-body-height window t))))
            (max-delta (- (window-pixel-height root)
 	                 (window-min-size root nil nil t))))
@@ -9938,19 +9931,7 @@ WINDOW must be a live window and defaults to the selected one.
 The return value includes any line spacing defined for WINDOW's
 buffer or frame and accounts for any remapping of the default
 face on WINDOW's frame."
-  (let* ((window (window-normalize-window window t))
-	 (font-height (window-default-font-height window))
-	 (frame (window-frame window))
-	 (buffer (window-buffer window))
-	 (space-height
-	  (or (and (display-graphic-p frame)
-		   (total-line-spacing (or (buffer-local-value 'line-spacing buffer)
-		                           (frame-parameter frame 'line-spacing))))
-	      0)))
-    (+ font-height
-       (if (floatp space-height)
-           (truncate (* (frame-char-height frame) space-height))
-         space-height))))
+  (romacs--line-height (window-normalize-window window t)))
 
 ;;; Resizing windows and frames to fit their contents exactly.
 (defcustom fit-window-to-buffer-horizontally nil

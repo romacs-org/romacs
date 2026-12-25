@@ -174,7 +174,7 @@ impl<'a, 'v> Pass<'a, 'v> {
         if ctx.faces.is_empty() { return Err("missing face".into()); }
         let mut table = Table::new(ctx.faces);
         let default = table.get(0, kept.faces, kept.fonts)?;
-        let metrics0 = default.metrics;
+        let metrics0 = crate::window::spaced(ctx.spacing, default.metrics);
         let fixed = ctx.line_numbers.is_none() && !default.binds_ascii() && default.boxed().is_none() && metrics0.2 > 0.0;
         let read = if !fast_rows || ctx.vscroll_px != 0 { Read::Glyphs }
             else if fixed { Read::FixedRows } else { Read::Rows };
@@ -183,7 +183,7 @@ impl<'a, 'v> Pass<'a, 'v> {
             None => 0.0,
         };
         let geom = WrapGeom::new(
-            ctx.width, ctx.wrap, ctx.hscroll, ctx.tab_width,
+            ctx.width, ctx.wrap, ctx.hscroll, (ctx.tab_width, ctx.spacing),
             [ctx.left_fringe, ctx.right_fringe], ctx.line_glyphs, numbers_cell, &default, kept,
         );
         let point_line = (ctx.hscroll.point_row != ctx.hscroll.rows)

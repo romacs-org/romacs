@@ -556,3 +556,31 @@ fn header_face_or_pill_change_rerealizes() {
     assert_eq!(recoloured.faces.len(), first.faces.len());
     assert_eq!(face_of(&recoloured, 'a').foreground, romacs_display_protocol::Color::from_pixel(0x09_0807));
 }
+
+/// Line numbers and the marks below the text are laid beside the rows, not
+/// in them: with room between rows the numbers still stand on their text's
+/// baseline and the marks a row apart.
+#[test]
+fn numbers_and_empty_lines_keep_step_with_spaced_rows() {
+    let mut snapshot = window("one\ntwo", LineWrap::Window);
+    snapshot.spacing = romacs_layout_input::Spacing { above: 5, below: 2 };
+    snapshot.chrome.indicators.empty_line = [Some(bitmap(9)), None];
+    snapshot.line_numbers = Some(romacs_layout_input::LineNumbers {
+        columns: 2, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, " 1".into(), false), (4, " 2".into(), false)],
+    });
+    let frame = lay_out(frame(snapshot, None));
+    let baselines = |role| -> Vec<Px> {
+        let mut all: Vec<Px> = frame.glyph_list().iter().filter_map(|g| match g {
+            FrameGlyph::Char { baseline, row_role, .. } if *row_role == role => Some(Px(*baseline)),
+            _ => None,
+        }).collect();
+        all.dedup();
+        all
+    };
+    let text = baselines(GlyphRowRole::Text);
+    assert_eq!(baselines(GlyphRowRole::LineNumber), text);
+    let marks: Vec<f32> = bitmaps(&frame).into_iter().filter(|mark| mark.0 == 9).map(|mark| mark.3).collect();
+    assert!(marks.len() > 2, "{marks:?}");
+    let row = text[1].0 - text[0].0;
+    assert!(marks.windows(2).all(|pair| Px(pair[1] - pair[0]) == Px(row)), "{marks:?}, rows of {row}");
+}
