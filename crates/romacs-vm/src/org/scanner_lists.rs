@@ -11,7 +11,7 @@ use super::elements::{
     starts_with_ignore_ascii_case, trim_end_ws,
 };
 use super::scanner::{LineCtx, consume_blank_lines, parse_paragraph, plain_elem, scan_planning_timestamp};
-use super::scanner_cache::{ScanCache, skip_enclosed_block};
+use super::scanner_cache::{ScanCache, skip_block_or_drawer};
 use super::{OrgInterrupted, OrgPoll};
 
 pub(super) fn parse_table(ctx: &LineCtx<'_>, poll: &mut OrgPoll<'_>) -> Result<Element, OrgInterrupted> {
@@ -125,7 +125,7 @@ fn scan_list_item_body(
         if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() || indent_column(l) <= indent {
             break;
         }
-        let next = skip_enclosed_block(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
+        let next = skip_block_or_drawer(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
         (blank_run, last_non_blank, cur) = (0, next, next);
     }
     Ok((if blank_run >= 2 { last_non_blank } else { cur }, last_non_blank))
@@ -149,9 +149,9 @@ fn parse_checkbox(line: &[u8], c: usize, line_base: usize) -> Option<(Range<usiz
     Some(((line_base + c)..(line_base + c + 3), state))
 }
 
+/// Two blank lines, a headline or another definition end one, in a block too.
 pub(super) fn parse_footnote_def(
     ctx: &LineCtx<'_>,
-    cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
     let (bytes, start) = (ctx.bytes, ctx.base + ctx.pos);
@@ -177,8 +177,7 @@ pub(super) fn parse_footnote_def(
             break;
         }
         above_keywords = parse_affiliated_keyword(l, 0).and(above_keywords.or(Some(content_end)));
-        let next = skip_enclosed_block(ctx.root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
-        (blank_run, content_end, cur) = (0, next, next);
+        (blank_run, content_end, cur) = (0, lnext, lnext);
     }
     let (end_rel, post_blank) = consume_blank_lines(bytes, content_end, poll)?;
     let contents = (ctx.pos + label_rel.end + 1, content_end);

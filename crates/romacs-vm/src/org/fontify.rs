@@ -397,6 +397,12 @@ impl EmitCtx<'_, '_, '_> {
     }
 
     fn emit_keyword(&mut self, post_aff: usize, elem_end: usize, key: Range<usize>, value: Range<usize>, depth: u16) {
+        // `#+title:a:b` shows a title, though its key is `title:a`.
+        let word = &self.bytes[(key.start - self.base)..(key.end - self.base)];
+        let (key, value) = match memchr::memchr(b':', word) {
+            Some(colon) => (key.start..(key.start + colon), (key.start + colon + 1)..value.end),
+            None => (key, value),
+        };
         let key_bytes = &self.bytes[(key.start - self.base)..(key.end - self.base)];
         let kw_prefix = post_aff..(key.end + 1).min(elem_end);
         let val_end = if value.end >= self.base && self.bytes.get(value.end - self.base) == Some(&b'\n') {

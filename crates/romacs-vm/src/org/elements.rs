@@ -485,10 +485,10 @@ pub(crate) fn is_drawer_end(line: &[u8]) -> bool {
     trim_end_ws(&line[skip_indent(line)..]).eq_ignore_ascii_case(b":end:")
 }
 
-/// Match `^[ \t]*\begin{NAME}` and return `NAME`.
+/// Match `^[ \t]*\begin{NAME}` in any case and return `NAME`.
 pub(crate) fn parse_latex_env_open(line: &[u8]) -> Option<&[u8]> {
     let rest = &line[skip_indent(line)..];
-    let after = rest.strip_prefix(b"\\begin{")?;
+    let after = starts_with_ignore_ascii_case(rest, b"\\begin{").then(|| &rest[7..])?;
     let close = memchr::memchr(b'}', after)?;
     let name = &after[..close];
     if name.is_empty() || !name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'*') {
@@ -497,12 +497,19 @@ pub(crate) fn parse_latex_env_open(line: &[u8]) -> Option<&[u8]> {
     Some(name)
 }
 
-/// True when `line` ends in `\end{env}`, whatever comes before it.
+/// True when `line` ends in `\end{env}` in any case, whatever comes before it.
 pub(crate) fn is_latex_env_close(line: &[u8], env: &[u8]) -> bool {
-    trim_end_ws(line)
-        .strip_suffix(b"}")
-        .and_then(|rest| rest.strip_suffix(env))
-        .is_some_and(|rest| rest.ends_with(b"\\end{"))
+    trim_end_ws(line).strip_suffix(b"}").is_some_and(|rest| {
+        rest.len().checked_sub(env.len()).is_some_and(|at| {
+            let (end, name) = rest.split_at(at);
+            name.eq_ignore_ascii_case(env) && holds_latex_end(&end[end.len().saturating_sub(5)..])
+        })
+    })
+}
+
+/// Whether `line` holds an `\end{` in any case.
+pub(crate) fn holds_latex_end(line: &[u8]) -> bool {
+    line.windows(5).any(|at| at.eq_ignore_ascii_case(b"\\end{"))
 }
 
 /// Match footnote definition at column 0: `^\[fn:[[:alnum:]_-]+\]`.
@@ -537,7 +544,7 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     let key_bytes = &after_hash[..key_end];
     let is_dual = key_bytes.eq_ignore_ascii_case(b"caption") || key_bytes.eq_ignore_ascii_case(b"results");
     let is_single = SINGLE_AFFILIATED.iter().any(|name| key_bytes.eq_ignore_ascii_case(name))
-        || starts_with_ignore_ascii_case(key_bytes, b"attr_");
+        || is_attribute_key(key_bytes);
     if !is_dual && !is_single {
         return None;
     }
@@ -546,7 +553,8 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     let mut pos = key_end;
     let mut opt_value = None;
     if is_dual && after_hash.get(pos) == Some(&b'[') {
-        let close = find_balanced_bracket(after_hash, pos)?;
+        // Lisp runs to the last `]:` of the line, balanced or not.
+        let close = memchr::memmem::rfind(after_hash, b"]:").filter(|&at| at > pos)?;
         opt_value = Some((key_start + pos + 1)..(key_start + close));
         pos = close + 1;
     }
@@ -565,7 +573,15 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     })
 }
 
-/// Match `^[ \t]*#+KEY: VALUE` (general keyword).
+/// Match `ATTR_[-_A-Za-z0-9]+`.
+fn is_attribute_key(key: &[u8]) -> bool {
+    key.len() > 5
+        && starts_with_ignore_ascii_case(key, b"attr_")
+        && key.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Match `^[ \t]*#+KEY: VALUE` (general keyword).  Lisp takes all up to the
+/// last colon of the first word for the key, `CALL` excepted.
 pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Range<usize>, Range<usize>)> {
     let indent = skip_indent(line);
     let rest = &line[indent..];
@@ -573,8 +589,9 @@ pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Rang
         return None;
     }
     let after = &rest[2..];
-    let colon = memchr::memchr(b':', after)?;
-    if colon == 0 || after[..colon].iter().any(u8::is_ascii_whitespace) {
+    let word = after.iter().position(u8::is_ascii_whitespace).unwrap_or(after.len());
+    let colon = if starts_with_ignore_ascii_case(after, b"call:") { 4 } else { memchr::memrchr(b':', &after[..word])? };
+    if colon == 0 {
         return None;
     }
     let key_start = line_start + indent + 2;

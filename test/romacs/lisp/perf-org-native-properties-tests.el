@@ -18,7 +18,13 @@
     "#+begin_quote\na\n\nb\n#+end_quote\n"
     "x\\\\\n   y\n"
     "*x\\\\  \ny*\n"
-    "| a\\\\ | [1/2] |\n")
+    "| a\\\\ | [1/2] |\n"
+    "x\\\\\\\ny\n"
+    "*a\nb\nc* http://a.bc, d\n"
+    "x\n*\ny\n"
+    "#+a:b: c\n"
+    "#+begin: foo bar  \nx\n#+end:\n"
+    "#+begin_quote\n#+end_quote\n")
   "Texts the native engine builds itself.")
 
 (defconst perf-org-native--handed-over
@@ -34,7 +40,13 @@
      "#+begin_src \tsh :exports results\nls\n#+end_src\n"
      "#+begin_quote\n\n#+end_quote\n"
      "#+begin_center\n\na\n#+end_center\n"
-     "#+begin: foo\n\n#+end:\n"))
+     "#+begin: foo\n\n#+end:\n"
+     "#+begin: x\n[fn:2] b\n#+end\n"
+     "text\n#+caption[a [b]: c\ntext\n"
+     "text\n\\begin{eq}\nx\n\\END{eq}\ntext\n"
+     "- a\n  \\begin{eq}\nout\n  \\end{eq}\nmore\n"
+     "[fn:1] a\n#+begin_quote\nx\n\n\n#+begin_src sh\n#+end_quote\n\n\nq\n#+end_src\n"
+     "*http://a.bc* \\foo{*b*} $a$ b\n"))
   "Texts the native engine must leave to the Lisp parser.")
 
 (ert-deftest perf-org-native-block-and-object-parity ()
@@ -58,6 +70,21 @@
     (should (cdr native))
     (should (equal (car native)
                    (car (perf-org-native--parse "* A x\\\\\nb\n" 'object nil))))))
+
+(ert-deftest perf-org-native-refuses-other-syntax ()
+  "The native engine leaves a buffer alone whose syntax settings are not the default."
+  (with-temp-buffer
+    (org-mode)
+    (should (org-romacs-engine--active-p))
+    (dolist (setting `((org-plain-list-ordered-item-terminator . ?.)
+                       (org-list-allow-alphabetical . t)
+                       (org-odd-levels-only . t)
+                       (org-element-paragraph-separate
+                        . ,(concat org-element-paragraph-separate "\\|^@STOP$"))
+                       (org-element--object-regexp . "x")))
+      (ert-info ((symbol-name (car setting)))
+        (cl-progv (list (car setting)) (list (cdr setting))
+          (should-not (org-romacs-engine--active-p)))))))
 
 (provide 'perf-org-native-properties-tests)
 ;;; perf-org-native-properties-tests.el ends here

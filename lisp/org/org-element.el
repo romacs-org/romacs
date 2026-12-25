@@ -214,6 +214,11 @@ This regexp allows false positives.  Dedicated parser (e.g.,
 Radio links are not matched by this regexp, as they are treated
 specially in `org-element--object-lex'.")
 
+(defvar org-element--default-regexps nil
+  "Copies of the two regexps above as built with Org's default list bullets.
+The value is (PARAGRAPH-SEPARATE . OBJECT-REGEXP), or nil when an option
+made them others.  The native parser reads the syntax these match.")
+
 (defun org-element--set-regexps ()
   "Build variable syntax regexps."
   (setq org-element-paragraph-separate
@@ -291,9 +296,29 @@ specially in `org-element--object-lex'.")
 		      ;; Objects starting with raw text: inline Babel
 		      ;; source block, inline Babel call.
 		      "\\(?:call\\|src\\)_"))
-		   "\\|")))
+		   "\\|")
+	org-element--default-regexps
+	(and (eq org-plain-list-ordered-item-terminator t)
+	     (not org-list-allow-alphabetical)
+	     (cons org-element-paragraph-separate org-element--object-regexp))))
 
 (org-element--set-regexps)
+
+(defun org-element--default-syntax-p ()
+  "Return non-nil when every setting that changes Org's syntax has its default.
+The native parser hard-codes what these say and is told of none of them:
+`org-plain-list-ordered-item-terminator', `org-list-allow-alphabetical',
+`org-odd-levels-only', the inline tasks of org-inlinetask, and the regexps
+`org-element-paragraph-separate' and `org-element--object-regexp'.
+It gets TODO keywords, link types and `org-footnote-section' in its
+configuration.  Its callers check link abbreviations, translations and radio
+targets, which touch objects alone.  `tab-width' is always 8 in Org."
+  (and (eq org-plain-list-ordered-item-terminator t)
+       (not org-list-allow-alphabetical)
+       (not org-odd-levels-only)
+       (not (featurep 'org-inlinetask))
+       (equal org-element--default-regexps
+              (cons org-element-paragraph-separate org-element--object-regexp))))
 
 ;;;###autoload
 (defun org-element-update-syntax ()

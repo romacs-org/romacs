@@ -16,7 +16,7 @@ use super::elements::{
     parse_latex_env_open, parse_list_item_start, parse_src_header, skip_indent, split_first_word,
     trim_end_ws, trimmed_range,
 };
-use super::handoff::{has_colonless_end, needs_lisp};
+use super::handoff::needs_lisp;
 use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
@@ -407,7 +407,7 @@ fn try_parse_structured(
         return Ok(Some(parse_plain_list(ctx, cache, poll)?));
     }
     if parse_footnote_def_start(ctx.line).is_some() {
-        return Ok(Some(parse_footnote_def(ctx, cache, poll)?));
+        return Ok(Some(parse_footnote_def(ctx, poll)?));
     }
     try_parse_simple_element(ctx, poll)
 }
@@ -495,14 +495,14 @@ fn parse_block(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<Element>, OrgInterrupted> {
+    if kind == IndexedBlockKind::Dynamic {
+        cache.meet_dynamic_block(ctx.root_bytes, poll)?;
+    }
     let Some((body_end, after_close)) = find_block_close(
         ctx.root_bytes, ctx.next_pos, ctx.bytes.len(), kind, name, cache, poll,
     )? else {
         return Ok(None);
     };
-    if kind == IndexedBlockKind::Dynamic && has_colonless_end(&ctx.bytes[ctx.next_pos..body_end]) {
-        cache.hand_over();
-    }
     let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, after_close, poll)?;
     let (elem_kind, contents) = build_block_kind(ctx, kind, name, rest, body_end);
     Ok(Some(ctx.elem(elem_kind, end_rel, contents, post_blank)))
@@ -532,6 +532,8 @@ fn build_block_kind(
         }
         IndexedBlockKind::Dynamic => {
             let (dname, arguments) = split_first_word(rest, rest_base);
+            // Lisp keeps the blanks after them.
+            let arguments = arguments.map(|r| r.start..(rest_base + rest.len()));
             let name_r = dname.unwrap_or(rest_base..rest_base);
             (ElementKind::DynamicBlock { name: name_r, arguments }, Some((ctx.next_pos, body_end)))
         }
@@ -704,6 +706,7 @@ pub(super) fn ends_paragraph(
 /// Whether `line` alone tells that a new element starts there.
 fn starts_new_element(line: &[u8]) -> bool {
     headline_level(line).is_some()
+        || matches!(line, b"*" | [b'*', b'\t', ..])
         || is_comment_line(line)
         || is_fixed_width_line(line)
         || is_table_line(line)
@@ -712,8 +715,15 @@ fn starts_new_element(line: &[u8]) -> bool {
         || is_diary_sexp_line(line)
         || parse_list_item_start(line).is_some()
         || parse_footnote_def_start(line).is_some()
-        || parse_affiliated_keyword(line, 0).is_some()
+        || parse_affiliated_keyword(line, 0).is_some_and(|aff| !has_nested_bracket(line, &aff))
         || parse_keyword_line(line, 0).is_some_and(|(key, _)| !is_bracketed_keyword(line, key))
+}
+
+/// Match `#+caption[a[b]: c`, whose key Lisp takes for `caption[a` here.
+fn has_nested_bracket(line: &[u8], keyword: &AffiliatedKeyword) -> bool {
+    keyword.opt_value.clone().is_some_and(|opt| {
+        line[opt].iter().take_while(|b| !b.is_ascii_whitespace()).any(|&b| b == b'[')
+    })
 }
 
 /// Match `#+KEY[...]:`, which ends a paragraph only if affiliated.

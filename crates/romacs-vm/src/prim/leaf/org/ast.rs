@@ -240,14 +240,15 @@ impl Leaf<'_> {
             return Ok(None);
         }
         let mut p = elem_parray(mapper, syms, elem, parent)?;
+        let is_verse = matches!(elem.kind, ElementKind::GreaterBlock { kind: GreaterBlockKind::Verse, .. });
+        if elem.contents_begin == elem.contents_end && !is_verse {
+            (p[SLOT_CONTENTS_BEGIN], p[SLOT_CONTENTS_END]) = (Value::NIL, Value::NIL);
+        }
         let node = match &elem.kind {
             ElementKind::Section => self.org_make_node(syms, syms.section, p, &[], children),
             ElementKind::Paragraph => self.org_make_node(syms, syms.paragraph, p, &[], children),
             ElementKind::HorizontalRule => self.org_make_node(syms, syms.horizontal_rule, p, &[], Value::NIL),
-            ElementKind::PropertyDrawer { properties } => {
-                if properties.is_empty() {
-                    (p[SLOT_CONTENTS_BEGIN], p[SLOT_CONTENTS_END]) = (Value::NIL, Value::NIL);
-                }
+            ElementKind::PropertyDrawer { .. } => {
                 self.org_make_node(syms, syms.property_drawer, p, &[], children)
             }
             ElementKind::NodeProperty { key, value } => {

@@ -4,28 +4,34 @@
 //! [`super::scanner_cache::ScanCache::hand_over`] gives up its whole section.
 #![forbid(unsafe_code)]
 
-use super::elements::{is_clock_line, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
+use super::elements::{is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
+use super::{OrgInterrupted, OrgPoll};
 
 /// Whether only the Lisp parser reads `line` right: a border of a `table.el`
-/// table, a clock line out of the usual form, or a dynamic block's `#+end`
-/// without its colon.
+/// table or a clock line out of the usual form.
 pub(super) fn needs_lisp(line: &[u8]) -> bool {
     let rest = trim_end_ws(&line[skip_indent(line)..]);
     match rest.first() {
         Some(b'+') => is_table_el_border(rest),
         Some(b'c' | b'C') => starts_with_ignore_ascii_case(rest, b"clock:") && !(is_clock_line(line) && is_plain_clock(rest)),
-        Some(b'#') => is_colonless_end(rest),
         _ => false,
     }
 }
 
-/// Whether `body`, of a dynamic block, has an `#+end` that closed it earlier.
-pub(super) fn has_colonless_end(body: &[u8]) -> bool {
-    body.split(|&b| b == b'\n').any(|line| is_colonless_end(trim_end_ws(&line[skip_indent(line)..])))
-}
-
-fn is_colonless_end(rest: &[u8]) -> bool {
-    rest.eq_ignore_ascii_case(b"#+end")
+/// Whether `bytes` has an `#+end` without its colon, which closes a dynamic
+/// block in Lisp.
+pub(super) fn has_colonless_end(bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<bool, OrgInterrupted> {
+    let mut pos = 0;
+    while pos < bytes.len() {
+        poll.tick()?;
+        let (end, next) = line_bounds(bytes, pos);
+        let line = &bytes[pos..end];
+        if trim_end_ws(&line[skip_indent(line)..]).eq_ignore_ascii_case(b"#+end") {
+            return Ok(true);
+        }
+        pos = next;
+    }
+    Ok(false)
 }
 
 /// Match `+--+---+`.

@@ -82,19 +82,53 @@ Return how many lines the native engine answered, and whether the last."
     (ert-info (text :prefix "text: ")
       (should (equal '(1) (perf-org-native--compare-places text))))))
 
-(ert-deftest perf-org-native-random-places ()
-  "Random small sections, always the same, have the same places in both parsers."
-  (random "perf-org-native-places")
-  (let ((lines (vconcat (mapcar #'string-trim-right perf-org-native--repaired)
-                        ["" "" "text" "  text" "- a" "  - b" "\t1. c" "| t |" "# c" ": f"
-                         "-----" "#+name: n" "#+begin_quote" "#+end_quote"
-                         "#+title: t" "[fn:1] n" ":end:" "\\end{a}"]))
-        (answered 0))
-    (dotimes (_ 300)
-      (let ((text (mapconcat (lambda (_) (aref lines (random (length lines))))
-                             (make-list (+ 2 (random 4)) nil) "\n")))
-        (cl-incf answered (car (perf-org-native--compare-places (concat text "\n"))))))
-    (should (> answered 600))))
+(defconst perf-org-native--odd-lines
+  (vconcat
+   perf-org-native--repaired
+   '("" "" "" "text" "  text" "# c" ": f" "-----" "| t | u |" "#+tblfm: $1=2" "*" "** s"
+     "- a" "  - b" "\t1. c" "+ d :: e" "  * f" "2) g" "1. [@3] h" "a. j"
+     "#+begin_quote" "#+End_Quote" "#+begin_src sh" "#+end_src" "#+begin_note :o x  "
+     "#+end_note" "#+begin_verse" "#+end_verse" "#+begin: x y z  " "#+BEGIN: q" "#+begin:"
+     "#+end:" "#+end" "\\begin{eq}" "\\BEGIN{eq}" "\\end{EQ}" "  \\end{eq}" "z \\end{eq} "
+     ":drw:" ":end:" "  :END:" ":PROPERTIES:" ":a: 1" "[fn:1] n" "[fn:2]" " [fn:3] o"
+     "#+name: n" "#+caption[a [b]: c" "#+caption[a] b]: c" "#+CAPTION[: c" "#+results[a[]: r"
+     "#+attr_: k" "#+attr_a.b: k" "#+title: t" "#+call: f(x)" "#+a:b: c" "#+x" "CLOCK: x"
+     "x\\\\" "x\\\\\\" "\\\\  " "\\alpha\\\\" "$x$ \\(a\\)" "*b\\\\*" "[[a][b\\\\]]" "%%(foo)"
+     "+--+--+" "<2024-01-01 Mon> x" "[1/2] [50%]" "καλημέρα"))
+  "Lines that open, close or only look like something.")
+
+(defconst perf-org-native--odd-pieces
+  ["a" "λ" " " " " "*" "*" "/" "_" "^" "=" "~" "+" "\\" "\\\\" "$" "{" "}" "[" "]" "[["
+   "][" "]]" "(" ")" "\\(" "\\)" "\\alpha" "\\foo" "\\_ " "<<" ">>" "<" ">" "[fn:1]" "[fn:"
+   ":" "http://a.bc" "file:xy" "[1/2]" "<2024-01-01 Mon>" "@@html:" "@@" "{{{m(a)}}}"
+   "src_sh{" "call_f(x)" "[cite:@k]" "|" "." "," "-" "1" "\n" "\n"]
+  "Pieces that open, close or only look like an object.")
+
+(defun perf-org-native--random-text (pieces count separator)
+  "Join about COUNT random PIECES with SEPARATOR, below a headline."
+  (concat "* A\n"
+          (mapconcat (lambda (_) (aref pieces (random (length pieces))))
+                     (make-list (1+ (random count)) nil) separator)
+          "\n"))
+
+(ert-deftest perf-org-native-random-texts ()
+  "Random small texts, always the same, read alike in both parsers."
+  (random "perf-org-native-texts")
+  (let ((built 0))
+    (dotimes (i 240)
+      (let* ((text (if (cl-evenp i)
+                       (perf-org-native--random-text perf-org-native--odd-lines 7 "\n")
+                     (perf-org-native--random-text perf-org-native--odd-pieces 9 "")))
+             (org-element-use-cache nil)
+             (native (perf-org-native--parse text 'object t)))
+        (when (cdr native) (cl-incf built))
+        (ert-info (text :prefix "text: ")
+          (should (equal (car native) (car (perf-org-native--parse text 'object nil))))
+          (should (equal (perf-org-native--scan-lines text t)
+                         (perf-org-native--scan-lines text nil)))
+          (should (equal (perf-org-native--scan-context text t)
+                         (perf-org-native--scan-context text nil))))))
+    (should (> built 40))))
 
 (provide 'perf-org-native-positions-tests)
 ;;; perf-org-native-positions-tests.el ends here
