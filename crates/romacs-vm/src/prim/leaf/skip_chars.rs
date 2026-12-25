@@ -5,6 +5,8 @@ use super::casing::CaseReader;
 /// Characters between two looks at the quit probe.
 const POLL: usize = super::quit_poll::POLL_STEPS as usize;
 use crate::coordinates::{CharOffset, text_count};
+use crate::regexp::VmSyntax;
+use romacs_regex::Facts;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
@@ -105,11 +107,11 @@ impl CharacterSet {
         Ok(Self { negate, ranges, classes, case, multibyte, ascii })
     }
 
-    /// SYNTAX is the buffer's table, present when the set has classes; CASE
+    /// FACTS has the buffer's table, present when the set has classes; CASE
     /// holds the downcase and upcase readers when the set has [:upper:] or [:lower:].
-    fn contains(&self, code: u32, buffer_multibyte: bool, syntax: Option<&dyn romacs_regex::SyntaxLookup>,
+    fn contains(&self, code: u32, buffer_multibyte: bool, facts: Option<&Facts<'_, VmSyntax<'_>>>,
                 case: Option<&[CaseReader<'_>; 2]>) -> std::result::Result<bool, Fault> {
-        if let Some(syntax) = syntax && romacs_regex::char_in_classes(code, self.classes, syntax) {
+        if let Some(facts) = facts && romacs_regex::char_in_classes(code, self.classes, || facts.class(0, code)) {
             return Ok(!self.negate);
         }
         if let (Some(kind), Some([downcase, upcase])) = (self.case, case) {
@@ -134,7 +136,7 @@ impl CharacterSet {
 fn skip_unibyte(
     buffer: &crate::bytes::ByteBuffer,
     set: &CharacterSet,
-    syntax: Option<&dyn romacs_regex::SyntaxLookup>,
+    facts: Option<&Facts<'_, VmSyntax<'_>>>,
     tables: Option<&[CaseReader<'_>; 2]>,
     at: &mut usize,
     limit: usize,
@@ -151,12 +153,12 @@ fn skip_unibyte(
         if chunk.is_empty() { return Ok(true); }
         if forward {
             for &byte in chunk {
-                if !set.contains(u32::from(byte), false, syntax, tables)? { return Ok(true); }
+                if !set.contains(u32::from(byte), false, facts, tables)? { return Ok(true); }
                 *at += 1;
             }
         } else {
             for &byte in chunk.iter().rev() {
-                if !set.contains(u32::from(byte), false, syntax, tables)? { return Ok(true); }
+                if !set.contains(u32::from(byte), false, facts, tables)? { return Ok(true); }
                 *at -= 1;
             }
         }
@@ -168,7 +170,7 @@ fn skip_unibyte(
 fn skip_multibyte(
     buffer: &crate::annotations::AnnotatedBuffer,
     set: &CharacterSet,
-    syntax: Option<&dyn romacs_regex::SyntaxLookup>,
+    facts: Option<&Facts<'_, VmSyntax<'_>>>,
     tables: Option<&[CaseReader<'_>; 2]>,
     at: &mut usize,
     limit: usize,
@@ -199,7 +201,7 @@ fn skip_multibyte(
     while *at != limit {
         let character = if forward { *at } else { *at - 1 };
         let Some(code) = cursor.char_at_char(store, character) else { return Ok(true); };
-        if !set.contains(code, true, syntax, tables)? { return Ok(true); }
+        if !set.contains(code, true, facts, tables)? { return Ok(true); }
         if forward { *at += 1; } else { *at -= 1; }
     }
     Ok(false)
@@ -221,8 +223,8 @@ impl Leaf<'_> {
         // quit goes on from where the scan stopped.
         let mut at = start;
         loop {
-            let syntax = source.map(|source| crate::regexp::VmSyntax::new(self.vm, source));
-            let syntax = syntax.as_ref().map(|s| s as &dyn romacs_regex::SyntaxLookup);
+            let syntax = source.map(|source| VmSyntax::new(self.vm, source));
+            let facts = syntax.as_ref().map(Facts::new);
             let tables = tables.map(|tables| tables.map(|table| table.reader(self.vm)));
             // A chunk at a time, the probe asked between chunks: the scan of
             // a chunk checks nothing more than the unpolled scan did.
@@ -232,10 +234,10 @@ impl Leaf<'_> {
                 let limit = if forward { bound.min(at + POLL) } else { bound.max(at.saturating_sub(POLL)) };
                 match &self.vm.objects[index] {
                     data::Object::Buffer(buffer) => {
-                        ended = skip_multibyte(buffer, &set, syntax, tables.as_ref(), &mut at, limit, forward)?;
+                        ended = skip_multibyte(buffer, &set, facts.as_ref(), tables.as_ref(), &mut at, limit, forward)?;
                     }
                     data::Object::ByteBuffer(buffer) => {
-                        ended = skip_unibyte(buffer, &set, syntax, tables.as_ref(), &mut at, limit, forward)?;
+                        ended = skip_unibyte(buffer, &set, facts.as_ref(), tables.as_ref(), &mut at, limit, forward)?;
                     }
                     _ => unreachable!("checked above"),
                 }

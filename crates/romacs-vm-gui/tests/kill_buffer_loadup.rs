@@ -2,7 +2,7 @@
 //! no previous buffers in its window gives way through
 //! `replace-buffer-in-windows` (whose `switch-to-prev-buffer` asks for the
 //! frame's `buffer-list`), and a sole *scratch*, its own `other-buffer`,
-//! is kept. Compared with pinned GNU -Q --batch on the same form.
+//! is kept.
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
@@ -24,13 +24,7 @@ const FORM: &str = r#"(let* ((a (get-buffer-create "kl-a")))
 
 #[test]
 fn kill_buffer_replaces_windows_and_keeps_a_sole_scratch_as_gnu() {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", &format!("(princ (prin1-to-string {FORM}))")])
-        .stdin(std::process::Stdio::null()).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let gnu = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(gnu, r#"(t nil "*scratch*" nil "*scratch*")"#);
+    let expected = r#"(t nil "*scratch*" nil "*scratch*")"#;
     let mine = on_evaluator(|| {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
@@ -42,5 +36,5 @@ fn kill_buffer_replaces_windows_and_keeps_a_sole_scratch_as_gnu() {
         startup::finish_loadup(&mut vm, &started).unwrap();
         vm.eval_source(&format!("(prin1-to-string {FORM})")).unwrap().display().unwrap()
     });
-    assert_eq!(mine, format!("{gnu:?}"));
+    assert_eq!(mine, format!("{expected:?}"));
 }

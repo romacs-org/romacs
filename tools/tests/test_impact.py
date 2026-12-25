@@ -541,8 +541,8 @@ class Select(unittest.TestCase):
     def test_runs_give_one_run_a_package_with_its_own_terms(self):
         runs = impact.runs(self.select('crates/romacs-vm-gui/src/main.rs', 'crates/romacs-vm/tests/quit_async.rs'), self.root)
         found = {package: (flags, terms) for package, flags, terms in runs}
-        # main.rs dispatches the installer's tree compile, which runs; the tree check is left out.
-        gated = ' | '.join(impact.test_file(f'romacs-vm-gui::{test}') for test in ('lisp_tree_compiles', 'scaling'))
+        # main.rs dispatches the tree compiles, which run; the scaling check is left out.
+        gated = impact.test_file('romacs-vm-gui::scaling')
         self.assertEqual(found['romacs-vm-gui'], (['--lib', '--bins', '--test', 'all'], f'(package(romacs-vm-gui)) & not ({gated})'))
         self.assertIn(impact.test_file('romacs-vm::quit_async'), found['romacs-vm'][1])
         self.assertNotIn('romacs-vm-gui', found['romacs-vm'][1])
@@ -689,12 +689,12 @@ class Select(unittest.TestCase):
                      'lisp/elisp/macroexp.el', 'crates/romacs-vm-gui/tests/lisp_tree_compile_failures.txt',
                      'crates/romacs-vm-gui/tests/lisp_tree_compiles.rs'):
             self.assertNotIn(gated, self.select(path)['leave'], path)
-        # An installer's tree compile runs for the store, the world store, batch.rs and main.rs.
+        # Both trees' compiles run for the installer: the store, the world store, batch.rs and main.rs.
         for path in ('crates/romacs-vm/src/compiled_lisp/tree.rs', 'crates/romacs-vm/src/world/store.rs',
                      'crates/romacs-vm/src/world/store/keyed.rs',
-                     'crates/romacs-vm-gui/src/batch.rs', 'crates/romacs-vm-gui/src/main.rs',
-                     'crates/romacs-vm-gui/tests/compiled_lisp_install.rs'):
-            self.assertNotIn(install, self.select(path)['leave'], path)
+                     'crates/romacs-vm-gui/src/batch.rs', 'crates/romacs-vm-gui/src/main.rs'):
+            self.assertFalse({gated, install} & set(self.select(path)['leave']), path)
+        self.assertNotIn(install, self.select('crates/romacs-vm-gui/tests/compiled_lisp_install.rs')['leave'])
         self.assertEqual(self.select('crates/romacs-vm/src/compiled_lisp/tree.rs')['leave'], ['romacs-vm-gui::scaling'])
         self.assertEqual(self.select('lisp/elisp/macroexp.el')['leave'], [install, 'romacs-vm-gui::scaling'])
         self.assertEqual(self.select('lisp/session/x.el', 'Cargo.lock')['leave'], [], 'everything runs it')

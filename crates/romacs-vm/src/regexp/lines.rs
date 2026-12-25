@@ -170,7 +170,9 @@ impl LineScan {
     }
 
     fn run_window(&mut self, ask: Ask<'_>, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
-        let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0, quit: ask.quit };
+        // No start is tried at the byte before the cursor, so that the text's
+        // own start is at 0 alone.
+        let window = regex::Window { text, stop: stop_at - base, more: false, base: 0, facts: None, mark: 0, quit: ask.quit };
         let found = self.search.find(ask.pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
         let seek = match found {
             Some(found) => {
@@ -229,14 +231,13 @@ impl Vm {
     }
 
     fn line_pattern_found(&mut self, pattern: Value) -> SearchResult<Option<super::PatternId>> {
-        if self.str_view(pattern).is_none() || self.regexp_preserve() {
-            return Ok(None);
-        }
+        if self.str_view(pattern).is_none() { return Ok(None); }
+        let [folded, preserve] = self.regexp_obeys()?;
+        if preserve { return Ok(None); }
         let spaces = self.slot("search-spaces-regexp");
         if !matches!(self.var(spaces), Value::NIL | Value::UNBOUND) {
             return Ok(None);
         }
-        let folded = self.regexp_case_fold()?;
         let id = match self.regexp_compiled_string(pattern, true, false, folded) {
             Ok(id) => id,
             Err(Fault::Signal(name, _)) if name != "quit" => return Ok(None),

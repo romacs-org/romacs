@@ -1,25 +1,8 @@
 use romacs_vm::Vm;
-use std::process::Command;
 include!("support/eval_ok.rs");
 use self::eval as shown;
 
 fn check(source: &str, expected: &str) {
-    if let Ok(oracle) = std::env::var("ROMACS_GNU_ORACLE") {
-        let output = Command::new(oracle)
-            .args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")])
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "GNU failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap(),
-            expected,
-            "pinned GNU: {source}"
-        );
-    }
     let mut vm = Vm::new();
     vm.set_collection_floor(1);
     assert_eq!(shown(&mut vm, source), expected, "candidate: {source}");

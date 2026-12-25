@@ -66,7 +66,9 @@ a key and what it does.  Without one its text keeps its own faces, on the
 surface of ON, the look of the card it is on: an edge and no fill."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline)))
+                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline
+                     ;; So that those of two rows, one over the other, do not touch.
+                     :bleed '(0 . -1))))
 
 (defun romacs-ui-card--padded (text)
   "TEXT, its lines and those they wrap onto standing in from the box."

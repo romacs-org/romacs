@@ -1,20 +1,15 @@
-//! gnutls.c's client sessions against pinned GNU: both engines connect to
-//! one loopback rustls server with a fixture authority (tests/fixtures/tls,
-//! a test-only CA and localhost certificate) and must agree on gnutls-boot's
+//! gnutls.c's client sessions, on a loopback rustls server with a fixture
+//! authority (tests/fixtures/tls, a test-only CA and localhost certificate),
+//! against the answers in tests/fixtures/tls/gnu-answers.json: gnutls-boot's
 //! results and errors, the peer status and its certificate details, the
 //! records read and written, a STARTTLS upgrade, a :nowait connection's
-//! :tls-parameters and the error predicates. GNU's answers are pinned in
-//! tests/fixtures/tls/gnu-answers.json with the build that gave them, so
-//! the gate never runs GNU; `ROMACS_GNUTLS_LIVE=1` asks GNU live instead and
-//! `ROMACS_GNUTLS_RECORD=1` rewrites the pins (tests/fixtures/tls/regenerate.sh),
-//! each GNU call bounded in time and retried a few times.
+//! :tls-parameters and the error predicates.
 use romacs_vm::Vm;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 include!("support/eval.rs");
-include!("support/hex.rs");
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
@@ -103,54 +98,8 @@ fn cases(port: u16) -> Vec<String> {
     ]
 }
 
-/// How long one GNU oracle call may take, and how many times a call that
-/// ran out of it is tried.
-const GNU_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(1);
-const GNU_ATTEMPTS: usize = 3;
-
-/// GNU's batch output for ARGS: bounded in time, stdin closed, a call that
-/// runs out of time killed and tried again; Err after `GNU_ATTEMPTS`.
-fn gnu(args: &[&str]) -> Result<String, String> {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    for attempt in 1..=GNU_ATTEMPTS {
-        let mut child = std::process::Command::new(&binary).args(args)
-            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-            .spawn().map_err(|e| e.to_string())?;
-        // Both pipes drain while GNU runs, so its output never fills one.
-        let drain = |mut pipe: Box<dyn Read + Send>| std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = pipe.read_to_end(&mut bytes);
-            bytes
-        });
-        let stdout = drain(Box::new(child.stdout.take().unwrap()));
-        let stderr = drain(Box::new(child.stderr.take().unwrap()));
-        let start = std::time::Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                break Some(status);
-            }
-            if start.elapsed() >= GNU_TIMEOUT {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        let (stdout, stderr) = (stdout.join().unwrap_or_default(), stderr.join().unwrap_or_default());
-        let Some(status) = status else {
-            eprintln!("GNU oracle ran out of {GNU_TIMEOUT:?} (attempt {attempt} of {GNU_ATTEMPTS})");
-            continue;
-        };
-        if !status.success() {
-            return Err(String::from_utf8_lossy(&stderr).into_owned());
-        }
-        return String::from_utf8(stdout).map_err(|e| e.to_string());
-    }
-    Err(format!("GNU oracle gave no answer in {GNU_ATTEMPTS} tries of {GNU_TIMEOUT:?}"))
-}
-
-/// CASE as the pins name it: the server's port and the authority's path
-/// as placeholders, so a changed case shows as a stale pin.
+/// CASE as the answers name it: the server's port and the authority's path
+/// as placeholders, so a changed case shows as one with no answer.
 fn template(case: &str, port: u16) -> String {
     case.replace(&fixture("ca.pem").display().to_string(), "CA").replace(&format!(":service {port}"), ":service PORT")
 }
@@ -160,67 +109,19 @@ fn as_codes(case: &str) -> String {
     format!("(append (prin1-to-string (condition-case e {case} (error (list 'signal e)))) nil)")
 }
 
-/// The oracle's identity: its repository revision and its binary's SHA-256.
-fn gnu_identity() -> (String, String) {
-    use sha2::Digest;
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let revision = gnu(&["-Q", "--batch", "--eval", "(princ emacs-repository-version)"]).expect("GNU revision");
-    let digest = sha2::Sha256::digest(std::fs::read(&binary).expect("GNU binary"));
-    (revision, hex(&digest))
+fn answers() -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(fixture("gnu-answers.json")).unwrap()).unwrap()
 }
 
-fn pins_path() -> PathBuf {
-    fixture("gnu-answers.json")
-}
-
-/// The pins' answer under KEY, or GNU's live to ARGS under `ROMACS_GNUTLS_LIVE`
-/// or `ROMACS_GNUTLS_RECORD` (which stages it beside the pins, for
-/// regenerate.sh to merge).
-fn pinned_or_live(key: &str, args: &[&str]) -> String {
-    let live = std::env::var_os("ROMACS_GNUTLS_LIVE").is_some();
-    let record = std::env::var_os("ROMACS_GNUTLS_RECORD").is_some();
-    if !live && !record {
-        let pins: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(pins_path()).unwrap()).unwrap();
-        return pins[key].as_str().unwrap_or_else(|| panic!("no pin {key}: run tests/fixtures/tls/regenerate.sh")).to_owned();
-    }
-    let answer = gnu(args).unwrap_or_else(|e| panic!("GNU on {key}: {e}"));
-    if record {
-        std::fs::write(fixture(&format!("gnu-{key}.recorded.json")), serde_json::to_string(&serde_json::json!({key: answer})).unwrap()).unwrap();
-    }
-    answer
-}
-
-/// GNU's answer to each case: the pins, or GNU itself under
-/// `ROMACS_GNUTLS_LIVE` or `ROMACS_GNUTLS_RECORD` (which also stages new pins).
-fn gnu_answers(cases: &[String], port: u16) -> Vec<String> {
-    let live = std::env::var_os("ROMACS_GNUTLS_LIVE").is_some();
-    let record = std::env::var_os("ROMACS_GNUTLS_RECORD").is_some();
-    if !live && !record {
-        let pins: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(pins_path()).unwrap()).unwrap();
-        let pinned = pins["cases"].as_array().unwrap();
-        assert_eq!(pinned.len(), cases.len(), "stale pins: run tests/fixtures/tls/regenerate.sh");
-        return cases.iter().zip(pinned).map(|(case, pin)| {
-            assert_eq!(pin["source"].as_str().unwrap(), template(case, port), "stale pin: run tests/fixtures/tls/regenerate.sh");
-            pin["gnu"].as_str().unwrap().to_owned()
-        }).collect();
-    }
-    let answers: Vec<String> = cases.iter().enumerate().map(|(index, case)| {
-        eprintln!("gnutls case {index}");
-        let answer = gnu(&["-Q", "--batch", "--eval", "(require 'gnutls)", "--eval", &format!("(prin1 {})", as_codes(case))])
-            .unwrap_or_else(|e| panic!("GNU on case {index}: {e}"));
-        eprintln!("gnutls case {index}: GNU answered");
-        answer
-    }).collect();
-    if record {
-        let (revision, sha256) = gnu_identity();
-        let pins = serde_json::json!({
-            "revision": revision, "gnu_binary_sha256": sha256, "regime": "-Q --batch; (require 'gnutls)",
-            "cases": cases.iter().zip(&answers).map(|(case, gnu)| serde_json::json!({"source": template(case, port), "gnu": gnu})).collect::<Vec<_>>(),
-        });
-        // Staged: regenerate.sh publishes the pins once every recording passed.
-        std::fs::write(fixture("gnu-answers.recorded.json"), serde_json::to_string_pretty(&pins).unwrap() + "\n").unwrap();
-    }
-    answers
+/// The recorded answer to each case.
+fn case_answers(cases: &[String], port: u16) -> Vec<String> {
+    let answers = answers();
+    let recorded = answers["cases"].as_array().unwrap();
+    assert_eq!(recorded.len(), cases.len(), "gnu-answers.json answers other cases");
+    cases.iter().zip(recorded).map(|(case, answer)| {
+        assert_eq!(answer["source"].as_str().unwrap(), template(case, port), "gnu-answers.json answers another case");
+        answer["gnu"].as_str().unwrap().to_owned()
+    }).collect()
 }
 
 #[test]
@@ -229,7 +130,7 @@ fn tls_sessions_match_pinned_gnu() {
     let mut vm = gnu_lisp(&[]);
     vm.eval_source("(progn (require 'gnutls) (setq default-process-coding-system '(utf-8-unix . utf-8-unix)))").unwrap();
     let cases = cases(port);
-    let answers = gnu_answers(&cases, port);
+    let answers = case_answers(&cases, port);
     let mut failures = Vec::new();
     for (index, (case, expected)) in cases.iter().zip(&answers).enumerate() {
         eprintln!("gnutls case {index}: Romacs");
@@ -237,7 +138,7 @@ fn tls_sessions_match_pinned_gnu() {
         if actual.as_deref() != Ok(expected.as_str()) {
             let text = |codes: &str| codes.trim_matches(|c| c == '(' || c == ')').split_whitespace()
                 .filter_map(|n| n.parse::<u32>().ok().and_then(char::from_u32)).collect::<String>();
-            failures.push(format!("{case}\n  GNU    {}\n  Romacs {:?}", text(expected), actual.as_deref().map(text)));
+            failures.push(format!("{case}\n  expected {}\n  Romacs   {:?}", text(expected), actual.as_deref().map(text)));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -261,10 +162,11 @@ fn nowait_verification_refusal_fails_the_connection() {
 #[test]
 fn tls_capability_claims_sessions_only() {
     let shape = "(list (func-arity 'gnutls-available-p) (subrp (symbol-function 'gnutls-available-p)) (special-variable-p 'libgnutls-version) (integerp libgnutls-version) (listp (gnutls-available-p)) gnutls-log-level)";
-    let gnu = pinned_or_live("capability", &["-Q", "--batch", "--eval", &format!("(princ (prin1-to-string {shape}))")]);
+    let answers = answers();
+    let expected = answers["capability"].as_str().unwrap();
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    assert_eq!(vm.eval_source(&format!("(prin1-to-string {shape})")).unwrap().display().unwrap(), format!("{gnu:?}"));
+    assert_eq!(vm.eval_source(&format!("(prin1-to-string {shape})")).unwrap().display().unwrap(), format!("{expected:?}"));
     assert_eq!(vm.eval_source("(list (gnutls-available-p) libgnutls-version)").unwrap().display().unwrap(), "((gnutls gnutls3) -1)");
 }
 

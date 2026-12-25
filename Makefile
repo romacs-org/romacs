@@ -6,7 +6,7 @@
 # test/gnu/.
 PYTHON ?= python3
 BASE ?=
-GATE_ARGS ?= $(if $(ROMACS_GNU_ORACLE),--oracle $(ROMACS_GNU_ORACLE))
+GATE_ARGS ?=
 
 .PHONY: quick gate-small gate-full check check-expensive check-all check-list check-runner
 

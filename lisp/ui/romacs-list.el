@@ -49,8 +49,8 @@
 (require 'romacs-list-select)
 
 (declare-function romacs-truncate "romacs-truncate" (string width &optional padding))
-(declare-function romacs-working-still "romacs-working" (cols work &optional running-face))
-(declare-function romacs-working-show "romacs-working" (id buffer start cols &optional work running-face))
+(declare-function romacs-working-still "romacs-working" (cols work))
+(declare-function romacs-working-show "romacs-working" (id buffer start cols &optional work))
 (declare-function romacs-working-stop "romacs-working" (id))
 (declare-function romacs-ui-mark-insert "romacs-ui-motion" (id &rest args))
 (defvar hl-line-face)

@@ -1,7 +1,7 @@
 name: macOS tests
 
 # Too slow for GitHub's Macs on every push. Run these jobs on a Mac of our own
-# before a promotion. pr.yml only checks that Romacs builds and starts there.
+# before a promotion. pr.yml type-checks the macOS side on Linux.
 on:
   workflow_dispatch:
 
@@ -14,7 +14,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     name: macOS base crates and host layer
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -42,19 +42,13 @@ jobs:
             jq -er '.packages[] | select(.name == "tree-sitter-c") | .manifest_path')
           src="$(dirname "$manifest")/src"
           cc -dynamiclib -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.dylib
-      # The runner has no pinned GNU. Run the host-layer tests that do
-      # not need the oracle or its source tree.
       # Two tests that assume a thread is scheduled within a few milliseconds
-      # are skipped too: a runner's few cores miss that window.
+      # are skipped: a runner's few cores miss that window.
       - name: Test the VM's library and its host-layer integration tests
         shell: bash
         run: |
           cargo test --locked -p romacs-vm --lib -- \
-            --skip forwarded::forwarded_tests::c_specials_cite_their_defvar_and_are_localizable \
-            --skip gc_mark::tests::a_workers_panic_reaches_the_coordinator \
-            --skip map_keymap_tests::map_keymap_real_autoload_top_and_embedded \
-            --skip prim::prims::invisible::tests::invisible_gnu_oracle \
-            --skip prim::prims::key_description::tests::key_description_gnu_oracle
+            --skip gc_mark::tests::a_workers_panic_reaches_the_coordinator
           log="$RUNNER_TEMP/vm-tests.log"
           selected=(clipboard:: directory_files_and_attributes::
                     environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
@@ -63,7 +57,7 @@ jobs:
           # The first failure ends the group, and its status the step.
           {
             cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
-            cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu &&
+            cargo test --locked -p romacs-vm --test buffer_order &&
             cargo test --locked -p romacs-vm --test inotify &&
             cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
               --skip line_events::a_quit_stops_between_runs_after_batching_starts &&
@@ -82,7 +76,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -151,7 +145,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
