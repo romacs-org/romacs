@@ -40,8 +40,8 @@
 ;; Beside this file, not on `load-path': an installed host's is its own.
 (let ((sibling (and load-file-name (expand-file-name "romacs-call.el" (file-name-directory load-file-name)))))
   (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
-(let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules-graph.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-modules-graph (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
