@@ -128,7 +128,12 @@ that no other test does, and see it fail on that defect. Prefer one test of a
 real workflow or data guard to many of helpers, wording, mocks or input no
 caller can produce. Before deleting tests, plant realistic defects in the code
 they cover and keep what alone catches one. Delete whole tests, do not rewrite
-them smaller. A test that always skips detects nothing.
+them smaller. A test that always skips detects nothing. Tests are part of the
+codebase: put decisions, state transitions and invariants in pure functions a
+test drives with no live VM state, display, process, sleep or cold world, and
+keep thin end-to-end tests for the real OS wiring. Test the policy, not each
+helper. If that takes sleeps, PID files or heavy scaffolding, fix the module's
+seam first.
 
 1. Reproduce the observable failure at its owner. Run a focused Rust test,
    actual Lisp or an isolated native UI journey. Check existing callers too.
