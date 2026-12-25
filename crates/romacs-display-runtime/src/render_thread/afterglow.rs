@@ -158,7 +158,7 @@ impl Shown {
         let stays = |line: &Line| lines.iter().any(|new| near((line.origin.0, line.origin.1 + down), new.origin) && reads_as(&line.row, &new.row));
         let mut under = self.lines.iter().filter(on).peekable();
         under.peek()?;
-        under.all(stays).then(|| TextBlock { bounds: Rect { y: bounds.y + down, ..bounds }, ..*block })
+        under.all(stays).then_some(TextBlock { bounds: Rect { y: bounds.y + down, ..bounds }, ..*block })
     }
 }
 

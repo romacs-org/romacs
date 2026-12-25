@@ -18,6 +18,9 @@ struct List {
     now: EventTime,
 }
 
+/// What befalls a list between two frames.
+type Change = fn(&mut List);
+
 /// A row that reads as character CH, laid out just now, SELECTED or not.
 fn row(ch: u32, selected: bool) -> Arc<DisplayRow> {
     let glyph = RowGlyph { x: 8.0, y: 0.0, dy: 0.0, width: 8.0, height: HIGH, ascent: 12.0, ch, byte: 0, slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face) };
@@ -89,13 +92,13 @@ fn the_row_a_selection_leaves_glows() {
         list.select(0, 1);
         assert_eq!(list.glowing(), None, "a selection that comes up was nowhere");
         list.select(0, to);
-        let mut last = f32::INFINITY;
+        let mut before = f32::INFINITY;
         for _ in 0..4 {
             let glow = list.glowing().expect("it glows");
             assert_eq!(TextBlock { fill: Some(Color::BLUE), edge: Some(Color::WHITE), selected: Some(1), ..glow }, selection(0, 1));
             let strength = glow.fill.unwrap().a;
-            assert!(strength < last.min(0.5) && glow.edge.unwrap().a.to_bits() == strength.to_bits(), "{strength} after {last}");
-            last = strength;
+            assert!(strength < before.min(0.5) && glow.edge.unwrap().a.to_bits() == strength.to_bits(), "{strength} after {before}");
+            before = strength;
             list.after(20);
         }
         list.after(10);
@@ -140,7 +143,7 @@ fn a_row_that_is_gone_does_not_glow() {
     let filtered = |list: &mut List| { list.rows.drain(..2); };
     let replaced = |list: &mut List| list.rows = (0..40).map(|n| row(200 + n, false)).collect();
     let nothing = |_: &mut List| ();
-    let cases: [(&str, fn(&mut List), Vec<TextBlock>); 5] = [
+    let cases: [(&str, Change, Vec<TextBlock>); 5] = [
         ("another list", replaced, vec![selection(0, 1)]), ("a filter", filtered, vec![selection(0, 1)]),
         ("another theme", nothing, other(|block| block.base = Color::WHITE)), ("the text area", nothing, other(|block| block.clip.width = 100.0)),
         ("two selections", nothing, vec![selection(0, 1), selection(0, 2)]),
