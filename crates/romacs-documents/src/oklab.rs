@@ -71,7 +71,6 @@ impl Tables {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
     reason = "small counts, and a share of 255 rounded"
 )]
 fn points() -> [u8; LATTICE] {

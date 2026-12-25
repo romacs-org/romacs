@@ -164,7 +164,6 @@ pub(super) struct Mapping {
 
 impl Mapping {
     /// Keep it mapped for the process's life.
-    #[expect(clippy::unused_self, reason = "keeping consumes the mapping, so it cannot be undone after")]
     pub(super) fn keep(self) {}
 
     /// Ask the kernel to read it ahead.

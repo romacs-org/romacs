@@ -1,7 +1,10 @@
 """tools/romacs-lint: which findings a change adds, and how they are counted."""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -146,6 +149,39 @@ class BoundaryReportingTest(unittest.TestCase):
             lines = [self.lower.replace(old, new), self.upper]
             self.assertEqual(lint.reportable(lines), lines)
         self.assertEqual(lint.reportable([self.upper, self.lower, self.upper]), [self.lower, self.upper])
+
+
+class BaseTest(unittest.TestCase):
+    """The base a run without --base compares with."""
+
+    def setUp(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        self.repo = Path(made.name)
+        self.git('init', '-q', '-b', 'branch')
+        self.git('commit', '-q', '--allow-empty', '-m', 'c')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.org', '-c', 'commit.gpgsign=false',
+                               *args], cwd=self.repo, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+    def base(self, *flags):
+        with (patch.object(lint.sys, 'argv', ['lint', '--binary', lint.sys.executable, *flags, __file__]),
+              patch.dict(lint.os.environ, {'ROMACS_BASE': 'trunk'}), patch.object(lint, 'ROOT', self.repo),
+              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()),
+              patch.object(lint, 'lint_run', return_value=([[]], '', {}, '')) as run):
+            lint.main()
+        return run.call_args.args[2]
+
+    def test_a_trunk_only_origin_has_is_the_base(self):
+        self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+        self.assertEqual(self.base(), self.git('rev-parse', 'HEAD'))
+
+    def test_without_a_trunk_only_all_findings_can_be_shown(self):
+        with self.assertRaises(SystemExit) as stopped:
+            self.base()
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIsNone(self.base('--all'))
 
 
 class AddedTest(unittest.TestCase):

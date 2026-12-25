@@ -1284,7 +1284,7 @@ fn a_click_on_the_floating_pill_is_on_the_tab_line() {
 struct Scaled(romacs_layout::LayoutEngine, f32);
 
 impl romacs_vm::LayoutHost for Scaled {
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, reason = "a row is far under 2^24 px")]
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row is far under 2^24 px")]
     fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
         let mut measured = self.0.measure(input, columns)?;
         for (height, face) in measured.face_heights.iter_mut().zip(input.faces.iter()) {

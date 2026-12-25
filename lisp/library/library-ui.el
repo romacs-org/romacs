@@ -20,6 +20,7 @@
 (require 'library)
 (require 'library-ui-home)
 (require 'library-ui-look)
+(require 'library-ui-parts)
 (require 'library-ui-preview)
 (require 'library-ui-results)
 (require 'library-ui-search)
@@ -216,7 +217,8 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
   "What to tell of ITEM on a card in a window WIDTH columns wide.
 WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (- width 8))
-                                      '((library-ui-cite . "cite") (library-ui-done . "done")
+                                      `(,@(and (directory-name-p (plist-get item :path)) '((library-ui-episodes . "episodes")))
+                                        (library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag"))
                                       whole)))
 
@@ -353,6 +355,11 @@ in the Library since."
              (not library-ui--telling) (library-ui--item))
     (message "The window is too low for the preview")))
 
+(defun library-ui-episodes (id)
+  "List the episodes, lessons or chapters of the item ID, the one selected."
+  (interactive (list (library-ui--id)) library-ui-mode)
+  (library-ui-parts id))
+
 (defun library-ui-cite (id)
   "Copy a link to the item ID, the one selected."
   (interactive (list (library-ui--id)) library-ui-mode)
@@ -420,6 +427,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   "^" #'library-ui-home
   "DEL" #'library-ui-home
   "v" #'library-ui-toggle-preview
+  "e" #'library-ui-episodes
   "c" #'library-ui-cite
   "d" #'library-ui-done
   "t" #'library-ui-tag
@@ -436,6 +444,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   :group "Find & Browse"
   library-ui-filter "Filter & search"
   library-ui-open "Open item"
+  library-ui-episodes "Episodes and parts"
   library-ui-home "Home view"
   library-ui-toggle-preview "Toggle preview"
   :group "Organize"

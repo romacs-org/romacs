@@ -164,7 +164,6 @@ fn disassemble(binary: &str, symbols: &[(String, u64, u64)]) -> Vec<Function> {
 /// direct jumps out and calls by target address, and what makes its
 /// dispatches unreadable or blocks their jumps.
 #[derive(Default)]
-#[expect(clippy::struct_excessive_bools, reason = "one flag per thing the reading sees, each read on its own")]
 struct Shape {
     jumps_through_slot: bool,
     calls_through_slot: bool,

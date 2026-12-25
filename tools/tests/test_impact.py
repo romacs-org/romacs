@@ -377,7 +377,8 @@ class Select(unittest.TestCase):
         paths = ['tools/lib/git_changes.py']
         self.assertEqual(impact.python_files(paths, quick=True), [
             'tools/tests/test_agents_md.py', 'tools/tests/test_dev_check.py',
-            'tools/tests/test_gate_changed.py', 'tools/tests/test_impact.py'])
+            'tools/tests/test_gate_changed.py', 'tools/tests/test_impact.py',
+            'tools/tests/test_romacs_lint.py', 'tools/tests/test_smells.py'])
         self.assertTrue(self.select(*paths)['everything'])
 
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
