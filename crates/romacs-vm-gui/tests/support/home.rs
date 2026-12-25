@@ -23,9 +23,9 @@ thread_local! {
 /// HOME, where file names would be abbreviated to ~. Returns that HOME,
 /// which lasts as long as the calling thread.
 pub fn private_home(vm: &mut romacs_vm::Vm, name: &str) -> PathBuf {
-    let temp = fast_tempdir::fast_tempdir(&format!("romacs-home-{name}-"));
-    let [home, tmp] = ["home", "tmp"].map(|dir| temp.path().join(dir));
-    HOMES.with_borrow_mut(|homes| homes.push(temp));
+    let root = fast_tempdir::fast_tempdir(&format!("romacs-home-{name}-"));
+    let [home, tmp] = ["home", "tmp"].map(|dir| root.path().join(dir));
+    HOMES.with_borrow_mut(|homes| homes.push(root));
     let entries = [("HOME", home.clone()), ("XDG_CONFIG_HOME", home.join("config")), ("XDG_CACHE_HOME", home.join("cache")),
                    ("XDG_DATA_HOME", home.join("data")), ("XDG_STATE_HOME", home.join("state")), ("XDG_RUNTIME_DIR", home.join("run")),
                    ("TMPDIR", tmp)]
