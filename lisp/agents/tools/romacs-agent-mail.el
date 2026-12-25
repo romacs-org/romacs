@@ -112,11 +112,15 @@ Useful for resolving recipient addresses before composing or filtering."
   "Organize and filter mail by adding/removing tags or running a preset action (archive [+archived -inbox -unread], \
 mark_read [-unread], mark_unread [+unread], flag [+flagged], unflag [-flagged], spam [+spam -inbox], not_spam [-spam], \
 delete [+deleted -inbox], undelete [-deleted], mute [+muted -inbox], unmute [-muted]). Requires one target (thread \
-or threads, message, or query with structured filters; none of them empty) and at least one of action, add, or remove. Mirrors \
+or threads, message or messages, or query with structured filters; none of them empty) and at least one of action, add, or remove. \
+Threads and a query need seen: search or dry-run first and pass its seen, as mail_search gave it for each thread \
+(an array for several) or as dry_run gave it for the same target. When mail has come, gone or changed place since, \
+nothing is changed and the error says so. Messages by name need none. Mirrors \
 unread/flagged/replied/deleted to Maildir flags and retrains spam on +spam/-spam. dry_run true previews matching \
 threads without changing anything."
   (append `(("thread" . ,romacs-agent-mail--name) ("threads" . ,romacs-agent-mail--str-or-list)
-            ("message" . ,romacs-agent-mail--name) ("message_id" . "string")
+            ("message" . ,romacs-agent-mail--name) ("messages" . ,romacs-agent-mail--str-or-list)
+            ("message_id" . "string") ("seen" . ,romacs-agent-mail--str-or-list)
             ("action" . ,(romacs-mcp--object
                           "type" "string"
                           "enum" ["archive" "mark_read" "mark_unread" "flag" "unflag"

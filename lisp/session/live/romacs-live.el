@@ -460,13 +460,7 @@ Lisp tree, edited since, makes the session forget it: AGAIN, from source."
       (funcall callback nil)
     (condition-case nil
         (isolate-on-done
-         (isolate-spawn '(lambda (files library variables)
-                           (dolist (file files) (load file nil t))
-                           (load library nil t)
-                           (mapcar (lambda (var) (cons var (and (boundp var) (keymapp (symbol-value var))
-                                                                (romacs-live-forms-keymap-flat (symbol-value var)))))
-                                   variables))
-                        files library variables :require '(romacs-live-forms) :fresh t)
+         (isolate-spawn 'romacs-live-forms-library-keymaps files library variables :require '(romacs-live-forms) :fresh t)
          (lambda (future)
            (let* ((refused nil)
                   (defaults (condition-case nil (isolate-await future 0)

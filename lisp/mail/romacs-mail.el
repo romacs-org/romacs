@@ -253,37 +253,6 @@ goes in brackets."
 Strangers write Message-IDs: only so do names go into a query."
   (format "%s:\"%s\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" (romacs-mail-reference name) t)))
 
-(defun romacs-mail-tag-thread (name add remove)
-  "Apply ADD and REMOVE tag lists to the thread the mail NAME is in now."
-  (romacs-mail-tag-named (romacs-mail-term 'thread name) add remove t))
-
-(defun romacs-mail-tag-message (name add remove)
-  "Apply ADD and REMOVE tag lists to the mail NAME."
-  (romacs-mail-tag-named (romacs-mail-term 'id name) add remove))
-
-(defun romacs-mail-tag-named (terms add remove &optional told)
-  "Apply ADD and REMOVE tag lists to the mail of TERMS, a query by names.
-When one names no mail, nothing changes and that is said.  TOLD, for a
-command, says also that all of it was so already."
-  (romacs-mail--tag (list "change" terms) add remove
-                    (and told (lambda (count) (when (eql count 0) (romacs-mail--notify "No tag changed"))))))
-
-(defun romacs-mail-tag-query (query add remove &optional shown)
-  "Apply ADD and REMOVE tag lists to the messages QUERY matches.
-SHOWN leaves out what a search does not show: spam, deleted and muted
-mail QUERY does not name."
-  (romacs-mail--tag (list "query" query "shown" (if shown t :false)) add remove))
-
-(defun romacs-mail--tag (which add remove &optional done)
-  "Apply ADD and REMOVE tag lists to the mail WHICH says, `tag' parameters.
-DONE is called with how many messages changed."
-  (romacs-mail-request
-   "tag" (apply #'romacs-agent-rpc-object
-                "utc_offset" (romacs-mail-utc-offset) "add" (vconcat add) "remove" (vconcat remove) which)
-   (lambda (result err)
-     (cond (err (romacs-mail--notify (format "Tag failed: %s" (romacs-mail-error-text err)) 'error))
-           (done (funcall done (gethash "messages" result)))))))
-
 ;;; Daemon connection and RPC
 
 (defvar romacs-mail-status-functions nil
@@ -323,7 +292,7 @@ STATUS is what the daemon last said of its accounts and index."
 (defconst romacs-mail--outdated
   "The mail daemon that runs is older than this Romacs and could act on the wrong mail: \
 the command romacs-mail-restart-daemon replaces it"
-  "Why nothing is asked of a daemon without the `client' request.")
+  "Why nothing is asked of a daemon without `client' or `seen' in its hello.")
 
 (defconst romacs-mail--upgrading
   "The mail index is being upgraded, which can take some minutes.  \
@@ -413,6 +382,10 @@ It is beside the index and, unlike the outbox, outlasts the login."
   (romacs-agent-rpc-object
    "code" -32603 "message" message
    "data" (romacs-agent-rpc-object "kind" kind)))
+
+(defun romacs-mail-error-kind (err)
+  "The `kind' of ERR, a request's error, or nil."
+  (and (hash-table-p err) (hash-table-p (gethash "data" err)) (gethash "kind" (gethash "data" err))))
 
 (defun romacs-mail--fail-callbacks (callbacks err)
   "Invoke every callback in CALLBACKS with nil and ERR."
@@ -658,10 +631,12 @@ A daemon that cannot take that is asked for nothing."
        (unless romacs-mail--replaced
          (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
        (lambda (result err)
-         (cond (err (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
-               ((eq t (gethash "retiring" result))
+         (cond ((and (null err) (eq t (gethash "retiring" result)))
                 (setq romacs-mail--replaced t)
                 (setf (romacs-mail--conn-retiring conn) t))
+               ;; It would change what came since a list or thread was shown.
+               ((or err (not (seq-contains-p (gethash "capabilities" msg) "seen" #'equal)))
+                (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
                (t (romacs-mail--ready conn)))))
     (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
 

@@ -1,12 +1,12 @@
-//! One-test process: exact allocator counters cannot race unrelated tests.
+//! Runs in a process of its own: exact whole-process allocator counters cannot
+//! race unrelated tests.
 use romacs_store::anchors::{AnchorId, Anchors, Bias};
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure};
-#[global_allocator]
-static A: Counting = Counting;
+#[path = "support/own_test.rs"]
+mod own_test;
+use crate::counting_alloc::measure;
 #[test]
 fn edits_collapse_and_movement_allocate_nothing() {
+    if !own_test::alone(module_path!(), "edits_collapse_and_movement_allocate_nothing") { return; }
     let positions: Vec<_> = (0..13346)
         .map(|i| (i % 1000, if i & 1 == 0 { Bias::Left } else { Bias::Right }))
         .collect();

@@ -19,17 +19,16 @@ keep the match.
 
 `make quick` selects changed-crate unit targets, affected test files, Python
 suites, runtime Lisp lint and focused ERT suites. It checks affected source
-inventories and VM source rules. Changes to `subr.el` and `files.el` also
-run named Rust readers and bootstrap checks, which may need a build.
+inventories and VM source rules. Changes to the Lisp the bootstrap
+tests load, such as `subr.el`, `pcase.el` or `cl-lib.el`, also run those and
+the startup tests in Rust, and changes to the Lisp that starts a session, such as
+`startup.el` or `faces.el`, the startup tests. Both may need a build.
 Rust builds incrementally with the `stage` profile. Tests that measure
 instructions, stack or machine code need the gate build, so quick leaves
 them out and says so. It runs a package in that build when you change one of
 their integration test files. Run those your change affects as below.
-Other Lisp edits stay on the Lisp and Python path. For changes to other
-pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
-tests explicitly or expect their form counts to be checked at the full gate.
-For a stacked branch pass `BASE=REV` to quick
-or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
+Other Lisp edits stay on the Lisp and Python path. For a stacked branch pass
+`BASE=REV` to quick or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
 evidence. After an edit that can reach everything, such as the root
 `Cargo.toml`, or `Cargo.lock` without a crate's manifest, quick still tests
@@ -80,7 +79,8 @@ those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui integration files build together
 (`autotests = false`). A test from `tests/FILE.rs` is `FILE::TEST_NAME` in
-`all`, or in the VM's `gnu` target if it boots GNU Lisp. Each package's
+`all`. In the VM it is in `counting` if it counts allocations, or in `gnu` if
+it boots GNU Lisp. Each package's
 `tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
 declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).

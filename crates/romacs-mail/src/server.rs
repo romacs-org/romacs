@@ -4,7 +4,7 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count};
+use crate::db::search::{clear_search_results, execute_count, seen_by};
 use crate::db::tags::{folders, tag_counts};
 use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -44,6 +44,8 @@ mod retire;
 mod waiting;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod seen_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -105,6 +107,10 @@ struct TagCmd {
     query: String,
     /// Only what a search shows: less the default exclusions.
     shown: bool,
+    /// Which messages were shown, as a search says: none but those.
+    seen: Option<String>,
+    /// `query` is a `change`: none when what it names is gone.
+    change: bool,
     add: Vec<String>,
     remove: Vec<String>,
     clock: Clock,
@@ -476,7 +482,7 @@ impl Client {
                 Ok(json!({ "retiring": shared.retirement.asks(params) }))
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => self.query(params).and_then(|query| handle_search(query, params, shared)),
+            "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -486,7 +492,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
+            "tag" => self.query(&req.method, params).and_then(|query| handle_tag(query, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -524,9 +530,10 @@ impl Client {
     }
 
     /// The query of `params`, or as `change` that of mail to change, which
-    /// `*`, all mail, cannot be a part of, nor a name no mail has.  An older
-    /// daemon knows no `change` and so changes nothing.
-    fn query<'a>(&self, params: &'a Value) -> Result<&'a str, MailError> {
+    /// `*`, all mail, cannot be a part of, nor a name no mail has: `tag` has the
+    /// writer see to that, before whom more can go.  An older daemon knows no
+    /// `change` and so changes nothing.
+    fn query<'a>(&self, method: &str, params: &'a Value) -> Result<&'a str, MailError> {
         let Some(change) = params["change"].as_str() else {
             return req_str(params, "query");
         };
@@ -534,8 +541,28 @@ impl Client {
         if expr.leaves().contains(&&Expr::All) {
             return Err(MailError::Query("`*' is all mail: name what to change".into()));
         }
-        self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        if method != "tag" {
+            self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        }
         Ok(change)
+    }
+
+    fn search(&self, query: &str, params: &Value) -> Result<Value, MailError> {
+        let shared = &self.shared;
+        let replace = params["replace"].as_i64();
+        let clock = clock(params);
+        let result = if let CompiledSearch::Direct(mut reply) = compile_search(query, clock.now, clock.utc_offset)? {
+            if let Some(old) = replace {
+                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
+            }
+            let index = lock::read(&shared.fast_index)?;
+            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
+            reply
+        } else {
+            let (query, limit) = (query.to_owned(), limit(params));
+            shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
+        };
+        Ok(serde_json::to_value(result)?)
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
@@ -643,37 +670,19 @@ fn keep_sent_copy(
     Ok(())
 }
 
-fn handle_search(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let replace = params.get("replace").and_then(Value::as_i64);
-    let clock = clock(params);
-    let result = if let CompiledSearch::Direct(reply) =
-        compile_search(query, clock.now, clock.utc_offset)?
-    {
-        if let Some(old) = replace {
-            let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
-        }
-        reply
-    } else {
-        shared.write(|reply| {
-            WriteCmd::MaterializeSearch(SearchCmd {
-                query: query.to_owned(),
-                clock,
-                replace,
-                limit: limit(params),
-                reply,
-            })
-        })?
-    };
-    Ok(serde_json::to_value(result)?)
-}
-
 fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
+    let seen = match &params["seen"] {
+        Value::Null => None,
+        seen => Some(req_str(params, "seen").map(str::to_owned).map_err(|_| MailError::Invalid(format!("seen is no text: {seen}")))?),
+    };
     let count = shared.write(|reply| {
         WriteCmd::Tag(TagCmd {
             query: query.to_owned(),
             shown: params["shown"] == true,
+            seen,
+            change: params["change"].is_string(),
             add,
             remove,
             clock: clock(params),

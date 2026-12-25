@@ -39,7 +39,7 @@
 (defvar-local romacs-mail-show--tree nil
   "The tree buffer this message buffer was opened from, or nil.")
 (defvar-local romacs-mail-show--tree-ops nil
-  "Plist of callbacks from `romacs-mail-show--tree': :step :last-p :target :read.")
+  "Plist of callbacks from `romacs-mail-show--tree': :step :last-p :target :thread :read.")
 (defvar-local romacs-mail-show--expanded nil
   "Hash table mapping a mail to non-nil when expanded.")
 (defvar-local romacs-mail-show--visit nil
@@ -351,7 +351,7 @@ stay where they were in their own message while it is there."
   "Mark those of MSGS, now shown, read that are not: no other of their
 thread, which can have come since."
   (when-let* ((unread (seq-filter (lambda (m) (member "unread" (romacs-mail-message-tags m))) msgs)))
-    (romacs-mail-tag-query (mapconcat (lambda (m) (romacs-mail-term 'id (romacs-mail-name m))) unread " or ") nil '("unread"))
+    (romacs-mail-tag-query (romacs-mail-names-terms (mapcar #'romacs-mail-name unread)) nil '("unread"))
     (when-let* ((on-read (and romacs-mail-show--message-id (romacs-mail-show--tree-op :read))))
       (funcall on-read romacs-mail-show--message-id))))
 
@@ -444,6 +444,15 @@ just asked.  The index there is now has numbers of its own."
   "The mail naming the thread shown, or a `user-error' when none is."
   (or (and romacs-mail-show--messages romacs-mail-show--thread-id)
       (user-error "This mail has not been read yet")))
+
+(defun romacs-mail-show--thread-terms ()
+  "The query of the messages of the thread shown, or a refusal.
+A message opened from a tree is of what that showed then, and itself.
+One message shown alone, its tree gone, says nothing of the others."
+  (romacs-mail-show--thread)
+  (cond ((not romacs-mail-show--message-id) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages)))
+        ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread) romacs-mail-show--message-id))
+        (t (user-error "%s" (substitute-command-keys "Only this mail shows; press \\[romacs-mail-show-toggle-view] to see its thread first")))))
 
 (defun romacs-mail-show-next ()
   "Move point to the next message header in the thread.
@@ -564,7 +573,7 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
          (thread (romacs-mail-term 'thread (romacs-mail-show--thread))))
     (list :query (romacs-mail-term 'id (romacs-mail-name msg))
           :tags (romacs-mail-message-tags msg)
-          :all thread
+          :all (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages))
           :with-message (lambda (fn) (romacs-mail-with-file msg fn))
           :stash (list :id (format "<%s>" (gethash "message_id" msg)) :from (gethash "from" msg)
                        :to (gethash "to" msg) :subject (gethash "subject" msg)
@@ -593,7 +602,7 @@ the one opened from a tree.  One message shown is all: its thread is not seen."
 (defun romacs-mail-show-archive-thread ()
   "Archive every message of the thread."
   (interactive nil romacs-mail-show-mode)
-  (romacs-mail-tag-thread (romacs-mail-show--thread) '("archived") '("inbox" "unread")))
+  (romacs-mail-tag-named (romacs-mail-show--thread-terms) '("archived") '("inbox" "unread") t))
 
 (defun romacs-mail-show-archive-thread-then-exit ()
   "Archive every message of the thread, then quit."
@@ -778,7 +787,7 @@ With KEEP-UNREAD leave unread messages unread; mark TERMS when non-nil."
 (defun romacs-mail-show-message-in (buffer message tree &optional terms ops)
   "Show the mail MESSAGE alone in BUFFER, opened from TREE,
 TERMS marked (`romacs-mail-show-terms').  OPS is the plist of tree callbacks
-(:step :last-p :target :read).  Marks the message read once it shows."
+(:step :last-p :target :thread :read).  Marks the message read once it shows."
   (with-current-buffer buffer
     (romacs-mail-desktop-enter 'romacs-mail-show-mode)
     (setq romacs-mail-show--tree tree romacs-mail-show-terms terms)

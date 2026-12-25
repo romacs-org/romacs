@@ -261,6 +261,22 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
         (remove-variable-watcher 'rlt-kq-b-map quit))
       (should (cl-every #'eq maps (mapcar (lambda (map) (and (boundp map) (symbol-value map))) '(rlt-kq-a-map rlt-kq-b-map)))))))
 
+(ert-deftest romacs-live-forms-a-librarys-keys-are-its-own ()
+  ;; The worker's world holds the library and a second file that fills its
+  ;; map: the second file's keys are not the library's.
+  (let* ((directory (make-temp-file "romacs-live-" t)) (library (expand-file-name "rlt-uk.el" directory)))
+    (unwind-protect
+        (progn
+          (romacs-live-tests--write
+           library (romacs-live-tests--file "rlt-uk" "(defvar rlt-uk-map (let ((m (make-sparse-keymap))) (define-key m \"a\" #'ignore) m))"))
+          (load library nil t)
+          (define-key rlt-uk-map "f" #'forward-char)
+          (should (equal (mapcar #'car (alist-get 'rlt-uk-map (romacs-live-forms-library-keymaps nil library '(rlt-uk-map))))
+                         '([?a]))))
+      (makunbound 'rlt-uk-map)
+      (setq features (delq 'rlt-uk features))
+      (delete-directory directory t))))
+
 ;;;; Options, variables, faces
 
 (ert-deftest romacs-live-an-untouched-option-takes-its-new-default ()
