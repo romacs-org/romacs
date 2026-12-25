@@ -16,8 +16,9 @@ use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::OrgPoll;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, Mode, line_bounds, parse_headline, skip_indent, trim_end_ws,
+    Element, ElementKind, GreaterBlockKind, Mode, line_bounds, skip_indent, trim_end_ws,
 };
+use crate::org::headline::parse_headline;
 use crate::org::scanner::{RangeStart, parse_elements_in_range};
 use crate::org::scanner_cache::ScanCache;
 use crate::prim::{Fault, Leaf};

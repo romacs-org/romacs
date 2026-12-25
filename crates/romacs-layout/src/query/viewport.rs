@@ -1,6 +1,5 @@
 //! Hit testing and point visibility on the rows inside one viewport.
 use super::{After, Clip, Goal, Kept, LineHandle, Pass, Visibility, Wrapped, line_start, px};
-use crate::wrap::settled_cursor;
 use romacs_layout_input::{PlacedPos, PointPlace, TextView};
 use std::ops::ControlFlow;
 
@@ -273,7 +272,7 @@ fn place_on_row(
     let shift = f64::from(handle.shift(kept)) + f64::from(vis.row.restart.continued);
     let (mut rect, text_x, left_hidden, right_hidden) = match pointed {
         Some(p) => {
-            let (dy, h) = probed_row.settled.map_or((0.0, p.rect.2), |ascent| settled_cursor(p.rect, ascent, probed_row.height));
+            let (dy, h) = p.cursor(&probed_row);
             let left = place_truncated_left(p.place, shift);
             let right = cut_past || place_truncated_right(p.place, shift);
             let rx = if left { px::narrow(f64::from(p.place.line_x) - shift) } else { p.rect.0 };

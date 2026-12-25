@@ -5,10 +5,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::elements::{
-    IndexedBlockKind, headline_level, holds_latex_end, is_block_close, is_drawer_end, is_latex_env_close,
-    line_bounds, parse_block_open, parse_drawer_open, parse_latex_env_open, skip_indent,
-    starts_with_ignore_ascii_case, trim_end_ws,
+    IndexedBlockKind, holds_latex_end, is_block_close, is_drawer_end, is_latex_env_close, line_bounds,
+    parse_block_open, parse_drawer_open, parse_latex_env_open, skip_indent, starts_with_ignore_ascii_case,
+    trim_end_ws,
 };
+use super::headline::headline_level;
 use super::handoff::has_colonless_end;
 use super::{OrgInterrupted, OrgPoll};
 

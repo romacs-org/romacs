@@ -530,6 +530,7 @@ known! {
     ScrollPreserveScreenPosition = "scroll-preserve-screen-position",
     NextScreenContextLines = "next-screen-context-lines",
     ScrollMargin = "scroll-margin",
+    LineSpacing = "line-spacing",
     ScrollConservatively = "scroll-conservatively",
     // simple.el `line-move' (prim/leaf/line_move.rs).
     LineMoveVisual = "line-move-visual",

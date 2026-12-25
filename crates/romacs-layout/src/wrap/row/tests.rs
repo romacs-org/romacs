@@ -14,7 +14,7 @@ fn check_cells(text: &str, width: u32, wrap: LineWrap, shift: u32, rows: &[(f32,
     let ctx = WindowCtx {
         window_id: 1, width, body_height: 100.0, vscroll_px: 0, hscroll: Hscroll::uniform(shift),
         wrap, tab_width: 8, left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
-        line_numbers: None, faces: &faces, start_byte: None, point_byte: None, bidi: BidiPolicy::default(),
+        line_numbers: None, spacing: romacs_layout_input::Spacing::default(), faces: &faces, start_byte: None, point_byte: None, bidi: BidiPolicy::default(),
         font_selection: FontSelectionState::default(), font_alternatives: &FontAlternativeState::default(),
         fontsets: &Arc::default(), no_font: &NoFont::default(),
     };
