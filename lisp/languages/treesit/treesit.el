@@ -2296,11 +2296,15 @@ parser."
   (unless (eq treesit--pre-redisplay-tick (buffer-chars-modified-tick))
     (when treesit-primary-parser
       ;; Force a reparse on the primary parser and update embedded
-      ;; parser ranges in the changed ranges.
-      (let ((affected-ranges (treesit-parser-changed-regions
-                              treesit-primary-parser)))
-        (when affected-ranges
-          (treesit--font-lock-mark-ranges-to-fontify affected-ranges))))
+      ;; parser ranges in the changed ranges.  A text with no tree has none
+      ;; until it changes: its error would otherwise come again at every
+      ;; frame, and keep the hooks after this one from running.
+      (condition-case nil
+          (let ((affected-ranges (treesit-parser-changed-regions
+                                  treesit-primary-parser)))
+            (when affected-ranges
+              (treesit--font-lock-mark-ranges-to-fontify affected-ranges)))
+        (treesit-parse-error nil)))
 
     (setq treesit--pre-redisplay-tick (buffer-chars-modified-tick))))
 

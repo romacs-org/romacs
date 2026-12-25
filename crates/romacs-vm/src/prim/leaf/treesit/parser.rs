@@ -208,6 +208,7 @@ impl Leaf<'_> {
         }
         let mut core = self.ts_parser(parser)?.core.borrow_mut();
         core.need_reparse = true;
+        core.refused = None;
         // A reparse on its thread read the old ranges.
         core.ahead = None;
         Ok(Value::NIL)

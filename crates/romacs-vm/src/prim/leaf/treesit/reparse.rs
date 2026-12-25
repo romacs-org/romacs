@@ -73,13 +73,15 @@ impl Leaf<'_> {
         self.ts_registry_mut(base)?.early = early;
         Ok(Value::from_bool(started))
     }
-    /// `romacs--treesit-parsing-p`: whether the current buffer's early parse
-    /// has not given a tree yet, so that asking for one would wait.
+    /// `romacs--treesit-parsing-p`: whether the current buffer has no tree
+    /// to give now: its early parse or a parser's own is still running, so
+    /// that asking would wait, or its text was refused one.
     pub(crate) fn ts_parsing_p(&mut self) -> Out {
         let buffer = self.current_buffer()?;
         let Some(data::Object::Buffer(_)) = self.vm.object_if(buffer) else { return Ok(Value::NIL) };
         let pending = self.vm.treesit_early_pending(buffer).map_err(Fault::Error)?
-            || self.vm.treesit_ahead_running(buffer).map_err(Fault::Error)?;
+            || self.vm.treesit_ahead_running(buffer).map_err(Fault::Error)?
+            || self.vm.treesit_refused(buffer).map_err(Fault::Error)?;
         Ok(Value::from_bool(pending))
     }
     /// The tree of the early parse of PARSER's buffer, which only a first
@@ -198,6 +200,8 @@ impl Leaf<'_> {
         self.ts_sync_visible(parser)?;
         let core = self.ts_parser(parser)?.core.clone();
         if !core.borrow().need_reparse { return Ok(None); }
+        let refused = core.borrow().refused;
+        if let Some(refused) = refused { return Err(self.ts_refused(parser, refused)); }
         self.ts_parser_mut(parser).within_reparse = true;
         let parsed = self.ts_reparse_within(parser, buffer, &core);
         if parsed.is_err() { self.ts_parser_mut(parser).within_reparse = false; }
@@ -206,6 +210,9 @@ impl Leaf<'_> {
     /// `ts_reparse` past its checks, PARSER of BUFFER `within_reparse`.
     fn ts_reparse_within(&mut self, parser: Value, buffer: Value, core: &Rc<RefCell<ts::Core>>) -> R<Value> {
         self.ts_wait_threads(parser)?;
+        if let Some(refused) = self.ts_landed_refusal(parser, buffer, core)? {
+            return Err(self.ts_refused(parser, refused));
+        }
         // A copy of the old tree to parse from and compare with (its subtrees
         // shared, its included ranges copied), and the
         // core keeps its own until the new one replaces it.
@@ -230,6 +237,40 @@ impl Leaf<'_> {
         }
         self.ts_parser_mut(parser).timestamp += 1;
         self.ts_reparse_ranges(buffer, visible.0, changed)
+    }
+
+    /// The refusal of PARSER's text that its reparse on a thread, or its
+    /// buffer's early parse, landed: parsing it here ends the same way.
+    fn ts_landed_refusal(&mut self, parser: Value, buffer: Value, core: &Rc<RefCell<ts::Core>>) -> R<Option<ts::bound::Refused>> {
+        if !self.lifecycle_live_p(buffer) { return Ok(None); }
+        let (refused, first, visible) = { let mut c = core.borrow_mut(); (c.refusal(), c.tree.is_none(), c.visible) };
+        if refused.is_some() || !first { return Ok(refused); }
+        let base = self.ts_base(buffer);
+        let Some(early) = self.ts_registry(base)?.early.as_ref().filter(|early| early.visible == visible) else { return Ok(None) };
+        let refused = {
+            let native = self.ts_parser(parser)?.native.borrow();
+            let whole = native.sees_all(u32::try_from(visible.1 - visible.0).unwrap_or(u32::MAX));
+            early.refused().filter(|_| whole && native.language().as_ref() == Some(&early.language))
+        };
+        if refused.is_some() {
+            core.borrow_mut().refused = refused;
+            self.ts_registry_mut(base)?.early = None;
+        }
+        Ok(refused)
+    }
+    /// The error of PARSER's text having no tree: its buffer, its language,
+    /// the position the parser could not get past, and `endless`, or
+    /// `too-large` when it is the size and not the text.
+    fn ts_refused(&mut self, parser: Value, refused: ts::bound::Refused) -> Fault {
+        let at = self.ts_parser(parser).map(|p| (p.buffer, p.language, p.core.borrow().visible.0 + i64::from(refused.byte)));
+        let (buffer, language, byte) = match at { Ok(at) => at, Err(fault) => return fault };
+        match self.ts_char(buffer, byte) {
+            Ok(position) => {
+                let why = self.vm.intern(if refused.too_large { "too-large" } else { "endless" });
+                self.ts_signal("treesit-parse-error", &[buffer, language, Value::expect_fixnum(position), why])
+            }
+            Err(fault) => fault,
+        }
     }
 
     fn ts_reparse_tree(&mut self, parser: Value, buffer: Value, visible: (i64, i64),
@@ -261,8 +302,14 @@ impl Leaf<'_> {
         loop {
             let text = self.ts_buffer_text(buffer).filter(|_| self.lifecycle_live_p(buffer)).map(|t| &**t);
             let reader = ts::Reader::new(text, visible);
-            if let Ok(tree) = native.borrow_mut().parse_until(old, &reader, &self.native_stop()) {
-                return Ok(tree);
+            let end = native.borrow_mut().parse_until(old, &reader, &self.native_stop());
+            match end {
+                Ok(tree) => return Ok(tree),
+                Err(ts::bound::Halt::Refused(refused)) => {
+                    self.ts_parser(parser)?.core.borrow_mut().refused = Some(refused);
+                    return Err(self.ts_refused(parser, refused));
+                }
+                Err(ts::bound::Halt::Stopped) => {}
             }
             // Leave the parser ready for its next caller if the poll quits.
             self.ts_parser_mut(parser).within_reparse = false;

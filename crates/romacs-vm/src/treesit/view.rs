@@ -82,7 +82,8 @@ fn parse(text: &FrozenText, language: &native::Language, region: (usize, usize),
         if (from, to) != region && !scratch.set_included_ranges(&ranges) {
             return None;
         }
-        let mut tree = scratch.parse(None, &reader)?;
+        // Refused, wider would be too: the frame does without.
+        let mut tree = scratch.parse_in_view(&reader).ok()??;
         let (start, end) = cut(&mut tree, window);
         let (start, end) = (start && from > region.0, end && to < region.1);
         if attempt == RETRIES || !(start || end) {
