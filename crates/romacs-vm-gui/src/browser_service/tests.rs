@@ -445,7 +445,7 @@ fn answered(service: &mut Service, page: u64, method: &str, params: &str) -> Res
     let ticket = service.call(page, method, params)?;
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        if let Some(answer) = service.take_reply(ticket.id) { return answer; }
+        if let Some(answer) = service.take_reply(ticket.id) { return answer.map_err(|error| error.to_string()); }
         if Instant::now() > deadline { return Err(format!("no answer to {method}")); }
         std::thread::sleep(Duration::from_millis(10));
     }

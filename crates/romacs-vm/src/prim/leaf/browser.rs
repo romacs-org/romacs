@@ -235,7 +235,7 @@ impl Leaf<'_> {
 
     /// N as a Lisp integer, a bignum past the fixnums: a server's word
     /// (a download's size, say) never fails an event, nor so its drained batch.
-    fn browser_int(&mut self, n: i128) -> Value {
+    pub(super) fn browser_int(&mut self, n: i128) -> Value {
         i64::try_from(n).ok().and_then(|n| Value::integer(n).ok()).unwrap_or_else(|| self.bigint(num_bigint::BigInt::from(n)))
     }
 

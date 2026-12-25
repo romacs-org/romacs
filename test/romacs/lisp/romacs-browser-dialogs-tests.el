@@ -253,7 +253,8 @@ is recorded."
     (unwind-protect
         (let ((page (romacs-browser-open-page "about:blank")))
           (romacs-browser-wait-load page 30)
-          (should-error (romacs-browser--call page "Stub.confirm" "{}" 10))
+          (should-error (romacs-browser--call page "Stub.confirm" "{}" 10) :type 'romacs-browser-asking)
+          (should-error (romacs-browser--call page "Stub.download" "{}" 10) :type 'romacs-browser-asking)
           (romacs--browser-dispatch)
           (should (eq (plist-get (cdar romacs-browser-dialogs--queue) :type) 'confirm))
           (romacs-browser-dialogs--next)

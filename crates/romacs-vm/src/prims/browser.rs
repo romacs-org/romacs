@@ -91,7 +91,8 @@ fn romacs_browser_page_state(cx, id: Value) { cx.browser_page_state(id) }}
 // Call the DevTools METHOD with PARAMS-JSON, a JSON object, on page ID and
 // wait for its result's JSON, at most TIMEOUT seconds (nil: no limit).
 // Other turns can run while this one waits. C-g gives up the request.
-// Signals an error with the browser's message when the call fails.
+// Signals an error with the browser's message when the call fails, and
+// `romacs-browser-asking' while the page asks the user something.
 defsubr! { name = "romacs-browser--call", gnu = "romacs:browser", effect = Global,
 fn romacs_browser_call(cx, id: Value, method: Value, params: Value; optional timeout: Value) -> Next {
     cx.browser_call(id, method, params, timeout)

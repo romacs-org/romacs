@@ -308,7 +308,7 @@ impl crate::BrowserHost for Counted<Box<dyn crate::BrowserHost>> {
         fn page_state(&mut self, page: u64) -> Result<crate::BrowserPageState, String>;
         fn settled(&mut self, page: u64) -> Result<bool, String>;
         fn call(&mut self, page: u64, method: &str, params: &str) -> Result<crate::BrowserTicket, String>;
-        fn take_reply(&mut self, id: u64) -> Option<Result<String, String>>;
+        fn take_reply(&mut self, id: u64) -> Option<Result<String, crate::BrowserCallError>>;
         fn cancel(&mut self, id: u64);
         fn answer(&mut self, prompt: u64, ok: bool, values: &[String]) -> Result<(), String>;
         fn download(&mut self, download: u64, action: crate::BrowserDownloadAction) -> Result<(), String>;

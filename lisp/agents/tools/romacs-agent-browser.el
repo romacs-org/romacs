@@ -34,7 +34,6 @@
 (declare-function romacs-browser-close-page "romacs-browser" (page))
 (declare-function romacs-browser-call "romacs-browser" (page method &optional params timeout))
 (declare-function romacs-browser-json "romacs-browser" (value))
-(declare-function romacs-browser-asking-error-p "romacs-browser" (err))
 (declare-function romacs-browser-answer "romacs-browser" (prompt ok &optional values))
 (declare-function romacs-browser-page-buffer "romacs-browser" (page))
 (declare-function romacs-browser-pages "romacs-browser" ())
@@ -543,7 +542,7 @@ did is in."
       (let ((before (romacs-agent-browser--head page 1))
             (since (float-time))
             (fields nil) (did nil) (acted nil) (asked nil))
-        (condition-case err
+        (condition-case nil
             (progn
               (while left
                 (push (romacs-agent-browser--fill-one page (caar left) (cdar left)) fields)
@@ -551,8 +550,7 @@ did is in."
               (setq since (float-time))
               (when action
                 (setq acted t did (romacs-agent-browser--perform page action ref text presses files))))
-          (error (unless (romacs-browser-asking-error-p err) (signal (car err) (cdr err)))
-                 (setq asked t)))
+          (romacs-browser-asking (setq asked t)))
         (romacs-agent-browser--wait
          (romacs-agent-browser--watch page 'act (romacs-agent-browser--act-start action did asked)
                                       :before before :since since :question question
