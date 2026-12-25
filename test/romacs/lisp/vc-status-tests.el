@@ -1071,16 +1071,16 @@ that holds the git whose command line has the word `hold' names, until
       (should-not (string-match-p "c commit\\|s stage\\|toggle hints" text)))))
 
 (ert-deftest vc-status-worktrees-select-prioritizes-agents-and-caps ()
-  (let* ((owners (let ((h (make-hash-table :test #'equal)))
-                   (puthash "/wt/wt-agent" "Agent Alpha" h)
-                   h))
+  (let* ((vc-review-owner-functions (list (lambda (path) (and (equal path "/wt/wt-agent") "Agent Alpha"))))
          (worktrees (list '(:path "/repo" :main t :branch "beta" :head "111" :ahead 0 :time 100)
                           '(:path "/wt/wt-old" :branch "old" :head "222" :ahead 0 :time 50)
+                          '(:path "/wt/wt-here" :branch "here" :head "777" :ahead 5 :time 300)
                           '(:path "/wt/wt-pruned" :branch "gone" :head "333" :ahead 2 :time 200 :prunable t)
                           '(:path "/wt/wt-feat1" :branch "feat/1" :head "444" :ahead 3 :time 150)
                           '(:path "/wt/wt-feat2" :branch "feat/2" :head "555" :ahead 1 :time 180)
                           '(:path "/wt/wt-agent" :branch "agent/1" :head "666" :ahead 1 :time 120)))
-         (summary (vc-status-worktrees-select worktrees "/repo" "beta" owners nil nil 2)))
+         (summary (vc-status-worktrees-select (vc-status-worktrees--candidates worktrees "/wt/wt-here")
+                                              "beta" nil nil 2)))
     (should (= (plist-get summary :agents) 1))
     (should (= (plist-get summary :total) 4))
     (should (= (plist-get summary :more) 2))
@@ -1288,11 +1288,11 @@ that holds the git whose command line has the word `hold' names, until
 (ert-deftest vc-status-asks-worktrees-a-few-at-once ()
   "However many agents' worktrees there are, `vc-review-probe-limit' are asked at once."
   (vc-status-tests--with-repo
-    (let ((vc-review-probe-limit 4) (asked nil)
-          (vc-review-owner-functions (list (lambda (_) "Agent")))
-          (work (list :worktrees (cl-loop for i below 30
-                                          collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i)
-                                                        :head "abc" :ahead 1 :behind 0 :time i)))))
+    (let* ((vc-review-probe-limit 4) (asked nil) (owners 0)
+           (vc-review-owner-functions (list (lambda (path) (when (string-prefix-p "/w/" path) (cl-incf owners) "Agent"))))
+           (work (list :worktrees (cl-loop for i below 30
+                                           collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i)
+                                                         :head "abc" :ahead 1 :behind 0 :time i)))))
       (cl-letf (((symbol-function 'vc-git-review-work) (lambda (_root _trunk callback) (funcall callback work) nil))
                 ((symbol-function 'vc-git-review-dirty)
                  (lambda (_root path callback) (push (cons path callback) asked) nil)))
@@ -1315,7 +1315,9 @@ that holds the git whose command line has the word `hold' names, until
                    do (should (= (length asked) (min 30 (+ 4 answered)))))
           (should (= (length (delete-dups (mapcar #'car asked))) 30))
           (vc-status-tests--settle)
-          (should (equal (delete-dups (mapcar #'cadr (vc-status-tests--worktree-rows))) '(modified))))))))
+          (should (equal (delete-dups (mapcar #'cadr (vc-status-tests--worktree-rows))) '(modified)))
+          ;; Whose each is, only a listing asks: two here, however many answers.
+          (should (= owners 60)))))))
 
 (ert-deftest vc-status-says-why-listing-worktrees-failed ()
   "A failed listing says why above the last good rows, until one succeeds."
@@ -1327,7 +1329,7 @@ that holds the git whose command line has the word `hold' names, until
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
           (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))
           ;; Nothing was ever listed: the section still says so.
-          (setq vc-status-worktrees--raw nil)
+          (setq vc-status-worktrees--rows nil)
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
           (should-not (vc-status-tests--worktree-rows)))
         (should-not (string-search "Listing failed" (refreshed)))
