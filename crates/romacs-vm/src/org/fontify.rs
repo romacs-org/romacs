@@ -107,7 +107,7 @@ impl EmitCtx<'_, '_, '_> {
                     self.expand_range(range, depth, start)?;
                 }
                 FontifyWork::Elem { elem, depth } => self.emit_element(elem, depth)?,
-                FontifyWork::ListItem { rows, index, limit, depth } => self.emit_list_item(rows, index, limit, depth),
+                FontifyWork::ListItem { rows, index, limit, depth } => self.emit_list_item(rows, index, limit, depth)?,
                 FontifyWork::ItemBody { range, rows, depth } => self.emit_item_body(range, rows, depth)?,
                 FontifyWork::Span { range, depth, face, flags } => self.push(range, depth, face, flags),
             }
@@ -471,10 +471,16 @@ impl EmitCtx<'_, '_, '_> {
         Ok(())
     }
 
-    fn emit_list_item(&mut self, rows: ListRows, index: usize, limit: usize, depth: u16) {
+    fn emit_list_item(
+        &mut self,
+        rows: ListRows,
+        index: usize,
+        limit: usize,
+        depth: u16,
+    ) -> Result<(), OrgInterrupted> {
         let row = &rows[index];
         if row.end <= self.clip.start || row.begin >= self.clip.end {
-            return;
+            return Ok(());
         }
         let is_box = |range: &Range<usize>| {
             checkbox_state(&self.bytes[(range.start - self.base)..(range.end - self.base)]).is_some()
@@ -492,10 +498,12 @@ impl EmitCtx<'_, '_, '_> {
                 }
             }
             self.push(tag.start..tag_end, depth.saturating_add(1), FaceKind::ListDt, RunFlags::NONE);
+            self.emit_inline_objects(tag, depth.saturating_add(2))?;
         }
         if let Some(range) = item_contents(self.bytes, self.base, row, limit) {
             self.work.push(FontifyWork::ItemBody { range, rows: Some(rows), depth: depth.saturating_add(2) });
         }
+        Ok(())
     }
 
     fn emit_footnote_def(
