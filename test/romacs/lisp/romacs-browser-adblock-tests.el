@@ -135,6 +135,17 @@ srv.serve_forever()
                         :result)
              :value))
 
+(defun romacs-browser-adblock-tests--use-rules (page dir rules trusted &rest config)
+  "Have PAGE's helper block by RULES, the text of a list it makes in DIR,
+TRUSTED or not, with CONFIG the rest of its configuration."
+  (let ((file (make-temp-file (expand-file-name "rules" dir) nil ".txt" rules)))
+    (romacs-browser-call page "Romacs.adblock.configure"
+                         (append (list :lists (vector (list :url (concat "file://" file) :trusted (if trusted t :false)))
+                                       :cacheDir (expand-file-name "cache" dir))
+                                 config)
+                         10)
+    (romacs-browser-call page "Romacs.adblock.refresh" '(:wait t) 30)))
+
 (defmacro romacs-browser-adblock-tests--with-cef (&rest body)
   "Run BODY with a fresh real-CEF helper and local HTTP server.
 Binds `dir', `port', and `log-file' for BODY."
@@ -266,15 +277,13 @@ pushed again at the next state, though the older push succeeded."
       (write-region res-json nil res-file nil 'silent)
       (romacs-browser-wait-load page 30)
       ;; Untrusted list cannot execute permission=1 scriptlet.
-      (romacs-browser-call page "Romacs.adblock.configure"
-                           (list :enabled t
-                                 :cacheDir (expand-file-name "cache" dir)
-                                 :resourcesPath res-file
-                                 :rulesText (concat "||127.0.0.1^*/ad.js$script\n"
-                                                    "127.0.0.1###ad-box\n"
-                                                    "127.0.0.1##+js(set-constant, __adFlag, patched)\n"
-                                                    "127.0.0.1##+js(trusted-flag, __trustedFlag, secret)\n"))
-                           10)
+      (romacs-browser-adblock-tests--use-rules
+       page dir
+       (concat "||127.0.0.1^*/ad.js$script\n"
+               "127.0.0.1###ad-box\n"
+               "127.0.0.1##+js(set-constant, __adFlag, patched)\n"
+               "127.0.0.1##+js(trusted-flag, __trustedFlag, secret)\n")
+       nil :resourcesPath res-file)
       (romacs-browser-navigate page (format "http://127.0.0.1:%d/page" port))
       (romacs-browser-wait-load page 30)
       (let ((status (romacs-browser-call page "Romacs.adblock.status" (list :page page) 5))
@@ -289,12 +298,10 @@ pushed again at the next state, though the older push succeeded."
         (should (equal (romacs-browser-adblock-tests--eval page "getComputedStyle(document.getElementById('ad-box')).display")
                        "none")))
       ;; Trusted list executes permission=1 scriptlet.
-      (romacs-browser-call page "Romacs.adblock.configure"
-                           (list :enabled t
-                                 :cacheDir (expand-file-name "cache" dir)
-                                 :resourcesPath res-file
-                                 :trustedRulesText "127.0.0.1##+js(trusted-flag, __trustedFlag, secret)\n")
-                           10)
+      (romacs-browser-adblock-tests--use-rules
+       page dir
+       "127.0.0.1##+js(trusted-flag, __trustedFlag, secret)\n"
+       t :resourcesPath res-file)
       (romacs-browser--go page 'reload)
       (romacs-browser-wait-load page 30)
       (should (equal (romacs-browser-adblock-tests--eval page "window.__seenTrusted") "secret"))
@@ -305,12 +312,10 @@ pushed again at the next state, though the older push succeeded."
   (romacs-browser-adblock-tests--with-cef
     (let ((page (romacs-browser-open-page "about:blank")))
       (romacs-browser-wait-load page 30)
-      (romacs-browser-call page "Romacs.adblock.configure"
-                           (list :enabled t
-                                 :disabledSites ["localhost"]
-                                 :cacheDir (expand-file-name "cache" dir)
-                                 :rulesText "||127.0.0.1^*/ad.js$script\n127.0.0.1###ad-box\n")
-                           10)
+      (romacs-browser-adblock-tests--use-rules
+       page dir
+       "||127.0.0.1^*/ad.js$script\n127.0.0.1###ad-box\n"
+       nil :disabledSites ["localhost"])
       (romacs-browser-navigate page (format "http://127.0.0.1:%d/sub-redir-page" port))
       (romacs-browser-wait-load page 30)
       (let ((status (romacs-browser-call page "Romacs.adblock.status" (list :page page) 5)))
@@ -335,15 +340,13 @@ pushed again at the next state, though the older push succeeded."
            (page (romacs-browser-open-page "about:blank")))
       (write-region res-json nil res-file nil 'silent)
       (romacs-browser-wait-load page 30)
-      (romacs-browser-call page "Romacs.adblock.configure"
-                           (list :enabled t
-                                 :cacheDir (expand-file-name "cache" dir)
-                                 :resourcesPath res-file
-                                 :rulesText (concat "127.0.0.1###ad-box\n"
-                                                    "127.0.0.1##+js(set-constant, __adFlag, on127)\n"
-                                                    "localhost###local-ad\n"
-                                                    "localhost##+js(set-constant, __localFlag, onLocal)\n"))
-                           10)
+      (romacs-browser-adblock-tests--use-rules
+       page dir
+       (concat "127.0.0.1###ad-box\n"
+               "127.0.0.1##+js(set-constant, __adFlag, on127)\n"
+               "localhost###local-ad\n"
+               "localhost##+js(set-constant, __localFlag, onLocal)\n")
+       nil :resourcesPath res-file)
       (romacs-browser-navigate page (format "http://127.0.0.1:%d/page" port))
       (romacs-browser-wait-load page 30)
       ;; Click link to /page2 (same host).
@@ -449,14 +452,12 @@ pushed again at the next state, though the older push succeeded."
            (target (format "http://127.0.0.1:%d/page" port)))
       (write-region res-json nil res-file nil 'silent)
       (romacs-browser-wait-load ctrl 30)
-      (romacs-browser-call ctrl "Romacs.adblock.configure"
-                           (list :enabled t
-                                 :cacheDir (expand-file-name "cache" dir)
-                                 :resourcesPath res-file
-                                 :rulesText (concat "||127.0.0.1^*/ad.js$script\n"
-                                                    "127.0.0.1###ad-box\n"
-                                                    "127.0.0.1##+js(set-constant, __adFlag, firstload)\n"))
-                           10)
+      (romacs-browser-adblock-tests--use-rules
+       ctrl dir
+       (concat "||127.0.0.1^*/ad.js$script\n"
+               "127.0.0.1###ad-box\n"
+               "127.0.0.1##+js(set-constant, __adFlag, firstload)\n")
+       nil :resourcesPath res-file)
       (dotimes (_ 20)
         (let* ((p (romacs-browser-open-page target))
                (st (romacs-browser-wait-load p 30)))

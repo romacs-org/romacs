@@ -15,7 +15,7 @@ use arc_swap::ArcSwap;
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
 use romacs_browser::adblock::cosmetic::{self, ISOLATED_WORLD};
-use romacs_browser::adblock::{BlockerState, ConfigureParams, host_of_url, normalize_host, site_disabled};
+use romacs_browser::adblock::{BlockerConfig, BlockerState, host_of_url, normalize_host, site_disabled};
 use romacs_browser_proto::Push;
 use serde_json::{Value, json};
 
@@ -586,22 +586,15 @@ pub fn handle_rpc(page: u64, request: u64, method: &str, params: &str) {
 }
 
 fn rpc_configure(page: u64, request: u64, params: &str) {
-    let parsed: ConfigureParams = if params.trim().is_empty() {
-        ConfigureParams::default()
-    } else {
-        match serde_json::from_str(params) {
-            Ok(val) => val,
-            Err(err) => {
-                reply_err(request, format!("Romacs.adblock.configure: {err}"));
-                return;
-            }
+    let config: BlockerConfig = match serde_json::from_str(params) {
+        Ok(config) => config,
+        Err(err) => {
+            reply_err(request, format!("Romacs.adblock.configure: {err}"));
+            return;
         }
     };
     let Some(blocker) = state::with(|helper| Arc::clone(&helper.blocker)) else { return };
-    if let Err(err) = blocker.configure(&parsed) {
-        reply_err(request, format!("Romacs.adblock.configure: {err}"));
-        return;
-    }
+    blocker.configure(&config);
     reprepare_all_pages();
     let body = state::with(|helper| status_json(helper, page)).unwrap_or_else(|| "{}".into());
     reply_ok(request, body);

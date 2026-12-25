@@ -18,8 +18,8 @@ use super::cache::{
     save_list, sha256_hex, unix_now,
 };
 use super::{
-    BlockerConfig, BlockerState, ConfigureParams, EngineMeta, ListMeta, ListSpec, build_engine,
-    count_list_rules, host_of_url, is_trusted_url, normalize_sites,
+    BlockerConfig, BlockerState, EngineMeta, ListMeta, ListSpec, build_engine,
+    count_list_rules, host_of_url, is_trusted_url,
 };
 
 static FETCH_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -50,6 +50,13 @@ struct PublishState {
     disabled_sites: HashSet<String>,
 }
 
+/// What a new configuration changed, and the epoch of what is built for it.
+struct Change {
+    lists: bool,
+    cache: bool,
+    epoch: u64,
+}
+
 /// Shared ad-blocker handle owning the lock-free state and background worker.
 pub struct Blocker {
     state: Arc<ArcSwap<BlockerState>>,
@@ -60,28 +67,12 @@ pub struct Blocker {
     thread: Option<JoinHandle<()>>,
 }
 
-impl Default for Blocker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Blocker {
     /// Start a new blocker, loading any cached `engine.dat` synchronously from
-    /// the default cache directory without blocking on the network.
+    /// the default cache directory without blocking on the network. It calls
+    /// `on_publish` after each background refresh publishes a new engine.
     #[must_use]
-    pub fn new() -> Self {
-        Self::create(None)
-    }
-
-    /// Start a new blocker that calls `on_publish` after each background refresh
-    /// publishes a newly compiled engine.
-    #[must_use]
-    pub fn with_on_publish(on_publish: OnPublish) -> Self {
-        Self::create(Some(on_publish))
-    }
-
-    fn create(on_publish: Option<OnPublish>) -> Self {
+    pub fn new(on_publish: OnPublish) -> Self {
         let config = BlockerConfig::default();
         let initial = match load_cached(&config.cache_dir, config.resources_path.as_deref()) {
             Ok(Some((engine, meta))) => BlockerState {
@@ -127,26 +118,12 @@ impl Blocker {
         self.updating.load(Ordering::Acquire)
     }
 
-    /// Apply a partial configuration update from `Romacs.adblock.configure`.
-    ///
-    /// # Errors
-    /// Returns an error if inline rule compilation or resource loading fails.
-    pub fn configure(&self, params: &ConfigureParams) -> Result<(), String> {
-        let has_inline = params.rules_text.is_some() || params.trusted_rules_text.is_some();
-        let empty_lists = params.lists.as_ref().is_some_and(Vec::is_empty);
-        let (config, lists_changed, cache_changed, epoch) =
-            self.update_config(params, has_inline || empty_lists);
-        if has_inline {
-            return self.apply_inline_rules(
-                &config,
-                params.rules_text.as_deref(),
-                params.trusted_rules_text.as_deref(),
-                epoch,
-            );
-        }
-        if empty_lists {
+    /// Take CONFIG in place of the current configuration.
+    pub fn configure(&self, config: &BlockerConfig) {
+        let Change { lists: lists_changed, cache: cache_changed, epoch } = self.update_config(config);
+        if config.lists.is_empty() {
             self.publish_engine(epoch, Engine::default(), EngineMeta { ready: true, ..EngineMeta::default() });
-            return Ok(());
+            return;
         }
         let need_cache = cache_changed || !self.state.load().meta.ready;
         let cached = if need_cache {
@@ -160,10 +137,9 @@ impl Blocker {
             self.publish_policy();
         }
         let latest = self.state.load();
-        if !config.lists.is_empty() && should_refresh(&config, &latest.meta, lists_changed) {
+        if should_refresh(config, &latest.meta, lists_changed) {
             self.trigger_refresh(None);
         }
-        Ok(())
     }
 
     /// Queue a background refresh; optional `waiter` runs when that refresh ends.
@@ -178,79 +154,20 @@ impl Blocker {
         cv.notify_one();
     }
 
-    fn update_config(
-        &self,
-        params: &ConfigureParams,
-        force_bump: bool,
-    ) -> (BlockerConfig, bool, bool, u64) {
+    fn update_config(&self, config: &BlockerConfig) -> Change {
         let (lock, cv) = &*self.worker;
         let mut guard = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut lists_changed = false;
-        let mut cache_changed = false;
-        if let Some(enabled) = params.enabled {
-            guard.config.enabled = enabled;
-        }
-        if let Some(entries) = &params.lists {
-            let specs: Vec<ListSpec> =
-                entries.iter().cloned().map(super::ListEntry::into_spec).collect();
-            lists_changed = specs != guard.config.lists;
-            guard.config.lists = specs;
-        }
-        if let Some(sites) = &params.disabled_sites {
-            guard.config.disabled_sites = normalize_sites(sites);
-        }
-        if let Some(dir) = &params.cache_dir {
-            cache_changed = dir != &guard.config.cache_dir;
-            guard.config.cache_dir.clone_from(dir);
-        }
-        if let Some(res) = &params.resources_path {
-            guard.config.resources_path = Some(res.clone());
-        }
-        if let Some(secs) = params.refresh_seconds {
-            guard.config.refresh_seconds = secs;
-        }
+        let lists = config.lists != guard.config.lists;
+        let cache = config.cache_dir != guard.config.cache_dir;
+        guard.config.clone_from(config);
         let mut pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if force_bump || lists_changed || cache_changed {
+        if config.lists.is_empty() || lists || cache {
             pub_guard.config_epoch = pub_guard.config_epoch.saturating_add(1);
         }
-        pub_guard.enabled = guard.config.enabled;
-        pub_guard.disabled_sites.clone_from(&guard.config.disabled_sites);
-        let epoch = pub_guard.config_epoch;
-        drop(pub_guard);
-        let config = guard.config.clone();
+        pub_guard.enabled = config.enabled;
+        pub_guard.disabled_sites.clone_from(&config.disabled_sites);
         cv.notify_one();
-        (config, lists_changed, cache_changed, epoch)
-    }
-
-    fn apply_inline_rules(
-        &self,
-        config: &BlockerConfig,
-        untrusted: Option<&str>,
-        trusted: Option<&str>,
-        epoch: u64,
-    ) -> Result<(), String> {
-        let resources = load_resources_text(&config.cache_dir, config.resources_path.as_deref())?;
-        let mut inputs: Vec<(&str, bool)> = Vec::new();
-        if let Some(text) = untrusted {
-            inputs.push((text, false));
-        }
-        if let Some(text) = trusted {
-            inputs.push((text, true));
-        }
-        let (engine, network_rules, cosmetic_rules, resource_count) =
-            build_engine(&inputs, resources.as_deref())?;
-        let meta = EngineMeta {
-            lists: Vec::new(),
-            network_rules,
-            cosmetic_rules,
-            resources: resource_count,
-            last_updated: unix_now(),
-            engine_sha256: None,
-            error: None,
-            ready: true,
-        };
-        self.publish_engine(epoch, engine, meta);
-        Ok(())
+        Change { lists, cache, epoch: pub_guard.config_epoch }
     }
 
     fn publish_engine(&self, epoch: u64, engine: Engine, meta: EngineMeta) {
@@ -300,7 +217,7 @@ fn spawn_worker(
     stop_flag: &Arc<AtomicBool>,
     publish: &Arc<Mutex<PublishState>>,
     worker: &Arc<(Mutex<WorkerState>, Condvar)>,
-    on_publish: Option<OnPublish>,
+    on_publish: OnPublish,
 ) -> Option<JoinHandle<()>> {
     let state_bg = Arc::clone(state);
     let updating_bg = Arc::clone(updating);
@@ -310,7 +227,7 @@ fn spawn_worker(
     thread::Builder::new()
         .name("romacs-adblock".into())
         .spawn(move || {
-            worker_loop(&state_bg, &updating_bg, &stop_bg, &publish_bg, &worker_bg, on_publish.as_deref());
+            worker_loop(&state_bg, &updating_bg, &stop_bg, &publish_bg, &worker_bg, &*on_publish);
         })
         .ok()
 }
@@ -334,7 +251,7 @@ fn worker_loop(
     stop: &AtomicBool,
     publish: &Mutex<PublishState>,
     worker: &(Mutex<WorkerState>, Condvar),
-    on_publish: Option<&(dyn Fn() + Send + Sync)>,
+    on_publish: &(dyn Fn() + Send + Sync),
 ) {
     let (lock, cv) = worker;
     loop {
@@ -350,10 +267,8 @@ fn worker_loop(
                 updating.store(false, Ordering::Release);
             }
         }
-        if result.as_ref().is_ok_and(|refresh| refresh.published)
-            && let Some(notify) = on_publish
-        {
-            notify();
+        if result.as_ref().is_ok_and(|refresh| refresh.published) {
+            on_publish();
         }
         let waiter_result = result.map(|_| ());
         for waiter in waiters {
@@ -780,8 +695,9 @@ fn parse_response_headers(raw: &str) -> (Option<String>, Option<String>) {
 mod tests {
     use std::sync::mpsc;
 
+    use super::super::normalize_sites;
     use super::*;
-    use crate::adblock::{DEFAULT_REFRESH_SECONDS, ListEntry};
+    use crate::adblock::DEFAULT_REFRESH_SECONDS;
 
     #[test]
     fn file_url_refresh_and_hot_swap() {
@@ -792,16 +708,10 @@ mod tests {
         fs::write(&list_path, "||first-ad.example^$script\n").expect("write v1");
         let list_url = format!("file://{}", list_path.display());
 
-        let blocker = Blocker::new();
-        blocker
-            .configure(&ConfigureParams {
-                enabled: Some(true),
-                lists: Some(vec![ListEntry::Url(list_url)]),
-                cache_dir: Some(dir.join("cache")),
-                refresh_seconds: Some(0),
-                ..ConfigureParams::default()
-            })
-            .expect("configure");
+        let blocker = Blocker::new(Arc::new(|| {}));
+        let json = serde_json::json!({ "lists": [list_url], "cacheDir": dir.join("cache"), "refreshSeconds": 0 });
+        let config: BlockerConfig = serde_json::from_value(json).expect("a configuration");
+        blocker.configure(&config);
         let (tx, rx) = mpsc::channel();
         blocker.trigger_refresh(Some(Box::new(move |res| {
             let _ = tx.send(res);
@@ -817,6 +727,9 @@ mod tests {
         })));
         rx2.recv_timeout(Duration::from_secs(10)).expect("refresh v2").expect("ok v2");
         assert!(blocker.state().load().check_network("https://second-ad.example/b.js", "https://site.test/", "script", "GET", "site.test"));
+
+        blocker.configure(&BlockerConfig { lists: Vec::new(), ..config });
+        assert!(!blocker.state().load().check_network("https://second-ad.example/b.js", "https://site.test/", "script", "GET", "site.test"));
         drop(blocker);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -841,39 +754,13 @@ mod tests {
         assert!(loaded.check_network("https://ad.example/x.js", "https://other.example/", "script", "GET", "other.example"));
         assert!(!loaded.check_network("https://ad.example/x.js", "https://exempt.example/", "script", "GET", "exempt.example"));
 
-        // Bump epoch (simulating configure changing lists/inline rules while old refresh built).
+        // Bump epoch (simulating configure changing lists while old refresh built).
         publish.lock().expect("lock").config_epoch = 2;
         let (stale_engine, _, _, _) = build_engine(&[("||stale.example^$script\n", false)], None).expect("stale");
         let mut stale_meta = EngineMeta { network_rules: 1, ready: true, ..EngineMeta::default() };
         publish_built_engine(&state, &publish, 1, &dir, stale_engine, &mut stale_meta);
         assert!(!state.load().check_network("https://stale.example/x.js", "https://other.example/", "script", "GET", "other.example"));
         assert!(state.load().check_network("https://ad.example/x.js", "https://other.example/", "script", "GET", "other.example"));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn empty_lists_clears_active_engine() {
-        let dir = std::env::temp_dir().join(format!("romacs-adblock-empty-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("dir");
-        let blocker = Blocker::new();
-        blocker
-            .configure(&ConfigureParams {
-                enabled: Some(true),
-                cache_dir: Some(dir.join("cache")),
-                rules_text: Some("||ad.example^$script\n".into()),
-                ..ConfigureParams::default()
-            })
-            .expect("inline");
-        assert!(blocker.state().load().check_network("https://ad.example/x.js", "https://site.test/", "script", "GET", "site.test"));
-        blocker
-            .configure(&ConfigureParams {
-                lists: Some(Vec::new()),
-                ..ConfigureParams::default()
-            })
-            .expect("clear");
-        assert!(!blocker.state().load().check_network("https://ad.example/x.js", "https://site.test/", "script", "GET", "site.test"));
-        drop(blocker);
         let _ = fs::remove_dir_all(&dir);
     }
 

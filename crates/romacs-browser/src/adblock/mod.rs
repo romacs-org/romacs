@@ -33,10 +33,10 @@ const TRUSTED_PREFIXES: [&str; 2] = [
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/",
 ];
 
-/// A filter list entry accepted by configuration: plain URL string or object.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// How a configuration names a filter list: its URL, or an object.
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub enum ListEntry {
+enum ListEntry {
     Url(String),
     Spec {
         url: String,
@@ -45,22 +45,20 @@ pub enum ListEntry {
     },
 }
 
-impl ListEntry {
-    /// Convert into a normalized [`ListSpec`].
-    #[must_use]
-    pub fn into_spec(self) -> ListSpec {
-        match self {
-            Self::Url(url) => ListSpec { url, trusted: None },
-            Self::Spec { url, trusted } => ListSpec { url, trusted },
+impl From<ListEntry> for ListSpec {
+    fn from(entry: ListEntry) -> Self {
+        match entry {
+            ListEntry::Url(url) => Self { url, trusted: None },
+            ListEntry::Spec { url, trusted } => Self { url, trusted },
         }
     }
 }
 
 /// Configured filter list URL and optional explicit trust override.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "ListEntry")]
 pub struct ListSpec {
     pub url: String,
-    #[serde(default)]
     pub trusted: Option<bool>,
 }
 
@@ -162,11 +160,14 @@ impl BlockerState {
     }
 }
 
-/// Active configuration owned by the background worker.
-#[derive(Clone, Debug)]
+/// The whole configuration, as `Romacs.adblock.configure` carries it: what
+/// that leaves out has its default.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BlockerConfig {
     pub enabled: bool,
     pub lists: Vec<ListSpec>,
+    #[serde(deserialize_with = "sites")]
     pub disabled_sites: HashSet<String>,
     pub cache_dir: PathBuf,
     pub resources_path: Option<PathBuf>,
@@ -186,18 +187,8 @@ impl Default for BlockerConfig {
     }
 }
 
-/// Partial configuration update accepted by `Romacs.adblock.configure`.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfigureParams {
-    pub enabled: Option<bool>,
-    pub lists: Option<Vec<ListEntry>>,
-    pub disabled_sites: Option<Vec<String>>,
-    pub cache_dir: Option<PathBuf>,
-    pub resources_path: Option<PathBuf>,
-    pub refresh_seconds: Option<u64>,
-    pub rules_text: Option<String>,
-    pub trusted_rules_text: Option<String>,
+fn sites<'de, D: serde::Deserializer<'de>>(from: D) -> Result<HashSet<String>, D::Error> {
+    Vec::<String>::deserialize(from).map(|sites| normalize_sites(&sites))
 }
 
 /// True when `url` is a trusted upstream uBlock Origin asset URL.

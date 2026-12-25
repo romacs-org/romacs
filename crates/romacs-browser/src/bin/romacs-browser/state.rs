@@ -152,7 +152,7 @@ pub fn install(control: Sender, frames: Option<Frames>) {
         pages: HashMap::new(),
         calls: HashMap::new(),
         internal_calls: HashMap::new(),
-        blocker: Arc::new(Blocker::with_on_publish(Arc::new(crate::adblock_cef::post_reprepare_all))),
+        blocker: Arc::new(Blocker::new(Arc::new(crate::adblock_cef::post_reprepare_all))),
         next_call: 0,
         next_prompt: 0,
         downloads: romacs_browser::downloads::Downloads::default(),
