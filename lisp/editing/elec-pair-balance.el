@@ -267,22 +267,26 @@ If point is not enclosed by any lists, return ((t) . (t))."
     (cons innermost outermost)))
 
 (defun electric-pair-near-string-bound ()
-  "Return a line end near after point, past a string that reaches over it.
-Near point a string left open is still open at such an end."
+  "Return a line end near after point, or nil if none tells of open strings.
+Where a string reaches over the first, that is the end of the line it ends
+on: a string left open before turns the quotes there inside out, so that
+line end is in a string too, and after a string of several lines it is not."
   (let* ((end (electric-pair--near-end (point)))
-         (state (save-excursion (syntax-ppss end))))
-    (if (not (nth 3 state)) end
-      (electric-pair--near-end
-       (save-excursion
-         (parse-partial-sexp end (min (+ end electric-pair--near) (point-max))
-                             nil nil state 'syntax-table)
-         (point))))))
+         (state (save-excursion (syntax-ppss end)))
+         (limit (if (nth 3 state) (electric-pair--near-end end) end)))
+    (if (memq limit (list end (point-max))) limit
+      (save-excursion
+        (goto-char end)
+        (unless (nth 3 (parse-partial-sexp end limit nil nil state 'syntax-table))
+          (skip-chars-forward "^\n" limit)
+          (and (eolp) (point)))))))
 
 (defvar electric-pair-string-bound-function #'electric-pair-near-string-bound
   "Next buffer position where strings are syntactically unexpected.
 Value is a function called with no arguments and returning a
-buffer position.  Major modes may set this variable buffer-locally
-if they know a better one.")
+buffer position, or nil if it knows none: quotes are paired then.
+Major modes may set this variable buffer-locally if they know a
+better one.")
 
 (defun electric-pair--unbalanced-strings-p (char)
   "Return non-nil if there are unbalanced strings started by CHAR."
@@ -295,8 +299,8 @@ if they know a better one.")
                                  (forward-comment (point-max))
                                  (skip-syntax-backward " >!")
                                  (point)))
-                            (syntax-ppss
-                             (funcall electric-pair-string-bound-function)))))
+                            (when-let* ((bound (funcall electric-pair-string-bound-function)))
+                              (syntax-ppss bound)))))
          (string-delim (nth 3 relevant-ppss)))
     (or (eq t string-delim)
         (eq char string-delim))))
