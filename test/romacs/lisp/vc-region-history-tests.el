@@ -195,7 +195,7 @@
     ;; Git ends the first name at a tab and quotes the second.
     (dolist (file '("Zettel γάμμα.txt" "a \"b\" γ.txt"))
       (let ((old (vc-region-history-tests--commit root file "one\n" "one"))
-            (view nil) (blame nil) (shown nil))
+            (view nil) (blame nil) (shown nil) (again nil))
         (vc-region-history-tests--commit root file "two\n" "two")
         (save-window-excursion
           (unwind-protect
@@ -217,8 +217,19 @@
                 (setq shown (window-buffer))
                 (should-not (eq shown blame))
                 (should (equal (with-current-buffer shown (buffer-string)) "one\n"))
-                (should (buffer-local-value 'vc-blame-mode blame)))
-            (dolist (buffer (list view blame shown)) (when (buffer-live-p buffer) (kill-buffer buffer)))))))))
+                (should (buffer-local-value 'vc-blame-mode blame))
+                ;; Edited since, it is left alone.
+                (with-current-buffer shown (let ((inhibit-read-only t)) (erase-buffer) (insert "mine")))
+                (set-window-buffer nil view)
+                (with-current-buffer view (vc-region-history-visit))
+                (await (lambda () (not (eq (window-buffer) view))))
+                (setq again (window-buffer))
+                (should (equal (with-current-buffer again (buffer-string)) "one\n"))
+                (should (equal (with-current-buffer shown (buffer-string)) "mine")))
+            (dolist (buffer (list view blame again)) (when (buffer-live-p buffer) (kill-buffer buffer)))
+            (when (buffer-live-p shown)
+              (with-current-buffer shown (set-buffer-modified-p nil))
+              (kill-buffer shown))))))))
 
 (ert-deftest vc-region-history-tracks-function-history ()
   (vc-region-history-tests--with-repo

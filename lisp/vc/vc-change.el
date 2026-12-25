@@ -492,8 +492,11 @@ A file a call has no patch of, as an untracked one, is fetched alone."
   (set-window-point (selected-window) (point)))
 
 (defun vc-change--show-content (out name path line)
-  "Show OUT's text in buffer NAME, as file PATH would be, at LINE."
-  (let ((buffer (get-buffer-create name)))
+  "Show OUT's text in buffer NAME, as file PATH would be, at LINE; in a
+fresh one when that was edited."
+  (let ((buffer (if (when-let* ((old (get-buffer name))) (buffer-modified-p old))
+                    (generate-new-buffer name)
+                  (get-buffer-create name))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
