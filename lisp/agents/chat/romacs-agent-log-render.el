@@ -701,8 +701,8 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
     (when romacs-agent-log--floating
       (romacs-agent-composer-refresh-header (current-buffer)))))
 
-(defun romacs-agent-log--activity-refresh ()
-  "Show the session's unsettled threads and active subagents above the divider."
+(defun romacs-agent-log--activity-refresh (&optional _window)
+  "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)
@@ -711,7 +711,9 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
         (romacs-agent-log--writing
           (romacs-agent-log-activity-set romacs-agent-log--session romacs-agent-log-row-width end)
           (set-marker romacs-agent-log--end end))
-        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
+        (when (romacs-agent-log-activity-bounds)
+          (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
+          (romacs-agent-log--tick-start))
         (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
                    (not (eq (null prior) (null (romacs-agent-log-activity-bounds)))))
           (romacs-agent-log--separator t))))))

@@ -163,6 +163,13 @@ narrowing left; one that signals an error is given up, and the timer ends."
       (dolist (step '(11 15 19))
         (should (equal (cdr (nth step frames)) (romacs-working--picture cols step 1.0)))))))
 
+(ert-deftest romacs-working-rests-in-nearly-all-its-ink ()
+  "Quiet text is just far enough from some themes' cards, and less is not."
+  (dolist (cols '(2 4))
+    (let ((rows (romacs-working--picture cols 0 0.0)))
+      (cl-loop for at from 3 below (- (* 8 cols) 3)
+               do (should (>= (apply #'max (mapcar (lambda (row) (string-to-number (string (aref row at)) 16)) rows)) 13))))))
+
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
   (dolist (work '(idle running waiting failed))
     (dolist (cols '(1 2 3 9))
