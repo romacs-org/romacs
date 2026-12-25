@@ -5,6 +5,7 @@ The pointer is the compositor's (`server_live.VirtualPointer'), so each step
 runs the whole way: the window's motion, the place the display keeps, the
 host's look, the text's `help-echo' and its tip.
 
+  spacing  the first tip is as tall as its text where rows have room between them
   burst    motions faster than looks end in the help of the place they stop at
   rest     a resting pointer is looked at no more, nor is a function in a
            `help-echo' called again within its text
@@ -44,6 +45,9 @@ TIP = r"""(let (tip) (dolist (frame (frame-list) tip)
   (when (and (frame-parameter frame 'tooltip) (frame-visible-p frame))
     (setq tip (with-current-buffer (window-buffer (frame-root-window frame))
                 (buffer-substring-no-properties (point-min) (point-max)))))))"""
+ROWS = r'''(let (rows) (dolist (frame (frame-list) rows)
+  (when (and (frame-parameter frame 'tooltip) (frame-visible-p frame))
+    (setq rows (/ (float (frame-text-height frame)) (frame-char-height frame))))))'''
 LEFT = 0x110
 
 
@@ -74,6 +78,15 @@ class Hover:
         for down in (1, 0):
             self.pointer.send(5, 2, struct.pack('<III', int(time.time() * 1000) & 0xffffffff, LEFT, down))
             self.pointer.send(5, 4)
+
+
+def spacing(hover):
+    hover.server.eval('(setq-default line-spacing 0.5)')
+    hover.pointer.move(*hover.place(1))
+    hover.shows('Plain help')
+    rows = hover.server.eval(ROWS)
+    hover.server.eval('(setq-default line-spacing nil)')
+    return rows == '1.0'
 
 
 def burst(hover):
@@ -140,7 +153,7 @@ def journey(args, out):
         server.eval(SETUP)
         until(lambda: server.eval(SHOWN) == 't', 10, 'the text on screen')
         hover = Hover(server)
-        results = {step.__name__: bool(step(hover)) for step in (burst, rest, failing, key, click, leave)}
+        results = {step.__name__: bool(step(hover)) for step in (spacing, burst, rest, failing, key, click, leave)}
         return {**results, 'ok': all(results.values())}
     finally:
         server.close()

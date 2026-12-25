@@ -32,7 +32,7 @@
   "The tip's buffer, holding TEXT."
   (with-current-buffer (get-buffer-create " *tooltip*" t)
     (romacs-layer-wrap-words)
-    (setq mode-line-format nil header-line-format nil tab-line-format nil)
+    (setq-local mode-line-format nil header-line-format nil tab-line-format nil line-spacing 0)
     (let ((inhibit-read-only t)) (erase-buffer) (insert text))
     (current-buffer)))
 
