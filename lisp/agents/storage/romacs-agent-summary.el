@@ -134,13 +134,6 @@ its :id: as they are now, read once for each version of them."
       (setcdr kept (cons rows (romacs-agent-summary--workers rows (eq (romacs-agent-summary-state-key summary) 'settled)))))
     (cddr kept)))
 
-(defun romacs-agent-summary--live-first (summary)
-  "The rows of SUMMARY's workers as their session has them, unranked but
-for the live ones, which come first."
-  (when-let* ((kept (gethash summary romacs-agent-summary--crews)) (rows (romacs-agent-crew-all (car kept))))
-    (cl-flet ((live (row) (memq (plist-get row :key) romacs-agent-ui--live-keys)))
-      (nconc (seq-filter #'live rows) (seq-remove #'live rows)))))
-
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
 every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
@@ -473,17 +466,18 @@ task whose every end wakes it (rule end or all) counts: one that wakes
 it only on failure, or never, may end and leave it asleep.  A harness
 subagent counts while its own background task is still running, unless
 SESSIONS-ONLY (an older end with no such worker of its own)."
-  (cl-some (lambda (row)
-             (if (plist-get row :subagent)
-                 (and (not sessions-only)
-                      (> (or (romacs-agent--subagent-expiry row (romacs-agent-summary-last-time summary) t) 0)
-                         (float-time)))
-               (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
-                 (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
-                      (or (romacs-agent-tools--at-work-p child)
-                          ;; Ended, its end not yet in this session's harness.
-                          (romacs-agent-summary-undelivered child))))))
-           (romacs-agent-summary--live-first summary)))
+  (romacs-agent-crew-held-p
+   (car (gethash summary romacs-agent-summary--crews))
+   (lambda (row)
+     (if (plist-get row :subagent)
+         (and (not sessions-only)
+              (> (or (romacs-agent--subagent-expiry row (romacs-agent-summary-last-time summary) t) 0)
+                 (float-time)))
+       (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
+         (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
+              (or (romacs-agent-tools--at-work-p child)
+                  ;; Ended, its end not yet in this session's harness.
+                  (romacs-agent-summary-undelivered child))))))))
 
 (defun romacs-agent-tools--waits (summary)
   "What the task SUMMARY says waits on besides its user, as (:units UNITS

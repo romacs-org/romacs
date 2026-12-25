@@ -97,6 +97,25 @@ With NESTED, another quiet coordinator sits between it and the held end."
   (dolist (rule '("end" "all"))
     (ert-info (rule) (romacs-agent-results-tests--quiet rule t nil))))
 
+;; One coordinator's end is asked about at each event of its tasks: the
+;; one that held it last is asked first, and may be either.
+(ert-deftest romacs-agent-results-held-while-any-task-holds ()
+  (dolist (pick (list #'identity #'reverse))
+    (romacs-agent-results-tests--with
+      (let ((coord (romacs-agent-results-tests--task root parent)))
+        (pcase-let ((`(,ends ,stops) (funcall pick (list (romacs-agent-results-tests--task root coord) (romacs-agent-results-tests--task root coord)))))
+          (cl-flet ((held () (romacs-agent-ui--flush-rows (list coord))
+                      (and (romacs-agent-tools--delegates-working-p (romacs-agent-summary-held coord)) t)))
+            (should (held))
+            (romacs-agent-results-tests--done ends 3 "written")
+            (should (held))
+            (setf (romacs-agent-state stops) 'ended)
+            (romacs-agent--raise stops '(:type status :text "stopped"))
+            ;; At work no more, but its end is still to be delivered.
+            (should (held))
+            (romacs-agent-tools--mark-woken ends 3)
+            (should-not (held))))))))
+
 (defun romacs-agent-results-tests--unload (middle child)
   "Unload MIDDLE after its wake timers drain, then expire CHILD's worker."
   (romacs-agent--manifest middle nil)

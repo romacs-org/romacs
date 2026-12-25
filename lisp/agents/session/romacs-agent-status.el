@@ -75,9 +75,10 @@ here, and how many there are of each kind (COUNTS,
 change, and no other crew's.  CHANGES is (VERSION . ((OLD . NEW) ...)),
 what changed since that version, or nil when all were read anew.  RANKED
 is (VERSION . ROWS), the list last made.  PENDING are the delegated
-sessions heard of since their rows were made."
+sessions heard of since their rows were made.  HOLDER is the key of the
+worker that last held the session up (`romacs-agent-crew-held-p')."
   (rows (make-hash-table :test #'equal)) (counts (make-hash-table :test #'eq))
-  (version 0) changes ranked (pending (make-hash-table :test #'eq)))
+  (version 0) changes ranked (pending (make-hash-table :test #'eq)) holder)
 
 (defvar romacs-agent-crew--versions 0
   "How many versions of crews there were.")
@@ -144,6 +145,22 @@ Whether that changed any count.  Only a full read finds a worker gone."
 (defun romacs-agent-crew-all (crew)
   "The rows of CREW, or nil, in no order."
   (and crew (hash-table-values (romacs-agent-crew-rows crew))))
+
+(defun romacs-agent-crew-held-p (crew holds)
+  "Whether HOLDS, called with a row, is true of any of CREW, or nil.
+The one it was true of last is asked first: the others, those live before
+the rest, only once it is no more, and only until one is."
+  (when crew
+    (let ((last (gethash (romacs-agent-crew-holder crew) (romacs-agent-crew-rows crew))))
+      (or (and last (funcall holds last) t)
+          (let* ((rows (romacs-agent-crew-all crew))
+                 (found (cl-loop for live in '(t nil)
+                                 thereis (seq-find (lambda (row)
+                                                     (and (eq live (and (memq (plist-get row :key) romacs-agent-ui--live-keys) t))
+                                                          (funcall holds row)))
+                                                   rows))))
+            (setf (romacs-agent-crew-holder crew) (and found (romacs-agent-crew-key found)))
+            (and found t))))))
 
 (defun romacs-agent-crew--place (row)
   "What ROW is ranked by: its state, the last heard of first, then a
