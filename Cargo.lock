@@ -3346,7 +3346,6 @@ dependencies = [
 name = "romacs-attach"
 version = "0.3.0"
 dependencies = [
- "base64 0.22.1",
  "data-encoding",
  "image",
  "romacs-display-protocol",
