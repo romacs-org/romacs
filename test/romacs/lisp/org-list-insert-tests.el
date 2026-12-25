@@ -39,5 +39,24 @@
                   "  - long text\n      - [ ] b\n    - [X] c\n" "long" t)
                  "  - long\n  - [ ] text\n    - [ ] b\n  - [X] c\n")))
 
+(ert-deftest org-list-insert-records-real-places ()
+  "The places recorded for all items are those a fresh reading finds."
+  (pcase-dolist (`(,text ,before ,checkbox)
+                 '(("\t- long text\n\t    - child\n" "long" t)
+                   ("- a\n  - b\n  text\n\n- c\n" "b\n  " nil)))
+    (with-temp-buffer
+      (insert text)
+      (let ((inhibit-message t)) (org-mode))
+      (setq indent-tabs-mode t)
+      (goto-char (point-min))
+      (search-forward before)
+      (let* ((struct (save-excursion (org-beginning-of-item) (org-list-struct)))
+             (recorded (org-list-insert-item (point) struct
+                                             (org-list-prevs-alist struct) checkbox))
+             (places (lambda (item) (cons (car item) (nth 6 item)))))
+        (goto-char (caar recorded))
+        (should (equal (mapcar places recorded)
+                       (mapcar places (org-list-struct))))))))
+
 (provide 'org-list-insert-tests)
 ;;; org-list-insert-tests.el ends here
