@@ -10,6 +10,7 @@
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
+;;   `romacs-ui-ruled-row' a row of a table on none, a hairline under it
 ;;   `romacs-ui-row-box'  a row of a list, or a section's heading
 ;;   `romacs-ui-band'     a row's whole lines, square or as a layer's
 ;;   `romacs-ui-selection' either, as the selected one: it moves
@@ -158,6 +159,11 @@ RULED.  Each call is another row, so give one value to a whole row."
     (if (not (or fill ruled)) table
       `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
                ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
+
+(defun romacs-ui-ruled-row ()
+  "The `romacs-block' of one row of a table that stands on no card: a
+hairline under it, as wide as its text.  Each call is another row."
+  (list 'romacs-block :radius 0 :extent 'fit :rule 'romacs-ui-table-surface))
 
 (defface romacs-ui-row-tall '((t :height 1.4))
   "The face of a space that makes its line taller below its text: the air

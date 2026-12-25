@@ -6,7 +6,7 @@
 
 ;; A reply's top-level pipe tables are drawn as grids as soon as they are
 ;; final while it streams (romacs-agent-log-faces.el), the rest once it ends.
-;; Each is on one box, its source, width state, length and what it shows of
+;; Each has a hairline between its rows and no box, its source, width state, length and what it shows of
 ;; its source in `romacs-agent-log-table'.
 ;; On a width change the windows' spans refit first, then the rest at idle.
 
@@ -40,15 +40,13 @@
   "Draw SOURCE at WIDTH with external reference LABELS and resolved LINKS.
 Keeps source, (NATURAL . SQUEEZED), length, descriptive-link mode,
 LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
-  (pcase-let ((`(,grid ,natural ,pieces ,starts ,rules) (romacs-markdown-table-grid source width labels links)))
+  (pcase-let ((`(,grid ,natural ,pieces ,rules) (romacs-markdown-table-grid source width labels links)))
     (when grid
-      ;; A line in the middle of the three columns between two cells.
-      (let* ((table (romacs-ui-table-box (mapcar (lambda (start) (- start 1.5)) starts)))
-             (grid (propertize grid 'romacs-block table 'romacs-agent-log-table
-                               (list source (cons natural (and (< width natural) width))
-                                     (length grid) romacs-markdown-link-descriptive labels links pieces))))
+      (let ((grid (propertize grid 'romacs-agent-log-table
+                              (list source (cons natural (and (< width natural) width))
+                                    (length grid) romacs-markdown-link-descriptive labels links pieces))))
         (pcase-dolist (`(,beg . ,end) rules grid)
-          (put-text-property beg end 'romacs-block (romacs-ui-table-row table :ruled t) grid))))))
+          (put-text-property beg end 'romacs-block (romacs-ui-ruled-row) grid))))))
 
 (defconst romacs-agent-log-tables--drawn
   '(face invisible display fontified composition romacs-block romacs-agent-log-table romacs-markdown-link-target)

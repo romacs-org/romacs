@@ -117,8 +117,8 @@
       (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
         ;; Exact match beats substring ([a] must open two.example, not one.example).
         (goto-char (point-min))
-        (search-forward "\n  a ")
-        (goto-char (+ (match-beginning 0) 3))
+        (search-forward "\na ")
+        (goto-char (+ (match-beginning 0) 1))
         (romacs-agent-log-open)
         (should (equal opened "https://two.example"))
         ;; Repeated identical labels match by occurrence index.
@@ -223,7 +223,7 @@
 (ert-deftest romacs-agent-log-links-wrapped-adjacent-and-cached-table-links ()
   ;; S1: wrapped cell link vs adjacent cell with suffix label, adjacent links
   ;; in one cell, and O(1) Eldoc without reparsing the table.
-  (romacs-agent-log-links-tests--with 24
+  (romacs-agent-log-links-tests--with 20
     (reply (concat "| A | B |\n|---|---|\n"
                    "| [one two shared](https://long.example) | [shared](https://short.example) |\n"
                    "| [a](https://a.example)[b](https://b.example) | x |\n"))
@@ -242,8 +242,8 @@
         (should (equal opened "https://long.example"))
         ;; Adjacent links [a](...)[b](...) remain distinct.
         (goto-char (point-min))
-        (search-forward "\n  ab ")
-        (goto-char (+ (match-beginning 0) 3))
+        (search-forward "\nab ")
+        (goto-char (+ (match-beginning 0) 1))
         (romacs-agent-log-open)
         (should (equal opened "https://a.example"))
         (forward-char 1)

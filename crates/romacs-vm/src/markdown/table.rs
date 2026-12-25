@@ -24,9 +24,6 @@ pub(crate) struct Grid {
     pub links: Vec<(Range<usize>, usize)>,
     /// Each stretch of the source's own text, and where in the source it is.
     pub pieces: Vec<(Range<usize>, usize)>,
-    /// The column each of its columns but the first starts at; none where
-    /// it takes more panels than one.
-    pub starts: Vec<usize>,
 }
 
 /// The table read: its columns' alignments, and its rows, header first.
@@ -51,8 +48,7 @@ struct Cell {
 const HEADER: u32 = 1;
 const INLINE: u32 = 16;
 
-/// The columns before a line and after a rule, and between two cells.
-const INSET: usize = 2;
+/// The columns between two cells.
 const GAP: usize = 3;
 
 /// SOURCE, a pipe table, drawn at most WIDTH columns wide (at least
@@ -73,7 +69,7 @@ pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &
     let minimum = rows.iter().flatten().flat_map(|c| c.text.chars().map(columns)).max().unwrap_or(0).max(2);
     let natural: Vec<usize> = (0..count).map(|i| rows.iter().filter_map(|r| r.get(i))
         .map(|cell| text_width(&cell.text, columns)).max().unwrap_or(0).max(minimum)).collect();
-    let panel = ((width + GAP - 2 * INSET) / (minimum + GAP)).max(1);
+    let panel = ((width + GAP) / (minimum + GAP)).max(1);
     let mut out = Out::default();
     for (n, wants) in natural.chunks(panel).enumerate() {
         if n > 0 {
@@ -81,7 +77,6 @@ pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &
         }
         let widths = share(wants, width, minimum);
         draw(&mut out, &table, n * panel, &widths, columns);
-        if count <= panel { out.grid.starts = starts(&widths); }
     }
     let Out { mut grid, mut spans, .. } = out;
     if !source.ends_with('\n') {
@@ -100,14 +95,9 @@ fn text_width(text: &str, columns: &dyn Fn(char) -> usize) -> usize {
     text.chars().map(columns).sum()
 }
 
-/// The columns a panel with columns of WIDTHS takes, its insets included.
+/// The columns a panel with columns of WIDTHS takes.
 fn drawn_width(widths: &[usize]) -> usize {
-    2 * INSET + widths.iter().sum::<usize>() + GAP * widths.len().saturating_sub(1)
-}
-
-/// Where each column of a panel but the first starts, given their WIDTHS.
-fn starts(widths: &[usize]) -> Vec<usize> {
-    (1..widths.len()).map(|n| INSET + widths[..n].iter().sum::<usize>() + GAP * n).collect()
+    widths.iter().sum::<usize>() + GAP * widths.len().saturating_sub(1)
 }
 
 /// A grid being drawn, and the spans its runs come from.
@@ -177,7 +167,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
         for l in 0..=last {
             let start = out.grid.text.len();
             // Blanks wait for the text after them.
-            let mut blanks = INSET;
+            let mut blanks = 0;
             for (k, &w) in widths.iter().enumerate() {
                 let (cell, piece) = (row.get(first + k), lines[k].get(l));
                 let room = w.saturating_sub(cell.zip(piece).map_or(0, |(cell, piece)| text_width(&cell.text[piece.clone()], columns)));
@@ -194,7 +184,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 blanks += room - before + GAP;
             }
             if l == last && (r == 0 || r + 1 < table.rows.len()) {
-                out.rule(start, blanks - GAP + INSET);
+                out.rule(start, blanks - GAP);
             }
             out.grid.text.push('\n');
         }
@@ -573,7 +563,7 @@ mod tests {
             draw(&mut out, &table, 0, &[6, 2, 2], &narrow);
             let scan = |ranges: &[(usize, Range<usize>)], source_pieces: bool| {
                 let mut found = Vec::new();
-                let mut at = INSET;
+                let mut at = 0;
                 for (cut, line) in cuts.iter().zip(out.grid.text.lines()) {
                     for (source, range) in ranges {
                         let start = range.start.max(cut.start);
@@ -607,8 +597,8 @@ mod tests {
             let _ = writeln!(src, "| **b{i}** | `c{i}\\|x` | [l{i}](https://e.org/{i}) | ~~s{i}~~ |");
         }
         let g = grid(&src, 120, true, &|_| false, &narrow).expect("grid");
-        assert!(g.text.contains("\n  b0 "));
-        assert!(g.text.contains("\n  b199 "));
+        assert!(g.text.contains("\nb0 "));
+        assert!(g.text.contains("\nb199 "));
         assert!(g.text.contains(" l199 "));
         assert_eq!(g.links.len(), 200);
         assert!(!g.text.contains("https://e.org/199"));

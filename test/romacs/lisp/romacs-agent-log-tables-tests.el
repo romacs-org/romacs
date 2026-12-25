@@ -43,13 +43,11 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((text (transcript)))
       (should-not (string-match-p "|---|" text))
       (should-not (string-match-p "[*`]" text))
-      (should (string-match-p "^  Name   Cost  $" text))
+      (should (string-match-p "^Name   Cost$" text))
       (should (string-match-p "That's all\\." text)))
     ;; The grid keeps its cells' Markdown faces, its source on RET's side.
     (goto-char (point-min))
     (search-forward "Name")
-    ;; A line stands in the middle of the space between its columns.
-    (should (equal '(7.5) (plist-get (cdar (get-text-property (1- (point)) 'romacs-block)) :columns)))
     (search-forward "ls")
     (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
     (search-forward "low")
@@ -73,7 +71,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (romacs-agent-log-faces--batch (current-buffer))
     (let ((text (transcript)))
       (should-not (string-match-p "|---|" text))
-      (should (string-match-p "^  Name   Cost  $" text)))
+      (should (string-match-p "^Name   Cost$" text)))
     (draw :type 'delta :text " to come.")
     (draw :type 'message-end)
     (should (equal (car (get-text-property (text-property-not-all (point-min) romacs-agent-log--end 'romacs-agent-log-table nil)
@@ -85,11 +83,11 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
   (romacs-agent-log-tables-tests--with 70
     (draw :type 'delta :text (concat "Here it is:\n\n" romacs-agent-log-tables-tests--table "|"))
     (romacs-agent-log-faces--batch (current-buffer))
-    (should-not (string-match-p "^  Name   Cost  $" (transcript)))
+    (should-not (string-match-p "^Name   Cost$" (transcript)))
     (draw :type 'delta :text " more | rows |\n\nAfter.")
     (romacs-agent-log-faces--batch (current-buffer))
     (draw :type 'message-end)
-    (should (string-match-p "^  more   rows\n\nAfter\\." (transcript)))
+    (should (string-match-p "^more   rows\n\nAfter\\." (transcript)))
     (let ((at (text-property-not-all (point-min) romacs-agent-log--end 'romacs-agent-log-table nil)))
       (should (equal (car (get-text-property at 'romacs-agent-log-table))
                      (concat romacs-agent-log-tables-tests--table "| more | rows |\n")))
@@ -171,7 +169,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((held (copy-marker (match-beginning 0))))
       (goto-char (point-max))
       (draw :type 'message-end)
-      (should (string-match-p "^  Name   Cost  $" (transcript)))
+      (should (string-match-p "^Name   Cost$" (transcript)))
       (should (equal (buffer-substring-no-properties held (+ held 3)) "low")))))
 
 (defun romacs-agent-log-tables-tests--long (rows)
@@ -198,9 +196,11 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
           (setq end (+ beg (romacs-agent-log-tables--put beg end text)))
           (should (equal (buffer-substring-no-properties beg end) (substring-no-properties text)))
           (pcase-dolist (`(,word . ,place) places)
-            (should (equal (buffer-substring-no-properties place (+ place (length word))) word)))
+            ;; A word a grid's line starts with goes to its source's line's start.
+            (goto-char place)
+            (should (looking-at-p (concat "\\(?:| \\)?" word))))
           (dolist (overlay overlays)
-            (should (member (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+            (should (member (string-remove-prefix "| " (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
                             (mapcar #'car places)))))))))
 
 (ert-deftest romacs-agent-log-tables-each-character-has-its-place-in-source-and-grid ()
@@ -210,12 +210,14 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((narrow (romacs-agent-log-tables--grid source 20)) (wide (romacs-agent-log-tables--grid source 90)))
       (cl-loop for (old new) in (list (list source narrow) (list narrow wide) (list wide narrow) (list narrow source))
                do (cl-loop for at from 1 below (length old)
-                           ;; What the source alone has goes to the text after it.
+                           ;; What the source alone has goes to the text after
+                           ;; it, and a line's start to its text's line's.
                            for char = (aref old at)
-                           unless (or (memq char '(?\s ?\n)) (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
+                           unless (or (eq (aref old (1- at)) ?\n) (memq char '(?\s ?\n))
+                                      (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
                            do (should (eq char (aref new (romacs-agent-log-tables--place at old new)))))))))
 
-(ert-deftest romacs-agent-log-tables-a-table-is-one-box-with-a-ruled-header ()
+(ert-deftest romacs-agent-log-tables-a-table-has-a-line-under-its-header-and-no-box ()
   ;; Also once a reader's place in it has its rows compared, and put back as
   ;; Markdown it has neither.
   (dolist (held '(nil t))
@@ -231,10 +233,12 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         ;; Its header is ruled below, from edge to edge.
         (goto-char beg)
         (search-forward "Cost")
-        (should (plist-get (cdar (last (get-text-property beg 'romacs-block))) :rule))
+        (let ((look (cdr (get-text-property beg 'romacs-block))))
+          (should (plist-get look :rule))
+          (should-not (or (plist-get look :face) (plist-get look :edge))))
         (should (eq (get-text-property beg 'romacs-block) (get-text-property (1- (line-end-position)) 'romacs-block)))
         (forward-line 1)
-        (should (eq (get-text-property (point) 'romacs-block) (car (get-text-property beg 'romacs-block))))
+        (should-not (get-text-property (point) 'romacs-block))
         (romacs-agent-log-tables-restore beg end)
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))
@@ -244,8 +248,8 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
   (let* ((grid (romacs-agent-log-tables--grid "| a |\n|---|\n| b |\n| c |\n| d |\n" 40))
          (rows (cl-loop with at = 0 for end = (string-search "\n" grid at)
                         while end collect (get-text-property (/ (+ at end) 2) 'romacs-block grid) do (setq at (1+ end)))))
-    (should (equal (mapcar (lambda (row) (and (plist-get (cdr-safe (cadr row)) :rule) t)) rows) '(t t t nil)))
-    (should (= 3 (length (seq-uniq (mapcar #'cadr (take 3 rows)) #'eq))))))
+    (should (equal (mapcar (lambda (row) (and (plist-get (cdr row) :rule) t)) rows) '(t t t nil)))
+    (should (= 3 (length (seq-uniq (take 3 rows) #'eq))))))
 
 (ert-deftest romacs-agent-log-tables-places-around-a-table-stay-around-it ()
   (dolist (held '(nil t))
@@ -351,7 +355,7 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
   "| Item | Detail |\n|---|---|\n| Report | This description has room on a wide page |\n")
 
 (romacs-agent-log-tables-tests--fit romacs-agent-log-tables-keeps-fitting-narrow-columns
-  "| A | B | C | D |\n|---|---|---|---|\n| a | b | c | d |\n")
+  "| A | B | C | D | E |\n|---|---|---|---|---|\n| a | b | c | d | e |\n")
 
 (romacs-agent-log-tables-tests--fit romacs-agent-log-tables-keeps-fitting-one-column
   "| Path |\n|---|\n| name-with-a-long-suffix |\n")

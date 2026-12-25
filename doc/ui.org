@@ -672,7 +672,8 @@ the words alone.
   pill or a chip.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
-  columns, and =romacs-ui-table-row= a row on it, filled or ruled.
+  columns, and =romacs-ui-table-row= a row on it, filled or ruled.  A
+  table on no card has =romacs-ui-ruled-row=, a hairline under a row.
 - =romacs-ui-row-box= is one row of a list, or a section's heading.
 
 A view asks for one of these and never writes a =romacs-block= itself: how
