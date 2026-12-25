@@ -116,6 +116,24 @@
       (org-entry-put (org-element-lineage node 'paragraph) "KEY" "value")
       (should (equal (org-entry-get 1 "KEY") "value")))))
 
+(ert-deftest perf-org-native-heading-at-point-reads-on-demand ()
+  "A heading's node finds what the entry gained after the node was read."
+  (let ((org-element-use-cache nil))
+    (dolist (native '(t nil))
+      (with-temp-buffer
+        (insert "* H\nabc\n")
+        (org-mode)
+        (let* ((org-romacs-native-engine native)
+               (node (org-element-at-point 1)))
+          (should (equal (list (org-element-property :robust-begin node)
+                               (org-element-property :robust-end node))
+                         '(7 9)))
+          (org-entry-put 1 "KEY" "value")
+          (goto-char 3)
+          (insert "New ")
+          (should (equal (org-element-property :raw-value node) "New H"))
+          (should (equal (org-element-property :KEY node) "value")))))))
+
 (ert-deftest perf-org-native-far-from-the-top ()
   "What stands far below the top of a long text knows how the text begins."
   (dolist (text (list (concat (make-string 5000 ?\n) "text\n")
