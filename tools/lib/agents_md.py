@@ -131,7 +131,7 @@ def test_target(root, package, test):
     manifest = tomllib.loads((crate / 'Cargo.toml').read_text())
     if any(target.get('name') == test for target in manifest.get('test', ())):
         return True
-    return manifest['package'].get('autotests', True) and (
+    return manifest.get('package', {}).get('autotests', True) and (
         (crate / 'tests' / f'{test}.rs').is_file() or (crate / 'tests' / test / 'main.rs').is_file())
 
 
