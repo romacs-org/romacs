@@ -28,7 +28,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   or `vc-git--bisect-run`.  All unset an inherited GIT_DIR and its like.
   Async backend calls return a stopper (`vc-change-cancel`); views drop
   stale results by generation.  Parallel queries meet in
-  `vc-git--change-join`.
+  `vc-git--change-join`, gits in a row run in `vc-git--steps`.
 - One write at a time: a view holds it (`vc-change-write`) until its
   refresh shows; operations hold one lock per repository (`vc-ops-core.el`).
 - After a restart a view has no change or root until it is shown (`lisp/session/romacs-desktop-view.el`).
