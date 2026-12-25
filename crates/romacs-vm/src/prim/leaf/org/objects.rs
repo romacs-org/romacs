@@ -127,10 +127,18 @@ impl Leaf<'_> {
             let prefix = &slice[..colon];
             for lt in &org_cfg.link_types {
                 let ltb = lt.as_bytes();
-                if ltb.is_empty() || !prefix.ends_with(ltb) {
+                if ltb.is_empty() || !ends_with_ignore_ascii_case(prefix, ltb) {
                     continue;
                 }
                 let lt_start = colon - ltb.len();
+                if !prefix.ends_with(ltb) {
+                    // Lisp takes a type in any case, for a link if a path follows.
+                    let blank = slice.get(colon + 1).is_none_or(u8::is_ascii_whitespace);
+                    if blank && !slice[..lt_start].ends_with(b"<") {
+                        continue;
+                    }
+                    return Ok(true);
+                }
                 if !paths.is_plain(slice, lt_start, colon + 1) {
                     return Ok(true);
                 }
@@ -517,6 +525,10 @@ fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
         ObjectKind::Link { .. } | ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => holder != syms.radio_target,
         _ => true,
     }
+}
+
+fn ends_with_ignore_ascii_case(text: &[u8], end: &[u8]) -> bool {
+    text.len().checked_sub(end.len()).is_some_and(|at| text[at..].eq_ignore_ascii_case(end))
 }
 
 /// Whether `text` holds two dollars, or a link and an escaped bracket.
