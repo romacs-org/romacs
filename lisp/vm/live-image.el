@@ -46,14 +46,20 @@ and writes it to memory from another thread.")
   "The generation of a live image a worker could not adopt
 \(`romacs--isolate-forget-world'): no worker starts from it again.")
 
+(defun romacs--live-image-held (generation)
+  "The features the last live image holds, whose GENERATION is given.
+They are noted once an image: those of the pass asked for last, as no
+pass is asked for while one runs."
+  (unless (eql generation (car romacs--live-image-features))
+    (setq romacs--live-image-features (cons generation romacs--live-image-asked-features)))
+  (cdr romacs--live-image-features))
+
 (defun romacs--live-image-last ()
   "The session's last live image, as `romacs--live-image-state' says it
 under :last: its :at, :generation and :pass; nil before the first.  Its
-features are noted in `romacs--live-image-features': those of the pass
-asked for last, as no pass is asked for while one runs."
+features are noted (`romacs--live-image-held')."
   (let ((last (plist-get (romacs--live-image-state) :last)))
-    (when (and last (not (eql (car romacs--live-image-features) (plist-get last :generation))))
-      (setq romacs--live-image-features (cons (plist-get last :generation) romacs--live-image-asked-features)))
+    (when last (romacs--live-image-held (plist-get last :generation)))
     last))
 
 (defun romacs--live-image-ask ()
@@ -73,12 +79,10 @@ last live image: the session booted from a world, an image was written
 \(`romacs--live-image-generation'), no worker refused it, and it holds
 every feature REQUIRE names.  Nil otherwise: the worker starts from the
 world.  Every spawn asks, so it reads no file and makes no list but once
-an image, its features noted (`romacs--live-image-features')."
+an image (`romacs--live-image-held')."
   (let ((generation (and (eq isolate-boot 'world) isolate-world (romacs--live-image-generation))))
     (when (and generation (not (eql generation romacs--live-image-refused)))
-      (unless (eql generation (car romacs--live-image-features))
-        (setq romacs--live-image-features (cons generation romacs--live-image-asked-features)))
-      (let ((held (cdr romacs--live-image-features)))
+      (let ((held (romacs--live-image-held generation)))
         (catch 'lacks
           (dolist (feature require t)
             (unless (memq feature held) (throw 'lacks nil))))))))
