@@ -211,9 +211,17 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 
 Frame-level chrome sits outside the 7+1 table: pane gaps, rounded corners,
 focus edge, and inactive dimming (=lisp/ui/romacs-chrome.el=), each pane's
-header (=lisp/ui/romacs-pane-header.el=), and top-right message toasts
-(=romacs-layer-toast=).  A pane under a focused layer of its own, as a chat under
-its composer, is lit as the selected one is.
+header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
+(=romacs-layer-toast=), and the tip by the pointer.  The tip
+(=lisp/ui/romacs-tip.el=) shows the =help-echo= of what the pointer is over
+(=lisp/ui/romacs-hover.el=) after =tooltip-delay=.  It takes no focus and no
+click: what is under it does.  Give text that can be clicked a =help-echo=; a
+function there is called only when the pointer comes to its stretch.  It may
+wait but not ask (=inhibit-interaction=), and what it returns after a command
+ran or its text or window changed is not shown.  A help that fails to show is
+told once in =*Messages*= and tried again when the text or the handler changes.
+A pane under a focused layer of its own, as a chat under its composer, is lit as
+the selected one is.
 
 ** Unified pane headers (=romacs-pane-header=)
 

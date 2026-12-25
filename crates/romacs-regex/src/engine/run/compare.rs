@@ -73,6 +73,8 @@ impl Machine<'_> {
         let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return Ok((false, d)) };
         let next = d + captured.len();
         if next > self.subject.stop { return Ok((false, self.subject.stop.max(d))); }
+        // Letters of other lengths: these bytes end inside a character.
+        if self.reader.multibyte && text.get(next).is_some_and(|b| b & 0xC0 == 0x80) { return Ok((false, d)); }
         let window = &text[d..next];
         let mut same = true;
         for (a, b) in captured.chunks(STRETCH).zip(window.chunks(STRETCH)) {

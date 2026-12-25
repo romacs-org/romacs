@@ -296,11 +296,11 @@ impl Vm {
     }
 
     /// keyboard.c `handle_user_signal` for a signal that arrived since the
-    /// last look, from a busy evaluator's safepoint, a read's wait or a
-    /// host's idle loop: one whose event `debug-on-event` names is taken
-    /// and quits into the debugger ([`Self::debug_event`]); any other stays
-    /// an input event for the next read. Whether one was taken.
-    pub fn take_debug_event(&mut self) -> bool {
+    /// last look, from a busy evaluator's safepoint or a read's wait: one
+    /// whose event `debug-on-event` names is taken and quits into the
+    /// debugger ([`Self::debug_event`]); any other stays an input event for
+    /// the next read. Whether one was taken.
+    pub(crate) fn take_debug_event(&mut self) -> bool {
         // A second mutator leaves the process's signals to its own one.
         if !self.mutator.process_signals { return false; }
         crate::host::clear_user_signal_arrival();
@@ -309,6 +309,24 @@ impl Vm {
             self.debug_event();
         }
         taken
+    }
+
+    /// Whether a user signal `debug-on-event` names waits, for a host's own
+    /// loop, which then runs it ([`Self::run_debug_event`]) before any other
+    /// Lisp: an engine takes it as it is entered, outside what its form catches.
+    pub fn debug_event_waiting(&self) -> bool {
+        crate::host::user_signal_waiting(self.debug_event_mask())
+    }
+
+    /// Enter the debugger for the user signal that waits, if one does, as
+    /// `read_char`'s wait would, where a throw to `top-level` is caught.
+    ///
+    /// # Errors
+    /// Any signal but its quit, which is the next key (`Vm::eval_as_wait`).
+    pub fn run_debug_event(&mut self) -> crate::Result<()> {
+        crate::host::clear_user_signal_arrival();
+        if !crate::host::take_user_signals(self.debug_event_mask()) { return Ok(()); }
+        self.eval_as_wait("(romacs--host-turn 'romacs--debug-event)").map(drop)
     }
 
     /// The user signals `debug-on-event` names, as a mask of

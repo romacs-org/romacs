@@ -236,6 +236,9 @@ known! {
     // The host's command (prims/keyboard.rs `host_command`).
     RomacsCommandLoopStep = "romacs--command-loop-step",
     RomacsCommandLoopPrologue = "romacs--command-loop-prologue",
+    // What a host runs outside a command, and its idle round.
+    RomacsHostTurn = "romacs--host-turn",
+    RomacsIdleRound = "romacs--idle-round",
     // The step's own parts, each its own activation (command_loop/step.rs).
     RomacsCommandLoopRead = "romacs--command-loop-read",
     RomacsCommandTurn = "romacs--command-turn",
