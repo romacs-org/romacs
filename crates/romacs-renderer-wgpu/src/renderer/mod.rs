@@ -59,6 +59,7 @@ mod stats;
 mod svg_mask;
 mod tree_connector;
 mod ui_overlays;
+mod wordmark;
 pub(crate) use resources::*;
 pub use stats::*;
 
@@ -187,7 +188,7 @@ impl WgpuRenderer {
             draw_parameters: draw::DrawParameterCache::new(bind_group_layout),
             submissions: frame_submission::FrameSubmissions::default(),
             films: films::FramePlay::default(),
-            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default() },
+            caches: RenderCaches { image: image_cache, surface: shader_surface_cache, mark_masks: std::collections::VecDeque::default(), word_masks: std::collections::VecDeque::default() },
             root_gpu_timer,
             pane_quads: 0,
             arenas: VertexArenas::new(),

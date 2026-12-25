@@ -3,7 +3,8 @@
 //! tints, the glitch drawing that splits and shifts it, and the pass that
 //! draws it over a target.  The busy mark (`busy_logo.rs`) and the text
 //! animations' mark (motion.rs) both draw through here: one mask cache, one
-//! pipeline.
+//! pipeline.  The landing's wordmark (wordmark.rs) keeps masks of its own and
+//! draws through the same pass.
 
 use romacs_display_protocol::px;
 use super::WgpuRenderer;
@@ -139,16 +140,7 @@ impl WgpuRenderer {
             masks.push_front(mask);
             return Some(binding);
         }
-        let colors = ImageColorContext::default().with_background_policy(ImageBackgroundPolicy::Transparent);
-        let pixels = romacs_imaging::svg::decode(
-            outline()?.svg(size).as_bytes(),
-            romacs_display_protocol::ImageSizeSpec::default(),
-            romacs_display_protocol::ImageRotation::None,
-            romacs_display_protocol::ImageRealization::default(),
-            colors,
-            crate::svg::SvgResourceContext::Isolated,
-        )?;
-        let binding = self.upload_mark_mask(size, &pixels.rgba);
+        let binding = self.rasterize_mask(size, &outline()?.svg(size))?;
         let masks = &mut self.caches.mark_masks;
         if masks.len() == MASK_SLOTS {
             masks.pop_back();
@@ -157,7 +149,20 @@ impl WgpuRenderer {
         Some(binding)
     }
 
-    fn upload_mark_mask(&self, (width, height): (u32, u32), pixels: &[u8]) -> wgpu::BindGroup {
+    /// SVG, SIZE device pixels in extent, rasterized into a mask to sample.
+    pub(super) fn rasterize_mask(&self, size: (u32, u32), svg: &str) -> Option<wgpu::BindGroup> {
+        let pixels = romacs_imaging::svg::decode(
+            svg.as_bytes(),
+            romacs_display_protocol::ImageSizeSpec::default(),
+            romacs_display_protocol::ImageRotation::None,
+            romacs_display_protocol::ImageRealization::default(),
+            ImageColorContext::default().with_background_policy(ImageBackgroundPolicy::Transparent),
+            crate::svg::SvgResourceContext::Isolated,
+        )?;
+        Some(self.upload_mask(size, &pixels.rgba))
+    }
+
+    fn upload_mask(&self, (width, height): (u32, u32), pixels: &[u8]) -> wgpu::BindGroup {
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Mark mask"),
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

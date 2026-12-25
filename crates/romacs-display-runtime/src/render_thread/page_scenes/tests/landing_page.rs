@@ -29,11 +29,19 @@ pub(super) fn device(software: bool) -> Option<Device> {
     let adapter = if software { test_gpu::software_adapter() } else { test_gpu::adapter() };
     let made = adapter.map(|adapter| {
         eprintln!("landing GPU adapter: {}", adapter.get_info().name);
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("landing"), ..Default::default() }))
-            .expect("landing device")
+        open(adapter)
     });
     devices.push((software, made.clone()));
     made
+}
+
+fn open(adapter: &wgpu::Adapter) -> Device {
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("landing"), ..Default::default() }))
+        .expect("landing device")
+}
+
+fn renderer((device, queue): &Device, scale: f32) -> WgpuRenderer {
+    WgpuRenderer::with_device(Arc::new(device.clone()), Arc::new(queue.clone()), FORMAT, scale)
 }
 
 /// What a page looks like: the landing's cells, the page behind it and its
@@ -76,7 +84,7 @@ impl Page {
         let kind = TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: look.colours };
         let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None,
                                         fps: 25, moving: true, still: false, kind };
-        let renderer = WgpuRenderer::with_device(Arc::new(device.0.clone()), Arc::new(device.1.clone()), FORMAT, look.scale);
+        let renderer = renderer(&device, look.scale);
         let mut page = Self { atlas: WgpuGlyphAtlas::new(&device.0), scene: PageScene::new(), device, renderer, frame, animation, scale: look.scale };
         // Its motion begins with the first frame.
         page.draw(0.0);
@@ -90,14 +98,23 @@ impl Page {
         page
     }
 
+    /// Go on with another software device and all its renderer holds, as
+    /// the render thread does when it loses its own.
+    pub fn lose_device(&mut self) {
+        self.device = open(test_gpu::software_adapter().expect("the adapter it had"));
+        self.renderer = renderer(&self.device, self.scale);
+        self.atlas = WgpuGlyphAtlas::new(&self.device.0);
+    }
+
     /// The page MOVED seconds into the motion.
     pub fn draw(&mut self, moved: f64) -> Picture {
         self.scene.prepare(&self.frame, &self.animation, moved, None, self.scale, &mut self.renderer);
         self.renderer.process_shader_surfaces();
-        self.scene.draw(&mut self.renderer, &mut self.atlas);
         let at = block(&self.frame, &self.animation).expect("a block");
         let mut frame = self.frame.clone();
-        frame.rows.push(self.scene.glyph(&at).expect("the landing draws as a scene"));
+        let scene = self.scene.picture(&frame, &self.animation, moved, &at).expect("the landing draws as a scene");
+        frame.rows.push(scene.mark);
+        frame.motion_overlays.push(scene.word);
         self.render(&frame)
     }
 
@@ -109,7 +126,7 @@ impl Page {
     /// Where the landing draws in the page, in device pixels.
     pub fn placed(&self) -> kurbo::Rect {
         let at = block(&self.frame, &self.animation).expect("a block");
-        (self.scene.shown.expect("a placement") + at.origin.to_vec2()).scale_from_origin(f64::from(self.scale))
+        (self.scene.shown.expect("a placement").placement + at.origin.to_vec2()).scale_from_origin(f64::from(self.scale))
     }
 
     fn render(&mut self, frame: &FrameGlyphBuffer) -> Picture {
@@ -195,9 +212,12 @@ impl Picture {
     }
 }
 
+/// A theme's name, page, light and word.
+type Theme = (&'static str, [u8; 3], [u8; 3], [u8; 3]);
+
 /// Gruvbox dark and Omarchy's Lupine, as those themes set the page, the
 /// mark's light and the word.
-const THEMES: [(&str, [u8; 3], [u8; 3], [u8; 3]); 2] = [
+const THEMES: [Theme; 2] = [
     ("dark", [0x28, 0x28, 0x28], [0xfa, 0xbd, 0x2f], [0xfb, 0xf1, 0xc7]),
     ("light", [0xfa, 0xfa, 0xfa], [0x32, 0x64, 0xeb], [0x00, 0x00, 0x00]),
 ];
