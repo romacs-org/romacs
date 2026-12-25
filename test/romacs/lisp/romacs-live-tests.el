@@ -209,6 +209,17 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (eq (lookup-key rlt-uk-map "b") #'forward-char))
       (should (equal (plist-get row :user) (list [?u]))))))
 
+(ert-deftest romacs-live-a-worker-that-refused-the-world-is-asked-again ()
+  ;; The refusal makes the session forget the world: the next has its source.
+  (let ((asked 0) (noninteractive nil) (answers nil))
+    (cl-letf (((symbol-function 'isolate-main-p) #'always)
+              ((symbol-function 'isolate-spawn) (lambda (&rest _) (cl-incf asked)))
+              ((symbol-function 'isolate-on-done) (lambda (future function) (funcall function future)))
+              ((symbol-function 'isolate-await)
+               (lambda (future &rest _) (if (= future 1) (signal 'isolate-world-unavailable '("stale" nil)) '((map ([?a] . ignore)))))))
+      (romacs-live--worker-keymap-defaults nil "lib" '(map) (lambda (defaults) (push defaults answers))))
+    (should (equal answers '(((map ([?a] . ignore))))))))
+
 ;; A quit while they are unbound: the first is unbound, the second is not.
 (ert-deftest romacs-live-a-quit-before-the-load-leaves-every-keymap-bound ()
   (romacs-live-tests--with fx
