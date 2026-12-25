@@ -127,6 +127,14 @@ per-key lexer lifecycle ranged from 2.46% fewer to 0.37% more. Both rig
 gates passed. The whole-tail reader also used fewer whole-parse
 instructions on every per-key row in both profiles.
 
+- `treesit: Say when a parser balances its tree` (`include/tree_sitter/api.h`,
+  `src/parser.c`, the binding's `ParseState::balancing`). The parse state a
+  progress callback reads says whether the text is read to its end and the
+  parser only balances its finished tree. Balancing stands at one byte for as
+  long as the tree is large, as an error recovery that never ends does, and
+  Romacs gives up the second and not the first
+  (`crates/romacs-vm/src/treesit/bound.rs`). One store for each parse.
+
 ## Checking it
 
 `tools/treesit-fuzz` builds this runtime and the published one with the

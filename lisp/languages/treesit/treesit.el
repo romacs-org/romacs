@@ -1366,9 +1366,15 @@ region."
         (dolist (host-parser host-parsers)
           (setq next-round-of-host-parsers
                 (append next-round-of-host-parsers
-                        (treesit--update-range-1
-                         beg end host-parser
-                         treesit-range-settings embed-level))))
+                        ;; An embedded parser with no tree has no ranges to
+                        ;; give; the primary's error is the caller's.
+                        (condition-case err
+                            (treesit--update-range-1
+                             beg end host-parser
+                             treesit-range-settings embed-level)
+                          (treesit-parse-error
+                           (when (eq host-parser treesit-primary-parser)
+                             (signal (car err) (cdr err))))))))
         (setq host-parsers next-round-of-host-parsers)))
     (treesit--cleanup-local-range-overlays modified-tick beg end)))
 
@@ -2307,6 +2313,13 @@ parser."
         (treesit-parse-error nil)))
 
     (setq treesit--pre-redisplay-tick (buffer-chars-modified-tick))))
+
+(defun treesit--font-lock-need-tree ()
+  "Signal, before Font Lock takes any face, that the text has no tree.
+In `font-lock-extend-region-functions', it extends nothing."
+  (when treesit-primary-parser
+    (treesit-parser-root-node treesit-primary-parser))
+  nil)
 
 (defun treesit--pre-syntax-ppss (start end)
   "Force reparse and consequently run all notifiers.
@@ -4898,6 +4911,10 @@ before calling this function."
                 '( nil nil nil nil
                    (font-lock-fontify-syntactically-function
                     . treesit-font-lock-fontify-region)))
+    (setq-local font-lock-extend-region-functions
+                (cons #'treesit--font-lock-need-tree
+                      (remq #'treesit--font-lock-need-tree
+                            font-lock-extend-region-functions)))
     (treesit-font-lock-recompute-features)
     (add-hook 'pre-redisplay-functions #'treesit--pre-redisplay 0 t))
   ;; Syntax
@@ -5057,6 +5074,11 @@ in `treesit-parser-list'."
           (message "%s" treesit--inspect-name)
         (message "No node at point")))))
 
+(defun treesit--inspect-post-command ()
+  "Show the node at point in the mode line, nothing when there is no tree."
+  (condition-case nil (treesit-inspect-node-at-point)
+    (treesit-parse-error (setq treesit--inspect-name nil))))
+
 (define-minor-mode treesit-inspect-mode
   "Minor mode that displays in the mode-line the node which starts at point.
 
@@ -5079,11 +5101,11 @@ parser in `treesit-parser-list'."
   (if treesit-inspect-mode
       (progn
         (add-hook 'post-command-hook
-                  #'treesit-inspect-node-at-point 0 t)
+                  #'treesit--inspect-post-command 0 t)
         (add-to-list 'mode-line-misc-info
                      '(:eval treesit--inspect-name)))
     (remove-hook 'post-command-hook
-                 #'treesit-inspect-node-at-point t)
+                 #'treesit--inspect-post-command t)
     (setq mode-line-misc-info
           (remove '(:eval treesit--inspect-name)
                   mode-line-misc-info))))
@@ -5240,14 +5262,17 @@ in the region."
   "Update the syntax tree buffer."
   (condition-case nil
       (treesit--explorer-refresh-1)
-    (treesit-parser-deleted
-     (when treesit--explorer-buffer
-       (with-current-buffer treesit--explorer-buffer
-         (let ((inhibit-read-only t))
-           (goto-char (point-min))
-           (unless (looking-at "Parser is deleted")
-             (insert (propertize "Parser is deleted\n"
-                                 'face 'error)))))))))
+    (treesit-parser-deleted (treesit--explorer-note "Parser is deleted"))
+    (treesit-parse-error (treesit--explorer-note "The text has no tree"))))
+
+(defun treesit--explorer-note (text)
+  "Put TEXT, why there is no tree, on top of the syntax tree buffer."
+  (when treesit--explorer-buffer
+    (with-current-buffer treesit--explorer-buffer
+      (let ((inhibit-read-only t))
+        (goto-char (point-min))
+        (unless (looking-at (regexp-quote text))
+          (insert (propertize (concat text "\n") 'face 'error)))))))
 
 (defun treesit--explorer-post-command (&rest _)
   "Post-command function that runs in the source buffer."

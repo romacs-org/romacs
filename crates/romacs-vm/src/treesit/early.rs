@@ -51,11 +51,10 @@ pub(crate) struct Early {
     pub language: native::Language,
     pub visible: (i64, i64),
     /// The text's changes since the copy; None past `EARLY_CHANGES_LIMIT`.
+    /// The thread parses for as long as what stands with them is held.
     // CELL(Plain)
-    changes: RefCell<Option<Vec<Change>>>,
+    changes: RefCell<Option<(std::sync::Arc<()>, Vec<Change>)>>,
     result: ahead::Receipt<Result<native::Loose, bound::Refused>>,
-    /// The thread parses for as long as this is held.
-    _wanted: std::sync::Arc<()>,
 }
 impl Early {
     /// The parse of TEXT's VISIBLE region (1-based bytes) in SLOT, calling
@@ -79,7 +78,7 @@ impl Early {
             note_early_landed();
             if let Some(wake) = wake { wake(); }
         }).ok()?;
-        Some(Self { language, visible, changes: RefCell::new(Some(Vec::new())), result: ahead::Receipt::Waiting { receiver }, _wanted: wanted })
+        Some(Self { language, visible, changes: RefCell::new(Some((wanted, Vec::new()))), result: ahead::Receipt::Waiting { receiver } })
     }
     /// Whether the thread has sent its result.
     pub(crate) fn ready(&mut self) -> bool {
@@ -104,7 +103,7 @@ impl Early {
     /// The refusal of the text, unchanged since the copy, when that is what
     /// the thread sent.
     pub(crate) fn refused(&self) -> Option<bound::Refused> {
-        let unchanged = self.changes.borrow().as_ref().is_some_and(Vec::is_empty);
+        let unchanged = self.changes.borrow().as_ref().is_some_and(|(_, list)| list.is_empty());
         match self.result {
             ahead::Receipt::Ready(Some(Err(refused))) if unchanged => Some(refused),
             _ => None,
@@ -112,7 +111,7 @@ impl Early {
     }
     pub(super) fn record(&self, change: Change) {
         let mut changes = self.changes.borrow_mut();
-        if let Some(list) = changes.as_mut() {
+        if let Some((_, list)) = changes.as_mut() {
             list.push(change);
             if list.len() > EARLY_CHANGES_LIMIT {
                 *changes = None;
@@ -123,7 +122,7 @@ impl Early {
     /// text's changes since the copy, with the region those left and whether
     /// there were any.
     pub(crate) fn finish(self, text: &TextBody) -> Option<Finished> {
-        let changes = self.changes.into_inner()?;
+        let (_wanted, changes) = self.changes.into_inner()?;
         let tree = match self.result {
             ahead::Receipt::Ready(tree) => tree,
             ahead::Receipt::Waiting { receiver } => receiver.recv().ok()?,

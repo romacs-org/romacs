@@ -179,12 +179,12 @@ impl Ahead {
     fn landed(visible: (i64, i64), tree: native::Tree) -> Self {
         Self { visible, changes: Vec::new(), result: Receipt::Ready(Some(Ok(tree))), wanted: Arc::new(()) }
     }
-    /// The refusal of the text as it stands in VISIBLE, when that is what
-    /// landed.
-    pub(crate) fn refused(&mut self, visible: (i64, i64)) -> Option<Refused> {
-        let current = self.visible == visible && self.current();
+    /// The refusal of the text as it stands, when that is what landed, and
+    /// the region it is for.
+    pub(crate) fn refused(&mut self) -> Option<((i64, i64), Refused)> {
+        let current = self.current();
         match self.result {
-            Receipt::Ready(Some(Err(refused))) if current => Some(refused),
+            Receipt::Ready(Some(Err(refused))) if current => Some((self.visible, refused)),
             _ => None,
         }
     }
@@ -277,9 +277,26 @@ impl Vm {
             .and_then(|text| text.treesit.early.as_mut())
             .is_some_and(super::Early::pending))
     }
-    /// Whether a parser of BUFFER's text was refused a tree of it as it stands.
+    /// Whether BUFFER's primary parser was refused a tree of the text it
+    /// sees: another one's refusal leaves BUFFER its faces.
     pub(crate) fn treesit_refused(&mut self, buffer: Value) -> crate::Result<bool> {
-        Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| core.borrow_mut().refusal().is_some()))
+        if self.treesit_text_of(buffer)?.is_none_or(|text| text.treesit.parsers.is_empty()) {
+            return Ok(false);
+        }
+        let slot = self.slot("treesit-primary-parser");
+        let primary = self.value_in_buffer_or_nil(slot, buffer)?;
+        self.treesit_parser_refused(primary)
+    }
+    /// Whether PARSER was refused a tree of its buffer's accessible text now,
+    /// or of all of it, which Font Lock widens to.
+    fn treesit_parser_refused(&mut self, parser: Value) -> crate::Result<bool> {
+        let Some(data::Object::Treesit(object)) = self.object_if(parser) else { return Ok(false) };
+        let super::Object::Parser(p) = &**object else { return Ok(false) };
+        let (core, own) = (p.core.clone(), p.buffer);
+        let Some(region) = self.treesit_view(own)? else { return Ok(false) };
+        let whole = self.treesit_text_of(own)?.map_or(region, |text| (1, i64::try_from(text.len_bytes()).unwrap_or(i64::MAX).saturating_add(1)));
+        let mut c = core.borrow_mut();
+        Ok(c.refusal(region).or_else(|| c.refusal(whole)).is_some())
     }
     /// Whether a parser of BUFFER's text has a tree.
     pub(crate) fn treesit_has_tree(&mut self, buffer: Value) -> crate::Result<bool> {
@@ -316,7 +333,7 @@ impl Vm {
         let mut started = (cores.len() > 1).then(Vec::new);
         for (parser, core) in cores.iter().cloned() {
             // The text it sees has no tree, until an edit.
-            if core.borrow_mut().refusal().is_some() {
+            if self.treesit_parser_refused(parser)? {
                 core.borrow_mut().waiting_slot = false;
                 continue;
             }

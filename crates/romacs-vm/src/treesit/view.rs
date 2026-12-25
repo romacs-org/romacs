@@ -14,6 +14,7 @@
 //! faces a view tree gave stand only until then: what the view could not
 //! see (a form starting above its range) is corrected by the whole parse.
 
+use super::bound::Halt;
 use super::{Core, Reader, native};
 use crate::text::FrozenText;
 use crate::{Value, Vm, data};
@@ -67,10 +68,12 @@ pub(crate) fn bounds(text: &FrozenText, visible: (usize, usize), (start, end): (
 
 /// A tree of the view of bytes SHOWN of TEXT in LANGUAGE, REGION its
 /// accessible bytes (0-based); wider at an edge of the view that cuts a
-/// form the window shows.
-fn parse(text: &FrozenText, language: &native::Language, region: (usize, usize), shown: (usize, usize)) -> Option<native::Tree> {
+/// form the window shows. An error when the parse was given up: wider would
+/// be too, and the frame does without.
+fn parse(text: &FrozenText, language: &native::Language, region: (usize, usize), shown: (usize, usize)) -> Result<Option<native::Tree>, Halt> {
     let offset = |at: usize| u32::try_from(at.checked_sub(region.0)?).ok();
-    let window = (offset(shown.0)?, offset(shown.1)?);
+    let (Some(start), Some(end)) = (offset(shown.0), offset(shown.1)) else { return Ok(None) };
+    let window = (start, end);
     let reader = Reader { text: Some(text), visible: region };
     let mut margins = (BEFORE, AFTER);
     let mut attempt = 0;
@@ -78,16 +81,15 @@ fn parse(text: &FrozenText, language: &native::Language, region: (usize, usize),
         let (from, to) = bounds(text, region, shown, margins);
         let mut scratch = native::Parser::new();
         scratch.set_language(language);
-        let ranges = [(offset(from)?, offset(to)?)];
-        if (from, to) != region && !scratch.set_included_ranges(&ranges) {
-            return None;
+        let (Some(first), Some(last)) = (offset(from), offset(to)) else { return Ok(None) };
+        if (from, to) != region && !scratch.set_included_ranges(&[(first, last)]) {
+            return Ok(None);
         }
-        // Refused, wider would be too: the frame does without.
-        let mut tree = scratch.parse_in_view(&reader).ok()??;
+        let Some(mut tree) = scratch.parse_in_view(&reader)? else { return Ok(None) };
         let (start, end) = cut(&mut tree, window);
         let (start, end) = (start && from > region.0, end && to < region.1);
         if attempt == RETRIES || !(start || end) {
-            return Some(tree);
+            return Ok(Some(tree));
         }
         attempt += 1;
         if start { margins.0 *= GROWTH; }
@@ -135,9 +137,13 @@ impl Vm {
         if text.treesit.parsers.iter().any(|(_, core)| core.borrow().tree.is_some()) {
             return Ok(None);
         }
+        let viewless = &text.treesit.viewless;
+        if viewless.borrow().iter().any(|rows| start < rows.1 && end > rows.0) {
+            return Ok(None);
+        }
         let parsers = text.treesit.parsers.clone();
         let frozen = text.frozen();
-        let mut lent = Vec::new();
+        let (mut lent, mut given_up) = (Vec::new(), false);
         for (parser, core) in parsers {
             let Some(data::Object::Treesit(object)) = self.object_if(parser) else { continue };
             let super::Object::Parser(p) = &**object else { continue };
@@ -150,7 +156,14 @@ impl Vm {
             }
             let region = super::input::offsets(visible);
             let shown = (start.max(region.0), end.min(region.1));
-            let Some(tree) = parse(&frozen, &language, region, shown) else { continue };
+            let tree = match parse(&frozen, &language, region, shown) {
+                Ok(Some(tree)) => tree,
+                Ok(None) => continue,
+                Err(_) => {
+                    given_up = true;
+                    continue;
+                }
+            };
             {
                 let mut c = core.borrow_mut();
                 c.tree = Some(tree);
@@ -158,11 +171,12 @@ impl Vm {
             }
             lent.push(core);
         }
+        if let Some(text) = self.treesit_text_of(buffer)? {
+            if given_up { text.treesit.viewless.borrow_mut().push((start, end)); }
+            text.treesit.viewed |= !lent.is_empty();
+        }
         if lent.is_empty() {
             return Ok(None);
-        }
-        if let Some(text) = self.treesit_text_of(buffer)? {
-            text.treesit.viewed = true;
         }
         Ok(Some(View { cores: lent }))
     }

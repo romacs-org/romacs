@@ -257,6 +257,8 @@ It creates the Imenu index for the buffer, if necessary."
                 (save-excursion (funcall imenu-create-index-function))))
     (imenu-unavailable
      (which-func--disable))
+    ;; The text has no tree until it changes: no index yet.
+    (treesit-parse-error nil)
     (error
      (message "which-func-ff-hook error: %S" err)
      (which-func--disable))))

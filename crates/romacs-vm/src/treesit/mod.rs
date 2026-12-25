@@ -69,9 +69,9 @@ pub(crate) const EMPTY_LINECOL: Linecol = Linecol { line: 0, col: 0, bytepos: 0 
 pub(crate) struct Core {
     pub tree: Option<Tree>,
     pub need_reparse: bool,
-    /// The text as it stands has no tree: nothing parses it again until it,
-    /// the region or the ranges the parser sees change.
-    pub refused: Option<bound::Refused>,
+    /// The text as it stands has no tree of this region (as `visible`):
+    /// nothing parses that again until it or the parser's ranges change.
+    pub refused: Option<((i64, i64), bound::Refused)>,
     /// `visible_beg/end`: the text the tree sees, 1-based bytes.
     pub visible: (i64, i64),
     /// `visi_beg/end_linecol`; None unless the parser tracks linecols.
@@ -108,6 +108,10 @@ pub(crate) struct Registry {
     /// Whether a view tree fontified some of the text (`view`), whose
     /// marks go when the whole tree lands.
     pub viewed: bool,
+    /// The rows (0-based bytes) of the text as it stands whose view parse
+    /// was given up: no frame tries them again.
+    // CELL(Plain)
+    pub viewless: RefCell<Vec<(usize, usize)>>,
 }
 /// A copy of a text (a snapshot or a cloned buffer) has no parsers.
 impl Clone for Registry {
@@ -151,6 +155,7 @@ impl Registry {
     }
     /// `treesit_record_change_1` for every parser of TEXT, edited already.
     pub(crate) fn record(&self, change: Change, text: &TextBody) {
+        self.viewless.borrow_mut().clear();
         for (_, core) in &self.parsers {
             core.borrow_mut().record(change, text);
         }
@@ -181,15 +186,16 @@ impl Core {
     }
     /// Whether a parse is due and may have a tree.
     pub(crate) fn due(&self) -> bool {
-        self.need_reparse && self.refused.is_none()
+        self.need_reparse && self.refused.is_none_or(|(region, _)| region != self.visible)
     }
-    /// The refusal of the text as it stands, one its thread landed included.
-    pub(crate) fn refusal(&mut self) -> Option<bound::Refused> {
-        if let Some(refused) = self.ahead.as_mut().and_then(|ahead| ahead.refused(self.visible)) {
+    /// The refusal of REGION of the text as it stands, one its thread
+    /// landed included.
+    pub(crate) fn refusal(&mut self, region: (i64, i64)) -> Option<bound::Refused> {
+        if let Some(refused) = self.ahead.as_mut().and_then(ahead::Ahead::refused) {
             self.ahead = None;
             self.refused = Some(refused);
         }
-        self.refused
+        self.refused.filter(|(of, _)| *of == region).map(|(_, refused)| refused)
     }
     /// Catch up a worker's tree with the edits since it took its snapshot.
     fn replay(visible: (i64, i64), tree: Tree, changes: &[Change], text: &TextBody) -> Option<Finished> {
@@ -235,9 +241,6 @@ impl Core {
     /// accessible region BEGV..ZV (1-based bytes), the parse forced when it
     /// moved. LINECOLS are the buffer's for BEGV and ZV, when tracking.
     pub(crate) fn sync_visible(&mut self, begv: i64, zv: i64, linecols: Option<(Linecol, Linecol)>) {
-        if self.visible != (begv, zv) {
-            self.refused = None;
-        }
         let Some(tree) = &mut self.tree else {
             self.visible = (begv, zv);
             return;

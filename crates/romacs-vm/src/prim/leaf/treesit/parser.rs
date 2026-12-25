@@ -78,7 +78,10 @@ impl Leaf<'_> {
         if let Ok(registry) = self.ts_registry_mut(base) {
             registry.parsers.retain(|(p, _)| *p != parser);
         }
-        self.ts_parser_mut(parser).deleted = true;
+        let p = self.ts_parser_mut(parser);
+        p.deleted = true;
+        // No one takes the tree of its thread, which stops.
+        p.core.borrow_mut().ahead = None;
         Ok(Value::NIL)
     }
 

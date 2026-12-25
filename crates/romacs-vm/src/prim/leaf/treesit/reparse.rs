@@ -200,7 +200,7 @@ impl Leaf<'_> {
         self.ts_sync_visible(parser)?;
         let core = self.ts_parser(parser)?.core.clone();
         if !core.borrow().need_reparse { return Ok(None); }
-        let refused = core.borrow().refused;
+        let refused = { let mut c = core.borrow_mut(); let region = c.visible; c.refusal(region) };
         if let Some(refused) = refused { return Err(self.ts_refused(parser, refused)); }
         self.ts_parser_mut(parser).within_reparse = true;
         let parsed = self.ts_reparse_within(parser, buffer, &core);
@@ -243,7 +243,7 @@ impl Leaf<'_> {
     /// buffer's early parse, landed: parsing it here ends the same way.
     fn ts_landed_refusal(&mut self, parser: Value, buffer: Value, core: &Rc<RefCell<ts::Core>>) -> R<Option<ts::bound::Refused>> {
         if !self.lifecycle_live_p(buffer) { return Ok(None); }
-        let (refused, first, visible) = { let mut c = core.borrow_mut(); (c.refusal(), c.tree.is_none(), c.visible) };
+        let (refused, first, visible) = { let mut c = core.borrow_mut(); let region = c.visible; (c.refusal(region), c.tree.is_none(), region) };
         if refused.is_some() || !first { return Ok(refused); }
         let base = self.ts_base(buffer);
         let Some(early) = self.ts_registry(base)?.early.as_ref().filter(|early| early.visible == visible) else { return Ok(None) };
@@ -253,7 +253,7 @@ impl Leaf<'_> {
             early.refused().filter(|_| whole && native.language().as_ref() == Some(&early.language))
         };
         if refused.is_some() {
-            core.borrow_mut().refused = refused;
+            core.borrow_mut().refused = refused.map(|refused| (visible, refused));
             self.ts_registry_mut(base)?.early = None;
         }
         Ok(refused)
@@ -306,7 +306,7 @@ impl Leaf<'_> {
             match end {
                 Ok(tree) => return Ok(tree),
                 Err(ts::bound::Halt::Refused(refused)) => {
-                    self.ts_parser(parser)?.core.borrow_mut().refused = Some(refused);
+                    self.ts_parser(parser)?.core.borrow_mut().refused = Some((visible, refused));
                     return Err(self.ts_refused(parser, refused));
                 }
                 Err(ts::bound::Halt::Stopped) => {}

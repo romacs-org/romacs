@@ -3,35 +3,40 @@
 //! A grammar's error recovery can stand at one byte for ever: it inserts a
 //! missing token, the scanner answers with an empty one, and the parser is
 //! back where it was, its stack a little higher. The work of such a parse
-//! is counted, not its time, so a text ends the same way on every machine:
-//! in the runtime's progress checks, one each hundred of its operations,
-//! and in the text its scanner reads over, as one token can look as far as
-//! the end.
+//! is counted, not its time: in the runtime's progress checks, one each
+//! hundred of its operations, which are the same for a text on every
+//! machine, and in the text its scanner reads over, as one token can look
+//! as far as the end. That and the memory it takes depend a little on how
+//! the text is stored and on the allocator.
 //!
 //! A parser that has read all it needs balances its tree, which moves it no
-//! further either, for as long as the tree is large. Balancing reads
-//! nothing, and a parser that goes on parsing reads its text again, so one
-//! that stands still is stopped once and resumed, and what it does then
-//! tells which it is.
+//! further either, for as long as the tree is large. The runtime says when
+//! it does (`ParseState::balancing`), and only the other limits hold then.
 //!
 //! The limits are for the parser's own loop. A grammar's external scanner
 //! that never returns is out of their reach.
 
 use std::cell::Cell;
 
-/// The checks a parse may stand at one byte. The most an honest text took
-/// was 50, over 88,000 parses of files in sixteen languages as they are and
-/// as they are typed into.
+/// The checks a parse may stand at one byte: these, and one for each
+/// `STANDING_TEXT` bytes of text. The most an honest text took was 75, over
+/// 157,000 parses of files in sixteen languages as they are, cut and typed
+/// into. A chain nested to the right, as `else if` is, takes 29 for each
+/// thousand of its links at its end, a link being ten bytes at least.
 const STANDING: u32 = 500;
-/// The same for the rows a frame waits for, on the evaluator.
-const STANDING_IN_VIEW: u32 = 50;
+const STANDING_TEXT: usize = 100;
+/// The checks for the rows a frame waits for, on the evaluator.
+const STANDING_IN_VIEW: u32 = 150;
 /// The bytes a parse may read over at one byte: these, and its text this
 /// many times. The most an honest text took was its text once and a half.
 const READ_STANDING: usize = 16 << 20;
 const READ_TEXTS: usize = 8;
-/// The most memory a parse may take: the largest honest file measured,
-/// of 2.3 MB, took 50 MB.
-const HELD: isize = 1 << 30;
+/// The most memory a parse may take: this, and `HELD_TEXT` bytes for each
+/// byte of text. The most the texts measured took for each byte was 148 in
+/// JSON of single digits, 60 in JSON of numbers of four, 36 in tables of C
+/// or JSON records, 34 in Rust, 21 in C.
+const HELD: usize = 1 << 30;
+const HELD_TEXT: usize = 64;
 
 /// A parse given up for good: its text has no tree until it changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,15 +56,6 @@ pub(crate) enum Halt {
     Refused(Refused),
 }
 
-/// What a parse does after a check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Verdict {
-    Go,
-    /// Stop, and resume to tell balancing from standing still.
-    Probe,
-    Refuse,
-}
-
 /// How far a parse may go.
 #[derive(Clone, Copy)]
 pub(crate) struct Bound {
@@ -69,13 +65,17 @@ pub(crate) struct Bound {
     total: u32,
     /// The bytes it may read over while it stands at one.
     read: usize,
+    /// The bytes the runtime may take for it.
+    held: isize,
 }
 impl Bound {
     pub(crate) fn of(bytes: usize) -> Self {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
-            standing: STANDING,
-            total: STANDING.saturating_add(u32::try_from(bytes).unwrap_or(u32::MAX)),
+            standing: STANDING.saturating_add(count(bytes / STANDING_TEXT)),
+            total: STANDING.saturating_add(count(bytes)),
             read: READ_STANDING.saturating_add(bytes.saturating_mul(READ_TEXTS)),
+            held: isize::try_from(HELD.saturating_add(bytes.saturating_mul(HELD_TEXT))).unwrap_or(isize::MAX),
         }
     }
     /// The bound of BYTES of text a frame waits for.
@@ -87,7 +87,6 @@ impl Bound {
 /// What a parse reads of its text.
 #[derive(Default)]
 pub(super) struct Reads {
-    times: Cell<u32>,
     /// The bytes it went through: a read that goes on where the last ended
     /// says that one was read to its end.
     over: Cell<usize>,
@@ -103,7 +102,6 @@ impl Reads {
         if at == end {
             self.over.set(self.over.get().saturating_add(end - start));
         }
-        self.times.set(self.times.get().saturating_add(1));
         self.within(bound)
     }
     /// The read at AT gave LEN bytes.
@@ -124,13 +122,11 @@ pub(super) struct Progress {
     since: u32,
     /// The runtime's memory as the parse began.
     held: isize,
-    /// The reads of the text when the parse was resumed.
-    resumed: Option<u32>,
     too_large: bool,
 }
 impl Progress {
     pub(super) fn new(bound: Bound, held: isize) -> Self {
-        Self { bound, checks: 0, furthest: 0, since: 0, held, resumed: None, too_large: false }
+        Self { bound, checks: 0, furthest: 0, since: 0, held, too_large: false }
     }
     pub(super) fn checks(&self) -> u32 {
         self.checks
@@ -138,25 +134,18 @@ impl Progress {
     pub(super) fn refused(&self) -> Refused {
         Refused { byte: self.furthest, too_large: self.too_large }
     }
-    /// The parser stands at byte AT with READS of its text so far, the
-    /// runtime holding HELD bytes.
-    pub(super) fn check(&mut self, at: u32, reads: &Reads, held: isize) -> Verdict {
+    /// Whether the parse may go on, its parser at byte AT with READS of its
+    /// text so far, or BALANCING its tree, and the runtime holding HELD
+    /// bytes.
+    pub(super) fn check(&mut self, at: u32, balancing: bool, reads: &Reads, held: isize) -> bool {
         self.checks = self.checks.saturating_add(1);
-        let times = reads.times.get();
-        self.too_large = held - self.held > HELD;
-        if self.too_large || !reads.within(self.bound) || self.checks > self.bound.total
-            || self.resumed.is_some_and(|before| times > before) {
-            return Verdict::Refuse;
-        }
-        if at > self.furthest {
-            (self.furthest, self.since) = (at, self.checks);
+        if at > self.furthest || balancing {
+            (self.furthest, self.since) = (at.max(self.furthest), self.checks);
             reads.since.set(reads.over.get());
         }
-        if self.resumed.is_none() && self.checks - self.since >= self.bound.standing {
-            self.resumed = Some(times);
-            return Verdict::Probe;
-        }
-        Verdict::Go
+        self.too_large = held - self.held > self.bound.held;
+        !self.too_large && reads.within(self.bound) && self.checks <= self.bound.total
+            && self.checks - self.since < self.bound.standing
     }
 }
 
@@ -167,17 +156,15 @@ mod tests {
     /// A tree so dense that balancing it takes longer than a parse may
     /// stand still is no endless parse, and no parse may hold any amount.
     #[test]
-    fn a_parse_that_reads_nothing_more_is_left_to_balance() {
+    fn a_parse_that_balances_may_stand_still() {
         let (bound, reads) = (Bound::of(100_000), Reads::default());
         let mut progress = Progress::new(bound, 0);
-        assert!(reads.begin(0, bound));
-        assert!((0..STANDING).all(|_| progress.check(9, &reads, 0) == Verdict::Go));
-        assert_eq!(progress.check(9, &reads, 0), Verdict::Probe);
-        assert!((0..STANDING * 9).all(|_| progress.check(9, &reads, HELD) == Verdict::Go));
-        assert_eq!(progress.check(9, &reads, HELD + 1), Verdict::Refuse, "too much memory");
+        assert!((0..bound.standing * 9).all(|_| progress.check(9, true, &reads, bound.held)));
+        assert!(!progress.check(9, true, &reads, bound.held + 1), "too much memory");
         assert_eq!(progress.refused(), Refused { byte: 9, too_large: true });
-        assert!(reads.begin(0, bound));
-        assert_eq!(progress.check(9, &reads, 0), Verdict::Refuse, "it was parsing");
+        let mut progress = Progress::new(bound, 0);
+        assert!((0..bound.standing).all(|_| progress.check(9, false, &reads, 0)));
+        assert!(!progress.check(9, false, &reads, 0), "it stands still");
         assert_eq!(progress.refused(), Refused { byte: 9, too_large: false });
     }
 }

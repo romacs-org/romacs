@@ -108,6 +108,108 @@ fn frames_go_on_without_a_tree() {
     });
 }
 
+/// A shown buffer named NAME of TEXT in MODE, its frames settled.
+fn shown(vm: &mut Vm, name: &str, text: &str, mode: &str) {
+    vm.set_background_wake(std::sync::Arc::new(|| {}));
+    vm.eval_source(&format!("(progn (require 'kotlin-ts-mode) (require 'js) (set-window-buffer nil (get-buffer-create {name:?})) (set-buffer {name:?}) \
+        (insert {text:?}) ({mode}) (font-lock-mode 1) (jit-lock-register #'font-lock-fontify-region) \
+        (setq-local fontification-functions '(jit-lock-function)) (goto-char (point-min)))")).unwrap();
+    settled(vm);
+}
+
+/// The frames a session shows until its text, which has a tree, has its
+/// faces: a parse that ended before can settle the first of them.
+fn coloured(vm: &mut Vm) {
+    settled(vm);
+    while printed(vm, "(romacs--treesit-parsing-p)") == "t" { settled(vm); }
+}
+
+/// The face of the last WORD of the current buffer.
+fn face(vm: &mut Vm, word: &str) -> String {
+    printed(vm, &format!("(save-excursion (goto-char (point-max)) (search-backward {word:?}) (get-text-property (point) 'face))"))
+}
+
+/// A second parser, of a part of the text, has no tree: the buffer keeps
+/// its primary's faces.
+#[test]
+fn another_parser_without_a_tree_costs_no_faces() {
+    on_evaluator(|| {
+        let mut vm = bootstrapped();
+        shown(&mut vm, "two", &format!("/*\n{}*/\nfunction f() {{ return 1 }}\n", kotlin("#")), "js-ts-mode");
+        vm.eval_source("(let ((other (treesit-parser-create 'kotlin))) \
+            (treesit-parser-set-included-ranges other (list (cons 4 (- (progn (goto-char (point-max)) (search-backward \"*/\")) 0)))))").unwrap();
+        assert_eq!(printed(&mut vm, "(condition-case e (treesit-buffer-root-node 'kotlin) (treesit-parse-error (nth 4 e)))"), "endless");
+        for edit in ["nil", "(progn (goto-char (point-max)) (insert \"function g() {}\\n\"))"] {
+            vm.eval_source(edit).unwrap();
+            settled(&mut vm);
+            coloured(&mut vm);
+            assert_eq!(printed(&mut vm, "(text-property-any (point-min) (point-max) 'fontified nil)"), "nil", "{edit}");
+            assert_eq!(face(&mut vm, "function"), "font-lock-keyword-face", "{edit}");
+        }
+        vm.eval_source("(treesit-font-lock-fontify-region (point-min) (point-max))").unwrap();
+        assert_eq!(face(&mut vm, "return"), "font-lock-keyword-face");
+    });
+}
+
+/// Narrowed to the inside of a comment, which alone would be parsed for
+/// ever, and widened: the window takes the tree of it all.
+#[test]
+fn a_refusal_ends_with_its_narrowing() {
+    on_evaluator(|| {
+        let mut vm = bootstrapped();
+        let text = format!("/*\n{}*/\nval last = 1\n", kotlin("#"));
+        shown(&mut vm, "inside", &text, "progn (kotlin-ts-mode) (narrow-to-region 4 (progn (goto-char (point-max)) (search-backward \"*/\") (point)))");
+        let root = "(condition-case e (treesit-node-type (treesit-buffer-root-node)) (treesit-parse-error (nth 4 e)))";
+        assert_eq!(printed(&mut vm, root), "endless");
+        vm.eval_source("(widen)").unwrap();
+        coloured(&mut vm);
+        assert_eq!(printed(&mut vm, "(text-property-any (window-start) (point-max) 'fontified nil)"), "nil");
+        assert_eq!(face(&mut vm, "last"), "font-lock-variable-name-face");
+        assert_eq!(printed(&mut vm, root), "\"source_file\"");
+    });
+}
+
+/// Narrowed to text that has a tree, Lisp gets it; Font Lock still sees all
+/// of the text, so the window keeps its stopgap faces and asks nothing.
+#[test]
+fn a_narrowing_leaves_a_refused_text_its_faces() {
+    on_evaluator(|| {
+        let mut vm = bootstrapped();
+        shown(&mut vm, "part", &kotlin("#"), "kotlin-ts-mode");
+        let parses = romacs_vm::treesit_parses_in_process();
+        vm.eval_source("(narrow-to-region (progn (goto-char (point-max)) (forward-line -3) (point)) (point-max))").unwrap();
+        for _ in 0..3 { frame(&mut vm); }
+        assert_eq!(face(&mut vm, "val"), "font-lock-keyword-face");
+        assert_eq!(romacs_vm::treesit_parses_in_process(), parses, "a frame parses");
+        let root = "(condition-case e (treesit-node-type (treesit-buffer-root-node)) (treesit-parse-error (nth 4 e)))";
+        assert_eq!(printed(&mut vm, root), "\"source_file\"");
+        let parses = romacs_vm::treesit_parses_in_process();
+        assert_eq!(printed(&mut vm, &format!("(progn (widen) {root})")), "endless");
+        assert_eq!(romacs_vm::treesit_parses_in_process(), parses, "widened, it parses again");
+    });
+}
+
+/// What runs by itself in a buffer without a tree neither fails nor takes
+/// the faces it has.
+#[test]
+fn what_runs_by_itself_goes_on_without_a_tree() {
+    on_evaluator(|| {
+        let mut vm = bootstrapped();
+        shown(&mut vm, "self", &kotlin("#"), "kotlin-ts-mode");
+        vm.eval_source("(progn (require 'which-func) (require 'elec-pair))").unwrap();
+        assert_eq!(face(&mut vm, "val"), "font-lock-keyword-face");
+        vm.eval_source("(jit-lock-fontify-now)").unwrap();
+        assert_eq!(face(&mut vm, "val"), "font-lock-keyword-face", "stealth fontification");
+        assert_eq!(printed(&mut vm, "(text-property-any (point-min) (point-max) 'fontified t)"), "nil");
+        assert_eq!(printed(&mut vm, "(progn (which-function-mode 1) (which-func-update-1 (selected-window)) which-func-mode)"), "t");
+        assert_eq!(printed(&mut vm, "(progn (treesit-inspect-mode 1) (run-hooks 'post-command-hook) \
+            (and (memq #'treesit--inspect-post-command post-command-hook) t))"), "t");
+        let pair = "(progn (electric-pair-mode 1) (goto-char (point-max)) (let ((last-command-event ?\\()) (self-insert-command 1)) \
+            (buffer-substring (line-beginning-position) (point-max)))";
+        assert_eq!(printed(&mut vm, pair), "\"()\"");
+    });
+}
+
 /// A block of such code in another buffer stays plain, whole or growing,
 /// and the block after it has its colours.
 #[test]

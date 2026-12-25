@@ -15,7 +15,7 @@ mod query_oracle;
 
 pub(super) use tree_sitter::{InputEdit, Point};
 use ffi::TSNode;
-use super::bound::{Bound, Halt, Progress, Reads, Verdict};
+use super::bound::{Bound, Halt, Progress, Reads};
 use super::memory;
 pub(crate) use super::query::{GrammarGraphs, Match, PredicateStep, Query};
 
@@ -359,14 +359,19 @@ fn count_memory() {
     let counting = tree_sitter::Allocator { malloc: memory::malloc, calloc: memory::calloc, realloc: memory::realloc, free: memory::free };
     // SAFETY: the four are libc's own, which the runtime uses unless told,
     // so a block from before is theirs too, and `Once` lets one thread set
-    // them before it or another makes a parser.
+    // them before it or another makes a parser (`runtime_parser`).
     // UNSAFE(the runtime takes its allocator as C functions)
     SET.call_once(|| unsafe { tree_sitter::set_allocator(Some(counting)) });
 }
+/// A parser of the runtime's own, whose memory counts: the one way to make
+/// one.
+pub(super) fn runtime_parser() -> tree_sitter::Parser {
+    count_memory();
+    tree_sitter::Parser::new()
+}
 impl Parser {
     pub(crate) fn new() -> Self {
-        count_memory();
-        Self(Some(tree_sitter::Parser::new()))
+        Self(Some(runtime_parser()))
     }
     /// A parser with no runtime parser, which parses nothing.
     pub(crate) fn dead() -> Self {
@@ -428,10 +433,8 @@ impl Parser {
             None => true,
         })
     }
-    /// The parse, asking STOP and BOUND at each of its progress checks. It
-    /// is resumed once, when BOUND would know why it stands still
-    /// (`super::bound`); given up, the parser is reset, which frees what
-    /// the parse built.
+    /// The parse, asking STOP and BOUND at each of its progress checks;
+    /// given up, the parser is reset, which frees what the parse built.
     fn parse_checked(&mut self, old: Option<&Tree>, source: &dyn Source, bound: Bound, mut stop: impl FnMut() -> bool)
                      -> Result<Option<Tree>, Halt> {
         PARSES.with(|n| n.set(n.get() + 1));
@@ -449,25 +452,19 @@ impl Parser {
             chunk
         };
         let mut run = Progress::new(bound, memory::held());
-        loop {
-            let (mut stopped, mut verdict) = (false, Verdict::Go);
-            let mut progress = |state: &tree_sitter::ParseState| {
-                verdict = run.check(runtime_field(state.current_byte_offset()), &reads, memory::held());
-                stopped = stop();
-                if stopped || verdict != Verdict::Go { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
-            };
-            let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-            let tree = parser.parse_with_options(&mut read, old.map(|old| &old.inner), Some(options));
-            let halt = match verdict {
-                _ if stopped => Halt::Stopped,
-                _ if over.get() => Halt::Refused(run.refused()),
-                Verdict::Go => return Ok(tree.map(|tree| Tree::new(tree, old.is_none(), if old.is_some() { run.checks() } else { 0 }))),
-                Verdict::Probe => continue,
-                Verdict::Refuse => Halt::Refused(run.refused()),
-            };
-            parser.reset();
-            return Err(halt);
+        let (mut stopped, mut within) = (false, true);
+        let mut progress = |state: &tree_sitter::ParseState| {
+            within = run.check(runtime_field(state.current_byte_offset()), state.balancing(), &reads, memory::held());
+            stopped = stop();
+            if stopped || !within { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
+        };
+        let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
+        let tree = parser.parse_with_options(&mut read, old.map(|old| &old.inner), Some(options));
+        if !stopped && within && !over.get() {
+            return Ok(tree.map(|tree| Tree::new(tree, old.is_none(), if old.is_some() { run.checks() } else { 0 })));
         }
+        parser.reset();
+        Err(if stopped { Halt::Stopped } else { Halt::Refused(run.refused()) })
     }
 }
 
