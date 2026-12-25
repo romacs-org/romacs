@@ -125,10 +125,13 @@ fn ordinary_region_copy_kill_yank_and_registers_share_state() {
 }
 
 /// GNU's answers for kills and yanks: handlers, exclusions, handled
-/// properties, the ring's length and rotation.
+/// properties, the ring's length and rotation. They were recorded in
+/// `*scratch*`, whose mode makes `font-lock-defaults` local, so a row's
+/// `let` of it does not reach the temporary buffer it yanks into.
 #[test]
 fn kills_and_yanks_answer_as_gnu_recorded() {
     let mut vm = setup();
+    vm.eval_source("(setq-local font-lock-defaults nil)").unwrap();
     vm.set_collection_floor(1);
     let rows = include_str!("../../tests/fixtures/yank-answers.jsonl").lines();
     let mut failures = vec![];
