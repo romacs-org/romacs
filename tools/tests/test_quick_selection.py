@@ -15,6 +15,13 @@ import test_modules  # noqa: E402
 
 SUBR, FILES = 'lisp/elisp/subr.el', 'lisp/files/files.el'
 VM_SOURCE = 'crates/romacs-vm/src/gc.rs'
+STARTUP = 'lisp/session/startup.el'
+STARTUP_UI = ('lisp/ui/faces.el', 'lisp/ui/frame.el', 'lisp/ui/romacs-frame.el')
+STARTUP_RUN = (['--lib'], 'test(/^startup::tests::/)')
+SYNTAX = 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'
+BOOTSTRAP = ['bootstrap', 'bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain', 'gv_load_chain',
+             'inline_load_chain', 'mapc_frontier', 'source_only_bootstrap_fixture', 'subrp_chain', 'symbol_with_pos',
+             'thunk_bootstrap']
 
 
 def metadata():
@@ -40,14 +47,57 @@ def quick_runs(*paths):
 
 
 class BootstrapReaders(unittest.TestCase):
-    def test_frontier_checks_cover_the_failed_batch(self):
-        for path in (SUBR, FILES):
-            flags, rule = quick_runs(path)['romacs-vm']
-            self.assertIn('test(=subr_cold_frontier_is_pinned)', rule)
-            for name in ('bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain'):
-                self.assertIn(name, flags)
-                self.assertIn('romacs-vm::' + name, rule)
-            self.assertNotIn('all', flags)
+    def test_bootstrap_lisp_runs_the_load_chains_and_startup(self):
+        for path in (SUBR, FILES, 'lisp/elisp/cl-lib.el', 'lisp/elisp/cl-macs.el', 'lisp/elisp/cl-seq.el',
+                     'lisp/elisp/pcase.el', 'lisp/config/widget.el'):
+            with self.subTest(path=path):
+                runs = quick_runs(path)
+                self.assertEqual(runs.keys(), {'romacs-vm', 'romacs-vm-gui'})
+                flags, rule = runs['romacs-vm']
+                self.assertEqual(flags, ['--lib', '--test', 'all'] if path == SUBR else ['--test', 'all'])
+                chains = f"binary_id(=romacs-vm::all) & test(/^({'|'.join(BOOTSTRAP)})::/)"
+                self.assertEqual(rule, f'test(={SYNTAX}) | {chains}' if path == SUBR else chains)
+                self.assertEqual(runs['romacs-vm-gui'], STARTUP_RUN)
+
+    def test_startup_lisp_runs_the_startup_tests_alone(self):
+        for path in (STARTUP, 'lisp/session/version.el', *STARTUP_UI):
+            with self.subTest(path=path):
+                self.assertEqual(quick_runs(path), {'romacs-vm-gui': STARTUP_RUN})
+
+    def test_a_changed_editor_already_runs_the_startup_tests(self):
+        editor = 'crates/romacs-vm-gui/src/startup.rs'
+        self.assertEqual(quick_runs(editor, STARTUP), quick_runs(editor))
+
+    def test_the_bootstrap_lists_name_what_the_tree_holds(self):
+        self.assertEqual(sorted(impact.BOOTSTRAP_TESTS), BOOTSTRAP)
+        folded = test_modules.package(ROOT, 'romacs-vm')[0]
+        self.assertEqual({folded.get(name) for name in impact.BOOTSTRAP_TESTS}, {'all'})
+        for path in (*impact.BOOTSTRAP_LISP, *impact.SOURCE_TESTS, STARTUP, *STARTUP_UI):
+            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertLessEqual(impact.BOOTSTRAP_READERS.keys(), impact.BOOTSTRAP_LISP)
+        package, module = impact.STARTUP_TESTS
+        tests = ROOT / 'crates' / package / 'src' / (module.removesuffix('::').replace('::', '/') + '.rs')
+        self.assertIn('#[test]', tests.read_text())
+        for test in (test for tests in impact.SOURCE_TESTS.values() for test in tests):
+            package, name = test.split('::')
+            self.assertIn(name, test_modules.package(ROOT, package)[0])
+
+    def test_bootstrap_lisp_holds_each_library_the_chains_name(self):
+        named = set()
+        for name in BOOTSTRAP:
+            source = (ROOT / f'crates/romacs-vm/tests/{name}.rs').read_text()
+            for listed in re.findall(r'for (?:file|name|\([^)]*\)) in \[(.*?)\] \{', source, re.S):
+                named |= set(re.findall(r'"/?([a-z-]+)(?:\.el)?"', listed))
+            named |= set(re.findall(r'library\(&root, "([a-z-]+)\.el"\)', source))
+        self.assertGreater(len(named), 15)
+        held = {Path(path).stem for path in impact.BOOTSTRAP_LISP}
+        self.assertEqual({name for name in named if any((ROOT / 'lisp').rglob(f'{name}.el'))} - held, set())
+
+    def test_the_primitive_registry_runs_the_artifact_payload_test(self):
+        flags, rule = quick_runs('crates/romacs-vm/src/legacy_prim/registry.rs')['romacs-vm']
+        self.assertEqual(flags, ['--lib', '--test', 'gnu'])
+        self.assertIn('kind(lib)', rule)
+        self.assertIn('binary_id(=romacs-vm::gnu) & test(/^(o7m_function_codec)::/)', rule)
 
     def test_frontier_filters_name_existing_tests(self):
         for target, test in test_modules.FRONTIERS['romacs-vm'].items():
@@ -65,19 +115,6 @@ class BootstrapReaders(unittest.TestCase):
         for path, suite in [('test/romacs/lisp/foo.el', 'ert'), ('tools/lib/nonincremental_ert.txt', 'ert'),
                             ('crates/romacs-vm-gui/harness/agent_live.py', 'harnesses')]:
             self.assertIn(f'tools/tests/test_nonincremental_{suite}.py', impact.python_files([path], quick=True))
-
-    def test_bootstrap_lisp_runs_its_named_readers_alone(self):
-        for path in (SUBR, FILES):
-            with self.subTest(path=path):
-                wanted = {'romacs-vm': []}
-                for package, test in impact.BOOTSTRAP_READERS[path]:
-                    wanted.setdefault(package, []).append(test)
-                runs = quick_runs(path)
-                self.assertEqual(runs.keys(), wanted.keys())
-                for package, (flags, rule) in runs.items():
-                    self.assertEqual('--lib' in flags, bool(wanted[package]))
-                    self.assertEqual(sorted(re.findall(r'test\(=([^)]*::[^)]+)\)', rule)), sorted(wanted[package]))
-                    self.assertNotIn('kind(', rule)
 
     def test_a_reader_joins_the_other_runs_of_its_package(self):
         test = 'crates/romacs-vm/tests/quit_async.rs'
@@ -100,7 +137,13 @@ class BootstrapReaders(unittest.TestCase):
                                         for file in files if file.is_file()))
 
     def test_other_lisp_reaches_no_rust_in_the_edit_loop(self):
-        self.assertFalse({'lisp/editing/simple.el', 'test/romacs/lisp/line-move-tests.el'} & impact.BOOTSTRAP_READERS.keys())
+        # dev-check drops the Lisp this leaves out before it asks for Rust runs.
+        ordinary = {'lisp/editing/simple.el', 'lisp/ui/romacs-list.el', 'lisp/session/live/romacs-live.el',
+                    'test/romacs/lisp/line-move-tests.el'}
+        for path in ordinary:
+            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertEqual(impact.quick_rust_lisp(ordinary | {SUBR, STARTUP, VM_SOURCE}), {SUBR, STARTUP})
+        self.assertEqual(quick_runs('test/romacs/lisp/line-move-tests.el'), {})
 
 
 class FoldedMains(unittest.TestCase):
