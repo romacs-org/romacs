@@ -1,13 +1,14 @@
-//! CLIPBOARD offer probes and image reads over the X11 core protocol.
+//! CLIPBOARD reads over the X11 core protocol: text, offer probes and images.
 //!
-//! arboard answers text on X11 but decodes images to RGBA and never exposes
-//! the owner's targets, so offers and raw image bytes come from this reader.
+//! arboard takes no deadline for text, decodes images to RGBA and never exposes
+//! the owner's targets, so it only owns the selection and this reader reads.
 //! It owns a private connection on the clipboard worker thread and makes one
 //! input-only requestor window per operation, so an abandoned transfer (a
 //! limit passed mid-INCR, a stalled owner) leaves nothing behind for the next.
 
 use super::bounded_read::{BoundedBytes, readable_before};
 use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
+use super::text_policy::{TextMime, TextRead};
 
 use std::time::Instant;
 
@@ -18,6 +19,12 @@ use x11rb::protocol::xproto::{
     WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
+
+/// The most one `GetProperty` reads, in 32-bit units.
+const MAX_WORDS: u32 = u32::MAX / 4;
+
+/// More text than an INCR announcement can name.
+const TEXT_LIMIT: usize = u32::MAX as usize;
 
 struct Atoms {
     clipboard: Atom,
@@ -64,6 +71,31 @@ impl X11SelectionReader {
     pub(super) fn offer(&self, deadline: Instant) -> Result<ClipboardOffer, String> {
         let names = self.with_requestor(|window| self.target_names(window, deadline))?;
         Ok(ClipboardOffer::from_targets(&names))
+    }
+
+    /// The CLIPBOARD owner's text, abandoned at DEADLINE.  An owner that
+    /// names no targets is asked for text all the same.
+    pub(super) fn read_text(&self, deadline: Instant) -> Result<TextRead, String> {
+        self.with_requestor(|window| {
+            let names = self.target_names(window, deadline)?;
+            let text = |name| match self.transfer(window, name, TEXT_LIMIT, deadline)? {
+                Transfer::Complete(bytes) => Ok(Some(bytes)),
+                Transfer::Refused => Ok(None),
+                Transfer::TooLarge => Err("the selected text is too large to read over X11".to_owned()),
+            };
+            if let Some(mime) = TextMime::choose(&names).or(names.is_empty().then_some(TextMime::Utf8String))
+                && let Some(bytes) = text(mime.as_str())?
+            {
+                return Ok(TextRead::Text(mime.decode(&bytes)));
+            }
+            // The core protocol's own text type, Latin-1.
+            if (names.is_empty() || names.iter().any(|name| name == "STRING"))
+                && let Some(bytes) = text("STRING")?
+            {
+                return Ok(TextRead::Text(bytes.into_iter().map(char::from).collect()));
+            }
+            Ok(if names.is_empty() { TextRead::NoSelection } else { TextRead::TargetUnavailable })
+        })
     }
 
     /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
@@ -261,9 +293,10 @@ impl X11SelectionReader {
 }
 
 /// `GetProperty`'s length, in 32-bit units, that reads one byte past LIMIT,
-/// so `bytes_after` tells an oversized value apart from one that fits.
+/// so `bytes_after` tells an oversized value apart from one that fits. The
+/// server counts the bytes in 32 bits: more words than that would read none.
 fn limit_words(limit: usize) -> u32 {
-    u32::try_from(limit / 4 + 1).unwrap_or(u32::MAX)
+    u32::try_from(limit / 4 + 1).map_or(MAX_WORDS, |words| words.min(MAX_WORDS))
 }
 
 fn x11_error(err: impl std::fmt::Display) -> String {

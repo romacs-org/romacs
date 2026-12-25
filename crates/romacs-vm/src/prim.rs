@@ -24,6 +24,7 @@ pub(crate) use leaf::inotify::Record as InotifyRecord;
 #[cfg(target_os = "linux")]
 pub(crate) use leaf::inotify::records as inotify_records;
 pub(crate) use leaf::agent_log::AgentLogs;
+pub(crate) use leaf::clipboard::Read as ClipboardRead;
 /// Only the innermost step can be waiting on an open descriptor.
 pub(crate) enum PendingIo {
     Browser(leaf::browser_wait::BrowserWait),

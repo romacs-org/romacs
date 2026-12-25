@@ -4,21 +4,21 @@ use super::PaintSender;
 use crate::thread_comm::{ClipboardCommand, RenderCommand, Reply};
 
 impl PaintSender {
-    /// Ask the display worker for CLIPBOARD text. Only the evaluator waits,
-    /// for up to one second. Missing text gives `Ok(None)`, while an empty
+    /// Ask the display worker for CLIPBOARD text, given up at `EXPIRES_AT`.
+    /// Nobody waits here: ANSWER is called on the bridge's thread, or dropped
+    /// when the display goes. Missing text gives `Ok(None)`, while an empty
     /// string is a successful text reply.
     ///
     /// # Errors
-    /// The request cannot be queued, fails in the worker, times out or has no valid reply.
-    pub fn clipboard_text(&self) -> Result<Option<String>, String> {
-        romacs_display_protocol::call_count::count("sender.clipboard_text");
-        self.clipboard_request(
-            |expires_at, request| ClipboardCommand::GetText { expires_at, request },
-            |reply| match reply {
-                Reply::Text(text) => text,
-                other => Err(format!("clipboard read answered {other:?}")),
-            },
-        )
+    /// The request cannot be queued.
+    pub fn read_clipboard_text(&self, expires_at: std::time::Instant,
+                               answer: Box<dyn FnOnce(Result<Option<String>, String>) + Send>) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.read_clipboard_text");
+        let answer = move |reply| answer(match reply {
+            Reply::Text(text) => text,
+            other => Err(format!("clipboard read answered {other:?}")),
+        });
+        self.clipboard_ask(|request| ClipboardCommand::GetText { expires_at, request }, Box::new(answer))
     }
 
     /// The MIME types the CLIPBOARD owner offers, as the display names them
@@ -26,7 +26,7 @@ impl PaintSender {
     /// mapped to MIME).  Empty when nothing is offered.  Reads no content.
     ///
     /// # Errors
-    /// As for `clipboard_text`, or the display cannot probe offers.
+    /// As for `set_clipboard_text`, or the display cannot probe offers.
     pub fn clipboard_offers(&self) -> Result<Vec<String>, String> {
         romacs_display_protocol::call_count::count("sender.clipboard_offers");
         self.clipboard_request(
@@ -45,7 +45,7 @@ impl PaintSender {
     ///
     /// # Errors
     /// MIME is not an image type, the image exceeds the limit, or as for
-    /// `clipboard_text`.
+    /// `set_clipboard_text`.
     pub fn clipboard_image(&self, mime: &str) -> Result<Option<Vec<u8>>, String> {
         romacs_display_protocol::call_count::count("sender.clipboard_image");
         self.clipboard_request(
@@ -93,16 +93,22 @@ impl PaintSender {
         // CLOCK: the clipboard worker and caller share one real-time I/O deadline.
         let expires_at = std::time::Instant::now() + std::time::Duration::from_secs(1);
         let (reply, response) = crossbeam_channel::bounded(1);
-        let request = self.next_request();
-        self.facts.expect(request, Box::new(move |done| { let _ = reply.send(answer(done)); }));
-        if let Err(error) = self.commands.try_send(RenderCommand::Clipboard(command(expires_at, request))) {
-            self.facts.forget(request);
-            return Err(format!("clipboard request could not be queued: {error}"));
-        }
-        self.proxy.wake_up();
+        self.clipboard_ask(|request| command(expires_at, request), Box::new(move |done| { let _ = reply.send(answer(done)); }))?;
         response.recv_deadline(expires_at).map_err(|error| match error {
             crossbeam_channel::RecvTimeoutError::Timeout => "clipboard request timed out".to_owned(),
             crossbeam_channel::RecvTimeoutError::Disconnected => "clipboard reply channel closed".to_owned(),
         })?
+    }
+
+    /// COMMAND, made with its id, queued for the worker, its reply ANSWER's.
+    fn clipboard_ask(&self, command: impl FnOnce(u64) -> ClipboardCommand, answer: Box<dyn FnOnce(Reply) + Send>) -> Result<(), String> {
+        let request = self.next_request();
+        self.facts.expect(request, answer);
+        if let Err(error) = self.commands.try_send(RenderCommand::Clipboard(command(request))) {
+            self.facts.forget(request);
+            return Err(format!("clipboard request could not be queued: {error}"));
+        }
+        self.proxy.wake_up();
+        Ok(())
     }
 }

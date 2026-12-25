@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod blocked;
 mod discard;
@@ -556,8 +556,8 @@ impl GuiHost {
 }
 
 impl HostInput for GuiHost {
-    fn clipboard_text(&mut self) -> Result<Option<String>, String> {
-        self.sender.clipboard_text()
+    fn read_clipboard_text(&mut self, deadline: Instant, answer: romacs_vm::ClipboardAnswer) -> Result<(), String> {
+        self.sender.read_clipboard_text(deadline, answer)
     }
 
     fn set_clipboard_text(&mut self, text: &str) -> Result<(), String> {

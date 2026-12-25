@@ -282,7 +282,7 @@ impl Answers {
 
 struct ArboardClipboard {
     clipboard: Clipboard,
-    /// Offers and images on X11, connected on first use.
+    /// Text, offers and images on X11, connected on first use.
     #[cfg(target_os = "linux")]
     x11: Option<x11_selection::X11SelectionReader>,
 }
@@ -317,6 +317,7 @@ impl ArboardClipboard {
 
     /// Classify an arboard read into the clipboard's text vocabulary; this is
     /// the adapter between arboard's error type and `text_policy`.
+    #[cfg(any(not(target_os = "linux"), test))]
     fn text_result(
         result: Result<String, arboard::Error>,
     ) -> Result<text_policy::TextRead, String> {
@@ -345,9 +346,14 @@ impl ClipboardBackend for ArboardClipboard {
         &mut self,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
-        // arboard takes no deadline; on X11 it gives up on its own.
-        let _ = deadline;
-        Self::text_result(self.clipboard.get_text())
+        std::cfg_select! {
+            // arboard waits for an X11 owner as long as it likes.
+            target_os = "linux" => { self.with_x11(|reader| reader.read_text(deadline)) }
+            _ => {
+                let _ = deadline;
+                Self::text_result(self.clipboard.get_text())
+            }
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -384,17 +390,19 @@ impl ClipboardBackend for ArboardClipboard {
 
 #[cfg(target_os = "linux")]
 struct WaylandClipboard {
-    clipboard: crate::wayland_guest::SmithayClipboard,
+    /// None once a read took it away for good (`library_text`).
+    clipboard: Option<crate::wayland_guest::SmithayClipboard>,
     data_control: DataControl,
-    /// Offers and images when this compositor has no data-control.
+    /// Offers and images when this compositor has no data-control; text is
+    /// then the library's.
     wl_paste: wl_paste::WlPaste,
     /// Where the data-control reader binds, when it first reads.
     display: OwnedDisplayHandle,
 }
 
-/// Lazily bound reader for CLIPBOARD text fallback, offers and images; see
-/// `wayland_data_control`.  `Unavailable` routes offers and images to
-/// `wl_paste`.
+/// Lazily bound reader for CLIPBOARD text, offers and images; see
+/// `wayland_data_control`.  `Unavailable` routes text to smithay-clipboard,
+/// offers and images to `wl_paste`.
 #[cfg(target_os = "linux")]
 enum DataControl {
     Unbound,
@@ -402,28 +410,46 @@ enum DataControl {
     Bound(wayland_data_control::DataControlReader),
 }
 
+/// READ's value, made on a thread of its own, or an error at DEADLINE: the
+/// thread then goes on alone, and holds up nothing asked after it.
+#[cfg(target_os = "linux")]
+fn before<T: Send + 'static>(deadline: Instant, read: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (done, answer) = crossbeam_channel::bounded(1);
+    std::thread::Builder::new().name("romacs-clipboard-read".to_owned())
+        .spawn(move || { let _ = done.send(read()); })
+        .map_err(|err| format!("failed to start a clipboard read: {err}"))?;
+    answer.recv_deadline(deadline).map_err(|_| "clipboard transfer timed out".to_owned())
+}
+
 #[cfg(target_os = "linux")]
 impl WaylandClipboard {
     fn new(clipboard: crate::wayland_guest::SmithayClipboard, display: OwnedDisplayHandle) -> Self {
         Self {
-            clipboard,
+            clipboard: Some(clipboard),
             data_control: DataControl::Unbound,
             wl_paste: wl_paste::WlPaste::new(),
             display,
         }
     }
 
-    /// The fallback's answer, or `None` when this compositor has no
-    /// data-control (or the reader could not be bound); the caller keeps
-    /// smithay's classification in that case.
-    fn data_control_text(
-        &mut self,
-        deadline: Instant,
-    ) -> Result<Option<text_policy::TextRead>, String> {
-        match self.data_control_reader() {
-            Some(reader) => Ok(Some(reader.read_text(deadline)?)),
-            None => Ok(None),
-        }
+    /// smithay-clipboard, made anew when a read still holds the last one.
+    fn library(&mut self) -> Result<crate::wayland_guest::SmithayClipboard, String> {
+        self.clipboard.take()
+            .or_else(|| crate::wayland_guest::SmithayClipboard::new(&self.display))
+            .ok_or_else(|| "the display is not Wayland".to_owned())
+    }
+
+    /// Text where the compositor has no data-control.  smithay-clipboard's read
+    /// takes no deadline, so it is made on a thread of its own, which keeps
+    /// that clipboard when the owner does not answer in time.
+    fn library_text(&mut self, deadline: Instant) -> Result<text_policy::TextRead, String> {
+        let clipboard = self.library()?;
+        let (clipboard, read) = before(deadline, move || {
+            let read = clipboard.get().load();
+            (clipboard, read)
+        })?;
+        self.clipboard = Some(clipboard);
+        text_policy::smithay_text(read)
     }
 
     /// The data-control reader, binding it on first use.
@@ -464,9 +490,11 @@ impl ClipboardBackend for WaylandClipboard {
                     .to_owned(),
             );
         };
-        self.clipboard.get().store(text.to_owned());
+        let clipboard = self.library()?;
         // smithay-clipboard queues ownership requests to its protocol worker;
         // success here means accepted by that API, not compositor confirmation.
+        clipboard.get().store(text.to_owned());
+        self.clipboard = Some(clipboard);
         Ok(())
     }
 
@@ -474,12 +502,10 @@ impl ClipboardBackend for WaylandClipboard {
         &mut self,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
-        // Hyprland delivers the selection only to winit's data device, so
-        // smithay's device can report an absence while the compositor holds a
-        // selection; the data-control reader answers then.  smithay's own
-        // read takes no deadline.
-        let native = self.clipboard.get().load();
-        text_policy::text_or_fallback(native, || self.data_control_text(deadline))
+        match self.data_control_reader() {
+            Some(reader) => reader.read_text(deadline),
+            None => self.library_text(deadline),
+        }
     }
 
     fn offer(

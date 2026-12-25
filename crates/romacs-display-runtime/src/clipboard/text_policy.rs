@@ -1,9 +1,10 @@
 //! The one clipboard text policy: MIME preference, decoding, and absence
 //! classification.
 //!
-//! Three backends can answer a text read — smithay-clipboard's `wl_data_device`
-//! path, the `ext-data-control-v1` fallback, and arboard (X11 and the other
-//! platforms) — and they must all answer it the same way.  This module owns
+//! Four readers can answer a text read — the `ext-data-control-v1` and X11
+//! ones here, which end at the request's deadline, and smithay-clipboard and
+//! arboard, which take none and answer where those cannot — and they must all
+//! answer it the same way.  This module owns
 //! the parts of that answer we control:
 //!
 //! * which MIME spellings count as text and in what order (`TextMime::choose`,
@@ -11,9 +12,7 @@
 //! * how transferred bytes become a `String` (`TextMime::decode`, matching
 //!   smithay-clipboard's `state.rs` post-processing);
 //! * which native errors mean "nothing to paste" rather than failure
-//!   (`classify_smithay`, `classify_arboard`);
-//! * when the data-control fallback may answer for smithay
-//!   (`text_or_fallback`).
+//!   (`classify_smithay`, `classify_arboard`).
 //!
 //! # What this module does not do
 //!
@@ -22,14 +21,12 @@
 //! X11's Latin-1 `STRING` atom), and smithay-clipboard never exposes the
 //! offer's MIME list.  Their choice is dependency behaviour we cannot
 //! intercept, so the policy classifies their outcomes instead.  The raw-bytes
-//! decode path (the data-control reader) is the one this module fully owns; a
-//! backend that receives bytes routes them through `choose`/`decode` here
-//! rather than growing a fourth copy.
+//! decode path (the data-control and X11 readers) is the one this module fully
+//! owns; a backend that receives bytes routes them through `choose`/`decode`
+//! here rather than growing another copy.
 //!
-//! Only the smithay-clipboard rows are Linux-gated.  `TextRead` and
-//! `classify_arboard` serve every platform, because arboard is the X11, macOS,
-//! and Windows backend alike and none of them needs a different text policy
-//! today.
+//! The smithay-clipboard rows are Linux's; `classify_arboard` is every other
+//! platform's, where arboard reads.
 
 /// Why a text read produced no text: a recognized absence, not a failure.
 ///
@@ -37,12 +34,12 @@
 /// name matches the side of the `Option` it appears on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TextAbsence {
-    /// No selection owner. Only the Wayland backend can tell.
+    /// No selection owner. Only the Linux readers can tell.
     #[cfg(target_os = "linux")]
     NoSelection,
     /// An owner exists, but it offers none of the text MIMEs this backend reads.
     ///
-    /// Only a Wayland backend can tell this apart from `NoSelection`, so the
+    /// Only the Linux readers can tell this apart from `NoSelection`, so the
     /// variant exists only on a platform that has one.
     #[cfg(target_os = "linux")]
     TargetUnavailable,
@@ -50,6 +47,7 @@ pub(super) enum TextAbsence {
     /// an empty clipboard and contents in a format it cannot read (arboard's
     /// `ContentNotAvailable`).  Guessing either way would state a fact the
     /// backend does not know.
+    #[cfg(any(not(target_os = "linux"), test))]
     Indeterminate,
 }
 
@@ -60,6 +58,7 @@ impl From<TextAbsence> for TextRead {
             TextAbsence::NoSelection => Self::NoSelection,
             #[cfg(target_os = "linux")]
             TextAbsence::TargetUnavailable => Self::TargetUnavailable,
+            #[cfg(any(not(target_os = "linux"), test))]
             TextAbsence::Indeterminate => Self::Indeterminate,
         }
     }
@@ -70,7 +69,7 @@ impl From<TextAbsence> for TextRead {
 pub(super) enum TextRead {
     /// An owner published text (possibly the empty string).
     Text(String),
-    /// No selection owner: only the Wayland backend can tell.
+    /// No selection owner: only the Linux readers can tell.
     #[cfg(any(target_os = "linux", test))]
     NoSelection,
     /// An owner exists, but it offers none of the text MIMEs we read; see
@@ -79,6 +78,7 @@ pub(super) enum TextRead {
     TargetUnavailable,
     /// The backend cannot tell "no owner" from "unreadable contents"; see
     /// `TextAbsence::Indeterminate`.
+    #[cfg(any(not(target_os = "linux"), test))]
     Indeterminate,
 }
 
@@ -92,6 +92,7 @@ impl TextRead {
             Self::Text(text) => Some(text),
             #[cfg(any(target_os = "linux", test))]
             Self::NoSelection => None,
+            #[cfg(any(not(target_os = "linux"), test))]
             Self::Indeterminate => None,
             #[cfg(target_os = "linux")]
             Self::TargetUnavailable => None,
@@ -172,6 +173,7 @@ pub(super) fn classify_smithay(err: &std::io::Error) -> Option<TextAbsence> {
 /// never name a specific absence and maps to `Indeterminate`.  Every other
 /// variant is a real failure.  (`Error` is `#[non_exhaustive]`, so the
 /// catch-all is required.)
+#[cfg(any(not(target_os = "linux"), test))]
 pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
     match err {
         arboard::Error::ContentNotAvailable => Some(TextAbsence::Indeterminate),
@@ -179,32 +181,13 @@ pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
     }
 }
 
-/// Classify a smithay read, consulting `fallback` only when smithay saw no
-/// usable text offer.
-///
-/// A failed fallback is logged and smithay's absence is kept; the worker's
-/// `read_text` reports one kept past the request's deadline as a timeout.  A
-/// smithay error that does not classify (no focus, no seat, dead worker) is a
-/// real failure and is returned without asking the fallback.
+/// What a smithay-clipboard read answered.  An error that does not classify
+/// (no focus, no seat, dead worker) is a real failure.
 #[cfg(target_os = "linux")]
-pub(super) fn text_or_fallback(
-    result: std::io::Result<String>,
-    fallback: impl FnOnce() -> Result<Option<TextRead>, String>,
-) -> Result<TextRead, String> {
-    let native = match result {
-        Ok(text) => return Ok(TextRead::Text(text)),
-        Err(err) => match classify_smithay(&err) {
-            Some(absence) => TextRead::from(absence),
-            None => return Err(err.to_string()),
-        },
-    };
-    match fallback() {
-        Ok(Some(read)) => Ok(read),
-        Ok(None) => Ok(native),
-        Err(err) => {
-            tracing::warn!("clipboard data-control read failed: {err}");
-            Ok(native)
-        }
+pub(super) fn smithay_text(result: std::io::Result<String>) -> Result<TextRead, String> {
+    match result {
+        Ok(text) => Ok(TextRead::Text(text)),
+        Err(err) => classify_smithay(&err).map(TextRead::from).ok_or_else(|| err.to_string()),
     }
 }
 

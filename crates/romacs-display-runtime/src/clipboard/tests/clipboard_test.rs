@@ -358,3 +358,14 @@ fn an_expired_image_read_never_reaches_the_backend() {
     assert_eq!(reply(&result, 11), Reply::Image(Err("clipboard request expired before execution".to_owned())));
     assert!(seen.try_recv().is_err());
 }
+
+/// A read that never ends is left behind at its deadline, and the next one
+/// is answered.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_library_read_that_never_ends_holds_up_no_other() {
+    let (_owner, stuck) = crossbeam_channel::bounded::<()>(0);
+    let soon = std::time::Instant::now() + Duration::from_millis(50);
+    assert_eq!(before(soon, move || stuck.recv().is_ok()), Err("clipboard transfer timed out".to_owned()));
+    assert_eq!(before(std::time::Instant::now() + Duration::from_secs(30), || 7), Ok(7));
+}

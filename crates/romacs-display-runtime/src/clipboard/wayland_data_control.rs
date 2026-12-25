@@ -1,6 +1,6 @@
-//! CLIPBOARD reads through the `ext-data-control-v1` protocol: text when
-//! smithay-clipboard sees no offer, and every offer probe and image read
-//! (smithay-clipboard reads text only).
+//! CLIPBOARD reads through the `ext-data-control-v1` protocol: text, offer
+//! probes and images.  Each ends at its deadline, which smithay-clipboard's
+//! text read, all it has, does not.
 //!
 //! Romacs has two `wl_data_device` objects on its single Wayland
 //! connection: winit's (drag and drop) and smithay-clipboard's.  Wayland
@@ -12,8 +12,7 @@
 //!
 //! A data-control device is not a `wl_data_device` and is not tied to
 //! keyboard focus, so it observes the selection regardless of how the
-//! compositor routes data-device offers.  Text reads use it only when
-//! smithay-clipboard reports no offer.  Each read creates one short-lived
+//! compositor routes data-device offers.  Each read creates one short-lived
 //! device, takes the selection the compositor sends on creation, transfers
 //! it and destroys every object it was given.
 

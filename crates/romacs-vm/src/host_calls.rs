@@ -73,7 +73,7 @@ const SIDES: &[(&str, Side)] = &[
     // window or pointer.
     ("input.input_pending", Through), ("input.key_pending", Through), ("input.redisplay", Through), ("input.next_event", Through),
     ("input.peek_input", Through), ("input.wait_turn_input", Through), ("input.wait_turn_arrival", Through),
-    ("input.clipboard_text", Through), ("input.set_clipboard_text", Through),
+    ("input.read_clipboard_text", Through), ("input.set_clipboard_text", Through),
     ("input.clipboard_offers", Through), ("input.clipboard_image", Through), ("input.display_animates", Through),
     ("input.window_opening", Own), ("input.native_window", Through), ("input.monitors", Through), ("input.pointer", Through), ("input.take_key_repeats", Through),
     ("input.top_level_frames", Through), ("input.focus_frame", Through), ("input.event_frame", Through),
@@ -110,7 +110,7 @@ const SIDES: &[(&str, Side)] = &[
     ("sender.set_minimized", Cross), ("sender.monitors", Cross),
     // requests that block for the render thread's answer (a rendered
     // presentation, the clipboard, a window made):
-    ("sender.wait_for_render", Cross), ("sender.clipboard_text", Cross), ("sender.set_clipboard_text", Cross),
+    ("sender.wait_for_render", Cross), ("sender.read_clipboard_text", Cross), ("sender.set_clipboard_text", Cross),
     ("sender.clipboard_offers", Cross), ("sender.clipboard_image", Cross),
     ("sender.realize", Cross),
     // and reads of what the evaluator's own input bridge keeps of the
@@ -255,7 +255,7 @@ impl HostInput for Counted<Box<dyn HostInput>> {
         fn typing_settled(&mut self, outcomes: Vec<crate::KeyOutcome>) -> Vec<crate::KeyOutcome>;
         fn watch_processes(&mut self, fds: &[(std::os::fd::RawFd, i16)]);
         fn images_behind(&mut self) -> bool;
-        fn clipboard_text(&mut self) -> Result<Option<String>, String>;
+        fn read_clipboard_text(&mut self, deadline: std::time::Instant, answer: crate::host_input::ClipboardAnswer) -> Result<(), String>;
         fn set_clipboard_text(&mut self, text: &str) -> Result<(), String>;
         fn clipboard_offers(&mut self) -> Result<Vec<String>, String>;
         fn clipboard_image(&mut self, mime: &str) -> Result<Option<Vec<u8>>, String>;

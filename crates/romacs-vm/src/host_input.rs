@@ -59,6 +59,9 @@ pub enum HostEvent {
     SurfaceStreamEnded { stream_id: u64, reason: romacs_display_protocol::SurfaceStreamEnd },
 }
 
+/// Takes a clipboard's text, None for none, or why it could not be read.
+pub type ClipboardAnswer = Box<dyn FnOnce(std::result::Result<Option<String>, String>) + Send>;
+
 /// The embedder's keyboard, screen, and optional native clipboard.
 pub trait HostInput {
     /// True when an event is already queued. GNU's `read_char` does not
@@ -113,10 +116,13 @@ pub trait HostInput {
     /// again before waiting for input.
     fn images_behind(&mut self) -> bool { false }
 
-    /// Read CLIPBOARD text with a bounded wait and without running Lisp; `None` when absent.
+    /// Ask for CLIPBOARD's text, given up at DEADLINE, without waiting for
+    /// it: ANSWER is called with it on any thread, or dropped when none comes.
     /// # Errors
-    /// Returns an error if the clipboard is unavailable or the read fails.
-    fn clipboard_text(&mut self) -> std::result::Result<Option<String>, String> { Err("native clipboard is unavailable".into()) }
+    /// Returns an error if the clipboard is unavailable or cannot be asked.
+    fn read_clipboard_text(&mut self, _deadline: std::time::Instant, _answer: ClipboardAnswer) -> std::result::Result<(), String> {
+        Err("native clipboard is unavailable".into())
+    }
     /// Publish CLIPBOARD text with a bounded wait and without running Lisp.
     /// # Errors
     /// Returns an error if the clipboard is unavailable or the write fails.
