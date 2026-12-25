@@ -58,8 +58,12 @@ Return (FILE . ERROR) for each that does not load."
     unloaded))
 
 (defun romacs-lint-load-arity (function)
-  "FUNCTION's `romacs-call-arity' as the linted files have it."
-  (romacs-call-arity (alist-get function romacs-lint-load-replaced function)))
+  "FUNCTION's `romacs-call-arity' as the linted files have it.
+An alias they leave alone may name a function they define."
+  (let ((definition function))
+    (while (and definition (symbolp definition))
+      (setq definition (alist-get definition romacs-lint-load-replaced (symbol-function definition))))
+    (romacs-call-arity definition)))
 
 (provide 'romacs-lint-load)
 ;;; romacs-lint-load.el ends here

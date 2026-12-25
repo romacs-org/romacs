@@ -69,9 +69,13 @@ linter goes on with its own: here a function and a struct both have."
                     "(defun romacs-lint-loops-symbols (one two) (list one two))"
                     "(defun romacs-lint-tests--both (xs) (romacs-lint-loops-symbols xs 1))"
                     "(defun romacs-lint-tests--one (xs) (romacs-lint-loops-symbols xs))"
-                    "(defun romacs-lint-tests--loop (xs ys) (while xs (nth (length ys) (pop xs))))")))
+                    "(defun romacs-lint-tests--loop (xs ys) (while xs (nth (length ys) (pop xs))))"
+                    ;; The linter's `romacs-lint-modules-accessor-findings' is an alias of this.
+                    "(defun romacs-lint-modules-source-findings () nil)"
+                    "(defun romacs-lint-tests--alias (xs) (romacs-lint-modules-accessor-findings xs))")))
     (let ((findings (apply #'romacs-lint-tests--lint copy)))
       (should (romacs-lint-tests--some "in romacs-lint-tests--one: `romacs-lint-loops-symbols' called with 1 argument, takes (2 . 2)" findings))
+      (should (romacs-lint-tests--some "in romacs-lint-tests--alias: .* called with 1 argument, takes (0 . 0)" findings))
       (should-not (romacs-lint-tests--some "in romacs-lint-tests--both" findings)))
     (should (= 1 (romacs-lint-loop-call (funcall #'romacs-lint-loop-make :call 1))))
     (should (equal '(a b) (romacs-lint-loops-symbols '(a b))))
