@@ -574,14 +574,20 @@ a value (vc-change-hunk.el) that outlives the section."
                            (forward-line 1)))
                        lines)))))
 
+(defun vc-change--as-listed-p (entry root)
+  "Whether ENTRY's file in ROOT is the very one listed, where that was noted."
+  (or (not (plist-member entry :identity))
+      (let ((listed (plist-get entry :identity))
+            (now (vc-change--file-identity (file-attributes (vc-change-path (plist-get entry :file) root)))))
+        (equal listed (if (car listed) now (cons nil (cdr now)))))))
+
 (defun vc-change-check-disk (entry &optional hunk)
   "Refuse to change ENTRY's file on disk unless it is as the view listed it
-\(when the view took its fingerprint) and, with HUNK (`vc-change-read-hunk'),
+\(`vc-change--as-listed-p') and, with HUNK (`vc-change-read-hunk'),
 has its target lines where it says: elsewhere, the backend may take an
 identical block out instead."
   (let ((root (vc-change-root (vc-change--entry-change entry))))
-    (unless (and (or (not (plist-member entry :fingerprint))
-                     (equal (plist-get entry :fingerprint) (vc-change--disk-print entry root)))
+    (unless (and (vc-change--as-listed-p entry root)
                  (or (null hunk)
                      (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get hunk :new)
                                             (vc-change--hunk-new-lines hunk))))
@@ -679,9 +685,7 @@ dropped if the view was made again for another change meanwhile."
   "Why ENTRY's file moved on from what the view listed, PATCH (a buffer)
 its patch fetched now, or nil: the file on disk changed, or the patch is
 not of ENTRY's objects (`vc-change-patch-lists-p')."
-  (or (and (plist-member entry :fingerprint)
-           (not (equal (plist-get entry :fingerprint)
-                       (vc-change--disk-print entry (vc-change-root (vc-change--entry-change entry)))))
+  (or (and (not (vc-change--as-listed-p entry (vc-change-root (vc-change--entry-change entry))))
            (format "%s changed on disk since; refresh" (plist-get entry :file)))
       (with-current-buffer patch
         (unless (vc-change-patch-lists-p entry)
@@ -820,19 +824,26 @@ Report a failed save without interrupting the view that requested it."
   (cons (vc-change--open-files)
         (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
 
-(defun vc-change--disk-print (entry root)
-  "ENTRY's file in ROOT as it is on disk now, and ENTRY's counts.  Another
-file put in its place can keep its size and time, not its inode or change time."
-  (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
-    (list (file-attribute-type attributes) (file-attribute-inode-number attributes)
-          (file-attribute-size attributes) (file-attribute-modification-time attributes)
-          (file-attribute-status-change-time attributes)
-          (plist-get entry :added) (plist-get entry :deleted))))
+(defun vc-change--review-print (entry attributes)
+  "What the reviewed mark of ENTRY, a file with ATTRIBUTES, is kept by: size,
+time and ENTRY's counts.  Marks are stored: another form drops them all."
+  (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
+        (plist-get entry :added) (plist-get entry :deleted)))
+
+(defun vc-change--file-identity (attributes)
+  "Which very file has ATTRIBUTES, to check before destroying it: another put
+in its place can keep its size and time.  The change time comes first, nil
+for a file of several names: deleting one changes it for the others."
+  (list (and (eql (file-attribute-link-number attributes) 1) (file-attribute-status-change-time attributes))
+        (file-attribute-type attributes) (file-attribute-inode-number attributes)
+        (file-attribute-size attributes) (file-attribute-modification-time attributes)))
 
 (defun vc-change-fingerprint (entry root)
-  "ENTRY with a :fingerprint, its file on disk now (`vc-change--disk-print'):
-what a revert checks, and a working-tree file's reviewed mark is kept by."
-  (append entry (list :fingerprint (vc-change--disk-print entry root))))
+  "ENTRY with its file in ROOT as on disk now: its :fingerprint for a reviewed
+mark (`vc-change--review-print'), its :identity (`vc-change--file-identity')."
+  (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
+    (append entry (list :fingerprint (vc-change--review-print entry attributes)
+                        :identity (vc-change--file-identity attributes)))))
 
 (defun vc-change--files-arrived (files error)
   "Show FILES, or ERROR; unfold kept files and restore point (`vc-change--keep')."
