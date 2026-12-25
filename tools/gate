@@ -196,8 +196,9 @@ def workspace_suites(metadata, expr='all()', mode='full'):
 
 BUILD_PREFIXES = ('CARGO_', 'RUST', 'ROMACS_', 'EMACS', 'LC_',
                   'PKG_CONFIG', 'SCCACHE_', 'CC_', 'CXX_', 'AR_', 'TARGET_CC', 'TARGET_AR')
+# Not LD_LIBRARY_PATH: a dev shell's libraries break the system's libcef.so.
 BUILD_NAMES = {'LANG', 'TZ', 'CC', 'CXX', 'AR', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS',
-               'LD_LIBRARY_PATH', 'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH'}
+               'LIBRARY_PATH', 'CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH'}
 
 
 def source_env_names(src):

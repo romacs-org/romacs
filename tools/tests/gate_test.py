@@ -60,6 +60,13 @@ class GraphicalEnvironment(unittest.TestCase):
         self.assertEqual(environment.get('ROMACS_TEST_LABWC'), gate.LABWC)
         self.assertEqual(environment.get('ROMACS_TEST_WTYPE'), gate.WTYPE)
 
+    def test_a_dev_shells_library_path_reaches_no_build_or_test(self):
+        # Its libraries in place of the system's break /usr/lib/cef/libcef.so.
+        with mock.patch.dict(os.environ, LD_LIBRARY_PATH='/nix/store/shell/lib', LIBRARY_PATH='/kept'):
+            for environment in (gate.env(REPO), gate.test_env(REPO, pathlib.Path('/private'))):
+                self.assertNotIn('LD_LIBRARY_PATH', environment)
+                self.assertEqual(environment['LIBRARY_PATH'], '/kept')
+
     def test_mailbox_is_private_even_if_source_declares_mail(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / 'source'
