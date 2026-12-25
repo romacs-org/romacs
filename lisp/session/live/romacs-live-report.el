@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-desktop-view)
 (require 'romacs-live-forms)
 (require 'romacs-live-source)
 (require 'romacs-ui-card)
@@ -352,8 +353,9 @@ failed says so: the card itself has no look of its own."
     (when romacs-live-last-report
       (insert "\n")
       (romacs-live--insert-report romacs-live-last-report))
+    ;; On the first card's title: a cursor above it cuts the box's corner.
     (goto-char (point-min))
-    (forward-line 1))) ; On the first card's title: a cursor above it cuts the box's corner.
+    (romacs-desktop-view-goto (pos-bol 2))))
 
 ;;;; MCP report
 

@@ -36,5 +36,15 @@
       (romacs-live--insert-row row)
       (should (equal-including-properties (buffer-string) expected)))))
 
+(ert-deftest romacs-live-ledger-refresh-puts-every-window-on-the-title ()
+  "Also a window that is not selected, whose point an erased buffer resets."
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((ledger (current-buffer)) (other (progn (delete-other-windows) (split-window))))
+        (romacs-live-ledger-mode)
+        (set-window-buffer other ledger)
+        (romacs-live-ledger-refresh)
+        (should (= (window-point other) (progn (goto-char (point-min)) (pos-bol 2))))))))
+
 (provide 'romacs-live-report-tests)
 ;;; romacs-live-report-tests.el ends here

@@ -66,6 +66,16 @@ runner, which is run by python3: git keeps it not executable)."
       (kill-buffer buffer)
       (delete-directory tree t))))
 
+(ert-deftest romacs-live-test-a-run-over-at-once-may-lose-its-buffer ()
+  (let ((tree (romacs-live-test-tests--tree "")) (romacs-live-test--run nil) (result nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-live-test--launch) (lambda (&rest _) (error "No runner"))))
+          (romacs-live-test-start tree '("alpha")
+                                  (lambda (r) (setq result r) (kill-buffer "*romacs-live-tests*")))
+          (should result))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
 (ert-deftest romacs-live-test-says-when-no-suite-ran ()
   (let ((tree (romacs-live-test-tests--tree "print('test-ert: error: No suites selected', file=sys.stderr)\nsys.exit(2)\n")))
     (unwind-protect

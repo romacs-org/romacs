@@ -62,5 +62,21 @@
             (should (search-forward "#13  poll" nil t)))
         (when (get-buffer "*Romacs Inspect*") (kill-buffer "*Romacs Inspect*"))))))
 
+(ert-deftest romacs-inspect-refresh-puts-every-window-on-the-title ()
+  "Also a window that is not selected, whose point an erased buffer resets."
+  (let ((romacs-usage-log-file nil))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (romacs-inspect)
+            (delete-other-windows)
+            (let* ((buffer (get-buffer "*Romacs Inspect*")) (other (split-window)))
+              (set-window-buffer other buffer)
+              (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+              (with-current-buffer buffer
+                (revert-buffer nil t)
+                (should (= (window-point other) (pos-bol 1) (progn (goto-char (point-min)) (pos-bol 2)))))))
+        (when (get-buffer "*Romacs Inspect*") (kill-buffer "*Romacs Inspect*"))))))
+
 (provide 'romacs-inspect-tests)
 ;;; romacs-inspect-tests.el ends here

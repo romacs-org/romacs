@@ -21,6 +21,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'warm-restart-paths)
+(require 'romacs-desktop-view)
 (require 'romacs-ui-card)
 
 (defvar romacs-live-ledger)
@@ -316,12 +317,12 @@ with the result (`romacs-live-test-last')."
 
 (defun romacs-live-test--to-title ()
   "Put point on the first card's title, in each window that shows it: a
-cursor on the blank line above cuts the box's corner."
-  (with-current-buffer "*romacs-live-tests*"
-    (goto-char (point-min))
-    (forward-line 1)
-    (dolist (window (get-buffer-window-list nil nil t))
-      (set-window-point window (point)))))
+cursor on the blank line above cuts the box's corner.  A run that is over
+at once may have had its buffer killed by its callback."
+  (when-let* ((buffer (get-buffer "*romacs-live-tests*")))
+    (with-current-buffer buffer
+      (goto-char (point-min))
+      (romacs-desktop-view-goto (pos-bol 2)))))
 
 (defun romacs-live-test--default-tree ()
   "The tree the last update came from, when it was a worktree."

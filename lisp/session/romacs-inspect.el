@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-desktop-view)
 (require 'romacs-key-hint)
 (require 'romacs-ui-card)
 
@@ -247,8 +248,9 @@ WORKERS live, dim when there are none of any, then each that waits."
     (romacs-inspect--current snapshot workers)
     (romacs-inspect--recent history)
     (set-buffer-modified-p nil)
+    ;; On the first card's title: a cursor above it cuts the box's corner.
     (goto-char (point-min))
-    (forward-line 1))) ; On the first card's title: a cursor above it cuts the box's corner.
+    (romacs-desktop-view-goto (pos-bol 2))))
 
 (define-derived-mode romacs-inspect-mode special-mode "Inspect"
   "Inspect a snapshot of the evaluator and recently logged input delays.
