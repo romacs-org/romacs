@@ -7,8 +7,9 @@ the default leaving out expensive and unstable tests.  With neither --module
 nor --file, every suite runs.  A suite is a file under
 test/packages (the bundled packages') or
 test/romacs/lisp (Romacs's own Lisp's) that defines a test; the rest are
-support files its suites require.  Tests imported from another selected
-suite run in their defining file.  The run first prepares a batch world with
+support files its suites require.  A file that requires another suite of the
+tree or of the run leaves that suite's tests to that suite's own process, whether
+the run selects it or not.  The run first prepares a batch world with
 ERT loaded in a store, which every file then restores rather than booting GNU's
 Lisp from source and loading ERT.  A store the host refuses is left alone, with a
 warning, for one of the run's own beside it; a host that builds none runs each file from
@@ -125,30 +126,28 @@ def listed_modules(bases):
 ELSEWHERE = 'romacs-test-ert--elsewhere'
 
 
-def suite_selector(selector, inventory):
-    """Lisp form keeping imported tests unless their suite has its own process: one form
-    for every file, which fills ELSEWHERE from INVENTORY, the run's selected files."""
-    if inventory is None:
-        return f"'{selector}"
+def suite_selector(selector):
+    """Lisp form for every file: the tests of SELECTOR but those of a suite in ELSEWHERE,
+    which each file's driver fills from the inventory."""
     # ert-run-tests-batch treats a top-level nil as t.
     return (f"(list 'and (or '{selector} t) '(satisfies (lambda (test) "
             f"(not (gethash (ert-test-file-name test) {ELSEWHERE})))))")
 
 
 def write_inventory(files, directory):
-    """The run's selected FILES, read once by every file's driver, or None for one file."""
-    if len(files) < 2:
-        return None
-    inventory = directory / 'selected.eld'
-    inventory.write_text('(' + ' '.join(json.dumps(str(p), ensure_ascii=False) for p in files) + ')\n',
+    """The suites whose tests run in their own process alone, the run's FILES and every
+    suite of the tree, read once by each file's driver."""
+    inventory = directory / 'suites.eld'
+    suites = sorted({*files, *all_suites()})
+    inventory.write_text('(' + ' '.join(json.dumps(str(p), ensure_ascii=False) for p in suites) + ')\n',
                          encoding='utf-8')
     return inventory
 
 
-def driver(path, selector, inventory=None):
+def driver(path, selector, inventory):
     quote = json.dumps(str(path), ensure_ascii=False)
     reporter = (ROOT / 'tools/lib/romacs-real-ert-reporter.el').read_text()
-    elsewhere = '' if inventory is None else (
+    elsewhere = (
         f"(defvar {ELSEWHERE} (make-hash-table :test 'equal))\n"
         f"(with-temp-buffer (insert-file-contents {json.dumps(str(inventory), ensure_ascii=False)})\n"
         f"  (dolist (file (read (current-buffer))) (puthash file t {ELSEWHERE})))\n"
@@ -429,7 +428,7 @@ def run_suites(args, files, binary, load_paths, runtime_dir, scratch, prepared, 
     """The results of FILES, reported in their order, in the store and world PREPARED."""
     store, world, _ = prepared
     inventory = write_inventory(files, scratch)
-    selector = suite_selector(args.selector, inventory)
+    selector = suite_selector(args.selector)
     with ThreadPoolExecutor(args.jobs) as pool:
         futures = [None] * len(files)
         for i in dispatch_order(files, args.jobs):
