@@ -64,6 +64,9 @@ pub struct Loads {
     /// request. CEF may report the end after a newer request's load started
     /// at the same URL, where it ends nothing.
     error_page: Option<(String, Option<u32>)>,
+    /// CEF aborted the error page as it loaded: the end it reports next is
+    /// that page's, though the frame may be at the next load's URL.
+    error_page_aborted: bool,
     /// The latest load when the session asked for a stop CEF has yet to make.
     stopping: Option<u32>,
     start: Start,
@@ -77,7 +80,7 @@ impl Loads {
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
         let target = if url.is_empty() { Target::Unnamed } else { Target::Address(url.to_owned()) };
-        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, stopping: None, start: Start::Own }
+        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, stopping: None, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -153,7 +156,11 @@ impl Loads {
     /// (an error page's own load, which CEF aborts after it shows) takes no
     /// request, nor does an error page.
     pub fn failed(&mut self, url: &str, code: i64) -> Option<End> {
-        if self.is_blank(url) || is_error_page(url) { return None }
+        if self.is_blank(url) { return None }
+        if is_error_page(url) {
+            self.error_page_aborted = true;
+            return None;
+        }
         if self.start == Start::Blank { self.start = Start::Own; }
         let aborted = code == ABORTED;
         let by_url = self.requested.iter().position(|(_, asked)| matches!(asked, Target::Address(address) if address == url));
@@ -174,14 +181,15 @@ impl Loads {
     /// load ended.
     pub fn finished(&mut self, url: &str, status: i64) -> Option<End> {
         if self.is_blank(url) { return None }
+        let aborted = std::mem::take(&mut self.error_page_aborted);
         let of_error = |(failed, load): &mut (String, Option<u32>)| {
-            if load.is_some() { failed == url || is_error_page(url) } else { status == 0 && failed == url }
+            aborted || if load.is_some() { failed == url || is_error_page(url) } else { status == 0 && failed == url }
         };
         if let Some((_, load)) = self.error_page.take_if(of_error) {
             // Its failure said whether the page is done loading.
             return load.map(|load| End { event: PageEvent::LoadFinished, status, load, idle: false });
         }
-        if is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
+        if aborted || is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
         self.error_page = None;
         Some(self.end(PageEvent::LoadFinished, status, self.started))
     }
@@ -352,6 +360,17 @@ mod tests {
         loads.started(A);
         assert_eq!(loads.finished(A, 0), None);
         assert_eq!(loads.finished(A, 200), Some(finished(200, 4, true)));
+    }
+
+    #[test]
+    fn an_error_page_aborted_by_a_reload_does_not_end_it() {
+        let mut loads = Loads::new(A, 1);
+        assert_eq!(loads.failed(A, -6), Some(failed(-6, 1, true)));
+        assert_eq!(loads.go(Go::Reload, 2), (true, None));
+        loads.started(A);
+        assert_eq!(loads.failed("chrome-error://chromewebdata/", ABORTED), None);
+        assert_eq!(loads.finished(A, ABORTED), None, "the error page's end");
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 2, true)));
     }
 
     #[test]
