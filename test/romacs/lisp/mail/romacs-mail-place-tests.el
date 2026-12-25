@@ -90,7 +90,11 @@ mail more or, a list, from a new index with each other's numbers."
                      (delete-file (car (directory-files-recursively
                                         root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
                      (index nil)
-                     (romacs-mail-place-tests--settled buffer 1)))
+                     (romacs-mail-place-tests--settled buffer 1)
+                     ;; The daemon is done before it says what changed: a list shows the mail lost till then.
+                     (when list
+                       (with-current-buffer buffer
+                         (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
            (ignore one two #'redraw #'lose)
            ,@body)))))
 
