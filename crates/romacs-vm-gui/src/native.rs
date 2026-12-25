@@ -498,7 +498,7 @@ mod tests {
         let hidden = shown.clone();
         shown.children.push(romacs_layout_input::ChildFrameSnapshot {
             id: 3, x: 0, y: 0, width: 80, height: 40, border: 0, border_color: [0; 3], background: [0; 3], background_alpha: 1.0,
-            windows: vec![], selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None,
+            windows: vec![], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None,
         });
         let on_panel = |pressed| {
             let InputEvent::PositionedPointer(mut input) = pointer_event(3, 40.0, 5.0, PointerAction::Button { button: 1, pressed, travel: 0, modifiers: 0 })
