@@ -240,20 +240,45 @@ new mode 100755
       (should-error (funcall runner temporary-file-directory '("status") #'ignore))
       (should-not (seq-difference (buffer-list) before)))))
 
-(ert-deftest vc-git-change-another-git-quitting-leaves-no-buffer ()
-  "The end of one git runs the sentinel of another that ended meanwhile."
+(defun vc-git-change-tests--among-quitting (function)
+  "Call FUNCTION while other processes have ended unheard, whose sentinels quit.
+Return how many of them ran."
+  (let* ((quits 0)
+         (others (mapcar (lambda (name)
+                           (make-pipe-process :name name :buffer (generate-new-buffer name) :noquery t
+                                              :sentinel (lambda (&rest _) (cl-incf quits) (signal 'quit nil))))
+                         '(" *other 1*" " *other 2*" " *other 3*")))
+         (buffers (mapcar #'process-buffer others)))
+    (dolist (other others)
+      (romacs--proc-set other 'status '(exit 0))
+      (romacs--proc-tick other))
+    (unwind-protect (condition-case nil (funcall function) ((error quit) nil))
+      (dolist (other others) (set-process-sentinel other #'ignore))
+      (mapc #'delete-process others)
+      (mapc #'kill-buffer buffers))
+    quits))
+
+(ert-deftest vc-git-change-other-gits-quitting-lose-no-answer ()
+  "The end of one git runs the sentinels of others that ended meanwhile."
   (let* ((out (generate-new-buffer " *out*")) (err (generate-new-buffer " *err*"))
          (pipe (make-pipe-process :name "err" :buffer err :noquery t :sentinel #'ignore))
          (process (make-process :name "one" :buffer out :stderr pipe :command '("true") :noquery t :sentinel #'ignore))
-         (quits 0) (heard 0))
+         (heard 0))
     (while (process-live-p process) (accept-process-output process 0.05 nil t))
-    (make-process :name "other" :command '("true") :noquery t
-                  :sentinel (lambda (&rest _) (cl-incf quits) (signal 'quit nil)))
-    ;; It ends, and nothing has heard of it yet.
-    (call-process "sleep" nil nil nil "0.2")
-    (condition-case nil (vc-git--async-done process out err (lambda (&rest _) (cl-incf heard)) nil pipe) (quit nil))
-    (should (equal (list quits heard) '(1 1)))
+    (should (> (vc-git-change-tests--among-quitting
+                (lambda () (vc-git--async-done process out err (lambda (&rest _) (cl-incf heard)) nil pipe)))
+               1))
+    (should (= heard 1))
+    (should-not (memq pipe (process-list)))
     (should-not (seq-filter #'buffer-live-p (list out err)))))
+
+(ert-deftest vc-git-change-other-gits-quitting-leave-nothing-of-one-that-cannot-start ()
+  (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))
+    (should (> (vc-git-change-tests--among-quitting
+                (lambda () (vc-git--async temporary-file-directory '("status") #'ignore)))
+               0))
+    (should-not (seq-difference (buffer-list) before))
+    (should-not (seq-find (lambda (p) (string-prefix-p "vc-git-change" (process-name p))) (process-list)))))
 
 (provide 'vc-git-change-tests)
 ;;; vc-git-change-tests.el ends here

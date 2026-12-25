@@ -22,6 +22,19 @@
     (while (and (process-live-p pipe) (> tries 0) (accept-process-output pipe 0.05 nil t))
       (cl-decf tries))))
 
+(defun vc-git--async-discard (processes buffers)
+  "Stop PROCESSES unheard and kill BUFFERS, each nil when never made.
+Deleting a process can run another git's sentinel, whose quit must not
+keep any of them."
+  (cond ((null processes)
+         (let ((kill-buffer-query-functions nil))
+           (mapc #'kill-buffer (seq-filter #'buffer-live-p buffers))))
+        ((null (car processes)) (vc-git--async-discard (cdr processes) buffers))
+        (t (unwind-protect
+               (progn (set-process-sentinel (car processes) #'ignore)
+                      (delete-process (car processes)))
+             (vc-git--async-discard (cdr processes) buffers)))))
+
 (defun vc-git--async-answer (process out err callback okstatus)
   "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
   (if (and (eq (process-status process) 'exit)
@@ -39,13 +52,11 @@
 (defun vc-git--async-done (process out err callback okstatus &optional pipe)
   "PROCESS ended: give CALLBACK its output OUT, or the error in ERR, its
 standard error's buffer, whole once PIPE, its standard error, is read."
-  ;; Reading PIPE and deleting it can run another git's sentinel.  A quit
-  ;; there must not lose this one's answer, nor stop the kill of a buffer.
+  ;; Reading PIPE can run another git's sentinel, whose quit must not lose
+  ;; this one's answer.
   (unwind-protect (when pipe (vc-git--drain pipe))
     (unwind-protect (vc-git--async-answer process out err callback okstatus)
-      (unwind-protect (when pipe (delete-process pipe))
-        (let ((kill-buffer-query-functions nil))
-          (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))))))
+      (vc-git--async-discard (list pipe) (list out err)))))
 
 (defconst vc-git--redirecting-variables
   '("GIT_DIR" "GIT_COMMON_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"
@@ -58,11 +69,6 @@ A Romacs started by a git hook inherits them.  As entries of
   ;; Paths are paths, never pathspec patterns: `[id].tsx' is not `i.tsx'.
   '("GIT_OPTIONAL_LOCKS=0" "GIT_LITERAL_PATHSPECS=1")
   "What git runs with unless a caller says otherwise.")
-
-(defun vc-git--async-abandon (processes buffers)
-  "Stop PROCESSES unheard and kill BUFFERS, each nil when never made."
-  (dolist (p (delq nil processes)) (set-process-sentinel p #'ignore) (delete-process p))
-  (let ((kill-buffer-query-functions nil)) (mapc #'kill-buffer (seq-filter #'buffer-live-p buffers))))
 
 (defun vc-git--async-send (process input)
   "Send INPUT, a string or a buffer's whole text, to PROCESS and end it there."
@@ -99,7 +105,7 @@ A Romacs started by a git hook inherits them.  As entries of
           (when input (vc-git--async-send process input))
           process)
       (t
-       (vc-git--async-abandon (list process stderr) (list out err))
+       (vc-git--async-discard (list process stderr) (list out err))
        (signal (car failure) (cdr failure))))))
 
 (defun vc-git--async (root args callback &rest options)
