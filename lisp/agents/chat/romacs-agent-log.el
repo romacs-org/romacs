@@ -19,6 +19,7 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-tables)
 (require 'romacs-agent-log-rounds)
+(require 'romacs-agent-log-question)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-log-place)
@@ -355,6 +356,15 @@ the session."
            (user-error (substitute-command-keys
                         "A plan is proceeded with once: \\[romacs-agent-log-allow] proceeds")))
           (t (romacs-agent-log--act #'romacs-agent-log-source-respond id (if always (list :always t) t) nil)))))
+
+(defun romacs-agent-log-pick-option ()
+  "Answer the question at point with the option of the digit typed."
+  (interactive nil romacs-agent-log-mode)
+  (let* ((n (- last-command-event ?0)) (id (romacs-agent-log--ask-here))
+         (question (caar (get-text-property (point) 'romacs-agent-log-questions)))
+         (label (or (romacs-agent-log--option n) (user-error "No option %d" n))))
+    (romacs-agent-log--act #'romacs-agent-log-source-respond id
+                           (romacs-agent-ask-response (list (list question label))) nil)))
 
 (defun romacs-agent-log-allow-always ()
   "Allow the request at point, else the oldest pending, for the session."
@@ -704,6 +714,13 @@ it out."
            ("!" . romacs-agent-log-allow-always)
            ("d" . romacs-agent-log-deny)))
   (romacs-agent-log--text-key romacs-agent-log-ask-map (car binding) (cdr binding)))
+
+;; A digit no option has is typed, as it is elsewhere in the transcript.
+(dotimes (i 9)
+  (keymap-set romacs-agent-log-ask-map (number-to-string (1+ i))
+              `(menu-item "" romacs-agent-log-pick-option
+                          :filter ,(lambda (command)
+                                     (and (not (romacs-agent-log--navigating-p)) (romacs-agent-log--option (1+ i)) command)))))
 
 (dolist (binding
          `(("RET" . romacs-agent-log-send)

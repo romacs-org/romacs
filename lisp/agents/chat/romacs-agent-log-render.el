@@ -27,6 +27,7 @@
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-plan)
+(require 'romacs-agent-log-question)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
@@ -80,12 +81,7 @@ Keep the JSON view for other arguments or ambiguous control characters."
   "What EVENT, a request, asks about: its questions and their options, a
 call's input, or nil for a plan, shown above it."
   (let ((questions (plist-get event :questions)))
-    (cond (questions
-           (mapconcat (lambda (q)
-                        (concat (car q)
-                                (when-let* ((options (plist-get (cdr q) :options)))
-                                  (concat "\n" (propertize (concat "  " (string-join options " · ")) 'romacs-agent-log-keys 'open)))))
-                      questions "\n"))
+    (cond (questions (romacs-agent-log--question-text questions))
           ((plist-get event :plan) nil)
           ((romacs-agent-log--ask-command event))
           (t (let ((json (romacs-agent-log--json (plist-get event :input))))
@@ -96,8 +92,11 @@ call's input, or nil for a plan, shown above it."
 
 (defun romacs-agent-log--ask-keys (event)
   "The keys that answer EVENT, a request, and what each does."
-  (cond ((plist-get event :questions)
-         (romacs-agent-log--keys 'romacs-agent-log-allow "choose" 'romacs-agent-log-deny "decline"))
+  (cond ((when-let* ((questions (plist-get event :questions)))
+           (concat (romacs-agent-log--option-buttons questions)
+                   (when-let* ((word (romacs-agent-log--layer-word questions)))
+                     (concat (romacs-agent-log--keys 'romacs-agent-log-allow word) " "))
+                   (romacs-agent-log--keys 'romacs-agent-log-deny "decline"))))
         ((plist-get event :plan)
          (romacs-agent-log--keys 'romacs-agent-log-allow "proceed" 'romacs-agent-log-deny "keep planning, saying why"))
         ((plist-get event :once-only)
@@ -170,7 +169,7 @@ call's input, or nil for a plan, shown above it."
                 ;; Keep the newline so point and window markers stay on this request.
                 (add-text-properties 0 (length row) props row)
                 (goto-char at)
-                (delete-region at (line-end-position))
+                (delete-region at (1- (next-single-property-change at 'romacs-agent-log-keys nil end)))
                 (insert row)))))))))
 
 (defun romacs-agent-log--settle-head (start)
