@@ -145,6 +145,8 @@ mod tests {
             (r#""asse" "e\u0301 Straße""#, "(6 . 9)"),
             (r#""s" "Straße" 1"#, "(4 . 5)"),
             (r#""cafe" "Cafe\u0301""#, "(0 . 5)"),
+            // Each accent after it, as polytonic Greek has them.
+            (r#""ω" "τω\u0313\u0301ν""#, "(1 . 4)"),
             (r#""a" "banana" 4"#, "(5 . 6)"),
             (r#""an" "banana" 4"#, "nil"),
             (r#""\u0301" "ab" 2"#, "(2 . 2)"),
