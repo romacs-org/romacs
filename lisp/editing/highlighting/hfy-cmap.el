@@ -849,9 +849,6 @@ Loads the variable `hfy-rgb-txt-color-map', which is used by
   "Use a fallback method for obtaining the rgb values for a color."
   (cdr (assoc-string color-string (or hfy-rgb-txt-color-map
 				      hfy-fallback-color-map))) )
-(define-obsolete-function-alias
-  'hfy-fallback-colour-values
-  'hfy-fallback-color-values "27.1")
 
 (provide 'hfy-cmap)
 

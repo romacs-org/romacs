@@ -1414,9 +1414,6 @@ Argument E should be the event that triggered this action."
        (hs-show-block)
      (hs-hide-block))))
 
-(define-obsolete-function-alias
-  'hs-mouse-toggle-hiding #'hs-toggle-hiding "27.1")
-
 (defun hs-indicator-mouse-toggle-hiding (event)
   "Toggle block hiding with indicators."
   (interactive "e")

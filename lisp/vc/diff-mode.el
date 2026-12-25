@@ -2105,8 +2105,6 @@ Whitespace differences are ignored."
 	(if (> (- (car forw) orig) (- orig (car back))) back forw)
       (or back forw))))
 
-(define-obsolete-function-alias 'diff-xor #'xor "27.1")
-
 (defun diff-find-source-location (&optional other-file reverse noprompt)
   "Find current diff location within the source file.
 OTHER-FILE, if non-nil, means to look at the diff's name and line

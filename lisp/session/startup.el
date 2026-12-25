@@ -493,24 +493,11 @@ which can be either a regexp matching a font name or a font-spec."
     ;; FONT-PATTERN is a font-spec.
     (font-match-p font-pattern font-object)))
 
-(defvar android-fonts-enumerated nil
-  "Whether or not fonts have been enumerated already.
-On Android, this variable is used internally at startup.")
-
 (defun normal-top-level ()
   "Romacs calls this function when it first starts up.
 It sets `command-line-processed', processes the command-line,
 reads the initialization files, etc.
 It is the default value of the variable `top-level'."
-  ;; Initialize the Android font driver late.
-  ;; This is done here because it needs the `mac-roman' coding system
-  ;; to be loaded.
-  (when (and (featurep 'android)
-             (fboundp 'android-enumerate-fonts)
-             (not android-fonts-enumerated))
-    (funcall 'android-enumerate-fonts)
-    (setq android-fonts-enumerated t))
-
   (if command-line-processed
       (message internal--top-level-message)
     (setq command-line-processed t)
@@ -557,24 +544,7 @@ It is the default value of the variable `top-level'."
     (setq eol-mnemonic-dos  "(DOS)"
 	  eol-mnemonic-mac  "(Mac)")
 
-    (if (and (featurep 'android)
-             (eq system-type 'android)
-             (fboundp 'android-locale-for-system-language)
-             initial-window-system)
-        ;; If Android windowing is enabled, derive a proper locale
-        ;; from the system's language preferences.  On Android, LANG
-        ;; and LC_* must be set to one of the two locales the C
-        ;; library supports, but, by contrast with other systems, the
-        ;; C library locale does not reflect the configured system
-        ;; language.
-        ;;
-        ;; For this reason, the locale from which Emacs derives a
-        ;; default language environment is computed from such
-        ;; preferences, rather than environment variables that the C
-        ;; library refers to.
-        (set-locale-environment
-         (funcall 'android-locale-for-system-language))
-      (set-locale-environment nil))
+    (set-locale-environment nil)
     ;; Decode all default-directory's (probably, only *scratch* exists
     ;; at this point).  default-directory of *scratch* is the basis
     ;; for many other file-name variables and directory lists, so it
@@ -732,16 +702,6 @@ It is the default value of the variable `top-level'."
       (when display
         (setq process-environment (delete display process-environment))))))
 
-;; Precompute the keyboard equivalents in the menu bar items.
-;; Command-line options supported by tty's:
-(defconst tty-long-option-alist
-  '(("--name"		  . "-name")
-    ("--title"		  . "-T")
-    ("--reverse-video"	  . "-reverse")
-    ("--foreground-color" . "-fg")
-    ("--background-color" . "-bg")
-    ("--color"		  . "-color")))
-
 ;; FIXME: this var unused?
 (defconst tool-bar-images-pixel-height 24
   "Height in pixels of images in the tool-bar.")
@@ -751,9 +711,8 @@ It is the default value of the variable `top-level'."
 Window system startup files should add their own function to this
 method, which should parse the command line arguments.  Those
 pertaining to the window system should be processed and removed
-from the returned command line.")
-(cl-defmethod handle-args-function (args &context (window-system nil))
-  (tty-handle-args args))
+from the returned command line."
+  args)
 
 (cl-defgeneric window-system-initialization (&optional _display)
   "Method for window-system initialization.
@@ -761,71 +720,6 @@ Window-system startup files should add their own implementation
 to this method.  The function should initialize the window system environment
 to prepare for opening the first frame (e.g. open a connection to an X server)."
   nil)
-
-(defun tty-handle-args (args)
-  "Handle the X-like command-line arguments \"-fg\", \"-bg\", \"-name\", etc."
-  (let (rest)
-    (while (and args
-		(not (equal (car args) "--")))
-      (let* ((argi (pop args))
-	     (orig-argi argi)
-	     argval completion)
-	;; Check for long options with attached arguments
-	;; and separate out the attached option argument into argval.
-	(when (string-match "^\\(--[^=]*\\)=" argi)
-          (setq argval (substring argi (match-end 0))
-                argi (match-string 1 argi)))
-	(when (string-match "^--" argi)
-	  (setq completion (try-completion argi tty-long-option-alist))
-	  (if (eq completion t)
-	      ;; Exact match for long option.
-	      (setq argi (cdr (assoc argi tty-long-option-alist)))
-	    (if (stringp completion)
-		(let ((elt (assoc completion tty-long-option-alist)))
-		  ;; Check for abbreviated long option.
-		  (or elt
-		      (error "Option `%s' is ambiguous" argi))
-		  (setq argi (cdr elt)))
-	      ;; Check for a short option.
-	      (setq argval nil
-                    argi orig-argi))))
-	(cond ((member argi '("-fg" "-foreground"))
-	       (push (cons 'foreground-color (or argval (pop args)))
-                     default-frame-alist))
-	      ((member argi '("-bg" "-background"))
-	       (push (cons 'background-color (or argval (pop args)))
-                     default-frame-alist))
-	      ((member argi '("-T" "-name"))
-	       (unless argval (setq argval (pop args)))
-	       (push (cons 'title
-                           (if (stringp argval)
-                               argval
-                             (let ((case-fold-search t)
-                                   i)
-                               (setq argval (copy-sequence invocation-name))
-
-                               ;; Change any . or * characters in name to
-                               ;; hyphens, so as to emulate behavior on X.
-                               (while
-                                   (setq i (string-match "[.*]" argval))
-                                 (aset argval i ?-))
-                               argval)))
-                     default-frame-alist))
-	      ((member argi '("-r" "-rv" "-reverse"))
-	       (push '(reverse . t)
-                     default-frame-alist))
-	      ((equal argi "-color")
-	       (unless argval (setq argval 8)) ; default --color means 8 ANSI colors
-	       (push (cons 'tty-color-mode
-                           (cond
-                            ((numberp argval) argval)
-                            ((string-match "-?[0-9]+$" argval)
-                             (string-to-number argval))
-                            (t (intern argval))))
-                     default-frame-alist))
-	      (t
-               (push argi rest)))))
-    (nconc (nreverse rest) args)))
 
 (declare-function x-get-resource "frame.c"
 		  (attribute class &optional component subclass))
@@ -1518,13 +1412,6 @@ please check its value")
       (with-current-buffer "*scratch*"
 	(if (eq major-mode 'fundamental-mode)
 	    (funcall initial-major-mode))))
-
-  ;; Load library for our terminal type.
-  ;; User init file can set term-file-prefix to nil to prevent this.
-  (unless (or noninteractive
-              initial-window-system
-              (daemonp))
-    (tty-run-terminal-initialization (selected-frame) nil t))
 
   ;; Update the out-of-memory error message based on user's key bindings
   ;; for save-some-buffers.

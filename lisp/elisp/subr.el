@@ -4027,8 +4027,6 @@ confusing to some users.")
 (defvar from--tty-menu-p nil
   "Non-nil means the current command was invoked from a TTY menu.")
 
-(declare-function android-detect-keyboard "androidfns.c")
-
 (defvar use-dialog-box-override nil
   "Whether `use-dialog-box-p' should always return t.")
 
@@ -4039,10 +4037,6 @@ confusing to some users.")
            (or (consp last-nonmenu-event)   ; invoked by a mouse event
                (and (null last-nonmenu-event)
                     (consp last-input-event))
-               (and (featurep 'android)	; Prefer dialog boxes on
-                                        ; Android.
-                    (not (android-detect-keyboard))) ; If no keyboard is
-                                                     ; connected.
                from--tty-menu-p)            ; invoked via TTY menu
            use-dialog-box)))
 

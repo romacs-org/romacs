@@ -3743,7 +3743,6 @@ function.  The args ARG and NOCONFIRM, passed from
   (setq package-menu--old-archive-contents package-archive-contents)
   (setq package-menu--new-package-list nil)
   (package-refresh-contents package-menu-async))
-(define-obsolete-function-alias 'package-menu-refresh 'revert-buffer "27.1")
 
 (defun package-menu--overlay-line (face)
   "Highlight whole line with face FACE."
@@ -4410,9 +4409,6 @@ keywords, type them separated by commas."
     (package-menu--filter-by (lambda (pkg-desc)
                         (package--has-keyword-p pkg-desc keyword))
                       (concat "keyword:" (string-join keyword ",")))))
-
-(define-obsolete-function-alias
-  'package-menu-filter #'package-menu-filter-by-keyword "27.1")
 
 (defun package-menu-filter-by-name-or-description (name-or-description)
   "Filter the \"*Packages*\" buffer by the regexp NAME-OR-DESCRIPTION.

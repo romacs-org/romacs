@@ -3804,9 +3804,6 @@ As a side effect, killed Dired buffers for DIR are removed from
   (let (case-fold-search)
     (string-match-p (concat "^" (regexp-quote dir)) file)))
 
-(define-obsolete-function-alias 'dired-in-this-tree
-  'dired-in-this-tree-p "27.1")
-
 (defun dired-normalize-subdir (dir)
   ;; Prepend default-directory to DIR if relative file name.
   ;; dired-get-filename must be able to make a valid file name from a

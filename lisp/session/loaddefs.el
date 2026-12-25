@@ -1692,24 +1692,6 @@ variable `browse-url-chromium-arguments' to that program.
 The optional argument NEW-WINDOW is not used.
 
 (fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-webpositive "browse-url"
-"Ask the WebPositive WWW browser to load URL.
-Default to the URL around or before point.
-The optional argument NEW-WINDOW is not used.
-
-(fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-default-haiku-browser "browse-url"
-"Browse URL with the system default browser.
-Default to the URL around or before point.
-
-(fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-default-android-browser "browse-url"
-"Browse URL with the system default browser.
-If `browse-url-android-share' is non-nil, try to share URL using
-an external program instead.  Default to the URL around or before
-point.
-
-(fn URL &optional NEW-WINDOW)" t)
 (autoload 'browse-url-default-gtk-browser "browse-url"
 "Browse URL with GTK's idea of the default browser.
 If the selected frame isn't a GTK frame, fall back to
@@ -7208,7 +7190,6 @@ If optional ROOT-CLASS, then start with that, otherwise start with
 variable `eieio-default-superclass'.
 
 (fn &optional ROOT-CLASS)" t)
-(define-obsolete-function-alias 'eieio-help-class 'cl--describe-class "25.1")
 (autoload 'eieio-help-constructor "eieio-opt"
 "Describe CTR if it is a class constructor.
 
@@ -8831,11 +8812,6 @@ fourth arg NOSEP non-nil inhibits this.
 
 ;;; Generated autoloads from ../projects/executable.el
 
-(autoload 'executable-command-find-posix-p "executable"
-"Check if PROGRAM handles arguments Posix-style.
-If PROGRAM is non-nil, use that instead of \"find\".
-
-(fn &optional PROGRAM)")
 (autoload 'executable-interpret "executable"
 "Run script with user-specified args, and collect output in a buffer.
 While script runs asynchronously, you can use the \\[next-error]
@@ -11999,7 +11975,6 @@ See `help-make-xrefs'.
 "Add xrefs for symbols in `pp's output between FROM and TO.
 
 (fn FROM TO)")
-(define-obsolete-function-alias 'help-xref-interned #'describe-symbol "25.1")
 (autoload 'help-bookmark-jump "help-mode"
 "Jump to `help-mode' bookmark BOOKMARK.
 Handler function for record returned by `help-bookmark-make-record'.
@@ -13553,8 +13528,6 @@ image file.
 "Default bookmark handler for Image-Dired buffers.
 
 (fn BOOKMARK)")
-(define-obsolete-function-alias 'tumme #'image-dired "24.4")
-(define-obsolete-function-alias 'image-dired-setup-dired-keybindings #'image-dired-minor-mode "26.1")
 (register-definition-prefixes "image-dired" '("image-dired-"))
 
 
@@ -15148,24 +15121,14 @@ penultimate step during initialization.
 
 ;;; Generated autoloads from ../system/lpr.el
 
-(defvar lpr-windows-system (memq system-type '(ms-dos windows-nt))
-"Non-nil if running on MS-DOS or MS Windows.")
 (defvar lpr-lp-system (memq system-type '(usg-unix-v hpux))
 "Non-nil if running on a system type that uses the \"lp\" command.")
-(defvar printer-name (and (eq system-type 'ms-dos) "PRN")
+(defvar printer-name nil
 "The name of a local printer to which data is sent for printing.
 (Note that PostScript files are sent to `ps-printer-name', which see.)
 
 On Unix-like systems, a string value should be a name understood by
-lpr's -P option; otherwise the value should be nil.
-
-On MS-DOS and MS-Windows systems, a string value is taken as the name of
-a printer device or port, provided `lpr-command' is set to \"\".
-Typical non-default settings would be \"LPT1\" to \"LPT3\" for parallel
-printers, or \"COM1\" to \"COM4\" or \"AUX\" for serial printers, or
-\"//hostname/printer\" for a shared network printer.  You can also set
-it to the name of a file, in which case the output gets appended to that
-file.  If you want to discard the printed output, set this to \"NUL\".")
+lpr's -P option; otherwise the value should be nil.")
 (custom-autoload 'printer-name "lpr" t)
 (defvar lpr-switches nil
 "List of strings to pass as extra options for the printer program.
@@ -15173,16 +15136,8 @@ It is recommended to set `printer-name' instead of including an explicit
 switch on this list.
 See `lpr-command'.")
 (custom-autoload 'lpr-switches "lpr" t)
-(defvar lpr-command (cond (lpr-windows-system "") (lpr-lp-system "lp") (t "lpr"))
-"Name of program for printing a file.
-
-On MS-DOS and MS-Windows systems, if the value is an empty string then
-the output is written directly to the printer port named by `printer-name'.
-The programs `print' and `nprint' (the standard print programs on
-Windows NT and Novell Netware respectively) are handled specially, using
-`printer-name' as the destination for output; any other program is
-treated like `lpr' except that an explicit filename is given as the last
-argument.")
+(defvar lpr-command (if lpr-lp-system "lp" "lpr")
+"Name of program for printing a file.")
 (custom-autoload 'lpr-command "lpr" t)
 (autoload 'lpr-buffer "lpr"
 "Print buffer contents without pagination or page headers.
@@ -23949,7 +23904,6 @@ If omitted, OBJECT defaults to the current buffer.
 
 ;;; Generated autoloads from ../editing/subword.el
 
-(define-obsolete-function-alias 'capitalized-words-mode 'subword-mode "25.1")
 (autoload 'subword-mode "subword"
 "Toggle subword movement and editing (Subword mode).
 
@@ -25912,10 +25866,6 @@ returned.
 See the documentation for `tmm-prompt'.
 X-POSITION, if non-nil, specifies a horizontal position within the menu bar;
 we make that menu bar item (the one at that position) the default choice.
-
-Note that \\[menu-bar-open] by default drops down TTY menus; if you want it
-to invoke `tmm-menubar' instead, customize the variable
-`tty-menu-open-use-tmm' to a non-nil value.
 
 (fn &optional X-POSITION)" t)
 (autoload 'tmm-menubar-mouse "tmm"

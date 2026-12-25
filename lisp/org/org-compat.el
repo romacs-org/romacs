@@ -195,21 +195,6 @@ Ignore optional argument."
 ;;; Obsolete aliases (remove them after the next major release).
 
 ;;;; XEmacs compatibility, now removed.
-(define-obsolete-function-alias 'org-activate-mark 'activate-mark "9.0")
-(define-obsolete-function-alias 'org-add-hook 'add-hook "9.0")
-(define-obsolete-function-alias 'org-bound-and-true-p 'bound-and-true-p "9.0")
-(define-obsolete-function-alias 'org-decompose-region 'decompose-region "9.0")
-(define-obsolete-function-alias 'org-defvaralias 'defvaralias "9.0")
-(define-obsolete-function-alias 'org-detach-overlay 'delete-overlay "9.0")
-(define-obsolete-function-alias 'org-file-equal-p 'file-equal-p "9.0")
-(define-obsolete-function-alias 'org-float-time 'float-time "9.0")
-(define-obsolete-function-alias 'org-indent-line-to 'indent-line-to "9.0")
-(define-obsolete-function-alias 'org-indent-to-column 'indent-to-column "9.0")
-(define-obsolete-function-alias 'org-looking-at-p 'looking-at-p "9.0")
-(define-obsolete-function-alias 'org-looking-back 'looking-back "9.0")
-(define-obsolete-function-alias 'org-match-string-no-properties 'match-string-no-properties "9.0")
-(define-obsolete-function-alias 'org-propertize 'propertize "9.0")
-(define-obsolete-function-alias 'org-select-frame-set-input-focus 'select-frame-set-input-focus "9.0")
 (define-obsolete-function-alias 'org-file-remote-p 'file-remote-p "9.2")
 
 (define-obsolete-function-alias 'org-show-context 'org-fold-show-context "9.6")
@@ -224,14 +209,6 @@ Ignore optional argument."
   s)
 
 ;;;; Functions from cl-lib that Org used to have its own implementation of.
-(define-obsolete-function-alias 'org-count 'cl-count "9.0")
-(define-obsolete-function-alias 'org-every 'cl-every "9.0")
-(define-obsolete-function-alias 'org-find-if 'cl-find-if "9.0")
-(define-obsolete-function-alias 'org-reduce 'cl-reduce "9.0")
-(define-obsolete-function-alias 'org-remove-if 'cl-remove-if "9.0")
-(define-obsolete-function-alias 'org-remove-if-not 'cl-remove-if-not "9.0")
-(define-obsolete-function-alias 'org-some 'cl-some "9.0")
-(define-obsolete-function-alias 'org-floor* 'cl-floor "9.0")
 
 (defun org-sublist (list start end)
   "Return a section of LIST, from START to END.
@@ -252,14 +229,6 @@ Counting starts at 1."
 
 ;;;; Functions available since Emacs 24.3
 (define-obsolete-function-alias 'org-buffer-narrowed-p 'buffer-narrowed-p "9.0")
-(define-obsolete-function-alias 'org-called-interactively-p 'called-interactively-p "9.0")
-(define-obsolete-function-alias 'org-char-to-string 'char-to-string "9.0")
-(define-obsolete-function-alias 'org-delete-directory 'delete-directory "9.0")
-(define-obsolete-function-alias 'org-format-seconds 'format-seconds "9.0")
-(define-obsolete-function-alias 'org-link-escape-browser 'url-encode-url "9.0")
-(define-obsolete-function-alias 'org-no-warnings 'with-no-warnings "9.0")
-(define-obsolete-function-alias 'org-number-sequence 'number-sequence "9.0")
-(define-obsolete-function-alias 'org-pop-to-buffer-same-window 'pop-to-buffer-same-window "9.0")
 (define-obsolete-function-alias 'org-string-match-p 'string-match-p "9.0")
 
 ;;;; Functions and variables from previous releases now obsolete.
@@ -275,26 +244,13 @@ Counting starts at 1."
   'org-export-before-processing-functions "Org 9.6")
 (define-obsolete-variable-alias 'org-export-before-parsing-hook
   'org-export-before-parsing-functions "Org 9.6")
-(define-obsolete-function-alias 'org-element-remove-indentation
-  'org-remove-indentation "9.0")
 (define-obsolete-variable-alias 'org-latex-create-formula-image-program
   'org-preview-latex-default-process "9.0")
 (define-obsolete-variable-alias 'org-latex-preview-ltxpng-directory
   'org-preview-latex-image-directory "9.0")
 (define-obsolete-variable-alias 'org-latex-listings
   'org-latex-src-block-backend "9.6")
-(define-obsolete-function-alias 'org-table-p 'org-at-table-p "9.0")
 (define-obsolete-function-alias 'org-on-heading-p 'org-at-heading-p "9.0")
-(define-obsolete-function-alias 'org-at-regexp-p 'org-in-regexp "8.3")
-(define-obsolete-function-alias 'org-image-file-name-regexp
-  'image-file-name-regexp "9.0")
-(define-obsolete-function-alias 'org-completing-read-no-i
-  'completing-read "9.0")
-(define-obsolete-function-alias 'org-icompleting-read
-  'completing-read "9.0")
-(define-obsolete-function-alias 'org-iread-file-name 'read-file-name "9.0")
-(define-obsolete-function-alias 'org-days-to-time
-  'org-timestamp-to-now "8.2")
 (define-obsolete-variable-alias 'org-agenda-ignore-drawer-properties
   'org-agenda-ignore-properties "9.0")
 (define-obsolete-function-alias 'org-preview-latex-fragment
@@ -307,29 +263,14 @@ Counting starts at 1."
 (define-obsolete-variable-alias 'org-export-htmlized-org-css-url
   'org-org-htmlized-css-url "8.2")
 (define-obsolete-function-alias 'org-list-parse-list 'org-list-to-lisp "9.0")
-(define-obsolete-function-alias 'org-agenda-todayp
-  'org-agenda-today-p "9.0")
-(define-obsolete-function-alias 'org-babel-examplize-region
-  'org-babel-examplify-region "9.0")
 (define-obsolete-variable-alias 'org-babel-capitalize-example-region-markers
   'org-babel-uppercase-example-markers "9.1")
 
-(define-obsolete-function-alias 'org-babel-trim 'org-trim "9.0")
 (define-obsolete-variable-alias 'org-html-style 'org-html-head "24.4")
-(define-obsolete-function-alias 'org-insert-columns-dblock
-  'org-columns-insert-dblock "9.0")
 (define-obsolete-variable-alias 'org-export-babel-evaluate
   'org-export-use-babel "9.1")
-(define-obsolete-function-alias 'org-activate-bracket-links
-  'org-activate-links "9.0")
-(define-obsolete-function-alias 'org-activate-plain-links 'ignore "9.0")
-(define-obsolete-function-alias 'org-activate-angle-links 'ignore "9.0")
-(define-obsolete-function-alias 'org-remove-double-quotes 'org-strip-quotes "9.0")
 (define-obsolete-function-alias 'org-get-indentation
   'current-indentation "9.2")
-(define-obsolete-function-alias 'org-capture-member 'org-capture-get "9.2")
-(define-obsolete-function-alias 'org-remove-from-invisibility-spec
-  'remove-from-invisibility-spec "9.2")
 
 (define-obsolete-variable-alias 'org-effort-durations 'org-duration-units
   "9.2")
@@ -654,12 +595,6 @@ use of this function is for the stuck project list."
       (setq skip (re-search-forward org-agenda-skip-regexp end t)))
     (and skip entry-end)))
 
-(define-obsolete-function-alias 'org-minutes-to-clocksum-string
-  'org-duration-from-minutes "9.1")
-
-(define-obsolete-function-alias 'org-hh:mm-string-to-minutes
-  'org-duration-to-minutes "9.1")
-
 (define-obsolete-function-alias 'org-duration-string-to-minutes
   'org-duration-to-minutes "9.1")
 
@@ -674,9 +609,6 @@ use of this function is for the stuck project list."
 
 (make-obsolete-variable 'org-time-clocksum-use-effort-durations
                         "set `org-duration-units' instead." "9.1")
-
-(define-obsolete-function-alias 'org-babel-number-p
-  'org-babel--string-to-number "9.0")
 
 (define-obsolete-variable-alias 'org-usenet-links-prefer-google
   'org-gnus-prefer-web-links "9.1")
@@ -726,9 +658,6 @@ use of this function is for the stuck project list."
 (define-obsolete-function-alias 'org-file-complete-link
   'org-link-complete-file "9.3")
 
-(define-obsolete-function-alias 'org-email-link-description
-  'org-link-email-description "9.3")
-
 (define-obsolete-function-alias 'org-make-link-string
   'org-link-make-string "9.3")
 
@@ -737,15 +666,6 @@ use of this function is for the stuck project list."
 
 (define-obsolete-function-alias 'org-add-link-props
   'org-link-add-props "9.3")
-
-(define-obsolete-function-alias 'org-make-org-heading-search-string
-  'org-link-heading-search-string "9.3")
-
-(define-obsolete-function-alias 'org-make-link-regexps
-  'org-link-make-regexps "9.3")
-
-(define-obsolete-function-alias 'org-property-global-value
-  'org-property-global-or-keyword-value "9.3")
 
 (make-obsolete-variable 'org-file-properties 'org-keyword-properties "9.3")
 
@@ -766,9 +686,6 @@ use of this function is for the stuck project list."
 
 (define-obsolete-function-alias 'org-open-link-from-string
   'org-link-open-from-string "9.3")
-
-(define-obsolete-function-alias 'org-add-angle-brackets
-  'org-link-add-angle-brackets "9.3")
 
 (declare-function org-link-preview--remove-overlay "ol"
                   (ov after beg end &optional len))
@@ -1064,9 +981,6 @@ context.  See the individual commands for more information."
   (declare (obsolete "use `with-silent-modifications' instead." "9.2")
 	   (debug (body)))
   `(with-silent-modifications ,@body))
-
-(define-obsolete-function-alias 'org-babel-strip-quotes
-  'org-strip-quotes "9.2")
 
 (define-obsolete-variable-alias 'org-sort-agenda-notime-is-late
   'org-agenda-sort-notime-is-late "9.4")

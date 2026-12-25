@@ -902,10 +902,6 @@ Of two values for one property the last holds, as when each is put."
         (setf (flymake--diag-level diag) (car look)
               (flymake--diag-properties diag) (cdr look))))))
 
-;; Nothing in Flymake uses this at all any more, so this is just for
-;; third-party compatibility.
-(define-obsolete-function-alias 'flymake-display-warning 'message-box "26.1")
-
 (defvar-local flymake--state nil
   "State of a buffer's multiple Flymake backends.
 The keys to this hash table are functions as found in
