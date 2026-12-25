@@ -943,6 +943,14 @@ Point is at the beginning of the next line."
             (put-text-property eol (1+ eol)
                                'syntax-table sh-here-doc-syntax)))))))
 
+(defun sh--mark-subshell (start)
+  "Have the subshell from START to point read as a whole, if of several lines.
+Not the string around it, or each part of that would be read from here."
+  (when (< start (line-beginning-position))
+    (put-text-property start (point) 'syntax-multiline t)
+    (add-hook 'syntax-propertize-extend-region-functions
+              #'syntax-propertize-multiline nil t)))
+
 (defun sh-font-lock-quoted-subshell (limit)
   "Search for a subshell embedded in a string.
 Find all the unescaped \" characters within said subshell, remembering that
@@ -951,7 +959,8 @@ subshells can nest."
     ;; bingo we have a $( or a ` inside a ""
     (let (;; `state' can be: double-quote, backquote, code.
           (state (if (eq (char-before) ?`) 'backquote 'code))
-          (startpos (point))
+          ;; Where the subshell we are in began, nil between two.
+          (start (point))
           ;; Stacked states in the context.
           (states '(double-quote)))
       (while (and state (progn (skip-chars-forward "^'\\\\\"`$()" limit)
@@ -991,12 +1000,12 @@ subshells can nest."
                  ('double-quote nil)
                  (_ (setq state (pop states)))))
           (_ (error "Internal error in sh-font-lock-quoted-subshell")))
-        (forward-char 1))
-      (when (< startpos (line-beginning-position))
-        (put-text-property startpos (point) 'syntax-multiline t)
-        (add-hook 'syntax-propertize-extend-region-functions
-                  #'syntax-propertize-multiline nil t))
-      )))
+        (forward-char 1)
+        (cond ((null states)
+               (when start (sh--mark-subshell start))
+               (setq start nil))
+              ((null start) (setq start (point)))))
+      (when start (sh--mark-subshell start)))))
 
 
 (defun sh-is-quoted-p (pos)

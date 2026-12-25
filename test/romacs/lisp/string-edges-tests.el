@@ -34,6 +34,8 @@
                ("my %h = ( k =>\n /it's/ # s\n" . ");\n")
                ("my %h = ( k =>\n /it's/, k => q\n" . "{it's});\n"))
     (sh-mode "x=\"one\ntwo\n$(echo \"it's\")\nthree\n$(echo \"it's\n\" \"four\")\"\n"
+             ;; Much string after a subshell, and one more at its end.
+             "x=\"$(echo \"it's\n\")\none (two)\nit's `three`\n\\\"four\nfive\nsix\n$(echo '\"\n' \"it's\")\"\n"
              "x=\"one\ntwo `echo \"it's\"`\nthree\"\n"
              "x=\"one \\\ntwo\n$(echo \"it's\")\"\n"
              "x=\"one\n$(echo '\"' \"$(echo \"it's\n\")\"\n)\"\n"
@@ -49,15 +51,18 @@ SIZE is that of the first slice of each call."
   (with-temp-buffer
     (insert text)
     (funcall mode)
-    (let ((syntax-propertize-chunk-size 1) (syntax-propertize-slice-size size)
-          (pos (point-min)) found)
+    (let ((syntax-propertize-chunk-size 1) (syntax-propertize-slice-size size))
       (mapc #'syntax-propertize edges)
-      (push (cons (nth 0 (syntax-ppss (point-max))) (nth 8 (syntax-ppss (point-max)))) found)
-      (while (< pos (point-max))
-        (let ((value (get-text-property pos 'syntax-table)))
-          (when value (push (cons pos value) found)))
-        (setq pos (1+ pos)))
-      (nreverse found))))
+      (string-edges-tests--read))))
+
+(defun string-edges-tests--read ()
+  "What this buffer reads as: its last state, then its syntax properties."
+  (let ((state (syntax-ppss (point-max))) (pos (point-min)) found)
+    (while (< pos (point-max))
+      (let ((value (get-text-property pos 'syntax-table)))
+        (when value (push (cons pos value) found)))
+      (setq pos (1+ pos)))
+    (cons (cons (nth 0 state) (nth 8 state)) (nreverse found))))
 
 (defun string-edges-tests--check (text mode edges)
   "Check that TEXT in MODE reads the same cut at each of EDGES as in one run."
@@ -83,6 +88,42 @@ SIZE is that of the first slice of each call."
             (let ((syntax-wholeline-max 1))
               (string-edges-tests--check (concat (car text) (cdr text) "c d;\n") mode
                                          (list (1+ (length (car text))))))))))))
+
+(ert-deftest string-edges-edit-in-a-sh-subshell ()
+  "An edit in a subshell read before reads it all anew, not the rest alone."
+  (let ((inhibit-message t)
+        (text "x=\"one\n`echo \"it's\ntwo\" \"three\n\"`\nfour\n$(echo \"it's\n\" six)\"\nc d;\n"))
+    (dotimes (offset (length text))
+      (with-temp-buffer
+        (insert text)
+        (sh-mode)
+        (syntax-propertize (point-max))
+        (goto-char (1+ offset))
+        (insert "z")
+        (let ((edited (buffer-substring-no-properties (point-min) (point-max))))
+          (should (equal (cons edited (string-edges-tests--read))
+                         (cons edited (string-edges-tests--syntax edited 'sh-mode 16000)))))))))
+
+(defun string-edges-tests--sh-read (size)
+  "Characters of a string of SIZE behind a subshell read chunk by chunk."
+  (with-temp-buffer
+    (insert "x=\"$(echo \"it's\n\")\n")
+    (while (< (buffer-size) size) (insert "a line of a long string\n"))
+    (insert "\"\n")
+    (sh-mode)
+    (let ((propertize syntax-propertize-function) (read 0))
+      (setq-local syntax-propertize-function
+                  (lambda (beg end)
+                    (setq read (+ read (- end beg)))
+                    (funcall propertize beg end)))
+      (cl-loop for pos from 1 to (point-max) by 1500 do (syntax-propertize pos))
+      read)))
+
+(ert-deftest string-edges-long-sh-string-is-read-once ()
+  "Not from its subshell again for each chunk: twice the string, twice the work."
+  (let ((inhibit-message t))
+    (should (< (string-edges-tests--sh-read 200000)
+               (* 2.2 (string-edges-tests--sh-read 100000))))))
 
 (provide 'string-edges-tests)
 ;;; string-edges-tests.el ends here
