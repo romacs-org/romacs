@@ -66,8 +66,7 @@ short of its line: (SHOWN . SHORT).  Only that one does, after a word."
     (while (and lines (not short) (>= (cl-decf left) 0))
       (let* ((line (pop lines)) (fits (romacs-truncate-words line romacs-agent-log-quote--width)))
         (setq short (not (equal fits line)))
-        ;; What it leaves out is said below it, once.
-        (push (if short (string-remove-suffix (truncate-string-ellipsis) fits) fits) shown)))
+        (push fits shown)))
     (cons (nreverse shown) short)))
 
 (defun romacs-agent-log-quote (text &optional depth indent)

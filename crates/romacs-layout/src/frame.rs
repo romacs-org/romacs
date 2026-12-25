@@ -317,7 +317,7 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
         ParentFrameRect::new(px::signed(i64::from(child.x)), px::signed(i64::from(child.y)), frame.width, frame.height).map_err(|e| e.to_string())?, z,
     );
     let style = &snapshot.chrome.style;
-    frame.layer = layer_look(child, style);
+    frame.layer = layer_look(child, snapshot);
     frame.afterglow = style.afterglow;
     let selected = child.selection.and_then(|row| selection_box(child, ends.first()?, row, style));
     if let Some(selected) = selected { Arc::make_mut(&mut frame.blocks).insert(0, selected); }
@@ -330,14 +330,19 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
     Ok((frame, ends))
 }
 
-/// How CHILD looks in STYLE.
-fn layer_look(child: &ChildFrameSnapshot, style: &romacs_layout_input::Style) -> romacs_display_protocol::Layer {
+/// How CHILD looks over ROOT, in its style.
+fn layer_look(child: &ChildFrameSnapshot, root: &FrameSnapshot) -> romacs_display_protocol::Layer {
+    let style = &root.chrome.style;
+    let page = root.windows.first().and_then(|w| w.snapshot.faces.first()).map(|face| color(face.background));
     romacs_display_protocol::Layer {
         radius: px::of(child.radius),
         glow: child.glow.map(color),
         glow_light: style.glow,
         shadow: child.shadow.then_some(style.shadow),
         outline: child.outline.map(color),
+        ground: child.ground.zip(page).map(|(below, color)| romacs_display_protocol::Ground {
+            below: px::of(below), outlined: root.chrome.border.is_some(), color,
+        }),
     }
 }
 

@@ -49,6 +49,10 @@ them.  A narrower window leaves fewer."
       (apply #'min (mapcar #'window-body-width windows))
     (or romacs-agent-log-fit--target (romacs-agent-log--page-width))))
 
+(defun romacs-agent-log-fit-to (width)
+  "Take the current chat, which no window shows, as fitted to WIDTH columns."
+  (setq romacs-agent-log-fit--target width))
+
 (defun romacs-agent-log-fit-width ()
   "The columns a piece may take: the narrowest window showing the chat."
   (max 20 (romacs-agent-log-fit--window-width)))

@@ -59,12 +59,16 @@ impl BarFaces {
     }
     /// HANDLE's face with its foreground `DIM_PERCENT` of the way to the
     /// band's background: a header line's own colours, kept recognisable,
-    /// receding off the active pane.
-    fn dimmed(&mut self, handle: FaceHandle) -> FaceHandle {
+    /// receding off the active pane. Text in the band's own colour, bold or
+    /// slanted, has PLAIN's, as the words beside it.
+    fn dimmed(&mut self, handle: FaceHandle, plain: Option<FaceHandle>) -> FaceHandle {
         if let Some(&(_, d)) = self.dimmed.iter().find(|(h, _)| *h == handle) { return d; }
-        let background = self.palette[0].background;
+        let own = &self.palette[0];
         let Some(face) = self.palette.get(handle.0 as usize) else { return handle };
-        let face = Face { foreground: blend(face.foreground, background, DIM_PERCENT), ..face.clone() };
+        let foreground = if face.foreground == own.foreground {
+            plain.and_then(|p| self.palette.get(p.0 as usize)).unwrap_or(own).foreground
+        } else { blend(face.foreground, own.background, DIM_PERCENT) };
+        let face = Face { foreground, ..face.clone() };
         let Some(d) = append_face(&mut self.palette, face) else { return handle };
         self.dimmed.push((handle, d));
         d
@@ -435,7 +439,7 @@ impl Vm {
         let ft = self.face_table(bar.table);
         out.push_band(band, if bar.right_text { "  " } else { "" }, plain, |n| ClickPiece::Band(HEADER_LINE_BAND, n), |name| bar.palette.resolve(self, ft, name));
         if bar.look.is_some_and(|look| !look.active) {
-            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) { run.face = bar.palette.dimmed(run.face); }
+            for run in out.runs[first..].iter_mut().filter(|r| Some(r.face) != plain) { run.face = bar.palette.dimmed(run.face, plain); }
         }
         let rule = (!out.text.is_ascii() || out.text.len() > room).then(|| self.buffer_width_rule(bar.buffer)).transpose()?;
         out.cap_segments(room, plain, rule.as_ref());

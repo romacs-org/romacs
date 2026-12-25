@@ -90,7 +90,7 @@ Return nil if all of the reasoning fits WIDTH columns."
 
 (defun romacs-agent-log--apply-thinking-display ()
   "Apply `romacs-agent-log--thinking-display' to `buffer-invisibility-spec'."
-  (setq romacs-agent-log--thinking-applied t)
+  (romacs-agent-log--note-thinking-applied)
   (remove-from-invisibility-spec '(romacs-agent-log-thinking-body . t))
   (remove-from-invisibility-spec 'romacs-agent-log-thinking-all)
   (remove-from-invisibility-spec '(romacs-agent-log-thinking-collapsed . t))

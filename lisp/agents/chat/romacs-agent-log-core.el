@@ -402,6 +402,24 @@ its source says it, or nil."
   "Whether this editor's session commands act on the chat's session."
   (romacs-agent-log-source-commands-p romacs-agent-log--source))
 
+;; What another file of the chat says of it, each in one place.
+
+(defun romacs-agent-log--ended-in (kind)
+  "The transcript's last entry at the top level is of KIND."
+  (setq romacs-agent-log--root-kind kind))
+
+(defun romacs-agent-log--note-offer (seq)
+  "The plan drawn taking y is the one of SEQ, nil for none."
+  (setq romacs-agent-log--offered seq))
+
+(defun romacs-agent-log--note-thinking-applied ()
+  "The chat's display of thoughts is in effect."
+  (setq romacs-agent-log--thinking-applied t))
+
+(defun romacs-agent-log--keep-chrome-family (family)
+  "The text around the chat's prose is in FAMILY, the frame's."
+  (setq romacs-agent-log--chrome-face (list :family family)))
+
 (defun romacs-agent-log--act (function &rest args)
   "Call FUNCTION, a source's generic, with the chat's source, its session and ARGS."
   (apply function romacs-agent-log--source romacs-agent-log--session args))
@@ -559,7 +577,7 @@ end before TEXT."
         ;; at the top level.
         (unless block
           (when-let* ((kind (and (> (length text) 0) (get-text-property 0 'romacs-agent-log-entry text))))
-            (setq romacs-agent-log--root-kind kind)))
+            (romacs-agent-log--ended-in kind)))
         (insert (romacs-agent-log--sealed text))
         (while block
           (let ((under (romacs-agent-log-call-under block)))
@@ -623,7 +641,7 @@ which has nothing to say."
     (romacs-agent-log--writing
       (add-text-properties (1- romacs-agent-log--end) romacs-agent-log--end
                            (text-properties-at 0 (romacs-agent-log--entry "" kind event))))
-    (setq romacs-agent-log--root-kind kind)))
+    (romacs-agent-log--ended-in kind)))
 
 (defun romacs-agent-log--entry (text kind event)
   "TEXT as one entry of KIND for EVENT: a line or more, ending in a newline,

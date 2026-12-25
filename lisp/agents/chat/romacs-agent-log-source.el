@@ -547,8 +547,8 @@ FROM, nil at the session's start."
                      (funcall romacs-agent-log-page-init-function)
                    (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
                                romacs-agent-log--thinking-applied nil))
-                 (setq-local romacs-agent-log-fit--target width
-                             romacs-agent-log--text-map text-map
+                 (romacs-agent-log-fit-to width)
+                 (setq-local romacs-agent-log--text-map text-map
                              romacs-markdown-link-descriptive descriptive
                              romacs-agent-log--session session
                              romacs-agent-log--end (point-max-marker)

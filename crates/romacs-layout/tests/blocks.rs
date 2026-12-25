@@ -278,7 +278,7 @@ fn a_child_frame_shows_its_blocks() {
     let mut frame = support::frame(400, 300, vec![support::placed(0, 0, window("root\n", 3, vec![]))]);
     frame.children = vec![romacs_layout_input::ChildFrameSnapshot {
         id: 9, x: 20, y: 20, width: snapshot.width, height: snapshot.height, border: 0, border_color: [0; 3], background: [0; 3], background_alpha: 1.0,
-        windows: vec![support::placed(0, 0, snapshot)], selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None,
+        windows: vec![support::placed(0, 0, snapshot)], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None,
     }];
     let (children, _) = LayoutEngine::new().unwrap().layout_children(&frame, 1, None).unwrap();
     assert_eq!(cells(children[0].blocks[0].bounds), at([0.0, 20.0, 0.0, 1.0]));

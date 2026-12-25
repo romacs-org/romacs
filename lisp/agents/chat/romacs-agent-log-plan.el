@@ -32,8 +32,8 @@ another or none (`romacs-agent-log--offer-moved')."
         (seq (plist-get event :seq)))
     (when (and seq (eql seq (romacs-agent-plan-offered session)))
       (when romacs-agent-log--offered (romacs-agent-log--retire-offer))
-      (setq text (propertize text 'romacs-agent-log-offer seq 'keymap romacs-agent-log-plan-map)
-            romacs-agent-log--offered seq))
+      (setq text (propertize text 'romacs-agent-log-offer seq 'keymap romacs-agent-log-plan-map))
+      (romacs-agent-log--note-offer seq))
     (romacs-agent-log--line event 'plan text)))
 
 (defun romacs-agent-log--retire-offer ()
@@ -48,7 +48,7 @@ transcript's again, as any other row's."
             (remove-text-properties at end '(romacs-agent-log-offer nil))
             (put-text-property at end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map)))
           (setq at end)))))
-  (setq romacs-agent-log--offered nil))
+  (romacs-agent-log--note-offer nil))
 
 (defun romacs-agent-log--offer-moved ()
   "Retire the plan row drawn taking y once its session no longer offers

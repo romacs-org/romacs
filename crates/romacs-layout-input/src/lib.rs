@@ -246,6 +246,9 @@ pub struct ChildFrameSnapshot {
     pub radius: u32,
     pub glow: Option<[u8; 3]>,
     pub shadow: bool,
+    /// How far below its edge it hides the page it lies on, when it does
+    /// (`romacs-layer-ground`).
+    pub ground: Option<u32>,
     /// A decorative child leaves pointer input to the frame below.
     pub pointer_passthrough: bool,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.

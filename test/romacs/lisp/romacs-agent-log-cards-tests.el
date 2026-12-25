@@ -161,8 +161,8 @@
       (should (memq 'romacs-ui-error (ensure-list (mark-over "two")))))))
 
 (ert-deftest romacs-agent-log-cards-show-what-was-sent ()
-  ;; The words another session got as they read, no box, whichever harness's
-  ;; tool sent them.
+  ;; The words another session got as they read, no box, under its name,
+  ;; whichever harness's tool sent them.
   (dolist (tool '("mcp__romacs__romacs_task_send" "SendMessage" "Message subagent"))
     (romacs-agent-log-cards-tests--with
       (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are **you** on it?" "to" "b")))
@@ -171,7 +171,13 @@
       (goto-char (point-min))
       (search-forward "Are you on it?")
       (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
-      (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face)))))))
+      (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
+      (goto-char (match-beginning 0))
+      (let ((column (current-column)))
+        (forward-line -1)
+        (move-to-column column)
+        (should (memq 'romacs-agent-message (ensure-list (get-text-property (point) 'face))))
+        (should (= (char-before) ?\s))))))
 
 ;; Defect: read past the narrowing, the end of the transcript signalled and
 ;; the event was never drawn.
@@ -244,7 +250,7 @@
   (let* ((long (mapconcat #'identity (make-list 60 "Ζωγραφίσατε") " "))
          (lines (split-string (substring-no-properties (romacs-agent-log-quote (concat "First.\n\n" long "\n\nLast."))) "\n")))
     (should (equal (car lines) "First."))
-    (should (string-suffix-p " Ζωγραφίσατε" (nth 1 lines)))
+    (should (string-suffix-p " Ζωγραφίσατε…" (nth 1 lines)))
     (should (string-prefix-p "… more" (nth 2 lines)))
     (should-not (nthcdr 3 lines))))
 

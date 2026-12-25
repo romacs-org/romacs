@@ -609,18 +609,18 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
   (and (memq (car doing) '(working background)) romacs-agent-log--label-column))
 
 (defun romacs-agent-log--divider-text (doing)
-  "Hairline for DOING.  A steady label keeps activity clear without motion."
+  "Hairline for DOING.  A steady label keeps activity clear without motion.
+The line itself has the state's colour only where light moves on it."
   (let ((accent (romacs-agent-log--accent doing))
         (label (or (cdr doing) (and (eq (car doing) 'working) "Working")))
         (line 'romacs-agent-log-rule-line))
     (concat (if-let* ((cols (romacs-agent-log--track-width doing)))
                 ;; The sweep paints its own line at the row's midpoint.
                 (propertize (make-string cols ?\s) 'face 'romacs-ui-rule)
-              (when (or label accent)
-                ;; Stretches, as what a window extends is: text would take
+              (when label
+                ;; A stretch, as what a window extends is: text would take
                 ;; its line's height from a label's icon.
-                (concat (propertize " " 'face line 'display `(space :width ,(- romacs-agent-log--label-column 2)))
-                        (propertize " " 'face (if accent (list accent line) line) 'display '(space :width 2)))))
+                (propertize " " 'face line 'display `(space :width ,romacs-agent-log--label-column))))
             (when label
               (let ((face (pcase (car doing)
                             ('waiting 'romacs-agent-log-ask)

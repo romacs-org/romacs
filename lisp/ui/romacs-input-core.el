@@ -293,8 +293,9 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
         (or (romacs-color-hex (face-foreground 'romacs-input-badge nil t))
             (romacs-color-hex (face-foreground 'romacs-input-surface nil t)))))))
 
-(defun romacs-input--frame-parameters (&optional rim)
-  "Child-frame parameters for an open focusable floating input with RIM."
+(defun romacs-input--frame-parameters (&optional rim below)
+  "Child-frame parameters for an open focusable floating input with RIM.
+The page under it ends at its top edge: none shows in the BELOW pixels under it."
   (let ((edge (or rim 'romacs-layer-glow))
         (cursor (romacs-input--cursor-color)))
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
@@ -303,6 +304,7 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
           `((romacs-layer-outline-face . ,edge)
             (romacs-layer-glow-face . ,edge)))
       ,@(when cursor `((cursor-color . ,cursor)))
+      (romacs-layer-ground . ,below)
       (romacs-popup-kind . input)
       (romacs-layer-interaction . focusable)
       (no-accept-focus . nil)

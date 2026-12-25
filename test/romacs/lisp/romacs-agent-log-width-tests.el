@@ -209,25 +209,16 @@
                        faces)))))
 
 (defun romacs-agent-log-width-tests--check-state (work label face)
-  "Check the hairline, its steady WORK accent and optional LABEL in FACE."
+  "Check the hairline of WORK, in its own colour alone, and LABEL in FACE."
   (let* ((divider (romacs-agent-log-width-tests--divider))
-         (accent (pcase work
-                   ('running 'romacs-working-running)
-                   ('waiting 'romacs-working-waiting)
-                   ('failed 'romacs-working-failed)))
-         ;; A still one's eight columns are stretches of six and two.
-         (end (pcase work ('running 8) ('idle 0) (_ 2)))
+         ;; A still one's eight columns are one stretch.
+         (end (cond ((eq work 'running) 8) (label 1) (t 0)))
          (newline (save-excursion (goto-char romacs-agent-log--divider) (pos-eol))))
     (should (eq (get-text-property newline 'face) 'romacs-agent-log-rule-line))
     (should (string-match-p "\\` *\\'" (substring divider 0 end)))
-    (unless (memq work '(running idle))
-      (should (equal (mapcar (lambda (i) (plist-get (cdr (get-text-property i 'display divider)) :width)) '(0 1)) '(6 2))))
+    (when (= end 1) (should (equal (get-text-property 0 'display divider) '(space :width 8))))
     (dotimes (i end)
-      (let ((faces (ensure-list (get-text-property i 'face divider))))
-        (if (eq work 'running)
-            (should (equal faces '(romacs-ui-rule)))
-          (should (memq 'romacs-agent-log-rule-line faces))
-          (when (and accent (= i 1)) (should (memq accent faces))))))
+      (should (eq (get-text-property i 'face divider) (if (eq work 'running) 'romacs-ui-rule 'romacs-agent-log-rule-line))))
     (if label
         (let ((start (string-search label divider)))
           (should start)

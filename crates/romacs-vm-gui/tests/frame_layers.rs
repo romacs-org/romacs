@@ -308,3 +308,24 @@ fn reads_and_pills_show_and_hide_as_floaters() {
                    "(\"a\" t (palette) 1 nil t)");
     });
 }
+
+/// The page under an open input ends at its top edge, however high its
+/// draft: what hides it goes down to where the window's text ends. The tops
+/// of a row showed in the strip between the two.
+#[test]
+fn no_page_shows_under_an_open_input() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        let end = printed(vm, "(nth 3 (window-edges W t nil t))").parse::<i64>().unwrap();
+        let mut heights = vec![];
+        for lines in [1, 5] {
+            vm.eval_source(&format!(r#"(progn (with-current-buffer " *composer*" (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n")))
+                (romacs-input-open S W))"#)).unwrap();
+            let snapshot = vm.frame_snapshot(1280, 800).unwrap();
+            let [input] = &snapshot.children[..] else { panic!("{} layers", snapshot.children.len()) };
+            assert_eq!(i64::from(input.y) + i64::from(input.height + input.ground.expect("it hides the page")), end, "{lines}");
+            heights.push(input.height);
+        }
+        assert!(heights[0] < heights[1], "{heights:?}");
+    });
+}

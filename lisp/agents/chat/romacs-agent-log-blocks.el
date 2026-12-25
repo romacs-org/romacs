@@ -417,10 +417,21 @@ of it (`romacs-agent-rows-ended'), after its mark."
                   (error (message "The row of %s failed: %s" name (error-message-string err)) nil))))
     (when ended (romacs-agent-log--replace-tool-row block ended))))
 
+(defun romacs-agent-log--title-hang (block)
+  "Spaces as wide as the marks before the other session's name on BLOCK's row."
+  (let* ((start (+ (romacs-agent-log-call-start block) (romacs-agent-log-call-indent block)))
+         (end (save-excursion (goto-char start) (pos-eol)))
+         (at start))
+    (while (and (< at end) (not (memq 'romacs-agent-message (ensure-list (get-text-property at 'face)))))
+      (setq at (next-single-property-change at 'face nil end)))
+    (if (= at end) "  " (romacs-agent-glyph-hang (buffer-substring-no-properties start at)))))
+
 (defun romacs-agent-log--sent-words (block words full)
   "Quote the first lines of WORDS, what BLOCK's call sent another session,
-under its row, a blank line before what comes next; RET on them shows FULL."
-  (let* ((depth (romacs-agent-log-call-depth block)) (indent "  "))
+under its row's title, a blank line before what comes next; RET on them
+shows FULL."
+  (let* ((depth (romacs-agent-log-call-depth block))
+         (indent (romacs-agent-log--title-hang block)))
     (romacs-agent-log--put
      (romacs-agent-log--indent
       (concat (propertize (romacs-agent-log-quote words depth indent)
@@ -429,7 +440,7 @@ under its row, a blank line before what comes next; RET on them shows FULL."
       depth)
      block)
     (when (zerop depth)
-      (if (= (romacs-agent-log-call-under block) romacs-agent-log--end) (setq romacs-agent-log--root-kind 'quote)
+      (if (= (romacs-agent-log-call-under block) romacs-agent-log--end) (romacs-agent-log--ended-in 'quote)
         (unless (eq (char-after (romacs-agent-log-call-under block)) ?\n) (romacs-agent-log--put "\n" block))))))
 
 (defun romacs-agent-log--failure (output)

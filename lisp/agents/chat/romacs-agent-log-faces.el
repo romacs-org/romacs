@@ -41,7 +41,7 @@ code, tables, tool rows and the cards keep the frame's font.")
 It goes under all text as the default's: a reply streams without a face."
   (unless (eq (face-attribute 'romacs-agent-log-prose :family nil t) 'unspecified)
     (let ((family (face-attribute 'default :family)))
-      (setq romacs-agent-log--chrome-face (list :family family))
+      (romacs-agent-log--keep-chrome-family family)
       (face-remap-add-relative 'default 'romacs-agent-log-prose)
       (dolist (face romacs-agent-log-faces--fixed)
         (face-remap-add-relative face :family family)))))
