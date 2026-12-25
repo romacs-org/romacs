@@ -4,15 +4,6 @@ use super::form_nodes;
 use crate::repr::{call, nil, quote, sym};
 use crate::{Builder, Form, Node, Op, Result, Value, Vm, let_forms};
 
-/// The optional docstring belongs to defalias, the version to make-obsolete.
-fn obsolete_alias(args: &[Form]) -> [Form; 2] {
-    let doc = args.get(3).cloned().unwrap_or_else(nil);
-    [
-        call("defalias", vec![args[0].clone(), args[1].clone(), doc]),
-        call("make-obsolete", args[..3].to_vec()),
-    ]
-}
-
 fn wrong_arity(head: &str, count: usize) -> Result<Form> {
     let count = i64::try_from(count).map_err(|_| "too many arguments")?;
     Ok(let_forms::signal(
@@ -59,13 +50,10 @@ impl Vm {
                 })?;
                 self.expr(b, &form)
             }
-            ("define-obsolete-function-alias", _) if (3..=4).contains(&tree.len()) => {
-                b.sequence(&obsolete_alias(tree), |b, form| self.expr(b, form))
-            }
             ("defun" | "defmacro", [name, params, body @ ..]) if !body.is_empty() => {
                 self.define_function_node(b, head, name, params, body)
             }
-            ("define-obsolete-function-alias" | "defun" | "defmacro", _) => {
+            ("defun" | "defmacro", _) => {
                 self.expr_plain_call(b, whole, head, args)
             }
             _ => self.expr(b, &wrong_arity(head, tree.len())?),

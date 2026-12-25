@@ -240,7 +240,7 @@ fn electric_pair_idle(cx: &mut Leaf<'_>, _: &[Value]) -> std::result::Result<boo
     let delimiter = |c: Option<i64>| matches!(c, Some(c) if [b'"', b'(', b')', b'$'].iter().any(|&d| c == i64::from(d)));
     if delimiter(cx.char_syntax(event)?.integer_value()) { return Ok(false); }
     let Some(text_table) = value_of(cx, Known::ElectricPairTextSyntaxTable)? else { return Ok(false) };
-    if !matches!(cx.kind(text_table), Kind::CharTable | Kind::SyntaxTable)
+    if cx.kind(text_table) != Kind::CharTable
         || cx.char_table_subtype(text_table)? != cx.known_symbol(Known::SyntaxTable) {
         return Ok(false);
     }

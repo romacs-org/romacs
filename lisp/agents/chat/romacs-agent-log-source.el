@@ -16,6 +16,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
+(require 'romacs-agent-log-steps)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-events)
 (require 'romacs-agent-submit)
@@ -105,6 +106,7 @@ drew forgotten, its markers let go, its composer kept."
   (dolist (owed romacs-agent-log--ended-asks) (set-marker (romacs-agent-log-owed-at owed) nil))
   (romacs-agent-log-ahead-forget)
   (romacs-agent-log-turns-forget)
+  (romacs-agent-log-steps-forget)
   (romacs-agent-log--writing
     (delete-region (point-min) romacs-agent-log--end))
   (setq romacs-agent-log--current nil romacs-agent-log--early nil romacs-agent-log--asks nil
@@ -583,6 +585,8 @@ FROM, nil at the session's start."
                  (set-marker-insertion-type romacs-agent-log--end t)
                  (funcall draw)
                  (romacs-agent-log--close-stream)
+                 ;; Its last turn may go on below, with a step list of its own.
+                 (romacs-agent-log-steps-end)
                  ;; No approval here offers its keys: one settled later
                  ;; is settled, and one still waited on has its block at
                  ;; the chat's end (`romacs-agent-log--sync-asks').

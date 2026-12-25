@@ -108,46 +108,20 @@ impl ImageSequenceResolution {
     }
 }
 
-enum SequenceCacheEntry {
-    Animated {
-        sequence: Arc<DecodedImageSequence>,
-        last_access: u64,
-    },
+struct SequenceCacheEntry {
+    sequence: Arc<DecodedImageSequence>,
+    last_access: u64,
 }
 
 impl SequenceCacheEntry {
-    const fn last_access(&self) -> u64 {
-        match self {
-            Self::Animated { last_access, .. } => *last_access,
-        }
-    }
-
     fn memory_size(&self) -> usize {
-        match self {
-            Self::Animated { sequence, .. } => sequence.decoded_bytes,
-        }
-    }
-
-    fn sequence(&self) -> Arc<DecodedImageSequence> {
-        match self {
-            Self::Animated { sequence, .. } => Arc::clone(sequence),
-        }
-    }
-
-    fn touch(&mut self, stamp: u64) {
-        match self {
-            Self::Animated { last_access, .. } => {
-                *last_access = stamp;
-            }
-        }
+        self.sequence.decoded_bytes
     }
 
     fn resolve(&self, frame: ImageFrameIndex) -> ImageSequenceResolution {
-        match self {
-            Self::Animated { sequence, .. } => sequence
-                .frame(frame)
-                .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame),
-        }
+        self.sequence
+            .frame(frame)
+            .map_or(ImageSequenceResolution::MissingFrame, ImageSequenceResolution::Frame)
     }
 }
 
@@ -155,8 +129,7 @@ impl SequenceCacheEntry {
 struct ImageSequenceCacheState {
     entries: HashMap<ImageSequenceId, SequenceCacheEntry>,
     in_flight: HashMap<ImageSequenceId, usize>,
-    individually_retired: HashSet<ImageSequenceId>,
-    retired_through: Option<ImageSequenceId>,
+    retired: HashSet<ImageSequenceId>,
     total_bytes: usize,
     access_clock: u64,
     hits: u64,
@@ -170,9 +143,7 @@ impl ImageSequenceCacheState {
     }
 
     fn is_retired(&self, sequence: ImageSequenceId) -> bool {
-        self.retired_through
-            .is_some_and(|retired_through| sequence <= retired_through)
-            || self.individually_retired.contains(&sequence)
+        self.retired.contains(&sequence)
     }
 
     /// The resident entry for `sequence`, if any.
@@ -183,7 +154,7 @@ impl ImageSequenceCacheState {
             return None;
         };
         self.hits = self.hits.saturating_add(1);
-        entry.touch(stamp);
+        entry.last_access = stamp;
         Some(entry)
     }
 
@@ -204,7 +175,7 @@ impl ImageSequenceCacheState {
         *count -= 1;
         if *count == 0 {
             self.in_flight.remove(&sequence);
-            self.individually_retired.remove(&sequence);
+            self.retired.remove(&sequence);
         }
     }
 }
@@ -322,7 +293,7 @@ impl ImageSequenceCache {
         if let Some(entry) = state.entries.get(&sequence) {
             // A duplicate decode must return the same sequence every subsequent
             // hit will serve, including its frame count and delay metadata.
-            return entry.sequence();
+            return Arc::clone(&entry.sequence);
         }
         let memory_size = decoded.decoded_bytes;
         if memory_size > self.max_bytes {
@@ -333,7 +304,7 @@ impl ImageSequenceCache {
                 .entries
                 .iter()
                 .filter(|(_, entry)| entry.memory_size() > 0)
-                .min_by_key(|(id, entry)| (entry.last_access(), **id))
+                .min_by_key(|(id, entry)| (entry.last_access, **id))
                 .map(|(id, _)| *id)
             else {
                 break;
@@ -344,7 +315,7 @@ impl ImageSequenceCache {
         state.total_bytes = state.total_bytes.saturating_add(memory_size);
         state.entries.insert(
             sequence,
-            SequenceCacheEntry::Animated {
+            SequenceCacheEntry {
                 sequence: Arc::clone(&decoded),
                 last_access: stamp,
             },
@@ -353,32 +324,11 @@ impl ImageSequenceCache {
     }
 
     pub fn retire(&self, retirement: ImageSequenceRetirement) {
+        let ImageSequenceRetirement::One(sequence) = retirement;
         let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match retirement {
-            ImageSequenceRetirement::One(sequence) => {
-                state.remove(sequence);
-                if state.in_flight.contains_key(&sequence) {
-                    state.individually_retired.insert(sequence);
-                }
-            }
-            ImageSequenceRetirement::AllocatedThrough(sequence) => {
-                let retired_through = state
-                    .retired_through
-                    .map_or(sequence, |current| current.max(sequence));
-                state.retired_through = Some(retired_through);
-                state
-                    .individually_retired
-                    .retain(|id| *id > retired_through);
-                let expired = state
-                    .entries
-                    .keys()
-                    .copied()
-                    .filter(|id| *id <= retired_through)
-                    .collect::<Vec<_>>();
-                for id in expired {
-                    state.remove(id);
-                }
-            }
+        state.remove(sequence);
+        if state.in_flight.contains_key(&sequence) {
+            state.retired.insert(sequence);
         }
     }
 

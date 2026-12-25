@@ -412,8 +412,7 @@ fn atom_datum<N>(view: &NodeView<'_, N>, bytes: &mut usize) -> Result<Datum, Dat
 }
 
 /// GNU float printing for the values faces use (`1.0`, `1.2`, `0.8`).
-#[must_use]
-pub fn float_to_lisp(f: f64) -> String {
+fn float_to_lisp(f: f64) -> String {
     if f.abs() < 1e16 && f.fract() == 0.0 {
         format!("{f:.1}")
     } else {

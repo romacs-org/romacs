@@ -163,7 +163,7 @@ fn a_surface_with_no_texture_is_no_hit() {
         usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     });
-    let mut renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue), 800, 600);
+    let mut renderer = romacs_renderer_wgpu::WgpuRenderer::offscreen(std::sync::Arc::new(device), std::sync::Arc::new(queue));
     renderer.install_external_surface(POINTED_AT, texture).expect("installed");
     let surfaces = super::surface_hit::Surfaces { renderer: Some(&renderer), scale: 1.0 };
     let render = render_showing_two_surfaces(PresentationId::new(11));

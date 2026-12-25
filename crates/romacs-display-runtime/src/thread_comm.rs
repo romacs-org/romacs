@@ -19,15 +19,6 @@ pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_inpu
 use romacs_display_protocol::ImageId;
 pub use romacs_display_protocol::VisualConfig;
 
-/// Selection addressed by a clipboard request.
-///
-/// `Clipboard` is the system clipboard; `Primary` is the X11 or Wayland
-/// primary selection.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(crate) enum ClipboardSelection {
-    Clipboard,
-}
-
 /// Frame-local logical coordinates shared by one pointer action and its
 /// presentation-qualified target.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,7 +185,7 @@ pub enum Fact {
     Reply { request: u64, reply: Reply },
     /// The wgpu device was lost (user shader hang → driver reset) and the
     /// render thread rebuilt its GPU state from scratch. Every renderer-side
-    /// media object (decoded images, videos, shader
+    /// media object (decoded images, shader
     /// surfaces) is gone; the evaluator must
     /// re-resolve them and force a full redisplay.
     DisplayReset,
@@ -266,10 +257,9 @@ pub(crate) enum WindowCommand {
         width: u32,
         height: u32,
         title: String,
-        visual: Option<VisualConfig>,
         adopt_primary: bool,
         // Deferred realization owns readiness; legacy ownership is admission-only.
-        // Answered as `InputEvent::Reply { request, .. }` when present.
+        // Answered as `Fact::Reply { request, .. }` when present.
         request: Option<u64>,
     },
     /// Associate the already-created primary OS window with its real Emacs frame ID.
@@ -277,7 +267,7 @@ pub(crate) enum WindowCommand {
     /// Destroy an OS window for a top-level Emacs frame
     DestroyWindow { frame: FrameRef },
     /// Request window attention (urgency hint / taskbar flash)
-    RequestAttention { frame: FrameRef, urgent: bool },
+    RequestAttention { frame: FrameRef },
 }
 
 
@@ -365,32 +355,28 @@ pub(crate) enum ConfigCommand {
 
 /// Clipboard requests routed through the display owner to its serialized worker.
 ///
-/// The evaluator may await its answer (`InputEvent::Reply`), but the Winit
+/// The evaluator may await its answer (`Fact::Reply`), but the Winit
 /// event loop only forwards the request and never performs native clipboard
 /// I/O itself.
 #[derive(Debug)]
 pub(crate) enum ClipboardCommand {
     SetText {
-        selection: ClipboardSelection,
         text: Option<String>,
         expires_at: Instant,
         request: u64,
     },
     GetText {
-        selection: ClipboardSelection,
         expires_at: Instant,
         request: u64,
     },
     /// Probe the offered types; distinct from `GetText`, which keeps text
     /// precedence for ordinary yanks.
     Offers {
-        selection: ClipboardSelection,
         expires_at: Instant,
         request: u64,
     },
     /// Read one offered `image/*` type, at most `MAX_BYTES`.
     ReadImage {
-        selection: ClipboardSelection,
         mime: String,
         max_bytes: usize,
         expires_at: Instant,

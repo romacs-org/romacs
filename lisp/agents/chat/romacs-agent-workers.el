@@ -467,15 +467,15 @@ to read all."
     (and (eql version (car changes)) (cdr changes))))
 
 (defconst romacs-agent-ui--worker-kinds
-  '((approval approval "Needs approval" romacs-agent-approval)
-    (question question "Asks you" romacs-agent-approval)
+  '(((approval question) approval "Need you" romacs-agent-approval "Needs you")
     (failed failure "Failed" romacs-agent-error)
     (subagents delegate "Working" romacs-agent-running)
     (threads threads "Threads live" romacs-agent-running "Thread live"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE ONE), ONE the word for a single one if another, GLYPH its mark's
-role (`romacs-agent-glyph-alist'): what wants the user, then its
-harness's own subagents running, then its delegated threads still live.")
+FACE ONE), KIND a list for those that count together, GLYPH its mark's
+role (`romacs-agent-glyph-alist'), ONE the word for a single one if
+another: what wants the user, then its harness's own subagents running,
+then its delegated threads still live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."
@@ -493,7 +493,8 @@ harness's own subagents running, then its delegated threads still live.")
 \(`romacs-agent-ui--worker-kinds'), or nil when none counts.  Hovering
 lists them (`romacs-agent-ui--workers-told')."
   (when-let* ((parts (cl-loop for kind in romacs-agent-ui--worker-kinds
-                              for count = (romacs-agent-crew-count crew (car kind))
+                              for count = (cl-loop for one in (ensure-list (car kind))
+                                                       sum (romacs-agent-crew-count crew one))
                               when (> count 0) collect (romacs-agent-ui--count kind count (nth 4 kind))))
               (text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim))))
     (add-text-properties 0 (length text) '(help-echo romacs-agent-ui--workers-told) text)

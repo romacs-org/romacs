@@ -11,8 +11,6 @@ use crate::{
     store_val::{StoreVal, store_key},
     HashMap, Value, Vm,
 };
-#[cfg(any(test, feature = "test-hooks"))]
-use crate::text::TextBody;
 use romacs_store::{
     props::{Prop, key_bit, keys_mask},
     runs::Masked,
@@ -600,41 +598,6 @@ fn visit_expanded_raw(raw: &[u8], mut pos: usize, scratch: &mut Vec<u8>, visit: 
     if scratch.is_empty() { ChunkControl::Continue } else { visit(pos, scratch) }
 }
 
-#[cfg(any(test, feature = "test-hooks"))]
-impl TextBody {
-    /// Zero-copy streaming visit over GNU-internal byte chunks of `range`.
-    pub(crate) fn for_each_chunk(
-        &self, range: Range<usize>, stop: Option<&crate::quit::NativeStop>, visit: impl FnMut(usize, &[u8]) -> ChunkControl,
-    ) -> Result<bool, ChunkVisitError> {
-        for_each_text_chunk(self.store_text(), range, stop, visit)
-    }
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-impl Vm {
-    /// Zero-copy streaming visit over GNU-internal byte chunks of `buffer` in
-    /// `range`, polling `native_poll` between chunks.
-    pub(crate) fn for_each_buffer_chunk(
-        &mut self, buffer: Value, range: Range<usize>, mut visit: impl FnMut(usize, &[u8]) -> ChunkControl,
-    ) -> Result<bool, Fault> {
-        let text = match self.object_if(buffer) {
-            Some(Object::Buffer(b)) if b.state.live => b.store_text().clone(),
-            Some(Object::ByteBuffer(b)) if b.state.live => b.store().text().clone(),
-            Some(Object::Buffer(_) | Object::ByteBuffer(_)) => return Err(Fault::Error("Selecting deleted buffer".into())),
-            _ => return Err(Fault::Wrong("bufferp", buffer)),
-        };
-        self.inside_quit_scope(|vm| {
-            let chunks = text.chunks(range).map_err(|_| Fault::Error("for_each_buffer_chunk: invalid range".into()))?;
-            let (multibyte, mut scratch) = (text.is_multibyte(), Vec::new());
-            for (slice, at) in chunks {
-                vm.native_poll()?;
-                if visit_store_slice(slice, at, multibyte, &mut scratch, &mut visit) == ChunkControl::Stop { return Ok(false); }
-            }
-            Ok(true)
-        })
-    }
-}
-
 #[cfg(feature = "test-hooks")]
 impl Vm {
     fn resolve_test_buffer(&self, buffer_name: Option<&str>) -> crate::Result<Value> {
@@ -762,21 +725,25 @@ impl Vm {
     ) -> crate::Result<(Vec<u8>, usize, bool)> {
         let buffer = self.resolve_test_buffer(buffer_name)?;
         let (mut out, mut expected_at, mut chunks, mut offset_ok) = (Vec::new(), region.start, 0usize, true);
-        let done = self
-            .for_each_buffer_chunk(buffer, region.clone(), |at, bytes| {
+        let text = match self.object_if(buffer) {
+            Some(Object::Buffer(b)) => b.store_text().clone(),
+            Some(Object::ByteBuffer(b)) => b.store().text().clone(),
+            _ => return Err("buffer required".into()),
+        };
+        let visited = self.inside_quit_scope(|vm| {
+            let stop = vm.native_stop();
+            let done = for_each_text_chunk(&text, region, Some(&stop), |at, bytes| {
                 offset_ok &= at == expected_at;
                 expected_at += bytes.len();
                 chunks += 1;
                 out.extend_from_slice(bytes);
                 if stop_after_bytes.is_some_and(|lim| out.len() >= lim) { ChunkControl::Stop } else { ChunkControl::Continue }
-            })
-            .map_err(|f| self.map_test_fault(f))?;
+            });
+            if done == Err(ChunkVisitError::Quit) { vm.native_poll()?; }
+            Ok(done)
+        });
+        let done = visited.map_err(|f| self.map_test_fault(f))?.map_err(|e| format!("{e:?}"))?;
         if !offset_ok { return Err("chunk byte offset discontinuity".into()); }
-        if stop_after_bytes.is_none() && let Some(Object::Buffer(b)) = self.object_if(buffer) {
-            let mut body_out = Vec::new();
-            let ok = b.for_each_chunk(region, None, |_, bytes| { body_out.extend_from_slice(bytes); ChunkControl::Continue });
-            if ok != Ok(true) || body_out != out { return Err("TextBody::for_each_chunk parity mismatch".into()); }
-        }
         Ok((out, chunks, done))
     }
 

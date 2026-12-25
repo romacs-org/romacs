@@ -52,7 +52,6 @@ impl RenderApp {
             if is_primary {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.set_scale_factor(px::narrow(ws.scale_factor()));
-                    renderer.resize(size.width, size.height);
                 }
                 ws.render.mark_dirty();
             }

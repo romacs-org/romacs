@@ -266,3 +266,41 @@ fn a_face_s_box_reaches_the_display_as_gnu_reads_it() {
     assert_eq!(boxed(1), Some(BoxLine { vertical: 1, horizontal: 1, color: Some([255, 0, 0]), style: 1 }));
     assert_eq!(boxed(2), Some(BoxLine { vertical: 2, horizontal: -2, color: None, style: 1 }));
 }
+
+/// What "text", shown in `probe-a`, is painted in once `face-remapping-alist`
+/// is REMAPPING.
+fn remapped_ink(vm: &mut Vm, remapping: &str) -> [u8; 3] {
+    eval(vm, &format!("(set (make-local-variable 'face-remapping-alist) '{remapping})"));
+    face_at(&window(vm), 0).foreground
+}
+
+fn remapping_session() -> Vm {
+    let mut vm = gnu_session();
+    eval(&mut vm, r##"(progn
+      (defface probe-a '((t :foreground "#ff0000")) "")
+      (defface probe-b '((t :foreground "#0000ff")) "")
+      (erase-buffer)
+      (insert (propertize "text" 'face 'probe-a)))"##);
+    vm
+}
+
+/// A buffer whose remapping cannot bind paints as one with none.
+#[test]
+fn a_remapping_that_loops_paints_as_none() {
+    let mut vm = remapping_session();
+    assert_eq!(remapped_ink(&mut vm, "((probe-a probe-b))"), [0, 0, 255]);
+    assert_eq!(remapped_ink(&mut vm, "((probe-a probe-b) (probe-b probe-a))"), [255, 0, 0]);
+}
+
+/// A `:filtered` remapping applies where the window's own parameter is the
+/// filter's value, and follows the parameter as it changes.
+#[test]
+fn a_filtered_remapping_follows_its_window_s_parameter() {
+    let mut vm = remapping_session();
+    let filtered = "((probe-a (:filtered (:window wide t) probe-b) probe-a))";
+    assert_eq!(remapped_ink(&mut vm, filtered), [255, 0, 0]);
+    eval(&mut vm, "(set-window-parameter nil 'wide t)");
+    assert_eq!(face_at(&window(&mut vm), 0).foreground, [0, 0, 255]);
+    eval(&mut vm, "(set-window-parameter nil 'wide nil)");
+    assert_eq!(face_at(&window(&mut vm), 0).foreground, [255, 0, 0]);
+}

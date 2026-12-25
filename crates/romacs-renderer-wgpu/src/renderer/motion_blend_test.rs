@@ -51,7 +51,7 @@ fn a_flash_blends_its_opacity_once() {
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let flash = TextAnimationKind::Flash { epoch: 1, colour: [255; 3], duration_ms: 240 };
     let wash = MotionOverlay { kind: flash, rect: Rect::new(0.0, 0.0, 64.0, 16.0), clip: None, row_height: 16.0, moved: 0.0, still: false };
-    renderer.render_motion_overlays(&view, (64, 16), &[wash], ((0.0, 0.0), None, 1.0));
+    renderer.render_motion_overlays(&view, (64, 16), &[wash], ((0.0, 0.0), None));
     let [b, g, r, _] = pixel(&renderer, &target, (32, 8));
     let expected = 149;
     for channel in [r, g, b] {

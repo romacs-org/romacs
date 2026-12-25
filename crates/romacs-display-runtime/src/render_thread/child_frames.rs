@@ -33,8 +33,6 @@ pub(crate) struct ChildFrameEntry {
     pub abs_y: f32,
     pub clip_in_root: PresentedClip,
     pub z_path: Vec<i32>,
-    /// Frame counter when this entry was last updated
-    pub last_updated: u64,
     /// How far its first appearance has eased in.
     pub reveal: reveal::Reveal,
     /// What the render pass last drew of it; None when its last pass did
@@ -90,8 +88,6 @@ pub(crate) struct ChildFrameManager {
     pub frames: HashMap<u64, ChildFrameEntry>,
     /// Frame IDs sorted by `z_order` for rendering (lowest first = back-most)
     render_order: Vec<u64>,
-    /// Monotonic counter incremented once per render-loop wake
-    frame_counter: u64,
     root: Option<PresentedFramePlacement>,
     /// Whether a frame appearing anew reveals (`reveal`) and one removed
     /// fades out (`exit`).
@@ -107,7 +103,6 @@ impl ChildFrameManager {
         Self {
             frames: HashMap::new(),
             render_order: Vec::new(),
-            frame_counter: 0,
             root: None,
             motion: false,
             exiting: HashMap::new(),
@@ -120,29 +115,23 @@ impl ChildFrameManager {
         self.rebuild_presented_scene();
     }
 
-    /// Increment the frame counter. Call once per render-loop wake.
-    pub fn tick(&mut self) {
-        self.frame_counter += 1;
-    }
-
     /// Insert or update a child frame, recompute absolute position, rebuild render order.
     ///
-    /// Returns true only when the rendered payload changed. Repeated delivery of
-    /// an identical child-frame snapshot still refreshes liveness, but it must
-    /// not look like a new frame install to face-cache and dirty-redraw logic.
+    /// Returns true only when the rendered payload changed: an identical
+    /// child-frame snapshot delivered again must not look like a new frame
+    /// install to face-cache and dirty-redraw logic.
     pub(crate) fn update_frame(&mut self, buf: FrameGlyphBuffer) -> bool {
         let frame_id = buf.frame_placement.frame();
         let outer = buf.frame_placement.outer_in_parent();
         let abs_x = outer.x();
         let abs_y = outer.y();
         let z_order = buf.frame_placement.z_order();
-        let existing = self.frames.get_mut(&frame_id.get());
+        let existing = self.frames.get(&frame_id.get());
 
         let glyph_count = buf.len();
         if let Some(entry) = existing
             && entry.frame == buf
         {
-            entry.last_updated = self.frame_counter;
             tracing::debug!(
                 frame_id = frame_id.get(),
                 abs_x,
@@ -204,7 +193,6 @@ impl ChildFrameManager {
             abs_y: placed.root_relative().y(),
             clip_in_root: placed.clip_in_root(),
             z_path: placed.z_path().to_vec(),
-            last_updated: self.frame_counter,
             reveal: carried.reveal,
             last_drawn: carried.last_drawn,
         };
@@ -249,18 +237,6 @@ impl ChildFrameManager {
             if subtree.len() == before {
                 return subtree;
             }
-        }
-    }
-
-    /// Remove child frames not updated in the last `max_age` poll cycles.
-    #[cfg(test)]
-    pub(crate) fn prune_stale(&mut self, max_age: u64) {
-        let threshold = self.frame_counter.saturating_sub(max_age);
-        let before = self.frames.len();
-        self.frames
-            .retain(|_, entry| entry.last_updated >= threshold);
-        if self.frames.len() != before {
-            self.rebuild_presented_scene();
         }
     }
 

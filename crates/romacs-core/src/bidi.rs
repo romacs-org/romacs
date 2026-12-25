@@ -82,7 +82,8 @@ impl BidiText for str {
 /// The direction of the paragraph at, or before, POINT (a byte of TEXT,
 /// the accessible text): `Fcurrent_bidi_paragraph_direction`'s search from
 /// the previous non-blank line, `bidi_paragraph_init` with `NO_DEFAULT_P`.
-pub fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> Direction {
+#[cfg(test)]
+fn paragraph_direction<T: BidiText + ?Sized>(text: &T, point: usize, looks: &mut Looking) -> Direction {
     Paragraphs::default().at(text, point, looks)
 }
 

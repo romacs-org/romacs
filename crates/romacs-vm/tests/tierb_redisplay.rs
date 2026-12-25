@@ -8,11 +8,10 @@
 //! the window height (`xdisp.c:20742-20901`).
 //!
 //! Every expected start/point below is GNU 32.0.50's own answer, recorded on a
-//! tty frame with `crates/romacs-vm-gui/evidence/tierb/gnu/scroll.el`
-//! (transcript `scroll.txt` beside it). A tty line is one "pixel", so these
+//! tty frame. A tty line is one "pixel", so these
 //! cases run at a 20px line with text heights that are exact multiples; the
 //! pixel cases at the bottom follow the same `move_it_vertically_backward`
-//! arithmetic and are pinned against GNU's PGTK frame in `gui-scroll.txt`.
+//! arithmetic and are pinned against GNU's PGTK frame.
 #[path = "support/cells.rs"]
 mod cells;
 use romacs_vm::Vm;

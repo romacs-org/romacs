@@ -33,7 +33,7 @@ impl Method {
         }
     }
 
-    pub fn canonical_name(&self) -> &str {
+    pub(crate) fn canonical_name(&self) -> &str {
         match self {
             Self::Ssh => "ssh",
             Self::Tailscale => "tailscale",
@@ -227,7 +227,7 @@ pub fn parse_remote_path(input: &str) -> Option<RemotePath> {
 }
 
 /// Normalize POSIX path segments (`.`, `..`, duplicate slashes) purely.
-pub fn normalize_posix_path(path: &str) -> String {
+fn normalize_posix_path(path: &str) -> String {
     let absolute = path.starts_with('/');
     let trailing_slash = path.len() > 1 && path.ends_with('/');
     let mut parts: Vec<&str> = Vec::new();

@@ -55,8 +55,11 @@
 
 (ert-deftest romacs-agent-log-stream-marks-thinking-paragraphs ()
   (let ((marked (romacs-agent-log--thinking-marks "one\n\ntwo\nmore" t)))
-    (should (equal marked "💭 one\n\n💭 two\n   more"))
-    (should (eq (get-text-property 0 'face marked) 'romacs-agent-log-thinking))
+    (should (equal marked "∴ one\n\n∴ two\n  more"))
+    ;; Each mark is upright, the words after it are not.
+    (dolist (at (list 0 (string-search "∴ two" marked)))
+      (should (eq (get-text-property at 'face marked) 'romacs-agent-log-thinking-mark))
+      (should (eq (get-text-property (1+ at) 'face marked) 'romacs-agent-log-thinking)))
     (should (eq (get-text-property (1- (length marked)) 'face marked) 'romacs-agent-log-thinking)))
   (should (equal (romacs-agent-log--thinking-marks "on" nil) "on")))
 
@@ -71,11 +74,11 @@
   (should-not (get-text-property 0 'romacs-agent-log-entry (romacs-agent-log--stream-chunk 'text nil 0 "c")))
   ;; Thinking opens each paragraph with its mark; a line run on hangs
   ;; under its words, as wide as the mark.
-  (should (equal (romacs-agent-log--stream-chunk 'thinking t 2 "x") "💭 x"))
-  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 2 "y") "\n\n💭 y"))
-  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 1 "y") "\n   y"))
+  (should (equal (romacs-agent-log--stream-chunk 'thinking t 2 "x") "∴ x"))
+  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 2 "y") "\n\n∴ y"))
+  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 1 "y") "\n  y"))
   (should-not (get-text-property 0 'face (romacs-agent-log--stream-chunk 'thinking nil 2 "y")))
-  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 5 "a\n\n\n\nb") "\n\n💭 a\n\n💭 b")))
+  (should (equal (romacs-agent-log--stream-chunk 'thinking nil 5 "a\n\n\n\nb") "\n\n∴ a\n\n∴ b")))
 
 (defun romacs-agent-log-stream-tests--cut (text sizes)
   "TEXT in pieces of SIZES, cycled."

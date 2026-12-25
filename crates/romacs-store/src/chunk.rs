@@ -52,15 +52,6 @@ pub enum Slice<'a> {
 }
 
 impl<'a> Slice<'a> {
-    /// Borrow as `&str` when this slice is `Utf8`.
-    #[must_use]
-    pub fn as_str(&self) -> Option<&'a str> {
-        match self {
-            Self::Utf8(s) => Some(s),
-            Self::Raw(_) | Self::Verbatim(_) => None,
-        }
-    }
-
     /// Underlying raw bytes of the slice.
     #[must_use]
     pub fn as_bytes(&self) -> &'a [u8] {
@@ -68,12 +59,6 @@ impl<'a> Slice<'a> {
             Self::Utf8(s) => s.as_bytes(),
             Self::Raw(b) | Self::Verbatim(b) => b,
         }
-    }
-
-    /// Whether the slice has no bytes.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.as_bytes().is_empty()
     }
 }
 
@@ -710,7 +695,7 @@ mod tests {
             .expect("internal");
         let joined: String = chunks
             .iter()
-            .map(|c| c.as_slice().as_str().expect("utf8"))
+            .map(|c| std::str::from_utf8(c.as_slice().as_bytes()).expect("utf8"))
             .collect();
         assert_eq!(joined, "hi é!");
     }

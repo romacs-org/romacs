@@ -31,9 +31,9 @@ fn convert_position(text: TextRef<'_>, p: Primitive, value: Value) -> Result<Val
 
 impl Vm {
     pub(crate) fn buffer_primitive(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
-        use Primitive::{DeleteRegion, Insert, InsertFileBytes, Narrow, Widen};
+        use Primitive::{DeleteRegion, Insert, InsertFileBytes, Narrow};
         let value = self.buffer_primitive_inner(p, start, n)?;
-        if matches!(p, Insert | DeleteRegion | Narrow | Widen | InsertFileBytes) {
+        if matches!(p, Insert | DeleteRegion | Narrow | InsertFileBytes) {
             self.display_state.version += 1;
         }
         Ok(value)
@@ -42,7 +42,7 @@ impl Vm {
     fn buffer_primitive_inner(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
         use Primitive::{
             ByteToChar, CharToByte, DeleteRegion, GetProperty, Insert, MakeMarker, Narrow,
-            SetMultibyte, Substring, Widen,
+            SetMultibyte, Substring,
         };
         if (p as usize) >= MakeMarker as usize { return self.annotation_primitive(p, start, n); }
         if (p as usize) >= SetMultibyte as usize { return self.edge_primitive(p, start, n); }
@@ -57,16 +57,9 @@ impl Vm {
         } else {
             self.buffer_index()?
         };
-        // A labeled widen can be a narrow (prim/leaf/labeled_restrictions.rs).
-        if matches!(p, Narrow | Widen) {
-            let (bounds, pop) = match args.as_slice() {
-                [start, end] => {
-                    let bounds = self.narrow_bounds(index, start.as_integer()?, end.as_integer()?)?;
-                    (bounds.ok_or("index out of range")?, false)
-                }
-                _ => self.widen_bounds(index)?,
-            };
-            return self.apply_restriction(index, bounds, pop);
+        if p == Narrow {
+            let bounds = self.narrow_bounds(index, args[0].as_integer()?, args[1].as_integer()?)?;
+            return self.apply_restriction(index, bounds.ok_or("index out of range")?, false);
         }
         if matches!(p, Insert | DeleteRegion) { self.ensure_buffer_writable()?; }
         if !self.text_at(index)?.multibyte() {
@@ -106,7 +99,7 @@ impl Vm {
     /// arguments, such as a property value, are left alone.
     fn buffer_primitive_args(&self, p: Primitive, start: usize, n: usize) -> Result<Vec<Value>> {
         use Primitive::{
-            ByteToChar, CharToByte, DeleteRegion, GetProperty, Insert, Narrow, Substring, Widen,
+            ByteToChar, CharToByte, DeleteRegion, GetProperty, Insert, Narrow, Substring,
         };
         let positions: &[usize] = match p {
             CharToByte | GetProperty => &[0],
@@ -128,7 +121,6 @@ impl Vm {
         let valid = match p {
             DeleteRegion | Substring | Narrow => n == 2,
             CharToByte | ByteToChar => n == 1,
-            Widen => n == 0,
             Insert => true,
             GetProperty => (2..=3).contains(&n),
             _ => false,
