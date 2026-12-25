@@ -88,7 +88,7 @@ impl Vm {
         for _ in 0..8 {
             if frame == root { break; }
             let anchor = self.frame_parameter_of(frame, "romacs-layer-anchor")?;
-            let Some(anchor) = anchor.filter(|&w| self.window(w).is_ok_and(|w| w.live())) else { return Ok(0) };
+            let Some(anchor) = anchor.filter(|&w| self.window(w).is_ok_and(crate::window::Window::live)) else { return Ok(0) };
             window = anchor;
             let w = self.window(window)?;
             if w.frame == root && !w.mini { return Ok(w.id); }
