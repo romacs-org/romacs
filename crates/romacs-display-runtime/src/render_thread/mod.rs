@@ -29,6 +29,7 @@ pub(crate) mod frame_windows;
 mod gpu_startup;
 mod input;
 mod key_repeat;
+mod latin_letter;
 #[cfg(any(target_os = "macos", test))]
 mod modifier_sides;
 #[cfg(test)]

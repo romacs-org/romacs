@@ -18,7 +18,7 @@ pub fn encode(event: &InputEvent, application_cursor: bool) -> Result<Vec<u8>, S
         return Err("Terminal encoding for Super/Hyper is not implemented".into());
     }
     let mut character = match key {
-        FrontendKey::Character(c) => Some(*c),
+        FrontendKey::Character(c) | FrontendKey::Foreign { typed: c, .. } => Some(*c),
         FrontendKey::Keysym(k) => match *k {
             0..=0xff => char::from_u32(*k),
             0x0100_0000..=0x0110_ffff => char::from_u32(k & 0xff_ff_ff),
