@@ -465,9 +465,6 @@ The records start at DATA-START."
 	      start (1+ start)))
       n)))
 
-(define-obsolete-function-alias 'tar-parse-octal-long-integer
-  #'tar-parse-octal-integer "27.1")
-
 (defun tar-parse-octal-integer-safe (string)
   (if (zerop (length string)) (error "Empty string"))
   (mapc (lambda (c)

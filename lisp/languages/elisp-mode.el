@@ -54,8 +54,6 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
   "M-TAB" #'completion-at-point
   "C-M-x" #'eval-defun
   "C-c C-e" #'elisp-eval-region-or-buffer
-  "C-c C-f" #'elisp-byte-compile-file
-  "C-c C-b" #'elisp-byte-compile-buffer
   "C-M-q" #'indent-pp-sexp)
 
 (easy-menu-define emacs-lisp-mode-menu emacs-lisp-mode-map
@@ -78,21 +76,6 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
      :help "Execute the current buffer as Lisp code"]
     ["Interactive Expression Evaluation" ielm
      :help "Interactively evaluate Romacs Lisp expressions"]
-    "---"
-    ["Byte-compile This File" emacs-lisp-byte-compile
-     :help "Byte compile the file containing the current buffer"]
-    ["Byte-compile and Load" emacs-lisp-byte-compile-and-load
-     :help "Byte-compile the current file (if it has changed), then load compiled code"]
-    ["Byte-recompile Directory..." byte-recompile-directory
-     :help "Recompile every `.el' file in DIRECTORY that needs recompilation"]
-    ["Native-compile This File" emacs-lisp-native-compile
-     :help "Compile this buffer's file to native code"
-     :active (native-comp-available-p)]
-    ["Native-compile and Load" emacs-lisp-native-compile-and-load
-     :help "Compile this buffer's file to native code, then load compiled native code"
-     :active (native-comp-available-p)]
-    ["Disassemble Byte Compiled Object..." disassemble
-     :help "Print disassembled code for OBJECT in a buffer"]
     "---"
     ["Instrument Function for Debugging" edebug-defun
      :help "Evaluate the top level form point is in, stepping through with Edebug"
@@ -188,58 +171,6 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
                       :help ,(format "Display the documentation of `%s'" symbol))
           'elisp-separator))))
   menu)
-
-(defun emacs-lisp-byte-compile ()
-  "Byte-compile the current buffer's file."
-  (interactive nil emacs-lisp-mode)
-  (if buffer-file-name
-      (byte-compile-file buffer-file-name)
-    (error "The buffer must be saved in a file first")))
-
-(defun emacs-lisp--before-compile-buffer ()
-  "Make sure the buffer is saved before compiling."
-  (or buffer-file-name
-      (error "The buffer must be saved in a file first"))
-  ;; Recompile if file or buffer has changed since last compilation.
-  (if (and (buffer-modified-p)
-	   (y-or-n-p (format "Save buffer %s first? " (buffer-name))))
-      (save-buffer)))
-
-(defun emacs-lisp-byte-compile-and-load ()
-  "Byte-compile the current file (if it has changed), then load compiled code."
-  (interactive nil emacs-lisp-mode)
-  (emacs-lisp--before-compile-buffer)
-  (require 'bytecomp)
-  (byte-recompile-file buffer-file-name nil 0)
-  (load (byte-compile-dest-file buffer-file-name)))
-
-(declare-function native-compile "comp")
-(declare-function comp--write-bytecode-file "comp")
-
-(defun emacs-lisp-native-compile ()
-  "Native-compile the current buffer's file (if it has changed).
-This invokes a synchronous native-compilation of the file that is
-visited by the current buffer."
-  (interactive nil emacs-lisp-mode)
-  (emacs-lisp--before-compile-buffer)
-  (let* ((byte+native-compile t)
-         (byte-to-native-output-buffer-file nil)
-         (eln (native-compile buffer-file-name)))
-    (when eln
-      (comp--write-bytecode-file eln))))
-
-(defun emacs-lisp-native-compile-and-load ()
-  "Native-compile the current buffer's file (if it has changed), then load it.
-This invokes a synchronous native-compilation of the file that is
-visited by the current buffer, then loads the compiled native code
-when the compilation is finished.
-
-Use `emacs-lisp-byte-compile-and-load' in combination with
-`native-comp-jit-compilation' set to t to achieve asynchronous
-native compilation of the current buffer's file."
-  (interactive nil emacs-lisp-mode)
-  (when-let* ((byte-file (emacs-lisp-native-compile)))
-    (load (file-name-sans-extension byte-file))))
 
 (defun emacs-lisp-macroexpand ()
   "Macroexpand the form after point.
@@ -1790,7 +1721,6 @@ All commands in `lisp-mode-shared-map' are inherited by this map."
   "C-M-x" #'eval-defun
   "C-M-q" #'indent-pp-sexp
   "C-c C-e" #'elisp-eval-region-or-buffer
-  "C-c C-b" #'elisp-byte-compile-buffer
   "M-TAB" #'completion-at-point
   "C-j"   #'eval-print-last-sexp)
 
@@ -2699,62 +2629,7 @@ Otherwise, call `eval-buffer'."
            (if (use-region-p) "region in the " "")
            (buffer-name)))
 
-(defun elisp-byte-compile-file (&optional load)
-  "Byte compile the file the current buffer is visiting.
-If LOAD is non-nil, load the resulting .elc file.  When called
-interactively, this is the prefix argument."
-  (interactive "P")
-  (unless buffer-file-name
-    (error "This buffer is not visiting a file"))
-  (byte-compile-file buffer-file-name)
-  (when load
-    (load (funcall byte-compile-dest-file-function buffer-file-name))))
 
-(defun elisp-byte-compile-buffer (&optional load)
-  "Byte compile the current buffer, but don't write a file.
-If LOAD is non-nil, load byte-compiled data.  When called
-interactively, this is the prefix argument."
-  (interactive "P")
-  (let ((bfn buffer-file-name)
-        file elc)
-    (require 'bytecomp)
-    (unwind-protect
-        (progn
-          (setq file (make-temp-file "compile" nil ".el")
-                elc (funcall byte-compile-dest-file-function file))
-          (write-region (point-min) (point-max) file nil 'silent)
-          (let ((set-message-function
-                 (lambda (message)
-                   (when (string-match-p "\\`Wrote " message)
-                     'ignore)))
-                (byte-compile-log-warning-function
-                 (lambda (string position &optional fill level)
-                   (if bfn
-                       ;; Massage the warnings to that they point to
-                       ;; this file, not the one in /tmp.
-                       (let ((byte-compile-current-file bfn)
-                             (byte-compile-root-dir (file-name-directory bfn)))
-                         (byte-compile--log-warning-for-byte-compile
-                          string position fill level))
-                     ;; We don't have a file name, so the warnings
-                     ;; will point to a file that doesn't exist.  This
-                     ;; should be fixed in some way.
-                     (byte-compile--log-warning-for-byte-compile
-                      string position fill level)))))
-            (byte-compile-file file))
-          (when (and bfn (get-buffer "*Compile-Log*"))
-            (with-current-buffer "*Compile-Log*"
-              (setq default-directory (file-name-directory bfn))))
-          (if load
-              (load elc)
-            (message "Byte-compiled the current buffer")))
-      (when file
-        (when (file-exists-p file)
-          (delete-file file))
-        (when (file-exists-p elc)
-          (delete-file elc))))))
-
-
 (put 'read-symbol-shorthands 'safe-local-variable #'consp)
 
 (provide 'elisp-mode)

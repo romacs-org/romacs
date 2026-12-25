@@ -7,7 +7,7 @@ names in backticks must exist:
   a path from the repository root        `crates/romacs-vm/src/host.rs`, `tools/gate`
   a file by its name alone               `Cargo.lock`: some file of the tree has the name
   a make target                          `make gate-small`
-  a test target of a package             `cargo test -p romacs-vm --test quit_async`
+  a test target of a package             `cargo test -p romacs-vm --test all`
   a live harness                         `scaling_live`
 
 A word with a slash is a path, but for a remote's branch (`origin/beta`). A
@@ -31,6 +31,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -121,14 +122,17 @@ def placeholder(word, placeholders):
 
 
 def test_target(root, package, test):
-    """Whether PACKAGE under ROOT has the test target TEST: a file or a directory
-    with a main.rs under its tests/, or one its manifest declares."""
+    """Whether PACKAGE under ROOT has the test target TEST: one its manifest
+    declares or, unless that says `autotests = false`, a file or a directory with
+    a main.rs under its tests/."""
     crate = root / 'crates' / package
-    if (crate / 'tests' / f'{test}.rs').is_file() or (crate / 'tests' / test / 'main.rs').is_file():
+    if not (crate / 'Cargo.toml').is_file():
+        return False
+    manifest = tomllib.loads((crate / 'Cargo.toml').read_text())
+    if any(target.get('name') == test for target in manifest.get('test', ())):
         return True
-    manifest = crate / 'Cargo.toml'
-    return manifest.is_file() and re.search(
-        r'\[\[test\]\][^\[]*?\bname\s*=\s*"' + re.escape(test) + '"', manifest.read_text()) is not None
+    return manifest.get('package', {}).get('autotests', True) and (
+        (crate / 'tests' / f'{test}.rs').is_file() or (crate / 'tests' / test / 'main.rs').is_file())
 
 
 def missing(root, thing, tree):
@@ -153,7 +157,7 @@ def missing(root, thing, tree):
     elif kind == 'make' and not any(target.match(thing[1]) for target in tree.targets):
         return f'is no target of the Makefile ({thing[1]}); fix: name the target that replaced it'
     elif kind == 'test' and not test_target(root, thing[1], thing[2]):
-        return f'names no test target of {thing[1]} ({thing[2]}); fix: name the test file that holds it'
+        return f'names no test target of {thing[1]} ({thing[2]}); fix: name the target that holds it'
     elif kind == 'harness' and not (root / HARNESSES / f'{thing[1]}.py').is_file():
         return f'is no harness under {HARNESSES}; fix: name the harness that replaced it'
     return None

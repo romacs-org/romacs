@@ -757,9 +757,6 @@ See `help-make-xrefs'."
 
 ;; Additional functions for (re-)creating types of help buffers.
 
-;;;###autoload
-(define-obsolete-function-alias 'help-xref-interned #'describe-symbol "25.1")
-
 
 ;; Navigation/hyperlinking with xrefs
 

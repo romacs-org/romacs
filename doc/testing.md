@@ -40,13 +40,14 @@ alone. A crate no unit test can judge runs its test files in their place.
 ## Rust
 
 Use `--lib` for library tests, `--bin NAME` for a binary's unit tests and
-`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. These examples run one
+`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm and
+romacs-vm-gui use `--test all -- FILE::` instead. These examples run one
 layout test, check the heap boundary and list matching cases.
 
 ```sh
 cargo test --profile gate --locked --offline -p romacs-layout --lib -- \
   differential_tests::a_rejected_header_cannot_erase_the_last_valid_header --exact
-cargo test --profile gate --locked --offline -p romacs-vm --test heap_boundary
+cargo test --profile gate --locked --offline -p romacs-vm --test all -- heap_boundary::
 python3 tools/dev-loop romacs-vm --test all -E 'test(heap_boundary)' --list
 ```
 
@@ -76,10 +77,11 @@ Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default
 which only a `--profile gate` build judges. Landing does not run them, so run
 those your change affects before submitting.
 
-In romacs-vm and romacs-vm-gui the gate builds groups of integration files
-together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,
-or in the VM's `gnu` target if it boots GNU Lisp. Each package's
-`tests/all/standalone.txt` lists exceptions and reasons. A self-invoking VM
+In romacs-vm and romacs-vm-gui integration files build together
+(`autotests = false`). A test from `tests/FILE.rs` is `FILE::TEST_NAME` in
+`all`, or in the VM's `gnu` target if it boots GNU Lisp. Each package's
+`tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
+declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).
 Run `python3 tools/lib/test_modules.py targets PACKAGE` for the Cargo flags.
 

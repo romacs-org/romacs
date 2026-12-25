@@ -1032,9 +1032,6 @@ method invocation orders of the involved classes."
         (:c3
          (eieio--class-precedence-c3 class))))))
 
-(define-obsolete-function-alias
-  'class-precedence-list #'eieio--class-precedence-list "24.4")
-
 
 ;;; Here are some special types of errors
 ;;

@@ -402,14 +402,10 @@ host is off-line."
   "List of major modes whose buffers should not be saved."
   :type '(repeat symbol))
 
-(defcustom desktop-restore-frames (not (featurep 'android))
+(defcustom desktop-restore-frames t
   "When non-nil, save and restore the frame and window configuration.
 See related options `desktop-restore-reuses-frames',
-`desktop-restore-in-current-display', and `desktop-restore-forces-onscreen'.
-
-This option is enabled by default, except on Android.  It is disabled by
-default on Android because the window manager there prevents programs from
-restoring frames."
+`desktop-restore-in-current-display', and `desktop-restore-forces-onscreen'."
   :type 'boolean
   :version "31.1")
 

@@ -97,10 +97,8 @@ fn pointer_mouse_press_and_release_are_distinct() {
 }
 
 #[test]
-fn pointer_unsupported_actions_are_ignored() {
+fn pointer_empty_scrolls_are_ignored() {
     for action in [
-        button(2, true),
-        button(3, false),
         wheel(0.0, 0),
         PointerAction::Scroll {
             delta: ScrollDelta::Pixels { x: 0.0, y: -12.0, lines: [0.0; 2] },
@@ -109,7 +107,7 @@ fn pointer_unsupported_actions_are_ignored() {
     ] {
         assert!(
             translate(at(72.0, 33.0, action)).is_none(),
-            "out-of-scope or empty input must not enqueue a Lisp event: {action:?}"
+            "empty input must not enqueue a Lisp event: {action:?}"
         );
     }
 }
@@ -313,6 +311,26 @@ fn pointer_drag_updates_region_before_release() {
         send(vm, "wide", &[button(1, false)]);
         assert_eq!(printed(vm, region), "(4 12)");
         assert_eq!(printed(vm, "track-mouse"), "nil");
+    });
+}
+
+/// Every button takes the left one's path: its press and release under its
+/// own name (back and forward past the wheel's old ones), counted, with the
+/// modifiers, and dragged.
+#[test]
+fn pointer_every_button_reaches_lisp_by_its_name() {
+    with_display(|vm, host| {
+        setup(vm, host, "single");
+        for (index, name) in [(1, "mouse-1"), (2, "mouse-2"), (3, "mouse-3"), (4, "mouse-8"), (5, "mouse-9")] {
+            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, modifiers })).unwrap();
+            vm.set_host_input(Some(Box::new(PointerInput(VecDeque::from([
+                edge(40.0, true, 0), edge(40.0, false, 0), edge(40.0, true, 0), edge(40.0, false, 0),
+                edge(80.0, true, CTRL), edge(120.0, false, CTRL),
+            ])))));
+            let read = printed(vm, "(cl-loop repeat 6 collect (car (read-event nil nil 4)))");
+            let kinds = ["down-", "", "double-down-", "double-", "C-down-", "C-drag-"];
+            assert_eq!(read, format!("({})", kinds.map(|kind| format!("{kind}{name}")).join(" ")));
+        }
     });
 }
 

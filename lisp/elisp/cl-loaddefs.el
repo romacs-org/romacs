@@ -257,7 +257,6 @@ Call `cl--find-class' to get TYPE's propname `cl--class'
 "
 
 (fn FORM ARG &rest OTHERS)")
-(define-obsolete-function-alias 'cl--compiler-macro-cXXr #'internal--compiler-macro-cXXr "25.1")
 (autoload 'cl-gensym "cl-macs"
 "Generate a new uninterned symbol.
 The name is made by appending a number to PREFIX, default \"G\".

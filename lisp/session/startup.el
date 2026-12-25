@@ -482,39 +482,6 @@ DIRS are relative."
       xdg-dir)
      (t emacs-d-dir))))
 
-(defvar native-comp-eln-load-path)
-(defvar native-comp-jit-compilation)
-(defvar native-comp-enable-subr-trampolines)
-
-(defvar startup--original-eln-load-path nil
-  "Original value of `native-comp-eln-load-path'.")
-
-(defun startup-redirect-eln-cache (cache-directory)
-  "Redirect the user's eln-cache directory to CACHE-DIRECTORY.
-CACHE-DIRECTORY must be a single directory, a string.
-This function destructively changes `native-comp-eln-load-path'
-so that its first element is CACHE-DIRECTORY.  If CACHE-DIRECTORY
-is not an absolute file name, it is interpreted relative
-to `user-emacs-directory'.
-For best results, call this function in your early-init file,
-so that the rest of initialization and package loading uses
-the updated value."
-  ;; Remove the original eln-cache.
-  (setq native-comp-eln-load-path (cdr native-comp-eln-load-path))
-  ;; Add the new eln-cache.
-  (push (expand-file-name (file-name-as-directory cache-directory)
-                          user-emacs-directory)
-        native-comp-eln-load-path))
-
-(defun startup--update-eln-cache ()
-  "Update the user eln-cache directory due to user customizations."
-  ;; Don't override user customizations!
-  (when (equal native-comp-eln-load-path
-               startup--original-eln-load-path)
-    (startup-redirect-eln-cache "eln-cache")
-    (setq startup--original-eln-load-path
-          (copy-sequence native-comp-eln-load-path))))
-
 (defun startup--rescale-elt-match-p (font-pattern font-object)
   "Test whether FONT-OBJECT matches an element of `face-font-rescale-alist'.
 FONT-OBJECT is a font-object that specifies a font to test.
@@ -526,24 +493,11 @@ which can be either a regexp matching a font name or a font-spec."
     ;; FONT-PATTERN is a font-spec.
     (font-match-p font-pattern font-object)))
 
-(defvar android-fonts-enumerated nil
-  "Whether or not fonts have been enumerated already.
-On Android, this variable is used internally at startup.")
-
 (defun normal-top-level ()
   "Romacs calls this function when it first starts up.
 It sets `command-line-processed', processes the command-line,
 reads the initialization files, etc.
 It is the default value of the variable `top-level'."
-  ;; Initialize the Android font driver late.
-  ;; This is done here because it needs the `mac-roman' coding system
-  ;; to be loaded.
-  (when (and (featurep 'android)
-             (fboundp 'android-enumerate-fonts)
-             (not android-fonts-enumerated))
-    (funcall 'android-enumerate-fonts)
-    (setq android-fonts-enumerated t))
-
   (if command-line-processed
       (message internal--top-level-message)
     (setq command-line-processed t)
@@ -555,24 +509,6 @@ It is the default value of the variable `top-level'."
 	      startup--xdg-config-default)))
     (setq user-emacs-directory
 	  (startup--xdg-or-homedot startup--xdg-config-home-emacs nil))
-
-    (when (featurep 'native-compile)
-      (unless (native-comp-available-p)
-        ;; Disable deferred async compilation and trampoline synthesis
-        ;; in this session.  This is necessary if libgccjit is not
-        ;; available on MS-Windows, but Emacs was built with
-        ;; native-compilation support.
-        (setq native-comp-jit-compilation nil
-              native-comp-enable-subr-trampolines nil))
-
-      ;; Form `native-comp-eln-load-path'.
-      (let ((path-env (getenv "EMACSNATIVELOADPATH")))
-        (when path-env
-          (dolist (path (split-string path-env path-separator))
-            (unless (string= "" path)
-              (push path native-comp-eln-load-path)))))
-      (push (expand-file-name "eln-cache/" user-emacs-directory)
-            native-comp-eln-load-path))
 
     ;; Look in each dir in load-path for a subdirs.el file.  If we
     ;; find one, load it, which will add the appropriate subdirs of
@@ -608,24 +544,7 @@ It is the default value of the variable `top-level'."
     (setq eol-mnemonic-dos  "(DOS)"
 	  eol-mnemonic-mac  "(Mac)")
 
-    (if (and (featurep 'android)
-             (eq system-type 'android)
-             (fboundp 'android-locale-for-system-language)
-             initial-window-system)
-        ;; If Android windowing is enabled, derive a proper locale
-        ;; from the system's language preferences.  On Android, LANG
-        ;; and LC_* must be set to one of the two locales the C
-        ;; library supports, but, by contrast with other systems, the
-        ;; C library locale does not reflect the configured system
-        ;; language.
-        ;;
-        ;; For this reason, the locale from which Emacs derives a
-        ;; default language environment is computed from such
-        ;; preferences, rather than environment variables that the C
-        ;; library refers to.
-        (set-locale-environment
-         (funcall 'android-locale-for-system-language))
-      (set-locale-environment nil))
+    (set-locale-environment nil)
     ;; Decode all default-directory's (probably, only *scratch* exists
     ;; at this point).  default-directory of *scratch* is the basis
     ;; for many other file-name variables and directory lists, so it
@@ -658,18 +577,6 @@ It is the default value of the variable `top-level'."
 		(set pathsym (mapcar (lambda (dir)
 				       (decode-coding-string dir coding t))
 				     path)))))
-        (when (featurep 'native-compile)
-          (let ((npath (symbol-value 'native-comp-eln-load-path)))
-            (set 'native-comp-eln-load-path
-                 (mapcar (lambda (dir)
-                           ;; Call expand-file-name to remove all the
-                           ;; pesky ".." from the directory names in
-                           ;; native-comp-eln-load-path.
-                           (expand-file-name
-                            (decode-coding-string dir coding t)))
-                         npath)))
-          (setq startup--original-eln-load-path
-                (copy-sequence native-comp-eln-load-path)))
 	(dolist (filesym '(data-directory doc-directory exec-directory
 					  installation-directory
 					  invocation-directory invocation-name
@@ -715,9 +622,6 @@ It is the default value of the variable `top-level'."
     (let ((old-face-font-rescale-alist face-font-rescale-alist))
       (unwind-protect
 	  (command-line)
-
-        (when (featurep 'native-compile)
-          (startup--update-eln-cache))
 
 	;; Do this again, in case .emacs defined more abbreviations.
 	(if default-directory
@@ -798,16 +702,6 @@ It is the default value of the variable `top-level'."
       (when display
         (setq process-environment (delete display process-environment))))))
 
-;; Precompute the keyboard equivalents in the menu bar items.
-;; Command-line options supported by tty's:
-(defconst tty-long-option-alist
-  '(("--name"		  . "-name")
-    ("--title"		  . "-T")
-    ("--reverse-video"	  . "-reverse")
-    ("--foreground-color" . "-fg")
-    ("--background-color" . "-bg")
-    ("--color"		  . "-color")))
-
 ;; FIXME: this var unused?
 (defconst tool-bar-images-pixel-height 24
   "Height in pixels of images in the tool-bar.")
@@ -817,9 +711,8 @@ It is the default value of the variable `top-level'."
 Window system startup files should add their own function to this
 method, which should parse the command line arguments.  Those
 pertaining to the window system should be processed and removed
-from the returned command line.")
-(cl-defmethod handle-args-function (args &context (window-system nil))
-  (tty-handle-args args))
+from the returned command line."
+  args)
 
 (cl-defgeneric window-system-initialization (&optional _display)
   "Method for window-system initialization.
@@ -827,71 +720,6 @@ Window-system startup files should add their own implementation
 to this method.  The function should initialize the window system environment
 to prepare for opening the first frame (e.g. open a connection to an X server)."
   nil)
-
-(defun tty-handle-args (args)
-  "Handle the X-like command-line arguments \"-fg\", \"-bg\", \"-name\", etc."
-  (let (rest)
-    (while (and args
-		(not (equal (car args) "--")))
-      (let* ((argi (pop args))
-	     (orig-argi argi)
-	     argval completion)
-	;; Check for long options with attached arguments
-	;; and separate out the attached option argument into argval.
-	(when (string-match "^\\(--[^=]*\\)=" argi)
-          (setq argval (substring argi (match-end 0))
-                argi (match-string 1 argi)))
-	(when (string-match "^--" argi)
-	  (setq completion (try-completion argi tty-long-option-alist))
-	  (if (eq completion t)
-	      ;; Exact match for long option.
-	      (setq argi (cdr (assoc argi tty-long-option-alist)))
-	    (if (stringp completion)
-		(let ((elt (assoc completion tty-long-option-alist)))
-		  ;; Check for abbreviated long option.
-		  (or elt
-		      (error "Option `%s' is ambiguous" argi))
-		  (setq argi (cdr elt)))
-	      ;; Check for a short option.
-	      (setq argval nil
-                    argi orig-argi))))
-	(cond ((member argi '("-fg" "-foreground"))
-	       (push (cons 'foreground-color (or argval (pop args)))
-                     default-frame-alist))
-	      ((member argi '("-bg" "-background"))
-	       (push (cons 'background-color (or argval (pop args)))
-                     default-frame-alist))
-	      ((member argi '("-T" "-name"))
-	       (unless argval (setq argval (pop args)))
-	       (push (cons 'title
-                           (if (stringp argval)
-                               argval
-                             (let ((case-fold-search t)
-                                   i)
-                               (setq argval (copy-sequence invocation-name))
-
-                               ;; Change any . or * characters in name to
-                               ;; hyphens, so as to emulate behavior on X.
-                               (while
-                                   (setq i (string-match "[.*]" argval))
-                                 (aset argval i ?-))
-                               argval)))
-                     default-frame-alist))
-	      ((member argi '("-r" "-rv" "-reverse"))
-	       (push '(reverse . t)
-                     default-frame-alist))
-	      ((equal argi "-color")
-	       (unless argval (setq argval 8)) ; default --color means 8 ANSI colors
-	       (push (cons 'tty-color-mode
-                           (cond
-                            ((numberp argval) argval)
-                            ((string-match "-?[0-9]+$" argval)
-                             (string-to-number argval))
-                            (t (intern argval))))
-                     default-frame-alist))
-	      (t
-               (push argi rest)))))
-    (nconc (nreverse rest) args)))
 
 (declare-function x-get-resource "frame.c"
 		  (attribute class &optional component subclass))
@@ -1009,31 +837,18 @@ init-file, or to a default value if loading is not possible."
 
              ;; If we loaded a compiled file, set `user-init-file' to
              ;; the source version if that exists.
-             (if (equal (file-name-extension user-init-file) "elc")
-                 (let* ((source (file-name-sans-extension user-init-file))
-                        (alt (concat source ".el")))
-                   (setq source (cond ((file-exists-p alt) alt)
-                                      ((file-exists-p source) source)
-                                      (t nil)))
-                   (when source
-                     (when (file-newer-than-file-p source user-init-file)
-                       (message "Warning: %s is newer than %s"
-                                source user-init-file)
-                       (sit-for 1))
-                     (setq user-init-file source)))
-               ;; Else, perhaps the user init file was compiled
-               (when (and (equal (file-name-extension user-init-file) "eln")
-                          ;; The next test is for builds without native
-                          ;; compilation support.
-                          (boundp 'comp-eln-to-el-h))
-                 (if-let* ((source (gethash (file-name-nondirectory
-                                             user-init-file)
-                                            comp-eln-to-el-h)))
-                     ;; source exists or the .eln file would not load
-                     (setq user-init-file source)
-                   (message "Warning: unknown source file for init file %S"
-                            user-init-file)
-                   (sit-for 1))))
+             (when (equal (file-name-extension user-init-file) "elc")
+               (let* ((source (file-name-sans-extension user-init-file))
+                      (alt (concat source ".el")))
+                 (setq source (cond ((file-exists-p alt) alt)
+                                    ((file-exists-p source) source)
+                                    (t nil)))
+                 (when source
+                   (when (file-newer-than-file-p source user-init-file)
+                     (message "Warning: %s is newer than %s"
+                              source user-init-file)
+                     (sit-for 1))
+                   (setq user-init-file source))))
 
              (when (and load-defaults
                         (not inhibit-default-init))
@@ -1212,9 +1027,7 @@ unconditionally."
       (loaddefs-generate dirs autoload-file excluded nil nil force)
       (dolist (file files)
         (with-demoted-errors "Error while compiling: %S"
-          (byte-recompile-file file force 0)
-          (when (native-comp-available-p)
-            (native-compile-async file)))))
+          (byte-recompile-file file force 0))))
     (when (file-exists-p autoload-file)
       (load autoload-file nil t))))
 
@@ -1465,12 +1278,6 @@ please check its value")
       startup-init-directory)))
   (setq early-init-file user-init-file)
 
-  ;; Amend `native-comp-eln-load-path', since the early-init file may
-  ;; have altered `user-emacs-directory' and/or changed the eln-cache
-  ;; directory.
-  (when (featurep 'native-compile)
-    (startup--update-eln-cache))
-
   ;; If any package directory exists, initialize the package system.
   (and user-init-file
        package-enable-at-startup
@@ -1560,12 +1367,6 @@ please check its value")
         startup-init-directory))
      t)
 
-    ;; Amend `native-comp-eln-load-path' again, since the early-init
-    ;; file may have altered `user-emacs-directory' and/or changed the
-    ;; eln-cache directory.
-    (when (featurep 'native-compile)
-      (startup--update-eln-cache))
-
     (when (and deactivate-mark transient-mark-mode)
       (with-current-buffer (window-buffer)
         (deactivate-mark)))
@@ -1611,13 +1412,6 @@ please check its value")
       (with-current-buffer "*scratch*"
 	(if (eq major-mode 'fundamental-mode)
 	    (funcall initial-major-mode))))
-
-  ;; Load library for our terminal type.
-  ;; User init file can set term-file-prefix to nil to prevent this.
-  (unless (or noninteractive
-              initial-window-system
-              (daemonp))
-    (tty-run-terminal-initialization (selected-frame) nil t))
 
   ;; Update the out-of-memory error message based on user's key bindings
   ;; for save-some-buffers.

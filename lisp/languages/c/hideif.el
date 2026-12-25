@@ -1083,8 +1083,6 @@ Assuming we've just performed a `hif-token-regexp' lookup."
         (nreverse tokens))
     tokens))
 
-(define-obsolete-function-alias 'hif-flatten #'flatten-tree "27.1")
-
 (defun hif-keep-single (l e)
   "Prevent two or more consecutive E in list L."
   (if (memq e l)

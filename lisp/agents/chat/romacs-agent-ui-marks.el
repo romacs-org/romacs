@@ -172,12 +172,12 @@ each character, but the joiners and variation selectors between them."
   (pcase-let ((`(,_ ,glyph ,word ,face) state))
     (and glyph (romacs-agent-ui--glyph glyph word face))))
 
-(defun romacs-agent-ui--count (state count)
+(defun romacs-agent-ui--count (state count &optional one)
   "COUNT of what is in STATE: its glyph and the count, else the count and
-its word."
+its word, ONE for a single one if given."
   (pcase-let* ((`(,_ ,glyph ,word ,face) state)
                (shown (romacs-agent-ui--glyph glyph word face))
-               (word (downcase word)))
+               (word (downcase (or (and (= count 1) one) word))))
     (propertize (if (equal (substring-no-properties shown) (nth 2 state)) (format "%d %s" count word)
                   (format "%s%d" (romacs-agent-glyph glyph) count))
                 'face face 'help-echo (format "%d %s" count word))))

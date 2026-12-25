@@ -81,6 +81,11 @@ fn geometric_sprites_rasterize_pixel_exact_cell_bitmaps_for_monospace_faces() {
             .try_rasterize_geometric_char('─', Some(&prop_face), None)
             .is_none()
     );
+    // Layout's cell is filled whatever the font: fontconfig calls the
+    // shipped one dual width, not monospaced.
+    let cell = GlyphKey::for_cell('│', prop_face.id, 0, (None, BoxVerticalEdges::default()), (9.0, 25.0, 17.0, 2.0)).cell_box;
+    let bar = atlas.try_rasterize_geometric_char('│', Some(&prop_face), cell).expect("a bar the cell's height");
+    assert_eq!((bar.width, bar.height), (18, 50));
 
     let mut zero_metrics_face = mono_face.clone();
     zero_metrics_face.font_ascent = 0;

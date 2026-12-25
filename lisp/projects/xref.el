@@ -2072,11 +2072,6 @@ If DELIMITED is `symbol', only select matches that span full symbols."
                                    local-dir)))
     (xref--convert-hits (xref--sort-hits hits) hits-regexp)))
 
-(define-obsolete-function-alias
-  'xref-collect-matches
-  #'xref-matches-in-directory
-  "27.1")
-
 (declare-function tramp-tramp-file-p "tramp")
 (declare-function tramp-file-local-name "tramp")
 

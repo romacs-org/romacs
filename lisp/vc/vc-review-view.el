@@ -14,6 +14,8 @@
 (require 'subr-x)
 (require 'romacs-list)
 (require 'vc-change)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defgroup vc-review nil
   "The work in flight in a repository, for review."
@@ -275,7 +277,7 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
     (let ((face (if (= (car progress) (cdr progress)) 'vc-review-ahead 'vc-review-age)))
       (propertize (concat (vc-review--icon-space 'check face) (format "%d/%d" (car progress) (cdr progress)))
                   'face face
-                  'help-echo (format "%d of %d files reviewed" (car progress) (cdr progress))))))
+                  'help-echo (format "%d of %s reviewed" (car progress) (romacs-counted (cdr progress) "file"))))))
 
 (defun vc-review--subject (row)
   "ROW's last commit's subject."
@@ -283,7 +285,7 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
 
 (defun vc-review--age-cell (row)
   "How old ROW's last commit is."
-  (propertize (vc-change-age (plist-get row :time) (plist-get row :now)) 'face 'vc-review-age))
+  (propertize (romacs-age (plist-get row :time) (plist-get row :now)) 'face 'vc-review-age))
 
 (defun vc-review--head (row role)
   "The start of ROW's line: its ROLE icon, two columns, or indent alone.
@@ -297,8 +299,7 @@ A worktree an agent works in shows the agent's icon instead."
   "ROW's worktree directory's own name in WIDTH columns, its start cut
 first; the whole path as its help."
   (let ((name (file-name-nondirectory (directory-file-name (plist-get row :path)))))
-    (propertize (if (<= (string-width name) width) name
-                  (concat "…" (substring name (- (length name) (max 0 (1- width))))))
+    (propertize (romacs-truncate-start name width)
                 'face (vc-review--face row 'vc-review-path)
                 'help-echo (abbreviate-file-name (plist-get row :path)))))
 

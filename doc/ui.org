@@ -882,7 +882,7 @@ unwinds, or is wound.  A chat's subagents and threads use it.
     Leave the table to return to the formatted view.
   - Heading markers show folded sections and the active heading.  Move
     into emphasized text to see its delimiters.
-- *VC status:* header pills inherit =romacs-ui-pill=; ref chips through =romacs-ui-chip=,
+- *VC status:* refs are =romacs-ui-tag=s (=lisp/vc/vc-ref-tag.el=), with
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
   behind take the success and warning states, authors the muted text.

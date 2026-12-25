@@ -136,10 +136,6 @@ This requires either the macOS \"open\" command, or the freedesktop
                (goto-char (point-min))
                (buffer-substring (line-beginning-position)
                                  (line-end-position))))))
-        ((eq system-type 'android)
-         ;; This is a short string containing the Android version,
-         ;; build number, and window system distributor.
-         (symbol-value 'android-build-fingerprint))
         (t
          (or (let ((file "/etc/os-release"))
                (and (file-readable-p file)
@@ -286,9 +282,6 @@ With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
     (emacs-build-description)
     (insert "Configured features:\n" system-configuration-features "\n\n")
     (fill-region (line-beginning-position -1) (point))
-    (when (and (featurep 'native-compile)
-               (null (native-comp-available-p)))
-      (insert "(NATIVE_COMP present but libgccjit not available)\n\n"))
     (insert "Important settings:\n")
     (mapc
      (lambda (var)

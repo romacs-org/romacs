@@ -30,6 +30,7 @@
 (require 'romacs-grid)
 (require 'romacs-popup)
 (require 'keymap-popup)
+(require 'romacs-truncate)
 
 ;; Ensure `keymap-popup' uses Romacs's floating glass panel when `romacs-popup'
 ;; is loaded, even if `keymap-popup' loaded earlier before `romacs-popup'.
@@ -211,7 +212,7 @@ function returning a keymap, or a lazy `(FEATURE . SYMBOL)' pair."
    ((functionp binding)
     (let ((doc (ignore-errors (documentation binding t))))
       (if (and doc (not (string-empty-p doc)))
-          (car (split-string doc "\n"))
+          (romacs-first-line doc)
         "Command")))))
 
 ;;; Mode menu resolution and automatic fallback

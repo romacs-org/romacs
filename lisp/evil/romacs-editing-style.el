@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'romacs-replace-file)
 (declare-function romacs-evil-defaults-enable "romacs-evil-defaults" ())
 (declare-function romacs-evil-defaults-disable "romacs-evil-defaults" ())
 (declare-function romacs-evil-agent-enable "romacs-evil-agent" (&optional preserve))
@@ -229,18 +230,10 @@ session or `romacs-save-editing-style' to persist a default."
 (defun romacs-editing-style--write (style)
   "Atomically write STYLE to `editing-style' in `user-emacs-directory'."
   (let* ((path (expand-file-name "editing-style" user-emacs-directory))
-         (dir (file-name-directory path)) (temp nil))
+         (dir (file-name-directory path)))
     (when (file-directory-p path) (error "Editing style preference is a directory: %s" path))
     (unless (file-directory-p dir) (with-file-modes #o700 (make-directory dir t)))
-    (unwind-protect
-        (let ((coding-system-for-write 'utf-8-unix) (create-lockfiles nil)
-              (write-region-inhibit-fsync nil))
-          (with-file-modes #o600
-            (setq temp (make-temp-file (expand-file-name ".editing-style-" dir)))
-            (write-region (concat (symbol-name style) "\n") nil temp nil 'silent))
-          (rename-file temp path t)
-          (setq temp nil))
-      (when (and temp (file-exists-p temp)) (ignore-errors (delete-file temp))))))
+    (romacs-replace-file path (lambda () (insert (symbol-name style) "\n")))))
 
 (defun romacs-editing-style--choose ()
   "Read a display name and return its stable editing style symbol."
