@@ -80,8 +80,7 @@ Treat definitions in WRAPPED code as possible replacements only."
                     ((null fn) 'unbound)
                     ((autoloadp fn) 'autoload)
                     ((member prim '("funcall" "apply" "eval")) 'dynamic-target)
-                    ((not prim) 'opaque-nonprimitive)
-                    ((not effect) 'unclassified-primitive))))
+                    ((not prim) 'opaque-nonprimitive))))
     (list :name (car path) :argc argc :path path :primitive prim
           :effect (or effect 'unknown) :work (or work 'unknown) :unknown why)))
 

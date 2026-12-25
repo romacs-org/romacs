@@ -1,6 +1,7 @@
 ;;; romacs-agent-usage.el --- An account's usage limits, one shape for every harness  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+;; Purity: core
 
 ;;; Commentary:
 ;; What harnesses report of an account's usage limits, and how their

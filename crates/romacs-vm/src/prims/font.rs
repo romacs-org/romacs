@@ -166,7 +166,7 @@ fn fontp(cx, object: Value; optional extra_type: Value) {
     Ok(Value::from_bool(kind == Some(want)))
 }}
 
-defsubr! { name = "font-spec", gnu = "font.c:4018", effect = Reads,
+defsubr! { name = "font-spec", gnu = "font.c:4018", effect = Global,
 fn font_spec(cx; rest args) {
     let spec = new_spec(cx)?;
     let name_key = cx.intern(":name");
@@ -407,7 +407,7 @@ fn script_chars(cx: &Leaf<'_>, mut table: Value, script: Value) -> Option<Value>
     None
 }
 
-defsubr! { name = "font-face-attributes", gnu = "font.c:4278", effect = Reads,
+defsubr! { name = "font-face-attributes", gnu = "font.c:4278", effect = Global,
 fn font_face_attributes(cx, font: Value; optional frame: Value) {
     cx.face_frame(frame, true)?;
     let font = if matches!(cx.kind(font), Kind::String | Kind::Bytes) {

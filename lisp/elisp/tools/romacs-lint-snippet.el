@@ -4,7 +4,7 @@
 ;;; Commentary:
 ;; The file linter loads libraries and expands macros.  A draft for
 ;; romacs_eval must do neither.  Share the reader, lexical walk, arity
-;; checks, owner properties and worker heuristic, skipping opaque forms.
+;; checks and owner properties, skipping opaque forms.
 
 ;;; Code:
 (require 'cl-lib)
@@ -91,8 +91,7 @@ DECLARED is what the form's source declares dynamic, as returned by
                    (funcall emit "malformed" "error" (if (symbolp (car-safe form)) (car-safe form) 'read)
                             "Check binding and assignment syntax. Variable names must be symbols.")
                    nil)))
-        (name (and (eq (car-safe form) 'defun) (cadr form)))
-        romacs-lint-snippet--site opaque)
+        romacs-lint-snippet--site)
     (dolist (event events)
       (setq romacs-lint-snippet--site
             (pcase event
@@ -108,14 +107,8 @@ DECLARED is what the form's source declares dynamic, as returned by
          (romacs-lint-modules-check-call (cadr event) (nth 2 event) own emit live))
         ('unexpanded
          (romacs-lint-modules-process-buffer (nth 2 event) (nth 3 event) own emit)
-         (setq opaque t)
          (funcall emit "unexpanded" "hint" (cadr event) "Macro body unchecked. Keep the idiom. Use tools/romacs-lint for trusted files."))))
-    (setq romacs-lint-snippet--site nil)
-    (when (and name (not opaque) (not (eq declared t)))
-      (when-let* ((calls (romacs-lint--inner-callees events))
-                  ((not (cl-some (lambda (fn) (gethash fn own)) calls)))
-                  (hint (romacs-lint--worker-hint form (romacs-lint--call-index (list (cons name calls))))))
-        (funcall emit "worker-candidate" "hint" name hint)))))
+    (setq romacs-lint-snippet--site nil)))
 
 (defun romacs-lint-snippet--extra (form own)
   "Recognize source functions even when the worker lacks their library."
@@ -328,8 +321,7 @@ if the definition is the draft's or a library's, not this machine's."
 
 (defun romacs-lint-code (code)
   "Check direct calls in Lisp CODE without running it.
-Return findings as in `romacs-lint-sources'.  Skip macro bodies.
-A worker candidate is a heuristic, not a proof."
+Return findings as in `romacs-lint-sources'.  Skip macro bodies."
   (romacs-lint-sources (list (cons nil code))))
 
 (provide 'romacs-lint-snippet)
