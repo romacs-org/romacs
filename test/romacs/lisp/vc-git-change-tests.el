@@ -201,5 +201,84 @@ new mode 100755
         (should (equal (car names) "HEAD"))
         (should (member "v1" names))))))
 
+;;;; Running git
+
+(ert-deftest vc-git-runs-in-its-root-whatever-repository-is-inherited ()
+  "A Romacs a git hook started has the hook's repository in its environment."
+  (vc-git-change-tests--with-repo
+    (vc-git-change-tests--write root "a.txt" "one\n")
+    (vc-git-change-tests--git root "add" "a.txt")
+    (vc-git-change-tests--git root "commit" "-q" "-m" "first")
+    (let* ((other (file-name-as-directory (expand-file-name "other" scratch)))
+           (own (expand-file-name "own-index" scratch)))
+      (make-directory other)
+      (vc-git-change-tests--git other "init" "-q")
+      (let ((process-environment (append (list (concat "GIT_DIR=" other ".git")
+                                               (concat "GIT_COMMON_DIR=" other ".git")
+                                               (concat "GIT_WORK_TREE=" other)
+                                               (concat "GIT_INDEX_FILE=" other "index")
+                                               (concat "GIT_OBJECT_DIRECTORY=" other ".git/objects"))
+                                         process-environment)))
+        (cl-flet ((run (runner &rest args)
+                    (vc-git-change-tests--await
+                     (lambda (callback) (apply runner root (car args) callback (cdr args))))))
+          (should (equal (vc-git-change-tests--await
+                          (lambda (callback)
+                            (vc-git--async root '("ls-files") (vc-git--change-output callback #'string-trim))))
+                         '("a.txt" nil)))
+          (should (equal (run #'vc-git--ops-run '("branch" "made")) '(nil)))
+          (should (equal (run #'vc-git--review-run '("branch" "--format=%(refname:short)" "--list" "made"))
+                         '("made\n" nil)))
+          ;; What the caller itself names stays in force.
+          (should (equal (run #'vc-git--ops-run '("read-tree" "HEAD") (list (concat "GIT_INDEX_FILE=" own))) '(nil)))
+          (should (file-exists-p own))))
+      (should (equal (vc-git-change-tests--git other "for-each-ref") "")))))
+
+(ert-deftest vc-git-that-cannot-start-leaves-no-buffer ()
+  (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))
+    (dolist (runner '(vc-git--async vc-git--ops-run vc-git--review-run))
+      (should-error (funcall runner temporary-file-directory '("status") #'ignore))
+      (should-not (seq-difference (buffer-list) before)))))
+
+(defun vc-git-change-tests--among-quitting (function)
+  "Call FUNCTION while other processes have ended unheard, whose sentinels quit.
+Return how many of them ran."
+  (let* ((quits 0)
+         (others (mapcar (lambda (name)
+                           (make-pipe-process :name name :buffer (generate-new-buffer name) :noquery t
+                                              :sentinel (lambda (&rest _) (cl-incf quits) (signal 'quit nil))))
+                         '(" *other 1*" " *other 2*" " *other 3*")))
+         (buffers (mapcar #'process-buffer others)))
+    (dolist (other others)
+      (romacs--proc-set other 'status '(exit 0))
+      (romacs--proc-tick other))
+    (unwind-protect (condition-case nil (funcall function) ((error quit) nil))
+      (dolist (other others) (set-process-sentinel other #'ignore))
+      (mapc #'delete-process others)
+      (mapc #'kill-buffer buffers))
+    quits))
+
+(ert-deftest vc-git-change-other-gits-quitting-lose-no-answer ()
+  "The end of one git runs the sentinels of others that ended meanwhile."
+  (let* ((out (generate-new-buffer " *out*")) (err (generate-new-buffer " *err*"))
+         (pipe (make-pipe-process :name "err" :buffer err :noquery t :sentinel #'ignore))
+         (process (make-process :name "one" :buffer out :stderr pipe :command '("true") :noquery t :sentinel #'ignore))
+         (heard 0))
+    (while (process-live-p process) (accept-process-output process 0.05 nil t))
+    (should (> (vc-git-change-tests--among-quitting
+                (lambda () (vc-git--async-done process out err (lambda (&rest _) (cl-incf heard)) nil pipe)))
+               1))
+    (should (= heard 1))
+    (should-not (memq pipe (process-list)))
+    (should-not (seq-filter #'buffer-live-p (list out err)))))
+
+(ert-deftest vc-git-change-other-gits-quitting-leave-nothing-of-one-that-cannot-start ()
+  (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))
+    (should (> (vc-git-change-tests--among-quitting
+                (lambda () (vc-git--async temporary-file-directory '("status") #'ignore)))
+               0))
+    (should-not (seq-difference (buffer-list) before))
+    (should-not (seq-find (lambda (p) (string-prefix-p "vc-git-change" (process-name p))) (process-list)))))
+
 (provide 'vc-git-change-tests)
 ;;; vc-git-change-tests.el ends here

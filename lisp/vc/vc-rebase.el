@@ -24,6 +24,8 @@
 (require 'log-edit)
 (require 'vc-ops-core)
 (require 'romacs-key-hint)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 
 (defgroup vc-rebase nil
@@ -184,14 +186,14 @@ joins."
                        (propertize (vc-change-short (plist-get row :id)) 'face 'vc-rebase-id) " "
                        (if (vc-rebase--folded-p row) (propertize "↳ " 'face 'shadow) "")
                        (if text
-                           (propertize (car (split-string text "\n")) 'face 'vc-rebase-reword)
+                           (propertize (romacs-first-line text) 'face 'vc-rebase-reword)
                          (plist-get row :subject)))))
     (when (eq action 'drop) (add-face-text-property 0 (length line) 'vc-rebase-drop t line))
     line))
 
 (defun vc-rebase--title ()
   "The buffer's first line: how many commits after which are rewritten."
-  (concat (propertize (format "Rewrite %d commits after " (length vc-rebase--rows)) 'face 'bold)
+  (concat (propertize (format "Rewrite %s after " (romacs-counted (length vc-rebase--rows) "commit")) 'face 'bold)
           (propertize (vc-change-short vc-rebase--base) 'face 'vc-rebase-id)
           (propertize ", oldest first" 'face 'shadow)))
 

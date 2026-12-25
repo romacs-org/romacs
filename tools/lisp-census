@@ -7,7 +7,7 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -176,11 +176,11 @@ def measurement_output(stdout):
 
 
 # GNU's loadup.el preloads these, in this order, before anything else is
-# loaded (loadup.el:122-148), by the names it loads them by; each is the library
-# of its last component (chain_file). WARM mode loads them into every measured VM,
+# loaded (loadup.el:122-148), and so does our boot chain, romacs-loadup-bootstrap.el;
+# each is a library's name. WARM mode loads them into every measured VM,
 # stopping at the first one that fails: "the chain as far as it reaches".
-# WARM loads the first file sites in order, then executes the following
-# conditional directly from GNU's source (including both dynamic bindings).
+# WARM loads the first file sites in order, then executes GNU's following
+# conditional (including both dynamic bindings).
 # Every failed file OR form ends preload; target measurement remains separate.
 BOOTSTRAP_CHAIN = ['debug-early', 'byte-run', 'backquote', 'subr',
                    'keymap', 'version', 'widget', 'custom', 'map-ynp', 'mule',
@@ -188,37 +188,15 @@ BOOTSTRAP_CHAIN = ['debug-early', 'byte-run', 'backquote', 'subr',
                    'macroexp']
 POST_MACROEXP_CHAIN = ['cus-face', 'faces', 'loaddefs', 'button', 'cl-preloaded', 'oclosure',
                        'obarray', 'abbrev']
-
-
-def chain_file(root, name):
-    """The file of loadup.el's load NAME (`emacs-lisp/byte-run'): its library, by the last component."""
-    return lisp_layout.library(root, PurePosixPath(name).name)
-
-
-def loadup_source(root):
-    return lisp_layout.library(root, 'loadup').read_text()
-
-
-def load_site(source, name, start=0):
-    """Where SOURCE, loadup.el's text, loads library NAME by any directory, from START."""
-    found = re.compile(r'\(load "(?:[\w.+-]+/)*' + re.escape(name) + r'"\)').search(source, start)
-    if not found:
-        raise ValueError(f'loadup.el loads no {name} after position {start}')
-    return found.start()
-
-
-def macroexp_bootstrap_form(root=None):
-    """Use GNU's conditional/bindings verbatim, rather than flattening its loads."""
-    source = loadup_source(root or ROOT)
-    start = source.index("(if (compiled-function-p (symbol-function 'macroexpand-all))")
-    return source[start:load_site(source, 'cus-face', start)].strip()
-
-
-def gv_bootstrap_form(root=None):
-    """loadup.el's `(require 'gv)' conditional, verbatim."""
-    source = loadup_source(root or ROOT)
-    start = source.index("(when (interpreted-function-p (symbol-function 'add-hook))")
-    return source[start:load_site(source, 'cl-preloaded', start)].strip()
+# GNU loadup.el:116: pcase before the autoloads exist, then macroexp again with it.
+MACROEXP_BOOTSTRAP = '''(if (compiled-function-p (symbol-function 'macroexpand-all))
+    nil
+  (let ((macroexp--pending-eager-loads '(skip))) (load "pcase"))
+  (let ((max-lisp-eval-depth (* 2 max-lisp-eval-depth)))
+    (load "macroexp")))'''
+# GNU loadup.el:136: `add-hook' uses `setf' while it is interpreted.
+GV_BOOTSTRAP = '''(when (interpreted-function-p (symbol-function 'add-hook))
+  (require 'gv))'''
 
 
 def bootstrap_chain(root=None):
@@ -229,19 +207,19 @@ def bootstrap_chain(root=None):
             # romacs-loadup-bootstrap.el's adaptation: subr.el's defvars own
             # these maps in GNU, so the native skeleton yields them first.
             chain.append("(progn (current-global-map) (mapc #'makunbound '(global-map esc-map ctl-x-map)))")
-        chain.append(chain_file(root, name))
+        chain.append(lisp_layout.library(root, name))
         if name == 'window':
             chain.append("(setq resize-mini-windows 'grow-only)")
             chain.append("(setq load-source-file-function #'load-with-code-conversion)")
-    chain.append(macroexp_bootstrap_form(root))
+    chain.append(MACROEXP_BOOTSTRAP)
     # loadup.el:159-200 next: faces, the autoloads (gv's among them) that
     # macroexp's eager expansion of `push' and `setf' needs, GNU's own gv
     # conditional, then cl-preloaded (the obsolete-file warning's
     # bytecomp needs it).
     for name in POST_MACROEXP_CHAIN:
         if name == 'cl-preloaded':
-            chain.append(gv_bootstrap_form(root))
-        chain.append(chain_file(root, name))
+            chain.append(GV_BOOTSTRAP)
+        chain.append(lisp_layout.library(root, name))
     return chain
 
 

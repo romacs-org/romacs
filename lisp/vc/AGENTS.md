@@ -7,7 +7,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
 
 - Generic views carry no "git" literal and no process call: `vc-change*.el`,
   `vc-commit.el`, `vc-status*.el`, `vc-review*.el`, `vc-log-*.el`,
-  `vc-region-history.el`, `vc-blame.el`, `vc-reflog.el`, `vc-rebase.el`,
+  `vc-ref-tag.el` (a ref's one look), `vc-region-history.el`, `vc-blame.el`, `vc-reflog.el`, `vc-rebase.el`,
   `vc-ops*.el`, `lisp/ui/romacs-sections.el`.  They reach git only through
   `vc-call-backend` (`vc-ops-step` inside an operation).
 - Git lives in one backend file per view, `vc-git-change.el` (runner and
@@ -23,8 +23,9 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   `:worktree`, BASE nil the empty tree; every review surface is one, shown
   by `vc-change-show`.
 - Git runs async, never blocking an interactive path, through
-  `vc-git--async` (paths go through it), `vc-git--review-run` (no optional
-  locks), `vc-git--ops-run` (no prompt, no editor) or `vc-git--bisect-run`.
+  `vc-git--async` (paths go through it), `vc-git--review-run` (gives a process),
+  `vc-git--ops-run` (no prompt, no editor; hooks inherit no literal pathspecs)
+  or `vc-git--bisect-run`.  All unset an inherited GIT_DIR and its like.
   Async backend calls return a stopper (`vc-change-cancel`); views drop
   stale results by generation.  Parallel queries meet in
   `vc-git--change-join`.

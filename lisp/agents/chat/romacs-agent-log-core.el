@@ -17,6 +17,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-ui-card)
 (require 'romacs-working)
+(require 'romacs-quantity)
 
 (declare-function romacs-agent-state "romacs-agent-core" (session))
 (declare-function romacs-agent-summary "romacs-agent-summary" (id &optional source window))
@@ -671,7 +672,7 @@ known to n and p."
 Offer to open the full text only when this view has that command."
   (let ((key (romacs-agent-log--open-key))
         (amount (cond ((and lines (> lines 0))
-                       (format " %d more line%s" lines (if (= lines 1) "" "s")))
+                       (concat " " (romacs-counted lines "more line")))
                       (size (format " %s in all" size)))))
     (propertize (concat "..." amount
                         (when key (concat (if amount " · " " ") key " shows all")))

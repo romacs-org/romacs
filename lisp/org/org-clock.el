@@ -53,7 +53,6 @@
 (declare-function dbus-list-activatable-names "dbus" (&optional bus))
 (declare-function dbus-call-method "dbus" (bus service path interface method &rest args))
 (declare-function dbus-get-property "dbus" (bus service path interface property))
-(declare-function android-notifications-notify "androidselect.c")
 
 (defvar org-frame-title-format-backup nil)
 (defvar org-state)
@@ -930,13 +929,6 @@ use libnotify if available, or fall back on a message."
 	((stringp org-show-notification-handler)
 	 (start-process "emacs-timer-notification" nil
 			org-show-notification-handler notification))
-        ((fboundp 'android-notifications-notify)
-         ;; N.B. timeouts are not available under Android.
-         (android-notifications-notify :title "Org mode message"
-                                       :body notification
-                                       ;; Low urgency notifications
-                                       ;; are by default hidden.
-                                       :urgency 'normal))
         ((fboundp 'ns-do-applescript)
          (ns-do-applescript
           (format "display notification \"%s\" with title \"Org mode notification\""

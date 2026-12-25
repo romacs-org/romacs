@@ -17,6 +17,8 @@
 
 (require 'cl-lib)
 (require 'seq)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defcustom romacs-agent-handoff-budget 60000
   "The most characters of history a handoff's brief carries."
@@ -75,11 +77,11 @@ format of FROM (default a handoff's)."
          (lines nil) (previous -1))
     (dolist (i chosen)
       (when (> i (1+ previous))
-        (push (format "[%d earlier item%s left out]" (- i previous 1) (if (= (- i previous 1) 1) "" "s")) lines))
+        (push (format "[%s left out]" (romacs-counted (- i previous 1) "earlier item")) lines))
       (push (romacs-agent-handoff--item-text (aref vec i)) lines)
       (setq previous i))
     (when (< (1+ previous) (length items))
-      (push (format "[%d item%s left out]" (- (length items) previous 1) (if (= (- (length items) previous 1) 1) "" "s"))
+      (push (format "[%s left out]" (romacs-counted (- (length items) previous 1) "item"))
             lines))
     (concat (format (or head romacs-agent-handoff--head) from) "\n\n"
             (mapconcat #'identity (nreverse lines) "\n\n")
@@ -92,7 +94,7 @@ format of FROM (default a handoff's)."
                     (cl-some (lambda (key) (let ((v (gethash key input))) (and (stringp v) v)))
                              '("command" "file_path" "pattern" "description" "query" "url" "prompt")))))
     (concat (or (plist-get event :name) "tool")
-            (if what (concat " " (truncate-string-to-width (replace-regexp-in-string "[\n\t ]+" " " what) 200)) ""))))
+            (if what (concat " " (romacs-one-line what 200)) ""))))
 
 (declare-function romacs-agent-tools--wakes-parse "romacs-agent-incoming")
 

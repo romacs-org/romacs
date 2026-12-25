@@ -204,9 +204,6 @@ If mode is nil, use `major-mode' of the current buffer."
 		 (string-match "^\\(.+\\)-mode$" mode)
 		 (match-string 1 mode))))))
 
-(define-obsolete-function-alias 'gmm-format-time-string 'format-time-string
-  "26.1")
-
 (provide 'gmm-utils)
 
 ;;; gmm-utils.el ends here

@@ -318,10 +318,10 @@ fn apply_subdirs_applies_nothing_outside_its_domain_and_says_so() {
 
 /// The text scan finds exactly the `load` calls GNU's reader would: count
 /// them structurally in the VM's own read of each top-level form of this
-/// tree's loadup.el, and check every span reads as one whole form.
+/// tree's boot chain, and check every span reads as one whole form.
 #[test]
-fn load_sites_agree_with_the_reader_on_loadup_el() {
-    let text = std::fs::read_to_string(tree_library("loadup")).unwrap();
+fn load_sites_agree_with_the_reader_on_the_boot_chain() {
+    let text = std::fs::read_to_string(tree_library("romacs-loadup-bootstrap")).unwrap();
     let (spans, sites) = load_sites(&text).unwrap();
     let counts = on_evaluator(move || {
         let mut vm = Vm::new();

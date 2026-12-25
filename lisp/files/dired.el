@@ -2502,7 +2502,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
   "~"       #'dired-flag-backup-files
   ;; Upper case keys (except !) for operating on the marked files
   "A"       #'dired-do-find-regexp
-  "B"       #'dired-do-byte-compile
   "C"       #'dired-do-copy
   "D"       #'dired-do-delete
   "E"       #'dired-do-open
@@ -2799,8 +2798,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
      :help "Ask for print command and print marked files"]
     ["Compress" dired-do-compress
      :help "Compress/uncompress marked files"]
-    ["Byte-compile" dired-do-byte-compile
-     :help "Byte-compile marked Lisp files"]
     ["Load" dired-do-load
      :help "Load marked Lisp files"]
     ["Change Timestamp..." dired-do-touch
@@ -2891,7 +2888,7 @@ In Dired, you are \"editing\" a list of the files in a directory and
   (optionally) its subdirectories, in the format of `ls -lR'.
   Each directory is a page: use \\[backward-page] and \\[forward-page] to move pagewise.
 \"Editing\" means that you can run shell commands on files, visit,
-  compress, load or byte-compile them, change their file attributes
+  compress or load them, change their file attributes
   and insert subdirectories into the same buffer.  You can \"mark\"
   files for later commands or \"flag\" them for deletion, either file
   by file or all files matching certain criteria.
@@ -3806,9 +3803,6 @@ As a side effect, killed Dired buffers for DIR are removed from
   ;;"Is FILE part of the directory tree starting at DIR?"
   (let (case-fold-search)
     (string-match-p (concat "^" (regexp-quote dir)) file)))
-
-(define-obsolete-function-alias 'dired-in-this-tree
-  'dired-in-this-tree-p "27.1")
 
 (defun dired-normalize-subdir (dir)
   ;; Prepend default-directory to DIR if relative file name.

@@ -11,7 +11,6 @@
 (require 'keymap-popup)
 (require 'org)
 
-(declare-function byte-compile-file "bytecomp" (filename &optional load))
 (declare-function edebug-defun "loaddefs" (&optional noeval))
 (declare-function eglot-code-actions "eglot" (beg &optional end action-kind interactive))
 (declare-function eglot-format-buffer "eglot" ())
@@ -134,7 +133,6 @@
   "D" ("Instrument defun" edebug-defun)
   "t" ("Run ERT tests" ert)
   "p" ("Check parentheses" check-parens)
-  "c" ("Byte-compile file" byte-compile-file)
   :group "Edit"
   "=" ("Reindent sexp" indent-pp-sexp)
   ";" ("Toggle comment" comment-dwim)

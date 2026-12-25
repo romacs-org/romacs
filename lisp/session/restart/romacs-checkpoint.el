@@ -46,6 +46,7 @@
 (require 'romacs-checkpoint-write)
 (require 'warm-restart-paths)
 (require 'warm-restart-text)
+(require 'romacs-quantity)
 
 (declare-function warm-restart--buffer-id "warm-restart-image" ())
 (declare-function warm-restart--read "warm-restart-image" (file))
@@ -555,9 +556,8 @@ or unsaved buffers the checkpoints never held."
          (conflicts (cl-count-if (lambda (r) (plist-get r :conflict)) records))
          (failed (cl-remove-if (lambda (r) (plist-get r :ok)) results))
          (left-out (mapcan (lambda (r) (copy-sequence (plist-get r :left-out))) results)))
-    (cons (concat (format "Recovered %d buffer%s from %d crash checkpoint%s"
-                          (length records) (if (= (length records) 1) "" "s")
-                          (length results) (if (= (length results) 1) "" "s"))
+    (cons (concat (format "Recovered %s from %s" (romacs-counted (length records) "buffer")
+                          (romacs-counted (length results) "crash checkpoint"))
                   (if (> conflicts 0) (format "; %d changed on disk since, recovered beside them" conflicts) "")
                   (mapconcat (lambda (r) (format "; kept %s: %s" (plist-get r :file) (or (plist-get r :error) "text lost")))
                              failed "")

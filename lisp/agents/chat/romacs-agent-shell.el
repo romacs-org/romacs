@@ -19,7 +19,7 @@
 
 (defconst romacs-agent-shell--setup
   (rx string-start
-      (or "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"
+      (or (seq "unset" (+ " GIT_" (+ (any upper "_"))))
           (seq "set " (or "-e" "-eo pipefail" "-euo pipefail"))
           (seq (+ (any alnum "_")) "=" (+ xdigit))
           (seq (or (seq "export " (+ (any alnum "_")) "=") "cd ")
@@ -84,7 +84,7 @@ is not one."
   "Remove a recognized shell wrapper and setup from TEXT for display."
   (let* ((case-fold-search nil)
          (script (romacs-agent-shell--skip-setup (romacs-agent-shell--unwrap text))))
-    (if (string-match (rx string-start "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE " (group "git ")) script)
+    (if (string-match (rx string-start "env " (+ "-u GIT_" (+ (any upper "_")) " ") (group "git ")) script)
         (substring script (match-beginning 1))
       script)))
 

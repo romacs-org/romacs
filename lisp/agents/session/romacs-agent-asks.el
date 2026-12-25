@@ -11,6 +11,7 @@
 
 (require 'romacs-agent-core)
 (require 'romacs-agent-journal)
+(require 'romacs-truncate)
 
 (defun romacs-agent--ask-says (event)
   "What EVENT, a request, asks in a line, as (TOOL . TEXT): the call it
@@ -23,7 +24,7 @@ wants to make, by what it acts on; TOOL nil for a question or a plan."
                                (text (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")
                                               for value = (gethash key input)
                                               when (and (stringp value) (not (string-blank-p value))) return value)))
-                     (car (split-string text "\n" t))))))))
+                     (romacs-first-line text)))))))
 
 (defun romacs-agent--add-ask (session id event)
   "Let SESSION wait for the user's answer to request ID, which EVENT makes."
