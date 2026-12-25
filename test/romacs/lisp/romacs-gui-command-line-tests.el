@@ -61,6 +61,23 @@ applied, `ran' collects the startup hooks that ran."
   "The buffers the windows show, the selected window's first."
   (mapcar #'window-buffer (window-list nil 'no-minibuf (selected-window))))
 
+(ert-deftest romacs-gui-command-line-applies-the-init-frame-settings ()
+  "The init's frame alists reach the frame without a window system too."
+  (let ((initial-window-system nil) (frame-notice-user-settings t) (frame-initial-frame nil)
+        (initial-frame-alist '((romacs-probe . 42)))
+        (default-frame-alist '((romacs-probe . 7) (romacs-probe-default . 8))))
+    (unwind-protect
+        (progn
+          (romacs-gui-loadup-notice-frame-settings)
+          (should (equal (frame-parameter nil 'romacs-probe) 42))
+          (should (equal (frame-parameter nil 'romacs-probe-default) 8))
+          (should-not frame-notice-user-settings)
+          ;; Settings are noticed once.
+          (setq initial-frame-alist '((romacs-probe . 43)))
+          (romacs-gui-loadup-notice-frame-settings)
+          (should (equal (frame-parameter nil 'romacs-probe) 42)))
+      (modify-frame-parameters nil '((romacs-probe) (romacs-probe-default))))))
+
 (ert-deftest romacs-gui-command-line-shows-the-visited-buffers ()
   (romacs-gui-command-line-tests--with
     (let ((buffers (romacs-gui-command-line-tests--buffers " a" " b" " c")))
