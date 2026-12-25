@@ -68,6 +68,11 @@ properties won't work properly.")
 Each further slice of a call is twice as long: a mode may read a string
 from its opener again in each.  A call cut short keeps nearly half its way.")
 
+(defvar syntax-propertize-deadline nil
+  "If non-nil, the `float-time' at which `syntax-propertize' gives up.
+It then throws to `syntax-propertize-late', which whoever binds this must
+catch.  The slices finished stay, so the next call goes on from there.")
+
 (defvar-local syntax-propertize-extend-region-functions
   '(syntax-propertize-wholelines)
   "Special hook run just before proceeding to propertize a region.
@@ -380,18 +385,32 @@ A quit or a throw on the way keeps the slices finished."
 
 (defun syntax-propertize--slices (pos)
   "Propertize the text up to POS, a slice at a time."
-  (let ((from syntax-propertize--done) (size syntax-propertize-slice-size)
+  (let ((from syntax-propertize--done) (deadline syntax-propertize-deadline)
+        (size (if syntax-propertize-deadline syntax-propertize-chunk-size
+                syntax-propertize-slice-size))
         (syntax-ppss--updated-cache nil))
     (unwind-protect
-        (while (progn (setq from (min from (syntax-propertize--slice pos size))
-                            size (* 2 size))
-                      (< syntax-propertize--done (min pos (point-max)))))
+        (while (let ((start (and deadline (syntax-propertize--in-time deadline))))
+                 (setq from (min from (syntax-propertize--slice pos size))
+                       size (if start (syntax-propertize--fitting size start deadline) (* 2 size)))
+                 (< syntax-propertize--done (min pos (point-max)))))
       (when syntax-ppss--updated-cache
         ;; The mode's functions called `syntax-ppss': flush the states the
         ;; new properties may have put out of date.  Not after each slice,
         ;; which would send the next one's first call back to where FROM is.
         (let ((syntax-propertize--done most-positive-fixnum)) ; Keep it.
           (syntax-ppss-flush-cache from))))))
+
+(defun syntax-propertize--in-time (deadline)
+  "Return the time, or throw to `syntax-propertize-late' if it is past DEADLINE."
+  (let ((now (float-time)))
+    (if (< now deadline) now (throw 'syntax-propertize-late t))))
+
+(defun syntax-propertize--fitting (size start deadline)
+  "The size of the slice after one of SIZE begun at START, to end by DEADLINE."
+  (let* ((now (float-time)) (took (max (- now start) 1e-6)))
+    (max syntax-propertize-chunk-size
+         (min (* 2 size) (truncate (* size (/ (- deadline now) took)))))))
 
 (defun syntax-propertize--slice (pos size)
   "Propertize the next SIZE characters of the text up to POS.

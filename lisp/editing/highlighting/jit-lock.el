@@ -27,6 +27,8 @@
 
 ;;; Code:
 
+(require 'jit-lock-catch-up)
+
 ;;; Customization.
 
 (defgroup jit-lock nil
@@ -380,7 +382,8 @@ is active."
 	       (vend (next-single-property-change start 'invisible nil cend)))
 	  ;; Presumably if we're called it means `start' is
 	  ;; not at EOB (nor invisible) and hence (> vend start).
-	  (jit-lock-fontify-now start vend))
+	  (jit-lock--in-time vend (jit-lock--defer start vend)
+	    (jit-lock-fontify-now start vend)))
       ;; Record the buffer for later fontification.
       (unless (memq (current-buffer) jit-lock-defer-buffers)
 	(push (current-buffer) jit-lock-defer-buffers))
@@ -733,7 +736,9 @@ Nothing is parsed while neither the text nor the line changed."
                (= new-l-b-p jit-lock--antiblink-line-beginning-position)))
          (new-s-o-c
           (and same-line
-               (nth 8 (save-excursion (syntax-ppss l-b-p-2))))))
+               ;; If that takes long, nothing is known to have changed.
+               (jit-lock--in-time l-b-p-2 jit-lock--antiblink-string-or-comment
+                 (nth 8 (save-excursion (syntax-ppss l-b-p-2)))))))
     (cond (;; Opened a new multiline string...
            (and same-line
                 (null jit-lock--antiblink-string-or-comment) new-s-o-c)

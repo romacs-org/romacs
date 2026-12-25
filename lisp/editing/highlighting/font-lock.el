@@ -1210,20 +1210,35 @@ This function is the default `font-lock-fontify-region-function'."
                       ;; we've already seen.
                       font-lock-extend-region-functions)))
        (setq beg font-lock-beg end font-lock-end))
-     ;; Now do the fontification.
-     (font-lock-unfontify-region beg end)
-     (when (and font-lock-syntactic-keywords
-                (null syntax-propertize-function))
-       ;; Ensure the beginning of the file is properly syntactic-fontified.
-       (let ((start beg))
-         (when (< font-lock-syntactically-fontified start)
-           (setq start (max font-lock-syntactically-fontified (point-min)))
-           (setq font-lock-syntactically-fontified end))
-         (font-lock-fontify-syntactic-keywords-region start end)))
-     (unless font-lock-keywords-only
-       (font-lock-fontify-syntactically-region beg end loudly))
-     (font-lock-fontify-keywords-region beg end loudly)
+     (font-lock--propertize-by-deadline end)
+     (let ((syntax-propertize-deadline nil))
+       (font-lock--fontify-extended beg end loudly))
      `(jit-lock-bounds ,beg . ,end))))
+
+(defun font-lock--propertize-by-deadline (end)
+  "Propertize up to END if there is a deadline and fontification will ask it.
+When that is late nothing is fontified yet, so the faces there stay."
+  (when (and syntax-propertize-deadline
+             (not font-lock-keywords-only)
+             (eq font-lock-fontify-syntactically-function
+                 #'font-lock-default-fontify-syntactically))
+    (syntax-propertize end)))
+
+(defun font-lock--fontify-extended (beg end loudly)
+  "Fontify the text between BEG and END, both at safe places.
+LOUDLY is as in `font-lock-default-fontify-region'."
+  (font-lock-unfontify-region beg end)
+  (when (and font-lock-syntactic-keywords
+             (null syntax-propertize-function))
+    ;; Ensure the beginning of the file is properly syntactic-fontified.
+    (let ((start beg))
+      (when (< font-lock-syntactically-fontified start)
+        (setq start (max font-lock-syntactically-fontified (point-min)))
+        (setq font-lock-syntactically-fontified end))
+      (font-lock-fontify-syntactic-keywords-region start end)))
+  (unless font-lock-keywords-only
+    (font-lock-fontify-syntactically-region beg end loudly))
+  (font-lock-fontify-keywords-region beg end loudly))
 
 ;; The following must be rethought, since keywords can override fontification.
 ;;    ;; Now scan for keywords, but not if we are inside a comment now.
