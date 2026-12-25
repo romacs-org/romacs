@@ -207,7 +207,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
 | =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
-| =input=   | Window-anchored text prompt or composer (+ pill) | =(window-bottom-center WINDOW)= | 10 / 10 (8)  | Yes when open; no when collapsed pill |
+| =input=   | Window-anchored text prompt or composer (+ pill) | =(window-bottom-center WINDOW)= | 12 / 14 (8)  | Yes when open; no when collapsed pill |
 
 Frame-level chrome sits outside the 7+1 table: pane gaps, rounded corners,
 focus edge, and inactive dimming (=lisp/ui/romacs-chrome.el=), each pane's
@@ -220,6 +220,8 @@ function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
 ran or its text or window changed is not shown.  A help that fails to show is
 told once in =*Messages*= and tried again when the text or the handler changes.
+A pane under a focused layer of its own, as a chat under its composer, is lit as
+the selected one is.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -241,6 +243,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   =[header-line mouse-1]= bindings answer the pane header's =tab-line=
   clicks), and when narrow dropping its last whole segments (parted by
   two spaces or =·=) without =…=, cutting a lone long segment with =…=
+  (a string that knows better names a narrower one as its first
+  character's =romacs-header-narrower=, and that one the next)
   — and suppresses the separate =header-line= band
   (=window-header-line-height= returns 0).  A segment list without
   =header-line= shows no header line there and leaves the tab its usual
@@ -431,11 +435,21 @@ three minimal, general improvements there (and *zero* additions to
   and light themes.
 - =romacs-input-header= (face, inherits =(romacs-popup-title romacs-input-surface)=):
   seamless 1-line header band inside the floating input.
+- =romacs-input-foot= (face): the quiet line under a draft, on the input's own
+  surface.
+- =romacs-input-under= (face): the surface of what an input stands on: the
+  card tucked behind it and its menu.
+- =romacs-input-mark=, =romacs-input-mark-lit= (faces): a chip in a draft that
+  stands for something else, such as an image's link, and the one selected or
+  at point, its words in =romacs-input-mark-ink=.
+- =romacs-input-chosen= (face): the box of the one selected on a card.
+- =romacs-input-rim= (face): the rim of an input at rest and of its card.  A
+  draft being written takes the accent.
 - =romacs-input-key= (face, inherits =romacs-popup-key=): key-hint face
   floored to >= 4.5:1 against =romacs-input-surface='s realized background.
 - =romacs-input-badge= (face, inherits =romacs-input-key=): active input-method
-  or mode badge in the header.
-- =romacs-input-hint= (face, inherits =romacs-popup-also=): dimmed labels and
+  or mode badge in the header or foot.
+- =romacs-input-hint= (face, a foreground alone): dimmed labels and
   separators floored to >= 3.0:1 against =romacs-input-surface=.
 - =romacs-input-placeholder= (face, inherits =(shadow italic)=): dimmed empty
   placeholder overlay.
@@ -540,7 +554,7 @@ long-form Gnosis =agent-eval= responses):
 (cl-defun romacs-input-create
     (&key owner buffer (min-lines 1) (max-lines 10)
           (align 'center) (side-inset 16) (bottom-inset 22)
-          header-fn rim-fn pill-fn
+          foot-fn rim-fn pill-fn cover-fn
           placeholder on-pill-click)
   ...)
 #+end_src
@@ -548,7 +562,7 @@ long-form Gnosis =agent-eval= responses):
 Operations on a =romacs-input-session= struct:
 - =(romacs-input-open session &optional window initial-text)= — fits and shows
   =SESSION='s companion =BUFFER= over =WINDOW= (or resolved owner window) with
-  focusable =input= parameters and header-inclusive =:max-lines=, hides any
+  focusable =input= parameters and foot-inclusive =:max-lines=, hides any
   active pill, ensures window tracking is active, focuses the child frame, and
   optionally inserts =INITIAL-TEXT=.
 - =(romacs-input-fit session &optional window force)= — computes window-clamped
@@ -560,7 +574,7 @@ Operations on a =romacs-input-session= struct:
   =romacs-input-sync-pill=.  Otherwise clears any suspended-for-room state,
   skips no-op resizes when anchor edges, size, and rim are unchanged (unless
   =FORCE=), shows the layer with =:parameters= over the anchor window's root
-  frame, refreshes header and rim, and keeps =point-min= visible when =:fits=
+  frame, refreshes foot and rim, and keeps =point-min= visible when =:fits=
   holds.
 - =(romacs-input-hide session &optional return-focus)= — hides the session's
   stored input frame regardless of frame selection, through
@@ -579,7 +593,22 @@ Operations on a =romacs-input-session= struct:
   tracked so the pill reappears automatically when geometry permits.  When
   =PILL-FN= returns =nil=, hides the pill and clears pending-pill tracking
   (leaving any suspended-for-room tracking intact).
-- =(romacs-input-refresh-header session)= — recomputes =header-line-format= and
+- =COVER-FN=, called in =OWNER= with =(WINDOW PIXELS)= whenever what the input
+  or its pill covers may have changed: the window it is over and how much of
+  it from its bottom edge, =nil= and 0 once it covers none.  A chat ends its
+  page in one row as high in that window alone (=romacs-agent-log-foot-cover=),
+  so that its last line stands clear.  Paging in =WINDOW= keeps the lines the
+  input covers there (the window parameter =romacs-covered-lines=); the
+  owner's other windows page and end as they do without an input.
+- A buffer's own =line-spacing= spaces its rows in the input, which grows by
+  them.  =FOOT-FN=, called with the columns there are, says the line under the
+  draft, a few pixels of air over it: its left what the draft goes to, its
+  right the one key that matters now.  It goes first where room is short.
+- =(romacs-input-show-above session buffer lines &optional rim)= — shows =BUFFER= in
+  a passive card tucked behind the input's top edge, its text in the draft's
+  column.  =RIM= is its edge while the keys go to it: it is whole then, clear
+  of the input.
+- =(romacs-input-refresh-foot session)= — recomputes =mode-line-format= and
   rim/glow frame parameters without full refit.
 - =(romacs-input-visible-p session)= / =(romacs-input-pill-visible-p session)= —
   visibility predicates checking the session's stored frame.
@@ -718,7 +747,8 @@ the words alone.
   copied: =━= for what is done and =─= for what is not.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
-  columns, and =romacs-ui-table-row= a row on it, filled or ruled.
+  columns, and =romacs-ui-table-row= a row on it, filled or ruled.  A
+  table on no card has =romacs-ui-ruled-row=, a hairline under a row.
 - =romacs-ui-row-box= is one row of a list, or a section's heading.
 
 A view asks for one of these and never writes a =romacs-block= itself: how
@@ -728,10 +758,11 @@ A box inside another is drawn on it.  Leave a blank line above and below a
 card: it grows a few pixels into each, and stays inside its rows beside
 text.
 
-What a look says is the same everywhere.  The user's words are an accent
-bubble.  A message that came in is a card in its sender's hue, one that went
-out is an outline.  A question that waits is a warning card, a plan an
-accent one, code a plain one.
+What a look says is the same everywhere.  In a chat only the threads, code
+and what waits for the user stand on a card, the last on a warning one; a
+message that went out has an outline.  The rest is text: the user's words
+in the accent, a message that came in dim under a head in its sender's hue,
+a plan under an accent head.
 
 ** Blocks
 

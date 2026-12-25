@@ -214,6 +214,19 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('quick: no focused checks selected', result.stdout)
 
+    def test_a_trunk_with_no_merge_base_is_one_line_and_incomplete(self):
+        git = self.root / 'rust/git'
+        git.write_text('#!/bin/sh\nexit 1\n')     # what `git merge-base' does with no common commit
+        git.chmod(0o755)
+        env = {'HOME': str(self.root), 'PATH': '/nowhere'}
+        for mode in ('--quick', '--no-tests'):
+            with self.subTest(mode):
+                result = subprocess.run([sys.executable, '-IB', check.__file__, mode, '--trunk', 'other'],
+                                        cwd=self.root, env=env, text=True, capture_output=True)
+                self.assertEqual((result.returncode, result.stdout), (2, ''), result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertTrue(result.stderr.splitlines()[-1].startswith('dev-check: no merge-base with other; '))
+
     def stripped(self, agent_env, **env):
         """What a check finds with ENV alone and the tools/agent-env script AGENT_ENV: its
         cargo and cargo-nextest, and the settings it gives its commands."""
@@ -660,13 +673,13 @@ class Quick(unittest.TestCase):
         for call in self.python_stage.call_args_list:
             self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
 
-    def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
+    def test_only_bootstrap_and_startup_lisp_reaches_the_rust_stage(self):
         with patch.object(check, 'lint', return_value=('ok', '', [])), \
              patch.object(check, 'quick_ert', return_value=('ok', '', [])), \
              patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
             self.assertEqual(self.quick('lisp/editing/simple.el'), 0)
             tests.assert_not_called()
-            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el'):
+            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el', 'lisp/elisp/cl-lib.el', 'lisp/session/startup.el'):
                 self.assertEqual(self.quick(path, 'lisp/editing/simple.el'), 0)
                 tests.assert_called_with(ROOT, {path}, 1, focused=True)
 

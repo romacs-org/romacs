@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::headline::HeadlineData;
+use super::list_rows::ListRows;
 
 /// Kind of multi-line block/drawer tracked in the structural index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -41,14 +42,6 @@ pub(crate) enum ListKind {
     Descriptive,
 }
 
-/// Checkbox marker state inside a list item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CheckboxState {
-    Off,
-    On,
-    Trans,
-}
-
 /// Affiliated keyword attached to the immediately following element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AffiliatedKeyword {
@@ -65,20 +58,6 @@ pub(crate) struct PlanningData {
     pub(crate) scheduled: Option<(Range<usize>, Range<usize>)>,
     pub(crate) deadline: Option<(Range<usize>, Range<usize>)>,
     pub(crate) closed: Option<(Range<usize>, Range<usize>)>,
-}
-
-/// Single item inside a [`ElementKind::PlainList`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ListItem {
-    pub(crate) begin: usize,
-    pub(crate) end: usize,
-    pub(crate) indent: usize,
-    pub(crate) bullet: Range<usize>,
-    pub(crate) counter_set: Option<Range<usize>>,
-    pub(crate) checkbox: Option<(Range<usize>, CheckboxState)>,
-    pub(crate) tag: Option<Range<usize>>,
-    pub(crate) contents_begin: Option<usize>,
-    pub(crate) contents_end: Option<usize>,
 }
 
 /// Parsed Org element AST node (all positions are absolute buffer byte offsets).
@@ -179,7 +158,14 @@ pub(crate) enum ElementKind {
     },
     PlainList {
         kind: ListKind,
-        items: Vec<ListItem>,
+        rows: ListRows,
+        /// The row of its first item.
+        first: usize,
+    },
+    Item {
+        rows: ListRows,
+        index: usize,
+        pre_blank: usize,
     },
     FootnoteDefinition {
         label: Range<usize>,
@@ -227,9 +213,10 @@ pub(crate) fn skip_indent(line: &[u8]) -> usize {
     i
 }
 
-/// The column where the text of `line` starts, with a tab stop every eight.
+/// The indentation of `line` as lists compare it.  Like `string-width`, count
+/// eight for a tab wherever it stands.
 pub(crate) fn indent_column(line: &[u8]) -> usize {
-    line[..skip_indent(line)].iter().fold(0, |col, &b| if b == b'\t' { (col / 8 + 1) * 8 } else { col + 1 })
+    line[..skip_indent(line)].iter().map(|&b| if b == b'\t' { 8 } else { 1 }).sum()
 }
 
 /// Trim trailing ASCII spaces, tabs, and `\r`.
@@ -529,13 +516,13 @@ pub(crate) fn is_table_rule(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_comment_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b'#') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b'#'] | [b'#', b' ', ..])
 }
 
 #[inline]
 pub(crate) fn is_fixed_width_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b':') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b':'] | [b':', b' ', ..])
 }
 
 #[inline]

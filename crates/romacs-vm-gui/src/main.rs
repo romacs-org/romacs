@@ -639,7 +639,7 @@ fn terminate(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Shared>>
     if display_loss::pending() { return Err("display lost".into()); }
     let Some(signal) = romacs_vm::host::termination_signal(false) else { return Ok(()) };
     display_loss::begin_termination()?;
-    lent.run(host, |_| vm.eval_source(&format!("(kill-emacs {signal})"))).0.map(|_| ())
+    lent.run(host, |_| vm.eval_source(&format!("(let ((romacs--shutdown-signal {signal})) (kill-emacs {signal}))"))).0.map(|_| ())
 }
 
 /// The outer loop's presentation state, lent to the prompt host

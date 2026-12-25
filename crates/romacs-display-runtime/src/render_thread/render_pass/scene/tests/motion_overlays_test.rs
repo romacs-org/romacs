@@ -5,7 +5,7 @@ use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimationKind};
 /// A still rule overlay in COLOUR over RECT (its frame's pixels), rows 8 px tall.
 fn rule(rect: Rect, colour: [u8; 3]) -> MotionOverlay {
     MotionOverlay { kind: TextAnimationKind::RuleSweep { epoch: 1, colour, accent: colour, looping: false },
-                    rect, clip: None, row_height: 8.0, moved: 10.0, still: true }
+                    rect, clip: None, strike: 4.0, moved: 10.0, still: true }
 }
 
 /// The columns of row Y whose pixel is FILL.

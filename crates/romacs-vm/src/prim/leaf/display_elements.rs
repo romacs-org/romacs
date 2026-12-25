@@ -96,6 +96,8 @@ enum NoBreak { Literal, Highlight, Ascii, Escape }
 struct Look {
     ctl_arrow: bool,
     display_table: Option<Value>,
+    /// The display table when it maps characters (`character_glyphs`).
+    characters: Option<Value>,
     nobreak: NoBreak,
     raw_hex: bool,
     glyphless: Value,
@@ -196,7 +198,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// character before another is left to the iterator, which reads it as
     /// the one before (a joiner's). None where fewer than two would be taken.
     pub(super) fn plain_run(&mut self, delivered: usize, to: i64) -> R<Option<(i64, usize, usize)>> {
-        if delivered != self.slots.len() || self.ended || self.stop_due || self.look.display_table.is_some() { return Ok(None); }
+        if delivered != self.slots.len() || self.ended || self.stop_due || self.look.characters.is_some() { return Ok(None); }
         let limit = self.run_end.min(to) - 1;
         if limit - self.next < 2 { return Ok(None); }
         let plain = self.plain_ascii()?;
@@ -608,6 +610,7 @@ impl Look {
         Ok(Look {
             ctl_arrow: var(leaf, "ctl-arrow")? != Value::NIL,
             display_table: leaf.display_table()?,
+            characters: leaf.character_glyphs()?,
             nobreak: match (var(leaf, "nobreak-char-display")?, var(leaf, "nobreak-char-ascii-display")?) {
                 (Value::NIL, _) => NoBreak::Literal,
                 (Value::TRUE, Value::NIL) => NoBreak::Highlight,

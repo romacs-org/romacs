@@ -25,11 +25,14 @@ The rule, by path:
       that file's tests, in the target that holds them (test_modules.py).
   crates/P/tests/support/S.rs
       the test files that name S (`#[path]', `include!'), directly or through
-      another support file; every test of P when none does.
+      another support file, and every test of a folded target whose main.rs
+      includes it; every test of P when none does.
   crates/P/tests/all.rs, and any helper under tests/ where P has that list
       every test target of P (`all` and those apart). So does another crate's
       helper which the list or such a helper names.
-  any other Rust file of a crate (a folded target's main.rs, an example)
+  crates/P/tests/TARGET/main.rs of a folded target (test_modules.py)
+      every test of that target.
+  any other Rust file of a crate (an example)
       every test of the package and its dependents.
   any other file under a crate (fixtures, harness scripts)
       the Rust files that name it, and the harnesses that import it; when
@@ -136,9 +139,10 @@ CRATE_RULES = {crate: f'package({crate}) & test(/(^|::){module}::/)'
 # Expensive tests also run for their own files and in the full gate.
 # A library name is unique on the load-path, wherever the tree keeps it.
 LIBRARY = r'lisp/(?:[\w.+-]+/)*'
+# legacy_prim/registry.rs numbers the primitives, and compiled Lisp holds the numbers.
 COMPILER = (
     r'crates/romacs-vm/src/(?:compiled_lisp|compile|request_code|expand|macroexpand|'
-    r'variable_definitions|capture|sealed|closure_key)(?:\.rs$|/)'
+    r'variable_definitions|capture|sealed|closure_key|legacy_prim/registry)(?:\.rs$|/)'
     rf'|{LIBRARY}(?:romacs-compile|macroexp|byte-run|bytecomp|cconv)\.el$')
 INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
            r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
@@ -291,16 +295,34 @@ QUICK_INVENTORIES = {
     'agents': re.compile(r'(?:^|/)AGENTS\.md$'),
     'epoch': re.compile(r'^etc/romacs-runtime-epoch\.d/'),
 }
-# Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
-# TEST): forms cut out of the file by name, or its first screen. The edit loop
-# runs them for that file alone. Integration tests that only use the file as a
-# sample (isolates_gnu, compiled_lisp_world_key) wait for the gate.
+# The Lisp that romacs-vm's load chains (BOOTSTRAP_TESTS, modules of its `all`) load by
+# name or through a `require', and the editor boots from. Every VM reads lisp/vm/, so
+# that tree waits for the gate.
+BOOTSTRAP_LISP = frozenset({
+    'lisp/config/custom.el', 'lisp/config/widget.el',
+    'lisp/elisp/backquote.el', 'lisp/elisp/byte-run.el', 'lisp/elisp/cl-lib.el', 'lisp/elisp/cl-loaddefs.el',
+    'lisp/elisp/cl-macs.el', 'lisp/elisp/cl-seq.el', 'lisp/elisp/debug/debug-early.el', 'lisp/elisp/easy-mmode.el',
+    'lisp/elisp/gv.el', 'lisp/elisp/inline.el', 'lisp/elisp/macroexp.el', 'lisp/elisp/pcase.el', 'lisp/elisp/rx.el',
+    'lisp/elisp/subr.el', 'lisp/elisp/test/ert.el', 'lisp/elisp/thunk.el',
+    'lisp/files/files.el', 'lisp/keys/bindings.el', 'lisp/keys/keymap.el',
+})
+BOOTSTRAP_TESTS = (
+    'bootstrap', 'bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain', 'gv_load_chain', 'inline_load_chain',
+    'mapc_frontier', 'source_only_bootstrap_fixture', 'subrp_chain', 'symbol_with_pos', 'thunk_bootstrap')
+# Unit tests, (PACKAGE, TEST), that read the text of one bootstrap file: forms cut out
+# of it by name. Integration tests that only use a file as a sample (isolates_gnu,
+# compiled_lisp_world_key) wait for the gate.
 BOOTSTRAP_READERS = {
-    'lisp/elisp/subr.el': (
-        ('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),
-        ('romacs-vm-gui', 'startup::tests::session::loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock')),
-    # No unit test's: test_modules.FRONTIERS alone.
-    'lisp/files/files.el': (),
+    'lisp/elisp/subr.el': (('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),),
+}
+# The Lisp that starts a session, and the headless unit tests that start one: a
+# module, as its `::' says.
+STARTUP_LISP = re.compile(r'^lisp/(?:session/[^/]+|ui/(?:faces|frame|romacs-frame))\.el$')
+STARTUP_TESTS = ('romacs-vm-gui', 'startup::tests::')
+# Rust sources, and the test files outside their unit tests that alone catch their usual break.
+SOURCE_TESTS = {
+    # Its order numbers the primitives a compiled artifact names.
+    'crates/romacs-vm/src/legacy_prim/registry.rs': ('romacs-vm::o7m_function_codec',),
 }
 
 
@@ -329,6 +351,23 @@ def quick_ert(paths):
     """The Lisp among PATHS and the suites SOURCE_ERT names for the rest."""
     lisp = {p for p in paths if p.endswith('.el') and p.startswith(('lisp/', *ERT_ROOTS))}
     return lisp.union(*(SOURCE_ERT.get(p, ()) for p in paths))
+
+
+def quick_rust_lisp(paths):
+    """The Lisp among PATHS that focused Rust tests judge in the edit loop."""
+    return {path for path in paths if path in BOOTSTRAP_LISP or STARTUP_LISP.search(path)}
+
+
+def quick_named(paths):
+    """(unit tests, test files) the edit loop names for PATHS: [(PACKAGE, TEST)] and [PACKAGE::FILE]."""
+    readers = {reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}
+    files = {file for path in paths for file in SOURCE_TESTS.get(path, ())}
+    lisp = quick_rust_lisp(paths)
+    if lisp:
+        readers.add(STARTUP_TESTS)
+    if lisp & BOOTSTRAP_LISP:
+        files.update(f'romacs-vm::{name}' for name in BOOTSTRAP_TESTS)
+    return sorted(readers), sorted(files)
 
 
 def ert_patterns(module: str) -> list[str]:
@@ -528,16 +567,21 @@ def rust_sources(root, dirs):
 def includers(support, sources, tests_dir):
     """The test files of TESTS_DIR that include SUPPORT (a path under it),
     directly or through another support file: those that name its file, by
-    `#[path]', `include!' or any other way."""
+    `#[path]', `include!' or any other way. And the folded targets whose
+    main.rs includes it for all its modules. Each by its name."""
     wanted, found, files = {support}, set(), [p for p in sources if p.startswith(tests_dir)]
+    mains, targets = [p for p in files if re.fullmatch(r'[^/]+/main\.rs', p[len(tests_dir):])], set()
     while wanted:
         name = pathlib.PurePosixPath(wanted.pop()).name
+        targets |= {pathlib.PurePosixPath(p).parent.name for p in mains
+                    if test_modules.includes(sources[p], f'../support/{name}')}
         for path in files:
             if path not in found and name in sources[path]:
                 found.add(path)
                 if '/support/' in path:
                     wanted.add(path)
-    return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
+    return targets | {pathlib.PurePosixPath(p).stem for p in found
+                      if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
 def cross_includers(support, sources, tests_dir, by_dir):
@@ -706,6 +750,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
             if package in by_hand and re.fullmatch(r'tests/(?:all\.rs|support/.+|.+/[^/]+\.rs)', rest):
                 every_target(package, f'{rest} changed')
                 other_crates(path, pdir)
+            elif (main := re.fullmatch(r'tests/([^/]+)/main\.rs', rest)) and main[1] in test_modules.FOLDED.get(package, ()):
+                files.setdefault(f'{package}::{main[1]}', f'{rest} changed')
             elif rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
@@ -719,7 +765,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 sources = sources or rust_sources(root, dirs)
                 users = includers(path, sources, f'{pdir}/tests/')
                 for user in sorted(users):
-                    files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
+                    files.setdefault(f'{package}::{user}', f'includes {rest}')
                 other_crates(path, pdir)
                 if not users:
                     whole(package, f'{rest}: no test file names it')
@@ -835,10 +881,11 @@ def without_units(package, paths, root):
 
 def quick_units(targets, whole, readers, blind):
     """(cargo flags, filter terms) of a package's unit tests: every one of its
-    TARGETS when WHOLE, else the library's named READERS. When BLIND to the
-    change (`without_units`), its test files in their place."""
+    TARGETS when WHOLE, else the library's named READERS, a module where one ends
+    in `::`. When BLIND to the change (`without_units`), its test files in their place."""
     if not whole:
-        return (['--lib'], [f'test(={test})' for test in readers]) if readers else ([], [])
+        terms = [f'test(/^{test}/)' if test.endswith('::') else f'test(={test})' for test in readers or ()]
+        return (['--lib'] if terms else []), terms
     if blind:
         return (['--tests'], ['all()']) if any('test' in t['kind'] for t in targets) else ([], [])
     kinds = {kind for t in targets if t['test'] for kind in t['kind']}
@@ -847,7 +894,7 @@ def quick_units(targets, whole, readers, blind):
     return flags, ['kind(lib) | kind(bin) | kind(proc-macro)'] if flags else []
 
 
-def quick_files(root, package, targets, names, bootstrap=False):
+def quick_files(root, package, targets, names):
     """(cargo flags, filter terms) of PACKAGE's live test files among NAMES, in
     their folded targets, the source rules in their own."""
     folded = test_modules.package(root, package)[0] if names and package in test_modules.folding(root) else {}
@@ -861,11 +908,6 @@ def quick_files(root, package, targets, names, bootstrap=False):
         flags += ['--test', target]
         modules = f" & test(/^({'|'.join(held)})::/)" if target not in held else ''
         terms.append(f'binary_id(={package}::{target}){modules}')
-    if bootstrap:
-        for name, test in test_modules.FRONTIERS.get(package, {}).items():
-            if name not in names:  # A directly selected file already runs in full.
-                flags += ['--test', name]
-                terms.append(f'binary_id(={package}::{name}) & test(={test})')
     return flags, terms
 
 
@@ -873,7 +915,8 @@ def quick_select(paths, root, metadata):
     """`select`'s answer for the edit loop, and the paths it leaves unjudged, which
     reach everything. Beside a crate's changed manifest the lock file is taken
     to record that crate's change alone."""
-    paths = [path for path in paths if path not in BOOTSTRAP_READERS]
+    named = quick_rust_lisp(paths)
+    paths = [path for path in paths if path not in named]
     answer = select(paths, root, metadata, direct=True)
     unjudged = set(answer['reasons'])
     if not unjudged:
@@ -886,21 +929,19 @@ def quick_select(paths, root, metadata):
 def quick_runs(paths, root, metadata):
     """Return (focused runs, packages and paths without a focused target).
     Select unit targets of directly changed crates, directly reached test
-    files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
-    romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
-    downstream expansion."""
+    files, the tests named for bootstrap and startup Lisp and for a source
+    (`quick_named`) and, when romacs-vm or the VM source-rule tests changed, all
+    SOURCE_RULES. No downstream expansion."""
     answer, unjudged = quick_select(paths, root, metadata)
     members = {p['name']: p for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     targets = {name: package['targets'] for name, package in members.items()}
     readers, files = {}, {}
-    bootstrap = bool(BOOTSTRAP_READERS.keys() & set(paths))
-    if bootstrap:
-        files['romacs-vm'] = set()
-    for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
+    named_units, named_files = quick_named(paths)
+    for package, test in named_units:
         readers.setdefault(package, []).append(test)
     rule_tests = any(path.startswith('crates/romacs-vm-test-build/tests/') for path in paths)
     rules = SOURCE_RULES if 'romacs-vm' in answer['packages'] or rule_tests else ()
-    for key in [*answer['files'], *rules]:
+    for key in [*answer['files'], *named_files, *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
     runs, missing = [], []
@@ -909,7 +950,7 @@ def quick_runs(paths, root, metadata):
         blind = whole and without_units(members[package], paths, root)
         units, unit_terms = quick_units(targets[package], whole, readers.get(package), blind)
         tests, test_terms = ([], []) if blind else \
-            quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
+            quick_files(root, package, targets[package], files.get(package, ()))
         if units or tests:
             everything = whole and not tests
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))

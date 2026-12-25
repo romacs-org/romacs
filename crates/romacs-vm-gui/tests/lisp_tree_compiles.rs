@@ -6,6 +6,11 @@
 //! and lets a trunk recorder remove their rows. A row names its file where
 //! it was; the check knows it as its library, wherever the tree keeps it.
 #[cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+#[cfg(target_os = "linux")]
+use disk_tempdir::disk_tempdir;
+#[cfg(target_os = "linux")]
 #[path = "support/lisp_tree.rs"]
 mod lisp_tree;
 use std::collections::{BTreeMap, BTreeSet};
@@ -201,10 +206,9 @@ fn record_fixes(path: &Path, baseline: &str, errors: &BTreeMap<String, String>) 
 fn every_file_of_the_lisp_tree_compiles_but_the_known_failures() {
     let tree = tree();
     let record = recording(&tree);
-    let root = std::env::temp_dir().join(format!("romacs-tree-compile-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("tree-compile-");
+    let root = temp.path().to_path_buf();
     let summary = compile_tree(&tree, &root, &kept_store());
-    let _ = std::fs::remove_dir_all(&root);
     let empty = |field: &str| summary[field].as_array().is_none_or(Vec::is_empty);
     assert!(empty("failed") && empty("lost"), "files without a usable artifact: {summary}");
     // Every file of the tree was reached and came to one end.

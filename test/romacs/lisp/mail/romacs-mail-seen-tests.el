@@ -17,7 +17,7 @@
   "The key that deletes asks which mail, and deletes none."
   (set-buffer (window-buffer))
   (when (derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows--freshen t))
-  (should (string-search "another mail" (or (romacs-mail-place-tests--type "d") "deleted")))
+  (should (string-search "another mail" (or (romacs-mail-place-tests--type "d") "nothing said")))
   (should-not (romacs-mail-identity-tests--tagged "deleted")))
 
 (defun romacs-mail-seen-tests--remove (root file)
@@ -31,6 +31,18 @@
              (with-current-buffer buffer
                (when (derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows--freshen t))
                (member tag (plist-get (romacs-mail--target) :tags)))))))
+
+(defun romacs-mail-seen-tests--lost (buffer id)
+  "Wait until BUFFER is drawn without the mail ID."
+  (should (romacs-mail-e2e--wait
+           (lambda ()
+             (with-current-buffer buffer
+               (when (derived-mode-p 'romacs-list-rows-mode) (romacs-list-rows--freshen t))
+               (and (romacs-mail-point-name)
+                    (save-excursion
+                      (goto-char (point-min))
+                      (while (not (or (eobp) (equal id (romacs-mail-place-tests--here)))) (forward-line))
+                      (eobp))))))))
 
 (setq keymap-popup-backend #'keymap-popup-backend-side-window) ; A batch run draws no layers.
 
@@ -49,6 +61,45 @@
           (romacs-mail-seen-tests--waits-tagged buffer "held"))
         (lose one)
         (romacs-mail-seen-tests--asks)))))
+
+(ert-deftest romacs-mail-seen-no-order-has-a-key-hit-another-mail ()
+  "The tagged mail is lost, the view is told so and the tag is answered, in
+each order and with some not come yet, and then the key that deletes is typed.
+With the loss drawn it asks; before, it is for the mail lost and changes none."
+  (dolist (view romacs-mail-place-tests--views)
+    (dolist (order '((lose) (tag lose) (lose tag) (lose draw) (tag lose draw) (lose tag draw) (lose draw tag)))
+      (ert-info ((format "%s %s" view order))
+        (romacs-mail-place-tests--with-view view
+          (delete-other-windows)
+          (switch-to-buffer buffer)
+          (romacs-mail-place-tests--go one)
+          (let* ((views romacs-mail-changed-functions) (events nil) (told nil)
+                 (tell (lambda (event) (dolist (view views) (funcall view event))))
+                 (romacs-mail-changed-functions (list (lambda (event) (if told (funcall tell event) (push event events)))))
+                 (ask (symbol-function 'romacs-mail-request)) (answers nil) (held t))
+            (cl-letf (((symbol-function 'romacs-mail-request)
+                       (lambda (method params &optional callback &rest more)
+                         (apply ask method params
+                                (if (not (and held callback (equal method "tag"))) callback
+                                  (lambda (&rest answer) (push (lambda () (apply callback answer)) answers)))
+                                more))))
+              (should-not (romacs-mail-place-tests--type "+ h e l d RET"))
+              (should (romacs-mail-e2e--wait (lambda () answers)))
+              (setq held nil)
+              (dolist (step order)
+                (pcase step
+                  ('tag (mapc #'funcall answers))
+                  ('lose (romacs-mail-seen-tests--remove root "100") (index nil))
+                  ('draw (setq told t)
+                         (mapc tell (nreverse events))
+                         (romacs-mail-seen-tests--lost buffer one))))
+              (set-buffer (window-buffer))
+              (let ((said (romacs-mail-place-tests--type "d")))
+                (if (memq 'draw order) (should (string-search "another mail" (or said "nothing said")))
+                  (should-not said)))
+              ;; What the key asked for is answered.
+              (accept-process-output nil 0.1)
+              (should-not (romacs-mail-identity-tests--tagged "deleted")))))))))
 
 (ert-deftest romacs-mail-seen-what-leaves-by-another-tag-is-asked-about-once ()
   (romacs-mail-place-tests--with-view 'list
@@ -119,7 +170,7 @@ menu too; the way back is the row above."
         (should (equal (list last) (romacs-mail-identity-tests--tagged "deleted")))
         (unless tree
           (romacs-mail-place-tests--drawn (lambda () (= 7 (length (romacs-list-shown-rows)))))
-          (should (string-search "another mail" (or (romacs-mail-place-tests--type "d") "deleted")))
+          (should (string-search "another mail" (or (romacs-mail-place-tests--type "d") "nothing said")))
           (should (equal (list last) (romacs-mail-identity-tests--tagged "deleted"))))))))
 
 (ert-deftest romacs-mail-seen-a-thread-s-message-is-stayed-on ()

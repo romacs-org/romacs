@@ -78,36 +78,29 @@
           ;; Short of room, it says that much.
           (should (equal (romacs-agent-log-threads-tests--lines (list row) nil 26) '("1 thread" "○ x Limit"))))))))
 
-(ert-deftest romacs-agent-log-threads-cut-a-title-last ()
-  "Models show where no title is cut for them, the longest up to the edge;
-each line fits its card, with its state at one stop."
-  (cl-letf (((symbol-function 'romacs-working-mark) (lambda (&rest _) "~~")))
-    (let ((rows (list (romacs-agent-log-threads-tests--row (make-string 35 ?t) 'working :harness 'claude :model "claude-opus-5-6")
-                      (romacs-agent-log-threads-tests--row "short" 'watching :harness 'codex :model "gpt-6.3-astra")
-                      (romacs-agent-log-threads-tests--row "none" 'question))))
-      ;; 5 + 35 + 2 + 15 + 3 + 13 + 2, and the same without the model.
-      (dolist (case '((75 35 (15 13)) (74 35 (15 nil)) (59 35 (15 nil)) (58 34 (15 nil)) (24 8 (7 nil))))
-        (pcase-let* ((`(,width ,title ,columns) case))
-          (should (equal (romacs-agent-log-threads-columns rows width) columns))
-          (dolist (row rows)
-            (let* ((line (romacs-agent-log-threads-line row "~~" columns width))
-                   (stop (next-single-property-change 3 'display line)) (model (and (cadr columns) (plist-get row :model))))
-              (should (equal (get-text-property stop 'display line)
-                             `(space :align-to (- right ,(+ 2 (car columns) (if (cadr columns) (+ 3 (cadr columns)) 0))))))
-              (should (= (string-width (substring line 3 stop)) (min title (length (plist-get row :title)))))
-              (should (eq (and (string-match-p "opus-5-6\\|astra" line) t) (and model t)))
-              (unless model
-                (should (<= (string-width (substring line (1+ stop) -1)) (car columns))))))))
-      ;; No room is kept for a model no row has.
-      (should (equal (romacs-agent-log-threads-columns (last rows) 200) '(15 nil)))
-      ;; Once all ended, the states are as wide as the longest.
-      (should (equal (romacs-agent-log-threads-columns (list (romacs-agent-log-threads-tests--ended "broke" 60 t)) 200 t) '(6 nil))))))
+(ert-deftest romacs-agent-log-threads-end-their-line-in-its-state ()
+  "Every state ends two columns off the card's edge, and a title has the
+room before it: the same while a thread works and when it falls quiet."
+  (pcase-dolist (`(,width ,working ,asks) '((80 35 35) (52 35 29) (51 34 28) (24 8 8)))
+    (dolist (state '(working quiet approval limited))
+      (cl-letf* (((symbol-function 'romacs-working-mark-silent-p) (lambda (_) (eq state 'quiet)))
+                 (row (romacs-agent-log-threads-tests--row (make-string 35 ?t) (if (eq state 'quiet) 'working state)
+                                                           :resets (+ (float-time) 60)))
+                 (line (romacs-agent-log-threads-line row "~~" width))
+                 (stop (next-single-property-change 3 'display line))
+                 (words (substring-no-properties line (1+ stop) -1)))
+        (should (= (string-width (substring line 3 stop)) (if (eq state 'approval) asks working)))
+        (should (equal (get-text-property stop 'display line) `(space :align-to (- right ,(+ 2 (string-width words))))))
+        (when (> width 24)
+          (should (string-prefix-p (pcase state ('quiet "Quiet") ('approval "Needs approval") ('working "Working")
+                                          (_ (if (= width 80) "Limit until" "Limit")))
+                                   words)))))))
 
 (ert-deftest romacs-agent-log-threads-colour-only-what-needs-the-user-or-failed ()
   (dolist (key '(working approval question watching waiting queued limited ended))
     (let* ((row (romacs-agent-log-threads-tests--row "title" key :harness 'codex :model "gpt-6.3-astra" :resets 1.0
                                                      :inactive (if (eq key 'ended) 'failed 'idle)))
-           (line (romacs-agent-log-threads-line row nil '(15 13) 120)) (at 0) (coloured nil))
+           (line (romacs-agent-log-threads-line row nil 120)) (at 0) (coloured nil))
       (while at
         (let ((face (get-text-property at 'face line)))
           (when (memq face '(romacs-agent-approval romacs-agent-error))

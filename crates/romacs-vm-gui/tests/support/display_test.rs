@@ -41,18 +41,26 @@ pub fn start_xvfb_or_skip(root: &Path) -> Option<DisplaySession> {
     }
 }
 
+fn wayland_tools_configured() -> bool {
+    std::env::var_os("ROMACS_TEST_WTYPE").is_some() || std::env::var_os("ROMACS_TEST_LABWC").is_some()
+}
+
+/// A labwc session and the `wtype` that types into it.
 pub fn start_labwc_or_skip(root: &Path, config: &str) -> Option<(DisplaySession, PathBuf)> {
-    let configured =
-        std::env::var_os("ROMACS_TEST_WTYPE").is_some() || std::env::var_os("ROMACS_TEST_LABWC").is_some();
     let wtype_bin = wtype();
     if !tool_present(&wtype_bin) {
-        assert!(!configured, "missing wtype in configured Wayland run: {}", wtype_bin.display());
+        assert!(!wayland_tools_configured(), "missing wtype in configured Wayland run: {}", wtype_bin.display());
         let _ = writeln!(io::stderr(), "skipped: wtype not found ({})", wtype_bin.display());
         return None;
     }
+    start_untyped_labwc_or_skip(root, config).map(|session| (session, wtype_bin))
+}
+
+/// A labwc session for a test that types nothing, so needs no `wtype`.
+pub fn start_untyped_labwc_or_skip(root: &Path, config: &str) -> Option<DisplaySession> {
     match start_labwc(root, config) {
-        Ok(session) => Some((session, wtype_bin)),
-        Err(error) if !configured && error.kind() == io::ErrorKind::NotFound => {
+        Ok(session) => Some(session),
+        Err(error) if !wayland_tools_configured() && error.kind() == io::ErrorKind::NotFound => {
             let _ = writeln!(io::stderr(), "skipped: labwc not found ({error})");
             None
         }

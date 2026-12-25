@@ -5,8 +5,11 @@
 //! for a fresh compile and for the artifact the store holds already alike.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::Command;
 
@@ -33,8 +36,8 @@ fn compile(store: &Path, tree: &Path, file: &Path) -> (Option<i32>, String, Opti
 #[test]
 fn a_compile_that_fails_exits_two_fresh_or_held_and_others_exit_zero() {
     use std::os::unix::fs::DirBuilderExt;
-    let root = std::env::temp_dir().join(format!("romacs-compile-exit-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-exit-");
+    let root = temp.path().to_path_buf();
     let store = root.join("store");
     compiled_store::seed(&store);
     for dir in ["home", "tmp", "worlds-2"] {
@@ -72,5 +75,4 @@ fn a_compile_that_fails_exits_two_fresh_or_held_and_others_exit_zero() {
         assert_eq!((code, held), (Some(0), Some(cached)), "{said}");
         assert!(said.contains("t-exit-dynamic.el: lexical-binding: nil"), "{said}");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }

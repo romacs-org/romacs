@@ -92,7 +92,7 @@ of it however the chat is narrowed: no undo kept, no edit of the user's."
            (remove-text-properties romacs-agent-log--input (point-max)
                                    '(read-only nil front-sticky nil rear-nonsticky nil)))))))
   (when romacs-agent-log--floating
-    (romacs-agent-composer-refresh-header (current-buffer))))
+    (romacs-agent-composer-refresh-foot (current-buffer))))
 
 (defun romacs-agent-log--draft-remainder ()
   "Text that remains after the composer sends what it shows."

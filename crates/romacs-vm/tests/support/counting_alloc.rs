@@ -1,8 +1,9 @@
 //! A global allocator that counts, for a test that holds an exact number of
 //! allocations: what a piece of code allocates on its thread and in the
-//! whole process, and the bytes it leaves live (`measure`). A test file
-//! installs it as its executable's `#[global_allocator]`, so it is a test
-//! target of its own (`tests/all/standalone.txt`).
+//! whole process, and the bytes it leaves live (`measure`). An
+//! executable installs it as its `#[global_allocator]` and declares this
+//! module once: a second copy has counters of its own, which stay zero. The
+//! VM's tests share the one of the `counting` target (`tests/counting`).
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

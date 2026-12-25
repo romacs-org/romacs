@@ -313,11 +313,13 @@ tree has not read it, or found it gone."
     (null (romacs-mail-tree--matching-index 1 id))))
 
 (defun romacs-mail-tree--viewer-ops (tree)
-  "Return the callbacks TREE gives its message buffer."
-  (list :step (lambda (n id viewer) (romacs-mail-tree-step tree n id viewer))
-        :last-p (lambda (id) (romacs-mail-tree-last-matching-p tree id))
-        :target (lambda (id) (romacs-mail-tree-message-target tree id))
-        :read (lambda (id) (romacs-mail-tree-message-read tree id))))
+  "Return the callbacks of a message buffer opened from TREE as it shows now."
+  (let ((shown (with-current-buffer tree (and (not romacs-mail-tree--cut) (mapcar #'romacs-mail-name romacs-mail-tree--rows)))))
+    (list :step (lambda (n id viewer) (romacs-mail-tree-step tree n id viewer))
+          :last-p (lambda (id) (romacs-mail-tree-last-matching-p tree id))
+          :target (lambda (id) (romacs-mail-tree-message-target tree id))
+          :thread (lambda (id) (if shown (romacs-mail-names-terms (if (member id shown) shown (cons id shown))) (romacs-mail-refuse-all)))
+          :read (lambda (id) (romacs-mail-tree-message-read tree id)))))
 
 (defun romacs-mail-tree-step (tree n &optional id viewer)
   "Move TREE to the next matching message after ID (previous when N < 0).
@@ -335,7 +337,7 @@ Show it in VIEWER (else TREE's message buffer); return its id, or nil."
           (romacs-mail-find-mark-row)
           (romacs-mail-show-message-in buf next-id tree
                                        (romacs-mail-tree--marked-terms)
-                                       (romacs-mail-tree--viewer-ops tree))
+                                       (unless viewer (romacs-mail-tree--viewer-ops tree)))
           next-id)))))
 
 (defun romacs-mail-tree--viewer-message (id)
@@ -374,18 +376,16 @@ Falls back to TREE's row at point when ID is nil."
 
 (defun romacs-mail-tree--all ()
   "The query of all the tree shows, for `*', or a refusal."
-  (let ((thread (romacs-mail-term 'thread (romacs-mail-tree--thread))))
-    (cond
-     ;; Until it is answered what shows is not what was asked for.
-     ((and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p))) (romacs-mail-refuse-all t))
-     ((or (null romacs-mail-tree--source) romacs-mail-tree--cut (romacs-list-rows-filter-text)) (romacs-mail-refuse-all))
-     (romacs-mail-tree--narrowed
-      ;; A filter's matches; its dim context rows are not.
-      (romacs-mail-query-within
-       thread (cl-loop for shown across romacs-mail-tree--visible
-                       when (romacs-mail-tree--matching-p shown)
-                       collect (romacs-mail-term 'id (gethash "id" shown)))))
-     (t thread))))
+  ;; Until it is answered what shows is not what was asked for.
+  (when (and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p))) (romacs-mail-refuse-all t))
+  (when (or (null romacs-mail-tree--source) (romacs-list-rows-filter-text)) (romacs-mail-tree--thread) (romacs-mail-refuse-all))
+  (romacs-mail-tree--messages (if romacs-mail-tree--narrowed (seq-filter #'romacs-mail-tree--matching-p romacs-mail-tree--visible)
+                                romacs-mail-tree--rows)))
+
+(defun romacs-mail-tree--messages (rows)
+  "The query of the messages ROWS of this tree, or a refusal when it was cut."
+  (romacs-mail-tree--thread)
+  (if romacs-mail-tree--cut (romacs-mail-refuse-all) (romacs-mail-names-terms (mapcar #'romacs-mail-name rows))))
 
 (defun romacs-mail-tree--target (&optional id)
   "What the shared mail commands act on: message ID's row, else the one at point."
@@ -629,7 +629,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-archive-thread ()
   "Archive every message of the thread."
   (interactive nil romacs-mail-tree-mode)
-  (romacs-mail-tag-thread (romacs-mail-tree--thread) '("archived") '("inbox" "unread")))
+  (romacs-mail-tag-named (romacs-mail-tree--messages romacs-mail-tree--rows) '("archived") '("inbox" "unread") t))
 (defun romacs-mail-tree-archive-thread-then-exit ()
   "Archive every message of the thread, then quit."
   (interactive nil romacs-mail-tree-mode)

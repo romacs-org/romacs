@@ -221,15 +221,15 @@ the requests in `pending' wait on the user.  Nothing reaches an agent."
                            ("<escape>" . evil-normal-state)
                            ("SPC" . self-insert-command)))
           (should (eq (key-binding (kbd (car binding))) (cdr binding))))
-        (should-not (string-match-p "hide" (format "%s" header-line-format)))
+        (should-not (string-match-p "NORMAL" (romacs-agent-composer--chat-foot chat 80)))
         (execute-kbd-macro [escape])
         (should (eq evil-state 'normal))
         (romacs-agent-composer-open chat)
         (should (eq evil-state 'insert))
         (should (= (point) (point-max)))
         (execute-kbd-macro [escape])
-        ;; Its header names the keys of the state it is in.
-        (should (string-match-p "ESC hide" (format "%s" header-line-format)))
+        ;; Its foot says the state it is in.
+        (should (string-match-p "NORMAL" (romacs-agent-composer--chat-foot chat 80)))
         (dolist (binding '(("RET" . romacs-agent-composer-send)
                            ("<escape>" . romacs-agent-composer-dismiss)
                            ("SPC" . evil-forward-char)

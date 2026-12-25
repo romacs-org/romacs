@@ -140,7 +140,7 @@ fn layer(id: u64, window: WindowSnapshot) -> ChildFrameSnapshot {
     let FrameSnapshot { width, height, mut windows, .. } = frame(vec![window]);
     for placed in &mut windows { (placed.x, placed.y) = (placed.x + 10, placed.y + 10); }
     ChildFrameSnapshot { id, x: 0, y: 0, width: width + 20, height: height + 20, border: 10, border_color: [0; 3], background: [20; 3],
-        background_alpha: 1.0, windows, selection: None, radius: 8, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None }
+        background_alpha: 1.0, windows, selection: None, radius: 8, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None }
 }
 
 fn children(engine: &mut LayoutEngine, root: &FrameSnapshot, presentation: u64, selected: u64) -> (Vec<FrameGlyphBuffer>, Vec<WindowEnd>) {

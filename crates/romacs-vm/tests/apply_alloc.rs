@@ -1,13 +1,9 @@
-//! One-test process: `apply` allocates nothing per call. Its spread was two
-//! Vecs a call, one grown element by element (`Vm::prepare_apply`). A loop
-//! makes a few allocations of its own as it runs (its polls), so the measure
-//! is against the same loop calling with `funcall`.
+//! `apply` allocates nothing per call. Its spread was two Vecs a call, one grown
+//! element by element (`Vm::prepare_apply`). A loop makes a few
+//! allocations of its own as it runs (its polls), so the measure is against
+//! the same loop calling with `funcall`.
 use romacs_vm::Vm;
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure};
-#[global_allocator]
-static A: Counting = Counting;
+use crate::counting_alloc::measure;
 
 #[test]
 fn an_apply_allocates_nothing() {

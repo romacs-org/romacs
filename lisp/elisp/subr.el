@@ -7719,7 +7719,7 @@ not respond within five seconds."
    hook
    (lambda (fun)
      (condition-case err
-         (funcall fun)
+         (romacs--exit-hook-call fun)
        (error
         (let ((prompt (format "Error %s; continue?" (error-message-string err)))
               (romacs--hook-query-tag (make-symbol "display-lost")))

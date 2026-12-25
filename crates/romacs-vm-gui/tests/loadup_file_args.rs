@@ -2,8 +2,11 @@
 //! `process-file-arg` visits them, through GNU's `find-file-noselect`:
 //! uniquify names two notes.org by their directories and each file joins
 //! `file-name-history`.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/evaluator.rs"]
 mod evaluator;
+use fast_tempdir::fast_tempdir;
 use evaluator::on_evaluator;
 use romacs_vm_gui::startup;
 use romacs_vm::Vm;
@@ -12,7 +15,8 @@ mod home;
 
 #[test]
 fn loadup_file_arguments_visit_through_gnus_find_file() {
-    let root = std::env::temp_dir().join(format!("romacs-loadup-args-{}", std::process::id()));
+    let temp = fast_tempdir("loadup-args-");
+    let root = temp.path().to_path_buf();
     let files: Vec<std::path::PathBuf> = ["a", "b"].iter().map(|dir| {
         std::fs::create_dir_all(root.join(dir)).unwrap();
         let file = root.join(dir).join("notes.org");

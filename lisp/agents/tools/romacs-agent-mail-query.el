@@ -58,7 +58,7 @@ Accepts a single string or an array of strings; nil when absent."
                unless (string-empty-p trimmed) collect trimmed))
      (t (user-error "%s must be a string or an array of strings" name)))))
 
-(defconst romacs-agent-mail--name-fields '("thread" "threads" "message" "message_id")
+(defconst romacs-agent-mail--name-fields '("thread" "threads" "message" "messages" "message_id")
   "The arguments that name mail.")
 
 (defun romacs-agent-mail--refuse-blank (arguments fields)
@@ -83,6 +83,24 @@ A number is refused: by now it can be another mail's."
 which may be other mail by now: search again" field)
              for name = (string-trim item)
              unless (member name '("" "<>")) collect (romacs-mail-reference name))))
+
+(defun romacs-agent-mail--seen (names)
+  "Which mails NAMES are, a vector, as `seen' of doc/mail-protocol.org."
+  (let ((sum 0))
+    (seq-doseq (name names)
+      (setq sum (+ sum (string-to-number (substring (secure-hash 'sha256 (encode-coding-string name 'utf-8)) 0 16) 16))))
+    (format "%d.%016x" (length names) (mod sum (expt 2 64)))))
+
+(defun romacs-agent-mail--seen-arg (arguments)
+  "What ARGUMENTS give as `seen': one, or those of several threads as one."
+  (when-let* ((given (romacs-agent-mail--string-list arguments "seen")))
+    (let ((count 0) (sum 0))
+      (dolist (seen given)
+        (unless (string-match "\\`\\([0-9]+\\)\\.\\([0-9a-f]\\{16\\}\\)\\'" seen)
+          (user-error "seen takes what mail_search or a dry_run gave, not %S: nothing was changed" seen))
+        (setq count (+ count (string-to-number (match-string 1 seen)))
+              sum (+ sum (string-to-number (match-string 2 seen) 16))))
+      (format "%d.%016x" count (mod sum (expt 2 64))))))
 
 (defun romacs-agent-mail--one-name (arguments &rest fields)
   "The one mail ARGUMENTS name in FIELDS, or nil when they give none of them."
@@ -213,7 +231,7 @@ FOLDERS is the list of known daemon folders used to expand `account'."
 Applies OFFSET, LIMIT, and optional HAS-ATTACHMENT (`t' or `:false')."
   (unless db (user-error "Mail SQLite index is not available"))
   (let* ((from (gethash "from" result))
-         (name (gethash "mail" result))
+         (name (concat (gethash "mail" result) ", " (gethash "mails" result)))
          (raw-where (gethash "where" result))
          (base-where (and (stringp raw-where) (not (string-empty-p raw-where)) raw-where))
          (raw-args (gethash "args" result))
@@ -248,6 +266,7 @@ FROM %s%s ORDER BY newest DESC, id ASC LIMIT ? OFFSET ?" name from where-sql)
          (tags (vconcat (split-string (or (nth 6 raw) "") " " t)))
          (obj (romacs-mcp--object
                "thread" (nth 8 raw)
+               "seen" (romacs-agent-mail--seen (json-parse-string (nth 9 raw)))
                "date" newest
                "date_iso" (romacs-agent-mail--iso-date newest)
                "subject" (or (nth 2 raw) "")

@@ -62,7 +62,7 @@
   (should (equal (romacs-agent-glyph-hang "  🤔 ") "     "))
   (let ((romacs-agent-glyph-alist (cons '(output . "🤔") romacs-agent-glyph-alist)))
     (let ((text (romacs-agent-log--output "one\ntwo" 'romacs-agent-log-output (cons nil "one\ntwo"))))
-      (should (string-prefix-p "    🤔 one\n       two" (substring-no-properties text))))))
+      (should (string-prefix-p "  🤔 one\n     two" (substring-no-properties text))))))
 
 (ert-deftest romacs-agent-glyphs-icons-off-draws-at-once ()
   ;; Icons turned off or on tell the views, as a changed mark does.
@@ -97,7 +97,7 @@
         (setf (alist-get 'read romacs-agent-glyph-alist) "R")
         (romacs-agent-log-draw session (list :type 'tool :state 'completed :id "r" :output "a\nb"))
         (let ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
-          (should (string-match-p "^│   R notes.txt  /x · 2 lines$" text)))))))
+          (should (string-match-p "^│ R notes.txt  /x · 2 lines$" text)))))))
 
 (ert-deftest romacs-agent-glyphs-a-narrowed-chat-keeps-its-narrowing ()
   ;; Narrowed to its transcript's end, a changed mark's separator is
