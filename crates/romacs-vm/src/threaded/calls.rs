@@ -221,7 +221,6 @@ pub(super) fn primitive_path(target: Value) -> PrimitivePath {
         PrimitivePath::Escape
     } else if target == Value::reference(Primitive::Load as usize, 6)
         || target == Value::reference(Primitive::Require as usize, 6)
-        || target == Value::reference(Primitive::Eval as usize, 6)
         || target == Value::reference(Primitive::MakeInterpretedClosure as usize, 6)
         || target == Value::reference(Primitive::Macroexpand as usize, 6)
         || target == Value::reference(Primitive::AutoloadDoLoad as usize, 6)

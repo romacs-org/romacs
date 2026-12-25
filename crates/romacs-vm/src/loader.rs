@@ -158,11 +158,6 @@ impl StepStatus {
         match self { StepStatus::Entered => "entered", StepStatus::Ok => "ok", StepStatus::Error => "error" }
     }
 }
-#[derive(Clone, Copy)]
-enum Provision {
-    Bootstrap,
-    Public,
-}
 
 impl Vm {
     /// The loader's record as JSON: the counters and every recorded step
@@ -217,10 +212,10 @@ impl Vm {
         if subfeature != Value::NIL && subfeature.tag() != 3 {
             return Err(prim::Fault::Wrong("listp", subfeature));
         }
-        self.record_provide(feature, subfeature, Provision::Public).map_err(prim::Fault::Error)
+        self.record_provide(feature, subfeature).map_err(prim::Fault::Error)
     }
 
-    fn record_provide(&mut self, feature: Value, subfeature: Value, origin: Provision) -> Result<()> {
+    fn record_provide(&mut self, feature: Value, subfeature: Value) -> Result<()> {
         let present = self.feature_present(feature)?;
         // fns.c:3751: the queue and history record even a repeated provide.
         self.autoload_note_provide();
@@ -229,7 +224,7 @@ impl Vm {
             let slot = self.slot("features");
             let cell = self.alloc_cons(feature, self.var(slot));
             self.set_var(slot, cell);
-            if matches!(origin, Provision::Public) { self.live_image_feature_loaded(); }
+            self.live_image_feature_loaded();
         }
         if subfeature != Value::NIL {
             let key = self.intern("subfeatures");
@@ -273,23 +268,14 @@ impl Vm {
         if tail != Value::NIL { return Err(Fault::Wrong("listp", list)); }
         Ok(false)
     }
-    /// `featurep`, and the bootstrap's `#:vm2-provide`: data only, so no Lisp
-    /// runs (the `provide` Lisp calls runs `after-load-alist` as a continuation,
-    /// prims/provide.rs).
-    pub(super) fn feature_primitive(&mut self, p: Primitive, args: &[Value]) -> Result<Value> {
+    /// `featurep`: data only, so no Lisp runs.
+    pub(super) fn feature_primitive(&mut self, args: &[Value]) -> Result<Value> {
         if args.is_empty() || args.len() > 2 {
             return Err("wrong primitive arity".into());
         }
         // Match GNU's CHECK_SYMBOL then CHECK_LIST before inspecting features.
         self.symbol_plist(args[0])?;
         let subfeature = args.get(1).copied().unwrap_or(Value::NIL);
-        if p == Primitive::Provide && subfeature != Value::NIL && subfeature.tag() != 3 {
-            return Err("provide subfeatures list required".into());
-        }
-        if p == Primitive::Provide {
-            self.record_provide(args[0], subfeature, Provision::Bootstrap)?;
-            return Ok(args[0]);
-        }
         let found = self.feature_present(args[0])? && (subfeature == Value::NIL
             || self.feature_subfeature_matches(args[0], subfeature)
                 .map_err(|_| "featurep subfeature fault".to_owned())?);
@@ -299,8 +285,6 @@ impl Vm {
     pub(super) fn loader_primitive(&mut self, p: Primitive, args: &[Value]) -> Result<Value> {
         match p {
             Primitive::MakeInterpretedClosure => self.interpreted_closure_values(p, args),
-            // REENTRY(eval_primitive, clean): ARGS are not used after the evaluation
-            Primitive::Eval => self.eval_primitive(args),
             // REENTRY(macroexpand_primitive, clean): ARGS are not used after the expansion
             Primitive::Macroexpand => self.macroexpand_primitive(args),
             Primitive::FormatModeLine => self.format_mode_line(args),
