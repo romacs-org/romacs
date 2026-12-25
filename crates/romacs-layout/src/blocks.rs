@@ -3,7 +3,7 @@
 //! much of their width as its extent says. The rows know nothing of it.
 use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
-use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, Slide, TextBlock};
+use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use romacs_layout_input::{Block, Extent, FaceHandle, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
@@ -83,22 +83,21 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
     Ok(out)
 }
 
-/// Make one box of the pieces of each tile among BLOCKS, where its first
-/// is: text of many tiles has a stretch of each on every line, and so a box
-/// of each.
+/// Make one box of the pieces of each selected tile among BLOCKS, where its
+/// first is: text of many tiles has a stretch of each on every line, and so
+/// a box of each.
 fn join_tiles(blocks: &mut Vec<TextBlock>) {
     let mut tiles: Vec<TextBlock> = vec![];
-    let slides_across = |block: &TextBlock| block.slide.is_some_and(|slide| slide.across);
-    for block in blocks.iter().filter(|block| slides_across(block)) {
-        let Some(tile) = tiles.iter_mut().find(|tile| tile.slide == block.slide) else { tiles.push(*block); continue };
+    for block in blocks.iter().filter(|block| block.selected.is_some()) {
+        let Some(tile) = tiles.iter_mut().find(|tile| tile.selected == block.selected) else { tiles.push(*block); continue };
         let (a, b) = (tile.bounds, block.bounds);
         let (x, y) = (a.x.min(b.x), a.y.min(b.y));
         tile.bounds = Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y);
         tile.radius = tile.radius.max(block.radius);
     }
     blocks.retain_mut(|block| {
-        if !slides_across(block) { return true; }
-        let whole = tiles.iter().position(|tile| tile.slide == block.slide).map(|at| tiles.remove(at));
+        if block.selected.is_none() { return true; }
+        let whole = tiles.iter().position(|tile| tile.selected == block.selected).map(|at| tiles.remove(at));
         whole.is_some_and(|whole| { *block = whole; true })
     });
 }
@@ -110,7 +109,7 @@ fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= in
 fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
     let line = |bounds: Rect, face: FaceHandle, within| {
         let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
-        TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within, slide: None, ..*whole }
+        TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within, selected: None, ..*whole }
     };
     let down = block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
         .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right())
@@ -228,6 +227,6 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
         base: color(base),
         within: None,
-        slide: block.slide.map(|slide| Slide { across: block.extent == Extent::Inline, ..slide }),
+        selected: block.selected,
     }
 }

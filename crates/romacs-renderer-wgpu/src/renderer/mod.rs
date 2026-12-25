@@ -103,9 +103,9 @@ pub struct WgpuRenderer {
     /// Whether the frame has the focus, which lights its cursor; the
     /// compositor sets it before each frame.
     pub cursor_focused: bool,
-    /// What boxes that move leave behind, each under the boxes as deep as
+    /// The boxes selections left, each drawn under the selection as deep as
     /// it: the next glyph pass draws them, and them alone goes up for one.
-    pub box_tails: Vec<romacs_display_protocol::frame_glyphs::TextBlock>,
+    pub afterglow: Vec<romacs_display_protocol::frame_glyphs::TextBlock>,
     pub glyph_stats: GlyphRenderStats,
     /// Absolute time this frame's animation samples target (the frame tick's
     /// target presentation time). Set by the runtime before each render so
@@ -225,7 +225,7 @@ impl WgpuRenderer {
             scale_factor,
             cursor_look: romacs_display_protocol::CursorLookConfig::default(),
             cursor_focused: true,
-            box_tails: vec![],
+            afterglow: vec![],
             glyph_stats: GlyphRenderStats::new(),
             frame_sample: romacs_display_protocol::frame_time::FrameSample::new(
                 render_start_time,

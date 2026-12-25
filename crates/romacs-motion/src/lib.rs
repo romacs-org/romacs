@@ -6,8 +6,7 @@
 //! many copies it has, and [`Cast::play`] says what each shows at a time and
 //! when that next changes.
 //!
-//! A [`Trail`] is what is left behind of a box that jumps, along the one
-//! set of curves ([`curve`]) everything that moves takes.
+//! What moves along a curve takes one of [`curve`].
 //!
 //! Nothing here reads a clock, draws, or knows a buffer.
 
@@ -16,10 +15,8 @@ pub mod curve;
 mod film;
 mod grid;
 mod print;
-mod trail;
 
 pub use cast::{Cast, Change, Play, Showing};
 pub use film::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal};
 pub use grid::Grid;
 pub use print::Print;
-pub use trail::Trail;

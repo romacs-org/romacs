@@ -173,7 +173,8 @@ shows it: from side to side, with no edge and no corners."
 (defun romacs-ui-selection (block)
   "BLOCK, a row's box or a tile's (`:extent inline'), as the selected one's.
 On an overlay it lies on the row's own card, and as it goes to another
-`:id' next to it, it leaves the tail the theme's `:motion-selection' says."
+`:id', the row it leaves glows a while, as the theme's `:motion-selection'
+says."
   (append block '(:motion selection)))
 
 ;;;; Code, in a buffer

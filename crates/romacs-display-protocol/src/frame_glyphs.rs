@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub use crate::cursor::CursorStyle;
 mod blocks;
 mod buffer;
-pub use blocks::{RoundBox, Slide, Tail, TextBlock};
+pub use blocks::{RoundBox, TextBlock};
 mod builder;
 mod elements;
 mod glyph;
@@ -83,6 +83,9 @@ pub struct FrameGlyphBuffer {
     /// Boxes behind the windows' own text, outer ones before inner: shared,
     /// so a frame drawn again shows them unchanged by their place alone.
     pub blocks: Arc<Vec<TextBlock>>,
+
+    /// The box a selection leaves glows a while (`:motion-selection`).
+    pub afterglow: bool,
 
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
@@ -170,7 +173,8 @@ impl FrameGlyphBuffer {
             // (child-frame placement and decoration, window effects).
             busy_logo_text_area: _, busy_logo_foreground: _, busy_caption: _,
             busy_logo_owner_areas: _, busy_plate: _,
-            // Drawn over the frame after its glyph pass.
+            // Drawn beside the frame's own glyphs, or over them after.
+            afterglow: _,
             motion_overlays: _,
             layer: _,
             border_width: _,

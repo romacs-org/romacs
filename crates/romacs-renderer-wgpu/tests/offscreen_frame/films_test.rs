@@ -388,7 +388,7 @@ fn a_film_mixes_with_what_is_behind_it_and_keeps_to_its_window() {
         let mut frame = frame(vec![placed], 1.0, 100 + u64::try_from(nth).unwrap());
         Arc::make_mut(&mut frame.blocks).push(TextBlock {
             window: DisplayWindowId::new(1), depth: 0, bounds: Rect::new(3.0, top - 20.0, 50.0, 26.0), clip, radius: 0.0,
-            fill: Some(Color::rgb(0.0, 1.0, 0.0)), edge: None, rail: None, base: BG, within: None, slide: None,
+            fill: Some(Color::rgb(0.0, 1.0, 0.0)), edge: None, rail: None, base: BG, within: None, selected: None,
         });
         cursor(&mut frame, 7.0);
         for at in &mut frame.window_cursors { at.y = top; }
@@ -420,7 +420,7 @@ fn alike_rows_of_two_windows_have_each_its_own_box_behind_their_films() {
             let (window, clip) = (DisplayWindowId::new(id), Rect::new(0.0, y - 4.0, 90.0, 32.0));
             frame.rows.place(PlacedRow { origin: (3.0, y), window, clip: Some(clip), ink_clip: Some(clip), ..alike.clone() });
             Arc::make_mut(&mut frame.blocks).push(TextBlock { window, depth: 0, bounds: Rect::new(3.0, y, 60.0, 16.0), clip, radius: 0.0, fill: Some(Color::GREEN),
-                                          edge: None, rail: None, base: BG, within: None, slide: None });
+                                          edge: None, rail: None, base: BG, within: None, selected: None });
         }
         if !lasts { frame.blank_glyphs(|glyph| matches!(glyph, FrameGlyph::Char { x, .. } if *x < 8.0)); }
         let (pixels, ..) = draw(&mut h, Some(&mut RowCache::default()), &frame, 1.0, (TICK, true));
@@ -510,7 +510,7 @@ fn a_film_takes_the_cursors_ink_where_the_cursor_is() {
                 let clip = Rect::new(0.0, 0.0, 30.0, 30.0);
                 Arc::make_mut(&mut frame.blocks).push(TextBlock {
                     window: DisplayWindowId::new(1), depth: 0, bounds: clip, clip, radius: 0.0,
-                    fill: Some(Color::BLUE), edge: None, rail: None, base: BG, within: None, slide: None,
+                    fill: Some(Color::BLUE), edge: None, rail: None, base: BG, within: None, selected: None,
                 });
                 frame.window_cursors.push(WindowCursor {
                     window_id: DisplayWindowId::new(1), x: 3.0 + at, y: 3.0, width: 9.0, height: 22.0, style: CursorStyle::FilledBox,

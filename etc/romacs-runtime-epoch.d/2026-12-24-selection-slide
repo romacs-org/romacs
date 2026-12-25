@@ -1,1 +1,1 @@
-romacs-list-select.el and romacs-ui-card.el give a box :motion selection, and the romacs-style frame parameter an eighth element, which display/blocks.rs and display/frame.rs read.
+romacs-list-select.el and romacs-ui-card.el give a box :motion selection, and the romacs-style frame parameter an eighth element, glow or nil, which display/blocks.rs and display/frame.rs read.

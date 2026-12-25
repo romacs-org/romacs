@@ -77,13 +77,20 @@ fn a_layer_shows_its_selected_row_in_a_box() {
     let [band] = children[0].blocks[..] else { panic!("row 1 is shown") };
     assert_eq!((band.bounds.y, band.bounds.height), (support::px(line), support::px(line)));
     assert_eq!(band.fill, Some(romacs_display_protocol::Color::from_pixel(0xff_00_00)));
-    assert_eq!(band.slide.map(|slide| (slide.row, slide.across)), Some((1, false)));
+    assert_eq!((band.selected, children[0].afterglow), (Some(1), true));
+    // Whether what it leaves glows is the style's of the moment, on windows
+    // laid out before too.
+    let mut still = snapshot.clone();
+    still.chrome.style.afterglow = false;
+    let still = std::rc::Rc::new(still);
+    assert!(!engine.layout_frame(&still, 4, None).unwrap().0.afterglow);
+    assert!(!engine.layout_children(&still, 4, None).unwrap().0[0].afterglow);
     // The window's whole width (no padding to inset into here), rounded;
     // the renderer draws it under the row's text.
     assert_eq!((band.bounds.x, band.bounds.width, band.radius), (0.0, children[0].width, 4.0));
     vm.eval_source("(modify-frame-parameters c '((romacs-layer-selection . 7)))").unwrap();
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
-    let (children, _) = engine.layout_children(&snapshot, 4, None).unwrap();
+    let (children, _) = engine.layout_children(&snapshot, 5, None).unwrap();
     assert!(children[0].blocks.is_empty(), "no box past the rows shown");
     // Glass: rounded and lit, its border padding (unpainted), its glow
     // `romacs-layer-glow''s foreground and its background, its text's,

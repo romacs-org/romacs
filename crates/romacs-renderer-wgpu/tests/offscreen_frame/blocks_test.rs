@@ -3,7 +3,7 @@
 //! whole does, while the boxes grow, move, recolour and go.
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
-use romacs_display_protocol::frame_glyphs::{RoundBox, Slide, StretchLook, Tail, TextBlock};
+use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
@@ -21,7 +21,7 @@ const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
 
 fn block(bounds: Rect) -> TextBlock {
-    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, slide: None }
+    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, selected: None }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
@@ -381,33 +381,33 @@ fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
     }
 }
 
-/// A tail covers the cards it passes and no line of theirs: not a card's
-/// edge, not its rail, and not the box in front of it nor what is nested.
+/// The box a selection left lies on its row's card, under its rail and the
+/// chips in it, and the selection beside it lies over it.
 #[test]
-fn a_tail_lies_over_the_fills_and_under_the_lines() {
+fn a_glow_lies_on_its_card_and_under_the_selection() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     let card = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) };
     let chip = TextBlock { depth: 1, fill: Some(BASE), ..block(Rect::new(40.0, 5.0, 10.0, 10.0)) };
-    let shown = frame(1.0, &BLANK, &[card, chip]);
-    let tail = TextBlock { fill: Some(BAND), ..block(Rect::new(10.0, 0.0, 60.0, 30.0)) };
-    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 25), (20, 35)];
-    h.renderer.box_tails = vec![tail];
-    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, BAND, BASE, BAND, BASE].map(rgb));
-    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, BASE, BASE].map(rgb), "of one pass alone");
+    let selected = TextBlock { fill: Some(RAIL), selected: Some(2), ..block(Rect::new(10.0, 18.0, 60.0, 20.0)) };
+    let shown = frame(1.0, &BLANK, &[card, chip, selected]);
+    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 19), (20, 30)];
+    h.renderer.afterglow = vec![TextBlock { fill: Some(BAND), edge: Some(BASE), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) }];
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, BASE, BAND, BASE, RAIL, RAIL].map(rgb));
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, EDGE, RAIL].map(rgb), "of one pass alone");
 }
 
-/// From a card of one colour to one of another: the tail, in the colour of
-/// the card it left, lies on that one, and the card it went to is as it
-/// will be at rest, though the tail starts from its middle.
+/// A list's row at point is highlighted by a face and by a box of the same
+/// colour: a tag in it shows, before and after the row is selected.
 #[test]
-fn a_tail_lies_under_the_box_it_follows() {
+fn a_tag_shows_on_a_highlighted_row() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
-    let [left, met] = [0.0, 24.0].map(|y| block(Rect::new(10.0, y, 60.0, 20.0)));
-    let slide = Slide { buffer: 1, row: 2, tail: Tail::Trail, across: false };
-    let selected = TextBlock { fill: Some(RAIL), slide: Some(slide), ..met };
-    let shown = frame(1.0, &BLANK, &[left, selected, met]);
-    h.renderer.box_tails = vec![TextBlock { fill: Some(BAND), ..block(Rect::new(10.0, 0.0, 60.0, 34.0)) }];
-    assert_eq!(colours(&mut h, &shown, 1.0, &[(20, 10), (20, 22), (20, 28), (20, 40)]), [BAND, BAND, RAIL, RAIL].map(rgb));
+    let tag = TextBlock { depth: 1, edge: Some(EDGE), ..block(Rect::new(72.0, 11.0, 12.0, 8.0)) };
+    let row = |selected| TextBlock { fill: Some(BAND), selected, ..block(Rect::new(4.0, 10.0, 88.0, ROW)) };
+    let [lit, selected] = [None, Some(2)].map(|selected| frame(1.0, &TEXT, &[row(selected), tag]));
+    assert_eq!(colours(&mut h, &selected, 1.0, &[(71, 15), (72, 15), (78, 15), (88, 15)]), [BAND, EDGE, FILL, BAND].map(rgb));
+    assert_eq!(colours(&mut h, &lit, 1.0, &[(78, 15)]), [BAND].map(rgb), "another box says nothing of the face");
+    let mut rows = RowCache::default();
+    for shown in [&lit, &selected, &lit] { rows_equal_whole(&mut h, &mut rows, shown, 1.0, false, "a tag"); }
 }
 
 #[test]

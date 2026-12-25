@@ -48,9 +48,9 @@ impl RenderQualityPolicy {
         !self.software
     }
 
-    /// Whether what plays by itself moves, and a list's selected row leaves
-    /// a tail as it does, by the same rule as text that changes face: else
-    /// a still shows, and no tail.
+    /// Whether what plays by itself moves, and the row a selection left glows,
+    /// by the same rule as text that changes face: else a still shows, and
+    /// no glow.
     pub(super) const fn plays_move(&self) -> bool { self.plays_move }
 
     /// How long text that changes face in place takes to settle; None where

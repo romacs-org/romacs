@@ -44,7 +44,7 @@ fn a_block_carries_its_plist() {
     let card = plain.blocks[0].face.expect("a face");
     assert_eq!(plain.faces[card.0 as usize].background, [0x10, 0x20, 0x30]);
     assert_eq!(plain.blocks, [Block { bytes: 0..4, depth: 0, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
-                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], slide: None }]);
+                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }]);
     // Columns of ten pixels, or pixels in a list, as a `space' display's.
     eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face '(:inherit blk-card :weight bold) :edge t :rail 'blk-rail :radius 3.5 :extent 'fit
                                                        :left 1.5 :inset-right '(7) :bleed '(14 . 6) :columns '(2 (35)) :rule 'blk-rail)))"#);
@@ -95,23 +95,20 @@ fn an_overlay_carries_a_block() {
     assert!(texts(&mut vm, "(delete-overlay ov)").is_empty());
 }
 
-/// What a selection's box is on: one row, the next, and the first again;
-/// none where the theme wants no tail or its row has no name.
+/// A selection's box says which row it is on, whatever it looks like, and
+/// shows what its value holds now.
 #[test]
 fn a_selection_says_which_row_it_is_on() {
     let mut vm = session();
     eval(&mut vm, r#"(progn (insert "one\ntwo\n") (setq ov (make-overlay 1 5))
-        (defun blk-on (id &rest more) (overlay-put ov 'romacs-block `(romacs-block :id ,id :face blk-card ,@more :motion selection))))"#);
-    let mut on = |form: &str| { eval(&mut vm, form); blocks(&mut vm)[0].slide };
-    let one = on("(blk-on 'one)").expect("it slides");
-    let two = on("(blk-on 'two)").unwrap();
-    assert_eq!((one.buffer, one.tail), (two.buffer, romacs_layout_input::Tail::Soft));
-    assert_ne!(one.row, two.row);
-    assert_eq!(on("(blk-on 'one :edge t)"), Some(one), "it is the row, not the look");
+        (defun blk-on (id &rest more) (overlay-put ov 'romacs-block (setq v `(romacs-block :id ,id :face blk-card ,@more :motion selection)))))"#);
+    let mut on = |form: &str| { eval(&mut vm, form); let shown = blocks(&mut vm).remove(0); (shown.selected, shown.edge) };
+    let one = on("(blk-on 'one)").0.expect("it is selected");
+    assert_ne!(on("(blk-on 'two)").0, Some(one));
+    assert_eq!(on("(blk-on 'one :edge t)"), (Some(one), true));
+    assert_eq!(on("(plist-put (cdr v) :edge nil)"), (Some(one), false), "written in place");
     assert_ne!(on(r#"(blk-on '(list "a" 1))"#), on(r#"(blk-on '(list "a" 2))"#));
-    assert_eq!(on("(blk-on nil)"), None);
-    assert_eq!(on("(overlay-put ov 'romacs-block '(romacs-block :id one :face blk-card :motion other))"), None);
-    assert_eq!(on("(progn (set-frame-parameter nil 'romacs-style [8 4 18 6 0.55 14 0.35 nil]) (blk-on 'one))"), None);
+    assert_eq!(on("(overlay-put ov 'romacs-block '(romacs-block :id one :face blk-card :motion other))").0, None);
 }
 
 /// A selection does not hide its row's card, as another overlay's box does:
@@ -125,10 +122,21 @@ fn a_selection_lies_on_its_row_s_card() {
         (setq ov (make-overlay 1 6)))"#);
     let mut found = |block: &str| {
         eval(&mut vm, &format!("(overlay-put ov 'romacs-block '(romacs-block :id row :face blk-card {block}))"));
-        blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.rail.is_some(), block.slide.is_some())).collect::<Vec<_>>()
+        blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.rail.is_some(), block.selected.is_some())).collect::<Vec<_>>()
     };
     assert_eq!(found(""), [(0..5, 0, false, false)]);
     assert_eq!(found(":motion selection"), [(0..5, 0, true, false), (0..5, 0, false, true), (0..2, 1, true, false)]);
+}
+
+/// Nor does it, or its glow, hide the tags of rows that have no card.
+#[test]
+fn a_selection_lies_under_the_tags_of_a_plain_row() {
+    let mut vm = session();
+    eval(&mut vm, r#"(progn
+        (insert "a " (blk "tag" :rail 'blk-rail :extent 'inline) "\nb " (blk "tag" :rail 'blk-rail :extent 'inline) "\n")
+        (overlay-put (make-overlay 1 7) 'romacs-block '(romacs-block :id row :face blk-card :motion selection)))"#);
+    let found: Vec<_> = blocks(&mut vm).iter().map(|block| (block.bytes.clone(), block.depth, block.selected.is_some())).collect();
+    assert_eq!(found, [(0..6, 0, true), (2..5, 1, false), (8..11, 1, false)]);
 }
 
 #[test]

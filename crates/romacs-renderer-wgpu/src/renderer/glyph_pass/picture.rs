@@ -5,8 +5,8 @@
 //! each child frame has one of its own.
 //!
 //! What is animated is not in it: cursors and motion overlays are read
-//! from the frame at every draw, what trails a moved box is handed over
-//! beside it (`box_tails`), and of an image or a surface it holds only
+//! from the frame at every draw, what a selection leaves is handed over
+//! beside it (`afterglow`), and of an image or a surface it holds only
 //! which one draws where (`Media`).
 
 use std::sync::Arc;

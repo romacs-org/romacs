@@ -1276,6 +1276,21 @@ another, then RET, or C-g when QUIT; what the list showed after each."
       (condition-case nil (romacs-list-rows-filter) (quit nil)))
     (nreverse shown)))
 
+(ert-deftest romacs-list-rows-mark-the-row-at-point-out-of-focus ()
+  "An unfocused window's box is named after its row, a source's too: else
+the row it leaves would not glow there."
+  (save-window-excursion
+    (delete-other-windows)
+    (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 9))
+      (switch-to-buffer (current-buffer))
+      (romacs-list-goto 3)
+      (let ((list (selected-window)))
+        (with-selected-window (split-window)
+          (switch-to-buffer "*scratch*")
+          (with-current-buffer (window-buffer list)
+            (romacs-list-highlight)
+            (should (equal (plist-get (cdr (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)) :id) 3))))))))
+
 (ert-deftest romacs-list-rows-filter-as-typed-kept-or-quit ()
   (let ((rows (romacs-list-rows-tests--rows 90)))
     (romacs-list-rows-tests--with (romacs-rows-sequence rows)

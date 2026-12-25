@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], slide: None }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -48,18 +48,14 @@ fn cells(rect: Rect) -> [Px; 4] {
 
 fn at(cells: [f32; 4]) -> [Px; 4] { cells.map(Px) }
 
-/// A tile's text has a stretch on every line of tiles. It is one tile, so a
-/// selection has one place to go from; and only a tile goes across.
+/// A tile's text has a stretch on every line of tiles. It is one tile, so
+/// its selection is one box, and one that glows.
 #[test]
 fn the_pieces_of_a_selected_tile_are_one_box() {
-    use romacs_layout_input::{Slide, Tail};
-    let slide = Some(Slide { buffer: 1, row: 2, tail: Tail::Soft, across: false });
-    let piece = |bytes| Block { slide, ..block(bytes, Extent::Inline) };
+    let piece = |bytes| Block { selected: Some(2), ..block(bytes, Extent::Inline) };
     let made = boxes(&window("one two\nthree four\n", 6, vec![piece(4..7), piece(14..18), block(8..13, Extent::Inline)]));
     assert_eq!(made.iter().map(|block| cells(block.bounds)).collect::<Vec<_>>(), [at([4.0, 10.0, 0.0, 2.0]), at([0.0, 5.0, 1.0, 2.0])]);
-    assert_eq!(made[0].slide.map(|slide| slide.across), Some(true));
-    let row = boxes(&window("one two\n", 6, vec![Block { slide, ..block(0..8, Extent::Full) }]));
-    assert_eq!(row[0].slide, slide);
+    assert_eq!(made[0].selected, Some(2));
 }
 
 #[test]

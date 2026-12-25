@@ -7,7 +7,7 @@ use crate::placed::{hide_cursors_off, place_busy_logo, placed_windows};
 use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
 use romacs_display_protocol::{
     Color, DisplayFrameId, DisplayWindowId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
-    PresentedFramePlacement, Rect, Slide, TextBlock,
+    PresentedFramePlacement, Rect, TextBlock,
 };
 use romacs_layout_input::{ChildFrameSnapshot, FrameChrome, FrameSnapshot, OneColumn, WindowEnd};
 use std::rc::Rc;
@@ -71,7 +71,9 @@ impl LayoutEngine {
     /// window or bar cannot be laid out with the available fonts.
     pub fn layout_frame(&mut self, snapshot: &Rc<FrameSnapshot>, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
         self.store.adopt_catalog();
-        layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)
+        let (mut frame, ends) = layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)?;
+        frame.afterglow = snapshot.chrome.style.afterglow;
+        Ok((frame, ends))
     }
 
     /// SNAPSHOT's child frames laid out at PRESENTATION, each its own frame
@@ -307,6 +309,7 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
     );
     let style = &snapshot.chrome.style;
     frame.layer = layer_look(child, style);
+    frame.afterglow = style.afterglow;
     let selected = child.selection.and_then(|row| selection_box(child, ends.first()?, row, style));
     if let Some(selected) = selected { Arc::make_mut(&mut frame.blocks).insert(0, selected); }
     // A rounded layer is light, not chrome: its border is padding, unpainted,
@@ -348,7 +351,7 @@ fn separate_windows(child: &ChildFrameSnapshot, frame: &mut FrameGlyphBuffer) {
 /// The box of row ROW of CHILD's first window, laid out as END: a picker's
 /// selected row (Zed's inset `ListItem`, ideas and values only): the
 /// window's width and up to 4px of the padding either side, the row's
-/// height, STYLE's corners and tail, in the background of the face at the
+/// height, STYLE's corners, in the background of the face at the
 /// row's start; none past the rows shown or under a header line. It lies
 /// under the text as any box does.
 fn selection_box(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: &romacs_layout_input::Style) -> Option<TextBlock> {
@@ -359,14 +362,11 @@ fn selection_box(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: &
     let (x, y) = (px::of(placed.x), px::of(placed.y));
     let inset = x.min(4.0);
     let (x, width) = (x - inset, px::of(window.width) + 2.0 * inset);
-    // A list scrolled under its selection moves no box: its row on screen
-    // is what tells it from the last.
-    let slide = |tail| Slide { buffer: placed.buffer_id.unwrap_or(window.id), row: u64::from(row), tail, across: false };
     Some(TextBlock {
         window: DisplayWindowId::new(window.id.cast_signed()), depth: 0,
         bounds: Rect::new(x, y + shown.y, width, shown.height), clip: Rect::new(x, y, width, px::of(window.height)),
         radius: style.band_radius,
         fill: Some(color(window.faces.get(face)?.background)), edge: None, rail: None,
-        base: color(window.faces.first()?.background), within: None, slide: style.selection.map(slide),
+        base: color(window.faces.first()?.background), within: None, selected: Some(u64::from(row)),
     })
 }

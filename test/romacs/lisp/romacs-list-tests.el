@@ -266,9 +266,9 @@ level, that colour's alone."
       (romacs-list-tests-mode)
       (should-not hl-line-mode))))
 
-(ert-deftest romacs-list-slides-the-row-at-point ()
+(ert-deftest romacs-list-selects-the-row-at-point ()
   "The highlight is on the row by the end of its command, with a box named
-after the row, which slides: in each window that shows it, off a row none."
+after the row, a selection: in each window that shows it, off a row none."
   (save-window-excursion
     (delete-other-windows)
     (with-temp-buffer

@@ -208,17 +208,17 @@ impl Vm {
     }
 
     /// FRAME's material (`romacs-style`), a vector of its numbers
-    /// (`romacs-style--wire`) and the word of its selection's tail, which
-    /// one from before that word has not; else the `flat` style.
+    /// (`romacs-style--wire`) and the word of what its selections leave,
+    /// which one from before that word has not; else the `flat` style.
     pub(super) fn frame_style(&mut self, frame: Value) -> Result<Style> {
         let value = self.frame_parameter_of(frame, "romacs-style")?;
         let Some(Object::Vector(slots)) = value.and_then(|v| self.object_if(v)) else { return Ok(Style::default()) };
         let Some((values, words)) = slots.split_first_chunk::<7>().filter(|(_, words)| words.len() <= 1) else { return Ok(Style::default()) };
         let numbers = values.map(|v| self.style_number(v));
-        let selection = words.first().map_or(Style::default().selection, |&word| self.symbol_name_of(word).and_then(|name| name.parse().ok()));
+        let afterglow = words.first().map_or(Style::default().afterglow, |&word| self.symbol_name_of(word).as_deref() == Some("glow"));
         let [Some(layer_radius), Some(band_radius), Some(reach), Some(drop), Some(opacity), Some(glow_reach), Some(glow_opacity)] = numbers
         else { return Ok(Style::default()) };
-        Ok(Style { layer_radius, band_radius, shadow: [reach, drop, opacity], glow: [glow_reach, glow_opacity], selection })
+        Ok(Style { layer_radius, band_radius, shadow: [reach, drop, opacity], glow: [glow_reach, glow_opacity], afterglow })
     }
     /// Cursor colours accept X11 names. The child background override
     /// only applies to an explicit `#RRGGBB` colour.

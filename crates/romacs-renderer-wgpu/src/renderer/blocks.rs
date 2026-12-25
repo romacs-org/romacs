@@ -53,23 +53,29 @@ pub(super) fn under_glyph<'b, 'f>(boxes: &'b [&'f TextBlock], glyph: &FrameGlyph
     if on_boxes(glyph) { boxes } else { &[] }
 }
 
-/// The background of the window whose BOXES show behind GLYPH, when one does.
-/// All its boxes name the same.
-fn base_under(boxes: &[&TextBlock], glyph: &FrameGlyph) -> Option<Color> {
-    let cell = glyph.box_rect().filter(|_| !boxes.is_empty())?;
-    let shows = |block: &&&TextBlock| columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell));
-    boxes.iter().find(shows).map(|block| block.base)
+/// Those of BOXES that show behind GLYPH.
+fn behind<'b>(boxes: &'b [&TextBlock], glyph: &FrameGlyph) -> impl Iterator<Item = &'b TextBlock> {
+    let cell = glyph.box_rect().filter(|_| !boxes.is_empty());
+    boxes.iter().copied().filter(move |block| {
+        cell.zip(columns(block.bounds, block.clip)).is_some_and(|(cell, shown)| shown.intersects(&cell))
+    })
 }
 
-/// Whether one of BOXES shows behind GLYPH, whose background is BG.
-pub(super) fn behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -> bool {
-    base_under(boxes, glyph) == Some(bg)
+/// The background of the window whose BOXES show in place of BG, GLYPH's
+/// own: BG is the window's, or a selected row's, whose box is there itself,
+/// under those of the row's tags.
+pub(super) fn base_behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -> Option<Color> {
+    // All the boxes of a window name the same.
+    let base = behind(boxes, glyph).next()?.base;
+    let selected = || behind(boxes, glyph).any(|block| block.selected.is_some() && block.fill == Some(bg));
+    (bg == base || selected()).then_some(base)
 }
 
-/// Whether GLYPH paints none of BG, its background: it is its window's where
-/// one of BOXES shows behind it, else FRAME's, which the frame clears to.
+/// Whether GLYPH paints none of BG, its background: BOXES show in its place
+/// (`base_behind`), or, with none behind it, it is FRAME's, which the frame
+/// clears to.
 pub(super) fn bare(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color, frame: Color) -> bool {
-    base_under(boxes, glyph).unwrap_or(frame) == bg
+    base_behind(boxes, glyph, bg).is_some() || (bg == frame && behind(boxes, glyph).next().is_none())
 }
 
 /// INK, where a character over BOXES with the background BASE draws in
@@ -111,10 +117,10 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
         // Its corners and outline are drawn apart from the rows.
-        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _, slide: _ } = block;
+        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _, selected } = block;
         let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
         let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
-        (depth, top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
+        (depth, selected.is_some(), top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
         for color in [*fill, *rail, Some(*base)] {
             color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)).hash(&mut h);
         }
@@ -149,14 +155,14 @@ pub(super) struct BoxLayers {
     depths: Vec<Depth>,
 }
 
-/// The boxes of one depth, those that move last, and the parts any of them
+/// The boxes of one depth, the selections last, and the parts any of them
 /// has: all their fills are drawn, then their edges, then their rails.
 #[derive(Clone)]
 struct Depth {
     level: u8,
     boxes: Range<u32>,
-    /// The first of those that move.
-    moving: u32,
+    /// The first of the selections.
+    selected: u32,
     parts: [bool; 3],
 }
 
@@ -164,15 +170,15 @@ impl BoxLayers {
     /// BLOCKS, of PARAMS' frame, in its target.
     pub(super) fn of(blocks: &[TextBlock], params: &FrameParams<'_>) -> Self {
         let mut blocks: Vec<&TextBlock> = blocks.iter().collect();
-        blocks.sort_by_key(|block| (block.depth, block.slide.is_some()));
+        blocks.sort_by_key(|block| (block.depth, block.selected.is_some()));
         let mut out = Self::default();
         for nested in blocks.chunk_by(|a, b| a.depth == b.depth) {
             let first = draw_count(&out.boxes);
             out.boxes.extend(nested.iter().map(|block| instance(block, params)));
             let has = |part: fn(&TextBlock) -> Option<Color>| nested.iter().any(|block| part(block).is_some());
             let parts = [has(|block| block.fill), has(|block| block.edge), has(|block| block.rail)];
-            let moving = first + draw_count(&nested[..nested.partition_point(|block| block.slide.is_none())]);
-            out.depths.push(Depth { level: nested[0].depth, boxes: first..draw_count(&out.boxes), moving, parts });
+            let selected = first + draw_count(&nested[..nested.partition_point(|block| block.selected.is_none())]);
+            out.depths.push(Depth { level: nested[0].depth, boxes: first..draw_count(&out.boxes), selected, parts });
         }
         out
     }
@@ -192,22 +198,19 @@ pub(super) struct BoxUploads {
 
 impl BoxUploads {
     /// Draw them in CTX's pass, their fills at OPACITY, their edges and
-    /// rails whole. A tail among TAILS, of a box as deep, covers the fills
-    /// of the rows it passes, no outline and nothing of the box it follows.
-    fn draw(&self, ctx: &mut FramePassCtx<'_, '_>, tails: &Self, opacity: f32) {
+    /// rails whole. One of GLOWS as deep lies over the others as each part
+    /// of them does, and under the selection.
+    fn draw(&self, ctx: &mut FramePassCtx<'_, '_>, glows: &Self, opacity: f32) {
         let share = f64::from(opacity);
         ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
         for depth in &self.depths {
-            let all = depth.boxes.clone();
-            if let Some(tail) = tails.depths.iter().find(|tail| tail.level == depth.level) {
-                self.draw_part(ctx, depth, 0, all.start..depth.moving);
-                tails.draw_part(ctx, tail, 0, tail.boxes.clone());
-                self.draw_part(ctx, depth, 0, depth.moving..all.end);
-            } else {
-                self.draw_part(ctx, depth, 0, all.clone());
+            let glow = glows.depths.iter().find(|glow| glow.level == depth.level);
+            for part in 0..depth.parts.len() {
+                let Some(glow) = glow else { self.draw_part(ctx, depth, part, depth.boxes.clone()); continue };
+                self.draw_part(ctx, depth, part, depth.boxes.start..depth.selected);
+                glows.draw_part(ctx, glow, part, glow.boxes.clone());
+                self.draw_part(ctx, depth, part, depth.selected..depth.boxes.end);
             }
-            self.draw_part(ctx, depth, 1, all.clone());
-            self.draw_part(ctx, depth, 2, all);
         }
     }
 
@@ -237,14 +240,14 @@ fn instance(block: &TextBlock, params: &FrameParams<'_>) -> BoxInstance {
 }
 
 /// Draw RECTS, the text rows' backgrounds, the first WINDOWS of them the
-/// windows' own, with BOXES and their TAILS between the two.
-pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows): (Option<&Upload>, u32), (boxes, tails): (&BoxUploads, &BoxUploads)) {
+/// windows' own, with BOXES and the GLOWS of selections between the two.
+pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows): (Option<&Upload>, u32), (boxes, glows): (&BoxUploads, &BoxUploads)) {
     let opacity = ctx.params.frame_glyphs.background_alpha;
     if boxes.depths.is_empty() {
         draw_background_quads(ctx, rects, opacity);
         return;
     }
     if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
-    boxes.draw(ctx, tails, opacity);
+    boxes.draw(ctx, glows, opacity);
     if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
 }

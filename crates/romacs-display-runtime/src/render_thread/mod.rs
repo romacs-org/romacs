@@ -3,9 +3,9 @@
 //! Owns winit event loop, wgpu, GLib/WebKit. Runs at native `VSync`.
 
 mod app_handler;
+mod afterglow;
 mod asset_commands;
 mod bootstrap;
-mod box_tails;
 mod external_frames;
 mod playing;
 pub(crate) mod busy_toast;

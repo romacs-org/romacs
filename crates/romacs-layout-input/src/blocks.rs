@@ -1,6 +1,6 @@
 //! Boxes behind stretches of a window's text (the `romacs-block`
 //! property). They paint and measure nothing: no row knows of them.
-use crate::{FaceHandle, Slide};
+use crate::FaceHandle;
 use std::ops::Range;
 
 /// How wide a block's box is.
@@ -47,8 +47,8 @@ pub struct Block {
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
-    /// It leaves a tail as it moves to another row.
-    pub slide: Option<Slide>,
+    /// Which row or tile it marks as selected (`TextBlock::selected`).
+    pub selected: Option<u64>,
 }
 
 /// Whether every block of BLOCKS lies on TEXT and names faces a table of

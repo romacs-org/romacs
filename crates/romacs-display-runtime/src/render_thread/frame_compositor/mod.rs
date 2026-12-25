@@ -30,9 +30,9 @@ pub(crate) struct FrameCompositor {
     /// Text easing into the face it changed to, drawn over the current
     /// frame at every draw.
     pub(in crate::render_thread) face_transitions: super::face_transitions::FaceTransitions,
-    /// What a list's selected row leaves behind as it moves, drawn under
-    /// the boxes of every frame.
-    pub(in crate::render_thread) box_tails: super::box_tails::BoxTails,
+    /// What a list's selected row leaves glowing as it goes to another,
+    /// drawn under the selections of every frame.
+    pub(in crate::render_thread) afterglow: super::afterglow::Afterglow,
     /// What the current frame plays.
     pub(in crate::render_thread) playing: super::playing::Playing,
     /// Unique generation of the composed editor scene. Frame replacement and
@@ -60,11 +60,11 @@ pub(crate) struct FrameCompositor {
 
 impl FrameCompositor {
     /// Halt or resume the text animations and what plays, and settle the
-    /// face transitions and tails, as the window loses or regains focus.
+    /// face transitions and glows, as the window loses or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
         self.text_animations.focus(focused);
         self.face_transitions.focus(focused);
-        self.box_tails.focus(focused);
+        self.afterglow.focus(focused);
         self.playing.focus(focused);
     }
 
@@ -72,16 +72,16 @@ impl FrameCompositor {
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
         self.text_animations.occlude(occluded);
         self.face_transitions.occlude(occluded);
-        self.box_tails.occlude(occluded);
+        self.afterglow.occlude(occluded);
         self.playing.occlude(occluded);
     }
 
     /// What the text animations, the pointer at POINTER, the face
-    /// transitions, the tails and, where `PLAYS_MOVE`, what plays ask of the
+    /// transitions, the glows and, where `PLAYS_MOVE`, what plays ask of the
     /// window's clock.
     pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, plays_move: bool) -> Motion {
         self.text_animations.point(pointer);
-        self.text_animations.motion().and(self.face_transitions.motion()).and(self.box_tails.motion()).and(self.playing.motion(plays_move))
+        self.text_animations.motion().and(self.face_transitions.motion()).and(self.afterglow.motion()).and(self.playing.motion(plays_move))
     }
 
     /// A compositor holding no scene yet.
@@ -94,7 +94,7 @@ impl FrameCompositor {
             current_frame: None,
             text_animations: super::text_animations::TextAnimations::default(),
             face_transitions: super::face_transitions::FaceTransitions::default(),
-            box_tails: super::box_tails::BoxTails::default(),
+            afterglow: super::afterglow::Afterglow::default(),
             playing: super::playing::Playing::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),

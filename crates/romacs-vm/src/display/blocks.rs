@@ -12,7 +12,7 @@ use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
-mod slide;
+mod selected;
 
 /// How many boxes can nest.
 const NESTED: usize = 4;
@@ -80,6 +80,9 @@ impl Vm {
                 let block = before.and_then(|(_, block)| *block).or_else(|| {
                     let mut look = level.look.clone()?;
                     look.open[0] = before.is_some();
+                    // One within a line lies over those of whole lines, a
+                    // selected row's and its glow among them.
+                    let depth = depth + usize::from(look.extent == Extent::Inline);
                     found.push(Open { depth, bytes: at..at, look });
                     Some(found.len() - 1)
                 });
@@ -163,18 +166,18 @@ impl Vm {
             None => vec![],
         };
         let mut levels = vec![];
-        for spec in specs.into_iter().take(NESTED) { levels.push(self.block_level(reader, spec, shown)?); }
+        for spec in specs.into_iter().take(NESTED) { levels.push(self.block_level(spec, shown)); }
         reader.levels.insert(value.0, levels.clone());
         Ok(levels)
     }
 
     /// The level SPEC, a `(romacs-block . PLIST)`, asks for.
-    fn block_level(&mut self, reader: &Reader, spec: Value, shown: &mut ShownText) -> Result<Level> {
+    fn block_level(&mut self, spec: Value, shown: &mut ShownText) -> Level {
         let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == Key::ROMACS_BLOCK.symbol()).and_then(|(_, plist)| self.list_values(plist).ok());
         let members = self.block_members(plist.as_deref().unwrap_or_default());
         let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
-        if let Some(look) = &mut look { look.slide = self.block_slide(reader, &members)?; }
-        Ok(Level { value: spec, id: members[0].unwrap_or(Value::NIL), look })
+        if let Some(look) = &mut look { look.selected = self.selected_row(&members); }
+        Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
 
     fn block_symbol(&self, value: Value) -> Option<&str> {
@@ -210,7 +213,7 @@ impl Vm {
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
         let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some() || rule.is_some()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2], slide: None,
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2], selected: None,
         })
     }
 

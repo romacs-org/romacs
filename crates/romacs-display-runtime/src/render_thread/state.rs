@@ -226,7 +226,7 @@ impl RenderApp {
         for window in self.frame_windows.windows.values_mut() {
             let compositor = &mut window.render.compositor;
             if self.render_policy.face_transition().is_none() { compositor.face_transitions.settle(); }
-            if !self.render_policy.plays_move() { compositor.box_tails.settle(); }
+            if !self.render_policy.plays_move() { compositor.afterglow.settle(); }
         }
     }
 

@@ -157,8 +157,8 @@ impl WgpuRenderer {
             &fresh
         };
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        let tails = BoxLayers::of(&std::mem::take(&mut self.box_tails), ctx.params).upload(&self.device, &self.queue, &mut self.arenas.boxes);
-        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), (&uploads.boxes, &tails));
+        let glows = BoxLayers::of(&std::mem::take(&mut self.afterglow), ctx.params).upload(&self.device, &self.queue, &mut self.arenas.boxes);
+        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), (&uploads.boxes, &glows));
         if let Some(fringes) = &uploads.fringes {
             fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
         }
