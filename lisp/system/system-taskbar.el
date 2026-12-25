@@ -39,7 +39,6 @@
 ;;
 ;; On macOS/GNUstep, the effects will appear on the Dock and in the App
 ;; Switcher.  Effects are global for an Emacs instance.
-;;
 
 ;;; Usage:
 

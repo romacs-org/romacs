@@ -186,9 +186,8 @@ when emulating GNU ls the default is `(links uid gid)'."
 
 (defcustom ls-lisp-use-insert-directory-program t
   "Non-nil causes ls-lisp to revert back to using `insert-directory-program'.
-This is useful on platforms where ls-lisp is dumped into Romacs, such as
-Microsoft Windows, but you would still like to use a program to list
-the contents of a directory."
+This is useful where ls-lisp is loaded but you would still like to use a
+program to list the contents of a directory."
   :type 'boolean
   :group 'ls-lisp)
 

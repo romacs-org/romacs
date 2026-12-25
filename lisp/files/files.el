@@ -407,8 +407,7 @@ no further transforms are tried.
 
 The default value is set up to put the auto-save file into the
 temporary directory (see the variable `temporary-file-directory') for
-editing a remote file.
-"
+editing a remote file."
   :group 'auto-save
   :type `(repeat (list (regexp :tag "Regexp")
                        (string :tag "Replacement")
@@ -5655,8 +5654,7 @@ should contain a single element pairing \".\" with the appropriate
 directory name.
 
 If this variable is nil, or it fails to match a file name, the backup
-is made in the original file's directory.
-"
+is made in the original file's directory."
   :group 'backup
   :type '(repeat (cons (regexp :tag "Regexp matching filename")
 		       (directory :tag "Backup directory name"))))
