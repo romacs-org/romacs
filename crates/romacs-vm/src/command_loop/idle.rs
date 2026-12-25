@@ -308,7 +308,9 @@ fn pass_in<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, auto_save
     let (message, collect) = m.leaf(ran, |vm, ran| {
         let shown = var(vm, Known::RomacsEchoShown);
         let (noninteractive, echo) = (vm.known_slot(Known::Noninteractive), vm.known_slot(Known::EchoAreaMessage));
-        let message = vm.current_message_at(noninteractive, echo).unwrap_or(Value::NIL) != shown;
+        // Not one the echo area keeps back beside a prompt (`Vm::echo_current`):
+        // due until the prompt ends, it would never let the host block.
+        let message = vm.current_message_at(noninteractive, echo).unwrap_or(Value::NIL) != shown && vm.minibuffer_level() == 0;
         let collect = if ran || message { None } else { collect_due(vm, false) };
         (message, collect)
     });

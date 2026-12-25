@@ -39,17 +39,18 @@ answers 0; the next pass runs the rest in order."
 
 (ert-deftest timer-repeats-however-its-handler-is-left ()
   "A repeating timer whose handler a throw or a quit leaves, as the
-debugger's `q' and `C-]' do, runs again."
+debugger's `q' and `C-]' do, runs again, once a pass."
   (dolist (leave (list (lambda () (throw 'romacs-timer-pass-tests nil))
                        (lambda () (signal 'quit nil))))
     (let ((timer-list nil) (timer-idle-list nil) (ran 0))
       (run-at-time 0 0.001 (lambda () (setq ran (1+ ran)) (funcall leave)))
-      (dotimes (_ 2)
+      (dotimes (pass 2)
         (catch 'romacs-timer-pass-tests
           (condition-case nil (romacs--timer-check) (quit nil)))
+        (should (= (1+ pass) ran))
+        (should (= 1 (length timer-list)))
         (should-not (timer--triggered (car timer-list)))
-        (romacs-timer-pass-tests--busy 0.002))
-      (should (>= ran 2)))))
+        (romacs-timer-pass-tests--busy 0.002)))))
 
 (provide 'romacs-timer-pass-tests)
 ;;; romacs-timer-pass-tests.el ends here

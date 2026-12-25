@@ -254,6 +254,8 @@ mod tests {
     }
 
     /// What ended the timers beside a prompt is logged, and the prompt stays.
+    /// It is due once the prompt has gone, and not before: the host's loop
+    /// never blocks while a message is due.
     #[test]
     fn a_message_said_beside_a_prompt_is_kept_and_leaves_the_prompt() {
         crate::evaluator::on_evaluator(|| {
@@ -266,6 +268,17 @@ mod tests {
             assert_eq!(text(&mut vm).unwrap(), "M-x ");
             let logged = "(with-current-buffer (messages-buffer) (goto-char (point-max)) (and (search-backward \"Timer: (quit)\\n\" nil t) t))";
             assert_eq!(vm.eval_source(logged).unwrap().display().unwrap(), "t");
+            vm.eval_source("(setq timer-list nil timer-idle-list nil)").unwrap();
+            for round in 0..3 {
+                let idle = vm.idle_round(false).unwrap().expect("no quit");
+                assert!(!idle.ran && !idle.message, "round {round}: {idle:?}");
+                assert_eq!(text(&mut vm).unwrap(), "M-x ");
+            }
+            vm.eval_source("(setq romacs--minibuf-level 0)").unwrap();
+            assert!(vm.idle_round(false).unwrap().expect("no quit").message, "due after the prompt");
+            sync_current_message(&mut vm).unwrap();
+            assert_eq!(text(&mut vm).unwrap(), "Timer: (quit)");
+            assert!(!vm.idle_round(false).unwrap().expect("no quit").message, "shown once");
         });
     }
 
