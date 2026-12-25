@@ -30,7 +30,6 @@ mod prompt;
 mod roots;
 mod batch;
 mod user_init;
-mod defun_census;
 mod timers;
 mod world;
 mod own_code;

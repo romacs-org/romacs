@@ -656,6 +656,17 @@ for modes which use `imenu--generic-function'.  If it is not set, but
       (nconc (delq main-element (delq 'dummy index-alist))
              (cdr main-element)))))
 
+(defun imenu--generic-skip-noncode (candidates)
+  "Set the position of those of CANDIDATES in a string or comment to nil."
+  (let* ((sorted (sort (copy-sequence candidates)
+                       (lambda (a b) (< (aref a 0) (aref b 0)))))
+         (code (syntax-ppss-code-positions
+                (mapcar (lambda (candidate) (aref candidate 0)) sorted))))
+    (dolist (candidate sorted)
+      (if (eql (aref candidate 0) (car code))
+          (pop code)
+        (aset candidate 0 nil)))))
+
 ;; This function can be called with quitting disabled,
 ;; so it needs to be careful never to loop!
 (defun imenu--generic-function (patterns)
@@ -743,18 +754,7 @@ depending on PATTERNS."
 		(goto-char start))))
 	  (setq candidates (nreverse candidates))
 	  (when (and imenu-generic-skip-comments-and-strings candidates)
-	    (save-excursion
-	      (let ((sorted (sort (copy-sequence candidates)
-				  (lambda (a b) (< (aref a 0) (aref b 0)))))
-		    (prev-pos nil)
-		    (prev-skip nil))
-		(dolist (cand sorted)
-		  (let ((pos (aref cand 0)))
-		    (unless (eql pos prev-pos)
-		      (setq prev-pos pos
-			    prev-skip (nth 8 (syntax-ppss pos))))
-		    (when prev-skip
-		      (aset cand 0 nil))))))))
+	    (imenu--generic-skip-noncode candidates)))
       (set-syntax-table old-table))
     (imenu--generic-build-index candidates)))
 

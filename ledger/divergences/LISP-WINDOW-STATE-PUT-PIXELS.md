@@ -1,5 +1,0 @@
-## Observable by a package
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| LISP-WINDOW-STATE-PUT-PIXELS | Window sizes `window-state-put` gives back | `window--state-put-1` passes the saved pixel size to `split-window`, which rounds it to a multiple of the frame's character size unless `window-resize-pixelwise` is non-nil: a split at half an odd width comes back up to half a character away (measured: 638 pixels come back as 640). It calls itself without its PIXELWISE argument, so windows inside another combination come back at whole lines or columns. | `window--state-put-1` (`lisp/ui/windows/window.el`) splits at the saved pixel size, at any depth, whatever `window-resize-pixelwise` says. | **Package-observable:** the pixel edges after `window-state-put` are the saved ones when the frame has the same size, so a session's windows do not move over a restart. Test: `windows_come_back_at_their_pixel_edges_restart_after_restart` in `crates/romacs-vm/tests/parked_turns/restore.rs`. | <!-- symbols: window--state-put-1, window-state-put, split-window, window-resize-pixelwise -->

@@ -34,7 +34,6 @@ members = [
     "crates/romacs-scene",
     "crates/romacs-test-fonts",
     "crates/romacs-infra",
-    "crates/romacs-gnu-tests",
     "crates/romacs-documents",
     "crates/romacs-browser-proto",
     "crates/romacs-browser",

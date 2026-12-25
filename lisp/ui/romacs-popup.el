@@ -421,7 +421,7 @@ Return (KEY . LABEL) for BINDING, with MAP its prefix map, or nil to hide it."
 (defun romacs-popup--card-entry (prefix winner)
   "Return WINNER of PREFIX as (KEY LABEL PREFIX-P SOURCE ORDER BINDING ALSO SORT).
 ALSO starts empty for `romacs-popup--card-merge'.  SORT is which-key's
-(FULL-KEY . NAME), with the first event of a range on FULL-KEY.
+(FULL-KEY . NAME), with the rank of its event, a range's first, on FULL-KEY.
 Return nil for `ignore', `undefined' or a hidden replacement."
   (pcase-let* ((`(,key ,binding ,source ,order) winner)
                (item (and (eq (car-safe binding) 'menu-item) binding))
@@ -435,7 +435,7 @@ Return nil for `ignore', `undefined' or a hidden replacement."
                            (t (or (romacs-popup--hint-label binding) "function"))))
                (map (and prefix-p (if (symbolp binding) (indirect-function binding) binding)))
                (full-key (key-description (vconcat prefix (if range (vector range) key))))
-               (sort-key (cons (propertize full-key 'romacs-popup-event event)
+               (sort-key (cons (propertize full-key 'romacs-popup-rank (romacs-popup--event-rank event))
                                (if (and binding (symbolp binding) (fboundp 'which-key--compute-binding))
                                    (which-key--compute-binding binding)
                                  name))))
@@ -698,10 +698,16 @@ DIMENSIONS is (LINES . COLUMNS)."
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."
-  (romacs-popup--card-hooks nil)
-  (setq romacs-popup--card nil)
-  (when (buffer-live-p which-key--buffer)
-    (romacs-popup-hide which-key--buffer)))
+  ;; which-key calls this before every command.  `romacs-popup--card' is
+  ;; set before the card's hooks are added and outlives them.
+  (when romacs-popup--card
+    (romacs-popup--card-hooks nil)
+    (setq romacs-popup--card nil))
+  (when-let* ((buffer which-key--buffer)
+              (frame (gethash buffer romacs-layer--frames))
+              ((frame-live-p frame))
+              ((frame-visible-p frame)))
+    (romacs-popup-hide buffer)))
 
 (defun romacs-popup-which-key-max-dimensions (_selected-window-width)
   "The most which-key's panel shows, as (LINES . COLUMNS)."

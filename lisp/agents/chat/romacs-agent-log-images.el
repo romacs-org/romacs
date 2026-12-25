@@ -19,7 +19,6 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'seq)
 (require 'romacs-attach)
 (require 'romacs-agent-glyphs)
 
@@ -73,7 +72,7 @@ angle brackets, or else in group 2.  Its label is as
 
 (defun romacs-agent-log-images--code (text)
   "Where TEXT holds code, as Romacs's Markdown parses it (CommonMark):
-\(BEG . END) offsets of each code span's and code block's text."
+\(BEG . END) offsets of each code span's and code block's text, in order."
   (with-temp-buffer
     (insert text)
     (with-silent-modifications
@@ -85,7 +84,7 @@ angle brackets, or else in group 2.  Its label is as
           (when (memq 'romacs-agent-log-images--code (ensure-list (get-text-property at 'face)))
             (push (cons (1- at) (1- next)) ranges))
           (setq at next)))
-      ranges)))
+      (nreverse ranges))))
 
 (defun romacs-agent-log-images--escaped-p (text at)
   "Whether the character at AT in TEXT is escaped: an odd run of
@@ -110,9 +109,11 @@ backslash is text, not a link."
         ;; An escaped bracket opens no link; a link with any of it in
         ;; code is none.
         (setq at end)
+        ;; Both in order: code that ends before this link is before the rest too.
+        (while (and code (<= (cdar code) beg)) (pop code))
         (let ((file (or (match-string 1 text) (match-string 2 text))))
           (when (and (not (romacs-agent-log-images--escaped-p text beg))
-                     (not (seq-some (lambda (range) (and (< beg (cdr range)) (> end (car range)))) code))
+                     (not (and code (< (caar code) end)))
                      (not (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" file))
                      (or (member (downcase (or (file-name-extension file) "")) '("png" "jpg" "jpeg" "webp" "gif"))
                          (romacs-media-preview-file-p file))

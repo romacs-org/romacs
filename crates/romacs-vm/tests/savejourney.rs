@@ -4,8 +4,6 @@ include!("support/eval_signal.rs");
 #[path = "support/own_test.rs"]
 mod own_test;
 
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/pinned_gnu.rs"));
-
 fn review_symlink_nul_case(collapse: bool) {
     let fixture = Fixture::new();
     std::os::unix::fs::symlink("missing-target", fixture.probe.join("valid-symlink")).unwrap();
@@ -15,15 +13,8 @@ fn review_symlink_nul_case(collapse: bool) {
         serde_json::to_string(&fixture.probe.join("nul")).unwrap(),
         serde_json::to_string(suffix).unwrap()
     );
-    let output = std::process::Command::new(pinned_gnu())
-        .args(["--batch", "-Q", "--eval", &format!("(princ {source})")])
-        .output().expect("pinned GNU is required");
-    assert!(output.status.success(), "GNU oracle failed: {output:?}");
-    let expected = String::from_utf8(output.stdout).unwrap();
-    println!("GNU_EXPECTED_SYMLINK_NUL collapse={collapse}: {expected}");
-    assert_eq!(expected, "(wrong-type-argument filenamep t)", "GNU must preserve the original NUL-containing argument");
     let mut vm = Vm::new();
-    assert_eq!(eval(&mut vm, &source), expected, "NUL_REJECTED_BEFORE_PATH_NORMALIZATION collapse={collapse}");
+    assert_eq!(eval(&mut vm, &source), "(wrong-type-argument filenamep t)", "NUL_REJECTED_BEFORE_PATH_NORMALIZATION collapse={collapse}");
     assert_eq!(std::fs::read_link(fixture.probe.join("valid-symlink")).unwrap(), std::path::PathBuf::from("missing-target"));
 }
 
@@ -193,9 +184,9 @@ fn filename_case_special_file_answers_as_gnu() {
 }
 /// No directory is listed, so a directory beyond any listing bound answers
 /// as an ordinary one does; on a filesystem that does not fold case the
-/// measurement is GNU's nil.
+/// measurement is nil.
 #[test]
-fn filename_case_matches_gnu_beside_a_huge_directory() {
+fn filename_case_is_nil_beside_a_huge_directory() {
     let fixture = Fixture::new();
     std::fs::write(fixture.probe.join("a"), b"unchanged").unwrap();
     let huge = fixture.probe.join("huge");
@@ -208,14 +199,8 @@ fn filename_case_matches_gnu_beside_a_huge_directory() {
         "(condition-case e (file-name-case-insensitive-p {}) (error e))",
         serde_json::to_string(&fixture.probe.join(name)).unwrap())).collect();
     let source = format!("(list {})", calls.join(" "));
-    let output = std::process::Command::new(pinned_gnu())
-        .args(["--batch", "-Q", "--eval", &format!("(prin1 {source})")])
-        .output().expect("pinned GNU is required");
-    assert!(output.status.success(), "GNU oracle failed: {output:?}");
-    let expected = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(expected, "(nil nil nil nil nil nil nil)", "GNU_LINUX_ANSWERS_NIL");
     let mut vm = Vm::new();
-    assert_eq!(eval(&mut vm, &source), expected, "HUGE_DIRECTORY_ANSWERS_AS_GNU");
+    assert_eq!(eval(&mut vm, &source), "(nil nil nil nil nil nil nil)", "HUGE_DIRECTORY");
     // A relative name under the huge directory, as startup asks.
     let relative = format!(
         "(let ((default-directory {})) (file-name-case-insensitive-p \"entry-7\"))",
@@ -258,11 +243,6 @@ fn filename_case_measures_a_real_casefold_directory() {
         "(condition-case e (file-name-case-insensitive-p {}) (error e))",
         serde_json::to_string(name).unwrap())).collect();
     let source = format!("(list {})", calls.join(" "));
-    let output = std::process::Command::new(pinned_gnu())
-        .args(["--batch", "-Q", "--eval", &format!("(prin1 {source})")])
-        .output().expect("pinned GNU is required");
-    assert!(output.status.success(), "GNU oracle failed: {output:?}");
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "(nil nil nil nil nil nil)", "GNU_ASSUMES_NIL");
     let mut vm = Vm::new();
     assert_eq!(eval(&mut vm, &source), "(t t t nil nil nil)", "CASEFOLD_MEASURED");
     // The same names, each directory now the other: no answer is kept.

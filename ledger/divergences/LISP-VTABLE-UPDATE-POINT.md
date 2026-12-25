@@ -1,5 +1,0 @@
-## Observable by a package
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| LISP-VTABLE-UPDATE-POINT | Point preservation in `vtable-update-object` | At the pinned oracle (`45b0f7699df`, `lisp/emacs-lisp/vtable.el`), `vtable-update-object` wraps `delete-line` in `save-excursion`, resetting point to column 0 when updating the current line and pulling point up onto the updated line when point is at column 0 of the following line. | `vtable-update-object` (`lisp/ui/vtable.el`) preserves the current column when updating the line under point and keeps point on the following line when it sits at column 0 after the updated line, using the local line boundaries directly. `test/romacs/lisp/vtable-update-tests.el` | **Package-observable (upstream, newer than the oracle):** callers inspecting point after `vtable-update-object` observe preserved column and boundary position matching upstream GNU Emacs `bc6841814ca` (bug#80506) until the oracle is rebuilt past it. | <!-- symbols: vtable-update-object -->

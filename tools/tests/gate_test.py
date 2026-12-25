@@ -12,20 +12,7 @@ gate = importlib.util.module_from_spec(importlib.util.spec_from_loader('gate', l
 loader.exec_module(gate)
 
 FROZEN_MODULE = gate.frozen_module
-FIXTURE_PIN = '45b0f7699df36b3849edc3bdef37d4cb9e75b9ea'
 REPO = pathlib.Path(__file__).resolve().parents[2]
-
-
-def pinned_fixture(test, repo):
-    root = test.root / 'oracle-root'
-    binary = root / FIXTURE_PIN / 'bin/emacs'
-    binary.parent.mkdir(parents=True, exist_ok=True)
-    binary.write_text('fixture ' + FIXTURE_PIN)
-    binary.chmod(0o755)
-    (repo / 'ledger').mkdir(exist_ok=True)
-    (repo / 'ledger/parity-reference.toml').write_text(f'mirror_commit = "{FIXTURE_PIN}"\n')
-    test.enterContext(mock.patch.dict(os.environ, {'GNU_ORACLE_ROOT': str(root)}))
-    return binary
 
 
 def inner_job(cmd):
@@ -67,7 +54,7 @@ def listed_binaries(cmd, **kw):
     return 0
 
 
-class GraphicalOracleEnvironment(unittest.TestCase):
+class GraphicalEnvironment(unittest.TestCase):
     def test_full_gate_provisions_pinned_compositor(self):
         environment = gate.test_env(pathlib.Path('/source'), pathlib.Path('/private'), names=set())
         self.assertEqual(environment.get('ROMACS_TEST_LABWC'), gate.LABWC)
@@ -137,7 +124,7 @@ class PortableToolTrust(unittest.TestCase):
     def test_mutable_usr_directory_is_not_an_immutable_tool_closure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            with mock.patch.multiple(gate, TOOLCHAIN='/usr/bin', NEXTEST='/usr/bin', ORACLE='/bin/true'), \
+            with mock.patch.multiple(gate, TOOLCHAIN='/usr/bin', NEXTEST='/usr/bin'), \
                  mock.patch.object(gate, 'source_env_names', return_value=set()), \
                  mock.patch.object(gate, 'env', return_value={'RUSTC': '/usr/bin/false'}):
                 self.assertEqual(gate.unpinned_executable(root, root), 'RUSTC')
@@ -338,7 +325,6 @@ class BuildAndRun(unittest.TestCase):
             self.assertTrue(directory.is_relative_to(private))
             self.assertTrue(directory.is_dir(), name)
         self.assertEqual((private / 'run').stat().st_mode & 0o777, 0o700)
-        self.assertEqual(effective['ROMACS_FORCE_ORACLE_PATH'], gate.ORACLE)
         self.assertEqual(effective['ROMACS_WORKSPACE_DIR'], str(root))
 
     def test_run_environment_drops_a_running_editors_launch_variables(self):
@@ -396,8 +382,7 @@ class BuildAndRun(unittest.TestCase):
             started.append(real_popen(['sleep', '60'], **kw))
             return started[-1]
 
-        with mock.patch.multiple(gate, SHORT=short, sh=metadata_command, cargo_flags=lambda s: [],
-                                 ORACLE=str(root / 'oracle')), \
+        with mock.patch.multiple(gate, SHORT=short, sh=metadata_command, cargo_flags=lambda s: []), \
              mock.patch.object(gate.subprocess, 'call', listed_binaries), mock.patch.object(gate.subprocess, 'Popen', popen):
             with self.assertRaisesRegex(OSError, 'injected'):
                 gate.build_and_run(src, run_dir, 'all()', {'vm': 1, 'display': 1}, True, time.monotonic(), {})
@@ -486,55 +471,6 @@ class BuildAndRun(unittest.TestCase):
         runs.assert_not_called()
 
 
-class OracleResolution(unittest.TestCase):
-    def setUp(self):
-        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.oracle = pinned_fixture(self, self.root)
-
-    def test_exact_private_pin_path_and_relative_root_normalization(self):
-        self.assertEqual(gate._pinned_oracle(self.root), str(self.oracle))
-        previous = pathlib.Path.cwd()
-        try:
-            os.chdir(self.root)
-            with mock.patch.dict(os.environ, {'GNU_ORACLE_ROOT': 'oracle-root'}):
-                self.assertEqual(gate._pinned_oracle(self.root), str(self.oracle))
-        finally:
-            os.chdir(previous)
-
-    def test_missing_reference_refuses_with_restoration_action(self):
-        (self.root / 'ledger/parity-reference.toml').unlink()
-        with self.assertRaisesRegex(SystemExit, 'cannot read ledger/parity-reference.toml.*restore'):
-            gate._pinned_oracle(self.root)
-
-    def test_missing_or_malformed_commit_refuses_with_restoration_action(self):
-        for text in ('other = 1\n', 'mirror_commit = "not-a-revision"\n'):
-            (self.root / 'ledger/parity-reference.toml').write_text(text)
-            with self.assertRaisesRegex(SystemExit, 'no valid mirror_commit.*restore'):
-                gate._pinned_oracle(self.root)
-
-    def test_missing_build_refuses_with_build_action(self):
-        self.oracle.unlink()
-        with self.assertRaisesRegex(SystemExit, 'no GNU oracle built.*tools/build-gnu-oracle.sh'):
-            gate._pinned_oracle(self.root)
-
-    def test_nonexecutable_build_refuses_with_build_action(self):
-        self.oracle.chmod(0o644)
-        with self.assertRaisesRegex(SystemExit, 'no GNU oracle built.*tools/build-gnu-oracle.sh'):
-            gate._pinned_oracle(self.root)
-
-    def test_reference_read_failure_is_actionable(self):
-        with mock.patch.object(pathlib.Path, 'read_text', side_effect=PermissionError('denied')):
-            with self.assertRaisesRegex(SystemExit, 'cannot read ledger/parity-reference.toml.*denied.*restore'):
-                gate._pinned_oracle(self.root)
-
-    def test_invalid_override_refuses_before_admission(self):
-        with self.assertRaisesRegex(SystemExit, '--oracle must name an executable file'):
-            gate._override_oracle(self.root / 'absent')
-        self.oracle.chmod(0o644)
-        with self.assertRaisesRegex(SystemExit, '--oracle must name an executable file'):
-            gate._override_oracle(self.oracle)
-
-
 class GateArguments(unittest.TestCase):
 
     def setUp(self):
@@ -547,7 +483,6 @@ class GateArguments(unittest.TestCase):
         (src / 'tools/lib').mkdir(parents=True)
         for module in ('stage_usage', 'cached_cc'):
             shutil.copy(REPO / f'tools/lib/{module}.py', src / 'tools/lib')
-        self.oracle = pinned_fixture(self, self.root)
         (self.root / 'tools').mkdir()
         (self.root / 'tools/gate').write_bytes(pathlib.Path(gate.__file__).read_bytes())
         self.enterContext(mock.patch.object(gate, 'start_sccache'))
@@ -563,11 +498,9 @@ class GateArguments(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(lambda: os.chdir(previous))
 
-    def test_oracle_and_required_test_are_forwarded_to_frozen_admission(self):
-        with mock.patch.object(gate, 'ORACLE', gate.ORACLE):
-            cmd = self.slot_command(['--oracle', str(self.oracle), '--require', 'pkg::bin$probe'])
+    def test_required_test_is_forwarded_to_frozen_admission(self):
+        self.slot_command(['--require', 'pkg::bin$probe'])
         payload = self.payload
-        self.assertEqual(payload[payload.index('--oracle') + 1], str(self.oracle.resolve()))
         self.assertEqual(payload[payload.index('--require') + 1], 'pkg::bin$probe')
         self.assertEqual(payload[-1], 'focused')
 
@@ -668,29 +601,6 @@ class GateArguments(unittest.TestCase):
                 self.assertEqual(set(metadata['rust-binaries']), set(FIXTURE_SUITES[suite]))
                 self.assertEqual(metadata['rust-build-meta'], {'fixture': True})
         self.assertEqual(list(gate.SHORT.iterdir()), [])
-
-    def test_reuse_resolves_the_oracle_in_the_outer_process(self):
-        """reuse never spawns an inner run, so it must resolve the pin itself.
-
-        Leaving ORACLE unset made `digest(None)` raise inside reuse(), which the
-        gate reported as "receipt/input unavailable or malformed" -- and
-        romacs-land.sh requires the exact string "gate: reuse GREEN", so every
-        landing of every branch was refused.
-        """
-        with mock.patch.object(gate, 'ORACLE', None):
-            captured = {}
-
-            def fake_reuse(wt, args, group):
-                captured['oracle'] = gate.ORACLE
-                return 0
-
-            with mock.patch.object(gate, 'reuse', fake_reuse), \
-                 mock.patch.object(gate.sys, 'argv', ['gate', '--lane', 'x', 'reuse', 'run']):
-                gate.gate_main()
-        self.assertIsNotNone(
-            captured['oracle'],
-            'reuse ran with ORACLE unset; digest(None) would refuse it as malformed')
-        self.assertEqual(captured['oracle'], str(self.oracle))
 
     def test_default_jobs_scale_with_cpus(self):
         self.slot_command([])
@@ -826,7 +736,6 @@ class Receipts(unittest.TestCase):
         self.git('config', 'commit.gpgsign', 'false')
         (self.wt / 'tools').mkdir()
         (self.wt / 'tools/gate').write_bytes(pathlib.Path(gate.__file__).read_bytes())
-        self.oracle = pinned_fixture(self, self.wt)
         (self.wt / 'f.rs').write_text('submitted')
         (self.wt / 'Cargo.toml').write_text('[profile.gate]\ninherits="release"\n')
         self.git('add', '.')
@@ -838,8 +747,7 @@ class Receipts(unittest.TestCase):
         self.enterContext(mock.patch.dict(os.environ, {'CARGO_HOME': str(self.root / 'cargo'),
                                                        'ROMACS_SCCACHE': '/bin/true',
                                                        'XDG_RUNTIME_DIR': str(self.root / 'run-user')}, clear=False))
-        self.enterContext(mock.patch.multiple(gate, ORACLE=str(self.oracle),
-                                             SCCACHE='/bin/true', start_sccache=mock.DEFAULT))
+        self.enterContext(mock.patch.multiple(gate, SCCACHE='/bin/true', start_sccache=mock.DEFAULT))
         original = gate.out
         self.rustc = self.enterContext(mock.patch.object(gate, 'out', wraps=gate.out))
         self.rustc.side_effect = lambda *a, **k: b'rustc fixture' if a[:2] == ('rustc', '-vV') else original(*a, **k)
@@ -993,78 +901,10 @@ class Receipts(unittest.TestCase):
                          'test missing: ROMACS_REUSE_REQUIRED_INPUT)\n',
                          'MISSING_SEMANTIC_INPUT_NAMED')
 
-    def test_queued_pin_change_cannot_change_frozen_oracle(self):
-        pin = '45b0f7699df36b3849edc3bdef37d4cb9e75b9ea'
-        other = '1' * 40
-        ref = self.wt / 'ledger/parity-reference.toml'
-        ref.write_text(f'mirror_commit = "{pin}"\n')
-        oracle_root = self.root / 'oracle-root'
-        for revision in (pin, other):
-            binary = oracle_root / revision / 'bin/emacs'
-            binary.parent.mkdir(parents=True, exist_ok=True)
-            binary.write_text('fixture ' + revision)
-            binary.chmod(0o755)
-        def queued():
-            ref.write_text(f'mirror_commit = "{other}"\n')
-            gate.ORACLE = None
-        self.after_submission = queued
-        with mock.patch.dict(os.environ, {'GNU_ORACLE_ROOT': str(oracle_root)}), \
-             mock.patch.object(gate, 'ORACLE', None):
-            self.assertEqual(self.submit(), 0)
-            receipt = json.loads((self.run_dir / 'receipt.json').read_text())
-            self.assertIn(pin, self.git('show', receipt['tree'] + ':ledger/parity-reference.toml').decode())
-            self.assertEqual(receipt['oracle_sha'], gate.digest(oracle_root / pin / 'bin/emacs'),
-                             'frozen tree A was certified with mutable worktree oracle B')
-
-    def test_queued_reference_deletion_keeps_frozen_oracle(self):
-        self.after_submission = lambda: (self.wt / 'ledger/parity-reference.toml').unlink()
-        try:
-            result = self.submit()
-        except SystemExit as error:
-            self.fail(f'queued reference deletion must not control frozen admission: {error}')
-        self.assertEqual(result, 0)
-        receipt = json.loads((self.run_dir / 'receipt.json').read_text())
-        self.assertEqual(receipt['oracle_sha'], gate.digest(self.oracle))
-        self.assertEqual(receipt['oracle_source'], 'pin')
-
-    def test_override_is_recorded_and_cannot_reuse_as_pin_even_with_same_bytes(self):
-        self.assertEqual(self.submit('full', '--oracle', str(self.oracle)), 0)
-        receipt = json.loads((self.run_dir / 'receipt.json').read_text())
-        self.assertEqual(receipt['oracle_source'], 'override', 'override must be explicit in receipt')
-        self.assertEqual(receipt['oracle_sha'], gate.digest(self.oracle))
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            self.assertEqual(self.reuse(), 1, 'override receipt must not become pin-derived evidence')
-        self.assertIn('oracle selection source', output.getvalue())
-        self.assertEqual(self.reuse('--oracle', str(self.oracle)), 0)
-
-    def test_explicit_override_wins_without_a_submitted_reference(self):
-        (self.wt / 'ledger/parity-reference.toml').unlink()
-        override = self.root / 'explicit-oracle'
-        override.write_text('different diagnostic oracle')
-        override.chmod(0o755)
-        try:
-            result = self.submit('full', '--oracle', str(override))
-        except SystemExit as error:
-            self.fail(f'explicit override must win over absent submitted pin: {error}')
-        self.assertEqual(result, 0)
-        receipt = json.loads((self.run_dir / 'receipt.json').read_text())
-        self.assertEqual(receipt['oracle_sha'], gate.digest(override), 'explicit override did not win')
-        self.assertEqual(receipt['oracle_source'], 'override')
-
-    def test_default_resolution_reaches_real_reuse_without_inherited_oracle(self):
-        self.assertEqual(self.submit(), 0)
-        with mock.patch.object(gate, 'ORACLE', None):
-            self.assertEqual(self.reuse(), 0, 'fresh default resolver must reach real reuse')
-        self.oracle.write_text('changed oracle bytes')
-        with mock.patch.object(gate, 'ORACLE', None):
-            self.assertEqual(self.reuse(), 1, 'real reuse must reject changed oracle bytes')
-
-    def test_copied_gate_in_fresh_interpreter_resolves_extracted_tree(self):
+    def test_copied_gate_in_fresh_interpreter_runs_the_extracted_tree(self):
         self.assertEqual(self.submit(), 0)
         receipt = json.loads((self.run_dir / 'receipt.json').read_text())
-        ref = self.wt / 'ledger/parity-reference.toml'
-        ref.unlink()
+        (self.wt / 'f.rs').unlink()
         copied = self.run_dir / 'gate'
         help_run = subprocess.run([gate.sys.executable, '-IB', str(copied), '--help'],
                                   cwd=self.root, capture_output=True, text=True)
@@ -1079,7 +919,7 @@ g.update(HOME=root, CACHE=root / 'cache')
 g['environment_identity'] = lambda *a: ('fixture', {}, {})
 def build(src, run_dir, expr, threads, run, t0, suites, repeat=1):
     assert not (src / '.git').exists(), 'test must execute a git-less mirror'
-    assert (src / 'ledger/parity-reference.toml').is_file(), 'frozen reference missing from mirror'
+    assert (src / 'f.rs').is_file(), 'submitted file missing from mirror'
     suites.update({'vm': ['fixture']})
     (run_dir / 'vm.jsonl').write_text('{"type":"test","event":"ok","name":"fixture"}\n')
     return []
@@ -1092,10 +932,8 @@ sys.exit(g['main']())
             '--run-dir', str(run_dir), '--group', 'fresh', 'full'],
             cwd=self.root, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0,
-                         'fresh copied inner did not certify frozen pin: ' + result.stdout + result.stderr)
+                         'fresh copied inner did not certify the frozen tree: ' + result.stdout + result.stderr)
         fresh = json.loads((run_dir / 'receipt.json').read_text())
-        self.assertEqual(fresh['oracle_sha'], gate.digest(self.oracle))
-        self.assertEqual(fresh['oracle_source'], 'pin')
         self.assertEqual(fresh['tree'], receipt['tree'])
 
     def test_empty_repeat_reports_no_tests_matched(self):
@@ -1675,8 +1513,7 @@ fn main() { tool("CUSTOM_TOOL"); }
         path = self.run_dir / 'receipt.json'
         original = json.loads(path.read_text())
         for field, value in [('tree', 'different'), ('complete', False), ('verdict', 'RED'), ('mode', 'build'),
-                             ('gate_sha', 'different'),
-                             ('oracle_sha', 'different'), ('schema', 0)]:
+                             ('gate_sha', 'different'), ('schema', 0)]:
             with self.subTest(field=field):
                 path.write_text(json.dumps(dict(original, **{field: value})))
                 self.assertEqual(self.reuse(), 1)
