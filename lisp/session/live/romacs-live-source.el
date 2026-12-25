@@ -28,8 +28,9 @@ content store), `:base' and `:new' (git blobs: what the session had, what
 it has), `:source', `:time' and `:state' (`loaded', `staged' or
 `partial').  A partial one, which did not load whole, has `:applied', the
 store copy the session loaded before it, or nil for the build's own;
-`:macros', whether its loads changed a macro or struct; and `:made', the
-literals they gave variables, an alist to (VALUE).
+`:macros', whether its loads changed a macro or struct; `:made', the
+literals they gave variables, an alist to (VALUE); and `:ended', whether
+`:new' loaded to its end, its options and variables still to set.
 `:owed' has the paths of the files that a changed macro or struct makes load
 again and that have not since.  Nil with neither entries nor owed files.")
 

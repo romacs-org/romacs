@@ -262,12 +262,14 @@ The session has the copy LOADED-AS, a load-history name or nil; but what
 the ledger's entry has, when that is a partial one already."
   (let* ((before (romacs-live--entry (plist-get record :path)))
          (again (and (eq (plist-get before :state) 'partial) before)))
-    (append (list :state 'partial :macros (or (plist-get record :macros) (plist-get again :macros)) :made (plist-get again :made))
+    (append (list :state 'partial :new (or (plist-get record :new) (plist-get entry :new))
+                  :macros (or (plist-get record :macros) (plist-get again :macros))
+                  :made (plist-get again :made) :ended (plist-get again :ended))
             (cond ((romacs-live--unknown-p again) nil)
                   (again (list :applied (plist-get again :applied)))
                   (t (list :applied (and (romacs-live--store-dir loaded-as) loaded-as))))
             (cl-loop for (key value) on entry by #'cddr
-                     unless (memq key '(:state :macros :made :applied)) append (list key value)))))
+                     unless (memq key '(:state :new :ended :macros :made :applied)) append (list key value)))))
 
 (defun romacs-live--reload (record name loaded-p defaults roots)
   "Load RECORD by NAME, updating keymaps, values and load history.
@@ -279,7 +281,7 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
          (exact (plist-get record :exact))
          (target (or exact (locate-file (file-name-sans-extension name) load-path (get-load-suffixes))))
          (keymaps nil) (start (float-time)) (keymap-rows nil)
-         (value-rows nil)
+         (value-rows nil) (ended nil)
          (failure (condition-case err
                       (progn
                         (unwind-protect
@@ -287,7 +289,8 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
                                                   entry (if defaults (cdr (assoc path defaults)) :unknown)))
                                    ;; Unbound, the load makes each anew.
                                    (dolist (item keymaps) (makunbound (car item)))
-                                   (load (or exact (file-name-sans-extension name)) nil t))
+                                   (load (or exact (file-name-sans-extension name)) nil t)
+                                   (setq ended t))
                           ;; Whatever happened, every map is bound again.
                           (setq keymap-rows (romacs-live--after-keymaps keymaps entry)))
                         (setq value-rows (romacs-live--after-values values))
@@ -299,8 +302,14 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
          ;; loads put theirs.
          (loaded-as (if (assoc target load-history) target (car-safe (car load-history)))))
     (when (and (not failure) (stringp loaded-as)) (romacs-live--forget-history loaded-as path roots loaded-p))
-    (list :ms ms :keymaps keymap-rows :values value-rows
+    (list :ms ms :ended ended :keymaps keymap-rows :values value-rows
           :warnings (romacs-live--foreign-setq-warnings record) :error failure)))
+
+(defun romacs-live--owe (record)
+  "Owe a load to the users RECORD's macros have, those loaded by now too."
+  (romacs-live--set-owed (delete-dups (append (plist-get romacs-live-ledger :owed) (plist-get record :users)
+                                              (and (plist-get record :macros) (romacs-live--users record (romacs-live--session nil)))
+                                              nil))))
 
 (defun romacs-live--load (record loaded label defaults roots)
   "Load RECORD's file over the session, handling what a `load' leaves
@@ -328,16 +337,17 @@ from the build's tree, once its copy's directory is gone."
                                               (before))))
                         (romacs-live--partial entry record loaded-p))))
          ;; Said before the load, taken back after: a stop between leaves it.
-         ;; Its users now: a file before it may have loaded one.
-         (romacs-live--set-owed (delete-dups (append (plist-get romacs-live-ledger :owed) (plist-get record :users)
-                                                     (and (plist-get record :macros) (romacs-live--users record (romacs-live--session nil)))
-                                                     nil)))
+         (romacs-live--owe record)
          (when (and partial (not (eq action 'dependent))) (romacs-live--set-entry partial))
          (let* ((held (romacs-live--literals-made record))
                 (result (romacs-live--reload record name loaded-p defaults roots))
                 (made (cl-set-difference (romacs-live--literals-made record) held :test #'equal)))
+           ;; It may have loaded a user of its old macro itself.
+           (romacs-live--owe record)
            (if (or (plist-get result :error) (cl-some (lambda (row) (plist-get row :error)) (plist-get result :values)))
-               (if partial (romacs-live--set-entry (plist-put partial :made (append made (plist-get partial :made))))
+               (if partial (progn (plist-put partial :made (append made (plist-get partial :made)))
+                                 (when (plist-get result :ended) (plist-put partial :ended t))
+                                 (romacs-live--set-entry partial))
                  (romacs-live--set-owed (cl-adjoin path (plist-get romacs-live-ledger :owed) :test #'equal)))
              (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
              (romacs-live--set-owed (remove path (plist-get romacs-live-ledger :owed)))

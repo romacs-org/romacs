@@ -45,10 +45,13 @@ has the slots of the session's structs, for one the old text lacks."
 
 (defun romacs-live--refusals (record layouts)
   "Why RECORD's file cannot load into a session with LAYOUTS."
-  (let ((action (plist-get record :action)))
-    (append (and (plist-get record :unknown)
-                 (list (format "%s failed to load in an older version, which did not record the copy that runs: restart to finish"
-                               (plist-get record :path))))
+  (let ((action (plist-get record :action)) (partial (plist-get record :partial)))
+    (append (cond ((romacs-live--unknown-p partial)
+                   (list (format "%s failed to load in an older version, which did not record the copy that runs: restart to finish"
+                                 (plist-get record :path))))
+                  ((and (plist-get partial :ended) (not (equal (plist-get record :new) (plist-get partial :new))))
+                   (list (format "%s loaded, but not all its options and variables are set: load the same text again, or restart to finish"
+                                 (plist-get record :path)))))
             (and (memq action '(load revert)) (romacs-live--layout-refusals record layouts))
             (and (memq action '(load stage)) (romacs-live-forms-beside-itself-p (plist-get record :forms))
                  (list (format "%s reads files beside it in the installation: restart onto a build to load it"
@@ -83,8 +86,8 @@ the copy the session loaded before it: which one runs, nobody knows."
 (defun romacs-live--record (file session)
   "Survey FILE as a plan's record: with its `:action' in SESSION, `:diff',
 `:requires' (its text's, and those its last load made), `:provides',
-`:macros' (whether loading it changes a macro or struct), `:unknown'
-\(`romacs-live--unknown-p') and `:users' (`romacs-live--users')."
+`:macros' (whether loading it changes a macro or struct), `:partial' (its
+ledger entry when that is one) and `:users' (`romacs-live--users')."
   (let* ((forms (plist-get file :forms))
          (diff (romacs-live-forms-diff (plist-get file :old-forms) forms))
          (partial (romacs-live--entry-of (plist-get file :path) (plist-get session :partial)))
@@ -92,7 +95,7 @@ the copy the session loaded before it: which one runs, nobody knows."
                                :diff diff
                                ;; One a failed load may have changed, too.
                                :macros (or (romacs-live-forms-macro-change-p diff) (plist-get partial :macros))
-                               :unknown (romacs-live--unknown-p partial)
+                               :partial partial
                                :requires (append (romacs-live-forms-requires forms)
                                                  (romacs-live--history 'require (gethash (plist-get file :path) (plist-get session :loaded))))
                                ;; And by the name its users know it by.
@@ -138,14 +141,13 @@ requires a file which stays partial, is left owed."
                        (not (cl-intersection broken (plist-get file :requires) :test #'eq)))
              collect (append (list :action 'dependent) file))))
 
-(defun romacs-live--orphan-refusals (records owed session)
+(defun romacs-live--orphan-refusals (records session)
   "Refusals for those of RECORDS that delete, or rename, a file SESSION's
-files OWED a load require: what they owe can no longer come from it."
-  (let ((wanted (cl-loop for file in (plist-get session :files)
-                         when (member (plist-get file :path) owed) append (plist-get file :requires))))
+files require."
+  (let ((wanted (cl-loop for file in (plist-get session :files) append (plist-get file :requires))))
     (cl-loop for record in records
              when (and (eq (plist-get record :action) 'deleted) (cl-intersection wanted (plist-get record :provides) :test #'eq))
-             collect (format "%s is gone while files that use it still have to load again: restart to finish"
+             collect (format "%s is gone, and files the session loaded require it: restart to finish"
                              (plist-get record :path)))))
 
 (defun romacs-live--order (records)
@@ -185,7 +187,7 @@ loaded before, which a changed macro makes load again."
                                    :key (lambda (record) (plist-get record :path)))
           :owed owed
           :refusals (append (plist-get survey :refusals)
-                            (romacs-live--orphan-refusals records owed session)
+                            (romacs-live--orphan-refusals records session)
                             (mapcan (lambda (record) (romacs-live--refusals record layouts)) records))
           :warnings (append (plist-get survey :warnings) (romacs-live--relocation-warnings records)))))
 

@@ -105,10 +105,16 @@ variable back to it and bind the user's keys again; the report rows."
 ;;;; Options, variables, faces
 
 (defun romacs-live--untouched-option-p (var standard)
-  "Whether option VAR has the value its STANDARD gives and nobody set it."
+  "Option VAR's (VALUE) when it is the one its STANDARD gives and nobody set it."
   (and (not (or (get var 'saved-value) (get var 'customized-value) (get var 'theme-value)))
        (default-boundp var)
-       (condition-case nil (equal (default-value var) (eval (car standard) t)) (error nil))))
+       (condition-case nil (equal (default-value var) (eval (car standard) t)) (error nil))
+       (list (default-value var))))
+
+(defun romacs-live--still-p (var held)
+  "Whether VAR has the value of HELD, a (VALUE) from before the load, still.
+What runs in a load, a hook of the user's too, may have set it since."
+  (and held (default-boundp var) (equal (default-value var) (car held))))
 
 (defun romacs-live--literals (forms)
   "The literals FORMS' `defvar's give their variables, an alist to (VALUE)."
@@ -124,14 +130,14 @@ variable back to it and bind the user's keys again; the report rows."
 
 (defun romacs-live--before-literals (record made)
   "The variables whose literal RECORD changes, each (VARIABLE UNTOUCHED NEW).
-One is untouched with the value its old text gave it, or a failed load, as
-in MADE."
+UNTOUCHED is (VALUE) when its value is the one its old text gave it, or a
+failed load, as in MADE."
   (cl-loop with old = (romacs-live--literals (plist-get record :old-forms))
            for (var new) in (romacs-live--literals (plist-get record :forms))
            for given = (append (cdr (assq var old)) (cl-loop for (name value) in made when (eq name var) collect value))
            when (and (remove new given) (not (get var 'romacs-live-keep)) (default-boundp var)
                      (not (and (consp (default-value var)) (keymapp (default-value var)))))
-           collect (list var (and (member (default-value var) given) t) new)))
+           collect (list var (and (member (default-value var) given) (list (default-value var))) new)))
 
 (defun romacs-live--before-values (entry record made)
   "What ENTRY's file holds now that its load could leave wrong: options
@@ -165,7 +171,7 @@ report rows."
    (cl-loop for (var old untouched) in (plist-get saved :options)
             for new = (get var 'standard-value)
             unless (equal old new)
-            collect (if untouched
+            collect (if (romacs-live--still-p var untouched)
                         (condition-case err
                             (progn (funcall (or (get var 'custom-set) #'set-default) var (eval (car new) t))
                                    (put var 'romacs-live-standard nil)
@@ -184,7 +190,7 @@ report rows."
                         (progn (face-spec-set face (car new) 'face-defface-spec) (list :face face :respecified t))
                       (list :face face :kept "you set it")))
    (cl-loop for (var untouched new) in (plist-get saved :literals)
-            collect (if untouched
+            collect (if (romacs-live--still-p var untouched)
                         (progn (set-default var new) (list :variable var :defaulted t))
                       (list :variable var :kept "its value changed since it was defined")))))
 

@@ -139,6 +139,33 @@
     (should (eq (romacs-live--outcome (romacs-live-tests--update fx)) 'done))
     (should (= (symbol-value 'rll-op-v) 2))))
 
+(ert-deftest romacs-live-ledger-an-unset-option-refuses-another-text ()
+  ;; A text over it could fail, and leave this one's functions unsaid.
+  (romacs-live-tests--with fx
+      `(("lisp/rll-op.el" . ,(romacs-live-ledger-tests--option 1)))
+    (load "rll-op" nil t)
+    (set 'rll-op-v 1)
+    (romacs-live-tests--edit fx "lisp/rll-op.el" (romacs-live-ledger-tests--option 2))
+    (put 'rll-op-v 'rll-signal 'error)
+    (romacs-live-tests--update fx)
+    (dolist (text (list (romacs-live-tests--file "rll-op" "(error \"broken\")") (romacs-live-ledger-tests--option 1)))
+      (romacs-live-tests--edit fx "lisp/rll-op.el" text)
+      (should (string-match-p "rll-op\\.el.*restart to finish" (romacs-live-summary (romacs-live-tests--update fx))))
+      (should (eq (plist-get (romacs-live--entry "lisp/rll-op.el") :state) 'partial)))
+    (put 'rll-op-v 'rll-signal nil)
+    (romacs-live-tests--edit fx "lisp/rll-op.el" (romacs-live-ledger-tests--option 2))
+    (should (eq (romacs-live--outcome (romacs-live-tests--update fx)) 'done))
+    (should (= (symbol-value 'rll-op-v) 2))))
+
+(ert-deftest romacs-live-ledger-a-value-set-during-the-load-stays ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-hk.el" . ,(romacs-live-tests--file "rll-hk" "(defcustom rll-hk-o 1 \"O.\" :type 'integer)" "(defvar rll-hk-v 1)")))
+    (load "rll-hk" nil t)
+    (romacs-live-tests--edit fx "lisp/rll-hk.el" (romacs-live-tests--file "rll-hk" "(defcustom rll-hk-o 2 \"O.\" :type 'integer)" "(defvar rll-hk-v 2)"))
+    (let ((after-load-functions (list (lambda (file) (when (string-search "rll-hk" file) (set 'rll-hk-o 7) (set 'rll-hk-v 7))))))
+      (romacs-live-tests--update fx))
+    (should (equal (list (symbol-value 'rll-hk-o) (symbol-value 'rll-hk-v)) '(7 7)))))
+
 (ert-deftest romacs-live-ledger-an-older-partial-entry-asks-for-a-restart ()
   ;; It has no `:applied', so which copy runs is not known.
   (romacs-live-tests--with fx
@@ -185,6 +212,13 @@ its function with the macro as it loaded, and rll-c, all loaded."
 (defun romacs-live-ledger-tests--break (fixture)
   "Give FIXTURE's rll-c a text that fails, which stops an update there."
   (romacs-live-tests--edit fixture "lisp/rll-c.el" (romacs-live-tests--file "rll-c" "(error \"broken\")")))
+
+(ert-deftest romacs-live-ledger-a-required-file-gone-asks-for-a-restart ()
+  (romacs-live-ledger-tests--with-user fx
+    (let ((file (expand-file-name "lisp/rll-a.el" (plist-get fx :src))))
+      (rename-file file (expand-file-name "lisp/rll-n.el" (plist-get fx :src)))
+      (should (string-match-p "rll-a\\.el is gone.*restart to finish" (romacs-live-summary (romacs-live-tests--update fx))))
+      (should (= (funcall 'rll-b-f) 1)))))
 
 (ert-deftest romacs-live-ledger-a-stopped-update-owes-the-macros-users ()
   (romacs-live-ledger-tests--with-user fx
