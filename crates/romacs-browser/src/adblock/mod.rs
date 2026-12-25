@@ -33,10 +33,10 @@ const TRUSTED_PREFIXES: [&str; 2] = [
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/",
 ];
 
-/// A filter list entry accepted by configuration: plain URL string or object.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// How a configuration names a filter list: its URL, or an object.
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub enum ListEntry {
+enum ListEntry {
     Url(String),
     Spec {
         url: String,
@@ -45,22 +45,20 @@ pub enum ListEntry {
     },
 }
 
-impl ListEntry {
-    /// Convert into a normalized [`ListSpec`].
-    #[must_use]
-    pub fn into_spec(self) -> ListSpec {
-        match self {
-            Self::Url(url) => ListSpec { url, trusted: None },
-            Self::Spec { url, trusted } => ListSpec { url, trusted },
+impl From<ListEntry> for ListSpec {
+    fn from(entry: ListEntry) -> Self {
+        match entry {
+            ListEntry::Url(url) => Self { url, trusted: None },
+            ListEntry::Spec { url, trusted } => Self { url, trusted },
         }
     }
 }
 
 /// Configured filter list URL and optional explicit trust override.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "ListEntry")]
 pub struct ListSpec {
     pub url: String,
-    #[serde(default)]
     pub trusted: Option<bool>,
 }
 
@@ -86,6 +84,9 @@ pub struct ListMeta {
 /// Persisted metadata describing the active engine snapshot.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineMeta {
+    /// The lists the engine was asked for, those it is missing among them.
+    #[serde(default)]
+    pub asked: Vec<ListSpec>,
     #[serde(default)]
     pub lists: Vec<ListMeta>,
     #[serde(default)]
@@ -162,11 +163,14 @@ impl BlockerState {
     }
 }
 
-/// Active configuration owned by the background worker.
-#[derive(Clone, Debug)]
+/// The whole configuration, as `Romacs.adblock.configure` carries it: what
+/// that leaves out has its default.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct BlockerConfig {
     pub enabled: bool,
     pub lists: Vec<ListSpec>,
+    #[serde(deserialize_with = "sites")]
     pub disabled_sites: HashSet<String>,
     pub cache_dir: PathBuf,
     pub resources_path: Option<PathBuf>,
@@ -186,18 +190,8 @@ impl Default for BlockerConfig {
     }
 }
 
-/// Partial configuration update accepted by `Romacs.adblock.configure`.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConfigureParams {
-    pub enabled: Option<bool>,
-    pub lists: Option<Vec<ListEntry>>,
-    pub disabled_sites: Option<Vec<String>>,
-    pub cache_dir: Option<PathBuf>,
-    pub resources_path: Option<PathBuf>,
-    pub refresh_seconds: Option<u64>,
-    pub rules_text: Option<String>,
-    pub trusted_rules_text: Option<String>,
+fn sites<'de, D: serde::Deserializer<'de>>(from: D) -> Result<HashSet<String>, D::Error> {
+    Vec::<String>::deserialize(from).map(|sites| normalize_sites(&sites))
 }
 
 /// True when `url` is a trusted upstream uBlock Origin asset URL.
@@ -294,30 +288,25 @@ pub fn attach_resources_str(engine: &mut Engine, json: &str) -> Result<usize, St
     Ok(count)
 }
 
-/// Compile `(list_text, trusted)` entries into an [`Engine`] and optionally attach resources.
+/// Compile `(list_text, trusted)` entries into an [`Engine`] and optionally
+/// attach resources: it, and how many.
 ///
 /// # Errors
 /// Returns an error if `resources_json` cannot be parsed or loaded.
 pub fn build_engine(
     lists: &[(&str, bool)],
     resources_json: Option<&str>,
-) -> Result<(Engine, usize, usize, usize), String> {
+) -> Result<(Engine, usize), String> {
     let mut set = FilterSet::default();
-    let mut network_rules = 0usize;
-    let mut cosmetic_rules = 0usize;
     for &(text, trusted) in lists {
-        let opts = parse_options(trusted);
-        let (net, cos) = count_list_rules(text, trusted);
-        network_rules += net;
-        cosmetic_rules += cos;
-        set.add_filter_list(text.to_owned(), opts);
+        set.add_filter_list(text.to_owned(), parse_options(trusted));
     }
     let mut engine = Engine::new_with_filter_set(set);
     let resources = match resources_json {
         Some(json) => attach_resources_str(&mut engine, json)?,
         None => 0,
     };
-    Ok((engine, network_rules, cosmetic_rules, resources))
+    Ok((engine, resources))
 }
 
 #[cfg(test)]
@@ -350,9 +339,7 @@ mod tests {
 
     #[test]
     fn network_blocking_and_site_override() {
-        let (engine, net, _, _) =
-            build_engine(&[("||ads.example.com^$script\n", false)], None).expect("engine");
-        assert_eq!(net, 1);
+        let (engine, _) = build_engine(&[("||ads.example.com^$script\n", false)], None).expect("engine");
         let state = BlockerState {
             engine: Arc::new(engine),
             enabled: true,
@@ -377,8 +364,8 @@ mod tests {
         }])
         .to_string();
         let rule = "example.com##+js(trusted-probe)";
-        let (untrusted, _, _, _) = build_engine(&[(rule, false)], Some(&resources)).expect("untrusted");
-        let (trusted, _, _, _) = build_engine(&[(rule, true)], Some(&resources)).expect("trusted");
+        let (untrusted, _) = build_engine(&[(rule, false)], Some(&resources)).expect("untrusted");
+        let (trusted, _) = build_engine(&[(rule, true)], Some(&resources)).expect("trusted");
         assert!(untrusted.url_cosmetic_resources("https://example.com/").injected_script.is_empty());
         assert!(trusted.url_cosmetic_resources("https://example.com/").injected_script.contains("trustedProbe"));
     }
