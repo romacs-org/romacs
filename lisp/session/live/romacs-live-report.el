@@ -137,15 +137,23 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
   "Return the abbreviated commit of BUILD, or \"unknown\"."
   (if-let* ((commit (plist-get build :commit))) (romacs-live--short commit) "unknown"))
 
-(defun romacs-live--mode-line-mark (build entries map)
-  "Describe ENTRIES beyond BUILD for the mode line, with mouse MAP."
-  (let ((partial (cl-find 'partial entries :key (lambda (e) (plist-get e :state))))
-        (count (length entries)))
-    (propertize (format " Δ%d%s " count (if partial "!" ""))
-                'face (if partial 'romacs-live-partial 'romacs-live-patched)
-                'help-echo (format "Build %s + %d live files: %s\nmouse-1: the ledger"
-                                   (romacs-live--build-label build) count
-                                   (mapconcat (lambda (e) (plist-get e :path)) entries ", "))
+(defun romacs-live--unfinished-p (ledger)
+  "Whether LEDGER has a file loaded in part or owed a load."
+  (or (plist-get ledger :owed)
+      (cl-find 'partial (plist-get ledger :entries) :key (lambda (e) (plist-get e :state)))))
+
+(defun romacs-live--mode-line-mark (ledger map)
+  "Describe LEDGER for the mode line, with mouse MAP: how many files are not
+as the build alone would have them."
+  (let* ((unfinished (romacs-live--unfinished-p ledger))
+         (paths (mapcar (lambda (e) (plist-get e :path)) (plist-get ledger :entries)))
+         (owed (plist-get ledger :owed)))
+    (propertize (format " Δ%d%s " (length (cl-union paths owed :test #'equal)) (if unfinished "!" ""))
+                'face (if unfinished 'romacs-live-partial 'romacs-live-patched)
+                'help-echo (concat (format "Build %s + %d live files: %s" (romacs-live--build-label (plist-get ledger :build))
+                                           (length paths) (string-join paths ", "))
+                                   (and owed (format "\nStill to load again: %s" (string-join owed ", ")))
+                                   "\nmouse-1: the ledger")
                 'mouse-face 'mode-line-highlight 'local-map map)))
 
 (defun romacs-live--verb (row)
@@ -236,27 +244,35 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
           (propertize (format-time-string "%H:%M" (plist-get entry :time)) 'face 'romacs-live-dim)
           "\n"))
 
-(defun romacs-live--ledger-state (entries)
-  "What ENTRIES, the ledger's, say of the session, as (STATE TONE): how many
-there are of each state, each entry counted once."
-  (let ((states (cl-loop for state in '(loaded staged partial)
-                         for count = (cl-count state entries :key (lambda (e) (plist-get e :state)))
-                         when (> count 0) collect (format "%d %s" count state))))
-    (cond (entries (list (string-join states " · ")
-                         (if (cl-find 'partial entries :key (lambda (e) (plist-get e :state))) 'warning 'accent)))
+(defun romacs-live--insert-owed (path)
+  "Insert the line of PATH, a file the ledger owes a load."
+  (insert (romacs-live--state-cell "◐ owed" 'romacs-live-partial)
+          (propertize path 'face 'romacs-live-path)
+          (propertize "  a macro it uses changed: the next update loads it again" 'face 'romacs-live-dim) "\n"))
+
+(defun romacs-live--ledger-state (ledger)
+  "What LEDGER says of the session, as (STATE TONE): how many entries there
+are of each state, each counted once, and how many files are owed a load."
+  (let* ((entries (plist-get ledger :entries))
+         (states (cl-loop for state in '(loaded staged partial owed)
+                          for count = (if (eq state 'owed) (length (plist-get ledger :owed))
+                                        (cl-count state entries :key (lambda (e) (plist-get e :state))))
+                          when (> count 0) collect (format "%d %s" count state))))
+    (cond (ledger (list (string-join states " · ") (if (romacs-live--unfinished-p ledger) 'warning 'accent)))
           (romacs-live--retired (list "no files to replay" 'muted))
           (t (list "✓ as built" 'success)))))
 
 (defun romacs-live--insert-ledger ()
-  "Insert the ledger's card: the build, then a line a live file."
+  "Insert the ledger's card: the build, then a line a live or owed file."
   (pcase-let* ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build)))
                (entries (plist-get romacs-live-ledger :entries))
                (width (apply #'max 0 (mapcar (lambda (e) (length (plist-get e :path))) entries)))
-               (`(,state ,tone) (romacs-live--ledger-state entries)))
+               (`(,state ,tone) (romacs-live--ledger-state romacs-live-ledger)))
     (insert (romacs-ui-card
-             (if entries
+             (if romacs-live-ledger
                  (with-temp-buffer
                    (dolist (entry entries) (romacs-live--insert-entry entry width))
+                   (mapc #'romacs-live--insert-owed (plist-get romacs-live-ledger :owed))
                    (buffer-string))
                (substitute-command-keys "\\[romacs-live-update] loads a branch's or a worktree's Lisp into this session"))
              :head (romacs-ui-card-head "Session" :state state :state-tone tone

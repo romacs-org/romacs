@@ -74,12 +74,16 @@ from their store copy, where those files are not."
 
 (defun romacs-live--record (file session)
   "Survey FILE as a plan's record: with its `:action' in SESSION, `:diff',
-`:requires' and `:provides'."
-  (let ((forms (plist-get file :forms)))
-    (append (list :action (romacs-live--file-action file session)
-                  :diff (romacs-live-forms-diff (plist-get file :old-forms) forms)
-                  :requires (romacs-live-forms-requires forms) :provides (romacs-live-forms-provides forms))
-            file)))
+`:requires' (its text's, and those its last load made), `:provides' and
+`:users' (`romacs-live--users')."
+  (let* ((forms (plist-get file :forms))
+         (record (append (list :action (romacs-live--file-action file session)
+                               :diff (romacs-live-forms-diff (plist-get file :old-forms) forms)
+                               :requires (append (romacs-live-forms-requires forms)
+                                                 (romacs-live--history 'require (gethash (plist-get file :path) (plist-get session :loaded))))
+                               :provides (romacs-live-forms-provides forms))
+                         file)))
+    (append (list :users (romacs-live--users record session)) record)))
 
 (defun romacs-live--history (kind entry)
   "The features load-history ENTRY has under KIND, `require' or `provide'."
@@ -91,14 +95,22 @@ from their store copy, where those files are not."
        (romacs-live-forms-macro-change-p (plist-get record :diff))
        (plist-get record :provides)))
 
-(defun romacs-live--dependents (records session)
-  "Records for the files of SESSION that required a feature RECORDS change a
-macro or struct of, not among RECORDS: they load again after them."
-  (let ((features (cl-loop for record in records append (romacs-live--changed-macros record)))
+(defun romacs-live--users (record session)
+  "The paths of SESSION's files made with a macro or struct that loading
+RECORD's file changes: each owes a load after it."
+  (when-let* ((features (romacs-live--changed-macros record)))
+    (cl-loop for file in (plist-get session :reloadable)
+             when (cl-intersection features (plist-get file :requires) :test #'eq)
+             collect (plist-get file :path))))
+
+(defun romacs-live--dependents (records owed session)
+  "Records for the files of SESSION not among RECORDS that are users of one
+or OWED a load since an earlier update."
+  (let ((wanted (delete-dups (append (cl-loop for record in records append (plist-get record :users)) owed nil)))
         (paths (mapcar (lambda (record) (plist-get record :path)) records)))
     (cl-loop for file in (plist-get session :reloadable)
-             when (and (cl-intersection features (plist-get file :requires) :test #'eq)
-                       (not (member (plist-get file :path) paths)))
+             for path = (plist-get file :path)
+             when (and (member path wanted) (not (member path paths)))
              collect (append (list :action 'dependent) file))))
 
 (defun romacs-live--order (records)
@@ -119,16 +131,21 @@ macro or struct of, not among RECORDS: they load again after them."
 (defun romacs-live-plan (survey session)
   "The plan of SURVEY, its texts read (`romacs-live--parse'), for SESSION
 \(`romacs-live--session'): a plist `:label', `:dropped', `:records' in load
-order, `:refusals' and `:warnings'.  A record is the survey's file with its
-`:action' (`load', `stage', `revert', `unstage' or `deleted'), `:diff',
-`:requires' and `:provides', or a `dependent': the file `:exact', loaded
+order, `:owed' (what is still owed of the ledger's), `:refusals' and
+`:warnings'.  A record is the survey's file with its `:action' (`load',
+`stage', `revert', `unstage' or `deleted'), `:diff', `:requires',
+`:provides' and `:users', or a `dependent': the file `:exact', loaded
 before, which a changed macro makes load again."
   (let ((records (mapcar (lambda (file) (romacs-live--record file session)) (plist-get survey :files)))
+        ;; A file unloaded or deleted since can no longer pay.
+        (owed (cl-intersection (plist-get session :owed)
+                               (mapcar (lambda (file) (plist-get file :path)) (plist-get session :reloadable)) :test #'equal))
         (layouts (plist-get session :layouts)))
     (list :label (plist-get survey :label) :dropped (plist-get survey :dropped)
           ;; The dependents join the changed files in one order, so a
           ;; changed file that requires one loads after it.
-          :records (romacs-live--order (append records (romacs-live--dependents records session)))
+          :records (romacs-live--order (append records (romacs-live--dependents records owed session)))
+          :owed owed
           :refusals (append (plist-get survey :refusals)
                             (mapcan (lambda (record) (romacs-live--refusals record layouts)) records))
           :warnings (append (plist-get survey :warnings) (romacs-live--relocation-warnings records)))))

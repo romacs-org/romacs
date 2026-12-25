@@ -488,11 +488,14 @@ from the build's tree, once its copy's directory is gone."
        row)
       (_
        (let ((partial (and-let* ((entry (or fields (romacs-live--entry path)))) (romacs-live--partial entry loaded-p))))
+         ;; Owed before the load, paid after: a quit between leaves it said.
+         (romacs-live--set-owed (cl-union (plist-get romacs-live-ledger :owed) (plist-get record :users) :test #'equal))
          (unless (eq action 'dependent) (romacs-live--set-entry (if fields partial (list :path path))))
          (let ((result (romacs-live--reload record name loaded-p defaults roots)))
            (if (plist-get result :error)
                (when partial (romacs-live--set-entry partial))
              (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
+             (romacs-live--set-owed (remove path (plist-get romacs-live-ledger :owed)))
              (when fields (romacs-live--set-entry (append fields (list :state 'loaded)))))
            (append row result)))))))
 
@@ -546,6 +549,7 @@ their list, or t)."
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
 and UNBIND-GONE; the report (`romacs-live-apply')."
   (let ((rows nil) (failed nil))
+    (romacs-live--set-owed (plist-get plan :owed))
     (cl-loop for record in (plist-get plan :records)
              until failed
              do (if (memq (plist-get record :action) '(deleted unstage))
@@ -717,15 +721,13 @@ too.  The same supervised restart as
     (pop-to-buffer (current-buffer))))
 
 (defun romacs-live--refresh-mode-line ()
-  "Show the ledger's mark in the mode line while it has entries, its
-store directories marked used."
+  "Show the ledger's mark in the mode line while there is one, its store
+directories marked used."
   (romacs-live--keep-touching)
-  (let ((entries (plist-get romacs-live-ledger :entries)))
+  (let ((ledger romacs-live-ledger))
     (setq romacs-live-mode-line
-          (and entries
-               (romacs-live--mode-line-mark (plist-get romacs-live-ledger :build) entries
-                                            (make-mode-line-mouse-map 'mouse-1 #'romacs-live-ledger))))
-    (when (and entries (not (and (listp global-mode-string) (memq 'romacs-live-mode-line global-mode-string))))
+          (and ledger (romacs-live--mode-line-mark ledger (make-mode-line-mouse-map 'mouse-1 #'romacs-live-ledger))))
+    (when (and ledger (not (and (listp global-mode-string) (memq 'romacs-live-mode-line global-mode-string))))
       ;; A list headed by a string: one headed by a symbol is a conditional.
       (setq global-mode-string (append (cond ((null global-mode-string) (list ""))
                                              ((and (listp global-mode-string) (stringp (car global-mode-string)))

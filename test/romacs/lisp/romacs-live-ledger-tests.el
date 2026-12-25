@@ -8,9 +8,7 @@
 
 ;;; Code:
 
-(eval-and-compile
-  (add-to-list 'load-path (file-name-directory (or load-file-name buffer-file-name)))
-  (require 'romacs-live-tests))
+(require 'romacs-live-tests)
 
 (defun romacs-live-ledger-tests--lib (name value)
   "The text of library NAME, whose function NAME-f gives VALUE."
@@ -76,6 +74,76 @@
     (romacs-live-tests--edit fx "lisp/rll-lt.el" (romacs-live-tests--file "rll-lt" "(defvar rll-lt-v 2)"))
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-lt-v) 2))))
+
+;;;; What an update still owes
+
+(defmacro romacs-live-ledger-tests--with-user (fixture &rest body)
+  "Run BODY with FIXTURE's rll-a, a macro file, its user rll-b, which made
+its function with the macro as it loaded, and rll-c, all loaded."
+  (declare (indent 1))
+  `(romacs-live-tests--with ,fixture
+       `(("lisp/rll-a.el" . ,(romacs-live-ledger-tests--macro 1))
+         ("lisp/rll-b.el" . ,(romacs-live-tests--file "rll-b" "(require 'rll-a)" "(when (bound-and-true-p rll-b-fails) (error \"broken\"))"
+                                                      "(rll-a-define rll-b-f)"))
+         ("lisp/rll-c.el" . ,(romacs-live-ledger-tests--lib "rll-c" 1)))
+     (unwind-protect
+         (progn (dolist (library '(rll-b rll-c)) (require library))
+                ,@body)
+       (dolist (library '(rll-b rll-a rll-c)) (when (featurep library) (unload-feature library t))))))
+
+(defun romacs-live-ledger-tests--macro (value)
+  "The text of rll-a, whose macro defines a function giving VALUE."
+  (romacs-live-tests--file "rll-a" (format "(defmacro rll-a-define (name) `(defun ,name () %d))" value)))
+
+(defun romacs-live-ledger-tests--break (fixture)
+  "Give FIXTURE's rll-c a text that fails, which stops an update there."
+  (romacs-live-tests--edit fixture "lisp/rll-c.el" (romacs-live-tests--file "rll-c" "(error \"broken\")")))
+
+(ert-deftest romacs-live-ledger-a-stopped-update-owes-the-macros-users ()
+  (romacs-live-ledger-tests--with-user fx
+    (romacs-live-tests--edit fx "lisp/rll-a.el" (romacs-live-ledger-tests--macro 2))
+    (romacs-live-ledger-tests--break fx)
+    (should (equal (plist-get (romacs-live-tests--update fx) :failed) "lisp/rll-c.el"))
+    (should (equal (plist-get romacs-live-ledger :owed) '("lisp/rll-b.el")))
+    (with-temp-buffer
+      (romacs-live--insert-ledger)
+      (should (string-match-p "1 loaded · 1 partial · 1 owed" (buffer-string)))
+      (should (string-match-p "owed +lisp/rll-b\\.el" (buffer-string))))
+    (romacs-live-tests--edit fx "lisp/rll-c.el" (romacs-live-ledger-tests--lib "rll-c" 2))
+    (let ((report (romacs-live-tests--update fx)))
+      (should-not (plist-get report :failed))
+      (should (eq (romacs-live-ledger-tests--action report "lisp/rll-b.el") 'dependent)))
+    (should (= (funcall 'rll-b-f) 2))
+    (should-not (plist-get romacs-live-ledger :owed))
+    (should-not (plist-get (romacs-live-tests--update fx) :rows))))
+
+(ert-deftest romacs-live-ledger-the-build-alone-may-owe-a-load ()
+  ;; Back at the build but for the user: no live file, and still a mark.
+  (romacs-live-ledger-tests--with-user fx
+    (romacs-live-tests--edit fx "lisp/rll-a.el" (romacs-live-ledger-tests--macro 2))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rll-b-f) 2))
+    (romacs-live-tests--git (plist-get fx :src) "checkout" "--" "lisp")
+    (defvar rll-b-fails)
+    (let ((rll-b-fails t))
+      (should (equal (plist-get (romacs-live-tests--update fx) :failed) "lisp/rll-b.el")))
+    (should-not (plist-get romacs-live-ledger :entries))
+    (should (string-match-p "Δ1!" romacs-live-mode-line))
+    (romacs-live-tests--update fx)
+    (should (= (funcall 'rll-b-f) 1))
+    (should-not romacs-live-ledger)
+    (should-not romacs-live-mode-line)))
+
+(ert-deftest romacs-live-ledger-an-unloaded-file-owes-nothing ()
+  (romacs-live-ledger-tests--with-user fx
+    (romacs-live-tests--edit fx "lisp/rll-a.el" (romacs-live-ledger-tests--macro 2))
+    (romacs-live-ledger-tests--break fx)
+    (romacs-live-tests--update fx)
+    (unload-feature 'rll-b t)
+    (romacs-live-tests--git (plist-get fx :src) "checkout" "--" "lisp")
+    (romacs-live-tests--update fx)
+    (should-not romacs-live-ledger)
+    (should-not (fboundp 'rll-b-f))))
 
 (provide 'romacs-live-ledger-tests)
 ;;; romacs-live-ledger-tests.el ends here

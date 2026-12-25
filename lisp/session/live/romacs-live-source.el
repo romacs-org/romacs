@@ -27,8 +27,9 @@
 content store), `:base' and `:new' (git blobs: what the session had, what
 it has), `:source', `:time' and `:state' (`loaded', `staged' or
 `partial').  A partial one, which did not load whole, has `:applied': the
-store copy the session loaded before it, or nil for the build's own.  Nil
-when no files are staged or kept for replay.")
+store copy the session loaded before it, or nil for the build's own.
+`:owed' has the paths of the files that a changed macro or struct makes load
+again and that have not since.  Nil with neither entries nor owed files.")
 
 (defvar romacs-live--retired nil
   "Deleted live paths and their load-history filenames, for re-addition.
@@ -90,6 +91,16 @@ it cannot be told, as on Linux once it was replaced."
 for a `require'; nil when that is the build's own copy."
   (plist-get entry (if (eq (plist-get entry :state) 'partial) :applied :file)))
 
+(defun romacs-live--set-ledger (entries owed)
+  "Make the ledger ENTRIES and the paths OWED, on the build it has."
+  (setq romacs-live-ledger
+        (and (or entries owed)
+             (list :build (or (plist-get romacs-live-ledger :build) (romacs-live-build)) :entries entries :owed owed))))
+
+(defun romacs-live--set-owed (owed)
+  "Make OWED the paths the ledger has as still to load again."
+  (romacs-live--set-ledger (plist-get romacs-live-ledger :entries) owed))
+
 (defun romacs-live--set-entry (entry)
   "Put ENTRY in the ledger in place of PATH's, or drop PATH's when ENTRY
 has only `:path', with its directory first on `load-path' in place of the
@@ -103,10 +114,8 @@ old one's."
       (setq load-path (delete dir load-path)))
     (when-let* ((dir (plist-get entry :dir)))
       (setq load-path (cons dir (delete dir load-path))))
-    (setq romacs-live-ledger
-          (list :build (or (plist-get romacs-live-ledger :build) (romacs-live-build))
-                :entries (if (plist-get entry :file) (append others (list entry)) others)))
-    (unless (plist-get romacs-live-ledger :entries) (setq romacs-live-ledger nil))))
+    (romacs-live--set-ledger (if (plist-get entry :file) (append others (list entry)) others)
+                             (plist-get romacs-live-ledger :owed))))
 
 (defun romacs-live--loaded (roots)
   "A table of the files the session loaded, each path (lisp/... or
@@ -453,11 +462,11 @@ define, an alist by struct."
 
 (defun romacs-live--session (files)
   "What `romacs-live-plan' reads of this session for FILES, a survey's.
-A plist: `:live' and `:retired', the paths of the ledger's files and of the
-deleted ones; `:loaded', the table of `romacs-live--histories';
-`:reloadable', by path, a plist for each file that can load again: `:path',
-`:exact' (the name it was loaded by), `:requires' and `:provides'; and
-`:layouts' (`romacs-live--layouts')."
+A plist: `:live', `:owed' and `:retired', the paths of the ledger's files,
+of those it owes a load and of the deleted ones; `:loaded', the table of
+`romacs-live--histories'; `:reloadable', by path, a plist for each file that
+can load again: `:path', `:exact' (the name it was loaded by), `:requires'
+and `:provides'; and `:layouts' (`romacs-live--layouts')."
   (let* ((loaded (romacs-live--histories))
          (retired (mapcar #'car romacs-live--retired))
          (reloadable (cl-loop for path in (sort (hash-table-keys loaded) #'string<)
@@ -467,7 +476,7 @@ deleted ones; `:loaded', the table of `romacs-live--histories';
                                             :requires (romacs-live--history 'require entry)
                                             :provides (romacs-live--history 'provide entry)))))
     (list :live (mapcar (lambda (e) (plist-get e :path)) (plist-get romacs-live-ledger :entries))
-          :retired retired :loaded loaded :reloadable reloadable :layouts (romacs-live--layouts files))))
+          :owed (plist-get romacs-live-ledger :owed) :retired retired :loaded loaded :reloadable reloadable :layouts (romacs-live--layouts files))))
 
 (defun romacs-live--read-dependent (record)
   "Dependent RECORD with its file's forms, old and new, if it still reads."
