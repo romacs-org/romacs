@@ -146,8 +146,11 @@ impl Leaf<'_> {
 fn headline_first_content(text: &romacs_store::Text, spec: &HeadlineSpec<'_>) -> R<(Option<usize>, usize)> {
     let (cb, blanks) = first_non_blank_in(spec.peek, spec.after_line, spec.subtree_end);
     if cb.is_none() && spec.after_line + spec.peek.len() < spec.subtree_end {
-        let full = read_byte_slice(text, spec.after_line..spec.next_heading_beg.min(spec.subtree_end), None)?;
-        return Ok(first_non_blank_in(&full, spec.after_line, spec.subtree_end));
+        let next = spec.next_heading_beg.min(spec.subtree_end);
+        let full = read_byte_slice(text, spec.after_line..next, None)?;
+        let (cb, blanks) = first_non_blank_in(&full, spec.after_line, spec.subtree_end);
+        // With nothing else before it, the first heading below opens the contents.
+        return Ok((cb.or((next < spec.subtree_end).then_some(next)), blanks));
     }
     Ok((cb, blanks))
 }
