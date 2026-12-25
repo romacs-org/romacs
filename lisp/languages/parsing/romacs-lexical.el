@@ -188,19 +188,21 @@ own; its newline starts the next line afresh."
         ((eq state 'removed-sign) 'removed)
         (t state)))
 
-(define-scanner romacs-lexical--lisp-scanner (romacs-scanner-marking #'romacs-lexical--lisp) 'code
-  "The `lisp' family's lexer.")
-(define-scanner romacs-lexical--hash-scanner (romacs-scanner-marking #'romacs-lexical--hash) 'code
-  "The `hash' family's lexer.")
-(define-scanner romacs-lexical--slash-scanner (romacs-scanner-marking #'romacs-lexical--slash) 'code
-  "The `slash' family's lexer.")
-(define-scanner romacs-lexical--diff-scanner (romacs-scanner-marking #'romacs-lexical--diff) 'bol
-  "The `diff' family's lexer.")
-
 (defconst romacs-lexical--families
-  `((lisp . ,romacs-lexical--lisp-scanner) (hash . ,romacs-lexical--hash-scanner)
-    (slash . ,romacs-lexical--slash-scanner) (diff . ,romacs-lexical--diff-scanner))
-  "Each family's scanner.")
+  '((lisp romacs-lexical--lisp . code) (hash romacs-lexical--hash . code)
+    (slash romacs-lexical--slash . code) (diff romacs-lexical--diff . bol))
+  "Each family's step function and first state.")
+
+(defvar romacs-lexical--scanners nil
+  "The scanners of the families lexed so far, an alist by family.")
+
+(defun romacs-lexical--scanner (family)
+  "FAMILY's scanner, tabulated at its first use: a table costs millions
+of instructions, and a session may colour no code of the family."
+  (or (alist-get family romacs-lexical--scanners)
+      (pcase-let ((`(,step . ,initial) (alist-get family romacs-lexical--families)))
+        (setf (alist-get family romacs-lexical--scanners)
+              (romacs-scanner-make (romacs-scanner-marking step) initial)))))
 
 (defun romacs-lexical--class (state)
   "The lexical class of text in STATE, or nil for plain code."
@@ -273,7 +275,7 @@ Exclude END itself: streamed text can arrive before its final newline."
 code; DEFINING says whether a definition's arguments are still to come.
 Return (SPANS LINE . DEFINING): the spans in order, and with KEEP the
 last line start it may be lexed again from, or nil, and DEFINING there."
-  (let ((runs (romacs-scanner-runs (alist-get family romacs-lexical--families) beg end))
+  (let ((runs (romacs-scanner-runs (romacs-lexical--scanner family) beg end))
         (before nil) (spans nil) (line nil) (line-defining nil))
     ;; What comes before the first mark is in the first state.
     (when (and keep (or (null runs) (< beg (caar runs))))
