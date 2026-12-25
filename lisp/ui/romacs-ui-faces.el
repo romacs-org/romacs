@@ -126,14 +126,21 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 violet and magenta, none near an error's red, a warning's amber or a
 success's green.")
 
-(defun romacs-ui-surface-face (look)
-  "The surface face of LOOK: a tone of `romacs-ui-surface-tones', a face of
-`romacs-ui-who-faces', or nil for the plain one."
-  (if look (intern (format "romacs-ui-surface-%s" (string-remove-prefix "romacs-ui-" (symbol-name look))))
-    'romacs-ui-surface))
-
 (defconst romacs-ui-surface-tones '(accent info success warning error muted note)
   "The tones a surface comes in.")
+
+(defconst romacs-ui-looks
+  (mapcar (lambda (look)
+            (let ((name (string-remove-prefix "romacs-ui-" (symbol-name look))))
+              (cons look (cons (intern (concat "romacs-ui-" name)) (intern (concat "romacs-ui-surface-" name))))))
+          (append romacs-ui-surface-tones romacs-ui-who-faces nil))
+  "What a card can look like, each (LOOK INK . SURFACE): a tone of
+`romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', the face of
+text in it and that of the surface.")
+
+(defun romacs-ui-surface-face (look)
+  "The surface face of LOOK, of `romacs-ui-looks', or nil for the plain one."
+  (if look (cddr (assq look romacs-ui-looks)) 'romacs-ui-surface))
 
 (dolist (look (append romacs-ui-surface-tones romacs-ui-who-faces nil))
   (custom-declare-face (romacs-ui-surface-face look) '((t :inherit romacs-ui-surface))

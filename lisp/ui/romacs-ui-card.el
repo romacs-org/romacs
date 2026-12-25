@@ -43,17 +43,15 @@ half a blank line, so two cards one blank line apart do not touch.")
 (defun romacs-ui-on-block (text block)
   "TEXT on BLOCK, the very `romacs-block' value of the box it joins.
 The boxes TEXT has already are drawn on it."
-  (let ((text (copy-sequence text)) (at 0))
-    (while (< at (length text))
+  (let* ((end (length text))
+         (at (text-property-not-all 0 end 'romacs-block nil text))
+         (on (propertize text 'romacs-block block)))
+    (while at
       (let ((inner (get-text-property at 'romacs-block text))
-            (next (next-single-property-change at 'romacs-block text (length text))))
-        (put-text-property at next 'romacs-block
-                           (cond ((null inner) block)
-                                 ((eq (car inner) 'romacs-block) (list block inner))
-                                 (t (cons block inner)))
-                           text)
-        (setq at next)))
-    text))
+            (next (next-single-property-change at 'romacs-block text end)))
+        (put-text-property at next 'romacs-block (if (eq (car inner) 'romacs-block) (list block inner) (cons block inner)) on)
+        (setq at (text-property-not-all next end 'romacs-block nil text))))
+    on))
 
 (defun romacs-ui-block (text &rest look)
   "TEXT on one box of its own drawn behind it: LOOK is `romacs-block's plist,
@@ -76,9 +74,7 @@ surface of ON, the look of the card it is on: an edge and no fill."
 
 (defun romacs-ui-card--ink (look)
   "The text face of LOOK, a tone or a hue face; nil for none."
-  (cond ((null look) nil)
-        ((memq look romacs-ui-surface-tones) (intern (format "romacs-ui-%s" look)))
-        (t look)))
+  (or (cadr (assq look romacs-ui-looks)) look))
 
 (defun romacs-ui-card--meta (meta)
   "META, muted, at a card's right edge."
