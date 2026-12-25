@@ -354,7 +354,7 @@
   (funcall pred))
 
 (defvar romacs-mail-tests--capabilities
-  ["client" "search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
+  ["client" "seen" "search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
   "What the fake daemon's hello says it serves.")
 
 (defmacro romacs-mail-tests--with-daemon (handler &rest body)
@@ -438,6 +438,9 @@ These are m1@example.org...
 Thread 3 numbered anew, 30, keeps its name;
 the one that took its number has its own.")
 
+(defconst romacs-mail-tests--names-column (format "json_array(%s)" romacs-mail-tests--name-column)
+  "The SQL column that names every message of a fixture's thread.")
+
 (defconst romacs-mail-tests--thread-of
   (format "select id from threads where %s = ?" romacs-mail-tests--name-column)
   "The SQL by which a fake search finds the thread of a mail's name.")
@@ -463,10 +466,10 @@ the one that took its number has its own.")
      (let ((q (gethash "query" params)))
        (if (equal q "tag:inbox")
            (romacs-agent-rpc-result
-            id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of
+            id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
                                         "where" "tags like ?" "args" ["%inbox%"]))
          (romacs-agent-rpc-result
-          id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of
+          id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
                                       "where" :null "args" [])))))
     ("tag" (romacs-agent-rpc-result id (romacs-agent-rpc-object "messages" 1)))
     (_ (romacs-agent-rpc-result id (romacs-agent-rpc-object)))))
@@ -537,13 +540,13 @@ the one that took its number has its own.")
           (should (= (plist-get (romacs-list-row) :id) 1))
           (should (string-match-p "Alpha Subject" (buffer-string)))
           (should (string-match-p "(2)" (buffer-string)))
-          ;; Archive key sends `-inbox -unread +archived' on the thread, by name.
+          ;; Archive key sends `-inbox -unread +archived' on the row's messages, by name.
           (call-interactively #'romacs-mail-archive)
           (should (romacs-mail-tests--wait
                    (lambda ()
                      (cl-some (lambda (r)
                                 (and (equal (car r) "tag")
-                                     (equal (gethash "change" (cadr r)) "thread:\"<m1@example.org>\"")
+                                     (equal (gethash "change" (cadr r)) "id:\"<m1@example.org>\"")
                                      (equal (gethash "add" (cadr r)) ["archived"])
                                      (equal (gethash "remove" (cadr r)) ["inbox" "unread"])))
                               fake-requests))))
@@ -1017,7 +1020,7 @@ the one that took its number has its own.")
 (ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
   (dolist (how '(unconfirmed closed old-daemon))
     (let ((romacs-mail-tests--capabilities
-           (if (eq how 'old-daemon) ["client" "send" "configure"] romacs-mail-tests--capabilities)))
+           (if (eq how 'old-daemon) ["client" "seen" "send" "configure"] romacs-mail-tests--capabilities)))
       (romacs-mail-tests--with-daemon
           (lambda (method params id)
             (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
@@ -1109,7 +1112,7 @@ the one that took its number has its own.")
         (should (= (length romacs-mail-tree--visible) 0))
         (should-not (romacs-mail-tree--all))
         (romacs-mail-tree-filter nil)
-        (should (equal (romacs-mail-tree--all) (romacs-mail-term 'thread (romacs-mail-tree--thread))))
+        (should (equal (romacs-mail-tree--all) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-tree--rows))))
         (romacs-mail-tree-filter "nowhere")
         (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
         (should (string-match-p "0 matches\\|no match" (downcase (romacs-mail-tests--filter-status "m1@example.org"))))))))
@@ -1168,7 +1171,7 @@ the one that took its number has its own.")
              (push (list (gethash "query" params) (gethash "replace" params)) search-calls)
              (romacs-agent-rpc-result
               id (romacs-agent-rpc-object
-                  "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 42)))
+                  "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 42)))
             (_ (romacs-mail-tests--default-handler method params id))))
       (save-window-excursion
         (romacs-mail-search "from:alice")
@@ -1547,7 +1550,7 @@ the one that took its number has its own.")
   (let* ((db (sqlite-open)) (start 1798000000.0) (now start) (made nil)
          (clock (symbol-function 'float-time))
          (format-row (symbol-function 'romacs-mail-search--format-row))
-         (reply (romacs-agent-rpc-object "from" "threads" "mail" "name" "where" "" "args" [] "terms" []))
+         (reply (romacs-agent-rpc-object "from" "threads" "mail" "name" "mails" "json_array(name)" "where" "" "args" [] "terms" []))
          (dates (lambda () (mapcar (lambda (row) (substring-no-properties (aref (plist-get row :cells) 2)))
                                    (romacs-list-shown-rows)))))
     (unwind-protect
@@ -1698,13 +1701,13 @@ last reply; a selected row lights the rails and branches up to its root."
                (romacs-list-rows--printed (romacs-list-rows--spec romacs-mail-tree--columns 120))
                (line (romacs-list-rows--line res))
                (anchor-pos (seq-find (lambda (i) (equal (get-text-property i 'display line)
-                                                        `(space :align-to ,romacs-mail-tree--graph-col)))
+                                                        `(space :align-to (,(* 11 romacs-mail-tree--graph-col)))))
                                      (number-sequence 0 (1- (length line)))))
                (before-anchor (substring line 0 anchor-pos)))
           (should (eq seen-buf (current-buffer)))
           (should (and (integerp seen-x-limit) (>= seen-x-limit 10000)))
           (should (string-suffix-p "…" auth))
-          (should (<= (+ (romacs-mail-tree--pixel-width before-anchor (current-buffer)) 11)
+          (should (<= (+ (romacs-mail-find-pixel-width before-anchor) 11)
                       (* romacs-mail-tree--graph-col 11)))
           (should (memq 'romacs-mail-match (ensure-list (get-text-property 0 'face auth)))))))
     ;; S6: when a cramped split suppresses the graph (step nil), unread context
@@ -2217,7 +2220,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
             (should (string-match-p "/ side" (romacs-mail-tree--header-line)))
             (romacs-mail-tree--set-filter nil)
             (should (= (length romacs-mail-tree--visible) 4))
-            ;; Tags at point go to the message, `*' to the thread.
+            ;; Tags at point go to the message, `*' to all of the thread's.
             (romacs-mail-tree--goto "m3@example.org")
             (romacs-mail-point-seen)
             (romacs-mail-toggle-flag)
@@ -2229,7 +2232,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
                                                       (equal (gethash "add" (cadr r)) ["flagged"])))
                                      fake-requests)
                             (cl-some (lambda (r) (and (equal (car r) "tag")
-                                                      (equal (gethash "change" (cadr r)) "thread:\"<m1@example.org>\"")
+                                                      (equal (gethash "change" (cadr r)) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-tree--rows)))
                                                       (equal (gethash "add" (cadr r)) ["seen-all"])))
                                      fake-requests)))))
             ;; A killed viewer comes back on the next RET; a leaf has nothing to fold.
@@ -2300,12 +2303,12 @@ change, and a message buffer acts on its stepped message before its body comes."
         (delete-other-windows)
         (let ((tree (romacs-mail-show "m1@example.org")))
           (should (romacs-mail-tests--wait (lambda () (equal (romacs-mail-tree--id-at-point) "m4@example.org"))))
-          ;; C1: unfiltered, the thread; filtered, its matches only, not context rows.
-          (should (equal (romacs-mail--all-shown (romacs-mail-tree--target)) "thread:\"<m1@example.org>\""))
+          ;; C1: unfiltered, its messages; filtered, its matches only, not context rows.
+          (should (equal (romacs-mail--all-shown (romacs-mail-tree--target)) (romacs-mail-names-terms (mapcar #'romacs-mail-name rows))))
           (romacs-mail-tree--set-filter "deeper")
           (should (romacs-mail-tests--wait #'romacs-mail-tree--filter-ready-p))
           (should (equal (romacs-mail--all-shown (romacs-mail-tree--target))
-                         "(thread:\"<m1@example.org>\") and (id:\"<m4@example.org>\")"))
+                         "id:\"<m4@example.org>\""))
           ;; C6: a refetch where the match lost its tag reclassifies it.
           (romacs-mail-tree--set-filter "tag:project")
           (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m3@example.org")))
@@ -2376,13 +2379,13 @@ restore on \\[keyboard-quit]."
                  "(tag:emacs-devel) and (vibe)"))
   (should (equal (romacs-mail-find-combine-query "*" "vibe") "vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("search" (romacs-agent-rpc-result
                        id (apply #'romacs-agent-rpc-object
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" :null "args" [] "terms" []
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "terms" []
                                  (and (gethash "limit" params) (list "total" 3)))))
             (_ (romacs-mail-tests--default-handler method params id))))
       (romacs-mail-connect)
@@ -2401,7 +2404,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-tests--wait
                    (lambda () (equal romacs-mail-search--query "(tag:emacs-devel) and (vibe)"))))
           (should (romacs-mail-search-filtered-p))
-          (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) "(tag:emacs-devel) and (vibe)"))
+          (should (equal (romacs-mail--all-shown (romacs-mail-search--target)) '("(tag:emacs-devel) and (vibe)" . "1.0000000000000001")))
           (let ((hdr (substring-no-properties (romacs-mail-search--header-line))))
             (should (string-match-p "tag:emacs-devel  / vibe" hdr))
             (should (string-match-p "L clear filter" hdr)))
@@ -2454,7 +2457,7 @@ keep filters and `L clear filter', `romacs-list-rows-filter' delegates to mail
 filters, and a delayed tree refresh does not resurrect cleared match dimming."
   (let* ((rows (romacs-mail-tests--tree-rows))
          (hold nil) (held-replies nil)
-         (romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "tree"])
+         (romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "tree"])
          (set-slot nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
@@ -2468,7 +2471,7 @@ filters, and a delayed tree refresh does not resurrect cleared match dimming."
                                          (t 1)))
                  (let ((reply (romacs-agent-rpc-result
                                id (romacs-agent-rpc-object
-                                   "from" "slot_threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "search = ?"
+                                   "from" "slot_threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "search = ?"
                                    "args" [4] "search" 4 "terms" []))))
                    (if hold (progn (push reply held-replies) nil) reply)))))
             ("tree"
@@ -2612,7 +2615,7 @@ refresh, and legacy row-view clearing."
                     (let ((noninteractive nil))
                       (substring-no-properties
                        (format-mode-line header-line-format nil (get-buffer-window (current-buffer)) (current-buffer))))))
-         (romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "tree" "filter"]))
+         (romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "tree" "filter"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -2624,7 +2627,7 @@ refresh, and legacy row-view clearing."
                 (t
                  (let ((reply (romacs-agent-rpc-result
                                id (romacs-agent-rpc-object
-                                   "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of
+                                   "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of
                                    "where" (cond ((string-match-p "temp" q) "id = 2")
                                                  ((string-match-p "tag:patch" q) "id = 3")
                                                  (t "id = 1"))
@@ -2871,13 +2874,13 @@ refresh, and legacy row-view clearing."
 
 (ert-deftest romacs-mail-search-live-hits-and-keep ()
   "A query typed shows its newest threads; rows show why they matched; RET keeps all."
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("search" (romacs-agent-rpc-result
                        id (apply #'romacs-agent-rpc-object
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" ["alpha"]
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" ["alpha"]
                                  (and (gethash "limit" params) (list "total" 900)))))
             ("hits" (romacs-agent-rpc-result
                      id (romacs-agent-rpc-object
@@ -2958,7 +2961,7 @@ refresh, and legacy row-view clearing."
   "A tree opened from a search dims what it does not match; a filter's
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
-        (romacs-mail-tests--capabilities ["client" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
+        (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -3048,13 +3051,13 @@ words go to the daemon and its lines replace the snippets."
 (ert-deftest romacs-mail-search-same-rows-again-keep-the-row-at-point ()
   "A live list whole at its limit is kept on RET as it is; the same
 search again, as for changed mail, keeps the row at point."
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
             ("search" (romacs-agent-rpc-result
                        id (apply #'romacs-agent-rpc-object
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" []
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" :null "args" [] "search" 4 "terms" []
                                  (and (gethash "limit" params) (list "total" 3)))))
             (_ (romacs-mail-tests--default-handler method params id))))
       (romacs-mail-connect)
@@ -3186,7 +3189,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-open-toggle-row-and-cleanup ()
   (let* ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
+          ["client" "seen" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
          (romacs-mail-html-display 'on-demand)
          (romacs-mail-html-window 'same)
          (opened-urls nil)
@@ -3297,7 +3300,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-cleans-up-custom-daemon-files ()
   "Release custom daemon files on reload, kill and rejected replies."
-  (let ((romacs-mail-tests--capabilities ["client" "html" "configure"])
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "html" "configure"])
         (romacs-mail-html-window 'same)
         (msg (romacs-agent-rpc-object "id" 30 "subject" "Custom" "has_html" t))
         files browser)
@@ -3470,7 +3473,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-auto-open-policy-and-refresh ()
   (let* ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
+          ["client" "seen" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
          (opened 0)
          (cef-available t))
     (romacs-mail-tests--with-daemon
@@ -3682,7 +3685,7 @@ multi-message threads and explicit tree commands still open tree view."
                (if (equal q "beta")
                    (romacs-agent-rpc-result
                     id (romacs-agent-rpc-object
-                        "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "id = ?" "args" [2] "terms" ["beta"]))
+                        "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "id = ?" "args" [2] "terms" ["beta"]))
                  (romacs-mail-tests--default-handler method params id))))
             ("show"
              (romacs-agent-rpc-result

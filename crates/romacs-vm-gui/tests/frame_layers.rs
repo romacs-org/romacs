@@ -329,3 +329,24 @@ fn no_page_shows_under_an_open_input() {
         assert!(heights[0] < heights[1], "{heights:?}");
     });
 }
+
+/// A card on top of an input covers the page as the input does: a chat's
+/// last words end above both. It is as wide as the input to the pixel, in
+/// a window whose width is no whole number of columns too.
+#[test]
+fn a_card_on_top_of_an_input_covers_the_page_too() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source("(progn (split-window W (+ 7 (/ (window-pixel-width W) 2)) 'right t)
+            (with-current-buffer (get-buffer-create \" *card*\") (insert \"one\\ntwo\\n\")))").unwrap();
+        let mut covered = |lines: u32| {
+            printed(vm, &format!("(progn (with-current-buffer (romacs-input-session-buffer S) (setq romacs-input-above-lines {lines})) (romacs-input-open S W) (romacs-input-fit S t) (romacs-input--covered S))")).parse::<i64>().unwrap()
+        };
+        let (bare, carded) = (covered(0), covered(2));
+        let card = printed(vm, "(romacs-input-above-height 2 R)").parse::<i64>().unwrap();
+        assert_eq!(carded - bare, card);
+        assert_eq!(printed(vm, "(let ((card (romacs-input-show-above S (get-buffer \" *card*\") 2)) (input (romacs-input-session-frame S)))
+            (list (- (frame-pixel-width card) (frame-pixel-width input)) (> (mod (frame-pixel-width input) (frame-char-width R)) 0)))"),
+            "(0 t)");
+    });
+}

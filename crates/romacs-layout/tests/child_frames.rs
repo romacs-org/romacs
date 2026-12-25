@@ -1,8 +1,8 @@
 //! Child frames from a real VM: each lays out as a frame of its own,
 //! placed over the root frame with its border and background, and the root
 //! frame's glyphs are the same with or without them.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{DisplayFrameId, FrameGlyph, Px};
 use romacs_vm::Vm;
 

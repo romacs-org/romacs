@@ -2,8 +2,8 @@
 //! height, each character as many cells wide as the width rule it is given
 //! says, the continuation glyph taking the last column of a window without
 //! fringes, and lines laid out under another rule laid out again.
-pub mod support;
 
+use crate::support;
 use romacs_layout_input::Columns;
 
 /// CJK characters WIDE columns, the rest one, under rule KEY.

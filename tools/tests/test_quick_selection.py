@@ -103,6 +103,20 @@ class BootstrapReaders(unittest.TestCase):
         self.assertFalse({'lisp/editing/simple.el', 'test/romacs/lisp/line-move-tests.el'} & impact.BOOTSTRAP_READERS.keys())
 
 
+class FoldedMains(unittest.TestCase):
+    def test_a_folded_targets_main_runs_the_whole_target(self):
+        for package, targets in test_modules.FOLDED.items():
+            for target in targets:
+                with self.subTest(package=package, target=target):
+                    self.assertEqual(quick_runs(f'crates/{package}/tests/{target}/main.rs'),
+                                     {package: (['--test', target], f'binary_id(={package}::{target})')})
+
+    def test_a_module_changed_beside_its_main_does_not_narrow_the_target(self):
+        tests = 'crates/romacs-vm/tests/'
+        self.assertEqual(quick_runs(tests + 'counting/main.rs', tests + 'insert_alloc.rs'),
+                         {'romacs-vm': (['--test', 'counting'], 'binary_id(=romacs-vm::counting)')})
+
+
 class LispOfOtherSources(unittest.TestCase):
     def test_each_source_adds_its_suites_and_keeps_its_rust_tests(self):
         for source, suites in impact.SOURCE_ERT.items():

@@ -22,7 +22,7 @@ fn paths(dir: &Path) -> ServerPaths {
     }
 }
 
-fn serve(dir: &Path) -> ServerHandle {
+pub(super) fn serve(dir: &Path) -> ServerHandle {
     let paths = paths(dir);
     let cur = dir.join("Inbox/cur");
     std::fs::create_dir_all(&cur).unwrap();
@@ -41,13 +41,13 @@ fn serve(dir: &Path) -> ServerHandle {
     start_server(paths).unwrap().unwrap()
 }
 
-fn line(socket: &mut BufReader<UnixStream>) -> String {
+pub(super) fn line(socket: &mut BufReader<UnixStream>) -> String {
     let mut frame = String::new();
     assert_ne!(socket.read_line(&mut frame).unwrap(), 0);
     frame
 }
 
-fn connect(handle: &ServerHandle) -> BufReader<UnixStream> {
+pub(super) fn connect(handle: &ServerHandle) -> BufReader<UnixStream> {
     let paths = &handle.shared.paths;
     let stream = UnixStream::connect(&paths.socket_path).unwrap();
     stream
@@ -62,7 +62,7 @@ fn connect(handle: &ServerHandle) -> BufReader<UnixStream> {
     socket
 }
 
-fn call(socket: &mut BufReader<UnixStream>, request: &Value) -> String {
+pub(super) fn call(socket: &mut BufReader<UnixStream>, request: &Value) -> String {
     writeln!(socket.get_mut(), "{request}").unwrap();
     line(socket)
 }

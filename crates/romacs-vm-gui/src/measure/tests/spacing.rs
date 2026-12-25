@@ -71,6 +71,97 @@ fn a_row_grows_by_its_spacing_and_its_cursor_does_not() {
     assert_eq!(heights(&h.paint())[..3], [2 * text; 3]);
 }
 
+/// What Lisp is told of a zoomed buffer's font is what is painted, in the
+/// buffer alone that is zoomed: text sized by it, as a table fitted to
+/// `window-max-chars-per-line`, had the columns of the text unzoomed.
+#[test]
+fn a_zoomed_buffer_says_the_font_it_is_painted_in() {
+    let mut h = windowed();
+    h.eval(r#"(progn (erase-buffer) (insert "mmmmmmmmmmm\nm") (goto-char 11) (set-window-start nil 1))"#);
+    let frame_font = h.eval("(frame-parameter nil 'font)");
+    let mut columns = Vec::new();
+    for zoom in ["1.0", "1.44", "2.0", "0.7"] {
+        h.eval(&format!("(setq-local line-spacing 0.3 face-remapping-alist '((default (:height {zoom}) default)))"));
+        let paint = h.paint();
+        let (x, _, _, height) = paint.cursor.unwrap();
+        let (width, height) = (px::truncate(x / 10.0), px::truncate(height));
+        for (told, painted) in [
+            ("(list (default-font-width) (window-font-width))", format!("({width} {width})")),
+            ("(list (default-font-height) (window-default-font-height) (window-font-height))", format!("({height} {height} {height})")),
+        ] { assert_eq!(h.eval(told), painted, "{zoom}: {told}"); }
+        columns.push(h.eval("(window-max-chars-per-line)").parse::<i64>().unwrap());
+        assert_eq!(h.eval("(with-temp-buffer (face-font 'default))"), frame_font, "{zoom}");
+        assert_eq!(h.eval("(frame-parameter nil 'font)"), frame_font, "{zoom}");
+    }
+    assert!(columns[0] > columns[1] && columns[1] > columns[2] && columns[3] > columns[0], "{columns:?}");
+}
+
+/// A display of more than one frame.
+struct Frames;
+impl romacs_vm::HostInput for Frames {
+    fn top_level_frames(&mut self) -> bool { true }
+    fn input_pending(&mut self) -> bool { false }
+    fn redisplay(&mut self, _: romacs_vm::HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<romacs_vm::HostEvent, String> { Err("no keys".into()) }
+}
+
+/// The font of a face in a frame named is that frame's, not the selected one's.
+#[test]
+fn a_face_s_font_is_the_frame_s_asked_about() {
+    let mut h = windowed();
+    h.vm.set_host_input(Some(Box::new(Frames)));
+    h.eval("(progn (setq other (romacs--create-frame nil)) (set-face-attribute 'default other :height 220))");
+    let there = h.eval("(face-font 'default other)");
+    assert_ne!(there, h.eval("(face-font 'default)"));
+    assert_eq!(there, h.eval("(with-selected-frame other (face-font 'default))"));
+}
+
+/// Line numbers take pixels, not columns of a zoomed text: the columns told
+/// are those painted beside them, and a search keeps the window where it
+/// was while its match is in one of them.
+#[test]
+fn a_zoomed_line_has_the_columns_beside_its_number() {
+    let mut h = windowed();
+    h.eval("(progn (require 'isearch) (erase-buffer) (insert (make-string 60 ?m)) (goto-char 1)
+        (setq truncate-lines t display-line-numbers t isearch-start-hscroll 0 isearch-other-end nil
+              isearch-lazy-highlight nil isearch-message-function #'ignore))");
+    for zoom in ["1.44", "2.0"] {
+        h.eval(&format!("(progn (setq-local face-remapping-alist '((default (:height {zoom}) default))) (goto-char 1) (set-window-hscroll nil 0))"));
+        let paint = h.paint();
+        let (left, _, width, _) = paint.cursor.unwrap();
+        // The last column is the truncation mark's.
+        let columns = px::truncate((px::of(paint.window_width) - left) / width) - 1;
+        assert_eq!(h.eval("(window-max-chars-per-line)"), columns.to_string(), "{zoom}");
+        for (point, hscroll) in [(columns, "0"), (columns + 1, "20")] {
+            assert_eq!(h.eval(&format!("(progn (goto-char {point}) (set-window-hscroll nil 20) (isearch-update) (window-hscroll))")), hscroll, "{zoom}: {point}");
+        }
+    }
+}
+
+/// Threads' rows in a zoomed list: the subject begins at its column of the
+/// zoomed text and is cut before the tag or, without one, in the window.
+#[test]
+fn a_mail_row_fits_its_zoomed_list() {
+    let mut h = windowed();
+    h.eval("(require 'romacs-mail-search)");
+    for zoom in ["1.0", "1.44"] {
+        h.eval(&format!("(let ((list (get-buffer-create \"mails\")))
+            (delete-other-windows) (set-window-buffer nil list) (set-buffer list) (romacs-list-mode)
+            (setq-local face-remapping-alist '((default (:height {zoom}) default)) romacs-list-rows-columns romacs-mail-search--columns)
+            (let ((page (with-temp-buffer (romacs-mail-search--format-page
+                          (list :rows (mapcar (lambda (tag) (list tag 1764900300 (make-string 90 ?m) \"Bo\" 1 0 tag 0 tag)) '(\"work\" \"\"))) #'ignore list))))
+              (romacs-list-rows-show (romacs-rows-sequence (plist-get page :rows) :id 0))))"));
+        let paint = h.paint();
+        let place = |ch| paint.glyphs.iter().filter(|glyph| glyph.0 == ch && glyph.5 == GlyphRowRole::Text).map(|glyph| (glyph.1, glyph.1 + glyph.3)).collect::<Vec<_>>();
+        let (subject, tag, cut) = (place('m'), place('k'), place('…'));
+        let column = subject[0].1 - subject[0].0;
+        assert_eq!(px::truncate(subject[0].0), 20 * px::truncate(column), "{zoom}: {subject:?}");
+        assert!(cut.len() == 2 && tag.len() == 1, "{zoom}: {cut:?} {tag:?}");
+        assert!(cut[0].1 <= tag[0].0 - 3.0 * column, "{zoom}: {cut:?} {tag:?}");
+        assert!(tag[0].1.max(cut[1].1) <= px::of(paint.window_width), "{zoom}: {cut:?} {tag:?}");
+    }
+}
+
 /// Text put in a buffer from the minibuffer, as an agent's reply is, is
 /// measured by the rows of the buffer, not by the mini-window's.
 #[test]

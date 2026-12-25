@@ -45,6 +45,9 @@ pub enum MailError {
     /// Invalid request arguments (`kind: "invalid"`).
     #[error("{0}")]
     Invalid(String),
+    /// Not the mail any more that was shown (`kind: "changed"`).
+    #[error("this mail has changed since it was shown: look at it again, nothing was changed")]
+    Changed,
     /// Unsupported RPC method (`kind: "unsupported"`).
     #[error("{0}")]
     Unsupported(String),
@@ -101,6 +104,7 @@ impl MailError {
             Self::Query(_) => "query",
             Self::NotFound(_) => "not_found",
             Self::Invalid(_) | Self::Json(_) => "invalid",
+            Self::Changed => "changed",
             Self::Unsupported(_) => "unsupported",
             Self::Refused(_) => "refused",
             Self::Auth(_) => "auth",
@@ -120,7 +124,7 @@ impl MailError {
             Self::Invalid(_) | Self::Json(_) | Self::Query(_) => -32602,
             Self::Unsupported(_) => -32601,
             Self::NotFound(_) => -32004,
-            Self::Refused(_) => -32003,
+            Self::Refused(_) | Self::Changed => -32003,
             Self::Auth(_) => -32001,
             Self::Network(_) | Self::Unconfirmed(_) => -32002,
             Self::Smtp(_) => -32005,
@@ -226,6 +230,9 @@ pub struct SearchReply {
     /// SQL that, given a mail's name, selects the `id` in `from` of its thread.
     #[serde(default)]
     pub thread: String,
+    /// The SQL column of `from` that names every message of the thread, a JSON array.
+    #[serde(default)]
+    pub mails: String,
     /// `SQLite` `WHERE` clause (without leading `WHERE`), or empty string.
     #[serde(rename = "where")]
     pub where_clause: String,
@@ -237,6 +244,10 @@ pub struct SearchReply {
     /// Threads the query matches, when only the newest `limit` were materialized.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
+    /// Which messages the query matched (`FastIndex::seen`), for `tag` to change just
+    /// those.  None when `limit` left threads out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<String>,
     /// The query's text terms, for showing why a message matched (`Expr::text_terms`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<String>,

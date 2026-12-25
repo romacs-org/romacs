@@ -1,7 +1,7 @@
 //! Fringes and the tab bar as the GUI host paints them (GNU fringe.c,
 //! xdisp.c `display_tab_bar`), on a 10-pixel cell.
-pub mod support;
 
+use crate::{own_test, support};
 use romacs_display_protocol::{BoxVerticalEdges, FrameGlyph, Px, frame_glyphs::{FringeSide, GlyphRowRole}};
 use romacs_layout_input::{BandMarks, BitmapAlign, Face, FaceHandle, FaceRun, FrameSnapshot, FringeBitmap, Indicators, LineWrap,
     PaneHeaderSnapshot, PaneHeaders, Pill, Segment, TabBarSnapshot, TextSlice, WindowChrome, WindowSnapshot};
@@ -304,6 +304,8 @@ fn a_header_splits_at_its_marker() {
 /// the left edge.
 #[test]
 fn a_header_draws_pills_and_icons() {
+    // The font it registers would reach every other test of the process.
+    if !own_test::alone(module_path!(), "a_header_draws_pills_and_icons") { return; }
     // The GUI host registers Romacs Icons at startup (vm-gui fonts.rs).
     assert!(romacs_font::register_font_file(&romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap()));
     let mut snapshot = frame(window("x", LineWrap::Window), None);
@@ -360,6 +362,7 @@ fn a_header_centres_its_middle_zone() {
 /// font's own advance differs from a 20-pixel mono cell.
 #[test]
 fn an_icon_in_text_paints_and_measures_one_column() {
+    if !own_test::alone(module_path!(), "an_icon_in_text_paints_and_measures_one_column") { return; }
     assert!(romacs_font::register_font_file(&romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap()));
     let text = "a\u{F0CFB}b";
     let mut snapshot = window(text, LineWrap::Window);

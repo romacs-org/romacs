@@ -3,6 +3,12 @@ name = "romacs-layout"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+# tests/all.rs holds the other test files as its modules.
+autotests = false
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [dependencies]
 # Romacs Icons' family, which icons resolve to first.

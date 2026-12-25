@@ -5,6 +5,7 @@
 //! rows make random reads the cost of a composite query.
 
 use crate::db::bitset::Bitset;
+use crate::db::name::mark;
 use crate::model::MailError;
 use rusqlite::Connection;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -61,12 +62,19 @@ impl NamedSets {
     }
 }
 
+/// The [`mark`] of a message by its name, the last column of `row`.
+fn row_mark(row: &rusqlite::Row<'_>) -> Result<u64, rusqlite::Error> {
+    Ok(mark(row.get_ref(4)?.as_str_or_null()?.unwrap_or_default()))
+}
+
 /// In-memory lookup tables indexed by integer `messages.id` and `threads.id`.
 #[derive(Debug, Default)]
 pub struct FastIndex {
     msg_thread: Vec<u32>,
     msg_excl: Vec<u8>,
     msg_date: Vec<i64>,
+    /// `name::mark` of each message.
+    msg_mark: Vec<u64>,
     live: Bitset,
     excl_sets: [Bitset; 3],
     by_date: OnceLock<Vec<(i64, u32)>>,
@@ -84,10 +92,10 @@ impl FastIndex {
     pub fn load(conn: &Connection) -> Result<Self, MailError> {
         let mut fi = Self::default();
         {
-            let mut stmt = conn.prepare("SELECT id, thread_id, excluded_mask, date FROM messages")?;
+            let mut stmt = conn.prepare("SELECT id, thread_id, excluded_mask, date, name FROM messages")?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
-                fi.set_message(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+                fi.set_message(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row_mark(row)?);
             }
         }
         {
@@ -112,13 +120,14 @@ impl FastIndex {
         Ok(fi)
     }
 
-    fn set_message(&mut self, id: i64, thread: i64, excl: i64, date: i64) {
+    fn set_message(&mut self, id: i64, thread: i64, excl: i64, date: i64, mark: u64) {
         let Ok(i) = usize::try_from(id) else { return };
         let Ok(msg_u32) = u32::try_from(i) else { return };
         if i >= self.msg_thread.len() {
             self.msg_thread.resize(i + 1, 0);
             self.msg_excl.resize(i + 1, 0);
             self.msg_date.resize(i + 1, 0);
+            self.msg_mark.resize(i + 1, 0);
         }
         let new_t = u32::try_from(thread).unwrap_or(0);
         let new_excl = u8::try_from(excl).unwrap_or(0);
@@ -134,6 +143,7 @@ impl FastIndex {
             self.update_excl_bits(i, old_excl, new_excl);
         }
         self.msg_date[i] = date;
+        self.msg_mark[i] = mark;
         self.live.insert(i);
         if !was_live || old_t != new_t {
             let t_idx = new_t as usize;
@@ -244,7 +254,7 @@ impl FastIndex {
         let mut dates_dirty = false;
         self.clear_stale_threads(&unique);
         let mut msgs = conn.prepare_cached(
-            "SELECT id, thread_id, excluded_mask, date FROM messages WHERE thread_id = ?1",
+            "SELECT id, thread_id, excluded_mask, date, name FROM messages WHERE thread_id = ?1",
         )?;
         let mut tags = conn.prepare_cached(
             "SELECT t.message_id, t.tag FROM tags t JOIN messages m ON m.id = t.message_id WHERE m.thread_id = ?1",
@@ -266,7 +276,7 @@ impl FastIndex {
                     self.tags.clear_message(i);
                     self.folders.clear_message(i);
                 }
-                self.set_message(id, row.get(1)?, row.get(2)?, date);
+                self.set_message(id, row.get(1)?, row.get(2)?, date, row_mark(row)?);
             }
             let mut rows = tags.query([tid])?;
             while let Some(row) = rows.next()? {
@@ -292,6 +302,22 @@ impl FastIndex {
     #[must_use]
     pub fn all(&self) -> Bitset {
         self.live.clone()
+    }
+
+    /// Which messages `set` has: their number and the sum of their marks, so
+    /// that of several sets it is the sums.  It is of the names alone.
+    #[must_use]
+    pub fn seen(&self, set: &Bitset) -> String {
+        let (count, sum) = set.iter().filter(|&id| self.is_live(id)).fold((0_usize, 0_u64), |(count, sum), id| {
+            (count + 1, sum.wrapping_add(self.msg_mark[id]))
+        });
+        format!("{count}.{sum:016x}")
+    }
+
+    /// The [`mark`] of message `id`.
+    #[must_use]
+    pub fn mark_of(&self, id: usize) -> Option<u64> {
+        self.msg_mark.get(id).copied()
     }
 
     /// Whether message `id` is live in the index.
@@ -470,7 +496,7 @@ mod tests {
     fn test_conn() -> Connection {
         let conn = Connection::open_in_memory().expect("in-memory sqlite");
         conn.execute_batch(
-            "CREATE TABLE messages (id INTEGER PRIMARY KEY, thread_id INTEGER, excluded_mask INTEGER, date INTEGER);
+            "CREATE TABLE messages (id INTEGER PRIMARY KEY, thread_id INTEGER, excluded_mask INTEGER, date INTEGER, name TEXT AS (id || '@x'));
              CREATE TABLE tags (message_id INTEGER, tag TEXT);
              CREATE TABLE files (message_id INTEGER, folder TEXT);
              CREATE TABLE threads (id INTEGER PRIMARY KEY, newest INTEGER);",

@@ -8,7 +8,7 @@
 //! the image.
 use crate::gc::shares_storage;
 use crate::{Value, Vm, data, hash};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The restored world image (`Vm::make_image_permanent`), as a restore found
 /// it: empty in a process that restored none.
@@ -44,7 +44,8 @@ impl Vm {
     /// untraced. Of the image's functions, which a permanent closure names
     /// untraced, it reads those changed since the restore; every other
     /// starts reached in the code marks, as an old one does to a minor, and of
-    /// it only the lowered code made since is read. A process that restored
+    /// its lowered code only the functions it entered are read: the values
+    /// there are its own, the image's. A process that restored
     /// none, as a builder, has nothing to read.
     pub(crate) fn image_roots(&mut self, pending: &mut Vec<Value>, code: &mut Vec<usize>, code_marks: &mut [AtomicBool]) {
         if self.world_image.entries == [0; 4] {
@@ -60,9 +61,12 @@ impl Vm {
         pending.extend(self.world_image.obarray_symbols.iter().filter(|&&slot| self.reclaimable(slot)).map(|&slot| Value::reference(slot + 1, 7)));
         for id in self.functions.image_untouched() {
             *code_marks[id].get_mut() = true;
-            for program in std::iter::once(&self.mutator_rest.execution).chain(&self.mutator_rest.spare_programs) {
-                program.trace_function(id, pending, code);
-            }
+        }
+        // Their call sites, in every program the collection retires code in.
+        let code_marks = &*code_marks;
+        let marked = |id: usize| code_marks[id].load(Ordering::Relaxed);
+        for program in self.programs() {
+            program.entered(marked, |callee| if !marked(callee) { code.push(callee); });
         }
         code.extend_from_slice(self.functions.image_touched());
     }
@@ -350,6 +354,62 @@ mod tests {
         eval(&mut vm, "(setq img-target nil)");
         fulls(&mut vm);
         assert!(kept(&vm, target), "the callee lives through the lowered entry alone");
+    }
+
+    /// Park turn ID after BEFORE, to run AFTER once it is quit.
+    fn park(vm: &mut Vm, id: romacs_core::TurnId, before: &str, after: &str) {
+        let wait = vm.run_turn(id, &format!("(progn {before} (condition-case nil (accept-process-output nil 1000) (quit nil)) {after})")).unwrap();
+        assert!(matches!(wait, romacs_core::Step::Waiting(_)), "{wait:?}");
+    }
+    const CALLER: &str = "(progn (setq img-target nil) (setq img-caller (lambda () (funcall img-target))))";
+
+    /// An image function's site keeps its callee whichever turn's program it
+    /// was filled in: a waiting turn's, and the one a turn that ended left
+    /// for the next. The reference walk reads every program, so a mark that
+    /// passes one over fails here.
+    #[test]
+    fn a_full_keeps_the_callees_image_functions_entered_in_other_turns_programs() {
+        let mut vm = imaged_bare(CALLER);
+        let id = romacs_core::TurnId(1);
+        eval(&mut vm, "(setq img-target (lambda () 'waiting))");
+        let (waiting, _) = request_function(&mut vm, "img-target");
+        park(&mut vm, id, "(funcall img-caller)", "nil");
+        eval(&mut vm, "(setq img-target (lambda () 'spare))");
+        let (spare, _) = request_function(&mut vm, "img-target");
+        eval(&mut vm, "(progn (funcall img-caller) (setq img-target nil))");
+        fulls(&mut vm);
+        assert!(kept(&vm, waiting), "the callee entered in the waiting turn's program lives");
+        assert_eq!(vm.resume_turn(id, romacs_core::Woke::Quit), Ok(romacs_core::Step::Done));
+        fulls(&mut vm);
+        assert!(kept(&vm, spare), "the callee entered in a program among the spares lives");
+    }
+
+    /// A site never takes a new function for the one it entered before. In a
+    /// waiting turn a full once freed that one's id and left it in the site.
+    /// A closure compiled next took the id, and the site entered it unasked:
+    /// with no code in the turn's program (the first answer an error), or,
+    /// lowered there by another call, without its captured variables (the
+    /// second wrong, with no error).
+    #[test]
+    fn a_waiting_turns_site_never_enters_a_new_function_as_its_old_callee() {
+        let answers = ["nil", "(funcall img-target)"].map(|first| {
+            let mut vm = imaged_bare(CALLER);
+            // The calls are to show it, not the reference walk.
+            vm.set_gc_verify(false);
+            eval(&mut vm, "(setq img-target (lambda () 'old))");
+            let (old, _) = request_function(&mut vm, "img-target");
+            let id = romacs_core::TurnId(1);
+            park(&mut vm, id, "(funcall img-caller)", &format!("{first} (setq img-answer (funcall img-caller))"));
+            eval(&mut vm, "(setq img-target nil)");
+            fulls(&mut vm);
+            // The last id freed is the first taken: use up those after OLD's.
+            let after = vm.request_code.free_ids().iter().rev().position(|&free| free == old).unwrap_or(0);
+            for i in 0..after { eval(&mut vm, &format!("(+ 1 {i})")); }
+            eval(&mut vm, "(setq img-target (let ((new (car (list 42)))) (lambda () new)))");
+            vm.resume_turn(id, romacs_core::Woke::Quit).map(|_| eval(&mut vm, "img-answer"))
+        });
+        let new = Value::integer(42).unwrap();
+        assert_eq!(answers, [Ok(new), Ok(new)]);
     }
 
     /// An image char table's nodes written since the restore are read by a

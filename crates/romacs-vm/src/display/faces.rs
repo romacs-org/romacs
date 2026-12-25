@@ -507,8 +507,14 @@ impl Vm {
         let buffer = self.buffer_cell();
         let alist = self.buffer_known(buffer, crate::known::Known::FaceRemappingAlist)?;
         if alist == Value::NIL || alist == Value::UNBOUND { return Ok(None); }
-        let table = self.display_faces_for(window, buffer)?;
-        Ok(Some(self.face_table(&table).face(FaceHandle(0))))
+        self.shown_face(window, "default").map(Some)
+    }
+    /// The face NAME, else the default face, as WINDOW shows the current
+    /// buffer.
+    pub(crate) fn shown_face(&mut self, window: Value, name: &str) -> Result<Face> {
+        let table = self.display_faces_for(window, self.buffer_cell())?;
+        let table = self.face_table(&table);
+        Ok(table.face(self.named(table, name).unwrap_or(FaceHandle(0))))
     }
     /// The faces of WINDOW's buffer, as `display_faces_for`.
     pub(crate) fn window_faces(&mut self, window: Value) -> Result<TableRef> {

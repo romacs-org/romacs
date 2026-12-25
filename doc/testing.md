@@ -40,8 +40,9 @@ alone. A crate no unit test can judge runs its test files in their place.
 ## Rust
 
 Use `--lib` for library tests, `--bin NAME` for a binary's unit tests and
-`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm and
-romacs-vm-gui use `--test all -- FILE::` instead. These examples run one
+`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm,
+romacs-vm-gui and any crate with a `tests/all.rs`, such as romacs-layout, use
+`--test all -- FILE::` instead. These examples run one
 layout test, check the heap boundary and list matching cases.
 
 ```sh
@@ -79,14 +80,18 @@ those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui integration files build together
 (`autotests = false`). A test from `tests/FILE.rs` is `FILE::TEST_NAME` in
-`all`, or in the VM's `gnu` target if it boots GNU Lisp. Each package's
+`all`. In the VM it is in `counting` if it counts allocations, or in `gnu` if
+it boots GNU Lisp. Each package's
 `tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
 declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).
+Other packages fold with a handwritten `tests/all.rs`, as romacs-layout does:
+a new test file adds its `mod FILE;` there.
 Run `python3 tools/lib/test_modules.py targets PACKAGE` for the Cargo flags.
 
 `python3 tools/check-derived` rejects any rustc or Clippy warning across the
-workspace, including `clippy::pedantic`. This applies to tests, examples and
+workspace. The root `Cargo.toml` turns on `clippy::pedantic` less a few lints,
+and every package inherits that. This applies to tests, examples and
 build scripts too. Run `python3 tools/lib/smells.py report` to see distinct
 diagnostics by crate and lint.
 
@@ -96,8 +101,8 @@ as built for use. The second includes tests, which enable the VM's
 To run both locally, use
 
 ```sh
-cargo clippy --locked --offline --workspace -- -W clippy::pedantic -D warnings
-cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic -D warnings
+cargo clippy --locked --offline --workspace -- -D warnings
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 ```
 
 ## Lisp
