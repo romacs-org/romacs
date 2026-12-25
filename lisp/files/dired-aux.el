@@ -1375,9 +1375,23 @@ that don't exist on many systems where other alternatives are available.
 
 See also `dired-guess-shell-alist-user'.")
 
+(defun dired--find-gnutar ()
+  "The name of the GNU tar program, or nil if there is none."
+  ;; The directory a Dired buffer shows may be gone, and no program starts there.
+  (let ((default-directory temporary-file-directory))
+    (seq-find (lambda (exe)
+                (with-temp-buffer
+                  (ignore-errors (call-process exe nil t nil "--version"))
+                  (re-search-backward "GNU tar" nil t)))
+              '("tar" "gtar"))))
+(put 'dired--find-gnutar 'romacs-lint-cost '(wait . "runs tar --version"))
+
 (defun dired-guess-default (files)
   "Return a shell command, or a list of commands, appropriate for FILES.
 See `dired-guess-shell-alist-user'."
+  ;; The commands evaluated below, the user's too, read the option.
+  (when (eq dired-guess-shell-gnutar 'unspecified)
+    (setq dired-guess-shell-gnutar (dired--find-gnutar)))
   (let* ((case-fold-search dired-guess-shell-case-fold-search)
          (programs
           (delete-dups
