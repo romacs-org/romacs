@@ -769,8 +769,9 @@ red.
   card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
   The plain one, and a list's row at point (=romacs-ui-row-active=), step off
   the background only as far as the text on them keeps 7:1, or 80% of what it
-  has on a low-contrast theme's background; marked rows stay calmer than that,
-  and muted text is floored on both.
+  has on a low-contrast theme's background.  A plain box is still seen on
+  what it lies on, a drawer's lighter surface too: 1.08:1 at least.  Marked
+  rows stay calmer than the row at point, and muted text is floored on both.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 

@@ -234,7 +234,7 @@ never stands out over the card's own text."
                 :error "#e67e80" :muted "#778087" :hl-line "#353e44")
     (matte-black :bg "#121212" :fg "#bebebe" :accent "#e68e0d" :success "#e68e0d" :warning "#e0483f"
                  :error "#d35f5f" :muted "#636363" :hl-line "#1e1e1e")
-    (latte :bg "#eff1f5" :fg "#4c4f69" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+    (latte :bg "#eff1f5" :fg "#4c4f69" :glass "#dddfe3" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
            :error "#d20f39" :muted "#878b9a" :hl-line "#dde0e7"))
   "Palettes whose current line stands barely off the background, as the
 themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
@@ -310,15 +310,20 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
         (should (>= (romacs-color-contrast fg band) least))))))
 
 (ert-deftest romacs-ui-faces-text-reads-on-what-is-selected ()
-  "On a row and on a card, a theme's text keeps most of its contrast, and
-quiet text reads as it does elsewhere."
+  "On a row and on a card, a theme's text keeps most of its contrast, quiet
+text reads as it does elsewhere, and the fill is still seen."
   (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme romacs-ui-tests--row-themes))
     (let* ((derived (romacs-ui-faces-derive colours)) (fg (plist-get colours :fg))
            (muted (romacs-ui-tests--attr derived 'romacs-ui-muted :foreground)))
       (dolist (face '(romacs-ui-row-active romacs-ui-surface-selected))
         (ert-info ((format "%s on %s" name face))
-          (let* ((fill (romacs-ui-tests--attr derived face :background)) (text (romacs-color-contrast fg fill)))
-            (should (>= text (min 6.9 (* 0.79 (romacs-color-contrast fg (plist-get colours :bg))))))
+          (let* ((fill (romacs-ui-tests--attr derived face :background)) (text (romacs-color-contrast fg fill))
+                 (behind (or (and (eq face 'romacs-ui-surface-selected) (plist-get colours :glass)) (plist-get colours :bg)))
+                 (step (romacs-color-contrast fill behind)))
+            ;; Yet the fill is seen on what it lies on, a drawer's own lighter
+            ;; surface too: at the least step it goes no nearer.
+            (should (>= (+ 0.005 step) 1.08))
+            (should (or (< step 1.1) (>= text (min 6.9 (* 0.79 (romacs-color-contrast fg (plist-get colours :bg)))))))
             (should (>= (+ 0.02 (romacs-color-contrast muted fill)) (min 4.5 (* 0.85 text))))))))))
 
 (ert-deftest romacs-ui-faces-floor-contrast-on-every-theme ()

@@ -497,14 +497,21 @@ fill of what is selected, where that is not enough anyway.")
   "The least contrast of FG, the text on BG, on what is selected, up to MOST."
   (min most (* romacs-ui-faces--selected-share (romacs-color-contrast fg bg))))
 
-(defun romacs-ui-faces--under-text (fill colours)
-  "FILL, of what is selected, no further off COLOURS' background than their
-text still reads on it (`romacs-ui-faces--selected-share')."
+(defconst romacs-ui-faces--selected-step 1.08
+  "The least the fill of a selected card stands off what it is on, whatever
+that leaves of the text: below it the outline alone would say it.")
+
+(defun romacs-ui-faces--under-text (fill behind colours)
+  "FILL, of what is selected on BEHIND, no further off that than COLOURS'
+text still reads on it (`romacs-ui-faces--selected-share'), but always
+a `romacs-ui-faces--selected-step'."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (back 0.0) (under fill)
          (floor (romacs-ui-faces--selected-floor bg fg 7.0)))
     (while (and (< (romacs-color-contrast fg under) floor) (< back 1.0))
-      (setq back (+ back 0.02)
-            under (romacs-color-mix fill bg back)))
+      (setq back (+ back 0.02))
+      (let ((nearer (romacs-color-mix fill behind back)))
+        (if (< (romacs-color-contrast nearer behind) romacs-ui-faces--selected-step) (setq back 1.0)
+          (setq under nearer))))
     under))
 
 (defun romacs-ui-faces--selected-fill (colours tone)
@@ -516,7 +523,7 @@ the way to the background."
     (cond (tone (let ((ink (romacs-ui-faces--tone colours tone)))
                   (romacs-color-mix (romacs-ui-faces--card colours ink) ink 0.1)))
           ((romacs-ui-faces-light-p bg) (romacs-color-mix bg glass 0.12))
-          (t (romacs-ui-faces--under-text (romacs-ui-faces-surface glass (plist-get colours :fg)) colours)))))
+          (t (romacs-ui-faces--under-text (romacs-ui-faces-surface glass (plist-get colours :fg)) glass colours)))))
 
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone
@@ -592,8 +599,8 @@ until it stands at least `romacs-ui-faces--active-lift' off BG."
 (defun romacs-ui-faces--row-at-point (colours)
   "The band of a focused list's row at point from COLOURS, or nil for a
 theme that has none for the current line."
-  (when-let* ((hl-line (plist-get colours :hl-line)))
-    (romacs-ui-faces--under-text (romacs-ui-faces--row-active (plist-get colours :bg) hl-line (plist-get colours :fg)) colours)))
+  (when-let* ((hl-line (plist-get colours :hl-line)) (bg (plist-get colours :bg)))
+    (romacs-ui-faces--under-text (romacs-ui-faces--row-active bg hl-line (plist-get colours :fg)) bg colours)))
 
 (defun romacs-ui-faces--row-inactive (bg active)
   "The band of a row at point in an unfocused window: mixed from BG toward
