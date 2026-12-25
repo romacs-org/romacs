@@ -371,13 +371,6 @@ fn dropped_vm_children_share_one_reaper() {
     std::fs::remove_dir_all(&base).unwrap();
 }
 
-/// A C-g pressed while a timer or a filter runs under `inhibit-quit` is
-/// held in `quit-flag`; the wait it returns to quits at the top of its next
-/// round, as GNU's does (process.c:5420), instead of waiting out its limit.
-/// Each trial presses once, 200-400 ms into a 20 s wait, while a 25 ms
-/// timer (or a stream's filter) spends most of the time in file primitives,
-/// and the wait must end in a quit within 250 ms of the press. The main
-/// VM's `isolate-await` must, with no timer, wake for the press itself.
 /// Not in GNU: output the default filter puts in with no Lisp run spends one
 /// of `romacs--process-dispatches`, the bound an owner's loop sets, as the
 /// Lisp filter call does (`fast-read-process-output` nil).
@@ -394,6 +387,32 @@ fn default_filter_output_spends_a_dispatch() {
     assert_eq!(spent("nil"), r#"(4 "abc")"#);
 }
 
+/// Press C-g once, SETTLE after the file BEGUN is there: when it was pressed.
+#[cfg(target_os = "linux")]
+fn press_after(signal: &std::sync::Arc<romacs_vm::QuitSignal>, begun: &Path, settle: std::time::Duration) -> std::thread::JoinHandle<std::time::Instant> {
+    use std::time::{Duration, Instant};
+    let (signal, begun) = (signal.clone(), begun.to_owned());
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while !begun.exists() {
+            assert!(start.elapsed() < Duration::from_secs(30), "the wait never began");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(settle);
+        let sent_at = Instant::now();
+        assert!(signal.interrupt(), "a busy evaluator takes the press");
+        sent_at
+    })
+}
+
+/// A C-g pressed while a timer or a filter runs under `inhibit-quit` is
+/// held in `quit-flag`; the wait it returns to quits at the top of its next
+/// round, as GNU's does (process.c:5420), instead of waiting out its limit.
+/// Each trial presses once into a 20 s wait, 0 to 28 ms after the third run
+/// of a 25 ms timer (or a stream's filter) begins. The run spends 20 ms in
+/// file primitives, so the trials press within it, as it ends and between
+/// two. The wait must end in a quit within 250 ms of the press. The main
+/// VM's `isolate-await` must, with no timer, wake for the press itself.
 #[cfg(target_os = "linux")] // Linux's: it waits on a worker VM, which macOS lacks.
 #[test]
 fn a_quit_held_by_a_timer_ends_the_wait() {
@@ -401,7 +420,8 @@ fn a_quit_held_by_a_timer_ends_the_wait() {
     let (mut vm, signal, base) = busy_gnu_vm("held-quit");
     let begun = base.join("begun");
     vm.eval_source(&format!(r#"(progn (setq default-directory "/")
-        (defun held-quit-work () (let ((end (+ (float-time) 0.02))) (while (< (float-time) end) (file-exists-p "/held-quit/none") (file-attributes "/"))))
+        (defvar held-quit-runs 0)
+        (defun held-quit-work () (when (= (setq held-quit-runs (1- held-quit-runs)) 0) (held-quit-begun)) (let ((end (+ (float-time) 0.02))) (while (< (float-time) end) (file-exists-p "/held-quit/none") (file-attributes "/"))))
         (defun held-quit-begun () (write-region "" nil {:?} nil 'silent))
         (setq held-quit-child (make-process :name "held-quit" :command '("sleep" "600") :noquery t :connection-type 'pipe))
         (require 'isolate) (setq isolate-worker-program {:?}) (isolate-await (isolate-spawn 'identity 'warm) 30))"#,
@@ -423,25 +443,18 @@ fn a_quit_held_by_a_timer_ends_the_wait() {
             if source == "a filter" && (name == "sleep-for" || name.ends_with("no process") || name == "isolate-await") { continue; }
             // With no timer, the isolate wait alone: a press must wake it.
             if source == "nothing" && name != "isolate-await" { continue; }
-            for trial in 0..8u64 {
+            // With no work to say the wait is under way, it has 200 ms.
+            let (start, settle, step) = if source == "nothing" {
+                ("(held-quit-begun)", Duration::from_millis(200), Duration::from_millis(29))
+            } else {
+                ("(setq held-quit-runs 3)", Duration::ZERO, Duration::from_millis(4))
+            };
+            for trial in 0..8u32 {
                 let _ = std::fs::remove_file(&begun);
-                let presser = {
-                    let (signal, begun) = (signal.clone(), begun.clone());
-                    std::thread::spawn(move || {
-                        let start = Instant::now();
-                        while !begun.exists() {
-                            assert!(start.elapsed() < Duration::from_secs(30), "the wait never began");
-                            std::thread::sleep(Duration::from_millis(1));
-                        }
-                        std::thread::sleep(Duration::from_millis(200 + 29 * trial));
-                        let sent_at = Instant::now();
-                        assert!(signal.interrupt(), "a busy evaluator takes the press");
-                        sent_at
-                    })
-                };
+                let presser = press_after(&signal, &begun, settle + step * trial);
                 let value = vm.eval_source(&format!(
-                    "(let ((timer-list nil) (timer-idle-list nil) (source {setup}))
-                       (unwind-protect (condition-case nil (progn (held-quit-begun) {wait} 'finished) (quit 'quit))
+                    "(let* ((timer-list nil) (timer-idle-list nil) (source {setup}))
+                       (unwind-protect (condition-case nil (progn {start} {wait} 'finished) (quit 'quit))
                          (cond ((timerp source) (cancel-timer source)) ((processp source) (delete-process source)))))"));
                 let ended = Instant::now();
                 let sent_at = presser.join().unwrap();

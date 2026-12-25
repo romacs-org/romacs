@@ -66,7 +66,7 @@ pub fn store(dir: &Path, bytes: &[u8], ext: &str) -> std::io::Result<Stored> {
 /// # Errors
 /// Returns an error if the copy differs from SHA256 or if creating,
 /// copying, verifying, securing or publishing it fails.
-pub fn store_copy(dir: &Path, src: &Path, sha256: String, ext: &str) -> std::io::Result<Stored> {
+pub(crate) fn store_copy(dir: &Path, src: &Path, sha256: String, ext: &str) -> std::io::Result<Stored> {
     ensure_dir(dir)?;
     let temporary = temporary(dir);
     let bytes = std::fs::copy(src, &temporary)?;

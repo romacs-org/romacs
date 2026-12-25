@@ -210,8 +210,9 @@ Until the tip is hidden, any command hides it."
 
 (defun tooltip-timeout (_object)
   "Function called when timer with id `tooltip-timeout-id' fires."
-  (run-hook-with-args-until-success 'tooltip-functions
-				    tooltip-last-mouse-motion-event))
+  (setq tooltip-timeout-id nil)
+  (romacs-hover-guard #'run-hook-with-args-until-success 'tooltip-functions
+                      tooltip-last-mouse-motion-event))
 
 
 ;;; Displaying tips
@@ -224,6 +225,7 @@ change the existing association.  Value is the resulting alist."
   (setf (alist-get key alist) value)
   alist)
 
+(declare-function romacs-hover-guard "romacs-hover" (function &rest args))
 (declare-function x-show-tip "xfns.c"
 		  (string &optional frame parms timeout dx dy))
 
@@ -283,7 +285,7 @@ toolkit."
 		      tooltip-y-offset))
       (error
        (message "Error while displaying tooltip: %s" error)
-       (sit-for 1)
+       (unless inhibit-interaction (sit-for 1))
        (message "%s" text)))))
 
 (declare-function x-hide-tip "xfns.c" ())
@@ -368,10 +370,19 @@ This is used by `tooltip-show-help' and
 (defun tooltip-show-help-non-mode (help)
   "Function installed as `show-help-function' when Tooltip mode is off.
 It is also called if Tooltip mode is on, for text-only displays."
-  (when (and (not (window-minibuffer-p)) ;Don't overwrite minibuffer contents.
-             (not cursor-in-echo-area))  ;Don't overwrite a prompt.
+  (let ((free (and (not (window-minibuffer-p)) ;Don't overwrite minibuffer contents.
+                   (not cursor-in-echo-area))) ;Don't overwrite a prompt.
+        (message-log-max nil))
     (cond
-     ((stringp help)
+     ((not (stringp help))
+      ;; What the help hid comes back only while the help is still there: a
+      ;; newer message stays.
+      (let ((previous tooltip-previous-message))
+        (setq tooltip-previous-message nil)
+        (when (and free (stringp tooltip-help-message)
+                   (equal-including-properties tooltip-help-message (current-message)))
+          (message (and previous "%s") previous))))
+     (free
       (setq help (string-replace "\n" ", " help))
       (unless (or tooltip-previous-message
 		  (equal-including-properties help (current-message))
@@ -381,18 +392,8 @@ It is also called if Tooltip mode is on, for text-only displays."
         (setq tooltip-previous-message (current-message)))
       (setq tooltip-help-message help)
       (let ((message-truncate-lines
-             (or (not (display-graphic-p)) (not tooltip-resize-echo-area)))
-            (message-log-max nil))
-        (message "%s" help)))
-     ((stringp tooltip-previous-message)
-      (let ((message-log-max nil))
-        (message "%s" tooltip-previous-message)
-        (setq tooltip-previous-message nil)))
-     ;; Only stop displaying the message when the current message is our own.
-     ;; This has the advantage of not clearing the echo area when
-     ;; running after an error message was displayed (Bug#3192).
-     ((equal-including-properties tooltip-help-message (current-message))
-      (message nil)))))
+             (or (not (display-graphic-p)) (not tooltip-resize-echo-area))))
+        (message "%s" help))))))
 
 (declare-function menu-or-popup-active-p "xmenu.c" ())
 
@@ -407,7 +408,7 @@ MSG is either a help string to display, or nil to cancel the display."
 	(cond ((null msg)
 	       ;; Cancel display.  This also cancels a delayed tip, if
 	       ;; there is one.
-	       (tooltip-hide))
+	       (when previous-help (tooltip-hide)))
 	      ((equal previous-help msg)
 	       ;; Same help as before (but possibly the mouse has
 	       ;; moved or the text properties have changed).  Keep

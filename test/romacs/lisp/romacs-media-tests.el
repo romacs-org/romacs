@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'bookmark)
 (require 'cl-lib)
 (require 'romacs-media)
 (require 'romacs-media-client)
@@ -212,6 +213,77 @@
             (should (eq (selected-window) origin))
             (should (one-window-p)))
         (when (buffer-live-p player) (kill-buffer player))))))
+
+(ert-deftest romacs-media-bookmark-goes-back-to-the-start ()
+  "One at the start has what plays already begin again."
+  (let ((sent nil))
+    (with-temp-buffer
+      (setq major-mode 'romacs-media-mode buffer-file-name "/c/1.mp4" romacs-media--time 60)
+      (cl-letf (((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+        (romacs-media-bookmark-jump '("One" (filename . "/c/1.mp4") (time . 0)))
+        (romacs-media--timed 61 100))
+      (setq buffer-file-name nil))
+    (should (equal sent '(("seek" "0" "absolute"))))))
+
+(ert-deftest romacs-media-bookmark-resumes-in-a-playlist ()
+  "A bookmark goes on in its part, and the part before it can be reached."
+  (let ((player nil) (played nil) (sent nil) (status nil))
+    (cl-letf (((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'romacs-media-client-open)
+               (lambda (source _ready on-status _error) (push source played) (setq status on-status)))
+              ((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+      (unwind-protect
+          (save-window-excursion
+            (romacs-media-bookmark-jump '("Course" (filename . "/c/2.mp4") (time . 30) (parts "/c/1.mp4" "/c/2.mp4" "/c/3.mp4")))
+            (setq player (current-buffer))
+            (switch-to-buffer player)
+            (romacs--run-window-change-functions)
+            (should (equal played '(["/c/2.mp4" "/c/3.mp4"])))
+            (funcall status '((index . 0) (time . 0.1) (duration . 100)))
+            (should (equal sent '(("seek" "30" "absolute"))))
+            (funcall status '((index . 0) (time . 31) (duration . 100)))
+            (should (equal (cdr (romacs-media-bookmark-record))
+                           '((filename . "/c/2.mp4") (time . 31) (duration . 100) (part . 1) (parts-count . 3)
+                             (handler . romacs-media-bookmark-jump))))
+            ;; What has ended begins again.
+            (funcall status '((index . 0) (time . 99.5) (duration . 100)))
+            (should (equal (alist-get 'time (cdr (romacs-media-bookmark-record))) 0))
+            (funcall status '((index . 1)))
+            (should (equal romacs-media--source "/c/3.mp4"))
+            (romacs-media-previous)
+            (should (equal (car sent) '("playlist-prev")))
+            (funcall status '((index . 0)))
+            (romacs-media-previous)
+            (should (equal (car played) ["/c/1.mp4" "/c/2.mp4" "/c/3.mp4"]))
+            (should-error (romacs-media-previous) :type 'user-error))
+        (when (buffer-live-p player) (kill-buffer player))))))
+
+(ert-deftest romacs-media-bookmark-has-one-player ()
+  "What is open already goes to the bookmark's place in its own buffer."
+  (let ((sent nil) (opened 0) (buffers (buffer-list)) (parts '("/c/1.mp4" "/c/2.mp4")))
+    (cl-letf (((symbol-function 'romacs-media--open) (lambda (&rest _) (cl-incf opened) (setq romacs-media--surface nil)))
+              ((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+      (unwind-protect
+          (cl-flet ((jump (&rest place) (with-temp-buffer (romacs-media-bookmark-jump (cons "x" place)) (current-buffer))))
+            (let ((film (jump '(filename . "/c/film.mp4") '(time . 5))) (course (jump '(filename . "/c/1.mp4") `(parts . ,parts))))
+              (dolist (buffer (list film course)) (with-current-buffer buffer (setq romacs-media--surface 7 romacs-media--duration 100 romacs-media--begin nil)))
+              (should (eq film (jump '(filename . "/c/film.mp4") '(time . 40))))
+              (should (equal sent '(("seek" "40" "absolute"))))
+              (should (= opened 2))
+              ;; Another part is loaded first, and gone to when it is there.
+              (should (eq course (jump '(filename . "/c/2.mp4") '(time . 9) `(parts . ,parts))))
+              (should (equal (buffer-local-value 'romacs-media--index course) 1))
+              (should (equal (buffer-local-value 'romacs-media--begin course) t))
+              (should (= opened 3))
+              (should (length= sent 1))
+              ;; One that failed has no place, and is tried again.
+              (with-current-buffer film
+                (romacs-media--failed "No such disk")
+                (should-error (bookmark-make-record) :type 'user-error))
+              (should (eq film (jump '(filename . "/c/film.mp4") '(time . 40))))
+              (should (= opened 4))
+              (should (length= sent 1))))
+        (dolist (buffer (buffer-list)) (unless (memq buffer buffers) (kill-buffer buffer)))))))
 
 (provide 'romacs-media-tests)
 ;;; romacs-media-tests.el ends here

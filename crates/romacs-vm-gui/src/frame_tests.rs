@@ -8,7 +8,7 @@ fn workspace() -> Vm {
 }
 
 fn frame(vm: &mut Vm) -> Frame {
-    render::frame(vm, false, 1200, 800).unwrap()
+    render::frame(vm, 1200, 800).unwrap()
 }
 
 /// The live loop skips a repaint whose frame equals the last one painted,
@@ -50,7 +50,7 @@ fn frames_differ_exactly_when_the_paint_would() {
 #[test]
 fn a_selected_window_no_paint_shows_is_painted_unselected() {
     let mut vm = workspace();
-    let selected = |vm: &mut romacs_vm::Vm| render::frame(vm, false, 1200, 800).map(|f| f.selected);
+    let selected = |vm: &mut romacs_vm::Vm| render::frame(vm, 1200, 800).map(|f| f.selected);
     let root = selected(&mut vm).unwrap();
     assert!(root.is_some());
     vm.eval_source("(setq probe-root (selected-window) \
@@ -92,9 +92,9 @@ fn a_click_over_the_tab_bar_names_its_column() {
     let click = |x, y, button, pressed| super::tab_bar_click(&shown, &InputEvent::PositionedPointer(PositionedPointerInput {
         position: PointerPosition { x, y, target_frame_id: 1, root_frame_id: 1 }, target: PointerTarget::Unpresented,
         action: PointerAction::Button { button, pressed, modifiers: 0 } }));
-    assert_eq!(click(15.0, 5.0, 1, true).as_deref(), Some("(romacs--tab-bar-click 1 'down-mouse-1)"));
-    assert_eq!(click(3.0, 5.0, 2, false).as_deref(), Some("(romacs--tab-bar-click 0 'mouse-2)"));
-    assert_eq!(click(500.0, 5.0, 1, false).as_deref(), Some("(romacs--tab-bar-click 2 'mouse-1)"));
+    assert_eq!(click(15.0, 5.0, 1, true).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 1 'down-mouse-1)"));
+    assert_eq!(click(3.0, 5.0, 2, false).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 0 'mouse-2)"));
+    assert_eq!(click(500.0, 5.0, 1, false).as_deref(), Some("(romacs--host-turn 'romacs--tab-bar-click 2 'mouse-1)"));
     assert_eq!(click(15.0, 25.0, 1, true), None, "below the tab bar");
 }
 

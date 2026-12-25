@@ -11,50 +11,48 @@
 (require 'org-element)
 (require 'org-romacs-engine)
 
-(defconst perf-org-native--left-out
-  '((:parent . "compared by identity, or by type and place at point")
-    (:buffer . "names the buffer both read")
-    (:granularity . "says how the tree was asked for")
-    (:mode . "read by the element cache, which never holds native nodes")
-    (:robust-begin . "read by the element cache")
-    (:robust-end . "read by the element cache")
-    (:cached . "set by the element cache")
-    (:org-element--cache-sync-key . "set by the element cache"))
-  "Properties a native node may lack, each with the reason.")
+;; Every property is compared, with these two in terms both readings share:
+;; `:parent' by identity in a tree and by the ancestors' facts at point, and
+;; `:buffer' by whether it is the buffer read.  The element cache is off, as
+;; Lisp notes its own state on the nodes in it.
+(defvar perf-org-native--raw nil
+  "Non-nil to take properties as they are, deferred ones unread.")
+
+(defun perf-org-native--fact (node property value)
+  "Return VALUE of PROPERTY of NODE in terms both readings share."
+  (cond ((bufferp value) (if (eq value (current-buffer)) 'this-buffer 'another))
+        ((stringp value) (substring-no-properties value))
+        ((and (consp value) (memq property (org-element-property :secondary node)))
+         (mapcar (lambda (object) (perf-org-native--tree-sig object node)) value))
+        (t value)))
 
 (defun perf-org-native--facts (node)
-  "Return the type of NODE and every property but those left out.
+  "Return the type of NODE and every property but its parent.
 A property with the value nil counts as absent, as it does for readers."
-  (let ((secondary (org-element-property :secondary node)) facts)
+  (let ((facts (when perf-org-native--raw
+                 ;; The walk below makes Lisp read `:deferred', which moves the bounds.
+                 (list (cons :before-reading
+                             (mapcar (lambda (property) (org-element-property-raw property node))
+                                     '(:deferred :robust-begin :robust-end)))))))
     (org-element-properties-mapc
-     (lambda (prop _value)
-       (unless (assq prop perf-org-native--left-out)
-         (when-let* ((value (org-element-property prop node)))
-           (push (list prop
-                       (cond ((stringp value) (substring-no-properties value))
-                             ((and (consp value) (memq prop secondary))
-                              (mapcar (lambda (object)
-                                        (perf-org-native--tree-sig object node))
-                                      value))
-                             (t value)))
-                 facts))))
+     (lambda (property value)
+       (unless (eq property :parent)
+         (when-let* ((value (if perf-org-native--raw
+                                (unless (eq value 'org-element-ast--nil) value)
+                              (org-element-property property node))))
+           (push (list property (perf-org-native--fact node property value)) facts))))
      node)
     (cons (org-element-type node)
           (sort facts (lambda (a b) (string< (car a) (car b)))))))
 
 (defun perf-org-native--elem-sig (el)
-  "Return every property of Org element or object EL, and its ancestors' places."
-  (when el
-    (cons (perf-org-native--facts el)
-          (mapcar (lambda (parent)
-                    (list (org-element-type parent)
-                          (org-element-begin parent)
-                          (org-element-end parent)))
-                  (org-element-lineage el)))))
+  "Return every property of Org element or object EL and of its ancestors."
+  (mapcar #'perf-org-native--facts (org-element-lineage el nil t)))
 
 (defun perf-org-native--scan-lines (text engine-on)
   "Collect `org-element-at-point' signatures for every line of TEXT with ENGINE-ON."
   (let ((org-romacs-native-engine engine-on)
+        (org-element-use-cache nil)
         (inhibit-message t)
         out)
     (with-temp-buffer
@@ -70,6 +68,7 @@ A property with the value nil counts as absent, as it does for readers."
 (defun perf-org-native--scan-context (text engine-on)
   "Collect `org-element-context' signatures at every char of TEXT with ENGINE-ON."
   (let ((org-romacs-native-engine engine-on)
+        (org-element-use-cache nil)
         (inhibit-message t)
         out)
     (with-temp-buffer
@@ -94,15 +93,46 @@ Say too whether PARENT is the very node it names as its parent."
 
 (defun perf-org-native--parse (text granularity native)
   "Parse TEXT at GRANULARITY, with the NATIVE engine or without.
-Return the facts of the tree, and whether the engine built it."
+Return the facts of the tree, and whether the engine built all of it."
   (let ((org-romacs-native-engine native)
+        (org-element-use-cache nil)
         (inhibit-message t))
     (with-temp-buffer
       (insert text)
       (org-mode)
       (cons (perf-org-native--tree-sig (org-element-parse-buffer granularity))
-            (not (eq (org-romacs-engine--parse-buffer granularity nil nil)
-                     'fallback))))))
+            (null (cdr (romacs-org--parse-region (point-min) (point-max) granularity
+                                                 (org-romacs-engine--config))))))))
+
+(defun perf-org-native--deferred (tree)
+  "Return each type and property of TREE whose value is still deferred."
+  (let (left)
+    (org-element-map tree t
+      (lambda (node)
+        (org-element-properties-mapc
+         (lambda (property value)
+           (when (org-element-deferred-p value)
+             (push (cons (org-element-type node t) property) left)))
+         node))
+      nil nil nil t t)
+    left))
+
+(defun perf-org-native--parse-difference (granularity keep-deferred)
+  "Return what the engine and Lisp read differently in this buffer, or nil.
+Both parse it at GRANULARITY with KEEP-DEFERRED.  With it both must defer
+the same values, compared before any is read.  Without it neither may
+leave a deferred value, whose buffer can be gone when it is read."
+  (let* ((parse (lambda (native)
+                  (let* ((org-romacs-native-engine native)
+                         (tree (org-element-parse-buffer granularity nil keep-deferred)))
+                    (cons (if keep-deferred
+                              (let ((perf-org-native--raw t)) (perf-org-native--tree-sig tree))
+                            (perf-org-native--deferred tree))
+                          (perf-org-native--tree-sig tree)))))
+         (native (funcall parse t))
+         (lisp (funcall parse nil)))
+    (unless (equal native lisp)
+      (list granularity keep-deferred native lisp))))
 
 (provide 'perf-org-native-test-support)
 ;;; perf-org-native-test-support.el ends here

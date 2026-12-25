@@ -189,7 +189,7 @@ fn focus_cancellation_clears_pointer_presence() {
     let mut render = GuiFrameRenderState::new_without_device(0x42);
     render.pointer_inside = true;
 
-    render.cancel_pointer_interaction();
+    render.clear_pointer_hover();
 
     assert!(!render.pointer_inside);
 }

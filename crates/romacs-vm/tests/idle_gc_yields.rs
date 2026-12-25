@@ -43,29 +43,32 @@ fn big_heap(setup: &str, threads: usize) -> Vm {
     vm.set_gc_threads(threads);
     vm.eval_source(setup).unwrap();
     vm.collect_garbage();
-    vm.eval_source("(let ((i 0)) (while (< i 1000000) (cons i (make-vector 2 i)) (setq i (1+ i))))").unwrap();
+    litter(&mut vm);
     vm
 }
 
+/// Garbage on VM's heap for a collection to free.
+fn litter(vm: &mut Vm) {
+    vm.eval_source("(let ((i 0)) (while (< i 1000000) (cons i (make-vector 2 i)) (setq i (1+ i))))").unwrap();
+}
+
 /// The CPU time from the look at which a key comes, AT, to the end of the
-/// idle collection it ends, on the heap SETUP leaves.
-fn key_served(setup: &str, threads: usize, at: usize) -> Duration {
-    let mut vm = big_heap(setup, threads);
+/// idle collection of VM it ends, which leaves the heap as it was.
+fn key_served(vm: &mut Vm, at: usize) -> Duration {
     let came = Rc::new(RefCell::new(None));
     vm.set_host_input(Some(Box::new(KeyAt { looks: 0, at, came: came.clone() })));
-    assert!(!vm.collect_garbage_until_key(), "a key at look {at} ends it: {setup:.30}");
+    assert!(!vm.collect_garbage_until_key(), "a key at look {at} ends it");
     let end = romacs_vm::host::thread_cpu_time();
     vm.set_host_input(None);
     let came = came.borrow().expect("it looked");
     end.checked_sub(came).expect("thread CPU time is monotonic")
 }
 
-/// An idle collection of the heap SETUP leaves, on THREADS threads, from
-/// its start: the longest stretch of CPU time before a look or between two
-/// in its mark, and its tail, from the last look of its mark to the look
-/// its record takes once it is over, which no key can cut short.
-fn idle_collection(setup: &str, threads: usize) -> (Duration, Duration, usize) {
-    let mut vm = big_heap(setup, threads);
+/// An idle collection of VM, from its start: the longest stretch of CPU
+/// time before a look or between two in its mark, and its tail, from the
+/// last look of its mark to the look its record takes once it is over,
+/// which no key can cut short.
+fn idle_collection(vm: &mut Vm) -> (Duration, Duration, usize) {
     let looks = Rc::new(RefCell::new(Vec::new()));
     vm.set_host_input(Some(Box::new(Timed(looks.clone()))));
     let start = romacs_vm::host::thread_cpu_time();
@@ -92,38 +95,39 @@ const SHAPES: [(&str, &str); 5] = [
     ("buffer", "(set-buffer (get-buffer-create \"big\")) (let ((i 0)) (while (< i 200000) (insert (propertize \"some text \" 'face (list i))) (setq i (1+ i))))"),
 ];
 
+/// The heaps take most of the time to build, so each serves all it can: a
+/// collection a key ended leaves its heap as it was for the next key.
 #[test]
-fn an_idle_collection_looks_for_a_key_within_a_frame() {
+fn an_idle_collection_looks_within_a_frame_and_a_key_ends_it_at_once() {
     let mut over = Vec::new();
     for threads in [1, 4] {
         for (name, setup) in SHAPES {
-            let (longest, tail, looks) = idle_collection(setup, threads);
+            let mut vm = big_heap(setup, threads);
+            let (longest, tail, looks) = idle_collection(&mut vm);
             eprintln!("{name:6} threads {threads}: longest gap {longest:?}, tail {tail:?}, looks {looks}");
             if longest > FRAME {
                 over.push(format!("{name} on {threads}: {longest:?}"));
             }
-        }
-    }
-    assert!(over.is_empty(), "past a frame between two looks: {over:?}");
-}
-
-#[test]
-fn a_key_during_an_idle_collection_ends_it_at_once() {
-    for threads in [1, 4] {
-        for (name, setup) in SHAPES {
             // One in its mark, early enough that every run comes to it: on
             // more threads the coordinator looks as it waits, so a buffer
             // can take as few as fifty. Its last look before the sweep, the
-            // one before the record's: the same in each run on one thread,
-            // which looks only as its work comes.
+            // one before the record's: the same in each run on one thread
+            // over a heap made alike, which looks only as its work comes.
             let mut ats = vec![1, 20];
-            if threads == 1 { ats.push(idle_collection(setup, threads).2 - 1); }
+            if threads == 1 {
+                drop(vm);
+                vm = big_heap(setup, threads);
+                ats.push(looks - 1);
+            } else {
+                litter(&mut vm);
+            }
             for at in ats {
-                let served = key_served(setup, threads, at);
+                let served = key_served(&mut vm, at);
                 assert!(served <= Duration::from_millis(2), "{name} on {threads}, key at look {at}: {served:?}");
             }
         }
     }
+    assert!(over.is_empty(), "past a frame between two looks: {over:?}");
 }
 
 /// The first key check cannot wait for the full property scan. After

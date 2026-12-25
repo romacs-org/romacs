@@ -22,8 +22,8 @@ use rustix::termios::{OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize,
 use super::conn::{EventSink, RemoteConn};
 use super::transport::{Serve, connect};
 
-/// Exit status when the remote cannot hold persistent PTYs and no fallback
-/// command was given.
+/// Exit status when no persistent PTY of the remote can be reached and no
+/// fallback command may run instead.
 pub const EXIT_UNSUPPORTED: u8 = 3;
 /// Exit status when the link to the daemon is lost (as ssh's 255).
 pub const EXIT_LINK_LOST: u8 = 255;
@@ -42,7 +42,8 @@ pub struct BridgeArgs {
     pub remote: String,
     pub target: PtyTarget,
     pub shell: String,
-    /// The command to exec instead when the remote lacks persistent PTYs.
+    /// The command to exec instead when the remote's persistent PTYs cannot
+    /// be reached. A PTY asked for by id has none: it is that one or nothing.
     pub fallback: Vec<String>,
 }
 
@@ -57,14 +58,15 @@ fn rpc_text(err: &RpcError) -> String {
     err.message.clone()
 }
 
-/// Connect to the daemon serving `remote`, if it holds persistent PTYs.
-fn connect_persistent(remote: &RemotePath, sink: EventSink) -> Option<Arc<RemoteConn>> {
-    let conn = connect(remote, Serve::Daemon, Duration::from_secs(5), sink, &mut || false).ok()?;
+/// Connect to the daemon serving `remote`, or say why it holds no
+/// persistent PTYs for us.
+fn connect_persistent(remote: &RemotePath, sink: EventSink) -> Result<Arc<RemoteConn>, String> {
+    let conn = connect(remote, Serve::Daemon, Duration::from_secs(5), sink, &mut || false).map_err(|e| rpc_text(&e))?;
     if conn.hello.capabilities & CAP_PERSISTENT_PTY != 0 {
-        Some(conn)
+        Ok(conn)
     } else {
         conn.close();
-        None
+        Err("the remote does not hold persistent PTYs".to_owned())
     }
 }
 
@@ -77,8 +79,15 @@ pub fn run_bridge(args: &BridgeArgs) -> Result<u8, String> {
     let remote = parse(&args.remote)?;
     let (ev_tx, ev_rx) = unbounded::<BridgeEvent>();
     let target = Arc::new(AtomicU64::new(0));
-    let Some(conn) = connect_persistent(&remote, output_sink(Arc::clone(&target), ev_tx.clone())) else {
-        return exec_fallback(&args.fallback);
+    let conn = match connect_persistent(&remote, output_sink(Arc::clone(&target), ev_tx.clone())) {
+        Ok(conn) => conn,
+        Err(why) => {
+            eprintln!("romacs-remote: {why}");
+            return match args.target {
+                PtyTarget::Id(_) => Ok(EXIT_UNSUPPORTED),
+                PtyTarget::Name(_) => exec_fallback(&args.fallback),
+            };
+        }
     };
     // Before raw mode and the first size sample: from here no resize is
     // lost, and a hangup or SIGTERM ends through the terminal's restore.
@@ -137,7 +146,6 @@ pub fn exit_status(code: Option<i32>, signal: Option<i32>) -> u8 {
 
 fn exec_fallback(fallback: &[String]) -> Result<u8, String> {
     let Some((program, rest)) = fallback.split_first() else {
-        eprintln!("romacs-remote: the remote does not hold persistent PTYs");
         return Ok(EXIT_UNSUPPORTED);
     };
     let err = Command::new(program).args(rest).exec();
@@ -288,11 +296,10 @@ impl Drop for RawMode {
     }
 }
 
-/// Connect for `pty-list`/`pty-close`: the daemon, or an Unsupported error.
+/// Connect for `pty-list`/`pty-close`: the daemon, or why it cannot be.
 fn manage_conn(remote: &str) -> Result<Arc<RemoteConn>, String> {
     let remote = parse(remote)?;
     connect_persistent(&remote, Arc::new(|_| {}))
-        .ok_or_else(|| "the remote does not hold persistent PTYs".to_owned())
 }
 
 /// The remote's persistent PTYs.

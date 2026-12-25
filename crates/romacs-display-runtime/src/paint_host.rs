@@ -29,7 +29,7 @@ pub struct PaintSender {
     proxy: render_thread::RenderEventLoopProxy,
     /// What the render thread reported, as the input bridge keeps it.
     facts: std::sync::Arc<crate::input_bridge::Facts>,
-    /// The last request id issued (`InputEvent::Reply`).
+    /// The last request id issued (`Fact::Reply`).
     requests: std::sync::atomic::AtomicU64,
     busy_completion_watch: std::sync::Arc<std::sync::atomic::AtomicBool>,
     input_cutoff: std::sync::Arc<crate::thread_comm::InputCutoff>,
@@ -490,7 +490,6 @@ impl PaintSender {
                 width,
                 height,
                 title,
-                visual: None,
                 adopt_primary: frame == INITIAL_FRAME,
                 request: Some(request),
             }))
@@ -530,6 +529,10 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.pointer_over");
         self.facts.pointer()?.1.frame
     }
+
+    /// Whether the pointer moved since the last call, however far.
+    #[must_use]
+    pub fn pointer_moved(&self) -> bool { self.facts.pointer_moved() }
 
     /// What the render thread saw of native key repeat since the last take.
     #[must_use]
@@ -645,7 +648,7 @@ impl PaintSender {
     /// The window command cannot be queued.
     pub fn raise(&self, frame: u64) -> Result<(), String> {
         romacs_display_protocol::call_count::count("sender.raise");
-        self.try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: FrameRef::Frame(frame), urgent: false }))
+        self.try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: FrameRef::Frame(frame) }))
     }
 
     pub fn input(&self) -> &crossbeam_channel::Receiver<crate::thread_comm::InputEvent> {

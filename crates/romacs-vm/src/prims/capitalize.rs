@@ -20,7 +20,7 @@ pub(crate) fn capitalized(cx: &mut Leaf<'_>, object: Value, initials: bool) -> O
         let code = if !multibyte && (128..256).contains(&code) {
             code + BYTE8_OFFSET
         } else { code };
-        let cased = word_start(code, |code| cx.case_mapping_character(code, false))?;
+        let cased = word_start(code, |code| cx.upcase_character(code))?;
         if cased == code { return Ok(object); }
         let cased = if !multibyte && cased >= BYTE8_OFFSET { cased - BYTE8_OFFSET } else { cased };
         return super::checked_fixnum(cased | flags);
@@ -113,7 +113,7 @@ fn upcase_initials(cx, object: Value) {
 fn word_start(code: u32, upper: impl FnOnce(u32) -> std::result::Result<u32, Fault>) -> std::result::Result<u32, Fault> {
     match mapping(code) {
         Some(row) if row.1 != code => Ok(row.1),
-        _ if Leaf::unicode_case(code, false) != code => Ok(code),
+        _ if Leaf::unicode_upcase(code) != code => Ok(code),
         _ => upper(code),
     }
 }

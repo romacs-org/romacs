@@ -208,7 +208,7 @@ fn compare(seed: u64, patterns: usize) -> Tally {
         maker.arms(3);
         let source = maker.out;
         let translate = [None, None, Some(CaseTranslation::standard()), Some(CaseTranslation::from_case_table(Arc::new(Odd)))][rng.below(4)].clone();
-        let Ok(mut pattern) = regex_compile_lisp_with_translation(&EmacsStr::new(&source, of_pattern), rng.below(4) == 0, translate, &|| false) else { continue };
+        let Ok(mut pattern) = regex_compile_lisp_with_translation(&EmacsStr::new(&source, of_pattern), translate, &|| false) else { continue };
         pattern.set_target_multibyte(of_text);
         for _ in 0..6 {
             let text: Vec<u8> = (0..rng.below(13)).flat_map(|_| letters(of_text)[rng.below(letters(of_text).len())]).copied().collect();
@@ -341,7 +341,7 @@ fn compare_large(seed: u64, patterns: usize) -> Tally {
     let mut tally = Tally::default();
     for _ in 0..patterns {
         let source = Large { rng: &mut rng, out: Vec::new() }.pattern();
-        let Ok(pattern) = regex_compile_lisp_with_translation(&EmacsStr::new(&source, true), rng.below(4) == 0, None, &|| false) else { continue };
+        let Ok(pattern) = regex_compile_lisp_with_translation(&EmacsStr::new(&source, true), None, &|| false) else { continue };
         for _ in 0..2 {
             let text = Large { rng: &mut rng, out: Vec::new() }.text();
             let case = Case { more: false, looks: 120, ..case(&pattern, &text, true, &mut rng) };

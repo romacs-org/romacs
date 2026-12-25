@@ -45,7 +45,7 @@ Queued work, unresolved writes and unknown ends all keep the mark."
                    (romacs-agent-queue session) (romacs-agent--pending-renewal-input session)
                    (gethash session romacs-agent--unconfirmed)
                    (gethash session romacs-agent-tools--held)
-                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))
+                   (romacs-agent-tools--any-wanted-p session)
                    (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 
@@ -451,7 +451,7 @@ its parent's end held while it worked may go now
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--delegate-gone)
 
 (defconst romacs-agent-tools--streaming-events
-  '(delta thinking tool tool-output record-state usage cache rate-limit message-end handshake)
+  '(delta thinking tool tool-output steps record-state usage cache rate-limit message-end handshake)
   "The events of a turn under way, which never end a task's work.")
 
 (defun romacs-agent-tools--released (session event)

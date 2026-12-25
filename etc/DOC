@@ -13725,32 +13725,10 @@ By default, this function modifies the match data that
 `match-beginning', `match-end' and `match-data' access.  If
 INHIBIT-MODIFY is non-nil, don't modify the match data.
 
-(fn REGEXP &optional INHIBIT-MODIFY)Fposix-looking-at
-Return t if text after point matches REGEXP according to Posix rules.
-Find the longest match, in accordance with Posix regular expression rules.
-
-By default, this function modifies the match data that
-`match-beginning', `match-end' and `match-data' access.  If
-INHIBIT-MODIFY is non-nil, don't modify the match data.
-
 (fn REGEXP &optional INHIBIT-MODIFY)Fstring-match
 Return index of start of first match for REGEXP in STRING, or nil.
 Matching ignores case if `case-fold-search' is non-nil.
 If third arg START is non-nil, start search at that index in STRING.
-
-If INHIBIT-MODIFY is non-nil, match data is not changed.
-
-If INHIBIT-MODIFY is nil or missing, match data is changed, and
-`match-end' and `match-beginning' give indices of substrings matched
-by parenthesis constructs in the pattern.  You can use the function
-`match-string' to extract the substrings matched by the parenthesis
-constructions in REGEXP.  For index of first char beyond the match, do
-(match-end 0).
-
-(fn REGEXP STRING &optional START INHIBIT-MODIFY)Fposix-string-match
-Return index of start of first match for Posix REGEXP in STRING, or nil.
-Find the longest match, in accord with Posix regular expression rules.
-Case is ignored if `case-fold-search' is non-nil in the current buffer.
 
 If INHIBIT-MODIFY is non-nil, match data is not changed.
 
@@ -13807,45 +13785,6 @@ anchor `(elisp) re-search-backward' for details.
 
 (fn REGEXP &optional BOUND NOERROR COUNT)Fre-search-forward
 Search forward from point for regular expression REGEXP.
-Set point to the end of the occurrence found, and return point.
-The optional second argument BOUND is a buffer position that bounds
-  the search.  The match found must not end after that position.  A
-  value of nil means search to the end of the accessible portion of
-  the buffer.
-The optional third argument NOERROR indicates how errors are handled
-  when the search fails: if it is nil or omitted, emit an error; if
-  it is t, simply return nil and do nothing; if it is neither nil nor
-  t, move to the limit of search and return nil.
-The optional fourth argument COUNT is a number that indicates the
-  search direction and the number of occurrences to search for.  If it
-  is positive, search forward for COUNT successive occurrences; if it
-  is negative, search backward, instead of forward, for -COUNT
-  occurrences.  A value of nil means the same as 1.
-With COUNT positive/negative, the match found is the COUNTth/-COUNTth
-  one in the buffer located entirely after/before the origin of the
-  search.
-
-Search case-sensitivity is determined by the value of the variable
-`case-fold-search', which see.
-
-See also the functions `match-beginning', `match-end', `match-string',
-and `replace-match'.
-
-(fn REGEXP &optional BOUND NOERROR COUNT)Fposix-search-backward
-Search backward from point for match for REGEXP according to Posix rules.
-Find the longest match in accord with Posix regular expression rules.
-This function is almost identical to `posix-search-forward', except that
-by default it searches backward instead of forward, and the sign of
-COUNT also indicates exactly the opposite searching direction.
-See `posix-search-forward' for details.
-
-Note that searching backwards may give a shorter match than expected,
-because REGEXP is still matched in the forward direction.  See Info
-anchor `(elisp) re-search-backward' for details.
-
-(fn REGEXP &optional BOUND NOERROR COUNT)Fposix-search-forward
-Search forward from point for REGEXP according to Posix rules.
-Find the longest match in accord with Posix regular expression rules.
 Set point to the end of the occurrence found, and return point.
 The optional second argument BOUND is a buffer position that bounds
   the search.  The match found must not end after that position.  A

@@ -9,7 +9,8 @@
 //!   - `romacs-remote pty-bridge REMOTE [--name NAME | --id ID]
 //!     [--shell PROGRAM] [-- FALLBACK...]` — run in a local terminal: open or
 //!     reattach the remote daemon's persistent PTY NAME, or attach listed PTY
-//!     ID (exited ones too), or exec FALLBACK when the remote cannot hold one.
+//!     ID (exited ones too), or, without ID, say why the
+//!     remote's cannot be reached and exec FALLBACK.
 //!   - `romacs-remote pty-list REMOTE` — print the persistent PTYs as JSON.
 //!   - `romacs-remote pty-close REMOTE ID|NAME` — hang up a persistent PTY.
 #![forbid(unsafe_code)]

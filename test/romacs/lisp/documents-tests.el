@@ -298,6 +298,33 @@ With DENSE, repeat the word page 100 times on the first page."
 
 ;;;; Visiting
 
+(ert-deftest documents-bookmark-says-how-many-pages-there-are ()
+  "The Library tells how far a document was read by it."
+  (require 'documents-places)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'documents--goto) #'ignore) ((symbol-function 'documents--paint-marks) #'ignore))
+              (documents--ready 3))
+            (documents--moved '(:page 2 :top 0))
+            (let ((record (cdr (documents-bookmark-record))))
+              (should (equal (list (alist-get 'page record) (alist-get 'pages record)) '(2 3))))
+            ;; Until it is where it was sent, that is its place.
+            (cl-letf (((symbol-function 'romacs-document--goto) #'ignore) ((symbol-function 'documents--paint-marks) #'ignore))
+              (cl-flet ((page () (alist-get 'page (cdr (documents-bookmark-record)))))
+                (setq documents--id 7 documents--page 1 documents--pages nil documents--pending '(3 . 5))
+                (should (= (page) 3))
+                (documents--ready 3)
+                (should (= (page) 3))
+                (documents--moved '(:page 1 :top 0 :goto 0))
+                (should (= (page) 3))
+                (documents--moved '(:page 3 :top 5 :goto 1))
+                (documents--moved '(:page 1 :top 0))
+                (should (= (page) 1)))
+              (setq documents--id nil)))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-find-file-reads-none-of-the-file ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)))
@@ -676,7 +703,7 @@ database is not made, and the selected window and current buffer stay."
   (with-temp-buffer
     (let ((documents--id 23) (documents--pages 7) (documents--page 1) jumps)
       (cl-letf (((symbol-function 'romacs-document--goto)
-                 (lambda (_id page _y _center) (push page jumps))))
+                 (lambda (_id page _y _center sequence) (push (cons page sequence) jumps))))
         (documents-next-page)
         (documents-next-page)
         (documents-goto-page 6)
@@ -684,7 +711,7 @@ database is not made, and the selected window and current buffer stay."
         (documents-back)
         (documents-back)
         (documents-forward)
-        (should (equal (reverse jumps) '(2 3 6 7 6 3 6)))))))
+        (should (equal (reverse jumps) '((2 . 1) (3 . 2) (6 . 3) (7 . 4) (6 . 5) (3 . 6) (6 . 7))))))))
 
 (ert-deftest documents-inverted-default-toggles-off ()
   (with-temp-buffer

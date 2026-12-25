@@ -49,7 +49,7 @@
                 'romacs-agent-mode-bypass))
     (should (eq (romacs-agent-composer--rim-face s-ask nil) 'romacs-layer-glow))
     (should (eq (romacs-agent-composer--rim-face s-run nil) 'romacs-layer-glow))
-    (should (eq (romacs-agent-composer--rim-face s-plan t) 'romacs-agent-glyph-mutate))
+    (should (eq (romacs-agent-composer--rim-face s-plan t) 'romacs-agent-glyph-warn))
     (let ((h-plan (romacs-agent-composer-tests--in-composer (romacs-agent-composer--header s-plan 90 nil nil nil)))
           (h-ask (romacs-agent-composer--header s-ask 90 nil nil nil))
           (h-steer (romacs-agent-composer--header s-run 90 t nil nil))

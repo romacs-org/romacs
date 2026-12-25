@@ -215,7 +215,7 @@ tools' groups, short, since every session pays for it.")
      "romacs_orchestrator_capabilities")
     ("restart" "romacs_restart" "romacs_restart_status" "romacs_restart_request" "romacs_call_outcome")
     ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_lint" "romacs_live_update" "romacs_live_test" "romacs_usage_query")
-    ("documents" . "document_") ("browser" . "browser_") ("terminals" . "term_")
+    ("documents" . "document_") ("library" "library") ("browser" . "browser_") ("terminals" . "term_")
     ("gnosis" . "gnosis_") ("mail" . "mail_"))
   "The tools' groups for `romacs_help': names, or a prefix; the rest are other.")
 

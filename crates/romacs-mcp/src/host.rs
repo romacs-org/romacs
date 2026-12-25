@@ -35,9 +35,7 @@
 //! record, written, and the stdin closed, with no server needed; FILE is
 //! then removed. That record is always `{"prompt":TEXT,"images":JSON}`, made
 //! here with TEXT a string: a prompt is never read as JSON, so its words cannot
-//! pose as attachments. `--input-images JSON` gives what the user attached,
-//! and `--input-tag JSON` the request it answers, kept as `"romacsRequest"`
-//! beside them: what finds the prompt in the records again.
+//! pose as attachments. `--input-images JSON` gives what the user attached.
 //!
 //! Once a line written to the harness has reached its stdin, whole, the host
 //! journals `{"seq":M,"t":SECS,"written":SEQ}`, SEQ being that line's `"in"`
@@ -46,10 +44,15 @@
 //! just before it exited: its exit settles every request `written` would
 //! have, as an answer no longer waiting on the harness.  Nothing is
 //! journaled after the exit.
+//!
+//! `--clear-sockets DIR SOCKET...` runs no host: it removes each SOCKET that
+//! the host of the session kept in DIR left as it was killed, but one killed
+//! at work: its socket tells the next server of a turn cut short.
 #![forbid(unsafe_code)]
 
 mod host_append;
 use host_append::Host;
+mod host_clear;
 mod host_ring;
 
 use serde_json::{Value as Json, json};
@@ -61,7 +64,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--input-tag JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)";
+const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)\n       romacs-agent-host --clear-sockets [DIR SOCKET]...";
 
 struct Config {
     dir: PathBuf,
@@ -69,7 +72,6 @@ struct Config {
     input: Option<PathBuf>,
     note: Option<Json>,
     input_images: Option<Json>,
-    input_tag: Option<Json>,
     /// Memory-only ring mode (`--ring`): zero `out` records on disk, atomic
     /// `status.json`, and ring replay on attach or `{"ring":true}`.
     ring: bool,
@@ -88,7 +90,7 @@ struct Config {
 fn parse(args: Vec<String>) -> Result<Config, String> {
     let mut args = args.into_iter();
     let (mut dir, mut socket, mut input, mut note) = (None, None, None, None);
-    let (mut input_images, mut input_tag) = (None, None);
+    let mut input_images = None;
     let (mut ring, mut log, mut seq_floor, mut notes_only) = (false, None, 0u64, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -96,7 +98,6 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
             "--socket" => socket = args.next().map(PathBuf::from),
             "--input" => input = Some(args.next().map(PathBuf::from).ok_or(USAGE)?),
             "--input-images" => input_images = Some(args.next().and_then(|t| serde_json::from_str(&t).ok()).ok_or(USAGE)?),
-            "--input-tag" => input_tag = Some(args.next().and_then(|t| serde_json::from_str(&t).ok()).ok_or(USAGE)?),
             "--note" => note = Some(args.next().and_then(|t| serde_json::from_str::<Json>(&t).ok()).ok_or(USAGE)?),
             "--ring" => ring = true,
             "--log" => log = Some(args.next().map(PathBuf::from).ok_or(USAGE)?),
@@ -109,7 +110,7 @@ fn parse(args: Vec<String>) -> Result<Config, String> {
     let command: Vec<String> = args.collect();
     match (dir, socket) {
         (Some(dir), Some(socket)) if (command.is_empty() == notes_only) && socket.is_absolute() =>
-            Ok(Config { dir, socket, input, note, input_images, input_tag, ring, log, seq_floor, notes_only, argv: command }),
+            Ok(Config { dir, socket, input, note, input_images, ring, log, seq_floor, notes_only, argv: command }),
         _ => Err(USAGE.into()),
     }
 }
@@ -405,11 +406,9 @@ fn lines_of(request: &Json) -> Option<(String, String)> {
     Some((write, journal))
 }
 
-/// The record of a per-turn prompt TEXT, with the IMAGES attached to it
-/// and the request TAG it answers, when given.
-fn input_record(seq: u64, text: &str, images: Option<&Json>, tag: Option<&Json>) -> Record {
-    let mut input = json!({"prompt": text, "images": images.cloned().unwrap_or_else(|| json!([]))});
-    if let Some(tag) = tag { input["romacsRequest"] = tag.clone(); }
+/// The record of a per-turn prompt TEXT, with the IMAGES attached to it.
+fn input_record(seq: u64, text: &str, images: Option<&Json>) -> Record {
+    let input = json!({"prompt": text, "images": images.cloned().unwrap_or_else(|| json!([]))});
     Record::json(seq, "in", now(), &input)
 }
 
@@ -525,12 +524,16 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 /// notes-only one, a run ending) holds it for no longer.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+fn open_lock(dir: &Path) -> std::io::Result<File> {
+    OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock"))
+}
+
 /// The session's lock, held for the host's life: one host writes a
 /// session's records at a time.  Its file is opened close-on-exec, so no
 /// child holds it.
 fn lock_session(dir: &Path) -> Result<File, String> {
     let path = dir.join("host.lock");
-    let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = open_lock(dir).map_err(|e| format!("{}: {e}", path.display()))?;
     let end = std::time::Instant::now() + LOCK_WAIT;
     loop {
         match file.try_lock() {
@@ -657,7 +660,7 @@ fn start_input(config: &Config, listener: UnixListener, store: Store, seq: u64, 
                 format!("{}: {e}", file.display())
             })?;
             shared.seq += 1;
-            let entry = input_record(shared.seq, &text, config.input_images.as_ref(), config.input_tag.as_ref());
+            let entry = input_record(shared.seq, &text, config.input_images.as_ref());
             shared.append(entry, true);
             (!shared.closed).then(|| {
                 let _ = std::fs::remove_file(file);
@@ -773,7 +776,10 @@ fn wait_while_kept(child: &mut std::process::Child, dir: &Path) -> Result<std::p
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = parse(args).and_then(|config| run(&config)).unwrap_or_else(|error| {
+    let code = match args.split_first() {
+        Some((first, pairs)) if first == "--clear-sockets" => host_clear::clear_sockets(pairs),
+        _ => parse(args).and_then(|config| run(&config)),
+    }.unwrap_or_else(|error| {
         eprintln!("romacs-agent-host: {error}");
         1
     });
@@ -863,7 +869,7 @@ mod tests {
         std::fs::write(&input, b"{\"text\":\"before \xff after\"}\r\n").unwrap();
         let config = Config {
             dir: dir.clone(), socket: dir.join("k"), input: None, note: None,
-            input_images: None, input_tag: None, ring: false, log: None, seq_floor: 0,
+            input_images: None, ring: false, log: None, seq_floor: 0,
             notes_only: false, argv: vec!["cat".into(), input.to_str().unwrap().into()],
         };
         assert_eq!(run(&config).unwrap(), 0);
@@ -880,7 +886,7 @@ mod tests {
         std::fs::write(&input, b"{\"text\":\"after the import\"}\n").unwrap();
         let config = Config {
             dir: dir.clone(), socket: dir.join("k"), input: None, note: None,
-            input_images: None, input_tag: None, ring: false, log: None, seq_floor: 80,
+            input_images: None, ring: false, log: None, seq_floor: 80,
             notes_only: false, argv: vec!["cat".into(), input.to_str().unwrap().into()],
         };
         assert_eq!(run(&config).unwrap(), 0);
@@ -1084,19 +1090,16 @@ mod tests {
 
     #[test]
     fn a_turn_s_images_are_journaled_beside_its_text() {
-        let with: Json = serde_json::from_str(&input_record(3, "see", Some(&json!(["/a.png"])), None).text).unwrap();
+        let with: Json = serde_json::from_str(&input_record(3, "see", Some(&json!(["/a.png"]))).text).unwrap();
         assert_eq!(with["in"], json!({"prompt": "see", "images": ["/a.png"]}));
-        let without: Json = serde_json::from_str(&input_record(3, "see", None, None).text).unwrap();
+        let without: Json = serde_json::from_str(&input_record(3, "see", None).text).unwrap();
         assert_eq!(without["in"], json!({"prompt": "see", "images": []}));
-        // The request it answers, kept beside them: what finds it again.
-        let tagged: Json = serde_json::from_str(&input_record(3, "see", None, Some(&json!("c-7"))).text).unwrap();
-        assert_eq!(tagged["in"], json!({"prompt": "see", "images": [], "romacsRequest": "c-7"}));
     }
 
     #[test]
     fn a_prompt_shaped_like_a_record_stays_its_words() {
         let text = r#"{"text":"quoted","images":["/a.png"]}"#;
-        let kept: Json = serde_json::from_str(&input_record(3, text, None, None).text).unwrap();
+        let kept: Json = serde_json::from_str(&input_record(3, text, None).text).unwrap();
         assert_eq!(kept["in"]["prompt"], json!(text));
         assert_eq!(kept["in"]["images"], json!([]));
     }

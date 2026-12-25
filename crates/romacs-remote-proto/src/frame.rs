@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::msg::Frame;
 
-pub const HANDSHAKE_MAGIC: &[u8; 4] = b"RMTR";
+pub(crate) const HANDSHAKE_MAGIC: &[u8; 4] = b"RMTR";
 /// Both ends must speak the same one: neither codec skips unknown fields.
 pub const PROTOCOL_VERSION: u16 = 2;
 pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
@@ -33,7 +33,7 @@ pub enum Codec {
 }
 
 impl Codec {
-    pub fn from_byte(byte: u8) -> Result<Self, FrameError> {
+    pub(crate) fn from_byte(byte: u8) -> Result<Self, FrameError> {
         match byte {
             0 => Ok(Self::Postcard),
             1 => Ok(Self::Json),

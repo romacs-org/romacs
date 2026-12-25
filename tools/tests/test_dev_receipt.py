@@ -5,6 +5,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,13 +33,15 @@ class Receipt(unittest.TestCase):
 
         def gate(cmd, **kwargs):
             self.assertEqual(kwargs['cwd'], ROOT)
+            self.assertNotIn('ROMACS_NEXTEST_BIN', kwargs['env'], "the tools of the caller's gate, not this check's")
             self.assertEqual(cmd[:-2], [sys.executable, '-B', 'tools/gate', '--group', 'my-group', 'reuse'])
             self.assertEqual(cmd[-1], 'full')
             self.path.write_text('{}')
             self.assertEqual(json.loads((Path(cmd[-2]) / 'receipt.json').read_text()), {'tree': '1234'})
             return subprocess.CompletedProcess(cmd, 0, 'gate: reuse GREEN\n', '')
 
-        with patch.object(subprocess, 'run', gate):
+        with patch.object(subprocess, 'run', gate), patch.object(check, 'CALLER', {'PATH': '/caller'}), \
+             patch.dict(os.environ, ROMACS_NEXTEST_BIN='/flake/bin'):
             self.assertEqual(check.verified_receipt(ROOT, self.args), {'tree': '1234'})
 
     def test_refusal_is_incomplete_even_for_docs(self):

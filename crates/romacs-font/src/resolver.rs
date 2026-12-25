@@ -95,8 +95,6 @@ pub struct InkExtents {
     pub descent: f32,
 }
 
-/// Resolves faces and characters to exact fonts. Holds `FreeType` faces, so it
-/// is single-threaded: one resolver per layout thread.
 /// An icon lookup's character, weight, slant, width and pixel size (bits).
 type SoleKey = (char, u16, romacs_display_protocol::font::FontSlantKind, u16, u32);
 
@@ -109,6 +107,8 @@ fn face_size(selector: u32, pixel_size: f32) -> (u32, u32) {
     (selector, px::extent(pixel_size.round().max(1.0)))
 }
 
+/// Resolves faces and characters to exact fonts. Holds `FreeType` faces, so it
+/// is single-threaded: one resolver per layout thread.
 pub struct FontResolver {
     library: freetype::Library,
     interner: FontInstanceInterner,
@@ -269,8 +269,8 @@ impl FontResolver {
 
     fn resolve_primary_uncached(&mut self, request: &FontRequest) -> Result<ResolvedFont, FontResolveError> {
         for family in self.families_for(&request.family) {
-            let faces = list_family(&family, None);
-            if let Some(best) = best_face(&faces, request, self.selection_order, |_| 0) {
+            let faces = list_family(&family);
+            if let Some(best) = best_face(&faces, request, self.selection_order) {
                 return self.instance(best, request.pixel_size);
             }
         }
@@ -281,8 +281,8 @@ impl FontResolver {
         // this host; GNU's own route is `font_find_for_lface` dropping the
         // family and scoring every font, which can differ elsewhere.
         if let Some(substitute) = catalog::match_family(&request.family) {
-            let faces = list_family(&substitute, None);
-            if let Some(best) = best_face(&faces, request, self.selection_order, |_| 0) {
+            let faces = list_family(&substitute);
+            if let Some(best) = best_face(&faces, request, self.selection_order) {
                 return self.instance(best, request.pixel_size);
             }
         }
@@ -613,7 +613,6 @@ impl FontResolver {
             &face.file,
             face.selector,
             px::extent(pixel_size.round().max(1.0)),
-            None,
         ).or_else(|| sfnt_metrics(&self.shaper.file_bytes(&face.file)?, face.selector & 0xffff, pixel_size))
     }
 
@@ -689,25 +688,20 @@ fn axis_weight(value: f32) -> u16 {
     value.round().clamp(1.0, 1000.0) as u16
 }
 
-/// Faces of FAMILY covering CH (any coverage when `None`), resolving a
-/// generic family through Fontconfig's aliases when it lists nothing itself.
-pub(crate) fn list_family(family: &str, ch: Option<char>) -> Vec<ListedFace> {
-    let faces = catalog::list_faces(Some(family), ch);
+/// Faces of FAMILY, resolving a generic family through Fontconfig's aliases
+/// when it lists nothing itself.
+pub(crate) fn list_family(family: &str) -> Vec<ListedFace> {
+    let faces = catalog::list_faces(Some(family));
     if !faces.is_empty() || !is_generic_family(family) {
         return faces;
     }
     catalog::match_family(family)
-        .map(|concrete| catalog::list_faces(Some(&concrete), ch))
+        .map(|concrete| catalog::list_faces(Some(&concrete)))
         .unwrap_or_default()
 }
 
-fn score(
-    face: &ListedFace,
-    request: &FontRequest,
-    compatibility: &impl Fn(&ListedFace) -> u32,
-) -> crate::style::StyleScore {
+fn score(face: &ListedFace, request: &FontRequest) -> crate::style::StyleScore {
     style_score(
-        compatibility(face),
         request.weight,
         request.slant,
         request.width,
@@ -721,12 +715,11 @@ fn best_face<'a>(
     faces: &'a [ListedFace],
     request: &FontRequest,
     order: FontSelectionState,
-    compatibility: impl Fn(&ListedFace) -> u32,
 ) -> Option<&'a ListedFace> {
     faces
         .iter()
         .enumerate()
-        .min_by_key(|(index, face)| (score(face, request, &compatibility).ordered(order), *index))
+        .min_by_key(|(index, face)| (score(face, request).ordered(order), *index))
         .map(|(_, face)| face)
 }
 
@@ -741,12 +734,11 @@ mod test_helpers {
             faces: &[ListedFace],
             request: &FontRequest,
             ch: char,
-            compatibility: impl Fn(&ListedFace) -> u32,
         ) -> Option<CharResolution> {
-            let mut ranked: Vec<((u32, u32), usize)> = faces
+            let mut ranked: Vec<(u32, usize)> = faces
                 .iter()
                 .enumerate()
-                .map(|(index, face)| (score(face, request, &compatibility).ordered(self.selection_order), index))
+                .map(|(index, face)| (score(face, request).ordered(self.selection_order), index))
                 .collect();
             ranked.sort_unstable();
             ranked.into_iter().find_map(|(_, index)| {

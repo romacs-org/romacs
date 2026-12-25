@@ -15,16 +15,14 @@ pub struct NativeRoot {
     pub visible: bool,
     /// Whether that window is minimized (`frame-visible-p` says `icon`).
     pub iconified: bool,
-    /// Whether it was last told it has the focus (`frame-focus-state`).
-    pub focused: bool,
 }
 
 /// frame.el's `handle-focus-in` or `handle-focus-out`, through
 /// `special-event-map`, as a host focus event runs them.
-const FOCUS: &str = "(lambda (frame focused) (romacs--run-special-event (list (if focused 'focus-in 'focus-out) frame)))";
+const FOCUS: &str = "(lambda (frame focused) (romacs--host-turn 'romacs--run-special-event (list (if focused 'focus-in 'focus-out) frame)))";
 
 /// frame.el's `handle-delete-frame`, through `special-event-map`.
-const CLOSE: &str = "(lambda (frame) (romacs--run-special-event (list 'delete-frame (list frame))))";
+const CLOSE: &str = "(lambda (frame) (romacs--host-turn 'romacs--run-special-event (list 'delete-frame (list frame))))";
 
 impl Vm {
     /// The selected frame's top-level frame's id, 1 before the frames exist.
@@ -69,14 +67,12 @@ impl Vm {
     /// The live top-level frames, hidden ones included, newest first; none
     /// before the frames exist.
     pub fn native_roots(&mut self) -> Vec<NativeRoot> {
-        let focus = self.intern("last-focus-update");
         self.top_frames().into_iter().filter_map(|f| self.frame(f).ok()).map(|f| NativeRoot {
             id: f.id,
             width: f.native.width,
             height: f.native.height,
             visible: f.visible || f.iconified,
             iconified: f.iconified,
-            focused: f.parameters.iter().any(|&(k, v)| k == focus && v == Value::TRUE),
         }).collect()
     }
 
@@ -130,7 +126,7 @@ impl Vm {
     pub fn window_failed(&mut self, id: u64) -> Result<()> {
         let event = self.window_failure_event(id)?;
         // REENTRY(call_prepared_source_raw, clean): only the rooted argument is live
-        self.call_prepared_source_raw("(lambda (event) (romacs--run-special-event event))", &[event]).map(drop)
+        self.call_prepared_source_raw("(lambda (event) (romacs--host-turn 'romacs--run-special-event event))", &[event]).map(drop)
     }
 
     /// As in `gui_consider_frame_title`, count other native windows, even

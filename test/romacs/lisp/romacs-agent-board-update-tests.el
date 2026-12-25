@@ -74,6 +74,15 @@ state root of its own: a board reads and settles what is on disk too."
     (romacs-agent--record session (romacs-mcp--object "seq" 4 "out" out))
     (romacs-agent-board-update-tests--flush)))
 
+(ert-deftest romacs-agent-board-update-a-new-mark-draws-the-board ()
+  "A board on screen takes a changed mark at once, no thread having moved."
+  (romacs-agent-board-update-tests--with
+    (romacs-agent-board-update-tests--add "a" 'claude 10)
+    (romacs-agent-board--redraw t)
+    (let ((romacs-agent-glyph-alist romacs-agent-glyph-alist))
+      (customize-set-variable 'romacs-agent-glyph-alist (cons '(claude . "C!") romacs-agent-glyph-alist))
+      (should (string-search "C! claude" (buffer-string))))))
+
 (ert-deftest romacs-agent-board-updates-only-the-seen-thread-across-ranks ()
   (dolist (harness '(codex claude agy))
     (romacs-agent-board-update-tests--with

@@ -331,7 +331,7 @@ impl Vm {
     /// one returned to a read by `host_input`. No event outlives the call.
     fn dispatch_display_event(&mut self, event: Value) -> crate::Result<()> {
         // REENTRY(call_prepared_source_raw, clean): the event is only the call's argument and no heap value is used after it
-        self.call_prepared_source_raw("(lambda (event) (romacs--run-special-event event))", &[event])?;
+        self.call_prepared_source_raw("(lambda (event) (romacs--host-turn 'romacs--run-special-event event))", &[event])?;
         Ok(())
     }
 
@@ -369,11 +369,9 @@ impl Vm {
     pub fn open_display(&mut self) -> bool {
         self.ui.open_display()
     }
-    /// Whether frames show fringes: on an open display, and in an owner,
-    /// whose frames are laid out for its master's display with none open
-    /// here (`WindowState::laid_for_display`).
+    /// Whether frames show fringes: on an open display.
     pub(crate) fn fringes_shown(&self) -> bool {
-        self.ui.window_system_open() || self.window_state.laid_for_display
+        self.ui.window_system_open()
     }
     /// GNU's frame type: the open display's backend symbol, else t.
     pub(crate) fn frame_type(&mut self) -> Value {
