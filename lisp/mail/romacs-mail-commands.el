@@ -44,48 +44,6 @@ point, if there is one.  A view that still shows such mail has none.")
   (or (and romacs-mail-target-function (funcall romacs-mail-target-function))
       (user-error "No message or thread here")))
 
-;;; Tags and folders the index has
-
-(defvar romacs-mail--tag-counts nil
-  "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
-
-(defvar romacs-mail--folders nil
-  "Every folder `folder:' takes, as the daemon's `tags' last said.")
-
-(defvar romacs-mail--tags-stale t
-  "Non-nil when mail changed since the tags were last read.")
-
-(defvar romacs-mail-tags-functions nil
-  "Functions called with no argument once the tags were read anew.")
-
-(defun romacs-mail-tags-refresh (&optional done)
-  "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions', and call DONE, if given, with the
-error or nil."
-  (setq romacs-mail--tags-stale nil)
-  (romacs-mail-request
-   "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
-   (lambda (result err)
-     (if (or err (not (hash-table-p result)))
-         (setq romacs-mail--tags-stale t)
-       (setq romacs-mail--tag-counts
-             (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
-                     (gethash "tags" result))
-             romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions))
-     (when done (funcall done err)))))
-
-(defun romacs-mail-known-tags ()
-  "Every tag of the index as last read, reading them anew when mail changed."
-  (when romacs-mail--tags-stale (romacs-mail-tags-refresh))
-  (mapcar #'car romacs-mail--tag-counts))
-
-(defun romacs-mail--tags-changed (_params)
-  "Mark the tag list stale: mail changed."
-  (setq romacs-mail--tags-stale t))
-
-(add-hook 'romacs-mail-changed-functions #'romacs-mail--tags-changed)
-
 ;;; Reading queries and tags
 
 (defvar romacs-mail-query-history nil "Mail queries read.")
