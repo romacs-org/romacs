@@ -505,7 +505,7 @@ line: the name's icon, lock and box, and the gaps between them.")
   :interactive nil
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
-              romacs-list-selection-box (lambda (_row) library-ui-results-box)
+              romacs-list-selection-box #'library-ui-results-box
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
               romacs-list-rows-slice 10

@@ -56,14 +56,6 @@
   "The text of a tag in a result's row, quieter than its title."
   :group 'library-ui)
 
-(defface library-ui-tag-current '((t :inherit default))
-  "The text of a tag in the selected row."
-  :group 'library-ui)
-
-(defface library-ui-tag-selected '((t :inherit romacs-ui-surface))
-  "Tag chip surface on the selected result row, one step away from row highlight."
-  :group 'library-ui)
-
 (defface library-ui-row-selected '((t :inherit romacs-list-row))
   "Full-row calm highlight surface for the selected result row."
   :group 'library-ui)
@@ -76,18 +68,13 @@
            (active (or (romacs-color-hex (face-background 'romacs-list-row nil t))
                        (romacs-color-band bg fg 1.25)))
            (fill (or (romacs-color-band bg fg (if light 1.28 1.18))
-                     (romacs-color-mix bg fg (if light 0.16 0.12))))
-           (sel (or (romacs-color-band active fg 1.22)
-                    (romacs-color-mix active fg 0.18))))
+                     (romacs-color-mix bg fg (if light 0.16 0.12)))))
       (romacs-faces-derive 'library-ui-row-selected (list :background active))
       (romacs-faces-derive 'library-ui-tag-surface
                            (list :background fill :foreground (romacs-color-mix fill fg 0.24)))
       (romacs-faces-derive 'library-ui-tag
                            (list :foreground (romacs-color-legible (romacs-color-mix fill fg 0.7)
-                                                                  fill)))
-      (romacs-faces-derive 'library-ui-tag-current (list :foreground fg))
-      (romacs-faces-derive 'library-ui-tag-selected
-                           (list :background sel :foreground (romacs-color-mix sel fg 0.24))))))
+                                                                  fill))))))
 
 (add-hook 'romacs-chrome-faces-functions #'library-ui--refresh-faces t)
 (library-ui--refresh-faces)

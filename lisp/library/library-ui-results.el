@@ -15,10 +15,10 @@
 (require 'romacs-list-rows)
 (require 'romacs-truncate)
 
-(defconst library-ui-results-box
-  (romacs-ui-box :id 'library-row :face 'library-ui-row-selected :rail 'romacs-ui-accent :radius 0
-                 :bleed '(0 . 0))
-  "The box of the selected row.")
+(defun library-ui-results-box (row)
+  "The box of ROW when selected, its own: the row left glows a while."
+  (romacs-ui-box :id (list 'library-row (plist-get row :id)) :face 'library-ui-row-selected
+                 :rail 'romacs-ui-accent :radius 0 :bleed '(0 . 0)))
 
 (defun library-ui-results--layout (words width)
   "Where a row WIDTH columns wide has what, and the regexp of WORDS in it.
@@ -90,15 +90,8 @@ out again, in a way that takes several times as long for each key."
   "The boxes of some tags: many searches show the same.")
 
 (defun library-ui-results--chip (tag)
-  "TAG in a box, which with its text has another face in the selected row."
-  (let ((bleed '(0 . -3)))
-    (concat (propertize (romacs-ui-tag (propertize tag 'face 'library-ui-tag)
-                                       :face 'library-ui-tag-surface :edge nil :bleed bleed)
-                        'romacs-list-selected-face 'library-ui-tag-current
-                        'romacs-list-selected
-                        (romacs-ui-box :id (cons 'library-tag tag) :face 'library-ui-tag-selected
-                                       :edge t :radius 9 :extent 'inline :bleed bleed))
-            " ")))
+  "TAG in a box, and a space."
+  (concat (romacs-ui-tag (propertize tag 'face 'library-ui-tag) :face 'library-ui-tag-surface :edge nil :bleed '(0 . -3)) " "))
 
 (defun library-ui-results--chips (tags layout)
   "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."

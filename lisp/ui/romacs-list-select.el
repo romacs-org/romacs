@@ -55,8 +55,8 @@ A view that draws itself anew without a command then calls
 
 (defun romacs-list--clear-selection ()
   "Take the row at point of each window off."
-  (when romacs-list--selection-ov (romacs-list--drop romacs-list--selection-ov))
-  (mapc (lambda (pair) (romacs-list--drop (cdr pair))) romacs-list--inactive-ovs)
+  (when romacs-list--selection-ov (delete-overlay romacs-list--selection-ov))
+  (mapc (lambda (pair) (delete-overlay (cdr pair))) romacs-list--inactive-ovs)
   (setq romacs-list--selection-ov nil romacs-list--inactive-ovs nil))
 
 (defun romacs-list--put (overlay &rest properties)
@@ -76,31 +76,8 @@ goes, and nothing is returned."
                (move-overlay overlay start end)))
         (setq block (and block (romacs-ui-selection block)))
         (romacs-list--put overlay 'window window 'priority -50 'face face 'romacs-block block)
-        (romacs-list--show-parts overlay window block)
         overlay)
-    (when overlay (romacs-list--drop overlay))))
-
-(defun romacs-list--drop (overlay)
-  "Delete OVERLAY, a selected row's, and those of the boxes in it."
-  (dolist (each (cons overlay (overlay-get overlay 'romacs-list-parts))) (delete-overlay each)))
-
-(defun romacs-list--show-parts (overlay window block)
-  "Draw on BLOCK, OVERLAY's in WINDOW, the boxes its row's text has.
-Those are where it has the property `romacs-list-selected', its box when
-selected, and `romacs-list-selected-face', if any, the face of its text."
-  (let* ((start (overlay-start overlay)) (end (overlay-end overlay))
-         (key (list start end window block (buffer-modified-tick))))
-    (unless (equal key (overlay-get overlay 'romacs-list-parts-of))
-      (mapc #'delete-overlay (overlay-get overlay 'romacs-list-parts))
-      (overlay-put overlay 'romacs-list-parts-of key)
-      (overlay-put overlay 'romacs-list-parts
-                   (cl-loop with at = start
-                            while (and block (setq at (text-property-not-all at end 'romacs-list-selected nil)))
-                            for own = (get-text-property at 'romacs-list-selected)
-                            for face = (get-text-property at 'romacs-list-selected-face)
-                            for part = (make-overlay at (setq at (next-single-property-change at 'romacs-list-selected nil end)))
-                            do (romacs-list--put part 'window window 'priority -40 'romacs-block (list block own) 'face face)
-                            collect part)))))
+    (when overlay (delete-overlay overlay))))
 
 (defun romacs-list--sync-selection ()
   "Show the row at point, the only one its window shows: a command may run
@@ -123,7 +100,7 @@ function then says that it is."
                              (romacs-list--show (cdr (assq window romacs-list--inactive-ovs)) window nil))))
         (push (cons window overlay) shown)))
     (dolist (pair romacs-list--inactive-ovs)
-      (unless (memq (car pair) windows) (romacs-list--drop (cdr pair))))
+      (unless (memq (car pair) windows) (delete-overlay (cdr pair))))
     (setq romacs-list--inactive-ovs shown)))
 
 (defun romacs-list--focus (&rest _)
@@ -131,9 +108,7 @@ function then says that it is."
 as no command may have moved it there, and those of its other windows.  A
 window change function, which runs in the buffer."
   (if (eq (window-buffer (selected-window)) (current-buffer)) (romacs-list--sync-selection)
-    (when romacs-list--selection-ov
-      (dolist (each (cons romacs-list--selection-ov (overlay-get romacs-list--selection-ov 'romacs-list-parts)))
-        (overlay-put each 'window (selected-window)))))
+    (when romacs-list--selection-ov (overlay-put romacs-list--selection-ov 'window (selected-window))))
   (romacs-list--unfocus (romacs-list--other-windows)))
 
 (defun romacs-list--scrolled (window _start)
