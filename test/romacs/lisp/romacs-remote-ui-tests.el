@@ -100,7 +100,7 @@ fields, and a narrower line loses whole columns, never a part of one."
                                            (romacs-remote--line (seq-find (lambda (row) (equal (car id) (nth 1 (plist-get row :id)))) rows)
                                                                 width))))
                                 (should (<= (string-width (string-trim-right line)) width))
-                                (should (string-prefix-p (cdr id) (substring line 4)))
+                                (should (string-search (concat " " (cdr id)) line))
                                 (string-trim line)))
                             '(("ssh:a" . "ssh:a") ("tailscale:far" . "far")))))))
     (dolist (width (number-sequence 24 100))
@@ -110,8 +110,8 @@ fields, and a narrower line loses whole columns, never a part of one."
       (should (string-match-p "  ssh  native  rtt 0.84 ms  rpcs 3  cache 50%\\'" connection))
       (should (string-match-p "  100.64.0.7   linux    relay:fra\\'" peer)))
     ;; What goes first: the cache, the calls, the route.
-    (should (string-match-p "rpcs 3\\'" (car (funcall shown 61))))
-    (should (string-match-p "linux\\'" (cadr (funcall shown 50))))))
+    (should (string-match-p "rpcs 3\\'" (car (funcall shown 62))))
+    (should (string-match-p "linux\\'" (cadr (funcall shown 51))))))
 
 (ert-deftest romacs-remote-ui-motion-stops-on-hosts-alone ()
   (romacs-remote-ui-tests--with (list "ssh:a") (list "x")

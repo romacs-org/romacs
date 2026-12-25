@@ -158,7 +158,7 @@ NOTE says why there is no peer."
 
 ;;; Columns
 
-(defconst romacs-remote--head 4 "The columns before a name: its mark's.")
+(defconst romacs-remote--head 5 "The columns before a name: its mark's.")
 (defconst romacs-remote--gap 2 "The columns between two fields.")
 
 (defun romacs-remote--column-width (column)
@@ -227,7 +227,7 @@ the longest, up to 32 columns, or a third of a narrow line."
   (pcase row
     ((map (:kind 'gap)) "")
     ((map (:kind 'section) :name :icon :count) (romacs-ui-section-heading name :icon icon :count count :open t :rule t))
-    ((map (:kind 'note) :name) (romacs-truncate (propertize (concat "    " name) 'face 'romacs-remote-dim) width))
+    ((map (:kind 'note) :name) (romacs-truncate (propertize (concat (make-string romacs-remote--head ?\s) name) 'face 'romacs-remote-dim) width))
     (_ (romacs-remote--host-line row width))))
 
 ;;; Asking Tailscale
