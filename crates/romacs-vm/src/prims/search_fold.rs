@@ -149,7 +149,7 @@ mod tests {
             (r#""an" "banana" 4"#, "nil"),
             (r#""\u0301" "ab" 2"#, "(2 . 2)"),
             // The same raw byte, whichever kind of string holds it.
-            (r#"(unibyte-string 201) (string 201 4194249)"#, "(1 . 2)"),
+            ("(unibyte-string 201) (string 201 4194249)", "(1 . 2)"),
         ] {
             let value = vm.eval_source_raw(&format!("(romacs-search-folded {args})")).unwrap();
             assert_eq!(vm.display(value).unwrap(), expected, "{args}");
