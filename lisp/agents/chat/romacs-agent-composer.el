@@ -28,6 +28,7 @@
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer-slash)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-composer-tray)
 (require 'romacs-quantity)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
@@ -119,15 +120,12 @@ opens a floating glass child frame anchored at the chat window's bottom."
               (when summary
                 (propertize (concat " · " summary) 'face 'romacs-agent-composer-hint))))))
 
-(defun romacs-agent-composer--rim-face (session editing &optional slash)
-  "Glass rim & glow face reflecting SESSION, EDITING, and SLASH.
-Normal and `plan' chats share the theme's focus accent (`romacs-layer-glow')
-so the card and its collapsed pill keep one consistent rim color."
+(defun romacs-agent-composer--rim-face (editing &optional slash)
+  "Glass rim & glow face for EDITING a queued message, or SLASH's.
+Every other chat has the theme's focus accent (`romacs-layer-glow'): the
+permission mode is said by its word, a border in its colour is an error's."
   (cond (editing 'romacs-agent-glyph-warn)
         ((and slash (plist-get (cdddr slash) :rim)))
-        ((when-let* ((kind (romacs-agent-composer--mode-kind session))
-                     ((not (eq kind 'plan))))
-           (romacs-agent-composer--mode-face kind)))
         (t 'romacs-layer-glow)))
 
 (defun romacs-agent-composer--fx-status-text (fx &optional spec)
@@ -198,14 +196,14 @@ and the keys that fit."
          (meta (string-join (delq nil (list state status badge))
                             (propertize " · " 'face 'romacs-agent-composer-hint)))
          (left (if (string-empty-p meta) mark (concat mark "  " meta)))
-         (room (max 0 (- width (string-width left) 5)))
+         (room (max 0 (- width (string-width left) 4)))
          (right (if (bound-and-true-p romacs-agent-complete-ui--rows)
                     (romacs-input-format-hints
                      '((romacs-agent-complete-ui-choose . "choose")
                        (romacs-agent-complete-ui-next . "next")
                        (romacs-agent-complete-ui-dismiss . "dismiss")) room "  ")
                   (romacs-agent-composer--hints room editing (cdddr slash)))))
-    (romacs-input-format-header left (and right (concat right "   ")) width)))
+    (romacs-input-format-header left right width)))
 
 (defvar-local romacs-agent-composer-resume-hint
   " · type or \\<romacs-agent-log-transcript-map>\\[romacs-agent-log-composer] to resume "
@@ -572,7 +570,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
     (let ((editing (buffer-local-value 'romacs-agent-log-queue--editing chat))
           (comp (buffer-local-value 'romacs-agent-log--composer chat)))
       (romacs-agent-composer--rim-face
-       (buffer-local-value 'romacs-agent-log--session chat) editing
+       editing
        (and (not editing) (buffer-live-p comp) (romacs-agent-composer-slash-match comp))))))
 
 (defun romacs-agent-composer--session-pill (chat)
@@ -595,11 +593,12 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                   :min-lines romacs-agent-composer-min-lines
                   :max-lines romacs-agent-composer-max-lines
                   :align 'left
-                  :side-inset 16 :bottom-inset 22 :top-inset 12
+                  :side-inset 0 :bottom-inset 8 :top-inset 12
                   :placeholder "Ask anything…"
                   :header-fn (lambda (w) (romacs-agent-composer-refresh-header chat w))
                   :rim-fn (lambda () (romacs-agent-composer--session-rim chat))
                   :pill-fn (lambda () (romacs-agent-composer--session-pill chat))
+                  :cover-fn #'romacs-agent-log-foot-cover
                   :on-pill-click (lambda (_s win) (romacs-agent-composer-open chat win)))))
     (with-current-buffer chat
       (setq romacs-agent-composer--session session))
@@ -622,6 +621,8 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
         (with-current-buffer buf
           (romacs-agent-composer-mode)
           (setq-local romacs-agent-composer--chat chat
+                      ;; A draft's lines are as far apart as the page's.
+                      line-spacing (buffer-local-value 'line-spacing chat)
                       frame-title-format '(:eval (romacs-agent-composer--title))))
         (setq romacs-agent-log--composer buf)
         (add-hook 'kill-buffer-hook #'romacs-agent-composer--chat-killed nil t)

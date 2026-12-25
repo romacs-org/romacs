@@ -52,10 +52,8 @@ impl Vm {
         // character. The owner mask already rules out unrelated overlays.
         let plain = self.keys_overlay_mask(buffer, &[Key::DISPLAY]) == 0
             && self.char_property_absent(buffer, display, low..high);
-        // A pattern of the user's own may start a paragraph inside a line,
-        // and an object hide the newline that ends one.
-        let by_line = quick() && plain && patterns[0].bytes == bidi::START_RE.as_bytes()
-            && patterns[1].bytes == bidi::SEPARATE_RE.as_bytes();
+        // A pattern of the user's own may start a paragraph anywhere.
+        let asks = quick() && patterns[0].bytes == bidi::START_RE.as_bytes();
         let replacement = |vm: &Self, at| {
             if plain { return None; }
             let (spec, _) = vm.char_property_at_byte(buffer, at, display, window).ok()?;
@@ -66,12 +64,12 @@ impl Vm {
         // drawing goes on, as GNU's.
         let quits = window.is_none() || self.mutator.native_quit;
         self.with_buffer_looking_at(quits, &patterns, replacement, |vm, text, point, looks| {
-            let mut paragraphs = if by_line { Paragraphs::by_line() } else { Paragraphs::default() };
+            let mut paragraphs = if asks { Paragraphs::asking(&patterns[1].bytes) } else { Paragraphs::default() };
             let resolve = RefCell::new(|at: usize| {
                 if ascii { return false; }
                 let byte = at.clamp(low, high) - low;
                 let start = if window.is_some() { text.line_start(byte) } else { byte };
-                paragraphs.at(text, start, &mut |re, pos| looks(re as usize, pos)) == Direction::RightToLeft
+                paragraphs.at(text, start, &mut |re, pos| looks(re as usize, pos)) == Ok(Direction::RightToLeft)
             });
             run(vm, point + low, &|at| resolve.borrow_mut()(at))
         })

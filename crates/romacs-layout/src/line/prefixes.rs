@@ -3,7 +3,8 @@
 mod script;
 pub(crate) use script::Script;
 use std::{hash::{Hash, Hasher}, rc::Rc};
-use super::{Faces, Fonts, LineView, Range, Shows, Table};
+use super::{Faces, Fonts, LineText, LineView, Range, Shows, Table};
+use crate::wrap::Shift;
 use romacs_layout_input::{Prefix, StretchWidth};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,6 +55,34 @@ impl PrefixRun {
             }
         }
     }
+
+    /// Whether it draws in a slot of SAME or above.
+    fn reaches(&self, same: usize) -> bool {
+        [&self.line, &self.wrap].into_iter().flatten().any(|p| matches!(p, Decoration::Text(text) if text.chars.iter().any(|c| usize::from(c.1) >= same)))
+    }
+
+    /// Itself with other bytes. A row reads only the run at its first byte.
+    fn over(&self, range: Range<usize>) -> Self { Self { range, ..self.clone() } }
+}
+
+/// The first byte where a row that starts there has another prefix in A
+/// than in B, whose faces agree below slot SAME.
+pub(crate) fn first_difference(a: &LineText, b: &LineText, same: usize) -> usize {
+    let (a, b) = (&a.prefixes, &b.prefixes);
+    let alike = a.iter().zip(b).take_while(|(a, b)| a == b && !a.reaches(same)).count();
+    match (a.get(alike), b.get(alike)) {
+        (Some(a), Some(b)) if a.range.start == b.range.start && (&a.line, &a.wrap) == (&b.line, &b.wrap) && !a.reaches(same) => a.range.end.min(b.range.end),
+        (a, b) => a.into_iter().chain(b).map(|run| run.range.start).min().unwrap_or(usize::MAX),
+    }
+}
+
+/// Whether rows of NEW from byte START on have the prefixes of OLD's,
+/// moved by SHIFT.
+pub(crate) fn same_end(old: &LineText, new: &LineText, shift: Shift, start: usize) -> bool {
+    fn past(line: &LineText, from: usize) -> impl Iterator<Item = &PrefixRun> { line.prefixes[line.prefixes.partition_point(|run| run.range.end <= from)..].iter() }
+    let from = shift.back(start);
+    past(old, from).map(|run| run.over(shift.at(run.range.start.max(from))..shift.at(run.range.end)))
+        .eq(past(new, start).map(|run| run.over(run.range.start.max(start)..run.range.end)))
 }
 
 impl LineView {
