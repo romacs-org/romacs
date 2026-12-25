@@ -10,7 +10,10 @@ romacs-vm threaded::dispatch_tests::every_dispatch_is_a_jump  # disassembles thi
 romacs-vm threaded::register_tests::funcall_and_apply_tail_dispatch_has_bounded_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::named_calls_dispatch_in_constant_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::poll_depth_sees_native_nesting  # compares native frame sizes against a byte threshold
-romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_0  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_1  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_2  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_3  # batch editor instruction slopes and scaling exponents
 romacs-vm::all char_table_access::a_char_table_access_walks_only_its_path  # instruction budgets for char-table reads and writes
 romacs-vm::all eval_depth::a_file_of_20000_forms_loads_and_evaluates_as_a_buffer  # bounded stack across repeated readevalloop dispatch
 romacs-vm::all eval_depth::buffer_read_handlers_run_in_constant_native_stack  # buffer handlers must tail-dispatch
