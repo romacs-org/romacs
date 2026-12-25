@@ -1079,6 +1079,11 @@ itself."
       (should (equal (gethash "code" (gethash "error" (cadr (process-get raw 'lines)))) -32601))
       (delete-process raw))))
 
+(ert-deftest romacs-agent-service-runtime-root-ignores-a-relative-directory ()
+  ;; The relay (`login_dir' in its main.rs) looks in the default then.
+  (cl-flet ((root (value) (with-environment-variables (("XDG_RUNTIME_DIR" value)) (romacs-agent--runtime-root))))
+    (dolist (value '("" "run")) (should (equal (root value) (root nil))))))
+
 (ert-deftest romacs-agent-service-starts-beside-agents-already-running ()
   ;; The agents' runtime directory made by others with the usual umask:
   ;; the service's socket is in a directory of its own.

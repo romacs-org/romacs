@@ -28,11 +28,12 @@ static EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
 /// want of descriptors that only other threads can give back.
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
-/// Where this user's sockets, locks and endpoint file live.
+/// Where this user's sockets, locks and endpoint file live. An empty or
+/// relative `$XDG_RUNTIME_DIR` is none, as to `xdg-runtime-dir` in Lisp.
 fn runtime_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(
+    std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|dir| dir.is_absolute()).map_or_else(
         || PathBuf::from(format!("/tmp/romacs-remote-{}", rustix::process::getuid().as_raw())),
-        |dir| PathBuf::from(dir).join("romacs"),
+        |dir| dir.join("romacs"),
     )
 }
 
