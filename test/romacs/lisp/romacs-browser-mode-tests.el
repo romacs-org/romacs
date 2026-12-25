@@ -1010,6 +1010,25 @@ the click is the user's, which Chromium's back does not skip."
                  (lambda () (equal (plist-get (romacs-browser-page-state romacs-browser-page) :title) "Links")))))
       (kill-buffer buffer))))
 
+(ert-deftest romacs-browser-stop-gives-up-a-load-cef ()
+  "The stop key ends a load whose server never answers, and the buffer
+keeps the page it had."
+  (romacs-browser-tests--with-cef
+    (let* ((asked nil)
+           (server (make-network-process :name "silent" :server t :host 'local :service t :noquery t
+                                         :filter (lambda (_ _) (setq asked t))))
+           (buffer (romacs-browser-tests--open (romacs-browser-tests--file dir "a.html" "<title>Here</title>"))))
+      (unwind-protect
+          (with-current-buffer buffer
+            (romacs-browser-navigate romacs-browser-page (format "http://127.0.0.1:%d/" (process-contact server :service)))
+            (should (romacs-browser-tests--until (lambda () asked)))
+            (should-not (romacs-browser-load-ended romacs-browser-page))
+            (call-interactively (key-binding (kbd "C-c C-k")))
+            (let ((state (romacs-browser-wait-load romacs-browser-page 10)))
+              (should (equal (plist-get state :title) "Here"))))
+        (delete-process server)
+        (kill-buffer buffer)))))
+
 (ert-deftest romacs-browser-hint-overlay-goes-on-cancel-cef ()
   "The labels are drawn in a popover host, and C-g or ESC removes them
 without acting; a two-key label narrows on its first key."
