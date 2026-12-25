@@ -110,36 +110,51 @@ variable back to it and bind the user's keys again; the report rows."
        (default-boundp var)
        (condition-case nil (equal (default-value var) (eval (car standard) t)) (error nil))))
 
-(defun romacs-live--before-values (entry record)
+(defun romacs-live--literals (forms)
+  "The literals FORMS' `defvar's give their variables, an alist to (VALUE)."
+  (cl-loop for (key . form) in (car (romacs-live-forms-definitions forms))
+           for value = (and (eq (car key) 'variable) (romacs-live-forms-initial form))
+           when (and value (romacs-live-forms-literal-p (car value)))
+           collect (list (cadr key) (romacs-live-forms-literal-value (car value)))))
+
+(defun romacs-live--literals-made (record)
+  "Those of RECORD's literals that their variables have now."
+  (cl-remove-if-not (lambda (literal) (and (default-boundp (car literal)) (equal (default-value (car literal)) (cadr literal))))
+                    (romacs-live--literals (plist-get record :forms))))
+
+(defun romacs-live--before-literals (record made)
+  "The variables whose literal RECORD changes, each (VARIABLE UNTOUCHED NEW).
+One is untouched with the value its old text gave it, or a failed load, as
+in MADE."
+  (cl-loop with old = (romacs-live--literals (plist-get record :old-forms))
+           for (var new) in (romacs-live--literals (plist-get record :forms))
+           for given = (append (cdr (assq var old)) (cl-loop for (name value) in made when (eq name var) collect value))
+           when (and (remove new given) (not (get var 'romacs-live-keep)) (default-boundp var)
+                     (not (and (consp (default-value var)) (keymapp (default-value var)))))
+           collect (list var (and (member (default-value var) given) t) new)))
+
+(defun romacs-live--before-values (entry record made)
   "What ENTRY's file holds now that its load could leave wrong: options
-with the standard before a failed load (`romacs-live-standard'), faces
-with their spec, and literal `defvar's whose literal RECORD's diff changes."
-  (let* ((old-defs (car (romacs-live-forms-definitions (plist-get record :old-forms))))
-         (new-defs (car (romacs-live-forms-definitions (plist-get record :forms)))))
-    (list :options (cl-loop for item in (cdr entry)
-                            for standard = (and (symbolp item) (or (get item 'romacs-live-standard) (get item 'standard-value)))
+with the standard before a failed load (`romacs-live-standard') and faces
+with their spec, those RECORD's new text defines too: a load that failed
+may have made them; and literals (`romacs-live--before-literals'), MADE
+among them."
+  (let* ((new-defs (car (romacs-live-forms-definitions (plist-get record :forms))))
+         (names (lambda (kind) (cl-loop for (key) in new-defs when (eq (car key) kind) collect (cadr key)))))
+    (list :options (cl-loop for item in (delete-dups (append (cl-remove-if-not #'symbolp (cdr entry)) (funcall names 'option)))
+                            for standard = (or (get item 'romacs-live-standard) (get item 'standard-value))
                             when standard collect (list item (put item 'romacs-live-standard standard) (romacs-live--untouched-option-p item standard)))
           ;; `defface' names a face in load-history only when it first
-          ;; defines it: the old text names it on every later update.
+          ;; defines it: the text names it on every later update.
           :faces (cl-loop for face in (delete-dups
                                        (append (cl-loop for item in (cdr entry)
                                                         when (eq (car-safe item) 'defface) collect (cdr item))
-                                               (cl-loop for (key) in old-defs
-                                                        when (and (eq (car key) 'face) (facep (cadr key))) collect (cadr key))))
+                                               (cl-remove-if-not #'facep (funcall names 'face))))
                           collect (progn
                                     (list face (get face 'face-defface-spec)
                                           (not (or (get face 'face-modified) (get face 'saved-face)
                                                    (get face 'customized-face) (get face 'theme-face))))))
-          :literals (cl-loop for key in (plist-get (plist-get record :diff) :changed)
-                             for var = (cadr key)
-                             for old = (romacs-live-forms-initial (cdr (assoc key old-defs)))
-                             for new = (romacs-live-forms-initial (cdr (assoc key new-defs)))
-                             when (and (eq (car key) 'variable) old new
-                                       (romacs-live-forms-literal-p (car old)) (romacs-live-forms-literal-p (car new))
-                                       (not (get var 'romacs-live-keep)) (default-boundp var)
-                                       (not (and (consp (default-value var)) (keymapp (default-value var)))))
-                             collect (list var (equal (default-value var) (romacs-live-forms-literal-value (car old)))
-                                           (romacs-live-forms-literal-value (car new))))
+          :literals (romacs-live--before-literals record made)
           :specs (cl-loop for (key . form) in new-defs when (eq (car key) 'face)
                           collect (cons (cadr key) (romacs-live-forms-face-spec form))))))
 
@@ -148,14 +163,16 @@ with their spec, and literal `defvar's whose literal RECORD's diff changes."
 report rows."
   (append
    (cl-loop for (var old untouched) in (plist-get saved :options)
-            for new = (get var 'standard-value) do (put var 'romacs-live-standard nil)
+            for new = (get var 'standard-value)
             unless (equal old new)
             collect (if untouched
                         (condition-case err
                             (progn (funcall (or (get var 'custom-set) #'set-default) var (eval (car new) t))
                                    (list :option var :defaulted t))
                           (error (list :option var :error (error-message-string err))))
-                      (list :option var :kept "you set it")))
+                      (list :option var :kept "you set it"))
+            ;; Not before: a C-g in its setter leaves the option to do.
+            do (put var 'romacs-live-standard nil))
    (cl-loop for (face old untouched) in (plist-get saved :faces)
             for form = (assq face (plist-get saved :specs))
             ;; A nil spec is a spec: only a missing or failing one is none.

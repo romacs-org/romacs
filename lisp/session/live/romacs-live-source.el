@@ -26,8 +26,10 @@
 \(lisp/... in a Romacs tree, else absolute), `:file' (its copy in the
 content store), `:base' and `:new' (git blobs: what the session had, what
 it has), `:source', `:time' and `:state' (`loaded', `staged' or
-`partial').  A partial one, which did not load whole, has `:applied': the
-store copy the session loaded before it, or nil for the build's own.
+`partial').  A partial one, which did not load whole, has `:applied', the
+store copy the session loaded before it, or nil for the build's own;
+`:macros', whether its loads changed a macro or struct; and `:made', the
+literals they gave variables, an alist to (VALUE).
 `:owed' has the paths of the files that a changed macro or struct makes load
 again and that have not since.  Nil with neither entries nor owed files.")
 
@@ -84,7 +86,7 @@ it cannot be told, as on Linux once it was replaced."
 
 (defun romacs-live--entry (path)
   "The ledger's entry for PATH, or nil."
-  (cl-find path (plist-get romacs-live-ledger :entries) :key (lambda (e) (plist-get e :path)) :test #'equal))
+  (romacs-live--entry-of path (plist-get romacs-live-ledger :entries)))
 
 (defun romacs-live--whole-copy (entry)
   "The store copy of ledger ENTRY's file that last loaded whole or waits
@@ -143,15 +145,13 @@ copy of the ledger's, or a file by its own name."
     table))
 
 (defun romacs-live--request (source)
-  (let* ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build)))
-         (roots (romacs-live--lisp-roots (plist-get build :root))))
+  (let ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build))))
     (list :source source :build build
           ;; A partial entry's file loads again: it has no blob to compare.
           :ledger (mapcar (lambda (e) (list (plist-get e :path) (plist-get e :new) (romacs-live--whole-copy e)
                                             (eq (plist-get e :state) 'partial)))
                           (plist-get romacs-live-ledger :entries))
-          :retired romacs-live--retired
-          :loaded (hash-table-keys (romacs-live--loaded roots)))))
+          :retired romacs-live--retired)))
 
 ;;;; Sources
 
@@ -280,38 +280,34 @@ READ returns (BLOB . BYTES) for a path, or nil if absent."
   "More paths than this share one walk of the session's lists.
 Fewer search them natively, which costs less than building the table.")
 
-(defun romacs-live--session-index (paths ledger retired loaded)
+(defun romacs-live--session-index (paths ledger retired)
   "PATHS' records as `romacs-live--session-records' has them, from one
-walk of each of LEDGER, RETIRED and LOADED."
+walk of each of LEDGER and RETIRED."
   (let ((index (make-hash-table :test #'equal :size (length paths))))
-    (dolist (path paths) (puthash path (list nil nil nil) index))
+    (dolist (path paths) (puthash path (list nil nil) index))
     (dolist (entry ledger)
       (let ((slot (gethash (car-safe entry) index)))
         (when (and slot (not (car slot))) (setcar slot entry))))
     (dolist (entry retired)
       (let ((slot (gethash (car-safe entry) index)))
         (when (and slot (not (cdar slot)) (not (cadr slot))) (setcar (cdr slot) entry))))
-    (dolist (path loaded)
-      (let ((slot (gethash path index)))
-        (when slot (setcar (cddr slot) t))))
     (mapcar (lambda (path) (gethash path index)) paths)))
 
 (defun romacs-live--session-records (paths request)
-  "Each of PATHS' (LEDGER RETIRED LOADED) in REQUEST's session, in order:
-its first `:ledger' entry as `assoc' finds it, its first `:retired' one
-when that entry holds nothing, and whether `:loaded' has it."
-  (let ((ledger (plist-get request :ledger)) (retired (plist-get request :retired))
-        (loaded (plist-get request :loaded)))
+  "Each of PATHS' (LEDGER RETIRED) in REQUEST's session, in order: its
+first `:ledger' entry as `assoc' finds it, and its first `:retired' one
+when that entry holds nothing."
+  (let ((ledger (plist-get request :ledger)) (retired (plist-get request :retired)))
     (if (> (length paths) romacs-live--index-paths)
-        (romacs-live--session-index paths ledger retired loaded)
+        (romacs-live--session-index paths ledger retired)
       (mapcar (lambda (path)
                 (let ((stored (assoc path ledger)))
-                  (list stored (and (not (cdr stored)) (assoc path retired)) (and (member path loaded) t))))
+                  (list stored (and (not (cdr stored)) (assoc path retired)))))
               paths))))
 
 (defun romacs-live--survey-file (path read root session)
   "Compare PATH from READ with its SESSION record and installed Lisp ROOT.
-SESSION is PATH's (LEDGER RETIRED LOADED) from `romacs-live--session-records'.
+SESSION is PATH's (LEDGER RETIRED) from `romacs-live--session-records'.
 A partial load is retried.  A retired file loads again if it returns,
 even when its text matches the build."
   (let* ((installed (romacs-live--installed-file path root))
@@ -326,8 +322,7 @@ even when its text matches the build."
                         (previous (error "%s: retired copy missing. Run romacs-restart before reloading" path))
                         (t installed))))
         (list :path path :base (if (nth 2 stored) (car had) base) :new (car got) :build-blob (car installed)
-              :bytes (cdr got) :text (romacs-live--text (cdr got)) :old (romacs-live--text (cdr had))
-              :loaded (nth 2 session))))))
+              :bytes (cdr got) :text (romacs-live--text (cdr got)) :old (romacs-live--text (cdr had)))))))
 
 (defun romacs-live--survey-paths (names epochs request explicit)
   "Classify NAMES and EPOCHS for REQUEST into (PATHS REFUSALS WARNINGS).
@@ -361,10 +356,9 @@ REQUEST is a plist: `:source' (`:kind' `rev' with `:repository' and
 `:rev', `worktree' with `:directory', `files' with `:files'), `:build'
 \(`romacs-live-build'), `:ledger' (an alist of path to (BLOB FILE PARTIAL),
 FILE the copy that last loaded whole, nil for the build's),
-`:retired' (paths to previous filenames) and `:loaded' (the paths the
-session loaded).  The value is a plist:
+and `:retired' (paths to previous filenames).  The value is a plist:
 `:label', `:files' (one plist a path that differs: `:path', `:base',
-`:new' and `:build-blob' blobs, `:bytes', `:old' text, `:text', `:loaded'),
+`:new' and `:build-blob' blobs, `:bytes', `:old' text, `:text'),
 `:refusals' and `:warnings' (strings)."
   (let* ((source (plist-get request :source))
          (explicit (eq (plist-get source :kind) 'files))
@@ -397,7 +391,6 @@ whose store file is gone `dropped': each left out, and said."
   (let* ((build (romacs-live-build))
          (roots (romacs-live--lisp-roots (plist-get build :root)))
          (root (and (plist-get build :commit) (car roots)))
-         (loaded (romacs-live--loaded roots))
          (files nil) (dropped nil))
     (dolist (entry (plist-get ledger :entries))
       (let* ((path (plist-get entry :path))
@@ -412,8 +405,7 @@ whose store file is gone `dropped': each left out, and said."
             (push (list :path path :why why) dropped)
           (push (list :path path :base origin :new (plist-get entry :new)
                       :build-blob (car installed) :bytes (cdr store) :text (romacs-live--text (cdr store))
-                      :old (romacs-live--text (cdr installed)) :source (plist-get entry :source)
-                      :loaded (and (gethash path loaded) t))
+                      :old (romacs-live--text (cdr installed)) :source (plist-get entry :source))
                 files))))
     (list :label "the ledger" :files (nreverse files) :refusals nil :warnings nil :dropped (nreverse dropped))))
 
@@ -463,20 +455,24 @@ define, an alist by struct."
 (defun romacs-live--session (files)
   "What `romacs-live-plan' reads of this session for FILES, a survey's.
 A plist: `:live', `:owed' and `:retired', the paths of the ledger's files,
-of those it owes a load and of the deleted ones; `:loaded', the table of
-`romacs-live--histories'; `:reloadable', by path, a plist for each file that
-can load again: `:path', `:exact' (the name it was loaded by), `:requires'
-and `:provides'; and `:layouts' (`romacs-live--layouts')."
+of those it owes a load and of the deleted ones; `:partial', its partial
+entries; `:loaded', the table of `romacs-live--histories'; `:files', by
+path, a plist for each loaded file not deleted: `:path', `:exact' (the name
+it was loaded by, nil when that file is gone), `:requires' and `:provides';
+and `:layouts' (`romacs-live--layouts')."
   (let* ((loaded (romacs-live--histories))
          (retired (mapcar #'car romacs-live--retired))
-         (reloadable (cl-loop for path in (sort (hash-table-keys loaded) #'string<)
-                              for entry = (gethash path loaded)
-                              unless (or (member path retired) (not (file-regular-p (car entry))))
-                              collect (list :path path :exact (car entry)
-                                            :requires (romacs-live--history 'require entry)
-                                            :provides (romacs-live--history 'provide entry)))))
-    (list :live (mapcar (lambda (e) (plist-get e :path)) (plist-get romacs-live-ledger :entries))
-          :owed (plist-get romacs-live-ledger :owed) :retired retired :loaded loaded :reloadable reloadable :layouts (romacs-live--layouts files))))
+         (entries (plist-get romacs-live-ledger :entries)))
+    (list :live (mapcar (lambda (e) (plist-get e :path)) entries)
+          :partial (cl-remove 'partial entries :key (lambda (e) (plist-get e :state)) :test-not #'eq)
+          :owed (plist-get romacs-live-ledger :owed) :retired retired :loaded loaded
+          :files (cl-loop for path in (sort (hash-table-keys loaded) #'string<)
+                          for entry = (gethash path loaded)
+                          unless (member path retired)
+                          collect (list :path path :exact (and (file-regular-p (car entry)) (car entry))
+                                        :requires (romacs-live--history 'require entry)
+                                        :provides (romacs-live--history 'provide entry)))
+          :layouts (romacs-live--layouts files))))
 
 (defun romacs-live--read-dependent (record)
   "Dependent RECORD with its file's forms, old and new, if it still reads."

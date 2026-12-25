@@ -54,7 +54,6 @@ would run unrecorded."
   (romacs-live-start (list :kind 'ledger :ledger ledger)
                      (lambda (report)
                        (message "%s" (romacs-live-summary report))
-                       (romacs-live--refresh-mode-line)
                        (funcall done))))
 
 (defun romacs-live--left-message (report)

@@ -75,6 +75,67 @@
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-lt-v) 2))))
 
+;;;; A load that did not end
+
+(ert-deftest romacs-live-ledger-a-quit-in-a-setter-leaves-the-file-partial ()
+  ;; Back to the build, stopped in the option's setter: not done, and said.
+  (romacs-live-tests--with fx
+      `(("lisp/rll-op.el" . ,(romacs-live-ledger-tests--option 1)))
+    (require 'rll-op)
+    (romacs-live-tests--edit fx "lisp/rll-op.el" (romacs-live-ledger-tests--option 2))
+    (romacs-live-tests--update fx)
+    (should (= (symbol-value 'rll-op-v) 2))
+    (romacs-live-tests--git (plist-get fx :src) "checkout" "--" "lisp")
+    (put 'rll-op-v 'rll-quits t)
+    (romacs-live-tests--update fx)
+    (should (= (symbol-value 'rll-op-v) 2))
+    (should (string-match-p "Δ1!" (or romacs-live-mode-line "")))
+    (put 'rll-op-v 'rll-quits nil)
+    (romacs-live-tests--update fx)
+    (should (= (symbol-value 'rll-op-v) 1))
+    (should-not romacs-live-ledger)))
+
+(defun romacs-live-ledger-tests--option (value)
+  "The text of rll-op: an option of standard VALUE whose setter, which its
+`defcustom' does not call, may quit."
+  (romacs-live-tests--file "rll-op" "(defun rll-op-set (var value) (if (get var 'rll-quits) (signal 'quit nil) (set-default var value)))"
+                           (format "(defcustom rll-op-v %d \"V.\" :type 'integer :set #'rll-op-set
+  :initialize #'custom-initialize-default)" value)))
+
+(ert-deftest romacs-live-ledger-a-variable-a-failed-load-made-takes-its-literal ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-mk.el" . ,(romacs-live-tests--file "rll-mk")))
+    (require 'rll-mk)
+    (dolist (value '(1 2))
+      (romacs-live-tests--edit fx "lisp/rll-mk.el" (romacs-live-tests--file "rll-mk" (format "(defvar rll-mk-v %d)" value) "(error \"broken\")"))
+      (romacs-live-tests--update fx))
+    (romacs-live-tests--edit fx "lisp/rll-mk.el" (romacs-live-tests--file "rll-mk" "(defvar rll-mk-v 3)"))
+    (romacs-live-tests--update fx)
+    (should (= (symbol-value 'rll-mk-v) 3))))
+
+(ert-deftest romacs-live-ledger-an-older-partial-entry-asks-for-a-restart ()
+  ;; It has no `:applied', so which copy runs is not known.
+  (romacs-live-tests--with fx
+      `(("lisp/rll-un.el" . ,(romacs-live-ledger-tests--lib "rll-un" 1)))
+    (require 'rll-un)
+    (romacs-live-tests--edit fx "lisp/rll-un.el" (romacs-live-tests--file "rll-un" "(error \"broken\")"))
+    (romacs-live-tests--update fx)
+    (let ((entry (romacs-live--entry "lisp/rll-un.el"))) (cl-remf entry :applied))
+    (romacs-live-tests--git (plist-get fx :src) "checkout" "--" "lisp")
+    (dolist (_ '(once again))
+      (should (string-match-p "rll-un\\.el.*restart to finish" (romacs-live-summary (romacs-live-tests--update fx)))))
+    (should (eq (plist-get (romacs-live--entry "lisp/rll-un.el") :state) 'partial))))
+
+(ert-deftest romacs-live-ledger-deleting-a-partial-file-ends-nothing ()
+  ;; What its failed load left still runs.
+  (romacs-live-tests--with fx
+      `(("lisp/rll-dp.el" . ,(romacs-live-ledger-tests--lib "rll-dp" 1)))
+    (require 'rll-dp)
+    (romacs-live-tests--edit fx "lisp/rll-dp.el" (concat (romacs-live-ledger-tests--lib "rll-dp" 2) "(error \"broken\")\n"))
+    (romacs-live-tests--update fx)
+    (delete-file (expand-file-name "lisp/rll-dp.el" (plist-get fx :src)))
+    (should (string-match-p "unfinished: lisp/rll-dp\\.el" (romacs-live-summary (romacs-live-tests--update fx))))))
+
 ;;;; What an update still owes
 
 (defmacro romacs-live-ledger-tests--with-user (fixture &rest body)
@@ -144,6 +205,47 @@ its function with the macro as it loaded, and rll-c, all loaded."
     (romacs-live-tests--update fx)
     (should-not romacs-live-ledger)
     (should-not (fboundp 'rll-b-f))))
+
+(ert-deftest romacs-live-ledger-a-debt-waits-for-its-macro-to-load-whole ()
+  (romacs-live-ledger-tests--with-user fx
+    (let* ((src (plist-get fx :src))
+           (other (list :kind 'files :files (list (expand-file-name "lisp/rll-c.el" src)))))
+      (romacs-live-tests--edit fx "lisp/rll-a.el" (concat (romacs-live-ledger-tests--macro 2) "(error \"broken\")\n"))
+      (romacs-live-tests--update fx)
+      (romacs-live-tests--edit fx "lisp/rll-c.el" (romacs-live-ledger-tests--lib "rll-c" 2))
+      (let (report)
+        (dolist (_ '(loads nothing-new))
+          (romacs-live-start other (lambda (r) (setq report r)))
+          (should (= (funcall 'rll-b-f) 1))
+          (should (equal (plist-get romacs-live-ledger :owed) '("lisp/rll-b.el")))
+          (should (string-match-p "unfinished: .*rll-b\\.el" (romacs-live-summary report)))))
+      ;; First loaded now, a user is owed nothing yet, and has the macro's half.
+      (unload-feature 'rll-b t)
+      (romacs-live-start other #'ignore)
+      (should-not (plist-get romacs-live-ledger :owed))
+      (require 'rll-b)
+      (should (= (funcall 'rll-b-f) 2))
+      (romacs-live-tests--git src "checkout" "--" "lisp")
+      (romacs-live-tests--update fx)
+      (should (= (funcall 'rll-b-f) 1))
+      (should-not romacs-live-ledger))))
+
+(ert-deftest romacs-live-ledger-a-user-loaded-while-the-update-waits-loads-again ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-a.el" . ,(romacs-live-tests--file "rll-a" "(defvar rll-a-map (make-sparse-keymap))"
+                                                     "(defmacro rll-a-define (name) `(defun ,name () 1))"))
+        ("lisp/rll-b.el" . ,(romacs-live-tests--file "rll-b" "(require 'rll-a)" "(rll-a-define rll-b-f)")))
+    (unwind-protect
+        (progn
+          (require 'rll-a)
+          (romacs-live-tests--edit fx "lisp/rll-a.el"
+                                   (romacs-live-tests--file "rll-a" "(defvar rll-a-map (make-sparse-keymap))"
+                                                            "(defmacro rll-a-define (name) `(defun ,name () 2))"))
+          (let ((romacs-live-keymap-defaults-function
+                 (lambda (_files _library _variables callback) (require 'rll-b) (funcall callback nil))))
+            (romacs-live-tests--update fx))
+          (should (= (funcall 'rll-b-f) 2)))
+      (dolist (library '(rll-b rll-a)) (when (featurep library) (unload-feature library t))))))
 
 (provide 'romacs-live-ledger-tests)
 ;;; romacs-live-ledger-tests.el ends here

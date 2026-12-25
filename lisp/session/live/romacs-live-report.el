@@ -61,14 +61,22 @@ constant colour may be its error colour."
 
 ;;;; Summary
 
+(defun romacs-live--unfinished (ledger)
+  "The paths of LEDGER's files that loaded in part or are owed a load."
+  (append (cl-loop for entry in (plist-get ledger :entries)
+                   when (eq (plist-get entry :state) 'partial) collect (plist-get entry :path))
+          (plist-get ledger :owed)))
+
 (defun romacs-live--outcome (report)
-  "REPORT's outcome, a symbol: `refused', `stopped', `planned', `current',
-`failed' or `done'."
+  "REPORT's outcome, a symbol: `refused', `stopped', `planned', `failed',
+`unfinished', `current' or `done'.  It is not `current' or `done' while the
+session has a file that did not load whole or is owed a load."
   (cond ((plist-get report :refusals) 'refused)
         ((plist-get report :stopped) 'stopped)
         ((plist-get report :plan) 'planned)
-        ((null (plist-get report :rows)) 'current)
         ((plist-get report :failed) 'failed)
+        ((plist-get report :unfinished) 'unfinished)
+        ((null (plist-get report :rows)) 'current)
         (t 'done)))
 
 (defun romacs-live--counts (report)
@@ -113,6 +121,9 @@ constant colour may be its error colour."
                   (format "Live update from %s: nothing put back; %s" (or (plist-get report :label) "the source")
                           (romacs-live--dropped-text report))
                 (format "Live update from %s: the session has it already" (or (plist-get report :label) "the source"))))
+    ('unfinished (format "Live update from %s: %s; unfinished: %s.  Update from their source again, or restart to finish"
+                         (or (plist-get report :label) "the source") (romacs-live--summary-counts report)
+                         (string-join (plist-get report :unfinished) ", ")))
     ('failed (format "Live update from %s stopped at %s, its changes so far applied: %s" (plist-get report :label)
                      (plist-get report :failed) (romacs-live--summary-counts report)))
     (_ (format "Live update from %s: %s%s" (plist-get report :label) (romacs-live--summary-counts report)
@@ -137,15 +148,10 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
   "Return the abbreviated commit of BUILD, or \"unknown\"."
   (if-let* ((commit (plist-get build :commit))) (romacs-live--short commit) "unknown"))
 
-(defun romacs-live--unfinished-p (ledger)
-  "Whether LEDGER has a file loaded in part or owed a load."
-  (or (plist-get ledger :owed)
-      (cl-find 'partial (plist-get ledger :entries) :key (lambda (e) (plist-get e :state)))))
-
 (defun romacs-live--mode-line-mark (ledger map)
   "Describe LEDGER for the mode line, with mouse MAP: how many files are not
 as the build alone would have them."
-  (let* ((unfinished (romacs-live--unfinished-p ledger))
+  (let* ((unfinished (romacs-live--unfinished ledger))
          (paths (mapcar (lambda (e) (plist-get e :path)) (plist-get ledger :entries)))
          (owed (plist-get ledger :owed)))
     (propertize (format " Δ%d%s " (length (cl-union paths owed :test #'equal)) (if unfinished "!" ""))
@@ -248,7 +254,7 @@ as the build alone would have them."
   "Insert the line of PATH, a file the ledger owes a load."
   (insert (romacs-live--state-cell "◐ owed" 'romacs-live-partial)
           (propertize path 'face 'romacs-live-path)
-          (propertize "  a macro it uses changed: the next update loads it again" 'face 'romacs-live-dim) "\n"))
+          (propertize "  a macro it uses changed: an update or a restart loads it again" 'face 'romacs-live-dim) "\n"))
 
 (defun romacs-live--ledger-state (ledger)
   "What LEDGER says of the session, as (STATE TONE): how many entries there
@@ -258,7 +264,7 @@ are of each state, each counted once, and how many files are owed a load."
                           for count = (if (eq state 'owed) (length (plist-get ledger :owed))
                                         (cl-count state entries :key (lambda (e) (plist-get e :state))))
                           when (> count 0) collect (format "%d %s" count state))))
-    (cond (ledger (list (string-join states " · ") (if (romacs-live--unfinished-p ledger) 'warning 'accent)))
+    (cond (ledger (list (string-join states " · ") (if (romacs-live--unfinished ledger) 'warning 'accent)))
           (romacs-live--retired (list "no files to replay" 'muted))
           (t (list "✓ as built" 'success)))))
 
@@ -299,6 +305,7 @@ are of each state, each counted once, and how many files are owed a load."
     ('refused '("⊘ refused, nothing loaded" warning))
     ('stopped (list (concat "✗ " (plist-get report :stopped)) 'error))
     ('failed '("✗ stopped after a partial load" error))
+    ('unfinished '("◐ files left unfinished" warning))
     ('current '("✓ already current" success))
     ('planned (list (format "plan · %d files" (length (plist-get report :rows))) 'info))
     (_ '("✓ done" success))))

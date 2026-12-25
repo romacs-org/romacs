@@ -46,7 +46,10 @@ has the slots of the session's structs, for one the old text lacks."
 (defun romacs-live--refusals (record layouts)
   "Why RECORD's file cannot load into a session with LAYOUTS."
   (let ((action (plist-get record :action)))
-    (append (and (memq action '(load revert)) (romacs-live--layout-refusals record layouts))
+    (append (and (plist-get record :unknown)
+                 (list (format "%s failed to load in an older version, which did not record the copy that runs: restart to finish"
+                               (plist-get record :path))))
+            (and (memq action '(load revert)) (romacs-live--layout-refusals record layouts))
             (and (memq action '(load stage)) (romacs-live-forms-beside-itself-p (plist-get record :forms))
                  (list (format "%s reads files beside it in the installation: restart onto a build to load it"
                                (plist-get record :path)))))))
@@ -62,6 +65,11 @@ from their store copy, where those files are not."
 
 ;;;; The files that load
 
+(defun romacs-live--unknown-p (entry)
+  "Whether ledger ENTRY is a partial one of a version that did not record
+the copy the session loaded before it: which one runs, nobody knows."
+  (and (eq (plist-get entry :state) 'partial) (not (plist-member entry :applied))))
+
 (defun romacs-live--file-action (file session)
   "What survey FILE needs in SESSION (`romacs-live--session')."
   (let* ((path (plist-get file :path)) (live (member path (plist-get session :live))))
@@ -69,48 +77,63 @@ from their store copy, where those files are not."
            (if (and live (not (gethash path (plist-get session :loaded)))) 'unstage 'deleted))
           ((and (equal (plist-get file :new) (plist-get file :build-blob))
                 (or live (member path (plist-get session :retired)))) 'revert)
-          ((plist-get file :loaded) 'load)
+          ((gethash path (plist-get session :loaded)) 'load)
           (t 'stage))))
 
 (defun romacs-live--record (file session)
   "Survey FILE as a plan's record: with its `:action' in SESSION, `:diff',
-`:requires' (its text's, and those its last load made), `:provides' and
-`:users' (`romacs-live--users')."
+`:requires' (its text's, and those its last load made), `:provides',
+`:macros' (whether loading it changes a macro or struct), `:unknown'
+\(`romacs-live--unknown-p') and `:users' (`romacs-live--users')."
   (let* ((forms (plist-get file :forms))
+         (diff (romacs-live-forms-diff (plist-get file :old-forms) forms))
+         (partial (romacs-live--entry-of (plist-get file :path) (plist-get session :partial)))
          (record (append (list :action (romacs-live--file-action file session)
-                               :diff (romacs-live-forms-diff (plist-get file :old-forms) forms)
+                               :diff diff
+                               ;; One a failed load may have changed, too.
+                               :macros (or (romacs-live-forms-macro-change-p diff) (plist-get partial :macros))
+                               :unknown (romacs-live--unknown-p partial)
                                :requires (append (romacs-live-forms-requires forms)
                                                  (romacs-live--history 'require (gethash (plist-get file :path) (plist-get session :loaded))))
                                :provides (romacs-live-forms-provides forms))
                          file)))
     (append (list :users (romacs-live--users record session)) record)))
 
+(defun romacs-live--entry-of (path entries)
+  "The one of ledger ENTRIES for PATH, or nil."
+  (cl-find path entries :key (lambda (entry) (plist-get entry :path)) :test #'equal))
+
 (defun romacs-live--history (kind entry)
   "The features load-history ENTRY has under KIND, `require' or `provide'."
   (cl-loop for item in (cdr entry) when (eq (car-safe item) kind) collect (cdr item)))
 
-(defun romacs-live--changed-macros (record)
-  "The features of RECORD's file when loading it changes a macro or struct."
-  (and (memq (plist-get record :action) '(load revert))
-       (romacs-live-forms-macro-change-p (plist-get record :diff))
-       (plist-get record :provides)))
+(defun romacs-live--loads-p (record)
+  "Whether RECORD's file loads, changed."
+  (memq (plist-get record :action) '(load revert)))
 
 (defun romacs-live--users (record session)
   "The paths of SESSION's files made with a macro or struct that loading
 RECORD's file changes: each owes a load after it."
-  (when-let* ((features (romacs-live--changed-macros record)))
-    (cl-loop for file in (plist-get session :reloadable)
+  (when-let* ((features (and (romacs-live--loads-p record) (plist-get record :macros) (plist-get record :provides))))
+    (cl-loop for file in (plist-get session :files)
              when (cl-intersection features (plist-get file :requires) :test #'eq)
              collect (plist-get file :path))))
 
 (defun romacs-live--dependents (records owed session)
   "Records for the files of SESSION not among RECORDS that are users of one
-or OWED a load since an earlier update."
-  (let ((wanted (delete-dups (append (cl-loop for record in records append (plist-get record :users)) owed nil)))
-        (paths (mapcar (lambda (record) (plist-get record :path)) records)))
-    (cl-loop for file in (plist-get session :reloadable)
+or OWED a load since an earlier update.  One whose file is gone, or that
+requires a file which stays partial, is left owed."
+  (let* ((wanted (delete-dups (append (cl-loop for record in records append (plist-get record :users)) owed nil)))
+         (paths (mapcar (lambda (record) (plist-get record :path)) records))
+         (whole (cl-loop for record in records when (romacs-live--loads-p record) collect (plist-get record :path)))
+         (broken (cl-loop for file in (plist-get session :files)
+                          for path = (plist-get file :path)
+                          when (and (romacs-live--entry-of path (plist-get session :partial)) (not (member path whole)))
+                          append (plist-get file :provides))))
+    (cl-loop for file in (plist-get session :files)
              for path = (plist-get file :path)
-             when (and (member path wanted) (not (member path paths)))
+             when (and (member path wanted) (not (member path paths)) (plist-get file :exact)
+                       (not (cl-intersection broken (plist-get file :requires) :test #'eq)))
              collect (append (list :action 'dependent) file))))
 
 (defun romacs-live--order (records)
@@ -134,12 +157,12 @@ or OWED a load since an earlier update."
 order, `:owed' (what is still owed of the ledger's), `:refusals' and
 `:warnings'.  A record is the survey's file with its `:action' (`load',
 `stage', `revert', `unstage' or `deleted'), `:diff', `:requires',
-`:provides' and `:users', or a `dependent': the file `:exact', loaded
-before, which a changed macro makes load again."
+`:provides', `:macros' and `:users', or a `dependent': the file `:exact',
+loaded before, which a changed macro makes load again."
   (let ((records (mapcar (lambda (file) (romacs-live--record file session)) (plist-get survey :files)))
-        ;; A file unloaded or deleted since can no longer pay.
+        ;; A file unloaded or deleted since owes nothing.
         (owed (cl-intersection (plist-get session :owed)
-                               (mapcar (lambda (file) (plist-get file :path)) (plist-get session :reloadable)) :test #'equal))
+                               (mapcar (lambda (file) (plist-get file :path)) (plist-get session :files)) :test #'equal))
         (layouts (plist-get session :layouts)))
     (list :label (plist-get survey :label) :dropped (plist-get survey :dropped)
           ;; The dependents join the changed files in one order, so a

@@ -633,7 +633,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
         (require 'rlt-late)
         (let ((fresh (romacs-live--plan-now survey)))
           (should (eq (plist-get (car (plist-get fresh :records)) :action) 'deleted)))
-        (let ((report (romacs-live-apply plan)))
+        (let ((report (romacs-live-tests--update fx)))
           (should (eq (plist-get (romacs-live-tests--row report path) :action) 'deleted))
           (should (string-match-p "romacs-session-reset" (romacs-live-summary report)))
           (should (= (funcall 'rlt-late-f) 2))
@@ -758,14 +758,14 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (= (funcall 'rlt-xb-f) 2)))))
 
 (ert-deftest romacs-live-a-file-loaded-after-the-survey-is-checked ()
-  ;; Staged by the plan, loaded before the apply: its layout is checked then.
+  ;; Staged by one plan, loaded before the next: its layout is checked then.
   (romacs-live-tests--with fx
       `(("lisp/rlt-lt.el" . ,(romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a)")))
     (romacs-live-tests--edit fx "lisp/rlt-lt.el" (romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a b)"))
-    (let ((plan (romacs-live--plan-now (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src)))))))
-      (should (eq (plist-get (car (plist-get plan :records)) :action) 'stage))
+    (let ((survey (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))))
+      (should (eq (plist-get (car (plist-get (romacs-live--plan-now survey) :records)) :action) 'stage))
       (require 'rlt-lt)
-      (let ((report (romacs-live-apply plan)))
+      (let ((report (romacs-live--plan-now survey)))
         (should (string-match-p "rlt-lt-rec changes its layout" (car (plist-get report :refusals))))
         (should-not (memq 'b (mapcar #'car (cdr (cl-struct-slot-info 'rlt-lt-rec)))))))))
 
