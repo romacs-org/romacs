@@ -9,14 +9,17 @@ released chooses nothing when the pointer left it meanwhile, or another
 button went down.
 
   picker    a click chooses its row; a slip, another button, a wheel and a
-            click outside choose nothing and leave the prompt
+            click outside choose nothing and leave the prompt; one in the
+            typed text puts point there
+  line      a click in an input line puts point there; no other does a thing
   question  a click picks its option; a slip and another button do nothing
   page      a key menu's row runs its command; a click outside only ends it
   composer  a click puts point there; a drag selects, and ends outside
   card      a click on a completion's row accepts it; the wheel scrolls them
   menu      a click on a keymap opens it there; its release is no click, one
             outside or ESC only closes it, and a row's is the rest of the keys
-  stale     a click made while Lisp is busy, on rows it then changes, is none
+  stale     a click made while Lisp is busy, on rows it then changes, is none,
+            whether they were drawn anew before it was read or not
   calendar  a click picks its day; a slip and a click off the days do not
   board     a click on a thread in the drawer opens it; a slip does not
   message   a click on a message, or on a prefix's keys, is nobody's; one
@@ -79,12 +82,14 @@ SETUP = r"""(progn
     (with-current-buffer (get-buffer-create "*stale rows*")
       (erase-buffer) (insert first "\n" second) (goto-char (point-min))
       (setq-local mode-line-format nil romacs-floater-row-function (lambda (at) (save-excursion (goto-char at) (pos-bol))))
-      (use-local-map (define-keymap "RET" (lambda () (interactive) (push (thing-at-point 'line t) panel-ran)) "q" #'quit-window))
+      (use-local-map (define-keymap "RET" (lambda () (interactive) (push (string-trim (thing-at-point 'line t)) panel-ran)) "q" #'quit-window))
       (current-buffer)))
-  (defun panel-swap ()
-    "Be busy a while, then show the rows the other way round."
+  (defun panel-swap (first second drawn)
+    "Be busy a while, then show FIRST and SECOND, at once when DRAWN."
     (let ((end (+ 1.5 (float-time)))) (while (< (float-time) end)))
-    (panel-rows "Delete" "Keep"))
+    (panel-rows first second)
+    (when drawn (redisplay t)))
+  (global-set-key [f4] (lambda () (interactive) (push (romacs-input-read-string "Name: ") panel-ran)))
   (global-set-key [f12] (lambda () (interactive)
     (romacs-popup-show 'palette (panel-rows "Keep" "Delete") :columns 20 :lines 2) (romacs-popup-take-keys (get-buffer "*stale rows*"))))
   (global-set-key [f8] (lambda () (interactive) (romacs-agent-show panel-chat)))
@@ -97,6 +102,7 @@ SETUP = r"""(progn
     (goto-char (point-min)) (deactivate-mark) (split-window-below)))
   t)"""
 LEFT, RIGHT, MIDDLE = 0x110, 0x111, 0x112
+PROMPT = 'prompt'
 
 
 class Panels:
@@ -126,6 +132,10 @@ class Panels:
         """The place of TEXT on the panel NAME, or in the work window."""
         window = f'(frame-root-window (panel-frame "{name}"))' if name else '(get-buffer-window "work")'
         origin = f'(frame-position (panel-frame "{name}"))' if name else "'(0 . 0)"
+        if name == PROMPT:
+            # Its edges count the root frame's border, which the panel has none of.
+            window = '(active-minibuffer-window)'
+            origin = f"(let ((border (- (frame-parameter (window-frame {window}) 'internal-border-width)))) (cons border border))"
         return tuple(map(int, re.findall(r'-?\d+', self.server.eval(f'(panel-place {window} "{text}" {origin})'))))
 
     def move(self, place):
@@ -184,6 +194,16 @@ def picker(p):
     name = 'romacs-complete'
     p.key('F5')
     p.shows(name)
+    p.server.keys('tem')
+    text = """(with-current-buffer (window-buffer (active-minibuffer-window))
+      (list (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))"""
+    until(lambda: p.server.eval(text) == '("tem" 3)', 10, 'the text typed')
+    p.drag(p.at(PROMPT, 'em'))
+    until(lambda: p.server.eval(text) == '("tem" 1)', 10, 'point where the prompt was clicked')
+    p.server.eval('(with-current-buffer (window-buffer (active-minibuffer-window)) (delete-minibuffer-contents))')
+    p.key('End')
+    until(lambda: 'item-05' in p.server.eval(f'(panel-text "{name}")'), 10, 'all rows')
+    time.sleep(0.3)
     row = p.at(name, 'item-05')
     outside = p.at(None, 'work line 02')
     p.untouched((LEFT, row, p.at(name, 'item-02')), (LEFT, row, outside), (RIGHT, row), (RIGHT, row), (MIDDLE, row))
@@ -202,6 +222,21 @@ def picker(p):
         raise AssertionError(f'the wheel left {scrolled}')
     p.drag(p.at(name, 'item-03'))
     return p.hidden(name) and p.ran() == '("item-03")'
+
+
+def line(p):
+    name = 'romacs-input'
+    p.key('F4')
+    p.shows(name)
+    p.server.keys('brave new')
+    text = f'(with-current-buffer (window-buffer (frame-root-window (panel-frame "{name}"))) (list (buffer-string) (point)))'
+    until(lambda: p.server.eval(text) == '("brave new" 10)', 10, 'the text typed')
+    place = p.at(name, 'new')
+    p.untouched((RIGHT, place), (MIDDLE, place))
+    p.drag(place)
+    until(lambda: p.server.eval(text) == '("brave new" 7)', 10, 'point where the line was clicked')
+    p.key('Return')
+    return p.hidden(name) and p.ran() == '("brave new")'
 
 
 def question(p):
@@ -237,12 +272,13 @@ def stale(p):
     name = 'stale rows'
     p.key('F12')
     p.shows(name)
-    row = p.at(name, 'Keep')
-    p.server.eval("(progn (run-at-time 0.2 nil #'panel-swap) t)")
-    time.sleep(0.7)
-    p.drag(row)
-    if (ran := p.ran()) != 'nil' or 'Delete' not in p.server.eval(f'(panel-text "{name}")')[:8]:
-        raise AssertionError(f'a click on Keep, read once Delete was there: {ran}')
+    for shown, other, drawn in (('Keep', 'Delete', 'nil'), ('Delete', 'Keep', 't')):
+        row = p.at(name, shown)
+        p.server.eval(f'(progn (run-at-time 0.2 nil #\'panel-swap "{other}" "{shown}" {drawn}) t)')
+        time.sleep(0.7)
+        p.drag(row)
+        if (ran := p.ran()) != 'nil' or other not in p.server.eval(f'(panel-text "{name}")')[:8]:
+            raise AssertionError(f'a click on {shown}, read once {other} was there, drawn {drawn}: {ran}')
     p.drag(p.at(name, 'Keep'))
     until(lambda: p.ran() == '("Keep")', 10, 'the row run')
     p.server.keys('q')
@@ -400,7 +436,7 @@ def menu(p):
     return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
 
 
-STEPS = (picker, question, page, stale, calendar, board, message, composer, card, menu)
+STEPS = (picker, line, question, page, stale, calendar, board, message, composer, card, menu)
 
 
 def journey(args, out):

@@ -492,6 +492,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
 
 (defvar-keymap romacs-agent-composer-mode-map
   :doc "Keys of the floating agent composer."
+  :parent romacs-floater-text-mouse-map
   "RET" #'romacs-agent-composer-send
   "S-<return>" #'newline
   "C-j" #'newline "<escape>" #'romacs-agent-composer-dismiss

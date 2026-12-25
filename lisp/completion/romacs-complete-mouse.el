@@ -13,10 +13,10 @@
 ;;; Code:
 
 (require 'romacs-complete-state)
+(require 'romacs-floater)
 
 (declare-function romacs-complete--rows "romacs-complete-panel" ())
 (declare-function romacs-complete--exhibit "romacs-complete" ())
-(declare-function romacs-floater-wheel-lines "romacs-floater" (event))
 
 (defvar-local romacs-complete--shown nil
   "In a candidate buffer, the vector its rows show candidates of.")
@@ -81,6 +81,10 @@ The selection stays on its candidate while that is shown."
       (define-key map (vector (intern (concat times "wheel-down"))) #'romacs-complete-mouse-wheel)))
   "What the mouse does on the panel's rows.  The window that shows them is
 never selected, so no key is looked up here.")
+
+;; The prompt's own text is on the panel too.
+(map-keymap (lambda (event command) (define-key minibuffer-local-map (vector event) command))
+            romacs-floater-text-mouse-map)
 
 (provide 'romacs-complete-mouse)
 ;;; romacs-complete-mouse.el ends here

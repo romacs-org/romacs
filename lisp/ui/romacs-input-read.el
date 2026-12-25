@@ -295,6 +295,7 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
 
 (defvar-keymap romacs-input-mode-map
   :doc "Keys of the single-line floating input buffer."
+  :parent romacs-floater-text-mouse-map
   "RET" #'romacs-input-submit
   "<escape>" #'romacs-input-cancel
   "C-g" #'romacs-input-quit

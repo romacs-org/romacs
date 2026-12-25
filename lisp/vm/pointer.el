@@ -110,24 +110,18 @@ is the selected one and no other rows came."
 card or a message, not a prompt or an input."
   (and panel (frame-parameter panel 'no-accept-focus)))
 
-(defconst romacs--pointer-input-events '(down-mouse-1 mouse-1 drag-mouse-1 wheel-up wheel-down)
-  "What the mouse does in a panel's text one types in: place the cursor,
-select and scroll, by the commands these run in any window.")
-
 (defun romacs--pointer-taken-p (panel event held)
   "Whether EVENT on the floating PANEL is for someone there: a menu taking
-keys, what reads the drag of HELD, its button's press, the text one types
-in there (`romacs--pointer-input-events'), or the panel's own map or one
-of its text at the place.  The global map's other commands are for the
-windows: any other event on a panel is nobody's.  A child frame that is no
-panel of Romacs's and takes keys is a window as any other."
+keys, what reads the drag of HELD, its button's press, or the panel's own
+map or one of its text at the place.  The global map's commands are for
+the windows: any other event on a panel is nobody's.  A child frame that
+is no panel of Romacs's and takes keys is a window as any other."
   (let ((layer (frame-parameter panel 'romacs-layer-interaction))
         ;; As the key reader takes it: a second click is a click.
         (single (intern (replace-regexp-in-string "\\(?:double\\|triple\\)-" "" (symbol-name (car event))))))
     (or (and track-mouse (nth 6 held))
         (eq layer 'transient)
         (not (or layer (romacs--pointer-keyless-p panel)))
-        (and (memq single romacs--pointer-input-events) (not (romacs--pointer-keyless-p panel)))
         (let* ((position (nth 1 event)) (window (car position)) (area (nth 1 position)))
           (and (windowp window)
                (with-current-buffer (window-buffer window)

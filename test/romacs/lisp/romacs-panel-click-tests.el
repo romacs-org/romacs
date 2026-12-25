@@ -7,7 +7,9 @@
 (require 'cl-lib)
 (require 'romacs-click-menu)
 (require 'romacs-floater)
+(require 'romacs-agent-composer)
 (require 'romacs-agent-complete-ui)
+(require 'romacs-complete)
 
 ;;;; Between a press and its release, as the key reader reads them
 
@@ -122,13 +124,13 @@ is chosen, neither what is under the pointer nor what is selected."
     (should-not (pointer 'mouse-1 5 5))
     (should (pointer 'down-mouse-1 5 5)))
   ;; Text one types in changes under one's own hands.
-  (romacs-panel-click-tests--on 'focusable nil
+  (romacs-panel-click-tests--on 'focusable romacs-floater-text-mouse-map
     (should (pointer 'down-mouse-1 5 5 0 t))))
 
 (ert-deftest romacs-panel-click-a-focused-panel-keeps-to-its-own ()
   "In a panel one types in the mouse places the cursor, selects and
 scrolls.  Pasting, or a menu of the windows, is not for it."
-  (romacs-panel-click-tests--on 'focusable (define-keymap "<mouse-9>" #'ignore)
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<mouse-9>" #'ignore)
     (should (eq (car (pointer 'down-mouse-1 5 5)) 'down-mouse-1))
     (let ((track-mouse t)) (should (eq (car (pointer 'mouse-movement 9 5)) 'mouse-movement)))
     (should (eq (car (pointer 'mouse-1 25 5)) 'drag-mouse-1))
@@ -144,6 +146,12 @@ scrolls.  Pasting, or a menu of the windows, is not for it."
     (should-not (pointer 'mouse-1 5 5 0 nil 'C-))
     (pointer 'down-mouse-9 5 5)
     (should (pointer 'mouse-9 5 5))))
+
+(ert-deftest romacs-panel-click-text-one-types-in-has-the-mouse ()
+  "In its own map: a panel hears nothing of the global one."
+  (dolist (map (list romacs-agent-composer-mode-map romacs-input-mode-map minibuffer-local-map romacs-complete-map))
+    (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
+    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))))
 
 ;;;; A press used up
 
