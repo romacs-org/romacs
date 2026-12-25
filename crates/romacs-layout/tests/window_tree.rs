@@ -1,5 +1,4 @@
-pub mod support;
-
+use crate::support;
 use romacs_display_protocol::FrameGlyph;
 use romacs_vm::Vm;
 

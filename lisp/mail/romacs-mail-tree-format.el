@@ -216,9 +216,10 @@ SHOW-UNREAD puts the unread dot here when there is no room for the graph."
   "Return the tree's display columns for NARROW or wide layout."
   (if narrow romacs-mail-tree--narrow-columns romacs-mail-tree--columns))
 
-(defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w)
+(defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w char-px)
   "Format Thread cell with LEAD, HIT or SNIPPET, and right-aligned CHIPS.
-Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
+Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's),
+each CHAR-PX wide."
   (let* ((room (max 1 (or room 80)))
          (lead-w (or lead-w (string-width lead)))
          (chips-w (if (and chips (not (string-empty-p chips))) (string-width chips) 0))
@@ -229,7 +230,7 @@ Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
                  (romacs-mail-truncate-width snippet body-room))))
     (if show-chips
         (concat lead body
-                (romacs-mail-find-chips-pad chips-w (max 2 (- room lead-w (string-width body) chips-w)))
+                (romacs-mail-find-chips-pad chips-w char-px (max 2 (- room lead-w (string-width body) chips-w)))
                 chips)
       (concat lead body))))
 
@@ -245,26 +246,15 @@ Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
   "Return the snippet face for SEARCHING and CONTEXT states."
   (cond (context 'romacs-mail-context) (searching 'default) (t 'romacs-mail-snippet)))
 
-(defun romacs-mail-tree--pixel-width (text &optional buffer)
-  "Return TEXT's rendered pixel width in BUFFER without capping to the
-selected window's body width."
-  (if (zerop (length text))
-      0
-    (if (and (fboundp 'buffer-text-pixel-size) (fboundp 'work-buffer--prepare-pixelwise))
-        (with-work-buffer
-          (work-buffer--prepare-pixelwise text buffer)
-          (car (buffer-text-pixel-size nil nil 100000)))
-      (string-pixel-width text buffer))))
-
 (defun romacs-mail-tree--fit-author-px (text limit-px)
   "Trim propertized TEXT with `…' until its pixel width in the current
 buffer fits in LIMIT-PX, preserving face and highlight properties."
-  (if (<= (romacs-mail-tree--pixel-width text (current-buffer)) limit-px)
+  (if (<= (romacs-mail-find-pixel-width text) limit-px)
       text
     (let ((w (1- (string-width text)))
           (face (get-text-property 0 'face text))
           (out text))
-      (while (and (> w 1) (> (romacs-mail-tree--pixel-width out (current-buffer)) limit-px))
+      (while (and (> w 1) (> (romacs-mail-find-pixel-width out) limit-px))
         (setq out (truncate-string-to-width text w nil nil (propertize "…" 'face face))
               w (1- w)))
       out)))
@@ -284,7 +274,7 @@ and CONTEXT (dimmed when shown only as an ancestor of a match)."
     (if (not char-px)
         styled
       (let* ((target-px (* (romacs-mail-tree--graph-col narrow) char-px))
-             (prefix-px (if prefix (romacs-mail-tree--pixel-width prefix (current-buffer))
+             (prefix-px (if prefix (romacs-mail-find-pixel-width prefix)
                           (* (- (romacs-mail-tree--graph-col narrow) author-w 1) char-px)))
              (limit-px (max char-px (- target-px prefix-px char-px))))
         (romacs-mail-tree--fit-author-px styled limit-px)))))
@@ -296,12 +286,13 @@ rendered column widths, matching `romacs-insert-rows'."
     (concat state-cell (make-string (max 0 (- state-w (string-width state-cell))) ?\s) " "
             (make-string (max 0 (- 6 (string-width date-cell))) ?\s) date-cell " ")))
 
-(defun romacs-mail-tree--author-anchor (author narrow)
+(defun romacs-mail-tree--author-anchor (author narrow char-px)
   "Return the `:align-to' spacer placing the reply graph at a fixed pixel
-origin after AUTHOR, padded cleanly in text for non-GUI runs."
+origin after AUTHOR, in columns CHAR-PX wide, padded cleanly in text for
+non-GUI runs."
   (let* ((author-w (if narrow romacs-mail-tree--narrow-author-width romacs-mail-tree--author-width))
          (pad (make-string (max 1 (1+ (- author-w (string-width author)))) ?\s)))
-    (propertize pad 'display `(space :align-to ,(romacs-mail-tree--graph-col narrow)))))
+    (propertize pad 'display `(space :align-to ,(romacs-mail-find-align (romacs-mail-tree--graph-col narrow) char-px)))))
 
 (defun romacs-mail-tree--format-lead (row ctx graph hidden unread)
   "Lead ROW with GRAPH, HIDDEN reply count and any changed subject.
@@ -330,7 +321,7 @@ Count GRAPH by its drawn width and omit tag chips on CONTEXT rows."
          (width (and graph (not (string-empty-p graph))
                      (+ (- (string-width lead) (string-width graph))
                         (romacs-mail-tree--graph-width graph (plist-get ctx :char-px))))))
-    (romacs-mail-tree--thread-cell lead hit snippet chips (plist-get ctx :room) width)))
+    (romacs-mail-tree--thread-cell lead hit snippet chips (plist-get ctx :room) width (plist-get ctx :char-px))))
 
 (defun romacs-mail-tree--format-row (row ctx place &optional hidden context)
   "Return tree ROW as a list row vector, its graph drawn at PLACE.
@@ -352,7 +343,7 @@ show only for their matching replies."
                   row ctx unread (romacs-mail-tree--padded-prefix state date narrow) context))
          (thread (romacs-mail-tree--format-thread row ctx lead graph tags context)))
     (vector (gethash "id" row) state date author thread
-            (concat author (romacs-mail-tree--author-anchor author narrow) thread))))
+            (concat author (romacs-mail-tree--author-anchor author narrow (plist-get ctx :char-px)) thread))))
 
 (defun romacs-mail-tree--summary-parts (summary &optional now)
   "Return SUMMARY as (COUNTS . DETAILS), two strings, years relative to NOW.

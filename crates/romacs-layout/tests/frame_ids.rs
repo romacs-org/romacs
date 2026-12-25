@@ -1,8 +1,8 @@
 //! Each top-level frame lays out under its own id: its placement names it,
 //! its child frames name it as their parent, and a frame laid out after
 //! another root, retained or anew, never carries the other root's id.
-pub mod support;
 
+use crate::support;
 use std::rc::Rc;
 
 use romacs_display_protocol::{DisplayFrameId, FrameGlyphBuffer};
