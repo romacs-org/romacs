@@ -359,18 +359,19 @@ HEAD, an object name, git runs only while HEAD is still it, on BRANCH.
 Git signs as configured, through the agent's graphical pinentry, and
 never waits on an editor.  CALLBACK gets nil, or git's error output."
   (if head
-      (let ((stop nil))
-        (setq stop (vc-git--commit-head-check
-                    root head branch
-                    (lambda (error)
-                      (if error (funcall callback error)
-                        ;; In the check's sentinel: only CALLBACK hears of it.
-                        (condition-case failure
-                            (setq stop (vc-git-commit root message callback :amend amend :reword reword
-                                                      :extend extend :fixup fixup :squash squash))
-                          (error (funcall callback (error-message-string failure)))
-                          (quit (funcall callback "Quit") (signal 'quit nil)))))))
-        (lambda () (funcall stop)))
+      (vc-git--steps
+       callback
+       (lambda (run)
+         (funcall run #'vc-git--commit-head-check
+                  root head branch
+                  (lambda (error)
+                    (if error (funcall callback error)
+                      ;; In the check's sentinel: only CALLBACK hears of it.
+                      (condition-case failure
+                          (funcall run #'vc-git-commit root message callback :amend amend :reword reword
+                                   :extend extend :fixup fixup :squash squash)
+                        (error (funcall callback (error-message-string failure)))
+                        (quit (funcall callback "Quit") (signal 'quit nil))))))))
     (vc-git--commit-run root message callback amend reword extend fixup squash)))
 
 (defun vc-git--commit-run (root message callback amend reword extend fixup squash)

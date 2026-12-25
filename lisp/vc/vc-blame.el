@@ -21,6 +21,7 @@
 (require 'cl-lib)
 (require 'hl-line)
 (require 'vc-change)
+(require 'vc-request)
 (require 'romacs-key-hint)
 (require 'romacs-truncate)
 (require 'romacs-quantity)
@@ -67,7 +68,7 @@
 (defvar-local vc-blame--revision nil "The revision the buffer is the file at, or nil: on disk.")
 (defvar-local vc-blame--own nil "Non-nil in a buffer made to show a revision: quitting kills it.")
 (defvar-local vc-blame--stop nil "What stops the backend's blame.")
-(defvar-local vc-blame--reading nil "What stops the read of a revision to blame from here.")
+(defvar-local vc-blame--reading nil "The read of a revision to blame from here, while it is awaited (`vc-request').")
 (defvar-local vc-blame--generation nil "The blame under way: what came for another is dropped.")
 (defvar-local vc-blame--starts nil "Each line's start, then the end, as the blame began.")
 (defvar-local vc-blame--overlays nil "The stretches' overlays.")
@@ -201,6 +202,7 @@ the one under way."
   "Begin blaming the buffer: its file as on disk, or its whole text when
 modified or its file changed on disk since visited, or the file at the
 buffer's revision."
+  (vc-request-drop 'vc-blame--reading)
   (setq vc-blame--generation (list 'blame) vc-blame--state nil vc-blame--starts (vc-blame--line-starts)
         vc-blame--times (list (float-time) nil nil) vc-blame--headings (make-hash-table :test #'equal))
   (setq vc-blame--stop
@@ -241,7 +243,7 @@ writable."
 (defun vc-blame--stop-blame ()
   "Stop the backend's blame under way, what it says after dropped."
   (setq vc-blame--generation nil)
-  (vc-change-cancel (prog1 vc-blame--reading (setq vc-blame--reading nil)))
+  (vc-request-drop 'vc-blame--reading)
   (vc-change-cancel (prog1 vc-blame--stop (setq vc-blame--stop nil))))
 
 (defun vc-blame--off ()
@@ -308,16 +310,9 @@ at that commit's parent, in a buffer of its own, on that line or near."
 
 (defun vc-blame--read-before (revision file line)
   "Read FILE at REVISION to blame it on LINE, as part of this buffer's
-blame: quitting it, or reading another, stops the read, and what comes
-after is dropped."
-  (vc-change-cancel (prog1 vc-blame--reading (setq vc-blame--reading nil)))
-  (let ((came (vc-blame--revision-came vc-blame--root revision file line)) (stop nil))
-    (setq stop (vc-call-backend vc-blame--backend 'change-file-content vc-blame--root revision file
-                                (vc-blame--current (lambda (buffer error)
-                                                     (when (eq stop vc-blame--reading)
-                                                       (setq vc-blame--reading nil)
-                                                       (funcall came buffer error)))))
-          vc-blame--reading stop)))
+blame: quitting it, or reading another, drops the read."
+  (vc-request 'vc-blame--reading (vc-blame--revision-came vc-blame--root revision file line)
+              vc-blame--backend 'change-file-content vc-blame--root revision file))
 
 (defun vc-blame-next ()
   "Move to the start of the next stretch from one commit."

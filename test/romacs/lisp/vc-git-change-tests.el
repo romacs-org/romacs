@@ -252,6 +252,39 @@ scratch one a command makes for itself is, and the file's stays whole."
           (should (file-exists-p own))))
       (should (equal (vc-git-change-tests--git other "for-each-ref") "")))))
 
+;; Several gits, one after another, are one call with one stopper.
+
+(ert-deftest vc-git-steps-stop-the-step-under-way ()
+  (let ((stopped nil) (began nil) (failed nil) (next nil))
+    (cl-flet* ((step (name &optional answer)
+                 (push name began)
+                 (if answer (funcall answer) nil)
+                 (lambda () (push name stopped)))
+               (chain ()
+                 (setq stopped nil began nil failed nil next nil)
+                 (vc-git--steps (lambda (error) (setq failed error))
+                                (lambda (run)
+                                  (setq next (lambda () (funcall run #'step 'last)))
+                                  ;; The second answers before its start returns.
+                                  (funcall run #'step 'one
+                                           (lambda () (funcall run #'step 'two (lambda () (funcall run #'step 'three)))))))))
+      (let ((stop (chain)))
+        (funcall stop)
+        ;; Stopped again, it stops nothing more.
+        (funcall stop))
+      (should (equal (reverse began) '(one two three)))
+      (should (equal stopped '(three)))
+      ;; Stopped as a step has ended, before its answer is read: no other starts.
+      (funcall next)
+      (should (equal (car began) 'three))
+      (should failed)
+      ;; Stopped while a step starts: that step is stopped once it has.
+      (let* ((stop nil) (start nil))
+        (setq stopped nil
+              stop (vc-git--steps #'ignore (lambda (run) (setq start (lambda () (funcall run #'step 'late (lambda () (funcall stop))))))))
+        (funcall start)
+        (should (equal stopped '(late)))))))
+
 (ert-deftest vc-git-that-cannot-start-leaves-no-buffer ()
   (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))
     (dolist (runner '(vc-git--async vc-git--ops-run vc-git--review-run))

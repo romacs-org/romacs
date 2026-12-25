@@ -253,8 +253,7 @@ HOME and global config, signing off."
       (vc-review-tests--git repo "branch" "lone")
       (vc-review-tests--git repo "worktree" "add" "-q" "--detach" (expand-file-name "loose" scratch))
       (should (equal (vc-review-tests--wait (lambda (cb) (vc-git-review-trunk repo cb))) "main"))
-      (let* ((handle nil)
-             (work (vc-review-tests--wait (lambda (cb) (setq handle (vc-git-review-work repo "main" cb)))))
+      (let* ((work (vc-review-tests--wait (lambda (cb) (vc-git-review-work repo "main" cb))))
              (worktrees (plist-get work :worktrees))
              (feat (seq-find (lambda (w) (equal (plist-get w :branch) "feat")) worktrees))
              (loose (seq-find (lambda (w) (null (plist-get w :branch))) worktrees)))
@@ -262,9 +261,6 @@ HOME and global config, signing off."
         (should (equal (plist-get feat :ahead) 1))
         (should (equal (plist-get feat :subject) "feature work"))
         (should (equal (plist-get loose :subject) "first"))
-        ;; The detached heads' process joined the call's handle.
-        (should (= (length handle) 3))
-        (should (cl-every #'processp handle))
         (should (member "lone" (mapcar (lambda (b) (plist-get b :name)) (plist-get work :branches)))))
       ;; Dirty: new files alone, then a tracked change.
       (should-not (vc-review-tests--wait (lambda (cb) (vc-git-review-dirty repo tree cb))))
@@ -309,6 +305,54 @@ HOME and global config, signing off."
                        (car result)))))
         (should (= (length (plist-get work :worktrees)) 2))
         (should-not (seq-difference (buffer-list) before))))))
+
+(ert-deftest vc-review-git-work-stops-whichever-git-is-under-way ()
+  "Stopped while a git runs, or as the last listing is read, it answers
+once and starts no other."
+  (vc-review-tests--with-repo
+    (vc-review-tests--git repo "worktree" "add" "-q" "--detach" (expand-file-name "loose" scratch))
+    (let ((make (symbol-function 'make-process)) (split (symbol-function 'vc-git--review-split)))
+      (dolist (at '(listing read log))
+        (let ((stop nil) (answers nil) (gits nil) (logged nil) (end (+ (float-time) 20)))
+          (cl-letf (((symbol-function 'make-process)
+                     (lambda (&rest args)
+                       (when (member "log" (plist-get args :command)) (setq logged t))
+                       (car (push (apply make args) gits))))
+                    ((symbol-function 'vc-git--review-split)
+                     (lambda (text)
+                       ;; Both listings have ended, one is not read yet.
+                       (when (and (eq at 'read) (not (cl-some #'process-live-p gits))) (funcall stop))
+                       (funcall split text))))
+            (setq stop (vc-git-review-work repo "main" (lambda (value) (push value answers))))
+            (when (eq at 'log)
+              (while (and (not logged) (< (float-time) end)) (accept-process-output nil 0.01)))
+            (unless (eq at 'read) (funcall stop))
+            (while (and (not answers) (< (float-time) end)) (accept-process-output nil 0.01)))
+          (should (equal (list at (length answers)) (list at 1)))
+          (should-not (cl-some #'process-live-p gits))
+          (should (eq logged (eq at 'log))))))))
+
+(ert-deftest vc-review-refresh-stops-the-one-before-and-no-show ()
+  "A row's change under way still shows when the list is read again."
+  (let ((stopped nil) (shown nil) (base nil))
+    (cl-letf (((symbol-function 'vc-fake-change-merge-base)
+               (lambda (_root _a _b callback)
+                 (setq base callback)
+                 (lambda () (push 'show stopped) (funcall callback nil "git ended"))))
+              ((symbol-function 'vc-change-show)
+               (lambda (&rest args) (setq shown args) (get-buffer-create " *vc-review-tests view*"))))
+      (vc-review-tests--with-list
+        (romacs-list-goto '(branch "lone"))
+        (vc-review-show)
+        (cl-letf (((symbol-function 'vc-fake-review-work)
+                   (lambda (_root _trunk callback)
+                     (lambda () (push 'work stopped) (funcall callback '(:error "git ended"))))))
+          (vc-review-refresh)
+          (vc-review-refresh))
+        (should (equal stopped '(work)))
+        (should-not (plist-get vc-review--work :error))
+        (funcall base "base" nil)
+        (should (equal (cdr shown) '("base" "lone")))))))
 
 (ert-deftest vc-review-opens-on-a-repository-and-logs-a-branch ()
   (vc-review-tests--with-repo
@@ -422,10 +466,12 @@ dirty, an even one clean."
 
 (ert-deftest vc-review-list-stale-answers-are-dropped ()
   (vc-review-tests--with-list
-    (let ((late (vc-review--landing (current-buffer) vc-review--generation
-                                    (lambda (_) (error "Stale answer applied")))))
+    (let ((late nil) (rows vc-review--work))
+      (cl-letf (((symbol-function 'vc-fake-review-work) (lambda (_root _trunk callback) (setq late callback) nil)))
+        (vc-review-refresh))
       (vc-review-refresh)
-      (funcall late '(:worktrees nil :branches nil)))))
+      (funcall late '(:worktrees nil :branches nil))
+      (should (equal vc-review--work rows)))))
 
 (ert-deftest vc-review-list-says-why-there-is-no-trunk ()
   (dolist (case '((nil . "No trunk found") ((:error "fatal: no luck") . "fatal: no luck")))
@@ -611,7 +657,10 @@ dirty, an even one clean."
 (ert-deftest vc-review-kill-stops-its-processes ()
   (let (jobs)
     (cl-letf (((symbol-function 'vc-fake-review-dirty)
-               (lambda (&rest _) (car (push (make-pipe-process :name "vc-review-test" :noquery t) jobs)))))
+               (lambda (&rest _)
+                 (let ((job (make-pipe-process :name "vc-review-test" :noquery t)))
+                   (push job jobs)
+                   (lambda () (delete-process job))))))
       (vc-review-tests--with-list
         (vc-review--probe-shown (current-buffer))
         (should jobs)

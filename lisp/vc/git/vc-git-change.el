@@ -191,6 +191,23 @@ CALLBACK gets the values in INDEX order and nil, or nil and the first error."
       (when (= left 0)
         (if failed (funcall callback nil failed) (funcall callback results nil))))))
 
+(defun vc-git--steps (fail body)
+  "Call BODY with RUN, for a call of several gits one after another; return a
+function that stops the one under way.  (RUN FUNCTION ARGS...) starts a
+step: it calls FUNCTION, which returns the step's stopper, and may answer
+before it does, starting the next step.  Once stopped, RUN starts nothing
+and gives FAIL an error instead."
+  (let ((stop nil) (newest 0) (stopped nil))
+    (funcall body (lambda (function &rest args)
+                    (if stopped (funcall fail "Stopped")
+                      (let* ((step (cl-incf newest)) (this (apply function args)))
+                        (cond ((not stopped) (when (= step newest) (setq stop this)))
+                              ;; Stopped as it started, with nothing to stop yet.
+                              (this (funcall this)))))))
+    (lambda ()
+      (setq stopped t)
+      (when stop (funcall (prog1 stop (setq stop nil)))))))
+
 (defun vc-git--change-output (callback parse)
   "A git callback giving CALLBACK its output read by PARSE, or the error."
   (lambda (out error)
