@@ -55,12 +55,13 @@ const SESSION_DEFINITIONS: [(Option<&str>, &[&str]); 7] = [
 /// `romacs-delete-selection-before-command` (`command_loop/dispatch.rs`).
 const EDITING_LISP: [&str; 3] = ["romacs-editing", "romacs-project", "romacs-treesit"];
 
+const FONTIFY_LISP: [&str; 3] = ["romacs-fontify-setup", "romacs-fontify-worker", "romacs-fontify"];
+
 /// Libraries a launch's world holds ahead of their first use, which a source
 /// boot loads when something asks: the agent sessions, which most sessions
-/// load in their first second. They and what they require only define.
+/// load in their first second. They and what they require read nothing of
+/// the process as they load.
 const PRELOADED_LISP: [&str; 1] = ["romacs-agent"];
-
-const FONTIFY_LISP: [&str; 3] = ["romacs-fontify-setup", "romacs-fontify-worker", "romacs-fontify"];
 
 /// Every file of Romacs's Lisp a `--loadup` launch loads from its tree but
 /// the session's own (`start_session`), which a test's scratch tree stands
