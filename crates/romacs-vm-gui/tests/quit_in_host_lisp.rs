@@ -17,7 +17,7 @@ const LABWC: &str = "<labwc_config><core><xwayland>no</xwayland></core></labwc_c
 fn session(case: &str) -> Option<(String, Option<i32>)> {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let (display, _) = display_test::start_labwc_or_skip(root, LABWC)?;
+    let display = display_test::start_untyped_labwc_or_skip(root, LABWC)?;
     let log_path = root.join("editor.log");
     let log = std::fs::File::create(&log_path).unwrap();
     let status = display.isolated_command(root, "timeout").unwrap()
@@ -43,6 +43,20 @@ fn a_quit_before_a_redisplay_leaves_the_session_running() {
 fn a_quit_in_a_window_change_function_leaves_the_session_running() {
     let Some(ended) = session("window-change") else { return };
     assert_eq!(ended, ("quit\nalive\n".into(), Some(0)));
+}
+
+#[test]
+fn a_quit_in_an_echo_area_function_leaves_the_session_running() {
+    let Some(ended) = session("echo-area") else { return };
+    assert_eq!(ended, ("quit\nalive\n".into(), Some(0)));
+}
+
+/// What a failing function says is no reason to run it again: with the log
+/// on screen too, it runs for the session's timers alone.
+#[test]
+fn a_function_failing_before_every_redisplay_leaves_the_session_idle() {
+    let Some(ended) = session("failing") else { return };
+    assert_eq!(ended, ("said once\nidle\n".into(), Some(0)));
 }
 
 #[test]
