@@ -669,13 +669,27 @@ the words alone.
 - =romacs-ui-card= takes a body and =:look=, a tone of
   =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
   =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
-  =:footer= a muted last line.  =:outline= draws the edge alone, =:airy=
-  parts the first and last lines from the rows between them by some pixels.
+  =:footer= a muted last line.  =:outline= draws the edge alone; =:quiet=
+  keeps the neutral surface with =:look='s rail; =:inset= stands the box
+  in from both edges; =:airy= parts the first and last lines from the rows
+  between them by some pixels.
+- =romacs-ui-cards= lays cards side by side, dropping to fewer columns or
+  stacking into rows separated by a blank line when narrow.  Each card is a
+  list of lines, a string, or a plist with =:lines= (and optional =:look=,
+  =:id=, =:selected=, =:props=).  =romacs-ui-cards-highlight=
+  selects one card in a row via overlay without redrawing.  It enforces the
+  four-box =romacs-block= nesting limit (at most three cards per row when a
+  card holds an inner tag, and text with four boxes is an error); keep rules and table rows out of side-by-side
+  cards, and leave a blank line above and below.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, as a section
-  heading's count.  Header and mode lines draw no boxes: a badge there is a
-  pill or a chip.
+  heading's count.  =:edge nil=
+  is a soft fill without an outline, =:face= another surface, and =:bleed=
+  ='(0 . -3)= insets it so that rows of tags one under another do not touch.
+  Header and mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-progress= draws a thin progress bar.  Its text reads the same when
+  copied: =━= for what is done and =─= for what is not.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.

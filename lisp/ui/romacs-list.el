@@ -60,6 +60,9 @@
   "Lists of rows, a line each."
   :group 'romacs)
 
+(defface romacs-list-pending '((t :inherit shadow))
+  "Rows shown until those asked for come (`romacs-list-pending')." :group 'romacs-list)
+
 (defface romacs-list-rule '((t :inherit romacs-ui-rule))
   "The rule before a list's group.")
 
@@ -248,25 +251,7 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
-(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
-  "How a list of a source's rows shows its filter in `mode-line-process',
-a function of it or nil.  `ignore' where the header says it.")
-
-(defun romacs-list-read-filter (initial show)
-  "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
-its text as it is typed and once read.  Quitting shows INITIAL again."
-  (let ((done nil))
-    (unwind-protect
-        (progn (funcall show (minibuffer-with-setup-hook
-                                 (lambda ()
-                                   (add-hook 'post-command-hook
-                                             (lambda ()
-                                               (with-demoted-errors "Filter: %S"
-                                                 (funcall show (minibuffer-contents-no-properties))))
-                                             nil t))
-                               (read-from-minibuffer "Filter: " initial)))
-               (setq done t))
-      (unless done (funcall show initial)))))
+(autoload 'romacs-list-read-filter "romacs-list-filter")
 
 ;;; The banner
 
@@ -529,9 +514,10 @@ is no stop (`romacs-list-stop-function')."
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)
-  (let ((step (if (< (or n 1) 0) -1 1)))
-    (dotimes (_ (abs (or n 1)))
-      (romacs-list--step step))))
+  (if (eq romacs-list-pending t) (message "Still looking for the rows")
+    (let ((step (if (< (or n 1) 0) -1 1)))
+      (dotimes (_ (abs (or n 1)))
+        (romacs-list--step step)))))
 
 (defun romacs-list-previous (&optional n)
   "Move to the Nth previous row."

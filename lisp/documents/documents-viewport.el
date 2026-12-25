@@ -1,0 +1,58 @@
+;;; documents-viewport.el --- Where a document view is  -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+
+;; The view reports its actual page and offset.  Navigation and saves
+;; use the requested place while a jump is pending.  Only the answer
+;; to that jump or a scroll can settle it, never a layout report.
+
+;;; Code:
+
+(declare-function romacs-document--goto "prims/document.rs" (id page y center &optional sequence))
+
+(defvar-local documents--id nil "The view's surface id, or nil.")
+(defvar-local documents--pages nil "How many pages it has, once open.")
+(defvar-local documents--page 1 "The page the view reports.")
+(defvar-local documents--top 0 "How far down that page the window starts, in points.")
+(defvar-local documents--pending nil "Requested (PAGE . TOP) until the view lands, even before it opens.")
+(defvar-local documents--sequence 0 "Last goto sent to this view.  Zero denotes its initial layout.")
+
+(defun documents--live ()
+  "This buffer's view, which must be open."
+  (or (and documents--pages documents--id) (user-error "The document is still opening")))
+
+(defun documents--place ()
+  "The (PAGE . TOP) to keep if we leave the document now."
+  (or documents--pending (cons documents--page documents--top)))
+
+(defun documents--goto (page y center)
+  "Request PAGE at Y with CENTER and remember it until the view answers."
+  (let ((id (documents--live)) (target (max 1 (min page documents--pages)))
+        (sequence (1+ (mod documents--sequence #xffffffff))))
+    (romacs-document--goto id target y center sequence)
+    (setq documents--sequence sequence
+          documents--pending (cons target (or (and (not center) y) 0)))))
+
+(defun documents--report-place (plist)
+  "Record the viewport in PLIST.  A scroll or the latest jump settles it."
+  (let ((sequence (plist-get plist :goto)))
+    (setq documents--page (plist-get plist :page) documents--top (plist-get plist :top))
+    (when (or (null sequence) (and (> sequence 0) (eql sequence documents--sequence)))
+      (setq documents--pending nil))))
+
+(defun documents--restore-place (page top)
+  "Go to PAGE at TOP, once the view is ready."
+  (if documents--pages
+      (documents--goto page (and top (> top 0) top) nil)
+    (setq documents--pending (cons page (or top 0)))))
+
+(defun documents--desktop-data (_directory)
+  "What a saved session keeps of this buffer."
+  (pcase-let ((`(,page . ,top) (documents--place)))
+    (list :page page :top top)))
+
+(provide 'documents-viewport)
+;;; documents-viewport.el ends here

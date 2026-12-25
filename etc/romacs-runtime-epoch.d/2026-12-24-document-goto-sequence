@@ -1,0 +1,1 @@
+Document goto takes an optional sequence that moved events return as :goto to distinguish jumps, layout and scrolling.

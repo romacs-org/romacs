@@ -368,6 +368,29 @@ INCLUDE-EMPTY, when any segment exists).  Persists derived legacy
                 (romacs-agent--manifest-put session "segments" (romacs-agent--segments-object segments)))))
           (romacs-agent-history--coalesce-plan (nreverse items)))))))
 
+(defun romacs-agent-history--bound-paths (paths log-path log-end)
+  "Bound only the entry matching LOG-PATH in PATHS to byte offset LOG-END."
+  (let ((out nil))
+    (dolist (p paths)
+      (if (romacs-agent--same-path-p p log-path)
+          (when (> log-end 0) (push (cons p log-end) out))
+        (push p out)))
+    (nreverse out)))
+
+(defun romacs-agent-history-bound-plan (plan log-path log-end)
+  "Limit LOG-PATH in segment PLAN to LOG-END bytes without changing PLAN.
+Keep all other paths and missing segments.  At zero omit the matching
+path and any run left empty.  Without both bounds return PLAN as is."
+  (if (not (and (stringp log-path) (integerp log-end)))
+      plan
+    (let ((out nil))
+      (dolist (seg plan)
+        (if (eq (plist-get seg :kind) 'paged)
+            (when-let* ((paths (romacs-agent-history--bound-paths (plist-get seg :paths) log-path log-end)))
+              (push (plist-put (copy-sequence seg) :paths paths) out))
+          (push seg out)))
+      (nreverse out))))
+
 (defun romacs-agent-history-unavailable-note (session)
   "Note to show when SESSION's harness history is unavailable, or nil.
 Dispatches through the harness's `:history' `:unavailable-note' entry
