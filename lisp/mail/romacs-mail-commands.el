@@ -16,20 +16,20 @@
 (require 'keymap-popup)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
+(require 'romacs-mail-tag)
 
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 
 (defvar-local romacs-mail-target-function nil
   "Function of no argument returning what mail commands act on, the mail
 `romacs-mail-point' gives.  A plist:
-:query         the messages a tag change applies to (a row's thread, a
-               message), by `romacs-mail-term'
+:query         the messages a tag change applies to (those of a row's
+               thread, a message), by `romacs-mail-term'
 :tags          their tags now
-:all           the messages `*' tags: every one the view shows, as a
-               query, or a function that returns it, nil when the view
+:all           the messages `*' tags: every one the view shows, so too,
+               or (QUERY . SEEN), a search and which mail that said it
+               found; or a function that returns that, nil when the view
                shows none, or refuses
-:search        non-nil when `:all' is a search, which leaves out spam,
-               deleted and muted mail that it does not name
 :with-message  a function calling its argument with the message, as `show'
                gives it (now, or once the daemon sent it)
 :stash         a plist of what `c' copies: :id :from :to :subject :path
@@ -116,31 +116,26 @@ bare tag adds."
   (romacs-mail--tag-target nil tags target))
 
 (defun romacs-mail--all-shown (target)
-  "The query of all that shows, as TARGET says, or a `user-error'."
+  "All that shows, as `:all' of TARGET says it, or a `user-error'."
   (let ((all (plist-get target :all)))
     (or (if (functionp all) (funcall all) all) (user-error "Nothing shown to tag"))))
 
 (defun romacs-mail-tag-all (changes &optional target shown)
   "Apply CHANGES, (ADD . REMOVE), to every message the view shows.
-TARGET and the query SHOWN are of what it showed as they were read."
+TARGET and SHOWN, its `:all', are of what it showed as they were read."
   (interactive (let* ((target (romacs-mail--target)) (shown (romacs-mail--all-shown target)))
                  (list (romacs-mail-read-tag-changes "Tag all shown (+add -remove): ") target shown)))
   (unless (or (car changes) (cdr changes)) (user-error "No tag change given"))
   (let* ((target (or target (romacs-mail--target))) (all (romacs-mail--all-shown target)))
     (unless (equal all (or shown all)) (user-error "Other mail shows now than as the tags were read: tag it again"))
-    (funcall (if (plist-get target :search) #'romacs-mail-tag-query #'romacs-mail-tag-named)
-             all (car changes) (cdr changes) t)))
+    (if (consp all) (romacs-mail-tag-query (car all) (car changes) (cdr changes) (cdr all))
+      (romacs-mail-tag-named all (car changes) (cdr changes) t))))
 
 (defun romacs-mail-refuse-all (&optional asked)
   "Refuse to tag all a view shows: it shows only some of what it is of, as
 when its drawing was interrupted, or not yet the filter ASKED."
   (user-error (if asked "The filter has no answer: wait, filter again or clear it to tag all shown"
                 "Not all of this shows yet: read it again first")))
-
-(defun romacs-mail-query-within (query terms)
-  "QUERY narrowed to the messages any of TERMS (query strings) matches,
-or nil when TERMS is empty."
-  (and terms (format "(%s) and (%s)" query (string-join terms " or "))))
 
 (defun romacs-mail-archive ()
   "Archive what is at point (`-inbox -unread +archived'), and go to the next."

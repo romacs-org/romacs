@@ -68,7 +68,7 @@
   "BODY with a fake daemon, its windows and session put back after."
   (declare (indent 0) (debug t))
   `(let ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "tag" "status" "configure" "tree" "tags"])
+          ["client" "seen" "search" "count" "show" "tag" "status" "configure" "tree" "tags"])
          (romacs-mail-desktop-tests--rows (romacs-mail-tests--tree-rows))
          (romacs-mail-desktop-tests--messages
           (list (romacs-mail-desktop-tests--message 1 "m1@example.org" "inbox")
@@ -280,7 +280,7 @@ message left so."
             (funcall stale (romacs-agent-rpc-object
                             "rows" romacs-mail-desktop-tests--rows
                             "messages" (vconcat romacs-mail-desktop-tests--messages)
-                            "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
+                            "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                      nil)
             (with-current-buffer buffer
               (should-not (or romacs-mail-tree--rows romacs-mail-show--messages romacs-mail-search--source))
@@ -305,7 +305,7 @@ message left so."
               (funcall callback (romacs-agent-rpc-object
                                  "rows" romacs-mail-desktop-tests--rows
                                  "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                 "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
+                                 "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3 "count" 4 "tags" [] "folders" [])
                        nil)))
           (should (equal (buffer-string) "my own words"))
           (should (derived-mode-p 'text-mode)))))))
@@ -328,7 +328,7 @@ message left so."
                                                  (romacs-agent-rpc-object
                                                   "rows" romacs-mail-desktop-tests--rows
                                                   "messages" (vconcat romacs-mail-desktop-tests--messages)
-                                                  "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
+                                                  "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "" "args" [] "total" 3)
                                                  nil)
                                         nil)
                                ((error quit) err))))))
@@ -393,6 +393,17 @@ message left so."
   "The queries of the tag requests among REQUESTS."
   (mapcar (lambda (r) (or (gethash "change" (nth 1 r)) (gethash "query" (nth 1 r)))) (seq-filter (lambda (r) (equal (car r) "tag")) requests)))
 
+(defun romacs-mail-desktop-tests--thread-terms (buffer)
+  "The query a change of the thread BUFFER shows has: its messages.
+Nil for one message without its tree, which says nothing of the others."
+  (with-current-buffer buffer
+    (pcase major-mode
+      ('romacs-mail-search-mode "id:\"<m1@example.org>\"")
+      ((or 'romacs-mail-tree-mode (guard (and romacs-mail-show--message-id (romacs-mail-show--tree-op :thread))))
+       (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 4 3 5))))
+      ((guard romacs-mail-show--message-id) nil)
+      (_ (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 3)))))))
+
 (ert-deftest romacs-mail-desktop-an-open-view-never-takes-the-mail-its-number-has-now ()
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree))
     (romacs-mail-desktop-tests--with
@@ -410,16 +421,18 @@ message left so."
         (setq romacs-mail-desktop-tests--rows rows romacs-mail-desktop-tests--messages messages)
         (call-interactively (key-binding "g"))
         (romacs-mail-desktop-tests--settled buffer)
-        (romacs-mail-desktop-tests--asks 1 "tag"
-          (if (derived-mode-p 'romacs-mail-tree-mode) (romacs-mail-tree-archive-thread) (romacs-mail-show-archive-thread)))
-        (should (equal (romacs-mail-desktop-tests--tagged fake-requests) '("thread:\"<m1@example.org>\"")))))))
+        (setq fake-requests nil)
+        (let ((terms (romacs-mail-desktop-tests--thread-terms buffer))
+              (archive (if (derived-mode-p 'romacs-mail-tree-mode) #'romacs-mail-tree-archive-thread #'romacs-mail-show-archive-thread)))
+          (if terms (romacs-mail-desktop-tests--asks 1 "tag" (funcall archive)) (should-error (funcall archive) :type 'user-error))
+          (should (equal (romacs-mail-desktop-tests--tagged fake-requests) (ensure-list terms))))))))
 
-(ert-deftest romacs-mail-desktop-a-thread-is-changed-by-its-message-id-while-away ()
+(ert-deftest romacs-mail-desktop-a-thread-is-changed-by-its-messages-while-away ()
   "Its number is another thread's by the time the command goes out."
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree
                   (lambda () (romacs-mail-desktop-tests--search "*"))))
     (romacs-mail-desktop-tests--with
-      (let ((buffer (funcall open)))
+      (let* ((buffer (funcall open)) (terms (romacs-mail-desktop-tests--thread-terms buffer)))
         (romacs-mail-desktop-tests--dropped
           (romacs-mail-desktop-tests--index-anew)
           (setq fake-requests nil)
@@ -428,7 +441,8 @@ message left so."
               ('romacs-mail-show-mode (romacs-mail-show-archive-thread))
               ('romacs-mail-tree-mode (romacs-mail-tree-archive-thread))
               (_ (romacs-mail-archive)))))
-        (should (equal (romacs-mail-desktop-tests--tagged fake-requests) '("thread:\"<m1@example.org>\"")))))))
+        (should (equal (romacs-mail-desktop-tests--tagged fake-requests)
+                       (list terms)))))))
 
 (ert-deftest romacs-mail-desktop-a-message-is-changed-by-its-message-id-while-away ()
   (romacs-mail-desktop-tests--with
@@ -485,7 +499,7 @@ the shown file's, by Message-ID and digest."
                  (lambda (method params id)
                    (if (not (equal method "search")) (funcall answer method params id)
                      (romacs-agent-rpc-result
-                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
+                      id (romacs-agent-rpc-object "from" "threads" "mail" romacs-mail-tests--name-column "mails" romacs-mail-tests--names-column "seen" "1.0000000000000001" "thread" romacs-mail-tests--thread-of "where" "? > 0" "args" (vector slot)
                                                   "total" 3 "search" slot))))))
         (let ((buffer (romacs-mail-desktop-tests--search "*")))
           (romacs-desktop-view-goto (romacs-list-goto 3))
