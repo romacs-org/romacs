@@ -530,12 +530,18 @@ fn pty_bridge_binary_reattaches_and_closes() {
 #[test]
 fn pty_bridge_execs_fallback_without_persistent_support() {
     let exe = env!("CARGO_BIN_EXE_romacs-remote");
-    let out = Command::new(exe)
-        .args(["pty-bridge", "/ssh:no-such-host.invalid:/", "--", "/bin/echo", "fallback-ran"])
-        .env("HOME", std::env::temp_dir())
-        .stdin(Stdio::null())
-        .output()
-        .expect("run bridge");
+    let bridge = |target: &[&str]| {
+        let mut cmd = Command::new(exe);
+        cmd.args(["pty-bridge", "/ssh:no-such-host.invalid:/"]).args(target).args(["--", "/bin/echo", "fallback-ran"]);
+        cmd.env("HOME", std::env::temp_dir()).stdin(Stdio::null());
+        cmd.output().expect("run bridge")
+    };
+    let out = bridge(&[]);
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "fallback-ran");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("romacs-remote: "), "the reason is told");
+    // A PTY asked for by id is never another shell.
+    let out = bridge(&["--id", "7"]);
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty() && !out.stderr.is_empty());
 }
