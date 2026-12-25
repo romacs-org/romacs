@@ -3,9 +3,10 @@
 #![forbid(unsafe_code)]
 
 use super::elements::{
-    IndexedBlockKind, headline_level, is_block_close, is_drawer_end, is_latex_env_close,
-    parse_block_open, parse_drawer_open, parse_footnote_def_start, parse_latex_env_open,
+    IndexedBlockKind, is_block_close, is_drawer_end, is_latex_env_close, parse_block_open, parse_drawer_open,
+    parse_footnote_def_start, parse_latex_env_open,
 };
+use super::headline::headline_level;
 use super::index::{Anchor, ChunkReader};
 use super::planning::Planning;
 

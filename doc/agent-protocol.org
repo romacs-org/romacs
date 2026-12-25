@@ -83,7 +83,7 @@ its lines their meaning, in Lisp.
   - =:decode-context= reads the values needed from the session before
     =:decode= turns journaled objects into normalized events:
     =session=, =input=, =delta=, =message-end=, =thinking=, =tool=,
-    =approval=, =answered=, =plan=, =status=, =error=, =compacted=,
+    =approval=, =answered=, =plan=, =steps=, =status=, =error=, =compacted=,
     =usage=, =rate-limit=, =done=, =exit=, ....
   - =:input=, =:respond=, =:interrupt= and =:select= compose the lines
     written back.
@@ -840,6 +840,7 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =tool-output= | =id text= (streamed command output, live only) |
 | =task= | =id task state background activity summary title subagent= (=subagent= is true for work delegated by the harness) |
 | =status= | =text full parent= (=full=: the whole of what =text= excerpts, else =null=) |
+| =steps= | =steps note parent= (the turn's step list as it is now, in place of the one before: =steps=, each ={text, status}=, =status= one of =done=, =doing=, =todo=; =note=: what the harness says of it) |
 | =error= | =text parent= |
 | =done= | =text error limit interrupted duration cost reason= |
 | =exit= | =status= |

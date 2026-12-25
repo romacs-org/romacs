@@ -103,8 +103,9 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
               128 0)
           (if (bound-and-true-p org-display--active) 256 0)))
 
-(defun org-romacs-engine--config (&optional for-fontify pure-abbrevs)
-  "Build the 11-slot CONFIG vector for `romacs-org--*' primitives."
+(defun org-romacs-engine--config (&optional for-fontify pure-abbrevs keep-deferred)
+  "Build the 12-slot CONFIG vector for `romacs-org--*' primitives.
+KEEP-DEFERRED leaves deferred what Lisp does."
   (vector (bound-and-true-p org-not-done-keywords)
           (bound-and-true-p org-done-keywords)
           (and (fboundp 'org-link-types) (org-link-types))
@@ -118,7 +119,8 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
                org-element--headline-deferred)
           pure-abbrevs
           (and (boundp 'org-element--get-global-node-properties)
-               org-element--get-global-node-properties)))
+               org-element--get-global-node-properties)
+          keep-deferred))
 
 ;;;; Zero-Hook Typing Guard
 
@@ -170,18 +172,24 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (defun org-romacs-engine--at-point (epom cached-only)
   "Native fast path for `org-element-at-point' at EPOM.
 Return `fallback' when CACHED-ONLY or ineligible."
-  (if (or cached-only
-          (not (org-romacs-engine--active-p))
-          (not (org-romacs-engine--cache-empty-p)))
-      'fallback
-    (let ((pos (or epom (point))))
-      (if (or (< pos (point-min)) (> pos (point-max)))
-          'fallback
-        (romacs-org--element-at pos (org-romacs-engine--config))))))
+  (let ((pos (or epom (point))))
+    (if (or cached-only
+            (< pos (point-min))
+            (> pos (point-max)))
+        'fallback
+      ;; A node read in an indirect buffer belongs to the base buffer.
+      (org-with-base-buffer nil
+        (if (and (org-romacs-engine--active-p)
+                 (org-romacs-engine--cache-empty-p))
+            (romacs-org--element-at pos (org-romacs-engine--config))
+          'fallback)))))
 
 ;;;###autoload
 (defun org-romacs-engine--context (element)
   "Native fast path for `org-element-context'; return `fallback' if ineligible."
+  (unless (or element (null (buffer-base-buffer)))
+    ;; Its element is the base buffer's, the object at point is this one's.
+    (setq element (org-element-at-point)))
   (if (or (not (org-romacs-engine--active-p))
           (bound-and-true-p org-target-link-regexp)
           (not (org-romacs-engine--cache-empty-p)))
@@ -216,7 +224,8 @@ Return `fallback' when VISIBLE-ONLY or ineligible; KEEP-DEFERRED keeps thunks."
                    (bound-and-true-p org-target-link-regexp))))
       'fallback
     (let ((res (romacs-org--parse-region
-                (point-min) (point-max) granularity (org-romacs-engine--config))))
+                (point-min) (point-max) granularity
+                (org-romacs-engine--config nil nil keep-deferred))))
       (if (eq res 'fallback)
           'fallback
         (unless keep-deferred

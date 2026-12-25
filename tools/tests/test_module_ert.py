@@ -25,6 +25,8 @@ class ModuleERT(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = built_host(ROOT)
+        # The real host's worlds, built once. A fake host gets an empty store.
+        cls.store = cls.enterClassContext(tempfile.TemporaryDirectory(prefix='romacs-ert-store-'))
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -48,7 +50,8 @@ class ModuleERT(unittest.TestCase):
         # (romacs#54).
         file_timeout, run_timeout = ('300', 600) if make else ('120', 240)
         env.update(MODULE='', SELECTOR='t', TEST_FILES='', EMACS_TEST_TIMEOUT=file_timeout,
-                   ROMACS_TEST_BINARY=str(binary or self.binary), ROMACS_TEST_STORE=str(self.home / 'store'))
+                   ROMACS_TEST_BINARY=str(binary or self.binary),
+                   ROMACS_TEST_STORE=str(self.home / 'store') if binary else self.store)
         if make:
             command = ['make', '--no-print-directory', 'check-gnosis-agent-romacs', *args]
         else:
@@ -215,7 +218,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
         native = 'test/packages/keymap-popup/keymap-popup-native-tests.el'
         batch = 'test/romacs/lisp/frame-batch-tests.el'
         command = [sys.executable, '-IB', 'tools/test-ert', '--related', native,
-                   '--related', batch, '--binary', str(self.binary), '--store', str(self.home)]
+                   '--related', batch, '--binary', str(self.binary), '--store', self.store]
         env = dict(os.environ, MODULE='', TEST_FILES='')
         for selector in ('t', '"^frame-batch-"'):
             with self.subTest(selector=selector):
@@ -228,7 +231,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
     def test_only_imported_results_do_not_cover_an_edited_suite(self):
         suite = 'test/romacs/lisp/romacs-buffer-switch-parity-tests.el'
         command = [sys.executable, '-IB', 'tools/test-ert', '--binary', str(self.binary),
-                   '--store', str(self.home), '--selector', 'romacs-buffer-switch-dedicated-nil']
+                   '--store', self.store, '--selector', 'romacs-buffer-switch-dedicated-nil']
         for mode, status in [('--file', 0), ('--related', 2)]:
             with self.subTest(mode=mode):
                 result = subprocess.run([*command, mode, suite], cwd=ROOT, timeout=120,
@@ -326,7 +329,7 @@ with open({str(record)!r}, 'a') as runs:
 (ert-deftest fixture-expensive () :tags '(:expensive-test) (should nil))
 (ert-deftest fixture-unstable () :tags '(:unstable) (should nil))
 """)
-        env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary))
+        env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary), ROMACS_TEST_STORE=self.store)
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--file', str(self.fixture)]
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -346,13 +349,8 @@ with open({str(record)!r}, 'a') as runs:
 
     def test_each_file_runs_in_its_own_process(self):
         first = self.home / 'first.el'
-        first.write_text("""(require 'ert)
-(setq fixture-leak t)
-(ert-deftest fixture-first () (should t))
-""")
-        self.fixture.write_text("""(require 'ert)
-(ert-deftest fixture-second () (should-not (boundp 'fixture-leak)))
-""")
+        first.write_text("(require 'ert)\n(setq fixture-leak t)\n(ert-deftest fixture-first () (should t))\n")
+        self.fixture.write_text("(require 'ert)\n(ert-deftest fixture-second () (should-not (boundp 'fixture-leak)))\n")
         result = self.invoke('--file', str(first))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('files=2 selected=2 started=2 completed=2 passed=2', result.stdout)
@@ -493,12 +491,15 @@ signal.pause()
         env = os.environ.copy()
         env.pop('XDG_RUNTIME_DIR', None)
         env.pop('ROMACS_TEST_RUNTIME_ROOT', None)
+        env.pop('ROMACS_WORLD', None)
         owned = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='rte-', dir='/tmp')))
         form = '''(let ((directory (romacs-test-socket-directory "rte-direct-")))
                      (unwind-protect
                          (princ (file-name-directory directory))
                        (delete-directory directory)))'''
-        command = [self.binary, '-Q', '--batch', '-l', str(support), '--eval', form]
+        host = [self.binary, '--world-store', self.store + '/worlds', '--world-preload', 'ert']
+        subprocess.run([*host, '--world-build', '--batch'], env=env, check=True, capture_output=True, timeout=240)
+        command = [*host, '-Q', '--batch', '-l', str(support), '--eval', form]
         roots = ((Path('/tmp'), {}), (owned, {'ROMACS_TEST_RUNTIME_ROOT': str(owned)}))
         for xdg in ({}, {'XDG_RUNTIME_DIR': str(self.home)}):
             for expected, runtime in roots:
@@ -514,9 +515,7 @@ signal.pause()
 
     def test_a_selector_that_empties_one_file_is_not_a_failure(self):
         other = self.home / 'other.el'
-        other.write_text("""(require 'ert)
-(ert-deftest other-pass () (should t))
-""")
+        other.write_text("(require 'ert)\n(ert-deftest other-pass () (should t))\n")
         result = self.invoke('--file', str(other), '--selector', '"^other-pass$"')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('EMPTY', result.stdout)
@@ -611,7 +610,7 @@ signal.pause()
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(self.binary),
                    '--file', str(first), '--file', str(self.fixture), '--file', str(queued),
                    '--selector', 't', '--jobs', '1',
-                   '--store', str(self.home / 'store'), '--logs', str(logs), '--timeout', '120']
+                   '--store', self.store, '--logs', str(logs), '--timeout', '120']
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as runner:
             try:
                 deadline = time.monotonic() + 90

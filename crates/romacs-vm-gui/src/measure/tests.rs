@@ -21,6 +21,8 @@ mod spacing;
 mod scaling;
 mod long_line;
 mod window_sides;
+#[path = "../../../romacs-vm/tests/support/twin.rs"]
+mod twin;
 
 struct Hosted { vm: Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width: u32, height: u32 }
 

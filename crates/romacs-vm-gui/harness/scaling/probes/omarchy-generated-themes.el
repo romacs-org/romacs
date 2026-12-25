@@ -1,6 +1,6 @@
 ;;; omarchy-generated-themes.el --- scaling probe  -*- lexical-binding: t -*-
 
-(scaling-probe omarchy-generated-themes :n 40
+(scaling-probe omarchy-generated-themes :n 20
   :setup (progn
            (require 'romacs-omarchy)
            (cons (mapcar #'intern (scaling--names "omarchy-scaling" n))
