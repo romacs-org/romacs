@@ -144,6 +144,22 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       (should (string-match-p "Plan · 1/2\n\n\\(?:.*\n\\)*Plan · 0/1\n. ship\n\n\\'"
                               (replace-regexp-in-string "^. Plan" "Plan" (text)))))))
 
+(ert-deftest romacs-agent-log-steps-the-divider-says-the-step ()
+  ;; The list scrolls away in a long turn: the divider says where it is.
+  (romacs-agent-log-steps-tests--with 'codex
+    (cl-flet ((doing () (romacs-agent-log--separator)
+                (save-excursion (goto-char romacs-agent-log--end)
+                                (buffer-substring-no-properties (point) (line-end-position)))))
+      (should-not (string-search "·" (doing)))
+      (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress") '("three" . "pending")))
+      (should (string-search " Working · 2/3 two " (doing)))
+      (setf (plist-get (romacs-agent-driver-state session) :thinking) t)
+      (should (string-search " Thinking · 2/3 two " (doing)))
+      (setf (plist-get (romacs-agent-driver-state session) :thinking) nil)
+      (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "completed") '("three" . "completed")))
+      (should-not (string-search "3" (doing)))
+      (should (string-suffix-p "my draft" (buffer-string))))))
+
 (ert-deftest romacs-agent-log-steps-not-in-the-chat-are-drawn-anew ()
   (romacs-agent-log-steps-tests--with 'codex
     (out (romacs-agent-log-steps-tests--codex nil '("one" . "inProgress")))

@@ -569,8 +569,9 @@ on RET."
   "Describe SESSION's current work beside the divider."
   (let ((state (romacs-agent-driver-state session)))
     (cond ((plist-get state :compaction) "Compacting context")
-          ((plist-get state :thinking) "Thinking")
-          (t (romacs-agent-log--quiet-context session)))))
+          ((plist-get state :thinking) (romacs-agent-log-steps-label "Thinking"))
+          ((romacs-agent-log--quiet-context session))
+          (t (romacs-agent-log-steps-label)))))
 
 (defun romacs-agent-log--doing (session)
   "What SESSION does now, as the separator says it: (STATE . WORDS).

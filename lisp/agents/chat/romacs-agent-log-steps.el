@@ -132,6 +132,22 @@ counts the steps done and, OPEN, its note and a row for each step."
         (romacs-agent-log-rounds--replace-quote (1+ start) (1- end) (substring text 1 -1))
         (put-text-property start end 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full text))))))
 
+;;; The divider
+
+(defconst romacs-agent-log-steps-label-width 48
+  "Columns the divider gives the step under way, in a narrow split's half.")
+
+(defun romacs-agent-log-steps-label (&optional word)
+  "WORD, what the session does (\"Working\"), with its step under way and
+how far that is, so the divider says it once the list scrolled away.
+WORD alone when no step is."
+  (let* ((block (alist-get nil romacs-agent-log-steps--blocks))
+         (steps (and block (car (romacs-agent-log-step-list-shown block))))
+         (at (cl-position "doing" steps :key (lambda (step) (plist-get step :status)) :test #'equal)))
+    (if (not at) word
+      (format "%s · %d/%d %s" (or word "Working") (1+ at) (length steps)
+              (romacs-one-line (plist-get (nth at steps) :text) romacs-agent-log-steps-label-width)))))
+
 ;;; Events
 
 (defun romacs-agent-log-steps-draw (event)
