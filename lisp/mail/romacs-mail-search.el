@@ -221,7 +221,7 @@ those not in HITS yet; draw them again when it answers.  After an error
 they are asked again when their page is next read."
   (when (buffer-live-p buf)
     (with-current-buffer buf
-      (when (romacs-mail-find-capable-p "hits")
+      (when (romacs-mail-connected-p)
         (let ((want nil))
           (seq-doseq (row rows)
             (let ((id (aref row 0)))

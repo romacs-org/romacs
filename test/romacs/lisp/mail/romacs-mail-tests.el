@@ -1395,6 +1395,14 @@ the one that took its number has its own.")
    (romacs-mail-tests--tree-row 3 1 1 "Cy <cy@example.org>" '("inbox" "unread" "project") "Side." "Side topic" t)
    (romacs-mail-tests--tree-row 5 3 2 "Bo <bo@example.org>" '("inbox") "Last." "Re: Side topic" nil)))
 
+(defun romacs-mail-tests--answer-filter (rows params id)
+  "The reply ID to a `filter' request with PARAMS, by the text of ROWS."
+  (let ((match (romacs-mail-tree--matcher (string-join (gethash "words" params) " ") nil)))
+    (romacs-agent-rpc-result
+     id (romacs-agent-rpc-object
+         "matches" (vconcat (mapcar (lambda (row) (romacs-agent-rpc-object "mail" (gethash "mail" row)))
+                                    (seq-filter match rows)))))))
+
 (defun romacs-mail-tests--number (name)
   "The N of NAME, \"mN@example.org\"."
   (string-to-number (substring name 1)))
@@ -2019,6 +2027,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
         (lambda (method params id)
           (pcase method
             ("tree" (romacs-agent-rpc-result id (romacs-agent-rpc-object "thread" 7 "rows" rows)))
+            ("filter" (romacs-mail-tests--answer-filter rows params id))
             ("show"
              (let ((mid (romacs-mail-tests--number (gethash "message" params))))
                (romacs-agent-rpc-result
@@ -2179,6 +2188,7 @@ or tag; one on a tag that a saved search asks for too stays on the tag."
             (romacs-mail-tree-only-author)
             ;; The filter keeps context and moves point to a match; n skips context.
             (romacs-mail-tree--set-filter "side")
+            (should (romacs-mail-tests--wait #'romacs-mail-tree--filter-ready-p))
             (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m3@example.org" "m5@example.org")))
             (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
             (romacs-mail-tree-next-matching)
@@ -2257,6 +2267,7 @@ change, and a message buffer acts on its stepped message before its body comes."
         (lambda (method params id)
           (pcase method
             ("tree" (romacs-agent-rpc-result id (romacs-agent-rpc-object "thread" 7 "rows" rows)))
+            ("filter" (romacs-mail-tests--answer-filter rows params id))
             ("show"
              (let ((mid (romacs-mail-tests--number (gethash "message" params))))
                (romacs-agent-rpc-result
@@ -2276,6 +2287,7 @@ change, and a message buffer acts on its stepped message before its body comes."
           ;; C1: unfiltered, the thread; filtered, its matches only, not context rows.
           (should (equal (romacs-mail--all-shown (romacs-mail-tree--target)) "thread:\"<m1@example.org>\""))
           (romacs-mail-tree--set-filter "deeper")
+          (should (romacs-mail-tests--wait #'romacs-mail-tree--filter-ready-p))
           (should (equal (romacs-mail--all-shown (romacs-mail-tree--target))
                          "(thread:\"<m1@example.org>\") and (id:\"<m4@example.org>\")"))
           ;; C6: a refetch where the match lost its tag reclassifies it.

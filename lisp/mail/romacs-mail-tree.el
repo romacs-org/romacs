@@ -67,8 +67,8 @@
   (and romacs-mail-tree--filter (not romacs-mail-tree--filter-failed)
        romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)
        (or romacs-mail-tree--found
-           (not (and (romacs-mail-tree--text-terms romacs-mail-tree--filter)
-                     (romacs-mail-find-capable-p "filter"))))))
+           (not (and (romacs-mail-connected-p)
+                     (romacs-mail-tree--text-terms romacs-mail-tree--filter))))))
 
 (defun romacs-mail-tree--header-filter (&optional budget)
   "What narrows this tree, for its header line, fitting within BUDGET columns."
@@ -485,7 +485,7 @@ Its words go to the daemon, the tree following its answer."
                  (not romacs-mail-tree--filter-failed))
       (setq romacs-mail-tree--filter text romacs-mail-tree--found nil romacs-mail-tree--filter-failed nil)
       (let ((words (romacs-mail-tree--text-terms text)))
-        (if (and words (romacs-mail-find-capable-p "filter"))
+        (if (and words (romacs-mail-connected-p))
             (romacs-mail-tree--ask-filter words)
           (romacs-mail-view-forget "filter")
           (romacs-mail-tree--refilter)
