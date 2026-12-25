@@ -20,7 +20,6 @@ pub(super) fn lisp_body(cx: &mut Leaf<'_>, command: Known, args: Vec<Value>) -> 
 
 /// The function named NAME called on ARGS, its answer the caller's: for a
 /// case a primitive's index leaves to GNU's walk.
-#[expect(clippy::unnecessary_wraps, reason = "a primitive's body answers a Next")]
 pub(super) fn handed_to(cx: &mut Leaf<'_>, name: &str, args: &[Value]) -> Next {
     let (f, args) = (cx.intern(name), cx.step_vec(args));
     Ok(Step::Call { f, args, then: super::RETURNED, saved: Vec::new() })

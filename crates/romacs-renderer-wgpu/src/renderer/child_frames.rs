@@ -147,6 +147,15 @@ enum Layer {
 }
 
 impl ChildChrome<'_> {
+    fn ground(&self, scale: f32) -> Option<Layer> {
+        let ground = self.child.layer.ground?;
+        let below = if ground.outlined { ground.below - 1.0 / scale } else { ground.below };
+        let mut vertices = Vec::with_capacity(6);
+        let (x, y) = self.offset;
+        add_rect(&mut vertices, x, y, self.child.width, self.child.height + below, &ground.color);
+        Some(Layer::Solid(vertices))
+    }
+
     fn lighting(&self) -> Option<Layer> {
         let layer = &self.child.layer;
         let (x, y) = self.offset;
@@ -436,14 +445,19 @@ impl WgpuRenderer {
             child.len(),
         );
         let draw = self.parameters(logical);
-        // Lighting extends beyond the child's rectangle. Only the surface clips it.
-        if let Some(light) = chrome.lighting() {
+        // Ground and lighting extend beyond the child's rectangle. Only the surface clips them.
+        let beyond = [("Child Frame Ground Pass", chrome.ground(self.scale_factor)), ("Child Frame Light Pass", chrome.lighting())];
+        if beyond.iter().any(|(_, layer)| layer.is_some()) {
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Child Frame Light Encoder"),
                 });
-            self.child_layer(&mut encoder, view, "Child Frame Light Pass", &draw, None, &light);
+            for (label, layer) in &beyond {
+                if let Some(layer) = layer {
+                    self.child_layer(&mut encoder, view, label, &draw, None, layer);
+                }
+            }
             self.submit_commands([encoder.finish()]);
         }
         let mut encoder = self

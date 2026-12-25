@@ -278,16 +278,13 @@ fn no_refs(_: &str) -> bool {
 #[test]
 fn grid_draws_a_table() {
     let drawn = grid("| a | bb |\n|---|---|\n| ccc | d |\n", 40, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(drawn.text, "  a     bb  \n  ccc   d\n");
-    assert_eq!(drawn.natural_width, 12);
-    assert_eq!(drawn.starts, [8]);
-    // In 6 columns each has a panel of its own.
-    assert!(grid("| a | bb |\n|---|---|\n| ccc | d |\n", 6, true, &no_refs, &narrow).expect("a table").starts.is_empty());
+    assert_eq!(drawn.text, "a     bb\nccc   d\n");
+    assert_eq!(drawn.natural_width, 8);
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()
     };
-    assert_eq!(kinds_at("  \n"), [Kind::Table]);
+    assert_eq!(kinds_at("   bb"), [Kind::Table]);
     assert_eq!(kinds_at("a "), [Kind::TableHeader, Kind::Table]);
     assert_eq!(kinds_at("ccc"), [Kind::Table]);
     assert!(grid("no table", 40, true, &no_refs, &narrow).is_none());
@@ -295,11 +292,11 @@ fn grid_draws_a_table() {
 
 #[test]
 fn grid_wraps_cells_and_keeps_their_kinds() {
-    let drawn = grid("| k | v |\n|---|---|\n| x | one `two` three |\n", 16, true, &no_refs, &narrow).expect("a table");
+    let drawn = grid("| k | v |\n|---|---|\n| x | one `two` three |\n", 12, true, &no_refs, &narrow).expect("a table");
     for line in drawn.text.lines() {
-        assert!(line.chars().count() <= 16, "{line:?} in\n{}", drawn.text);
+        assert!(line.chars().count() <= 12, "{line:?} in\n{}", drawn.text);
     }
-    assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three\n");
+    assert_eq!(drawn.text, "k    v      \nx    one two\n     three\n");
     let at = drawn.text.find("two").unwrap();
     let run = drawn.runs.iter().find(|r| r.start <= at && at < r.end).unwrap();
     assert_eq!(run.kinds, [Kind::Code, Kind::Table]);
@@ -308,32 +305,32 @@ fn grid_wraps_cells_and_keeps_their_kinds() {
 #[test]
 fn grid_splits_wide_tables_into_panels() {
     let source = "| a | b | c | d | e | f |\n|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 |\n";
-    let drawn = grid(source, 20, true, &no_refs, &narrow).expect("a table");
+    let drawn = grid(source, 16, true, &no_refs, &narrow).expect("a table");
     // Each panel repeats the header row of its columns.
-    assert_eq!(drawn.text, "  a    b    c   \n  1    2    3\n\n  d    e    f   \n  4    5    6\n");
-    assert!(drawn.text.lines().all(|l| l.chars().count() <= 20), "{}", drawn.text);
+    assert_eq!(drawn.text, "a    b    c \n1    2    3\n\nd    e    f \n4    5    6\n");
+    assert!(drawn.text.lines().all(|l| l.chars().count() <= 16), "{}", drawn.text);
 }
 
 #[test]
 fn grid_wraps_wide_characters_within_the_width() {
     let wide = |c: char| if c == '中' { 2 } else { 1 };
-    let drawn = grid("| a | b | c |\n|---|---|---|\n| x | y | abcdef abcde中 |\n", 20, true, &no_refs, &wide).expect("a table");
+    let drawn = grid("| a | b | c |\n|---|---|---|\n| x | y | abcdef abcde中 |\n", 16, true, &no_refs, &wide).expect("a table");
     for line in drawn.text.lines() {
-        assert!(line.chars().map(wide).sum::<usize>() <= 20, "{line:?} in\n{}", drawn.text);
+        assert!(line.chars().map(wide).sum::<usize>() <= 16, "{line:?} in\n{}", drawn.text);
     }
 }
 
 #[test]
 fn grid_parts_its_rows() {
     let source = "| k | v |\n|---|---|\n| x | one two three |\n| y | z |";
-    let drawn = grid(source, 16, true, &no_refs, &narrow).expect("a table");
+    let drawn = grid(source, 12, true, &no_refs, &narrow).expect("a table");
     // No rule below the last row, nor a newline the source does not end in.
-    assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three    \n  y    z");
-    assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().count() == 16) && drawn.rules.len() == 2);
+    assert_eq!(drawn.text, "k    v      \nx    one two\n     three  \ny    z");
+    assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().count() == 12) && drawn.rules.len() == 2);
     // One that wraps is ruled once, and a header alone still has its rule.
-    let header = grid("| one two three |\n|---|\n| a |\n| b |\n", 12, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(header.text, "  one two\n  three     \n  a         \n  b\n");
-    assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "  a   ");
+    let header = grid("| one two three |\n|---|\n| a |\n| b |\n", 8, true, &no_refs, &narrow).expect("a table");
+    assert_eq!(header.text, "one two\nthree   \na       \nb\n");
+    assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "a ");
 }
 
 #[test]
@@ -341,10 +338,10 @@ fn grid_stands_cells_as_the_source_aligns_them() {
     let source = "| left | right | mid |\n|:---|---:|:---:|\n| a | 中 | x |\n| b | 1,240 ms | five5 |\n";
     let wide = |c: char| if c == '中' { 2 } else { 1 };
     let drawn = grid(source, 60, true, &no_refs, &wide).expect("a table");
-    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x    \n  b      1,240 ms   five5\n");
+    assert_eq!(drawn.text, "left      right    mid \na            中     x  \nb      1,240 ms   five5\n");
     // A wrapped line's cut leaves no blank at its right.
-    let wrapped = grid("| n |\n|--:|\n| abcd ab cdef |\n", 8, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(wrapped.text, "     n  \n  abcd\n    ab\n  cdef\n");
+    let wrapped = grid("| n |\n|--:|\n| abcd ab cdef |\n", 6, true, &no_refs, &narrow).expect("a table");
+    assert_eq!(wrapped.text, "     n\n  abcd\n    ab\n  cdef\n");
 }
 
 #[test]
@@ -356,14 +353,14 @@ fn grid_says_where_each_link_shows() {
     };
     let is = |pairs: &[(&str, &str)]| pairs.iter().map(|&(a, b)| (a.to_owned(), b.to_owned())).collect::<Vec<_>>();
     assert_eq!(shown(60, true), is(&[("a", "[a]"), ("b", "[b]"), ("one two", "[on")]));
-    assert_eq!(shown(14, true), is(&[("a", "[a]"), ("b", "[b]"), ("one", "[on"), ("two", "[on")]));
+    assert_eq!(shown(10, true), is(&[("a", "[a]"), ("b", "[b]"), ("one", "[on"), ("two", "[on")]));
     assert_eq!(shown(60, false), is(&[("[a](x)", "[a]"), ("[b](y)", "[b]"), ("[one two](z)", "[on")]));
 }
 
 #[test]
 fn grid_says_where_its_text_is_in_the_source() {
     let source = "| é | v |\n|---|---:|\n| **a** `b` | see [one two](z) twice |\n";
-    for (width, descriptive) in [(60, true), (14, true), (60, false), (14, false)] {
+    for (width, descriptive) in [(60, true), (10, true), (60, false), (10, false)] {
         let drawn = grid(source, width, descriptive, &no_refs, &narrow).expect("a table");
         let mut shown = 0;
         for (r, from) in &drawn.pieces {
@@ -379,8 +376,8 @@ fn grid_says_where_its_text_is_in_the_source() {
 fn grid_cells_read_as_rendered() {
     let source = "| a | b |\n|---|---|\n| **bold** `code` | [label](file:///a/very/long/path/results.json) |\n";
     let drawn = grid(source, 80, true, &no_refs, &narrow).expect("a table");
-    assert!(drawn.text.contains("\n  bold code   label\n"), "{}", drawn.text);
-    assert_eq!(drawn.natural_width, "  bold code   label  ".len());
+    assert!(drawn.text.contains("\nbold code   label\n"), "{}", drawn.text);
+    assert_eq!(drawn.natural_width, "bold code   label".len());
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()
@@ -392,20 +389,20 @@ fn grid_cells_read_as_rendered() {
     // and keeps labelled links intact in literal mode, including inside strong/emphasis.
     let mixed = "| a |\n|---|\n| [a](x) [](y) <https://e.org> ![i](p) |\n";
     let desc = grid(mixed, 80, true, &no_refs, &narrow).expect("a table");
-    assert!(desc.text.contains("\n  a [](y) <https://e.org> ![i](p)\n"), "{}", desc.text);
+    assert!(desc.text.contains("\na [](y) <https://e.org> ![i](p)\n"), "{}", desc.text);
     let lit = grid(mixed, 80, false, &no_refs, &narrow).expect("a table");
-    assert!(lit.text.contains("\n  [a](x) [](y) <https://e.org> ![i](p)\n"), "{}", lit.text);
+    assert!(lit.text.contains("\n[a](x) [](y) <https://e.org> ![i](p)\n"), "{}", lit.text);
     let strong = "| a |\n|---|\n| **[a](x)** **<https://ex.org>** **![alt](img)** |\n";
     let strong_lit = grid(strong, 80, false, &no_refs, &narrow).expect("a table");
-    assert!(strong_lit.text.contains("\n  [a](x) <https://ex.org> ![alt](img)\n"), "{}", strong_lit.text);
+    assert!(strong_lit.text.contains("\n[a](x) <https://ex.org> ![alt](img)\n"), "{}", strong_lit.text);
     let strong_desc = grid(strong, 80, true, &no_refs, &narrow).expect("a table");
-    assert!(strong_desc.text.contains("\n  a <https://ex.org> ![alt](img)\n"), "{}", strong_desc.text);
+    assert!(strong_desc.text.contains("\na <https://ex.org> ![alt](img)\n"), "{}", strong_desc.text);
     // Reference link defined outside the table resolves via KNOWN.
     let ref_table = "| a |\n|---|\n| [cell][r] |\n";
     let ref_desc = grid(ref_table, 80, true, &|label| label == "r", &narrow).expect("a table");
-    assert!(ref_desc.text.contains("\n  cell\n"), "{}", ref_desc.text);
+    assert!(ref_desc.text.contains("\ncell\n"), "{}", ref_desc.text);
     let ref_lit = grid(ref_table, 80, false, &|label| label == "r", &narrow).expect("a table");
-    assert!(ref_lit.text.contains("\n  [cell][r]\n"), "{}", ref_lit.text);
+    assert!(ref_lit.text.contains("\n[cell][r]\n"), "{}", ref_lit.text);
 }
 
 #[test]
@@ -428,7 +425,7 @@ fn link_hide_preserves_boundaries_and_multiline_destinations() {
 #[test]
 fn grid_fills_ragged_rows() {
     let drawn = grid("| a | b |\n|---|---|\n| only |\n", 40, true, &no_refs, &narrow).expect("a table");
-    assert!(drawn.text.ends_with("\n  only\n"), "{}", drawn.text);
+    assert!(drawn.text.ends_with("\nonly\n"), "{}", drawn.text);
 }
 
 /// TEXT's characters START..END replaced by INSERT.

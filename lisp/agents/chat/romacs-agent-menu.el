@@ -36,7 +36,7 @@
 (declare-function romacs-agents "romacs-agent-board-mode" ())
 (autoload 'romacs-agent-read-session "romacs-agent-delegate")
 (declare-function romacs-agent-tools--cancel-resume "romacs-agent-reap" (session &optional why))
-(declare-function romacs-agent-log--selection-label "romacs-agent-log-render" (selection))
+(declare-function romacs-agent-log--selection-label "romacs-agent-log-turns" (selection))
 (declare-function romacs-agent-log-attach-paste "romacs-agent-log-attach" (type at &optional spaced))
 (declare-function romacs-agent-log-link "romacs-agent-log-links" (&optional copy))
 

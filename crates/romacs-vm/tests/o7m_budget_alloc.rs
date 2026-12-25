@@ -1,17 +1,12 @@
 //! O7m Sol S3. Only the seed request's native allocation traffic is measured.
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
 #[macro_use]
 #[path = "support/o7m_codec.rs"]
 mod support;
 
-use counting_alloc::{Counting, measure, measure_with_bytes};
+use crate::counting_alloc::{measure, measure_with_bytes};
 use romacs_vm::{Local, Vm};
 use std::path::Path;
 use support::{configure_store, eval, gnu_lisp};
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
 
 const LIMIT: usize = 128;
 const MAX_BYTES: usize = 64 * 1024;

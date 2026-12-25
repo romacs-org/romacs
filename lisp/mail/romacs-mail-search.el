@@ -73,6 +73,7 @@ once it is answered.")
 (defvar-local romacs-mail-search--shown nil
   "The index, query and daemon's `from', `where' and `args' the list shows,
 nil while it is drawn.")
+(defvar-local romacs-mail-search--seen nil "Which messages the query matched, as `search' said it, for `*'.")
 (defvar-local romacs-mail-search--terms nil
   "The query's text terms, as the daemon's `search' gave them.")
 (defvar-local romacs-mail-search--hits nil
@@ -97,7 +98,8 @@ nil while it is drawn.")
   "Fit the sender of HIT or AUTHORS before COLUMN in a NARROW or wide row.
 Use the first name in narrow lists, and the heavier face when UNREAD."
   (let* ((sender (and hit (gethash "author" hit)))
-         (who (if (stringp sender) (romacs-mail-find-sender-name sender) authors))
+         (from (and (stringp sender) (romacs-mail-split-from sender)))
+         (who (if from (or (car from) (cdr from) "") authors))
          (name (if narrow (romacs-mail-find-first-name who) who)))
     (propertize (romacs-mail-truncate-width name (- column romacs-mail-search--lead 2))
                 'face (if unread 'romacs-mail-author 'romacs-mail-author-read))))
@@ -148,13 +150,13 @@ highlighted excerpt.  Narrow rows give up tags and count for that excerpt."
          (author (romacs-mail-search--author authors (and text hit) unread-p narrow column))
          (title (romacs-mail-search--subject-and-hit
                  (romacs-mail-find-subject subject unread-p) total text budget narrow char-px))
-         (body (concat author (propertize " " 'display `(space :align-to ,column)) title
-                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w)) chips))
+         (body (concat author (propertize " " 'display `(space :align-to ,(romacs-mail-find-align column char-px))) title
+                       (when (> chips-w 0) (romacs-mail-find-chips-pad chips-w char-px)) chips))
          (state (romacs-ui-state-slots
                  (list (and unread-p (romacs-mail-glyph 'unread 'romacs-mail-unread-mark))
                        (romacs-mail-find-secondary-mark tags attach))))
          (meta (list :thread (nth 8 raw) :newest newest :subject subject :authors authors
-                     :total total :unread unread :tags tags :attach attach)))
+                     :total total :unread unread :tags tags :attach attach :mails (nth 9 raw))))
     (vector id state (propertize (romacs-mail-compact-date newest) 'face 'romacs-mail-date)
             author body chips meta sql-key)))
 
@@ -168,22 +170,24 @@ HITS maps a thread id to why it matched."
                   (if (> start 0) (seq-subseq raw-rows start) raw-rows)))
          (metrics (romacs-mail-find-buffer-metrics buf))
          (first-key (plist-get page :first))
-         (idx 0)
-         (formatted (vconcat
-                     (mapcar (lambda (raw)
-                               (prog1 (romacs-mail-search--format-row
-                                       raw (funcall key-fn raw first-key idx)
-                                       hidden (car metrics) (cdr metrics)
-                                       (let ((hit (and hits (gethash (nth 0 raw) hits))))
-                                         (and (hash-table-p hit) hit)))
-                                 (setq idx (1+ idx))))
-                             slice))))
+         ;; Measured as the list shows them.
+         (formatted (with-current-buffer (if (buffer-live-p buf) buf (current-buffer))
+                      (vconcat
+                       (seq-map-indexed
+                        (lambda (raw idx)
+                          (let ((hit (and hits (gethash (nth 0 raw) hits))))
+                            (romacs-mail-search--format-row
+                             raw (funcall key-fn raw first-key idx) hidden
+                             (car metrics) (cdr metrics) (and (hash-table-p hit) hit))))
+                        slice)))))
     (list :rows formatted
           :first (plist-get page :first)
           :last (plist-get page :last)
           :less (plist-get page :less)
           :more (plist-get page :more)
           :stamp (plist-get page :stamp))))
+
+;;; Rows read, and why they matched
 
 (defconst romacs-mail-search--ages-last 300
   "The seconds the ages in a list's rows (`12m', `3h') stand as they were
@@ -213,39 +217,35 @@ HITS keeps why each row matched the TERMS of QUERY."
                      (romacs-rows-current-p sql-source stamp read)))
      :cancel (lambda (ticket) (romacs-rows-cancel sql-source ticket)))))
 
-;;; Why rows matched
-
 (defun romacs-mail-search--want-hits (buf query hits rows)
   "Ask the daemon why the threads of ROWS (formatted rows) in BUF matched QUERY,
 those not in HITS yet; draw them again when it answers.  After an error
 they are asked again when their page is next read."
-  (when (buffer-live-p buf)
-    (with-current-buffer buf
-      (when (romacs-mail-find-capable-p "hits")
-        (let ((want nil))
-          (seq-doseq (row rows)
-            (let ((id (aref row 0)))
-              (unless (gethash id hits)
-                (puthash id 'wait hits)
-                (push id want))))
-          (when want
-            (romacs-mail-request
-             "hits" (romacs-agent-rpc-object "query" query
-                                             "threads" (vconcat want)
-                                             "utc_offset" (or (car (current-time-zone)) 0))
-             (lambda (result err)
-               (let ((found nil))
-                 (unless err
-                   (seq-doseq (hit (gethash "hits" result))
-                     (puthash (gethash "thread" hit) hit hits)
-                     (push (gethash "thread" hit) found)))
-                 (dolist (id want)
-                   (when (eq (gethash id hits) 'wait)
-                     (if err (remhash id hits) (puthash id 'none hits))))
-                 (when (and found (buffer-live-p buf))
-                   (with-current-buffer buf
-                     (when (and (eq hits romacs-mail-search--hits) romacs-mail-search--source)
-                       (romacs-rows-changed romacs-mail-search--source found)))))))))))))
+  (when (and (romacs-mail-connected-p) (buffer-live-p buf))
+    (let ((want nil))
+      (seq-doseq (row rows)
+        (let ((id (aref row 0)))
+          (unless (gethash id hits)
+            (puthash id 'wait hits)
+            (push id want))))
+      (when want
+        (romacs-mail-request
+         "hits" (romacs-agent-rpc-object "query" query
+                                         "threads" (vconcat want)
+                                         "utc_offset" (romacs-mail-utc-offset))
+         (lambda (result err)
+           (let ((found nil))
+             (unless err
+               (seq-doseq (hit (gethash "hits" result))
+                 (puthash (gethash "thread" hit) hit hits)
+                 (push (gethash "thread" hit) found)))
+             (dolist (id want)
+               (when (eq (gethash id hits) 'wait)
+                 (if err (remhash id hits) (puthash id 'none hits))))
+             (when (and found (buffer-live-p buf))
+               (with-current-buffer buf
+                 (when (and (eq hits romacs-mail-search--hits) romacs-mail-search--source)
+                   (romacs-rows-changed romacs-mail-search--source found)))))))))))
 
 ;;; Query loading and live updates
 
@@ -314,7 +314,7 @@ list's filter stay.  The list is QUERY's once its rows show."
          (where (gethash "where" result)) (args (gethash "args" result))
          (terms (gethash "terms" result)) (total (gethash "total" result))
          (slot (gethash "search" result)) (conn romacs-mail--conn)
-         (shown (list db query (gethash "from" result) (gethash "mail" result)
+         (shown (list db query (gethash "from" result) (list (gethash "mail" result) (gethash "mails" result))
                       (and (stringp where) (not (string-empty-p where)) where)
                       (and (vectorp args) (append args nil)) (gethash "thread" result)))
          (hits (or (and (equal (take 2 shown) (take 2 romacs-mail-search--shown)) romacs-mail-search--hits)
@@ -325,7 +325,7 @@ list's filter stay.  The list is QUERY's once its rows show."
                      (romacs-mail-search--freshen romacs-mail-search--source)
                    (romacs-mail-search--show-source shown terms hits (romacs-mail-search--left query)))))
     (let ((inhibit-quit t))
-      (setq romacs-mail-search--source source romacs-mail-search--shown shown
+      (setq romacs-mail-search--source source romacs-mail-search--shown shown romacs-mail-search--seen (gethash "seen" result)
             romacs-mail-search--query query romacs-mail-search--filter filter
             romacs-mail-search--terms terms romacs-mail-search--hits hits
             romacs-mail-search--slot (and (integerp slot) (cons conn slot)) romacs-mail-search--slot-dirty nil
@@ -345,9 +345,9 @@ up, a restored one, or the same search as the index was before; else nil."
 (defun romacs-mail-search--show-source (shown terms hits how)
   "Show the rows SHOWN says, with TERMS and HITS, left as HOW; return their source.
 Until they do, the list is no query's."
-  (pcase-let* ((`(,db ,query ,from ,name ,where ,args ,thread) shown)
+  (pcase-let* ((`(,db ,query ,from ,names ,where ,args ,thread) shown)
                (source (romacs-mail-search--wrap-source
-                        (romacs-rows-sql db :from from :columns (append romacs-mail-search--sql-columns (list name))
+                        (romacs-rows-sql db :from from :columns (append romacs-mail-search--sql-columns names)
                                          :id "id" :order '(("newest" . desc) ("id" . asc))
                                          :where where :args args)
                         query terms hits)))
@@ -369,7 +369,7 @@ the daemon's SQL for that."
    ((romacs-mail-desktop-refused-p err (romacs-mail-index-db)
                                    (and (not live) (null romacs-mail-search--source) (equal query romacs-mail-search--base-query))))
    ((and err live) (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply nil)))
-   (err (romacs-mail--notify (format "Search error: %s" (or (gethash "message" err) "unknown")) 'error)
+   (err (romacs-mail--notify (format "Search error: %s" (romacs-mail-error-text err)) 'error)
         (let ((fallback (or (and romacs-mail-search--slot-dirty romacs-mail-search--query)
                             (and (null romacs-mail-search--source) romacs-mail-search--base-query))))
           (when (and fallback (not (equal query fallback)))
@@ -388,7 +388,7 @@ quiet about a query not yet whole.  FILTER becomes `romacs-mail-search--filter'
 only when the request succeeds."
   (let* ((slot (and (eq (car romacs-mail-search--slot) romacs-mail--conn) (cdr romacs-mail-search--slot)))
          (params (apply #'romacs-agent-rpc-object
-                        "query" query "utc_offset" (or (car (current-time-zone)) 0)
+                        "query" query "utc_offset" (romacs-mail-utc-offset)
                         (append (and slot (list "replace" slot))
                                 (and live (list "limit" romacs-mail-search-live-limit))))))
     (setq romacs-mail-search--live live romacs-mail-search--pending query
@@ -402,9 +402,9 @@ only when the request succeeds."
 (defun romacs-mail-search--on-changed (params)
   "Notify every live search buffer that thread rows in PARAMS changed.
 Why the changed threads matched is asked again, all threads' when PARAMS
-names none.  Direct views refresh via `romacs-rows-changed'; materialized
-views re-run `search' with `replace' so archived or deleted rows leave
-the list; while a search is asked, once it is answered."
+names none.  Direct views draw at once (`romacs-rows-changed'); all search
+again, materialized ones with `replace' so archived or deleted rows leave
+the list, for which mail it is; while a search is asked, once it is answered."
   (let ((ids (append (and (hash-table-p params) (gethash "threads" params)) nil)))
     (dolist (buf (buffer-list))
       (when (buffer-live-p buf)
@@ -417,9 +417,9 @@ the list; while a search is asked, once it is answered."
              ;; Also the first search, before there are rows.
              (romacs-mail-search--pending (setq romacs-mail-search--changed t))
              ((null romacs-mail-search--query))
-             ((and romacs-mail-search--shown (null romacs-mail-search--slot))
-              (romacs-rows-changed romacs-mail-search--source ids))
-             (t (romacs-mail-search--run romacs-mail-search--query romacs-mail-search--live romacs-mail-search--filter)))))))))
+             (t (when (and romacs-mail-search--shown (null romacs-mail-search--slot))
+                  (romacs-rows-changed romacs-mail-search--source ids))
+                (romacs-mail-search--run romacs-mail-search--query romacs-mail-search--live romacs-mail-search--filter)))))))))
 
 (defun romacs-mail-search--on-status (_params)
   "Refresh header-line busy indicators on open search buffers."
@@ -455,17 +455,17 @@ An older mail that comes gives a thread another name."
     (and (length> rows 0) (eql number (aref (elt rows 0) 0)) number)))
 
 (defun romacs-mail-search--all ()
-  "The query of all the list shows, for `*', or a refusal."
+  "The query of all the list shows and which mail that was, for `*', or a refusal."
   (unless (member romacs-mail-search--pending (list nil romacs-mail-search--query)) (romacs-mail-refuse-all t))
-  (if (and romacs-mail-search--shown (not (or romacs-mail-search--partial (romacs-list-rows-filter-text)))) romacs-mail-search--query
+  (if (and romacs-mail-search--shown romacs-mail-search--seen (romacs-list-rows-drawn-p) (not (romacs-list-rows-filter-text)))
+      (cons romacs-mail-search--query romacs-mail-search--seen)
     (romacs-mail-refuse-all)))
 
 (defun romacs-mail-search--target ()
   "What the shared mail commands act on: the thread at point."
   (let* ((meta (romacs-mail-point)) (thread (romacs-mail-term 'thread (plist-get meta :thread))))
-    (list :query thread
+    (list :query (romacs-mail-names-terms (append (json-parse-string (plist-get meta :mails)) nil))
           :tags (plist-get meta :tags)
-          :search t
           :all #'romacs-mail-search--all
           :with-message (lambda (fn) (romacs-mail-search--with-last-message fn (plist-get meta :thread)))
           :stash (list :id thread :from (plist-get meta :authors) :subject (plist-get meta :subject)
@@ -512,7 +512,7 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
 (defun romacs-mail-search--live-reply (buf minibuffer)
   "Return an `--on-reply' callback updating MINIBUFFER and BUF's point."
   (lambda (total)
-    (romacs-mail-find-status (if total (romacs-mail-find-count total "thread" "threads") "") minibuffer)
+    (romacs-mail-find-status (if total (romacs-counted total "thread") "") minibuffer)
     (goto-char (point-min))
     (dolist (w (get-buffer-window-list buf nil t)) (set-window-point w (point)))
     (romacs-list-highlight)))
@@ -606,7 +606,7 @@ It persists in the image, as `romacs-option-save' does."
      "show" (romacs-agent-rpc-object "thread" thread)
      (lambda (result err)
        (if err
-           (romacs-mail--notify (format "Show failed: %s" (or (gethash "message" err) "error")) 'error)
+           (romacs-mail--notify (format "Show failed: %s" (romacs-mail-error-text err)) 'error)
          (if-let* ((messages (append (gethash "messages" result) nil))) (funcall action (car (last messages)))
            (romacs-mail--notify "Thread has no messages" 'error)))))))
 
@@ -666,8 +666,8 @@ It persists in the image, as `romacs-option-save' does."
 (keymap-set romacs-mail-search-mode-map "l" #'romacs-mail-search-filter)
 (keymap-set romacs-mail-search-mode-map "<remap> <isearch-forward>" #'isearch-forward)
 (keymap-set romacs-mail-search-mode-map "b" #'scroll-down-command)
-(keymap-set romacs-mail-search-mode-map "g" #'romacs-mail-search-refresh)
 (keymap-set romacs-mail-search-mode-map "u" #'romacs-mail-search-refresh)
+(keymap-set romacs-mail-search-mode-map "g" #'romacs-mail-search-refresh)
 (keymap-set romacs-mail-search-mode-map "x" #'quit-window)
 
 (defun romacs-mail-search-help ()

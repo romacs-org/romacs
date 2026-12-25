@@ -6,13 +6,10 @@
 
 #![forbid(unsafe_code)]
 
-#[path = "../../romacs-vm/tests/support/own_test.rs"]
-mod own_test;
 #[path = "../../romacs-font/tests/support/fontconfig_child.rs"]
 mod fontconfig_child;
 
-pub mod support;
-
+use crate::{own_test, support};
 use romacs_display_protocol::FrameGlyphBuffer;
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, WindowSnapshot};
@@ -32,7 +29,7 @@ fn window() -> WindowSnapshot {
 fn layered() -> std::rc::Rc<FrameSnapshot> {
     let windows = || vec![support::placed(0, 0, window())];
     let child = ChildFrameSnapshot { id: 9, x: 0, y: 0, width: 200, height: 100, border: 0, border_color: [0; 3], background: [20; 3],
-        background_alpha: 1.0, windows: windows(), selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None };
+        background_alpha: 1.0, windows: windows(), selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None };
     std::rc::Rc::new(FrameSnapshot { children: vec![child], ..support::frame(200, 100, windows()) })
 }
 

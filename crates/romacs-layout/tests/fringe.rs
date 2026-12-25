@@ -1,7 +1,7 @@
 //! Fringes and the tab bar as the GUI host paints them (GNU fringe.c,
 //! xdisp.c `display_tab_bar`), on a 10-pixel cell.
-pub mod support;
 
+use crate::{own_test, support};
 use romacs_display_protocol::{BoxVerticalEdges, FrameGlyph, Px, frame_glyphs::{FringeSide, GlyphRowRole}};
 use romacs_layout_input::{BandMarks, BitmapAlign, Face, FaceHandle, FaceRun, FrameSnapshot, FringeBitmap, Indicators, LineWrap,
     PaneHeaderSnapshot, PaneHeaders, Pill, Segment, TabBarSnapshot, TextSlice, WindowChrome, WindowSnapshot};
@@ -304,6 +304,8 @@ fn a_header_splits_at_its_marker() {
 /// the left edge.
 #[test]
 fn a_header_draws_pills_and_icons() {
+    // The font it registers would reach every other test of the process.
+    if !own_test::alone(module_path!(), "a_header_draws_pills_and_icons") { return; }
     // The GUI host registers Romacs Icons at startup (vm-gui fonts.rs).
     assert!(romacs_font::register_font_file(&romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap()));
     let mut snapshot = frame(window("x", LineWrap::Window), None);
@@ -360,6 +362,7 @@ fn a_header_centres_its_middle_zone() {
 /// font's own advance differs from a 20-pixel mono cell.
 #[test]
 fn an_icon_in_text_paints_and_measures_one_column() {
+    if !own_test::alone(module_path!(), "an_icon_in_text_paints_and_measures_one_column") { return; }
     assert!(romacs_font::register_font_file(&romacs_icon_font::file_in(&std::env::temp_dir().join("romacs-layout-icons")).unwrap()));
     let text = "a\u{F0CFB}b";
     let mut snapshot = window(text, LineWrap::Window);
@@ -392,12 +395,15 @@ fn every_window_but_the_mini_window_is_a_pane() {
     snapshot.windows.push(support::placed(8, 0, mini));
     assert!(lay_out(snapshot.clone()).panes.is_empty(), "GNU_LOOK_DRAWS_NO_PANES");
     snapshot.chrome = romacs_layout_input::FrameChrome { internal_border: 6, radius: 6, dim: 0.12, focus: Some([212, 138, 32]), busy_caption: None, busy_plate: None,
-                                                         border: Some([40, 40, 40]), cursor: None, selected: 1, minibuffer: 3, style: romacs_layout_input::Style::default() };
-    let panes = lay_out(snapshot).panes;
+                                                         border: Some([40, 40, 40]), cursor: None, selected: 1, lit: 1, minibuffer: 3, style: romacs_layout_input::Style::default() };
+    let panes = lay_out(snapshot.clone()).panes;
     let accent = romacs_display_protocol::Color::from_pixel(0xd4_8a_20);
     let line = romacs_display_protocol::Color::from_pixel(0x28_28_28);
     assert_eq!(panes.iter().map(|p| (p.bounds.x, p.bounds.width, p.bounds.height, p.radius, p.edge, p.dim)).collect::<Vec<_>>(),
                [(0.0, 116.0, 200.0, 6.0, Some(accent), 0.0), (152.0, 116.0, 200.0, 6.0, Some(line), 0.12)]);
+    // A layer over the second one has the focus: no edge, its pane lit.
+    (snapshot.chrome.selected, snapshot.chrome.lit) = (0, 2);
+    assert_eq!(lay_out(snapshot).panes.iter().map(|p| (p.edge, p.dim)).collect::<Vec<_>>(), [(Some(line), 0.12), (Some(line), 0.0)]);
 }
 
 /// Boxed characters side by side in the tab bar are one box run, with no

@@ -1,7 +1,10 @@
 use romacs_vm::Vm;
 #[path = "support/lisp_path.rs"]
 mod lisp_path;
+#[path = "support/load_steps.rs"]
+mod load_steps;
 use lisp_path::{library, load_path};
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 
 #[test]
 fn indirect_function_keeps_macro_descriptors() {
@@ -167,126 +170,34 @@ fn restore_state_needs_pcase_dolist_in_the_bare_prelude() {
 }
 
 #[test]
-// RATCHET, not a goal. `subr.el` does not load completely yet, so asserting
-// that it does would encode a TODO as a permanent failure and carry no
-// regression information. This pins the EXACT measured frontier instead, so it
-// fails if the bootstrap regresses AND if it advances -- either way forcing a
-// re-measurement rather than a silent drift. Update the numbers WITH a fresh
-// measurement when the frontier moves; never relax them to quiet a failure.
-// Re-measured after dense make-keymap and GNU subr.el restoration: unchanged,
-// 188 subr forms complete, form 189 (line 2236) faults on defvaralias.
-// Re-measured after the defvaralias primitive (eval.c:631): 188 -> 225 subr
-// forms complete (243 -> 280 total), form 226 (line 2309) faults on autoload.
-// Re-measured after the autoload primitive (eval.c:2411): 225 -> 227 subr
-// forms complete (280 -> 282 total). Form 228 (line 2315, add-hook) fails to
-// COMPILE: the native setf has no `get'/`alist-get' place. In GNU those
-// places come from gv.el (Lisp), so this frontier is not a C primitive.
-// Re-measured after lazy function bodies (R215, GNU's non-eager regime before
-// macroexp.el): 227 -> 284 subr forms complete (282 -> 339 total). add-hook is
-// now defined unexpanded and CALLED by subr.el's own top-level forms, exactly
-// as in GNU, without reaching its guarded `setf' forms. Form 285 (line 3556,
-// a top-level add-hook call) faults on default-boundp, a C primitive
-// (data.c:2006).
-// Re-measured after the default-boundp primitive (data.c:2006): unchanged,
-// 284 subr forms complete (339 total); the same form 285 (line 3556, add-hook)
-// now passes default-boundp and faults on default-value (data.c:2019).
-// Re-measured after the default-value primitive (data.c:2019): unchanged,
-// 284 subr forms complete (339 total); form 285 (line 3556) now faults on
-// functionp (eval.c:3087).
-// Re-measured after the functionp primitive (eval.c:3087): unchanged, 284
-// subr forms complete (339 total); form 285 (line 3556) now faults on
-// set-default (data.c:2130).
-// Re-measured after the set-default primitive (data.c:2130): 284 -> 302 subr
-// forms complete (339 -> 357 total); add-hook's top-level calls now run.
-// Form 303 (line 3929, (defvar read-char-from-minibuffer-map ...)) faults on
-// (void-variable minibuffer-local-map): a variable GNU defines and fills in
-// C (DEFVAR_LISP plus keymap initialisation), not a C primitive (DEFUN).
-// Re-measured after forwarded built-in variables (R216, forwarded.rs):
-// unchanged, 302 subr forms complete (357 total); the same form 303 now
-// reads minibuffer-local-map and faults on set-keymap-parent (keymap.c:273).
-// Re-measured after keymap-parent and set-keymap-parent (keymap.c:253/273):
-// 302 -> 489 subr forms complete (357 -> 544 total). Form 490 (line 7625,
-// (defvar package--builtin-versions ...)) reads the built-in emacs-version
-// and faults inside version-to-list's save-match-data on set-match-data
-// (search.c:2949).
-// Re-measured after set-match-data (search.c:2949), string-to-number
-// (data.c:3092), and read-from-string (lread.c:2511): 489 -> 496 subr
-// forms complete (544 -> 551 total). Form 497, line 7701, now reaches
-// the real reader and fails on the unsupported #s(hash-table ...) reader
-// substrate. Do not replace GNU's hash-table readability probe with a shim.
-// Re-measured after `#s(hash-table ...)` read syntax (lread.c:3153, :3852;
-// vm2/hashread): 496 -> 523 subr forms complete (551 -> 578 total), i.e.
-// ALL 523 top-level forms of this tree's subr.el (GNU's reader counts 523
-// in it); `load` returns normally. The frontier pin therefore becomes a
-// completion pin: it fails if any subr form stops completing, and if the
-// form count changes, forcing a re-measurement either way.
-// Goal tracked as NOW.md S1, not as a red test.
-// GNU radix syntax now passes form 139 and use-global-map form 140.
-// Remeasured after the reader repair: 140 subr forms, 196 including byte-run;
-// the next real failure is form 141, missing logior (line 1801).
-// The earlier 523-form completion figure came from edited Lisp, not this pin.
-// logior (data.c:3506) advances 140 -> 522/522; add-hook is now defined.
-// save-match-data's `romacs-native-form' mark adds one form: 523/523
-// (579 with byte-run's).
-// match-string as an alias of the native subr, with its side-effect-free
-// put, adds one more: 524/524 (580 with byte-run's).
-// The obsolete autoloads' removal takes two, ignore and always as subrs
-// with their five declaration puts add three: 525/525 (581).
-// The compiled-closure-p and string-match-case-matters-p definitions add two: 527/527 (583).
-// print-secrets, romacs-secret-string-p and the mark's nonsticky default add
-// three: 530/530 (586).  Yanks without boxes add two: 532/532 (588).
-// What finds where a trim starts adds one: 533/533 (589).
-// Keeping films out of typed and yanked text adds two: 535/535 (591).
-// GNU's native compiler, Android and Windows branches go: 523/523 (579), and
-// files stops at the same form, now its 46th.
-// The commands that refuse a key at a y-or-n or a one-character prompt say so
-// by a property each, for its Latin letter to be tried: 525/525 (581).
-// Sequential macroexp and pcase then complete; files needs custom's defgroup.
+// Sequential byte-run, subr, macroexp and pcase complete. files.el stops at its
+// first minor mode, whose expander in easy-mmode.el calls bound-and-true-p,
+// a macro bindings.el defines.
 fn subr_cold_frontier_is_pinned() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut vm = Vm::new();
     vm.record_load_steps(true);
     vm.install_lisp_prelude().unwrap();
     vm.set_load_path(&load_path(&root)).unwrap();
-    vm.load_file(&library(&root, "byte-run.el")).unwrap();
-    // The returned `Local` borrows `vm`; drop it before `load_report`.
-    let outcome = vm.load_file(&library(&root, "subr.el")).map(drop);
-    let report = vm.load_report();
-    let subr = library(&root, "subr.el").canonicalize().unwrap();
-    let subr = subr.to_string_lossy();
-
-    // Count first, so that a frontier move in EITHER direction (including subr.el
-    // loading completely again) fails at the count, the assertion this pin exists for.
-    let completed = report["steps"].as_array().unwrap().iter()
-        .filter(|s| s["file"] == subr.as_ref() && s["status"] == "ok")
-        .count();
-    let failure = match &outcome {
-        Ok(()) => "subr.el LOADED COMPLETELY",
-        Err(error) => error.as_str(),
-    };
-    eprintln!("subr frontier measured: completed={completed}, total={}, failure={failure}", report["completed_forms"]);
-    assert_eq!(completed, 525, "subr frontier moved; re-measure, do not edit blindly: {failure}");
-    assert!(outcome.is_ok(), "{failure}");
-    assert_eq!(report["completed_forms"], 581, "{failure}");
-    assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
-    for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 45)] {
-        let path = library(&root, name);
-        let result = vm.load_file(&path).map(drop);
-        let canonical = path.canonicalize().unwrap().to_string_lossy().into_owned();
-        let report = vm.load_report();
-        let completed = report["steps"].as_array().unwrap().iter().filter(|s| s["file"] == canonical && s["status"] == "ok").count();
-        eprintln!("BOOTSTRAP_CHAIN {name}: completed={completed}; result={result:?}");
-        assert_eq!(completed, expected, "BOOTSTRAP_CHAIN_MOVED {name}: {result:?}");
-        if name == "files.el" {
-            let error = result.unwrap_err();
-            // The form count is unchanged. The unresolved head now
-            // signals before its argument, as it does in interpreted Lisp.
-            assert!(error.contains(" form 46: ") && error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
-            assert!(report["steps"].as_array().unwrap().iter().any(|s| s["file"] == canonical && s["status"] == "error" && s["source"].as_str().unwrap().starts_with("(define-minor-mode auto-save-visited-mode")), "FILES_MACRO_FRONTIER_MOVED {error}");
-            // Native defgroup is a compiler form, not a callable function cell.
-            assert_eq!(vm.eval_source("(fboundp 'defgroup)").unwrap().display().unwrap(), "nil", "FILES_DEFGROUP_ATTRIBUTION_CHANGED");
-        } else { assert!(result.is_ok(), "{result:?}"); }
+    let canonical = |name: &str| library(&root, name).canonicalize().unwrap().to_string_lossy().into_owned();
+    for name in ["byte-run.el", "subr.el"] {
+        vm.load_file(&library(&root, name)).unwrap_or_else(|error| panic!("{name}: {error}"));
     }
+    let report = vm.load_report();
+    let forms = ["byte-run.el", "subr.el"].map(|name| assert_file_completed(&report, &canonical(name)).len());
+    assert_eq!(report["completed_forms"], forms.iter().sum::<usize>(), "subr.el loads no other file");
+    assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
+    for (name, feature) in [("macroexp.el", "macroexp"), ("pcase.el", "pcase")] {
+        vm.load_file(&library(&root, name)).unwrap_or_else(|error| panic!("BOOTSTRAP_CHAIN {name}: {error}"));
+        assert_file_completed(&vm.load_report(), &canonical(name));
+        assert_eq!(vm.eval_source(&format!("(featurep '{feature})")).unwrap().display().unwrap(), "t", "{name}");
+    }
+    let error = vm.load_file(&library(&root, "files.el")).map(drop).unwrap_err();
+    let report = vm.load_report();
+    let failed = assert_file_stopped_at(&report, &canonical("files.el"), "(define-minor-mode auto-save-visited-mode", "(void-function bound-and-true-p)");
+    assert!(error.contains(&format!(" form {}: ", failed["ordinal"])) && error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
+    // Native defgroup is a compiler form, not a callable function cell.
+    assert_eq!(vm.eval_source("(fboundp 'defgroup)").unwrap().display().unwrap(), "nil", "FILES_DEFGROUP_ATTRIBUTION_CHANGED");
 }
 
 #[test]

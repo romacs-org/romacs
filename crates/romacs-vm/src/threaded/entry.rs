@@ -21,6 +21,19 @@ fn site_call<'a>(site: (usize, usize)) -> Option<(Value, &'a [Value])> {
     call_window::<false>(site.0 + std::mem::size_of::<Inst>(), site.1)
 }
 
+/// VM's retained programs, shared or `mut`. One list for both: a mark that
+/// reads fewer than a collection retires code in leaves a call site naming a
+/// function whose id is free for another.
+macro_rules! every_program {
+    ($vm:expr, $values:ident, $iter:ident $(, $mut:tt)?) => {
+        std::iter::once(&$($mut)? $vm.mutator_rest)
+            .chain($vm.owner_turns.waiting.$values().map(|turn| &$($mut)? turn.rest))
+            .chain(&$($mut)? $vm.owner_turns.spare)
+            .flat_map(|rest| std::iter::once(&$($mut)? rest.execution).chain(&$($mut)? rest.spare_programs)
+                .chain(rest.parked_engine.$iter().map(|engine| &$($mut)? engine.program)))
+    };
+}
+
 impl Vm {
     /// Call FUNCTION with ARGS from native code, the caller's register stack
     /// set aside (traced, its allocation unmoved for suspended engines' raw
@@ -162,21 +175,15 @@ impl Vm {
             self.mutator_rest.spare_programs.push(program);
         }
     }
-    /// Every retained program, including the code of parked engines.
+    /// Every retained program, including the code of parked engines: all a
+    /// mark reads.
     pub(crate) fn programs(&self) -> impl Iterator<Item = &Program> {
-        std::iter::once(&self.mutator_rest)
-            .chain(self.owner_turns.all().map(|turn| &turn.rest))
-            .chain(&self.owner_turns.spare)
-            .flat_map(|rest| std::iter::once(&rest.execution).chain(&rest.spare_programs)
-                .chain(rest.parked_engine.iter().map(|engine| &engine.program)))
+        every_program!(self, values, iter)
     }
 
+    /// The same programs, for a collection to retire code in.
     pub(crate) fn programs_mut(&mut self) -> impl Iterator<Item = &mut Program> {
-        std::iter::once(&mut self.mutator_rest)
-            .chain(self.owner_turns.waiting.values_mut().map(|turn| &mut turn.rest))
-            .chain(&mut self.owner_turns.spare)
-            .flat_map(|rest| std::iter::once(&mut rest.execution).chain(&mut rest.spare_programs)
-                .chain(rest.parked_engine.iter_mut().map(|engine| &mut engine.program)))
+        every_program!(self, values_mut, iter_mut, mut)
     }
 
     pub(crate) fn pending_eval_escape(&self) -> Option<(Value, Value)> {

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::offset_tree::OffsetTree;
 
 use super::{
-    Anchor, CheckboxState, Config, ElementKind, EmphasisKind, FaceKind, FontifyOptions,
+    Anchor, Config, ElementKind, EmphasisKind, FaceKind, FontifyOptions,
     GreaterBlockKind, Index, IndexedBlockKind, LinkKind, ListKind, ObjectKind, OrgRun, OrgSummary,
     RunFlags, TimestampKind, element_at, element_chain_at, fontify_runs, object_at, parse_elements,
     parse_objects, parse_section,
@@ -390,13 +390,12 @@ fn assert_scanner_blocks_and_lists(doc: &str, elems: &[super::elements::Element]
         assert_eq!(tblfm.len(), 1);
     }
     let list = elems.iter().find(|e| matches!(e.kind, ElementKind::PlainList { .. })).unwrap();
-    if let ElementKind::PlainList { kind, ref items } = list.kind {
-        assert_eq!(kind, ListKind::Descriptive);
-        assert_eq!(items.len(), 2);
-        assert_eq!(items[0].checkbox.as_ref().unwrap().1, CheckboxState::On);
-        assert_eq!(items[1].checkbox.as_ref().unwrap().1, CheckboxState::Off);
-        assert_eq!(&doc[items[0].tag.clone().unwrap()], "Term");
-        assert!(items[0].counter_set.is_some());
+    if let ElementKind::PlainList { kind, ref rows, first } = list.kind {
+        assert_eq!((kind, first, rows.len()), (ListKind::Descriptive, 0, 2));
+        assert_eq!(&doc[rows[0].checkbox.clone().unwrap()], "[X]");
+        assert_eq!(&doc[rows[1].checkbox.clone().unwrap()], "[ ]");
+        assert_eq!(&doc[rows[0].tag.clone().unwrap()], "Term");
+        assert!(rows[0].counter.is_some());
     }
     let clock_pos = doc.find("CLOCK:").unwrap();
     let clock_elem = element_at(doc.as_bytes(), 0, clock_pos, cfg).unwrap();

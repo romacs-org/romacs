@@ -51,7 +51,6 @@ pub(crate) const PROCESS_ALIST: &str = "#:vm2-process-alist";
 /// A process object. Its descriptors live in [`Table`] under `serial`, so a
 /// moved or copied object never owns an OS resource.
 #[derive(Clone, romacs_snapshot::Snapshot)]
-#[expect(clippy::struct_excessive_bools, reason = "snapshot layout stores resettable liveness, two independent process flags and the PTY state of each endpoint")]
 // GC_PUBLIC: process accessors
 pub(crate) struct Process {
     pub slots: [Value; SLOTS],

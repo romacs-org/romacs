@@ -53,9 +53,7 @@ impl Leaf<'_> {
         }
         let pieces = self.table_pieces(&grid, &text, &places)?;
         let natural = super::at(0, grid.natural_width)?;
-        let starts = grid.starts.iter().map(|&at| super::at(0, at)).collect::<R<Vec<_>>>()?;
-        let starts = starts.into_iter().rev().fold(Value::NIL, |list, at| self.cons(at, list));
-        Ok([starts, rules, pieces, natural, string].into_iter().fold(Value::NIL, |list, value| self.cons(value, list)))
+        Ok([rules, pieces, natural, string].into_iter().fold(Value::NIL, |list, value| self.cons(value, list)))
     }
 
     /// GRID's pieces of SOURCE, as a vector of each one's offset in the

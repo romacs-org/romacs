@@ -1,8 +1,8 @@
 //! Where the boxes of a window's blocks lie: over their rows, as wide as
 //! their extent says, square where the window cuts them, and never moving
 //! a row or a glyph.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{Block, Extent, Face, FaceHandle, Hscroll, LineWrap, Prefix, PrefixRun, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
@@ -155,6 +155,9 @@ fn a_rule_goes_along_the_last_row_of_a_box() {
     let (table, rule) = (made[0].bounds, &made[1]);
     assert_eq!((made.len(), rule.bounds.x.to_bits(), rule.bounds.width.to_bits(), Px(rule.bounds.y)), (2, table.x.to_bits(), table.width.to_bits(), Px(cell().0 - 1.0)));
     assert!(rule.bounds.height < 0.1 && rule.fill == Some(Color::from_pixel(0x00c8_6432)) && rule.within.is_some_and(|round| round.bounds == table));
+    // On no box it may stand among the letters of the next row.
+    let row = Block { face: None, rule: Some(FaceHandle(1)), radius: 0.0, bleed: (0.0, [0.0, 2.0]), ..block(0..3, Extent::Fit) };
+    assert_eq!(Px(boxes(&window("ab\ncdef\n", 6, vec![row]))[0].bounds.y), Px(cell().0 + 1.0));
 }
 
 #[test]
@@ -275,7 +278,7 @@ fn a_child_frame_shows_its_blocks() {
     let mut frame = support::frame(400, 300, vec![support::placed(0, 0, window("root\n", 3, vec![]))]);
     frame.children = vec![romacs_layout_input::ChildFrameSnapshot {
         id: 9, x: 20, y: 20, width: snapshot.width, height: snapshot.height, border: 0, border_color: [0; 3], background: [0; 3], background_alpha: 1.0,
-        windows: vec![support::placed(0, 0, snapshot)], selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None,
+        windows: vec![support::placed(0, 0, snapshot)], selection: None, radius: 0, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None,
     }];
     let (children, _) = LayoutEngine::new().unwrap().layout_children(&frame, 1, None).unwrap();
     assert_eq!(cells(children[0].blocks[0].bounds), at([0.0, 20.0, 0.0, 1.0]));

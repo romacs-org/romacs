@@ -33,8 +33,16 @@ for the route from source to a running function.
 
 ## Tests
 - `cargo test --profile gate --locked --offline -p romacs-vm --test all -- FILE::`
-  runs one integration file, with `--test gnu` one that boots GNU's Lisp.
+  runs one integration file, with `--test gnu` one that boots GNU's Lisp and
+  `--test counting` one that counts allocations.
 - Check primitive declarations with `primitive_registry` and
   `production_registry`, leaf isolation with `primitive_gc_boundary`,
   compile-fail rooting with `compile_boundaries`, and VM-free source rules
   with `tools/check-source-rules` (in `crates/romacs-vm-test-build`).
+
+## Traps
+- A line's direction is its paragraph's, and a paragraph starts at a blank
+  line. The text's chunks keep whether they hold one, so its start is found
+  at once (`crates/romacs-store/src/text/last.rs`). With a
+  `bidi-paragraph-start-re` of the user's each pass searches back line by
+  line, up to 7,500 (`crates/romacs-core/src/bidi.rs`).

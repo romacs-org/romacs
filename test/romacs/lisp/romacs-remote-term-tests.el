@@ -23,6 +23,12 @@
     (should (member "2200" cmd))
     (should (string-match-p "cd /srv/" (car (last cmd))))))
 
+(ert-deftest romacs-remote-term-test-control-path-without-runtime-directory ()
+  "A value that is no absolute path is none, as to the helper (daemon.rs)."
+  (cl-letf (((symbol-function 'romacs-service-ensure-private-dir) #'identity))
+    (cl-flet ((path (value) (with-environment-variables (("XDG_RUNTIME_DIR" value)) (romacs-remote--ssh-control-path))))
+      (dolist (value '("" "run")) (should (equal (path value) (path nil)))))))
+
 (ert-deftest romacs-remote-term-test-control-path-is-private ()
   "SSH connections are shared in a directory of this user's own alone."
   (let* ((runtime (file-truename (make-temp-file "romacs-remote-runtime-" t)))

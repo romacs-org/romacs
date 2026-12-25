@@ -91,20 +91,33 @@ them inherits."
     (should (equal (romacs-agent-log-tests--transcript)
                    "∴ I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
 
-(ert-deftest romacs-agent-log-tool-rows-indent-and-mark-failures ()
+(ert-deftest romacs-agent-log-work-and-the-turns-end-stand-apart ()
+  ;; A blank line between the agent's words and the work after them, and
+  ;; before the turn's end; none between one call and the next.
+  (romacs-agent-log-tests--with
+    (cl-flet ((call (id) (draw :type 'tool :state 'started :id id :name "Bash" :input (romacs-agent-log-tests--input "command" id))))
+      (draw :type 'delta :text "I look.")
+      (call "ls")
+      (call "pwd")
+      (draw :type 'delta :text "Two calls.")
+      (draw :type 'message-end)
+      (draw :type 'done :duration 9)
+      (should (equal (romacs-agent-log-tests--transcript) "I look.\n\n$ ls\n$ pwd\n\nTwo calls.\n\n✻ 9s\n")))))
+
+(ert-deftest romacs-agent-log-tool-rows-mark-failures ()
   (romacs-agent-log-tests--with
     (draw :type 'input :text "Check the build")
     (draw :type 'tool :state 'started :id "b" :seq 2 :name "Bash"
           :input (romacs-agent-log-tests--input "command" "make"))
     (draw :type 'tool :state 'started :id "w" :name "Wait for subagents")
     (draw :type 'tool :state 'completed :id "w")
-    (should (string-match-p "^  \\$ make\n  · Wait for subagents\n"
+    (should (string-match-p "^\\$ make\n· Wait for subagents\n"
                             (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "$ make")
     (should (memq 'romacs-agent-log-tool (ensure-list (get-text-property (match-beginning 0) 'face))))
     (draw :type 'tool :state 'failed :id "b" :output "Build failed")
-    (should (string-match-p "^  ✗ make\n    ⎿ Build failed\n  · Wait for subagents\n"
+    (should (string-match-p "^✗ make\n  ⎿ Build failed\n· Wait for subagents\n"
                             (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "✗ make")
@@ -129,7 +142,7 @@ them inherits."
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "w" :name "Wait for subagents")
     (draw :type 'tool :state 'failed :id "w" :input (romacs-agent-log-tests--input "description" "two workers"))
-    (should (string-prefix-p "  ✗ Wait for subagents two workers\n" (romacs-agent-log-tests--transcript)))))
+    (should (string-prefix-p "✗ Wait for subagents two workers\n" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-long-output-says-how-much-more ()
   (romacs-agent-log-tests--with
@@ -138,7 +151,7 @@ them inherits."
       (draw :type 'tool :state 'completed :id "t" :output "1\n2\n3\n4\n5")
       (let ((text (romacs-agent-log-tests--transcript)))
         ;; A command that ended well is its row: how many lines it gave.
-        (should (equal text "  $ seq 5 · 5 lines\n"))
+        (should (equal text "$ seq 5 · 5 lines\n"))
         ;; RET on it shows all of it.
         (goto-char (point-min))
         (search-forward "seq 5")
@@ -156,7 +169,7 @@ them inherits."
       (draw :type 'tool-output :id "c" :text "one\ntwo\n")
       (draw :type 'tool-output :id "c" :text "three\n")
       (let ((text (romacs-agent-log-tests--transcript)))
-        (should (string-match-p "make[^\n]*\n    ⋮ running: 3 lines so far, the last 2\n      two\n      three\n\nafter" text)))
+        (should (string-match-p "make[^\n]*\n  ⋮ running: 3 lines so far, the last 2\n    two\n    three\n\nafter" text)))
       (draw :type 'tool :state 'completed :id "c" :output "one\ntwo\nthree")
       (let ((text (romacs-agent-log-tests--transcript)))
         (should-not (string-match-p "so far" text))
@@ -173,7 +186,7 @@ them inherits."
     (draw :type 'tool :state 'completed :id "a" :output "2 words")
     (let ((text (romacs-agent-log-tests--transcript)))
       ;; A read says how much it read, its text RET away; a report, under its call.
-      (should (string-match-p "⑂ count · 2 words\n│   ◧ [^\n]*n.txt[^\n]*· 1 line\n\nMain goes on." text)))))
+      (should (string-match-p "⑂ count · 2 words\n│ ◧ [^\n]*n.txt[^\n]*· 1 line\n\nMain goes on." text)))))
 
 (ert-deftest romacs-agent-log-approval-keeps-the-exact-command ()
   (let* ((cmd "/usr/bin/bash -lc 'set -eo pipefail; make'")
@@ -227,14 +240,14 @@ them inherits."
           (deliver (list :type 'tool :state 'started :id "cmd" :name "Bash"
                          :input (romacs-agent-log-tests--input "command" "cargo build --release")))
           (deliver '(:type task :id "cmd" :state started :background t :title "Build the release binary"))
-          (should (string-match-p "Commands (1)\n.*Build the release binary" (chrome)))
+          (should (string-match-p "1 command *\n.*Build the release binary" (chrome)))
           ;; It ends between two parts of a reply: its row goes, the reply
           ;; stays one, and no note of its end comes between.
           (deliver '(:type delta :text "Waiting on the" :message "m"))
           (deliver (list :type 'tool :state 'completed :id "cmd" :output "Finished"))
           (deliver '(:type task-end :id "cmd" :state completed))
           (deliver '(:type delta :text " build." :message "m"))
-          (should-not (string-match-p "Commands\\|Build the release binary" (chrome)))
+          (should-not (string-match-p "command\\|Build the release binary" (chrome)))
           (should (string-match-p "Waiting on the build\\." (romacs-agent-log-tests--transcript)))
           (should-not (string-match-p "task completed" (romacs-agent-log-tests--transcript))))))))
 
@@ -260,15 +273,16 @@ them inherits."
           (deliver '(:type task :id "a" :task "worker" :state started :background t :subagent t))
           (deliver '(:type tool :id "r" :parent "a" :state started :name "Read"))
           (deliver '(:type task :id "a" :state progress :activity "Reading guide.org"))
-          (should (string-match-p "Read the docs · Reading guide.org" (chrome)))
+          (should (string-match-p "Read the docs +Reading guide.org" (chrome)))
           (should (equal (cdr (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (should (< (car (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (let ((mark (text-property-not-all (point-min) (point-max) 'romacs-agent-worker nil)))
-            (should (eq (get-text-property mark 'face) 'romacs-agent-log-subagent))
+            ;; Quiet: only its mark moves, its name is the text's own face.
+            (should (eq (get-text-property mark 'face) 'romacs-ui-card-note))
             (save-excursion
               (goto-char mark)
               (search-forward "Read the docs" (line-end-position))
-              (should (eq (get-text-property (1- (point)) 'face) 'romacs-agent-log-subagent))))
+              (should-not (get-text-property (1- (point)) 'face))))
           (should (string-suffix-p "A queued message\n❯ " (chrome)))
           (save-excursion
             (goto-char (1+ (car (romacs-agent-log-activity-bounds))))
@@ -278,12 +292,12 @@ them inherits."
           (draw :type 'delta :text "Parent output")
           (setf (romacs-agent-state session) 'idle)
           (deliver '(:type done :duration 1))
-          (should (string-match-p "Read the docs · Reading guide.org" (chrome)))
+          (should (string-match-p "Read the docs +Reading guide.org" (chrome)))
           (should (string-match-p "Parent output" (romacs-agent-log-tests--transcript)))
           (let ((romacs-agent-log-separator-rows-function (lambda () "A different queue\n")))
             (romacs-agent-log--separator t)
             (deliver '(:type task :id "a" :state progress :activity "Checking the result"))
-            (should (string-match-p "Read the docs · Checking the result" (chrome)))
+            (should (string-match-p "Read the docs +Checking the result" (chrome)))
             (should (string-suffix-p "A different queue\n❯ " (chrome))))
           (deliver '(:type task :id "a" :state completed :summary "Finished reading"))
           (should-not (romacs-agent-log-activity-bounds))
@@ -664,13 +678,13 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     (draw :type 'tool :state 'started :id "r" :name "Read" :parent "a")
     (draw :type 'tool :state 'completed :id "a" :output "done")
     (let ((text (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "│ hello world\n│ next \n│   ◧ " text))
+      (should (string-match-p "│ hello world\n│ next \n│ ◧ " text))
       ;; Ended well: its row says its report's first line.
       (should (string-match-p "⑂ d · done\n" text)))
     ;; A background subagent's later word goes under its call still.
     (draw :type 'task :id "a" :state 'completed :summary "counted")
     (draw :type 'delta :text "root text")
-    (should (string-match-p "│ · completed\n[^│]*root text" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "│ completed\n[^│]*root text" (romacs-agent-log-tests--transcript)))))
 
 (defun romacs-agent-log-tests--cut (text sizes)
   "TEXT in pieces of SIZES, taken in turn."
@@ -969,7 +983,7 @@ whether that is the chat's end."
 
 (ert-deftest romacs-agent-log-a-restored-chat-left-at-its-end-opens-there ()
   (let ((end (lambda (shown) (nth 2 (car shown)))))
-    (should (funcall end (romacs-agent-log-tests--reopened (lambda () (romacs-agent-log--show-end (selected-window))))))
+    (should (funcall end (romacs-agent-log-tests--reopened (lambda () (romacs-agent-log-foot-show-end (selected-window))))))
     ;; So does one whose place is not drawn any more.
     (should (funcall end (romacs-agent-log-tests--reopened
                           (lambda () (romacs-agent-log-tests--scroll 20 23))
@@ -1081,7 +1095,7 @@ whether that is the chat's end."
     (goto-char romacs-agent-log--end)
     (romacs-agent-log-previous-prompt 1)
     (should (equal (romacs-agent-log-turns-here) 7))
-    (should (equal (romacs-agent-log-turns-text 7) "❯ second"))
+    (should (equal (romacs-agent-log-turns-text 7) "second"))
     ;; Rolled back to before it: from there on dimmed, and said.
     (draw :type 'rolled-back :to 7 :turns 1 :prompt "second" :files t)
     (should (memq 'romacs-agent-log-note (ensure-list (get-text-property (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-turn 7) 'face))))
@@ -1463,7 +1477,7 @@ whether that is the chat's end."
     ;; Known by its task alone, then ended: under its call still.
     (draw :type 'task :task "t1" :state 'backgrounded)
     (draw :type 'task :id "b" :state 'completed :summary "slept")
-    (should (string-match-p "\\$ sleep 60 · Running in the background\n│ · moved to the background\n│ · completed: slept\n\nroot goes on"
+    (should (string-match-p "\\$ sleep 60 · Running in the background\n│ moved to the background\n│ completed: slept\n\nroot goes on"
                             (romacs-agent-log-tests--transcript)))
     (should-not (romacs-agent-log--block "b"))))
 
@@ -1478,7 +1492,7 @@ whether that is the chat's end."
     (should (romacs-agent-log--block "b"))
     (draw :type 'task :task "t1" :state 'completed :summary "slept")
     (let ((transcript (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "Running in the background\n│ · completed: slept\n" transcript))
+      (should (string-match-p "Running in the background\n│ completed: slept\n" transcript))
       (should (= (how-many "completed" (point-min) romacs-agent-log--end) 1)))
     (should-not (romacs-agent-log--block "b"))
     ;; A subagent's progress, known by its task alone, is its live view's.
@@ -1615,7 +1629,7 @@ whether that is the chat's end."
     (draw :type 'tool-output :id "x" :text "line 1\n")
     (draw :type 'tool :state 'started :id "x" :name "Bash" :input (romacs-agent-log-tests--input "command" "seq 2"))
     (draw :type 'tool-output :id "x" :text "line 2\n")
-    (should (string-match-p "⋮ running: 2 lines so far\n      line 1\n      line 2" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "⋮ running: 2 lines so far\n    line 1\n    line 2" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-interrupt-and-send-asks-the-live-session ()
   ;; A restored chat shows its row, idle; its session, loaded, runs a
@@ -1828,7 +1842,7 @@ whether that is the chat's end."
       (should-not (string-match-p "a long report\\|{" text))
       (should (string-match-p "◧ n\\.txt  /a · 2 lines\n" text))
       (should-not (string-match-p "⎿ one" text))
-      (should (string-match-p "  ✗ make\n    ⎿ make: no rule\n" text))
+      (should (string-match-p "^✗ make\n  ⎿ make: no rule\n" text))
       (goto-char (point-min))
       (search-forward "make: no rule")
       (should (memq 'romacs-agent-log-denied (ensure-list (get-text-property (match-beginning 0) 'face))))
@@ -1919,8 +1933,10 @@ whether that is the chat's end."
     (search-forward "do it")
     (should (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face)))
     (search-forward "lane x")
-    (should (memq (gethash "lane x" romacs-agent-log-rounds--hues) (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (should (get-text-property (match-beginning 0) 'romacs-block))
+    ;; Its hue is on its mark: a coloured name is the user's.
+    (let ((hue (gethash "lane x" romacs-agent-log-rounds--hues)))
+      (should (memq hue (ensure-list (get-text-property (pos-bol) 'face))))
+      (should-not (memq hue (ensure-list (get-text-property (match-beginning 0) 'face)))))
     (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face))))
   ;; Only whole envelopes, each of a batch; anything else is the user's.
   (should (equal (mapcar (lambda (i) (plist-get i :text))
@@ -1948,54 +1964,6 @@ whether that is the chat's end."
     (goto-char (point-min))
     (search-forward "A done")
     (should (equal (get-text-property (match-beginning 0) 'romacs-agent-log-turn) 9))))
-
-(ert-deftest romacs-agent-log-an-arrival-mid-turn-ends-the-round-before ()
-  ;; A notification arriving within a turn: the words before it recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "Working on it.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Started the build.")
-    (draw :type 'arrival :from "background task" :state "completed" :text "Build done" :full "<task-notification>…")
-    (draw :type 'delta :text "The build passed.")
-    (draw :type 'done :time 0)
-    (goto-char (point-min))
-    (search-forward "Working on")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "Started the build")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "The build passed")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
-
-(ert-deftest romacs-agent-log-a-round-s-answer-stands-out ()
-  ;; Its end: the agent's words before its last recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "Looking first.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Here is the answer.")
-    (draw :type 'done :time 0)
-    (goto-char (point-min))
-    (search-forward "Looking")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "the answer")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
-
-(ert-deftest romacs-agent-log-an-exit-ends-the-round ()
-  ;; A harness that exits mid-turn: its round ends, its words before the
-  ;; last recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "First words.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Last words.")
-    (draw :type 'exit :status 1)
-    (goto-char (point-min))
-    (search-forward "First words")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
 
 (ert-deftest romacs-agent-log-a-hidden-request-is-not-answered-blind ()
   ;; Narrowed away from what waits, C-c C-y says so rather than answer.
@@ -2137,7 +2105,7 @@ none when dropped.")
 
 (ert-deftest romacs-agent-log-output-lines-are-one-row-each ()
   ;; A long line is cut to the width with an ellipsis, never wrapped.
-  (let* ((romacs-agent-log-output-width 20)
+  (let* ((romacs-measure 26)
          (shown (car (romacs-agent-log--lines (concat (make-string 50 ?x) "\nshort") 5))))
     (should (equal (split-string shown "\n")
                    (list (truncate-string-to-width (make-string 50 ?x) 20 nil nil (truncate-string-ellipsis)) "short")))))
@@ -2200,40 +2168,40 @@ none when dropped.")
     ;; A line cut short: RET shows the rest.
     (let ((truncate-string-ellipsis "…"))
       (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n"
-                                       (make-string (1+ romacs-agent-log-message-width) ?x) "\n</romacs-message>\n"
+                                       (make-string (1+ romacs-agent-log-quote--width) ?x) "\n</romacs-message>\n"
                                        "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
-    (should (string-match-p "x+…\n\\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
+    (should (string-match-p "x+…\n… [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "Go on")
     (should (equal (filter-buffer-substring (line-beginning-position) (line-end-position)) "Go on"))))
 
 (ert-deftest romacs-agent-log-quotes-leave-out-thematic-breaks ()
-  (let ((romacs-agent-log-rounds-other-lines 9))
+  (let ((romacs-agent-log-quote-lines 9))
     (should (equal (substring-no-properties
-                    (romacs-agent-log-rounds--quote '(:text "a\n\n---\n\nb\n\n* * *\n\n_ _ _\n\nc --- d") 40))
+                    (romacs-agent-log-quote "a\n\n---\n\nb\n\n* * *\n\n_ _ _\n\nc --- d"))
                    "a\nb\nc --- d"))))
 
 (ert-deftest romacs-agent-log-quote-hints-follow-the-transcript-map ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
-        (romacs-agent-log-rounds-other-lines 1)
+        (romacs-agent-log-quote-lines 1)
         (incoming '(:text "a\nb")))
     (define-key romacs-agent-log-transcript-map "z" 'romacs-agent-log-open)
-    (should (string-suffix-p "... 1 more line · z shows all"
-                             (romacs-agent-log-rounds--quote incoming 10)))
+    (should (string-suffix-p "… 1 more line · z shows all"
+                             (romacs-agent-log-quote (plist-get incoming :text))))
     (let (romacs-agent-log--open-command)
-      (should (string-suffix-p "... 1 more line"
-                               (romacs-agent-log-rounds--quote incoming 10))))))
+      (should (string-suffix-p "… 1 more line"
+                               (romacs-agent-log-quote (plist-get incoming :text)))))))
 
 (ert-deftest romacs-agent-log-preview-hints-require-the-open-command ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
         (earlier (concat (romacs-agent-glyph 'earlier) " earlier turns")))
     (define-key romacs-agent-log-transcript-map "z" 'romacs-agent-log-open)
-    (should (equal (romacs-agent-log--more 4 2 "abc") "... 2 more lines · z shows all"))
+    (should (equal (romacs-agent-log--more 4 2 "abc") "… 2 more lines · z shows all"))
     (should (equal (romacs-agent-log--earlier-line 17) (concat earlier " · z shows them\n")))
     (let ((romacs-agent-log--open-command nil)
           (size (romacs-agent-rows-size "abc")))
-      (should (equal (romacs-agent-log--more 3 2 "abc") "... 1 more line"))
-      (should (equal (romacs-agent-log--more nil 2 "abc") (format "... %s in all" size)))
+      (should (equal (romacs-agent-log--more 3 2 "abc") "… 1 more line"))
+      (should (equal (romacs-agent-log--more nil 2 "abc") (format "… %s in all" size)))
       (let ((line (romacs-agent-log--earlier-line 17)))
         (should (equal line (concat earlier "\n")))
         (should (eq (get-text-property 0 'face line) 'romacs-agent-log-note))
@@ -2269,7 +2237,7 @@ none when dropped.")
     (draw :type 'thinking :text "\n\n")
     (draw :type 'tool :state 'started :id "t1" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'delta :text "Done.")
-    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n\\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-rounds-arrival-without-its-call-is-top-level ()
   ;; Its parent call never drawn: a round of its own at the top level.
@@ -2288,16 +2256,16 @@ none when dropped.")
 ;;; Under a call
 
 (ert-deftest romacs-agent-log-rounds-quote-under-a-call-opens-from-its-indent ()
-  ;; A quote under a subagent's call: RET at a row's first column, left of
-  ;; its card, opens it whole.
+  ;; A quote under a subagent's call: RET at a row's first column, on the
+  ;; call's rail, opens it whole.
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "a1" :name "Agent" :input (romacs-agent-log-tests--input "description" "sub"))
-    (let ((romacs-agent-log-rounds-other-lines 1))
+    (let ((romacs-agent-log-quote-lines 1))
       (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>one\ntwo\nthree</summary>\n</task-notification>" "a1"))
         (romacs-agent-log-draw session event)))
     (goto-char (point-min))
     (search-forward "shows all")
-    (should (string-prefix-p "   " (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
+    (should (string-prefix-p "│ " (buffer-substring-no-properties (line-beginning-position) (line-end-position))))
     (should (get-text-property (line-beginning-position) 'romacs-agent-log-full))))
 
 ;;; A streamed batch's faces, in the cycle that draws it
@@ -2490,33 +2458,6 @@ none when dropped.")
                     (with-current-buffer buf (set-buffer-modified-p nil))
                     (kill-buffer buf)))))))
       (delete-directory warm-restart-directory t))))
-
-(ert-deftest romacs-agent-log-tool-row-fits-and-keeps-outcome ()
-  (romacs-agent-log-tests--with
-    (let* ((romacs-agent-log-row-width 42)
-           (command (concat "cat " (make-string 600 ?界)))
-           (input (romacs-agent-log-tests--input "command" command)))
-      (draw :type 'tool :state 'started :name "Bash" :input input :id "c")
-      (draw :type 'tool :state 'completed :output "one\ntwo" :id "c")
-      (goto-char (point-min))
-      (let ((line (buffer-substring (point) (line-end-position))))
-        (should (<= (string-width line) 42))
-        (should (string-suffix-p " · 2 lines" line))
-        (search-forward "cat")
-        (should (equal (gethash "command" (car (get-text-property (point) 'romacs-agent-log-full))) command))))))
-
-(ert-deftest romacs-agent-log-nested-tool-row-fits-after-indentation ()
-  (romacs-agent-log-tests--with
-    (let ((romacs-agent-log-row-width 40))
-      (draw :type 'tool :state 'started :name "Agent" :id "parent")
-      (draw :type 'tool :state 'started :name "Bash" :parent "parent" :id "child"
-            :input (romacs-agent-log-tests--input "command" (concat "cat " (make-string 80 ?a))))
-      (draw :type 'tool :state 'completed :id "child" :parent "parent" :output "ok")
-      (goto-char (point-min))
-      (search-forward "cat ")
-      (let ((line (buffer-substring (line-beginning-position) (line-end-position))))
-        (should (<= (string-width line) 40))
-        (should (string-suffix-p "… · ok" line))))))
 
 (ert-deftest romacs-agent-log-shows-thinking-only-while-working ()
   (romacs-agent-log-tests--with

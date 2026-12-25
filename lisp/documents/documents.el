@@ -56,7 +56,9 @@
 ;;;###autoload
 (defcustom documents-extensions
   '("pdf" "xps" "oxps" "epub" "fb2" "mobi" "cbz")
-  "The extensions of files Romacs views as documents."
+  "The extensions of files Romacs views as documents.
+Set it directly in the init file, not once the library loads: every
+visited file is checked against it before that."
   :type '(repeat string))
 
 ;;;###autoload
@@ -102,10 +104,14 @@
 
 ;;;; Pure parts
 
-(defun documents-viewable-p (file)
-  "Whether FILE is a local document Romacs views."
-  (and (member (downcase (or (file-name-extension file) "")) documents-extensions)
-       (not (file-remote-p file)) (file-regular-p file) (file-readable-p file)))
+;; Startup defines this and `documents-visit' whole: every file visited asks
+;; them, and only a document is to load the rest.
+;;;###autoload
+(progn
+  (defun documents-viewable-p (file)
+    "Whether FILE is a local document Romacs views."
+    (and (member (downcase (or (file-name-extension file) "")) documents-extensions)
+         (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))))
 
 (defun documents-parse-pages (text pages)
   "The (FIRST . LAST) TEXT, \"N\" or \"N-M\", names of PAGES pages."
@@ -746,18 +752,19 @@ A document no longer at FILE opens where it was opened since
 (put 'documents-mode 'mode-class 'special)
 
 ;;;###autoload
-(defun documents-visit (file)
-  "A new buffer that views the document FILE, or nil if Romacs does not view it."
-  (let ((file (expand-file-name file)))
-    (when (documents-viewable-p file)
-      (with-current-buffer (create-file-buffer file)
-        (setq buffer-file-name file
-              buffer-file-truename (abbreviate-file-name (file-truename file))
-              default-directory (file-name-directory file))
-        (set-visited-file-modtime)
-        (documents-mode)
-        (run-hooks 'find-file-hook)
-        (current-buffer)))))
+(progn
+  (defun documents-visit (file)
+    "A new buffer that views the document FILE, or nil if Romacs does not view it."
+    (let ((file (expand-file-name file)))
+      (when (documents-viewable-p file)
+        (with-current-buffer (create-file-buffer file)
+          (setq buffer-file-name file
+                buffer-file-truename (abbreviate-file-name (file-truename file))
+                default-directory (file-name-directory file))
+          (set-visited-file-modtime)
+          (documents-mode)
+          (run-hooks 'find-file-hook)
+          (current-buffer))))))
 
 ;;;###autoload
 (defun documents-unviewable-mode ()

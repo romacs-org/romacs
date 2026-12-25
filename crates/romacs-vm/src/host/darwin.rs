@@ -47,7 +47,6 @@ pub(super) struct ThreadCpuClock(libc::mach_port_t);
 impl ThreadCpuClock {
     /// The calling thread's clock: a send right of the caller's own on its
     /// port (`mach_thread_self`).
-    #[expect(clippy::unnecessary_wraps, reason = "Linux's twin asks the C library for the clock id, which can fail")]
     pub(super) fn of_this_thread() -> io::Result<Self> {
         // UNSAFE(no crate in Cargo.lock wraps Mach ports)
         // SAFETY: mach_thread_self takes nothing; the right it returns is

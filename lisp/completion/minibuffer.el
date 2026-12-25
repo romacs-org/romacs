@@ -5633,11 +5633,11 @@ and `blink-matching-paren' more user-friendly."
     (minibuffer--regexp-propertize)))
 
 (defvar minibuffer--regexp-prompt-regexp
-  "\\(?:Posix search\\|RE search\\|Search for regexp\\|Query replace regexp\\)"
+  "\\(?:RE search\\|Search for regexp\\|Query replace regexp\\)"
   "Regular expression compiled from `minibuffer-regexp-prompts'.")
 
 (defcustom minibuffer-regexp-prompts
-  '("Posix search" "RE search" "Search for regexp" "Query replace regexp")
+  '("RE search" "Search for regexp" "Query replace regexp")
   "List of regular expressions that trigger `minibuffer-regexp-mode' features.
 The features of `minibuffer-regexp-mode' will be activated in a minibuffer
 interaction if and only if a prompt matching some regexp in this list

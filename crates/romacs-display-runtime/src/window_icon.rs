@@ -154,10 +154,6 @@ impl WindowIconService {
         let _ = display;
     }
 
-    #[cfg_attr(
-        not(target_os = "linux"),
-        expect(clippy::unused_self, reason = "Linux tears down its Wayland toplevel icon service")
-    )]
     pub(crate) fn shutdown(&mut self) {
         #[cfg(target_os = "linux")]
         self.wayland.shutdown();

@@ -8,7 +8,7 @@
 //! Modes:
 //!
 //! - `probe`: one case per stdin line, fields tab-separated and hex-encoded
-//!   (`pattern subject start case-fold posix`), the subject UTF-8 (multibyte).
+//!   (`pattern subject start case-fold`), the subject UTF-8 (multibyte).
 //!   Prints one line per case: `nil`, `overflow`, `invalid`, or the match data in
 //!   CHARACTER positions, trailing unset groups dropped (GNU `(match-data t)`
 //!   on a string).
@@ -88,8 +88,7 @@ fn probe() {
         let subject = unhex(fields[1]);
         let start: usize = fields[2].parse().expect("start");
         let fold = fields[3] == "1";
-        let posix = fields[4] == "1";
-        let reply = match regex_compile_lisp(&EmacsStr::multibyte(&pattern), posix, fold) {
+        let reply = match regex_compile_lisp(&EmacsStr::multibyte(&pattern), fold) {
             Err(_) => "invalid".to_owned(),
             Ok(compiled) => match search(&compiled, &subject, byte_index(&subject, start)) {
                 Err(_) => "overflow".to_owned(),
@@ -111,7 +110,7 @@ fn bench(args: &[String]) {
     let text = std::fs::read(&args[1]).expect("FILE");
     let iters: usize = args[2].parse().expect("ITERS");
     let all = args[3] == "1";
-    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+    let compiled = regex_compile(pattern, false).expect("pattern compiles");
     let mut checksum: u64 = 0;
     let mut matches: u64 = 0;
     for _ in 0..iters {

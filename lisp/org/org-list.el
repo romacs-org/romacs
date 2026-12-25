@@ -1388,6 +1388,13 @@ This function modifies STRUCT."
 	 ((and (= p item) (not beforep) split-line-p)
 	  (setcar e (+ p item-size))
 	  (setcar (nthcdr 6 e) (+ end size-offset)))
+	 ;; Sub-items above the split point move down with the text
+	 ;; around them.  What was cut lies below them.  One ending
+	 ;; past the split is now last in the item and ends with it.
+	 ((< p pos)
+	  (setcar e (+ p item-size))
+	  (setcar (nthcdr 6 e)
+		  (if (> end pos) (+ item-end size-offset) (+ end item-size))))
 	 ;; Items starting after modified item fall into two
 	 ;; categories.
 	 ;;
@@ -1399,7 +1406,8 @@ This function modifies STRUCT."
 	 ;;
 	 ;; Otherwise, the item was simply shifted by SIZE-OFFSET.
 	 ((and split-line-p (not beforep) (>= p pos) (<= p item-end-no-blank))
-	  (let ((offset (- pos item ind (length bullet) (length after-bullet))))
+	  (let ((offset (- pos item ind-size (length bullet)
+			   (if box (1+ (length box)) 0) (length after-bullet))))
 	    (setcar e (- p offset))
 	    (setcar (nthcdr 6 e) (- end offset))))
 	 (t

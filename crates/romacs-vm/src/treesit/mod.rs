@@ -6,6 +6,8 @@
 //! line/column caches of tracking buffers. Byte positions are GNU's
 //! 1-based ones; `TextBody` offsets are 0-based.
 pub(crate) mod ahead;
+pub(crate) mod bound;
+mod early;
 mod input;
 pub(crate) mod native;
 pub(crate) mod owner;
@@ -13,16 +15,19 @@ pub(crate) mod query_memo;
 pub(crate) mod view;
 mod query;
 #[cfg(test)]
+mod bound_tests;
+#[cfg(test)]
 mod linecol_tests;
+mod memory;
 
-use crate::text::{FrozenText, TextBody};
+use crate::text::TextBody;
 use crate::Value;
+pub(crate) use early::{Early, EarlySlot, early_idle, note_early_landed, take_early_landed};
 pub(crate) use input::{Chunks, Reader, byte_position, relative, visible_bytes, zero_based};
 use native::{InputEdit, Point, Tree};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::OnceLock;
 
 /// A grammar linked into the executable (ledger/divergences VM2-TREESIT-BUNDLED):
 /// GNU's language symbol name, its `tree_sitter_LANG` function, and the
@@ -64,6 +69,9 @@ pub(crate) const EMPTY_LINECOL: Linecol = Linecol { line: 0, col: 0, bytepos: 0 
 pub(crate) struct Core {
     pub tree: Option<Tree>,
     pub need_reparse: bool,
+    /// The text as it stands has no tree of this region (as `visible`):
+    /// nothing parses that again until it or the parser's ranges change.
+    pub refused: Option<((i64, i64), bound::Refused)>,
     /// `visible_beg/end`: the text the tree sees, 1-based bytes.
     pub visible: (i64, i64),
     /// `visi_beg/end_linecol`; None unless the parser tracks linecols.
@@ -100,6 +108,10 @@ pub(crate) struct Registry {
     /// Whether a view tree fontified some of the text (`view`), whose
     /// marks go when the whole tree lands.
     pub viewed: bool,
+    /// The rows (0-based bytes) of the text as it stands whose view parse
+    /// was given up: no frame tries them again.
+    // CELL(Plain)
+    pub viewless: RefCell<Vec<(usize, usize)>>,
 }
 /// A copy of a text (a snapshot or a cloned buffer) has no parsers.
 impl Clone for Registry {
@@ -124,120 +136,6 @@ impl romacs_snapshot::Schema for Registry {
     }
 }
 
-/// The most first parses running at once, whatever a session visits.
-const EARLY_LIMIT: usize = 4;
-static EARLY_RUNNING: AtomicUsize = AtomicUsize::new(0);
-/// Whether a first parse ended since `take_early_landed`.
-static EARLY_LANDED: AtomicBool = AtomicBool::new(false);
-/// Whether a first parse ended since the last call.
-pub(crate) fn take_early_landed() -> bool {
-    EARLY_LANDED.swap(false, Ordering::Relaxed)
-}
-/// A first parse is over: a window left plain for it can have its faces.
-pub(crate) fn note_early_landed() {
-    EARLY_LANDED.store(true, Ordering::Relaxed);
-}
-/// One running first parse, counted until its thread ends.
-pub(crate) struct EarlySlot;
-impl EarlySlot {
-    /// A slot, unless too many are running.
-    pub(crate) fn take() -> Option<Self> {
-        EARLY_RUNNING.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < EARLY_LIMIT).then_some(n + 1)).ok().map(|_| EarlySlot)
-    }
-}
-/// Whether no thread holds a frozen text, which shares its rope's reference
-/// counts with the live one.
-pub(crate) fn early_idle() -> bool {
-    EARLY_RUNNING.load(Ordering::Relaxed) == 0
-}
-impl Drop for EarlySlot {
-    fn drop(&mut self) {
-        EARLY_RUNNING.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// The most edits a tree from an early parse catches up with: more, and a
-/// parse from nothing is as good.
-const EARLY_CHANGES_LIMIT: usize = 1024;
-
-/// A first parse on a thread of its own, overlapping what a visit does
-/// before a parser asks for the tree (`set-auto-mode`, the mode's body),
-/// and whatever a person types while it runs: it reads a frozen copy of the
-/// text, and the changes made since are kept to edit its tree with. Dropped,
-/// the thread ends alone.
-pub(crate) struct Early {
-    pub language: native::Language,
-    pub visible: (i64, i64),
-    /// The text's changes since the copy; None past `EARLY_CHANGES_LIMIT`.
-    // CELL(Plain)
-    changes: RefCell<Option<Vec<Change>>>,
-    result: ahead::Receipt<native::Loose>,
-}
-impl Early {
-    /// The parse of TEXT's VISIBLE region (1-based bytes) in SLOT, calling
-    /// WAKE when it ends.
-    pub(crate) fn start(slot: EarlySlot, language: native::Language, text: FrozenText, visible: (i64, i64),
-                        wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>) -> Option<Self> {
-        let (sender, receiver) = mpsc::channel();
-        let grammar = language.clone();
-        // HOST(pure): starts a thread of this process, no outside resource (rule 5)
-        std::thread::Builder::new().name("treesit-parse".into()).spawn(move || {
-            let text = text;
-            let mut parser = native::Parser::new();
-            parser.set_language(&grammar);
-            let tree = parser.parse(None, &Reader::new(Some(&text), visible));
-            // The slot outlives the text, and is free before the wake, so
-            // the frame it wakes finds it for a parse waiting on one.
-            drop(text);
-            drop(slot);
-            let _ = sender.send(tree.map(Tree::loose));
-            note_early_landed();
-            if let Some(wake) = wake { wake(); }
-        }).ok()?;
-        Some(Self { language, visible, changes: RefCell::new(Some(Vec::new())), result: ahead::Receipt::Waiting { receiver } })
-    }
-    /// Whether the thread has sent its result.
-    pub(crate) fn ready(&mut self) -> bool {
-        // HOST(pure): waits on a thread of this process, no outside peer (rule 5)
-        self.wait(std::time::Duration::ZERO)
-    }
-    /// Whether the thread has sent its result (or ended without one),
-    /// waiting at most SLICE for it.
-    pub(crate) fn wait(&mut self, slice: std::time::Duration) -> bool {
-        // HOST(pure): receives only from the in-process parser thread (rule 5)
-        self.result.wait(slice)
-    }
-    /// Whether a parser of LANGUAGE that sees LENGTH bytes whole can use
-    /// this parse's tree (`ts_early_tree`), and the thread is still on it.
-    pub(crate) fn pending_for(&mut self, language: Option<&native::Language>, sees_all: bool) -> bool {
-        sees_all && language == Some(&self.language) && self.pending()
-    }
-    /// Whether a parser asking now would wait for a tree it can use.
-    pub(crate) fn pending(&mut self) -> bool {
-        self.changes.borrow().is_some() && !self.ready()
-    }
-    fn record(&self, change: Change) {
-        let mut changes = self.changes.borrow_mut();
-        if let Some(list) = changes.as_mut() {
-            list.push(change);
-            if list.len() > EARLY_CHANGES_LIMIT {
-                *changes = None;
-            }
-        }
-    }
-    /// The tree, waiting for the thread, as `Core::record` left it after the
-    /// text's changes since the copy, with the region those left and whether
-    /// there were any.
-    pub(crate) fn finish(self, text: &TextBody) -> Option<Finished> {
-        let changes = self.changes.into_inner()?;
-        let tree = match self.result {
-            ahead::Receipt::Ready(tree) => tree,
-            ahead::Receipt::Waiting { receiver } => receiver.recv().ok()?,
-        }?;
-        Core::replay(self.visible, tree.tree(), &changes, text)
-    }
-}
-
 impl Registry {
     pub(crate) fn is_empty(&self) -> bool {
         self.parsers.is_empty() && self.early.is_none()
@@ -252,11 +150,12 @@ impl Registry {
     pub(crate) fn reparse_due(&self, shared: bool) -> bool {
         self.parsers.iter().any(|(_, core)| {
             let mut core = core.borrow_mut();
-            core.need_reparse && core.can_parse_ahead(shared) && !core.ahead.as_mut().is_some_and(ahead::Ahead::current)
+            core.due() && core.can_parse_ahead(shared) && !core.ahead.as_mut().is_some_and(ahead::Ahead::current)
         })
     }
     /// `treesit_record_change_1` for every parser of TEXT, edited already.
     pub(crate) fn record(&self, change: Change, text: &TextBody) {
+        self.viewless.borrow_mut().clear();
         for (_, core) in &self.parsers {
             core.borrow_mut().record(change, text);
         }
@@ -283,7 +182,20 @@ impl Core {
     }
 
     pub(crate) fn new(visible: (i64, i64), linecols: Option<(Linecol, Linecol)>) -> Self {
-        Self { tree: None, need_reparse: true, visible, linecols, ahead: None, waiting_slot: false }
+        Self { tree: None, need_reparse: true, refused: None, visible, linecols, ahead: None, waiting_slot: false }
+    }
+    /// Whether a parse is due and may have a tree.
+    pub(crate) fn due(&self) -> bool {
+        self.need_reparse && self.refused.is_none_or(|(region, _)| region != self.visible)
+    }
+    /// The refusal of REGION of the text as it stands, one its thread
+    /// landed included.
+    pub(crate) fn refusal(&mut self, region: (i64, i64)) -> Option<bound::Refused> {
+        if let Some(refused) = self.ahead.as_mut().and_then(ahead::Ahead::refused) {
+            self.ahead = None;
+            self.refused = Some(refused);
+        }
+        self.refused.filter(|(of, _)| *of == region).map(|(_, refused)| refused)
     }
     /// Catch up a worker's tree with the edits since it took its snapshot.
     fn replay(visible: (i64, i64), tree: Tree, changes: &[Change], text: &TextBody) -> Option<Finished> {
@@ -297,6 +209,7 @@ impl Core {
     /// `treesit_record_change_1` for this parser: the change clipped to the
     /// visible region, the region moved, and the tree edited.
     fn record(&mut self, c: Change, text: &TextBody) {
+        self.refused = None;
         if self.ahead.as_mut().is_some_and(|ahead| !ahead.record(c)) {
             self.ahead = None;
         }
@@ -759,21 +672,5 @@ pub(crate) fn describe(vm: &crate::Vm, object: &Object) -> String {
             let kind = if n.node.is_named() { kind } else { format!("\"{kind}\"") };
             format!("#<treesit-node {kind} in {}-{}>", pos(n.node.start()), pos(n.node.end()))
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{EARLY_LIMIT, EarlySlot, early_idle};
-
-    #[test]
-    fn early_slots_stop_at_the_limit_and_all_come_back() {
-        let slots: Vec<_> = std::iter::from_fn(EarlySlot::take).collect();
-        assert_eq!(slots.len(), EARLY_LIMIT);
-        assert!(EarlySlot::take().is_none() && EarlySlot::take().is_none());
-        drop(slots);
-        assert!(early_idle());
-        assert!(EarlySlot::take().is_some());
-        assert!(early_idle());
     }
 }

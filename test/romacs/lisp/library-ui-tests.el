@@ -119,10 +119,12 @@ Idle timers run in no batch session by themselves."
            do (execute-kbd-macro (kbd "TAB"))
            finally (library-ui-tests--settle)))
 
-(defun library-ui-tests--about ()
-  "What Home says of the manual selected."
-  (mapconcat (lambda (o) (or (overlay-get o 'after-string) ""))
-             (overlays-in (point-min) (point-max))))
+(defun library-ui-tests--boxes ()
+  "The windows that Home's selection is drawn in, one for each time it is."
+  (cl-loop for overlay in (overlays-in (point-min) (1+ (point-max)))
+           for box = (overlay-get overlay 'romacs-block)
+           unless (or (null box) (eq (car-safe (plist-get (cdr-safe box) :id)) 'library-row))
+           collect (overlay-get overlay 'window)))
 
 ;;;; What a command acts on
 
@@ -238,8 +240,7 @@ Idle timers run in no batch session by themselves."
     (dolist (library--scan '(nil t))
       (library-ui)
       (library-ui-tests--stop "Media")
-      (should (equal (library-ui-home-stop) '(manual . "Media")))
-      (should (string-search "Media: " (library-ui-tests--about))))
+      (should (equal (library-ui-home-stop) '(manual . "Media"))))
     (library-ui-tests--keys "RET")
     (should-not (derived-mode-p 'library-ui-mode))
     (library-ui)
@@ -536,19 +537,25 @@ Idle timers run in no batch session by themselves."
       (setq facts (list :types '((book . 2)) :tags (reverse (plist-get facts :tags))))
       (should (equal (library-ui-home--example facts) "type:book tag:tides …")))))
 
-(ert-deftest library-ui-home-tells-what-a-manual-is-about ()
-  "On a line there is for it, but in a window with no room for one."
-  (let ((facts (list :total 1 :tag-count 0 :types '((book . 1)) :manuals '(("Media" . "Sound and film")))))
-    (cl-flet ((kept (height) (let ((text (library-ui-home-text facts 80 height)))
-                               (and (text-property-any 0 (length text) 'library-ui-about t text) t))))
-      (should (kept 40))
-      (should-not (kept 5))))
-  (library-ui-tests--with (library-ui-tests--books 1)
-    (let ((text (buffer-string)))
-      (library-ui-tests--stop "Media")
-      (library-ui--sync)
-      (should (string-search "Media: " (library-ui-tests--about)))
-      (should (equal text (buffer-string))))))
+(ert-deftest library-ui-home-leaves-nothing-behind ()
+  "Its selection is drawn once a window, whatever they went through, and not
+over the results that come after it."
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (let ((one (selected-window)) (two (split-window-right)))
+      (dotimes (_ 3)
+        (library-ui-tests--stop "Media")
+        ;; As a click on the search line, or a buffer shown there, leaves it.
+        (set-window-point two (point-min))
+        (library-ui--sync)
+        (should (equal (library-ui-tests--boxes) (list one)))
+        (other-window 1)
+        (library-ui-tests--stop "Mail")
+        (should (seq-set-equal-p (library-ui-tests--boxes) (list one two)))
+        (should (length= (library-ui-tests--boxes) 2))
+        (other-window 1))
+      (library-ui-tests--keys "/ type:book RET")
+      (should (library-ui--results-p))
+      (should-not (library-ui-tests--boxes)))))
 
 (ert-deftest library-ui-a-scrolled-window-says-what-is-searched ()
   "In the header, once the search has scrolled off that window and no sooner."
@@ -749,6 +756,43 @@ esac
               (library-ui-tests--await "SEE ALSO")
               (should (looking-back "SEE" (pos-bol))))))
       (delete-directory bin t))))
+
+;;;; Episodes
+
+(ert-deftest library-ui-episodes-are-played-and-done-one-by-one ()
+  "The list starts at the one left, and tells what is done of each season."
+  (let ((parts '("S01E01.One.mkv" "S01E02.Two.mkv" "S02E01.Three.mkv")) (asked nil))
+    (library-ui-tests--with '(("/demo/show/" "Show" :type series))
+      (let ((id (library-ui-tests--id "/demo/show/")))
+        (library--write-place `((filename . ,(concat library-scan-mark "S01E02.Two.mkv")) (time . 30) (duration . 100) (part . 1) (parts-count . 3)) 1.0 id)
+        (cl-letf (((symbol-function 'library-parts-read) (lambda (_ then) (funcall then parts nil)))
+                  ((symbol-function 'library-open) (lambda (&rest what) (setq asked what))))
+          (library-ui "type:series")
+          (library-ui-tests--keys "e")
+          (should (string-match-p "Two" (thing-at-point 'line)))
+          (library-ui-tests--keys "RET")
+          (should (equal asked (list id "filename=.%2FS01E02.Two.mkv&time=30.0")))
+          (library-ui-tests--keys "D")
+          (should (string-match-p "Season 1 +2 of 2 done" (buffer-string)))
+          (should (string-match-p "Two" (thing-at-point 'line)))
+          ;; Over the heading of the next season, and one done begins again.
+          (library-ui-tests--keys "n" "d" "RET")
+          (should (equal asked (list id "filename=.%2FS02E01.Three.mkv&time=0")))
+          (should (string-match-p "Season 2 +1 of 1 done" (buffer-string)))
+          (library-ui-tests--keys "d")
+          (should (string-match-p "Season 2 +0 of 1 done" (buffer-string)))
+          ;; Played on meanwhile, it is at the part that is now left.
+          (library-ui-tests--keys "p")
+          (let ((player (generate-new-buffer "player")))
+            (switch-to-buffer player)
+            (romacs--run-window-change-functions)
+            (library--write-place `((filename . ,(concat library-scan-mark "S02E01.Three.mkv")) (time . 9) (duration . 100) (part . 2) (parts-count . 3)) 2.0 id)
+            (kill-buffer player))
+          (romacs--run-window-change-functions)
+          (set-buffer (window-buffer))
+          (should (string-match-p "Three +0:09 of 1:40" (thing-at-point 'line)))
+          (library-ui-tests--keys "q")
+          (should (derived-mode-p 'library-ui-mode)))))))
 
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

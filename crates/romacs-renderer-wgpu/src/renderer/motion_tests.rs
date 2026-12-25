@@ -2,7 +2,7 @@ use super::*;
 use romacs_display_protocol::text_animation::{MarkStyle, SWEEP};
 
 fn overlay(kind: TextAnimationKind, moved: f64, still: bool) -> MotionOverlay {
-    MotionOverlay { kind, rect: Rect::new(10.0, 20.0, 40.0, 16.0), clip: None, row_height: 16.0, moved, still }
+    MotionOverlay { kind, rect: Rect::new(10.0, 20.0, 40.0, 16.0), clip: None, strike: 8.0, moved, still }
 }
 
 const C: [u8; 3] = [200, 100, 50];
@@ -61,7 +61,11 @@ fn a_sweep_lights_its_rule_then_settles_to_the_rule_alone() {
     assert_eq!(settled.rects.len(), 1);
     assert_eq!(settled.rects, still.rects);
     let (rule, _) = settled.rects[0];
-    assert_eq!(rule, Rect::new(10.0, 28.0, 40.0, 1.0), "a hairline on the first row's middle");
+    assert_eq!(rule, Rect::new(10.0, 28.0, 40.0, 1.0), "a hairline where the first row's text is struck through");
+    // Beside a line struck through text whose row starts between two pixels.
+    let kind = TextAnimationKind::RuleSweep { epoch: 1, colour: C, accent: A, looping: false };
+    let between = MotionOverlay { rect: Rect::new(10.0, 19.6, 40.0, 16.0), strike: 8.7, ..overlay(kind, 0.0, true) };
+    assert_eq!(overlay_paint(&between, (0.0, 0.0), 1.0).rects[0].0.y.to_bits(), 28.0f32.to_bits());
     assert!(moving.rects.iter().all(|(r, _)| r.x >= 10.0 && r.right() <= 50.0));
 }
 

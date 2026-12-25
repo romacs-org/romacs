@@ -284,23 +284,35 @@ text has changed from since it was last coloured."
 ;;; Fontifying and structure
 
 (defun romacs-markdown--hide-fence-line (end)
-  "Hide all of the line END ends where nothing on it but blanks shows."
+  "Hide all of the line END ends where nothing on it but blanks shows, and
+answer whether it was."
   (save-excursion
     (goto-char (1- end))
     (forward-line 0)
     (when (and (looking-at "[ \t]*[`~]\\{3,\\}[ \t]*\n")
                (eq (get-text-property (progn (skip-chars-forward " \t") (point)) 'invisible) 'romacs-markdown-markup))
-      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup))))
+      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup)
+      t)))
 
 ;; One box a block: its fences and code are one stretch of it.
 (defun romacs-markdown--box (beg end left &optional hide marked)
   "Draw BEG..END, a shown code block's whole lines, on one box, its
 text LEFT columns in, MARKED or not.  With HIDE, its marks being
-hidden, a fence that says nothing takes no line."
+hidden, a fence that says nothing takes no line, nor does the last."
+  (romacs-ui-box-shown-code beg end left marked)
   (when hide
-    (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
-    (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
-  (romacs-ui-box-shown-code beg end left marked))
+    (let ((top (save-excursion (goto-char beg) (min end (1+ (pos-eol))))))
+      (unless (or (romacs-markdown--hide-fence-line top) marked)
+        (romacs-markdown--label-code beg top left))
+      (when (and (< top end) (eq (char-before end) ?\n)) (romacs-markdown--hide-fence-line end)))))
+
+(defun romacs-markdown--label-code (beg end left)
+  "Say the language of the code whose opening fence is BEG..END, a line, at
+the right end of its row, clear of the code.  Its marks are LEFT columns in."
+  (let ((name (string-trim (buffer-substring-no-properties beg end) "[ \t`~]*" "[ \t\n]*")))
+    ;; The line break keeps the code's own prefix: what streams in takes it.
+    (put-text-property beg (max beg (1- end)) 'line-prefix
+                       `(space :align-to (- right ,(+ 2 left (string-width name)))))))
 
 (defconst romacs-markdown--quote-bar (propertize "▎" 'face 'romacs-markdown-markup)
   "What a quote's `>' is drawn as where marks are hidden.")
@@ -317,6 +329,54 @@ hidden, a fence that says nothing takes no line."
                          (skip-chars-forward " \t" end)
                          (< (point) end)))
         (forward-char)))))
+
+(defconst romacs-markdown--indented
+  (rx bol (* (any " \t")) (or (seq (group (or (any "-+*") (seq (+ digit) (any ".)")))) (+ (any " \t")))
+                               (group (+ ">" (* (any " \t"))))
+                               (+ (any " \t"))))
+  "What a line starts with before its own text, a list's mark and a quote's
+marks a group of it each.")
+
+(defun romacs-markdown--hang (beg end prefix)
+  "Have what wraps in BEG..END start with PREFIX, a string or nil, writing
+only where it does not: a line that grew is drawn on from there."
+  (let* ((had (get-text-property beg 'wrap-prefix))
+         (prefix (if (equal had prefix) had prefix)))
+    (when-let* (((< beg end)) (from (text-property-not-all beg end 'wrap-prefix prefix)))
+      (if prefix
+          (put-text-property from end 'wrap-prefix prefix)
+        (remove-text-properties from end '(wrap-prefix nil))))))
+
+(defun romacs-markdown--hang-lines (beg end &optional plain)
+  "Have what wraps of each line from BEG's to END start under the line's
+own text, past its indentation and its list mark, a quote's behind its bars.
+PLAIN text was not read as Markdown: what looks like a mark is one."
+  (save-excursion
+    (goto-char beg)
+    (forward-line 0)
+    (let ((at (point)))
+      (while (re-search-forward romacs-markdown--indented end t)
+        (when-let* ((face (cond (plain (not (match-beginning 2)))
+                                ((match-beginning 1) (alist-get 'list-marker romacs-markdown-faces))
+                                ((match-beginning 2) 'romacs-markdown-quote)
+                                (t t)))
+                    ((or (eq face t)
+                         (memq face (ensure-list (get-text-property (or (match-beginning 1) (match-beginning 2)) 'face))))))
+          (romacs-markdown--hang at (match-beginning 0) nil)
+          (setq at (min end (pos-eol)))
+          (romacs-markdown--hang (match-beginning 0) at
+                                 (if (match-beginning 2)
+                                     (string-replace ">" romacs-markdown--quote-bar (match-string-no-properties 0))
+                                   (make-string (current-column) ?\s)))))
+      (romacs-markdown--hang at end nil))))
+
+(defun romacs-markdown-hang-items (text)
+  "TEXT, shown as it was written, what wraps of its items under their words."
+  (if (not (string-match-p romacs-markdown--indented text)) text
+    (with-temp-buffer
+      (insert text)
+      (romacs-markdown--hang-lines (point-min) (point-max) t)
+      (buffer-string))))
 
 (defun romacs-markdown--unbar (beg end)
   "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."
@@ -351,12 +411,12 @@ With FROM, a position or a marker, the text before FROM has not changed
 since the last call on this region: the blocks from the one before FROM's
 are refaced, the others are left as they are.  Code blocks are coloured
 as their language.  With HIDE, labelled link syntax is marked with
-`romacs-markdown-link' invisibility, a quote's marks are drawn as bars,
-and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
-changed face leaves to hide or show; HIDE a position or a marker stands for
-FROM in that alone.  Return the position the faces were
-rewritten from: the start of a top-level block, from which the region
-may be read again as a document of its own."
+`romacs-markdown-link' invisibility, a quote's marks are drawn as bars, and
+in what FROM or a changed face leaves to do `romacs-markdown-hide-markup'
+hides inline marks, and what wraps of a list's item starts under its text;
+HIDE a position or a marker stands for FROM in that alone.  Return the
+position the faces were rewritten from: the start of a top-level block,
+from which the region may be read again as a document of its own."
   (with-silent-modifications
     (pcase-let* ((from (if (markerp from) (marker-position from) from))
                  (`(,start ,changed . ,codes)
@@ -365,8 +425,10 @@ may be read again as a document of its own."
       ;; What hides a character is its face and itself: those before are as
       ;; they were.  A language's colours are no marks.
       (when hide
-        (let ((same (if (eq hide t) from hide)))
-          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end))
+        (let* ((same (if (eq hide t) from hide))
+               (fresh (if same (max start (min same (or changed same))) start)))
+          (romacs-markdown-hide-markup fresh end)
+          (romacs-markdown--hang-lines fresh end))
         (romacs-markdown--unbar start end)
         (romacs-markdown--bar-quotes start end))
       (romacs-ui-unbox-code start end t)
@@ -602,7 +664,7 @@ aliases and autoloads, else `fundamental-mode'."
 
 (defun romacs-markdown-table-grid (source width &optional labels links)
   "SOURCE, a pipe table, drawn at most WIDTH columns wide, faced.
-Return (GRID NATURAL-WIDTH PIECES STARTS RULES), nil when SOURCE has no table.
+Return (GRID NATURAL-WIDTH PIECES RULES), nil when SOURCE has no table.
 Columns share the width by what they hold and cells wrap at spaces; a
 table too wide for its narrowest columns is drawn as panels of columns,
 each with its header.  Labelled links render descriptively while
@@ -611,13 +673,12 @@ reference labels defined outside SOURCE.  LINKS, SOURCE's as
 `romacs-markdown-links-in-string' returns them, are tagged with
 `romacs-markdown-link-target' where GRID shows them.  PIECES says where
 SOURCE's text is in GRID: a vector of each stretch's offset in GRID, its
-offset in SOURCE and its length.  STARTS lists the column each of its
-columns but the first starts at, nil where panels each have their own.
-RULES lists the lines of GRID a row but the last ends with, as (BEG . END)."
-  (pcase-let ((`(,grid ,natural ,pieces ,rules ,starts)
+offset in SOURCE and its length.  RULES lists the lines of GRID a row but
+the last ends with, as (BEG . END)."
+  (pcase-let ((`(,grid ,natural ,pieces ,rules)
                (romacs-markdown--table-grid source width romacs-markdown-faces
                                             (not romacs-markdown-link-descriptive) labels links)))
-    (and grid (list grid natural pieces starts rules))))
+    (and grid (list grid natural pieces rules))))
 
 (provide 'romacs-markdown)
 ;;; romacs-markdown.el ends here

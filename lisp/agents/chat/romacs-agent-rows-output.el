@@ -144,12 +144,13 @@ state and its title, name or id, else how many fields it has."
       (romacs-counted (hash-table-count record) "field"))))
 
 (defun romacs-agent-rows--text-said (output)
-  "What OUTPUT, a text, came to: its one line's first clause, without the
-tool's own name the row says already; else how many lines."
-  (let ((count (romacs-agent-rows--lines output)))
-    (if (/= count 1) (romacs-counted count "line")
-      (let ((line (romacs-first-line output)))
-        (romacs-truncate (string-trim (car (split-string (substring line 0 (min (length line) 200)) " *[(;]"))) 48)))))
+  "What OUTPUT, a text, came to: its one line's first clause, if that has a
+word, without the tool's own name the row says already; else how many lines."
+  (let* ((count (romacs-agent-rows--lines output))
+         (line (if (= count 1) (romacs-first-line output) ""))
+         (clause (car (split-string (substring line 0 (min (length line) 200)) " *[(;]"))))
+    (if (string-match-p "[[:alnum:]]" clause) (romacs-truncate (string-trim clause) 48)
+      (romacs-counted count "line"))))
 
 (defun romacs-agent-rows-outcome (output)
   "What OUTPUT, a call's answer, came to as a row says it after the call,

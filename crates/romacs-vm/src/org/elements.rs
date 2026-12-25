@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::headline::HeadlineData;
+use super::list_rows::ListRows;
 
 /// Kind of multi-line block/drawer tracked in the structural index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -41,14 +42,6 @@ pub(crate) enum ListKind {
     Descriptive,
 }
 
-/// Checkbox marker state inside a list item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CheckboxState {
-    Off,
-    On,
-    Trans,
-}
-
 /// Affiliated keyword attached to the immediately following element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AffiliatedKeyword {
@@ -65,20 +58,6 @@ pub(crate) struct PlanningData {
     pub(crate) scheduled: Option<(Range<usize>, Range<usize>)>,
     pub(crate) deadline: Option<(Range<usize>, Range<usize>)>,
     pub(crate) closed: Option<(Range<usize>, Range<usize>)>,
-}
-
-/// Single item inside a [`ElementKind::PlainList`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ListItem {
-    pub(crate) begin: usize,
-    pub(crate) end: usize,
-    pub(crate) indent: usize,
-    pub(crate) bullet: Range<usize>,
-    pub(crate) counter_set: Option<Range<usize>>,
-    pub(crate) checkbox: Option<(Range<usize>, CheckboxState)>,
-    pub(crate) tag: Option<Range<usize>>,
-    pub(crate) contents_begin: Option<usize>,
-    pub(crate) contents_end: Option<usize>,
 }
 
 /// Parsed Org element AST node (all positions are absolute buffer byte offsets).
@@ -179,7 +158,14 @@ pub(crate) enum ElementKind {
     },
     PlainList {
         kind: ListKind,
-        items: Vec<ListItem>,
+        rows: ListRows,
+        /// The row of its first item.
+        first: usize,
+    },
+    Item {
+        rows: ListRows,
+        index: usize,
+        pre_blank: usize,
     },
     FootnoteDefinition {
         label: Range<usize>,
@@ -227,9 +213,10 @@ pub(crate) fn skip_indent(line: &[u8]) -> usize {
     i
 }
 
-/// The column where the text of `line` starts, with a tab stop every eight.
+/// The indentation of `line` as lists compare it.  Like `string-width`, count
+/// eight for a tab wherever it stands.
 pub(crate) fn indent_column(line: &[u8]) -> usize {
-    line[..skip_indent(line)].iter().fold(0, |col, &b| if b == b'\t' { (col / 8 + 1) * 8 } else { col + 1 })
+    line[..skip_indent(line)].iter().map(|&b| if b == b'\t' { 8 } else { 1 }).sum()
 }
 
 /// Trim trailing ASCII spaces, tabs, and `\r`.
@@ -315,20 +302,20 @@ pub(crate) fn is_block_close(line: &[u8], kind: IndexedBlockKind, name: &[u8]) -
     trimmed[6..].eq_ignore_ascii_case(name)
 }
 
-/// True when `bytes` is a non-empty identifier of Unicode alphanumerics, `-`, or `_`.
+/// Match `[-_[:word:]]+`, the name of a footnote or drawer.  Org's syntax table
+/// has `$`, `%` and `'` for word constituents too.
 #[inline]
 pub(crate) fn is_word_ident(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
     }
     if bytes.is_ascii() {
-        return bytes.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        return bytes.iter().all(|b| b.is_ascii_alphanumeric() || b"-_$%'".contains(b));
     }
-    std::str::from_utf8(bytes)
-        .is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
+    std::str::from_utf8(bytes).is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || "-_$%'".contains(c)))
 }
 
-/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
+/// Match `^[ \t]*:[-_[:word:]]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
 /// if another follows.
 /// Returns `(name_without_colons, is_property_drawer)`.
 pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
@@ -385,9 +372,9 @@ pub(crate) fn holds_latex_end(line: &[u8]) -> bool {
     line.windows(5).any(|at| at.eq_ignore_ascii_case(b"\\end{"))
 }
 
-/// Match footnote definition at column 0: `^\[fn:[[:alnum:]_-]+\]`.
+/// Match footnote definition at column 0: `^\[fn:[-_[:word:]]+\]`, in any case.
 pub(crate) fn parse_footnote_def_start(line: &[u8]) -> Option<Range<usize>> {
-    if !line.starts_with(b"[fn:") {
+    if !starts_with_ignore_ascii_case(line, b"[fn:") {
         return None;
     }
     let close = memchr::memchr(b']', &line[4..])?;
@@ -529,13 +516,13 @@ pub(crate) fn is_table_rule(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_comment_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b'#') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b'#'] | [b'#', b' ', ..])
 }
 
 #[inline]
 pub(crate) fn is_fixed_width_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b':') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b':'] | [b':', b' ', ..])
 }
 
 #[inline]
@@ -551,7 +538,7 @@ pub(crate) fn is_diary_sexp_line(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_planning_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.starts_with(b"SCHEDULED:") || rest.starts_with(b"DEADLINE:") || rest.starts_with(b"CLOSED:")
+    [&b"SCHEDULED:"[..], b"DEADLINE:", b"CLOSED:"].iter().any(|kw| starts_with_ignore_ascii_case(rest, kw))
 }
 
 #[inline]

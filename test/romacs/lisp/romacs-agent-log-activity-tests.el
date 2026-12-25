@@ -18,7 +18,7 @@
   (let* ((crew (romacs-agent-crew-fill (romacs-agent-crew--make) (romacs-agent-ui--worker-rows session)))
          (fresh (romacs-agent-children-rows (romacs-agent--make :crew crew)))
          (rows (romacs-agent-children-rows session))
-         (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width (romacs-agent-round-at session)))
+         (full (romacs-agent-test-activity-lines fresh (romacs-agent-log--page-width) (romacs-agent-round-at session)))
          (bounds (romacs-agent-log-activity-bounds)))
     (should (equal rows fresh))
     (should (equal (romacs-agent-summary-children-rows (romacs-agent-summary-held session))
@@ -90,16 +90,14 @@
       (deliver '(:type tool :state started :id "scan" :parent "a" :name "Read" :time 5))
       (deliver '(:type task :state started :id "c" :title "Compilation" :time 2))
       (deliver '(:type task :state backgrounded :id "c"))
+      ;; The last subagent, over a card of commands.
+      (deliver '(:type task :state started :background t :subagent t :id "d" :title "Delta" :time 6))
+      (deliver '(:type task-end :state completed :id "d" :time 6))
       (deliver '(:type task :state progress :task "alpha" :time 6 :activity "Inspecting  two\nfiles"))
       (deliver '(:type task :state started :id "c" :subagent t :time 7))
       (deliver '(:type task-end :state failed :task "alpha" :time 9))
       (deliver '(:type task :state started :id "a" :time 11 :background t :subagent t))
       (should (equal (mapcar (lambda (r) (plist-get r :tool)) initial) '("b")))
-      (let ((romacs-agent-log-row-width 12))
-        (flush)
-        (should-not (romacs-agent-log-activity-tests--mark "b")))
-      (flush)
-      (should (romacs-agent-log-activity-tests--mark "b"))
       (deliver '(:type task-end :state completed :id "a" :time 12)
                '(:type task-end :state completed :id "c" :time 12))
       (deliver '(:type task-end :state stopped :id "b" :time 14)))))
@@ -240,23 +238,25 @@ and a list handed out stays as it was.  None is made for who does not ask."
       (cl-labels ((line () (save-excursion
                              (goto-char (point-min))
                              (search-forward "aaa")
-                             (buffer-substring-no-properties (match-beginning 0) (line-end-position))))
+                             ;; The model is for whoever points at it.
+                             (should (looking-at-p " Working$"))
+                             (substring-no-properties (get-text-property (point) 'help-echo))))
                   (hear (&rest event)
                     (romacs-agent--apply-event a event)
                     (romacs-agent-ui--on-event a event)
                     (flush)))
         ;; Nothing stands in for a model no one has named yet.
-        (should (equal (line) "aaa Working"))
+        (should (equal (line) "aaa · Working"))
         (dolist (case '((claude "claude-opus-5-6" "opus-5-6")
                         (codex "gpt-6.3-astra" "gpt-6.3-astra")
                         (agy "gemini-4-neon" "gemini-4-neon")))
           (setf (romacs-agent-harness a) (car case))
           (hear :type 'session :harness-session "native" :model (nth 1 case))
-          (should (equal (line) (concat "aaa Working " (nth 2 case)))))
+          (should (equal (line) (concat "aaa · Working · " (nth 2 case)))))
         ;; A model changed in the middle of a turn, no new run to say so.
         (setf (romacs-agent-harness a) 'claude)
         (hear :type 'selection :from '(:model "claude-opus-5-6") :to '(:model "claude-sonnet-5-6"))
-        (should (equal (line) "aaa Working sonnet-5-6"))
+        (should (equal (line) "aaa · Working · sonnet-5-6"))
         ;; The menu's line keeps its last column free.
         (let* ((row (seq-find (lambda (row) (equal (plist-get row :title) "aaa"))
                               (mapcar (lambda (row) (romacs-agent-summary--worker row nil)) (romacs-agent-children-rows session))))
@@ -265,15 +265,11 @@ and a list handed out stays as it was.  None is made for who does not ask."
           (should (string-suffix-p "aaa · Working" (romacs-agent-log-activity-delegated-line row all))))
         ;; On its harness's default, the model left is not said to run still.
         (hear :type 'selection :from '(:model "claude-sonnet-5-6") :to nil)
-        (should (equal (line) "aaa Working"))
+        (should (equal (line) "aaa · Working"))
         ;; The model asked for stands until the harness names its own.
         (setf (romacs-agent-options a) (list :parent "L" :model "claude-haiku-5-5"))
         (hear :type 'run)
-        (should (equal (line) "aaa Working haiku-5-5"))
-        ;; Short of room, the model goes, not the title or the state.
-        (let ((romacs-agent-log-row-width 24))
-          (cl-letf (((symbol-function 'romacs-agent-log-activity--card-width) #'identity)) (flush))
-          (should (equal (line) "aaa Working")))))))
+        (should (equal (line) "aaa · Working · haiku-5-5"))))))
 
 (ert-deftest romacs-agent-log-activity-ranks-at-the-next-parent-batch ()
   (romacs-agent-log-activity-tests--siblings

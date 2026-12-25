@@ -54,22 +54,22 @@ fn an_overlay_reads_no_more_glyphs_with_more_rows_on_screen() {
 fn walked(animation: &TextAnimation, frame: &FrameGlyphBuffer) -> Option<(Rect, Option<Rect>, f32)> {
     let ((top, height), byte) = (animation.rise?, animation.row_byte?);
     let laid: Vec<_> = frame.glyphs().filter_map(|glyph| match glyph {
-        FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, byte, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, byte, .. } =>
-            Some((slot_id, row_role, (x, y, width), clip_rect, byte, false)),
-        FrameGlyph::Stretch { slot_id, row_role, x, y, width, clip_rect, .. } => Some((slot_id, row_role, (x, y, width), clip_rect, None, true)),
+        FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, byte, ascent, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, byte, ascent, .. } =>
+            Some((slot_id, row_role, (x, y, width), clip_rect, byte, Some(ascent))),
+        FrameGlyph::Stretch { slot_id, row_role, x, y, width, clip_rect, .. } => Some((slot_id, row_role, (x, y, width), clip_rect, None, None)),
         _ => None,
     }).filter(|(slot, role, ..)| role.is_text_row() && slot.window_id.get().cast_unsigned() == animation.window).collect();
-    let &(_, _, (x, y, cell), clip, ..) = laid.iter().find(|(_, _, (_, y, _), _, b, _)| *b == Some(byte) && *y > top - 0.5 && *y < top + height.max(1.0))?;
+    let &(_, _, (x, y, cell), clip, _, ascent) = laid.iter().find(|(_, _, (_, y, _), _, b, _)| *b == Some(byte) && *y > top - 0.5 && *y < top + height.max(1.0))?;
     let mut row: Vec<_> = laid.iter().filter(|(_, _, (gx, gy, _), ..)| (gy - y).abs() < 0.5 && *gx >= x).collect();
     row.sort_by(|a, b| a.2.0.total_cmp(&b.2.0));
     let (mut left, mut right) = (px::of(animation.cols), x);
-    for (_, _, (gx, _, width), _, _, stretch) in row {
+    for (_, _, (gx, _, width), _, _, ascent) in row {
         if left <= 0.0 { break; }
-        let columns = if *stretch { (width / cell.max(1.0)).round().max(1.0) } else { 1.0 };
+        let columns = if ascent.is_none() { (width / cell.max(1.0)).round().max(1.0) } else { 1.0 };
         right = if columns > left { gx + left * cell } else { gx + width };
         left -= columns;
     }
-    Some((Rect::new(x, top, right - x + cell * left.max(0.0), height), clip, height))
+    Some((Rect::new(x, top, right - x + cell * left.max(0.0), height), clip, y - top + ascent? * 2.0 / 3.0))
 }
 
 /// Two windows side by side, their rows 16 high but where said: one partly

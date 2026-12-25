@@ -66,7 +66,7 @@ const FILE_NAME_PATTERNS: usize = 64;
 /// The pattern compiled case-sensitively: Plain when it reads no
 /// syntax or category table. None when it is invalid, or ARMED stopped it.
 fn case_sensitive_compile(armed: &ArmedQuit<'_>, pattern: &EmacsStr<'_>) -> Option<KeptPattern> {
-    let compiled = regex::regex_compile_lisp_with_translation(pattern, false, None, &|| armed.due()).ok()?;
+    let compiled = regex::regex_compile_lisp_with_translation(pattern, None, &|| armed.due()).ok()?;
     Some(if compiled.reads_lookup() {
         KeptPattern::Lookup
     } else {

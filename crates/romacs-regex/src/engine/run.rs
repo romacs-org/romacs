@@ -117,7 +117,6 @@ pub(crate) struct Matcher {
     /// How many groups the slots begin with. Later ones of the pattern count
     /// but capture nothing, and need no room.
     groups: usize,
-    best: Option<(usize, Vec<usize>)>,
     crowd: lockstep::Crowd,
     scan: scan::Scan,
     fuel: i64,
@@ -169,7 +168,6 @@ impl Matcher {
             undo: Vec::new(),
             slots: Vec::new(),
             groups: 0,
-            best: None,
             crowd: lockstep::Crowd::default(),
             scan: scan::Scan::default(),
             fuel: SHORT,
@@ -206,7 +204,6 @@ impl Matcher {
 
     /// The allowance a test sets.
     #[inline]
-    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test sets one"))]
     fn forced(&self) -> Option<u64> {
         #[cfg(test)]
         return self.allowance;
@@ -221,7 +218,6 @@ impl Matcher {
 
     /// Whether to try every start.
     #[inline]
-    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test turns them off"))]
     pub(crate) fn filters_off(&self) -> bool {
         #[cfg(test)]
         return self.every_start;
@@ -282,7 +278,6 @@ impl Matcher {
         self.settle(self.fuel);
         #[cfg(test)]
         { self.peak = self.peak.max(self.storage()); }
-        self.best = None;
         self.drop_stacks();
         if self.busy() {
             self.saw(self.at);
@@ -418,10 +413,9 @@ impl Matcher {
 
     #[cfg(test)]
     pub(crate) fn storage(&self) -> usize {
-        let slots = self.slots.capacity() + self.best.as_ref().map_or(0, |(_, slots)| slots.capacity());
         self.frames.capacity() * size_of::<Frame>()
             + self.undo.capacity() * size_of::<(u32, usize)>()
-            + slots * size_of::<usize>()
+            + self.slots.capacity() * size_of::<usize>()
             + self.crowd.bytes()
             + self.scan.bytes()
     }
@@ -498,7 +492,6 @@ impl Matcher {
     fn reset(&mut self) {
         self.frames.clear();
         self.undo.clear();
-        self.best = None;
         if self.dirty {
             gap::step(self.slots.len() / 8);
             self.slots.fill(UNSET);
@@ -645,13 +638,7 @@ impl Machine<'_> {
                     }
                     Inst::Match => {
                         if self.subject.more && d >= stop { return self.wants_more(); }
-                        if !program.posix || d >= stop { return End::Found(d); }
-                        if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
-                            gap::step(program.slots / 8);
-                            self.matcher.fuel -= slot_work(program.slots);
-                            self.matcher.best = Some((d, self.matcher.slots.clone()));
-                        }
-                        go = false;
+                        return End::Found(d);
                     }
                     Inst::Fail => go = false,
                 }
@@ -679,12 +666,7 @@ impl Machine<'_> {
     #[inline]
     fn retry<const STEP: bool>(&mut self) -> Flow<(usize, usize)> {
         loop {
-            let Some(&frame) = self.matcher.frames.last() else {
-                let Some((end, slots)) = self.matcher.best.take() else { return Err(End::Failed) };
-                self.matcher.slots = slots;
-                self.matcher.crowd.held = lockstep::CHANGED;
-                return Err(End::Found(end));
-            };
+            let Some(&frame) = self.matcher.frames.last() else { return Err(End::Failed) };
             let saved = self.matcher.undo.len() - frame.undo as usize;
             if saved > STRETCH / 8 { self.roll_back(frame.undo as usize)?; } else { self.matcher.spend(saved); }
             while self.matcher.undo.len() > frame.undo as usize {

@@ -282,6 +282,9 @@ and load nothing when none is."
 ;; then loads the types and groups the preload skips.
 (dlet ((cus-start--preload t)) (load "cus-start.el" nil t t))
 (setq features (delq 'cus-start features))
+;; What the pointer is over and its tip, which tooltip.el shows help in.
+(load "romacs-tip.el" nil t t)
+(load "romacs-hover.el" nil t t)
 (load "tooltip.el" nil t t)
 (load "iso-transl.el" nil t t)
 (load "rmc.el" nil t t)

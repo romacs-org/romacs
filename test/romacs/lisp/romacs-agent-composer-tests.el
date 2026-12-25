@@ -42,14 +42,8 @@
   (let ((s-plan (romacs-agent--make :id "c1" :harness 'agy :state 'idle :options '(:mode "plan")))
         (s-ask (romacs-agent--make :id "c2" :harness 'agy :state 'idle :options '(:mode "default")))
         (s-run (romacs-agent--make :id "c3" :harness 'agy :state 'running :options '(:mode "default"))))
-    (should (eq (romacs-agent-composer--rim-face s-plan nil) 'romacs-layer-glow))
-    (should (eq (romacs-agent-composer--rim-face
-                 (romacs-agent--make :id "cb" :harness 'agy :state 'idle :options '(:mode "bypass"))
-                 nil)
-                'romacs-agent-mode-bypass))
-    (should (eq (romacs-agent-composer--rim-face s-ask nil) 'romacs-layer-glow))
-    (should (eq (romacs-agent-composer--rim-face s-run nil) 'romacs-layer-glow))
-    (should (eq (romacs-agent-composer--rim-face s-plan t) 'romacs-agent-glyph-warn))
+    (should (eq (romacs-agent-composer--rim-face nil) 'romacs-layer-glow))
+    (should (eq (romacs-agent-composer--rim-face t) 'romacs-agent-glyph-warn))
     (let ((h-plan (romacs-agent-composer-tests--in-composer (romacs-agent-composer--header s-plan 90 nil nil nil)))
           (h-ask (romacs-agent-composer--header s-ask 90 nil nil nil))
           (h-steer (romacs-agent-composer--header s-run 90 t nil nil))
@@ -100,6 +94,7 @@
                     ((symbol-function 'romacs-layer-show) (lambda (&rest _) 'comp-frame))
                     ((symbol-function 'frame-live-p) (lambda (f) (or (eq f 'comp-frame) (framep f))))
                     ((symbol-function 'frame-visible-p) (lambda (f) (eq f 'comp-frame)))
+                    ((symbol-function 'frame-pixel-height) (lambda (&rest _) 60))
                     ((symbol-function 'set-window-margins) #'ignore)
                     ((symbol-function 'frame-root-window)
                      (lambda (&optional f) (if (eq f 'comp-frame) comp-win (funcall frame-root-window f)))))
@@ -152,7 +147,12 @@
     ;; Its glyph quiet, not in the bright title; the chat's own chip untouched.
     (should (eq (get-text-property (string-search "✦" header) 'face header) 'shadow))
     (should-not (get-text-property 0 'face chip))
-    (should (<= (string-width header) 89))))
+    (should (<= (string-width header) 89))
+    ;; At any width the hints give way before the chip loses a letter.
+    (should-not (romacs-agent-composer-tests--in-composer
+                 (cl-loop for width from 40 to 90
+                          unless (string-search "gemini-4-neon · high" (romacs-agent-composer--header session width nil nil nil nil nil chip))
+                          collect width)))))
 
 (ert-deftest romacs-agent-composer-queue-edit-hints-fit-the-local-bindings ()
   (with-temp-buffer
@@ -323,7 +323,7 @@
             (let ((last-command-event ?h))
               (romacs-agent-log-type 1))
             (should (buffer-live-p romacs-agent-log--composer))
-            (let ((ov (romacs-input-session-placeholder-ov (romacs-agent-composer--session-of chat))))
+            (let ((ov (romacs-input-session-start-ov (romacs-agent-composer--session-of chat))))
               (with-current-buffer romacs-agent-log--composer
                 (should-not (overlay-get ov 'after-string))
                 ;; Exactly one session/placeholder overlay exists: no orphaned placeholder text.
@@ -488,8 +488,8 @@
     (should-not (romacs-agent-composer-slash-match "hello /compact"))
     ;; Rim, header, hints, and draft pill adapt to /compact and /clear.
     (let ((s (romacs-agent--make :id "sl-1" :harness 'agy :state 'idle :options '(:mode "default"))))
-      (should (eq (romacs-agent-composer--rim-face s nil m-compact) 'romacs-agent-mode-plan))
-      (should (eq (romacs-agent-composer--rim-face s nil m-clear) 'romacs-working-waiting))
+      (should (eq (romacs-agent-composer--rim-face nil m-compact) 'romacs-agent-mode-plan))
+      (should (eq (romacs-agent-composer--rim-face nil m-clear) 'romacs-working-waiting))
       (let ((h-compact (romacs-agent-composer-tests--in-composer
                         (romacs-agent-composer--header s 96 nil nil nil m-compact)))
             (h-clear (romacs-agent-composer-tests--in-composer
@@ -577,7 +577,7 @@
         (romacs-agent-composer-slash-clear chat)
         (kill-buffer chat)))))
 
-(ert-deftest romacs-agent-composer-accounts-for-attach-tray-and-link-display ()
+(ert-deftest romacs-agent-composer-size-follows-its-text-alone ()
   (let* ((session (romacs-agent--make :id "fc-att-lines" :harness 'agy :provider "agy" :state 'idle :caught-up t))
          (chat (generate-new-buffer " *test-fc-att-lines*")))
     (unwind-protect
@@ -600,7 +600,14 @@
                                         :lines)
                              1))
                   (delete-overlay ov))
-                ;; Redisplaying the attachment tray refits an open floating composer.
+                ;; Attachments are drawn outside it: nothing but their marks is in it.
+                (let ((romacs-agent-log-attach--reading t) (file (make-temp-file "shot" nil ".png")))
+                  (unwind-protect
+                      (progn (romacs-attach-set-items (list (romacs-attach-item file)))
+                             (should-not (seq-some (lambda (overlay) (overlay-get overlay 'before-string))
+                                                   (overlays-in (point-min) (point-max)))))
+                    (delete-file file)))
+                ;; Their change refits an open floating composer, and so their card.
                 (cl-letf (((symbol-function 'romacs-agent-composer-fit)
                            (lambda (b &rest _) (when (eq b comp) (cl-incf fit-calls)))))
                   (let ((romacs-agent-log-attach--reading t))
@@ -667,7 +674,7 @@
                                  ((windowp w) (funcall orig-window-buffer w)))))
                         ((symbol-function 'romacs-agent-composer-visible-p) (lambda (_) t))
                         ((symbol-function 'romacs-agent-log-chat) (lambda (&rest _) chat))
-                        ((symbol-function 'romacs-agent-log--show-end) #'ignore)
+                        ((symbol-function 'romacs-agent-log-foot-show-end) #'ignore)
                         ((symbol-function 'romacs-agent-log-source-seen) #'ignore)
                         ((symbol-function 'get-buffer-window) (lambda (b &optional _) (when (eq b chat) 'shown-win)))
                         ((symbol-function 'romacs-agent-composer-open)

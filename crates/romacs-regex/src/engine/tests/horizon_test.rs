@@ -176,18 +176,18 @@ impl Tables for Striped {
     }
 }
 
-fn assert_all_ways(pattern: (&str, bool, bool), t: &[u8], bounds: &[usize], origin: usize, limits: (usize, usize), point: usize) {
+fn assert_all_ways(pattern: (&str, bool), t: &[u8], bounds: &[usize], origin: usize, limits: (usize, usize), point: usize) {
     for tables in [&Standard as &dyn Tables, &Striped] { assert_under(tables, pattern, t, bounds, origin, limits, point); }
 }
 
-fn assert_under(tables: &dyn Tables, (src, posix, fold): (&str, bool, bool), t: &[u8], bounds: &[usize], origin: usize, (lim_f, lim_b): (usize, usize), point: usize) {
-    let Ok(pat) = regex_compile(src, posix, fold) else { return; };
+fn assert_under(tables: &dyn Tables, (src, fold): (&str, bool), t: &[u8], bounds: &[usize], origin: usize, (lim_f, lim_b): (usize, usize), point: usize) {
+    let Ok(pat) = regex_compile(src, fold) else { return; };
     let (ref_f, ref_b, ref_l) = every_start(|| (
         re_search(&pat, t, origin, (lim_f - origin).cast_signed(), tables, point),
         re_search(&pat, t, origin, -(origin - lim_b).cast_signed(), tables, point),
         re_match(&pat, t, origin, t.len(), tables, point),
     ));
-    let what = || format!("{src:?} p={posix} f={fold} o={origin} l={lim_f},{lim_b} striped={}", tables.varies());
+    let what = || format!("{src:?} f={fold} o={origin} l={lim_f},{lim_b} striped={}", tables.varies());
     let run = |way: &str| {
         // One for all windows, as a search over a buffer has.
         let whole = Whole { text: t, facts: &Facts::new(tables), point };
@@ -212,13 +212,11 @@ fn fixed_splits_1b_7b_32k_agree() {
     for step in [1usize, 7] {
         let bounds = split_bounds(b, || step);
         for &pat in &pats {
-            for posix in [false, true] {
-                for fold in [false, true] {
-                    for &o in &[0, 4, 15, b.len() / 2, b.len()] {
-                        let o = floor_b(b, o);
-                        assert_all_ways((pat, posix, fold), b, &bounds, o, (b.len(), 0), o);
-                        assert_all_ways((pat, posix, fold), b, &bounds, o, (ceil_b(b, o + 31), floor_b(b, o.saturating_sub(31))), 4);
-                    }
+            for fold in [false, true] {
+                for &o in &[0, 4, 15, b.len() / 2, b.len()] {
+                    let o = floor_b(b, o);
+                    assert_all_ways((pat, fold), b, &bounds, o, (b.len(), 0), o);
+                    assert_all_ways((pat, fold), b, &bounds, o, (ceil_b(b, o + 31), floor_b(b, o.saturating_sub(31))), 4);
                 }
             }
         }
@@ -227,9 +225,9 @@ fn fixed_splits_1b_7b_32k_agree() {
     let (bb, b32) = (big.as_bytes(), split_bounds(big.as_bytes(), || 32 * 1024));
     assert!(b32.len() >= 3);
     for &pat in &["foobar", "a+b\\|a", "foo\\b", "foo\\B", "foo\\'", "^foo", "a+b", "\\(a+\\)\\1"] {
-        assert_all_ways((pat, false, false), bb, &b32, 0, (bb.len(), 0), 32_765);
-        assert_all_ways((pat, false, false), bb, &b32, bb.len(), (bb.len(), 0), 32_765);
-        assert_all_ways((pat, true, false), bb, &b32, 32_760, (bb.len(), 0), 32_765);
+        assert_all_ways((pat, false), bb, &b32, 0, (bb.len(), 0), 32_765);
+        assert_all_ways((pat, false), bb, &b32, bb.len(), (bb.len(), 0), 32_765);
+        assert_all_ways((pat, false), bb, &b32, 32_760, (bb.len(), 0), 32_765);
     }
     // REGEX-01: earlier longer alternative straddling the seam vs later shorter prefix hit
     // inside the chunk, ending exactly at the horizon, or surviving a longer near-miss.
@@ -238,8 +236,7 @@ fn fixed_splits_1b_7b_32k_agree() {
         let s = format!("{}{mid}{}", "z".repeat(pad), "z".repeat(32_768));
         let (sb, s32) = (s.as_bytes(), split_bounds(s.as_bytes(), || 32 * 1024));
         for fold in [false, true] {
-            assert_all_ways((pat, false, fold), sb, &s32, 0, (sb.len(), 0), 0);
-            assert_all_ways((pat, true, fold), sb, &s32, 0, (sb.len(), 0), 0);
+            assert_all_ways((pat, fold), sb, &s32, 0, (sb.len(), 0), 0);
         }
     }
 }
@@ -289,7 +286,7 @@ fn load_corpus_patterns() -> Vec<String> {
     }
     pats.sort();
     pats.dedup();
-    pats.into_iter().filter(|p| regex_compile(p, false, false).is_ok()).collect()
+    pats.into_iter().filter(|p| regex_compile(p, false).is_ok()).collect()
 }
 
 #[test]
@@ -306,8 +303,8 @@ fn randomized_split_points_over_gnu_corpus_and_font_lock_agree() {
         let bounds = split_bounds(t, || 1 + (lcg(&mut seed) % 19));
         let origin = floor_b(t, lcg(&mut seed) % (t.len() + 1));
         let point = floor_b(t, lcg(&mut seed) % (t.len() + 1));
-        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, (t.len(), 0), point);
-        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, (ceil_b(t, origin + 29), floor_b(t, origin.saturating_sub(29))), origin);
+        assert_all_ways((pat, idx % 3 == 1), t, &bounds, origin, (t.len(), 0), point);
+        assert_all_ways((pat, idx % 3 == 1), t, &bounds, origin, (ceil_b(t, origin + 29), floor_b(t, origin.saturating_sub(29))), origin);
     }
 }
 
@@ -319,7 +316,7 @@ fn what_failed_in_one_window_is_open_in_the_next() {
     let window = |text| Window { text, stop: 4, more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     // One that goes on in lockstep, and one whose leading loop fails.
     for (source, how) in [(r"\(?:a\|a\)*[c;]", Some(0)), (r"[ab]*[c;]", Some(1))] {
-        let pattern = regex_compile(source, false, false).expect("compiles");
+        let pattern = regex_compile(source, false).expect("compiles");
         for renewed in [false, true] {
             let mut search = Search::default();
             search.matcher().allowance = how;
@@ -336,7 +333,7 @@ fn what_failed_in_one_window_is_open_in_the_next() {
 #[test]
 fn an_anchored_run_leaves_where_a_later_start_failed() {
     for (source, text, at) in [(r"^[^b]+\_<a", "cc\nac", Some(0)), (r"^[^b]*\_<a", "cc\nxac", None), (r"\_<[^b]+-a", "x-a-c", Some(0))] {
-        let pattern = regex_compile(source, false, false).expect("compiles");
+        let pattern = regex_compile(source, false).expect("compiles");
         let search = || find(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0, false).expect("an answer");
         let found = search();
         assert_eq!(found, every_start(search), "{source}");
@@ -348,7 +345,7 @@ fn an_anchored_run_leaves_where_a_later_start_failed() {
 /// show is no news of the starts between the two.
 #[test]
 fn a_later_turn_tells_nothing_of_the_starts_before_it() {
-    let pattern = regex_compile(r"\(?:[ab]*\(?:xy\|y[ab]+\|bc\)\)+;", false, false).expect("compiles");
+    let pattern = regex_compile(r"\(?:[ab]*\(?:xy\|y[ab]+\|bc\)\)+;", false).expect("compiles");
     let text = format!("xy{};", "b".repeat(600));
     let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false).expect("an answer");
     assert_eq!(found.map(|(at, registers)| (at, registers.end[0])), Some((1, 603)));
@@ -359,7 +356,7 @@ fn a_later_turn_tells_nothing_of_the_starts_before_it() {
 #[test]
 fn a_backward_filter_stops_at_the_limit() {
     for (source, text, start, stop) in [(r"abc", "xxabc", 2, 4), (r"b\{2,\}", "axk", 2, 2), (r"\sw+", " !!", 1, 1), (r"\(?:a\|b\)c", "xacx", 2, 2)] {
-        let pattern = regex_compile(source, false, false).expect("compiles");
+        let pattern = regex_compile(source, false).expect("compiles");
         let search = || find_within(&pattern, text.as_bytes(), start, -start.cast_signed(), (stop, true), &Standard, 0);
         assert_eq!(search(), Err(Stop::More(start)), "{source}");
         assert_eq!(every_start(search), Err(Stop::More(start)), "{source}");

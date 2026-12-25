@@ -110,18 +110,54 @@ cached until its items or plan change; nil without items."
           (plist-put romacs-attach--tray :string string)
           string))))
 
-(defun romacs-attach--render-tray ()
-  "The tray's chips, one string: at most `romacs-attach-tray-max-chips',
-the others counted."
-  (pcase-let ((`(,shown ,before ,after)
-               (romacs-attach--shown (plist-get romacs-attach--tray :plan) romacs-attach--selected
-                                     romacs-attach-tray-max-chips)))
+(defun romacs-attach--current ()
+  "The index of the chip a tray tells of: the selected one, else the last."
+  (or (romacs-attach--index) (1- (length romacs-attach-items))))
+
+(defun romacs-attach--chips (limit &optional height)
+  "The tray's chips, at most LIMIT with the current one among them, the
+others counted; thumbnails HEIGHT pixels tall (`romacs-attach--chip')."
+  (pcase-let* ((current (plist-get (nth (romacs-attach--current) romacs-attach-items) :id))
+               (`(,shown ,before ,after)
+                (romacs-attach--shown (plist-get romacs-attach--tray :plan) current limit)))
     (concat (and (> before 0) (propertize (format "+%d  " before) 'face 'romacs-attach-badge))
-            (mapconcat (lambda (entry)
-                         (romacs-attach--chip entry (equal (plist-get (car entry) :id) romacs-attach--selected)))
-                       shown "  ")
-            (and (> after 0) (propertize (format "  +%d more" after) 'face 'romacs-attach-badge))
-            "\n")))
+            (string-join
+             (seq-map-indexed
+              (lambda (entry i)
+                (romacs-attach--chip entry (+ before i 1)
+                                     (equal (plist-get (car entry) :id) romacs-attach--selected) height))
+              shown)
+             "  ")
+            (and (> after 0) (propertize (format "  +%d" after) 'face 'romacs-attach-badge)))))
+
+(defun romacs-attach--told (columns)
+  "The current chip in words of at most COLUMNS (`romacs-attach--detail')."
+  (let ((index (romacs-attach--current)))
+    (romacs-attach--detail (nth index romacs-attach-items) (1+ index) columns)))
+
+(defun romacs-attach--render-tray ()
+  "The tray as lines: at most `romacs-attach-tray-max-chips' chips, and the
+current one in words."
+  (concat (romacs-attach--chips romacs-attach-tray-max-chips) "  "
+          (romacs-attach--told (* 2 romacs-attach-label-width)) "\n"))
+
+(defun romacs-attach-tray-row (columns height)
+  "The tray as one row of COLUMNS, HEIGHT pixels tall: the chips that fit
+beside the current one in words at its right end, the others counted."
+  (let* ((cell (string-pixel-width "0"))
+         (limit (min (length romacs-attach-items) romacs-attach-tray-max-chips))
+         (chips (romacs-attach--chips limit height))
+         ;; Chips of images look alike: the current one's name always shows.
+         (room (- columns (min 24 (/ columns 3))))
+         (width nil))
+    (while (and (> (setq width (ceiling (string-pixel-width chips) cell)) room) (> limit 1))
+      (setq limit (1- limit)
+            chips (romacs-attach--chips limit height)))
+    (let ((told (romacs-attach--told (- columns width 2))))
+      (if (string-empty-p told) chips
+        ;; The last column is the truncation glyph's.
+        (concat chips (propertize " " 'display `(space :align-to (- right (,(+ cell (string-pixel-width told))))))
+                told)))))
 
 ;;;; Attaching
 

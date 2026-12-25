@@ -48,9 +48,9 @@ fn a_short_search_ends_in_a_press_made_before_it() {
     let [word, group, string] = [r#""bar""#, r#""\\(o\\)o""#, r#""foo""#].map(|source| vm.eval_source_raw(source).unwrap());
     let nil = Value::NIL;
     let run = |vm: &mut Vm, p: Primitive| match p {
-        Primitive::StringMatch => vm.regexp_string_match([group, string, nil, nil], false),
-        Primitive::LookingAt => vm.regexp_looking_at(word, nil, false),
-        p => vm.regexp_buffer_search(p, false, [group, nil, nil, nil]),
+        Primitive::StringMatch => vm.regexp_string_match([group, string, nil, nil]),
+        Primitive::LookingAt => vm.regexp_looking_at(word, nil),
+        p => vm.regexp_buffer_search(p, [group, nil, nil, nil]),
     };
     for p in [Primitive::StringMatch, Primitive::LookingAt, Primitive::ReSearchForward, Primitive::ReSearchBackward] {
         vm.eval_source_raw("(goto-char 5)").unwrap();
@@ -93,6 +93,28 @@ fn a_quit_in_one_look_stops_a_bidi_walks_later_ones() {
     assert_eq!(seen, [whole, [Some(1), None, None, None], whole]);
 }
 
+/// A text that a quit stops does not say that it knows nothing, which takes
+/// the search it saves.
+#[test]
+fn a_quit_is_the_answer_of_a_text_it_stops() {
+    let (mut vm, signal) = busy_vm();
+    let pattern = vm.eval_source_raw(r#""a""#).unwrap();
+    let pattern = vm.regexp_input(pattern).ok().unwrap();
+    let mut answers = Vec::new();
+    let mut ask = |vm: &mut Vm| vm.with_buffer_looking_at(true, std::slice::from_ref(&pattern), |_, _| None, |_, text, _, _| {
+        answers.push((text.last_blank(0..text.len()), text.last_letter(text.len()), text.poll()));
+    });
+    vm.eval_source_raw(r#"(insert "a\n\n1")"#).unwrap();
+    assert!(ask(&mut vm).is_ok());
+    // The edit forgets what the text kept.
+    vm.eval_source_raw(r#"(insert "1")"#).unwrap();
+    assert!(signal.interrupt());
+    let stopped = ask(&mut vm);
+    assert!(is_quit(&mut vm, &stopped));
+    let quit = romacs_core::bidi::Quit;
+    assert_eq!(answers, [(Ok(Some(2)), Ok(Some(1)), Ok(())), (Err(quit), Err(quit), Err(quit))]);
+}
+
 /// Whether short searches, of a string and of a buffer, each end in the quit
 /// that MAKE leaves due with no press counted.
 fn assert_short_searches_quit(vm: &mut Vm, signal: &QuitSignal, mut make: impl FnMut(&mut Vm)) {
@@ -101,8 +123,8 @@ fn assert_short_searches_quit(vm: &mut Vm, signal: &QuitSignal, mut make: impl F
     let [pattern, string] = [r#""foo""#, r#""foo""#].map(|source| vm.eval_source_raw(source).unwrap());
     let nil = Value::NIL;
     for looking in [false, true] {
-        let search = |vm: &mut Vm| if looking { vm.regexp_looking_at(pattern, nil, false) }
-            else { vm.regexp_string_match([pattern, string, nil, nil], false) };
+        let search = |vm: &mut Vm| if looking { vm.regexp_looking_at(pattern, nil) }
+            else { vm.regexp_string_match([pattern, string, nil, nil]) };
         assert!(search(vm).is_ok_and(|found| found != nil));
         make(vm);
         assert!(!signal.pressed() && vm.quit_variables()[2] == nil, "nothing else makes the search ask");

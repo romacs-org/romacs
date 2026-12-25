@@ -70,6 +70,7 @@ pub struct TSParseState {
     pub payload: *mut ::core::ffi::c_void,
     pub current_byte_offset: u32,
     pub has_error: bool,
+    pub balancing: bool,
 }
 #[repr(C)]
 #[derive(Debug, Copy, Clone)]

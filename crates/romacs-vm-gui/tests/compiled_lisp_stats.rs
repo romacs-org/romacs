@@ -7,8 +7,11 @@
 //! reaches, and which none of its compile-time code can read.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::Command;
 
@@ -87,16 +90,16 @@ fn session(root: &Path, name: &str, on: bool, tmp: Tmp) -> Stats {
             identity: *identity == "t", record_seen: *record_seen == "t", store: store.trim_matches('"').to_owned() }
 }
 
-/// A fresh ROOT with the library, beside an `.elc`: GNU would load
+/// A fresh ROOT, and its guard, with the library, beside an `.elc`: GNU would load
 /// compiled code, so Romacs does.
-fn library_root(name: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!("romacs-compiled-stats-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+fn library_root(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let temp = disk_tempdir(&format!("compiled-stats-{name}-"));
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(root.join("lib/t-stats-u.el"), LIBRARY).unwrap();
     std::fs::write(root.join("lib/t-stats-u.elc"), "").unwrap();
     compiled_store::seed(&root.join("store"));
-    root
+    (temp, root)
 }
 
 /// The compile records left in ROOT's directories DIRS.
@@ -108,7 +111,7 @@ fn records_left(root: &Path, dirs: &[&str]) -> Vec<std::path::PathBuf> {
 
 #[test]
 fn the_stats_count_what_each_load_took() {
-    let root = library_root("count");
+    let (_temp, root) = library_root("count");
     let store = root.join("store").display().to_string();
     let first = session(&root, "a", true, Tmp::Absolute);
     assert!(first.compiled == 1 && first.off == 0 && first.identity && first.store == store, "the first session: {first:?}");
@@ -126,26 +129,24 @@ fn the_stats_count_what_each_load_took() {
     // reads and removes it.
     let left = records_left(&root, &["a/tmp", "b/tmp", "c/tmp", "store/tmp"]);
     assert!(left.is_empty(), "records left behind: {left:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A session whose TMPDIR is relative to its directory names its compile's
 /// record absolutely: the compile process works in another directory.
 #[test]
 fn a_relative_tmpdir_still_carries_the_record() {
-    let root = library_root("relative");
+    let (_temp, root) = library_root("relative");
     let stats = session(&root, "a", true, Tmp::Relative);
     assert!(stats.compiled == 1 && stats.on_miss == 0, "the compile's record was lost: {stats:?}");
     let left = records_left(&root, &["a/tmp", "store/tmp"]);
     assert!(left.is_empty(), "records left behind: {left:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// `tools/test-ert --compiled` runs ERT's own compiled code: a world with
 /// ERT in it would hold what its build read as source. Without it, source.
 #[test]
 fn a_compiled_ert_run_loads_ert_compiled() {
-    let root = library_root("ert");
+    let (_temp, root) = library_root("ert");
     let suite = root.join("suite-tests.el");
     std::fs::write(&suite, ";;; -*- lexical-binding: t -*-
 (ert-deftest which-ert ()
@@ -164,5 +165,4 @@ fn a_compiled_ert_run_loads_ert_compiled() {
         let log = std::fs::read_to_string(log).unwrap();
         assert!(output.status.success() && log.contains(code), "{switch:?}: {said}{log}");
     }
-    let _ = std::fs::remove_dir_all(&root);
 }

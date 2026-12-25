@@ -34,6 +34,9 @@ def workspace(root):
         'crates/romacs-vm/tests/support/gui_probe.rs': '#[path = "gnu_lisp.rs"]\nmod gnu_lisp;\n',
         'crates/romacs-vm/tests/support/gnu_lisp.rs': 'fn f() { root.join("lisp/session/x.el"); }\n',
         'crates/romacs-vm/tests/plain.rs': '',
+        'crates/romacs-vm/tests/counted.rs': 'use crate::counting_alloc::measure;\n#[path = "support/gui_probe.rs"]\nmod gui_probe;\n',
+        'crates/romacs-vm/tests/counting/main.rs': '//! See support/orphan.rs.\n#[path = "../support/counting_alloc.rs"]\nmod counting_alloc;\n',
+        'crates/romacs-vm/tests/support/counting_alloc.rs': '',
         'crates/romacs-vm/tests/support/pinned_gnu.rs': '',
         'crates/romacs-vm/tests/filelock.rs': 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/pinned_gnu.rs"));\n',
         'crates/romacs-vm/tests/support/orphan.rs': '',
@@ -377,7 +380,8 @@ class Select(unittest.TestCase):
         paths = ['tools/lib/git_changes.py']
         self.assertEqual(impact.python_files(paths, quick=True), [
             'tools/tests/test_agents_md.py', 'tools/tests/test_dev_check.py',
-            'tools/tests/test_gate_changed.py', 'tools/tests/test_impact.py'])
+            'tools/tests/test_gate_changed.py', 'tools/tests/test_impact.py',
+            'tools/tests/test_romacs_lint.py', 'tools/tests/test_smells.py'])
         self.assertTrue(self.select(*paths)['everything'])
 
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
@@ -525,6 +529,18 @@ class Select(unittest.TestCase):
         unfolded = self.select('crates/romacs-display-runtime/tests/previous.rs', landing=True)
         self.assertEqual((unfolded['files'], unfolded['filter'], impact.runs(unfolded, self.root)), ({}, '', []))
 
+    def test_a_file_that_counts_and_the_allocator_it_uses_run_in_counting(self):
+        for name, quick, rest in (
+                ('counted.rs', 'binary_id(=romacs-vm::counting) & test(/^(counted)::/)', impact.test_file('romacs-vm::counted', self.root)),
+                ('support/counting_alloc.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)'),
+                ('counting/main.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)')):
+            path = f'crates/romacs-vm/tests/{name}'
+            self.assertEqual(impact.quick_runs([path], self.root, self.metadata), ([('romacs-vm', ['--test', 'counting'], quick)], []))
+            for kwargs in ({}, {'direct': True}, {'landing': True}):
+                with self.subTest(path=path, **kwargs):
+                    self.assertEqual(impact.runs(self.select(path, **kwargs), self.root, structural=False),
+                                     [('romacs-vm', ['--test', 'counting'], rest)])
+
     def test_a_test_file_is_named_in_the_targets_that_can_hold_it_only(self):
         self.assertEqual(impact.test_file('romacs-vm-gui::samples', self.root),
                          '((binary_id(romacs-vm-gui::all)) & test(/^samples::/))')
@@ -536,21 +552,65 @@ class Select(unittest.TestCase):
         # Nextest exits 94 on a filter naming any other, and a landing's names many files.
         built = {f'{package["name"]}::{target["name"]}' for package in impact.metadata_of(ROOT)['packages']
                  for target in package['targets'] if 'test' in target['kind']}
-        files = [f'{name}::{file}' for name in impact.test_modules.PACKAGES
-                 for file in impact.test_modules.test_files(ROOT / impact.test_modules.PACKAGES[name] / 'tests')]
+        files = [f'{name}::{file}' for name, home in impact.test_modules.folding(ROOT).items()
+                 for file in impact.test_modules.test_files(ROOT / home / 'tests')]
         named = {binary for file in (*files, *impact.STRUCTURAL)
                  for binary in re.findall(r'binary_id\(([^)]+)\)', impact.test_file(file, ROOT))}
         self.assertEqual(named - built, set())
+
+    def test_a_handwritten_list_holds_its_files_tests(self):
+        path = 'crates/romacs-layout/tests/blocks.rs'
+        metadata = impact.metadata_of(ROOT)
+        rule = '((binary_id(romacs-layout::all)) & test(/^blocks::/))'
+        self.assertIn(('romacs-layout', ['--tests'], rule), impact.runs(impact.select([path], ROOT, metadata), ROOT))
+        self.assertEqual(impact.quick_runs([path], ROOT, metadata)[0],
+                         [('romacs-layout', ['--test', 'all'], 'binary_id(=romacs-layout::all) & test(/^(blocks)::/)')])
+
+    def assert_runs_whole(self, path, root, metadata, package):
+        """Every mode runs the whole `all` target of PACKAGE for PATH."""
+        whole = f'binary_id({package}::all)'
+        for kwargs in ({}, {'direct': True}, {'landing': True}):
+            with self.subTest(path=path, **kwargs):
+                found = {name: rule for name, _, rule in impact.runs(impact.select([path], root, metadata, **kwargs), root)}
+                self.assertIn(whole, found.get(package, '').split(' | '))
+        with self.subTest(path=path, mode='quick'):
+            quick = {name: (flags, rule) for name, flags, rule in impact.quick_runs([path], root, metadata)[0]}
+            self.assertEqual(quick.get(package), (['--test', 'all'], f'binary_id(={package}::all)'))
+
+    def test_a_handwritten_list_and_its_helpers_run_the_whole_target(self):
+        metadata = impact.metadata_of(ROOT)
+        for path in ('all.rs', 'support/mod.rs', 'support/deep/helper.rs', 'support/scene.json', 'blocks/helper.rs'):
+            self.assert_runs_whole(f'crates/romacs-layout/tests/{path}', ROOT, metadata, 'romacs-layout')
+        # Another crate's helper, which the list declares for its modules.
+        self.assert_runs_whole('crates/romacs-vm/tests/support/own_test.rs', ROOT, metadata, 'romacs-layout')
+
+    def test_a_helper_the_list_and_a_file_both_include_runs_the_whole_target(self):
+        tests = self.root / 'crates/romacs-display-runtime/tests'
+        include = '#[path = "../../romacs-vm/tests/support/twin.rs"]\nmod twin;\n'
+        for name, text in (('all.rs', 'mod user;\n' + include), ('user.rs', include)):
+            (tests / name).parent.mkdir(exist_ok=True)
+            (tests / name).write_text(text)
+            self.addCleanup((tests / name).unlink)
+        metadata = json.loads(json.dumps(self.metadata))
+        package = next(p for p in metadata['packages'] if p['name'] == 'romacs-display-runtime')
+        package['targets'].append({'name': 'all', 'kind': ['test'], 'test': True})
+        self.assert_runs_whole('crates/romacs-vm/tests/support/twin.rs', self.root, metadata, 'romacs-display-runtime')
+        # A folded package's own helper still reaches another crate that includes it.
+        other = self.root / 'crates/romacs-vm-gui/tests/shared_user.rs'
+        other.write_text('#[path = "../../romacs-display-runtime/tests/support/shared.rs"]\nmod shared;\n')
+        self.addCleanup(other.unlink)
+        found = impact.select(['crates/romacs-display-runtime/tests/support/shared.rs'], self.root, metadata)
+        self.assertEqual(set(found['files']), {'romacs-display-runtime::all', 'romacs-vm-gui::shared_user'})
 
     def test_a_standalone_list_reaches_only_its_own_package(self):
         found = self.select('crates/romacs-vm/tests/all/standalone.txt')
         self.assertEqual(set(found['packages']), {'romacs-vm'})
         runs = {package: flags for package, flags, _ in impact.runs(found, self.root)}
-        self.assertEqual(runs['romacs-vm'], ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'plain'])
+        self.assertEqual(runs['romacs-vm'], ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'counting', '--test', 'plain'])
 
     def test_a_support_file_reaches_the_tests_that_include_it_through_another(self):
         found = self.select('crates/romacs-vm/tests/support/gnu_lisp.rs')
-        self.assertEqual(set(found['files']), {'romacs-vm::pane_header'})
+        self.assertEqual(set(found['files']), {'romacs-vm::counted', 'romacs-vm::pane_header'})
 
     def test_a_support_file_included_by_include_reaches_its_includers(self):
         self.assertEqual(set(self.select('crates/romacs-vm/tests/support/pinned_gnu.rs')['files']), {'romacs-vm::filelock'})
@@ -709,6 +769,17 @@ class Select(unittest.TestCase):
         for name in ('prelude', 'isolate-worker', 'subr', 'romacs-commands', 'help-fns'):
             self.assertFalse(any(rx.match(f'lisp/vm/{name}.el') for rx in impact.PATH_GATED.values()), name)
 
+    def test_the_primitive_registry_reaches_the_artifacts_that_hold_its_ordinals(self):
+        registry = 'crates/romacs-vm/src/legacy_prim/registry.rs'
+        self.assertTrue((ROOT / registry).is_file())
+        artifacts = {'romacs-vm-gui::lisp_tree_compiles'} | {
+            test for test in impact.PATH_GATED if '::compiled_lisp_' in test and not test.endswith('_install')}
+        landing = self.select(registry, landing=True)
+        self.assertIn('romacs-vm', landing['packages'])
+        self.assertLessEqual(artifacts, landing['files'].keys())
+        for found in (landing, self.select(registry)):
+            self.assertTrue((artifacts | {'romacs-vm::o7m_function_codec'}).isdisjoint(found['leave']))
+
     def test_a_gated_test_runs_only_for_its_paths(self):
         gated, install = 'romacs-vm-gui::lisp_tree_compiles', 'romacs-vm-gui::compiled_lisp_install'
         terms = ' | '.join(impact.test_file(test, self.root) for test in sorted(impact.PATH_GATED))
@@ -814,12 +885,12 @@ class Select(unittest.TestCase):
     def test_default_and_explicit_non_landing_keep_the_same_json_bytes(self):
         # Digests of the selector's JSON, including field order and whitespace.
         cases = {
-            'crates/romacs-vm/src/gc.rs': '28f9848bee6a740e89b401f8d54ecb4930feb78ff777aef2fea45060bec72270',
-            'lisp/vm/insdel.el': '4330fbaad1ecdd6d925e44f83c941f0b28bda4054ba0f0aef78e9a1181ae4385',
-            'crates/romacs-vm-gui/src/loading.rs': '3290905739ea348292b267c6784bc104c4b9124e8e9410c4805cda66b48e9ffd',
+            'crates/romacs-vm/src/gc.rs': '27acc4bcb2a2d0bae2af382c422b6b6ac8b26e5eb19d95353c8f0b8403503d5f',
+            'lisp/vm/insdel.el': '9e08ea2db049722a5e199579fdf3a8d282238026f1ddc766b0371db3a9dde7ca',
+            'crates/romacs-vm-gui/src/loading.rs': '356b6effce2b3d8e89c149c19ec7da82598a396ebe9188a82c23b1207f6881aa',
             'crates/romacs-vm-gui/harness/live_oracle.py': '85add523a815d87a0618cb009358b603d3f6ccf2fe3bd5d3393ecb92ec65af0b',
-            'lisp/emacs-lisp/macroexp.el': '7870b534733c7d0eaab06c30552406c797e3f7db4026ac9a700193cd6ac3a435',
-            'crates/romacs-vm/src/compiled_lisp/tree.rs': '56ca6b22753019144acd9efa1cd863c8ea6b73b1457cf43a803051c42bffd16a',
+            'lisp/emacs-lisp/macroexp.el': '1b637305a9e219286ca205b5105b849ce9feee3f40ebff1d5882dedf97b04cd0',
+            'crates/romacs-vm/src/compiled_lisp/tree.rs': '7884711f6fd5d12dfa1f2710b1876f4d4142517e8caed36ef23ef700f0e52338',
         }
         for path, digest in cases.items():
             with self.subTest(path):

@@ -26,6 +26,8 @@ pub const CAPABILITIES: &[&str] = &[
     "sync",
     // `send` answers mail the server took with a result, never an error.
     "sent_copy_error",
+    // `tag` heeds `seen`, and `search` says it and `mails`.
+    "seen",
 ];
 
 /// Incoming JSON-RPC 2.0 request.

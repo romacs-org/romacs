@@ -147,6 +147,7 @@ fn decode_rpc_error(err: &Value) -> MailError {
         "query" => MailError::Query(message),
         "not_found" => MailError::NotFound(message),
         "invalid" => MailError::Invalid(message),
+        "changed" => MailError::Changed,
         "unsupported" => MailError::Unsupported(message),
         "refused" => MailError::Refused(message),
         "auth" => MailError::Auth(message),

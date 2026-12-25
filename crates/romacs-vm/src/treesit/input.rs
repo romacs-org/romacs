@@ -49,6 +49,9 @@ impl<'a, T> Reader<'a, T> {
     }
 }
 impl<T: Chunks> native::Source for Reader<'_, T> {
+    fn len(&self) -> usize {
+        self.visible.1.saturating_sub(self.visible.0)
+    }
     fn read(&self, offset: usize) -> native::Chunk<'_> {
         let at = self.visible.0.saturating_add(offset);
         let Some(text) = self.text.filter(|_| at < self.visible.1) else {

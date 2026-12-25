@@ -10,7 +10,7 @@ use crate::{Known, Value};
 pub(super) use super::super::org_tree::{
     SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END,
     SLOT_GRANULARITY, SLOT_MODE, SLOT_PARENT,
-    SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN, SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_TRUE_LEVEL,
+    SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN, SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_STRUCTURE, SLOT_TRUE_LEVEL,
     STD_PROP_LEN as STD_LEN,
 };
 
@@ -41,6 +41,8 @@ pub(super) struct OrgSyms {
     pub(super) buffer: Value,
     /// The `:granularity` elements are read at.
     pub(super) granularity: Value,
+    /// Whether values that Lisp reads from the buffer on demand stay so.
+    pub(super) keep_deferred: bool,
     pub(super) standard_properties: Value,
     pub(super) ast_nil: Value,
     pub(super) org_data: Value,
@@ -114,6 +116,9 @@ pub(super) struct OrgSyms {
     pub(super) sym_angle: Value,
     pub(super) sym_plain: Value,
     pub(super) sym_planning: Value,
+    pub(super) sym_deferred: Value,
+    pub(super) sym_substring: Value,
+    pub(super) sym_unescape_substring: Value,
     pub(super) sym_top_comment: Value,
     pub(super) sym_first_section: Value,
     pub(super) fallback: Value,
@@ -122,7 +127,9 @@ pub(super) struct OrgSyms {
 impl OrgSyms {
     pub(super) fn resolve(cx: &mut Leaf<'_>, buffer: Value, granularity: Value) -> Self {
         Self {
-            buffer, granularity,
+            buffer, granularity, keep_deferred: false,
+            sym_deferred: cx.intern("org-element-deferred"), sym_substring: cx.intern("org-element--substring"),
+            sym_unescape_substring: cx.intern("org-element--unescape-substring"),
             standard_properties: cx.known_symbol(Known::StandardProperties), ast_nil: cx.known_symbol(Known::OrgElementAstNil),
             org_data: cx.known_symbol(Known::OrgData), headline: cx.intern("headline"),
             section: cx.known_symbol(Known::OrgSection), paragraph: cx.intern("paragraph"),
@@ -163,6 +170,14 @@ impl OrgSyms {
             sym_top_comment: cx.intern("top-comment"), sym_first_section: cx.intern("first-section"),
             fallback: cx.intern("fallback"),
         }
+    }
+
+    /// The headline properties Lisp reads together from the headline's line.
+    pub(super) const fn title_keys(&self) -> [Value; 10] {
+        [
+            self.k_raw_value, self.k_title, self.k_level, self.k_priority, self.k_tags, self.k_todo_keyword,
+            self.k_todo_type, self.k_footnote_section_p, self.k_archivedp, self.k_commentedp,
+        ]
     }
 
     /// The `:mode` Lisp notes on `elem`.

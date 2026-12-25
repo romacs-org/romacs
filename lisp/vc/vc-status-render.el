@@ -15,10 +15,11 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'romacs-icons-roles)
+(require 'romacs-quantity)
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
+(require 'vc-icon)
 (require 'vc-ref-tag)
 
 (defgroup vc-status nil
@@ -66,16 +67,6 @@
 (defconst vc-status-render--label-width 10
   "Column width of header block labels.")
 
-(defun vc-status-render--icon (role &optional face)
-  "Return ROLE's icon in FACE when VC icons are enabled, else nil."
-  (and role (romacs-icons-p 'vc) (romacs-icon role face)))
-
-(defun vc-status-render--icon-space (role &optional face)
-  "Return ROLE's icon in FACE followed by a space, or the empty string."
-  (if-let* ((glyph (vc-status-render--icon role face)))
-      (concat glyph " ")
-    ""))
-
 (defun vc-status-render--truncate (text width)
   "Truncate TEXT to at most WIDTH display columns with a 1-cell ellipsis."
   (if (<= width 0) ""
@@ -102,7 +93,7 @@ ref it is: a branch and a tag may share it."
   "The cell that ends a row: how long before NOW its TIME was, or \"\".
 It ends at the window's edge, not after a count of columns: a subject in
 another script may be drawn wider than its columns."
-  (let ((age (vc-change-age time now)))
+  (let ((age (romacs-age time now)))
     (if (string-empty-p age) ""
       (concat (propertize (make-string (max 2 (- 6 (string-width age))) ?\s)
                           'display `(space :align-to (- right ,(string-width age))))
@@ -159,7 +150,7 @@ Return nil when DATA is nil."
           (added (plist-get summary :added))
           (deleted (plist-get summary :deleted)))
       (if (zerop count)
-          (concat "  " (vc-status-render--icon-space 'check 'vc-status-clean)
+          (concat "  " (vc-icon-space 'check 'vc-status-clean)
                   (propertize "clean" 'face 'vc-status-clean))
         (string-join
          (delq nil
@@ -179,7 +170,7 @@ Return nil when DATA is nil."
       (string-join
        (delq nil
              (list (when (> agents 0)
-                     (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
+                     (concat (vc-icon-space 'vc-agent 'vc-status-worktree-owner)
                              (propertize (format "%d %s" agents (if (= agents 1) "agent" "agents"))
                                          'face 'vc-status-worktree-owner)))
                    (propertize (format "%d %s" total (if (= total 1) "worktree" "worktrees"))
@@ -198,7 +189,7 @@ scanning DATA's files."
                 (or tree-summary (vc-status-render-tree-summary-data data))))
          (wt (vc-status-render--worktrees-summary worktrees))
          (parts (delq nil
-                      (list (concat (vc-status-render--icon-space 'worktree 'vc-status-worktree-path)
+                      (list (concat (vc-icon-space 'worktree 'vc-status-worktree-path)
                                     (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
                                                 'face 'vc-status-worktree-path))
                             (when data
@@ -223,26 +214,18 @@ scanning DATA's files."
   "Return a 1-space string displaying as whitespace aligned to column COL."
   (propertize " " 'display `(space :align-to ,col)))
 
-(defun vc-status-render--linked-main (root data)
-  "Return DATA's main worktree root when ROOT is a linked worktree, else nil."
-  (when-let* ((main (plist-get data :main-root)))
-    (unless (equal (file-name-as-directory (file-truename (expand-file-name main)))
-                   (file-name-as-directory (file-truename (expand-file-name root))))
-      main)))
-
 (defun vc-status-render--head-tag (data)
   "What DATA's worktree has checked out, a branch or a lone commit, as a tag."
   (if-let* ((branch (plist-get data :branch))) (vc-ref-tag 'current branch)
     (vc-ref-tag 'head "detached")))
 
-(defun vc-status-render--header-cols (root data)
-  "Compute shared (:tag :dist) column widths for header rows of ROOT and DATA."
+(defun vc-status-render--header-cols (data)
+  "Compute shared (:tag :dist) column widths for header rows of DATA."
   (let* ((head-tag (vc-status-render--head-tag data))
          (up (plist-get data :upstream))
          (up-tag (and up (vc-ref-tag 'remote up)))
          (near-tag (and (vc-status-render--tag-visible-p data) (vc-status-render--nearest-tag data)))
-         (linked (and (vc-status-render--linked-main root data)
-                      (vc-ref-tag 'worktree "linked")))
+         (linked (and (plist-get data :linked-main) (vc-ref-tag 'worktree "linked")))
          (ab (and up (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))))
     (list :tag (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-tag up-tag near-tag linked)))))
           :dist (if ab (string-width ab) 0))))
@@ -310,9 +293,9 @@ scanning DATA's files."
   (when (vc-status-render--tag-visible-p data)
     (concat (vc-status-render--label "Tag") (vc-status-render--nearest-tag data) "\n")))
 
-(defun vc-status-render--linked-row (root data cols owner)
-  "Render the Worktree row when ROOT is a linked worktree of DATA's main root."
-  (when-let* ((main (vc-status-render--linked-main root data)))
+(defun vc-status-render--linked-row (data cols owner)
+  "Render the Worktree row of DATA read in a linked worktree, else nil."
+  (when-let* ((main (plist-get data :linked-main)))
     (let* ((dist-w (plist-get cols :dist))
            (info-col (+ vc-status-render--label-width (plist-get cols :tag)
                         (if (> dist-w 0) (+ 2 dist-w) 0) 2)))
@@ -320,7 +303,7 @@ scanning DATA's files."
               (vc-ref-tag 'worktree "linked")
               (vc-status-render--align info-col)
               (when owner
-                (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
+                (concat (vc-icon-space 'vc-agent 'vc-status-worktree-owner)
                         (propertize owner 'face 'vc-status-worktree-owner) "  "))
               (propertize "→ " 'face 'vc-status-label)
               (propertize (abbreviate-file-name (directory-file-name main)) 'face 'vc-status-worktree-path)
@@ -344,35 +327,35 @@ scanning DATA's files."
 
 (defun vc-status-render--banner (operation &optional state)
   "Format an in-progress OPERATION banner with optional STATE, without hints."
-  (concat (vc-status-render--icon-space 'warning 'vc-status-banner)
+  (concat (vc-icon-space 'warning 'vc-status-banner)
           (propertize (format "%s in progress" (capitalize (symbol-name operation))) 'face 'vc-status-banner)
           (or state "")
           "\n"))
 
-(defun vc-status-render-header (root data err slow waiting owner now width)
+(defun vc-status-render-header (data err slow waiting owner now width)
   "Render the status buffer's top header block without key hints.
-ROOT is the repository root, DATA the status plist, ERR any error
-string, SLOW and WAITING describe a slow read, OWNER is any live agent
-in ROOT, NOW is unix time and WIDTH is window width in columns."
+DATA is the status plist, ERR any error string, SLOW and WAITING
+describe a slow read, OWNER is any live agent in its worktree, NOW is
+unix time and WIDTH is window width in columns."
   (let ((operation (plist-get data :operation))
         (bisect (plist-get data :bisect)))
     (concat
      (when slow
-       (concat (vc-status-render--icon-space 'warning 'vc-status-banner)
+       (concat (vc-icon-space 'warning 'vc-status-banner)
                (propertize (format "Slow: still waiting on %s" (string-join waiting ", "))
                            'face 'vc-status-banner)
                "\n"))
      (cond (err (concat (propertize err 'face 'error) "\n"))
            ((null data) (concat (propertize "Reading the status..." 'face 'vc-status-label) "\n"))
-           (t (let ((cols (vc-status-render--header-cols root data)))
+           (t (let ((cols (vc-status-render--header-cols data)))
                 (concat (vc-status-render--head-row data cols now width)
                         (or (vc-status-render--upstream-row data cols width) "")
                         (or (vc-status-render--tag-row data) "")
-                        (or (vc-status-render--linked-row root data cols owner) "")))))
+                        (or (vc-status-render--linked-row data cols owner) "")))))
      (and operation (not (eq operation 'bisect)) (vc-status-render--banner operation))
      (and bisect (vc-status-render--banner 'bisect (vc-status-render--bisect-state bisect (plist-get data :oid))))
      (when (and data (not err) (null (plist-get data :files)))
-       (concat "\n" (vc-status-render--icon-space 'check 'vc-status-clean)
+       (concat "\n" (vc-icon-space 'check 'vc-status-clean)
                (propertize "Working tree clean" 'face 'vc-status-clean) "\n"))
      (romacs-ui-rule) "\n")))
 
@@ -382,7 +365,7 @@ in ROOT, NOW is unix time and WIDTH is window width in columns."
   "A section heading with TITLE, ICON, COUNT and optional EXTRA text after
 it, ruled to the edge: a function of whether the section is open, for
 `romacs-sections-insert'."
-  (let ((icon (vc-status-render--icon icon 'romacs-ui-section-heading))
+  (let ((icon (vc-icon icon 'romacs-ui-section-heading))
         (meta (and extra (not (string-empty-p extra)) extra)))
     (lambda (open)
       (romacs-ui-section-heading title :icon icon :count count :open open :meta meta :rule t))))
@@ -433,7 +416,7 @@ it, ruled to the edge: a function of whether the section is open, for
 (defun vc-status-render--wt-dirty (row)
   "Return the 1-cell dirty indicator of worktree ROW."
   (pcase (plist-get row :dirty)
-    ('modified (propertize (or (vc-status-render--icon 'vc-modified 'vc-status-worktree-dirty)
+    ('modified (propertize (or (vc-icon 'vc-modified 'vc-status-worktree-dirty)
                                (propertize "*" 'face 'vc-status-worktree-dirty))
                            'help-echo "Modified tracked files"))
     ('untracked (propertize "+" 'face 'vc-status-worktree-untracked 'help-echo "Untracked files"))
@@ -460,7 +443,7 @@ in at most WIDTH columns."
   "Return the review progress badge of worktree ROW, or nil."
   (when-let* ((prog (plist-get row :progress)))
     (let ((face (if (= (car prog) (cdr prog)) 'vc-status-ahead 'vc-change-time)))
-      (concat (vc-status-render--icon-space 'check face)
+      (concat (vc-icon-space 'check face)
               (propertize (format "%d/%d" (car prog) (cdr prog)) 'face face)))))
 
 (defun vc-status-render-worktrees-error (failure width)
@@ -491,7 +474,7 @@ in at most WIDTH columns."
          (owner (plist-get row :owner))
          (path (plist-get row :path))
          (name (file-name-nondirectory (directory-file-name (or path ""))))
-         (icon (vc-status-render--icon-space 'worktree
+         (icon (vc-icon-space 'worktree
                                              (if settled 'vc-status-worktree-settled 'vc-status-worktree-path)))
          (dirty (vc-status-render--wt-dirty row))
          (where (vc-status-render--pad (vc-status-render--wt-where row (plist-get cols :branch)) (plist-get cols :branch)))
@@ -500,7 +483,7 @@ in at most WIDTH columns."
          (age (vc-status-render--age (plist-get row :time) now))
          (owner-w (if owner (plist-get cols :owner) 0))
          (owner-tag (when (> owner-w 0)
-                      (let ((badge (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
+                      (let ((badge (concat (vc-icon-space 'vc-agent 'vc-status-worktree-owner)
                                            (propertize owner 'face 'vc-status-worktree-owner))))
                         (propertize (vc-status-render--pad badge owner-w)
                                     'help-echo (format "Agent: %s" owner)))))
