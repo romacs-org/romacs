@@ -33,7 +33,8 @@ from server_live import Server, VirtualPointer, until
 
 # Its own turn: what a client's `-e' shows does not outlast it.
 SETUP = r"""(run-at-time 0 nil (lambda ()
-  (setq hover-looks 0 hover-calls 0 hover-asked nil hover-waits nil)
+  ;; No tip goes by itself while a step waits for what hides it.
+  (setq hover-looks 0 hover-calls 0 hover-asked nil hover-waits nil tooltip-hide-delay 600)
   (defun hover-broken-look (_) (error "Broken look"))
   (advice-add 'romacs--pointer-look :before (lambda (_) (setq hover-looks (1+ hover-looks))))
   (switch-to-buffer "hover") (erase-buffer)

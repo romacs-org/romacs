@@ -211,11 +211,8 @@ Until the tip is hidden, any command hides it."
 (defun tooltip-timeout (_object)
   "Function called when timer with id `tooltip-timeout-id' fires."
   (setq tooltip-timeout-id nil)
-  (condition-case error
-      (run-hook-with-args-until-success 'tooltip-functions
-				        tooltip-last-mouse-motion-event)
-    (error (romacs-hover-forget)
-           (signal (car error) (cdr error)))))
+  (romacs-hover-guard #'run-hook-with-args-until-success 'tooltip-functions
+                      tooltip-last-mouse-motion-event))
 
 
 ;;; Displaying tips
@@ -228,7 +225,7 @@ change the existing association.  Value is the resulting alist."
   (setf (alist-get key alist) value)
   alist)
 
-(declare-function romacs-hover-forget "romacs-hover" (&rest _))
+(declare-function romacs-hover-guard "romacs-hover" (function &rest args))
 (declare-function x-show-tip "xfns.c"
 		  (string &optional frame parms timeout dx dy))
 
@@ -288,7 +285,7 @@ toolkit."
 		      tooltip-y-offset))
       (error
        (message "Error while displaying tooltip: %s" error)
-       (sit-for 1)
+       (unless inhibit-interaction (sit-for 1))
        (message "%s" text)))))
 
 (declare-function x-hide-tip "xfns.c" ())
@@ -411,7 +408,7 @@ MSG is either a help string to display, or nil to cancel the display."
 	(cond ((null msg)
 	       ;; Cancel display.  This also cancels a delayed tip, if
 	       ;; there is one.
-	       (tooltip-hide))
+	       (when previous-help (tooltip-hide)))
 	      ((equal previous-help msg)
 	       ;; Same help as before (but possibly the mouse has
 	       ;; moved or the text properties have changed).  Keep

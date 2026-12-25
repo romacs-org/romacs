@@ -218,7 +218,8 @@ header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
 click: what is under it does.  Give text that can be clicked a =help-echo=; a
 function there is called only when the pointer comes to its stretch.  It may
 wait but not ask (=inhibit-interaction=), and what it returns after a command
-ran or its window changed is not shown.
+ran or its text or window changed is not shown.  A help that fails to show is
+told once in =*Messages*= and tried again when the text or the handler changes.
 
 ** Unified pane headers (=romacs-pane-header=)
 
