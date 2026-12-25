@@ -179,6 +179,8 @@
                   (maphash #'(lambda (k _) (unless (member k seen) (push k seen))) table)
                   (seq-do (lambda (x) (setq text (concat text x))) xs)
                   (sort xs :key (lambda (x) (setq text (concat text x))))
+                  ;; The name of a function is no list of a known length.
+                  (seq-sort-by 'car (lambda (a _) (setq text (concat text a))) xs)
                   (seq-reduce (lambda (text x) (concat text x)) xs "")
                   (pcase-dolist (`(,x . ,_) xs) (unless (member x seen) (push x seen)))
                   (seq-doseq (x xs) (unless (member x seen) (push x seen)))
@@ -271,6 +273,26 @@
   (let ((resets (cl-loop for i below 3000 collect `(setq ,(intern (format "v%d" i)) nil))))
     (should (= 1 (length (romacs-lint-cost-tests--hints
                           `(dolist (x xs) ,@resets (push x v1) (member x v1) (setq text (concat text x)))))))))
+
+;;;; What the rule itself costs
+
+(ert-deftest romacs-lint-cost-large-forms ()
+  "Generated code is as long as it likes, and is read once."
+  (let* ((names (cl-loop for i below 3000 collect (intern (format "v%d" i))))
+         (pattern (list '\` (mapcar (lambda (name) (list '\, name)) names))))
+    (dolist (form `((defun trial ,names (dolist (x v0) (setq v1 (concat v1 x))))
+                    (dolist (x xs) (mapc (lambda ,names (setq text (concat text x))) xs))
+                    (pcase-let ((,pattern xs)) (dolist (x v0) (setq v1 (concat v1 x))))
+                    (cl-loop for ,names in xs do (setq text (concat text v0)))))
+      (ert-info ((truncate-string-to-width (prin1-to-string form) 60))
+        (should (cl-find "complexity" (plist-get (romacs-lint-code (prin1-to-string form)) :findings)
+                         :key (lambda (item) (plist-get item :rule)) :test #'equal))))
+    (let ((surveys 0) (survey (symbol-function 'romacs-lint-complexity--survey)))
+      (cl-letf (((symbol-function 'romacs-lint-complexity--survey)
+                 (lambda (form) (cl-incf surveys) (funcall survey form))))
+        (romacs-lint-cost-tests--hints
+         `(let* ,(mapcar (lambda (name) (list name '(list 1))) names) (let ((x '(1))) (push x v0)))))
+      (should (= 1 surveys)))))
 
 (ert-deftest romacs-lint-cost-runs-once ()
   "What a loop evaluates once, or on its way out, is not repeated."
