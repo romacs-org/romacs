@@ -711,19 +711,6 @@ first capture group of `grep-heading-regexp'.")
            (when (file-remote-p file-name)
              (write-region "Copyright\n" nil file-name))
            file-name))
-        ((and (eq system-type 'android) (featurep 'android))
-         ;; /assets/etc is not accessible to grep or other shell
-         ;; commands on Android, and therefore the template must
-         ;; be copied to a location that is.
-         (let ((temp-file (concat temporary-file-directory
-                                  "grep-test.txt")))
-           (prog1 temp-file
-             (unless (file-regular-p temp-file)
-               ;; Create a temporary file if grep-text.txt can't be
-               ;; overwritten.
-               (when (file-exists-p temp-file)
-                 (setq temp-file (make-temp-file "grep-test-")))
-               (write-region "Copyright\n" nil temp-file)))))
         (t (expand-file-name "HELLO" data-directory))))
 
 ;;;###autoload

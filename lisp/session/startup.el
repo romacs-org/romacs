@@ -526,24 +526,11 @@ which can be either a regexp matching a font name or a font-spec."
     ;; FONT-PATTERN is a font-spec.
     (font-match-p font-pattern font-object)))
 
-(defvar android-fonts-enumerated nil
-  "Whether or not fonts have been enumerated already.
-On Android, this variable is used internally at startup.")
-
 (defun normal-top-level ()
   "Romacs calls this function when it first starts up.
 It sets `command-line-processed', processes the command-line,
 reads the initialization files, etc.
 It is the default value of the variable `top-level'."
-  ;; Initialize the Android font driver late.
-  ;; This is done here because it needs the `mac-roman' coding system
-  ;; to be loaded.
-  (when (and (featurep 'android)
-             (fboundp 'android-enumerate-fonts)
-             (not android-fonts-enumerated))
-    (funcall 'android-enumerate-fonts)
-    (setq android-fonts-enumerated t))
-
   (if command-line-processed
       (message internal--top-level-message)
     (setq command-line-processed t)
@@ -608,24 +595,7 @@ It is the default value of the variable `top-level'."
     (setq eol-mnemonic-dos  "(DOS)"
 	  eol-mnemonic-mac  "(Mac)")
 
-    (if (and (featurep 'android)
-             (eq system-type 'android)
-             (fboundp 'android-locale-for-system-language)
-             initial-window-system)
-        ;; If Android windowing is enabled, derive a proper locale
-        ;; from the system's language preferences.  On Android, LANG
-        ;; and LC_* must be set to one of the two locales the C
-        ;; library supports, but, by contrast with other systems, the
-        ;; C library locale does not reflect the configured system
-        ;; language.
-        ;;
-        ;; For this reason, the locale from which Emacs derives a
-        ;; default language environment is computed from such
-        ;; preferences, rather than environment variables that the C
-        ;; library refers to.
-        (set-locale-environment
-         (funcall 'android-locale-for-system-language))
-      (set-locale-environment nil))
+    (set-locale-environment nil)
     ;; Decode all default-directory's (probably, only *scratch* exists
     ;; at this point).  default-directory of *scratch* is the basis
     ;; for many other file-name variables and directory lists, so it

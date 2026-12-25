@@ -10956,7 +10956,7 @@ call `normal-erase-is-backspace-mode' (which see) instead."
       (normal-erase-is-backspace-mode
        (if (if (eq normal-erase-is-backspace 'maybe)
                (and (not noninteractive)
-                    (or (memq window-system '(ns pgtk android))
+                    (or (memq window-system '(ns pgtk))
                         (and (eq window-system 'x)
                              (fboundp 'x-backspace-delete-keys-p)
                              (x-backspace-delete-keys-p))

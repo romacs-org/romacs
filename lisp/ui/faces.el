@@ -2908,7 +2908,7 @@ Note: Other faces cannot inherit from the cursor face."
   '((default
      :box (:line-width 1 :style released-button)
      :foreground "black")
-    (((type x ns pgtk android) (class color))
+    (((type x ns pgtk) (class color))
      :background "grey75")
     (((type x) (class mono))
      :background "grey"))
