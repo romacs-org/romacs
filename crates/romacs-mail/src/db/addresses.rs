@@ -4,8 +4,8 @@
 //! pass, kept in memory; a lookup folds case and accents and matches the
 //! name or the address anywhere.
 
-use crate::mime::hit::fold;
 use crate::model::MailError;
+use romacs_core::search_fold::fold;
 use rusqlite::Connection;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -140,5 +140,20 @@ mod tests {
         assert_eq!(names, ["Kamen Ex", "José Kamens"]);
         assert_eq!(book.lookup("jose", 10)[0].address, "jk@example.org");
         assert_eq!(book.lookup("", 2).len(), 2);
+    }
+
+    #[test]
+    fn lookup_finds_a_greek_name_without_accents_or_case() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE messages (id INTEGER, from_addr TEXT, to_addr TEXT, cc_addr TEXT);
+             CREATE TABLE tags (message_id INTEGER, tag TEXT);
+             INSERT INTO messages VALUES (1, 'Αντώνης Δοκιμή <a@example.org>', '', '');",
+        )
+        .unwrap();
+        let book = Book::load(&conn).unwrap();
+        for typed in ["Αντωνης", "ΑΝΤΩΝΗΣ", "αντώνης δοκ", "Αντω\u{301}νης"] {
+            assert_eq!(book.lookup(typed, 10).len(), 1, "{typed}");
+        }
     }
 }
