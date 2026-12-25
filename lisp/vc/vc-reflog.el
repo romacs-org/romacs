@@ -56,10 +56,15 @@ MESSAGE names shortened."
               vc-reflog--rows (vconcat (mapcar (lambda (entry) (vc-reflog-row entry now count)) entries))))
       (romacs-list-rows-show (romacs-rows-sequence vc-reflog--rows) nil t))))
 
+(defun vc-reflog--stop-reading ()
+  "Stop the read under way: forgotten first, as a git killed answers at
+once, from inside its stopper, and that answer is dropped."
+  (vc-change-cancel (prog1 vc-reflog--stop (setq vc-reflog--stop nil))))
+
 (defun vc-reflog-refresh ()
   "Read the reflog anew."
   (interactive nil vc-reflog-mode)
-  (vc-change-cancel vc-reflog--stop)
+  (vc-reflog--stop-reading)
   (let ((buffer (current-buffer)) (stop nil))
     (setq stop (vc-call-backend (vc-responsible-backend vc-reflog--root) 'reflog vc-reflog--root vc-reflog--ref
                                 (lambda (entries error)
@@ -150,7 +155,7 @@ MESSAGE names shortened."
               vc-ops-revision-function #'vc-reflog--commit-at-point
               vc-ops-shows-function #'vc-reflog--shows-p)
   (vc-ops-refresh-when-shown #'vc-reflog-refresh)
-  (add-hook 'kill-buffer-hook (lambda () (vc-change-cancel vc-reflog--stop)) nil t))
+  (add-hook 'kill-buffer-hook #'vc-reflog--stop-reading nil t))
 
 ;;;; Entry points
 
