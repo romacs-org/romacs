@@ -28,7 +28,16 @@ impl romacs_vm::LayoutHost for Engine {
     }
 }
 
-struct Session { vm: romacs_vm::Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width: u32, height: u32, presentation: u64 }
+/// Lisp's temporary files go to `_temp`, removed after `vm`: no exit removes
+/// the directories Org makes.
+struct Session {
+    vm: romacs_vm::Vm,
+    engine: Rc<RefCell<romacs_layout::LayoutEngine>>,
+    width: u32,
+    height: u32,
+    presentation: u64,
+    _temp: tempfile::TempDir,
+}
 
 /// A frame 100 columns by 24 lines of its real font, laid out as the GUI lays it out.
 fn session() -> Session {
@@ -40,7 +49,8 @@ fn session_of(lines: u32) -> Session {
 /// A session whose display is HOST.
 fn session_on(lines: u32, host: Box<dyn romacs_vm::DisplayHost>) -> Session {
     let mut vm = gui_probe::gnu_ert_vm::bootstrapped();
-    vm.eval_source("(setq noninteractive nil)").unwrap();
+    let temp = fast_tempdir("redisplay-session-");
+    vm.eval_source(&format!("(setq noninteractive nil temporary-file-directory {:?})", format!("{}/", temp.path().display()))).unwrap();
     let (line, column) = romacs_layout::frame_metrics(&vm.display_default_face().unwrap()).unwrap();
     let (width, height) = (102 * column, lines * line);
     vm.set_frame_geometry(width, height, line, column).unwrap();
@@ -48,7 +58,7 @@ fn session_on(lines: u32, host: Box<dyn romacs_vm::DisplayHost>) -> Session {
     assert!(vm.open_display());
     let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
     vm.set_layout_host(Some(Box::new(Engine(engine.clone()))));
-    Session { vm, engine, width, height, presentation: 0 }
+    Session { vm, engine, width, height, presentation: 0, _temp: temp }
 }
 
 impl Session {
