@@ -18,6 +18,7 @@
 (require 'romacs-desktop-view)
 (require 'romacs-working)
 (require 'romacs-ui)
+(require 'romacs-quantity)
 
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-compose "romacs-mail-send" (&optional to subject other-headers continue switch-function yank-action send-actions return-action))
@@ -86,7 +87,7 @@
       (format "indexing %s/%s files" (or (gethash "done" indexing) 0)
               (or (gethash "total" indexing) 0)))
      ((and (integerp threads) (integerp msgs))
-      (format "%d threads · %d messages" threads msgs))
+      (concat (romacs-counted threads "thread") " · " (romacs-counted msgs "message")))
      (t "connecting..."))))
 
 (defun romacs-mail-home--account-entries (status)
@@ -111,7 +112,7 @@
                (if (and (stringp err) (not (string-empty-p err)))
                    (concat "  " (propertize err 'face 'error))
                  "")))
-      (_ (propertize (romacs-mail-relative-ago (and (numberp last) last))
+      (_ (propertize (if (numberp last) (romacs-age last) "idle")
                      'face 'romacs-mail-muted)))))
 
 (defun romacs-mail-home--format-count (count indexing-p)
@@ -177,7 +178,7 @@ Each tag is a chip and its count; RET on one searches `tag:TAG'."
                                                      'face 'romacs-mail-count))
                                  'romacs-mail-search-query (concat "tag:" tag)
                                  'mouse-face 'highlight
-                                 'help-echo (format "%s: %d threads" tag threads)))
+                                 'help-echo (concat tag ": " (romacs-counted threads "thread"))))
                (w (+ 2 (string-width item))))
           (when (and line (> (+ col w) width))
             (push (apply #'concat (nreverse line)) lines)

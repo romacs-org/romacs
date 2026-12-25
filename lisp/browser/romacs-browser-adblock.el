@@ -12,6 +12,7 @@
 
 (require 'seq)
 (require 'romacs-browser)
+(require 'romacs-quantity)
 
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
@@ -240,10 +241,10 @@ With non-nil WAIT, waits for completion and reports the updated rule counts."
       (message "%s"
                (propertize
                 (if wait
-                    (format "Adblock updated: %d network, %d cosmetic rules, %d resources"
+                    (format "Adblock updated: %d network, %s, %s"
                             (or (plist-get status :networkRules) 0)
-                            (or (plist-get status :cosmeticRules) 0)
-                            (or (plist-get status :resources) 0))
+                            (romacs-counted (plist-get status :cosmeticRules) "cosmetic rule")
+                            (romacs-counted (plist-get status :resources) "resource"))
                   "Adblock filter list refresh queued in background")
                 'face 'romacs-browser-adblock-badge))
       status)))
@@ -262,12 +263,12 @@ With non-nil WAIT, waits for completion and reports the updated rule counts."
                           (t "enabled"))))
         (message "%s"
                  (propertize
-                  (format "Adblock %s: %d blocked on page (%d network, %d cosmetic rules, %d resources%s)"
+                  (format "Adblock %s: %d blocked on page (%d network, %s, %s%s)"
                           label
                           (or (plist-get status :blocked) 0)
                           (or (plist-get status :networkRules) 0)
-                          (or (plist-get status :cosmeticRules) 0)
-                          (or (plist-get status :resources) 0)
+                          (romacs-counted (plist-get status :cosmeticRules) "cosmetic rule")
+                          (romacs-counted (plist-get status :resources) "resource")
                           (if (plist-get status :updating) ", updating" ""))
                   'face (if off 'romacs-browser-adblock-off 'romacs-browser-adblock-badge)))))
     status))

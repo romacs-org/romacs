@@ -16,6 +16,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-index)
+(require 'romacs-quantity)
 
 (defcustom romacs-agent-history-limit 50
   "How many of a directory's newest transcripts the home page lists."
@@ -459,7 +460,7 @@ events are read already."
   (dolist (ans pending) (push ans result))
   (when (> omitted 0)
     (push (list :type 'status :journal t
-                :text (format "%d approval notes omitted (more in the journal view)" omitted))
+                :text (concat (romacs-counted omitted "approval note") " omitted (more in the journal view)"))
           result))
   result)
 
