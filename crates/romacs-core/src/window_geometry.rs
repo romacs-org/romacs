@@ -448,6 +448,9 @@ pub const fn window_dividers(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sides {
     pub margins: [u32; 2],
+    /// How much of each margin, on the far side of the rest of it, is only
+    /// what centring the text leaves empty.
+    pub room: [u32; 2],
     pub fringes: [u32; 2],
     /// The fringes stand outside the margins, not between them and the text.
     pub fringes_outside_margins: bool,
@@ -458,6 +461,17 @@ impl Sides {
     /// MARGINS, in columns COLUMN wide, as pixels.
     #[must_use]
     pub fn margin_pixels(margins: [u32; 2], column: u32) -> [u32; 2] { margins.map(|columns| columns.saturating_mul(column)) }
+
+    /// The sides of a window WIDTH wide whose text takes MEASURE pixels at
+    /// most: what it leaves over widens the margins alike, an odd pixel on
+    /// the right.
+    #[must_use]
+    pub fn centred(self, width: u32, measure: Option<u32>) -> Self {
+        let Some(measure) = measure else { return self };
+        let (rest, [left, right]) = (self.shown_width(width).saturating_sub(measure), self.margins);
+        let room = [rest / 2, rest.div_ceil(2)];
+        Self { margins: [left + room[0], right + room[1]], room, ..self }
+    }
 
     /// Where the text starts, from the window's left edge.
     #[must_use]
@@ -498,16 +512,17 @@ impl Sides {
     /// BODY wide: `[[left_fringe, left_margin], [right_fringe, right_margin]]`.
     #[must_use]
     pub fn edges(self, body: i64) -> [[i64; 2]; 2] {
-        let [fringes, margins] = [self.fringes, self.margins].map(|side| side.map(i64::from));
+        let [fringes, margins, room] = [self.fringes, self.margins, self.room].map(|side| side.map(i64::from));
         let right = i64::from(self.start()) + body;
         if self.fringes_outside_margins {
-            [[0, fringes[0]], [right + margins[1], right]]
+            [[0, fringes[0] + room[0]], [right + margins[1], right]]
         } else {
-            [[margins[0], 0], [right, right + fringes[1]]]
+            [[margins[0], room[0]], [right, right + fringes[1]]]
         }
     }
 
-    /// The part X is in beside or on text BODY wide.
+    /// The part X is in beside or on text BODY wide. The room beside a
+    /// centred text is the text's: a click there is on the row it is beside.
     fn part(self, body: i64, x: i64) -> Part {
         let start = i64::from(self.start());
         if (start..start + body).contains(&x) { return Part::Text; }
@@ -519,11 +534,13 @@ impl Sides {
             (false, true) => past >= margins[1],
             (false, false) => past < fringes[1],
         };
+        let [margin_left, margin_right] = self.edges(body).map(|edges| edges[1]);
         match (left, fringe) {
             (true, true) => Part::LeftFringe,
-            (true, false) => Part::LeftMargin,
             (false, true) => Part::RightFringe,
-            (false, false) => Part::RightMargin,
+            (true, false) if x >= margin_left => Part::LeftMargin,
+            (false, false) if x < margin_right + margins[1] - i64::from(self.room[1]) => Part::RightMargin,
+            _ => Part::Text,
         }
     }
 }
@@ -874,7 +891,7 @@ mod tests {
 
         // Two columns of text must stay; the divider does not count.
         let sides = |columns, fringe| Sides {
-            margins: Sides::margin_pixels(columns, 10), fringes: [fringe; 2], fringes_outside_margins: false, divider: 4,
+            margins: Sides::margin_pixels(columns, 10), fringes: [fringe; 2], divider: 4, ..Sides::default()
         };
         assert!(sides([3, 3], 10).leave_text(100, 10));
         assert!(!sides([3, 3], 11).leave_text(100, 10));
@@ -888,8 +905,28 @@ mod tests {
     }
 
     #[test]
+    fn a_measure_centres_the_text_and_leaves_what_the_sides_already_take() {
+        use Part::{LeftFringe, LeftMargin, RightFringe, RightMargin, Text};
+        let bare = Sides::default();
+        assert_eq!(bare.centred(961, Some(720)).margins, [120, 121]);
+        assert_eq!([719, 720, 721, 722].map(|width| bare.centred(width, Some(720)).margins), [[0, 0], [0, 0], [0, 1], [1, 1]]);
+        assert_eq!(bare.centred(961, None), bare);
+        let sides = Sides { margins: [30, 50], fringes: [8, 8], divider: 5, ..bare };
+        let wide = sides.centred(961, Some(720));
+        assert_eq!((wide.margins, wide.start(), wide.body_width(961)), ([100, 120], 108, 720));
+        assert_eq!(sides.centred(40, Some(720)), sides, "a window its sides already fill");
+        // The room past the margins it was given is the text's.
+        assert_eq!([0, 69, 70, 99, 100, 108, 828, 836, 885, 886, 955].map(|x| wide.part(720, x)),
+                   [Text, Text, LeftMargin, LeftMargin, LeftFringe, Text, RightFringe, RightMargin, RightMargin, Text, Text]);
+        assert_eq!(wide.edges(720), [[100, 70], [828, 836]]);
+        let outside = Sides { fringes_outside_margins: true, ..wide };
+        assert_eq!([7, 8, 77, 78, 107, 108, 828, 877, 878, 947, 948].map(|x| outside.part(720, x)),
+                   [LeftFringe, Text, Text, LeftMargin, LeftMargin, Text, RightMargin, RightMargin, Text, Text, RightFringe]);
+    }
+
+    #[test]
     fn part_at_and_side_edges_respect_fringes_outside_margins() {
-        let sides = Sides { margins: [20, 20], fringes: [8, 8], fringes_outside_margins: false, divider: 4 };
+        let sides = Sides { margins: [20, 20], fringes: [8, 8], divider: 4, ..Sides::default() };
         let inside = WindowPartMetrics {
             width: 200,
             height: 120,

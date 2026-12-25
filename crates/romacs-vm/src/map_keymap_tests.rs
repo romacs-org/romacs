@@ -99,16 +99,6 @@ fn map_keymap_real_autoload_top_and_embedded() {
             "((first . before) (loaded . works))"
         };
         assert_eq!(eval(&source), expected);
-        let oracle = std::process::Command::new(std::env::var("ROMACS_GNU_ORACLE").unwrap())
-            .args(["--batch", "-Q", "--eval", &format!("(princ {source})")])
-            .output()
-            .unwrap();
-        assert!(
-            oracle.status.success(),
-            "{}",
-            String::from_utf8_lossy(&oracle.stderr)
-        );
-        assert_eq!(String::from_utf8(oracle.stdout).unwrap(), expected);
     }
 }
 

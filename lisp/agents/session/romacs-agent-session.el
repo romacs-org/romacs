@@ -176,9 +176,7 @@ THREAD itself as their id."
           session)
       ;; Failed before: no session, no request naming it, and no directory claiming one.
       (when dir
-        (remhash id romacs-agent--sessions)
-        (when (plist-get options :request)
-          (remhash (cons (plist-get options :parent) (plist-get options :request)) romacs-agent--requests))
+        (when session (romacs-agent--unpublish session))
         (delete-directory dir t)))))
 
 (defun romacs-agent-import (harness thread transcript cwd title provider config-dir &optional options)

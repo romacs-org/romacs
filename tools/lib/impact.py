@@ -280,12 +280,11 @@ QUICK_INVENTORIES = {
 # Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
 # runs them for that file alone. Integration tests that only use the file as a
-# sample (syntax_corpus, isolates_gnu, compiled_lisp_world_key) wait for the gate.
+# sample (isolates_gnu, compiled_lisp_world_key) wait for the gate.
 FRONTIERS = {
     'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
     'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
     'ert_require_chain': 'ordered_real_ert_dependency_frontier',
-    'real_ert_load': 'file_name_handlers_match_gnu',
 }
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (

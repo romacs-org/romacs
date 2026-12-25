@@ -440,7 +440,7 @@ last active at TIME; with UNLOADED, store it alone."
                                   :options (list :parent parent))))
     (make-directory (romacs-agent-dir task) t)
     (romacs-agent-test-write-row task)
-    (unless unloaded (puthash id task romacs-agent--sessions))
+    (unless unloaded (puthash id task romacs-agent--sessions) (romacs-agent--index task))
     (should (romacs-agent-index-session id))
     task))
 
@@ -474,13 +474,14 @@ last active at TIME; with UNLOADED, store it alone."
                  ("f1000000-0000-4000-8000-000000000001" nil 500.0 nil)
                  ("f2000000-0000-4000-8000-000000000002" nil 200.0 t))
                do (romacs-agent-lead-tests--stored-task id parent time (not loaded)))
-      ;; Loaded children tied on time and directory (none): the registry's
-      ;; order decides between them, in both listings.
+      ;; Loaded children tied on time and directory (none): newest first,
+      ;; in both listings.
       (dolist (id '("g1000000-0000-4000-8000-000000000001" "g2000000-0000-4000-8000-000000000002"
                     "g3000000-0000-4000-8000-000000000003"))
-        (puthash id (romacs-agent--make :id id :harness 'claude :provider "claude" :state 'idle
-                                        :last-time 200.0 :options (list :parent lead-id))
-                 romacs-agent--sessions))
+        (let ((child (romacs-agent--make :id id :harness 'claude :provider "claude" :state 'idle
+                                         :last-time 200.0 :options (list :parent lead-id))))
+          (puthash id child romacs-agent--sessions)
+          (romacs-agent--index child)))
       ;; An unloaded child whose manifest escapes its parent's first letter.
       (let ((dir (expand-file-name "h1000000-0000-4000-8000-000000000001" (romacs-agent--state-root))))
         (make-directory dir t)

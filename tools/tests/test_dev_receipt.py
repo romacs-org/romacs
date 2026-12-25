@@ -23,18 +23,16 @@ class Receipt(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.directory = Path(scratch.name)
-        self.args = argparse.Namespace(gate_run=self.directory, gate_group=None, oracle=None)
+        self.args = argparse.Namespace(gate_run=self.directory, gate_group=None)
         self.path = self.directory / 'receipt.json'
         self.path.write_text(json.dumps({'tree': '1234'}))
 
     def test_explicit_options_and_same_bytes(self):
         self.args.gate_group = 'my-group'
-        self.args.oracle = '/pinned/emacs'
 
         def gate(cmd, **kwargs):
             self.assertEqual(kwargs['cwd'], ROOT)
-            self.assertEqual(cmd[:-2], [sys.executable, '-B', 'tools/gate', '--group', 'my-group',
-                                        '--oracle', '/pinned/emacs', 'reuse'])
+            self.assertEqual(cmd[:-2], [sys.executable, '-B', 'tools/gate', '--group', 'my-group', 'reuse'])
             self.assertEqual(cmd[-1], 'full')
             self.path.write_text('{}')
             self.assertEqual(json.loads((Path(cmd[-2]) / 'receipt.json').read_text()), {'tree': '1234'})
@@ -71,8 +69,7 @@ class Receipt(unittest.TestCase):
 
     def test_incompatible_options(self):
         for args in (['--gate-run', '.', '--quick'], ['--no-tests', '--gate-run', '.'],
-                     ['--gate-group', 'g'], ['--oracle', '/emacs'], ['--gate-group', ''], ['--oracle', ''],
-                     ['--gate-run', '.', '--gate-group', ''], ['--gate-run', '.', '--oracle', '']):
+                     ['--gate-group', 'g'], ['--gate-group', ''], ['--gate-run', '.', '--gate-group', '']):
             with self.subTest(args=args), patch.object(sys, 'argv', ['dev-check', *args]), \
                  contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                 with patch.object(check, 'gate', side_effect=AssertionError('accepted invalid options')):
