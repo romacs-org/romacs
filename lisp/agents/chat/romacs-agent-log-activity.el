@@ -26,17 +26,6 @@
 (require 'romacs-list-select)
 (require 'romacs-ui-card)
 
-(defface romacs-agent-log-subagent '((t :inherit font-lock-keyword-face :weight bold))
-  "The name and animation of a running harness subagent in chat.
-Its colour is derived from the theme (`romacs-working-colour').")
-
-(defun romacs-agent-log-activity--derive ()
-  "Make the subagent face's colour one that is not nearly the theme's error."
-  (romacs-faces-derive 'romacs-agent-log-subagent
-                       (list :weight 'bold :foreground (romacs-working-colour 'font-lock-keyword-face))))
-(add-hook 'romacs-chrome-faces-functions #'romacs-agent-log-activity--derive)
-(romacs-agent-log-activity--derive)
-
 (defface romacs-agent-log-delegated-work '((t :inherit font-lock-type-face))
   "The animation of a thread delegated by Romacs.")
 
@@ -75,9 +64,6 @@ text, and when the round began.")
 
 (defvar romacs-agent-log-activity--buffers (make-hash-table :test #'eq)
   "Live buffers currently displaying an activity view.")
-
-(defconst romacs-agent-log-activity--cols 4
-  "How many columns a native subagent's thread fills.")
 
 (defun romacs-agent-log-activity--running-p (row)
   "Whether session worker ROW belongs in the live subagent view."
@@ -124,8 +110,9 @@ background: no subagent, no thread, shown (not :hidden), running."
 
 (defun romacs-agent-log-activity--lead (row width)
   "What comes before the title of ROW, no thread, when WIDTH has room for it."
-  (when (> width (+ romacs-agent-log-activity--cols 8))
-    (concat (romacs-agent-log-activity--mark row romacs-agent-log-activity--cols 'romacs-agent-log-subagent) "⠀⠀")))
+  (when (> width 10)
+    (concat (romacs-agent-log-activity--mark row 2 'romacs-agent-log-note)
+            (propertize " " 'display '(space :align-to 3) 'romacs-grid-align 3))))
 
 (defun romacs-agent-log-activity--note (text face)
   "TEXT in FACE over the note's, after the dot that parts it from what it follows."
@@ -160,7 +147,7 @@ MODEL comes last, and only where all of it fits in what these leave."
   (concat (romacs-agent-log-activity--line (or (plist-get row :title) default "Subagent")
                                   (or (plist-get row :activity-row) (plist-get row :activity) "Working")
                                   (romacs-agent-log-activity--lead row width)
-                                  width 'romacs-agent-log-subagent)
+                                  width 'default)
           "\n"))
 
 (defun romacs-agent-log-activity--slot (row)

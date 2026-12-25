@@ -95,7 +95,7 @@
       (deliver '(:type task-end :state failed :task "alpha" :time 9))
       (deliver '(:type task :state started :id "a" :time 11 :background t :subagent t))
       (should (equal (mapcar (lambda (r) (plist-get r :tool)) initial) '("b")))
-      (let ((romacs-agent-log-row-width 12))
+      (let ((romacs-agent-log-row-width 10))
         (flush)
         (should-not (romacs-agent-log-activity-tests--mark "b")))
       (flush)

@@ -104,9 +104,8 @@ Return nil if all of the reasoning fits."
   "Give STREAM its line at the end, a blank line apart from thinking or
 work that the agent's words follow."
   (when (and (eq (romacs-agent-log-stream-kind stream) 'text)
-             (memq romacs-agent-log--root-kind '(thinking tool))
-             (not (romacs-agent-log--blank-p)))
-    (romacs-agent-log--put "\n"))
+             (memq romacs-agent-log--root-kind '(thinking tool)))
+    (romacs-agent-log--apart))
   ;; Its text goes before its line's newline: the separator is never on it.
   (let* ((thinking (eq (romacs-agent-log-stream-kind stream) 'thinking))
          (start (copy-marker romacs-agent-log--end))
@@ -399,9 +398,6 @@ Use its size when the preview stopped before finding the line COUNT."
   (cond ((not count) (romacs-agent-log--omission nil (romacs-agent-rows-size whole)))
         ((> count limit) (romacs-agent-log--omission (- count limit)))))
 
-(defconst romacs-agent-log--tool-indent "  "
-  "Indent of a tool row within its turn, after any subagent bars.")
-
 (defun romacs-agent-log--output (output face full)
   "OUTPUT under its call, its mark first, its first lines in FACE, then how
 many more there are.  FULL, (INPUT . OUTPUT), is what RET on it shows."
@@ -410,7 +406,7 @@ many more there are.  FULL, (INPUT . OUTPUT), is what RET on it shows."
     ;; reads, the answer's size, never the part's count.
     (unless (romacs-agent-rows-readable-p (cdr full)) (setq count nil))
     (let* ((more (romacs-agent-log--more count romacs-agent-log-output-lines (cdr full)))
-           (prefix (concat romacs-agent-log--tool-indent "  " (romacs-agent-glyph 'output) " "))
+           (prefix (concat "  " (romacs-agent-glyph 'output) " "))
            (hang (concat "\n" (romacs-agent-glyph-hang prefix)))
            (shown (propertize (replace-regexp-in-string "\n" hang (if (string-empty-p shown) "(no output)" shown) t t)
                               'face face))
@@ -439,10 +435,11 @@ renderer's, else its name and a brief.  FAILED leaves the fallback mark off."
                             (t (concat "(" brief ")"))))))))
 
 (defun romacs-agent-log--row-limit (depth)
-  "Columns for a tool row, leaving room for its indent and the window edge."
+  "Columns for a tool row at DEPTH, leaving room for its bars and the window
+edge."
   (let ((window (get-buffer-window (current-buffer) t)))
     (max 12 (- (min 240 romacs-agent-log-row-width (if window (1- (window-body-width window)) 240))
-               (length romacs-agent-log--tool-indent) (romacs-agent-log--indent-width depth)))))
+               (romacs-agent-log--indent-width depth)))))
 
 (defun romacs-agent-log--one-line (text limit)
   "Fit TEXT on one line of LIMIT columns, keeping a short outcome visible.
@@ -469,28 +466,20 @@ Mark FAILED calls in the error face."
                             (not failed) text)
     text))
 
-(defun romacs-agent-log--call (row depth)
-  "The first line of a call whose row is ROW at nesting DEPTH."
-  (concat romacs-agent-log--tool-indent (romacs-agent-log--style-tool-row row nil depth)))
-
 (defun romacs-agent-log--replace-tool-row (block row &optional failed)
   "Replace BLOCK's row text with ROW, styling it for FAILED."
   (save-excursion
-    (let* ((start (romacs-agent-log-call-start block))
-           (at (+ start (romacs-agent-log-call-indent block)))
-           (mark (romacs-agent-log-call-mark block))
-           (prefix (if mark (concat mark " ") romacs-agent-log--tool-indent))
-           (body (+ at (length prefix)))
-           (end (progn (goto-char at) (line-end-position))))
-      (when (and (<= body end) (equal (buffer-substring-no-properties at body) prefix))
-        (let ((text (romacs-agent-log--style-tool-row row failed (romacs-agent-log-call-depth block)))
-              (properties (list 'romacs-agent-log-seq (get-text-property at 'romacs-agent-log-seq)
-                                'romacs-agent-log-full (get-text-property at 'romacs-agent-log-full)
-                                'romacs-agent-log-tool (get-text-property at 'romacs-agent-log-tool))))
-          (romacs-agent-log--writing
-            (goto-char body)
-            (delete-region body end)
-            (insert (romacs-agent-log--sealed (apply #'propertize text properties)))))))))
+    (let* ((at (+ (romacs-agent-log-call-start block) (romacs-agent-log-call-indent block)))
+           (text (romacs-agent-log--style-tool-row row failed (romacs-agent-log-call-depth block))))
+      (dolist (property '(romacs-agent-log-seq romacs-agent-log-at romacs-agent-log-full romacs-agent-log-tool))
+        (when-let* ((value (get-text-property at property)))
+          (put-text-property 0 (length text) property value text)))
+      ;; Its first character says an entry starts there.
+      (put-text-property 0 1 'romacs-agent-log-entry (get-text-property at 'romacs-agent-log-entry) text)
+      (romacs-agent-log--writing
+        (goto-char at)
+        (delete-region at (line-end-position))
+        (insert (romacs-agent-log--sealed text))))))
 
 (defun romacs-agent-log--ended-row (block output)
   "BLOCK's row, its call ended well with OUTPUT, rewritten to say what came
@@ -506,7 +495,7 @@ of it (`romacs-agent-rows-ended'), after its mark."
   "Draw WORDS, what BLOCK's call sent another session, in an outlined
 bubble under its row; RET on it shows FULL."
   (pcase-let* ((depth (romacs-agent-log-call-depth block))
-               (indent (concat romacs-agent-log--tool-indent "  "))
+               (indent "  ")
                (`(,shown . ,count) (let ((romacs-agent-log-output-width romacs-agent-log-message-width))
                                      (romacs-agent-log--lines words romacs-agent-log-output-lines)))
                (more (romacs-agent-log--more count romacs-agent-log-output-lines words))
@@ -555,7 +544,7 @@ show)."
 
 (defun romacs-agent-log--live-text (shown total depth)
   "The running command's SHOWN lines out of TOTAL, indented to DEPTH."
-  (let* ((prefix (concat romacs-agent-log--tool-indent "  " (romacs-agent-glyph 'running) " "))
+  (let* ((prefix (concat "  " (romacs-agent-glyph 'running) " "))
          (hang (romacs-agent-glyph-hang prefix))
          (header (if (> total (length shown))
                      (format "running: %d lines so far, the last %d\n" total (length shown))
@@ -603,10 +592,17 @@ its call, in place of those shown before."
            (romacs-agent-log--tool-ended block event)
          (romacs-agent-log--tool-unseen event))))))
 
+(defun romacs-agent-log--work-apart ()
+  "Have a blank line between the agent's words and work it does next.
+One call follows another closely."
+  (when (eq romacs-agent-log--root-kind 'text) (romacs-agent-log--apart)))
+
 (defun romacs-agent-log--tool-started (event)
   "Draw EVENT's call as it starts, open for what comes under it."
   (pcase-let ((`(,parent . ,depth) (romacs-agent-log--where event)))
-    (if parent (romacs-agent-log--flush parent) (romacs-agent-log--close-stream))
+    (if parent (romacs-agent-log--flush parent)
+      (romacs-agent-log--close-stream)
+      (romacs-agent-log--work-apart))
     (let* ((id (plist-get event :id))
            (input (plist-get event :input))
            (name (romacs-agent-rows-name (plist-get event :name)))
@@ -614,7 +610,7 @@ its call, in place of those shown before."
            (place (lambda () (copy-marker (if parent (romacs-agent-log-call-under parent) romacs-agent-log--end))))
            (start (funcall place)))
       (romacs-agent-log--put (romacs-agent-log--indent
-                              (propertize (romacs-agent-log--entry (romacs-agent-log--call row depth) 'tool event)
+                              (propertize (romacs-agent-log--entry (romacs-agent-log--style-tool-row row nil depth) 'tool event)
                                           'romacs-agent-log-full (list input) 'romacs-agent-log-tool name)
                               depth)
                              parent)
@@ -684,13 +680,13 @@ RET on it shows all."
   (let ((row (if failed (format "%s failed" name)
                (or (plist-get (romacs-agent-rows-texts name nil output) :ended)
                    (concat (romacs-agent-glyph 'tool) " " name " ended" (romacs-agent-rows-outcome output))))))
-    (concat romacs-agent-log--tool-indent
-            (romacs-agent-log--style-tool-row row failed))))
+    (romacs-agent-log--style-tool-row row failed)))
 
 (defun romacs-agent-log--tool-unseen (event)
   "Draw EVENT's call, ended but never drawn (it ended after the turn, or
 before this chat's first record): at the end, with its output."
   (romacs-agent-log--close-stream)
+  (romacs-agent-log--work-apart)
   (let* ((output (or (plist-get event :output) ""))
          (failed (eq (plist-get event :state) 'failed))
          (full (cons nil output)))

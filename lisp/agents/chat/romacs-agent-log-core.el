@@ -217,7 +217,6 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (task nil :documentation "The id of the work its harness runs under it.")
   (activity nil :documentation "What that work said it does, last.")
   (ended nil :documentation "Its output drawn while that work goes on.")
-  (mark nil :documentation "A leading mark on older rows, before their tool text.")
   (indent 0 :documentation "The characters occupied by a subagent's bars.")
   (task-ended nil :documentation "That work over before the call ended.")
   (thinking-start nil :documentation "Marker where a subagent's open reasoning run began.")
@@ -619,6 +618,10 @@ else (nil . 0), at the end."
 before what comes next is there already."
   (or (<= romacs-agent-log--end (1+ (point-min)))
       (equal (buffer-substring-no-properties (- romacs-agent-log--end 2) romacs-agent-log--end) "\n\n")))
+
+(defun romacs-agent-log--apart ()
+  "End the transcript in a blank line, unless it does."
+  (unless (romacs-agent-log--blank-p) (romacs-agent-log--put "\n")))
 
 (defun romacs-agent-log--entry (text kind event)
   "TEXT as one entry of KIND for EVENT: a line or more, ending in a newline,

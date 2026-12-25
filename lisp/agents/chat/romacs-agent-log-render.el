@@ -361,6 +361,8 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
 RET on the rule shows the cost."
   (setq romacs-agent-log--current nil romacs-agent-log--early nil)
   (romacs-agent-log--close-asks session event 'turn-end)
+  (romacs-agent-log--close-stream)
+  (romacs-agent-log--apart)
   (romacs-agent-log--line
    event 'turn
    (let* ((cost (plist-get event :cost))

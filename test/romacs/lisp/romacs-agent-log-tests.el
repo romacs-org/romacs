@@ -91,20 +91,33 @@ them inherits."
     (should (equal (romacs-agent-log-tests--transcript)
                    "💭 I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
 
-(ert-deftest romacs-agent-log-tool-rows-indent-and-mark-failures ()
+(ert-deftest romacs-agent-log-work-and-the-turns-end-stand-apart ()
+  ;; A blank line between the agent's words and the work after them, and
+  ;; before the turn's end; none between one call and the next.
+  (romacs-agent-log-tests--with
+    (cl-flet ((call (id) (draw :type 'tool :state 'started :id id :name "Bash" :input (romacs-agent-log-tests--input "command" id))))
+      (draw :type 'delta :text "I look.")
+      (call "ls")
+      (call "pwd")
+      (draw :type 'delta :text "Two calls.")
+      (draw :type 'message-end)
+      (draw :type 'done :duration 9)
+      (should (equal (romacs-agent-log-tests--transcript) "I look.\n\n$ ls\n$ pwd\n\nTwo calls.\n\n✻ 9s\n")))))
+
+(ert-deftest romacs-agent-log-tool-rows-mark-failures ()
   (romacs-agent-log-tests--with
     (draw :type 'input :text "Check the build")
     (draw :type 'tool :state 'started :id "b" :seq 2 :name "Bash"
           :input (romacs-agent-log-tests--input "command" "make"))
     (draw :type 'tool :state 'started :id "w" :name "Wait for subagents")
     (draw :type 'tool :state 'completed :id "w")
-    (should (string-match-p "^  \\$ make\n  · Wait for subagents\n"
+    (should (string-match-p "^\\$ make\n· Wait for subagents\n"
                             (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "$ make")
     (should (memq 'romacs-agent-log-tool (ensure-list (get-text-property (match-beginning 0) 'face))))
     (draw :type 'tool :state 'failed :id "b" :output "Build failed")
-    (should (string-match-p "^  ✗ make\n    ⎿ Build failed\n  · Wait for subagents\n"
+    (should (string-match-p "^✗ make\n  ⎿ Build failed\n· Wait for subagents\n"
                             (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "✗ make")
@@ -129,7 +142,7 @@ them inherits."
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "w" :name "Wait for subagents")
     (draw :type 'tool :state 'failed :id "w" :input (romacs-agent-log-tests--input "description" "two workers"))
-    (should (string-prefix-p "  ✗ Wait for subagents two workers\n" (romacs-agent-log-tests--transcript)))))
+    (should (string-prefix-p "✗ Wait for subagents two workers\n" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-long-output-says-how-much-more ()
   (romacs-agent-log-tests--with
@@ -138,7 +151,7 @@ them inherits."
       (draw :type 'tool :state 'completed :id "t" :output "1\n2\n3\n4\n5")
       (let ((text (romacs-agent-log-tests--transcript)))
         ;; A command that ended well is its row: how many lines it gave.
-        (should (equal text "  $ seq 5 · 5 lines\n"))
+        (should (equal text "$ seq 5 · 5 lines\n"))
         ;; RET on it shows all of it.
         (goto-char (point-min))
         (search-forward "seq 5")
@@ -156,7 +169,7 @@ them inherits."
       (draw :type 'tool-output :id "c" :text "one\ntwo\n")
       (draw :type 'tool-output :id "c" :text "three\n")
       (let ((text (romacs-agent-log-tests--transcript)))
-        (should (string-match-p "make[^\n]*\n    ⋮ running: 3 lines so far, the last 2\n      two\n      three\n\nafter" text)))
+        (should (string-match-p "make[^\n]*\n  ⋮ running: 3 lines so far, the last 2\n    two\n    three\n\nafter" text)))
       (draw :type 'tool :state 'completed :id "c" :output "one\ntwo\nthree")
       (let ((text (romacs-agent-log-tests--transcript)))
         (should-not (string-match-p "so far" text))
@@ -173,7 +186,7 @@ them inherits."
     (draw :type 'tool :state 'completed :id "a" :output "2 words")
     (let ((text (romacs-agent-log-tests--transcript)))
       ;; A read says how much it read, its text RET away; a report, under its call.
-      (should (string-match-p "⑂ count · 2 words\n│   ◧ [^\n]*n.txt[^\n]*· 1 line\n\nMain goes on." text)))))
+      (should (string-match-p "⑂ count · 2 words\n│ ◧ [^\n]*n.txt[^\n]*· 1 line\n\nMain goes on." text)))))
 
 (ert-deftest romacs-agent-log-approval-keeps-the-exact-command ()
   (let* ((cmd "/usr/bin/bash -lc 'set -eo pipefail; make'")
@@ -262,11 +275,12 @@ them inherits."
           (should (equal (cdr (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (should (< (car (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (let ((mark (text-property-not-all (point-min) (point-max) 'romacs-agent-worker nil)))
-            (should (eq (get-text-property mark 'face) 'romacs-agent-log-subagent))
+            ;; Quiet: only its mark moves, its name is the text's own face.
+            (should (eq (get-text-property mark 'face) 'romacs-agent-log-note))
             (save-excursion
               (goto-char mark)
               (search-forward "Read the docs" (line-end-position))
-              (should (eq (get-text-property (1- (point)) 'face) 'romacs-agent-log-subagent))))
+              (should (eq (get-text-property (1- (point)) 'face) 'default))))
           (should (string-suffix-p "A queued message\n❯ " (chrome)))
           (save-excursion
             (goto-char (1+ (car (romacs-agent-log-activity-bounds))))
@@ -662,7 +676,7 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     (draw :type 'tool :state 'started :id "r" :name "Read" :parent "a")
     (draw :type 'tool :state 'completed :id "a" :output "done")
     (let ((text (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "│ hello world\n│ next \n│   ◧ " text))
+      (should (string-match-p "│ hello world\n│ next \n│ ◧ " text))
       ;; Ended well: its row says its report's first line.
       (should (string-match-p "⑂ d · done\n" text)))
     ;; A background subagent's later word goes under its call still.
@@ -1613,7 +1627,7 @@ whether that is the chat's end."
     (draw :type 'tool-output :id "x" :text "line 1\n")
     (draw :type 'tool :state 'started :id "x" :name "Bash" :input (romacs-agent-log-tests--input "command" "seq 2"))
     (draw :type 'tool-output :id "x" :text "line 2\n")
-    (should (string-match-p "⋮ running: 2 lines so far\n      line 1\n      line 2" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "⋮ running: 2 lines so far\n    line 1\n    line 2" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-interrupt-and-send-asks-the-live-session ()
   ;; A restored chat shows its row, idle; its session, loaded, runs a
@@ -1826,7 +1840,7 @@ whether that is the chat's end."
       (should-not (string-match-p "a long report\\|{" text))
       (should (string-match-p "◧ n\\.txt  /a · 2 lines\n" text))
       (should-not (string-match-p "⎿ one" text))
-      (should (string-match-p "  ✗ make\n    ⎿ make: no rule\n" text))
+      (should (string-match-p "^✗ make\n  ⎿ make: no rule\n" text))
       (goto-char (point-min))
       (search-forward "make: no rule")
       (should (memq 'romacs-agent-log-denied (ensure-list (get-text-property (match-beginning 0) 'face))))
@@ -2261,7 +2275,7 @@ none when dropped.")
     (draw :type 'thinking :text "\n\n")
     (draw :type 'tool :state 'started :id "t1" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
     (draw :type 'delta :text "Done.")
-    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n  \\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "\\`\n❯ one\n\n\n❯ two\n\n\\$ ls\n\nDone\\.\n\\'" (romacs-agent-log-tests--transcript)))))
 
 (ert-deftest romacs-agent-log-rounds-arrival-without-its-call-is-top-level ()
   ;; Its parent call never drawn: a round of its own at the top level.
