@@ -140,6 +140,31 @@
     (should-not (get-text-property 20000 'syntax-table))
     (should (= (scan-lists 1 1 0) (point-max)))))
 
+(ert-deftest syntax-propertize-cut-error-before-a-marker-is-the-mode-s ()
+  ;; Font-lock asks up to markers; as the frontier one would move with edits.
+  (with-temp-buffer
+    (insert (make-string 30000 ?a))
+    (setq-local syntax-propertize-function (lambda (_start _end) (error "Rule")))
+    (should (equal (should-error (syntax-ppss (copy-marker 25000))) '(error "Rule")))
+    (should (eql syntax-propertize--done 25000))))
+
+(ert-deftest syntax-propertize-cut-error-leaves-no-state-from-before-it ()
+  ;; The states asked for from where the slice was extended to go, too.
+  (with-temp-buffer
+    (insert (make-string 30000 ?a))
+    (setq-local syntax-propertize-function (lambda (_start _end)))
+    (syntax-propertize 20000)
+    (setq-local syntax-propertize-extend-region-functions
+                (list (lambda (start end) (and (> start 100) (cons 100 end))))
+                syntax-propertize-function
+                (lambda (_start _end)
+                  (syntax-ppss 15000)
+                  (put-text-property 200 201 'syntax-table '(4 . ?a))
+                  (error "Rule")))
+    (should-error (syntax-propertize 29000))
+    (setq-local syntax-propertize-function (lambda (_start _end)))
+    (should (= 1 (car (syntax-ppss 15100))))))
+
 (ert-deftest syntax-propertize-cut-a-long-string-costs-its-length ()
   ;; Perl looks for the end of `q{' from its opener in each slice.
   (with-temp-buffer
@@ -169,7 +194,9 @@
                     syntax-propertize--done 2)
         (should (catch 'endless (syntax-propertize 300) t))
         (narrow-to-region 1 20)
-        (should (catch 'endless (syntax-propertize 60) t))))))
+        (setq calls 0 syntax-propertize--done 2)
+        (should (catch 'endless (syntax-propertize 60) t))
+        (should (< 0 calls))))))
 
 (ert-deftest syntax-propertize-cut-anywhere-as-one-run ()
   ;; Its rules ask for states, and its regions are found once a call.

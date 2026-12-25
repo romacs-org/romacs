@@ -401,6 +401,7 @@ It's also used so that `syntax-ppss-flush-cache' can be used from within
   "Ensure that syntax-table properties are set until POS (a buffer point).
 A quit or a throw on the way keeps the slices finished."
   (when (< syntax-propertize--done pos)
+    (setq pos (+ pos 0))                ; Of a marker, its position.
     (if (memq syntax-propertize-function '(nil ignore))
         (setq syntax-propertize--done (max (point-max) pos))
       (setq-local parse-sexp-lookup-properties t)
@@ -483,10 +484,12 @@ at START at most; an error leaves the text up to POS plain and done."
             (funcall syntax-propertize-function start end))
           (setq over t))
       (cond ((null over) (syntax-ppss-flush-cache frontier))
-            ((and (eq over 'error) (< end pos))
-             (remove-text-properties end (min pos (point-max))
-                                     '(syntax-table nil syntax-multiline nil))
-             (setq syntax-propertize--done pos))))))
+            ((eq over 'error)
+             (syntax-ppss-flush-cache start) ; START may be before the call's.
+             (when (< end pos)
+               (remove-text-properties end (min pos (point-max))
+                                       '(syntax-table nil syntax-multiline nil)))
+             (setq syntax-propertize--done (max end pos)))))))
 
 ;;; Link syntax-propertize with syntax.c.
 
@@ -583,10 +586,6 @@ These are valid when the buffer has no restriction.")
                          0))
 	     (setq last nil)
            (setcar last nil)))
-       ;; Unregister if there's no cache left.  Sadly this doesn't work
-       ;; because `before-change-functions' is temporarily bound to nil here.
-       ;; (unless cache
-       ;;   (remove-hook 'before-change-functions #'syntax-ppss-flush-cache t))
        (setcar cell last)
        (setcdr cell cache)))
     ))
