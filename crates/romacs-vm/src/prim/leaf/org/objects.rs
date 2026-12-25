@@ -524,6 +524,8 @@ fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
 struct PlainPaths {
     /// The last plain path read: a type within it needs no second look.
     known: Range<usize>,
+    /// Where the first `]]` from the last place asked about lies, or the end.
+    close: usize,
 }
 
 impl PlainPaths {
@@ -534,19 +536,18 @@ impl PlainPaths {
             return self.known.end - path > 1;
         }
         let (before, rest) = (&text[..start], &text[path..]);
-        let (bracket, angle) = (before.ends_with(b"[["), before.ends_with(b"<"));
+        if before.ends_with(b"[[") && self.is_bracket_link(text, path) {
+            return true;
+        }
+        let angle = before.ends_with(b"<");
         let close = match before {
             _ if angle => Some(b'>'),
             // A description ends with its link.
-            _ if bracket || before.ends_with(b"][") => Some(b']'),
+            _ if before.ends_with(b"][") => Some(b']'),
             _ => None,
         };
         let len = rest.iter().position(|b| b.is_ascii_whitespace() || Some(*b) == close).unwrap_or(rest.len());
-        let closed = close.is_some() && rest.get(len).copied() == close;
-        if bracket && closed {
-            return true;
-        }
-        if angle && !closed {
+        if angle && rest.get(len) != Some(&b'>') {
             // Lisp lets an angle link run over lines.
             return false;
         }
@@ -559,6 +560,24 @@ impl PlainPaths {
             self.known = path..path + len;
         }
         plain
+    }
+
+    /// Whether the path from `path` on ends as `[[path]]` or `[[path][..]]`.
+    fn is_bracket_link(&mut self, text: &[u8], path: usize) -> bool {
+        let rest = &text[path..];
+        let len = rest.iter().position(|b| b.is_ascii_whitespace() || matches!(b, b'[' | b']')).unwrap_or(rest.len());
+        if rest[len..].starts_with(b"]]") {
+            return true;
+        }
+        if !rest[len..].starts_with(b"][") {
+            return false;
+        }
+        // A description has a character at least.
+        let from = path + len + 3;
+        if self.close < from {
+            self.close = text.get(from..).and_then(|after| memchr::memmem::find(after, b"]]")).map_or(text.len(), |at| from + at);
+        }
+        self.close < text.len()
     }
 }
 
