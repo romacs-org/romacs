@@ -2,11 +2,13 @@
 //! read or write of a value restore rebuilds is not captured, naming the
 //! root and the site; a `let` is exempt, the value it saved is not (F2).
 //! Without build mode the same forms behave exactly as before.
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use romacs_vm::Vm;
 use romacs_vm::host::{self, Pinned};
 use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 include!("support/eval.rs");
 
@@ -32,15 +34,11 @@ const BOOTSTRAP: &str = "\
   (romacs--startup-phase nil))
 ";
 
-fn scratch(name: &str) -> PathBuf {
-    // libtest runs a binary's tests as threads of one process: the pid
-    // alone would let two tests share, and remove, one directory.
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("romacs-world-tracking-{}-{unique}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = disk_tempdir(&format!("world-tracking-{name}-"));
+    let dir = temp.path().to_path_buf();
     std::fs::create_dir_all(dir.join("lisp/session")).unwrap();
-    dir
+    (temp, dir)
 }
 
 fn write(path: &Path, text: &str) -> PathBuf {
@@ -55,7 +53,7 @@ fn run(name: &str, preload: &str, building: bool) -> (Vm, Option<Json>) {
 }
 
 fn run_with(name: &str, bootstrap: &str, preload: &str, building: bool) -> (Vm, Option<Json>) {
-    let dir = scratch(name);
+    let (_temp, dir) = scratch(name);
     let bootstrap = write(&dir.join("lisp/session/romacs-loadup-bootstrap.el"), bootstrap);
     let preload = write(&dir.join("preload.el"), preload);
     if building {
@@ -181,7 +179,7 @@ fn a_let_of_a_watched_root_is_not_captured() {
 /// run, or a second from any other file, is noted.
 #[test]
 fn a_session_startup_supersedes_the_chain_startup() {
-    let dir = scratch("session");
+    let (_temp, dir) = scratch("session");
     let session = write(&dir.join("lisp/session/romacs-gui-loadup.el"), "\
 (unwind-protect
     (progn (romacs--startup-phase t)
@@ -255,7 +253,7 @@ fn writes_to_startup_inputs_are_noted_whatever_they_store() {
 
 #[test]
 fn an_input_changed_in_place_is_noted_at_the_content_check() {
-    let dir = scratch("in-place");
+    let (_temp, dir) = scratch("in-place");
     let bootstrap = write(&dir.join("lisp/session/romacs-loadup-bootstrap.el"), BOOTSTRAP);
     let preload = write(&dir.join("preload.el"), "(setcar (get 'tracking-a 'standard-value) \"/y\")\n");
     host::enter_build(PINNED);

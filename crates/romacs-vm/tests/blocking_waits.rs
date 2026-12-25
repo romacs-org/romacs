@@ -1,10 +1,13 @@
 //! A host that does not park turns (`Vm::set_host_parking` off): a command's
 //! wait blocks where it is, and the keys typed meanwhile run after it, each
 //! a command of its own, as GNU's do.
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/own_test.rs"]
 mod own_test;
+use fast_tempdir::fast_tempdir;
 
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm, WindowEnd};
 use std::time::Duration;
@@ -73,8 +76,8 @@ fn control_g_quits_a_blocking_wait() {
     let mut vm = bootstrap();
     let signal = vm.quit_signal();
     vm.share_quit_signal(signal.clone());
-    let seed = std::process::id();
-    let [ready, ran] = ["ready", "ran"].map(|part| std::env::temp_dir().join(format!("romacs-blocking-quit-{seed}-{part}")));
+    let temp = fast_tempdir("blocking-quit-");
+    let [ready, ran] = ["ready", "ran"].map(|part| temp.path().join(part));
     let press = std::thread::spawn({
         let ready = ready.clone();
         move || {
@@ -96,9 +99,6 @@ fn control_g_quits_a_blocking_wait() {
     let outcome = vm.host_command();
     let pressed = press.join().unwrap();
     let child_finished = ran.exists();
-    for path in [ready, ran] {
-        if path.exists() { std::fs::remove_file(path).unwrap(); }
-    }
     assert!(pressed, "the busy command did not take the host's C-g: {outcome:?}");
     assert!(!child_finished, "the wait ran to its end");
     assert_eq!(text(&mut vm, "s1-events"), "(quit)");

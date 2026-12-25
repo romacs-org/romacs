@@ -5,6 +5,9 @@
 //!
 //! Linux's, as the world images are (`tests/world_image.rs`).
 #![cfg(target_os = "linux")]
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use romacs_vm::Vm;
 use romacs_vm::world::arena::Arena;
 use romacs_vm::world::store::{Launch, World};
@@ -123,12 +126,11 @@ fn appears(path: &Path) {
     }
 }
 
-/// A fresh scratch directory for test NAME.
-fn scratch(name: &str) -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!("romacs-world-lock-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).unwrap();
-    scratch
+/// A fresh scratch directory for test NAME, and its guard.
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = disk_tempdir(&format!("world-lock-{name}-"));
+    let scratch = temp.path().to_path_buf();
+    (temp, scratch)
 }
 
 /// The store lock, held alone as another process's prune holds it.
@@ -141,7 +143,7 @@ fn hold_store(store: &Path) -> std::fs::File {
 #[test]
 fn no_start_waits_for_the_store_lock() {
     if act_in_role() { return }
-    let scratch = scratch("held");
+    let (_temp, scratch) = scratch("held");
     let store = scratch.join("store");
     let whole = json!({"mode": "restored", "carry": 42, "whole": true});
     assert_eq!(outcome("the first launch", &mut child(HELD, "launch", &store)), whole);
@@ -164,7 +166,6 @@ fn no_start_waits_for_the_store_lock() {
     std::thread::spawn(move || sent.send(pruner.prune_family_to_current().unwrap()));
     assert_eq!(done.recv_timeout(PATIENCE).expect("the prune waits"), Vec::<String>::new());
     drop(held);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A prune stopped after it took the first of a world's locks: a launch that
@@ -172,7 +173,7 @@ fn no_start_waits_for_the_store_lock() {
 #[test]
 fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     if act_in_role() { return }
-    let scratch = scratch("between");
+    let (_temp, scratch) = scratch("between");
     let (store, pause) = (scratch.join("store"), scratch.join("pause"));
     std::fs::create_dir_all(&pause).unwrap();
     let whole = json!({"mode": "restored", "carry": 42, "whole": true});
@@ -191,7 +192,6 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     assert!(stopped, "the launch outlasted the prune: {said}");
     assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
     assert_eq!(outcome("a later launch", &mut child(BETWEEN, "launch", &store)), whole);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A builder ends, and a prune takes the world's locks before the launch
@@ -200,7 +200,7 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
 fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock() {
     use rustix::process::{Pid, Signal, kill_process};
     if act_in_role() { return }
-    let scratch = scratch("handoff");
+    let (_temp, scratch) = scratch("handoff");
     let (store, pause, end) = (scratch.join("store"), scratch.join("pause"), scratch.join("end"));
     std::fs::create_dir_all(&pause).unwrap();
     let mut builder = child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()).spawn().unwrap();
@@ -220,7 +220,6 @@ fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock()
     assert!(pruner.wait().unwrap().success());
     assert!(stopped, "the launch outlasted the prune: {said}");
     assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Launches of one world while another process prunes it, whenever no
@@ -228,7 +227,7 @@ fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock()
 #[test]
 fn a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source() {
     if act_in_role() { return }
-    let scratch = scratch("stress");
+    let (_temp, scratch) = scratch("stress");
     let store = scratch.join("store");
     let pruner = World::new(store.clone(), recipe("pruner")).unwrap();
     let running = std::sync::atomic::AtomicBool::new(true);
@@ -262,5 +261,4 @@ fn a_launch_beside_prunes_restores_a_whole_world_or_boots_from_source() {
     let broken: Vec<_> = said.iter().filter(|said| said["mode"] == "restored" && said["whole"] != true).collect();
     assert!(broken.is_empty(), "{broken:?}");
     assert!(restored > 0 && met(), "{restored} restored, {deleted:?} pruned: {said:?}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }

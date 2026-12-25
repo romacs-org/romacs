@@ -1,11 +1,13 @@
 //! World build mode's read trace (DESIGN-M1 §6, §13 step 2): every host
 //! query of a recipe is recorded with its site and classified, a per-process
 //! fact read outside startup is noted, and an effect is not performed and fails.
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use romacs_vm::Vm;
 use romacs_vm::host::{self, FactClass, Fact, Pinned, Site};
 use serde_json::{Value as Json, json};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 #[path = "support/lisp_path.rs"]
 mod lisp_path;
@@ -14,17 +16,11 @@ include!("support/eval_ok.rs");
 
 const PINNED: Pinned = Pinned { clock: UNIX_EPOCH, pid: 4242, seed: [1, 2, 3, 4] };
 
-/// A fresh directory for test NAME.
-fn scratch(name: &str) -> PathBuf {
-    // libtest runs a binary's tests as threads of one process: the pid
-    // alone would let two tests share, and remove, one directory.
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("romacs-world-trace-{}-{unique}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    // As the trace names it, by its truename: macOS's temporary directory is under the /var symlink.
-    std::fs::canonicalize(dir).unwrap()
+/// A fresh directory for test NAME, by its true name as a trace names it, and its guard.
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = disk_tempdir(&format!("world-trace-{name}-"));
+    let dir = temp.path().to_path_buf();
+    (temp, dir)
 }
 
 fn write(path: &Path, text: &str) -> PathBuf {
@@ -82,7 +78,7 @@ fn class_is_the_closed_p_set() {
 
 #[test]
 fn p_reads_outside_startup_are_noted_with_their_site() {
-    let dir = scratch("p-reads");
+    let (_temp, dir) = scratch("p-reads");
     let file = write(&dir.join("preload.el"), "(defvar x1 (getenv-internal \"TMPDIR\"))\n(defvar x2 (getenv-internal \"PWD\" initial-environment))\n(defvar x3 (emacs-pid))\n(defvar x4 (current-time))\n(defvar x5 (getenv-internal \"HOME\"))\n(defvar x6 (list (num-processors) (num-processors (quote current))))\n");
     let (mut vm, trace) = build(std::slice::from_ref(&file));
     let notes = uncaptured(&trace);
@@ -103,7 +99,7 @@ fn p_reads_outside_startup_are_noted_with_their_site() {
 /// clock is no session's, and its read failed `--world-build --batch`.
 #[test]
 fn a_buffer_shown_in_the_recipe_reads_no_clock() {
-    let dir = scratch("shown");
+    let (_temp, dir) = scratch("shown");
     let file = write(&dir.join("show.el"), "(setq shown (get-buffer-create \"shown\"))\n(set-window-buffer nil shown)\n");
     let (mut vm, trace) = build(&[file]);
     let notes = uncaptured(&trace);
@@ -114,7 +110,7 @@ fn a_buffer_shown_in_the_recipe_reads_no_clock() {
 
 #[test]
 fn startup_reads_p_facts_and_only_the_bootstrap_switches() {
-    let dir = scratch("startup");
+    let (_temp, dir) = scratch("startup");
     let bootstrap = write(&dir.join("lisp/session/romacs-loadup-bootstrap.el"), "(unwind-protect\n    (progn (romacs--startup-phase t) (setq s1 (getenv-internal \"TMPDIR\")) (setq s2 (emacs-pid)))\n  (romacs--startup-phase nil))\n(setq s3 (getenv-internal \"TERM\"))\n(unwind-protect (romacs--startup-phase t) (romacs--startup-phase nil))\n");
     let other = write(&dir.join("other.el"), "(romacs--startup-phase t)\n(setq s4 (getenv-internal \"PATH\"))\n");
     let (_, trace) = build(&[bootstrap, other]);
@@ -132,7 +128,7 @@ fn startup_reads_p_facts_and_only_the_bootstrap_switches() {
 /// its variable is tracked once the form ends (root 4).
 #[test]
 fn a_reseed_form_reads_its_fact_and_tracks_its_variable() {
-    let dir = scratch("reseed");
+    let (_temp, dir) = scratch("reseed");
     let extra = write(&dir.join("elisp/cl-extra.el"),
                       "(defvar cl--random-state (current-time))\n(defvar cl-other (current-time))\n");
     let find_func = write(&dir.join("elisp/find-func.el"),
@@ -173,7 +169,7 @@ fn reseed_forms_restate_their_gnu_sources() {
 /// tracks the random state: GNU's random name only spares the search.
 #[test]
 fn a_nested_temporary_buffer_is_named_without_the_random_state() {
-    let dir = scratch("nested-temp");
+    let (_temp, dir) = scratch("nested-temp");
     let file = write(&dir.join("nested.el"), "(get-buffer-create \" rx\")\n(defvar nested-name (generate-new-buffer-name \" rx\"))\n");
     let (mut vm, trace) = build(&[file]);
     assert_eq!(trace["uncaptured"], json!([]), "{trace}");
@@ -182,7 +178,7 @@ fn a_nested_temporary_buffer_is_named_without_the_random_state() {
 
 #[test]
 fn the_build_time_is_baked_at_its_one_site() {
-    let dir = scratch("baked");
+    let (_temp, dir) = scratch("baked");
     let version = write(&dir.join("version.el"), "(defconst emacs-build-time (current-time))\n(defconst emacs-other-time (current-time))\n");
     let (mut vm, trace) = build(&[version]);
     let reads: Vec<_> = items(&trace, "records", "p-read").iter().map(|r| r["allowed"].as_str().unwrap()).filter(|a| *a != "init").collect();
@@ -199,7 +195,7 @@ fn the_build_time_is_baked_at_its_one_site() {
 /// its read is keyed.
 #[test]
 fn the_build_host_is_baked_at_its_one_site() {
-    let dir = scratch("baked-host");
+    let (_temp, dir) = scratch("baked-host");
     let version = write(&dir.join("version.el"), "(defconst emacs-build-system (system-name))\n");
     let other = write(&dir.join("other.el"), "(defconst other-host (system-name))\n");
     let reads = |trace: &Json| items(trace, "records", "p-read").iter().filter(|r| r["what"] == "system-name")
@@ -216,7 +212,7 @@ fn the_build_host_is_baked_at_its_one_site() {
 
 #[test]
 fn keyed_environment_reads_record_form_and_value() {
-    let dir = scratch("env");
+    let (_temp, dir) = scratch("env");
     let file = write(&dir.join("env.el"), "(getenv-internal \"HOME\")\n(getenv-internal \"ROMACS_WORLD_TRACE_ABSENT\")\n(getenv-internal \"HOME\" '(\"HOME=/elsewhere\"))\n(getenv-internal \"HOME\" initial-environment)\n(let ((default-directory \"/\")) (expand-file-name \"~\"))\n(user-login-name)\n");
     let (_, trace) = build(&[file]);
     let home = std::env::var("HOME").unwrap();
@@ -241,7 +237,7 @@ fn keyed_environment_reads_record_form_and_value() {
 
 #[test]
 fn machine_and_user_facts_are_host_records() {
-    let dir = scratch("host");
+    let (_temp, dir) = scratch("host");
     let file = write(&dir.join("host.el"), "(system-name)\n(user-uid)\n(user-real-uid)\n(group-gid)\n(group-real-gid)\ninvocation-name\n");
     let (_, trace) = build(&[file]);
     let facts: Vec<_> = items(&trace, "records", "host").iter().map(|r| r["fact"].as_str().unwrap().to_owned()).collect();
@@ -252,7 +248,7 @@ fn machine_and_user_facts_are_host_records() {
 
 #[test]
 fn file_reads_probes_and_canonical_names_are_recorded() {
-    let dir = scratch("files");
+    let (_temp, dir) = scratch("files");
     let data = write(&dir.join("data.txt"), "world\n");
     std::os::unix::fs::symlink(&data, dir.join("link")).unwrap();
     let file = write(&dir.join("files.el"), &format!(
@@ -274,7 +270,7 @@ fn file_reads_probes_and_canonical_names_are_recorded() {
 
 #[test]
 fn a_charset_map_records_the_missing_map_and_the_text() {
-    let dir = scratch("charset");
+    let (_temp, dir) = scratch("charset");
     write(&dir.join("TESTMAP.txt"), "0x00-0x7F 0x0000\n");
     let file = write(&dir.join("charset.el"), &format!(
         "(progn (setq charset-map-path (list {dir})) (define-charset-internal 'world-trace-test nil [0 127 0 0 0 0 0 0] nil nil nil nil nil nil nil nil nil \"TESTMAP\" nil nil nil nil) (decode-char 'world-trace-test 65))\n",
@@ -288,7 +284,7 @@ fn a_charset_map_records_the_missing_map_and_the_text() {
 
 #[test]
 fn listings_record_names_in_order_and_how_they_ended() {
-    let dir = scratch("listing");
+    let (_temp, dir) = scratch("listing");
     for name in ["a", "b", "c", "d"] {
         write(&dir.join("d").join(name), "");
     }
@@ -305,7 +301,7 @@ fn listings_record_names_in_order_and_how_they_ended() {
 
 #[test]
 fn effects_are_not_performed_in_a_build() {
-    let dir = scratch("effects");
+    let (_temp, dir) = scratch("effects");
     let out = dir.join("out");
     let file = write(&dir.join("effects.el"), &format!(
         "(setq w (condition-case e (write-region \"x\" nil {out}) (file-error (car e))))\n(setq p (condition-case e (process-lines \"true\") (error e)))\n(setq j (condition-case e (romacs--process-start '(\"true\") \"\" \"/\" 5) (error e)))\n", out = lisp(&out)));
@@ -337,7 +333,7 @@ fn off_mode_answers_the_host() {
 /// stale. Nothing confines a builder.
 #[test]
 fn a_build_reads_any_file_its_user_can_and_keys_it() {
-    let dir = scratch("unconfined");
+    let (_temp, dir) = scratch("unconfined");
     let outside = write(&dir.join("outside/data.txt"), "x");
     let file = write(&dir.join("roots/read.el"), &format!(
         "(setq r (condition-case nil (with-temp-buffer (insert-file-contents {out}) 'read) (file-error 'failed)))\n", out = lisp(&outside)));
@@ -354,7 +350,7 @@ fn a_build_reads_any_file_its_user_can_and_keys_it() {
 /// runs in the session instead.
 #[test]
 fn a_build_opens_no_sqlite_database() {
-    let dir = scratch("sqlite");
+    let (_temp, dir) = scratch("sqlite");
     let database = dir.join("data/db.sqlite");
     std::fs::create_dir_all(database.parent().unwrap()).unwrap();
     let file = write(&dir.join("open.el"), &format!("(setq d (sqlite-open {}))\n", lisp(&database)));
@@ -369,7 +365,7 @@ fn a_build_opens_no_sqlite_database() {
 /// is listed as a secret read, and keeps no digest of the content.
 #[test]
 fn a_build_reads_no_credential_file() {
-    let dir = scratch("credential");
+    let (_temp, dir) = scratch("credential");
     let netrc = write(&dir.join("home/.netrc"), "machine example login me password hunter2\n");
     let file = write(&dir.join("read.el"), &format!(
         "(setq r (condition-case nil (with-temp-buffer (insert-file-contents {}) (buffer-string)) (file-error 'failed)))\n", lisp(&netrc)));
@@ -382,7 +378,7 @@ fn a_build_reads_no_credential_file() {
 
 #[test]
 fn an_input_serves_the_bytes_its_record_describes() {
-    let dir = scratch("captured");
+    let (_temp, dir) = scratch("captured");
     let path = write(&dir.join("data.txt"), "first\n");
     host::enter_build(PINNED);
     let mut input = host::open_input(&path, 0).unwrap();
@@ -402,7 +398,7 @@ fn an_input_serves_the_bytes_its_record_describes() {
 #[test]
 fn records_keep_names_that_are_not_utf8_distinct() {
     use std::os::unix::ffi::OsStrExt;
-    let dir = scratch("bytes");
+    let (_temp, dir) = scratch("bytes");
     let names = [b"n\xff".as_slice(), b"n\xfe".as_slice()];
     for name in names {
         write(&dir.join(std::ffi::OsStr::from_bytes(name)), "");
@@ -427,7 +423,7 @@ fn records_keep_names_that_are_not_utf8_distinct() {
 #[test]
 fn a_case_query_records_the_filesystem_facts_restore_asks_again() {
     const PER_DIRECTORY: [u64; 3] = [0xef53, 0xf2f5_2010, 0x0102_1994];
-    let dir = scratch("case");
+    let (_temp, dir) = scratch("case");
     std::fs::create_dir_all(dir.join("d")).unwrap();
     // /dev/shm is a tmpfs, whose directories carry a casefold flag.
     let probe = write(&dir.join("probe.el"), &format!("(setq c (list (file-name-case-insensitive-p {}) (file-name-case-insensitive-p \"/dev/shm/\")))\n",

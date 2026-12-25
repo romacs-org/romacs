@@ -10,6 +10,9 @@
 //! Linux's: world images map at a fixed address and key on ELF, and the
 //! arena refuses them elsewhere (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use romacs_vm::Vm;
 use romacs_vm::world::arena::{self, Arena};
 use romacs_vm::world::store::{Launch, World};
@@ -144,12 +147,11 @@ fn act_in_role() -> bool {
     true
 }
 
-/// A fresh scratch directory for test NAME.
-fn scratch(name: &str) -> PathBuf {
-    let scratch = std::env::temp_dir().join(format!("romacs-world-image-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&scratch);
-    std::fs::create_dir_all(&scratch).unwrap();
-    scratch
+/// A fresh scratch directory for test NAME, and its guard.
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = disk_tempdir(&format!("world-image-{name}-"));
+    let scratch = temp.path().to_path_buf();
+    (temp, scratch)
 }
 
 fn restored() -> String {
@@ -467,7 +469,7 @@ fn a_restore_keeps_the_builders_executable_range_inaccessible_and_restores_when_
     if act_in_role() {
         return;
     }
-    let scratch = scratch(GUARD);
+    let (_temp, scratch) = scratch(GUARD);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(GUARD, "launch", &store)), restored());
     // Free (but in the few restores whose own mappings lie there): reserved.
@@ -478,7 +480,6 @@ fn a_restore_keeps_the_builders_executable_range_inaccessible_and_restores_when_
     // Taken: the image restores, and the range is left as it was.
     let held = outcomes(child_of(GUARD, "guard", &store).env("ROMACS_WORLD_IMAGE_TEST_TAKE", "1"));
     assert_eq!(held, [restored(), taken]);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 const STRAY: &str = "an_address_of_the_builders_executable_left_in_an_image_faults_when_followed";
@@ -495,7 +496,7 @@ fn an_address_of_the_builders_executable_left_in_an_image_faults_when_followed()
     if act_in_role() {
         return;
     }
-    let scratch = scratch(STRAY);
+    let (_temp, scratch) = scratch(STRAY);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     std::fs::write(scratch.join("input").join("flag"), "stray").unwrap();
@@ -510,7 +511,6 @@ fn an_address_of_the_builders_executable_left_in_an_image_faults_when_followed()
         assert_eq!(lines, [json!({"guard": "Taken"}).to_string()], "{text}");
         assert!(output.status.success(), "{text}");
     }
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -518,7 +518,7 @@ fn a_world_restores_randomized_and_refuses_a_damaged_image() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(NAME);
+    let (_temp, scratch) = scratch(NAME);
     let store = scratch.join("store");
     let restored = restored();
 
@@ -574,7 +574,6 @@ fn a_world_restores_randomized_and_refuses_a_damaged_image() {
     // it is adopted, and what became of the first stays said.
     assert_eq!(outcome(child("probe-race", &store).env("ROMACS_WORLD_IMAGE_TEST_FILE", &whole)),
                r#"{"kept":true,"outcomes":["Map","Mapped"],"restore":"Mapped"}"#);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A worker's restore of the world in STORE (`World::restore_only`) as
@@ -596,11 +595,10 @@ fn a_world_restored_as_another_carry_is_refused() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(OTHER_CARRY);
+    let (_temp, scratch) = scratch(OTHER_CARRY);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(OTHER_CARRY, "launch", &store)), restored());
     assert_eq!(outcome(&mut child_of(OTHER_CARRY, "other-carry", &store)), json!({"image": "made for the carry u64; this process needs i64"}).to_string());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// What a child printed of its outcomes: every outcome line.
@@ -616,7 +614,7 @@ fn an_images_range_is_reserved_before_anything_else_maps_and_the_restore_succeed
     if act_in_role() {
         return;
     }
-    let scratch = scratch(RESERVED);
+    let (_temp, scratch) = scratch(RESERVED);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(RESERVED, "launch", &store)), restored());
     // In a process started afterwards, with the image's range in its
@@ -639,7 +637,6 @@ fn an_images_range_is_reserved_before_anything_else_maps_and_the_restore_succeed
         assert_eq!(printed, [json!({"reserved": true, "disjoint": true, "taken": true}).to_string(), restored(),
                              json!({"taken_after": true}).to_string()], "stack limit {stack}");
     }
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -647,7 +644,7 @@ fn an_image_whose_range_was_taken_before_the_process_started_is_refused_and_says
     if act_in_role() {
         return;
     }
-    let scratch = scratch(TAKEN);
+    let (_temp, scratch) = scratch(TAKEN);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(TAKEN, "launch", &store)), restored());
     let inode = std::fs::metadata(image(&store)).unwrap().ino();
@@ -663,7 +660,6 @@ fn an_image_whose_range_was_taken_before_the_process_started_is_refused_and_says
                          json!({"taken_after": true}).to_string()]);
     assert_eq!(std::fs::metadata(image(&store)).unwrap().ino(), inode, "the image was kept");
     assert_eq!(outcome(&mut child_of(TAKEN, "launch", &store)), restored());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// This process's resident bytes.
@@ -828,7 +824,7 @@ fn a_restored_process_allocates_from_the_system_and_an_arena_returns_a_freed_pea
     if act_in_role() {
         return;
     }
-    let scratch = scratch(HEAP);
+    let (_temp, scratch) = scratch(HEAP);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(HEAP, "launch", &store)), restored());
     assert_eq!(outcome(&mut child_of(HEAP, "heap", &store)), json!({"outside": true, "used_kept": true}).to_string());
@@ -837,7 +833,6 @@ fn a_restored_process_allocates_from_the_system_and_an_arena_returns_a_freed_pea
         assert_eq!(outcome(&mut child_of(HEAP, "alloc-race", &store)), json!({"restore": "Mapped", "taken_from_image": 0}).to_string());
     }
     assert_eq!(outcome(&mut child_of(HEAP, "trim", &store)), json!({"returned": true, "slack": true, "collected": true}).to_string());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 const HEAP_FILE: &str = "a_restored_process_that_asks_for_the_file_heap_allocates_from_it_and_its_twins_map_it";
@@ -887,7 +882,7 @@ fn a_restored_process_that_asks_for_the_file_heap_allocates_from_it_and_its_twin
     if act_in_role() {
         return;
     }
-    let scratch = scratch(HEAP_FILE);
+    let (_temp, scratch) = scratch(HEAP_FILE);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(HEAP_FILE, "launch", &store)), restored());
     let run = |asked: bool, threads: usize| -> serde_json::Value {
@@ -910,7 +905,6 @@ fn a_restored_process_that_asks_for_the_file_heap_allocates_from_it_and_its_twin
     let ran = run(false, 4);
     assert_eq!((&ran["started"], &ran["census"], &ran["file"], &ran["lazy"], &ran["plain"]),
                (&json!(null), &json!("nil"), &json!(false), &json!(0), &json!(0)), "{ran}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 const ALONE: &str = "only_a_builders_heap_is_an_image_and_only_it_collects_alone";
@@ -931,12 +925,11 @@ fn only_a_builders_heap_is_an_image_and_only_it_collects_alone() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(ALONE);
+    let (_temp, scratch) = scratch(ALONE);
     let mut builder = child_of(ALONE, "alone", &scratch);
     builder.env("ROMACS_WORLD_BUILD", &scratch);
     assert_eq!(outcome(&mut builder), json!({"image": true, "alone": true}).to_string());
     assert_eq!(outcome(&mut child_of(ALONE, "alone", &scratch)), json!({"image": false, "alone": false}).to_string());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A builder's capture of three pages of one block: the first stored to
@@ -971,14 +964,13 @@ fn capture_reads_no_heap_byte_so_a_page_zeroed_by_a_store_is_data() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(PAGES);
+    let (_temp, scratch) = scratch(PAGES);
     let mut command = child_of(PAGES, "pages", &scratch);
     command.env("ROMACS_WORLD_BUILD", &scratch);
     // The page a store touched is data although all of it is zero: capture
     // no longer looks at a page's bytes, which may be padding no value
     // initialized. The untouched page is a hole.
     assert_eq!(outcome(&mut command), json!({"first": true, "second": true, "third": false}).to_string());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -986,7 +978,7 @@ fn an_interrupted_build_leaves_nothing_in_the_way() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(INTERRUPTED);
+    let (_temp, scratch) = scratch(INTERRUPTED);
     let store = scratch.join("store");
     let key = hex(&world(&store).key);
     // What a builder interrupted between writing and publishing leaves:
@@ -1003,7 +995,6 @@ fn an_interrupted_build_leaves_nothing_in_the_way() {
     let names: Vec<String> = std::fs::read_dir(&store).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|n| n.starts_with(&key)).collect();
     assert!(names.iter().all(|n| [".rwi", ".json", ".lock", ".log", ".use"].iter().any(|s| *n == format!("{key}{s}"))), "{names:?}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// The store's files, by name, with their modification times.
@@ -1033,7 +1024,7 @@ fn a_failed_build_is_retried_after_a_backoff() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(FAILED);
+    let (_temp, scratch) = scratch(FAILED);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     std::fs::write(scratch.join("input/flag"), "fail").unwrap();
@@ -1060,7 +1051,6 @@ fn a_failed_build_is_retried_after_a_backoff() {
     age_failure(&store, 601);
     assert_eq!(outcome(&mut child_of(FAILED, "launch", &store)), restored());
     assert!(failure(&store).is_none());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1068,7 +1058,7 @@ fn a_build_that_fails_to_publish_records_its_failure() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(PUBLISH);
+    let (_temp, scratch) = scratch(PUBLISH);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     // No file past a megabyte: the image cannot be written, as on a full
@@ -1095,7 +1085,6 @@ fn a_build_that_fails_to_publish_records_its_failure() {
     let second = outcome(&mut full());
     assert!(second.contains("retry_in"), "{second}");
     assert_eq!(files(&store), before);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1103,7 +1092,7 @@ fn an_uncaptured_build_stays_so_until_its_inputs_change_or_a_reset() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(UNCAPTURED);
+    let (_temp, scratch) = scratch(UNCAPTURED);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     std::fs::write(scratch.join("input/flag"), "sqlite").unwrap();
@@ -1130,7 +1119,6 @@ fn an_uncaptured_build_stays_so_until_its_inputs_change_or_a_reset() {
     let mut left: Vec<String> = std::fs::read_dir(&store).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(left, [".romacs-world-store", "ids", "p", "store.lock", "unrelated"]);
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1138,7 +1126,7 @@ fn concurrent_first_launches_share_one_builder_and_say_they_wait() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(CONCURRENT);
+    let (_temp, scratch) = scratch(CONCURRENT);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     // A builder slow enough that the second launch meets it.
@@ -1161,7 +1149,6 @@ fn concurrent_first_launches_share_one_builder_and_say_they_wait() {
     let later = child_of(CONCURRENT, "launch", &store).output().unwrap();
     let text = String::from_utf8_lossy(&later.stdout);
     assert!(text.contains(&format!("WORLD-IMAGE {}", restored())) && !text.contains("WAITING-FOR-BUILD"), "{text}");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 const IMAGE_FREES: &str = "a_restored_images_frees_link_nothing_and_dirty_no_image_page";
@@ -1176,13 +1163,12 @@ fn a_restored_images_frees_link_nothing_and_dirty_no_image_page() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(IMAGE_FREES);
+    let (_temp, scratch) = scratch(IMAGE_FREES);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "launch", &store)), restored());
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-frees", &store)), json!({"owned": true, "linked": false}).to_string());
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-blocks", &store)),
                json!({"written": true, "freed_released": true, "tail_released": true, "kept": true, "linked": false}).to_string());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 const TWO_WORLDS: &str = "two_worlds_first_launched_at_once_in_a_fresh_store_both_restore";
@@ -1198,7 +1184,7 @@ fn two_worlds_first_launched_at_once_in_a_fresh_store_both_restore() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(TWO_WORLDS);
+    let (_temp, scratch) = scratch(TWO_WORLDS);
     for round in 0..4 {
         let store = scratch.join(format!("store-{round}"));
         let spawn = |role| child_of(TWO_WORLDS, role, &store).stdout(std::process::Stdio::piped())
@@ -1210,7 +1196,6 @@ fn two_worlds_first_launched_at_once_in_a_fresh_store_both_restore() {
             assert!(text.contains(&format!("WORLD-IMAGE {}", restored())), "round {round}: {text}{}", String::from_utf8_lossy(&output.stderr));
         }
     }
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1218,7 +1203,7 @@ fn a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one()
     if act_in_role() {
         return;
     }
-    let scratch = scratch(PAUSED);
+    let (_temp, scratch) = scratch(PAUSED);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     // A world, built and restored once, then left a week unused, and its
@@ -1266,7 +1251,6 @@ fn a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one()
     assert_eq!(files(&store).iter().filter(|(name, _)| **name == format!("{key}.rwi")).count(), 1);
     assert!(!store.join(format!("{key}.failed")).exists());
     assert!(store.join("store.lock").exists());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// Wait until a process took the lock of the world KEY in STORE under its
@@ -1302,7 +1286,7 @@ fn a_builder_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one() 
     if act_in_role() {
         return;
     }
-    let scratch = scratch(PAUSED_BUILDER);
+    let (_temp, scratch) = scratch(PAUSED_BUILDER);
     let store = scratch.join("store");
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     assert_eq!(outcome(&mut child_of(PAUSED_BUILDER, "launch", &store)), restored());
@@ -1332,7 +1316,6 @@ fn a_builder_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one() 
     assert!(String::from_utf8_lossy(&output.stdout).contains(r#""mode":"built""#), "{output:?}");
     // What it built is the world's: a launch boots from it.
     assert_eq!(outcome(&mut child_of(PAUSED_BUILDER, "launch", &store)), restored());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1340,7 +1323,7 @@ fn a_launch_on_a_directory_that_is_no_store_boots_from_source_and_says_why() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(FOREIGN);
+    let (_temp, scratch) = scratch(FOREIGN);
     let store = scratch.join("store");
     std::fs::create_dir_all(&store).unwrap();
     std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1348,7 +1331,6 @@ fn a_launch_on_a_directory_that_is_no_store_boots_from_source_and_says_why() {
     let said = outcome(&mut child_of(FOREIGN, "launch", &store));
     assert!(said.contains(r#""mode":"source""#) && said.contains("is no world store"), "{said}");
     assert_eq!(std::fs::read_dir(&store).unwrap().count(), 1, "nothing written in it");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1356,7 +1338,7 @@ fn a_store_made_under_umask_000_is_private_all_the_way_down() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(UMASK);
+    let (_temp, scratch) = scratch(UMASK);
     std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700)).unwrap();
     let store = scratch.join("cache/romacs/worlds");
     assert_eq!(outcome(&mut child_of(UMASK, "open-launch", &store)), restored());
@@ -1380,7 +1362,6 @@ fn a_store_made_under_umask_000_is_private_all_the_way_down() {
         }
     }
     assert!(seen > 3, "a built store: {seen} entries");
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 #[test]
@@ -1389,7 +1370,7 @@ fn a_store_is_refused_under_a_home_or_cache_others_could_replace() {
     if act_in_role() {
         return;
     }
-    let scratch = scratch(ANCESTORS);
+    let (_temp, scratch) = scratch(ANCESTORS);
     let mode = |dir: &Path, mode: u32| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
     let dirs = |dirs: &[&Path]| for dir in dirs {
         std::fs::create_dir_all(dir).unwrap();
@@ -1429,7 +1410,6 @@ fn a_store_is_refused_under_a_home_or_cache_others_could_replace() {
     mode(&shared, 0o700);
     let store = home.join("cache/romacs/worlds");
     assert_eq!(outcome(child_of(ANCESTORS, "launch", &store).env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache"))), restored());
-    let _ = std::fs::remove_dir_all(&scratch);
 }
 
 /// A restored process starts every live buffer it holds in its startup
