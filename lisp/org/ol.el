@@ -2401,7 +2401,6 @@ string\"."
           (completing-read "Shortdoc summary for functions in: "
                            (mapcar #'car shortdoc--groups))))
 
-;; FIXME: Remove the condition when we drop Emacs 27 support.
 ;;;; "shortdoc" link type
 (org-link-set-parameters "shortdoc"
                          :follow #'org-link--open-shortdoc

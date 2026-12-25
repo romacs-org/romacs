@@ -605,7 +605,6 @@ rulesets defined previously with `define-peg-ruleset'."
 	      (< (aref str 0) (aref str 2))
 	      (cons (aref str 0) (aref str 2))))))
 
-;; characterp is new in Emacs 23.
 (defun peg-characterp (x)
   (characterp x))
 

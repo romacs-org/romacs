@@ -229,7 +229,7 @@ SUPPRESS-LIST is the list of kinds of warnings to suppress."
     some-match))
 
 (define-icon warnings-suppress button
-  `((emoji "⛔")
+  '((emoji "⛔")
     (symbol " ■ ")
     (text " stop "))
   "Suppress warnings."

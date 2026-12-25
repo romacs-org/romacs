@@ -216,7 +216,6 @@ returns the buffer used."
       (with-file-modes #o600
         (if (not no-async)
             (diff--start-process command buf old-alt new-alt)
-	  ;; Async processes aren't available.
 	  (let* ((default-directory temporary-file-directory)
                  (inhibit-read-only t))
 	    (diff-sentinel

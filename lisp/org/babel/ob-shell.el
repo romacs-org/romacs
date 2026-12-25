@@ -112,9 +112,9 @@ is modified outside the Customize interface."
 variables."
 	      name))
     (defvar-1 (intern (concat "org-babel-default-header-args:" name))
-             org-babel-default-header-args:shell)
+              org-babel-default-header-args:shell)
     (defvar-1 (intern (concat "org-babel-header-args:" name))
-             org-babel-header-args:shell)))
+              org-babel-header-args:shell)))
 
 (defcustom org-babel-shell-names
   '("sh" "bash" "zsh" "fish" "csh" "ash" "dash" "ksh" "mksh" "posh")
