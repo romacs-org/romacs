@@ -85,8 +85,8 @@ pub(super) fn ink(boxes: &[&TextBlock], glyph: &FrameGlyph, fg: Color, base: Opt
 }
 
 /// FG, lighter or darker by what keeps the contrast on ON it has on UNDER,
-/// as far as there is any, in its own hue while that goes; as it is, where
-/// ON gives it more.
+/// as far as its own hue goes: a graph's lanes are told apart by theirs. As
+/// it is, where ON gives it more.
 fn as_far_off(fg: Color, under: Color, on: Color) -> Color {
     let light = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
     // Contrast is a ratio of these (WCAG's).
@@ -95,10 +95,7 @@ fn as_far_off(fg: Color, under: Color, on: Color) -> Color {
     let most = fg.r.max(fg.g).max(fg.b);
     if most <= 0.0 || (ink > under) != (wanted > had) { return fg; }
     let times = (wanted / had).clamp(0.0, 1.0 / most);
-    // What a full channel leaves to go is white's to add.
-    let white = ((wanted - had * times) / (1.0 - had * times).max(f32::EPSILON)).clamp(0.0, 1.0);
-    let moved = |level: f32| { let level = level * times; level + (1.0 - level) * white };
-    Color { r: moved(fg.r), g: moved(fg.g), b: moved(fg.b), a: fg.a }
+    Color { r: fg.r * times, g: fg.g * times, b: fg.b * times, a: fg.a }
 }
 
 /// Whether GLYPH paints none of BG, its background: BOXES show in its place
