@@ -1,4 +1,5 @@
 """scaling_live.py's pure parts: exponents, verdicts, overrides and parsing."""
+import argparse
 import math
 from pathlib import Path
 import sys
@@ -96,22 +97,79 @@ class Verdict(unittest.TestCase):
 class BatchSessions(unittest.TestCase):
     PROBE = {'name': 'a', 'n': 100, 'k': 4, 'budget': 1.25, 'gui': False, 'steps': 1}
 
+    def run_probe(self, work, **probe):
+        """The row of a probe whose session at N and OFFSET counts WORK(n, offset), and its sessions."""
+        ran = []
+
+        def session(probe, n, offset):
+            ran.append((n, offset))
+            return {'instructions': work(n, offset)}
+        rows = s.run_batch_probes(session, [{**self.PROBE, **probe}], 2)
+        return rows['a'], sorted(ran)
+
+    ALL = [(n, offset) for n in (100, 400) for offset in s.HEAP_OFFSETS]
+
     def test_a_probe_s_sessions_run_side_by_side_and_each_size_keeps_its_median(self):
         together = threading.Barrier(2 * len(s.HEAP_OFFSETS), timeout=30)
 
         def session(probe, n, offset):
             together.wait()  # broken unless every session of the one probe is under way at once
             return {'instructions': n * 100_000 + (offset == 1000)}
-        rows = s.run_batch_probes(session, [self.PROBE], 2 * len(s.HEAP_OFFSETS))
+        rows = s.run_batch_probes(session, [{**self.PROBE, 'slope': 200_000}], 2 * len(s.HEAP_OFFSETS))
         self.assertEqual((rows['a']['work_n'], rows['a']['work_kn'], rows['a']['status']), (10_000_000, 40_000_000, 'PASS'))
+
+    def test_an_exponent_well_within_budget_needs_one_offset(self):
+        row, ran = self.run_probe(lambda n, offset: n * 100_000)
+        self.assertEqual((row['status'], ran), ('PASS', [(100, 0), (400, 0)]))
+        self.assertEqual(self.run_probe(lambda n, offset: 10**7, budget=0.15)[1], [(100, 0), (400, 0)])
+        self.assertEqual(self.run_probe(lambda n, offset: 10**7, budget=0.09)[1], self.ALL)
+
+    def test_quadratic_work_fails_after_every_offset(self):
+        row, ran = self.run_probe(lambda n, offset: n * n * 1000)
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 2.0, self.ALL))
+        row, ran = self.run_probe(lambda n, offset: n * n * 1000, known='tickets.md#x')
+        self.assertEqual((row['status'], ran), ('KNOWN', self.ALL))
+
+    def test_one_offset_over_budget_is_corrected_by_the_median(self):
+        row, ran = self.run_probe(lambda n, offset: n * 100_000 * (2 if (n, offset) == (400, 0) else 1))
+        self.assertEqual((row['status'], row['exponent'], ran), ('PASS', 1.0, self.ALL))
+
+    def test_an_exponent_just_within_budget_is_confirmed(self):
+        # The first offset says 1.17, the other two 1.3: over budget.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.17)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        self.assertEqual(self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** 1.14))[1], [(100, 0), (400, 0)])
+
+    def test_a_slope_probe_always_runs_every_offset(self):
+        # The first offset alone would read no growth where the median's is over budget.
+        row, ran = self.run_probe(lambda n, offset: 10**7 + (4 * n if offset else 0), slope=3.0)
+        self.assertEqual((row['status'], row['slope'], ran), ('FAIL', 4.0, self.ALL))
 
     def test_a_refused_session_fails_its_probe_alone(self):
         def session(probe, n, offset):
-            if probe['name'] == 'a' and offset == 5000:
+            if probe['name'] == 'a' and n == 400:
                 raise s.Refused('hung')
             return {'instructions': n * 100_000}
         rows = s.run_batch_probes(session, [self.PROBE, {**self.PROBE, 'name': 'b'}], 2)
         self.assertEqual((rows['a']['status'], rows['a']['reason'], rows['b']['status']), ('FAIL', 'hung', 'PASS'))
+
+
+class Shards(unittest.TestCase):
+    def test_the_shards_of_the_probe_files_hold_each_probe_once(self):
+        names = [path.stem for path in (s.HERE / 'scaling/probes').glob('*.el')]
+        probes = [{'name': name} for name in names]
+        shards = [[p['name'] for p in s.sharded(probes, s.shard_of(f'{i}/4'))] for i in range(4)]
+        self.assertEqual(sorted(sum(shards, [])), sorted(names))
+        self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
+        self.assertEqual(s.sharded(probes[::-1], (1, 4)), s.sharded(probes, (1, 4)))
+        for subsystem in ('agent-', 'gc-'):
+            counts = [sum(name.startswith(subsystem) for name in shard) for shard in shards]
+            self.assertLessEqual(max(counts) - min(counts), 1, subsystem)
+
+    def test_a_shard_outside_its_count_is_refused(self):
+        for text in ('4/4', '-1/4', '1', '1/', '/4', 'a/4', '0/0'):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                s.shard_of(text)
 
 
 class Parsing(unittest.TestCase):
@@ -221,6 +279,17 @@ class SessionResult(unittest.TestCase):
                 s.session_result('p-3', -9, out, 'killed')
             out.write_text('{"name": "p", "n": 3, "instructions": 7}')
             self.assertEqual(s.session_result('p-3', 0, out, '')['instructions'], 7)
+
+
+class Home(unittest.TestCase):
+    def test_a_session_leaves_nothing_to_the_next(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / 'home-0'
+            s.make_home(home)
+            (home / 'tmp/big.jsonl').write_text('x')
+            (home / 'state/romacs').mkdir()
+            s.empty_home(home)
+            self.assertEqual(sorted(p.name for p in home.rglob('*')), ['cache', 'config', 'data', 'run', 'state', 'tmp'])
 
 
 class World(unittest.TestCase):

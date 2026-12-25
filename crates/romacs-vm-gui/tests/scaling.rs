@@ -22,27 +22,60 @@ fn scaling_harness_verdicts() {
     assert!(output.status.success() && !stderr.contains("skipped"), "SCALING_VERDICTS: {stderr}");
 }
 
-// Linux's: the harness bounds each session under prlimit(1), util-linux's, which macOS lacks.
+/// A run's homes and report, deleted however the test ends: they are in memory.
 #[cfg(target_os = "linux")]
-#[test]
-fn batch_probes_scale_within_their_budgets() {
-    let out = std::env::temp_dir().join(format!("romacs-scaling-{}", std::process::id()));
+struct Scratch(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl Drop for Scratch {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+}
+
+/// Where a run's homes go, wherever TMPDIR is: mostly a tmpfs. Setups make
+/// thousands of small files, and sessions side by side waited for a busy btrfs
+/// up to ten times as long as they worked. Not /dev/shm: a session image
+/// leaves files there out (romacs-ram-files.el), and its probe measured nothing.
+#[cfg(target_os = "linux")]
+const SCRATCH_ROOT: &str = "/tmp";
+
+/// One of SHARDS shards of the batch probes, each its own test: they run side
+/// by side and share one world store, which the first to come fills. A
+/// failure's message holds the whole report table.
+#[cfg(target_os = "linux")]
+fn batch_probes_pass(shard: u32) {
+    const SHARDS: u32 = 4;
+    let out = Scratch(Path::new(SCRATCH_ROOT).join(format!("romacs-scaling-{}-{shard}", std::process::id())));
     let output = Command::new("python3")
         .arg("-B")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling_live.py"))
-        .args(["--binary", env!("CARGO_BIN_EXE_romacs-vm-gui"), "--mode", "batch"])
-        .args(["--jobs", "4", "--output"]) // the threads-required .config/nextest.toml gives this test
-        .arg(&out)
+        .args(["--binary", env!("CARGO_BIN_EXE_romacs-vm-gui"), "--mode", "batch", "--jobs", "2"])
+        .args(["--shard", &format!("{shard}/{SHARDS}"), "--world-store"])
+        .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("romacs-scaling-worlds"))
+        .arg("--output")
+        .arg(&out.0)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(out.join("home"));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success() && stdout.contains("PASS in"),
-        "SCALING_PROBES (report in {}):\n{stdout}{}", out.display(), String::from_utf8_lossy(&output.stderr));
-    let _ = std::fs::remove_dir_all(&out);
+        "SCALING_PROBES:\n{stdout}{}", String::from_utf8_lossy(&output.stderr));
 }
+
+/// The shards, by name: .config/nextest.toml, tools/gate and
+/// `tools/lib/nonincremental_tests.txt` name them too.
+#[cfg(target_os = "linux")]
+#[test]
+fn batch_probes_scale_within_their_budgets_0() { batch_probes_pass(0); }
+#[cfg(target_os = "linux")]
+#[test]
+fn batch_probes_scale_within_their_budgets_1() { batch_probes_pass(1); }
+#[cfg(target_os = "linux")]
+#[test]
+fn batch_probes_scale_within_their_budgets_2() { batch_probes_pass(2); }
+#[cfg(target_os = "linux")]
+#[test]
+fn batch_probes_scale_within_their_budgets_3() { batch_probes_pass(3); }
 
 /// A GUI probe whose setup signals ends its session at once, exit 1 with
 /// the error written where the count would go, rather than the timer that

@@ -8,13 +8,15 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-loader = importlib.machinery.SourceFileLoader('gate', str(pathlib.Path(__file__).resolve().parents[1] / 'gate'))
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+loader = importlib.machinery.SourceFileLoader('gate', str(ROOT / 'tools/gate'))
 spec = importlib.util.spec_from_loader('gate', loader)
 assert spec is not None
 gate = importlib.util.module_from_spec(spec)
@@ -116,7 +118,32 @@ class Scheduling(unittest.TestCase):
         for name in gate.DISPLAY_PACKAGES:
             self.assertIn(name, group['filter'])
         self.assertIn(f'& not ({gate.BATCH})', group['filter'])
-        self.assertIn('scaling::batch_probes_scale_within_their_budgets$', gate.BATCH)
+
+    def test_every_scaling_shard_has_its_time_threads_and_priority(self):
+        # The names scaling.rs defines, against every rule that names them: a
+        # rule that misses one leaves it 300 s, one thread or the graphics limit.
+        tests = (ROOT / 'crates/romacs-vm-gui/tests/scaling.rs').read_text()
+        names = ['scaling::' + name for name in re.findall(r'\bbatch_probes_scale_within_their_budgets_\d+\b', tests)]
+        self.assertEqual(len(set(names)), 4)
+        listed = (ROOT / gate.NONINCREMENTAL_TESTS).read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            gate.nextest_options(pathlib.Path(tmp), 1)
+            texts = {'gate': (pathlib.Path(tmp) / 'nextest.toml').read_text(),
+                     'checkout': (ROOT / '.config/nextest.toml').read_text()}
+        batch = [test for binary, test in re.findall(r'binary_id\(/([^/]+)/\) & test\(/([^/]+)/\)', gate.BATCH)
+                 if re.search(binary, 'romacs-vm-gui::all')]
+        for name in names:
+            self.assertIn(f'romacs-vm-gui::all {name}  #', listed)
+            self.assertTrue(any(re.search(rule, name) for rule in batch), name)
+            for where, text in texts.items():
+                with self.subTest(name=name, where=where):
+                    found = {}
+                    for rule in gate.tomllib.loads(text)['profile']['default']['overrides']:
+                        alone = re.fullmatch(r'test\(/((?:[^/]|\\/)+)/\)', rule['filter'])
+                        if alone and re.search(alone[1], name):
+                            found = {**rule, **found}
+                    self.assertEqual((found['slow-timeout']['period'], found['threads-required']), ('3600s', 2))
+                    self.assertEqual(found.get('priority'), 50 if where == 'gate' else None)
 
 
 class Completion(unittest.TestCase):
