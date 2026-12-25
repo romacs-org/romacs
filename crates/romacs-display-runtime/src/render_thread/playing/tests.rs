@@ -1,4 +1,5 @@
 use super::*;
+use crate::render_thread::frame_compositor::FrameCompositor;
 use crate::render_thread::frame_sched::{FrameCoordinator, FrameTick, LoopWake, PacingAction, SubmissionResult, frame_interval};
 use crate::render_thread::motion_clock::LOOP_RATE;
 use romacs_display_protocol::frame_time::observe_platform_now;
@@ -15,7 +16,7 @@ const LATE: Duration = Duration::from_micros(300);
 /// A window showing films on an HZ display, every wake a little late.
 struct Window {
     coordinator: FrameCoordinator,
-    play: Playing,
+    compositor: FrameCompositor,
     cast: Cast,
     /// What else moves in it.
     beside: Motion,
@@ -35,7 +36,7 @@ impl Window {
         let mut cast = Cast::default();
         for holds in holds { cast.show(&film(holds), Cell { width: 8, height: 16 }, 0); }
         let now = observe_platform_now();
-        let mut window = Self { coordinator: FrameCoordinator::new(), play: Playing::default(), cast, beside: Motion::default(),
+        let mut window = Self { coordinator: FrameCoordinator::new(), compositor: FrameCompositor::new(None), cast, beside: Motion::default(),
                                 allows: true, hz: NonZeroU16::new(hz).unwrap(), late: LATE, began: now, now, drawn: vec![] };
         window.draw();
         window
@@ -45,8 +46,8 @@ impl Window {
         let tick = FrameTick { frame_time: self.now, estimated_interval: frame_interval(self.hz) };
         let plan = self.coordinator.begin_frame(ID, tick);
         let (grid, at) = self.coordinator.grid_at(ID, tick, self.hz);
-        let shown = if self.play.moves(self.allows) { self.cast.play(grid, at) } else { self.cast.rest(grid, at) };
-        self.play.change = shown.change.map(|change| change.map(|then| self.now.plus(then.saturating_sub(at))));
+        let shown = if self.compositor.plays(self.allows) { self.cast.play(grid, at) } else { self.cast.rest(grid, at) };
+        self.compositor.playing.change = shown.change.map(|change| change.map(|then| self.now.plus(then.saturating_sub(at))));
         self.drawn.push((self.now.saturating_since(self.began), shown.pictures));
         self.coordinator.finish_frame(ID, &plan, SubmissionResult::Submitted, self.now);
     }
@@ -55,7 +56,7 @@ impl Window {
     fn run(&mut self, span: Duration) -> Vec<(Duration, Vec<usize>)> {
         let (end, before) = (self.now.plus(span), self.drawn.len());
         loop {
-            let motion = self.play.motion(self.allows).and(self.beside);
+            let motion = self.compositor.motion(None, self.allows).and(self.beside);
             let asked = self.coordinator.pace_motion(ID, motion, || self.hz, self.now) == PacingAction::RequestRedraw;
             let service = self.coordinator.service_deadlines(self.now);
             match service.wake {
@@ -109,6 +110,21 @@ fn films_draw_in_the_frames_of_what_moves_beside_them() {
     }
 }
 
+/// A popup's reveal beside a film takes the display's rate, and gives it back:
+/// the film then draws when its pictures change and at no other time.
+#[test]
+fn a_reveal_beside_a_film_takes_every_refresh_and_gives_it_back() {
+    for hz in [60_u16, 120, 165] {
+        let mut window = Window::new(hz, &[&[100, 100]]);
+        let alone = window.run(SECOND).len();
+        window.beside = Motion::every_refresh();
+        let refreshes = usize::from(hz) * 12 / 100;
+        assert!((refreshes..=refreshes + 1).contains(&window.run(SECOND * 12 / 100).len()), "{hz} Hz");
+        window.beside = Motion::default();
+        assert!(window.run(SECOND).len().abs_diff(alone) <= 1, "{hz} Hz: at the film's own rate");
+    }
+}
+
 /// Unfocused, occluded or where motion is reduced, a window wakes for no
 /// film, and a frame drawn for something else shows the stills. Allowed
 /// again, they are drawn moving at once.
@@ -116,8 +132,8 @@ fn films_draw_in_the_frames_of_what_moves_beside_them() {
 fn films_held_still_ask_for_nothing_and_go_on_at_once() {
     type Hold = fn(&mut Window, bool);
     let hold: [(&str, Hold); 3] = [
-        ("unfocused", |window, moves| window.play.focus(moves)),
-        ("occluded", |window, moves| { window.play.occlude(!moves); window.coordinator.set_occluded(ID, !moves); }),
+        ("unfocused", |window, moves| window.compositor.focus_animations(moves)),
+        ("occluded", |window, moves| { window.compositor.occlude_animations(!moves); window.coordinator.set_occluded(ID, !moves); }),
         ("reduced", |window, moves| window.allows = moves),
     ];
     for (how, set) in hold {

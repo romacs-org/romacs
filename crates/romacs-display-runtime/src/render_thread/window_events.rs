@@ -152,13 +152,19 @@ impl RenderApp {
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.set_frame_sample(plan.tick.sample());
         }
+        let mut movers = enumset::EnumSet::empty();
         if let Some(window) = self.frame_windows.get_mut(frame) {
+            // Before the draw, which ends what it shows the end of.
+            movers = window.render.movers(plan.tick.frame_time, self.render_policy.plays_move());
             window.render.set_dirty(false);
             window.render.compositor.text_animations.advance(plan.tick.sample());
         }
         self.set_play_time(id, &plan);
         let result = self.render_frame_window_hinted(frame, &plan);
-        if result == SubmissionResult::Submitted { self.note_play_change(id, &plan); }
+        if result == SubmissionResult::Submitted {
+            self.note_play_change(id, &plan);
+            frame_stats::count_moved(movers);
+        }
         if result != SubmissionResult::Submitted && let Some(window) = self.frame_windows.get_mut(frame) {
             window.render.compositor.text_animations.stop();
         }

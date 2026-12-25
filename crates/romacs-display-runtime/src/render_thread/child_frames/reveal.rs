@@ -7,20 +7,18 @@
 //! fades (`exit`) eases in the same way from the opacity and offset its
 //! ghost was last drawn with to its own opacity, whatever it became.
 //!
-//! The loop pass stamps a pending reveal's start and settles one past its
-//! end (`RenderApp::reconcile_child_reveals`), asking for frames
-//! (`DemandReason::FiniteEffect`) only while one runs; each draw samples the
-//! reveal at its frame's expected presentation.  A dismissed frame's
-//! ghost fades out with the reveals (`exit`).
+//! The loop pass stamps a pending reveal's start
+//! (`RenderApp::reconcile_child_reveals`), and while one runs its window's
+//! clock draws a frame at every refresh (`motion`). Each draw samples the
+//! reveal at its frame's expected presentation, and the one that shows its
+//! end settles it, however late.  A dismissed frame's ghost fades out with
+//! the reveals (`exit`).
 
-use std::num::NonZeroU16;
 use std::time::Duration;
 
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 
-use super::super::frame_sched::{
-    Cadence, DemandReason, FrameCoordinator, FrameDemand, Invalidation, NativeWindowId, PacingAction,
-};
+use super::super::motion_clock::Motion;
 
 /// How long a reveal takes.
 pub(crate) const REVEAL: Duration = Duration::from_millis(120);
@@ -66,12 +64,17 @@ impl Reveal {
         if from == (1.0, 0.0) { Self::Settled } else { Self::Pending { from } }
     }
 
-    /// This reveal at NOW: a pending one started, one past its end settled.
+    /// This reveal, begun at NOW if it is pending.
     #[must_use]
-    pub(crate) fn at(self, now: EventTime) -> Self {
+    pub(crate) fn begun(self, now: EventTime) -> Self {
+        if let Self::Pending { from } = self { Self::Since { start: now, from } } else { self }
+    }
+
+    /// This reveal once SAMPLE's frame is drawn: settled by one that shows
+    /// its end.
+    fn shown(self, sample: FrameSample) -> Self {
         match self {
-            Self::Pending { from } => Self::Since { start: now, from },
-            Self::Since { start, .. } if now.saturating_since(start) >= REVEAL => Self::Settled,
+            Self::Since { start, .. } if sample.since_at_presentation(start) >= REVEAL => Self::Settled,
             other => other,
         }
     }
@@ -96,27 +99,40 @@ impl Reveal {
 
 impl super::ChildFrameManager {
     /// Allow reveals and exits of frames from now on, or, without MOTION,
-    /// show every frame at once and drop every ghost.
-    pub(crate) fn set_motion(&mut self, motion: bool) {
+    /// show every frame at once and drop every ghost; whether that cut one
+    /// short, which leaves it half drawn on the screen.
+    pub(crate) fn set_motion(&mut self, motion: bool) -> bool {
         self.motion = motion;
-        if !motion {
+        let cut = !motion && self.animating();
+        if cut {
             for entry in self.frames.values_mut() {
                 entry.reveal = Reveal::Settled;
             }
             self.exiting.clear();
         }
+        cut
     }
 
-    /// Bring every reveal and ghost to NOW (`Reveal::at`, `exit`); whether
-    /// one still runs.
-    pub(crate) fn advance_reveals(&mut self, now: EventTime) -> bool {
-        let mut running = false;
+    /// Begin at NOW every reveal and fade that is pending.
+    pub(crate) fn begin_pending(&mut self, now: EventTime) {
         for entry in self.frames.values_mut() {
-            entry.reveal = entry.reveal.at(now);
-            running |= entry.reveal.running();
+            entry.reveal = entry.reveal.begun(now);
         }
-        let fading = self.advance_exits(now);
-        running || fading
+        self.begin_exits(now);
+    }
+
+    /// SAMPLE's frame was drawn: what it showed the end of is over, drawn or
+    /// not (clipped away, a ghost faded out).
+    pub(super) fn settle_shown(&mut self, sample: FrameSample) {
+        for entry in self.frames.values_mut() {
+            entry.reveal = entry.reveal.shown(sample);
+        }
+        self.drop_faded(sample);
+    }
+
+    /// What the reveals and ghosts ask of the window's clock.
+    pub(crate) fn motion(&self) -> Motion {
+        if self.animating() { Motion::every_refresh() } else { Motion::default() }
     }
 
     /// Whether any child frame is revealing or any ghost fading.
@@ -162,50 +178,27 @@ impl super::ChildFrameEntry {
 }
 
 impl super::super::RenderApp {
-    /// The loop's finite overlay motions at NOW: the busy mark, and every
-    /// window's child-frame reveals.
+    /// The loop's part in the overlays that move, at NOW: the busy mark's
+    /// seconds, and the start of every window's child-frame reveals.
     pub(in crate::render_thread) fn update_overlay_motion(&mut self, now: EventTime) {
         self.update_busy_toast(now);
         self.reconcile_child_reveals(now);
     }
 
-    /// Bring every window's child-frame reveals and exits to NOW, motion
-    /// allowed where the renderer and the desktop allow it; ask for frames
-    /// at the window's rate while one runs, and for none once all have
-    /// settled, but for one last frame without the ghosts just gone.
+    /// Begin every window's pending child-frame reveals and exits at NOW,
+    /// motion allowed where the renderer and the desktop allow it. Turned
+    /// off midway, one frame shows the children whole.
     fn reconcile_child_reveals(&mut self, now: EventTime) {
         let motion = self.render_policy.allows_dynamic_effects() && !self.requested_visual_config.motion.reduced;
-        for (key, window) in &mut self.frame_windows.windows {
+        for window in self.frame_windows.windows.values_mut() {
             let frames = &mut window.render.compositor.child_frames;
-            let had_ghosts = frames.fading();
-            frames.set_motion(motion);
-            let running = frames.advance_reveals(now);
-            let ghosts_gone = had_ghosts && !frames.fading();
-            if ghosts_gone {
+            let cut = frames.set_motion(motion);
+            frames.begin_pending(now);
+            if cut {
                 window.render.note_child_scene_change();
-            }
-            let rate = Self::window_max_rate(window);
-            let action = reveal_demand(&mut self.frame_coordinator, key.native_id(), running.then_some(rate), now);
-            if action == PacingAction::RequestRedraw || ghosts_gone {
-                window.request_redraw();
             }
         }
     }
-}
-
-/// Ask COORDINATOR for window ID's frames at RATE while a reveal runs (RATE
-/// given), and retract the demand once none does.
-fn reveal_demand(coordinator: &mut FrameCoordinator, id: NativeWindowId, rate: Option<NonZeroU16>, now: EventTime) -> PacingAction {
-    let Some(rate) = rate else {
-        coordinator.retract(id, DemandReason::FiniteEffect);
-        return PacingAction::Sleep;
-    };
-    let demand = FrameDemand {
-        invalidation: Invalidation::Repaint,
-        cadence: Cadence::MaxRate(rate),
-        reason: DemandReason::FiniteEffect,
-    };
-    coordinator.submit_demand(id, demand, now)
 }
 
 #[cfg(test)]

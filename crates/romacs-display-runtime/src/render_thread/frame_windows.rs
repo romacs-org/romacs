@@ -24,7 +24,7 @@ mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
 pub(super) use native::{SHOWS_BEHIND, enable_text_input};
-pub(crate) use render_state::{GuiFrameRenderState, ImePreedit};
+pub(crate) use render_state::{GuiFrameRenderState, ImePreedit, OverlayState};
 pub(super) use render_state::newly_active_presentation;
 
 /// Give WINDOW a one-unit minimum size and resize increment.

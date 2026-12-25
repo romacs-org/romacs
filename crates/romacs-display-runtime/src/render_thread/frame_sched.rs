@@ -1,9 +1,9 @@
 //! Pure frame scheduling: typed frame demand, per-window coalescing, and
 //! pacing decisions.
 //!
-//! The producers: a scene from the evaluator (`Redisplay`), the busy logo,
-//! a child frame's reveal (`FiniteEffect`), animated shader surfaces at the
-//! display's rate, text motion on the window's own clock (`motion_clock`),
+//! The producers: a scene from the evaluator (`Redisplay`), animated shader
+//! surfaces at the display's rate, what moves on the window's own clock
+//! (`motion_clock`: text, films, popups, the busy mark's bursts),
 //! and external surfaces another process writes (a browser page, a game).
 //! Mailbox presentation paces nothing, so a standing demand runs on a
 //! display-period timer of its own.
@@ -98,7 +98,6 @@ pub(crate) enum Cadence {
 #[enumset(no_super_impls, no_ops)]
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum DemandReason {
-    FiniteEffect,
     /// A shader or model surface waiting to render.
     ShaderSurface,
     Expose,
@@ -108,17 +107,14 @@ pub(crate) enum DemandReason {
     /// attributes the coordinator's own re-queue of work a present failed to
     /// deliver.
     PlatformRedraw,
-    /// Dirty content needing a repaint: a scene the evaluator sent, and
-    /// also a frame the render pass asked to follow, which marks the frame
-    /// dirty while an animation it draws goes on. The scenes alone are
-    /// `frame_stats::SCENE_COMMITS`.
+    /// Dirty content needing a repaint: a scene the evaluator sent, and also
+    /// what the render thread changed itself, as the busy mark's seconds. The
+    /// scenes alone are `frame_stats::SCENE_COMMITS`.
     Redisplay,
-    /// Showing, pulsing or clearing the evaluator's busy mark.
-    BusyLogo,
     /// A surface another process writes (`external_frames`) changed under a
     /// window that shows it.
     ExternalSurface,
-    /// Text animations and face transitions, on the window's motion clock.
+    /// What moves (`frame_compositor::Mover`), on the window's motion clock.
     Motion,
 }
 
@@ -575,6 +571,7 @@ impl FrameCoordinator {
         ws.anchors[reason] = None;
     }
 
+    #[cfg(test)]
     pub(crate) fn has_deadline(&self, id: NativeWindowId, reason: DemandReason) -> bool {
         self.windows.get(&id).is_some_and(|window| window.scheduled[reason].is_some())
     }

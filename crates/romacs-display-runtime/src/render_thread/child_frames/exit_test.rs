@@ -57,6 +57,14 @@ fn pass(frames: &mut ChildFrameManager, at: EventTime) {
     frames.note_pass(late(at), drawn, &unseen);
 }
 
+/// A frame drawn at AT, presented at once, as far as what begins and ends with
+/// it goes; whether one still moves.
+fn advance(frames: &mut ChildFrameManager, at: EventTime) -> bool {
+    frames.begin_pending(at);
+    frames.settle_shown(sample(at));
+    frames.animating()
+}
+
 /// The opacity and offset frame ID, live, was last drawn with.
 fn last_look(frames: &ChildFrameManager, id: u64) -> Option<(f32, f32)> {
     frames.frames[&id].last_drawn.as_ref().map(|drawn| (drawn.alpha, drawn.offset_y))
@@ -68,9 +76,9 @@ fn settled(id: u64) -> (ChildFrameManager, EventTime) {
     let mut frames = manager();
     frames.update_frame(child(id));
     let start = observe_platform_now();
-    frames.advance_reveals(start);
+    advance(&mut frames, start);
     let now = start.plus(REVEAL);
-    assert!(!frames.advance_reveals(now));
+    assert!(!advance(&mut frames, now));
     pass(&mut frames, now);
     (frames, now)
 }
@@ -93,7 +101,7 @@ fn a_dismissed_frame_is_gone_for_input_at_once_and_its_ghost_fades_down_then_dro
     assert_eq!(ghost_look(&frames, 7, sample(now)), (1.0, 0.0));
     assert!(frames.animating());
     let start = now.plus(ms(5));
-    assert!(frames.advance_reveals(start));
+    assert!(advance(&mut frames, start));
     assert_eq!(frames.exiting[&7].start, Some(start));
     let (mut last_alpha, mut last_dy) = ghost_look(&frames, 7, sample(start));
     assert_eq!((last_alpha, last_dy), (1.0, 0.0));
@@ -106,8 +114,8 @@ fn a_dismissed_frame_is_gone_for_input_at_once_and_its_ghost_fades_down_then_dro
     assert!((mid_alpha - (1.0 - ease_out_cubic(0.5))).abs() < 1e-4 && mid_alpha < 0.15, "snappy: {mid_alpha}");
     assert!((mid_dy - 3.0 * ease_out_cubic(0.5)).abs() < 1e-4);
     assert_eq!(ghost_look(&frames, 7, sample(start.plus(EXIT))), (0.0, 3.0));
-    assert!(frames.advance_reveals(start.plus(ms(89))), "still fading before its end");
-    assert!(!frames.advance_reveals(start.plus(EXIT)), "no frames asked for once it ends");
+    assert!(advance(&mut frames, start.plus(ms(89))), "still fading before its end");
+    assert!(!advance(&mut frames, start.plus(EXIT)), "no frames asked for once it ends");
     assert!(!frames.animating() && !frames.fading());
     assert!(frames.drawing_order().is_empty());
 }
@@ -120,19 +128,19 @@ fn a_ghost_starts_from_the_look_last_drawn_never_brighter() {
     let mut frames = manager();
     frames.update_frame(child(3));
     let start = observe_platform_now();
-    frames.advance_reveals(start);
+    advance(&mut frames, start);
     pass(&mut frames, start.plus(ms(30)));
     let drawn = last_look(&frames, 3).expect("drawn");
     let reveal = ease_out_cubic(38.0 / 120.0);
     assert!((drawn.0 - reveal).abs() < 1e-4 && (drawn.1 - 4.0 * (1.0 - reveal)).abs() < 1e-4);
     // The loop runs on while the next draw is late; then it is dismissed.
     let at = start.plus(ms(80));
-    assert!(frames.advance_reveals(at));
+    assert!(advance(&mut frames, at));
     assert!(frames.frames[&3].drawn(late(at)).0 > drawn.0, "its reveal has gone on undrawn");
     frames.remove_frame(3);
     assert_eq!(frames.exiting[&3].from, drawn);
     assert_eq!(ghost_look(&frames, 3, late(at)), drawn, "its first ghost frame is its last frame");
-    assert!(frames.advance_reveals(at));
+    assert!(advance(&mut frames, at));
     let mut last = drawn.0;
     for step in 0..=9 {
         let (alpha, dy) = ghost_look(&frames, 3, late(at.plus(ms(step * 10))));
@@ -155,8 +163,8 @@ fn a_frame_never_drawn_leaves_no_ghost() {
     let mut frames = manager();
     frames.update_frame(child(4));
     let start = observe_platform_now();
-    assert!(frames.advance_reveals(start));
-    assert!(frames.advance_reveals(start.plus(ms(60))));
+    assert!(advance(&mut frames, start));
+    assert!(advance(&mut frames, start.plus(ms(60))));
     assert!(frames.frames[&4].last_drawn.is_none());
     frames.remove_frame(4);
     assert!(!frames.fading(), "first seen as a ghost");
@@ -174,7 +182,7 @@ fn a_frame_never_drawn_leaves_no_ghost() {
     pass(&mut frames, now);
     frames.remove_frame(6);
     assert!(!frames.fading());
-    assert!(!frames.advance_reveals(now));
+    assert!(!advance(&mut frames, now));
 }
 
 /// S1: a frame shown again mid-fade eases in from the look its ghost was
@@ -191,7 +199,7 @@ fn a_frame_shown_again_eases_in_from_its_ghosts_last_look() {
     // Shown again mid-fade, the loop's last pass well before the ghost's
     // last frame.
     frames.remove_frame(8);
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(ms(20)));
     let ghost = frames.exiting[&8].entry.last_drawn.as_ref().map(|d| (d.alpha, d.offset_y)).expect("the ghost was drawn");
     assert!(ghost.0 > 0.0 && ghost.0 < 0.5 && ghost.1 > 0.0, "{ghost:?}");
@@ -201,7 +209,7 @@ fn a_frame_shown_again_eases_in_from_its_ghosts_last_look() {
     assert_eq!(frames.frames[&8].reveal, Reveal::resuming(ghost));
     assert_eq!(frames.frames[&8].drawn(late(now.plus(ms(25)))), ghost, "its first frame is the ghost's last");
     let resumed = now.plus(ms(30));
-    assert!(frames.advance_reveals(resumed));
+    assert!(advance(&mut frames, resumed));
     let (mut alpha, mut dy) = ghost;
     for step in 0..=16 {
         let (a, d) = frames.frames[&8].drawn(late(resumed.plus(ms(step * 8))));
@@ -210,14 +218,14 @@ fn a_frame_shown_again_eases_in_from_its_ghosts_last_look() {
         (alpha, dy) = (a, d);
     }
     assert_eq!((alpha, dy), (1.0, 0.0));
-    assert!(!frames.advance_reveals(resumed.plus(REVEAL)));
+    assert!(!advance(&mut frames, resumed.plus(REVEAL)));
 }
 
 #[test]
 fn reduced_motion_drops_every_ghost_and_leaves_none() {
     let (mut frames, now) = settled(9);
     frames.remove_frame(9);
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     assert!(frames.fading());
     frames.set_motion(false);
     assert!(!frames.fading() && !frames.animating());
@@ -235,7 +243,7 @@ fn ghosts_draw_at_their_depth_below_a_live_frame_at_theirs() {
     frames.update_frame(child_at(2, ROOT, (0.0, 0.0, 1)));
     frames.update_frame(child_at(3, 2, (5.0, 5.0, 0)));
     let now = observe_platform_now();
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(ms(30)));
     // Its subtree leaves ghosts, in order, above the frame below them.
     frames.remove_frame(2);
@@ -257,7 +265,7 @@ fn ghosts_stay_below_a_surviving_layer_renumbered_under_them() {
         frames.update_frame(child_at(id, ROOT, (0.0, 0.0, z)));
     }
     let now = observe_platform_now();
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(REVEAL));
     frames.remove_frame(11);
     frames.remove_frame(12);
@@ -269,7 +277,7 @@ fn ghosts_stay_below_a_surviving_layer_renumbered_under_them() {
     for (id, z) in [(11, 0), (12, 1), (13, 2)] {
         frames.update_frame(child_at(id, ROOT, (0.0, 0.0, z)));
     }
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(REVEAL));
     frames.remove_frame(12);
     frames.update_frame(child_at(13, ROOT, (0.0, 0.0, 1)));
@@ -285,7 +293,7 @@ fn ghosts_stay_below_a_surviving_layer_renumbered_under_them() {
 fn a_frame_shown_again_eases_to_an_opacity_changed_while_hidden() {
     let (mut frames, now) = settled(8);
     frames.remove_frame(8);
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now);
     let last = ghost_look(&frames, 8, late(now));
     let ghost = last.0;
@@ -295,7 +303,7 @@ fn a_frame_shown_again_eases_to_an_opacity_changed_while_hidden() {
     frames.frames.get_mut(&8).unwrap().applied_frame_alpha = 0.5;
     assert_eq!(frames.frames[&8].drawn(late(now)), last, "its first frame is the ghost's last");
     let resumed = now.plus(ms(10));
-    frames.advance_reveals(resumed);
+    advance(&mut frames, resumed);
     let mut alpha = ghost;
     for step in 0..=16 {
         let a = frames.frames[&8].drawn(late(resumed.plus(ms(step * 8)))).0;
@@ -339,7 +347,7 @@ fn ghosts_left_in_turn_keep_their_order_below_what_stays() {
     let (l, a, b, c) = (21, 22, 23, 24);
     stack(&mut frames, &[l, a, b, c]);
     let now = observe_platform_now();
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(REVEAL));
     frames.remove_frame(a);
     stack(&mut frames, &[l, b, c]);
@@ -363,15 +371,15 @@ fn a_frame_shown_and_hidden_again_before_a_draw_keeps_its_frozen_picture() {
     let mut frames = manager();
     frames.update_frame(child(9));
     let start = observe_platform_now();
-    frames.advance_reveals(start);
+    advance(&mut frames, start);
     let now = start.plus(REVEAL);
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     let mut painted = child(9);
     painted.width = 77.0;
     frames.note_pass(late(now), vec![(ChildDraw::Live(9), Some(painted.clone()))], &[]);
     frames.remove_frame(9);
     assert!(frames.exiting[&9].entry.frame == painted, "its animations frozen in it");
-    frames.advance_reveals(now);
+    advance(&mut frames, now);
     pass(&mut frames, now.plus(ms(10)));
     let last = ghost_look(&frames, 9, late(now.plus(ms(10))));
     frames.update_frame(child(9));

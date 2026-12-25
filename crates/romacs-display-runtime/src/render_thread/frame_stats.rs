@@ -26,6 +26,9 @@ use std::time::Duration;
 
 use romacs_display_protocol::frame_time::EventTime;
 
+use strum::{EnumCount as _, VariantNames as _};
+
+use super::frame_compositor::Mover;
 use super::frame_sched::{FramePlan, Invalidation, SubmissionResult};
 
 /// One event-loop iteration (`about_to_wait` or user-event wake).
@@ -75,6 +78,9 @@ static PLAN_DEMAND_REASONS: [AtomicU64; super::frame_sched::DemandReason::COUNT]
 /// here.
 static PRESENTED_DEMAND_REASONS: [AtomicU64; super::frame_sched::DemandReason::COUNT] =
     [const { AtomicU64::new(0) }; super::frame_sched::DemandReason::COUNT];
+/// Frames that reached the surface, per mover that moved in them: what a
+/// frame showed, where the reasons above say who asked for it.
+static MOVED: [AtomicU64; Mover::COUNT] = [const { AtomicU64::new(0) }; Mover::COUNT];
 /// Frames rendered without any demand reason to name. Structurally zero: the
 /// redraw handler falls back to a platform-redraw plan when nothing it
 /// scheduled explains the tick. Kept as standing evidence for architectural
@@ -164,6 +170,13 @@ pub(super) fn count_drawn(plan: &FramePlan, result: SubmissionResult) {
     }
 }
 
+/// Record that a frame which reached the surface moved MOVERS.
+pub(super) fn count_moved(movers: enumset::EnumSet<Mover>) {
+    for mover in movers {
+        count(&MOVED[mover as usize]);
+    }
+}
+
 /// Record that a scene commit arrived; starts the commit-to-submission clock if
 /// no earlier commit is still waiting for submission.
 pub(super) fn note_scene_commit(now: EventTime) {
@@ -215,6 +228,9 @@ pub struct FrameSchedSnapshot {
     /// `platform_redraw` slot counts the redraws the coordinator did not ask
     /// for.
     pub presented_reasons: [u64; super::frame_sched::DemandReason::COUNT],
+    /// Frames submitted in which each `Mover` moved, in its order: text,
+    /// films, faces, glow, layers, busy.
+    pub moved: [u64; Mover::COUNT],
     /// Frames rendered with no demand reason. Must stay 0.
     pub unattributed_present_attempts: u64,
 }
@@ -251,6 +267,7 @@ pub fn snapshot() -> FrameSchedSnapshot {
         presented_reasons: std::array::from_fn(|i| {
             PRESENTED_DEMAND_REASONS[i].load(Ordering::Relaxed)
         }),
+        moved: std::array::from_fn(|i| MOVED[i].load(Ordering::Relaxed)),
         unattributed_present_attempts: UNATTRIBUTED_SUBMISSION_ATTEMPTS.load(Ordering::Relaxed),
     }
 }
@@ -328,10 +345,10 @@ impl StatsLines {
 }
 
 /// SNAP as a `frame-stats` diagnostic: the loop's counters and, per demand
-/// reason that has any, the frames planned and presented for it.
+/// reason and mover that has any, the frames planned and presented for it.
 fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
-    let by_reason = |counts: &[u64]| -> serde_json::Map<String, serde_json::Value> {
-        DEMAND_REASON_NAMES
+    let named = |names: &[&str], counts: &[u64]| -> serde_json::Map<String, serde_json::Value> {
+        names
             .iter()
             .zip(counts)
             .filter(|(_, count)| **count > 0)
@@ -353,8 +370,9 @@ fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
         "root_glyph_passes": snap.root_glyph_passes,
         "full_frame_texture_refusals": FULL_FRAME_TEXTURE_REFUSALS.load(Ordering::Relaxed),
         "unattributed_present_attempts": snap.unattributed_present_attempts,
-        "planned": by_reason(&snap.demand_reasons),
-        "presented": by_reason(&snap.presented_reasons),
+        "planned": named(&DEMAND_REASON_NAMES, &snap.demand_reasons),
+        "presented": named(&DEMAND_REASON_NAMES, &snap.presented_reasons),
+        "moved": named(Mover::VARIANTS, &snap.moved),
     })
 }
 

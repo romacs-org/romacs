@@ -24,7 +24,7 @@ fn composite_overlay() -> FrameDemand {
     FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::NextPresentation,
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     }
 }
 
@@ -99,7 +99,7 @@ fn composite_demands_merge_with_both_reasons() {
     assert_eq!(plan.work, Invalidation::CompositeOnly);
     assert_eq!(
         plan.reasons.iter().collect::<Vec<_>>(),
-        vec![DemandReason::ShaderSurface, DemandReason::BusyLogo]
+        vec![DemandReason::ShaderSurface, DemandReason::Motion]
     );
 }
 
@@ -112,7 +112,7 @@ fn earliest_deadline_wins() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(500))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -121,7 +121,7 @@ fn earliest_deadline_wins() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(200))),
-            reason: DemandReason::FiniteEffect,
+            reason: DemandReason::Expose,
         },
         now,
     );
@@ -139,7 +139,7 @@ fn deadline_not_consumed_before_it_is_ripe() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(500))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -163,7 +163,7 @@ fn late_tick_consumes_backlog_as_one_plan() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -172,7 +172,7 @@ fn late_tick_consumes_backlog_as_one_plan() {
         FrameDemand {
             invalidation: Invalidation::Repaint,
             cadence: Cadence::At(now.plus(ms(200))),
-            reason: DemandReason::FiniteEffect,
+            reason: DemandReason::Expose,
         },
         now,
     );
@@ -202,7 +202,7 @@ fn occluded_window_retains_demand_and_does_not_present() {
     // Demand survives occlusion.
     assert_eq!(
         c.active_reasons(win(1)),
-        vec![DemandReason::BusyLogo]
+        vec![DemandReason::Motion]
     );
     // Occluded windows contribute no wake deadline.
     c.submit_demand(
@@ -210,7 +210,7 @@ fn occluded_window_retains_demand_and_does_not_present() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
-            reason: DemandReason::FiniteEffect,
+            reason: DemandReason::Expose,
         },
         now,
     );
@@ -228,7 +228,7 @@ fn max_rate_phase_survives_interleaved_commits() {
             FrameDemand {
                 invalidation: Invalidation::CompositeOnly,
                 cadence: Cadence::MaxRate(rate),
-                reason: DemandReason::BusyLogo,
+                reason: DemandReason::Motion,
             },
             at,
         )
@@ -287,7 +287,7 @@ fn changing_max_rate_reanchors_without_waiting_for_the_old_period() {
     let demand = |rate| FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(NonZeroU16::new(rate).unwrap()),
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     };
 
     assert_eq!(
@@ -322,7 +322,7 @@ fn max_rate_preserves_its_phase_after_a_year_of_missed_frames() {
     let demand = FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(rate),
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     };
 
     c.submit_demand(win(1), demand, now);
@@ -355,7 +355,7 @@ fn late_reconciliation_consumes_the_expired_schedule_exactly_once() {
     let demand = FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(1).unwrap()),
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     };
 
     assert_eq!(
@@ -374,7 +374,7 @@ fn late_reconciliation_consumes_the_expired_schedule_exactly_once() {
         PacingAction::RequestRedraw
     );
     let plan = c.begin_frame(win(1), tick_at(late));
-    assert!(plan.reasons.contains(DemandReason::BusyLogo));
+    assert!(plan.reasons.contains(DemandReason::Motion));
     assert_eq!(
         c.submit_demand(win(1), demand, late.plus(Duration::from_nanos(1))),
         PacingAction::WakeAt(now.plus(Duration::from_secs(2))),
@@ -391,7 +391,7 @@ fn commit_wakes_immediately_despite_future_deadline() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(400))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -421,7 +421,7 @@ fn windows_are_independent() {
     // Window 1's tick consumes only window 1's demand.
     let plan1 = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
     assert_eq!(plan1.work, Invalidation::CompositeOnly);
-    assert_eq!(plan1.reasons.iter().collect::<Vec<_>>(), vec![DemandReason::BusyLogo]);
+    assert_eq!(plan1.reasons.iter().collect::<Vec<_>>(), vec![DemandReason::Motion]);
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(300))));
     let plan2 = c.begin_frame(win(2), tick_at(now.plus(ms(300))));
     assert_eq!(plan2.work, Invalidation::CompositeOnly);
@@ -531,12 +531,12 @@ fn retract_withdraws_standing_deadline() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(250))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
     assert_eq!(c.next_wake_deadline(), Some(now.plus(ms(250))));
-    c.retract(win(1), DemandReason::BusyLogo);
+    c.retract(win(1), DemandReason::Motion);
     assert_eq!(c.next_wake_deadline(), None);
 }
 
@@ -554,7 +554,7 @@ fn set_occluded_issues_single_recovery() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(50))),
-            reason: DemandReason::FiniteEffect,
+            reason: DemandReason::Expose,
         },
         now,
     );
@@ -574,7 +574,7 @@ fn removed_window_contributes_nothing() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(100))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -638,7 +638,7 @@ fn a_planned_frame_with_real_demand_never_reaches_the_platform_redraw_path() {
     );
     assert_eq!(
         plan.reasons.iter().collect::<Vec<_>>(),
-        vec![DemandReason::BusyLogo]
+        vec![DemandReason::Motion]
     );
 }
 
@@ -653,17 +653,15 @@ fn demand_reason_names_are_an_explicit_golden_in_index_order() {
             .map(DemandReason::name)
             .collect::<Vec<_>>(),
         vec![
-            "finite_effect",
             "shader_surface",
             "expose",
             "platform_redraw",
             "redisplay",
-            "busy_logo",
             "external_surface",
             "motion",
         ]
     );
-    assert_eq!(DemandReason::COUNT, 8);
+    assert_eq!(DemandReason::COUNT, 6);
 }
 
 #[test]
@@ -686,11 +684,11 @@ fn plan_attributes_the_frame_to_its_driving_reasons() {
     c.submit_demand(win(1), composite_overlay(), now);
     c.submit_demand(win(1), editor_commit(), now);
     let plan = c.begin_frame(win(1), tick_at(now.plus(ms(1))));
-    assert!(plan.reasons.contains(DemandReason::BusyLogo));
+    assert!(plan.reasons.contains(DemandReason::Motion));
     assert!(plan.reasons.contains(DemandReason::Redisplay));
     assert_eq!(
         plan.reasons.iter().collect::<Vec<_>>(),
-        vec![DemandReason::Redisplay, DemandReason::BusyLogo]
+        vec![DemandReason::Redisplay, DemandReason::Motion]
     );
     // Consumed demand is not re-attributed to the next frame.
     let next = c.begin_frame(win(1), tick_at(now.plus(ms(2))));
@@ -706,14 +704,14 @@ fn an_ambient_24_hz_demand_attributes_every_frame_it_drives() {
     let cycle = FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::MaxRate(std::num::NonZeroU16::new(24).unwrap()),
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     };
     let mut attributed = 0;
     for i in 0..10 {
         let at = now.plus(ms(42 * i));
         c.submit_demand(win(1), cycle, at);
         let plan = c.begin_frame(win(1), tick_at(at));
-        if plan.reasons.contains(DemandReason::BusyLogo) {
+        if plan.reasons.contains(DemandReason::Motion) {
             attributed += 1;
         }
     }
@@ -788,7 +786,7 @@ fn servicing_never_leaves_an_elapsed_wake_deadline() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::MaxRate(std::num::NonZeroU16::new(60).unwrap()),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -820,7 +818,7 @@ fn a_ripe_at_demand_does_not_leave_its_old_deadline_behind() {
     let demand = FrameDemand {
         invalidation: Invalidation::CompositeOnly,
         cadence: Cadence::At(at),
-        reason: DemandReason::BusyLogo,
+        reason: DemandReason::Motion,
     };
     assert_eq!(
         c.submit_demand(win(1), demand, now),
@@ -859,7 +857,7 @@ fn a_deadline_just_after_the_service_time_defers_and_arms_the_wake() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(deadline),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -882,7 +880,7 @@ fn the_deferred_deadline_is_serviced_on_the_next_pass() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(deadline),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
@@ -906,7 +904,7 @@ fn servicing_twice_at_one_timestamp_is_idempotent() {
         FrameDemand {
             invalidation: Invalidation::CompositeOnly,
             cadence: Cadence::At(now.plus(ms(5))),
-            reason: DemandReason::BusyLogo,
+            reason: DemandReason::Motion,
         },
         now,
     );
