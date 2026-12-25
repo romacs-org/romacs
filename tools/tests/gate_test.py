@@ -1332,6 +1332,26 @@ sys.exit(g['main']())
         self.assertIn('cargo', output.getvalue())
         self.assertNotIn('Traceback', output.getvalue())
 
+    def test_a_tool_that_cannot_run_has_no_identity(self):
+        # Another one on PATH would run in its place, under this one's name.
+        place = self.root / 'tools'
+        place.mkdir()
+        names = ('cargo', 'rustc', 'cargo-nextest', 'sccache', 'labwc', 'wtype', 'weston', 'Xvfb', 'xauth', 'xdpyinfo')
+        for name in names:
+            (place / name).write_text('#!/bin/sh\n')
+            (place / name).chmod(0o755)
+        (place / 'fonts.conf').touch(0o644)
+        here = str(place)
+        with mock.patch.multiple(gate, TOOLCHAIN=here, NEXTEST=here, DISPLAY_TOOLS=here, SCCACHE=f'{here}/sccache',
+                                 LABWC=f'{here}/labwc', WTYPE=f'{here}/wtype', GUI_FONTCONFIG=f'{here}/fonts.conf'):
+            gate.environment_identity(self.wt)
+            for name in names:
+                with self.subTest(name=name):
+                    (place / name).chmod(0o644)
+                    with self.assertRaisesRegex(gate.MissingTool, f'^{name}$'):
+                        gate.environment_identity(self.wt)
+                    (place / name).chmod(0o755)
+
     def test_configured_tool_refuses_reuse(self):
         config = self.root / 'cargo/config.toml'
         config.parent.mkdir()
