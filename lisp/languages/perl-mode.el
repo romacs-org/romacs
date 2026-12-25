@@ -291,8 +291,11 @@ Its delimiter follows point, so text propertized to here has yet to read it."
                                       (member (buffer-substring (point) end)
                                               perl--syntax-exp-intro-keywords)))
                                (bobp)
+                               ;; As in `perl--syntax-exp-intro-regexp'.
                                (memq (char-before)
-                                     '(?? ?: ?. ?, ?\; ?= ?! ?~ ?\( ?\[))))))
+                                     '(?? ?: ?. ?, ?\; ?| ?& ?* ?= ?! ?~ ?\( ?{ ?\[))
+                               (save-match-data
+                                 (looking-back "=>\\|[^-+][-+]" (- (point) 2)))))))
                nil ;; A division sign instead of a regexp-match.
              (put-text-property (match-beginning 2) (match-end 2)
                                 'syntax-table (string-to-syntax "\""))
@@ -306,35 +309,37 @@ Its delimiter follows point, so text propertized to here has yet to read it."
        ;; y => 3
        ;; sub tr {...}
        (3 (ignore
-           (if (save-excursion (goto-char (match-beginning 0))
-                               (forward-word-strictly -1)
-                               (looking-at-p "sub[ \t\n]"))
-               ;; This is defining a function.
-               nil
-             (if (nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
-                 ;; What follows the word is no delimiter, but may be a `=cut'.
-                 (goto-char (match-end 2))
-               ;; Don't add this syntax-table property if
-               ;; within a string, which would misbehave in cases such as
-               ;; $a = "foo y \"toto\" bar" where we'd end up changing the
-               ;; syntax of the backslash and hence de-escaping the embedded
-               ;; double quote.
-               (let* ((b3 (match-beginning 3))
-                      (c (char-after b3)))
-                 (put-text-property
-                  b3 (match-end 3) 'syntax-table
-                  (cond
-                   ((assoc c perl-quote-like-pairs)
-                    (string-to-syntax "|"))
-                   ;; If the separator is a normal quote and the operation
-                   ;; only takes a single arg, then there's nothing
-                   ;; special to do.
-                   ((and (memq c '(?\" ?\'))
-                         (memq (char-after (match-beginning 2)) '(?m ?q)))
-                    nil)
-                   (t
-                    (string-to-syntax "\"")))))
-               (perl-syntax-propertize-special-constructs end))))))
+           (cond
+            ((nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
+             ;; What follows the word is no delimiter, but may be a `=cut'.
+             (goto-char (match-end 2)))
+            ((save-excursion (goto-char (match-beginning 0))
+                             (forward-word-strictly -1)
+                             (looking-at-p "sub[ \t\n]"))
+             ;; This is defining a function.
+             nil)
+            (t
+             ;; Don't add this syntax-table property if
+             ;; within a string, which would misbehave in cases such as
+             ;; $a = "foo y \"toto\" bar" where we'd end up changing the
+             ;; syntax of the backslash and hence de-escaping the embedded
+             ;; double quote.
+             (let* ((b3 (match-beginning 3))
+                    (c (char-after b3)))
+               (put-text-property
+                b3 (match-end 3) 'syntax-table
+                (cond
+                 ((assoc c perl-quote-like-pairs)
+                  (string-to-syntax "|"))
+                 ;; If the separator is a normal quote and the operation
+                 ;; only takes a single arg, then there's nothing
+                 ;; special to do.
+                 ((and (memq c '(?\" ?\'))
+                       (memq (char-after (match-beginning 2)) '(?m ?q)))
+                  nil)
+                 (t
+                  (string-to-syntax "\"")))))
+             (perl-syntax-propertize-special-constructs end))))))
       ;; Here documents.
       ((concat
         "\\(?:"

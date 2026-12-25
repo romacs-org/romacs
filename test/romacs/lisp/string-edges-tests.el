@@ -22,6 +22,13 @@
                "%x = (y\n=> 1);\n" "$h{\ns\n} = 1;\n" "$o->q\n(1);\n" "sub y\n{ 1; }\n"
                "foo_s\n(1);\n" "# q\n{ 1; }\n" "f(S\n(1), $s\n);\n"
                "=pod\n\nit's s\n\n=cut\n\n(1);\n"
+               "=pod\n\nSee sub s\n\n=cut\n\n(1);\n"
+               "# see sub q\n/it's/;\n" "$x = \"see sub s\n$\";\n"
+               "sub s {\n1; }\n" "sub tr\n{ 1; }\n"
+               ;; A regexp, or a division, on a line of its own.
+               "%h = (k =>\n/it's/\n);\n" "$a &&\n/it's/;\n" "$a ||\n\n/it's/;\n"
+               "@x = grep {\n/it's/ } @y;\n" "$x = $a +\n/it's/;\n"
+               "$x = $a\n/ 2;\n" "$x = f($a)\n/ 2;\n" "$x = $h{a}\n/ 2;\n" "$x++\n/ 2;\n"
                ;; What the edge must leave alone: it depends on the lines above.
                ("sub foo\n($) # s\n" . "{ 1; }\n")
                ("my %h = ( k =>\n /it's/ # s\n" . ");\n")
