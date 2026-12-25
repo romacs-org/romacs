@@ -142,7 +142,8 @@ counts the steps done, a tick when all are, and, OPEN, its note and a row for ea
       (romacs-agent-log--writing
         (romacs-agent-log-rounds--replace-quote (1+ start) (1- end) (substring text 1 -1))
         ;; Its mark became another: put after the old one, which then goes.
-        (unless (eq (char-after start) (aref text 0))
+        (if (eq (char-after start) (aref text 0))
+            (put-text-property start (1+ start) 'face (get-text-property 0 'face text))
           (save-excursion (goto-char (1+ start)) (insert (substring text 0 1)))
           (delete-region start (1+ start)))
         (put-text-property start end 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full text))))))

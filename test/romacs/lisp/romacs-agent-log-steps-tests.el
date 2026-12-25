@@ -142,6 +142,19 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       (should (looking-back "tw" (line-beginning-position)))
       (should (= (window-start) (line-beginning-position))))))
 
+(ert-deftest romacs-agent-log-steps-a-cut-plan-dims-with-its-mark ()
+  "A plan folded with steps left has its mark in its heading's face, open too."
+  (romacs-agent-log-steps-tests--with 'codex
+    (draw '(:type input :text "Go"))
+    (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress")))
+    (cl-flet ((faces () (save-excursion
+                          (goto-char (point-min))
+                          (search-forward "Plan")
+                          (list (get-text-property (line-beginning-position) 'face) (get-text-property (1- (point)) 'face)))))
+      (should (equal (faces) '(romacs-agent-log-other romacs-agent-log-other)))
+      (out romacs-agent-log-steps-tests--codex-end)
+      (should (equal (faces) '(romacs-agent-log-note romacs-agent-log-note))))))
+
 (ert-deftest romacs-agent-log-steps-folds-once-its-turn-ends ()
   (romacs-agent-log-steps-tests--with 'codex
     (let ((long (concat "write " (make-string 300 ?w))))

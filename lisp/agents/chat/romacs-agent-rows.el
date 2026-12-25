@@ -495,7 +495,7 @@ and its usage after it).  RET still shows all of it."
           (cl-loop for harness in (romacs-agent-rows--records output "harnesses")
                    append (cl-loop for account across (or (gethash "accounts" harness) [])
                                    when (hash-table-p account)
-                                   collect (list (romacs-agent-glyph (if (eq (gethash "pick" account) t) 'chip-working 'off))
+                                   collect (list (romacs-agent-glyph (if (eq (gethash "pick" account) t) 'picked 'off))
                                                  (or (romacs-agent-rows--field account "account") "?")
                                                  (romacs-agent-rows--windows account)
                                                  (romacs-counted (gethash "sessions" account) "session")))))
