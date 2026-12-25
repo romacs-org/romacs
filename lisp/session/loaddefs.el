@@ -28592,6 +28592,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-visit" '("vc-git-visit-"))
 
 
+;;; Generated autoloads from ../vc/vc-icon.el
+
+(register-definition-prefixes "vc-icon" '("vc-icon"))
+
+
 ;;; Generated autoloads from ../vc/vc-log-bisect.el
 
 (register-definition-prefixes "vc-log-bisect" '("vc-log-graph-"))

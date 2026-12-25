@@ -18,7 +18,7 @@
 (require 'vc)
 (require 'vc-request)
 (require 'romacs-ui)
-(require 'romacs-icons-roles)
+(require 'vc-icon)
 (require 'romacs-key-hint)
 (require 'romacs-quantity)
 
@@ -236,12 +236,11 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
 
 (defun vc-commit--header-line ()
   "Header line for `vc-commit-mode': short id, repo and live key hints."
-  (let* ((icon (and (romacs-icons-p 'vc) (romacs-icon 'commit)))
-         (short (if vc-commit--id (vc-change-short vc-commit--id) ""))
+  (let* ((short (if vc-commit--id (vc-change-short vc-commit--id) ""))
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
                        (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (title (concat " " (if icon (concat icon " ") "")
+         (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" short) 'face 'vc-commit-subject)
                         (propertize (concat "  " (string-replace "%" "%%"
                                                                  (abbreviate-file-name (or vc-commit--root ""))))

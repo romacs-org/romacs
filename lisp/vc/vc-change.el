@@ -48,6 +48,7 @@
 (require 'vc-change-root)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
+(require 'vc-icon)
 (require 'romacs-quantity)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
@@ -280,7 +281,7 @@ object name of the content it deletes."
          (reviewed (seq-count #'vc-change--reviewed-p files)))
     (concat
      (when-let* ((title (vc-change-title change))) (concat (propertize title 'face 'vc-change-title) "\n"))
-     (or (romacs-icon 'branch 'shadow) "") " "
+     (vc-icon-space 'branch 'shadow)
      (vc-change--endpoint-label (vc-change-base change) (cdr (assoc (vc-change-base change) vc-change--ids)))
      (propertize " → " 'face 'shadow)
      (vc-change--endpoint-label (vc-change-target change) (cdr (assoc (vc-change-target change) vc-change--ids)))
@@ -293,7 +294,7 @@ object name of the content it deletes."
            (t (concat (format "%d %s  " (length files) (if (cdr files) "files" "file"))
                       (vc-change--counts (car totals) (cdr totals)) "  "
                       (vc-change--bar (car totals) (cdr totals) 20) "  "
-                      (or (romacs-icon 'check 'shadow) "") (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
+                      (or (vc-icon 'check 'shadow) (propertize "reviewed" 'face 'shadow)) (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
      "\n\n")))
 
 (defun vc-change--path (entry)
@@ -322,7 +323,7 @@ counts and bar (`vc-change--file-stats'); dimmed when marked reviewed."
          (icon (and (romacs-icons-p 'vc)
                     (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file))))
          (path (vc-change--path entry))
-         (line (concat (if reviewed (or (romacs-icon 'check) "+") " ") " "
+         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
                        (and icon (concat icon " "))
                        (propertize (or (nth 1 status) " ") 'face (nth 2 status)) " "
                        path (make-string (max 1 (- width (string-width path))) ?\s)

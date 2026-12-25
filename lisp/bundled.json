@@ -142,6 +142,7 @@
     "lisp/vc/vc-change-syntax.el",
     "lisp/vc/vc-change.el",
     "lisp/vc/vc-commit.el",
+    "lisp/vc/vc-icon.el",
     "lisp/vc/vc-log-filter.el",
     "lisp/vc/vc-log-graph.el",
     "lisp/vc/vc-ops-bisect.el",

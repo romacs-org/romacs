@@ -14,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-list)
 (require 'vc-change)
+(require 'vc-icon)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
 (require 'vc-worktree-rows)
@@ -196,17 +197,6 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 
 ;;; Cell formatting
 
-(defun vc-review--icon (role &optional face)
-  "ROLE's icon for the vc surface, or nil while icons do not show there."
-  (and (bound-and-true-p romacs-icons-mode)
-       (memq 'vc (bound-and-true-p romacs-icons-surfaces))
-       (fboundp 'romacs-icon)
-       (romacs-icon role face)))
-
-(defun vc-review--icon-space (role &optional face)
-  "ROLE's icon in FACE and a space, or the empty string without icons."
-  (if-let* ((icon (vc-review--icon role face))) (concat icon " ") ""))
-
 (defun vc-review--face (row face)
   "FACE for a cell of ROW, the merged face for a merged ROW."
   (if (plist-get row :settled) 'vc-review-merged face))
@@ -216,7 +206,7 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 aligned in WIDTH columns; blank when COUNT is zero."
   (let* ((face (vc-review--face row face))
          (text (if (> count 0)
-                   (concat (or (vc-review--icon role face) (propertize mark 'face face))
+                   (concat (or (vc-icon role face) (propertize mark 'face face))
                            (propertize (number-to-string count) 'face face))
                  "")))
     (concat (make-string (max 0 (- width (string-width text))) ?\s) text)))
@@ -238,8 +228,8 @@ its width of WIDTHS, so the columns after stay put; ≡ when even."
   "ROW's mark of uncommitted changes: one for changed files, another for
 new files alone, a question when that could not be told."
   (pcase (plist-get row :dirty)
-    ('modified (or (vc-review--icon 'vc-modified 'vc-review-dirty) (propertize "*" 'face 'vc-review-dirty)))
-    ('untracked (or (vc-review--icon 'vc-untracked 'vc-review-untracked)
+    ('modified (or (vc-icon 'vc-modified 'vc-review-dirty) (propertize "*" 'face 'vc-review-dirty)))
+    ('untracked (or (vc-icon 'vc-untracked 'vc-review-untracked)
                     (propertize "+" 'face 'vc-review-untracked)))
     ('unknown (propertize "?" 'face 'vc-review-age))
     (_ "")))
@@ -261,7 +251,7 @@ new files alone, a question when that could not be told."
 listed (:progress), as `3/12' after a check icon; nil when unknown."
   (when-let* ((progress (plist-get row :progress)))
     (let ((face (if (= (car progress) (cdr progress)) 'vc-review-ahead 'vc-review-age)))
-      (propertize (concat (vc-review--icon-space 'check face) (format "%d/%d" (car progress) (cdr progress)))
+      (propertize (concat (vc-icon-space 'check face) (format "%d/%d" (car progress) (cdr progress)))
                   'face face
                   'help-echo (format "%d of %s reviewed" (car progress) (romacs-counted (cdr progress) "file"))))))
 
@@ -276,7 +266,7 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
 (defun vc-review--head (row role)
   "The start of ROW's line: its ROLE icon, two columns, or indent alone.
 A worktree an agent works in shows the agent's icon instead."
-  (concat "  " (romacs-list-cell (vc-review--icon-space (if (plist-get row :owner) 'vc-agent role)
+  (concat "  " (romacs-list-cell (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
                                                          (if (plist-get row :owner) 'vc-review-owner
                                                            (vc-review--face row nil)))
                                  2)))
@@ -292,7 +282,7 @@ first; the whole path as its help."
 (defun vc-review--group-line (row width)
   "ROW, a group's title and count, WIDTH wide."
   (romacs-list-cell
-   (concat (vc-review--icon-space (plist-get row :icon) 'vc-review-group)
+   (concat (vc-icon-space (plist-get row :icon) 'vc-review-group)
            (propertize (plist-get row :title) 'face 'vc-review-group)
            (propertize (format "  %d" (plist-get row :count)) 'face 'vc-review-hint)
            (when (plist-get row :folded) (propertize " · hidden" 'face 'vc-review-hint)))

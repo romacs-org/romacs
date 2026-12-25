@@ -39,6 +39,7 @@
 (require 'romacs-key-hint)
 
 (require 'vc-change)
+(require 'vc-icon)
 (require 'vc-log-graph)
 (require 'vc-ops)
 (require 'vc-review-probe)
@@ -154,10 +155,10 @@ nothing is in flight."
   "The header line: the repository, its trunk as a chip, and what the
 rows hold: worktrees, branches, and those with changes once known."
   (pcase-let ((`(,worktrees ,branches ,dirty) vc-review--tally))
-    (concat " " (vc-review--icon-space 'worktree 'vc-review-path)
+    (concat " " (vc-icon-space 'worktree 'vc-review-path)
             (propertize (abbreviate-file-name (or vc-review--root "")) 'face 'vc-review-path)
             (propertize "  against " 'face 'vc-review-hint)
-            (vc-review--icon-space 'vc-branch 'vc-review-chip)
+            (vc-icon-space 'vc-branch 'vc-review-chip)
             (propertize (format " %s " (or vc-review--trunk "...")) 'face 'vc-review-chip)
             (when worktrees
               (propertize (concat (format "  %s · %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))

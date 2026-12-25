@@ -21,7 +21,7 @@
 (require 'vc)
 (require 'romacs-sections)
 (require 'romacs-ui)
-(require 'romacs-icons-roles)
+(require 'vc-icon)
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-commit)
@@ -83,8 +83,7 @@
 
 (defun vc-region-history--header (file spec count total done error filter)
   "Format the top header block of a region history buffer."
-  (let* ((icon (and (romacs-icons-p 'vc) (romacs-icon 'commit)))
-         (pill (romacs-ui-pill (vc-region-history--spec-label spec) :tone 'accent))
+  (let* ((pill (romacs-ui-pill (vc-region-history--spec-label spec) :tone 'accent))
          (badge (and filter (romacs-ui-chip (format "filter: %s" filter) :tone 'info)))
          (status (cond
                   (error (propertize error 'face 'error))
@@ -99,7 +98,7 @@
                   (t
                    (propertize (romacs-counted count "commit")
                                'face 'shadow)))))
-    (concat (if icon (concat icon " ") "")
+    (concat (vc-icon-space 'commit)
             (propertize (or file "") 'face 'vc-change-title)
             "  " pill
             (if badge (concat "  " badge) "")

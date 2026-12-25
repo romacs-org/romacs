@@ -7,8 +7,9 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
 
 - Generic views carry no "git" literal and no process call: `vc-change*.el`,
   `vc-commit.el`, `vc-status*.el`, `vc-re*.el`, `vc-log-*.el`, `vc-blame.el`,
-  `vc-ops*.el`, `vc-worktree-rows.el`, `lisp/ui/romacs-sections.el`.  They
-  reach git only through `vc-call-backend` (`vc-ops-step` in an operation).
+  `vc-ops*.el`, `vc-worktree-rows.el`, `vc-icon.el`,
+  `lisp/ui/romacs-sections.el`.  They reach git only through
+  `vc-call-backend` (`vc-ops-step` in an operation).
 - Git lives in one backend file per view, `vc-git-change.el` (runner and
   joins), `vc-git-review.el`, `vc-git-status.el`, `vc-git-log.el`,
   `vc-git-history.el`, `vc-git-ops.el`, `vc-git-blame.el`,
@@ -55,5 +56,5 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   or another GNU special (a join that did hung status reads).
 - No key in UI text: hints from live keymaps (`romacs-key-hints`), popup
   labels from keymap-popup descriptions.  Faces inherit theme faces; icons
-  through `romacs-icon` and the `vc` surface, all fine with icons off.
+  come through `vc-icon`, all fine with icons off.
   Commands declare their mode: `(interactive nil vc-change-mode)`.
