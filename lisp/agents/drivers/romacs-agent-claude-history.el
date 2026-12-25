@@ -32,7 +32,8 @@ letter or digit a hyphen."
 or nil when that cannot be told: for no CWD, a remote one, or one whose
 project's name is longer than Claude Code keeps."
   (when (and cwd (not (file-remote-p cwd)))
-    (let ((project (romacs-agent--claude-project cwd)))
+    ;; Claude Code sees CWD with its links resolved.
+    (let ((project (romacs-agent--claude-project (file-truename cwd))))
       (when (<= (length project) romacs-agent--claude-project-max)
         (expand-file-name (format "projects/%s/%s.jsonl" project id) dir)))))
 

@@ -611,7 +611,7 @@ name is longer than Claude Code keeps."
   :resume-environment '("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
   :native-id-p #'romacs-agent--uuid-p
   :log-path #'romacs-agent--claude-log-path
-  :history '(:find romacs-agent-claude-history--find
+  :history '(:find romacs-agent-claude-history--find :find-from romacs-agent-claude-history--find
              :keep romacs-agent-claude-history--keep
              :events romacs-agent-claude-history--events
              :page-events romacs-agent-claude-history--page-events))

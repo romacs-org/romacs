@@ -247,9 +247,10 @@ instances) is derived again when it changes.")
   :external-reply-line (ADDRESS)   optional: reply instruction line for an
       external peer at ADDRESS on this harness;
   :history PLIST   optional transcript reader.  :files (DIRECTORY LIMIT)
-      returns (PATH SIZE MTIME) rows; :find (DIRECTORY ID &optional CWD)
-      returns a path or nil, CWD being where the session runs, a hint of
-      where to look first.  :keep (OBJECT) selects parsed JSON lines.  :describe
+      returns (PATH SIZE MTIME) rows; :find (DIRECTORY ID) returns a path
+      or nil.  :find-from (DIRECTORY ID CWD), optional, returns the same
+      for a session run in CWD, a hint of where to look first, or nil
+      when it has none.  :keep (OBJECT) selects parsed JSON lines.  :describe
       (OBJECTS PATH) returns the description of a bounded head, or nil;
       :events (OBJECTS) returns chat events in order.  :page-events
       (ITEMS ABOVE BELOW), optional, reads a page `romacs--harness-log-fill'

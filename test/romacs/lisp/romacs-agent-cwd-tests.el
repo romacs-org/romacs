@@ -229,6 +229,11 @@ local directory, every project is asked each time, and no remote host."
       (romacs-agent-cwd-tests--conversation home gone "live\n")
       (should (equal (funcall find) (funcall at gone)))
       (should (= asked 2))
+      ;; Recorded through a link: filed under what it resolves to.
+      (make-symbolic-link parent (expand-file-name "link" root))
+      (setf (romacs-agent-cwd session) (expand-file-name "link/agent-1" root))
+      (should (equal (funcall find) (funcall at gone)))
+      (should (= asked 2))
       (dolist (dir (list nil "/ssh:nowhere.invalid:~/repo" (concat gone (make-string 200 ?x))))
         (setf (romacs-agent-cwd session) dir)
         (cl-letf (((symbol-function 'tramp-file-name-handler)

@@ -57,6 +57,14 @@ one with nothing to resume.")
   "How HARNESS's history is read: its driver's :history KEY."
   (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
 
+(defun romacs-agent-history--find-from (harness dir id cwd)
+  "HARNESS's transcript of conversation ID under DIR, or nil, for a
+session run in CWD: its `:find-from', or its `:find' without one."
+  (let ((near (romacs-agent-history--get harness :find-from))
+        (find (romacs-agent-history--get harness :find)))
+    (cond (near (funcall near dir id cwd))
+          (find (funcall find dir id)))))
+
 (defun romacs-agent-history--places ()
   "The directories holding history, once per harness: (DIR HARNESS PROVIDER
 CONFIG-DIR), every instance's own and its harness's default (under the
@@ -312,9 +320,8 @@ by HARNESS's history, or nil."
          (id (plist-get seg :id))
          (config-dir (plist-get seg :config-dir)))
     (or (when (romacs-agent-history-paged-p harness)
-          (let* ((finder (romacs-agent-history--get harness :find))
-                 (dir (romacs-agent--home harness config-dir))
-                 (path (and finder dir id (funcall finder dir id (romacs-agent-cwd session))))
+          (let* ((dir (romacs-agent--home harness config-dir))
+                 (path (and dir id (romacs-agent-history--find-from harness dir id (romacs-agent-cwd session))))
                  (size (and path (file-readable-p path) (file-attribute-size (file-attributes path)))))
             (when size (list :kind 'paged :harness harness :path path :size size))))
         (list :kind 'missing :harness harness :id id))))
@@ -378,9 +385,8 @@ when SESSION has recorded segments but no readable transcript."
                      (list :harness harness :config-dir (romacs-agent-config-dir session)
                            :id (romacs-agent-harness-session session))))))
     (when-let* ((seg seg)
-                (finder (romacs-agent-history--get harness :find))
                 (dir (romacs-agent--home harness (plist-get seg :config-dir)))
-                (path (funcall finder dir (plist-get seg :id) (romacs-agent-cwd session)))
+                (path (romacs-agent-history--find-from harness dir (plist-get seg :id) (romacs-agent-cwd session)))
                 ((file-readable-p path))
                 (size (file-attribute-size (file-attributes path))))
       (> size 0))))

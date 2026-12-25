@@ -421,7 +421,9 @@ ran, or was imported, finds it in whichever project holds it."
           (cl-flet ((path (&rest more)
                       (romacs-agent--claude-log-path
                        (apply #'romacs-agent--make :id id :harness 'claude :cwd "/tmp/proj" :dir dir more))))
-            (should (equal (path) (expand-file-name (format "projects/-tmp-proj/%s.jsonl" id) home)))
+            (should (equal (path) (expand-file-name (format "projects/%s/%s.jsonl"
+                                                            (romacs-agent--claude-project (file-truename "/tmp/proj")) id)
+                                                    home)))
             (should (= looks 0))
             (make-directory (file-name-directory log) t)
             (write-region "" nil log nil 'silent)

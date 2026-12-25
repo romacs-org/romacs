@@ -66,7 +66,7 @@ no plain one is there."
     (let ((ms (string-to-number (concat (match-string 1 id) (match-string 2 id)) 16)))
       (format-time-string "%Y/%m/%d" (/ ms 1000.0)))))
 
-(defun romacs-agent-codex-history--find (dir id &optional _cwd)
+(defun romacs-agent-codex-history--find (dir id)
   "Codex's rollout of thread ID under DIR, whatever day it began, or nil.
 Its id tells its day: the others' folders are read only when it is not
 there."
