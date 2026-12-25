@@ -113,26 +113,45 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Prints a session's compiled-Lisp store and whether its boot took from it.
-const PLACED: &str = "(let ((stats (romacs-compiled-lisp-stats))) (prin1 (list (plist-get stats :store) (> (or (plist-get stats :taken) 0) 0))))";
+/// Prints a session's compiled-Lisp store placement and whether its boot took from it.
+const PLACED: &str = "(let ((stats (romacs-compiled-lisp-stats))) (prin1 (list 'placed (equal (plist-get stats :store) (getenv \"EXPECTED_LISP\")) (> (or (plist-get stats :taken) 0) 0))))";
 
 /// `ROMACS_WORLD_STORE` places a batch session's worlds alone, here a store
 /// that is refused, so the session boots from source and starts no builder.
 /// `--world-store` places its compiled Lisp too, in `lisp/` beside them:
-/// it makes what that store lacks, and its boot takes what it holds.
+/// it makes `lisp/` from scratch when absent, makes any missing subdirectories,
+/// and its boot takes what a seeded store holds.
 #[test]
 fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-placed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    for (name, flag) in [("environment", false), ("flag", true)] {
+    let seed = root.join("seed");
+    compiled_store::seed(&seed);
+    let cases = [
+        ("environment", false, false, "(placed nil nil)"),
+        ("flag-seeded", true, true, "(placed t t)"),
+        ("flag-absent", true, false, "(placed t nil)"),
+    ];
+    for (name, flag, seeded, expected) in cases {
         let (home, worlds) = (root.join(name).join("home"), root.join(name).join("stores/worlds"));
         std::fs::create_dir_all(home.join("tmp")).unwrap();
-        std::fs::create_dir_all(&worlds).unwrap();
-        std::fs::write(worlds.join("not-a-store"), "").unwrap();
         let lisp = root.join(name).join("stores/lisp");
-        if flag {
+        if seeded {
+            std::fs::create_dir_all(&worlds).unwrap();
+            std::fs::write(worlds.join("not-a-store"), "").unwrap();
             compiled_store::seed(&lisp);
             std::fs::remove_dir_all(lisp.join("home")).unwrap();
+        } else if flag {
+            // A prepared batch world with no sibling `lisp/`: restores without boot compiles
+            // while exercising `batch.rs` creating `lisp/` and `lisp/home/` from scratch.
+            std::fs::create_dir_all(worlds.parent().unwrap()).unwrap();
+            let copied = Command::new("cp").args(["-a", "--reflink=auto"])
+                .arg(seed.join("worlds-2")).arg(&worlds).status().unwrap();
+            assert!(copied.success(), "{name}: copying prepared batch world");
+            assert!(!lisp.exists(), "{name}: sibling lisp/ must start absent");
+        } else {
+            std::fs::create_dir_all(&worlds).unwrap();
+            std::fs::write(worlds.join("not-a-store"), "").unwrap();
         }
         let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
         if flag { command.arg("--world-store").arg(&worlds); }
@@ -140,12 +159,13 @@ fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
             .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache")).env("TMPDIR", home.join("tmp")).env("LANG", "C.UTF-8")
             .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_WORLD_STORE", &worlds)
+            .env("EXPECTED_LISP", &lisp)
             .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
                   .filter_map(|name| Some((name, std::env::var_os(name)?))))
             .output().unwrap();
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
         let said = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert_eq!(said == format!("({:?} t)", lisp.display().to_string()), flag, "{name}: {said}");
+        assert_eq!(said, expected, "{name}: {said}");
         assert_eq!(lisp.join("home").exists(), flag, "{name}");
         assert_eq!(lisp.exists(), flag, "{name}");
     }
