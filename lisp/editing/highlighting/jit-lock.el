@@ -176,6 +176,8 @@ If nil, contextual fontification is disabled.")
   "Last line beginning position after last command (a marker).")
 (defvar jit-lock--antiblink-string-or-comment nil
   "Non-nil if in string or comment after last command (a boolean).")
+(defvar jit-lock--antiblink-tick nil
+  "Tick of the buffer's text after last command.")
 
 ;;; JIT lock mode
 
@@ -712,6 +714,15 @@ will take place when text is fontified stealthily."
   (setq jit-lock--antiblink-grace-timer nil))
 
 (defun jit-lock--antiblink-post-command ()
+  "Note whether the command opened or closed a string on this line.
+Nothing is parsed while neither the text nor the line changed."
+  (unless (and (eql jit-lock--antiblink-tick (buffer-chars-modified-tick))
+               (eq (marker-buffer jit-lock--antiblink-line-beginning-position)
+                   (current-buffer))
+               (= (syntax--lbp) jit-lock--antiblink-line-beginning-position))
+    (jit-lock--antiblink-note)))
+
+(defun jit-lock--antiblink-note ()
   (let* ((new-l-b-p (copy-marker (syntax--lbp)))
          (l-b-p-2 (syntax--lbp 2))
          (same-line
@@ -754,7 +765,8 @@ will take place when text is fontified stealthily."
     ;; Update variables (and release the marker).
     (set-marker jit-lock--antiblink-line-beginning-position nil)
     (setq jit-lock--antiblink-line-beginning-position new-l-b-p
-          jit-lock--antiblink-string-or-comment new-s-o-c)))
+          jit-lock--antiblink-string-or-comment new-s-o-c
+          jit-lock--antiblink-tick (buffer-chars-modified-tick))))
 
 (provide 'jit-lock)
 
