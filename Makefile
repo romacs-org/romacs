@@ -2,8 +2,7 @@
 # Lisp: check-MODULE (one package or library), check (all).
 #
 # The check targets run bundled Lisp packages' ERT suites on a prebuilt host, with
-# the targets and variables of GNU's test/Makefile.in.  GNU's own suites run under
-# test/gnu/.
+# the targets and variables of GNU's test/Makefile.in.
 PYTHON ?= python3
 BASE ?=
 GATE_ARGS ?=

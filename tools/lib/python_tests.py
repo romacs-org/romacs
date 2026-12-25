@@ -4,7 +4,7 @@ other runner owns, each in a process of its own with a private HOME and
 TMPDIR, in parallel.
 
 A test file is a tracked `test_*.py', `test-*.py' or `*_test.py' that uses
-unittest, outside the GNU and Lisp trees. One a Rust test or the Makefile
+unittest, outside the Lisp tree. One a Rust test or the Makefile
 already runs is listed in ELSEWHERE with that runner, which must name it.
 Every other one runs here, so a new test file cannot go unrun. A file
 passes only when at least one test body ran (not skipped) and all passed.
@@ -27,11 +27,9 @@ import tempfile
 import time
 
 NAME = re.compile(r'(^|/)(test_[^/]*|test-[^/]*|[^/]*_test)\.py$')
-OUTSIDE = ('lisp/', 'test/gnu/test/')
+OUTSIDE = 'lisp/'
 # Test files another runner owns: path -> the runner that names it.
 ELSEWHERE = {
-    **{f'test/gnu/tests/{name}.py': 'crates/romacs-gnu-tests/tests/python_contract.rs'
-       for name in ('test_run', 'test_ert_report', 'test_real_romacs', 'test_scoreboard')},
     'crates/romacs-vm-gui/harness/test_find_file_live.py': 'crates/romacs-vm-gui/tests/find_file.rs',
     'crates/romacs-vm-gui/harness/test_perkey_ab.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_perkey_live.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',

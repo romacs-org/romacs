@@ -40,7 +40,7 @@ class SelectionTests(unittest.TestCase):
                          ["--lib", "--test", "regression", "--test", "other"])
 
     def test_expensive_packages_accept_a_focused_selection(self):
-        self.assertEqual(loop.select(package("romacs-gnu-tests"), ["regression"]),
+        self.assertEqual(loop.select(package("romacs-vm-gui"), ["regression"]),
                          ["--test", "regression"])
 
     def test_unknown_target_and_unavailable_library_fail(self):

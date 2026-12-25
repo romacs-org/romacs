@@ -40,8 +40,6 @@ const SITES: &[(&str, usize, &str)] = &[
     ("crates/romacs-vm/tests/buffer_lifecycle.rs", 1, "a VM made in the closure, which the unwinding drops"),
     ("crates/romacs-vm/tests/gnu_reader.rs", 1, "a test that asserts no panic came"),
     ("crates/romacs-vm/tests/gnutls.rs", 1, "the VM is on the thread the bound gave up on"),
-    ("crates/romacs-gnu-tests/src/main.rs", 7,
-     "its import, and six that each report the panic and exit (`panic_exit`); what goes on after one uses `catching`"),
 ];
 
 /// Packages a session's code lives in.
