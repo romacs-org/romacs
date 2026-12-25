@@ -19,6 +19,7 @@
 
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-truncate)
 
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
@@ -84,14 +85,13 @@ ellipsis (the error is whole in *Messages*)."
                   (_ "  ")))
          (words (romacs-progress-view--words step state))
          ;; The glyph and the gap after the words.
-         (room (max 0 (- width 4)))
-         (cut (lambda (text columns) (truncate-string-to-width text (max 0 columns) nil nil "…"))))
+         (room (max 0 (- width 4))))
     (if (eq status 'failed)
         (let* ((error (format "%s" (or (plist-get state :error) "failed")))
                (words-room (min (string-width words) (max (/ room 2) (- room (string-width error)))))
-               (words (funcall cut words words-room)))
+               (words (romacs-truncate words words-room)))
           (concat glyph words "  "
-                  (propertize (funcall cut error (- room (string-width words))) 'face 'romacs-progress-view-failed)))
+                  (propertize (romacs-truncate error (- room (string-width words))) 'face 'romacs-progress-view-failed)))
       (let* ((counts (and (natnump done) (natnump of) (format "  %d/%d" done of)))
              (bar (max 4 (min romacs-progress-view--bar (- room (length counts) 6))))
              (lit (if (and counts (> of 0))
@@ -100,7 +100,7 @@ ellipsis (the error is whole in *Messages*)."
              (tail (concat (propertize (make-string lit ?━) 'face 'romacs-progress-view-bar)
                            (propertize (make-string (- bar lit) ?─) 'face 'romacs-progress-view-rest)
                            (and counts (propertize counts 'face 'romacs-progress-view-rest)))))
-        (concat glyph (funcall cut words (- room (string-width tail))) "  " tail)))))
+        (romacs-truncate (concat glyph (romacs-truncate words (- room (string-width tail))) "  " tail) width)))))
 
 (defun romacs-progress-view--steps ()
   "The steps of `romacs-progress-state' with a state, as (STEP . STATE),

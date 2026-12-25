@@ -100,8 +100,8 @@
       (org-overview)
       (romacs-org-chrome-refresh-headings)
       (should (string-match-p "\\+4 lines" (or (perf-ui-tests--fold-badge-at pa) "")))
-      (should (string-match-p "\\+1 lines" (or (perf-ui-tests--fold-badge-at pb) "")))
-      (should (string-match-p "\\+1 lines" (or (perf-ui-tests--fold-badge-at pg) ""))))))
+      (should (string-match-p "\\+1 line " (or (perf-ui-tests--fold-badge-at pb) "")))
+      (should (string-match-p "\\+1 line " (or (perf-ui-tests--fold-badge-at pg) ""))))))
 
 (defun perf-ui-tests--block-check (type)
   "Check the complete block of TYPE after ordinary Org fontification."
