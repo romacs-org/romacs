@@ -487,9 +487,9 @@ Defaults to the whole buffer.  END can be out of bounds."
 
                ;; Skip to the end of the fully refontified part.
                (setq start tight-end)))
-           ;; Find the start of the next chunk, if any.
+           ;; Find the start of the next chunk, if any; it may be `defer'.
            (setq start
-                 (text-property-any start end 'fontified nil))))))))
+                 (text-property-not-all start end 'fontified t))))))))
 
 (defun jit-lock-force-redisplay (start end)
   "Force the display engine to re-render START's buffer from START to END.
