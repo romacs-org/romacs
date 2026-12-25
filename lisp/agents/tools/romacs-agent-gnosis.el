@@ -8,8 +8,7 @@
 ;; approval inbox (gnosis-inbox.el) exposed as five action-dispatched
 ;; MCP tools: `gnosis_study', `gnosis_tutor', `gnosis_content',
 ;; `gnosis_cards', and `gnosis_model'.  Each tool lazily loads only its
-;; own Gnosis domain library on first call.  The document library's
-;; `gnosis_library' lives in romacs-agent-gnosis-library.el.
+;; own Gnosis domain library on first call.
 ;;
 ;; All API v1 safety and authority invariants hold verbatim: native
 ;; human answering owns acceptance, nothing here grades or writes
@@ -22,7 +21,6 @@
 (require 'romacs-agent-gnosis-mcp)
 (require 'romacs-agent-context)
 (require 'romacs-agent-gnosis-rows)
-(require 'romacs-agent-gnosis-library)
 
 (defvar gnosis-review--running)
 (defvar gnosis-nodes-dir)
@@ -182,7 +180,7 @@ KEYS lists allowed fields; WHAT names the field in error messages."
   (romacs-agent-gnosis--json
    (plist-put (copy-sequence result) key (romacs-agent-gnosis--token (plist-get result key)))))
 
-;;; Study tool (lazy-loads only the Gnosis library each action needs)
+;;; Study tool (loads each module on demand)
 
 (defun romacs-agent-gnosis--filter-weak-by-tag (nodes tag)
   "Filter weak NODES to items carrying TAG, recomputing counts and scores."
@@ -678,7 +676,7 @@ Keep notes as Org files with stable `[[id:...][...]]' links. Stage flashcards fo
 approval via `gnosis_cards` (`action: \"propose\"`, check duplicates first with `action: \"check\"`; \
 never `create` unless explicitly asked); the learner reviews drafts in `M-x gnosis-inbox`. \
 Use `gnosis_study` (`action: \"schedule\"` for what is due), `gnosis_content`, `gnosis_model`, \
-`gnosis_library` (textbooks: search pages, cite them, read them with `document_read`), and `romacs_context` for live study state."
+`library` (search for books, get for citations, pass path as file to `document_read`), and `romacs_context` for live study state."
   "Static directory note injected for agent sessions in `gnosis-nodes-dir'.")
 
 ;;;###autoload

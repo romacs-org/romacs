@@ -210,13 +210,12 @@ rejection never permanently locks an account."
                (windows
                 (cl-loop for g across groups
                          for idx from 0
-                         when (hash-table-p g)
-                         for gname = (romacs-agent--value (gethash "name" g))
+                         for buckets = (and (hash-table-p g) (gethash "buckets" g))
+                         for gname = (and buckets (romacs-agent--value (gethash "name" g)))
                          for primary-p = (if has-gemini
                                              (and (stringp gname)
                                                   (let ((case-fold-search t)) (string-match-p "\\bgemini\\b" gname)))
                                            (zerop idx))
-                         for buckets = (gethash "buckets" g)
                          when (vectorp buckets)
                          append (cl-loop for b across buckets
                                          for w = (romacs-agent--agy-usage-bucket b primary-p gname)

@@ -7,6 +7,7 @@
 ;;
 ;;   `romacs-ui-block'   TEXT on a box, the `romacs-block' property as data
 ;;   `romacs-ui-card'    a head (icon, title, state, meta), a body, a footer
+;;   `romacs-ui-cards'   cards side by side, stacking when narrow
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
@@ -33,6 +34,7 @@
 ;;; Code:
 
 (require 'romacs-ui)
+(require 'romacs-truncate)
 (autoload 'romacs-style-token "romacs-chrome")
 
 (defconst romacs-ui-card--pad "  "
@@ -60,24 +62,32 @@ The boxes TEXT has already are drawn on it."
         (setq at (text-property-not-all next end 'romacs-block nil text))))
     on))
 
-(defun romacs-ui-block (text &rest look)
-  "TEXT on one box of its own drawn behind it: LOOK is `romacs-block's plist,
-as :face, :edge, :rail, :radius, :extent and :id."
-  (romacs-ui-on-block text (cons 'romacs-block look)))
+(defun romacs-ui-box (&rest look)
+  "The `romacs-block' of a box of LOOK, its plist, as :face, :edge, :rail,
+:radius, :extent and :id: for an overlay, or a list that draws one."
+  (cons 'romacs-block look))
 
-(cl-defun romacs-ui-tag (text &key look on)
+(defun romacs-ui-block (text &rest look)
+  "TEXT on one box of its own drawn behind it, of LOOK (`romacs-ui-box')."
+  (romacs-ui-on-block text (apply #'romacs-ui-box look)))
+
+(cl-defun romacs-ui-tag (text &key look on face (edge t) (bleed '(0 . -1)))
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
 a key and what it does.  Without one its text keeps its own faces, on the
-surface of ON, the look of the card it is on: an edge and no fill."
+surface of ON, the look of the card it is on: an edge and no fill.  FACE is
+another surface, EDGE nil draws no outline, and BLEED is the box's, by
+default a pixel inside its line, so that those of two rows do not touch."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline
-                     ;; So that those of two rows, one over the other, do not touch.
-                     :bleed '(0 . -1))))
+                     :face (or face (romacs-ui-surface-face (or look on)))
+                     :edge edge :radius 9 :extent 'inline :bleed bleed)))
 
-(defun romacs-ui-card--padded (text)
-  "TEXT, its lines and those they wrap onto standing in from the box."
-  (propertize text 'line-prefix romacs-ui-card--pad 'wrap-prefix romacs-ui-card--pad))
+(defun romacs-ui-card--padded (text &optional inset)
+  "TEXT, its lines and those they wrap onto standing in from the box, which
+stands INSET columns in from the window."
+  ;; A space of no text is no higher than what it is before, a progress bar.
+  (let ((pad (if inset `(space :width ,(+ inset (length romacs-ui-card--pad))) romacs-ui-card--pad)))
+    (propertize text 'line-prefix pad 'wrap-prefix pad)))
 
 (defun romacs-ui-card--ink (look)
   "The text face of LOOK, a tone or a hue face; nil for none."
@@ -100,21 +110,24 @@ and META at the right."
                   (t (concat "  " (propertize state 'face 'romacs-ui-card-note))))
             (if meta (romacs-ui-card--meta meta) ""))))
 
-(cl-defun romacs-ui-card-look (look &key id outline)
-  "The `romacs-block' of a card in LOOK: ID and OUTLINE as
-`romacs-ui-card's.  A view gives it to a card's text to change its look."
+(cl-defun romacs-ui-card-look (look &key id outline quiet inset)
+  "The `romacs-block' of a card in LOOK: ID, OUTLINE, QUIET and INSET as `romacs-ui-card's.  A view gives it to a card's text to change its look."
   (let ((ink (romacs-ui-card--ink look)))
     `(romacs-block ,@(and id (list :id id))
-                   :face ,(romacs-ui-surface-face (if outline 'muted look)) :edge t
+                   ,@(and inset (list :left inset :inset-right inset))
+                   :face ,(romacs-ui-surface-face (cond (outline 'muted) (quiet nil) (t look)))
+                   :edge t
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
                    :radius 8 :bleed (0 . ,romacs-ui-card--bleed))))
 
-(cl-defun romacs-ui-card (body &key head footer look id outline airy)
+(cl-defun romacs-ui-card (body &key head footer look id outline quiet inset airy)
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
 `romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
 line, FOOTER, muted, its last.  OUTLINE draws the edge alone, no surface
-nor rail: what goes out, beside what comes in.  ID names the box where its
+nor rail: what goes out, beside what comes in.  QUIET keeps the plain
+surface beside LOOK's rail.  INSET stands the box and its lines that many
+columns in from both edges of the window.  ID names the box where its
 properties may be copied apart.  AIRY parts HEAD from the lines under it,
 and FOOTER, less, from those above it.  Ends in a newline; its caller
 leaves a blank line above and below."
@@ -124,8 +137,175 @@ leaves a blank line above and below."
                                                    (and footer (romacs-ui--muted footer 'romacs-ui-card-note))))
                                    "\n")
                       "\n")))
-    (apply #'romacs-ui-block (romacs-ui-card--padded text)
-           (cdr (romacs-ui-card-look look :id id :outline outline)))))
+    (apply #'romacs-ui-block (romacs-ui-card--padded text inset)
+           (cdr (romacs-ui-card-look look :id id :outline outline :quiet quiet :inset inset)))))
+
+(defconst romacs-ui-cards--max-depth 4
+  "Most boxes `romacs-block' nests at one character (blocks.rs NESTED).")
+
+(defun romacs-ui-cards--block-depth (text)
+  "Maximum `romacs-block' nesting depth present inside TEXT."
+  (let ((at 0) (len (length text)) (best 0))
+    (while (< at len)
+      (let* ((blk (get-text-property at 'romacs-block text))
+             (depth (cond ((null blk) 0) ((eq (car blk) 'romacs-block) 1) (t (length blk)))))
+        (when (> depth best) (setq best depth)))
+      (setq at (next-single-property-change at 'romacs-block text len)))
+    best))
+
+(defun romacs-ui-cards--normalize (card)
+  "CARD, a string, a list of lines or a plist, as a plist with :lines."
+  (cond ((stringp card) (list :lines (split-string card "\n")))
+        ((keywordp (car-safe card)) card)
+        (t (list :lines card))))
+
+(defun romacs-ui-cards-layout (count available &optional left gap min-width max-width cap)
+  "Return (COLUMNS . CARD-WIDTH) for COUNT cards in AVAILABLE columns.
+LEFT (default 2) is the horizontal margin, GAP (default 2) the space
+between cards, MIN-WIDTH (default 28) the minimum column width before
+stacking, MAX-WIDTH an optional column width cap, and CAP (default 3)
+the maximum columns per row."
+  (let* ((left (or left 2))
+         (gap (or gap 2))
+         (min-width (or min-width 28))
+         (cap (max 1 (min romacs-ui-cards--max-depth (or cap 3))))
+         (usable (max 8 (- available (* 2 left))))
+         (cols (max 1 (min cap count)))
+         (width (/ (- usable (* (1- cols) gap)) cols)))
+    (while (and (> cols 1) (< width min-width))
+      (setq cols (1- cols)
+            width (/ (- usable (* (1- cols) gap)) cols)))
+    (cons cols (max 8 (if max-width (min width max-width) width)))))
+
+(defun romacs-ui-cards--fit-line (line width props)
+  "Fit LINE within WIDTH columns, keeping image displays intact and adding PROPS."
+  (let* ((line (or line ""))
+         (image-p (and (> (length line) 0)
+                       (eq (car-safe (get-text-property 0 'display line)) 'image)))
+         (fit (if (or image-p (<= (string-width line) width))
+                  line
+                (romacs-truncate line width)))
+         (out (if (and props (not image-p) (< (string-width fit) width))
+                  (concat fit (make-string (- width (string-width fit)) ?\s))
+                (copy-sequence fit))))
+    (when props (add-text-properties 0 (length out) props out))
+    out))
+
+(defun romacs-ui-cards--row-boxes (cards row-idx col-w available left gap default-look default-id
+                                         &optional scale)
+  "Build the `romacs-block' descriptors for one horizontal row of CARDS.
+When SCALE is a cons (CHAR-PX . BODY-PX), emit pixel `:left' and
+`:inset-right' so cards stay aligned under `text-scale-mode'."
+  (let* ((n (length cards))
+         (span (+ left (* n col-w) (* (max 0 (1- n)) gap)))
+         (flush-right (<= (abs (- (- available left) span)) n)))
+    (cl-loop for card in cards for i from 0
+             for c-left = (+ left (* i (+ col-w gap)))
+             for c-right = (if (and flush-right (= i (1- n)))
+                               (- available left)
+                             (+ c-left col-w))
+             for face = (if (plist-get card :selected)
+                            (romacs-ui-selected-face)
+                          (romacs-ui-surface-face (or (plist-get card :look) default-look)))
+             for cid = (or (plist-get card :id) (list (or default-id 'romacs-ui-cards) row-idx i))
+             for b-left = (if scale (list (* c-left (car scale))) c-left)
+             for b-right = (if scale (list (max 0 (- (cdr scale) (* c-right (car scale)))))
+                             (max 0 (- available c-right)))
+             collect (list 'romacs-block :id cid :face face :edge t :radius 10
+                           :left b-left :inset-right b-right
+                           :bleed (cons 0 romacs-ui-card--bleed)))))
+
+(defun romacs-ui-cards--row (cards row-idx col-w available left gap default-look default-id
+                                   &optional scale)
+  "Render one horizontal row of CARDS, each COL-W columns wide."
+  (let* ((boxes (romacs-ui-cards--row-boxes cards row-idx col-w available left gap
+                                            default-look default-id scale))
+         (vecs (mapcar (lambda (c) (vconcat (plist-get c :lines))) cards))
+         (height (apply #'max 1 (mapcar #'length vecs)))
+         (inner-w (max 4 (- col-w 4)))
+         (lines nil))
+    (dotimes (r height)
+      (push (concat (cl-loop for card in cards for vec in vecs for i from 0
+                             for c-left = (+ left (* i (+ col-w gap)))
+                             for align = (if scale
+                                             (list (* (+ c-left 2) (car scale)))
+                                           (+ c-left 2))
+                             for raw = (and (< r (length vec)) (aref vec r))
+                             concat (concat
+                                     (propertize " " 'display `(space :align-to ,align))
+                                     (romacs-ui-cards--fit-line raw inner-w
+                                                                (plist-get card :props))))
+                    "\n")
+            lines))
+    (let ((text (apply #'concat (nreverse lines))))
+      (dolist (box (nreverse boxes) text)
+        (setq text (romacs-ui-on-block text box))))))
+
+(defun romacs-ui-cards--text-scale ()
+  "Return the active `text-scale-mode' factor in this buffer, or 1.0."
+  (let ((amount (bound-and-true-p text-scale-mode-amount)))
+    (if (and (bound-and-true-p text-scale-mode) (numberp amount) (/= amount 0))
+        (expt (or (bound-and-true-p text-scale-mode-step) 1.2) amount)
+      1.0)))
+
+(defun romacs-ui-cards--scale ()
+  "Return (CHAR-PX . BODY-PX) when the buffer is text-scaled, else nil."
+  (let ((factor (romacs-ui-cards--text-scale)))
+    (when (and (display-graphic-p) (not noninteractive) (/= factor 1.0))
+      (let ((fw (frame-char-width))
+            (px (window-body-width nil t)))
+        (when (and fw px (> fw 0))
+          (cons (max 1 (round (* fw factor))) px))))))
+
+(cl-defun romacs-ui-cards (cards &key width (gap 2) (left 2) (min-width 28)
+                                 max-width (max-columns 3) look id)
+  "CARDS side by side on rounded boxes, stacking into rows when narrow.
+Each element of CARDS is a list of lines, a string, or a plist with
+`:lines' (and optional `:look', `:id', `:selected', and `:props' attached
+to the card's text).  A character has at most four boxes, so there are at
+most three cards a row when a card's text has a box, and none can hold text
+that has four already.  Avoid rules and table rows inside these cards.
+WIDTH is the container width in columns (default `window-body-width').
+Stacked rows are separated by a blank line; the caller leaves a blank
+line above and below the returned text."
+  (when cards
+    (let* ((norm (mapcar #'romacs-ui-cards--normalize cards))
+           (inner (apply #'max 0
+                         (mapcar (lambda (c)
+                                   (apply #'max 0
+                                          (mapcar #'romacs-ui-cards--block-depth
+                                                  (plist-get c :lines))))
+                                 norm)))
+           (cap (if (>= inner romacs-ui-cards--max-depth)
+                    (error "A card's text has %d boxes in one another: no room for its own" inner)
+                  (max 1 (min (or max-columns 3) (- romacs-ui-cards--max-depth inner)))))
+           (scale (romacs-ui-cards--scale))
+           (available (or width (if scale (/ (cdr scale) (car scale)) (window-body-width))))
+           (layout (romacs-ui-cards-layout (length norm) available left gap
+                                           min-width max-width cap))
+           (cols (car layout))
+           (col-w (cdr layout))
+           (rows nil)
+           (row-idx 0))
+      (while norm
+        (push (romacs-ui-cards--row (seq-take norm cols) row-idx col-w
+                                    available left gap look id scale)
+              rows)
+        (setq norm (nthcdr cols norm)
+              row-idx (1+ row-idx)))
+      (string-join (nreverse rows) "\n"))))
+
+(defun romacs-ui-card--with-face (block face)
+  "Return a copy of single `romacs-block' spec BLOCK with `:face' set to FACE."
+  (cons 'romacs-block (plist-put (copy-sequence (cdr block)) :face face)))
+
+(defun romacs-ui-cards-highlight (block index)
+  "Return `romacs-ui-cards' row BLOCK with card INDEX selected."
+  (let ((face (romacs-ui-selected-face)))
+    (if (eq (car-safe block) 'romacs-block)
+        (if (zerop index) (romacs-ui-card--with-face block face) block)
+      (cl-loop for b in block for i from 0
+               collect (if (= i index) (romacs-ui-card--with-face b face) b)))))
 
 (cl-defun romacs-ui-bubble (text &key look id column)
   "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as

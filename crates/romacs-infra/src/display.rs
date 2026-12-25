@@ -69,6 +69,8 @@ fn isolated_command(root: &Path, program: impl AsRef<std::ffi::OsStr>) -> io::Re
             command.env(key, value);
         }
     }
+    // A test session keeps no copy of the program and image in memory, unless its caller says.
+    command.env("ROMACS_NO_OWN_PAGES", std::env::var_os("ROMACS_NO_OWN_PAGES").unwrap_or_else(|| "1".into()));
     for (key, name) in [
         ("HOME", "home"), ("XDG_RUNTIME_DIR", "runtime"),
         ("XDG_CACHE_HOME", "cache"), ("XDG_STATE_HOME", "state"),
