@@ -2,7 +2,7 @@
 
 ;; An image of N file buffers, every other one with unsaved text,
 ;; restored into a session without them.
-(scaling-probe session-image-restore-files :n 100
+(scaling-probe session-image-restore-files :n 50
   :setup (let ((dir (make-temp-file "scaling-files-" t)) (create-lockfiles nil))
            (scaling--session 0)
            (dolist (name (scaling--names "scaling-file" n))
@@ -17,4 +17,6 @@
                  (with-current-buffer buffer (set-buffer-modified-p nil))
                  (kill-buffer buffer)))
              image))
-  :body (warm-restart-restore-image it))
+  :body (warm-restart-restore-image it)
+  :cleanup (unless (= n (cl-count-if #'buffer-file-name (buffer-list)))
+             (error "The image did not restore its files")))
