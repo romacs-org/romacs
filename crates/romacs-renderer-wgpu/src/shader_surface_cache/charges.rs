@@ -2,8 +2,7 @@
 //! over-budget charge evicts.
 //!
 //! Only surfaces the renderer charges are here: created and resized shader
-//! surfaces, and scene placements (never recreatable). A charge outlives
-//! texture replacement and goes with the surface's `free`.
+//! surfaces. A charge outlives texture replacement and goes with the surface's `free`.
 
 use std::collections::HashMap;
 

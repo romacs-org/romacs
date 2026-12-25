@@ -43,7 +43,6 @@ romacs-documents = { path = "../romacs-documents" }
 # Other processes' frame streams (`external_frames`).
 romacs-browser-proto = { path = "../romacs-browser-proto" }
 romacs-record = { path = "../romacs-record" }
-romacs-scene.workspace = true
 kurbo.workspace = true
 
 [features]

@@ -18,7 +18,6 @@ pub mod document;
 pub mod renderer;
 mod root_gpu_timing;
 mod sampled_texture;
-pub mod scene_graph;
 pub mod shader_surface;
 pub mod shader_surface_cache;
 #[cfg(test)]

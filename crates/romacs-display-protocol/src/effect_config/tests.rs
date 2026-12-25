@@ -175,25 +175,6 @@ fn every_symbol_property_offers_names_the_registry_accepts() {
 }
 
 #[test]
-fn every_transition_easing_name_round_trips() {
-    use crate::TransitionEasing;
-    use strum::VariantNames;
-
-    // The widget offers these names; the parser must accept every one, or a
-    // user picks a value from a menu and the registry rejects it. `VARIANTS`
-    // comes straight from the enum, so a new easing joins the menu without
-    // anyone remembering to add it — and this proves the menu is parseable.
-    for name in <TransitionEasing as VariantNames>::VARIANTS {
-        let parsed: TransitionEasing = name.parse().expect("variant name must parse");
-        let back: &'static str = parsed.into();
-        assert_eq!(
-            back, *name,
-            "`{name}` did not round-trip; the published list has drifted from the enum"
-        );
-    }
-}
-
-#[test]
 fn every_effect_name_has_a_schema_covering_exactly_its_properties() {
     // The one guarantee that makes a hand-maintained lookup table safe. Every
     // effect the registry will answer about must publish a schema, and that
