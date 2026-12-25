@@ -598,6 +598,22 @@ class BaseCountsTest(unittest.TestCase):
         self.commit(4)
         self.assertEqual(len(self.check()), 1)
 
+    def test_merge_bases_off_the_trunks_line_name_the_merge_that_settles_them(self):
+        fork = self.git('rev-parse', 'HEAD')
+        for lane in ('one', 'two'):
+            self.git('checkout', '-q', '-b', lane, fork)
+            self.commit(1, name=lane)
+        for taker in ('trunk', 'branch'):
+            self.git('checkout', '-q', taker)
+            for lane in ('one', 'two'):
+                self.git('merge', '-q', '--no-ff', '--no-edit', '-m', f'{taker} takes {lane}', lane)
+        changed = smells.git_changes.changed
+        with self.assertRaisesRegex(ValueError, 'run `git merge trunk`'):
+            changed(self.repo, 'trunk')
+        self.git('merge', '-q', '--no-edit', 'trunk')
+        self.commit(6)
+        self.assertEqual(changed(self.repo, 'trunk'), ['n'])
+
     def test_counts_are_kept_per_way_of_counting(self):
         self.commit(5, name='other')
         self.check()

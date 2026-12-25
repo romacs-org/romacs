@@ -27,9 +27,10 @@ def merge_base(root, rev='beta'):
     if len(bases) > 1:
         own = set(commits('rev-list', '--first-parent', rev))
         bases = [base for base in bases if base in own] or bases
-    if len(bases) != 1:
-        raise ValueError(f'no single merge-base with {rev}; name the trunk with --base or ROMACS_BASE'
-                         + (', or merge it into the branch' if bases else ''))
+    if not bases:
+        raise ValueError(f'no merge-base with {rev}; name the trunk with --base or ROMACS_BASE')
+    if len(bases) > 1:
+        raise ValueError(f'{len(bases)} merge-bases with {rev}, none on its own line; run `git merge {rev}`')
     return bases[0]
 
 
