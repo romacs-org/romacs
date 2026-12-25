@@ -17,20 +17,21 @@ pub(super) const UNKNOWN: u8 = 63;
 const QUESTIONS: usize = 1 << 10;
 /// The first of them: does it end a line, is it part of a word, of a symbol.
 const MARKS: [Behind; 3] = [Behind::NEWLINE, Behind::WORD, Behind::SYMBOL];
-/// Tables whose characters are remembered, and those past ASCII of each.
+/// Tables whose characters are remembered.
 const TABLES: usize = 4;
-const WIDE: usize = 64;
+/// Those past ASCII are remembered in pages of so many, made as they are met.
+const PAGE: usize = 1 << 9;
+const PAGES: usize = (emacs_char::MAX_CHAR as usize + 1) / PAGE;
 
 /// The kinds of the characters seen in one table.
-#[derive(Clone, Copy)]
 pub(super) struct Map {
     table: u64,
     /// By byte: past ASCII none is known.
     ascii: [u8; 256],
-    wide: [(u32, u8); WIDE],
+    /// The page of each PAGE of codes. In the first none is known.
+    pages: [u8; PAGES],
+    wide: Vec<u8>,
 }
-
-const EMPTY: Map = Map { table: 0, ascii: [UNKNOWN; 256], wide: [(0, UNKNOWN); WIDE] };
 
 impl Map {
     #[inline]
@@ -43,9 +44,12 @@ impl Map {
     pub(super) fn at(&self, text: &[u8], d: usize, multibyte: bool) -> (u8, usize) {
         let byte = text[d];
         if byte < 0x80 { return (self.ascii[usize::from(byte)], 1); }
-        let Some((code, len)) = text_char(text, d, multibyte) else { return (UNKNOWN, 1) };
-        let (known, kind) = self.wide[code as usize % WIDE];
-        (if known == code { kind } else { UNKNOWN }, len)
+        let (code, len) = match text[d..] {
+            // Most letters past ASCII, in place.
+            [lead @ 0xC2..=0xDF, next, ..] if multibyte => (usize::from(lead & 0x1F) << 6 | usize::from(next & 0x3F), 2),
+            _ => match text_char(text, d, multibyte) { Some((code, len)) => (code as usize, len), None => return (UNKNOWN, 1) },
+        };
+        (self.wide[usize::from(self.pages[code / PAGE]) * PAGE + code % PAGE], len)
     }
 
     /// How many of the eight next characters from D on are of KINDS, a bit for
@@ -59,7 +63,16 @@ impl Map {
     }
 
     fn learn(&mut self, code: u32, kind: u8) {
-        if code < 0x80 { self.ascii[code as usize] = kind; } else { self.wide[code as usize % WIDE] = (code, kind); }
+        let code = code as usize;
+        if code < 0x80 { self.ascii[code] = kind; return; }
+        let page = &mut self.pages[code / PAGE];
+        if *page == 0 {
+            // A text with more is asked about each time.
+            let Ok(new) = u8::try_from(self.wide.len() / PAGE) else { return };
+            *page = new;
+            self.wide.resize(self.wide.len() + PAGE, UNKNOWN);
+        }
+        self.wide[usize::from(*page) * PAGE + code % PAGE] = kind;
     }
 }
 
@@ -81,7 +94,7 @@ impl Kinds {
     /// The map of TABLE, one of the last few.
     pub(super) fn map(&mut self, table: u64) -> usize {
         if let Some(known) = self.maps.iter().position(|map| map.table == table) { return known; }
-        let new = Map { table, ..EMPTY };
+        let new = Map { table, ascii: [UNKNOWN; 256], pages: [0; PAGES], wide: vec![UNKNOWN; PAGE] };
         if self.maps.len() < TABLES {
             self.maps.push(new);
             return self.maps.len() - 1;
@@ -110,6 +123,7 @@ impl Kinds {
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.literals.capacity() * 4 + (self.answers.capacity() + self.asked.capacity()) * 8 + self.maps.capacity() * size_of::<Map>()
+            + self.maps.iter().map(|map| map.wide.capacity()).sum::<usize>()
     }
 }
 

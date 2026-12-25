@@ -73,6 +73,20 @@ fn a_character_cut_where_a_scan_pauses_is_read_whole() {
     }
 }
 
+/// What is known of one character holds for no other whose code or bytes are
+/// the same in part.
+#[test]
+fn characters_alike_in_part_are_told_apart() {
+    for (one, other) in [('é', 'ө'), ('é', 'ǩ'), ('é', '\u{2e9}'), ('é', '\u{10e9}'), ('é', '\u{100e9}'), ('\u{100e9}', '\u{4e9}')] {
+        for (one, other) in [(one, other), (other, one)] {
+            let pattern = regex_compile(&busy(&format!("[{other}\n]z")), false, false).expect("compiles");
+            let before = format!("{one}z").repeat(3);
+            let text = format!("{before}{other}z");
+            assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(before.len()), "{one} {other}");
+        }
+    }
+}
+
 /// A search may name a last start past the end of what it may read.
 #[test]
 fn no_start_is_looked_for_past_the_stop() {
