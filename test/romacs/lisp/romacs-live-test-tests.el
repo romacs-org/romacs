@@ -66,6 +66,38 @@ runner, which is run by python3: git keeps it not executable)."
       (kill-buffer buffer)
       (delete-directory tree t))))
 
+(ert-deftest romacs-live-test-counts-failures-by-module ()
+  "A test of the same name failing in two libraries counts in both."
+  (let ((tree (romacs-live-test-tests--tree
+               (concat "print('FAIL       test/' + module + '-tests.el  0/1 skipped=0 0.1s')\n"
+                       "print('   FAILED  1/1  shared-name (0.01 sec) at x')\n"
+                       "print('1 unexpected results:')\n"
+                       "print('   FAILED  shared-name')\n"
+                       "sys.exit(1)\n"))))
+    (unwind-protect
+        (progn
+          (romacs-live-test-tests--run tree '("alpha" "beta"))
+          (with-current-buffer "*romacs-live-tests*"
+            (should (string-match-p "^alpha   ✗ 1 failed" (buffer-string)))
+            (should (string-match-p "^beta   ✗ 1 failed" (buffer-string)))
+            (should (= (how-many "✗ shared-name" (point-min) (point-max)) 2))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-keeps-a-marker-only-for-the-head-in-use ()
+  (let ((tree (romacs-live-test-tests--tree "print('one')\nprint('two')\nprint('three')\n"))
+        (append (symbol-function 'romacs-live-test--append)) (run nil) (markers 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-live-test--append)
+                   (lambda (&rest args)
+                     (setq run (or run romacs-live-test--run))
+                     (let ((at (apply append args))) (when (markerp at) (cl-incf markers)) at))))
+          (romacs-live-test-tests--run tree '("alpha"))
+          (should (<= markers 1))
+          (should-not (marker-buffer (plist-get run :head))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
 (ert-deftest romacs-live-test-a-run-over-at-once-may-lose-its-buffer ()
   (let ((tree (romacs-live-test-tests--tree "")) (romacs-live-test--run nil) (result nil))
     (unwind-protect
