@@ -213,9 +213,10 @@ pub(crate) fn skip_indent(line: &[u8]) -> usize {
     i
 }
 
-/// The column where the text of `line` starts, with a tab stop every eight.
+/// The indentation of `line` as lists compare it.  Like `string-width`, count
+/// eight for a tab wherever it stands.
 pub(crate) fn indent_column(line: &[u8]) -> usize {
-    line[..skip_indent(line)].iter().fold(0, |col, &b| if b == b'\t' { (col / 8 + 1) * 8 } else { col + 1 })
+    line[..skip_indent(line)].iter().map(|&b| if b == b'\t' { 8 } else { 1 }).sum()
 }
 
 /// Trim trailing ASCII spaces, tabs, and `\r`.
@@ -515,13 +516,13 @@ pub(crate) fn is_table_rule(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_comment_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b'#') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b'#'] | [b'#', b' ', ..])
 }
 
 #[inline]
 pub(crate) fn is_fixed_width_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.first() == Some(&b':') && (rest.len() == 1 || matches!(rest[1], b' ' | b'\t'))
+    matches!(rest, [b':'] | [b':', b' ', ..])
 }
 
 #[inline]

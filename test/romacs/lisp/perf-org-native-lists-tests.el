@@ -18,7 +18,9 @@
    "-   :: x" "- a ::" "- a  ::  " "-\ta" "- καλημέρα :: λ" "a. alpha" "" "" "" "" "text" "  text"
    "    deep" "\ttab" "  | t | u |" "  #+begin_quote" "  - q" "  #+end_quote" "#+end_quote"
    "  #+begin_src sh" "- src" "  #+end_src" "  :drw:" "  :end:" "  # c" "  #+name: n" "[fn:1] n"
-   "  CLOCK: x" "  #+begin: u" "  #+end:" "  \f"]
+   "  CLOCK: x" "  #+begin: u" "  #+end:" "  \f" "   - [ ] f" " - f" " \t- [X] m" "\t - m" " \ttext"
+   "- [[https://e.org][D]] :: r" "- *b* [fn:1] =v= :: [[https://e.org]]" "  :\t[[https://e.org]]"
+   "  #\tc" "  : f" "  :un:" "  :UN: x"]
   "Lines that make up lists, end them or only look like items.")
 
 (defun perf-org-native--list-text ()
@@ -70,6 +72,15 @@
     (insert "1. [@12345678901234567890] a\n")
     (let ((inhibit-message t)) (org-mode))
     (should (equal (perf-org-native--list-facts 5 t) (perf-org-native--list-facts 5 nil)))))
+
+(ert-deftest perf-org-native-uneven-tabs-count-as-in-lisp ()
+  "A blank before a tab puts an item one column below the tab alone."
+  (with-temp-buffer
+    (insert "- Parent [0/0]\n\t- [ ] A\n \t- [X] B\n")
+    (let ((inhibit-message t)) (org-mode))
+    (goto-char 5)
+    (org-update-checkbox-count)
+    (should (equal (buffer-substring 1 15) "- Parent [0/1]"))))
 
 (ert-deftest perf-org-native-list-lookup-stays-cheap ()
   "A lookup in a long, deep list reads the list once, not once a level."
