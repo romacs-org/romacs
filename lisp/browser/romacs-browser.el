@@ -85,6 +85,11 @@ TEXT), TEXT saying why no browser could start and what to do), or one of
 the buffer that owns PAGE current when it has one.")
 (put 'romacs-browser-page-functions 'romacs-lint-hot "on every page event")
 
+(defvar romacs-browser-opened-functions nil
+  "Functions called with each page `romacs-browser-open-page' opens,
+right behind its open: what they send reaches the helper before the page
+starts to load.")
+
 ;; A session that opened pages with no browser buffer has not loaded these.
 (autoload 'romacs-browser-dialogs-handle "romacs-browser-dialogs")
 (autoload 'romacs-browser-dialogs-forget "romacs-browser-dialogs")
@@ -139,6 +144,12 @@ page is dead and its `start-failed' event says what to do."
   (let ((page (romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
                                     (romacs-browser--open-plist))))
     (when buffer (romacs-browser-own-page page buffer))
+    (run-hook-wrapped 'romacs-browser-opened-functions
+                      (lambda (function)
+                        ;; One function's failure is said, and the rest still run.
+                        (condition-case err (funcall function page)
+                          (error (message "Page %s not set up by %s: %s" page function (error-message-string err))))
+                        nil))
     page))
 
 (defun romacs-browser-own-page (page buffer)
@@ -355,29 +366,67 @@ with no live buffer only runs `romacs-browser-page-functions'."
   "Hook run when a whole batch of events has reached the page hooks.
 A function here may wait on a page: newer events are delivered meanwhile.")
 
+(defvar romacs-browser--events nil
+  "The events of the current batch not delivered yet.")
+
+(defvar romacs-browser--due nil
+  "The calls that wait for the current batch of events to be delivered,
+oldest first, each ((BUFFER . FUNCTION) . ARG).")
+
+(defun romacs-browser--after-batch (function &optional arg)
+  "Call FUNCTION with ARG in this buffer once the current events are
+delivered: a wait on a page amid them would hold up every other page's.
+However often one batch asks, it is one call, with ARG if any of them
+gave one.  Outside a batch, as when a loaded page is shown, call it now."
+  (let ((key (cons (current-buffer) function)))
+    (if-let* ((due (assoc key romacs-browser--due)))
+        (when arg (setcdr due arg))
+      (setq romacs-browser--due (append romacs-browser--due (list (cons key arg))))))
+  (romacs-browser--run-due))
+
+(defun romacs-browser--run-due ()
+  "Make the calls due, leaving the rest to the end of a newer batch of
+events that started while one of them waited."
+  (unwind-protect
+      (while (and romacs-browser--due (not romacs-browser--dispatching))
+        (pcase-let ((`((,buffer . ,function) . ,arg) (pop romacs-browser--due)))
+          (when (buffer-live-p buffer)
+            (with-current-buffer buffer (funcall function arg)))))
+    ;; A quit gives up the call that waited, not the others.
+    (when (and romacs-browser--due (not romacs-browser--dispatching))
+      (run-at-time 0 nil #'romacs-browser--run-due))))
+
+(add-hook 'romacs-browser-dispatched-hook #'romacs-browser--run-due)
+
 (defun romacs--browser-dispatch ()
   "Deliver pending events in order and return non-nil if any ran.
 A hook can park.  Leave newer events queued until this batch ends.  After
-one that delivered any, run `romacs-browser-dispatched-hook'."
+one that delivered any, run `romacs-browser-dispatched-hook'.  A quit
+gives up the event being delivered; the rest follow from a timer."
   (unless romacs-browser--dispatching
     ;; A dynamic binding would be swapped out when the turn parks.
     (setq romacs-browser--dispatching t)
-    (when (unwind-protect (romacs-browser--deliver-batch)
-            (setq romacs-browser--dispatching nil))
-      (run-hooks 'romacs-browser-dispatched-hook)
-      t)))
+    (let ((delivered 'quit))
+      (unwind-protect (setq delivered (romacs-browser--deliver-batch))
+        (setq romacs-browser--dispatching nil)
+        (when (eq delivered 'quit) (run-at-time 0 nil #'romacs--browser-dispatch)))
+      (when (or delivered romacs-browser--due)
+        (run-hooks 'romacs-browser-dispatched-hook)
+        t))))
 
 (defun romacs-browser--deliver-batch ()
-  "Deliver one batch of events from the browser helper."
-  (let ((events (romacs-browser--take-events)))
-    (dolist (event events)
+  "Deliver one batch of events from the browser helper, after those a
+quit left: whether there were any."
+  (setq romacs-browser--events (append romacs-browser--events (romacs-browser--take-events)))
+  (when romacs-browser--events
+    (while-let ((event (pop romacs-browser--events)))
       ;; One event's failure (a page closed meanwhile) is said, and the
       ;; rest are still delivered.
       (condition-case err
           (romacs-browser--deliver (car event) (cadr event) (cddr event))
         (error (message "Browser event %s of page %s: %s"
                         (cadr event) (car event) (error-message-string err)))))
-    (and events t)))
+    t))
 
 (provide 'romacs-browser)
 ;;; romacs-browser.el ends here

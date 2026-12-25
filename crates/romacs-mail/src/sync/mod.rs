@@ -13,6 +13,7 @@ pub mod plan;
 pub mod store;
 
 use crate::db::schema::expand_tilde;
+use crate::lock::hold;
 use crate::model::{AccountStatus, MailConfig, MailError};
 use crate::net::AccountConfig;
 use account::{AccountCtx, AccountReport, dry_run, run_account};
@@ -77,9 +78,7 @@ impl StopSignal {
 
     pub fn set(&self) {
         self.flag.store(true, Ordering::SeqCst);
-        if let Ok(mut idle) = self.idle.lock()
-            && let Some(sock) = idle.take()
-        {
+        if let Some(sock) = hold(&self.idle).take() {
             let _ = sock.shutdown(Shutdown::Both);
         }
     }
@@ -89,9 +88,7 @@ impl StopSignal {
     ///
     /// [`set`]: Self::set
     pub fn hold_idle(&self, sock: Option<TcpStream>) -> bool {
-        let Ok(mut idle) = self.idle.lock() else {
-            return false;
-        };
+        let mut idle = hold(&self.idle);
         if self.is_set() {
             return false;
         }
@@ -153,9 +150,7 @@ impl SyncManager {
     /// this runs on the writer thread an account thread may be waiting on.
     pub fn configure(&self, cfg: &MailConfig) {
         let (wanted, notes) = self.accounts(cfg);
-        let Ok(mut threads) = self.threads.lock() else {
-            return;
-        };
+        let mut threads = hold(&self.threads);
         let same_root = threads.root == cfg.root;
         threads.retain(|name, r| {
             same_root
@@ -164,12 +159,10 @@ impl SyncManager {
                     .is_some_and(|(account, _)| r.account == *account)
         });
         threads.root.clone_from(&cfg.root);
-        if let Ok(mut status) = self.status.lock() {
-            status.retain(|name, _| threads.running.contains_key(name));
-            for note in notes {
-                status.insert(note.name.clone(), note);
-            }
-        }
+        let mut status = hold(&self.status);
+        status.retain(|name, _| threads.running.contains_key(name));
+        status.extend(notes.into_iter().map(|note| (note.name.clone(), note)));
+        drop(status);
         for (name, (account, ctx)) in wanted {
             if !threads.running.contains_key(&name) {
                 let before = threads.stopping.remove(&name);
@@ -237,10 +230,7 @@ impl SyncManager {
     /// # Errors
     /// `MailError::Invalid` for an account that does not sync here.
     pub fn request(&self, account: Option<&str>) -> Result<(), MailError> {
-        let threads = self
-            .threads
-            .lock()
-            .map_err(|_| MailError::Internal("sync state poisoned".into()))?;
+        let threads = hold(&self.threads);
         let wake = |r: &Running| {
             let _ = r.tx.send(Wake::All);
         };
@@ -260,14 +250,12 @@ impl SyncManager {
     /// The account's sync status, if sync knows it.
     #[must_use]
     pub fn status(&self, account: &str) -> Option<AccountStatus> {
-        self.status.lock().ok()?.get(account).cloned()
+        hold(&self.status).get(account).cloned()
     }
 
     /// Stop every account thread (without waiting: see [`Self::configure`]).
     pub fn stop_all(&self) {
-        if let Ok(mut threads) = self.threads.lock() {
-            threads.retain(|_, _| false);
-        }
+        hold(&self.threads).retain(|_, _| false);
     }
 }
 

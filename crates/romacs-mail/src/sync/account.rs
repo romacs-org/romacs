@@ -5,6 +5,7 @@ use super::folder::{FolderError, FolderJob, FolderReport, Run, sync_folder};
 use super::layout::{local_name, selectable};
 use super::{Statuses, StopSignal, SyncHost, Wake, account_status};
 use crate::db::schema::open_reader;
+use crate::lock::hold;
 use crate::model::AccountStatus;
 use crate::net::imap::ImapClient;
 use crate::net::imap_parse::IdleEvent;
@@ -198,11 +199,11 @@ fn account_loop(
     let mut last = None;
     // A stopped thread's last word would overwrite what replaced it.
     let set_status = |s: AccountStatus| {
-        if let Ok(mut map) = statuses.lock()
-            && !stop.is_set()
-        {
+        let mut map = hold(statuses);
+        if !stop.is_set() {
             map.insert(s.name.clone(), s);
         }
+        drop(map);
         host.status_changed();
     };
     while wake != Wake::Stop && !stop.is_set() {

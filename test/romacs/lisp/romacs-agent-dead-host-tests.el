@@ -126,13 +126,14 @@ wakes and events kept."
          "cleanup" (lambda () (ignore-errors (delete-directory root t)) (not (file-exists-p root))))
         (delete-directory runtime t)))))
 
+(defun romacs-agent-dead-host-tests--write (conn harness)
+  (let ((line (cdr (assq harness romacs-agent-dead-host-tests--prompts))))
+    (process-send-string conn (concat (json-serialize (romacs-mcp--object "write" line)) "\n"))))
+
 (defun romacs-agent-dead-host-tests--prompt (run harness)
   "Begin a turn of RUN's HARNESS; return once its host says so."
   (let ((session (romacs-agent-dead-host-tests--session run)))
-    (process-send-string (romacs-agent-connection session)
-                         (concat (json-serialize
-                                  (romacs-mcp--object "write" (cdr (assq harness romacs-agent-dead-host-tests--prompts))))
-                                 "\n"))
+    (romacs-agent-dead-host-tests--write (romacs-agent-connection session) harness)
     (romacs-agent-dead-host-tests--wait
      "turn" (lambda () (integerp (gethash "turnSeq" (or (romacs-agent--read-status session) (make-hash-table))))))))
 
@@ -149,25 +150,21 @@ wakes and events kept."
 
 (defun romacs-agent-dead-host-tests--finish (run harness conn file cut)
   "End RUN's HARNESS through CONN and cut FILE at CUT, unless it grew."
-  (process-send-string conn (concat (json-serialize
-                                     (romacs-mcp--object "write" (cdr (assq harness romacs-agent-dead-host-tests--prompts))))
-                                    "\n"))
+  (romacs-agent-dead-host-tests--write conn harness)
   (romacs-agent-dead-host-tests--wait "exit" (lambda () (not (process-live-p (romacs-agent-dead-host-tests--host run)))))
   (unless (eq cut 'grow)
     (with-temp-buffer
       (insert-file-contents file)
-      (goto-char (point-max))
-      (forward-line -1)
-      (should (looking-at "{\"exit\""))
-      (when (eq cut 'result) (forward-line -1))
-      (delete-region (+ 10 (point)) (point-max))
-      (write-region nil nil file nil 'silent))))
+      (should (re-search-forward "^{\"exit\":" nil t))
+      (when (eq cut 'result)
+        (let ((status (romacs-agent--dir-status (file-name-directory file))))
+          (goto-char (romacs-agent--record-line-end (gethash "doneSeq" status)))))
+      (write-region (point-min) (+ 10 (line-beginning-position)) file nil 'silent))))
 
 (defun romacs-agent-dead-host-tests--cut-exit (run harness cut)
   "Refuse a second attachment to RUN, then end HARNESS at CUT."
   (romacs-agent-dead-host-tests--prompt run harness)
-  (let* ((romacs-agent--reattach-delays '(1))
-         (first (romacs-agent-dead-host-tests--session run))
+  (let* ((first (romacs-agent-dead-host-tests--session run))
          (conn (romacs-agent-connection first))
          (file (expand-file-name "journal.jsonl" (romacs-agent-dir first))))
     (romacs-agent-mark (romacs-agent-id first) 'owed t)
@@ -175,9 +172,12 @@ wakes and events kept."
     (set-process-sentinel conn #'ignore)
     (romacs-agent--unpublish first)
     (unwind-protect
-        (let ((child (romacs-agent-dead-host-tests--load run)))
-          (romacs-agent-dead-host-tests--wait "refusal" (lambda () (not (romacs-agent-connection child))))
-          (should (romacs-agent--partial-ends-p child))
+        (let ((romacs-agent--reattach-delays '(0)) child retry)
+          ;; Let the retry fall due, then run it against the intended journal.
+          (cl-letf (((symbol-function 'romacs-agent--reattach) (lambda (s) (setq retry s))))
+            (setq child (romacs-agent-dead-host-tests--load run))
+            (romacs-agent-dead-host-tests--wait "refusal" (lambda () (eq retry child))))
+          (should (and (not (romacs-agent-connection child)) (romacs-agent--partial-ends-p child)))
           (if (eq cut 'grow)
               (cl-letf* ((read-all (symbol-function 'romacs-agent--read-journal))
                          ((symbol-function 'romacs-agent--read-journal)
@@ -185,8 +185,10 @@ wakes and events kept."
                             (prog1 (apply read-all session args)
                               (when (and (eq session child) (process-live-p conn))
                                 (romacs-agent-dead-host-tests--finish run harness conn file cut))))))
+                (romacs-agent--reattach child)
                 (romacs-agent-dead-host-tests--settle))
             (romacs-agent-dead-host-tests--finish run harness conn file cut)
+            (romacs-agent--reattach child)
             (romacs-agent-dead-host-tests--settle))
           (if (eq cut 'result)
               (dotimes (i 2)

@@ -7,6 +7,9 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+/// How much of the harness's log is held at once, but for a longer line.
+const LOG_BLOCK: usize = 1 << 20;
+
 pub(super) fn log_size(path: Option<&Path>) -> u64 {
     path.and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len())
 }
@@ -31,6 +34,15 @@ fn log_line_uuid(line: &[u8]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The ids the whole LINES, at offset FROM of a log, name, and where each line is.
+fn evidence(lines: &[u8], from: u64) -> impl Iterator<Item = (String, u64)> {
+    lines.split_inclusive(|&b| b == b'\n').scan(from, |next, line| {
+        let at = *next;
+        *next += line.len() as u64;
+        Some(log_line_uuid(line).map(|id| (id, at)))
+    }).flatten()
 }
 
 impl RingTurn {
@@ -152,22 +164,55 @@ impl RingStore {
             return;
         }
         let Ok(mut file) = File::open(path) else { return };
-        let mut buf = Vec::new();
-        if file.seek(SeekFrom::Start(self.verified_log_offset)).is_err()
-            || file.read_to_end(&mut buf).is_err()
-        {
+        if file.seek(SeekFrom::Start(self.verified_log_offset)).is_err() {
             return;
         }
-        let Some(last) = buf.iter().rposition(|&b| b == b'\n') else { return };
-        if self.tracks_log_ids() {
-            let mut offset = self.verified_log_offset;
-            for line in buf[..last].split(|&b| b == b'\n') {
-                if let Some(uuid) = log_line_uuid(line) {
-                    self.seen_uuids.entry(uuid).or_insert(offset);
+        let tracks = self.tracks_log_ids();
+        // What is read of a line that has not ended is kept for the next block.
+        let mut buf = Vec::new();
+        while let Ok(1..) = (&mut file).take(LOG_BLOCK as u64).read_to_end(&mut buf) {
+            let block = buf.len().saturating_sub(LOG_BLOCK);
+            let Some(last) = buf[block..].iter().rposition(|&b| b == b'\n') else { continue };
+            let whole = block + last + 1;
+            if tracks {
+                for (id, at) in evidence(&buf[..whole], self.verified_log_offset) {
+                    self.seen_uuids.entry(id).or_insert(at);
                 }
-                offset += (line.len() + 1) as u64;
             }
+            buf.drain(..whole);
+            self.verified_log_offset += whole as u64;
         }
-        self.verified_log_offset += (last + 1) as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_read_by_blocks_names_what_its_whole_lines_do() {
+        let dir = std::env::temp_dir().join(format!("romacs-ring-log-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("log.jsonl");
+        // Lines across the blocks' ends, one longer than a block, one unfinished.
+        let mut log = Vec::new();
+        for (n, pad) in [10, LOG_BLOCK / 3, LOG_BLOCK / 3, LOG_BLOCK / 3, 5 * LOG_BLOCK / 2, 7, 7].into_iter().enumerate() {
+            let line = json!({"type": "user", "uuid": format!("u{n}"), "pad": "x".repeat(pad)});
+            log.extend_from_slice(format!("{line}\n").as_bytes());
+        }
+        let whole = log.len();
+        log.extend_from_slice(br#"{"type":"user","uuid":"unfinished"}"#);
+        let mut store = RingStore::open(&dir, None, 0, "codex".into(), "run".into()).unwrap();
+        store.set_log_path(path.clone());
+        std::fs::write(&path, &log).unwrap();
+        store.refresh_log();
+        let ids: HashMap<String, u64> = evidence(&log[..whole], 0).collect();
+        assert_eq!(ids.len(), 7);
+        for (id, at) in &ids {
+            let line = &log[usize::try_from(*at).unwrap()..];
+            assert!(line.starts_with(b"{") && line.windows(id.len()).any(|w| w == id.as_bytes()));
+        }
+        assert_eq!((store.seen_uuids, store.verified_log_offset), (ids, whole as u64));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

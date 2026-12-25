@@ -37,8 +37,10 @@ keep any of them."
              (vc-git--async-discard (cdr processes) buffers)))))
 
 (defun vc-git--async-answer (process out err callback okstatus)
-  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
-  (if (and (eq (process-status process) 'exit)
+  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR.
+An output killed meanwhile, as with every other buffer, is an error too."
+  (if (and (buffer-live-p out)
+           (eq (process-status process) 'exit)
            (memq (process-exit-status process) (or okstatus '(0))))
       (funcall callback out nil)
     ;; Git says some failures, as "nothing to commit", on its output.
@@ -191,6 +193,23 @@ CALLBACK gets the values in INDEX order and nil, or nil and the first error."
       (when (= left 0)
         (if failed (funcall callback nil failed) (funcall callback results nil))))))
 
+(defun vc-git--steps (fail body)
+  "Call BODY with RUN, for a call of several gits one after another; return a
+function that stops the one under way.  (RUN FUNCTION ARGS...) starts a
+step: it calls FUNCTION, which returns the step's stopper, and may answer
+before it does, starting the next step.  Once stopped, RUN starts nothing
+and gives FAIL an error instead."
+  (let ((stop nil) (newest 0) (stopped nil))
+    (funcall body (lambda (function &rest args)
+                    (if stopped (funcall fail "Stopped")
+                      (let* ((step (cl-incf newest)) (this (apply function args)))
+                        (cond ((not stopped) (when (= step newest) (setq stop this)))
+                              ;; Stopped as it started, with nothing to stop yet.
+                              (this (funcall this)))))))
+    (lambda ()
+      (setq stopped t)
+      (when stop (funcall (prog1 stop (setq stop nil)))))))
+
 (defun vc-git--change-output (callback parse)
   "A git callback giving CALLBACK its output read by PARSE, or the error."
   (lambda (out error)
@@ -328,15 +347,15 @@ recently committed first, and nil; or nil and an error."
                         "refs/heads" "refs/tags" "refs/remotes")
                  (vc-git--change-output callback (lambda (text) (cons "HEAD" (split-string text "\n" t))))))
 
-(cl-defun vc-git-apply-patch (root patch-buffer callback &key reverse cached index)
-  "Start applying the patch in PATCH-BUFFER to ROOT's working tree; return a
-stopper.  REVERSE takes it back out; CACHED applies it to the index
-instead, INDEX to both.  PATCH-BUFFER is read before this returns.
+(cl-defun vc-git-apply-patch (root patch callback &key reverse cached index)
+  "Start applying PATCH, a string or a buffer, to ROOT's working tree; return
+a stopper.  REVERSE takes it back out; CACHED applies it to the index
+instead, INDEX to both.  A buffer is read before this returns.
 CALLBACK gets nil, or git's error when the patch does not apply."
   (vc-git--async root (append '("apply" "--whitespace=nowarn")
                               (and reverse '("--reverse")) (and cached '("--cached")) (and index '("--index")))
                  (lambda (_out error) (funcall callback error))
-                 :input patch-buffer))
+                 :input patch))
 
 (defun vc-git-change-file-content (root endpoint file callback)
   "Start reading FILE as ENDPOINT, a revision or `:index', has it in ROOT.

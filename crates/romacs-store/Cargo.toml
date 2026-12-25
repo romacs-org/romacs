@@ -12,4 +12,6 @@ workspace = true
 rustc-hash.workspace = true
 memchr.workspace = true
 simdutf8 = "0.1"
+# UAX#9 classes for how a line opens (src/text/opening.rs), as in romacs-core.
+unicode-bidi = "0.3.18"
 

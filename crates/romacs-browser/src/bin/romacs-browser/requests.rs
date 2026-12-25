@@ -17,6 +17,7 @@ use crate::adblock_cef;
 use crate::client;
 use crate::watch;
 use romacs_browser::hold::Offer;
+use romacs_browser::loads::Loads;
 use crate::state::{self, Page};
 
 /// The longest a shown page's input waits for its document to paint
@@ -116,10 +117,13 @@ fn perform(request: Request) {
             if go != Go::Stop {
                 crate::prompts::cancel(page, crate::prompts::Which::Page);
             }
-            let handled = state::with(|helper| helper.go_requested(page, go, load)).unwrap_or(false);
-            if !handled {
-                go_to(page, go, load);
-            }
+            let mut by_cef = true;
+            state::with(|helper| helper.step(page, |entry| {
+                let end;
+                (by_cef, end) = entry.loads.go(go, load);
+                end
+            }));
+            if by_cef { go_to(page, go, load); }
         }
         Request::Resize { page, viewport } => resize(page, viewport),
         Request::Watched { page, watched } => watch::set(page, watched),
@@ -130,7 +134,7 @@ fn perform(request: Request) {
         }
         Request::Call { page, request, method, params } => call(page, request, &method, &params),
         Request::Close { page } => {
-            state::with(|helper| helper.begin_close(page));
+            state::with(|helper| helper.pages.get_mut(&page).map(Page::begin_close));
             if let Some(host) = host(page) {
                 host.close_browser(1);
             }
@@ -185,7 +189,7 @@ pub fn painted(page: u64) {
         helper
             .pages
             .get_mut(&page)
-            .filter(|entry| !entry.bootstrap_blank)
+            .filter(|entry| !entry.loads.at_blank())
             .is_some_and(|entry| entry.hold.painted())
     });
     if drain_now == Some(true) {
@@ -204,18 +208,8 @@ pub fn post_launch_bootstrap(page: u64) {
 /// so session history contains only the target URL at index 0.
 pub fn launch_bootstrap(page: u64) {
     let target = state::with(|helper| {
-        if helper.ending {
-            return None;
-        }
         let entry = helper.pages.get_mut(&page)?;
-        if entry.closing {
-            return None;
-        }
-        entry.bootstrap_pending = 0;
-        let url = entry.bootstrap_url.take()?;
-        if url == "about:blank" {
-            entry.bootstrap_blank = false;
-        }
+        let url = entry.loads.launch()?;
         Some((entry.browser.clone()?, url))
     })
     .flatten();
@@ -240,7 +234,7 @@ pub fn launch_bootstrap(page: u64) {
 }
 
 fn navigate(page: u64, url: &str, load: u32) {
-    let deferred = state::with(|helper| helper.navigate_requested(page, load, url)).unwrap_or(false);
+    let deferred = state::with(|helper| helper.pages.get_mut(&page).is_some_and(|entry| entry.navigate(load, url))) == Some(true);
     if deferred {
         let next_host = host_of_url(url).unwrap_or_default();
         state::with(|helper| {
@@ -275,9 +269,8 @@ fn open(page: u64, url: &str, viewport: Viewport, hidden: bool, load: u32) {
     let setup = state::with(|helper| {
         let fresh = !helper.pages.contains_key(&page) && !helper.ending;
         if fresh {
-            let mut entry = Page::new(url, load, viewport, hidden, Arc::clone(&page_host), Arc::clone(&blocked_count));
-            (entry.bootstrap_blank, entry.bootstrap_url) = (bootstrap, bootstrap.then(|| url.to_owned()));
-            helper.pages.insert(page, entry);
+            let loads = if bootstrap { Loads::behind_blank(url, load) } else { Loads::new(url, load) };
+            helper.pages.insert(page, Page::new(url, loads, viewport, hidden, Arc::clone(&page_host), Arc::clone(&blocked_count)));
         }
         fresh.then(|| (helper.painting(), helper.blocker.state()))
     }).flatten();
@@ -334,8 +327,7 @@ pub fn init_page_scripts(page: u64, url: &str, initial_host: &str, bootstrap: bo
         if !initial_host.is_empty() {
             adblock_cef::prepare_cosmetics(page, initial_host, url, false);
         }
-        let pending = state::with(|helper| helper.pages.get(&page).map(|e| e.bootstrap_pending)).flatten();
-        if pending == Some(0) {
+        if state::with(|helper| helper.pages.get(&page).is_some_and(|entry| entry.loads.ready())) == Some(true) {
             launch_bootstrap(page);
         } else {
             cef::post_delayed_task(ThreadId::UI, Some(&mut LaunchBootstrap::new(page)), BOOTSTRAP_TIMEOUT_MS);
@@ -374,7 +366,9 @@ wrap_navigation_entry_visitor! {
         fn visit(&self, entry: Option<&mut NavigationEntry>, _current: i32, _index: i32, _total: i32) -> i32 {
             if let Some(entry) = entry {
                 let url = CefString::from(&entry.url()).to_string();
-                state::with(|helper| helper.history_destination(self.page, self.load, url));
+                state::with(|helper| {
+                    if let Some(entry) = helper.pages.get_mut(&self.page) { entry.loads.destination(self.load, url); }
+                });
             }
             0
         }
@@ -500,11 +494,7 @@ fn call(page: u64, request: u64, method: &str, params: &str) {
 fn end() {
     let browsers: Vec<Option<Browser>> = state::with(|helper| {
         helper.ending = true;
-        for entry in helper.pages.values_mut() {
-            entry.closing = true;
-            entry.bootstrap_url = None;
-            entry.bootstrap_pending = 0;
-        }
+        helper.pages.values_mut().for_each(Page::begin_close);
         helper.pages.values().map(|entry| entry.browser.clone()).collect()
     }).unwrap_or_default();
     if browsers.is_empty() {

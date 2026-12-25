@@ -8,8 +8,8 @@
 //!   either side changed is changed on both.  Both sides changing the same
 //!   flag from the same base agree, so there is no winner to pick.  `T` and
 //!   `D` never travel up.
-//! - A pair whose local file is gone is forgotten; nothing happens on the
-//!   server.  A pair whose server message is gone keeps its row as a
+//! - A pair whose local file is gone is forgotten, once the mark has passed it
+//!   and so keeps it from being fetched again; nothing happens on the server.  A pair whose server message is gone keeps its row as a
 //!   tombstone (UID 0), so the file is never taken for new local mail.
 //! - `pull-push` uploads local files no row knows; `pull` and `two-way`
 //!   never upload.
@@ -158,7 +158,7 @@ pub fn plan_folder(
     remote: &[RemoteMsg],
     local: &[LocalFile],
 ) -> Plan {
-    let mut plan = plan_pairs(mode, &state.pairs, remote, local);
+    let mut plan = plan_pairs(mode, state, remote, local);
     let mut fresh = Vec::new();
     for r in state.unpaired(remote) {
         if r.uid > state.highest {
@@ -215,9 +215,9 @@ pub(super) fn alone(local: &[LocalFile]) -> impl Iterator<Item = &LocalFile> {
     local.iter().filter(move |f| files[f.base.as_str()].is_some())
 }
 
-fn plan_pairs(mode: SyncMode, pairs: &[Pair], remote: &[RemoteMsg], local: &[LocalFile]) -> Plan {
+fn plan_pairs(mode: SyncMode, state: &FolderState, remote: &[RemoteMsg], local: &[LocalFile]) -> Plan {
     let mut plan = Plan::default();
-    if pairs.is_empty() {
+    if state.pairs.is_empty() {
         return plan;
     }
     let files = by_base(local);
@@ -227,9 +227,11 @@ fn plan_pairs(mode: SyncMode, pairs: &[Pair], remote: &[RemoteMsg], local: &[Loc
             .map(|r| (r.uid, r.flags))
             .collect::<FxHashMap<_, _>>()
     });
-    for pair in pairs {
+    for pair in &state.pairs {
         let Some(file) = files.get(pair.base.as_str()) else {
-            plan.drop_rows.push(pair.base.clone());
+            if pair.uid <= state.highest {
+                plan.drop_rows.push(pair.base.clone());
+            }
             continue;
         };
         if let Some(file) = file

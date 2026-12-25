@@ -10,12 +10,13 @@
 
 (require 'romacs-agent-core)
 (require 'romacs-service-socket)
+(require 'xdg)
 
 (defun romacs-agent-service-directory (name)
   "Return the socket directory for transport NAME.
 Without XDG_RUNTIME_DIR, ensure each fallback directory is private."
   (let ((root (romacs-agent--runtime-root)))
-    (unless (getenv "XDG_RUNTIME_DIR")
+    (unless (xdg-runtime-dir)
       (let ((dir (file-truename (expand-file-name "../../.." root))))
         (dolist (part (list (format "romacs%d" (user-uid)) "romacs" "agents" name))
           (setq dir (romacs-service-ensure-private-dir (expand-file-name part dir))))))
