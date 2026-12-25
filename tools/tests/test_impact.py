@@ -380,8 +380,10 @@ class Select(unittest.TestCase):
         self.assertTrue(self.select(*paths)['everything'])
 
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
-        self.assertEqual(impact.python_files(['tools/install.sh']),
-                         ['tools/tests/test_cef_packaging.py', 'tools/tests/test_install.py'])
+        installer = ['tools/tests/test_install.py', 'tools/tests/test_install_cef.py',
+                     'tools/tests/test_install_lifecycle.py']
+        self.assertEqual(impact.python_files(['tools/install.sh']), ['tools/tests/test_cef_packaging.py', *installer])
+        self.assertEqual(impact.python_files(['tools/tests/install_helpers.py']), installer)
         paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
         self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
         self.assertFalse(impact.python_files(paths, quick=True))
