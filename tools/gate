@@ -15,7 +15,9 @@ cost and codegen tests run directly in the default suites without a second build
 VM and support tests run beside a disjoint display suite. Full runs with at
 least four VM workers lend two to batch work in the display suite, keeping
 the graphics limit and total worker count unchanged.
-The gate reads missing tool paths from environment.d/40-romacs-pins.conf.
+Its tools are the caller's ROMACS_* settings, then the flake's (tools/agent-env
+--wait), then the host's environment.d/40-romacs-pins.conf, then those on PATH
+(tools/lib/tool_env.py). The job gets them resolved, in its environment.
 Each group has a locked mirror and build directory in ~/.cache/romacs-gate
 (override with ROMACS_GATE_CACHE). The gate freezes tracked and untracked inputs
 without modifying the checkout or index. A systemd scope in romacs-build.slice
@@ -31,48 +33,62 @@ import argparse, fcntl, hashlib, json, os, pathlib, re, shlex, shutil, signal, s
 from collections import ChainMap
 
 
-def host_pins():
-    """Only literal paths from the host's environment.d file, never shell code."""
-    config = pathlib.Path(os.environ.get('XDG_CONFIG_HOME') or pathlib.Path.home() / '.config')
+HOME = pathlib.Path.home()
+
+
+def frozen_module(root, name):
+    """Load a selector from the submitted tree even if a local copy was imported."""
+    import importlib.util
+    path = pathlib.Path(root) / 'tools/lib' / f'{name}.py'
+    spec = importlib.util.spec_from_file_location(f'romacs_{name}', path)
+    module = importlib.util.module_from_spec(spec)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # The mirror holds the frozen source alone.
     try:
-        lines = (config / 'environment.d/40-romacs-pins.conf').read_text().splitlines()
-    except FileNotFoundError:
-        return {}
-    except (OSError, UnicodeError) as error:
-        raise SystemExit(f'gate: cannot read environment.d/40-romacs-pins.conf: {error}') from error
-    allowed = {'ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN', 'ROMACS_SCCACHE',
-               'ROMACS_TEST_LABWC', 'ROMACS_TEST_WTYPE', 'ROMACS_DISPLAY_TOOLS',
-               'ROMACS_GATE_FONTCONFIG'}
-    pins = {}
-    for line in lines:
-        name, _, path = line.partition('=')
-        if name in allowed and re.fullmatch(r'/[^$`\x00]+', path):
-            pins[name] = path
-    return pins
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+def tool_env():
+    """The module that finds the tools, or None in a job's frozen copy of this
+    file, which is outside the tree and has them in its environment."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    return frozen_module(root, 'tool_env') if (root / 'tools/lib/tool_env.py').is_file() else None
+
+
+TOOL_ENV = tool_env()
+SETTINGS = ChainMap(os.environ, TOOL_ENV.host_pins() if TOOL_ENV else {})
+
+
+def read_settings():
+    """Take each tool from SETTINGS, else from PATH and the usual places."""
+    global LABWC, WTYPE, DISPLAY_TOOLS, GUI_FONTCONFIG, TOOLCHAIN, NEXTEST, SCCACHE
+
+    def directory(name, program):
+        return SETTINGS.get(name, str(pathlib.Path(shutil.which(program) or f'/usr/bin/{program}').parent))
+    LABWC = SETTINGS.get('ROMACS_TEST_LABWC', shutil.which('labwc') or 'labwc')
+    WTYPE = SETTINGS.get('ROMACS_TEST_WTYPE', shutil.which('wtype') or 'wtype')
+    DISPLAY_TOOLS = directory('ROMACS_DISPLAY_TOOLS', 'weston')
+    GUI_FONTCONFIG = SETTINGS.get('ROMACS_GATE_FONTCONFIG', '/etc/fonts/fonts.conf')
+    TOOLCHAIN = directory('ROMACS_TOOLCHAIN_BIN', 'cargo')
+    NEXTEST = directory('ROMACS_NEXTEST_BIN', 'cargo-nextest')
+    SCCACHE = SETTINGS.get('ROMACS_SCCACHE', shutil.which('sccache') or
+                           shutil.which('sccache', path=str(HOME / '.nix-profile/bin')) or 'sccache')
 
 
 def prepare_shell():
-    """Give child commands the same pins as the gate, keeping caller overrides."""
-    for name, value in HOST_PINS.items():
-        os.environ.setdefault(name, value)
-    path = os.environ.get('PATH', os.defpath).split(os.pathsep)
-    for directory in (os.environ.get('ROMACS_TOOLCHAIN_BIN'), os.environ.get('ROMACS_NEXTEST_BIN')):
-        if directory and directory not in path:
-            path.append(directory)
-    os.environ['PATH'] = os.pathsep.join(path)
+    """Give this gate and its commands the checkout's tools, keeping caller overrides.
+    Only here is the flake asked for them, which may build them: importing never does."""
+    if TOOL_ENV:
+        TOOL_ENV.prepare_shell(pathlib.Path(__file__).resolve().parents[1])
+        # The job orders its PATH itself (gate_path), so it needs the directory that can go first.
+        if nextest := TOOL_ENV.nextest_directory(os.environ):
+            os.environ['ROMACS_NEXTEST_BIN'] = nextest
+    read_settings()
 
 
-HOME = pathlib.Path.home()
-HOST_PINS = host_pins()
-SETTINGS = ChainMap(os.environ, HOST_PINS)
-LABWC = SETTINGS.get('ROMACS_TEST_LABWC', shutil.which('labwc') or 'labwc')
-WTYPE = SETTINGS.get('ROMACS_TEST_WTYPE', shutil.which('wtype') or 'wtype')
-DISPLAY_TOOLS = SETTINGS.get('ROMACS_DISPLAY_TOOLS', str(pathlib.Path(shutil.which('weston') or '/usr/bin/weston').parent))
-GUI_FONTCONFIG = SETTINGS.get('ROMACS_GATE_FONTCONFIG', '/etc/fonts/fonts.conf')
-TOOLCHAIN = SETTINGS.get('ROMACS_TOOLCHAIN_BIN', str(pathlib.Path(shutil.which('cargo') or '/usr/bin/cargo').parent))
-NEXTEST = SETTINGS.get('ROMACS_NEXTEST_BIN', str(pathlib.Path(shutil.which('cargo-nextest') or '/usr/bin/cargo-nextest').parent))
-SCCACHE = SETTINGS.get('ROMACS_SCCACHE', shutil.which('sccache') or
-                       shutil.which('sccache', path=str(HOME / '.nix-profile/bin')) or 'sccache')
+read_settings()
 # The largest result a build sends its cache server, in bytes. The default
 # loses romacs-vm's library and five more, compiled again in every build.
 SCCACHE_FRAME = str(1 << 30)
@@ -286,8 +302,15 @@ def env(src=None, names=None):
 
 
 def gate_path():
-    return ':'.join([TOOLCHAIN, NEXTEST, DISPLAY_TOOLS, '/usr/bin', '/bin',
-                     str(pathlib.Path(SCCACHE).parent)])
+    """The PATH of builds and tests. NEXTEST precedes a toolchain with a nextest of
+    its own. The Cargo homes of both come last: Cargo looks for a subcommand in its
+    home's bin first unless PATH names it."""
+    rust = [TOOLCHAIN, NEXTEST]
+    if (pathlib.Path(TOOLCHAIN) / 'cargo-nextest').is_file():
+        rust.reverse()
+    homes = (os.environ.get('CARGO_HOME', str(HOME / '.cargo')), str(HOME / '.cargo'))
+    return ':'.join(dict.fromkeys([*rust, DISPLAY_TOOLS, '/usr/bin', '/bin', str(pathlib.Path(SCCACHE).parent),
+                                   *(f'{home}/bin' for home in homes)]))
 
 
 def digest(path):
@@ -866,20 +889,6 @@ def mirror_files(root):
             for p in root.rglob('*')}
 
 
-def frozen_module(root, name):
-    """Load a selector from the submitted tree even if a local copy was imported."""
-    import importlib.util
-    path = pathlib.Path(root) / 'tools/lib' / f'{name}.py'
-    spec = importlib.util.spec_from_file_location(f'romacs_{name}', path)
-    module = importlib.util.module_from_spec(spec)
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # The mirror holds the frozen source alone.
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
 def changed_checks(wt, tree, base='beta'):
     """The Rust tests the submission reaches, as a filter. Its live harnesses,
     which no gate runs, are named on standard output."""
@@ -1095,7 +1104,8 @@ def default_display_threads():
     return min(4, max(1, cpu // 8))
 
 
-def gate_main():
+def arguments():
+    """The command line, checked; a usage error or --help exits."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--lane')
     ap.add_argument('--group')
@@ -1123,13 +1133,20 @@ def gate_main():
         if name is not None and not GROUP.fullmatch(name):
             ap.error(f'--lane and --group are names ({GROUP.pattern}), not paths: {name!r}')
     if args.inner:
-        return inner(args)
+        return args
     if args.mode == 'focused' and len(args.rest) != 1:
         ap.error('focused requires one nextest expression')
     if args.mode == 'changed' and len(args.rest) > 1:
         ap.error('changed takes at most one base revision')
     if args.mode not in ('focused', 'reuse', 'changed') and args.rest:
         ap.error('unexpected mode arguments')
+    return args
+
+
+def gate_main():
+    args = arguments()
+    if args.inner:
+        return inner(args)
     wt = pathlib.Path(out('git', 'rev-parse', '--show-toplevel').decode().strip())
     lane = args.lane or re.sub(r'[^A-Za-z0-9_.-]', '-', out(
         'git', 'branch', '--show-current', cwd=wt).decode().strip()).lstrip('.-') or 'detached'
@@ -1293,5 +1310,6 @@ def main():
 
 
 if __name__ == '__main__':
-    prepare_shell()
+    if not arguments().inner:
+        prepare_shell()
     sys.exit(main())
