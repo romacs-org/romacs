@@ -28,13 +28,13 @@ fn match_snapshot(compiled: &CompiledPattern, text: &[u8], pos: usize, stop: usi
 }
 
 fn search_span(pattern: &str, text: &str) -> Option<(usize, i64)> {
-    let compiled = regex_compile(pattern, false, false).unwrap_or_else(|e| panic!("compile {pattern:?}: {e:?}"));
+    let compiled = regex_compile(pattern, false).unwrap_or_else(|e| panic!("compile {pattern:?}: {e:?}"));
     re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0)
         .map(|(pos, regs)| (pos, regs.end[0]))
 }
 
 fn search_emacs_multibyte(pattern: &[u8], text: &[u8]) -> Option<usize> {
-    let compiled = regex_compile_lisp(&EmacsStr::multibyte(pattern), false, false).unwrap();
+    let compiled = regex_compile_lisp(&EmacsStr::multibyte(pattern), false).unwrap();
     re_search(&compiled, text, 0, text.len().cast_signed(), &Standard, 0).map(|(at, _)| at)
 }
 
@@ -55,18 +55,16 @@ fn bounded_search_view_one_character_context_agrees_with_full_text() {
         let positions = char_positions(text);
         for pattern in patterns {
             for case_fold in [false, true] {
-                for posix in [false, true] {
-                    let compiled = regex_compile(pattern, posix, case_fold).expect("compile");
-                    for &start in &positions {
-                        for &end in positions.iter().filter(|&&end| end >= start) {
-                            let ctx = positions.iter().copied().find(|&p| p > end).unwrap_or(text.len());
-                            let range = (end - start).cast_signed();
-                            assert_eq!(
-                                search_snapshot(&compiled, &text.as_bytes()[..ctx], start, range, start),
-                                search_snapshot(&compiled, text.as_bytes(), start, range, start),
-                                "{pattern:?} in {text:?}, {start}..={end}, fold={case_fold}, posix={posix}"
-                            );
-                        }
+                let compiled = regex_compile(pattern, case_fold).expect("compile");
+                for &start in &positions {
+                    for &end in positions.iter().filter(|&&end| end >= start) {
+                        let ctx = positions.iter().copied().find(|&p| p > end).unwrap_or(text.len());
+                        let range = (end - start).cast_signed();
+                        assert_eq!(
+                            search_snapshot(&compiled, &text.as_bytes()[..ctx], start, range, start),
+                            search_snapshot(&compiled, text.as_bytes(), start, range, start),
+                            "{pattern:?} in {text:?}, {start}..={end}, fold={case_fold}"
+                        );
                     }
                 }
             }
@@ -101,7 +99,7 @@ fn core_matching_constructs_report_exact_spans_and_groups() {
         MatchCase("\\(foo\\|bar\\)", "test bar baz", 0, Some(&[(5, 8), (5, 8)])),
     ];
     for MatchCase(pattern, text, start, groups) in cases {
-        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let compiled = regex_compile(pattern, false).expect("compile");
         let want = groups.map(snapshot_from_groups);
         let range = (text.len() - start).cast_signed();
         let got = search_snapshot(&compiled, text.as_bytes(), start, range, start);
@@ -114,9 +112,9 @@ fn test_nongreedy_optional_prefers_zero() {
     // Behavioral law for `P??Q` (no shared captures): try `Q` first; only if
     // `Q` fails at `pos`, backtrack into `PQ`.
     for (body, tail) in [("a", ""), (".", ""), ("a", "b"), ("a", "a"), ("[a-z]", "b")] {
-        let lazy = regex_compile(&format!("{body}??{tail}"), false, false).expect("compile");
-        let skip = regex_compile(tail, false, false).expect("compile");
-        let take = regex_compile(&format!("{body}{tail}"), false, false).expect("compile");
+        let lazy = regex_compile(&format!("{body}??{tail}"), false).expect("compile");
+        let skip = regex_compile(tail, false).expect("compile");
+        let take = regex_compile(&format!("{body}{tail}"), false).expect("compile");
         for text in ["", "a", "aa", "aaa", "ab", "b", "xy", "ba"] {
             for pos in char_positions(text) {
                 let bytes = text.as_bytes();
@@ -131,7 +129,7 @@ fn test_nongreedy_optional_prefers_zero() {
         }
     }
     assert_eq!(search_span("x*a??", "xxaa"), Some((0, 2)));
-    let captured = regex_compile("\\(a??\\)b", false, false).expect("compile");
+    let captured = regex_compile("\\(a??\\)b", false).expect("compile");
     assert_eq!(search_snapshot(&captured, b"ab", 0, 2, 0), Some(snapshot_from_groups(&[(0, 2), (0, 1)])));
     assert_eq!(search_snapshot(&captured, b"b", 0, 1, 0), Some(snapshot_from_groups(&[(0, 1), (0, 0)])));
 }
@@ -147,7 +145,7 @@ fn test_word_boundary_at_string_edges() {
         ("\\>", |_edge, prev, next| prev && !next),
     ];
     for (pattern, oracle) in specs {
-        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let compiled = regex_compile(pattern, false).expect("compile");
             for text in ["", ".", "a", "ab", ".)_aA", "a,b", "é.", "中文 "] {
                 let mut first_expected = None;
                 for pos in char_positions(text) {
@@ -168,7 +166,7 @@ fn test_word_boundary_at_string_edges() {
 #[test]
 fn test_explicit_group_number_collision_and_re_nsub() {
     for bad in ["\\(\\(?1:\\)\\)", "\\(\\(\\(?2:\\)\\)\\)", "\\(?0:a\\)", "\\(?1a\\)"] {
-        let err = regex_compile(bad, false, false).err().unwrap_or_else(|| panic!("{bad:?} must fail"));
+        let err = regex_compile(bad, false).err().unwrap_or_else(|| panic!("{bad:?} must fail"));
         assert_eq!(err.message, "Invalid regular expression", "{bad:?}");
     }
     // Sequential reuse and non-colliding nesting are legal, and a following
@@ -183,7 +181,7 @@ fn test_explicit_group_number_collision_and_re_nsub() {
         MatchCase("\\(?2:\\(?1:x\\)\\)\\(y\\)", "xy", 0, Some(&[(0, 2), (0, 1), (0, 1), (1, 2)])),
     ];
     for MatchCase(pattern, text, _, groups) in cases {
-        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let compiled = regex_compile(pattern, false).expect("compile");
         assert_eq!(
             search_snapshot(&compiled, text.as_bytes(), 0, text.len().cast_signed(), 0),
             groups.map(snapshot_from_groups),
@@ -228,7 +226,7 @@ fn test_compile_errors_report_gnu_messages() {
         ("\\c", "Premature end of regular expression"),
         ("\\C", "Premature end of regular expression"),
     ] {
-        let err = regex_compile(pattern, false, false).err().unwrap_or_else(|| panic!("{pattern:?} must fail"));
+        let err = regex_compile(pattern, false).err().unwrap_or_else(|| panic!("{pattern:?} must fail"));
         assert_eq!(err.message, expected, "{pattern:?}");
     }
 }
@@ -245,7 +243,7 @@ fn classes_read_the_syntax_of_the_folded_character() {
         fn member(&self, _: u8, _: u32) -> bool { false }
     }
     for (source, fold, upper) in [("[[:punct:]]", false, false), ("[[:punct:]]", true, true), ("[[:word:]]", false, true), ("[[:word:]]", true, false), ("\\w", true, true)] {
-        let pattern = regex_compile(source, false, fold).expect("compiles");
+        let pattern = regex_compile(source, fold).expect("compiles");
         assert_eq!(re_match(&pattern, "É".as_bytes(), 0, 2, &Accents, 0).is_some(), upper, "{source} {fold}");
     }
 }
@@ -254,10 +252,10 @@ fn classes_read_the_syntax_of_the_folded_character() {
 /// None beyond ASCII names one. GNU's `W` names what `w` does.
 #[test]
 fn a_designator_is_a_whole_character() {
-    let word = regex_compile("\\sW", false, false).expect("compiles");
+    let word = regex_compile("\\sW", false).expect("compiles");
     assert_eq!(re_search(&word, b" xy", 0, 3, &Standard, 0).map(|(at, _)| at), Some(1));
     for (source, expected) in [("\\Sé$", Some(1)), ("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
-        let pattern = regex_compile(source, false, false).expect("compiles");
+        let pattern = regex_compile(source, false).expect("compiles");
         let found = re_search(&pattern, b"xy", 0, 2, &Standard, 0).map(|(at, _)| at);
         assert_eq!(found, expected, "{source}");
     }
@@ -277,7 +275,7 @@ fn test_multibyte_charset_matches_character_predicate_oracle() {
         ("[你好世]", |c| matches!(c, '你' | '好' | '世')),
     ];
     for (pattern, pred) in specs {
-        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let compiled = regex_compile(pattern, false).expect("compile");
         for ch in alphabet {
             let mut buf = [0u8; 4];
             let s = ch.encode_utf8(&mut buf);
@@ -345,7 +343,7 @@ fn test_brackets_under_operators() {
     for SpanCase(pattern, text, expected) in cases {
         assert_eq!(search_span(pattern, text), expected, "{pattern:?} on {text:?}");
     }
-    let grouped = regex_compile("\\([ç-ï]\\)\\|z", false, false).expect("compile");
+    let grouped = regex_compile("\\([ç-ï]\\)\\|z", false).expect("compile");
     assert_eq!(search_snapshot(&grouped, "é".as_bytes(), 0, 2, 0), Some(snapshot_from_groups(&[(0, 2), (0, 2)])));
 }
 
@@ -358,8 +356,8 @@ fn test_stacked_quantifiers_fold_like_gnu() {
     ];
     let texts = ["", "b", "a", "ab", "aaa", "aaab", "bbb", "baaa"];
     for (stacked, canonical) in pairs {
-        let got_pat = regex_compile(stacked, false, false).expect("compile stacked");
-        let want_pat = regex_compile(canonical, false, false).expect("compile canonical");
+        let got_pat = regex_compile(stacked, false).expect("compile stacked");
+        let want_pat = regex_compile(canonical, false).expect("compile canonical");
         for text in texts {
             let bytes = text.as_bytes();
             let range = bytes.len().cast_signed();
@@ -384,8 +382,8 @@ fn cntrl_class_excludes_del_like_gnu() {
     // Test both unfolded (compile-time bitmap) and folded (runtime class predicate)
     // paths so DEL (0x7F) is excluded in both; mirrors json.el's `(rx (in ?\" ?\\ cntrl))`.
     for case_fold in [false, true] {
-        let cntrl = regex_compile("[[:cntrl:]]", false, case_fold).expect("compile");
-        let json_escape = regex_compile("[\"\\\\[:cntrl:]]", false, case_fold).expect("compile");
+        let cntrl = regex_compile("[[:cntrl:]]", case_fold).expect("compile");
+        let json_escape = regex_compile("[\"\\\\[:cntrl:]]", case_fold).expect("compile");
         for byte in 0u8..128 {
             let input = [byte];
             assert_eq!(
@@ -405,7 +403,7 @@ fn cntrl_class_excludes_del_like_gnu() {
 #[test]
 fn posix_space_class_matches_newline_cr_under_standard_syntax() {
     let syn = Standard;
-    let space = regex_compile("[[:space:]]", false, false).expect("compile");
+    let space = regex_compile("[[:space:]]", false).expect("compile");
     for byte in 0u8..128 {
         let expected = syn.class(0, byte.into()) == SyntaxClass::Whitespace;
         assert_eq!(re_match(&space, &[byte], 0, 1, &syn, 0).is_some(), expected, "[[:space:]] byte {byte:#04x}");
@@ -420,7 +418,7 @@ fn posix_space_class_matches_newline_cr_under_standard_syntax() {
 #[test]
 fn a_backward_match_asserts_at_its_end_like_gnu() {
     for (pattern, start, end) in [(" \\<", 3, 4), (" \\_<", 3, 4), (" \\b", 7, 8)] {
-        let compiled = regex_compile(pattern, false, false).expect("compile");
+        let compiled = regex_compile(pattern, false).expect("compile");
         let found = re_search(&compiled, b"one two three", 8, -8, &Standard, 8);
         assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((start, end)), "{pattern:?}");
     }
@@ -432,7 +430,7 @@ fn bounded_bol_search_agrees_with_exhaustive_candidates() {
         let positions = char_positions(text);
         for pattern in ["^", "^z", "^\\(\\)", "^\\(z\\)", "^z?", "^$", "^日"] {
             for case_fold in [false, true] {
-                let compiled = regex_compile(pattern, false, case_fold).expect("compile");
+                let compiled = regex_compile(pattern, case_fold).expect("compile");
                 for &start in &positions {
                     for &end in positions.iter().filter(|&&end| end >= start) {
                         let expected = positions

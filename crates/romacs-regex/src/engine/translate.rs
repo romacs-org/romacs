@@ -4,7 +4,7 @@
 //! GNU: `RE_TRANSLATE` and `TRANSLATE` in regex-emacs.c, over the buffer's
 //! case canon table (casetab.c).
 
-use crate::case_table::{CaseTable, downcase_code};
+use crate::case_table::{CaseTable, canonical_code};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -29,7 +29,7 @@ impl CaseTranslation {
         thread_local! {
             static STANDARD: [u32; 256] = {
                 let mut byte = [0; 256];
-                for (code, slot) in (0..).zip(&mut byte) { *slot = downcase_code(code); }
+                for (code, slot) in (0..).zip(&mut byte) { *slot = canonical_code(code); }
                 byte
             };
         }
@@ -55,14 +55,14 @@ impl CaseTranslation {
 
     #[inline(never)]
     fn look_up(&self, c: u32) -> u32 {
-        self.table.as_ref().map_or_else(|| downcase_code(c), |table| table.translate(c))
+        self.table.as_ref().map_or_else(|| canonical_code(c), |table| table.translate(c))
     }
 
     /// The standard canonicalization of code C: what [`Self::standard`]
     /// translates it to.
     #[must_use]
     pub fn canonicalize_char(c: u32) -> u32 {
-        downcase_code(c)
+        canonical_code(c)
     }
 }
 

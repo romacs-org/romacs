@@ -4,9 +4,10 @@
 //! and kept, folded, so a keystroke only compares characters.
 
 use crate::db::files::{PATHS, par_map, paths, read_first};
-use crate::mime::hit::{Hit, Mode, Needles, find, fold, quoted};
+use crate::mime::hit::{Hit, Mode, Needles, find, quoted};
 use crate::mime::parse_body;
 use crate::model::MailError;
+use romacs_core::search_fold::fold;
 use rusqlite::Connection;
 use serde::Serialize;
 

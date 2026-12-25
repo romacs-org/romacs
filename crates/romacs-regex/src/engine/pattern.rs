@@ -29,22 +29,21 @@ pub struct CompiledPattern {
     pub(crate) required: RequiredByte,
 }
 
-/// Compile PATTERN, for the longest match when POSIX, folding case by the
-/// standard table when `CASE_FOLD`.
+/// Compile PATTERN, folding case by the standard table when `CASE_FOLD`.
 ///
 /// # Errors
 /// GNU's message for an invalid pattern.
-pub fn regex_compile(pattern: &str, posix: bool, case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
+pub fn regex_compile(pattern: &str, case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
     // A Rust string is multibyte text.
-    regex_compile_lisp(&EmacsStr::multibyte(pattern.as_bytes()), posix, case_fold)
+    regex_compile_lisp(&EmacsStr::multibyte(pattern.as_bytes()), case_fold)
 }
 
 /// [`regex_compile`] of a Lisp string's text.
 ///
 /// # Errors
 /// GNU's message for an invalid pattern.
-pub fn regex_compile_lisp(pattern: &(impl EmacsText + ?Sized), posix: bool, case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
-    regex_compile_lisp_with_translation(pattern, posix, case_fold.then(CaseTranslation::standard), &|| false)
+pub fn regex_compile_lisp(pattern: &(impl EmacsText + ?Sized), case_fold: bool) -> Result<CompiledPattern, RegexCompileError> {
+    regex_compile_lisp_with_translation(pattern, case_fold.then(CaseTranslation::standard), &|| false)
 }
 
 /// [`regex_compile_lisp`] with the host's case translation, if any. It asks
@@ -54,12 +53,11 @@ pub fn regex_compile_lisp(pattern: &(impl EmacsText + ?Sized), posix: bool, case
 /// GNU's message for an invalid pattern, or a quit.
 pub fn regex_compile_lisp_with_translation(
     pattern: &(impl EmacsText + ?Sized),
-    posix: bool,
     translate: Option<CaseTranslation>,
     quit: Quit<'_>,
 ) -> Result<CompiledPattern, RegexCompileError> {
     let multibyte = pattern.is_multibyte();
-    let program = parse::compile(pattern.emacs_bytes(), multibyte, posix, translate.as_ref(), quit)?;
+    let program = parse::compile(pattern.emacs_bytes(), multibyte, translate.as_ref(), quit)?;
     Ok(CompiledPattern {
         program,
         source: multibyte,
@@ -122,7 +120,6 @@ impl CompiledPattern {
     pub fn is_line_local(&self) -> bool {
         let program = &self.program;
         !program.reads_lookup
-            && !program.posix
             && program.insts.iter().all(|inst| match *inst {
                 Inst::Lit { at, len } => !program.pool[at as usize..(at + len) as usize].contains(&b'\n'),
                 Inst::One(class) | Inst::Run { class, .. } => !program.classes[class as usize].first().has(b'\n'),
@@ -198,10 +195,5 @@ impl MatchRegisters {
             start: SmallVec::from_elem(-1, num_groups),
             end: SmallVec::from_elem(-1, num_groups),
         }
-    }
-
-    #[must_use]
-    pub fn num_regs(&self) -> usize {
-        self.start.len()
     }
 }
