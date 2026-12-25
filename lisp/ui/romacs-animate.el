@@ -1,26 +1,26 @@
-;;; romacs-animate.el --- Frame-by-frame animation in buffers  -*- lexical-binding: t; -*-
+;;; romacs-animate.el --- Animations the display draws in buffers  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
 
-;; Animations a buffer shows in its own text, with one scheduler:
+;; Animations a buffer shows in its own text, moved by the display:
 ;;
-;;   (romacs-animate-start ID BUFFER FPS FRAME-FN &optional ELEMENT-FN)
+;;   (romacs-animate-start ID BUFFER FPS FRAME-FN ELEMENT-FN)
 ;;
-;; FRAME-FN runs with BUFFER current and one argument, DT: the seconds of
-;; motion since its last frame (0 for a still frame, e.g. the first one or
-;; one after a resize).  It reads the size of BUFFER's window itself.
+;; FRAME-FN runs with BUFFER current and draws a still frame into its text:
+;; the first one, one after a resize, one `romacs-animate-redraw' asks for.
+;; It reads the size of BUFFER's window itself.  Its one argument is 0.
 ;;
-;; With ELEMENT-FN the display draws the motion itself, frame after frame,
-;; over the text FRAME-FN left: no Lisp runs per frame.  ELEMENT-FN runs
-;; with BUFFER current and the window showing it, and returns what the
-;; display draws there, a plist of :start, :cols, :rows and :kind, or nil
-;; for nothing.  :start is the buffer position where the block's first
-;; row begins; the evaluator finds its row in the window each frame, from
-;; the start that frame's redisplay chose, so scrolling needs no Lisp.  The scheduler keeps it in `romacs-animate--elements',
-;; which every frame the evaluator freezes carries to the display while
-;; the window shows BUFFER, and FRAME-FN draws only still frames.
+;; The display draws the motion itself, frame after frame, over the text
+;; FRAME-FN left: no Lisp runs per frame.  ELEMENT-FN runs with BUFFER
+;; current and the window showing it, and returns what the display draws
+;; there, a plist of :start, :cols, :rows and :kind, or nil for nothing.
+;; :start is the buffer position where the block's first row begins; the
+;; evaluator finds its row in the window each frame, from the start that
+;; frame's redisplay chose, so scrolling needs no Lisp.
+;; `romacs-animate--elements' keeps it, which every frame the evaluator
+;; freezes carries to the display while the window shows BUFFER.
 ;;
 ;; Besides (logo CELL-ASPECT EPOCH [RIBBON-FACE]) and
 ;; (working WORK EPOCH FACE BEATS),
@@ -30,19 +30,14 @@
 ;; DURATION-MS); (beacon EPOCH FACE).  A new EPOCH starts one over; the
 ;; logo and a one-shot sweep or flash settle and cost no more frames.  The
 ;; block's text is what shows without a GPU: write its still frame there.
-;; Without ELEMENT-FN, or where the display draws no
-;; animation, FRAME-FN draws every frame from one Lisp frame clock: a
-;; repeating timer at the fastest rate a moving animation asks for.
 ;;
-;; Either way an animation moves only while its buffer is shown in the
-;; selected frame's top-level frame, or, one the display draws, in a
-;; visible child frame of it (a floating layer, overlaid kinds only),
-;; that frame has focus, it is not paused, and motion is
-;; allowed (`romacs-animate-motion-p', `romacs-animation').  Otherwise
-;; nothing runs for it:
-;; there is no timer, and the display holds its last frame.  A command, a
-;; focus change or `romacs-animate-redraw' looks again; the display itself
-;; also stops the moment its window loses focus or is hidden.  Where motion
+;; An animation moves only while its buffer is shown in the selected
+;; frame's top-level frame, or in a visible child frame of it (a floating
+;; layer, overlaid kinds only), that frame has focus, it is not paused, and
+;; motion is allowed (`romacs-animate-motion-p', `romacs-animation').
+;; Otherwise the display holds its last frame.  A command, a focus change or
+;; `romacs-animate-redraw' looks again; the display itself also stops the
+;; moment its window loses focus or is hidden.  Where motion
 ;; is not allowed an animation still gets a still frame when it becomes
 ;; visible or its window resizes, and a display that draws animations still
 ;; gets its element, not moving: on a GPU the landing draws its still frame
@@ -64,12 +59,9 @@ either way, unless the environment variable ROMACS_LAYER_ANIMATION is 1."
                  (const :tag "None" nil))
   :group 'romacs)
 
-(defvar romacs-animate-max-dt 0.08
-  "Most seconds of motion one frame advances, however long it was late.")
-
 (defun romacs-animate--slot (animation slot)
   "ANIMATION's SLOT (its car is its ID): one of :key, :buffer, :fps, :fn, :element,
-:paused, :last and :size."
+:paused and :size."
   (plist-get (cdr animation) slot))
 
 (defun romacs-animate--set (animation slot value)
@@ -93,12 +85,6 @@ change.")
 (defvar romacs-animate--retry nil
   "A wake due while the display has not yet said whether it animates.")
 
-(defvar romacs-animate--timer nil
-  "The Lisp frame clock, or nil while no Lisp-drawn animation moves.")
-
-(defvar romacs-animate--interval nil
-  "The Lisp frame clock's period in seconds.")
-
 (defvar romacs-animate--elements nil
   "The text animations the display draws by itself, a list of (KEY WINDOW
 BUFFER START COLS ROWS FPS MOVING KIND), one for each window that
@@ -110,11 +96,12 @@ evaluator freezes carries those whose WINDOW still shows BUFFER
 animations of the frame it shows.")
 
 (defvar romacs-animate--statistics (vector 0 0.0 0.0)
-  "Frames FRAME-FNs drew, their total and their longest evaluator seconds.")
+  "Still frames FRAME-FNs drew, their total and their longest evaluator seconds.")
 
 (defvar romacs-animate--display nil
   "Whether the display animates, as it last said (`romacs--display-animates').")
 
+;; SMELL(impure-predicate): romacs-animate--display, the answer while the display cannot say
 (defun romacs-animate--display-p ()
   "Whether the display draws animation frame by frame.
 Not in batch, nor on a software rasterizer, every headless harness's,
@@ -122,7 +109,6 @@ unless the environment variable ROMACS_LAYER_ANIMATION is 1
 \=(`romacs--display-animates').  While the display cannot say, its last
 answer stands."
   (and (not noninteractive)
-       (fboundp 'romacs--display-animates)
        (let ((animates (romacs--display-animates)))
          (unless (eq animates 'unknown) (setq romacs-animate--display animates))
          (eq romacs-animate--display t))))
@@ -160,18 +146,18 @@ frame's too; the others it draws in top-level frames only.")
 
 (defun romacs-animate--windows (animation)
   "The windows that show ANIMATION's buffer in the selected frame's
-top-level frame, and, where the display draws ANIMATION, in a visible
+top-level frame, and, where the display draws animation, in a visible
 child frame of it (a floating layer): each shows its own animation,
 whichever window is selected."
   (let ((buffer (romacs-animate--slot animation :buffer))
         (root (romacs-animate--root-frame (selected-frame)))
-        (hosted (romacs-animate--hosted-p animation))
+        (animates (romacs-animate--display-p))
         (windows nil))
     (when (buffer-live-p buffer)
       (dolist (window (get-buffer-window-list buffer 'nomini t))
         (let ((frame (window-frame window)))
           (when (or (eq frame root)
-                    (and hosted (frame-visible-p frame)
+                    (and animates (frame-visible-p frame)
                          (eq (romacs-animate--root-frame frame) root)))
             (push window windows)))))
     (nreverse windows)))
@@ -213,12 +199,12 @@ focused.  Which window is selected does not matter."
   (romacs-animate-stop (car animation))
   (message "Animation %S stopped: %s" (car animation) (error-message-string err)))
 
-(defun romacs-animate--draw (animation dt)
-  "Run ANIMATION's frame function with DT, timed; a failing one is stopped."
+(defun romacs-animate--draw (animation)
+  "Draw ANIMATION's still frame, timed; a failing frame function stops it."
   (let ((start (float-time)))
     (condition-case err
         (with-current-buffer (romacs-animate--slot animation :buffer)
-          (funcall (romacs-animate--slot animation :fn) dt))
+          (funcall (romacs-animate--slot animation :fn) 0))
       (error (romacs-animate--failed animation err)))
     (let ((seconds (- (float-time) start))
           (stats romacs-animate--statistics))
@@ -239,12 +225,7 @@ are not the ones its last frame was drawn for."
   (let ((size (romacs-animate--size animation)))
     (when (and size (not (equal size (romacs-animate--slot animation :size))))
       (romacs-animate--set animation :size size)
-      (romacs-animate--draw animation 0))))
-
-(defun romacs-animate--hosted-p (animation)
-  "Whether the display draws ANIMATION: it has an element and the display
-draws animation, moving or not."
-  (and (romacs-animate--slot animation :element) (romacs-animate--display-p)))
+      (romacs-animate--draw animation))))
 
 (defun romacs-animate--sync (animation motion)
   "Make ANIMATION's entries in `romacs-animate--elements' its elements as
@@ -256,7 +237,7 @@ it, else none."
                        ((not motion) 'still)))
          (entries nil))
     ;; One its failing frame function stopped has no entry to give.
-    (when (and (memq animation romacs-animate--animations) (romacs-animate--hosted-p animation))
+    (when (and (memq animation romacs-animate--animations) (romacs-animate--display-p))
       (dolist (window (romacs-animate--windows animation))
         (let ((element (with-current-buffer buffer
                          (funcall (romacs-animate--slot animation :element) window))))
@@ -276,68 +257,29 @@ it, else none."
     (dolist (entry romacs-animate--elements (nreverse kept))
       (unless (eq (car entry) key) (push entry kept)))))
 
-(defun romacs-animate--tick ()
-  "The Lisp frame clock: draw each moving animation the display does not
-draw whose period has passed; stop the clock when none moves."
-  (let ((now (float-time))
-        (motion (romacs-animate-motion-p))
-        (moving nil))
-    (dolist (animation romacs-animate--awake)
-      (if (or (romacs-animate--hosted-p animation)
-              (not (romacs-animate--moving-p animation motion)))
-          (romacs-animate--set animation :last nil)
-        (setq moving t)
-        (let* ((last (romacs-animate--slot animation :last))
-               (period (/ 1.0 (romacs-animate--slot animation :fps)))
-               (elapsed (and last (- now last))))
-          ;; A tick a little early for a slower animation still counts.
-          (when (or (null elapsed) (>= elapsed (* 0.9 period)))
-            (romacs-animate--set animation :last now)
-            (romacs-animate--set animation :size (romacs-animate--size animation))
-            (romacs-animate--draw animation (if elapsed (min elapsed romacs-animate-max-dt) 0))))))
-    (unless moving (romacs-animate--clock nil))))
-
-(defun romacs-animate--clock (interval)
-  "Run the Lisp frame clock every INTERVAL seconds, or stop it when nil."
-  (unless (equal interval romacs-animate--interval)
-    (when romacs-animate--timer (cancel-timer romacs-animate--timer))
-    (setq romacs-animate--timer (and interval (run-at-time interval interval #'romacs-animate--tick))
-          romacs-animate--interval interval)))
-
 (defun romacs-animate--rest (animation)
   "Draw nothing for ANIMATION, whose buffer is hidden; forget it until it
 is shown again unless a window, a hidden layer's, still has the buffer."
   (unless (get-buffer-window (romacs-animate--slot animation :buffer) t)
     (setq romacs-animate--awake (delq animation romacs-animate--awake)))
-  (romacs-animate--set animation :last nil)
   (setq romacs-animate--elements (romacs-animate--without (romacs-animate--slot animation :key))))
 
 (defun romacs-animate--wake (&rest _)
-  "Draw still frames that are due, bring the display's elements up to
-date, and run the Lisp clock if a Lisp-drawn animation moves.  On
-`post-command-hook', `window-size-change-functions' and
+  "Draw still frames that are due and bring the display's elements up to
+date.  On `post-command-hook', `window-size-change-functions' and
 `after-focus-change-function' while an animation is shown
 \(`romacs-animate--watch'), and as a hidden one is shown."
   (let ((motion (romacs-animate-motion-p))
-        (shown (romacs-animate--shown-buffers))
-        (fps nil))
+        (shown (romacs-animate--shown-buffers)))
     (dolist (animation romacs-animate--awake)
-      (cond
-       ((not (memq (romacs-animate--slot animation :buffer) shown))
-        (romacs-animate--rest animation))
-       ((and (romacs-animate--moving-p animation motion)
-             (not (romacs-animate--hosted-p animation)))
-        (setq fps (max (or fps 0) (romacs-animate--slot animation :fps))))
-       (t
-        ;; Stopped: its next motion starts from a still frame.
-        (romacs-animate--set animation :last nil)
+      (if (not (memq (romacs-animate--slot animation :buffer) shown))
+          (romacs-animate--rest animation)
         (romacs-animate--still animation)
-        (romacs-animate--sync animation motion))))
-    (romacs-animate--clock (and fps (/ 1.0 fps)))
+        (romacs-animate--sync animation motion)))
     (romacs-animate--watch (romacs-animate--any-shown-p shown))
     ;; Until its first paint the window does not know its adapter.
     (when (and romacs-animate--animations (not romacs-animate--retry)
-               (fboundp 'romacs--display-animates) (eq (romacs--display-animates) 'unknown))
+               (eq (romacs--display-animates) 'unknown))
       (setq romacs-animate--retry
             (run-at-time 0.25 nil (lambda () (setq romacs-animate--retry nil) (romacs-animate--wake)))))))
 
@@ -376,15 +318,15 @@ a layer."
   "Stop the animations of the current buffer, which is being killed."
   (dolist (animation (romacs-animate--of (current-buffer))) (romacs-animate-stop (car animation))))
 
-(defun romacs-animate-start (id buffer fps frame-fn &optional element-fn)
-  "Animate BUFFER as ID at up to FPS frames a second with FRAME-FN.
-FRAME-FN is called with BUFFER current and the seconds of motion since
-its last frame, 0 for a still frame.  With ELEMENT-FN the display draws
-the motion over FRAME-FN's still frames: called with BUFFER current and
-the window showing it, it returns the display's element, a plist of
-:start, :cols, :rows and :kind (see `romacs-animate--elements'),
-or nil.  A running ID is replaced.  The first frame comes once BUFFER is
-shown; ID stops when BUFFER is killed."
+(defun romacs-animate-start (id buffer fps frame-fn element-fn)
+  "Animate BUFFER as ID, the display drawing up to FPS frames a second.
+FRAME-FN draws a still frame: called with BUFFER current and one
+argument, 0, when BUFFER is first shown and when its windows' sizes
+change.  The display draws the motion over it: ELEMENT-FN, called with
+BUFFER current and the window showing it, returns the display's element,
+a plist of :start, :cols, :rows and :kind (see
+`romacs-animate--elements'), or nil.  A running ID is replaced.  The
+first frame comes once BUFFER is shown; ID stops when BUFFER is killed."
   (romacs-animate-stop id)
   (let ((animation (list id :key (setq romacs-animate--keys (1+ romacs-animate--keys))
                          :buffer buffer :fps fps :fn frame-fn :element element-fn)))
@@ -444,7 +386,7 @@ shown; ID stops when BUFFER is killed."
 display its element as it now is."
   (let ((animation (romacs-animate--get id)))
     (when (and animation (romacs-animate--windows animation))
-      (romacs-animate--draw animation 0)
+      (romacs-animate--draw animation)
       (romacs-animate--sync animation (romacs-animate-motion-p)))))
 
 (defun romacs-animate-refresh (id)

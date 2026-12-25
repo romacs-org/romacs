@@ -14,14 +14,15 @@
 ;;
 ;; An update is a survey, a plan, then an apply.  The survey (git, the
 ;; files' two texts) is data and runs in a worker VM in an interactive
-;; session.  The plan in romacs-live-source.el reads both texts as
+;; session.  The plan in romacs-live-plan.el compares both texts as
 ;; definitions (romacs-live-forms.el) and decides what each
 ;; changed definition needs; it refuses the whole update for a struct
 ;; whose layout changed, a runtime epoch or a `lisp/vm/' file.  The apply
 ;; loads each file by its library name from the content store
 ;; (`romacs-live-directory', one directory a blob), so the compiled-Lisp
 ;; store keys it the same in every process and compiles it off the main
-;; VM, and handles what a plain `load' leaves wrong:
+;; VM, and handles what a plain `load' leaves wrong
+;; (romacs-live-effects.el):
 ;; - a keymap the file defines keeps its object, which takes the new
 ;;   map's contents, so every buffer, derived map and text property that
 ;;   holds it has the new keys; the keys the user bound stay;
@@ -38,8 +39,11 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-live-forms)
+(require 'romacs-live-plan)
 (require 'romacs-live-source)
+(require 'romacs-live-effects)
 
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
@@ -93,7 +97,7 @@ FILES; or with nil when that cannot be known.  nil: never known.")
 (defun romacs-live--store ()
   (file-name-as-directory
    (expand-file-name (or romacs-live-directory
-                         (expand-file-name "romacs/live-lisp/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))))
+                         (expand-file-name "romacs/live-lisp/" (xdg-state-home))))))
 
 (defun romacs-live--store-put (blob name bytes)
   "Keep BYTES, content BLOB, in the store once, as NAME (its file name
@@ -110,6 +114,18 @@ relative to its `load-path' directory); return its file."
     (ignore-errors (set-file-times (expand-file-name blob (romacs-live--store))))
     file))
 
+(defun romacs-live--store-dir (file)
+  "The directory of the blob FILE is a copy of, or nil when FILE is nil or
+no store copy."
+  (let ((store (romacs-live--store)))
+    (and file (string-prefix-p store file)
+         (expand-file-name (car (split-string (substring file (length store)) "/")) store))))
+
+(defun romacs-live--entry-dirs (entry)
+  "The store directories ledger ENTRY needs: its copy's, and that of the
+copy the session loaded before one that failed."
+  (delq nil (list (plist-get entry :dir) (romacs-live--store-dir (plist-get entry :applied)))))
+
 ;;;; Pruning the store
 
 (declare-function warm-restart--directory "warm-restart-paths" ())
@@ -122,9 +138,8 @@ relative to its `load-path' directory); return its file."
 (defun romacs-live--touch-ledger ()
   "Mark the store directories the ledger names used now."
   (warm-restart-locally
-    (dolist (entry (plist-get romacs-live-ledger :entries))
-      (when-let* ((dir (plist-get entry :dir)) ((file-directory-p dir)))
-        (ignore-errors (set-file-times dir))))))
+    (dolist (dir (mapcan #'romacs-live--entry-dirs (plist-get romacs-live-ledger :entries)))
+      (when (file-directory-p dir) (ignore-errors (set-file-times dir))))))
 
 (defun romacs-live--keep-touching ()
   "Mark the ledger's directories used now, and hourly while it has entries."
@@ -172,7 +187,8 @@ when a session image cannot be read.  The deleted directories."
   (let* ((store (romacs-live--store))
          (imaged (romacs-live--imaged-blobs))
          (named (append (and (listp imaged) imaged)
-                        (mapcar (lambda (e) (plist-get e :new)) (plist-get romacs-live-ledger :entries))))
+                        (mapcar #'file-name-nondirectory
+                                (mapcan #'romacs-live--entry-dirs (plist-get romacs-live-ledger :entries)))))
          (old (time-subtract nil (days-to-time days)))
          (removed nil))
     (when (and (file-directory-p store) (listp imaged))
@@ -182,187 +198,6 @@ when a session image cannot be read.  The deleted directories."
           (when (ignore-errors (delete-directory dir t) t)
             (push dir removed)))))
     removed))
-
-;;;; Keymaps, in place
-
-(defun romacs-live--keymap-owned-p (var entry defined)
-  "Whether load-history ENTRY's file makes the keymap VAR, not a file below it.
-Its forms do when DEFINED, the variables they give a value, has VAR.
-`define-derived-mode' says its mode's map too, whoever made it: that is
-this file's only when no other file's entry has it."
-  (or (memq var defined)
-      (not (cl-some (lambda (other) (and (not (eq other entry)) (memq var (cdr other)))) load-history))))
-
-(defun romacs-live--keymap-variables (entry record)
-  "The variables whose value is a keymap list that ENTRY's file makes.
-ENTRY is the file's in `load-history', RECORD its survey."
-  (let ((defined (append (romacs-live-forms-valued (plist-get record :old-forms))
-                         (romacs-live-forms-valued (plist-get record :forms)))))
-    (delete-dups
-     (cl-loop for item in (cdr entry)
-              when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item))
-                        (romacs-live--keymap-owned-p item entry defined))
-              collect item))))
-
-(defun romacs-live--substitute-in (map pairs seen)
-  "Make every NEW of PAIRS ((NEW . OLD) ...) held in MAP's cells OLD."
-  (unless (memq map seen)
-    (push map seen)
-    (let ((tail map))
-      (while (consp tail)
-        (let ((item (car tail)))
-          (cond ((char-table-p item)
-                 (map-char-table (lambda (key value)
-                                   (if-let* ((old (cdr (assq value pairs)))) (set-char-table-range item key old)
-                                     (when (and (consp value) (keymapp value)) (setq seen (romacs-live--substitute-in value pairs seen)))))
-                                 item))
-                ((assq item pairs) (setcar tail (cdr (assq item pairs))))
-                ((and (consp item) (keymapp item)) (setq seen (romacs-live--substitute-in item pairs seen)))
-                ((consp item)
-                 (let ((binding (cdr item)))
-                   (cond ((assq binding pairs) (setcdr item (cdr (assq binding pairs))))
-                         ((and (eq (car-safe binding) 'menu-item) (assq (nth 2 binding) pairs)) (setcar (nthcdr 2 binding) (cdr (assq (nth 2 binding) pairs))))
-                         ((and (consp binding) (keymapp binding)) (setq seen (romacs-live--substitute-in binding pairs seen))))))))
-        (when (assq (cdr-safe tail) pairs) (setcdr tail (cdr (assq (cdr tail) pairs))))
-        (setq tail (cdr-safe tail)))))
-  seen)
-
-(defun romacs-live--substitute (pairs)
-  "Put back each OLD keymap of PAIRS ((NEW . OLD) ...) wherever the load
-left its NEW: inside the swapped maps (their parents and prefix maps), the
-minor modes' map lists and the function cells of the file's prefix commands."
-  (let ((seen nil))
-    (dolist (pair pairs) (setq seen (romacs-live--substitute-in (cdr pair) pairs seen))))
-  (dolist (alist (append (list minor-mode-map-alist minor-mode-overriding-map-alist)
-                         (mapcar (lambda (e) (if (symbolp e) (and (boundp e) (symbol-value e)) e))
-                                 emulation-mode-map-alists)))
-    (dolist (cell alist)
-      (when-let* ((old (and (consp cell) (cdr (assq (cdr cell) pairs))))) (setcdr cell old)))))
-
-(defun romacs-live--before-keymaps (variables defaults)
-  "Unbind the keymap VARIABLES a file makes, so its load makes them anew;
-their old objects, with the user's bindings (from DEFAULTS, an alist of
-variable to its library's bindings, or :unknown)."
-  (let ((saved (cl-loop for var in variables
-                        collect (let* ((old (default-value var))
-                                       (default (and (listp defaults) (assq var defaults))))
-                                  (list var old (and default (romacs-live-forms-user-bindings
-                                                              (romacs-live-forms-keymap-flat old t) (cdr default)))
-                                        (and default t))))))
-    (dolist (item saved) (makunbound (car item)))
-    saved))
-
-(defun romacs-live--after-keymaps (saved entry)
-  "Give each old keymap in SAVED the contents its variable now has, set the
-variable back to it and bind the user's keys again; the report rows."
-  (let ((pairs nil) (rows nil))
-    (pcase-dolist (`(,var ,old ,user ,known) saved)
-      (let ((new (and (boundp var) (default-value var))))
-        (cond ((not (and (consp new) (keymapp new)))
-               (set-default var old)
-               (push (list :variable var :kept "the file no longer makes it") rows))
-              (t
-               ;; A map the file gives no parent keeps the one it had: a
-               ;; derived mode's map gets its parent when the mode runs.
-               (let ((parent (keymap-parent old)))
-                 (setcdr old (cdr new))
-                 (when (and parent (not (keymap-parent old))) (set-keymap-parent old parent)))
-               (set-default var old)
-               (push (cons new old) pairs)
-               ;; The user's keys, bound again; one whose prefix the map
-               ;; now binds to a command is said instead.
-               (let ((bound nil) (conflicts nil))
-                 (pcase-dolist (`(,key . ,binding) user)
-                   (if (condition-case nil (progn (define-key old key binding) t) (error nil))
-                       (push key bound)
-                     (push key conflicts)))
-                 (push (list :variable var :replaced t :unchecked (not known)
-                             :user (nreverse bound) :conflicts (nreverse conflicts))
-                       rows))))))
-    (romacs-live--substitute pairs)
-    (dolist (item (cdr entry))
-      (when-let* ((function (and (eq (car-safe item) 'defun) (cdr item)))
-                  (old (and (fboundp function) (cdr (assq (symbol-function function) pairs)))))
-        (fset function old)))
-    (nreverse rows)))
-
-(defun romacs-live--worker-keymap-defaults (files library variables callback)
-  "`romacs-live-keymap-defaults-function' in a worker VM: the world alone,
-FILES loaded, then LIBRARY."
-  (if (not (and (not noninteractive) (fboundp 'isolate-spawn) (isolate-main-p)))
-      (funcall callback nil)
-    (condition-case nil
-        (isolate-on-done
-         (isolate-spawn 'romacs-live-forms-library-keymaps files library variables :require '(romacs-live-forms) :fresh t)
-         (lambda (future) (funcall callback (condition-case nil (isolate-await future 0) (error nil)))))
-      (error (funcall callback nil)))))
-
-;;;; Options, variables, faces
-
-(defun romacs-live--untouched-option-p (var standard)
-  "Whether option VAR has the value its STANDARD gives and nobody set it."
-  (and (not (or (get var 'saved-value) (get var 'customized-value) (get var 'theme-value)))
-       (default-boundp var)
-       (condition-case nil (equal (default-value var) (eval (car standard) t)) (error nil))))
-
-(defun romacs-live--before-values (entry record)
-  "What ENTRY's file holds now that its load could leave wrong: options
-with the standard before a failed load (`romacs-live-standard'), faces
-with their spec, and literal `defvar's whose literal RECORD's diff changes."
-  (let* ((old-defs (car (romacs-live-forms-definitions (plist-get record :old-forms))))
-         (new-defs (car (romacs-live-forms-definitions (plist-get record :forms)))))
-    (list :options (cl-loop for item in (cdr entry)
-                            for standard = (and (symbolp item) (or (get item 'romacs-live-standard) (get item 'standard-value)))
-                            when standard collect (list item (put item 'romacs-live-standard standard) (romacs-live--untouched-option-p item standard)))
-          ;; `defface' names a face in load-history only when it first
-          ;; defines it: the old text names it on every later update.
-          :faces (cl-loop for face in (delete-dups
-                                       (append (cl-loop for item in (cdr entry)
-                                                        when (eq (car-safe item) 'defface) collect (cdr item))
-                                               (cl-loop for (key) in old-defs
-                                                        when (and (eq (car key) 'face) (facep (cadr key))) collect (cadr key))))
-                          collect (progn
-                                    (list face (get face 'face-defface-spec)
-                                          (not (or (get face 'face-modified) (get face 'saved-face)
-                                                   (get face 'customized-face) (get face 'theme-face))))))
-          :literals (cl-loop for key in (plist-get (plist-get record :diff) :changed)
-                             for var = (cadr key)
-                             for old = (romacs-live-forms-initial (cdr (assoc key old-defs)))
-                             for new = (romacs-live-forms-initial (cdr (assoc key new-defs)))
-                             when (and (eq (car key) 'variable) old new
-                                       (romacs-live-forms-literal-p (car old)) (romacs-live-forms-literal-p (car new))
-                                       (not (get var 'romacs-live-keep)) (default-boundp var)
-                                       (not (and (consp (default-value var)) (keymapp (default-value var)))))
-                             collect (list var (equal (default-value var) (romacs-live-forms-literal-value (car old)))
-                                           (romacs-live-forms-literal-value (car new))))
-          :specs (cl-loop for (key . form) in new-defs when (eq (car key) 'face)
-                          collect (cons (cadr key) (romacs-live-forms-face-spec form))))))
-
-(defun romacs-live--after-values (saved)
-  "Give what SAVED holds its new defaults where nobody changed it; the
-report rows."
-  (append
-   (cl-loop for (var old untouched) in (plist-get saved :options)
-            for new = (get var 'standard-value) do (put var 'romacs-live-standard nil)
-            unless (equal old new)
-            collect (if untouched
-                        (condition-case err
-                            (progn (funcall (or (get var 'custom-set) #'set-default) var (eval (car new) t))
-                                   (list :option var :defaulted t))
-                          (error (list :option var :error (error-message-string err))))
-                      (list :option var :kept "you set it")))
-   (cl-loop for (face old untouched) in (plist-get saved :faces)
-            for form = (assq face (plist-get saved :specs))
-            ;; A nil spec is a spec: only a missing or failing one is none.
-            for new = (and form (condition-case nil (list (eval (cdr form) t)) (error nil)))
-            when (and new (not (equal old (car new))))
-            collect (if untouched
-                        (progn (face-spec-set face (car new) 'face-defface-spec) (list :face face :respecified t))
-                      (list :face face :kept "you set it")))
-   (cl-loop for (var untouched new) in (plist-get saved :literals)
-            collect (if untouched
-                        (progn (set-default var new) (list :variable var :defaulted t))
-                      (list :variable var :kept "its value changed since it was defined")))))
 
 ;;;; Apply
 
@@ -403,24 +238,6 @@ by before, and any other copy of the build's or the ledger's."
                                         path))))
                         load-history))))
 
-(defun romacs-live--set-entry (entry)
-  "Put ENTRY in the ledger in place of PATH's, or drop PATH's when ENTRY
-has only `:path', with its directory first on `load-path' in place of the
-old one's."
-  (let* ((path (plist-get entry :path))
-         (old (romacs-live--entry path))
-         (others (cl-remove path (plist-get romacs-live-ledger :entries) :key (lambda (e) (plist-get e :path)) :test #'equal)))
-    (when-let* ((dir (plist-get old :dir))
-                ((not (equal dir (plist-get entry :dir))))
-                ((not (cl-find dir others :key (lambda (e) (plist-get e :dir)) :test #'equal))))
-      (setq load-path (delete dir load-path)))
-    (when-let* ((dir (plist-get entry :dir)))
-      (setq load-path (cons dir (delete dir load-path))))
-    (setq romacs-live-ledger
-          (list :build (or (plist-get romacs-live-ledger :build) (romacs-live-build))
-                :entries (if (plist-get entry :file) (append others (list entry)) others)))
-    (unless (plist-get romacs-live-ledger :entries) (setq romacs-live-ledger nil))))
-
 (defun romacs-live--foreign-setq-warnings (record)
   "Warnings for RECORD's top-level `setq's of variables other files define."
   (let ((defined (cl-loop for (key) in (car (romacs-live-forms-definitions (plist-get record :forms)))
@@ -430,7 +247,8 @@ old one's."
 
 (defun romacs-live--entry-fields (record store label)
   "The ledger entry RECORD's file makes, its copy STORE, from LABEL's source
-unless RECORD names its own; its `:state' still to add."
+unless RECORD names its own; its `:state' still to add
+\(`romacs-live--partial' while it loads)."
   (let ((path (plist-get record :path)))
     (list :path path :file store :dir (directory-file-name (expand-file-name (plist-get record :new) (romacs-live--store)))
           :base (plist-get record :base) :new (plist-get record :new)
@@ -438,34 +256,61 @@ unless RECORD names its own; its `:state' still to add."
           :origin (or (plist-get (romacs-live--entry path) :origin) (plist-get record :build-blob))
           :source (or (plist-get record :source) label) :time (float-time))))
 
+(defun romacs-live--partial (entry record loaded-as)
+  "Ledger ENTRY while RECORD's file has not loaded whole.
+The session has the copy LOADED-AS, a load-history name or nil; but what
+the ledger's entry has, when that is a partial one already."
+  (let* ((before (romacs-live--entry (plist-get record :path)))
+         (again (and (eq (plist-get before :state) 'partial) before)))
+    (append (list :state 'partial :new (or (plist-get record :new) (plist-get entry :new))
+                  :macros (or (plist-get record :macros) (plist-get again :macros))
+                  :made (plist-get again :made) :ended (plist-get again :ended))
+            (cond ((romacs-live--unknown-p again) nil)
+                  (again (list :applied (plist-get again :applied)))
+                  (t (list :applied (and (romacs-live--store-dir loaded-as) loaded-as))))
+            (cl-loop for (key value) on entry by #'cddr
+                     unless (memq key '(:state :new :ended :macros :made :applied)) append (list key value)))))
+
 (defun romacs-live--reload (record name loaded-p defaults roots)
   "Load RECORD by NAME, updating keymaps, values and load history.
 LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
   (let* ((path (plist-get record :path))
-         (entry (romacs-live--history-entry loaded-p))
-         (values (romacs-live--before-values entry record))
+         ;; Its entry now: a file loaded before it may have loaded it too.
+         (entry (assoc loaded-p load-history))
+         (values (romacs-live--before-values entry record (plist-get (romacs-live--entry path) :made)))
          (exact (plist-get record :exact))
          (target (or exact (locate-file (file-name-sans-extension name) load-path (get-load-suffixes))))
          (keymaps nil) (start (float-time)) (keymap-rows nil)
-         (failure (unwind-protect
-                      (condition-case err
-                          (progn (setq keymaps (romacs-live--before-keymaps
-                                                (romacs-live--keymap-variables entry record)
-                                                (if defaults (cdr (assoc path defaults)) :unknown)))
-                                 (load (or exact (file-name-sans-extension name)) nil t)
-                                 nil)
-                        (error (error-message-string err))
-                        (quit "stopped by C-g"))
-                    ;; Whatever happened, every map is bound again.
-                    (setq keymap-rows (romacs-live--after-keymaps keymaps entry))))
+         (value-rows nil) (ended nil)
+         (failure (condition-case err
+                      (progn
+                        (unwind-protect
+                            (progn (setq keymaps (romacs-live--before-keymaps
+                                                  (romacs-live--keymap-variables entry record)
+                                                  (if defaults (cdr (assoc path defaults)) :unknown)))
+                                   ;; Unbound, the load makes each anew.
+                                   (dolist (item keymaps) (makunbound (car item)))
+                                   (load (or exact (file-name-sans-extension name)) nil t)
+                                   (setq ended t))
+                          ;; Whatever happened, every map is bound again.
+                          (setq keymap-rows (romacs-live--after-keymaps keymaps entry)))
+                        (setq value-rows (romacs-live--after-values values))
+                        nil)
+                    (error (error-message-string err))
+                    (quit "stopped by C-g")))
          (ms (round (* 1000 (- (float-time) start))))
          ;; The load's own entry, wherever an after-load hook's
          ;; loads put theirs.
-         (loaded-as (if (assoc target load-history) target (car-safe (car load-history))))
-         (value-rows (and (not failure) (romacs-live--after-values values))))
+         (loaded-as (if (assoc target load-history) target (car-safe (car load-history)))))
     (when (and (not failure) (stringp loaded-as)) (romacs-live--forget-history loaded-as path roots loaded-p))
-    (list :ms ms :keymaps keymap-rows :values value-rows
+    (list :ms ms :ended ended :keymaps keymap-rows :values value-rows
           :warnings (romacs-live--foreign-setq-warnings record) :error failure)))
+
+(defun romacs-live--owe (record)
+  "Owe a load to the users RECORD's macros have, those loaded by now too."
+  (romacs-live--set-owed (delete-dups (append (plist-get romacs-live-ledger :owed) (plist-get record :users)
+                                              (and (plist-get record :macros) (romacs-live--users record (romacs-live--session nil)))
+                                              nil))))
 
 (defun romacs-live--load (record loaded label defaults roots)
   "Load RECORD's file over the session, handling what a `load' leaves
@@ -473,15 +318,13 @@ wrong; its report row.  A file loads by its name on `load-path': a store
 copy from its directory, put first; a file back to its build's content
 from the build's tree, once its copy's directory is gone."
   (let* ((path (plist-get record :path))
+         (before (romacs-live--entry path))
          (loaded-p (gethash path loaded))
-         ;; Loaded since the survey: it loads now.
-         (action (pcase (plist-get record :action)
-                   ('stage (if loaded-p 'load 'stage))
-                   ('revert (if loaded-p 'revert 'unstage))
-                   (action action)))
+         (action (if (and (eq (plist-get record :action) 'revert) (not loaded-p)) 'unstage (plist-get record :action)))
          (name (romacs-live--load-name path roots))
          (store (and (memq action '(load stage)) (romacs-live--store-put (plist-get record :new) name (plist-get record :bytes))))
          (fields (and store (romacs-live--entry-fields record store label)))
+         (record (if (eq action 'dependent) (romacs-live--read-dependent record) record))
          (row (romacs-live--report-row record action)))
     (pcase action
       ((or 'stage 'unstage)
@@ -489,26 +332,42 @@ from the build's tree, once its copy's directory is gone."
        (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
        row)
       (_
-       (let ((previous (romacs-live--entry path)))
-         (unless (eq action 'dependent) (romacs-live--set-entry (or fields (list :path path))))
-         (let ((result (romacs-live--reload record name loaded-p defaults roots)))
-           (if (plist-get result :error)
-               (when-let* ((partial (or fields previous)))
-                 (romacs-live--set-entry (plist-put (copy-sequence partial) :state 'partial)))
+       (let ((partial (and-let* ((entry (cond (fields)
+                                              ;; Back to the build: from its tree, not the store.
+                                              ((and before (eq action 'revert)) (plist-put (copy-sequence before) :dir nil))
+                                              (before))))
+                        (romacs-live--partial entry record loaded-p))))
+         ;; Said before the load, taken back after: a stop between leaves it.
+         (romacs-live--owe record)
+         (when (and partial (not (eq action 'dependent))) (romacs-live--set-entry partial))
+         (let* ((held (romacs-live--literals-made record))
+                (result (romacs-live--reload record name loaded-p defaults roots))
+                (made (cl-set-difference (romacs-live--literals-made record) held :test #'equal)))
+           ;; It may have loaded a user of its old macro itself.
+           (romacs-live--owe record)
+           (if (or (plist-get result :error) (cl-some (lambda (row) (plist-get row :error)) (plist-get result :values)))
+               (if partial (progn (plist-put partial :made (append made (plist-get partial :made)))
+                                 (when (plist-get result :ended) (plist-put partial :ended t))
+                                 (romacs-live--set-entry partial))
+                 (romacs-live--set-owed (cl-adjoin path (plist-get romacs-live-ledger :owed) :test #'equal)))
              (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
-             (when fields (romacs-live--set-entry (append fields (list :state 'loaded)))))
+             (romacs-live--set-owed (remove path (plist-get romacs-live-ledger :owed)))
+             (unless (or (eq action 'dependent) (romacs-live--unknown-p partial))
+               (romacs-live--set-entry (if fields (append fields (list :state 'loaded)) (list :path path)))))
            (append row result)))))))
 
 (defun romacs-live--delete (record loaded)
   "Retire RECORD from replay, keeping the identity of its LOADED code."
   (let* ((path (plist-get record :path))
          (entry (romacs-live--entry path))
-         (file (or (gethash path loaded) (car (romacs-live--history-entry (plist-get entry :file)))))
+         (file (or (gethash path loaded) (car (assoc (plist-get entry :file) load-history))))
          (action (if (and entry (not file)) 'unstage 'deleted))
          (row (romacs-live--report-row record action)))
     (when entry
-      (romacs-live--set-entry (list :path path))
-      (when file (setf (alist-get path romacs-live--retired nil nil #'equal) file))
+      ;; What a partial one left stays: only a restart takes it away.
+      (unless (eq (plist-get entry :state) 'partial)
+        (romacs-live--set-entry (list :path path))
+        (when file (setf (alist-get path romacs-live--retired nil nil #'equal) file)))
       (setq row (plist-put row :warnings (list (romacs-live--retirement-warning file)))))
     row))
 
@@ -530,26 +389,19 @@ are not gone."
 `:gone' (functions no file defines any more), `:unbound', `:warnings',
 `:failed' (the file that stopped the update, or nil) and `:ms'.  An
 update stops at a file that signals; the files after it are not loaded.
+PLAN is the session's as it is (`romacs-live--plan-now').
 UNBIND-GONE: `fmakunbound' the gone functions (a function, asked with
 their list, or t)."
-  (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
+  (let* ((roots (romacs-live--roots))
          (loaded (romacs-live--loaded roots))
-         (defaults (plist-get plan :keymap-defaults))
-         (romacs-live-forms--declared (plist-get plan :declared))
-         ;; Loaded since the survey, so staged by the plan: checked now,
-         ;; before any file loads.
-         (late (cl-loop for r in (plist-get plan :records)
-                        when (and (eq (plist-get r :action) 'stage) (gethash (plist-get r :path) loaded))
-                        append (romacs-live--layout-refusals (plist-get r :path) (plist-get r :old-forms) (plist-get r :forms))))
-         (start (float-time)))
-    (if late
-        (list :label (plist-get plan :label) :refusals late)
-      (romacs-live--apply-records plan loaded defaults roots start unbind-gone))))
+         (defaults (plist-get plan :keymap-defaults)))
+    (romacs-live--apply-records plan loaded defaults roots (float-time) unbind-gone)))
 
 (defun romacs-live--apply-records (plan loaded defaults roots start unbind-gone)
   "Load PLAN's records with LOADED, DEFAULTS and ROOTS, begun at START,
 and UNBIND-GONE; the report (`romacs-live-apply')."
   (let ((rows nil) (failed nil))
+    (romacs-live--set-owed (plist-get plan :owed))
     (cl-loop for record in (plist-get plan :records)
              until failed
              do (if (memq (plist-get record :action) '(deleted unstage))
@@ -562,7 +414,6 @@ and UNBIND-GONE; the report (`romacs-live-apply')."
            (unbound (and gone unbind-gone
                          (or (eq unbind-gone t) (condition-case nil (funcall unbind-gone gone) (quit nil)))
                          (progn (mapc #'fmakunbound gone) gone))))
-      (romacs-live--refresh-mode-line)
       (list :label (plist-get plan :label) :rows rows :gone gone :unbound unbound
             :warnings (plist-get plan :warnings) :failed failed
             :ms (round (* 1000 (- (float-time) start)))))))
@@ -590,27 +441,63 @@ then: from a local directory."
                        (lambda (future) (funcall answer (lambda () (isolate-await future 0))))))
      (t (funcall answer (lambda () (romacs-live-survey request)))))))
 
-(defun romacs-live--defaults-then (plan callback)
-  "PLAN with `:keymap-defaults' (path to its keymaps' library defaults),
-given to CALLBACK."
-  (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
-         (loaded (romacs-live--loaded roots))
-         (wanted (cl-loop for r in (plist-get plan :records)
-                          for vars = (and (memq (plist-get r :action) '(load revert dependent))
-                                          (romacs-live--keymap-variables (romacs-live--history-entry (gethash (plist-get r :path) loaded)) r))
-                          when vars collect (list (plist-get r :path) (gethash (plist-get r :path) loaded) vars)))
-         (ledger (mapcar (lambda (e) (plist-get e :file)) (plist-get romacs-live-ledger :entries)))
-         (results nil))
-    (if (or (null wanted) (null romacs-live-keymap-defaults-function))
-        (funcall callback plan)
-      (let ((pending (length wanted)))
-        (pcase-dolist (`(,path ,file ,vars) wanted)
-          (funcall romacs-live-keymap-defaults-function (remove file ledger) file vars
-                   (lambda (defaults)
-                     (push (cons path defaults) results)
-                     (when (zerop (cl-decf pending))
-                       (funcall callback (append plan (list :keymap-defaults
-                                                            (cl-remove-if-not #'cdr results))))))))))))
+(defun romacs-live--keymaps (plan)
+  "The keymaps PLAN's files make anew, each file's as (PATH FILE VARIABLES).
+Not those of a file edited where the session loaded it from: its old text,
+which had the library's keys, is gone."
+  (let ((loaded (romacs-live--loaded (romacs-live--roots))))
+    (cl-loop for r in (plist-get plan :records)
+             for file = (gethash (plist-get r :path) loaded)
+             for vars = (and (memq (plist-get r :action) '(load revert dependent))
+                             (or (plist-get r :old) (not (eq (plist-get r :action) 'load)))
+                             (romacs-live--keymap-variables (assoc file load-history) r))
+             when vars collect (list (plist-get r :path) file vars))))
+
+(defun romacs-live--worker-keymap-defaults (files library variables callback &optional again)
+  "`romacs-live-keymap-defaults-function' in a worker VM: the world alone,
+FILES loaded, then LIBRARY.  A worker that finds the world older than the
+Lisp tree, edited since, makes the session forget it: AGAIN, from source."
+  (if (not (and (not noninteractive) (fboundp 'isolate-spawn) (isolate-main-p)))
+      (funcall callback nil)
+    (condition-case nil
+        (isolate-on-done
+         (isolate-spawn 'romacs-live-forms-library-keymaps files library variables :require '(romacs-live-forms) :fresh t)
+         (lambda (future)
+           (let* ((refused nil)
+                  (defaults (condition-case nil (isolate-await future 0)
+                              (isolate-world-unavailable (setq refused (not again)) nil)
+                              (error nil))))
+             (if refused (romacs-live--worker-keymap-defaults files library variables callback t)
+               (funcall callback defaults)))))
+      (error (funcall callback nil)))))
+
+(defun romacs-live--defaults-then (keymaps callback)
+  "Give CALLBACK the library defaults of KEYMAPS (`romacs-live--keymaps'),
+an alist by path."
+  (let ((ledger (mapcar (lambda (e) (plist-get e :file)) (plist-get romacs-live-ledger :entries)))
+        (pending (length keymaps)) (results nil))
+    (pcase-dolist (`(,path ,file ,vars) keymaps)
+      (funcall romacs-live-keymap-defaults-function (remove file ledger) file vars
+               (lambda (defaults)
+                 (when defaults (push (cons path defaults) results))
+                 (when (zerop (cl-decf pending)) (funcall callback results)))))))
+
+(cl-defun romacs-live--plan-then (survey callback &optional asked defaults (tries 3))
+  "Give CALLBACK the plan of SURVEY for the session as it is then, with
+`:keymap-defaults', its keymaps' library defaults.  Those take a wait, in
+which another turn may load files: the plan is made anew after it, with the
+DEFAULTS of the keymaps ASKED for, or with new ones when it has others,
+TRIES times."
+  (warm-restart-locally
+    (let* ((plan nil)
+           (keymaps (condition-case err
+                        (progn (setq plan (romacs-live--plan-now survey))
+                               (and romacs-live-keymap-defaults-function (not (plist-get plan :refusals)) (romacs-live--keymaps plan)))
+                      ((error quit) (setq plan (list :refusals (list (romacs-live--stopped err)))) nil))))
+      (cond ((or (null keymaps) (equal keymaps asked)) (funcall callback (append plan (list :keymap-defaults defaults))))
+            ((zerop tries) (funcall callback '(:refusals ("Files kept loading while the update waited: restart to finish"))))
+            (t (romacs-live--defaults-then
+                keymaps (lambda (defaults) (romacs-live--plan-then survey callback keymaps defaults (1- tries)))))))))
 
 (defun romacs-live-start (source callback &rest options)
   "Update the session from SOURCE (`romacs-live-survey''s `:source') and
@@ -619,7 +506,10 @@ loaded.  OPTIONS: `:plan-only' (CALLBACK gets the plan's summary, nothing
 loads) and `:unbind-gone' (as `romacs-live-apply')."
   (when romacs-live--running (user-error "A live update is already running"))
   (setq romacs-live--running source)
-  (let ((finish (lambda (report) (setq romacs-live--running nil romacs-live-last-report report)
+  (let ((finish (lambda (report)
+                  (setq report (append report (list :unfinished (romacs-live--unfinished romacs-live-ledger)))
+                        romacs-live--running nil romacs-live-last-report report)
+                  (romacs-live--refresh-mode-line)
                   ;; The tree the ledger came from: where its suites are.
                   (when (and (cl-some (lambda (r) (memq (plist-get r :action) '(load stage revert dependent)))
                                       (plist-get report :rows))
@@ -634,17 +524,15 @@ loads) and `:unbind-gone' (as `romacs-live-apply')."
            (condition-case err
                (if (plist-get survey :error)
                    (funcall finish (list :refusals (list (plist-get survey :error))))
-                 (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
-                        (plan (romacs-live-plan survey (romacs-live--loaded roots))))
-                   (if (or (plist-get plan :refusals) (plist-get options :plan-only))
-                       (funcall finish (romacs-live--plan-report plan))
-                     (romacs-live--defaults-then
-                      plan (lambda (plan)
-                             (warm-restart-locally
-                               (funcall finish (condition-case err
+                 (if (plist-get options :plan-only)
+                     (funcall finish (romacs-live--plan-report (romacs-live--plan-now survey)))
+                   (romacs-live--plan-then
+                    survey (lambda (plan)
+                             (funcall finish (if (plist-get plan :refusals) (romacs-live--plan-report plan)
+                                               (condition-case err
                                                    (append (romacs-live-apply plan (plist-get options :unbind-gone))
                                                            (list :dropped (plist-get plan :dropped)))
-                                                 ((error quit) (list :stopped (romacs-live--stopped err)))))))))))
+                                                 ((error quit) (list :stopped (romacs-live--stopped err))))))))))
              ((error quit) (funcall finish (list :refusals (list (romacs-live--stopped err))))))))
       ((error quit) (setq romacs-live--running nil) (signal (car err) (cdr err))))))
 
@@ -722,15 +610,13 @@ too.  The same supervised restart as
     (pop-to-buffer (current-buffer))))
 
 (defun romacs-live--refresh-mode-line ()
-  "Show the ledger's mark in the mode line while it has entries, its
-store directories marked used."
+  "Show the ledger's mark in the mode line while there is one, its store
+directories marked used."
   (romacs-live--keep-touching)
-  (let ((entries (plist-get romacs-live-ledger :entries)))
+  (let ((ledger romacs-live-ledger))
     (setq romacs-live-mode-line
-          (and entries
-               (romacs-live--mode-line-mark (plist-get romacs-live-ledger :build) entries
-                                            (make-mode-line-mouse-map 'mouse-1 #'romacs-live-ledger))))
-    (when (and entries (not (and (listp global-mode-string) (memq 'romacs-live-mode-line global-mode-string))))
+          (and ledger (romacs-live--mode-line-mark ledger (make-mode-line-mouse-map 'mouse-1 #'romacs-live-ledger))))
+    (when (and ledger (not (and (listp global-mode-string) (memq 'romacs-live-mode-line global-mode-string))))
       ;; A list headed by a string: one headed by a symbol is a conditional.
       (setq global-mode-string (append (cond ((null global-mode-string) (list ""))
                                              ((and (listp global-mode-string) (stringp (car global-mode-string)))

@@ -21,6 +21,7 @@ use rustix::termios::{Winsize, tcgetpgrp, tcsetwinsize};
 
 use self::ring::{Ring, osc_title};
 use super::proc;
+use crate::child_end::ChildEnd;
 
 /// Persistent PTY ids start here, disjoint from a session's `ProcSpawn` ids.
 pub const PERSISTENT_ID_BASE: u64 = 1 << 40;
@@ -52,8 +53,6 @@ pub struct OpenSpec {
     pub rows: u16,
 }
 
-type ExitStatus = (Option<i32>, Option<i32>);
-
 struct Subscriber {
     session: u64,
     tx: Sender<Frame>,
@@ -65,9 +64,9 @@ struct PtyState {
     rows: u16,
     subscriber: Option<Subscriber>,
     /// The child's status once reaped, before the reader delivers it.
-    reaped: Option<ExitStatus>,
+    reaped: Option<ChildEnd>,
     /// The status delivered after the child's last output.
-    exit: Option<ExitStatus>,
+    exit: Option<ChildEnd>,
     title: Option<String>,
 }
 
@@ -125,6 +124,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl PersistentPty {
     fn info(&self, st: &PtyState) -> PtyInfo {
+        let (exit_code, signal) = st.exit.map_or((None, None), ChildEnd::to_wire);
         PtyInfo {
             proc_id: self.proc_id,
             name: self.name.clone(),
@@ -134,8 +134,8 @@ impl PersistentPty {
             rows: st.rows,
             attached: st.subscriber.is_some(),
             running: st.exit.is_none(),
-            exit_code: st.exit.and_then(|e| e.0),
-            signal: st.exit.and_then(|e| e.1),
+            exit_code,
+            signal,
             title: st.title.clone(),
         }
     }
@@ -209,11 +209,11 @@ impl PersistentPty {
     }
 
     /// Record the exit; report whether an attached client was told of it.
-    fn finish(&self, status: ExitStatus) -> bool {
+    fn finish(&self, end: ChildEnd) -> bool {
         let mut st = lock(&self.state);
         self.closed.store(true, Ordering::Relaxed);
-        st.exit = Some(status);
-        let (exit_code, signal) = status;
+        st.exit = Some(end);
+        let (exit_code, signal) = end.to_wire();
         st.forward(Event::ProcExit { proc_id: self.proc_id, exit_code, signal });
         self.exited.notify_all();
         st.subscriber.is_some()
@@ -356,7 +356,7 @@ impl PtyRegistry {
                 let _ = tx.send(Frame::Event(Event::ProcOutput { proc_id, stderr: false, data: replay }));
             }
             st.replace_subscriber(proc_id, Some(Subscriber { session, tx: tx.clone() }));
-            if let Some((exit_code, signal)) = st.exit {
+            if let Some((exit_code, signal)) = st.exit.map(ChildEnd::to_wire) {
                 st.forward(Event::ProcExit { proc_id, exit_code, signal });
             }
             (pty.info(&st), st.exit.is_some())

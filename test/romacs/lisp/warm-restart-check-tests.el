@@ -87,6 +87,22 @@ was told."
 
 (defun warm-restart-check-test--status () (plist-get warm-restart-last-result :status))
 
+(ert-deftest warm-restart-check-what-a-look-at-a-request-leads-to ()
+  ;; (SINCE OBSTACLES READY IDLE) at 100 s, for a delay of 2 and a deadline
+  ;; of 200, to (STEP . SINCE).
+  (pcase-dolist (`(,look . ,next)
+                 '(((nil nil t 50) . (wait . 100))
+                   ((99 nil t 50) . (wait . 99))
+                   ((98 nil t 50) . (run . 98))
+                   ;; Quiet all along: only the build's check holds it back.
+                   ((90 nil nil 50) . (defer . 90))
+                   ((90 ("busy") t 50) . (defer . nil))
+                   ;; A command ran since the last look.
+                   ((90 nil t 1) . (wait . 100))))
+    (pcase-let ((`(,since ,obstacles ,ready ,idle) look))
+      (should (equal (warm-restart--request-next (list :since since :delay 2 :deadline 200) obstacles ready 100 idle) next))
+      (should (eq 'expire (car (warm-restart--request-next (list :since since :delay 2 :deadline 99) obstacles ready 100 idle)))))))
+
 (ert-deftest warm-restart-check-refuses-a-build-that-cannot-start ()
   (warm-restart-check-test--with warm-restart-check-test--broken
     (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))

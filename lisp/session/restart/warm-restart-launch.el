@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-build)
 (require 'warm-restart-image)
 (require 'warm-restart-paths)
@@ -35,7 +36,7 @@ from its environment."
 (defvar romacs--restart-flags nil
   "Repeatable launch options kept by the GUI command-line parser.")
 
-(defun romacs-restart--command ()
+(defun romacs-restart-successor-command ()
   "The successor's program and arguments, and whether it chooses its runtime."
   (let ((given (or romacs-restart-command
                    (and-let* ((env (getenv "ROMACS_RESTART_COMMAND"))) (split-string-and-unquote env)))))
@@ -66,7 +67,7 @@ default is no server's."
 :flags, and its environment: the one :inherited, with :unset removed and
 :set (NAME=VALUE) given.  The supervisor's plan, a session's own successor
 and the check before either all run this."
-  (pcase-let* ((`((,exe . ,flags) . ,own-runtime) (romacs-restart--command)))
+  (pcase-let* ((`((,exe . ,flags) . ,own-runtime) (romacs-restart-successor-command)))
     (list :exe exe :flags (romacs-restart--launch-flags flags)
           :set romacs-restart-environment :unset (and own-runtime romacs-restart-unset-environment)
           :inherited (copy-sequence process-environment))))
@@ -151,7 +152,7 @@ deadline rolls the restart back."
 (defun romacs-restart--directory ()
   "Where restarts' plans, records and kept images go."
   (warm-restart-locally
-    (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))
+    (expand-file-name "romacs/restarts/" (xdg-state-home))))
 
 (defun romacs-restart--plan-files (image)
   "The plan of a supervised restart restoring IMAGE, and the copy of IMAGE

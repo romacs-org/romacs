@@ -73,11 +73,6 @@ that defines nothing by name."
           (cons kind (cons name (romacs-live-forms--qualifiers form)))
         (list kind name)))))
 
-(defvar romacs-live-forms--declared nil
-  "Definers declared by the forms being compared, an alist of MACRO to
-the definer it is read as: a source that declares one is read so before
-the session has loaded the declaration.")
-
 (defun romacs-live-forms-declarations (forms)
   "The definers FORMS declare at top level, an alist of MACRO to DEFINER:
 each \=(put \='MACRO \='romacs-live-definer \='DEFINER)."
@@ -87,43 +82,47 @@ each \=(put \='MACRO \='romacs-live-definer \='DEFINER)."
                      (romacs-live-forms--quoted (nth 1 form)) (romacs-live-forms--quoted (nth 3 form)))
            collect (cons (romacs-live-forms--quoted (nth 1 form)) (romacs-live-forms--quoted (nth 3 form)))))
 
-(defun romacs-live-forms--canonical (form)
-  "FORM with its definer the one its `romacs-live-definer' property names:
-a macro wrapping `cl-defstruct' (say) declares
+(defun romacs-live-forms-canonical (forms &optional definers)
+  "FORMS as `load' runs them, which the functions below read: the bodies
+of top-level `progn', `eval-and-compile' and `eval-when-compile' in their
+place, and each form with the definer that DEFINERS, an alist, gives its
+macro.  A macro wrapping `cl-defstruct' (say) declares
 \=(put \='MACRO \='romacs-live-definer \='cl-defstruct), and its forms are
-read as that definer's.  `romacs-live-forms--declared' comes first."
-  (let ((definer (and (symbolp (car-safe form))
-                      (or (alist-get (car form) romacs-live-forms--declared)
-                          (get (car form) 'romacs-live-definer)))))
-    (if definer (cons definer (cdr form)) form)))
-
-(defun romacs-live-forms-flatten (forms)
-  "FORMS with the bodies of top-level `progn', `eval-and-compile' and
-`eval-when-compile' in their place, as `load' runs them, each read as its
-declared definer's (`romacs-live-forms--canonical')."
+read as that definer's."
   (cl-loop for form in forms
+           for definer = (cdr (assoc (car-safe form) definers))
            if (memq (car-safe form) '(progn eval-and-compile eval-when-compile))
-           append (romacs-live-forms-flatten (cdr form))
-           else collect (romacs-live-forms--canonical form)))
+           append (romacs-live-forms-canonical (cdr form) definers)
+           else collect (if definer (cons definer (cdr form)) form)))
 
 (defun romacs-live-forms-definitions (forms)
-  "FORMS (flattened) as (DEFINITIONS . OTHERS): DEFINITIONS an alist of
+  "FORMS as (DEFINITIONS . OTHERS): DEFINITIONS an alist of
 keys (`romacs-live-forms-key') to their last form, in order; OTHERS the
-forms that define nothing, each keyed (other INDEX . FORM-HASH) by its
-place among them."
-  (let ((definitions nil) (others nil) (index 0))
-    (dolist (form (romacs-live-forms-flatten forms))
-      (if-let* ((key (romacs-live-forms-key form)))
-          (setf (alist-get key definitions nil nil #'equal) form)
-        (push (cons (list 'other (cl-incf index)) form) others)))
+forms that define nothing, in order."
+  (let ((definitions nil) (others nil) (cells (make-hash-table :test #'equal)))
+    (dolist (form forms)
+      (let* ((key (romacs-live-forms-key form)) (cell (and key (gethash key cells))))
+        (cond ((null key) (push form others))
+              (cell (setcdr cell form))
+              (t (push (puthash key (cons key form) cells) definitions)))))
     (cons (nreverse definitions) (nreverse others))))
 
 (defun romacs-live-forms-valued (forms)
   "The variables FORMS give a value: a bare (defvar VAR) gives none."
-  (cl-loop for form in (romacs-live-forms-flatten forms)
-           for (kind name) = (romacs-live-forms-key form)
-           when (or (eq kind 'keymap) (and (memq kind '(variable constant option)) (cddr form)))
-           collect name))
+  (cl-loop for form in forms
+           when (or (eq (car-safe form) 'defvar-keymap) (romacs-live-forms-initial form))
+           collect (cadr form)))
+
+(defun romacs-live-forms--table (alist)
+  "ALIST as a table of its keys, compared with `equal'."
+  (let ((table (make-hash-table :test #'equal :size (length alist))))
+    (pcase-dolist (`(,key . ,value) alist) (puthash key value table))
+    table))
+
+(defun romacs-live-forms--count-missing (forms others)
+  "How many of FORMS are `equal' to none of OTHERS."
+  (let ((known (romacs-live-forms--table (mapcar (lambda (form) (cons form t)) others))))
+    (cl-count-if-not (lambda (form) (gethash form known)) forms)))
 
 (defun romacs-live-forms-diff (old new)
   "How the forms NEW differ from OLD, definition by definition: a plist of
@@ -132,18 +131,18 @@ that define nothing and changed, are new or are gone) and `:unchanged'
 \(the number of definitions alike in both)."
   (pcase-let ((`(,old-defs . ,old-others) (romacs-live-forms-definitions old))
               (`(,new-defs . ,new-others) (romacs-live-forms-definitions new))
-              (added nil) (changed nil) (removed nil) (unchanged 0))
-    (pcase-dolist (`(,key . ,form) new-defs)
-      (let ((before (assoc key old-defs)))
-        (cond ((not before) (push key added))
-              ((equal (cdr before) form) (cl-incf unchanged))
-              (t (push key changed)))))
-    (pcase-dolist (`(,key . ,_) old-defs)
-      (unless (assoc key new-defs) (push key removed)))
-    (list :added (nreverse added) :changed (nreverse changed) :removed (nreverse removed)
-          :others (+ (cl-count-if-not (lambda (form) (member form (mapcar #'cdr old-others))) (mapcar #'cdr new-others))
-                     (cl-count-if-not (lambda (form) (member form (mapcar #'cdr new-others))) (mapcar #'cdr old-others)))
-          :unchanged unchanged)))
+              (added nil) (changed nil) (unchanged 0))
+    (let ((before (romacs-live-forms--table old-defs)) (after (romacs-live-forms--table new-defs)))
+      (pcase-dolist (`(,key . ,form) new-defs)
+        (pcase (gethash key before)
+          ('nil (push key added))
+          ((pred (equal form)) (cl-incf unchanged))
+          (_ (push key changed))))
+      (list :added (nreverse added) :changed (nreverse changed)
+            :removed (cl-loop for (key) in old-defs unless (gethash key after) collect key)
+            :others (+ (romacs-live-forms--count-missing new-others old-others)
+                       (romacs-live-forms--count-missing old-others new-others))
+            :unchanged unchanged))))
 
 (defun romacs-live-forms-macro-change-p (diff)
   "Whether DIFF changes a definition compiled code depends on: a macro,
@@ -158,13 +157,13 @@ became a macro is one)."
 
 (defun romacs-live-forms-requires (forms)
   "The features FORMS require at top level, in order."
-  (delete-dups (cl-loop for form in (romacs-live-forms-flatten forms)
+  (delete-dups (cl-loop for form in forms
                         when (and (eq (car-safe form) 'require) (romacs-live-forms--quoted (nth 1 form)))
                         collect it)))
 
 (defun romacs-live-forms-provides (forms)
   "The features FORMS provide at top level."
-  (cl-loop for form in (romacs-live-forms-flatten forms)
+  (cl-loop for form in forms
            when (and (eq (car-safe form) 'provide) (romacs-live-forms--quoted (nth 1 form)))
            collect it))
 
@@ -218,7 +217,7 @@ gives, as (VALUE-FORM), or nil when it gives none."
   "The variables FORMS set at top level with `setq' or `setq-default'
 that are not in DEFINED, the variables the same forms define."
   (delete-dups
-   (cl-loop for form in (romacs-live-forms-flatten forms)
+   (cl-loop for form in forms
             when (memq (car-safe form) '(setq setq-default))
             append (cl-loop for (var _) on (cdr form) by #'cddr
                             unless (memq var defined) collect var))))

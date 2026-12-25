@@ -9,7 +9,9 @@ use crate::{Result, Value, Vm, coordinates, data::Object, known::Known};
 type PixelBox = (u32, u32, u32, u32);
 
 struct TopFrameLayout {
-    bands: window_geometry::TopFrameBands,
+    /// The mini-window's lines this layout gives it, and the pixels they take.
+    mini_lines: u32,
+    mini_height: u32,
     geometry: Vec<(Value, Rect)>,
 }
 
@@ -310,16 +312,8 @@ impl Vm {
         let native = self.top_geometry(frame)?;
         let Some((frame_width, frame_height)) = self.host_inner(frame, native.width, native.height) else { return Ok(None) };
         if cell.line == 0 || cell.column == 0 || frame_height < 2 * cell.line { return Ok(None); }
-        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome {
-            inner_width: frame_width,
-            inner_height: frame_height,
-            cell,
-            prev_line: self.window_state.line,
-            mini_lines: 1,
-            mini_reserved: native.mini_reserved,
-            hosted_mini: self.minibuffer_host(frame).is_some(),
-            tab_bar_lines: self.tab_bar_lines(frame),
-        });
+        let chrome = self.top_frame_chrome(frame, frame_width, frame_height, cell)?;
+        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome { mini_lines: 1, ..chrome });
         let mut geometry = vec![];
         let root = self.frame(frame)?.root;
         if self.plan_window_geometry(root, bands.root_rect, (bands.growth.0, 0), cell, &mut geometry).is_err() {
@@ -572,29 +566,24 @@ impl Vm {
         })
     }
 
-    fn plan_top_frame_layout(&mut self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
-        let root = self.frame(root_frame)?.root;
-        let mut bands = window_geometry::plan_top_frame_bands(chrome);
+    /// Plan top-level frame `root_frame` under CHROME, changing nothing. A
+    /// mini-window its windows cannot make room for keeps one line
+    /// (window.c `grow_mini_window`, bug#69140).
+    fn plan_top_frame_layout(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
+        let planned = self.plan_top_frame_bands(root_frame, chrome);
+        if planned.is_err() && chrome.mini_lines > 1 && !chrome.hosted_mini {
+            return self.plan_top_frame_bands(root_frame, TopFrameChrome { mini_lines: 1, ..chrome });
+        }
+        planned
+    }
+
+    fn plan_top_frame_bands(&self, root_frame: Value, chrome: TopFrameChrome) -> Result<TopFrameLayout> {
+        let frame = self.frame(root_frame)?;
+        let bands = window_geometry::plan_top_frame_bands(chrome);
         let mut geometry = vec![];
-        let planned = self.plan_window_geometry(root, bands.root_rect, bands.growth, chrome.cell, &mut geometry);
-        if planned.is_err() && bands.mini_height > chrome.cell.line {
-            // A mini-window the root windows cannot make room for keeps one
-            // line (window.c grow_mini_window, bug#69140).
-            self.top_geometry_mut(root_frame)?.mini_lines = 1;
-            let fallback_height = chrome.inner_height - chrome.cell.line - bands.tab_bar_height;
-            geometry.clear();
-            let rect = Rect::new(0, bands.root_rect.y, chrome.inner_width, fallback_height);
-            self.plan_window_geometry(root, rect, (bands.growth.0, 0), chrome.cell, &mut geometry)?;
-            bands.mini_height = chrome.cell.line;
-            bands.mini_rect = (!chrome.hosted_mini).then(|| Rect::new(0, chrome.inner_height - chrome.cell.line, chrome.inner_width, chrome.cell.line));
-        } else {
-            planned?;
-        }
-        if let Some(mini_rect) = bands.mini_rect {
-            let mini = self.frame(root_frame)?.minibuffer;
-            geometry.push((mini, mini_rect));
-        }
-        Ok(TopFrameLayout { bands, geometry })
+        self.plan_window_geometry(frame.root, bands.root_rect, bands.growth, chrome.cell, &mut geometry)?;
+        geometry.extend(bands.mini_rect.map(|rect| (frame.minibuffer, rect)));
+        Ok(TopFrameLayout { mini_lines: chrome.mini_lines, mini_height: bands.mini_height, geometry })
     }
 
     fn apply_top_frame_layout(
@@ -607,7 +596,7 @@ impl Vm {
     ) -> Result<()> {
         {
             let native = self.top_geometry_mut(root_frame)?;
-            native.mini_reserved = layout.bands.mini_height;
+            (native.mini_lines, native.mini_reserved) = (layout.mini_lines, layout.mini_height);
         }
         self.apply_window_geometry(layout.geometry)?;
         {

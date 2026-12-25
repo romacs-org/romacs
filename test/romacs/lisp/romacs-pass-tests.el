@@ -341,6 +341,27 @@ so its caller never sees the secret."
           (should-not (memq copy romacs-pass--copies))
           (should-not (cdr yank-menu)))))))
 
+(ert-deftest romacs-pass-a-newer-copy-keeps-the-clipboard ()
+  "The time of one copy leaves the clipboard to a newer copy of the same
+password, and the exit clears it all."
+  (let* ((romacs-pass-clear-seconds 600) (romacs-pass--copies nil)
+         (kill-emacs-hook nil) (kill-ring nil) (kill-ring-yank-pointer nil) (yank-menu (list "Select Yank"))
+         (clipboard nil)
+         (interprogram-cut-function (lambda (text) (setq clipboard (copy-sequence text))))
+         (interprogram-paste-function nil))
+    (cl-letf (((symbol-function 'gui-get-selection) (lambda (&rest _) clipboard)))
+      (unwind-protect
+          (progn
+            (romacs-pass--copy "hunter2" "first")
+            (romacs-pass--copy "hunter2" "second")
+            (romacs-pass--forget (cadr romacs-pass--copies))
+            (should (equal clipboard "hunter2"))
+            (should (equal kill-ring '("hunter2")))
+            (romacs-pass--forget-all)
+            (should (equal clipboard ""))
+            (should-not kill-ring))
+        (cancel-function-timers #'romacs-pass--forget)))))
+
 (ert-deftest romacs-pass-autotype-refuses-a-focused-romacs ()
   "Typing waits for another window to have the focus: with a Romacs frame
 focused, nothing is typed and the strings are wiped."
