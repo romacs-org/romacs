@@ -734,6 +734,22 @@ the one that took its number has its own.")
     (should (equal (reverse asked) '(2 3 4)))
     (should (equal (reverse names) '("a.png" "a.png" "a.png (2)")))))
 
+(ert-deftest romacs-mail-save-attachment-takes-any-answer-of-the-prompt ()
+  "Its name in another case is the attachment, and no name is none."
+  (let ((msg (romacs-agent-rpc-object
+              "id" 1 "mail" "m1@example.org" "attachments"
+              (vector (romacs-agent-rpc-object "name" "a.png" "part" 2) (romacs-agent-rpc-object "name" "b.png" "part" 3))))
+        (noninteractive nil) (completion-ignore-case nil))
+    (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
+              ((symbol-function 'read-file-name)
+               (lambda (_prompt &optional _dir _default _match initial &rest _) (throw 'saved initial))))
+      (pcase-dolist (`(,typed . ,saved) '(("b.png" . "b.png") ("B.PNG" . "b.png") ("" . none)))
+        (ert-info ((format "%S" typed))
+          (should (equal saved (condition-case nil
+                                   (catch 'saved
+                                     (execute-kbd-macro (vconcat [?\M-x] "romacs-mail-save-attachment\r" typed "\r")))
+                                 (user-error 'none)))))))))
+
 (ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
   (ert-with-temp-directory root
     :suffix "-rmail"
