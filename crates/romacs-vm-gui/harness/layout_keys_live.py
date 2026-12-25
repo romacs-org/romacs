@@ -2,7 +2,7 @@
 """Shortcuts typed on a layout that writes no Latin letters, and the text such
 a layout must keep.
 
-A keyboard with the real layouts us and gr (layout_keyboard.py) types each
+A keyboard with real layouts, us and gr for most (layout_keyboard.py), types each
 case into a private session, on Wayland or on X11. A case sets up a buffer or
 a question, types its keys and compares what Lisp says after. Prints one line
 a case and writes OUTPUT/report.json; exits 1 when one differs.
@@ -27,8 +27,8 @@ QUESTION = '(progn (lk-text "") (setq lk-ask (lambda () {})))'
 
 @dataclasses.dataclass(frozen=True)
 class Case:
-    """KEYS are the keyboard's own, named by their US letter, after `us' or
-    `gr'; `~' waits. PROBE prints as WANT after them."""
+    """KEYS are the keyboard's own, named by their US letter, after the name
+    of one of LAYOUT's; `~' waits. PROBE prints as WANT after them."""
     name: str
     setup: str
     keys: str
@@ -43,6 +43,17 @@ def question(name, form, keys, want):
 
 def text(name, before, keys, want, setup='', probe='(buffer-string)'):
     return Case(name, f'(progn (lk-text {json.dumps(before, ensure_ascii=False)}) {setup})', keys, probe, want)
+
+
+def unsaved(name, asks, answer, want, layout='gr', setup=''):
+    """A question that leaves nothing armed: the answer counted, the buffer's text, no question pending."""
+    return Case(name, f'(progn (lk-unsaved "x") {setup})', f'{layout} {asks} ~ {answer}',
+                "(list (lk-commands 'quit) (buffer-string) romacs-gui-pending)", want)
+
+
+def both(name, setup, keys, probe, greek, latin):
+    """The same keys under Greek and under Latin."""
+    return (Case(name, setup, f'gr {keys}', probe, greek), Case(f'{name}, Latin', setup, f'us {keys}', probe, latin))
 
 
 CASES = (
@@ -82,14 +93,37 @@ CASES = (
          "(list (lk-commands 'dired-next-line 'undefined) (append last-kbd-macro nil))", '((dired-next-line dired-next-line) (110))'),
     text('text with accents', '', 'gr a ; a S-; i S-a SPC q', '"αάϊΑ ;"'),
     text('text in isearch', 'αβγ δα', 'gr C-s a C-s RET', '7', probe='(point)'),
-    text('quoted text', '', 'gr C-q a', '"α"'),
+    text('quoted text', '', 'gr C-q a', '((quoted-insert) "α")', probe="(list (lk-commands 'quoted-insert) (buffer-string))"),
     text('text through an input method', '', 'gr a n', '"αν"', setup='(set-input-method "cyrillic-translit")'),
-    Case('text to a terminal\'s program', '(progn (delete-other-windows) (romacs-term (lk-echo)) (sit-for 1))', 'gr a ; a n RET ~',
+    Case('text to a terminal\'s program', '(lk-terminal)', 'gr a ; a n RET ~',
          '(and (string-search "αάν\\nαάν" (buffer-string)) t)', 't'),
-    Case('Greek alone', '(lk-dired)', 'us n C-x b', "(list (lk-commands 'dired-next-line) (minibuffer-depth))",
+    Case('Greek alone', '(lk-dired)', 'gr n C-x b', "(list (lk-commands 'dired-next-line) (minibuffer-depth))",
          '((dired-next-line) 1)', layout='gr'),
     Case('Dvorak keeps its own keys', '(lk-dired)', "us l q", "(lk-commands 'dired-next-line 'quit-window 'undefined)",
          '(dired-next-line undefined)', layout='us:dvorak'),
+    Case('q the first Greek key', '(lk-dired)', 'gr q', "(lk-commands 'quit-window 'undefined)", '(quit-window)'),
+    Case('AZERTY after Greek', '(lk-dired)', 'gr n fr m', "(lk-commands 'dired-next-line 'dired-mark 'undefined)",
+         '(dired-next-line undefined)', layout='gr,fr'),
+    Case('Dvorak after Greek', '(lk-dired)', 'gr n us q', "(lk-commands 'dired-next-line 'quit-window 'undefined)",
+         '(dired-next-line undefined)', layout='gr,us:dvorak'),
+    unsaved('closing: n', 'F9', 'n', '(nil "x" nil)'),
+    unsaved('closing: y', 'F9', 'y', '((quit) "x" nil)'),
+    unsaved('closing: another key', 'F9', 'a', '(nil "αx" nil)'),
+    unsaved('closing: another key, Latin', 'F9', 'a', '(nil "ax" nil)', 'us'),
+    unsaved('closing in Evil normal state', 'F9', 'y', '((quit) "x" nil)', setup='(evil-local-mode 1) (evil-normal-state)'),
+    unsaved('closing in Evil normal state, Latin', 'F9', 'y', '((quit) "x" nil)', 'us', '(evil-local-mode 1) (evil-normal-state)'),
+    unsaved('quitting: n', 'F10', 'n', '(nil "x" nil)'),
+    unsaved('quitting: y', 'F10', 'y', '((quit) "x" nil)'),
+    *both('a popup over Evil normal state', '(lk-evil "x")', 'F7 ~ S-u', '(buffer-string)', '"x"', '"x"'),
+    *both('a popup over Dired', '(lk-dired)', 'F7 ~ b', "(lk-commands 'undefined 'self-insert-command)", '(undefined)', '(undefined)'),
+    *both('a popup over a terminal', '(progn (lk-terminal) (keymap-popup lk-popup-map))',
+          '~ z ~ a RET ~', """(seq-find (lambda (text) (string-search (concat text "\n" text) (buffer-string))) '("ζα" "za" "zα"))""", '"ζα"', '"za"'),
+    text('a prefix the menu does not finish', 'x', 'gr F8 ~ g z', '"γζx"'),
+    text('a macro of a menu\'s keys', '', 'gr C-x S-9 F8 ~ g z ~ F8 ~ n C-x S-0', '(f8 947 950 f8 110)', probe='(append (seq-take last-kbd-macro 5) nil)'),
+    text('Caps Lock', '', 'gr CAPS C-x b CAPS ~ a', '(1 "α")', probe='(list (minibuffer-depth) (minibuffer-contents-no-properties))'),
+    Case('Caps Lock in Dired', '(lk-dired)', 'gr CAPS m CAPS', "(lk-commands 'dired-mark 'dired-do-chmod 'undefined)", '(dired-do-chmod)'),
+    text('AltGr', '', 'gr AltGr-e', '"€"'),
+    Case('AltGr in Dired', '(lk-dired)', 'gr n AltGr-e', "(lk-commands 'dired-next-line 'dired-find-file 'undefined)", '(dired-next-line undefined)'),
 )
 
 
@@ -116,10 +150,11 @@ class Editor:
         return value
 
 
-def type_keys(keyboard, keys):
+def type_keys(keyboard, layout, keys):
+    groups = [name.partition(':')[0] for name in layout.split(',')]
     for word in keys.split():
-        if word in ('us', 'gr'):
-            keyboard.set_group(('us', 'gr').index(word))
+        if word in groups:
+            keyboard.set_group(groups.index(word))
         elif word == '~':
             time.sleep(.5)
         else:
@@ -131,7 +166,7 @@ def run_case(editor, keyboards, case, seconds):
     setup = editor.evaluate(f'(progn {case.setup} nil)')
     keyboard = keyboards(case.layout)
     keyboard.set_group(0)
-    type_keys(keyboard, case.keys)
+    type_keys(keyboard, case.layout, case.keys)
     try:
         got = editor.probe(case.probe, case.want, seconds) if setup == 'nil' else setup
     except (RuntimeError, AssertionError, TimeoutError) as problem:

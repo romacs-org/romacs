@@ -17,16 +17,17 @@ import time
 
 KEYS = {char: code for row, first in (('qwertyuiop[]', 16), ("asdfghjkl;'`", 30), ('\\zxcvbnm,./', 43), ('1234567890-=', 2))
         for code, char in enumerate(row, first)}
-KEYS |= {'RET': 28, 'ESC': 1, 'SPC': 57, 'TAB': 15, 'DEL': 14} | {f'F{n}': 58 + n for n in range(1, 11)}
+KEYS |= {'RET': 28, 'ESC': 1, 'CAPS': 58, 'SPC': 57, 'TAB': 15, 'DEL': 14} | {f'F{n}': 58 + n for n in range(1, 11)}
 # A modifier's own key and its bit in the keymap.
-MODIFIERS = {'C': (29, 4), 'M': (56, 8), 'S': (42, 1)}
+MODIFIERS = {'C': (29, 4), 'M': (56, 8), 'S': (42, 1), 'AltGr': (100, 128)}
+CAPS_LOCK = 2
 # The client's objects; the compositor wants their numbers used in order.
 REGISTRY, CALLBACK, SEAT, MANAGER, KEYBOARD = 2, 3, 4, 5, 6
 
 
 def compile_keymap(layout):
-    layout, _, variant = layout.partition(':')
-    keymap = subprocess.run(['xkbcli', 'compile-keymap', '--layout', layout, *(['--variant', variant] if variant else [])],
+    names, variants = zip(*(name.partition(':')[::2] for name in layout.split(',')))
+    keymap = subprocess.run(['xkbcli', 'compile-keymap', '--layout', ','.join(names), '--variant', ','.join(variants)],
                             capture_output=True, text=True, check=True).stdout
     return keymap.encode() + b'\0'
 
@@ -34,20 +35,20 @@ def compile_keymap(layout):
 def chord(text):
     """The modifiers' (KEY, BIT) and the key of TEXT, as `C-x'."""
     held = []
-    while len(text) > 2 and text[1] == '-' and text[0] in MODIFIERS:
-        held.append(MODIFIERS[text[0]])
-        text = text[2:]
+    while (modifier := text.partition('-')[0]) in MODIFIERS and len(text) > len(modifier) + 1:
+        held.append(MODIFIERS[modifier])
+        text = text[len(modifier) + 1:]
     return held, KEYS[text]
 
 
 class Keyboard:
-    """A keyboard on the compositor's socket PATH with LAYOUT, as `us,gr' or `us:dvorak'."""
+    """A keyboard on the compositor's socket PATH with LAYOUT, as `us,gr' or `gr,us:dvorak'."""
 
     def __init__(self, path, layout):
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.settimeout(30)
         self.socket.connect(str(path))
-        self.group, self.buffer = 0, b''
+        self.group, self.locked, self.buffer = 0, 0, b''
         self.send(1, 1, struct.pack('=I', REGISTRY))
         names = self.roundtrip()
         for interface, version, new in (('wl_seat', 1, SEAT), ('zwp_virtual_keyboard_manager_v1', 1, MANAGER)):
@@ -94,7 +95,7 @@ class Keyboard:
         self.roundtrip()
 
     def modifiers(self, bits):
-        self.send(KEYBOARD, 2, struct.pack('=IIII', bits, 0, 0, self.group))
+        self.send(KEYBOARD, 2, struct.pack('=IIII', bits, 0, self.locked, self.group))
 
     def key(self, code, down):
         self.send(KEYBOARD, 1, struct.pack('=III', int(time.monotonic() * 1000) & 0xffffffff, code, down))
@@ -112,6 +113,9 @@ class Keyboard:
             bits &= ~bit
             self.key(key, 0)
             self.modifiers(bits)
+        if text == 'CAPS':
+            self.locked ^= CAPS_LOCK
+            self.modifiers(0)
         self.roundtrip()
 
 

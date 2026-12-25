@@ -55,7 +55,7 @@
 (keymap-popup-define lk-popup-map "A popup." :group "Move" "n" ("Next" lk-next))
 (global-set-key [f7] (lambda () (interactive) (keymap-popup lk-popup-map)))
 
-(defvar-keymap lk-menu-map "n" #'lk-next)
+(defvar-keymap lk-menu-map "n" #'lk-next "g a" #'lk-next)
 (defun lk-menu ()
   "Show a menu that takes the keys its map binds."
   (interactive)
@@ -63,6 +63,18 @@
     (with-current-buffer buffer (erase-buffer) (insert "n next") (use-local-map lk-menu-map))
     (romacs-popup-display-buffer buffer nil)))
 (global-set-key [f8] #'lk-menu)
+
+(global-set-key [f9] #'romacs-gui-quit)
+(global-set-key [f10] (lambda () (interactive) (romacs-gui-application-quit)))
+;; The answer is noted; the session lives.
+(advice-add 'romacs-gui-quit-confirmed :override (lambda () (lk-note 'quit)))
+
+(defun lk-unsaved (text)
+  "TEXT in an unsaved buffer that visits a file, the only one."
+  (dolist (buffer (buffer-list)) (when (buffer-file-name buffer) (with-current-buffer buffer (set-buffer-modified-p nil))))
+  (lk-text text)
+  (setq buffer-file-name (make-temp-name (expand-file-name "lk" temporary-file-directory)))
+  (set-buffer-modified-p t))
 
 (defun lk-dired ()
   "A directory of three files, point on the first."
@@ -84,6 +96,15 @@
   (let ((file (make-temp-file "lk" nil nil "#!/bin/sh\nexec cat\n")))
     (set-file-modes file #o700)
     file))
+
+(defun lk-terminal ()
+  "A terminal of its own, alone in the frame, that prints what it is sent."
+  (let ((kill-buffer-query-functions nil))
+    (dolist (buffer (buffer-list))
+      (when (eq (buffer-local-value 'major-mode buffer) 'romacs-term-mode) (kill-buffer buffer))))
+  (delete-other-windows)
+  (romacs-term (lk-echo))
+  (sit-for 1))
 
 (defun lk-object-walk (list)
   "Ask about each of LIST as `map-y-or-n-p' does: those taken."
