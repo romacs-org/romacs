@@ -22,6 +22,8 @@ pub(super) enum Set {
     NotNewline,
     AnyOf(&'static str),
     NoneOf(&'static str),
+    /// All from one character to another.
+    Between(char, char),
     Word,
     NotWord,
     Space,
@@ -83,6 +85,7 @@ impl Tree {
                 Set::NotNewline => ".".to_owned(),
                 Set::AnyOf(chars) => format!("[{chars}]"),
                 Set::NoneOf(chars) => format!("[^{chars}]"),
+                Set::Between(first, last) => format!("[{first}-{last}]"),
                 Set::Word => r"\w".to_owned(),
                 Set::NotWord => r"\W".to_owned(),
                 Set::Space => r"\s-".to_owned(),
@@ -154,7 +157,6 @@ pub(super) struct Plain<'a> {
     pub(super) groups: usize,
     pub(super) loops: usize,
     pub(super) fold: bool,
-    pub(super) posix: bool,
     pub(super) table: &'a Changed,
     pub(super) text: &'a [char],
     /// Where a match must end by; what is past it can still be seen.
@@ -162,11 +164,19 @@ pub(super) struct Plain<'a> {
     pub(super) point: usize,
 }
 
+/// What C is where case does not count. Small letters that share a capital,
+/// as both sigmas do, are the one that is this capital's lower case.
+fn folded(c: char) -> char {
+    // GNU's table has no other case for the Kelvin sign.
+    if c == '\u{212a}' { return c; }
+    let low = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let mut capital = low(c).to_uppercase();
+    if capital.len() == 1 { capital.next().map_or(c, low) } else { low(c) }
+}
+
 impl Plain<'_> {
     fn same(&self, a: char, b: char) -> bool {
-        // GNU's table has no other case for the Kelvin sign.
-        let folds = self.fold && ![a, b].contains(&'\u{212a}');
-        a == b || folds && a.to_lowercase().eq(b.to_lowercase())
+        a == b || self.fold && folded(a) == folded(b)
     }
 
     fn syntax(&self, c: char) -> SyntaxClass {
@@ -191,8 +201,7 @@ impl Plain<'_> {
     fn in_class(&self, class: SyntaxClass, c: char) -> bool {
         let holds = |c: char| self.syntax(c) == class || class == SyntaxClass::Word && c.is_ascii_alphanumeric();
         if c.is_ascii() { return (0..0x80u8).map(char::from).any(|other| self.same(other, c) && holds(other)); }
-        let folds = self.fold && c != '\u{212a}';
-        holds(if folds { c.to_lowercase().next().unwrap_or(c) } else { c })
+        holds(if self.fold { folded(c) } else { c })
     }
 
     fn has(&self, set: Set, c: char) -> bool {
@@ -201,6 +210,7 @@ impl Plain<'_> {
             Set::NotNewline => c != '\n',
             Set::AnyOf(chars) => among(chars),
             Set::NoneOf(chars) => !among(chars),
+            Set::Between(first, last) => (first..=last).any(|of| self.same(of, c)),
             Set::Word => self.is_word(c),
             Set::NotWord => !self.is_word(c),
             Set::Space => self.syntax(c) == SyntaxClass::Whitespace,
@@ -298,13 +308,13 @@ impl Plain<'_> {
     pub(super) fn match_at(&self, at: usize) -> Result<Option<(usize, MatchRegisters)>, ()> {
         let path = Path { groups: vec![None; self.groups + 1], began: vec![None; self.loops] };
         let left = Cell::new(STEPS);
-        let mut best: Option<(usize, Path)> = None;
+        let mut found: Option<(usize, Path)> = None;
         self.tries(self.tree, &path, at, &left, &mut |path, end| {
-            if best.as_ref().is_none_or(|(longest, _)| end > *longest) { best = Some((end, path.clone())); }
-            !self.posix
+            found = Some((end, path.clone()));
+            true
         });
         if left.get() == 0 { return Err(()); }
-        Ok(best.map(|(end, path)| (self.byte(end), self.registers((at, end), &path))))
+        Ok(found.map(|(end, path)| (self.byte(end), self.registers((at, end), &path))))
     }
 
     /// The first match from one of STARTS.

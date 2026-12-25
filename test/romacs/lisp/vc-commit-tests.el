@@ -127,7 +127,7 @@
            (buf (save-window-excursion (vc-commit-show root 'Git second "debacle"))))
       (unwind-protect
           (with-current-buffer buf
-            (vc-commit-tests--wait (lambda () (and vc-commit--info (null vc-commit--stop))))
+            (vc-commit-tests--wait (lambda () (and vc-commit--info (null vc-commit--reading))))
             (should (derived-mode-p 'vc-commit-mode))
             (should (string-search "fix bug" (buffer-string)))
             (should (string-search "Detailed reason." (buffer-string)))

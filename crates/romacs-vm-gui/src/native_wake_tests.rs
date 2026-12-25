@@ -49,3 +49,20 @@ fn a_nil_dispatch_still_ran() {
     let native = super::service_native(&mut vm).unwrap();
     assert!(native.ran && !native.shown, "ran, and asked for no frame itself");
 }
+
+/// A callback may leave for the top level, as the debugger's `q` does:
+/// the loop's outer level runs, and a frame is due.
+#[test]
+fn a_dispatch_is_left_for_the_top_level() {
+    let mut vm = romacs_vm::Vm::new();
+    let (completed, done) = channel();
+    let completed = std::sync::Mutex::new(completed);
+    vm.set_background_wake(std::sync::Arc::new(move || { let _ = completed.lock().unwrap().send(()); }));
+    vm.eval_source("(setq left nil top-level '(setq left t))
+                        (defun romacs-process-dispatch-ready () (romacs--process-ready) (top-level))
+                        (romacs--process-start '(\"true\") \"\" \"/\" 5)").unwrap();
+    done.recv_timeout(Duration::from_secs(30)).unwrap();
+    let native = super::service_native(&mut vm).unwrap();
+    assert!(native.ran && native.shown);
+    assert_eq!(vm.eval_source("left").unwrap().display().unwrap(), "t");
+}

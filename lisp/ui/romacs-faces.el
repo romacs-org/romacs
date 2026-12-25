@@ -66,7 +66,7 @@ one's bottom edge: its foreground.")
   "The landing's tutorial hint, the one a newcomer should see first: bold,
 in the theme's accent.")
 
-(defface romacs-complete-current '((t :extend t))
+(defface romacs-complete-current '((t :inherit romacs-layer-selection :extend t))
   "Face used to highlight the currently selected candidate.")
 
 (defface romacs-complete-match '((t :inherit romacs-layer-glow))

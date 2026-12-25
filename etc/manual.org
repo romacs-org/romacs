@@ -89,6 +89,25 @@ is stored under ~romacs-mail-root~.
 Audio and video files need a build with the media helper, and libmpv
 installed.
 
+* Library
+
+The Library finds what there is to read, watch and hear, and opens it where
+you left it. Name your folders in your init file.
+
+#+begin_src emacs-lisp
+(setq library-sources
+      '(("Books" :type book :folder "~/Books")
+        ("Films" :type film :folder "~/Films" :depth 1)))
+#+end_src
+
+~library-refresh~ looks at them. =:depth 1= makes each folder in Films one
+item.
+
+Search with words from a title or an author. Narrow with =type:book=,
+=tag:anatomy=, =year:2010..2015=, =is:reading= or =in:films=, and put =-= before
+one to leave out what it finds. Tags come from the names of folders, and
+those you add yourself stay with an item when its file moves.
+
 * Study
 
 ~gnosis~ keeps notes and flashcards. Run ~gnosis-backup-data~ before you

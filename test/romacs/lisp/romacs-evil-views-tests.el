@@ -34,7 +34,6 @@
 (require 'romacs-services-ui)
 (require 'gnosis)
 (require 'gnosis-study)
-(require 'gnosis-library-ui)
 (require 'help-mode)
 (require 'apropos)
 (require 'info)
@@ -404,7 +403,7 @@
     (dolist (mode '(romacs-agent-log-mode romacs-agent-history-mode
                     romacs-agent-composer-mode romacs-agent-ask-mode
                     romacs-input-mode romacs-term-mode
-                    gnosis-mode gnosis-study-mode gnosis-library-ui-mode
+                    gnosis-mode gnosis-study-mode
                     diff-mode text-mode fundamental-mode))
       (with-temp-buffer
         (funcall mode)

@@ -1,0 +1,130 @@
+;;; romacs-agent-library-tests.el --- Library MCP workflows -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'library)
+(require 'romacs-agent-tools)
+(require 'romacs-agent-rows)
+
+(defun romacs-agent-library-tests--request (&rest pairs)
+  "Invoke the registered tool with argument PAIRS, including schema validation."
+  (let* ((tool (alist-get "library" romacs-mcp-tools nil nil #'equal))
+         (args (apply #'romacs-mcp--object pairs)))
+    (should tool)
+    (romacs-mcp--arguments (plist-get tool :schema) args)
+    (funcall (plist-get tool :handler) args)))
+
+(defun romacs-agent-library-tests--answer (&rest pairs)
+  "Read the MCP result of PAIRS as a client does."
+  (let ((value (apply #'romacs-agent-library-tests--request pairs)))
+    (when (eq (car-safe value) 'romacs-mcp--deferred)
+      (let (done)
+        (unwind-protect
+            (progn
+              (dotimes (_ 100) (unless done (setq done (funcall (cadr value)))))
+              (should done))
+          (when (nth 3 value) (funcall (nth 3 value))))
+        (setq value (car done))))
+    (json-parse-string (gethash "text" (aref (gethash "content" (romacs-mcp--result value nil t)) 0)))))
+
+(defmacro romacs-agent-library-tests--catalog (&rest body)
+  "Run BODY with a private catalog."
+  (declare (indent 0))
+  `(let* ((dir (make-temp-file "agent-library" t))
+          (library-database (expand-file-name "library.sqlite" dir))
+          (library--connection nil))
+     (unwind-protect (progn ,@body)
+       (when library--connection (sqlite-close (cdr library--connection)))
+       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-library-catalog ()
+  "Add and retag a book, then retrieve the hit from a partly unknown query."
+  (romacs-agent-library-tests--catalog
+    (let* ((book (romacs-agent-library-tests--answer
+                  "action" "add" "path" "https://example.invalid/book" "title" "Title"
+                  "type" "book" "tags" ["old"] "author" "Smith" "year" 2014))
+           (id (gethash "id" book))
+           (after (romacs-agent-library-tests--answer
+                   "action" "tag" "id" id "add" ["focus"] "remove" ["old"]))
+           (page (romacs-agent-library-tests--answer
+                  "action" "search" "query" "smith type:book year:2010..2015 tag:focus tag:unknown"))
+           (hit (aref (gethash "items" page) 0))
+           (read (romacs-agent-library-tests--answer "action" "get" "path" (gethash "path" hit))))
+      (should (equal ["focus"] (gethash "tags" after)))
+      (should (equal ["tag:unknown"] (gethash "unknown" page)))
+      (should (equal id (gethash "id" hit)))
+      (should (equal id (gethash "id" read)))
+      (should (equal ["focus"] (gethash "tags" read))))))
+
+(ert-deftest romacs-agent-library-search-resumes-after-sparse-slice ()
+  "No early EOF on an empty slice, and no skipped hit on the next page."
+  (romacs-agent-library-tests--catalog
+    (library-add "first" "Absent")
+    (let* ((id (library-add "a" "Found" :type 'book :place '((page . 7))))
+           (_ (library-add "b" "Found" :type 'book))
+           (library--stretch 1) (library--budget 0)
+           (page (romacs-agent-library-tests--answer "action" "search" "query" "found" "limit" 1))
+           (item (aref (gethash "items" page) 0))
+           (next (romacs-agent-library-tests--answer
+                  "action" "search" "query" "found" "cursor" (gethash "next" page))))
+      (should (equal "a" (gethash "path" item)))
+      (should (equal id (gethash "id" item)))
+      (should (equal "p. 7" (gethash "place" item)))
+      (should (string-search (concat "[[library:" id) (gethash "link" item)))
+      (should (equal "b" (gethash "path" (aref (gethash "items" next) 0))))
+      (should-not (gethash "next" next)))))
+
+(ert-deftest romacs-agent-library-wire-cut ()
+  "Resume after the last delivered item when the whole query fit one page."
+  (romacs-agent-library-tests--catalog
+    (dotimes (i 20) (library-add (format "item%02d" i) "Twin" :type 'paper))
+    (let* ((romacs-mcp--output-limit 10500)
+           (one (romacs-agent-library-tests--answer "action" "search" "limit" 20))
+           (n (gethash "count" one)))
+      (should (< 0 n 20))
+      (should (gethash "next" one))
+      (let ((two (romacs-agent-library-tests--answer "action" "search" "cursor" (gethash "next" one))))
+        (should (equal (format "item%02d" n) (gethash "path" (aref (gethash "items" two) 0))))))))
+
+(ert-deftest romacs-agent-library-cancel-owned-probe ()
+  "A dropped MCP request cannot leave a late open or cancel another caller's."
+  (romacs-agent-library-tests--catalog
+    (let ((id (library-add "a" "Book")) pending cancelled)
+      (cl-letf (((symbol-function 'library-open)
+                 (lambda (_id _fields then) (setq pending then)))
+                ((symbol-function 'library-open-cancel)
+                 (lambda (then) (setq cancelled then))))
+        (let ((request (romacs-agent-library-tests--request "action" "open" "id" id)))
+          (should pending)
+          (should-not (funcall (cadr request)))
+          (funcall (nth 3 request))
+          (should (eq pending cancelled)))
+        (let ((request (romacs-agent-library-tests--request "action" "open" "id" id)))
+          (funcall pending nil "Probe failed")
+          (should (string-search "Probe failed"
+                                 (error-message-string (should-error (funcall (cadr request)) :type 'user-error)))))))))
+
+(ert-deftest romacs-agent-library-rows-hide-cursor ()
+  "Chat shows the search terms and result titles without the resume key."
+  (let* ((input (romacs-mcp--object "action" "search" "query" "type:book"
+                                   "cursor" ["file" "key" "file"]))
+         (output (json-serialize (romacs-mcp--object
+                                  "items" (vector (romacs-mcp--object "title" "Anatomy"))
+                                  "next" ["file" "key" "file"])))
+         (texts (romacs-agent-rows-texts "mcp__romacs__library" input output))
+         (body (romacs-agent-rows-details "library" input output)))
+    (should (string-search "type:book" (plist-get texts :row)))
+    (should (string-search "1" (plist-get texts :ended)))
+    (should (string-search "Anatomy" body))
+    (puthash "query" "" input)
+    (should-not (string-search "·  ·" (romacs-agent-library--row input output)))
+    (should-not (string-search "file" (concat (plist-get texts :row)
+                                             (plist-get texts :ended) body)))))
+
+(provide 'romacs-agent-library-tests)
+;;; romacs-agent-library-tests.el ends here

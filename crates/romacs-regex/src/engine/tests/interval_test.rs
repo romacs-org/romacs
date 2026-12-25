@@ -12,7 +12,7 @@ const INVALID: &str = "Invalid content of \\{\\}";
 const TRAILING: &str = "Trailing backslash";
 
 fn compile_error(pattern: &str) -> String {
-    match regex_compile(pattern, false, false) {
+    match regex_compile(pattern, false) {
         Ok(_) => panic!("{pattern:?} should not compile"),
         Err(err) => err.message,
     }
@@ -20,7 +20,7 @@ fn compile_error(pattern: &str) -> String {
 
 /// Length of the match of PATTERN at the start of TEXT, if any.
 fn match_len(pattern: &str, text: &str) -> Option<usize> {
-    let compiled = regex_compile(pattern, false, false)
+    let compiled = regex_compile(pattern, false)
         .unwrap_or_else(|err| panic!("{pattern:?} should compile: {err:?}"));
     re_match(&compiled, text.as_bytes(), 0, text.len(), &Standard, 0).map(|(end, _)| end)
 }
@@ -82,7 +82,7 @@ fn ascending_and_equal_bounds_compile() {
 
 #[test]
 fn bound_over_re_dup_max_is_invalid() {
-    assert!(regex_compile("a\\{65535\\}", false, false).is_ok());
+    assert!(regex_compile("a\\{65535\\}", false).is_ok());
     assert_eq!(compile_error("a\\{65536\\}"), INVALID);
     assert_eq!(compile_error("a\\{1,65536\\}"), INVALID);
     // GNU rejects the count as soon as it overflows, before the pattern ends.
@@ -126,7 +126,7 @@ fn interval_after_a_postfix_takes_the_whole_operand() {
 /// was. Its groups still count.
 #[test]
 fn a_removed_operand_leaves_nothing_behind() {
-    let program = |source: &str| regex_compile(source, false, false).expect("compiles").program;
+    let program = |source: &str| regex_compile(source, false).expect("compiles").program;
     for atom in [
         r"\(?:\)\{2\}", r"\(?:a?\)*", r"\(?:\(?:a?\)*[bc]\)\{2,3\}", "[ab]", "a*", r"\sw+", r"\(?:[ab]\|c\)", r"\(?:a\|b\|\w\)\{3\}",
     ] {
@@ -143,13 +143,13 @@ fn a_removed_operand_leaves_nothing_behind() {
 fn removed_operands_cost_a_search_nothing() {
     let removed = r"\(?:\)\{2\}\{0\}".repeat(1 << 16);
     let text = "x".repeat(4096);
-    for (rest, posix) in [("x", true), (r"\(x\).z", false), (r"\(x\).z", true)] {
+    for rest in ["x", r"\(x\).z"] {
         let [long, short] = [format!("{removed}{rest}"), rest.to_owned()].map(|source| {
-            let pattern = regex_compile(&source, posix, false).expect("compiles");
+            let pattern = regex_compile(&source, false).expect("compiles");
             let (found, done) = lab(|_| (), || find(&pattern, text.as_bytes(), 0, 4096, &Standard, 0, false));
             (found, done.work, done.peak)
         });
-        assert_eq!(long, short, "{rest} posix={posix}");
+        assert_eq!(long, short, "{rest}");
     }
 }
 
@@ -157,7 +157,7 @@ fn removed_operands_cost_a_search_nothing() {
 #[test]
 fn clearing_many_slots_is_work() {
     let text = "x".repeat(4096);
-    let pattern = regex_compile(&format!(r"\(x\).z{}", r"\(y\)".repeat(250)), false, false).expect("compiles");
+    let pattern = regex_compile(&format!(r"\(x\).z{}", r"\(y\)".repeat(250)), false).expect("compiles");
     let slots = pattern.program.slots as u64;
     let ((), done) = lab(|lab| lab.allowance = Some(u64::MAX), || {
         find(&pattern, text.as_bytes(), 0, 4096, &Standard, 0, false).expect("no match");

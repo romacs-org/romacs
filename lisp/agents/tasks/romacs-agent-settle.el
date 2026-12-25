@@ -15,7 +15,7 @@
 (require 'romacs-agent-status)
 (require 'subr-x)
 
-(declare-function romacs-agent-tools--wanted-p "romacs-agent-summary" (session seq &optional summary))
+(declare-function romacs-agent-tools--any-wanted-p "romacs-agent-summary" (session &optional summary))
 (declare-function romacs-agent-tools--moving-p "romacs-agent-reap" (session))
 (declare-function romacs-agent-settle "romacs-agent-queue" (session &optional undo))
 (declare-function romacs-agent-log-settle-recorded "romacs-agent-log" (id &optional undo))
@@ -44,7 +44,7 @@
 (defun romacs-agent-settle--undelivered-p (session)
   "Whether SESSION still owes its parent a result."
   (or (romacs-agent--partial-ends-p session)
-      (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))))
+      (romacs-agent-tools--any-wanted-p session)))
 
 (defun romacs-agent-settle--work-p (session)
   "Whether SESSION still has queued work, asks, timers or active children."

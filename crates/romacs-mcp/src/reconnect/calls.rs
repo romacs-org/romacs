@@ -51,12 +51,12 @@ pub(super) struct Call {
 }
 
 impl Call {
-    /// The harness's call ID, of METHOD, its LINE and MESSAGE.
-    pub fn new(id: Id, method: String, line: &str, message: Option<&Json>) -> Self {
+    /// The harness's call ID, of METHOD, its LINE and MESSAGE, made NOW.
+    pub fn new(id: Id, method: String, line: &str, message: Option<&Json>, now: Instant) -> Self {
         // A string, as written: the editor refuses any other.
         let version = message.and_then(|m| m.pointer("/params/protocolVersion")).filter(|v| v.is_string()).cloned();
         let legacy = message.is_some_and(super::handshake::legacy);
-        Call { admission: 0, wire: id.clone(), id, method, sent: Instant::now(), cancel: None, place: Place::Queued,
+        Call { admission: 0, wire: id.clone(), id, method, sent: now, cancel: None, place: Place::Queued,
                token: 0, version, text: line.to_owned(), legacy, answered: false }
     }
 
@@ -153,15 +153,15 @@ impl Relay {
     /// Send the held calls to the server now listening, in the order they
     /// came, and ask it about the lost ones (`outcome`); what its queue has
     /// no room for waits for the next tick.
-    pub(super) fn send_held(state: &mut State) {
+    pub(super) fn send_held(state: &mut State, now: Instant) {
         if state.upstream.is_none() { return; }
-        let room = state.calls.room(Instant::now());
+        let room = state.calls.room(now);
         if room == 0 { return; }
         let waiting = state.calls.select(|call| matches!(call.place, Place::Held | Place::Lost { asked: None, .. }));
         for wire in waiting.into_iter().take(room) {
             let Some(call) = state.calls.get(&wire) else { continue };
             if call.lost() {
-                if !Self::ask(state, &wire) { return; }
+                if !Self::ask(state, &wire, now) { return; }
                 continue;
             }
             let (text, token) = (call.text.clone(), call.token);
@@ -179,7 +179,7 @@ mod tests {
 
     fn call(admission: u64, token: &str) -> Call {
         let line = format!(r#"{{"jsonrpc":"2.0","id":{token},"method":"tools/call"}}"#);
-        let mut call = Call::new(id(token), "tools/call".to_owned(), &line, None);
+        let mut call = Call::new(id(token), "tools/call".to_owned(), &line, None, Instant::now());
         call.admission = admission;
         call
     }
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn a_rewired_line_keeps_its_numbers_as_written() {
         let line = r#"{"jsonrpc":"2.0","id":18446744073709551617,"method":"tools/call","params":{"n":18446744073709551617}}"#;
-        let mut call = Call::new(id("18446744073709551617"), "tools/call".to_owned(), line, None);
+        let mut call = Call::new(id("18446744073709551617"), "tools/call".to_owned(), line, None, Instant::now());
         call.rewire(Id::name("romacs-relay-u-1"), 1000);
         assert!(call.text.contains(r#""n":18446744073709551617"#) && call.text.contains(r#""id":"romacs-relay-u-1""#));
         assert_eq!(call.id, id("18446744073709551617"));

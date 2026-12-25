@@ -82,10 +82,10 @@ fn adapter(p: Primitive) -> Adapter {
 ///   (`Vm::site_leaf_function`), as the matcher cannot record a frame.
 fn flags(p: Primitive) -> u8 {
     use Primitive::{Aref, Assq, BufferSubstring, Get, Gethash, HashTableCount, LookingAt, MatchString,
-        PosixLookingAt, PosixStringMatch, Puthash, Remhash, StringMatch, SymbolValue};
+        Puthash, Remhash, StringMatch, SymbolValue};
     match p {
         Gethash | Puthash | Remhash | HashTableCount | SymbolValue | Aref | Assq | Get
-        | BufferSubstring | MatchString | LookingAt | StringMatch | PosixLookingAt | PosixStringMatch => NO_ACTIVATION,
+        | BufferSubstring | MatchString | LookingAt | StringMatch => NO_ACTIVATION,
         _ => 0,
     }
 }

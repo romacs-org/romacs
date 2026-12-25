@@ -82,16 +82,18 @@ character at least)."
 parenthesis before it allowed)."
   (string-match-p "\\`[\"'`(]?\\(?:/\\|~[^/[:space:]]*/\\)" word))
 
-(defun romacs-layer--toast-rows (line columns)
+(defun romacs-layer--toast-rows (line columns &optional most)
   "LINE's rows as a window COLUMNS wide wraps it at words: a list of
-strings.  A file name too wide for a row is shortened to fit
-\(`romacs-layer--toast-shorten'); another word too wide is broken across
-rows, as the window breaks it."
-  (let ((words (split-string line " ")) rows (row nil) (used 0))
+strings, only the first MOST if given.  A file name too wide for a row is
+shortened to fit (`romacs-layer--toast-shorten'); another word too wide
+is broken across rows, as the window breaks it."
+  (let ((words (split-string line " ")) (most (or most most-positive-fixnum)) rows (row nil) (used 0))
     ;; A line one file name's directories make too wide for a row: cut
     ;; them there, so the line keeps one row with its basename whole.
     (let ((total -1) (widest -1) path)
       (cl-loop for tail on words
+               ;; The other words alone are too wide: no cut gives one row.
+               until (> (- total widest) columns)
                for width = (romacs-layer--toast-width (car tail))
                do (setq total (+ total 1 width))
                when (and (> width widest) (romacs-layer--toast-path-word-p (car tail)))
@@ -104,21 +106,29 @@ rows, as the window breaks it."
           (when (>= room (+ (length lead) (romacs-layer--toast-width (concat (truncate-string-ellipsis) "/")) (romacs-layer--toast-width base)))
             (setcar path (concat lead (romacs-layer--toast-shorten (substring word (length lead)) (- room (length lead)))))))))
     (dolist (word words)
-      (let* ((word (if (and (> (romacs-layer--toast-width word) columns) (romacs-layer--toast-path-word-p word))
-                       (let ((lead (if (string-match "\\`[\"'`(]" word) (match-string 0 word) "")))
-                         (concat lead (romacs-layer--toast-shorten (substring word (length lead)) (- columns (length lead)))))
-                     word))
-             (width (romacs-layer--toast-width word)))
-        (cond
-         ((and row (<= (+ used 1 width) columns))
-          (setq row (concat row " " word) used (+ used 1 width)))
-         (t (when row (push row rows))
-            (while (> (romacs-layer--toast-width word) columns)
-              (let ((piece (truncate-string-to-width word columns)))
-                (push piece rows)
-                (setq word (substring word (length piece)))))
-            (setq row word used (romacs-layer--toast-width word))))))
-    (nreverse (if row (cons row rows) rows))))
+      (when (length< rows most)
+        (let* ((word (if (and (> (romacs-layer--toast-width word) columns) (romacs-layer--toast-path-word-p word))
+                         (let ((lead (if (string-match "\\`[\"'`(]" word) (match-string 0 word) "")))
+                           (concat lead (romacs-layer--toast-shorten (substring word (length lead)) (- columns (length lead)))))
+                       word))
+               (width (romacs-layer--toast-width word)))
+          (cond
+           ((and row (<= (+ used 1 width) columns))
+            (setq row (concat row " " word) used (+ used 1 width)))
+           (t (when row (push row rows))
+              (while (and (length< rows most) (> (romacs-layer--toast-width word) columns))
+                (let ((piece (truncate-string-to-width word columns)))
+                  (push piece rows)
+                  (setq word (substring word (length piece)))))
+              (setq row word used (romacs-layer--toast-width word)))))))
+    (take most (nreverse (if row (cons row rows) rows)))))
+
+(defun romacs-layer--toast-line (line columns most)
+  "LINE's rows, those after the first under its `wrap-prefix'; the first
+MOST of a line without one."
+  (if (and (length> line 0) (get-text-property 0 'wrap-prefix line))
+      (romacs-truncate-hang line columns #'romacs-layer--toast-rows)
+    (romacs-layer--toast-rows line columns most)))
 
 (defun romacs-layer--toast-text (text columns)
   "TEXT as a toast COLUMNS wide shows it: its file names abbreviated
@@ -133,9 +143,10 @@ fits unchanged; else the rows, one per line."
                                          (replace-match (if (file-name-absolute-p name) (abbreviate-file-name name) name)
                                                         t t match 1)))
                        text t t))
-         (lines (mapcar #'romacs-layer--untab (split-string abbreviated "\n")))
-         (rows (mapcan (lambda (line) (romacs-truncate-hang line columns #'romacs-layer--toast-rows)) lines))
-         (budget (max 1 romacs-layer-toast-lines)))
+         (budget (max 1 romacs-layer-toast-lines))
+         ;; A row past the budget says that more follows, and a line has one at least.
+         (lines (mapcar #'romacs-layer--untab (take (1+ budget) (split-string abbreviated "\n"))))
+         (rows (mapcan (lambda (line) (romacs-layer--toast-line line columns (1+ budget))) lines)))
     (cond
      ((and (equal abbreviated text) (<= (length rows) budget)
            (seq-every-p (lambda (line) (<= (romacs-layer--toast-width line) columns)) lines))

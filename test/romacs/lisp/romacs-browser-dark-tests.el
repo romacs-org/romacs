@@ -97,7 +97,7 @@ print(f'{total / max(count, 1):.2f}')")
           (romacs-browser-helper-program helper)
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
           (romacs-browser-adblock-lists nil)
-          (romacs-browser-adblock--synced nil)
+          (romacs-browser-adblock--sent nil)
           (romacs-browser-dark-mode 'theme))
      (romacs-test-cef-required)
      (romacs-browser-shutdown)
@@ -165,42 +165,44 @@ return: a page's next state repeats a failed push, and no other."
           (should (= (state) 2))
           (should (= (state) 0)))))))
 
-(ert-deftest romacs-browser-dark-waits-on-no-page-while-events-are-delivered ()
-  "A batch of events reaches every page before dark mode calls one, even
-when a hook parks amid them, and its events of one page make one push,
-forced if any forces it."
+(ert-deftest romacs-browser-waits-on-no-page-while-events-are-delivered ()
+  "A batch of events reaches every page before the ad blocker's badge or
+dark mode calls one, even when a hook parks amid them, and its events of
+one page make one call of each, dark mode's forced if any forces it."
   (let ((buffer (generate-new-buffer "*web*")) (romacs-browser--buffers (make-hash-table))
         (romacs-browser-event-handlers `((prompt . ,(lambda (&rest _) (sleep-for 0.02)))))
         (events '((1 load-finished) (2 prompt) (1 load-finished) (1 state) (2 prompt)))
-        (romacs-browser-dark--due nil) (seen nil))
+        (romacs-browser--due nil) (seen nil))
     (unwind-protect
         (with-current-buffer buffer
           (puthash 1 buffer romacs-browser--buffers)
           (setq romacs-browser-page 1
                 romacs-browser-dark--applied (cons 1 (romacs-browser-dark--effective-p)))
           (add-hook 'romacs-browser-page-functions #'romacs-browser-dark--on-event nil t)
+          (add-hook 'romacs-browser-page-functions #'romacs-browser-adblock--on-event nil t)
           (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () events))
                     ((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
                     ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
                     ((symbol-function 'romacs-browser-call)
-                     (lambda (&rest _) (push romacs-browser--dispatching seen) nil)))
+                     (lambda (_page method &rest _) (push (cons method romacs-browser--dispatching) seen) nil)))
             (should (romacs--browser-dispatch))
             (sleep-for 0.02)
-            (should (equal seen '(nil nil)))
+            (should (equal (sort (copy-sequence seen))
+                           '(("Emulation.setAutoDarkModeOverride") ("Emulation.setEmulatedMedia") ("Romacs.adblock.status"))))
             (let ((romacs-browser--dispatching t))
               (romacs-browser-dark--on-event 1 'load-finished nil))
             (kill-buffer buffer)
             (setq events '((2 state)))
             (romacs--browser-dispatch)
-            (should (equal seen '(nil nil)))
-            (should-not romacs-browser-dark--due)))
+            (should (length= seen 3))
+            (should-not romacs-browser--due)))
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
 (ert-deftest romacs-browser-dark-reaches-a-loaded-page-when-shown ()
   "Showing an agent's page that already loaded sends it dark mode, though
 no event of its comes."
   (let ((buffer (generate-new-buffer "*agent page*")) (romacs-browser--buffers (make-hash-table))
-        (romacs-browser-dark-mode t) (romacs-browser-dark--due nil) (sent nil))
+        (romacs-browser-dark-mode t) (romacs-browser--due nil) (sent nil))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-display-buffer-beside) (lambda (&rest _) (selected-window)))
                   ((symbol-function 'romacs-browser-view-attach) (lambda (page) (setq romacs-browser-page page)))
@@ -211,7 +213,7 @@ no event of its comes."
           (with-current-buffer buffer (setq romacs-browser-page 1))
           (romacs-browser-show-page-in-buffer buffer)
           (should (member "Emulation.setAutoDarkModeOverride" sent))
-          (should-not romacs-browser-dark--due))
+          (should-not romacs-browser--due))
       (with-current-buffer buffer (setq romacs-browser-page nil))
       (kill-buffer buffer))))
 
@@ -228,21 +230,40 @@ so a hook function that dispatches again ends."
         (should-not (romacs--browser-dispatch))
         (should (= runs 1))))))
 
-(ert-deftest romacs-browser-dark-leaves-the-rest-to-a-newer-batch ()
+(ert-deftest romacs-browser-quit-amid-a-batch-loses-no-other-event ()
+  "C-g while one event is delivered, or while one page is waited on, gives
+up that alone: the other pages' events and calls follow, no new one needed."
+  (let ((events '((3 prompt) (1 load-finished) (2 load-finished))) (romacs-browser--buffers (make-hash-table))
+        (romacs-browser-event-handlers `((prompt . ,(lambda (&rest _) (signal 'quit nil)))))
+        (romacs-browser-page-functions (list #'romacs-browser-adblock--on-event))
+        (romacs-browser--due nil) (asked nil) (buffers nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () (prog1 events (setq events nil))))
+                  ((symbol-function 'romacs-browser-call)
+                   (lambda (page &rest _) (push page asked) (when (eql page 1) (signal 'quit nil)))))
+          (dolist (page '(1 2))
+            (push (generate-new-buffer "*web*") buffers)
+            (puthash page (car buffers) romacs-browser--buffers)
+            (with-current-buffer (car buffers) (setq romacs-browser-page page)))
+          (should (eq 'quit (condition-case nil (romacs--browser-dispatch) (quit 'quit))))
+          (dotimes (_ 3) (condition-case nil (sleep-for 0.05) (quit nil)))
+          (should (equal asked '(2 1))))
+      (mapc #'kill-buffer buffers))))
+
+(ert-deftest romacs-browser-due-calls-leave-the-rest-to-a-newer-batch ()
   "A batch that starts while one page is waited on has the next page's
-push wait for its own end."
+call wait for its own end."
   (let ((romacs-browser--dispatching nil) (seen nil)
         (one (generate-new-buffer "*one*")) (two (generate-new-buffer "*two*")))
     (unwind-protect
-        (let ((romacs-browser-dark--due (list (list one) (list two))))
-          (cl-letf (((symbol-function 'romacs-browser-dark--apply-buffer)
-                     (lambda (_) (push (current-buffer) seen)
-                       (when (eq (current-buffer) one) (setq romacs-browser--dispatching t)))))
-            (romacs-browser-dark--apply-due)
-            (should (equal seen (list one)))
-            (setq romacs-browser--dispatching nil)
-            (romacs-browser-dark--apply-due)
-            (should (equal seen (list two one)))))
+        (let* ((call (lambda (_) (push (current-buffer) seen)
+                       (when (eq (current-buffer) one) (setq romacs-browser--dispatching t))))
+               (romacs-browser--due (list (list (cons one call)) (list (cons two call)))))
+          (romacs-browser--run-due)
+          (should (equal seen (list one)))
+          (setq romacs-browser--dispatching nil)
+          (romacs-browser--run-due)
+          (should (equal seen (list two one))))
       (kill-buffer one)
       (kill-buffer two))))
 

@@ -4,7 +4,8 @@
 
 use std::ops::Range;
 
-use super::ast::{AncestorHeading, HeadlineSpec, collect_ancestors};
+use super::ast::{AncestorHeading, collect_ancestors};
+use super::headline::HeadlineSpec;
 use super::syms::OrgSyms;
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::{ByteCharMapper, ChunkControl, ChunkVisitError, for_each_text_chunk};
@@ -571,8 +572,7 @@ impl Leaf<'_> {
         };
         let spec = HeadlineSpec {
             hl: &hl, line: &line, peek: &peek, after_line,
-            subtree_end: h.end, next_heading_beg: h.next_heading_beg, parent, parse_title_objects: false,
-            mode: Value::NIL, granularity: Value::NIL,
+            subtree_end: h.end, next_heading_beg: h.next_heading_beg, parent, mode: Value::NIL, granularity: Value::NIL,
         };
         Ok(Some(self.org_build_headline_node(text, mapper, syms, cfg, &spec)?))
     }

@@ -41,7 +41,7 @@ impl Text {
 fn subtree(node: &Branch<'_, Chunk>, scan: &impl Fn(usize) -> bool) -> Option<bool> {
     let summary = node.summary();
     if !summary.non_ascii() { return Some(true); }
-    summary.ltr.check(|| {
+    summary.kept.ltr.check(|| {
         let chunk = node.item();
         if !certify(chunk, 0..chunk.raw_len(), scan)? { return Some(false); }
         for child in node.children() {
@@ -54,7 +54,7 @@ fn subtree(node: &Branch<'_, Chunk>, scan: &impl Fn(usize) -> bool) -> Option<bo
 fn certify(chunk: &Chunk, part: Range<usize>, scan: &impl Fn(usize) -> bool) -> Option<bool> {
     if chunk.is_ascii() { return Some(true); }
     let bytes = chunk.raw_slice();
-    let whole = chunk.ltr.check(|| scan(bytes.len()).then(|| simple(bytes)))?;
+    let whole = chunk.kept.ltr.check(|| scan(bytes.len()).then(|| simple(bytes)))?;
     if whole || part.len() == bytes.len() { return Some(whole); }
     // A neighbouring line can be the reason this chunk failed.
     scan(part.len()).then(|| simple(&bytes[part]))
