@@ -451,7 +451,7 @@ One message shown alone, its tree gone, says nothing of the others."
   (romacs-mail-show--thread)
   (cond ((not romacs-mail-show--message-id) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages)))
         ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread)))
-        (t (user-error "Only this mail shows, not its thread: open that to archive it"))))
+        (t (user-error "%s" (substitute-command-keys "Only this mail shows; press \\[romacs-mail-show-toggle-view] to see its thread first")))))
 
 (defun romacs-mail-show-next ()
   "Move point to the next message header in the thread.
