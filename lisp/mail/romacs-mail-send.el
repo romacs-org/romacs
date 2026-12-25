@@ -559,12 +559,9 @@ When ALL is non-nil, compose a wide reply."
 
 (defun romacs-mail-send--spool-path ()
   "Create the outbox directory if needed and return a fresh spool file path."
-  (let ((dir (romacs-mail-outbox-dir)))
-    (make-directory dir t)
-    (set-file-modes dir #o700)
-    (expand-file-name
-     (format "msg-%d-%06x.eml" (truncate (* (float-time) 1000)) (random #xffffff))
-     dir)))
+  (expand-file-name
+   (format "msg-%d-%06x.eml" (truncate (* (float-time) 1000)) (random #xffffff))
+   (romacs-mail-make-runtime-dir "outbox")))
 
 (defun romacs-mail-send-extract-from (buf)
   "Return the bare sender email address from message buffer BUF."

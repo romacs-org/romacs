@@ -17,6 +17,7 @@
 
 (declare-function vc-git--log-ref "vc-git-log" (text))
 (declare-function vc-git-review-main-root "vc-git-review" (root))
+(defvar vc-git--ops-environment)
 
 (defcustom vc-git-status-log-limit 50
   "The most unpushed or unpulled commits a status buffer lists."
@@ -301,10 +302,10 @@ the gits still running (`vc-git--status-queries')."
     (funcall said)
     (lambda () (setq stopped t) (mapc #'funcall stops))))
 
-(defun vc-git--status-run (root args callback &optional input)
+(defun vc-git--status-run (root args callback &optional input &rest options)
   "Run git ARGS in ROOT, INPUT on its standard input; CALLBACK gets nil or
-git's error.  Return a stopper."
-  (vc-git--async root args (lambda (_out error) (funcall callback error)) :input input))
+git's error.  OPTIONS are more of `vc-git--async'.  Return a stopper."
+  (apply #'vc-git--async root args (lambda (_out error) (funcall callback error)) :input input options))
 
 (defun vc-git--paths (files)
   "FILES as git reads paths on its standard input: each ended by a NUL."
@@ -377,18 +378,19 @@ never waits on an editor.  CALLBACK gets nil, or git's error output."
 
 (defun vc-git--commit-run (root message callback amend reword extend fixup squash)
   "Run the commit of `vc-git-commit' in ROOT with MESSAGE, its CALLBACK and
-keys AMEND, REWORD, EXTEND, FIXUP and SQUASH."
-  (let ((process-environment (cons "GIT_EDITOR=true" process-environment)))
-    (vc-git--status-run root
-                        (append '("commit")
-                                (cond (fixup (list (concat "--fixup=" fixup) "--no-edit"))
-                                      (squash (list (concat "--squash=" squash) "--no-edit"))
-                                      (extend '("--amend" "--no-edit"))
-                                      (reword '("--amend" "--only" "-F" "-"))
-                                      (amend '("--amend" "-F" "-"))
-                                      (t '("-F" "-"))))
-                        callback
-                        (and (not (or fixup squash extend)) message))))
+keys AMEND, REWORD, EXTEND, FIXUP and SQUASH.  Its hooks get an operation's
+environment: a query's would make their pathspecs literal."
+  (vc-git--status-run root
+                      (append '("commit")
+                              (cond (fixup (list (concat "--fixup=" fixup) "--no-edit"))
+                                    (squash (list (concat "--squash=" squash) "--no-edit"))
+                                    (extend '("--amend" "--no-edit"))
+                                    (reword '("--amend" "--only" "-F" "-"))
+                                    (amend '("--amend" "-F" "-"))
+                                    (t '("-F" "-"))))
+                      callback
+                      (and (not (or fixup squash extend)) message)
+                      :environment vc-git--ops-environment))
 
 (provide 'vc-git-status)
 ;;; vc-git-status.el ends here

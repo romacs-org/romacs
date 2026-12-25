@@ -1432,5 +1432,21 @@ that holds the git whose command line has the word `hold' names, until
           (should (= calls 3))
           (should (string-match-p "\\+1 −0  1 file" mutated)))))))
 
+;;;; What a commit's hooks run with
+
+(ert-deftest vc-status-a-commit-s-hook-may-use-pathspec-patterns ()
+  "A query's git takes paths literally; a hook that inherited it would refuse."
+  (vc-status-tests--with-repo
+    (let ((hook (expand-file-name ".git/hooks/pre-commit" root)) (done nil) (deadline (+ (float-time) 20)))
+      (make-directory (file-name-directory hook) t)
+      (write-region "#!/bin/sh\ntest -n \"$(git diff --cached --name-only -- '*.txt')\" || { echo none matched >&2; exit 1; }\n"
+                    nil hook nil 'silent)
+      (set-file-modes hook #o755)
+      (vc-status-tests--write root "b.txt" "wasp\n")
+      (vc-status-tests--git root "add" "b.txt")
+      (vc-git-commit root "two" (lambda (error) (setq done (list error))))
+      (while (and (not done) (< (float-time) deadline)) (accept-process-output nil 0.05))
+      (should (equal done '(nil))))))
+
 (provide 'vc-status-tests)
 ;;; vc-status-tests.el ends here

@@ -201,5 +201,43 @@ new mode 100755
         (should (equal (car names) "HEAD"))
         (should (member "v1" names))))))
 
+;;;; Running git
+
+(ert-deftest vc-git-runs-in-its-root-whatever-repository-is-inherited ()
+  "A Romacs a git hook started has the hook's repository in its environment."
+  (vc-git-change-tests--with-repo
+    (vc-git-change-tests--write root "a.txt" "one\n")
+    (vc-git-change-tests--git root "add" "a.txt")
+    (vc-git-change-tests--git root "commit" "-q" "-m" "first")
+    (let* ((other (file-name-as-directory (expand-file-name "other" scratch)))
+           (own (expand-file-name "own-index" scratch)))
+      (make-directory other)
+      (vc-git-change-tests--git other "init" "-q")
+      (let ((process-environment (append (list (concat "GIT_DIR=" other ".git")
+                                               (concat "GIT_WORK_TREE=" other)
+                                               (concat "GIT_INDEX_FILE=" other "index")
+                                               (concat "GIT_OBJECT_DIRECTORY=" other ".git/objects"))
+                                         process-environment)))
+        (cl-flet ((run (runner &rest args)
+                    (vc-git-change-tests--await
+                     (lambda (callback) (apply runner root (car args) callback (cdr args))))))
+          (should (equal (vc-git-change-tests--await
+                          (lambda (callback)
+                            (vc-git--async root '("ls-files") (vc-git--change-output callback #'string-trim))))
+                         '("a.txt" nil)))
+          (should (equal (run #'vc-git--ops-run '("branch" "made")) '(nil)))
+          (should (equal (run #'vc-git--review-run '("branch" "--format=%(refname:short)" "--list" "made"))
+                         '("made\n" nil)))
+          ;; What the caller itself names stays in force.
+          (should (equal (run #'vc-git--ops-run '("read-tree" "HEAD") (list (concat "GIT_INDEX_FILE=" own))) '(nil)))
+          (should (file-exists-p own))))
+      (should (equal (vc-git-change-tests--git other "for-each-ref") "")))))
+
+(ert-deftest vc-git-that-cannot-start-leaves-no-buffer ()
+  (let ((vc-git-program "/nonexistent/git") (before (buffer-list)))
+    (dolist (runner '(vc-git--async vc-git--ops-run vc-git--review-run))
+      (should-error (funcall runner temporary-file-directory '("status") #'ignore))
+      (should-not (seq-difference (buffer-list) before)))))
+
 (provide 'vc-git-change-tests)
 ;;; vc-git-change-tests.el ends here

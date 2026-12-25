@@ -20,6 +20,14 @@
     (should (equal (romacs-truncate "abc" -1) ""))
     (should (equal (romacs-truncate "abc" 5 ?\s) "abc  "))))
 
+(ert-deftest romacs-truncate-string-to-width-has-no-room-for-the-ellipsis ()
+  "It is left out, rather than all of the string kept beside it."
+  (should (equal (truncate-string-to-width "abcdefgh" 0 nil nil "...") ""))
+  (should (equal (truncate-string-to-width "abcdefgh" 2 nil nil "...") "ab"))
+  (should (equal (truncate-string-to-width "ab中文cd" 5 2 ?. "日本") "中."))
+  (should (equal (truncate-string-to-width "中文" 1 1 nil "...") ""))
+  (should (equal (truncate-string-to-width "abcdefgh" 3 nil nil "...") "...")))
+
 (ert-deftest romacs-truncate-a-chip-s-name-fits-its-width ()
   (let ((truncate-string-ellipsis "..."))
     (dotimes (width 24)
