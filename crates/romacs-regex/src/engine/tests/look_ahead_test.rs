@@ -112,11 +112,15 @@ impl Tables for Many {
 
 #[test]
 fn a_character_is_asked_about_in_each_table() {
-    let text = format!("a{}", "b".repeat(199));
-    for (source, at) in [(r"\sw\s.", 39), (r"\s.\s-", 47), (r"\s-\s_", 7), (r"\s_\sw", 31), (r"\s.\s_", usize::MAX)] {
-        let pattern = regex_compile(&busy(source), false, false).expect("compiles");
-        for states in [None, Some(0)] {
-            assert_eq!(found(&pattern, text.as_bytes(), (200, 200, 0), &Many, (Some(0), states)), Some(at).filter(|&at| at < 200), "{source} {states:?}");
+    for letter in ["b", "λ"] {
+        let text = format!("aa{}", letter.repeat(198 / letter.len()));
+        // The last byte of the first of the two characters.
+        for (source, last) in [(r"\sw\s.", 39), (r"\s.\s-", 47), (r"\s-\s_", 7), (r"\s_\sw", 31), (r"\s.\s_", usize::MAX)] {
+            let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+            for states in [None, Some(0)] {
+                let at = Some(last).filter(|&last| last < 200).map(|last| last + 1 - letter.len());
+                assert_eq!(found(&pattern, text.as_bytes(), (200, 200, 0), &Many, (Some(0), states)), at, "{source} on {letter} {states:?}");
+            }
         }
     }
 }
@@ -133,6 +137,47 @@ fn characters_alike_in_part_are_told_apart() {
             assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(before.len()), "{one} {other}");
         }
     }
+}
+
+/// Nor do characters of many scripts, each as far into its page, share one.
+#[test]
+fn many_pages_are_told_apart() {
+    let letters: Vec<_> = (0..40).filter_map(|n| char::from_u32(0x3055 + 512 * n)).collect();
+    // All are known before the first of them counts.
+    let known: String = std::iter::once('a').chain(letters.iter().copied()).collect();
+    let text: String = known.chars().chain(letters.iter().flat_map(|&letter| [letter, 'z'])).collect();
+    for (n, letter) in letters.iter().enumerate() {
+        let pattern = regex_compile(&busy(&format!("[{letter}\n]z")), false, false).expect("compiles");
+        assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(known.len() + 4 * n), "{letter}");
+    }
+}
+
+/// Half the starts at a time are asked about: the one between the halves is
+/// of one of them.
+#[test]
+fn a_start_between_two_halves_is_asked_about() {
+    let n = 5000;
+    for letter in ["x", "é"] {
+        let pattern = regex_compile(&busy(&format!("{letter}b*;")), false, false).expect("compiles");
+        for before in n - 6..n + 6 {
+            let text = format!("{}{letter}{};cc", "a".repeat(before), "b".repeat(2 * n - before));
+            assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(before), "{letter} after {before}");
+        }
+    }
+}
+
+/// Where half the starts need the text to come, the next window looks at all
+/// of them: how far that half came says nothing of the others.
+#[test]
+fn a_half_that_needs_more_text_leaves_the_others() {
+    let text = format!("x{}by{}\n", "a".repeat(5000), "a".repeat(2500));
+    let pattern = regex_compile("x[^\n]*!\\|by", false, false).expect("compiles");
+    let mut search = Search::default();
+    search.matcher().allowance = Some(0);
+    let window = |stop| Window { text: &text.as_bytes()[..stop], stop, more: stop < text.len(), base: 0, facts: None, mark: 0, quit: &|| false };
+    assert!(matches!(search.find(&pattern, window(7000), 0, 7000), Err(Stop::More(0))));
+    let found = search.find(&pattern, window(text.len()), 0, text.len()).expect("an answer");
+    assert_eq!(found.map(|found| found.start), Some(5001));
 }
 
 /// A search may name a last start past the end of what it may read.
