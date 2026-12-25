@@ -5,6 +5,9 @@ include!("support/eval.rs");
 mod source_only_bootstrap;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
 use source_only_bootstrap::lisp_path::library;
+#[path = "support/load_steps.rs"]
+mod load_steps;
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 
 #[test]
 fn subrp_distinguishes_subrs_from_other_objects() {
@@ -64,45 +67,12 @@ fn measure_subrp_chain_frontier() {
     let result = vm
         .load_file(&library(&root, "ert.el"))
         .map(|_| ());
-    println!("ERT result: {result:?}");
+    assert!(result.is_err(), "remeasure if ERT loads");
     let report = vm.load_report();
-    for name in ["cl-macs.el", "cl-lib.el", "ert.el"] {
-        let steps: Vec<_> = report["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}")))
-            .collect();
-        let completed = steps.iter().filter(|s| s["status"] == "ok").count();
-        match name {
-            "cl-macs.el" => {
-                assert_eq!(completed, 176, "all cl-macs forms must complete");
-                assert_eq!(steps.len(), 176);
-            }
-            "cl-lib.el" | "ert.el" => {
-                let (count, ordinal, head) = if name == "cl-lib.el" {
-                    (93, 94, "(define-minor-mode cl-old-struct-compat-mode")
-                } else {
-                    (0, 1, "(require 'cl-lib)")
-                };
-                assert_eq!(completed, count, "completed {name} frontier");
-                assert_eq!(steps.len(), count + 1);
-                let failed = steps.iter().find(|s| s["status"] == "error").unwrap();
-                assert_eq!(failed["ordinal"], ordinal);
-                assert!(failed["source"].as_str().unwrap().starts_with(head), "failing form of {name}: {failed}");
-                assert!(
-                    failed["error"]
-                        .as_str()
-                        .unwrap()
-                        .ends_with("(void-function define-minor-mode)")
-                );
-            }
-            _ => unreachable!(),
-        }
-        println!(
-            "{name}: completed={completed}, attempted={}, failure={:?}",
-            steps.len(),
-            steps.iter().find(|s| s["status"] == "error")
-        );
-    }
+    assert_file_completed(&report, "/cl-macs.el");
+    // cl-macs ran to its end, then the failed require around it took its `provide' back.
+    assert_eq!(vm.eval_source("(list (fboundp 'cl-typep) (featurep 'cl-macs))").unwrap().display().unwrap(), "(t nil)");
+    assert_file_stopped_at(&report, "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function define-minor-mode)");
+    let failed = assert_file_stopped_at(&report, "/ert.el", "(require 'cl-lib)", "(void-function define-minor-mode)");
+    assert_eq!(failed["source"], "(require 'cl-lib)");
 }

@@ -1,13 +1,12 @@
 //! A character no installed font has a glyph for shows as GNU's glyphless
 //! glyph for the frame's `no-font` method, measured as it is painted,
 //! and never stops layout.
-pub mod support;
 
+use crate::support::{self, slice};
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, Px};
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{BandMarks, Face, FaceHandle, FaceRun, FrameSnapshot, MeasureInput, NoFont, PaneHeaderSnapshot,
     PaneHeaders, Segment, TabBarSnapshot, WindowSnapshot};
-use support::slice;
 
 /// An unassigned code point: no font has a glyph for it.
 const NONE: char = '\u{0378}';

@@ -1,8 +1,8 @@
 //! A text animation (`romacs_display_protocol::text_animation`) drawn over a
 //! frame romacs-layout laid out: every cell of its block shows the animation's
 //! character in its colour, wherever the window sits in the frame.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind, clear, paint};
 use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px};
 use romacs_layout_input::{Face, FaceRun, TextSlice, WindowSnapshot};

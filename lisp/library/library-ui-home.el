@@ -262,14 +262,10 @@
                       (library-ui-home--top facts width)))
                (grid (library-ui-home--manual-lines manuals columns width))
                (sources (if sources (concat "\n" sources "\n") ""))
-               ;; A line kept empty for what the manual selected is about.
-               (about (concat "\n  " (propertize " " 'library-ui-about t) "\n"))
                ;; What the rest and a heading leave, six lines at least.
-               (rows (- height 3 (cl-count ?\n (concat top grid about sources))))
+               (rows (- height 3 (cl-count ?\n (concat top grid sources))))
                (subjects (library-ui-home--subjects facts columns (max 6 rows) width)))
-    (concat top subjects grid
-            (if (<= (cl-count ?\n (concat top subjects grid about sources)) height) about "")
-            sources)))
+    (concat top subjects grid sources)))
 
 ;;;; Its stops
 
@@ -279,7 +275,7 @@
   "The place in its line that motion up and down keeps to, and the stop it led
 to: (PLACE . ID).")
 (defvar-local library-ui-home--shown nil
-  "What each window shows of its stop: ((WINDOW BOX ABOUT)...), overlays.")
+  "The box around the stop of each window: ((WINDOW . OVERLAY)...).")
 
 (defun library-ui-home-index ()
   "Note where the stops are, once Home is drawn: a card where it starts."
@@ -389,40 +385,25 @@ A stop that is no more is taken for the one where it was."
               (next-single-property-change at 'romacs-block nil (point-max))
               (romacs-ui-cards-highlight boxes (cdr (library-ui-home--cell id))))))))
 
-(defun library-ui-home--about (id window)
-  "What the manual that the stop ID names is about, to show in WINDOW on the
-line kept for it: (POSITION . TEXT), or nil for another stop or no line."
-  (when-let* (((eq (car-safe id) 'manual))
-              (about (cdr (assoc (cdr id) library-ui-home--manuals)))
-              (at (text-property-any (point-min) (point-max) 'library-ui-about t)))
-    (cons at (library-ui--muted (romacs-truncate (format "%s: %s" (cdr id) about)
-                                                 (- (window-body-width window) 6))))))
-
-(defun library-ui-home--show (window at overlays)
-  "Show in WINDOW alone that the stop AT is selected, with OVERLAYS, (BOX
-ABOUT), those it has or nil; return them."
-  (pcase-let* ((`(,beg ,end ,look) (library-ui-home--box at))
-               (`(,box ,about) (or overlays (list (make-overlay at at) (make-overlay at at))))
-               (`(,place . ,text) (or (library-ui-home--about (library-ui-home-stop at) window)
-                                      (list at))))
-    (move-overlay box beg end)
-    (overlay-put box 'romacs-block look)
-    (move-overlay about place place)
-    (overlay-put about 'after-string text)
-    (dolist (overlay (list box about)) (overlay-put overlay 'window window))
-    (list box about)))
+(defun library-ui-home--show (window at overlay)
+  "Show in WINDOW alone that the stop AT is selected, with OVERLAY or a new one."
+  (pcase-let ((`(,beg ,end ,look) (library-ui-home--box at))
+              (overlay (or overlay (make-overlay at at))))
+    (move-overlay overlay beg end)
+    (overlay-put overlay 'romacs-block look)
+    (overlay-put overlay 'window window)
+    overlay))
 
 (defun library-ui-home-highlight ()
-  "Show in each window on Home the stop it is at; none once it is not drawn."
-  (let ((windows (and library-ui-home--grid (get-buffer-window-list nil nil t))))
-    (pcase-dolist (`(,window . ,overlays) library-ui-home--shown)
-      (unless (memq window windows) (mapc #'delete-overlay overlays)))
+  "Show in each window on Home the stop it is at, and nothing in any other."
+  (let ((before library-ui-home--shown))
     (setq library-ui-home--shown
-          (cl-loop for window in windows
+          (cl-loop for window in (and library-ui-home--grid (get-buffer-window-list nil nil t))
                    for at = (if (eq window (selected-window)) (point) (window-point window))
                    when (library-ui-home-stop at)
-                   collect (cons window (library-ui-home--show
-                                         window at (alist-get window library-ui-home--shown)))))))
+                   collect (cons window (library-ui-home--show window at (alist-get window before)))))
+    (pcase-dolist (`(,window . ,overlay) before)
+      (unless (assq window library-ui-home--shown) (delete-overlay overlay)))))
 
 (defun library-ui-home-leave ()
   "Forget the stops: Home is not shown."

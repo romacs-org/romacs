@@ -22,7 +22,7 @@
   "Window-anchored floating input session with optional collapsed 1-line pill."
   owner buffer pill-buffer frame pill-frame window
   (min-lines 1) (max-lines 10) (align 'center)
-  (side-inset 16) (bottom-inset 22) (top-inset 12)
+  (side-inset 16) (bottom-inset 22) (top-inset 12) (above-lines 0)
   header-fn rim-fn pill-fn placeholder on-pill-click
   placeholder-ov dismiss-map last-geom last-rim pill-last-geom
   open-p pill-open-p pending-pill-p suspended-p destroyed-p)
@@ -326,6 +326,17 @@ BUFFER defaults to the current buffer."
       (romacs-floater-return-focus root win (romacs-input-session-owner session)))
     (romacs-input-sync-pill session win)))
 
+(defun romacs-input--above-room (session height root)
+  "The pixels SESSION's input leaves for the card on top of it, its
+`above-lines' tall, in a window HEIGHT pixels tall on ROOT: none where
+the input itself would have no line left."
+  (let* ((lines (romacs-input-session-above-lines session))
+         (card (if (> lines 0) (romacs-input-above-height lines root) 0))
+         (least (+ (romacs-input-session-top-inset session) (romacs-input-session-bottom-inset session)
+                   (* 2 (if romacs-layer-glass (romacs-input--look :padding) 1))
+                   (* (if (romacs-input-session-header-fn session) 2 1) (frame-char-height root)))))
+    (if (>= height (+ least card)) card 0)))
+
 (defun romacs-input--session-geometry (session win root)
   "Compute `romacs-input-geometry' for SESSION over WIN on ROOT."
   (let ((edges (window-edges win t nil t))
@@ -339,7 +350,8 @@ BUFFER defaults to the current buffer."
            (romacs-input-session-max-lines session)
            :side-inset (romacs-input-session-side-inset session)
            :bottom-inset (romacs-input-session-bottom-inset session)
-           :top-inset (romacs-input-session-top-inset session)
+           :top-inset (+ (romacs-input-session-top-inset session)
+                         (romacs-input--above-room session (- (nth 3 edges) (nth 1 edges)) root))
            :header-lines (if (romacs-input-session-header-fn session) 1 0)
            :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))))
 
@@ -389,6 +401,41 @@ BUFFER defaults to the current buffer."
         (if (plist-get geom :too-small)
             (progn (romacs-input--suspend-for-room session win) nil)
           (romacs-input--apply-fit session win root edges geom force))))))
+
+;;; A card on top of the input
+
+(defconst romacs-input-above-gap 6
+  "Pixels between an input and what floats on top of it.")
+
+(defun romacs-input-columns (session)
+  "The columns SESSION's visible input is wide, or nil while it is hidden."
+  (and (romacs-input-visible-p session)
+       (plist-get (nth 1 (romacs-input-session-last-geom session)) :columns)))
+
+(defun romacs-input-above-height (lines root)
+  "The pixels a card of LINES lines takes on top of an input over ROOT."
+  (+ romacs-input-above-gap (* lines (frame-char-height root))
+     (* 2 (if romacs-layer-glass (romacs-input--look :padding) 1))))
+
+(defun romacs-input-show-above (session buffer lines)
+  "Show BUFFER in a passive card of LINES lines on top of SESSION's input,
+as wide as it.  Return the card's frame; nil, the card hidden, while the
+input is hidden or its window has no room above it."
+  (let* ((input (romacs-input-session-frame session))
+         (columns (romacs-input-columns session))
+         (root (and columns (romacs-chrome-root-frame input)))
+         (padding (if romacs-layer-glass (romacs-input--look :padding) 1))
+         (top (and columns (- (cdr (frame-position input)) (romacs-input-above-height lines root)))))
+    (if (or (null top)
+            (< top (nth 1 (window-edges (romacs-input-session-window session) t nil t))))
+        (progn (romacs-floater-hide buffer) nil)
+      (romacs-layer-show
+       buffer :position `(pixel ,(car (frame-position input)) ,top) :root root
+       :columns columns :lines lines :max-lines lines
+       :parameters `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
+                                                      padding (romacs-input--look :radius))
+                     ,@(romacs-floater-interaction-parameters 'card)
+                     (romacs-popup-kind . card))))))
 
 (defun romacs-input-open (session &optional window initial-text)
   "Open and focus SESSION's floating input over WINDOW.

@@ -12,8 +12,8 @@ Checks and runners for branches and builds.
   Run `python3 -B tools/lib/impact.py plan` to see the selection.
   Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
-  `all`, or `gnu` for VM tests that boot GNU Lisp. Use `targets PACKAGE` to
-  list the build targets.
+  `all`, or `gnu` for VM tests that boot GNU Lisp. Other packages list theirs by
+  hand, as `crates/romacs-layout/tests/all.rs`. `targets PACKAGE` lists targets.
 - `tools/gate` runs its frozen inner script outside the tree. That script
   imports nothing from `tools/lib/`: the gate passes it the resolved tools.
 - `tools/lib/tool_env.py` finds the tools for the gate, dev-check, dev-loop and
