@@ -4,8 +4,8 @@
   --quick     edit loop only: selected Python files, the source inventories
               (agents, epoch) and layout suites the paths can leave
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
-              crates, directly reached integration tests, the Rust tests that
-              read subr.el or files.el, and for romacs-vm its source-only
+              crates, directly reached integration tests, the Rust tests of
+              bootstrap and startup Lisp, and for romacs-vm its source-only
               rules. Rust builds incrementally (profile stage), except a
               package whose changed test file measures instructions or stack.
               A deleted path selects the checks of what still uses it, and is
@@ -683,7 +683,7 @@ def quick(root, names, trunk, binary, threads):
     ert = impact.quick_ert(names)
     if ert or hosted:
         stages.extend(quick_hosted(root, ert, hosted, trunk, binary, native))
-    other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
+    other = set(names) - (ert - impact.quick_rust_lisp(ert)) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
     if not stages and deleted and not names:

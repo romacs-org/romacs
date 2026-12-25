@@ -26,6 +26,7 @@ FILES = {
     'crates/romacs-vm/tests/all/standalone.txt': 'primitive_call_cost: counts instructions\n',
     'crates/romacs-vm/tests/eval_depth.rs': '',
     'crates/romacs-vm/tests/advised_commands.rs': '#[path = "support/gnu_lisp.rs"]\nmod gnu_lisp;\n',
+    'crates/romacs-vm/tests/insert_alloc.rs': 'use crate::counting_alloc::measure;\n',
     'crates/romacs-vm/tests/primitive_call_cost.rs': '',
     'crates/romacs-vm/tests/rules.rs': '',
     'crates/romacs-vm/tests/slow.rs': '',
@@ -35,7 +36,7 @@ FILES = {
     'crates/romacs-vm-gui/tests/compiled_lisp_install.rs': '',
 }
 TARGETS = {
-    'romacs-vm': [('romacs-vm', 'bin'), ('romacs_vm', 'lib'), ('all', 'test'), ('gnu', 'test'),
+    'romacs-vm': [('romacs-vm', 'bin'), ('romacs_vm', 'lib'), ('all', 'test'), ('gnu', 'test'), ('counting', 'test'),
                   ('primitive_call_cost', 'test')],
     'romacs-vm-gui': [('romacs_vm_gui', 'lib'), ('all', 'test')],
     'romacs-display-runtime': [('romacs_display_runtime', 'lib')],
@@ -45,6 +46,7 @@ USERS = {'romacs-vm-gui': ('romacs-vm', 'romacs-display-runtime')}
 PASSED = {
     'romacs-vm::romacs_vm$tests::counted', 'romacs-vm::romacs_vm$tests::plain', 'romacs-vm::all$eval_depth::deep',
     'romacs-vm::gnu$advised_commands::advises', 'romacs-vm::primitive_call_cost$cheap',
+    'romacs-vm::counting$insert_alloc::allocates_nothing',
     'romacs-vm::all$rules::holds', 'romacs-vm-gui::all$scaling::probes', 'romacs-vm-gui::romacs_vm_gui$opens',
     'romacs-vm-gui::all$lisp_tree_compiles::compiles', 'romacs-vm-gui::all$compiled_lisp_install::installs',
     'romacs-display-runtime::romacs_display_runtime$render_thread::time_discipline_test::justified',
@@ -180,6 +182,8 @@ class Validate(unittest.TestCase):
             with self.subTest(gone=gone):
                 self.refuses(pattern, paths, receipt(PASSED - {gone}))
         self.refuses('romacs-vm::advised_commands', ['crates/romacs-vm/tests/advised_commands.rs'], receipt(moved))
+        moved = PASSED - {'romacs-vm::counting$insert_alloc::allocates_nothing'} | {'romacs-vm::all$insert_alloc::allocates_nothing'}
+        self.refuses('romacs-vm::insert_alloc', ['crates/romacs-vm/tests/insert_alloc.rs'], receipt(moved))
 
     def test_a_package_run_needs_a_test_beyond_the_split_and_left_ones(self):
         self.refuses(r'romacs-vm-gui \(normal run\)', record=receipt(PASSED - {'romacs-vm-gui::romacs_vm_gui$opens'}))

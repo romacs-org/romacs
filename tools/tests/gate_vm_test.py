@@ -97,7 +97,7 @@ class WorkspaceInventory(unittest.TestCase):
         for scoped in ('package(romacs-vm)',
                        'package(=romacs-vm) & test(selected)',
                        'binary_id(=romacs-vm-gui::bin/romacs-vm-gui) | package(romacs-layout)',
-                       '(binary_id(romacs-vm::all) | binary_id(romacs-vm::gnu)) & test(/foo|bar/)'):
+                       '(binary_id(romacs-vm::all) | binary_id(romacs-vm::gnu) | binary_id(romacs-vm::counting)) & test(/foo|bar/)'):
             self.assertEqual(gate.workspace_suites(metadata, scoped)['display'], ['romacs-layout'], scoped)
         for expr in ('package(romacs-gui-oracle)', gate.EVERY_CRATE,
                      'test(=validates_omega_hello_on_gnu_and_romacs)',

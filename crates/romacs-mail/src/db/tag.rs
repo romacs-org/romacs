@@ -2,14 +2,15 @@
 
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
-use crate::db::name::refuse_several;
+use crate::db::bitset::Bitset;
+use crate::db::name::{mark, refuse_gone, refuse_several};
 use crate::db::search::{params_to_values, parse_for};
 use crate::db::tags::update_message_excluded_mask;
 use crate::db::threads::refresh_one_thread;
 use crate::maildir::{FlagRenames, is_archive_export_folder, plan_flag_rename};
 use crate::model::MailError;
 use crate::query::compiler::compile_message_where;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use rustc_hash::FxHashSet;
 use std::path::Path;
 
@@ -52,6 +53,10 @@ pub struct TagEdit<'a> {
     pub query: &'a str,
     /// When true, exclude default `spam`/`deleted`/`muted` unless named in `query`.
     pub shown: bool,
+    /// The messages that were shown (`FastIndex::seen`): with other ones matching, change none.
+    pub seen: Option<&'a str>,
+    /// `query` is a `change`: with a mail or thread it names gone, change none.
+    pub change: bool,
     /// Tags to add to matching messages.
     pub add: &'a [String],
     /// Tags to remove from matching messages.
@@ -82,6 +87,8 @@ pub fn apply_tags_shown(
     let edit = TagEdit {
         query,
         shown,
+        seen: None,
+        change: false,
         add,
         remove,
         clock: Clock { now: now_unix, utc_offset },
@@ -100,15 +107,28 @@ pub fn apply_tags_with_index(
     fast: Option<&FastIndex>,
     edit: &TagEdit<'_>,
 ) -> Result<TagResult, MailError> {
+    change_tags(conn, |conn| targets(conn, fast, edit), edit.add, edit.remove, edit.readonly)
+}
+
+/// The `(message, thread)` ids `edit` is for as `conn` is now, or why it is for none.
+fn targets(conn: &Connection, fast: Option<&FastIndex>, edit: &TagEdit<'_>) -> Result<Vec<(i64, i64)>, MailError> {
     let expr = parse_for(conn, edit.query, edit.clock)?;
+    let named = if edit.change { refuse_gone(conn, &expr)? } else { Vec::new() };
     refuse_several(conn, &expr)?;
-    let targets = if let Some(fi) = fast {
-        let matched = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
-        matched
+    if let Some(fi) = fast {
+        // One the index in memory has not would be passed over.
+        if named.iter().any(|&id| !usize::try_from(id).is_ok_and(|id| fi.is_live(id))) {
+            return Err(MailError::Changed);
+        }
+        let set = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
+        if let Some(seen) = edit.seen {
+            refuse_changed(conn, fi, &set, seen)?;
+        }
+        Ok(set
             .iter()
             .filter(|&id| fi.is_live(id))
             .filter_map(|id| i64::try_from(id).ok().map(|mid| (mid, fi.thread_of(id))))
-            .collect()
+            .collect())
     } else {
         let (msg_where, args) = compile_message_where(
             edit.query,
@@ -116,9 +136,24 @@ pub fn apply_tags_with_index(
             edit.clock.utc_offset,
             edit.shown,
         )?;
-        find_matching_messages(conn, &msg_where, &args)?
-    };
-    apply_tags_to(conn, targets, edit.add, edit.remove, edit.readonly)
+        find_matching_messages(conn, &msg_where, &args)
+    }
+}
+
+/// Refuse a change to `set` unless it is what was `seen`, and still that mail:
+/// what goes from the database leaves its number to other mail.
+fn refuse_changed(conn: &Connection, fi: &FastIndex, set: &Bitset, seen: &str) -> Result<(), MailError> {
+    if fi.seen(set) != seen {
+        return Err(MailError::Changed);
+    }
+    let mut name = conn.prepare_cached("SELECT name FROM messages WHERE id = ?1")?;
+    for id in set.iter().filter(|&id| fi.is_live(id)) {
+        let now = name.query_row([i64::try_from(id).unwrap_or(0)], |row| Ok(mark(row.get_ref(0)?.as_str_or_null()?.unwrap_or_default())));
+        if now.optional()? != fi.mark_of(id) {
+            return Err(MailError::Changed);
+        }
+    }
+    Ok(())
 }
 
 /// Apply `add` and `remove` tags to the given `(message, thread)` ids, mirroring
@@ -134,6 +169,19 @@ pub fn apply_tags_to(
     remove: &[String],
     readonly: bool,
 ) -> Result<TagResult, MailError> {
+    change_tags(conn, |_| Ok(targets), add, remove, readonly)
+}
+
+/// [`apply_tags_to`] what `targets` finds in the transaction that changes it.
+fn change_tags(
+    conn: &mut Connection,
+    targets: impl FnOnce(&Connection) -> Result<Vec<(i64, i64)>, MailError>,
+    add: &[String],
+    remove: &[String],
+    readonly: bool,
+) -> Result<TagResult, MailError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let targets = targets(&tx)?;
     if targets.is_empty() || (add.is_empty() && remove.is_empty()) {
         return Ok(TagResult {
             messages_changed: 0,
@@ -152,7 +200,6 @@ pub fn apply_tags_to(
     let mut changed_msgs = Vec::new();
     let mut spam_retrain_msgs = Vec::new();
     let mut changed_threads = FxHashSet::default();
-    let tx = conn.transaction()?;
     let mut renames = FlagRenames::default();
     for (msg_id, thread_id) in targets {
         let (any_changed, spam_changed) = mutate_message_tags(&tx, msg_id, add, remove)?;
@@ -318,6 +365,8 @@ mod tests {
         let edit_shown = TagEdit {
             query: "tag:inbox and date:2023-11-14..2023-11-15",
             shown: true,
+            seen: None,
+            change: false,
             add: &["marked".into()],
             remove: &[],
             clock,
@@ -333,6 +382,8 @@ mod tests {
         let edit_all = TagEdit {
             query: "tag:inbox",
             shown: false,
+            seen: None,
+            change: false,
             add: &["all-hit".into()],
             remove: &[],
             clock,
@@ -343,5 +394,32 @@ mod tests {
         assert_eq!(r_fast2.messages_changed, 3);
         assert_eq!(r_fast2.messages_changed, r_sql2.messages_changed);
         assert_eq!(r_fast2.changed_threads, r_sql2.changed_threads);
+    }
+
+    /// Whoever asked saw it there: a rescan before the writer's turn took it.
+    #[test]
+    fn a_change_with_a_mail_gone_by_now_changes_none() {
+        let (_tmp, mut conn) = seed_tag_db();
+        conn.execute_batch("UPDATE messages SET name = message_id || '~00000000000000000000000000000000';").unwrap();
+        let (a, c) = ("a@ex", "c@ex");
+        let unread = FastIndex::load(&conn).unwrap();
+        let change = |conn: &mut Connection, fast: &FastIndex, query: &str| {
+            let edit = TagEdit { query, shown: false, seen: None, change: true, add: &["kept".into()], remove: &[], clock: Clock { now: 0, utc_offset: 0 }, readonly: true };
+            let kind = apply_tags_with_index(conn, Some(fast), &edit).map(|done| done.messages_changed).map_err(|err| err.kind());
+            (kind, conn.query_row("SELECT count(*) FROM tags WHERE tag = 'kept'", [], |r| r.get::<_, i64>(0)).unwrap())
+        };
+        conn.execute_batch("DELETE FROM tags WHERE message_id = 3; DELETE FROM messages WHERE id = 3; DELETE FROM threads WHERE id = 3;").unwrap();
+        let read = FastIndex::load(&conn).unwrap();
+        for fast in [&unread, &read] {
+            for query in [format!("id:\"{a}\" or id:\"{c}\""), format!("id:\"{a}\" or thread:\"<{c}>\"")] {
+                assert_eq!(change(&mut conn, fast, &query), (Err("not_found"), 0), "{query}");
+            }
+        }
+        // Nor is one passed over that memory has not yet.
+        conn.execute_batch("INSERT INTO messages (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, excluded_mask, name) VALUES (4, 'd@ex', 1, 1, 'd@ex', '', '', '', '', 0, 'd@ex~00000000000000000000000000000000');").unwrap();
+        let both = format!("id:\"{a}\" or id:\"d@ex\"");
+        assert_eq!(change(&mut conn, &read, &both), (Err("changed"), 0));
+        let read = FastIndex::load(&conn).unwrap();
+        assert_eq!(change(&mut conn, &read, &both), (Ok(2), 2));
     }
 }

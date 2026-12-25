@@ -33,7 +33,8 @@ for the route from source to a running function.
 
 ## Tests
 - `cargo test --profile gate --locked --offline -p romacs-vm --test all -- FILE::`
-  runs one integration file, with `--test gnu` one that boots GNU's Lisp.
+  runs one integration file, with `--test gnu` one that boots GNU's Lisp and
+  `--test counting` one that counts allocations.
 - Check primitive declarations with `primitive_registry` and
   `production_registry`, leaf isolation with `primitive_gc_boundary`,
   compile-fail rooting with `compile_boundaries`, and VM-free source rules
