@@ -5,6 +5,7 @@ mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 use disk_tempdir::disk_tempdir;
+use rustix::process::{Pid, Signal, kill_process};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -19,10 +20,29 @@ fn until(seconds: u64, met: impl Fn() -> bool) -> bool {
     met()
 }
 
+/// Whether the process PID, which started at START, still runs.
+fn alive(&(pid, start): &(u32, u64)) -> bool { romacs_keeper::process::alive(pid, Some(start)) }
+
 /// The process whose pid the file at PATH holds, once it does, and its start.
 fn process(path: &Path) -> Option<(u32, u64)> {
     let pid = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
     Some((pid, romacs_keeper::process::start(pid)?))
+}
+
+/// Let the compiles in ROOT end, whose processes SEEN holds as far as they were
+/// found, and wait until they have: ROOT is about to go, and the inner compile
+/// waits for a file in it. One that goes on is killed.
+fn release(root: &Path, seen: [Option<(u32, u64)>; 2]) {
+    std::fs::write(root.join("release"), "").unwrap();
+    let left = || ["outer", "inner"].into_iter().zip(seen)
+        .filter_map(|(name, seen)| seen.or_else(|| process(&root.join(name))))
+        .filter(alive).collect::<Vec<_>>();
+    if until(30, || left().is_empty()) { return }
+    for (pid, _) in left() {
+        // Its start was compared just now, so the pid still names it.
+        let _ = kill_process(Pid::from_raw(pid.cast_signed()).unwrap(), Signal::KILL);
+    }
+    until(10, || left().is_empty());
 }
 
 #[test]
@@ -38,9 +58,8 @@ fn a_nested_compile_ends_with_the_killed_session() {
     std::fs::create_dir_all(&lib).unwrap();
     // The outer compile loads the inner file, whose own compile then waits
     // for the release, or five minutes.
-    let release = root.join("release");
     let inner = format!("(eval-when-compile (with-temp-file {:?} (princ (emacs-pid) (current-buffer)))
-  (dotimes (_ 3000) (unless (file-exists-p {release:?}) (sleep-for 0.1))))", root.join("inner"));
+  (dotimes (_ 3000) (unless (file-exists-p {:?}) (sleep-for 0.1))))", root.join("inner"), root.join("release"));
     let outer = format!("(eval-when-compile (with-temp-file {:?} (princ (emacs-pid) (current-buffer))) (load {:?}))",
                         root.join("outer"), lib.join("t-parent-inner"));
     for (name, text) in [("t-parent-inner", inner), ("t-parent-outer", outer)] {
@@ -62,10 +81,8 @@ fn a_nested_compile_ends_with_the_killed_session() {
     let compiles = [process(&root.join("outer")), process(&root.join("inner"))];
     session.kill().unwrap();
     session.wait().unwrap();
-    let alive = |&(pid, start): &(u32, u64)| romacs_keeper::process::alive(pid, Some(start));
     let ended = until(10, || !compiles.iter().flatten().any(alive));
-    // Ends what is left without naming a pid another process may have by now.
-    std::fs::write(&release, "").unwrap();
+    release(&root, compiles);
     let [Some(outer), Some(inner)] = compiles else { panic!("both compiles run: {compiles:?}") };
     assert_ne!(outer, inner, "a compile of its own");
     assert!(ended, "the compiles outlived the session: {compiles:?}");

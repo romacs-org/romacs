@@ -7,11 +7,15 @@
 #![cfg(target_os = "linux")]
 #[path = "support/disk_tempdir.rs"]
 mod disk_tempdir;
+#[path = "support/reaped_child.rs"]
+mod reaped_child;
 use disk_tempdir::disk_tempdir;
+use reaped_child::ReapedChild;
 use romacs_vm::Vm;
 use romacs_vm::world::arena::Arena;
 use romacs_vm::world::store::{Launch, World};
 use serde_json::{Value, json};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -97,18 +101,14 @@ fn launch(store: &Path, variant: &str) -> Value {
 /// What COMMAND printed of its outcome; it is killed, and fails the test,
 /// once it ran for `PATIENCE`.
 fn outcome(what: &str, command: &mut Command) -> Value {
-    ended(what, command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap())
+    ended(what, ReapedChild::spawn(command.process_group(0).stdout(Stdio::piped()).stderr(Stdio::piped())))
 }
 
 /// `outcome` of CHILD, which runs already.
-fn ended(what: &str, mut child: std::process::Child) -> Value {
+fn ended(what: &str, mut child: ReapedChild) -> Value {
     let started = Instant::now();
     while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > PATIENCE {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("{what} still waits after {} s", PATIENCE.as_secs());
-        }
+        assert!(started.elapsed() <= PATIENCE, "{what} still waits after {} s", PATIENCE.as_secs());
         std::thread::sleep(Duration::from_millis(10));
     }
     let output = child.wait_with_output().unwrap();
@@ -183,7 +183,7 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     let image = store.join(format!("{key}.rwi"));
     std::fs::remove_file(&image).unwrap();
     std::fs::write(&image, "another").unwrap();
-    let mut pruner = child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()).spawn().unwrap();
+    let mut pruner = ReapedChild::spawn(child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()));
     appears(&pause.join("paused"));
     let said = outcome("a launch", &mut child(BETWEEN, "launch", &store));
     let stopped = pruner.try_wait().unwrap().is_none();
@@ -203,15 +203,15 @@ fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock()
     let (_temp, scratch) = scratch("handoff");
     let (store, pause, end) = (scratch.join("store"), scratch.join("pause"), scratch.join("end"));
     std::fs::create_dir_all(&pause).unwrap();
-    let mut builder = child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()).spawn().unwrap();
+    let mut builder = ReapedChild::spawn(child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()));
     appears(&scratch.join("building"));
-    let waiting = child(HANDOFF, "launch", &store).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let waiting = ReapedChild::spawn(child(HANDOFF, "launch", &store).process_group(0).stdout(Stdio::piped()).stderr(Stdio::piped()));
     appears(&scratch.join("waiting"));
     // Stopped between two looks at the lock while the prune takes it.
     kill_process(Pid::from_child(&waiting), Signal::STOP).unwrap();
     std::fs::write(&end, "").unwrap();
     assert!(builder.wait().unwrap().success());
-    let mut pruner = child(HANDOFF, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETING", &pause).stdout(Stdio::null()).spawn().unwrap();
+    let mut pruner = ReapedChild::spawn(child(HANDOFF, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETING", &pause).stdout(Stdio::null()));
     appears(&pause.join("paused"));
     kill_process(Pid::from_child(&waiting), Signal::CONT).unwrap();
     let said = ended("the launch", waiting);

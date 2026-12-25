@@ -9,6 +9,9 @@
 
 #[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
 mod disk_tempdir;
+#[cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/reaped_child.rs"]
+mod reaped_child;
 use disk_tempdir::disk_tempdir;
 
 fn build(home: &std::path::Path) -> (bool, String) {
@@ -57,19 +60,27 @@ fn world_build_s_builder_ends_with_its_group() {
     use std::os::unix::process::CommandExt;
     let temp = disk_tempdir("world-group-");
     let home = temp.path().to_path_buf();
-    let mut waiter = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+    let waiter = reaped_child::ReapedChild::spawn(std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["--loadup", "--world-build"]).env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache"))
-        .stderr(std::process::Stdio::null()).process_group(0).spawn().unwrap();
+        .stderr(std::process::Stdio::null()).process_group(0));
     let until = |done: &dyn Fn() -> bool| (0..600).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
     let children = || std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", waiter.id())).unwrap_or_default();
     assert!(until(&|| !children().trim().is_empty()), "no builder started");
     let builder = children().trim().to_owned();
-    let ended = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{}", waiter.id())]).status().unwrap();
+    let group = format!("-{}", waiter.id());
+    let signal = |name: &str| std::process::Command::new("kill").args([name, "--", &group]).status().unwrap();
+    let ended = signal("-HUP");
     assert!(ended.success());
-    waiter.wait().unwrap();
-    let gone = until(&|| std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z ")));
+    waiter.wait_with_output().unwrap();
+    let builder_gone = || std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z "));
+    let gone = until(&builder_gone);
     let world = std::fs::read_dir(home.join("cache/romacs/worlds-2")).unwrap()
         .any(|entry| entry.unwrap().path().extension().is_some_and(|kind| kind == "rwi"));
+    if !gone {
+        // It works in the directory about to go.
+        signal("-KILL");
+        until(&builder_gone);
+    }
     assert!(gone && !world, "the builder went on: gone {gone}, world {world}");
 }
 

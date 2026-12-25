@@ -15,7 +15,10 @@
 mod disk_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+#[path = "../../romacs-vm/tests/support/reaped_child.rs"]
+mod reaped_child;
 use disk_tempdir::disk_tempdir;
+use reaped_child::ReapedChild;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -300,27 +303,26 @@ fn clones_own_their_ids_and_dired_and_edited_views_come_back() {
 
 /// A batch session in DIR's private HOME, as [`batch`], left running: it
 /// runs SOURCE, then waits. Its process, once it printed READY.
-fn running(dir: &Path, source: &str) -> std::process::Child {
+fn running(dir: &Path, source: &str) -> ReapedChild {
     use std::io::BufRead;
     let script = dir.join("running.el");
     std::fs::write(&script, format!("(setq load-path (cons {} load-path))\n(load {} nil t)\n{source}\n\
                                      (princ \"READY\\n\")\n(sleep-for 600)\n",
                                     lisp(Path::new(ROMACS_LISP)), lisp(Path::new(FIXTURE)))).unwrap();
-    let mut child = Command::new(installed::romacs())
+    let mut child = ReapedChild::spawn(Command::new(installed::romacs())
         .args(["-Q", "--batch", "-l"]).arg(&script).current_dir(dir)
         .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
         .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null())
-        .spawn().unwrap();
+        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()));
     let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
     assert!(lines.any(|line| line.unwrap() == "READY"), "the running session never got ready");
     child
 }
 
 /// Kill CHILD as a crash does: SIGKILL, no hook runs.
-fn crash(mut child: std::process::Child) {
+fn crash(mut child: ReapedChild) {
     child.kill().unwrap();
-    child.wait().unwrap();
+    child.wait_with_output().unwrap();
 }
 
 /// The files in DIR's checkpoint directory.

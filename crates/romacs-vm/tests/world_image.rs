@@ -12,7 +12,10 @@
 #![cfg(target_os = "linux")]
 #[path = "support/disk_tempdir.rs"]
 mod disk_tempdir;
+#[path = "support/reaped_child.rs"]
+mod reaped_child;
 use disk_tempdir::disk_tempdir;
+use reaped_child::ReapedChild;
 use romacs_vm::Vm;
 use romacs_vm::world::arena::{self, Arena};
 use romacs_vm::world::store::{Launch, World};
@@ -23,7 +26,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 include!("support/eval.rs");
 include!("support/hex.rs");
-
 
 #[global_allocator]
 static ALLOCATOR: Arena = Arena;
@@ -1131,7 +1133,7 @@ fn concurrent_first_launches_share_one_builder_and_say_they_wait() {
     std::fs::create_dir_all(scratch.join("input")).unwrap();
     // A builder slow enough that the second launch meets it.
     std::fs::write(scratch.join("input/flag"), "slow").unwrap();
-    let spawn = || child_of(CONCURRENT, "launch", &store).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let spawn = || ReapedChild::spawn(child_of(CONCURRENT, "launch", &store).process_group(0).stdout(std::process::Stdio::piped()));
     let first = spawn();
     std::thread::sleep(std::time::Duration::from_millis(500));
     let second = spawn();
@@ -1187,8 +1189,8 @@ fn two_worlds_first_launched_at_once_in_a_fresh_store_both_restore() {
     let (_temp, scratch) = scratch(TWO_WORLDS);
     for round in 0..4 {
         let store = scratch.join(format!("store-{round}"));
-        let spawn = |role| child_of(TWO_WORLDS, role, &store).stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped()).spawn().unwrap();
+        let spawn = |role| ReapedChild::spawn(child_of(TWO_WORLDS, role, &store).process_group(0).stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped()));
         let pair = [spawn("launch"), spawn("launch-other")];
         for child in pair {
             let output = child.wait_with_output().unwrap();
@@ -1224,8 +1226,8 @@ fn a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one()
     // That launch pauses between opening the world's lock and locking it.
     let pause = scratch.join("pause");
     std::fs::create_dir_all(&pause).unwrap();
-    let launcher = child_of(PAUSED, "launch", &store).env("ROMACS_WORLD_TEST_PAUSE_LOCK", &pause)
-        .stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let launcher = ReapedChild::spawn(child_of(PAUSED, "launch", &store).process_group(0).env("ROMACS_WORLD_TEST_PAUSE_LOCK", &pause)
+        .stdout(std::process::Stdio::piped()));
     let started = std::time::Instant::now();
     while !pause.join("paused").exists() {
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "the launcher never paused");
@@ -1295,8 +1297,8 @@ fn a_builder_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one() 
     // itself, and pauses before locking it.
     let pause = scratch.join("pause");
     std::fs::create_dir_all(&pause).unwrap();
-    let builder = child_of(PAUSED_BUILDER, "launch", &store).env("ROMACS_WORLD_BUILD", &store)
-        .env("ROMACS_WORLD_TEST_PAUSE_LOCK", &pause).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let builder = ReapedChild::spawn(child_of(PAUSED_BUILDER, "launch", &store).env("ROMACS_WORLD_BUILD", &store)
+        .env("ROMACS_WORLD_TEST_PAUSE_LOCK", &pause).stdout(std::process::Stdio::piped()));
     let started = std::time::Instant::now();
     while !pause.join("paused").exists() {
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "the builder never paused");
