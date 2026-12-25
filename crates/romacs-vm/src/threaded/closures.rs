@@ -147,7 +147,7 @@ fn enter_closure_slow(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usiz
     let plain = is_plain_frame(en, en.regs, width + callee_regs);
     if !plain {
         if !depth_room(en) { return Value::UNBOUND; }
-        if frame_room(en, en.regs, width + callee_regs).is_none() {
+        if frame_room(en, width + callee_regs).is_none() {
             return fail(en, "register storage overflow");
         }
     }

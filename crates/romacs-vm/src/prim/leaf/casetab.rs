@@ -181,9 +181,9 @@ impl Leaf<'_> {
         Ok(super::casing::CaseTable { table, native, down })
     }
 
-    /// `upcase' or `downcase' of the character CODE in the current buffer.
-    pub(crate) fn case_mapping_character(&mut self, code: u32, down: bool) -> std::result::Result<u32, Fault> {
-        let (table, multibyte) = (self.case_table(down)?, self.buffer_multibyte()?);
+    /// `upcase` of the character CODE in the current buffer.
+    pub(crate) fn upcase_character(&mut self, code: u32) -> std::result::Result<u32, Fault> {
+        let (table, multibyte) = (self.case_table(false)?, self.buffer_multibyte()?);
         table.reader(self.vm).character(code, multibyte)
     }
 

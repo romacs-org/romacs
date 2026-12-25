@@ -181,13 +181,12 @@ fn paint_frame(command: &RenderCommand) -> Option<u64> {
 }
 
 /// Keep the latest request per native root. An untaken realization
-/// has no window yet, so only its reply needs retiring. Configuration
-/// carried by a realization must never be dropped.
+/// has no window yet, so only its reply needs retiring.
 fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Option<RenderCommand> {
     use WindowCommand::{RealizeFrame, SetMinimized, SetWindowTitle};
     let index = match command {
-        RenderCommand::Window(RealizeFrame { frame, visual: None, .. }) => queue.iter().position(|old|
-            matches!(old, RenderCommand::Window(RealizeFrame { frame: id, visual: None, .. }) if id == frame)),
+        RenderCommand::Window(RealizeFrame { frame, .. }) => queue.iter().position(|old|
+            matches!(old, RenderCommand::Window(RealizeFrame { frame: id, .. }) if id == frame)),
         RenderCommand::Window(SetMinimized { frame, .. }) => queue.iter().position(|old|
             matches!(old, RenderCommand::Window(SetMinimized { frame: id, .. }) if id == frame)),
         RenderCommand::Window(SetWindowTitle { frame, .. }) => queue.iter().position(|old|
@@ -203,7 +202,7 @@ fn supersede(queue: &mut VecDeque<RenderCommand>, command: &RenderCommand) -> Op
 fn exempt_from_capacity(command: &RenderCommand) -> bool {
     use WindowCommand::{DestroyWindow, RealizeFrame, SetFrameAlpha, SetMinimized, SetWindowTitle};
     matches!(command, RenderCommand::Window(
-        DestroyWindow { .. } | RealizeFrame { visual: None, .. } | SetFrameAlpha { .. }
+        DestroyWindow { .. } | RealizeFrame { .. } | SetFrameAlpha { .. }
         | SetMinimized { .. } | SetWindowTitle { .. }
     )) || is_capture(command)
 }

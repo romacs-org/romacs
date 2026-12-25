@@ -73,7 +73,7 @@ pub(super) fn render_frame_content_overlays(
     let (shown, unseen) = shown_children(render, frame, sample, |clip| renderer.child_clip_shows(clip, target));
     let mut drawn = Vec::with_capacity(shown.len());
     let result = (|| {
-        renderer.render_motion_overlays(surface_view, content_size, &frame.motion_overlays, ((0.0, 0.0), None, 1.0));
+        renderer.render_motion_overlays(surface_view, content_size, &frame.motion_overlays, ((0.0, 0.0), None));
         for (item, (alpha, dy, clip_in_root)) in shown {
             let Some((child_entry, _)) = render.compositor.child_frames.drawn(item, sample) else { continue };
             let child_id = item.id();

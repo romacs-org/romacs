@@ -75,6 +75,11 @@ Each is its own commit in Romacs's history.
   attached to a step and uses wide step indices. The differential records
   the three C defects in isolated probes. See VM2-TREESIT-QUERY.
 
+- `build(treesit): Rebuild when api.h changes` (`binding_rust/build.rs`).
+  Upstream watches `include/tree_sitter/api.h` only when it generates
+  bindings, so an edit to the header the C sources include kept the old
+  objects. The build script now always watches it.
+
 ### L0
 
 - `refactor(treesit): remove wasm runtime support` removes the unused Wasm

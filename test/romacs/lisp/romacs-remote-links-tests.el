@@ -85,6 +85,26 @@ The client reads both, and they name one host."
   (dolist (operation '(copy-file rename-file add-name-to-file))
     (should (equal (car (last (romacs-remote-links-test--put operation 'file 'new))) '(nil)))))
 
+(ert-deftest romacs-remote-links-test-an-integer-asks-before-replacing ()
+  "A command passes an integer: the old file goes only when the user says so."
+  (dolist (operation '(add-name-to-file make-symbolic-link))
+    (dolist (answer '(nil t))
+      (let* ((dir (file-name-as-directory (make-temp-file "romacs-remote-links-" t)))
+             (remote (concat "/mock:local:" dir))
+             (from (if (eq operation 'make-symbolic-link) "new" (concat remote "new")))
+             (asked 0))
+        (unwind-protect
+            (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) (cl-incf asked) answer)))
+              (dolist (name '("new" "old")) (write-region name nil (concat dir name) nil 'silent))
+              (funcall operation from (concat remote "other") 1)
+              (should (equal (list operation asked) (list operation 0)))
+              (if answer
+                  (funcall operation from (concat remote "old") 1)
+                (should-error (funcall operation from (concat remote "old") 1) :type 'file-already-exists))
+              (should (equal (list operation asked) (list operation 1)))
+              (should (equal (romacs-remote-links-test--text (concat dir "old")) (if answer "new" "old"))))
+          (delete-directory dir t))))))
+
 (ert-deftest romacs-remote-links-test-file-equal-p-follows-links ()
   "A link is the same file as what it leads to, and not as another."
   (let* ((dir (file-name-as-directory (make-temp-file "romacs-remote-links-" t)))

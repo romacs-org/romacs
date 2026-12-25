@@ -1,7 +1,7 @@
 //! GNU fileio.c save-side filesystem primitives. Native syscalls live behind
 //! Leaf; Lisp handlers return `Step::Call` so no evaluator runs inside a leaf.
 use super::{Fault, Leaf, Next, Step, Value};
-use super::copy_file::{already_exists, copy_staged, expand_target, may_replace};
+use super::copy_file::{already_exists, copy_staged, create_name, expand_target};
 use super::file_error::errno;
 use super::filename::utf8_file_names;
 use crate::host;
@@ -358,26 +358,6 @@ fn delete_directory_expanded(cx: &mut Leaf<'_>, expanded: Value, saved: &[Value]
     Ok(Step::Done(Value::NIL))
 }
 
-/// Create a name with CREATE; over an existing PATH, unlink it and try
-/// once more when OK allows (`Fadd_name_to_file`, `Fmake_symbolic_link`).
-fn create_name(
-    cx: &mut Leaf<'_>,
-    create: impl Fn() -> std::io::Result<()>,
-    path: &std::path::Path,
-    name: Value,
-    ok: Value,
-    operation: &str,
-) -> std::result::Result<std::io::Result<()>, Fault> {
-    match create() {
-        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
-            may_replace(cx, ok, name, operation)?;
-            let _ = Leaf::filesave_unlink(path);
-            Ok(create())
-        }
-        result => Ok(result),
-    }
-}
-
 /// The process umask, which GNU reads once at startup (fileio.c realmask).
 pub(super) fn umask() -> std::result::Result<u32, Fault> {
     host::umask().map_err(|e| Fault::Error(format!("Romacs VM umask: {e}")))
@@ -409,7 +389,7 @@ fn add_name_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     if let Some(call) = handler(cx, file, "add-name-to-file", args.clone())? { return call; }
     if let Some(call) = handler(cx, newname, "add-name-to-file", args)? { return call; }
     utf8_file_names(cx, "filesave")?;
-    create_name(cx, || host::hard_link(&source, &target), &target, newname, ok_if_already_exists, "add-name-to-file")?
+    create_name(cx, |name| host::hard_link(&source, name), &target, newname, ok_if_already_exists, "add-name-to-file")?
         .map_err(|e| errno(cx, "Adding new name", &[file, newname], &e))?;
     Ok(Step::Done(Value::NIL))
 }
@@ -449,7 +429,7 @@ fn link_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
         return Err(Fault::Wrong("filenamep", target));
     }
     let literal = cx.file_name_path(target)?;
-    create_name(cx, || host::symlink(&literal, &link), &link, linkname, ok_if_already_exists, "make-symbolic-link")?
+    create_name(cx, |name| host::symlink(&literal, name), &link, linkname, ok_if_already_exists, "make-symbolic-link")?
         .map_err(|e| errno(cx, "Making symbolic link", &[target, linkname], &e))?;
     Ok(Step::Done(Value::NIL))
 }

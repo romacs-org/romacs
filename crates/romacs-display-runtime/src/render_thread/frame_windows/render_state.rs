@@ -414,10 +414,6 @@ impl GuiFrameRenderState {
         self.pointer_inside = false;
     }
 
-    pub(in crate::render_thread) fn cancel_pointer_interaction(&mut self) {
-        self.pointer_inside = false;
-    }
-
     pub(in crate::render_thread) fn set_current_frame(
         &mut self,
         frame: Option<romacs_display_protocol::frame_glyphs::FrameGlyphBuffer>,

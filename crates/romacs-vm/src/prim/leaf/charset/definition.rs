@@ -191,7 +191,7 @@ impl Leaf<'_> {
     fn charset_superset(&mut self, superset: Value) -> R<(Value, Bounds)> {
         // GNU copies the whole sequence before validating any parent.
         if self.pair(superset).is_none() {
-            if matches!(self.kind(superset), Kind::String | Kind::Bytes | Kind::Vector | Kind::Record | Kind::CharTable | Kind::SyntaxTable) {
+            if matches!(self.kind(superset), Kind::String | Kind::Bytes | Kind::Vector | Kind::Record | Kind::CharTable) {
                 let copy = self.vm.object(superset).map_err(|_| Fault::Wrong("sequencep", superset))?.clone();
                 let copy = self.vm.allocate_object(copy);
                 return Err(Fault::Wrong("listp", copy));
