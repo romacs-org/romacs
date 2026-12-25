@@ -25,6 +25,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-ui-marks)
 (require 'romacs-ui-card)
+(require 'romacs-working)
 
 (defconst romacs-agent-log-threads-cap 8
   "How many threads have a row.  Those that need the user all have one.")
@@ -72,22 +73,30 @@ for its usage limit to reset."
   "Whether thread ROW, ended, failed."
   (eq (romacs-agent-log-threads-key row) 'failed))
 
-(defun romacs-agent-log-threads--place (row since)
-  "Where thread ROW stands in the round that began SINCE: 0 when it needs
-the user, 1 when it failed, 2 when it goes on, `done', or nil when it is
-not in it.  ROW can be nil."
+(defun romacs-agent-log-threads--kind (row since)
+  "What thread ROW counts as in the round that began SINCE: it `asks' the
+user, `failed', is `working', is `waiting' for something else, or is
+`done'.  Nil when it is not in it.  ROW can be nil."
   (cond ((null row) nil)
-        ((romacs-agent-log-threads-open-p row) (if (romacs-agent-log-threads-asks-p row) 0 2))
-        ((romacs-agent-log-threads-ended-p row since) (if (romacs-agent-log-threads-failed-p row) 1 'done))))
+        ((romacs-agent-log-threads-open-p row)
+         (cond ((romacs-agent-log-threads-asks-p row) 'asks)
+               ((eq (romacs-agent-log-threads-key row) 'working) 'working)
+               (t 'waiting)))
+        ((romacs-agent-log-threads-ended-p row since) (if (romacs-agent-log-threads-failed-p row) 'failed 'done))))
+
+(defun romacs-agent-log-threads--place (kind)
+  "Where threads of KIND stand among those with a row, or nil for none."
+  (pcase kind ('asks 0) ('failed 1) ((or 'working 'waiting) 2)))
 
 (defun romacs-agent-log-threads-listed-p (row since)
   "Whether thread ROW has a row in the round that began SINCE."
-  (integerp (romacs-agent-log-threads--place row since)))
+  (and (romacs-agent-log-threads--place (romacs-agent-log-threads--kind row since)) t))
 
 (defun romacs-agent-log-threads--before-p (a b since)
   "Whether thread A's row comes before B's in the round that began SINCE.
 One with no time of its start comes last."
-  (let ((x (romacs-agent-log-threads--place a since)) (y (romacs-agent-log-threads--place b since)))
+  (let ((x (romacs-agent-log-threads--place (romacs-agent-log-threads--kind a since)))
+        (y (romacs-agent-log-threads--place (romacs-agent-log-threads--kind b since))))
     (if (/= x y) (< x y)
       (let ((x (or (plist-get a :started) most-positive-fixnum)) (y (or (plist-get b :started) most-positive-fixnum)))
         (or (< x y) (and (= x y) (string< (romacs-agent-log-threads-id a) (romacs-agent-log-threads-id b))))))))
@@ -98,10 +107,13 @@ Within a day of NOW that is the hour, else the day."
   (if (not (and (numberp resets) (> resets now))) "Limit"
     (format-time-string (if (< (- resets now) 86400) "Limit until %H:%M" "Limit until %b %-d") resets)))
 
-(defun romacs-agent-log-threads-label (row)
-  "Return the short activity label for delegated thread ROW."
+(defun romacs-agent-log-threads-label (row &optional mark)
+  "Return the short activity label for delegated thread ROW.
+At work, that is what its MARK, when given, shows: nothing heard lately, or
+something."
   (let ((unit (plist-get row :unit)) (key (romacs-agent-log-threads-key row)))
-    (cond (unit (romacs-agent-watch-label unit))
+    (cond ((and mark (romacs-working-mark-silent-p mark)) "Quiet")
+          (unit (romacs-agent-watch-label unit))
           ((eq key 'limited) (romacs-agent-log-threads--limit (plist-get row :resets) (float-time)))
           (t (nth 2 (assq key romacs-agent-log-threads-states))))))
 
@@ -119,6 +131,8 @@ Within a day of NOW that is the hour, else the day."
   "The columns of the longest state, but a limit's time, `--timed-columns'.")
 (defconst romacs-agent-log-threads--timed-columns 18
   "The columns a state has when a limit says until when.")
+(defconst romacs-agent-log-threads--model-gap 3
+  "The columns between a state and a model.")
 (defconst romacs-agent-log-threads--title-column 5
   "Where titles start: after the card's edge, a mark and a space.")
 
@@ -135,22 +149,23 @@ Within a day of NOW that is the hour, else the day."
   "Thread ROW's title."
   (or (plist-get row :title) "Delegated thread"))
 
-(defun romacs-agent-log-threads-columns (rows width)
+(defun romacs-agent-log-threads-columns (rows width &optional over)
   "The columns of the states and of the models of ROWS, those shown, on a
 card WIDTH columns wide: (STATE MODEL), MODEL nil for none.  Models show
 where every title and state fits beside them, else a limit's time does, and
-titles are cut last."
+titles are cut last.  The states of a round that is OVER change no more:
+they have what the longest takes, the others what any would."
   (cl-flet ((widest (text) (cl-loop for row in rows maximize (string-width (or (funcall text row) "")))))
-    ;; Two columns are free before a state, before a model and at the edge.
+    ;; Two columns are free before a state and at the edge.
     (let* ((room (- width romacs-agent-log-threads--title-column 2 2))
            (title (or (widest #'romacs-agent-log-threads--title) 0))
            (model (or (widest #'romacs-agent-log-threads-model) 0))
-           (plain romacs-agent-log-threads--state-columns)
+           (plain (if over (or (widest #'romacs-agent-log-threads-label) 0) romacs-agent-log-threads--state-columns))
            (states (if (cl-some (lambda (row) (> (length (romacs-agent-log-threads-label row)) plain)) rows)
                        (list romacs-agent-log-threads--timed-columns plain)
                      (list plain))))
       (or (and (> model 0)
-               (cl-loop for state in states when (<= (+ title state 2 model) room) return (list state model)))
+               (cl-loop for state in states when (<= (+ title state romacs-agent-log-threads--model-gap model) room) return (list state model)))
           (list (or (cl-loop for state in states when (<= (+ title state) room) return state)
                     ;; A title keeps eight columns.
                     (max 1 (min plain (- room 8))))
@@ -167,9 +182,9 @@ or failed."
         ((romacs-agent-log-threads-failed-p row) 'romacs-agent-error)
         (t 'romacs-ui-card-note)))
 
-(defun romacs-agent-log-threads--state (row columns)
-  "What thread ROW does, in COLUMNS."
-  (let ((label (if (eq (romacs-agent-log-threads-key row) 'watching) "Waits for a job" (romacs-agent-log-threads-label row))))
+(defun romacs-agent-log-threads--state (row mark columns)
+  "What thread ROW, marked with MARK, does, in COLUMNS."
+  (let ((label (if (eq (romacs-agent-log-threads-key row) 'watching) "Waits for a job" (romacs-agent-log-threads-label row mark))))
     (when (and (eq (romacs-agent-log-threads-key row) 'limited) (> (length label) columns)) (setq label "Limit"))
     (propertize (romacs-agent-log-threads-clip label columns) 'face (romacs-agent-log-threads--face row))))
 
@@ -184,12 +199,12 @@ or failed."
 if it is at work.  Its state and model stand at stops from the card's right
 edge, in COLUMNS (`romacs-agent-log-threads-columns')."
   (pcase-let* ((`(,state ,model) columns)
-               (state-at (+ 2 state (if model (+ 2 model) 0))) (at romacs-agent-log-threads--title-column))
+               (state-at (+ 2 state (if model (+ romacs-agent-log-threads--model-gap model) 0))) (at romacs-agent-log-threads--title-column))
     (cl-flet ((stop (at) (propertize " " 'display `(space :align-to (- right ,at)))))
       (romacs-agent-log-threads--card
        :head (concat (or mark (romacs-agent-log-threads--mark row)) (propertize " " 'display `(space :align-to ,at))
                      (romacs-agent-log-threads-clip (romacs-agent-log-threads--title row) (max 1 (- width state-at at 2)))
-                     (stop state-at) (romacs-agent-log-threads--state row state)
+                     (stop state-at) (romacs-agent-log-threads--state row mark state)
                      (when-let* ((name (and model (romacs-agent-log-threads-model row))))
                        (concat (stop (+ 2 model)) (propertize name 'face 'romacs-ui-card-note))))))))
 
@@ -198,16 +213,24 @@ edge, in COLUMNS (`romacs-agent-log-threads-columns')."
 (cl-defstruct (romacs-agent-log-threads (:constructor romacs-agent-log-threads--make) (:copier nil))
   "The threads of a round: when it began (SINCE), the rows of those LISTED,
 in order, the cell of that list each has by its id (CELLS), and how many
-are DONE."
-  since listed (cells (make-hash-table :test #'equal)) (done 0))
+there are of each kind, `romacs-agent-log-threads--kind' (COUNTS)."
+  since listed (cells (make-hash-table :test #'equal)) (counts (make-hash-table :test #'eq)))
+
+(defun romacs-agent-log-threads--tally (threads kind by)
+  "Count BY more of KIND, if it is one, among THREADS."
+  (when kind (cl-incf (gethash kind (romacs-agent-log-threads-counts threads) 0) by)))
+
+(defun romacs-agent-log-threads-count (threads &rest kinds)
+  "How many THREADS are of KINDS."
+  (cl-loop for kind in kinds sum (gethash kind (romacs-agent-log-threads-counts threads) 0)))
 
 (defun romacs-agent-log-threads-of (rows since)
   "The round that began SINCE, of worker ROWS."
   (let ((threads (romacs-agent-log-threads--make :since since)) (listed nil))
     (dolist (row rows)
-      (pcase (romacs-agent-log-threads--place row since)
-        ('done (cl-incf (romacs-agent-log-threads-done threads)))
-        ((pred integerp) (push row listed))))
+      (let ((kind (romacs-agent-log-threads--kind row since)))
+        (romacs-agent-log-threads--tally threads kind 1)
+        (when (romacs-agent-log-threads--place kind) (push row listed))))
     (setq listed (sort listed (lambda (a b) (romacs-agent-log-threads--before-p a b since))))
     (cl-loop for cell on listed
              do (puthash (romacs-agent-log-threads-id (car cell)) cell (romacs-agent-log-threads-cells threads)))
@@ -231,63 +254,79 @@ are DONE."
 
 (defun romacs-agent-log-threads-change (threads old row)
   "Have THREADS say ROW, nil for a thread gone, where they said OLD, nil for
-a new one.  Non-nil when that changed more than ROW's own line."
+a new one.  `moved' when that changes which rows there are or their order,
+`counted' when only what is said of those without one, else nil."
   (let* ((since (romacs-agent-log-threads-since threads))
-         (from (romacs-agent-log-threads--place old since)) (to (romacs-agent-log-threads--place row since)))
-    (if (and (eq from to) (or (not (integerp to)) (equal (plist-get old :started) (plist-get row :started))))
-        (when (integerp to)
-          (setcar (gethash (romacs-agent-log-threads-id row) (romacs-agent-log-threads-cells threads)) row)
-          nil)
-      (pcase from ('done (cl-decf (romacs-agent-log-threads-done threads))) ((pred integerp) (romacs-agent-log-threads--remove threads old)))
-      (pcase to ('done (cl-incf (romacs-agent-log-threads-done threads))) ((pred integerp) (romacs-agent-log-threads--insert threads row)))
-      t)))
+         (from (romacs-agent-log-threads--kind old since)) (to (romacs-agent-log-threads--kind row since))
+         (was (romacs-agent-log-threads--place from)) (is (romacs-agent-log-threads--place to)))
+    (unless (eq from to)
+      (romacs-agent-log-threads--tally threads from -1)
+      (romacs-agent-log-threads--tally threads to 1))
+    (cond ((not (and (eq was is) (or (null is) (equal (plist-get old :started) (plist-get row :started)))))
+           (when was (romacs-agent-log-threads--remove threads old))
+           (when is (romacs-agent-log-threads--insert threads row))
+           'moved)
+          (t (when is (setcar (gethash (romacs-agent-log-threads-id row) (romacs-agent-log-threads-cells threads)) row))
+             ;; One new to the round, or out of it, changes how many it has.
+             (and (not (eq from to))
+                  (or (null from) (null to)
+                      (> (romacs-agent-log-threads-total threads) (romacs-agent-log-threads--room threads)))
+                  'counted)))))
 
 (defun romacs-agent-log-threads-total (threads)
   "How many threads THREADS' round has."
-  (+ (length (romacs-agent-log-threads-listed threads)) (romacs-agent-log-threads-done threads)))
+  (romacs-agent-log-threads-count threads 'asks 'failed 'working 'waiting 'done))
 
-(defun romacs-agent-log-threads-asking (threads)
-  "How many of THREADS need the user: they come first."
-  (let ((listed (romacs-agent-log-threads-listed threads)))
-    (or (cl-position-if-not #'romacs-agent-log-threads-asks-p listed) (length listed))))
+(defun romacs-agent-log-threads-over-p (threads)
+  "Whether all THREADS ended."
+  (zerop (romacs-agent-log-threads-count threads 'asks 'working 'waiting)))
 
-(defun romacs-agent-log-threads--over-p (threads)
-  "Whether all THREADS ended: those listed failed, the last of them too."
-  (let ((listed (romacs-agent-log-threads-listed threads)))
-    (or (null listed) (not (romacs-agent-log-threads-open-p (car (last listed)))))))
+(defun romacs-agent-log-threads--room (threads)
+  "How many rows THREADS can show: all that need the user."
+  (max romacs-agent-log-threads-cap (romacs-agent-log-threads-count threads 'asks)))
 
 (defun romacs-agent-log-threads-shown (threads)
   "The rows THREADS show."
-  (take (max romacs-agent-log-threads-cap (romacs-agent-log-threads-asking threads))
-        (romacs-agent-log-threads-listed threads)))
+  (take (romacs-agent-log-threads--room threads) (romacs-agent-log-threads-listed threads)))
 
 ;;; What the card says of all of them
 
 (defun romacs-agent-log-threads-head (threads)
   "The first line of THREADS' card: how many, and who waits or how they ended."
-  (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-asking threads))
-        (done (romacs-agent-log-threads-done threads)) (listed (romacs-agent-log-threads-listed threads)))
+  (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-count threads 'asks))
+        (done (romacs-agent-log-threads-count threads 'done)))
     (romacs-agent-log-threads--card
-     :airy (and listed t)
+     :airy (and (romacs-agent-log-threads-listed threads) t)
      :head (romacs-ui-card-head
             (if (= total 1) "1 thread" (format "%d threads" total))
             :meta (cond ((> asking 0) (propertize (format "%d waiting on you" asking) 'face 'romacs-working-waiting))
-                        ((not (romacs-agent-log-threads--over-p threads)) nil)
-                        ((null listed) "all done")
+                        ((not (romacs-agent-log-threads-over-p threads)) nil)
+                        ((= done total) "all done")
                         ((> done 0) (format "%d done" done)))))))
 
-(defun romacs-agent-log-threads-more (threads)
-  "The last line of THREADS' card, for those without a row, or nil.  Once
-all ended the first line counts those that are done."
-  (let* ((listed (romacs-agent-log-threads-listed threads))
-         (hidden (nthcdr (length (romacs-agent-log-threads-shown threads)) listed))
-         (failed (cl-count-if #'romacs-agent-log-threads-failed-p hidden))
-         (more (+ (length hidden) (if (romacs-agent-log-threads--over-p threads) 0 (romacs-agent-log-threads-done threads)))))
-    (when (> more 0)
-      (romacs-agent-log-threads--card
-       :airy t
-       :footer (concat (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column))
-                       (format "%d more" more) (and (> failed 0) (format ", %d failed" failed)))))))
+(defun romacs-agent-log-threads--hidden (threads)
+  "How many of THREADS without a row there are of each kind, as (KIND . N).
+Once all ended the first line counts those that are done."
+  (let ((shown (mapcar (lambda (row) (romacs-agent-log-threads--kind row (romacs-agent-log-threads-since threads)))
+                       (romacs-agent-log-threads-shown threads))))
+    (cl-loop for kind in (if (romacs-agent-log-threads-over-p threads) '(failed) '(failed working waiting done))
+             for n = (- (romacs-agent-log-threads-count threads kind) (cl-count kind shown))
+             when (> n 0) collect (cons kind n))))
+
+(defun romacs-agent-log-threads-more (threads width)
+  "The last line of THREADS' card, WIDTH columns wide, for those without a
+row: how many of each kind.  Nil for none."
+  (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
+    (romacs-agent-log-threads--card
+     :airy t
+     :footer (concat (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column))
+                     (romacs-agent-log-threads-clip
+                      (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
+                              (mapconcat (pcase-lambda (`(,kind . ,n))
+                                           (let ((words (format "%d %s" n kind)))
+                                             (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
+                                         hidden ", "))
+                      (max 1 (- width romacs-agent-log-threads--title-column 2)))))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here

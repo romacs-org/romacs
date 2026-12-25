@@ -41,10 +41,16 @@
         (should (equal (lines (append open failed (list asks) rest) 50)
                        (append '("13 threads 1 waiting on you" "◆ last Asks you" "✗ broke Failed" "✗ late Failed")
                                (mapcar (lambda (i) (format "~ t%d Working" i)) (number-sequence 9 5 -1))
-                               '("5 more"))))
+                               '("5 more: 4 working, 1 done"))))
+        ;; One that waits for something is not at work; none is said to be.
+        (should (equal (last (lines (append (mapcar (lambda (row) (plist-put (copy-sequence row) :key 'limited)) open) rest) 50))
+                       '("2 more: 1 waiting, 1 done")))
+        ;; What has not ended can stand before what failed.
+        (should (equal (lines (list asks (car failed) (car rest)) 50)
+                       '("3 threads 1 waiting on you" "◆ last Asks you" "✗ late Failed" "1 more: 1 done")))
         ;; None that needs the user is only counted: the failed say so there.
         (should (equal (last (lines (append failed (mapcar (lambda (row) (plist-put (copy-sequence row) :key 'approval)) (append open (list asks)))) 50) 2)
-                       '("◆ last Needs approval" "2 more, 2 failed")))
+                       '("◆ last Needs approval" "2 more: 2 failed")))
         ;; All ended, those that failed stay until the user writes again.
         (should (equal (lines (append failed rest) 50) '("3 threads 1 done" "✗ broke Failed" "✗ late Failed")))
         (should (equal (lines failed 50) '("2 threads" "✗ broke Failed" "✗ late Failed")))
@@ -79,21 +85,23 @@ each line fits its card, with its state at one stop."
     (let ((rows (list (romacs-agent-log-threads-tests--row (make-string 35 ?t) 'working :harness 'claude :model "claude-opus-5-6")
                       (romacs-agent-log-threads-tests--row "short" 'watching :harness 'codex :model "gpt-6.3-astra")
                       (romacs-agent-log-threads-tests--row "none" 'question))))
-      ;; 5 + 35 + 2 + 15 + 2 + 13 + 2, and the same without the model.
-      (dolist (case '((74 35 (15 13)) (73 35 (15 nil)) (59 35 (15 nil)) (58 34 (15 nil)) (24 8 (7 nil))))
+      ;; 5 + 35 + 2 + 15 + 3 + 13 + 2, and the same without the model.
+      (dolist (case '((75 35 (15 13)) (74 35 (15 nil)) (59 35 (15 nil)) (58 34 (15 nil)) (24 8 (7 nil))))
         (pcase-let* ((`(,width ,title ,columns) case))
           (should (equal (romacs-agent-log-threads-columns rows width) columns))
           (dolist (row rows)
             (let* ((line (romacs-agent-log-threads-line row "~~" columns width))
                    (stop (next-single-property-change 3 'display line)) (model (and (cadr columns) (plist-get row :model))))
               (should (equal (get-text-property stop 'display line)
-                             `(space :align-to (- right ,(+ 2 (car columns) (if (cadr columns) (+ 2 (cadr columns)) 0))))))
+                             `(space :align-to (- right ,(+ 2 (car columns) (if (cadr columns) (+ 3 (cadr columns)) 0))))))
               (should (= (string-width (substring line 3 stop)) (min title (length (plist-get row :title)))))
               (should (eq (and (string-match-p "opus-5-6\\|astra" line) t) (and model t)))
               (unless model
                 (should (<= (string-width (substring line (1+ stop) -1)) (car columns))))))))
       ;; No room is kept for a model no row has.
-      (should (equal (romacs-agent-log-threads-columns (last rows) 200) '(15 nil))))))
+      (should (equal (romacs-agent-log-threads-columns (last rows) 200) '(15 nil)))
+      ;; Once all ended, the states are as wide as the longest.
+      (should (equal (romacs-agent-log-threads-columns (list (romacs-agent-log-threads-tests--ended "broke" 60 t)) 200 t) '(6 nil))))))
 
 (ert-deftest romacs-agent-log-threads-colour-only-what-needs-the-user-or-failed ()
   (dolist (key '(working approval question watching waiting queued limited ended))
@@ -110,6 +118,19 @@ each line fits its card, with its state at one stop."
                        ((or 'approval 'question)
                         `((romacs-agent-approval . ,(romacs-agent-glyph 'chip-you)) (romacs-agent-approval . ,(romacs-agent-log-threads-label row))))
                        ('ended `((romacs-agent-error . ,(romacs-agent-glyph 'failure)) (romacs-agent-error . "Failed")))))))))
+
+(ert-deftest romacs-agent-log-threads-count-in-colour-only-those-that-failed ()
+  "The count of those without a row fits a narrow card."
+  (let* ((rows (append (mapcar (lambda (i) (romacs-agent-log-threads-tests--row (format "t%d" i) 'question :started i)) (number-sequence 1 9))
+                       (list (romacs-agent-log-threads-tests--ended "broke" 60 t) (romacs-agent-log-threads-tests--ended "done" 61))))
+         (threads (romacs-agent-log-threads-of rows 50)))
+    (pcase-dolist (`(,width ,text) `((80 "2 more: 1 failed, 1 done") (20 ,(concat "2 more: 1 fa" (truncate-string-ellipsis)))))
+      (let ((line (romacs-agent-log-threads-more threads width)))
+        (should (equal (string-trim (substring-no-properties line)) text))
+        (should (equal (seq-filter (lambda (at) (memq 'romacs-agent-error (ensure-list (get-text-property at 'face line))))
+                                   (number-sequence 0 (1- (length line))))
+                       (let ((at (string-search "1 fa" line)))
+                         (number-sequence at (+ at (if (= width 20) (length "1 fa") (length "1 failed")) -1)))))))))
 
 (ert-deftest romacs-agent-log-threads-open-from-their-counts ()
   "RET where threads are counted offers the round's, in the chat's order,
@@ -142,7 +163,7 @@ until the user writes again; the menu's digits have that order too."
                   (titles () (mapcar (lambda (line) (nth 1 (split-string line))) offered)))
           (show)
           (should (equal (romacs-agent-menu--workers) '("asks" "broke" "first" "second")))
-          (dolist (line '("5 threads" "1 more"))
+          (dolist (line '("5 threads" "1 more: 1 done"))
             (setq offered nil)
             (open-at line)
             (should (equal (titles) '("asks" "broke" "first" "second" "ended"))))
@@ -154,7 +175,7 @@ until the user writes again; the menu's digits have that order too."
                       ((symbol-function 'romacs-agent--revoke) #'ignore))
               (romacs-agent-stop child)))
           (show)
-          (open-at "2 more")
+          (open-at "2 more: 2 done")
           (should (equal (titles) '("asks" "broke" "first" "second" "ended")))
           (remhash "broke" romacs-agent--sessions)
           (dolist (id '("first" "asks"))
