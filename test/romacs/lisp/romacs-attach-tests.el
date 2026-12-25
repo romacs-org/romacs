@@ -117,4 +117,29 @@
     (should (eq (keymap-lookup map "SPC") 'romacs-attach-view-play))
     (should-not (keymap-lookup map "+"))))
 
+(ert-deftest romacs-attach-a-row-holds-its-width-and-the-selected-chip ()
+  ;; However many files and however long their names: a row that ran over
+  ;; would lose its end, and a selection outside it could not be seen.
+  (with-temp-buffer
+    (setq-local romacs-attach--tray (list :redisplay #'ignore)
+                romacs-attach-items
+                (mapcar (lambda (i) (list :id (number-to-string i) :bytes 9 :path "/none.png"
+                                          :mime (if (cl-oddp i) "image/png" "video/mp4")
+                                          :pixels (and (cl-oddp i) '(64 . 48))
+                                          :name (make-string 40 ?n)))
+                        (number-sequence 1 9)))
+    (plist-put romacs-attach--tray :plan (mapcar #'list romacs-attach-items))
+    (dolist (columns '(60 90 200))
+      (dolist (selected '(nil "1" "5" "9"))
+        (setq romacs-attach--selected selected)
+        (let ((row (romacs-attach-tray-row columns 40)))
+          (should (<= (string-width row) columns))
+          (should-not (string-search "\n" row))
+          (should (seq-some (lambda (i) (equal (get-text-property i 'romacs-attach-id row) (or selected "9")))
+                            (number-sequence 0 (1- (length row)))))
+          ;; An image's chip has no name: the row's end says the lit one's, and
+          ;; with none lit names none, which would be a guess.
+          (should (if selected (string-search "nn" row (string-search selected row))
+                    (string-suffix-p "9\u00a0files" row))))))))
+
 ;;; romacs-attach-tests.el ends here

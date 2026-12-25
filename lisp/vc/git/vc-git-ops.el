@@ -101,20 +101,21 @@ nil and an error.  Return a stopper."
   "Start checking out REVISION in ROOT; return a stopper.  A remote branch
 no local branch is named as makes a local one tracking it; a commit or a
 tag detaches HEAD.  CALLBACK gets nil or git's error."
-  (let ((stop nil))
-    (setq stop (vc-git--async
-                root (list "for-each-ref" "--format=%(refname)" (concat "refs/heads/" revision)
-                           (concat "refs/remotes/" revision))
-                (vc-git--ops-then
-                 callback
-                 (lambda (out)
-                   (let ((refs (split-string (vc-git--ops-text out) "\n" t)))
-                     (setq stop (vc-git--ops-run
-                                 root (if (and refs (not (member (concat "refs/heads/" revision) refs)))
-                                          (list "checkout" "--track" revision)
-                                        (list "checkout" revision "--"))
-                                 callback)))))))
-    (lambda () (funcall stop))))
+  (vc-git--steps
+   callback
+   (lambda (run)
+     (funcall run #'vc-git--async
+              root (list "for-each-ref" "--format=%(refname)" (concat "refs/heads/" revision)
+                         (concat "refs/remotes/" revision))
+              (vc-git--ops-then
+               callback
+               (lambda (out)
+                 (let ((refs (split-string (vc-git--ops-text out) "\n" t)))
+                   (funcall run #'vc-git--ops-run
+                            root (if (and refs (not (member (concat "refs/heads/" revision) refs)))
+                                     (list "checkout" "--track" revision)
+                                   (list "checkout" revision "--"))
+                            callback))))))))
 
 (cl-defun vc-git-ops-branch-create (root name start callback &key checkout)
   "Start making branch NAME at START (nil: HEAD) in ROOT, checked out with
@@ -134,15 +135,17 @@ never the branch a symbolic NAME stands for.
 CALLBACK gets nil or git's error.  Return a stopper."
   (if (not expect)
       (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback)
-    (let ((stop nil))
-      (setq stop (vc-git--ops-run
-                  root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
-                  (lambda (error)
-                    (if error (funcall callback error)
-                      ;; Its upstream and the like go with it, as `branch -D' does.
-                      (setq stop (vc-git--async root (list "config" "--remove-section" (concat "branch." name))
-                                                (lambda (_out _error) (funcall callback nil))))))))
-      (lambda () (funcall stop)))))
+    (vc-git--steps
+     ;; Stopped after the first step, the branch is gone all the same.
+     (lambda (_error) (funcall callback nil))
+     (lambda (run)
+       (funcall run #'vc-git--ops-run
+                root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
+                (lambda (error)
+                  (if error (funcall callback error)
+                    ;; Its upstream and the like go with it, as `branch -D' does.
+                    (funcall run #'vc-git--async root (list "config" "--remove-section" (concat "branch." name))
+                             (lambda (_out _error) (funcall callback nil))))))))))
 
 (defun vc-git-ops-branch-set-upstream (root branch upstream callback)
   "Start making UPSTREAM the upstream of BRANCH in ROOT; CALLBACK gets nil
@@ -192,7 +195,7 @@ CALLBACK gets nil or git's output: conflicts too.  Return a stopper."
 (defun vc-git--ops-land-why-not (trunk old fork base)
   "Why TRUNK, found at OLD, cannot move up to a commit leaving it at
 FORK, the work's view having compared from BASE; nil when it can."
-  (cond ((and base (not (equal fork base))) "the trunk changed; reopen the view")
+  (cond ((and base (not (equal fork base))) "the trunk changed; refresh or reopen the view")
         ((not (equal fork old)) (format "%s has commits the work lacks: not a fast-forward" trunk))))
 
 (cl-defun vc-git-ops-land (root revision trunk callback &key base)
@@ -202,49 +205,53 @@ fast-forward from the commit TRUNK is found at, and with BASE, only
 while REVISION leaves TRUNK at BASE (`vc-git--ops-land-why-not'); then
 from that commit only (`vc-git--ops-land-at').  CALLBACK gets nil or
 why not.  Return a stopper."
-  (let* ((stop nil)
-         (check (lambda (old)
-                  (setq stop (vc-git--async
-                              root (list "merge-base" old revision)
-                              (vc-git--ops-then
-                               callback
-                               (lambda (out)
-                                 (if-let* ((why (vc-git--ops-land-why-not trunk old (string-trim (vc-git--ops-text out)) base)))
-                                     (funcall callback why)
-                                   (setq stop (vc-git--ops-land-at root revision trunk old callback))))))))))
-    (setq stop (vc-git-change-resolve
+  (vc-git--steps
+   callback
+   (lambda (run)
+     (let ((check (lambda (old)
+                    (funcall run #'vc-git--async
+                             root (list "merge-base" old revision)
+                             (vc-git--ops-then
+                              callback
+                              (lambda (out)
+                                (if-let* ((why (vc-git--ops-land-why-not trunk old (string-trim (vc-git--ops-text out)) base)))
+                                    (funcall callback why)
+                                  (funcall run #'vc-git--ops-land-at root revision trunk old callback))))))))
+       (funcall run #'vc-git-change-resolve
                 root (list (concat "refs/heads/" trunk))
                 (vc-git--ops-then
                  callback
                  (lambda (ids)
                    (cond ((not revision) (funcall callback "No commit to land"))
                          ((not (car ids)) (funcall callback (format "No branch %s" trunk)))
-                         (t (funcall check (car ids))))))))
-    (lambda () (funcall stop))))
+                         (t (funcall check (car ids)))))))))))
 
 (defun vc-git--ops-land-at (root revision trunk old callback)
   "Move TRUNK, found at OLD, to REVISION in ROOT's repository: where a
 worktree has it out, as a fast-forward merge there once TRUNK is seen
 still at OLD; else its ref, from OLD only.  CALLBACK gets nil or why
 not.  Return a stopper."
-  (let ((stop nil) (ref (concat "refs/heads/" trunk)))
-    (setq stop (vc-git-ops-worktrees
+  (vc-git--steps
+   callback
+   (lambda (run)
+     (let ((ref (concat "refs/heads/" trunk)))
+       (funcall run #'vc-git-ops-worktrees
                 root (vc-git--ops-then
                       callback
                       (lambda (worktrees)
                         (if-let* ((there (seq-find (lambda (w) (equal (plist-get w :branch) trunk)) worktrees)))
-                            (setq stop (vc-git-change-resolve
-                                        root (list ref)
-                                        (vc-git--ops-then
-                                         callback
-                                         (lambda (ids)
-                                           (if (equal (car ids) old)
-                                               (setq stop (vc-git--ops-run (plist-get there :path)
-                                                                           (list "merge" "--ff-only" revision) callback))
-                                             (funcall callback (format "%s moved since; try again" trunk)))))))
-                          (setq stop (vc-git--ops-run root (list "update-ref" "-m" (concat "land " revision) ref revision old)
-                                                      callback)))))))
-    (lambda () (funcall stop))))
+                            (funcall run #'vc-git-change-resolve
+                                     root (list ref)
+                                     (vc-git--ops-then
+                                      callback
+                                      (lambda (ids)
+                                        (if (equal (car ids) old)
+                                            (funcall run #'vc-git--ops-run (plist-get there :path)
+                                                     (list "merge" "--ff-only" revision) callback)
+                                          (funcall callback (format "%s moved since; try again" trunk))))))
+                          (funcall run #'vc-git--ops-run
+                                   root (list "update-ref" "-m" (concat "land " revision) ref revision old)
+                                   callback)))))))))
 
 (cl-defun vc-git-ops-rebase (root onto callback &key autosquash)
   "Start rebasing ROOT's HEAD onto ONTO, nil for its upstream; with
@@ -382,10 +389,13 @@ REMOTE's branch of the same name, made its upstream.  The remote and its
 branch are named outright, whatever push settings say; FORCE replaces
 the upstream only as last fetched.  CALLBACK gets nil or git's output.
 Return a stopper."
-  (let ((stop nil) (local (concat "refs/heads/" branch)))
-    (setq stop (if remote
-                   (vc-git--ops-run root (list "push" "--set-upstream" remote (concat local ":" local)) callback)
-                 (vc-git--async
+  (let ((local (concat "refs/heads/" branch)))
+    (if remote
+        (vc-git--ops-run root (list "push" "--set-upstream" remote (concat local ":" local)) callback)
+      (vc-git--steps
+       callback
+       (lambda (run)
+         (funcall run #'vc-git--async
                   root (list "for-each-ref" "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)" local)
                   (vc-git--ops-then
                    callback
@@ -393,26 +403,26 @@ Return a stopper."
                      (pcase-let ((`(,to ,ref ,tracking) (split-string (vc-git--ops-text out) "\0")))
                        (cond ((or (member to '(nil "" ".")) (member ref '(nil "")))
                               (funcall callback (format "%s has no remote upstream to push to" branch)))
-                             (force (setq stop (vc-git--ops-push-lease root local to ref tracking callback)))
-                             (t (setq stop (vc-git--ops-run root (list "push" to (concat local ":" ref)) callback))))))))))
-    (lambda () (funcall stop))))
+                             (force (funcall run #'vc-git--ops-push-lease root local to ref tracking callback))
+                             (t (funcall run #'vc-git--ops-run root (list "push" to (concat local ":" ref)) callback))))))))))))
 
 (defun vc-git--ops-push-lease (root local remote ref tracking callback)
   "Push LOCAL over REMOTE's REF only if that is as TRACKING, its
 remote-tracking branch, last saw it; CALLBACK gets nil or git's output.
 Return a stopper."
-  (let ((stop nil))
-    (setq stop (vc-git-change-resolve
-                root (list tracking)
-                (vc-git--ops-then
-                 callback
-                 (lambda (ids)
-                   (if-let* ((seen (car ids)))
-                       (setq stop (vc-git--ops-run root (list "push" (format "--force-with-lease=%s:%s" ref seen)
-                                                              remote (concat local ":" ref))
-                                                   callback))
-                     (funcall callback (format "%s was never fetched: nothing to lease" tracking)))))))
-    (lambda () (funcall stop))))
+  (vc-git--steps
+   callback
+   (lambda (run)
+     (funcall run #'vc-git-change-resolve
+              root (list tracking)
+              (vc-git--ops-then
+               callback
+               (lambda (ids)
+                 (if-let* ((seen (car ids)))
+                     (funcall run #'vc-git--ops-run
+                              root (list "push" (format "--force-with-lease=%s:%s" ref seen) remote (concat local ":" ref))
+                              callback)
+                   (funcall callback (format "%s was never fetched: nothing to lease" tracking)))))))))
 
 (defun vc-git-ops-push-tags (root remote callback)
   "Start pushing ROOT's tags to REMOTE; CALLBACK gets nil or git's output.

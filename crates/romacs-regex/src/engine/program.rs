@@ -131,7 +131,6 @@ pub(crate) struct Scope {
 const MAX_PASSES: usize = 32;
 
 #[derive(Clone)]
-#[expect(clippy::struct_excessive_bools, reason = "each is one independent fact about the pattern")]
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,

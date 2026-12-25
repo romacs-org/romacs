@@ -40,7 +40,6 @@ fn mesh_index(value: Value, meshes: usize) -> std::result::Result<u16, Fault> {
 }
 
 /// A fixnum as the protocol's f64, as Lisp's `float` converts it.
-#[expect(clippy::cast_precision_loss, reason = "a fixnum past 2^53 rounds, as GNU's float does")]
 fn fixnum_f64(n: i64) -> f64 {
     n as f64
 }

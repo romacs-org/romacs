@@ -6,6 +6,7 @@
 mod ast;
 mod fontify;
 mod headline;
+mod lists;
 mod objects;
 mod parse;
 mod presentation;

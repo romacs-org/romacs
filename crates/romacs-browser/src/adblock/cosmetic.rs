@@ -128,7 +128,7 @@ mod tests {
         }])
         .to_string();
         let rules = "example.com##.banner\nexample.com##+js(set-constant, __flag, ok)\n";
-        let (engine, _, _, _) = build_engine(&[(rules, false)], Some(&resources)).expect("engine");
+        let (engine, _) = build_engine(&[(rules, false)], Some(&resources)).expect("engine");
         let scripts = build_scripts(&engine, "https://example.com/page", "EXAMPLE.COM");
         let css = scripts.css_js.expect("css");
         assert!(css.contains("if(self!==top)return;"));

@@ -328,6 +328,27 @@ the echo area said last."
     (should-not (string-prefix-p "Not " (vc-rebase-tests--run #'vc-ops-continue)))
     (should (equal (vc-rebase-tests--subjects root base) '("c1" "c2" "c3" "c4")))))
 
+;; A plan without a new message has nothing to read before the rebase.
+
+(ert-deftest vc-rebase-stopped-while-it-runs-ends ()
+  (vc-rebase-tests--with-repo
+    (let ((hook (expand-file-name ".git/hooks/pre-rebase" root)) (began (expand-file-name "began" scratch))
+          (deadline (+ (float-time) 15)) (said nil))
+      (make-directory (file-name-directory hook) t)
+      (write-region (format "#!/bin/sh\ntouch %s\nexec sleep 8\n" (shell-quote-argument began)) nil hook nil 'silent)
+      (set-file-modes hook #o755)
+      (cl-letf (((symbol-function 'message) (lambda (format &rest args) (when format (setq said (apply #'format-message format args))))))
+        (with-current-buffer (vc-rebase-tests--plan root base)
+          (vc-rebase-tests--goto "c2")
+          (vc-rebase-drop)
+          (cl-letf (((symbol-function 'y-or-n-p) #'always)) (vc-rebase-submit)))
+        (while (and (not (file-exists-p began)) (< (float-time) deadline)) (accept-process-output nil 0.05))
+        (should (vc-ops-busy-p root))
+        (let ((default-directory root)) (vc-ops-cancel))
+        (should-not (vc-ops-busy-p root))
+        (should (string-prefix-p "Not rebased" said)))
+      (should (equal (vc-rebase-tests--subjects root base) '("c1" "c2" "c3" "c4"))))))
+
 (ert-deftest vc-rebase-restart-protects-an-accepted-message ()
   (require 'warm-restart)
   (vc-rebase-tests--with-repo

@@ -25,6 +25,7 @@ Agent sessions, chat, the board and the MCP bridge.
   tools. `romacs-agent-calls.el` records outcomes for retries after a restart.
 
 ## Contracts
+- The startup image holds these files: at load, read no clock, pid, directory or environment.
 - Agent tools must keep Romacs responsive under concurrent use. Run costly
   snapshot work in pooled worker VMs. Defer waits, support cancellation
   and page complete results instead of capping work. Keep live state on
@@ -35,9 +36,9 @@ Agent sessions, chat, the board and the MCP bridge.
 - Register context lazily with `romacs-agent-register-context-provider`
   and text rows with `romacs-agent-rows-define`. Keep bridges out of session code.
 - Run hooks through `romacs-agent--run-hook` so draft admission can defer observers.
-- `romacs-agent-composer.el` owns floating drafts. Use `romacs-agent-log--draft-raw`
-  and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el` for either view,
-  and `romacs-agent-log--draft-saved` for what reaches a disk.
+- `romacs-agent-composer.el` owns floating drafts, `romacs-agent-composer-foot.el` their words,
+  `romacs-agent-composer-tray.el` the card of their attachments. Use `romacs-agent-log--draft-raw` and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el`
+  for either view, and `romacs-agent-log--draft-saved` for what reaches a disk.
 - A chat opens for what it shows, not its ring (`romacs-agent-ring-page`) or the session list.
 - Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
   on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
@@ -45,10 +46,9 @@ Agent sessions, chat, the board and the MCP bridge.
   Romacs owns the answers, messages, queue, titles and objectives.
 
 ## Tests
-- For every new or changed agent feature, test every supported harness
-  (Codex, Claude and Agy today). Exercise the user action through each
-  driver and check the outgoing request or visible result. Cover the
-  fallback for unsupported capabilities. Report any untested harness.
+- For every new or changed agent feature, test every supported harness (Codex, Claude
+  and Agy today). Exercise the user action through each driver and check the outgoing request
+  or visible result. Cover unsupported capabilities' fallback. Report any untested harness.
 - Run `make check-romacs-agent` or `tools/test-ert --module romacs-agent`.
 - Require `romacs-agent-test-state` in a test file, or a run by hand uses the user's sessions.
 - See `romacs-agent-submit-admission-tests.el` for hooks, `romacs-agent-ring-tests.el`

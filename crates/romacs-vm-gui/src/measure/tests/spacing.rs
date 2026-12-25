@@ -71,6 +71,97 @@ fn a_row_grows_by_its_spacing_and_its_cursor_does_not() {
     assert_eq!(heights(&h.paint())[..3], [2 * text; 3]);
 }
 
+/// What Lisp is told of a zoomed buffer's font is what is painted, in the
+/// buffer alone that is zoomed: text sized by it, as a table fitted to
+/// `window-max-chars-per-line`, had the columns of the text unzoomed.
+#[test]
+fn a_zoomed_buffer_says_the_font_it_is_painted_in() {
+    let mut h = windowed();
+    h.eval(r#"(progn (erase-buffer) (insert "mmmmmmmmmmm\nm") (goto-char 11) (set-window-start nil 1))"#);
+    let frame_font = h.eval("(frame-parameter nil 'font)");
+    let mut columns = Vec::new();
+    for zoom in ["1.0", "1.44", "2.0", "0.7"] {
+        h.eval(&format!("(setq-local line-spacing 0.3 face-remapping-alist '((default (:height {zoom}) default)))"));
+        let paint = h.paint();
+        let (x, _, _, height) = paint.cursor.unwrap();
+        let (width, height) = (px::truncate(x / 10.0), px::truncate(height));
+        for (told, painted) in [
+            ("(list (default-font-width) (window-font-width))", format!("({width} {width})")),
+            ("(list (default-font-height) (window-default-font-height) (window-font-height))", format!("({height} {height} {height})")),
+        ] { assert_eq!(h.eval(told), painted, "{zoom}: {told}"); }
+        columns.push(h.eval("(window-max-chars-per-line)").parse::<i64>().unwrap());
+        assert_eq!(h.eval("(with-temp-buffer (face-font 'default))"), frame_font, "{zoom}");
+        assert_eq!(h.eval("(frame-parameter nil 'font)"), frame_font, "{zoom}");
+    }
+    assert!(columns[0] > columns[1] && columns[1] > columns[2] && columns[3] > columns[0], "{columns:?}");
+}
+
+/// A display of more than one frame.
+struct Frames;
+impl romacs_vm::HostInput for Frames {
+    fn top_level_frames(&mut self) -> bool { true }
+    fn input_pending(&mut self) -> bool { false }
+    fn redisplay(&mut self, _: romacs_vm::HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<romacs_vm::HostEvent, String> { Err("no keys".into()) }
+}
+
+/// The font of a face in a frame named is that frame's, not the selected one's.
+#[test]
+fn a_face_s_font_is_the_frame_s_asked_about() {
+    let mut h = windowed();
+    h.vm.set_host_input(Some(Box::new(Frames)));
+    h.eval("(progn (setq other (romacs--create-frame nil)) (set-face-attribute 'default other :height 220))");
+    let there = h.eval("(face-font 'default other)");
+    assert_ne!(there, h.eval("(face-font 'default)"));
+    assert_eq!(there, h.eval("(with-selected-frame other (face-font 'default))"));
+}
+
+/// Line numbers take pixels, not columns of a zoomed text: the columns told
+/// are those painted beside them, and a search keeps the window where it
+/// was while its match is in one of them.
+#[test]
+fn a_zoomed_line_has_the_columns_beside_its_number() {
+    let mut h = windowed();
+    h.eval("(progn (require 'isearch) (erase-buffer) (insert (make-string 60 ?m)) (goto-char 1)
+        (setq truncate-lines t display-line-numbers t isearch-start-hscroll 0 isearch-other-end nil
+              isearch-lazy-highlight nil isearch-message-function #'ignore))");
+    for zoom in ["1.44", "2.0"] {
+        h.eval(&format!("(progn (setq-local face-remapping-alist '((default (:height {zoom}) default))) (goto-char 1) (set-window-hscroll nil 0))"));
+        let paint = h.paint();
+        let (left, _, width, _) = paint.cursor.unwrap();
+        // The last column is the truncation mark's.
+        let columns = px::truncate((px::of(paint.window_width) - left) / width) - 1;
+        assert_eq!(h.eval("(window-max-chars-per-line)"), columns.to_string(), "{zoom}");
+        for (point, hscroll) in [(columns, "0"), (columns + 1, "20")] {
+            assert_eq!(h.eval(&format!("(progn (goto-char {point}) (set-window-hscroll nil 20) (isearch-update) (window-hscroll))")), hscroll, "{zoom}: {point}");
+        }
+    }
+}
+
+/// Threads' rows in a zoomed list: the subject begins at its column of the
+/// zoomed text and is cut before the tag or, without one, in the window.
+#[test]
+fn a_mail_row_fits_its_zoomed_list() {
+    let mut h = windowed();
+    h.eval("(require 'romacs-mail-search)");
+    for zoom in ["1.0", "1.44"] {
+        h.eval(&format!("(let ((list (get-buffer-create \"mails\")))
+            (delete-other-windows) (set-window-buffer nil list) (set-buffer list) (romacs-list-mode)
+            (setq-local face-remapping-alist '((default (:height {zoom}) default)) romacs-list-rows-columns romacs-mail-search--columns)
+            (let ((page (with-temp-buffer (romacs-mail-search--format-page
+                          (list :rows (mapcar (lambda (tag) (list tag 1764900300 (make-string 90 ?m) \"Bo\" 1 0 tag 0 tag)) '(\"work\" \"\"))) #'ignore list))))
+              (romacs-list-rows-show (romacs-rows-sequence (plist-get page :rows) :id 0))))"));
+        let paint = h.paint();
+        let place = |ch| paint.glyphs.iter().filter(|glyph| glyph.0 == ch && glyph.5 == GlyphRowRole::Text).map(|glyph| (glyph.1, glyph.1 + glyph.3)).collect::<Vec<_>>();
+        let (subject, tag, cut) = (place('m'), place('k'), place('…'));
+        let column = subject[0].1 - subject[0].0;
+        assert_eq!(px::truncate(subject[0].0), 20 * px::truncate(column), "{zoom}: {subject:?}");
+        assert!(cut.len() == 2 && tag.len() == 1, "{zoom}: {cut:?} {tag:?}");
+        assert!(cut[0].1 <= tag[0].0 - 3.0 * column, "{zoom}: {cut:?} {tag:?}");
+        assert!(tag[0].1.max(cut[1].1) <= px::of(paint.window_width), "{zoom}: {cut:?} {tag:?}");
+    }
+}
+
 /// Text put in a buffer from the minibuffer, as an agent's reply is, is
 /// measured by the rows of the buffer, not by the mini-window's.
 #[test]
@@ -297,4 +388,101 @@ fn a_zoomed_row_counts_before_it_is_painted() {
     h.eval(&format!("(progn (setq scroll-margin 2 scroll-conservatively 101) (goto-char {}))", 1 + 4 * (fit - 2)));
     h.paint();
     assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
+}
+
+/// A chat ends in a row as high as what its composer covers: at its end the
+/// last words stay clear of it as it grows, shrinks and goes, and a reader
+/// further up, who sees only the top of that row or none, stays where they
+/// are.
+#[test]
+fn a_chat_s_last_words_stay_clear_of_its_composer() {
+    let mut h = hosted_with(Some((900, 900)));
+    let (line, _) = h.vm.canonical_cell();
+    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert romacs-agent-log-foot-row) (romacs-agent-log-foot-show-end nil))"#);
+    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    for covered in [70, 260, 100, 0] {
+        h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+        h.paint();
+        // Half a line, or the empty row that is left, stands between them, and
+        // what is over of a window that scrolls by lines.
+        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
+        let line = i64::from(line);
+        let (free, own) = (body - covered - top - line, if covered == 0 { line } else { line / 2 });
+        assert!((own - 1..=own + line + 1).contains(&free), "{covered}: {free} free of a line of {line}");
+    }
+    h.eval("(romacs-agent-log-foot-cover (selected-window) 70)");
+    for up in [2, 40] {
+        h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
+        h.paint();
+        let place = h.eval("(list (window-start) (point))");
+        for covered in [260, 70] {
+            h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+            h.paint();
+            assert_eq!(h.eval("(list (window-start) (point))"), place, "{up} lines up, {covered} covered");
+        }
+    }
+}
+
+/// The room is the window's the composer is in, not the chat's: a small
+/// window on the same chat ended in blank as high as the other's composer
+/// and paged by a line, and each was put at the end as the other's grew.
+#[test]
+fn a_composer_takes_room_in_its_own_window_alone() {
+    let mut h = hosted_with(Some((900, 900)));
+    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert romacs-agent-log-foot-row) (defvar tall (selected-window)) (defvar small (split-window nil -12))
+        (dolist (w (list tall small)) (romacs-agent-log-foot-show-end w)))"#);
+    // The rows of the text each window ends with, above what it leaves blank.
+    let state = "(mapcar (lambda (w) (list (window-start w) (window-point w))) (list small tall))";
+    h.paint();
+    let bare = h.eval(state);
+    h.eval("(romacs-agent-log-foot-cover tall 300)");
+    h.paint();
+    let small = "(list (window-start small) (window-point small))";
+    let at_rest = h.eval(small);
+    assert!(bare.starts_with(&format!("({at_rest}")), "{bare}: {at_rest}");
+    assert_ne!(h.eval(state), bare);
+    // The composer moves: the window it left is as it was before it came.
+    h.eval("(romacs-agent-log-foot-cover small 120)");
+    h.paint();
+    let tall = "(list (window-start tall) (window-point tall))";
+    assert!(bare.ends_with(&format!("{})", h.eval(tall))), "{bare}: {}", h.eval(tall));
+    assert_ne!(h.eval(small), at_rest);
+    h.eval("(romacs-agent-log-foot-cover nil 0)");
+    h.paint();
+    assert_eq!(h.eval(state), bare);
+}
+
+/// An input is as high as the draft as drawn, whose rows are spaced by its
+/// buffer, and its foot with the air over it: counted in the frame's lines,
+/// the last of a draft was cut. Counting the rows of plain words lays out no
+/// text.
+#[test]
+fn an_input_is_as_high_as_its_spaced_draft() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'romacs-input) (defvar draft (generate-new-buffer " *draft*"))
+        (with-current-buffer draft (setq-local line-spacing 0.2))
+        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :foot-fn (lambda (_) "Model"))))"#);
+    let line = i64::from(h.vm.canonical_cell().0);
+    let foot = line + h.eval("romacs-input--foot-air").parse::<i64>().unwrap();
+    for lines in 1..=6_i64 {
+        h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n")))"#));
+        let texts = |h: &mut Hosted| h.eval("(cdr (assq 'window-texts (romacs--display-stats)))");
+        let before = texts(&mut h);
+        let high: i64 = h.eval("(round (* (plist-get (cdr (romacs-input--session-geometry session (selected-window) (selected-frame))) :lines)
+            (with-current-buffer draft (romacs-input--row-height (selected-frame)))))").parse().unwrap();
+        assert_eq!(texts(&mut h), before, "{lines}: counted in a text of its own");
+        let drawn: i64 = h.eval("(progn (set-window-buffer nil draft) (prog1 (cdr (window-text-pixel-size)) (set-window-buffer nil (romacs-input-session-owner session))))").parse().unwrap();
+        let row: i64 = h.eval("(with-current-buffer draft (romacs-input--row-height (selected-frame)))").parse().unwrap();
+        assert!(row > line && drawn >= lines * row, "{lines}: {drawn}, a row {row} of {line}");
+        assert!((foot + drawn - 1..=foot + drawn + 4).contains(&high), "{lines}: {high} for {drawn} over a foot of {foot}");
+    }
+    // One that says none is not spaced, whatever text one reads is.
+    let row = h.eval(r#"(progn (setq-default line-spacing 0.5)
+        (defvar plain (romacs-input-create :owner (current-buffer) :buffer (generate-new-buffer " *plain*")))
+        (with-current-buffer (romacs-input-session-buffer plain) (romacs-input--row-height (selected-frame))))"#);
+    assert_eq!(row, line.to_string());
 }

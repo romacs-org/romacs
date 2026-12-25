@@ -4,8 +4,9 @@ use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
-use crate::db::search::{clear_search_results, execute_count};
+use crate::db::search::{clear_search_results, execute_count, seen_by};
 use crate::db::tags::{folders, tag_counts};
+use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
 use crate::model::{
     AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload,
@@ -43,6 +44,8 @@ mod retire;
 mod waiting;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod seen_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -104,6 +107,10 @@ struct TagCmd {
     query: String,
     /// Only what a search shows: less the default exclusions.
     shown: bool,
+    /// Which messages were shown, as a search says: none but those.
+    seen: Option<String>,
+    /// `query` is a `change`: none when what it names is gone.
+    change: bool,
     add: Vec<String>,
     remove: Vec<String>,
     clock: Clock,
@@ -192,11 +199,8 @@ impl SharedState {
             .map_err(|_| MailError::Internal("writer dropped reply".into()))?
     }
 
-    fn config(&self) -> Result<MailConfig, MailError> {
-        self.config
-            .lock()
-            .map(|cfg| cfg.clone())
-            .map_err(|_| MailError::Internal("config lock poisoned".into()))
+    fn config(&self) -> MailConfig {
+        lock::hold(&self.config).clone()
     }
 
     /// Queue at most one incremental local Maildir rescan pass on the writer thread.
@@ -207,32 +211,24 @@ impl SharedState {
     }
 
     fn snapshot_status(&self) -> StatusPayload {
-        let accounts = self
-            .config
-            .lock()
-            .map(|c| {
-                c.account_names()
-                    .into_iter()
-                    .map(|name| {
-                        self.sync.status(&name).unwrap_or(AccountStatus {
-                            name,
-                            state: "idle".into(),
-                            error: None,
-                            last: None,
-                        })
-                    })
-                    .collect()
+        let accounts = lock::hold(&self.config)
+            .account_names()
+            .into_iter()
+            .map(|name| {
+                self.sync.status(&name).unwrap_or(AccountStatus {
+                    name,
+                    state: "idle".into(),
+                    error: None,
+                    last: None,
+                })
             })
-            .unwrap_or_default();
+            .collect();
         StatusPayload { accounts, index: self.index_status().clone() }
     }
 
     fn broadcast(&self, line: &str) {
-        let Ok(mut guard) = self.clients.lock() else {
-            return;
-        };
         // Never drop a live client on a full event queue; drop the redundant event instead.
-        guard.retain(|tx| {
+        lock::hold(&self.clients).retain(|tx| {
             !matches!(
                 tx.try_send(line.to_owned()),
                 Err(TrySendError::Disconnected(_))
@@ -241,16 +237,14 @@ impl SharedState {
     }
 
     fn emit_status(&self, force: bool) {
-        let should_emit = self.last_status_emit.lock().is_ok_and(|mut last| {
-            let now = Instant::now();
-            if force || last.is_none_or(|t| now.duration_since(t) >= STATUS_THROTTLE) {
-                *last = Some(now);
-                true
-            } else {
-                false
-            }
-        });
-        if should_emit {
+        let now = Instant::now();
+        let mut last = lock::hold(&self.last_status_emit);
+        let due = force || last.is_none_or(|t| now.duration_since(t) >= STATUS_THROTTLE);
+        if due {
+            *last = Some(now);
+        }
+        drop(last);
+        if due {
             let payload = self.snapshot_status();
             if let Ok(val) = serde_json::to_value(payload) {
                 self.broadcast(&format_event_line("status", &val));
@@ -265,8 +259,9 @@ impl SharedState {
         self.broadcast(&format_event_line("changed", &json!({ "threads": batch })));
     }
 
-    fn emit_untrained(&self, why: &str) {
-        self.broadcast(&format_event_line("error", &json!({ "op": "spam-train", "message": why })));
+    /// Tell clients that `op`, which none of them waits for, failed.
+    fn emit_failed(&self, op: &str, why: &str) {
+        self.broadcast(&format_event_line("error", &json!({ "op": op, "message": why })));
     }
 }
 
@@ -294,14 +289,13 @@ pub fn start_server_with_rescan(
         let _ = std::fs::remove_file(&paths.socket_path);
     }
     let waiting = Waiting::open(&paths.socket_path)?;
-    let (conn, initial_cfg, fast_index) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
+    let (conn, initial_cfg, fast_index, counts) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
         Ok(index) => index,
         Err(err) => {
             waiting.fail(&err);
             return Err(err);
         }
     };
-    let counts = rescan::read_counts(&conn);
     let (listener, early) = waiting.close()?;
     crate::warm::spawn(&paths.index_path);
     crate::temp_files::remove_old(&paths.tmp_dir);
@@ -325,12 +319,15 @@ pub fn start_server_with_rescan(
     }))
 }
 
-fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<(Connection, MailConfig, FastIndex), MailError> {
+type OpenIndex = (Connection, MailConfig, FastIndex, (i64, i64));
+
+fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<OpenIndex, MailError> {
     let conn = open_writer_telling(path, upgrading)?;
     clear_search_results(&conn)?;
     let config = load_config(&conn)?.unwrap_or_default();
     let fast_index = FastIndex::load(&conn)?;
-    Ok((conn, config, fast_index))
+    let counts = rescan::read_counts(&conn)?;
+    Ok((conn, config, fast_index, counts))
 }
 
 /// Run the daemon in the foreground until it is replaced (exits `Ok(())` if already running).
@@ -386,9 +383,7 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         banner.push('\n');
         let _ = out.send(banner);
     }
-    if let Ok(mut clients) = shared.clients.lock() {
-        clients.push(out.clone());
-    }
+    lock::hold(&shared.clients).push(out.clone());
     let writer = thread::spawn(move || client_write_loop(writer_stream, &rx));
     let reader = open_reader(&shared.paths.index_path).ok();
     let client = Client {
@@ -399,9 +394,7 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         jobs: RefCell::default(),
     };
     client.serve(stream);
-    if let Ok(mut clients) = client.shared.clients.lock() {
-        clients.retain(|other| !other.same_channel(&client.out));
-    }
+    lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
     for job in client.jobs.take() {
         let _ = job.join();
     }
@@ -489,7 +482,7 @@ impl Client {
                 Ok(json!({ "retiring": shared.retirement.asks(params) }))
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => self.query(params).and_then(|query| handle_search(query, params, shared)),
+            "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -499,7 +492,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
+            "tag" => self.query(&req.method, params).and_then(|query| handle_tag(query, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -537,9 +530,10 @@ impl Client {
     }
 
     /// The query of `params`, or as `change` that of mail to change, which
-    /// `*`, all mail, cannot be a part of, nor a name no mail has.  An older
-    /// daemon knows no `change` and so changes nothing.
-    fn query<'a>(&self, params: &'a Value) -> Result<&'a str, MailError> {
+    /// `*`, all mail, cannot be a part of, nor a name no mail has: `tag` has the
+    /// writer see to that, before whom more can go.  An older daemon knows no
+    /// `change` and so changes nothing.
+    fn query<'a>(&self, method: &str, params: &'a Value) -> Result<&'a str, MailError> {
         let Some(change) = params["change"].as_str() else {
             return req_str(params, "query");
         };
@@ -547,28 +541,43 @@ impl Client {
         if expr.leaves().contains(&&Expr::All) {
             return Err(MailError::Query("`*' is all mail: name what to change".into()));
         }
-        self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        if method != "tag" {
+            self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        }
         Ok(change)
+    }
+
+    fn search(&self, query: &str, params: &Value) -> Result<Value, MailError> {
+        let shared = &self.shared;
+        let replace = params["replace"].as_i64();
+        let clock = clock(params);
+        let result = if let CompiledSearch::Direct(mut reply) = compile_search(query, clock.now, clock.utc_offset)? {
+            if let Some(old) = replace {
+                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
+            }
+            let index = lock::read(&shared.fast_index)?;
+            reply.seen = Some(self.with_reader(|conn| seen_by(conn, &index, query, clock))?);
+            reply
+        } else {
+            let (query, limit) = (query.to_owned(), limit(params));
+            shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
+        };
+        Ok(serde_json::to_value(result)?)
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
         let query = req_str(params, "query")?;
         let count = self.with_reader(|conn| {
-            execute_count(
-                conn,
-                self.shared.fast_index.read().ok().as_deref(),
-                query,
-                clock(params),
-            )
+            execute_count(conn, Some(&*lock::read(&self.shared.fast_index)?), query, clock(params))
         })?;
         Ok(json!({ "count": count }))
     }
 
     fn tags(&self, params: &Value) -> Result<Value, MailError> {
         self.with_reader(|conn| {
-            let index = self.shared.fast_index.read().ok();
+            let index = lock::read(&self.shared.fast_index)?;
             let clock = clock(params);
-            let tags = tag_counts(conn, index.as_deref(), clock.now, clock.utc_offset)?;
+            let tags = tag_counts(conn, Some(&index), clock.now, clock.utc_offset)?;
             drop(index);
             Ok(json!({ "tags": tags, "folders": folders(conn)? }))
         })
@@ -612,7 +621,7 @@ fn clock(params: &Value) -> Clock {
 fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let path_str = req_str(params, "path")?;
     let from = req_str(params, "from")?;
-    let cfg = shared.config()?;
+    let cfg = shared.config();
     let account = cfg.find_account_by_from(from)?;
     let spool = Path::new(path_str);
     let raw = std::fs::read(spool)
@@ -661,37 +670,19 @@ fn keep_sent_copy(
     Ok(())
 }
 
-fn handle_search(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let replace = params.get("replace").and_then(Value::as_i64);
-    let clock = clock(params);
-    let result = if let CompiledSearch::Direct(reply) =
-        compile_search(query, clock.now, clock.utc_offset)?
-    {
-        if let Some(old) = replace {
-            let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
-        }
-        reply
-    } else {
-        shared.write(|reply| {
-            WriteCmd::MaterializeSearch(SearchCmd {
-                query: query.to_owned(),
-                clock,
-                replace,
-                limit: limit(params),
-                reply,
-            })
-        })?
-    };
-    Ok(serde_json::to_value(result)?)
-}
-
 fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
+    let seen = match &params["seen"] {
+        Value::Null => None,
+        seen => Some(req_str(params, "seen").map(str::to_owned).map_err(|_| MailError::Invalid(format!("seen is no text: {seen}")))?),
+    };
     let count = shared.write(|reply| {
         WriteCmd::Tag(TagCmd {
             query: query.to_owned(),
             shown: params["shown"] == true,
+            seen,
+            change: params["change"].is_string(),
             add,
             remove,
             clock: clock(params),
@@ -714,7 +705,7 @@ fn handle_sync(params: &Value, shared: &SharedState) -> Result<Value, MailError>
         other => return Err(MailError::Invalid(format!("account is not a name: {other}"))),
     };
     if params["dry_run"] == true {
-        let cfg = shared.config().unwrap_or_default();
+        let cfg = shared.config();
         let reports = dry_run_accounts(&cfg, &shared.paths.index_path, account)?;
         return Ok(json!({ "accounts": reports }));
     }

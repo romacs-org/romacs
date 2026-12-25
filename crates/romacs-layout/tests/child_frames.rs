@@ -1,8 +1,8 @@
 //! Child frames from a real VM: each lays out as a frame of its own,
 //! placed over the root frame with its border and background, and the root
 //! frame's glyphs are the same with or without them.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{DisplayFrameId, FrameGlyph, Px};
 use romacs_vm::Vm;
 
@@ -100,12 +100,20 @@ fn a_layer_shows_its_selected_row_in_a_box() {
     vm.eval_source("(progn (internal-make-lisp-face 'romacs-layer-glow) (internal-make-lisp-face 'romacs-layer-glass)
                     (internal-set-lisp-face-attribute 'romacs-layer-glow :foreground \"#d48a20\" nil)
                     (internal-set-lisp-face-attribute 'romacs-layer-glass :background \"#102030\" nil)
-                    (modify-frame-parameters c '((romacs-layer-radius . 12) (romacs-layer-shadow . t) (child-frame-border-width . 10))))").unwrap();
+                    (modify-frame-parameters c '((romacs-layer-radius . 12) (romacs-layer-shadow . t) (romacs-layer-ground . 9) (child-frame-border-width . 10))))").unwrap();
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
     let (children, _) = engine.layout_children(&snapshot, 5, None).unwrap();
     let child = &children[0];
     assert_eq!((child.layer.radius, child.layer.shadow, child.layer.glow),
                (12.0, Some([18.0, 6.0, 0.55]), Some(romacs_display_protocol::Color::from_pixel(0xd4_8a_20))));
+    // It stands on the page's colour, not its own.
+    let page = snapshot.windows[0].snapshot.faces[0].background;
+    let color = romacs_display_protocol::Color::from_pixel(u32::from_be_bytes([0, page[0], page[1], page[2]]));
+    assert_eq!(child.layer.ground, Some(romacs_display_protocol::Ground { below: 9.0, outlined: false, color }));
+    let mut outlined = snapshot.clone();
+    outlined.chrome.border = Some([9; 3]);
+    let (above, _) = engine.layout_children(&outlined, 5, None).unwrap();
+    assert!(above[0].layer.ground.unwrap().outlined);
     assert_eq!(Px(child.border_width), Px(0.0));
     // Its text's ink reaches into the padding, all but the layer's edge pixel.
     let clip = child.glyph_list().iter().find_map(|g| match g { FrameGlyph::Char { char: 'o', .. } => g.ink_clip(), _ => None }).unwrap();

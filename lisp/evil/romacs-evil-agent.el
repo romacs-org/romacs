@@ -26,7 +26,7 @@
 (declare-function romacs-agent-composer-dismiss "romacs-agent-composer" ())
 (declare-function romacs-agent-composer-send "romacs-agent-composer" ())
 (declare-function romacs-agent-composer-floating-p "romacs-agent-composer" (chat))
-(declare-function romacs-agent-composer-refresh-header "romacs-agent-composer" (chat &optional width))
+(declare-function romacs-agent-composer-refresh-foot "romacs-agent-composer" (chat))
 (declare-function romacs-input-buffer-session "romacs-input" (&optional buffer))
 (declare-function romacs-input-session-owner "romacs-input" (cl-x))
 (declare-function romacs-pane-header-editing-state "romacs-pane-header" ())
@@ -112,26 +112,33 @@ since leader commands would act on the floating window."
                   evil-visual-state-entry-hook evil-replace-state-entry-hook
                   evil-emacs-state-entry-hook))
     (if romacs-evil-agent-composer-mode
-        (add-hook hook #'romacs-evil-agent--refresh-header nil t)
-      (remove-hook hook #'romacs-evil-agent--refresh-header t)))
+        (add-hook hook #'romacs-evil-agent--refresh-foot nil t)
+      (remove-hook hook #'romacs-evil-agent--refresh-foot t)))
   (if romacs-evil-agent-composer-mode
       (add-hook 'evil-emacs-state-entry-hook #'romacs-evil-agent--user-chose-state nil t)
     (remove-hook 'evil-emacs-state-entry-hook #'romacs-evil-agent--user-chose-state t))
   (if romacs-evil-agent-composer-mode
       (when (fboundp 'romacs-pane-header-editing-state)
         (setq-local romacs-agent-composer-editing-state-function
-                    #'romacs-pane-header-editing-state))
+                    #'romacs-evil-agent--composer-state))
     (kill-local-variable 'romacs-agent-composer-editing-state-function)
     (romacs-evil-agent--restore-state))
   (evil-normalize-keymaps)
-  (romacs-evil-agent--refresh-header))
+  (romacs-evil-agent--refresh-foot))
 
-(defun romacs-evil-agent--refresh-header ()
-  "Redraw the composer's header, whose key hints follow the state.
+(defun romacs-evil-agent--composer-state ()
+  "The Vim state for a composer's foot: Insert, which it opens in, is quiet."
+  (when-let* ((state (romacs-pane-header-editing-state)))
+    (if (eq evil-state 'insert)
+        (propertize (substring-no-properties state) 'face 'romacs-agent-composer-hint)
+      state)))
+
+(defun romacs-evil-agent--refresh-foot ()
+  "Redraw the composer's foot, whose words follow the state.
 A failure is only reported: it must never stop a state change."
   (when-let* ((session (romacs-input-buffer-session)))
-    (with-demoted-errors "Composer header: %S"
-      (romacs-agent-composer-refresh-header (romacs-input-session-owner session)))))
+    (with-demoted-errors "Composer foot: %S"
+      (romacs-agent-composer-refresh-foot (romacs-input-session-owner session)))))
 
 (defun romacs-evil-agent--composer-opened (buffer)
   "Start composer BUFFER in Insert state as it opens."

@@ -20,8 +20,8 @@ import smells  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def smell(src, long_file_lines=3):
-    return smells.file_smells(src, long_file_lines)
+def smell(src):
+    return smells.file_smells(src)
 
 
 class FileSmellsTest(unittest.TestCase):
@@ -34,26 +34,19 @@ class FileSmellsTest(unittest.TestCase):
 #[cfg_attr(test, allow(unused_mut))]
 #[allow(clippy::too_many_lines)]
 '''
-        self.assertEqual(smell(src, 100)[0]['allows'], 5)
+        self.assertEqual(smell(src)[0]['allows'], 5)
 
     def test_comments_and_strings_hold_no_allows_and_code_holds_no_todos(self):
         src = '// #[allow(dead_code)] TODO\nlet s = "#[allow(unused)] FIXME";\nlet TODO = 1;\n'
-        found = smell(src, 100)[0]
+        found = smell(src)[0]
         self.assertEqual((found['allows'], found['todos']), (0, 1))
 
     def test_todos_are_whole_words(self):
-        self.assertEqual(smell('// TODO, FIXME: XXX HACK; TODOs XXXL hack\n', 100)[0]['todos'], 4)
+        self.assertEqual(smell('// TODO, FIXME: XXX HACK; TODOs XXXL hack\n')[0]['todos'], 4)
 
     def test_a_todo_naming_its_tracker_issue_is_declared(self):
         src = '// TODO(#12): a. FIXME(romacs#3) b. TODO(soon) c. HACK (#4) d.\n'
-        self.assertEqual(smell(src, 100)[0]['todos'], 2)
-
-    def test_a_long_file_is_over_the_limit_unless_declared(self):
-        self.assertEqual(smell('a\nb\nc\n')[0]['long_files'], 0)
-        self.assertEqual(smell('a\nb\nc\nd')[0]['long_files'], 1)
-        self.assertEqual(smell('// SMELL(long-file): one table\nb\nc\nd')[0]['long_files'], 0)
-        self.assertEqual(smell('// SMELL(long-file):\nb\nc\nd')[0]['long_files'], 1, 'a declaration gives its reason')
-        self.assertEqual(smell('let s = "SMELL(long-file): x";\nb\nc\nd')[0]['long_files'], 1, 'in a comment')
+        self.assertEqual(smell(src)[0]['todos'], 2)
 
     def test_a_primitive_is_declared_in_code_only(self):
         src = 'defsubr! { name = "a", gnu = "data.c:1" }\ndefsubr!{name="b"}\n$crate::prim::defsubr!(@emit $name)'
@@ -222,24 +215,27 @@ class GeneratedTest(unittest.TestCase):
             self.assertFalse(smells.says_generated(root, 'vanished.json.pending'))
 
 
-def now(allows=2, todos=1, long_files=1, long_file_sizes=None, root=('crates', 'tools'), outside=(), legacy=5,
-        strays=2, generated=('fixture.txt',), sites=4, undocumented=1, declared=0, crate='a', replacements=0,
+def now(allows=2, todos=1, long_file_sizes=None, root=('crates', 'tools'), outside=(), unlinted=(),
+        legacy=5, strays=2, generated=('fixture.txt',), sites=4, undocumented=1, declared=0, crate='a', replacements=0,
         functions=()):
-    """A measure of a tree, its smells in CRATE."""
-    return {'crates': {crate: Counter(allows=allows, todos=todos, long_files=long_files)},
+    """A measure of a tree, its smells in CRATE, `sources' its source_census.summary."""
+    found = smells.lisp_functions.joined(
+        {'lisp/vm/a.el': [(name, 'defun', 1, code, code, 0, False) for name, code in functions]})
+    sources = {**smells.source_census.summary({}, {}), 'long_files': dict(long_file_sizes or {}),
+               'long_functions': smells.lisp_functions.long_functions(found), 'lisp_keys': sorted(found)}
+    return {'crates': {crate: Counter(allows=allows, todos=todos)}, 'sources': sources,
             'unsafe': {crate: Counter(sites=sites, undocumented=undocumented, declared=declared)},
             'lints': Counter(),
-            'layout': {'root': list(root), 'members_outside_crates': list(outside), 'legacy_primitives': legacy,
+            'layout': {'root': list(root), 'members_outside_crates': list(outside),
+                       'packages_without_lints': list(unlinted), 'legacy_primitives': legacy,
                        'primitives_outside_prims': strays, 'generated': list(generated),
                        'vm_replacements': replacements},
-            'strays': {}, 'long': [], 'long_files': dict(long_file_sizes or {}), 'lints_by_crate': {}, 'unread': [],
-            'rust': ({}, {'unwraps': 0, 'unsafe_undocumented': 0}),
-            'functions': {name: ('lisp/vm/a.el', smells.lisp_functions.Function(name, 'defun', 1, code, code, 0, False))
-                          for name, code in functions}}
+            'strays': {}, 'lints_by_crate': {}}
 
 
 def rises(base, tree):
-    return smells.rises(smells.summary(base), smells.summary(tree))
+    return smells.rises(smells.summary(base), smells.summary(tree)) \
+        + smells.source_census.rises(base['sources'], tree['sources'])
 
 
 class RatchetTest(unittest.TestCase):
@@ -253,8 +249,7 @@ class RatchetTest(unittest.TestCase):
         self.assertEqual(smells.summary(tree), {
             'totals': {'allows': 3, 'todos': 1, 'unsafe_sites': 4, 'unsafe_undocumented': 1,
                        'legacy_primitives': 5, 'primitives_outside_prims': 2, 'vm_replacements': 0},
-            'generated': ['fixture.txt'], 'long_files': {}, 'long_functions': {}, 'lisp_keys': [],
-            'rust': {'long': {}, 'keys': [], 'floors': {'unwraps': 0, 'unsafe_undocumented': 0}}})
+            'generated': ['fixture.txt']})
 
     def test_at_the_merge_base(self):
         self.assertEqual(rises(now(), now()), [])
@@ -337,24 +332,23 @@ class LongFilesTest(unittest.TestCase):
         self.assertEqual(smells.long_files.rust_long(src, limit=2), None)
         self.assertEqual(smells.long_files.rust_long('fn c() {}\n' + src, limit=2), 3)
 
+    def test_rust_long_declaration_gives_its_reason_in_a_comment(self):
+        for first, lines in (('// SMELL(long-file): one table', None), ('// SMELL(long-file):', 3),
+                             ('let s = "SMELL(long-file): x";', 3)):
+            self.assertEqual(smells.long_files.rust_long(first + '\nb\nc', limit=2), lines, first)
+
     def test_lisp_long_declaration_must_be_in_a_comment(self):
         self.assertEqual(smells.long_files.lisp_long('(a)\n(b)\n(c)\n', limit=3), None)
         self.assertEqual(smells.long_files.lisp_long('(a)\n(b)\n(c)\n(d)\n', limit=3), 4)
         self.assertEqual(smells.long_files.lisp_long(';; SMELL(long-file): data table\n(a)\n(b)\n(c)\n', limit=3), None)
         self.assertEqual(smells.long_files.lisp_long('(setq s ";; SMELL(long-file): nope")\n(a)\n(b)\n(c)\n', limit=3), 4)
 
-    def test_census_excludes_test_rust_and_checks_own_lisp(self):
-        rust = [
-            ('crates/a/src/lib.rs', '#[cfg(test)]\nmod helper;\nfn a() {}\n'),
-            ('crates/a/src/helper.rs', 'fn t() {}\n' * 10),
-            ('crates/a/tests/int.rs', 'fn t() {}\n' * 10),
-            ('crates/a/src/big.rs', 'fn a() {}\n' * 5),
-        ]
-        lisp = [('lisp/agents/big.el', '(defun a () nil)\n' * 5)]
-        self.assertEqual(smells.long_files.census(rust, lisp, limit=3), {
-            'crates/a/src/big.rs': 5,
-            'lisp/agents/big.el': 5,
-        })
+    def test_a_file_only_tests_load_is_not_long(self):
+        rust = [('crates/a/src/lib.rs', '#[cfg(test)]\nmod helper;\nfn a() {}\n'),
+                ('crates/a/src/helper.rs', 'fn t() {}\n' * 810), ('crates/a/src/big.rs', 'fn a() {}\n' * 805)]
+        lisp = [('lisp/agents/big.el', '(defun a () nil)\n' * 805)]
+        sources, _ = smells.source_records(rust, lisp, {})
+        self.assertEqual(sources['long_files'], {'crates/a/src/big.rs': 805, 'lisp/agents/big.el': 805})
 
     def test_check_functions_enforces_long_files_on_rust_and_own_lisp(self):
         with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as cache:
@@ -408,6 +402,10 @@ class RulesTest(unittest.TestCase):
     def test_every_member_lives_under_crates(self):
         self.assertEqual(self.rules(self.TOP, outside=('tests/x',)),
                          ['workspace member tests/x is outside crates/; move it there'])
+
+    def test_every_package_inherits_the_lints(self):
+        self.assertEqual(self.rules(self.TOP, unlinted=('crates/x',)),
+                         ['package crates/x does not inherit the workspace lints; add `[lints] workspace = true`'])
 
     def test_the_tree_keeps_its_rules(self):
         lay = smells.layout(ROOT, {})
@@ -489,7 +487,7 @@ class ClippyTreeTest(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ('cargo', 'clippy', '--locked', '--offline', '--workspace',
                                                  '--all-targets', '--message-format=json', '--',
-                                                 '-W', 'clippy::pedantic', '--cap-lints', 'warn'))
+                                                 '--cap-lints', 'warn'))
         self.assertEqual(run.call_args.kwargs['env']['CARGO_TARGET_DIR'], str(tree))
 
     def test_a_failed_command_never_supplies_counts(self):
@@ -605,6 +603,22 @@ class BaseCountsTest(unittest.TestCase):
         self.commit(4)
         self.assertEqual(len(self.check()), 1)
 
+    def test_merge_bases_off_the_trunks_line_name_the_merge_that_settles_them(self):
+        fork = self.git('rev-parse', 'HEAD')
+        for lane in ('one', 'two'):
+            self.git('checkout', '-q', '-b', lane, fork)
+            self.commit(1, name=lane)
+        for taker in ('trunk', 'branch'):
+            self.git('checkout', '-q', taker)
+            for lane in ('one', 'two'):
+                self.git('merge', '-q', '--no-ff', '--no-edit', '-m', f'{taker} takes {lane}', lane)
+        changed = smells.git_changes.changed
+        with self.assertRaisesRegex(ValueError, 'run `git merge trunk`'):
+            changed(self.repo, 'trunk')
+        self.git('merge', '-q', '--no-edit', 'trunk')
+        self.commit(6)
+        self.assertEqual(changed(self.repo, 'trunk'), ['n'])
+
     def test_counts_are_kept_per_way_of_counting(self):
         self.commit(5, name='other')
         self.check()
@@ -661,7 +675,7 @@ class TwoLanesTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.write('Cargo.toml', '[workspace]\nmembers = ["crates/romacs-vm"]\n')
-        self.write('crates/romacs-vm/Cargo.toml', '[package]\nname = "romacs-vm"\n')
+        self.write('crates/romacs-vm/Cargo.toml', '[package]\nname = "romacs-vm"\n[lints]\nworkspace = true\n')
         self.write('crates/romacs-vm/src/lib.rs', 'const PRIMITIVES: &[(&str, Primitive)] = &[\n    ("car", Primitive::Car),\n];\n')
         self.write('crates/romacs-vm/src/prims/data.rs', 'defsubr! { name = "cdr" }\n')
         self.write(smells.ARCHITECTURE, '## Top level\n\n`crates/`, `Cargo.toml`, `ARCHITECTURE.md`\n')
@@ -722,6 +736,13 @@ class TwoLanesTest(unittest.TestCase):
                 self.assertEqual(problems, [
                     f'smells: lint {code}: {count}, none allowed; fix: remove {count}, or '
                     f'declare it as `#[expect({code}, reason = "...")]` on the item' for code in codes] if count else [])
+
+    def test_a_package_the_workspace_does_not_list_must_inherit_the_lints(self):
+        self.write('crates/helper/Cargo.toml', '[package]\nname = "helper"\n')
+        self.write('crates/alone/Cargo.toml', '[package]\nname = "alone"\n[workspace]\n')
+        self.write('crates/vendor/up/Cargo.toml', '[package]\nname = "up"\n')
+        self.assertEqual(self.check(), (1, [
+            'smells: package crates/helper does not inherit the workspace lints; add `[lints] workspace = true`']))
 
     def test_a_cold_merge_base_never_runs_clippy(self):
         self.write('crates/romacs-vm/src/extra.rs', self.LIB)

@@ -27,7 +27,9 @@ class ChangedFilter(unittest.TestCase):
         self.repo = Path(temp.name)
         cache = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(mock.patch.dict(GATE['freeze'].__globals__, CACHE=cache))
-        self.enterContext(mock.patch.dict(os.environ, ROMACS_GATE_CACHE=str(cache)))
+        # Every tool named, so no gate started here asks Nix for them.
+        self.named = {name: '/unused' for name in GATE['TOOL_ENV'].PINS}
+        self.enterContext(mock.patch.dict(os.environ, ROMACS_GATE_CACHE=str(cache), **self.named))
         self.git('init', '-q', '-b', 'beta')
         test_impact.workspace(self.repo)
         # The gate loads the selector from the submitted tree.
@@ -110,7 +112,7 @@ class ChangedFilter(unittest.TestCase):
 
     def cache_run(self, home, **settings):
         result = subprocess.run([sys.executable, '-IB', str(ROOT / 'tools/gate'), 'changed'],
-                                env=dict(HOME=str(home), PATH=os.defpath, **settings),
+                                env=dict(HOME=str(home), PATH=os.defpath, **self.named, **settings),
                                 cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

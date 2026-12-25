@@ -138,11 +138,6 @@ wins."
     (romacs-faces-derive 'romacs-working-running
                          (if colour (list :foreground colour) '(:inherit default)))))
 
-(defun romacs-working-colour (face)
-  "FACE's colour for a kind of work that runs; where the theme's error is
-nearly that, the colour of all work that runs."
-  (romacs-color-legible (romacs-working--colour (list (face-foreground face nil t) (romacs-working--running-colour)))))
-
 (add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
 

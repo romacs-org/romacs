@@ -5,6 +5,7 @@
 //! (`Store::window`), so these tests only make inputs: snapshots from a
 //! seeded generator, and sequences of edits laid out by one engine, whose
 //! cache then holds what the edits before left.
+mod prefixes;
 mod retained;
 mod scroll;
 
@@ -203,7 +204,7 @@ fn generated_windows_in_a_glass_layer_lay_out_as_whole() {
         let (width, height) = (window.width + left + right + 20, window.height + 20);
         let layer = romacs_layout_input::ChildFrameSnapshot { id: 3, x: 0, y: 0, width, height, border: 10, border_color: [0; 3], background: [20; 3],
             background_alpha: 1.0, windows: vec![PlacedWindowSnapshot { buffer_id: None, x: 10 + left, y: 10, snapshot: window.into() }],
-            selection: None, radius: 8, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None };
+            selection: None, radius: 8, glow: None, shadow: false, ground: None, pointer_passthrough: false, outline: None, cursor_color: None };
         let mut root = frame(vec![snapshot(&mut rng, 1)]);
         root.children = vec![layer];
         engine.layout_children(&root, seed, None).unwrap();
@@ -296,7 +297,6 @@ fn edits_to_a_long_line_lay_out_as_whole() {
             both(&mut engine, &frame(vec![window.clone()]), step + 1);
         }
         let counts = engine.counts().0;
-        eprintln!("{wrap:?}: {counts:?}");
         // A truncated line is one row, read to its cut: laid out whole.
         assert_eq!(counts.lines_resumed > 20, simple && wrap != LineWrap::Truncate, "{counts:?}");
         // Some edits leave later rows where they were, in the same state.

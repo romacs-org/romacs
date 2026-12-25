@@ -24,7 +24,7 @@
 
 (declare-function romacs-browser--hidden "prims/browser.rs" (id flag))
 (defvar romacs-browser-adblock-lists)
-(defvar romacs-browser-adblock--synced)
+(defvar romacs-browser-adblock--sent)
 (defvar romacs-browser-dialogs--queue)
 (defvar romacs-browser-download-directory)
 (defvar romacs-browser-download-prompt)
@@ -456,7 +456,7 @@ alist (NAME . HTML), on the system's CEF; skip without it."
           (url (lambda (name) (concat "file://" (expand-file-name name dir))))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
           (romacs-browser-adblock-lists nil)
-          (romacs-browser-adblock--synced nil))
+          (romacs-browser-adblock--sent nil))
      (pcase-dolist (`(,name . ,html) ,files) (write-region html nil (expand-file-name name dir)))
      (unwind-protect (progn ,@body)
        (dolist (page (romacs-browser-pages))

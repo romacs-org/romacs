@@ -18,8 +18,9 @@
 //! it; later launches restore it. A build that could not capture or failed on the same
 //! inputs is not tried again until one of them changes.
 //!
-//! The world ends after the chain and Romacs's definitions
-//! (`startup::install_session_definitions`), before the session's own
+//! The world ends after the chain, Romacs's definitions
+//! (`startup::install_session_definitions`) and the libraries most sessions
+//! load at once (`startup::preload_libraries`), before the session's own
 //! startup steps (lisp/session/romacs-gui-loadup.el): those read and write the
 //! delayed variables and the inputs of this process, which a world build
 //! does not capture, so a restored launch takes them itself. The user's
@@ -466,6 +467,7 @@ fn build_world(dir: &std::path::Path) -> Result<(Vm, Carry, serde_json::Value), 
     // A world holds no launch font (`LaunchFont`).
     let loadup = startup::initialize_chain(&mut vm, None, dir)?;
     startup::install_session_definitions(&mut vm, dir)?;
+    startup::preload_libraries(&mut vm, dir)?;
     // Romacs's Lisp that failed in the build, for the manifest: each session
     // restored from the world shows the same errors itself.
     let events = json!({"lisp_errors": startup::noted_lisp_errors(&mut vm)?});
@@ -482,6 +484,19 @@ mod tests {
         for (value, disabled) in [(None, false), (Some(""), false), (Some("0"), false), (Some("off"), false), (Some("1"), true)] {
             assert_eq!(own_pages_disabled(value.map(OsStr::new)), disabled, "{value:?}");
         }
+    }
+
+    /// A launch's world holds the libraries it preloads, loaded without an
+    /// error, and none of GNU's server, whose directories are each process's.
+    #[test]
+    fn a_launch_s_world_holds_its_preloaded_libraries() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
+            let dir = startup::lisp_root(&startup::lisp_dir()).unwrap();
+            let (mut vm, _, events) = build_world(&dir).unwrap();
+            assert_eq!(events["lisp_errors"], json!([]), "{events}");
+            let held = vm.eval_source("(list (featurep 'romacs-agent) (featurep 'server))").unwrap().display().unwrap();
+            assert_eq!(held, "(t nil)");
+        }).unwrap().join().unwrap();
     }
 
     /// Whether every page of this program's code and constants, and of the

@@ -8,10 +8,12 @@
 
 mod index;
 mod ingest;
+mod kept;
 
 use index::{Blocks, count_with_nl_blocks};
 pub(crate) use index::{count_internal_metrics, count_raw_metrics, walk_raw_bytes};
 
+pub(crate) use kept::{Kept, Proof};
 pub(crate) use ingest::{
     Mapper, ScanMode, chunks_from_raw_iter, chunks_from_string, scan_owned_chunks, scan_sources,
 };
@@ -19,7 +21,6 @@ use crate::internal::{self, BYTE8_OFFSET};
 use crate::tree::{CumulativeSummary, Item, MonoidSummary, Summarized, Summary};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 /// Target raw-byte size (and allocation ceiling) per chunk: L1D-sized knee
 /// from 4–64 KiB measurements on 150 MiB fixtures.
@@ -91,7 +92,7 @@ impl Encoding {
             bytes: self.gnu_len(raw_len, high_bytes),
             chars,
             newlines,
-            ltr: Proof::default(),
+            kept: Kept::default(),
             flags: (u8::from(non_printable) * NON_PRINTABLE)
                 | (u8::from(has_raw || chars != raw_len) * NON_ASCII)
                 | (u8::from(has_raw) * HAS_RAW),
@@ -150,43 +151,6 @@ pub(crate) fn append_expanded(raw: &[u8], mut len: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// A cached predicate on immutable bytes. A missed race repeats the same
-/// pure test. Growth and new sums start uncertified.
-#[derive(Debug, Default)]
-pub(crate) struct Proof(AtomicU8);
-
-impl Proof {
-    // Only a successful proof applies to every substring.
-    fn part(&self) -> Self {
-        Self(AtomicU8::new(u8::from(self.0.load(Relaxed) == 1)))
-    }
-
-    /// A cancelled scan supplies no answer and leaves the cache cold.
-    pub(crate) fn check(&self, scan: impl FnOnce() -> Option<bool>) -> Option<bool> {
-        match self.0.load(Relaxed) {
-            1 => Some(true),
-            2 => Some(false),
-            _ => {
-                let yes = scan()?;
-                self.0.store(if yes { 1 } else { 2 }, Relaxed);
-                Some(yes)
-            }
-        }
-    }
-}
-
-impl Clone for Proof {
-    fn clone(&self) -> Self {
-        Self(AtomicU8::new(self.0.load(Relaxed)))
-    }
-}
-
-// Cache state is not part of the text metrics.
-impl PartialEq for Proof {
-    fn eq(&self, _: &Self) -> bool { true }
-}
-impl Eq for Proof {}
-
 /// Monoidal aggregate cached on each treap node of a [`crate::Text`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextSummary {
@@ -194,7 +158,7 @@ pub(crate) struct TextSummary {
     pub(crate) chars: usize,
     pub(crate) newlines: usize,
     flags: u8,
-    pub(crate) ltr: Proof,
+    pub(crate) kept: Kept,
 }
 
 // One union operation per level of the text tree. These observations
@@ -219,7 +183,7 @@ impl Summary for TextSummary {
 impl MonoidSummary for TextSummary {
     fn add_len(&mut self, delta: isize) {
         self.bytes = self.bytes.wrapping_add_signed(delta);
-        self.ltr = Proof::default();
+        self.kept = Kept::default();
     }
 }
 
@@ -229,7 +193,7 @@ impl CumulativeSummary for TextSummary {
             bytes: self.bytes + other.bytes,
             chars: self.chars + other.chars,
             newlines: self.newlines + other.newlines,
-            ltr: Proof::default(),
+            kept: Kept::default(),
             flags: self.flags | other.flags,
         }
     }
@@ -247,7 +211,7 @@ pub(crate) struct Chunk {
     pub(crate) chars: usize,
     newlines: usize,
     pub(crate) non_printable: bool,
-    pub(crate) ltr: Proof,
+    pub(crate) kept: Kept,
     high_bytes: usize,
     blocks: Option<Blocks>,
 }
@@ -301,7 +265,7 @@ impl Chunk {
             Encoding::Raw { multibyte } => Encoding::raw(multibyte, high_bytes),
             internal @ Encoding::Internal { .. } => internal,
         };
-        Self { buf, start, end, enc, chars, newlines, non_printable, high_bytes, blocks, ltr: Proof::default() }
+        Self { buf, start, end, enc, chars, newlines, non_printable, high_bytes, blocks, kept: Kept::default() }
     }
 
     /// Build a fresh chunk of its own holding BYTES, with room for CAPACITY.
@@ -315,7 +279,7 @@ impl Chunk {
             enc,
             chars: summary.chars,
             newlines: summary.newlines,
-            ltr: Proof::default(),
+            kept: Kept::default(),
             non_printable: summary.non_printable(),
             high_bytes: enc.high_bytes(bytes, summary),
             blocks: None,
@@ -360,7 +324,7 @@ impl Chunk {
             self.start = 0;
         }
         self.end = len;
-        self.ltr = Proof::default();
+        self.kept = Kept::default();
         self.chars += summary.chars;
         self.newlines += summary.newlines;
         self.non_printable |= summary.non_printable();
@@ -420,7 +384,7 @@ impl Chunk {
                 enc: Encoding::Raw { multibyte: false },
                 chars: self.raw_len(),
                 newlines: self.newlines,
-                ltr: Proof::default(),
+                kept: Kept::default(),
                 non_printable: self.non_printable,
                 high_bytes: count_raw_metrics(self.raw_slice()).0,
                 blocks: None,
@@ -492,7 +456,7 @@ impl Chunk {
         memchr::memchr_iter(b'\n', &self.raw_slice()[..raw_end]).count()
     }
 
-    fn gnu_offset(&self, raw: usize) -> usize {
+    pub(crate) fn gnu_offset(&self, raw: usize) -> usize {
         if self.is_expanded_raw() { raw + self.metric_at_raw(raw).0 } else { raw }
     }
 
@@ -614,7 +578,7 @@ impl Chunk {
             && !(matches!(enc, Encoding::Internal { utf8: true }) && chars == range.len());
         Self {
             buf: self.buf.clone(),
-            ltr: self.ltr.part(),
+            kept: self.kept.part(),
             non_printable: self.non_printable && (newlines != 0 || high_bytes != 0
                 || chars != range.len() || non_printable(&self.buf[range.clone()])),
             start: range.start,

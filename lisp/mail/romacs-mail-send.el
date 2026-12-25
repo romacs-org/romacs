@@ -22,6 +22,7 @@
 (require 'romacs-mail-address)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
+(require 'romacs-mail-tag)
 (require 'romacs-ui)
 
 (declare-function mml-attach-file "mml" (file &optional type description disposition))
@@ -36,9 +37,7 @@ Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
 
 (defun romacs-mail-sending-p ()
   "Return non-nil while a send is queued or awaiting the daemon's answer."
-  (and romacs-mail--conn
-       (or (romacs-mail--conn-sends romacs-mail--conn)
-           (assoc "send" (romacs-mail--conn-queued romacs-mail--conn)))))
+  (and (romacs-mail-awaiting-p "send") t))
 
 (defun romacs-mail-send--query-exit ()
   "Ask once before leaving queued mail or losing a send's reply."
@@ -150,27 +149,6 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
      (own own)
      (t message-dont-reply-to-names))))
 
-(defun romacs-mail-send--pick-from (&optional prompt-p)
-  "Pick a `From' header string from `romacs-mail-accounts', or nil.
-Prompts when PROMPT-P is non-nil and more than one account is configured."
-  (when romacs-mail-accounts
-    (let ((choices (mapcar #'romacs-mail-account-from romacs-mail-accounts)))
-      (if (and prompt-p (> (length choices) 1))
-          (completing-read "From: " choices nil nil nil nil (car choices))
-        (car choices)))))
-
-(defun romacs-mail-send--buffer-account (orig-buf)
-  "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."
-  (with-current-buffer orig-buf
-    (save-restriction
-      (mail-narrow-to-head)
-      (romacs-mail-send--match-account
-       (list (mail-fetch-field "delivered-to" nil t)
-             (mail-fetch-field "to" nil t)
-             (mail-fetch-field "cc" nil t))
-       romacs-mail-accounts
-       (list (mail-fetch-field "from"))))))
-
 ;;; Compose UI coherence
 
 (defun romacs-mail-send--kind-info (kind)
@@ -181,19 +159,24 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
     ('forward (list 'mail-sent "Forward" "Mail-Forward"))
     (_ (list 'mail-draft "Compose" "Mail-Compose"))))
 
+(defun romacs-mail-send--separator-position ()
+  "Where the `mail-header-separator' line of this draft starts, or nil."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
+        (match-beginning 0)))))
+
 (defun romacs-mail-send--live-subject ()
   "Return the current buffer's `Subject' header value, or nil."
   (save-excursion
     (save-restriction
       (widen)
       (goto-char (point-min))
-      (let ((sep (save-excursion
-                   (if (search-forward (concat "\n" mail-header-separator) nil t)
-                       (match-beginning 0)
-                     (point-max)))))
-        (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" sep t)
-          (let ((val (string-trim (match-string-no-properties 1))))
-            (and (not (string-empty-p val)) val)))))))
+      (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" (romacs-mail-send--separator-position) t)
+        (let ((val (string-trim (match-string-no-properties 1))))
+          (and (not (string-empty-p val)) val))))))
 
 (defun romacs-mail-send--header-line ()
   "Build a Romacs Mail header line for the current compose buffer."
@@ -222,15 +205,11 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (if (and (overlayp romacs-mail-send--sep-overlay)
            (overlay-buffer romacs-mail-send--sep-overlay))
       romacs-mail-send--sep-overlay
-    (save-excursion
-      (save-restriction
-        (widen)
-        (goto-char (point-min))
-        (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
-          (setq romacs-mail-send--sep-overlay
-                (make-overlay (match-beginning 0) (match-end 0) nil t nil))
-          (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
-          romacs-mail-send--sep-overlay)))))
+    (when-let* ((start (romacs-mail-send--separator-position)))
+      (setq romacs-mail-send--sep-overlay
+            (make-overlay start (+ start (length mail-header-separator)) nil t nil))
+      (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
+      romacs-mail-send--sep-overlay)))
 
 (defun romacs-mail-send--decorate-separator ()
   "Show `mail-header-separator' as a rule across the text area, of any width.
@@ -256,10 +235,7 @@ in place of text a stretch is not drawn, but its characters, with gaps."
       (save-restriction
         (widen)
         (goto-char (point-min))
-        (let* ((sep (if (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
-                        (match-beginning 0) (point-max)))
-               (beg nil) (end nil) (count 0))
-          (goto-char (point-min))
+        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0))
           (while (re-search-forward "^\\(?:In-Reply-To\\|References\\):.*\\(?:\n[ \t]+.*\\)*" sep t)
             (setq beg (or beg (match-beginning 0))
                   end (match-end 0)
@@ -288,8 +264,8 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (save-excursion
       (save-restriction
         (widen)
-        (goto-char (point-min))
-        (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
+        (when-let* ((separator (romacs-mail-send--separator-position)))
+          (goto-char separator)
           (forward-line 1)
           (while (not (eobp))
             (if (not (looking-at-p "[ \t]*>[ \t]*>"))
@@ -423,6 +399,27 @@ in place of text a stretch is not drawn, but its characters, with gaps."
         (goto-char reply-pt)))))
 
 ;;; Compose buffer setup and commands
+
+(defun romacs-mail-send--pick-from (&optional prompt-p)
+  "Pick a `From' header string from `romacs-mail-accounts', or nil.
+Prompts when PROMPT-P is non-nil and more than one account is configured."
+  (when romacs-mail-accounts
+    (let ((choices (mapcar #'romacs-mail-account-from romacs-mail-accounts)))
+      (if (and prompt-p (> (length choices) 1))
+          (completing-read "From: " choices nil nil nil nil (car choices))
+        (car choices)))))
+
+(defun romacs-mail-send--buffer-account (orig-buf)
+  "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."
+  (with-current-buffer orig-buf
+    (save-restriction
+      (mail-narrow-to-head)
+      (romacs-mail-send--match-account
+       (list (mail-fetch-field "delivered-to" nil t)
+             (mail-fetch-field "to" nil t)
+             (mail-fetch-field "cc" nil t))
+       romacs-mail-accounts
+       (list (mail-fetch-field "from"))))))
 
 (defun romacs-mail-send--capture-draft ()
   "Record the editable pre-encoding draft text before `message-send-hook' runs."
@@ -659,7 +656,7 @@ still runs without, also fails a send whose Sent copy alone failed."
               ;; The first four never reached a daemon that takes them.
               (not (or (member kind '("unavailable" "withdrawn" "outdated" "upgrading"))
                        (romacs-mail-find-capable-p "sent_copy_error"))))
-      (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
+      (romacs-mail-send-unconfirmed-text (romacs-mail-error-text err)))))
 
 (defun romacs-mail-send-forget-failed (&optional buffer)
   "Forget the failed send whose reopened draft is BUFFER, or the current one.
@@ -669,7 +666,7 @@ The draft is sent anew, so its first message is not to be resent."
 
 (defun romacs-mail-send--failed (failed err)
   "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
-  (let* ((reason (or (gethash "message" err) "unknown error"))
+  (let* ((reason (romacs-mail-error-text err))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (replied-id (plist-get failed :replied-id)))
     ;; Opening the draft can wait, and another message fail meanwhile.

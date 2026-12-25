@@ -61,7 +61,6 @@ impl OrderedJson {
     }
 
     #[must_use]
-    #[expect(clippy::cast_precision_loss, reason = "JSON numbers convert to f64 as Lisp float does")]
     pub fn as_finite_f64(&self) -> Option<f64> {
         let n = match *self {
             Self::Int(i) => i as f64,

@@ -3,7 +3,11 @@
 use romacs_vm::Vm;
 #[path = "support/lisp_path.rs"]
 mod lisp_path;
+#[path = "support/load_steps.rs"]
+#[expect(dead_code, reason = "every file here completes")]
+mod load_steps;
 use lisp_path::{library, load_path};
+use load_steps::assert_file_completed;
 use std::{
     io::Write,
     path::PathBuf,
@@ -65,8 +69,10 @@ fn real_thunk_bootstrap_completes_without_custom_or_failed_prefix_reuse() {
         let report = vm.load_report();
         let steps = report["steps"].as_array().unwrap();
         assert!(steps.iter().all(|step| step["status"] == "ok"), "NO_FAILED_PREFIX");
-        for (file, forms) in [("/cl-lib.el", 96), ("/thunk.el", 7)] {
-            assert_eq!(steps.iter().filter(|step| step["file"].as_str().unwrap().ends_with(file)).count(), forms, "COMPLETE_GNU_OWNER {file}");
+        for file in ["/cl-lib.el", "/thunk.el"] {
+            assert_file_completed(&report, file);
         }
+        // The body runs at the first force, once.
+        assert_eq!(vm.eval_source("(let* ((c 0) (th (thunk-delay (setq c (1+ c)) 42))) (list c (thunk-force th) (thunk-force th) c))").unwrap().display().unwrap(), "(0 42 42 1)");
     }).unwrap().join().unwrap();
 }

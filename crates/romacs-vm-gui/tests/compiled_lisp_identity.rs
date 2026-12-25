@@ -6,6 +6,9 @@
 //! `romacs--isolate-become-zygote`), so its children inherit it.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,20 +28,20 @@ fn compile(store: &Path, tree: &Path, file: &Path) -> String {
     said
 }
 
-/// A fresh ROOT named for NAME, with a compiled-Lisp store ROOT/store as a
+/// A fresh ROOT named for NAME with its guard, with a compiled-Lisp store ROOT/store as a
 /// session makes it, and the checkout's tree by its true name: what the
 /// store names its files relative to.
-fn fresh(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+fn fresh(name: &str) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     use std::os::unix::fs::DirBuilderExt;
-    let root = std::env::temp_dir().join(format!("romacs-compile-identity-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir(&format!("compile-identity-{name}-"));
+    let root = temp.path().to_path_buf();
     let store = root.join("store");
     for dir in ["home", "tmp", "worlds-2"] {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(dir)).unwrap();
     }
     std::fs::create_dir_all(root.join("lib")).unwrap();
     let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    (root, store, tree)
+    (temp, root, store, tree)
 }
 
 /// The library NAME in ROOT/lib, defining a function and providing NAME.
@@ -69,7 +72,7 @@ fn run(root: &Path, tree: &Path, args: &[&str]) -> (bool, String, String) {
 
 #[test]
 fn a_compile_process_says_it_keys_by_the_world_it_restored() {
-    let (root, store, tree) = fresh("restored");
+    let (_temp, root, store, tree) = fresh("restored");
     let lib = |name: &str| lib(&root, name);
     // The first compile builds the compile world and restores it; the second
     // finds it made, as a compile of a tree's or a session's does.
@@ -86,7 +89,6 @@ fn a_compile_process_says_it_keys_by_the_world_it_restored() {
     assert_eq!(manifests.len(), 1, "one compile world: {manifests:?}");
     let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifests[0]).unwrap()).unwrap();
     assert_eq!(event["lisp"], serde_json::json!(romacs_vm::world::store::lisp_digest(&manifest, &[tree])), "{event}");
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// A child of a zygote whose preparation loaded nothing compiled holds the
@@ -96,7 +98,7 @@ fn a_compile_process_says_it_keys_by_the_world_it_restored() {
 /// adopt it and load compiled Lisp from the store it names.
 #[test]
 fn a_zygotes_child_inherits_the_compile_identity() {
-    let (root, store, tree) = fresh("zygote");
+    let (_temp, root, store, tree) = fresh("zygote");
     // The compile world, which keys the store's artifacts.
     compile(&store, &tree, &lib(&root, "t-ident-z"));
     let worlds = root.join("gui-worlds");
@@ -122,5 +124,4 @@ fn a_zygotes_child_inherits_the_compile_identity() {
     let (ok, stdout, stderr) = run(&root, &tree, &["-Q", "--batch", "--eval", &script]);
     assert!(ok, "{stderr}");
     assert_eq!(stdout.trim(), "(t t 0 0 0 0)", "the child's identity, store and loads:\n{stderr}");
-    let _ = std::fs::remove_dir_all(&root);
 }

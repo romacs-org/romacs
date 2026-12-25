@@ -233,14 +233,7 @@ configured only there; views made are killed after."
       (forward-line 1)
       (set-mark (point))
       (forward-line 1)
-      (let ((lines (vc-change--region-lines hunk))
-            (before (buffer-list)))
-        (should (equal lines '(2 . 2)))
-        (should (equal (should-error (vc-change--patch-of '(:file "f") hunk lines)
-                                     :type 'user-error)
-                       (list 'user-error
-                             (format-message "Select through the end of the file: its last line's newline changes"))))
-        (should-not (cl-set-difference (buffer-list) before))))))
+      (should (equal (vc-change--region-lines hunk) '(2 . 2))))))
 
 (ert-deftest vc-change-visits-the-source ()
   (vc-change-tests--with-repo
@@ -349,12 +342,15 @@ configured only there; views made are killed after."
   "FILE's text in ROOT."
   (with-temp-buffer (insert-file-contents (expand-file-name file root)) (buffer-string)))
 
-(defun vc-change-tests--revert-at (view)
+(defun vc-change-tests--revert-at (view &optional meanwhile)
   "Revert at point in VIEW, saying yes, and wait for the view's refresh or
-the refusal."
+the refusal.  MEANWHILE runs before the answer."
   (let ((generation (buffer-local-value 'vc-change--generation view))
         (refused nil))
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (&rest _)
+                 (when meanwhile (funcall meanwhile) (setq generation vc-change--generation))
+                 t))
               ((symbol-function 'message)
                (lambda (format &rest args)
                  (let ((text (apply #'format-message format args)))
@@ -384,6 +380,21 @@ the refusal."
                        "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n"))
         ;; Refreshed, the file still open: one hunk left.
         (should (= (length (romacs-section-children (vc-change-tests--file "a.txt"))) 1))))))
+
+(ert-deftest vc-change-reverts-the-hunk-asked-about ()
+  "The view, its files listed again while the question waits, moves nothing."
+  (vc-change-tests--with-repo
+    (vc-change-tests--edit root)
+    (let ((view (vc-change-show root "HEAD" :worktree)))
+      (with-current-buffer view
+        (vc-change-tests--settle)
+        (romacs-sections-expand (vc-change-tests--file "a.txt"))
+        (vc-change-tests--settle)
+        (goto-char (point-min))
+        (re-search-forward "^\\+three$")
+        (should-not (vc-change-tests--revert-at view (lambda () (vc-change-refresh) (vc-change-tests--settle))))
+        (should (equal (vc-change-tests--read root "a.txt") "1\n2\n3\n4\n5\n"))
+        (should (equal (vc-change-tests--read root "c.txt") "sea\n"))))))
 
 (ert-deftest vc-change-reverts-a-file ()
   (vc-change-tests--with-repo
@@ -638,12 +649,9 @@ the refusal."
         (should (equal copied "+three\n"))
         (should-not (text-property-not-all 0 (length copied) 'line-prefix nil copied))
         (should-not (text-property-not-all 0 (length copied) 'wrap-prefix nil copied)))
-      (let ((patch (vc-change--patch-of (romacs-section-data (vc-change-tests--file "a.txt"))
-                                        (car (romacs-section-children (vc-change-tests--file "a.txt"))))))
-        (unwind-protect
-            (with-current-buffer patch
-              (should (string-match-p "^@@ -1,5 \\+1,5 @@\n 1\n" (buffer-string))))
-          (kill-buffer patch))))))
+      (let ((hunk (vc-change-read-hunk (car (romacs-section-children (vc-change-tests--file "a.txt"))))))
+        (should (equal (plist-get hunk :header) "@@ -1,5 +1,5 @@"))
+        (should (equal-including-properties (plist-get hunk :body) " 1\n 2\n-3\n+three\n 4\n 5\n"))))))
 
 (ert-deftest vc-change-hunk-heading-names-its-function ()
   (let ((heading (vc-change--hunk-heading "@@ -1,2 +1,3 @@ fn main() {")))

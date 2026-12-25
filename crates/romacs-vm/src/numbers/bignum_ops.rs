@@ -323,10 +323,6 @@ impl<'a> NumRef<'a> {
         }
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "Emacs Lisp float conversion rounds 61-bit fixnums to nearest f64"
-    )]
     #[inline]
     pub(crate) fn to_f64(self) -> f64 {
         match self {
@@ -593,7 +589,6 @@ pub(crate) fn try_exact_small_quotient(u: &Bignum, d: &Bignum) -> Option<(u64, b
 /// `mpz_get_d_rounded`), without decimal formatting or heap allocation.
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     reason = "bits <= 53 is exact in f64 and shift = bits - 53 leaves 54 bits in top54"
 )]
 pub(crate) fn bignum_to_f64(n: &Bignum) -> f64 {
@@ -654,7 +649,6 @@ pub(crate) fn int_float_cmp(i: &Bignum, f: f64) -> Option<Ordering> {
 
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     reason = "exp <= 52 implies <= 53 bits (exact in f64) and top53 has 53 bits"
 )]
 fn mag_abs_float_cmp(i: &Bignum, abs_f: f64) -> Ordering {

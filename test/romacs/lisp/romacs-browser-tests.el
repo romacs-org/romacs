@@ -15,6 +15,7 @@
 (require 'seq)
 (require 'cl-lib)
 (require 'romacs-browser)
+(require 'romacs-browser-adblock)
 (require 'romacs-server)
 
 (declare-function romacs-browser-status "prims/browser.rs" ())
@@ -86,6 +87,7 @@
 BODY sees `dir', a temporary directory."
   (declare (indent 1))
   `(let* ((dir (make-temp-file "romacs-browser-tests" t))
+          (romacs-browser-adblock-lists nil)
           (romacs-browser-helper-program
            (if (eq ,kind 'stub) romacs-browser-tests--stub (romacs-test-cef-helper)))
           (romacs-browser-cef-path
@@ -476,7 +478,8 @@ temporary profile: its exit waits for the helper the shutdown let go of."
            (profiles (expand-file-name "romacs/browser/profiles" run))
            (form `(progn (require 'romacs-browser)
                          (setq romacs-browser-helper-program ,romacs-browser-helper-program
-                               romacs-browser-cef-path ',romacs-browser-cef-path)
+                               romacs-browser-cef-path ',romacs-browser-cef-path
+                               romacs-browser-adblock-lists nil)
                          (romacs-browser-wait-load (romacs-browser-open-page ,(romacs-browser-tests--page dir "a.html" "A")) 30)
                          (message "profiles: %S" (directory-files ,profiles nil "\\`romacs-browser-"))
                          (romacs-browser-shutdown)))

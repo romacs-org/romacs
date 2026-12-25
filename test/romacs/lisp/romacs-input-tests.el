@@ -360,8 +360,8 @@
                    :owner owner :buffer comp :placeholder "Ask...")))
     (unwind-protect
         (with-current-buffer comp
-          (should (overlayp (romacs-input-session-placeholder-ov session)))
-          (should (string-search "Ask..." (overlay-get (romacs-input-session-placeholder-ov session) 'after-string)))
+          (should (overlayp (romacs-input-session-start-ov session)))
+          (should (string-search "Ask..." (overlay-get (romacs-input-session-start-ov session) 'after-string)))
           (should (eq (key-binding [escape]) #'romacs-input-session-dismiss))
           (should (eq (key-binding (kbd "C-g")) #'romacs-input-session-quit))
           (setf (romacs-input-session-open-p session) t)
@@ -369,14 +369,14 @@
                      (lambda (&rest _) (setq fit-calls (1+ fit-calls)) nil)))
             (insert "hello\nworld")
             (should (> fit-calls 0))
-            (should-not (overlay-get (romacs-input-session-placeholder-ov session) 'after-string))
+            (should-not (overlay-get (romacs-input-session-start-ov session) 'after-string))
             (erase-buffer)
-            (should (string-search "Ask..." (overlay-get (romacs-input-session-placeholder-ov session) 'after-string))))
+            (should (string-search "Ask..." (overlay-get (romacs-input-session-start-ov session) 'after-string))))
           (romacs-input-session-dismiss)
           (should-not (romacs-input-session-open-p session))
           (setf (romacs-input-session-frame session) nil)
       (romacs-input-destroy session)
-          (should-not (romacs-input-session-placeholder-ov session))
+          (should-not (romacs-input-session-start-ov session))
           (should-not (eq (key-binding [escape]) #'romacs-input-session-dismiss)))
       (when (buffer-live-p owner) (kill-buffer owner))
       (when (buffer-live-p comp) (kill-buffer comp)))))
@@ -843,6 +843,31 @@ layer it was asked from is anchored to."
       (romacs-input-destroy session)
       (kill-buffer owner)
       (kill-buffer comp))))
+
+(ert-deftest romacs-input-a-card-on-top-never-costs-the-input-its-last-line ()
+  ;; The card's room is the input's to give: a pane that holds the input
+  ;; alone holds it with a card too, which then does not show.
+  (with-temp-buffer
+    (setq romacs-input-above-lines 2)
+    (let* ((session (romacs-input--session-make :buffer (current-buffer) :foot-fn #'ignore))
+           (root (selected-frame))
+           (card (romacs-input-above-height 2 root))
+           ;; A draft's rows are higher than a line, and its foot has air over it.
+           (row (ceiling (* 1.3 (frame-char-height root))))
+           (foot (romacs-input--foot-rows session row root))
+           (most (seq-find (lambda (height) (> (romacs-input--above-room session height row root) 0))
+                           (number-sequence 1 1000))))
+      (cl-flet ((laid (height inset)
+                  (romacs-input-geometry
+                   1000 height (frame-char-width root) row
+                   (if romacs-layer-glass (romacs-input--look :padding) 1)
+                   "x" 1 10 :header-lines foot :top-inset inset)))
+        (should (= (romacs-input--above-room session most row root) card))
+        ;; Under the card the input keeps a row and its foot.
+        (should-not (plist-get (laid most (+ 12 card)) :too-small))
+        (should (> (plist-get (laid most (+ 12 card)) :header) 0))
+        ;; Not kept from a pane that has the room, either.
+        (should (= (plist-get (laid (1- most) (+ 12 card)) :header) 0))))))
 
 (provide 'romacs-input-tests)
 ;;; romacs-input-tests.el ends here

@@ -16,7 +16,7 @@
   (declare (indent 0))
   `(let ((romacs-agent-log-thinking-display 'summary)
          (romacs-agent-log-thinking-lines 1)
-         (romacs-agent-log-thinking-width 60))
+         (romacs-agent-log-width 60))
      (with-temp-buffer
        (romacs-agent-log-mode)
        (setq romacs-agent-log--session (romacs-agent--make :id "t" :harness 'agy :state 'running)
@@ -62,9 +62,9 @@
 
 (ert-deftest romacs-agent-log-thinking-cutoff-cases ()
   (should-not (romacs-agent-log--thinking-cutoff "Short thought." 1 60))
-  (should (= (romacs-agent-log--thinking-cutoff "First line.\nSecond line." 1 60) 11))
+  (should (= (romacs-agent-log--thinking-cutoff "First line.\nSecond line." 1 60) 10))
   (should-not (romacs-agent-log--thinking-cutoff "First.\nSecond." 2 60))
-  (should (= (romacs-agent-log--thinking-cutoff "First.\nSecond.\nThird." 2 60) 14))
+  (should (= (romacs-agent-log--thinking-cutoff "First.\nSecond.\nThird." 2 60) 13))
   (let* ((long "Checking the repository layout and every single file carefully.")
          (cut (romacs-agent-log--thinking-cutoff long 1 35)))
     (should cut)
@@ -224,7 +224,7 @@
   (dolist (harness '(claude codex agy))
     (romacs-agent-log-thinking-tests--with-chat
       (setf (romacs-agent-harness romacs-agent-log--session) harness)
-      (let ((romacs-agent-log-output-width 10))
+      (let ((romacs-measure 16))
         (draw :type 'tool-output :id "a" :text "first\r")
         (draw :type 'tool :state 'started :name "Bash" :id "a")
         (should (string-search "first\n" (buffer-string)))
@@ -243,7 +243,7 @@
 (ert-deftest romacs-agent-log-live-output-that-fits-stays-whole ()
   "A joined emoji is as wide as it shows, not as its parts are."
   (romacs-agent-log-thinking-tests--with-chat
-    (let ((romacs-agent-log-output-width 10) (line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
+    (let ((romacs-measure 16) (line "1234\N{U+1F468}\u200d\N{U+1F469}\u200d\N{U+1F467}\u200d\N{U+1F466}abc"))
       (should (< (string-width line) 10))
       (draw :type 'tool :state 'started :name "Bash" :id "a")
       (draw :type 'tool-output :id "a" :text line)
@@ -254,7 +254,7 @@
     (dolist (width '(0 1 2))
       (romacs-agent-log-thinking-tests--with-chat
         (setf (romacs-agent-harness romacs-agent-log--session) harness)
-        (let ((romacs-agent-log-output-width width) (truncate-string-ellipsis "..."))
+        (let ((romacs-measure (+ 6 width)) (truncate-string-ellipsis "..."))
           (draw :type 'tool :state 'started :name "Bash" :id "a")
           (draw :type 'tool-output :id "a" :text "a界界界")
           (goto-char (point-min))

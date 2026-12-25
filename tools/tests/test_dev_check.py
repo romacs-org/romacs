@@ -206,13 +206,26 @@ class Toolchain(unittest.TestCase):
 
     def test_quick_prepares_the_shell_before_asking_git_for_paths(self):
         git = self.root / 'rust/git'
-        git.write_text('#!/bin/sh\n[ "$ROMACS_DISPLAY_TOOLS" = "$HOME/chosen" ]\n')
+        git.write_text('#!/bin/sh\n[ "$1" != merge-base ] || echo c0\n[ "$ROMACS_DISPLAY_TOOLS" = "$HOME/chosen" ]\n')
         git.chmod(0o755)
         env = {'HOME': str(self.root), 'PATH': '/nowhere', 'ROMACS_DISPLAY_TOOLS': str(self.root / 'chosen')}
         result = subprocess.run([sys.executable, '-IB', check.__file__, '--quick', '--trunk', 'HEAD'],
                                 cwd=self.root, env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('quick: no focused checks selected', result.stdout)
+
+    def test_a_trunk_with_no_merge_base_is_one_line_and_incomplete(self):
+        git = self.root / 'rust/git'
+        git.write_text('#!/bin/sh\nexit 1\n')     # what `git merge-base' does with no common commit
+        git.chmod(0o755)
+        env = {'HOME': str(self.root), 'PATH': '/nowhere'}
+        for mode in ('--quick', '--no-tests'):
+            with self.subTest(mode):
+                result = subprocess.run([sys.executable, '-IB', check.__file__, mode, '--trunk', 'other'],
+                                        cwd=self.root, env=env, text=True, capture_output=True)
+                self.assertEqual((result.returncode, result.stdout), (2, ''), result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertTrue(result.stderr.splitlines()[-1].startswith('dev-check: no merge-base with other; '))
 
     def stripped(self, agent_env, **env):
         """What a check finds with ENV alone and the tools/agent-env script AGENT_ENV: its
@@ -221,9 +234,8 @@ class Toolchain(unittest.TestCase):
         script.parent.mkdir(exist_ok=True)
         script.write_text(f'#!/bin/sh\n{agent_env}\n')
         script.chmod(0o755)
-        with patch.dict(os.environ, {'HOME': str(self.root / 'empty'), 'PATH': '/nowhere', **env}, clear=True), \
-             patch.object(check, 'gate', check.load_gate):
-            check.prepare_shell(self.root)
+        with patch.dict(os.environ, {'HOME': str(self.root / 'empty'), 'PATH': '/nowhere', **env}, clear=True):
+            check.tool_env.prepare_shell(self.root)
             path = check.toolchain_path(os.environ)
             return path and tuple(str(Path(shutil.which(tool, path=path)).resolve()) for tool in ('cargo', 'cargo-nextest')), dict(os.environ)
 
@@ -275,7 +287,7 @@ class Toolchain(unittest.TestCase):
                     self.assertEqual({name: env[name] for name in named}, named)
 
     def test_only_tools_that_run_are_named(self):
-        both, pins = str(self.root / 'both'), check.AGENT_PINS
+        both, pins = str(self.root / 'both'), check.tool_env.PINS
         # macOS's profile: no display tools.
         _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'sccache')
         _, env = self.stripped(ready)
@@ -288,7 +300,14 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(found, self.found('both', 'both'))
         self.assertEqual(pins.keys() & env.keys(), {'ROMACS_GATE_FONTCONFIG'})
 
-    def test_without_nix_the_tools_come_from_path_then_the_hosts_defaults(self):
+    def test_half_a_group_in_a_profile_already_on_path_hides_no_whole_one(self):
+        shutil.copy(self.root / 'both/cargo', self.root / 'both/weston')
+        tools, ready = self.profile('cargo', 'cargo-nextest', 'weston')  # No rustc, no Xvfb.
+        found, env = self.stripped(ready, PATH=os.pathsep.join([str(tools), str(self.root / 'both')]))
+        self.assertEqual(found, self.found('both', 'profile/bin'))
+        self.assertEqual(shutil.which('weston', path=env['PATH']), str(self.root / 'both/weston'))
+
+    def test_without_nix_the_tools_come_from_the_hosts_defaults_then_path(self):
         for failing in ('exit 1', f'echo {self.root}/absent/bin', 'true'):
             with self.subTest(agent_env=failing):
                 self.assertEqual(self.stripped(failing, PATH=str(self.root / 'both'))[0], self.found('both', 'both'))
@@ -296,7 +315,21 @@ class Toolchain(unittest.TestCase):
                 host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'nextest'))[0]
                 self.assertEqual(host, self.found('rust', 'nextest'))
                 host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'both'))[0]
-                self.assertEqual(host, self.found('both', 'both'), 'after PATH')
+                self.assertEqual(host, self.found('rust', 'both'), 'before PATH')
+
+    def test_a_setting_that_repeats_the_hosts_pin_yields_to_the_flake(self):
+        _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
+        fonts = f'{self.root}/pinned.conf'
+        with open(self.root / '.config/environment.d/40-romacs-pins.conf', 'a') as config:
+            config.write(f'ROMACS_GATE_FONTCONFIG={fonts}\n')
+        host = {'HOME': str(self.root), 'ROMACS_TOOLCHAIN_BIN': f'{self.root}/rust', 'ROMACS_GATE_FONTCONFIG': fonts}
+        found, env = self.stripped(ready, **host)
+        self.assertEqual(found, self.found('profile/bin', 'profile/bin'))
+        flake = str(self.root / 'profile/etc/fonts/fonts.conf')
+        self.assertEqual((env['ROMACS_GATE_FONTCONFIG'], env['FONTCONFIG_FILE']), (flake, flake))
+        found, env = self.stripped(ready, **host | {'ROMACS_TOOLCHAIN_BIN': f'{self.root}/both', 'ROMACS_GATE_FONTCONFIG': '/mine'})
+        self.assertEqual(found, self.found('both', 'profile/bin'))
+        self.assertEqual(env['ROMACS_GATE_FONTCONFIG'], '/mine')
 
     def test_cargos_home_comes_last_so_it_does_not_win(self):
         # Cargo puts its home's bin before PATH only when PATH lacks it.
@@ -640,13 +673,13 @@ class Quick(unittest.TestCase):
         for call in self.python_stage.call_args_list:
             self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
 
-    def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
+    def test_only_bootstrap_and_startup_lisp_reaches_the_rust_stage(self):
         with patch.object(check, 'lint', return_value=('ok', '', [])), \
              patch.object(check, 'quick_ert', return_value=('ok', '', [])), \
              patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
             self.assertEqual(self.quick('lisp/editing/simple.el'), 0)
             tests.assert_not_called()
-            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el'):
+            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el', 'lisp/elisp/cl-lib.el', 'lisp/session/startup.el'):
                 self.assertEqual(self.quick(path, 'lisp/editing/simple.el'), 0)
                 tests.assert_called_with(ROOT, {path}, 1, focused=True)
 
@@ -949,7 +982,7 @@ class Threads(unittest.TestCase):
         names = ['crates/romacs-vm/src/gc.rs']
         stage = lambda *args, **kwargs: ('ok', 'stub', [])
         for argv, threads in (([], 8), (['--threads', '1'], 1), (['--threads', '3'], 3)):
-            with self.subTest(argv=argv), patch.object(check, 'prepare_shell'), patch('builtins.print'), \
+            with self.subTest(argv=argv), patch.object(check.tool_env, 'prepare_shell'), patch('builtins.print'), \
                  patch.object(check.git_changes, 'trunk', return_value='beta'), \
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \

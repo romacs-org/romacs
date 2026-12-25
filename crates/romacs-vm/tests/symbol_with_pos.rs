@@ -5,6 +5,9 @@ include!("support/eval.rs");
 mod source_only_bootstrap;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
 use source_only_bootstrap::lisp_path::library;
+#[path = "support/load_steps.rs"]
+mod load_steps;
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 
 #[test]
 fn predicate_rejects_every_bare_kind() {
@@ -198,26 +201,12 @@ fn positioned_symbol_chain_frontier() {
     let result = vm.load_file(&library(&root, "ert.el")).map(|_| ());
     assert!(result.is_err(), "frontier must be remeasured if ERT loads");
     let report = vm.load_report();
-    let cl_macs: Vec<_> = report["steps"].as_array().unwrap().iter()
-        .filter(|step| step["file"].as_str().unwrap().ends_with("/cl-macs.el"))
-        .collect();
-    assert_eq!(cl_macs.len(), 176, "cl-macs now completes after subrp");
-    assert!(cl_macs.iter().all(|s| s["status"] == "ok"));
-    for (name, completed, ordinal, head) in [
-        ("cl-lib.el", 93, 94, "(define-minor-mode cl-old-struct-compat-mode"),
-        ("ert.el", 0, 1, "(require 'cl-lib)"),
-    ] {
-        let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
-            .filter(|step| step["file"].as_str().unwrap().ends_with(&format!("/{name}")))
-            .collect();
-        assert_eq!(steps.len(), completed + 1, "attempted frontier for {name}");
-        assert_eq!(steps.iter().filter(|step| step["status"] == "ok").count(), completed, "completed frontier for {name}");
-        let failed = steps.iter().find(|step| step["status"] == "error").unwrap();
-        assert_eq!(failed["ordinal"], ordinal, "frontier ordinal for {name}");
-        assert!(failed["source"].as_str().unwrap().starts_with(head), "frontier form for {name}: {failed}");
-        assert!(failed["error"].as_str().unwrap().ends_with("(void-function define-minor-mode)"), "exact next blocker for {name}: {failed}");
-        println!("{name}: completed={completed}, attempted={}, form={ordinal} {head}, next=(void-function define-minor-mode)", steps.len());
-    }
+    assert_file_completed(&report, "/cl-macs.el");
+    // cl-macs ran to its end, then the failed require around it took its `provide' back.
+    assert_eq!(vm.eval_source("(list (fboundp 'cl-typep) (featurep 'cl-macs))").unwrap().display().unwrap(), "(t nil)");
+    assert_file_stopped_at(&report, "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function define-minor-mode)");
+    let failed = assert_file_stopped_at(&report, "/ert.el", "(require 'cl-lib)", "(void-function define-minor-mode)");
+    assert_eq!(failed["source"], "(require 'cl-lib)");
 }
 
 /// Each form's printed value as GNU 30 gives it.

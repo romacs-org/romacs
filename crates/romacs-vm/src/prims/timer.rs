@@ -133,7 +133,6 @@ fn now_nanos() -> i64 {
 }
 
 /// NANOS as float seconds, as Lisp times are.
-#[expect(clippy::cast_precision_loss, reason = "a float of seconds is the Lisp answer")]
 fn float_seconds(cx: &mut Leaf<'_>, nanos: i64) -> Value {
     cx.float(nanos as f64 / 1e9)
 }

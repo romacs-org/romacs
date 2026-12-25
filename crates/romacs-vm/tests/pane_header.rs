@@ -1071,26 +1071,32 @@ fn a_click_on_an_embedded_header_line_runs_its_binding() {
 }
 
 /// Off the active pane an embedded header line's own colours recede: each
-/// foreground 45% of the way to the header's background.
+/// foreground 45% of the way to the header's background. A bold word with
+/// no colour of its own is as quiet as the plain ones beside it.
 #[test]
 fn an_inactive_header_lines_colours_recede() {
     let mut vm = two_panes("pill");
-    eval(&mut vm, "(progn (defface romacs-test-accent '((t :foreground \"#ff2000\")) \"A.\")
+    eval(&mut vm, "(progn (defface romacs-test-accent '((t :foreground \"#ff2000\")) \"A.\") (defface romacs-test-bold '((t :weight bold)) \"B.\")
         (dolist (w (list w1 w2)) (with-current-buffer (window-buffer w)
-          (setq-local header-line-format (list (propertize \"✦ neon\" 'face 'romacs-test-accent) \"  plain\")))))");
-    let all = headers(&mut vm);
-    let colour = |window: u64| {
+          (setq-local header-line-format (list (propertize \"✦ neon\" 'face 'romacs-test-accent) \"  plain \" (propertize \"high\" 'face 'romacs-test-bold))))))");
+    let (own, other) = (id(&mut vm, "w1"), id(&mut vm, "w2"));
+    let colour = |all: &romacs_layout_input::PaneHeaders, window: u64, word: &str| {
         let header = all.headers.iter().find(|h| h.window == window).unwrap();
-        let at = header.text.utf8.find('✦').unwrap();
-        let run = header.text.face_runs.iter().find(|r| r.bytes.contains(&at)).expect("a face of its own");
-        (all.faces[run.face.0 as usize].foreground, all.faces[header.face.0 as usize].background)
+        let at = header.text.utf8.find(word).unwrap();
+        let face = header.text.face_runs.iter().find(|r| r.bytes.contains(&at)).map_or(header.face, |r| r.face);
+        (all.faces[face.0 as usize].foreground, all.faces[header.face.0 as usize].background)
     };
-    let (active, _) = colour(id(&mut vm, "w1"));
+    let all = headers(&mut vm);
+    let (active, _) = colour(&all, own, "✦");
     assert_eq!(active, [0xff, 0x20, 0x00]);
-    let (inactive, ground) = colour(id(&mut vm, "w2"));
+    let (inactive, ground) = colour(&all, other, "✦");
+    assert_eq!(colour(&all, other, "high").0, colour(&all, other, "plain").0, "no quiet face");
     let blend = |a: u8, b: u8| { let (a, b) = (i32::from(a), i32::from(b)); u8::try_from(a + ((b - a) * 45 + if b >= a { 50 } else { -50 }) / 100).unwrap() };
     assert_eq!(inactive, [blend(0xff, ground[0]), blend(0x20, ground[1]), blend(0x00, ground[2])]);
     assert_ne!(inactive, active);
+    eval(&mut vm, "(defface romacs-pane-header-dim-inactive '((t :foreground \"#040404\")) \"D.\")");
+    let all = headers(&mut vm);
+    assert_eq!((colour(&all, other, "high").0, colour(&all, other, "plain").0), ([4; 3], [4; 3]), "the quiet face");
 }
 
 /// The right side opens at its text: a header line after another
@@ -1284,7 +1290,7 @@ fn a_click_on_the_floating_pill_is_on_the_tab_line() {
 struct Scaled(romacs_layout::LayoutEngine, f32);
 
 impl romacs_vm::LayoutHost for Scaled {
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, reason = "a row is far under 2^24 px")]
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a row is far under 2^24 px")]
     fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
         let mut measured = self.0.measure(input, columns)?;
         for (height, face) in measured.face_heights.iter_mut().zip(input.faces.iter()) {

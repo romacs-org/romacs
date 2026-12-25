@@ -75,6 +75,19 @@ impl Vm {
         self.run_background_turn(id, "(and (fboundp 'romacs--browser-dispatch) (romacs--host-turn 'romacs--browser-dispatch))")
     }
 
+    /// Look at what is at OVER, a frame's id and a place in it, where the
+    /// host found the pointer, for its help (lisp/ui/romacs-hover.el). None
+    /// when the help is as it was.
+    ///
+    /// # Errors
+    /// As `run_turn`'s.
+    pub fn run_pointer_turn(&mut self, id: TurnId, over: Option<(u64, (i32, i32))>) -> Result<Option<Step>> {
+        let mut cx = Leaf::new(self);
+        let place = cx.frame_place(over);
+        cx.set_hidden_value("romacs--pointer-place", place);
+        self.run_background_turn(id, "(and (fboundp 'romacs--pointer-look) (romacs--pointer-look romacs--pointer-place))")
+    }
+
     fn run_background_turn(&mut self, id: TurnId, source: &str) -> Result<Option<Step>> {
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();
@@ -102,7 +115,7 @@ impl Vm {
         let outer = self.mutator.quit.busy_state();
         let outcome = self.run_parkable(id, "(and (fboundp 'romacs--run-window-change-functions)
                                              (condition-case err (romacs--host-turn 'romacs--run-window-change-functions)
-                                               (error (message \"Error in window change functions: %S\" err))))");
+                                               ((error quit) (message \"Error in window change functions: %S\" err))))");
         let wait = self.settle_turn(id, outer)?;
         // REENTRY(finish_request, collector): its value is not kept
         if wait.is_none() { self.finish_request(outcome)?; }

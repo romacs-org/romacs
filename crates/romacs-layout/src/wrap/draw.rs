@@ -47,9 +47,11 @@ impl Walk<'_> {
         match &item.shown {
             Shown::Tab | Shown::Stretch(_) => {
                 let tab = matches!(item.shown, Shown::Tab);
-                if (tab || width > 0.0) && let Some(ops) = ops {
+                // One with a height of its own makes its row as high, however narrow.
+                let sized = item.shown.own_height();
+                if (tab || sized || width > 0.0) && let Some(ops) = ops {
                     let stretch = if tab { None } else { self.line.stretch_at(item.byte) };
-                    if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) { images.push((ops.len(), item.ascent)); }
+                    if sized { images.push((ops.len(), item.ascent)); }
                     let tree = stretch.and_then(|s| s.tree).map(|tree| Box::new(crate::tree::connector(&tree)));
                     let rule = stretch.and_then(|s| s.rule);
                     let edges = if item.step.boxed { edges(item.opening, item.step.ends) } else { Edges::Both };

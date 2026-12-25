@@ -17,6 +17,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
 (require 'vc-change)
+(require 'vc-request)
 (require 'vc-ops)
 (require 'romacs-quantity)
 
@@ -26,7 +27,7 @@
 (defvar-local vc-reflog--root nil "The worktree whose reflog the buffer lists.")
 (defvar-local vc-reflog--ref nil "The ref whose reflog the buffer lists.")
 (defvar-local vc-reflog--rows nil "The entries listed, as rows, newest first.")
-(defvar-local vc-reflog--stop nil "What stops the backend's reading.")
+(defvar-local vc-reflog--reading nil "The read of the reflog, while it is awaited (`vc-request').")
 (defvar-local vc-reflog--error nil "Why the reflog could not be read, or nil.")
 
 (defun vc-reflog-row (entry now count)
@@ -47,30 +48,24 @@ MESSAGE names shortened."
 
 ;;;; Reading
 
-(defun vc-reflog--came (buffer entries error)
-  "ENTRIES of BUFFER's reflog came, or the ERROR reading them."
-  (when (buffer-live-p buffer)
-    (with-current-buffer buffer
-      (let ((now (float-time)) (count (length entries)))
-        (setq vc-reflog--stop nil vc-reflog--error error
-              vc-reflog--rows (vconcat (mapcar (lambda (entry) (vc-reflog-row entry now count)) entries))))
-      (romacs-list-rows-show (romacs-rows-sequence vc-reflog--rows) nil t))))
+(defun vc-reflog--came (entries error)
+  "ENTRIES of the reflog came, or the ERROR reading them."
+  (let ((now (float-time)) (count (length entries)))
+    (setq vc-reflog--error error
+          vc-reflog--rows (vconcat (mapcar (lambda (entry) (vc-reflog-row entry now count)) entries))))
+  (romacs-list-rows-show (romacs-rows-sequence vc-reflog--rows) nil t))
 
 (defun vc-reflog-refresh ()
   "Read the reflog anew."
   (interactive nil vc-reflog-mode)
-  (vc-change-cancel vc-reflog--stop)
-  (let ((buffer (current-buffer)) (stop nil))
-    (setq stop (vc-call-backend (vc-responsible-backend vc-reflog--root) 'reflog vc-reflog--root vc-reflog--ref
-                                (lambda (entries error)
-                                  (when (and (buffer-live-p buffer) (eq stop (buffer-local-value 'vc-reflog--stop buffer)))
-                                    (vc-reflog--came buffer entries error)))))
-    (setq vc-reflog--stop stop vc-ops-stale nil)))
+  (vc-request 'vc-reflog--reading #'vc-reflog--came
+              (vc-responsible-backend vc-reflog--root) 'reflog vc-reflog--root vc-reflog--ref)
+  (setq vc-ops-stale nil))
 
 (defun vc-reflog--empty ()
   "What the reflog shows with no entry: why, or that it is still read."
   (cond (vc-reflog--error (propertize (concat "  " vc-reflog--error) 'face 'error))
-        (vc-reflog--stop (propertize "  Reading the reflog..." 'face 'shadow))
+        (vc-reflog--reading (propertize "  Reading the reflog..." 'face 'shadow))
         (t (propertize "  No entries." 'face 'shadow))))
 
 (defun vc-reflog--repository-changed (key)
@@ -149,8 +144,7 @@ MESSAGE names shortened."
               revert-buffer-function (lambda (&rest _) (vc-reflog-refresh))
               vc-ops-revision-function #'vc-reflog--commit-at-point
               vc-ops-shows-function #'vc-reflog--shows-p)
-  (vc-ops-refresh-when-shown #'vc-reflog-refresh)
-  (add-hook 'kill-buffer-hook (lambda () (vc-change-cancel vc-reflog--stop)) nil t))
+  (vc-ops-refresh-when-shown #'vc-reflog-refresh))
 
 ;;;; Entry points
 

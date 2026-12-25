@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'romacs-truncate)
+(require 'romacs-ui-card)
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-popup)
@@ -35,14 +36,18 @@
 
 ;;;; Chips
 
-(defun romacs-attach--thumbnail (item)
-  "A thumbnail of ITEM: a `:file' image the header probe sized, decoded
-off the evaluator at chip size; else its type's icon.  The image is over
-a no-break space: word wrap never parts it from its name."
+(defconst romacs-attach--thumbnail-margin 2
+  "Pixels round a chip's thumbnail.")
+
+(defun romacs-attach--thumbnail (item &optional height)
+  "A thumbnail of ITEM, HEIGHT pixels tall with its margin or two ems: a
+`:file' image the header probe sized, decoded off the evaluator at chip
+size; else its type's icon."
   (if (plist-get item :pixels)
       (propertize " " 'display (create-image (plist-get item :path) nil nil
-                                             :max-height '(2 . em) :max-width '(4 . em)
-                                             :ascent 'center :margin 2))
+                                             :max-height (if height (- height (* 2 romacs-attach--thumbnail-margin)) '(2 . em))
+                                             :max-width '(4 . em)
+                                             :ascent 'center :margin romacs-attach--thumbnail-margin))
     (or (romacs-icon (romacs-attach--icon-name (plist-get item :mime)) 'romacs-attach-chip)
         (romacs-agent-glyph 'attachment))))
 
@@ -56,26 +61,63 @@ so a tray's line breaks between chips, never inside one."
       (put-text-property at (1+ at) 'display '(space :width 1) string)))
   string)
 
-(defun romacs-attach--chip (entry selected)
-  "Plan ENTRY's chip, SELECTED or not."
-  (let* ((item (car entry))
-         (size (romacs-attach--item-size item))
-         (refused (plist-get (cdr entry) :refused))
-         (badge (if refused
-                    (propertize (concat " " (romacs-agent-glyph 'warning) " " refused) 'face 'romacs-attach-refused)
-                  (when-let* ((text (if (romacs-attach-changed-p item) "changed" (plist-get (cdr entry) :badge))))
-                    (propertize (concat " " text) 'face 'romacs-attach-badge))))
-         (caption (when-let* ((text (plist-get item :caption))) (concat " “" text "”")))
-         (chip (propertize
-                (romacs-attach--glued
-                 (concat (romacs-attach--thumbnail item) " "
-                         (romacs-truncate-middle (or (plist-get item :name) "") romacs-attach-label-width)
-                         caption " "
-                         (if selected size (propertize size 'face 'romacs-attach-badge)) badge " "))
-                'romacs-attach-id (plist-get item :id)
-                'help-echo (format "%s\n%s" (plist-get item :path) (plist-get item :mime)))))
+(defun romacs-attach--badge (entry)
+  "What plan ENTRY's chip warns of: refused, changed or converted; or nil."
+  (let ((refused (plist-get (cdr entry) :refused)))
+    (if refused
+        (propertize (concat " " (romacs-agent-glyph 'warning) " " refused) 'face 'romacs-attach-refused)
+      (when-let* ((text (if (romacs-attach-changed-p (car entry)) "changed" (plist-get (cdr entry) :badge))))
+        (propertize (concat " " text) 'face 'romacs-attach-badge)))))
+
+(defun romacs-attach--chip-words (entry number &optional height)
+  "Plan ENTRY's chip in words, the tray's NUMBER: its thumbnail, HEIGHT
+pixels tall or as `romacs-attach--thumbnail' has it, or its icon and name;
+and its caption.  What else it is, `romacs-attach--detail' says."
+  (let ((item (car entry)))
+    (propertize
+     (romacs-attach--glued
+      (concat (number-to-string number) " " (romacs-attach--thumbnail item height)
+              (unless (plist-get item :pixels)
+                (concat " " (romacs-truncate-middle (or (plist-get item :name) "") romacs-attach-label-width)))
+              (when-let* ((text (plist-get item :caption)))
+                (concat " “" (romacs-truncate-middle text romacs-attach-label-width) "”"))
+              (romacs-attach--badge entry)))
+     'romacs-attach-id (plist-get item :id)
+     'help-echo (format "%s\n%s" (plist-get item :path) (plist-get item :mime)))))
+
+(defun romacs-attach--chip (entry number selected)
+  "Plan ENTRY's chip in a line of text, the tray's NUMBER, SELECTED or not."
+  (let* ((chip (romacs-attach--chip-words entry number))
+         (chip (romacs-attach--glued (concat " " chip " "))))
+    (add-text-properties 0 (length chip) (list 'romacs-attach-id (plist-get (car entry) :id)) chip)
     (add-face-text-property 0 (length chip) (if selected 'romacs-attach-selected 'romacs-attach-chip) t chip)
     chip))
+
+(defun romacs-attach--card-chip (entry number lit height)
+  "Plan ENTRY's chip on a card, the tray's NUMBER, HEIGHT pixels tall: it
+stands on the card itself, and on a round box of its own when LIT."
+  (let ((words (romacs-attach--chip-words entry number height)))
+    (if lit (romacs-ui-block words :face 'romacs-input-chosen :edge t :radius 7 :extent 'inline :bleed '(7 . 0))
+      (add-face-text-property 0 (length words) 'romacs-attach-badge t words)
+      ;; A white page on a light card has an edge to be seen by.
+      (when-let* ((at (text-property-not-all 0 (length words) 'display nil words))
+                  (at (seq-find (lambda (i) (eq (car-safe (get-text-property i 'display words)) 'image))
+                                (number-sequence at (1- (length words))))))
+        (put-text-property at (1+ at) 'romacs-block
+                           (romacs-ui-box :face 'romacs-input-rim :edge t :radius 3 :extent 'inline)
+                           words))
+      words)))
+
+(defun romacs-attach--detail (item columns)
+  "ITEM in words of at most COLUMNS: its name and size, the name alone, or
+nothing, as they fit.  The lit chip says which it is."
+  (let* ((size (concat " · " (romacs-attach--item-size item)))
+         (name (or (plist-get item :name) ""))
+         (sized (>= (- columns (string-width size)) (min 12 (string-width name)))))
+    (if (< columns 8) ""
+      (romacs-attach--glued
+       (concat (romacs-truncate-middle name (if sized (- columns (string-width size)) columns))
+               (and sized (propertize size 'face 'romacs-attach-badge)))))))
 
 (defun romacs-attach--shown (plan selected limit)
   "The slice of PLAN a tray of LIMIT chips shows: from the start, or

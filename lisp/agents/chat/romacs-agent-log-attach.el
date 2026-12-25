@@ -91,9 +91,8 @@ escaped."
     (let ((link (romacs-agent-log-images-link file)))
       (substring link 1 (string-search "]" link)))))
 
-(cl-defun romacs-agent-log-attach--links
-    (&optional (links (romacs-agent-log-images-links nil romacs-agent-log--input (point-max))))
-  "Enrich LINKS, defaulting to the composer's image links, in order:
+(defun romacs-agent-log-attach--links ()
+  "The composer's image links, in order:
 \(BEG END FILE CAPTION LABEL-BEG LABEL-END ID) each, ID the chip id its
 text carries."
   (mapcar (pcase-lambda (`(,beg ,end ,file))
@@ -105,7 +104,7 @@ text carries."
                      (romacs-agent-log-attach--unescape (match-string-no-properties 1)))
                     (match-beginning 1) (match-end 1)
                     (get-text-property beg romacs-agent-log-attach--id))))
-          links))
+          (romacs-agent-log-images-links nil romacs-agent-log--input (point-max))))
 
 (declare-function romacs-agent-log-links-local-file "romacs-agent-log-links" (pos))
 
@@ -135,15 +134,13 @@ text carries."
 ;;;; Reading: the draft's links as chips
 
 (defun romacs-agent-log-attach-sync ()
-  "Show the composer's links as images and tray chips.
+  "Show the composer's links as numbered marks and tray chips.
 The draft's characters stay as written, and each chip marks its link."
   (setq romacs-agent-log-attach--dirty nil)
   (when (markerp romacs-agent-log--input)
-    (let ((links (romacs-agent-log-images-links nil romacs-agent-log--input (point-max)))
-          (old (mapcar (lambda (item) (cons (plist-get item :id) item)) romacs-attach-items))
-          (seen nil) (items nil))
-      (romacs-agent-log-images-composer romacs-agent-log--input links)
-      (pcase-dolist (`(,beg ,end ,file ,caption ,_ ,_ ,id) (romacs-agent-log-attach--links links))
+    (let ((old (mapcar (lambda (item) (cons (plist-get item :id) item)) romacs-attach-items))
+          (seen nil) (items nil) (marks nil) (number 0))
+      (pcase-dolist (`(,beg ,end ,file ,caption ,_ ,_ ,id) (romacs-agent-log-attach--links))
         (let* ((kept (and id (not (member id seen)) (cdr (assoc id old))))
                (item (if (and kept (equal (plist-get kept :path) file))
                          (if (equal (plist-get kept :caption) caption) kept
@@ -152,8 +149,13 @@ The draft's characters stay as written, and each chip marks its link."
           (when item
             (push (plist-get item :id) seen)
             (push item items)
+            (setq number (1+ number))
+            ;; Numbered as its chip is.
+            (when (or (plist-get item :pixels) (romacs-media-preview-file-p file))
+              (push (list beg end file number) marks))
             (unless (equal id (plist-get item :id))
               (romacs-agent-log-attach--mark beg end (plist-get item :id))))))
+      (romacs-agent-log-images-composer (nreverse marks))
       (setq items (nreverse items)
             romacs-agent-log-attach--shown (mapcar (lambda (item) (cons (plist-get item :id) (plist-get item :caption))) items))
       (unless (equal items romacs-attach-items)
@@ -297,10 +299,8 @@ never undone by it."
 
 ;;;; The tray
 
-(defun romacs-agent-log-attach--redisplay ()
-  "The tray changed: a chip edit written to its links, the chips shown
-at the composer's start."
-  (unless romacs-agent-log-attach--reading (romacs-agent-log-attach--write))
+(defun romacs-agent-log-attach--show ()
+  "Show the chips at the composer's start."
   (unless (and romacs-agent-log-attach--overlay (overlay-buffer romacs-agent-log-attach--overlay))
     (setq romacs-agent-log-attach--overlay (make-overlay 1 1 nil nil nil)))
   (overlay-put romacs-agent-log-attach--overlay 'before-string (romacs-attach-tray-string))
@@ -322,13 +322,15 @@ the separator, written again, takes that line's start with it."
   (when (and (markerp romacs-agent-log--input) (= romacs-agent-log--input (point-max)))
     (romacs-agent-log-attach-sync)))
 
-(defun romacs-agent-log-attach-setup (&optional refit)
-  "Show this draft's links as chips.  Run REFIT after redrawing them."
+(defun romacs-agent-log-attach-setup (&optional show)
+  "Show this draft's links as chips: at its start, or where SHOW, a
+function run when they change, draws them."
   (romacs-attach-tray-setup
    :consumer 'agent-chat
+   :tells-keys (and show t)
    :redisplay (lambda ()
-                (romacs-agent-log-attach--redisplay)
-                (when refit (funcall refit))))
+                (unless romacs-agent-log-attach--reading (romacs-agent-log-attach--write))
+                (funcall (or show #'romacs-agent-log-attach--show))))
   (add-hook 'after-change-functions #'romacs-agent-log-attach--changed 90 t)
   (add-hook 'romacs-agent-log-draft-replaced-hook #'romacs-agent-log-attach--draft-replaced nil t))
 

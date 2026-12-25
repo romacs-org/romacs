@@ -98,7 +98,6 @@ impl Height {
     /// scales multiply. Scaling absolute decipoints truncates toward zero at
     /// each merge. Out-of-range products saturate and NaN converts to zero.
     #[expect(
-        clippy::cast_precision_loss,
         clippy::cast_possible_truncation,
         reason = "GNU scales in double precision and truncates to decipoints at each merge"
     )]

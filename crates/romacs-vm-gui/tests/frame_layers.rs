@@ -308,3 +308,46 @@ fn reads_and_pills_show_and_hide_as_floaters() {
                    "(\"a\" t (palette) 1 nil t)");
     });
 }
+
+/// The page under an open input ends at its top edge, however high its
+/// draft: what hides it goes down to where the window's text ends. The tops
+/// of a row showed in the strip between the two.
+#[test]
+fn no_page_shows_under_an_open_input() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        let end = printed(vm, "(nth 3 (window-edges W t nil t))").parse::<i64>().unwrap();
+        let mut heights = vec![];
+        for lines in [1, 5] {
+            vm.eval_source(&format!(r#"(progn (with-current-buffer " *composer*" (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n")))
+                (romacs-input-open S W))"#)).unwrap();
+            let snapshot = vm.frame_snapshot(1280, 800).unwrap();
+            let [input] = &snapshot.children[..] else { panic!("{} layers", snapshot.children.len()) };
+            assert_eq!(i64::from(input.y) + i64::from(input.height + input.ground.expect("it hides the page")), end, "{lines}");
+            heights.push(input.height);
+        }
+        assert!(heights[0] < heights[1], "{heights:?}");
+    });
+}
+
+/// A card on top of an input covers the page as the input does: a chat's
+/// last words end above both. It is narrower by as much on each side, to the
+/// pixel, in a window whose width is no whole number of columns too.
+#[test]
+fn a_card_on_top_of_an_input_covers_the_page_too() {
+    on_loadup(|vm| {
+        vm.eval_source(COMPOSE).unwrap();
+        vm.eval_source("(progn (split-window W (+ 7 (/ (window-pixel-width W) 2)) 'right t)
+            (with-current-buffer (get-buffer-create \" *card*\") (insert \"one\\ntwo\\n\")))").unwrap();
+        let mut covered = |lines: u32| {
+            printed(vm, &format!("(progn (with-current-buffer (romacs-input-session-buffer S) (setq romacs-input-above-lines {lines})) (romacs-input-open S W) (romacs-input-fit S t) (romacs-input--covered S))")).parse::<i64>().unwrap()
+        };
+        let (bare, carded) = (covered(0), covered(2));
+        let card = printed(vm, "(romacs-input-above-height 2 R)").parse::<i64>().unwrap();
+        assert_eq!(carded - bare, card);
+        assert_eq!(printed(vm, "(let ((card (romacs-input-show-above S (get-buffer \" *card*\") 2)) (input (romacs-input-session-frame S)))
+            (let ((inset (- (car (frame-position card)) (car (frame-position input)))))
+              (list (> inset 0) (- (frame-pixel-width input) (frame-pixel-width card) (* 2 inset)) (> (mod (frame-pixel-width input) (frame-char-width R)) 0))))"),
+            "(t 0 t)");
+    });
+}

@@ -112,7 +112,6 @@ impl Glide {
     }
 }
 
-#[expect(clippy::struct_excessive_bools, reason = "independent view state flags")]
 struct Doc {
     source: Option<Arc<dyn PageSource>>,
     sizes: Vec<(f32, f32)>,

@@ -155,8 +155,9 @@ pub enum NoFont { ThinSpace, EmptyBox, #[default] HexCode, Acronym(String) }
 /// The paint-only pane chrome of the root frame's windows but the
 /// mini-window MINIBUFFER (`romacs-pane-*' frame parameters): corners of
 /// RADIUS, a one-device-pixel hairline in BORDER round each window's box
-/// and the window SELECTED's edge in FOCUS instead, and every other
-/// window's colours blended DIM of the way toward the frame background.
+/// and the window SELECTED's edge in FOCUS instead, and the colours of
+/// every window but LIT blended DIM of the way toward the frame background.
+/// LIT is SELECTED, or the window a focused layer belongs to.
 /// INTERNAL_BORDER is the gap the windows are placed inside. The default
 /// (classic) draws none of it. CURSOR is the frame's `cursor-color',
 /// which every frame shows, classic ones too.
@@ -173,6 +174,7 @@ pub struct FrameChrome {
     pub border: Option<[u8; 3]>,
     pub cursor: Option<[u8; 3]>,
     pub selected: u64,
+    pub lit: u64,
     pub minibuffer: u64,
     pub style: Style,
 }
@@ -244,6 +246,9 @@ pub struct ChildFrameSnapshot {
     pub radius: u32,
     pub glow: Option<[u8; 3]>,
     pub shadow: bool,
+    /// How far below its edge it hides the page it lies on, when it does
+    /// (`romacs-layer-ground`).
+    pub ground: Option<u32>,
     /// A decorative child leaves pointer input to the frame below.
     pub pointer_passthrough: bool,
     /// A 1px hairline in the foreground of `romacs-layer-outline-face`.

@@ -493,4 +493,25 @@ nothing, after a command, another window's selection, a scroll or a draw."
       (should (eq (romacs-list-tests--at) 'a))
       (should (equal drawn '(a))))))
 
+(ert-deftest romacs-list-keep-places-leaves-a-window-that-left-the-list ()
+  "A draw can wait, and a window show another buffer meanwhile: it stays."
+  (let ((list (generate-new-buffer "list")) (other (generate-new-buffer "other")))
+    (unwind-protect
+        (save-window-excursion
+          (delete-other-windows)
+          (with-current-buffer other (insert "some other text\n"))
+          (switch-to-buffer list)
+          (insert "one\ntwo\nthree\n")
+          (let ((left (split-window)) (stayed (split-window)))
+            (set-window-point left 5)
+            (set-window-point stayed 5)
+            (romacs-list-keep-places (lambda (_window) (point)) (lambda (_window place) (goto-char (1+ place)))
+                                     (lambda ()
+                                       (set-window-buffer left other)
+                                       (set-window-point left 12)))
+            (should (= (window-point left) 12))
+            (should (= (window-point stayed) 6))))
+      (kill-buffer list)
+      (kill-buffer other))))
+
 ;;; romacs-list-tests.el ends here
