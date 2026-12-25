@@ -3,8 +3,11 @@
 //! real processes of each kind. Romacs is the threadless build: a process's
 //! thread is nil, so the menu's Thread column is `--` where pinned GNU's is
 //! `Main`.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+use fast_tempdir::fast_tempdir;
 use std::process::Command;
 
 /// An accepted client takes its server's lock (process.c:5116): with no
@@ -19,8 +22,8 @@ fn an_accepted_client_has_no_lock() {
          (while (null clients) (accept-process-output nil 0.05))
          (prin1 (list (process-thread server) (process-thread (car clients))))
          (delete-process client)))"#;
-    let dir = std::env::temp_dir().join(format!("romacs-process-thread-accept-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = fast_tempdir("process-thread-accept-");
+    let dir = temp.path().to_path_buf();
     let output = Command::new(installed::romacs()).args(["-Q", "--batch", "--eval", form]).current_dir(&dir)
         .env("HOME", &dir).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

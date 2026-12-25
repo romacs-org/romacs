@@ -180,6 +180,13 @@ impl ParseState {
     pub const fn has_error(&self) -> bool {
         unsafe { self.0.as_ref() }.has_error
     }
+
+    /// Whether the text is read to its end and the parser only balances its
+    /// finished tree.
+    #[must_use]
+    pub const fn balancing(&self) -> bool {
+        unsafe { self.0.as_ref() }.balancing
+    }
 }
 
 #[derive(Default)]

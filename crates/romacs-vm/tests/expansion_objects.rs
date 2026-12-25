@@ -16,6 +16,9 @@
 //!   (defmacro pm () (list 'quote (list (lambda () 7))))
 //!   (funcall (car (eval '(pm) t)))                                => 7
 //!   (funcall (car (eval-when-compile (list (lambda () 9)))))      => 9
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 use std::path::PathBuf;
 #[path = "support/lisp_path.rs"]
@@ -215,11 +218,10 @@ fn macroexp_el_loads_past_its_eval_when_compile_add_hook_form() {
     let subr = std::fs::read_to_string(library(&root, "subr.el")).unwrap();
     let start = subr.find("\n(defun add-hook (hook function &optional depth local)\n").expect("GNU add-hook") + 1;
     let end = start + subr[start..].find("\n(defun remove-hook ").expect("GNU remove-hook follows add-hook");
-    let add_hook = std::env::temp_dir().join(format!("gnu-add-hook-{}.el", std::process::id()));
+    let temp = fast_tempdir("gnu-add-hook-");
+    let add_hook = temp.path().join("add-hook.el");
     std::fs::write(&add_hook, format!(";;; -*- lexical-binding: t -*-\n{}\n", &subr[start..end])).unwrap();
-    let loaded = vm.load_file(&add_hook);
-    let _ = std::fs::remove_file(&add_hook);
-    loaded.unwrap();
+    vm.load_file(&add_hook).unwrap();
     let path = library(&root, "macroexp.el").canonicalize().unwrap();
     let result = vm.load_file(&path).map(|_| ());
     let report = vm.load_report();

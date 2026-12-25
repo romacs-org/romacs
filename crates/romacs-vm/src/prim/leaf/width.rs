@@ -25,6 +25,15 @@ impl Leaf<'_> {
         }
         Ok(None)
     }
+    /// The display table, when it shows any character as other glyphs. One
+    /// that only names the ellipsis or another extra slot costs its buffer's
+    /// text nothing.
+    pub(super) fn character_glyphs(&mut self) -> std::result::Result<Option<Value>, Fault> {
+        Ok(self.display_table()?.filter(|&table| match self.vm.object_if(table) {
+            Some(crate::data::Object::CharTable(t)) => t.parent() != Value::NIL || !t.all_nil(),
+            _ => false,
+        }))
+    }
     /// `GLYPH_CODE_CHAR`: pairs carry a character and a face ID, packed
     /// codes put the face above the character's low 22 bits.
     pub(super) fn glyph_char(&self, glyph: Value) -> Option<u32> {
@@ -56,7 +65,7 @@ impl Leaf<'_> {
         Ok(rule.width(c))
     }
     pub(crate) fn char_width(&mut self, c: u32) -> super::super::Out {
-        let display = self.display_table()?;
+        let display = self.character_glyphs()?;
         let rule = self.vm.width_rule().map_err(Fault::Error)?;
         Value::integer(self.char_width_in(c, display, &rule)?).map_err(Fault::Error)
     }
@@ -81,7 +90,7 @@ impl Leaf<'_> {
         // GNU's `multibyte': fewer characters than bytes, a string holding a
         // character beyond ASCII, the only kind find_automatic_composition reads.
         let multibyte = whole.multibyte && whole.chars < whole.bytes.len();
-        let display = self.display_table()?;
+        let display = self.character_glyphs()?;
         let rule = self.vm.width_rule().map_err(Fault::Error)?;
         let compositions = if multibyte && from < to { self.composition_table()? } else { None };
         // FROM..TO and the PREV-CHARS a rule looks ahead (3), decoded once.

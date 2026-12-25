@@ -743,7 +743,7 @@ line's `env' sets only its own configuration variable."
       ;; Task notification closes the block and omits duplicate summary (subagent semantics).
       (should-not (romacs-agent-log--block "a1"))
       (let ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
-        (should (string-search "· completed\n" text))
+        (should (string-search "│ completed\n" text))
         (should-not (string-search "completed: done" text))))))
 
 (ert-deftest romacs-agent-claude-title-events ()

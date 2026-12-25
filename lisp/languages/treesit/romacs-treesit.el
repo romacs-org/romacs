@@ -20,6 +20,11 @@
 ;; `pre-redisplay-functions' entry, which the frame the landing wakes runs
 ;; with every change since, and `show-paren-mode's idle timer, which
 ;; highlights no paren until the tree is there.
+;;
+;; A text can have no tree at all: a grammar that would parse it for ever
+;; is given up (`treesit/bound.rs'), and asking for its tree is a
+;; `treesit-parse-error' until the text changes.  What runs by itself
+;; does not ask then either, and new text takes the stopgap faces.
 
 ;; A typed character is parsed before the frame that shows it when its
 ;; parse fits `romacs-treesit-parse-budget', counted in the parser's own
@@ -197,6 +202,25 @@ end of a token that is a word character there."
                 (while (re-search-forward regexp end t)
                   (unless (get-text-property (match-beginning 0) 'face)
                     (put-text-property (match-beginning 0) (match-end 0) 'face face)))))))))))
+
+(defvar-local romacs-treesit--refused-seen nil
+  "The (TICK START END) the last `romacs-treesit--refused' covered.")
+
+(defun romacs-treesit--refused (window start end)
+  "Stopgap faces for START to END of WINDOW's buffer, whose text has no tree.
+Only text not fontified yet takes them: the rest keeps the faces its last
+tree gave it.  Nothing marks it fontified, so that the tree an edit
+brings fontifies it."
+  (with-current-buffer (window-buffer window)
+    (let ((seen (list (buffer-chars-modified-tick) start end)))
+      (unless (equal seen romacs-treesit--refused-seen)
+        (setq romacs-treesit--refused-seen seen)
+        (while (< start end)
+          (let ((next (next-single-property-change start 'fontified nil end)))
+            (unless (get-text-property start 'fontified)
+              (setq romacs-treesit--stopgapped nil)
+              (romacs-treesit--stopgap window start next))
+            (setq start next)))))))
 
 (defun romacs-treesit--no-parse-p (&rest _)
   "Whether the current buffer's tree is there to ask for."

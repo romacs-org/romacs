@@ -126,7 +126,7 @@ fn a_partial_span_keeps_isolates_and_the_following_text() {
 }
 
 /// What can turn a paragraph, or keep it from turning, and plain text.
-const PIECES: [&str; 26] = ["α", "λόγος", "▾", "\u{e0b0}", "1", " ", "\t", "abc", "—", "\n", "\n\n", "\n \t\n", "\u{2029}", "\u{2066}",
+const PIECES: [&str; 29] = ["α", "λόγος", "▾", "\u{e0b0}", "1", " ", "\t", "abc", "—", "\n", "\n\n", "\n \t\n", "\n\u{c}\n", "\u{c}", "\n\u{c} \n", "\u{2029}", "\u{2066}",
     "\u{2068}", "\u{2069}", "ש", "ש", "مر", "١", "\u{200f}", "\u{61c}", "\u{202b}", "\u{202e}", "\u{2067}", "\u{2069}"];
 
 /// Random edits of a text made of a few pieces, so that they meet often.
@@ -135,12 +135,14 @@ struct Edits { dice: u64, pieces: [&'static str; 5] }
 impl Edits {
     fn new(seed: u64) -> Self {
         let mut edits = Self { dice: 0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed), pieces: ["\n"; 5] };
-        match seed % 4 {
+        match seed % 5 {
             // A letter inside an isolate settles nothing for what follows it,
             // which a next line without a letter of its own shows.
             0 => edits.pieces = ["\n1", "α", "ש", "\u{2066}α\u{2069}", "\u{2066}"],
             // An object over a newline leaves an isolate open past it.
             1 => edits.pieces = ["\n", "α", "α\u{2069}ש", "\u{2066}", "\u{2066}\n"],
+            // Blanks that end a paragraph, and yet start none.
+            4 => edits.pieces = [["\n\u{c} \n", "\n\u{c}\n"][edits.below(2)], "α\n", "ש", [" ", "\u{c}", "1"][edits.below(3)], "\n"],
             _ => for at in 1..5 { edits.pieces[at] = edits.pick(&PIECES); },
         }
         edits
@@ -215,8 +217,50 @@ fn a_command_scans_no_ascii_text() {
         unread.set(unread.get() + n);
         true
     };
-    assert!(vm.shown_text(buffer).unwrap().store_text().free_of_rtl(0..LEN, count));
+    let shown = vm.shown_text(buffer).unwrap();
+    assert!(shown.store_text().free_of_rtl(0..LEN, count));
+    assert_eq!(unread.replace(0), LEN);
+    assert_eq!(shown.store_text().last_blank(0..LEN, count), Some(0));
     assert_eq!(unread.get(), LEN);
+}
+
+/// The direction at byte AT of the current buffer, and the matches tried for it.
+fn matches_for(vm: &mut Vm, at: usize) -> (Direction, usize) {
+    let patterns = [bidi::START_RE, bidi::SEPARATE_RE, bidi::TRAILING_BLANK_RE].map(pattern);
+    let mut tried = 0;
+    let direction = vm.with_buffer_looking_at(false, &patterns, |_, _| None, |_, text, _, looks| {
+        Paragraphs::asking(&patterns[1].bytes).at(text, at, &mut |re, pos| {
+            tried += 1;
+            looks(re as usize, pos)
+        })
+    });
+    (direction.ok().unwrap().unwrap(), tried)
+}
+
+/// Digits enough to ask the text for the next letter, which is far past the
+/// end of their paragraph and of any search.
+#[test]
+fn a_search_for_a_letter_reads_no_more_text_than_it_may() {
+    const FAR: usize = 2 << 20;
+    let (mut vm, _, buffer) = setup(&format!(r#"(insert (make-string 1024 ?1) "\n1\n\n" (make-string {FAR} ?1) "א")"#));
+    assert_eq!(matches_for(&mut vm, 0).0, Direction::LeftToRight);
+    let unread = std::cell::Cell::new(0);
+    let text = vm.shown_text(buffer).unwrap().store_text();
+    let count = |n| {
+        unread.set(unread.get() + n);
+        true
+    };
+    assert!(text.letterless(1028..1028 + FAR, count).is_some());
+    assert!(unread.get() > FAR - 200_000, "{} of {FAR} bytes were not read", unread.get());
+}
+
+#[test]
+fn paragraphs_of_form_feeds_and_digits_are_passed_over_at_once() {
+    let (mut vm, _, buffer) = setup(r#"(insert "א\n" (apply #'concat (make-list 50000 "\f\n1\n")) "1")"#);
+    let end = vm.shown_text(buffer).unwrap().accessible().end.0;
+    let (direction, tried) = matches_for(&mut vm, end);
+    assert_eq!(direction, Direction::RightToLeft);
+    assert!(tried < 20, "{tried} matches");
 }
 
 #[test]
@@ -225,7 +269,7 @@ fn the_shortcut_gives_every_line_the_direction_a_search_gives() {
     for seed in 1..=150 {
         let (mut vm, window, buffer) = setup("(insert \"α\")");
         // A paragraph that starts inside a line.
-        if seed % 4 == 2 { vm.eval_source_raw("(setq bidi-paragraph-start-re \"ש\")").unwrap(); }
+        if seed % 5 == 2 { vm.eval_source_raw("(setq bidi-paragraph-start-re \"ש\")").unwrap(); }
         let mut edits = Edits::new(seed);
         for step in 0..14 {
             let edit = edits.next();

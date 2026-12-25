@@ -56,11 +56,9 @@ its SUMMARY's (`romacs-agent-summary'), when given."
 
 (defun romacs-agent-ui--mode (kind said)
   "Permission mode KIND (`romacs-agent-ui--mode-kind') as a chat's header
-shows it, each in its colour, \"?\" when not known; SAID, the harness's
-own name for it, on hover."
-  (propertize (if kind (symbol-name kind) "?")
-              'face (romacs-agent-ui--mode-face kind)
-              'help-echo (if said (format "Permission mode: %s" said) "Permission mode not known yet")))
+shows it, each in its colour; SAID, the harness's own name for it, on hover."
+  (propertize (symbol-name kind) 'face (romacs-agent-ui--mode-face kind)
+              'help-echo (format "Permission mode: %s" (or said kind))))
 
 ;; A pending harness change exists only while the renewal handler is
 ;; installed. Reading a transcript must not install that handler.
@@ -91,8 +89,9 @@ Use FACE throughout when WHOLE."
   (concat (and glyph (concat (if whole (propertize glyph 'face face) glyph) " "))
           (propertize (concat (and provider (concat provider " · "))
                               (romacs-agent-ui--chip-model harness model)) 'face face)
-          (and effort (propertize " · " 'face 'romacs-agent-dim))
-          (and effort (if whole (propertize effort 'face face) (romacs-agent-ui--effort effort)))))
+          (and effort (propertize (concat (propertize " · " 'face 'romacs-agent-dim)
+                                          (if whole (propertize effort 'face face) (romacs-agent-ui--effort effort)))
+                                  'romacs-agent-ui-effort t))))
 
 (defun romacs-agent-ui--chip-help (harness provider model effort switch speed)
   "The chip's help: in full what it shows in short."
@@ -162,26 +161,67 @@ when what it reads of them changed (`romacs-agent-ui--chip')."
                    "Resumes at the next limit reset. \\<romacs-agent-menu-map>\\[romacs-agent-chat-cancel-resume] in the actions menu cancels it.")
                 "Resumes at the next limit reset.")))
 
-(defun romacs-agent-ui--header-text (inputs)
-  "A chat's header for INPUTS (`romacs-agent-ui--header-inputs'), only what
-is worth a glance, what matters most first: what it runs on (its chip:
-harness, model, effort and a switch waiting, where the composer shows it
-too, never moved by what follows), its state, its permission mode, its
-workers, and how full its context is.  The whole line: a window
-too narrow for it shows its start, display clipping the band where the
-window ends."
+(defun romacs-agent-ui--header-parts (inputs)
+  "The parts of a chat's header for INPUTS (`romacs-agent-ui--header-inputs'),
+each (NAME . TEXT), only what is worth a glance: what it runs on (its
+chip: harness, model, effort and a switch waiting, where the composer
+shows it too, never moved by what follows), its state, its permission
+mode, its workers, and how full its context is."
   (cl-destructuring-bind (&key mode mode-said workers share state unit resume &allow-other-keys)
       inputs
-    (mapconcat
-     #'identity
-     (delq nil
-           (list (romacs-agent-ui-chip-copy (romacs-agent-ui--chip inputs) "\\[romacs-agent-chat-switch]")
-                 (romacs-agent-ui--label (romacs-agent-ui--state-of state unit))
-                 (romacs-agent-ui--mode mode mode-said)
-                 (and resume (romacs-agent-ui--resume resume))
-                 workers
-                 (and share (propertize (format "%d%%" share) 'face 'romacs-agent-context))))
-     "  ")))
+    (seq-filter
+     #'cdr
+     `((chip . ,(romacs-agent-ui-chip-copy (romacs-agent-ui--chip inputs) "\\[romacs-agent-chat-switch]"))
+       (state . ,(romacs-agent-ui--label (romacs-agent-ui--state-of state unit)))
+       (mode . ,(and mode (romacs-agent-ui--mode mode mode-said)))
+       (resume . ,(and resume (romacs-agent-ui--resume resume)))
+       (workers . ,workers)
+       (share . ,(and share (propertize (format "%d%%" share) 'face 'romacs-agent-context)))))))
+
+(defun romacs-agent-ui--header-text (inputs)
+  "The whole of a chat's header for INPUTS."
+  (romacs-agent-ui--header-join (romacs-agent-ui--header-parts inputs)))
+
+(defun romacs-agent-ui--header-join (parts)
+  "The texts of the header's PARTS on one line."
+  (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (eq name 'stops) " · " "  ") text)) parts)))
+    (if (string-empty-p text) text (substring text 2))))
+
+(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort state asks share)
+  "What a chat's header gives up in a window too narrow for all of it, in
+turn: `short', the words of its workers' counts, `effort', the chip's, the
+rest its parts.")
+
+(defun romacs-agent-ui--without-effort (chip)
+  "CHIP without the effort its model runs at."
+  (if-let* ((at (text-property-any 0 (length chip) 'romacs-agent-ui-effort t chip)))
+      (concat (substring chip 0 at)
+              (romacs-agent-ui--without-effort
+               (substring chip (next-single-property-change at 'romacs-agent-ui-effort chip (length chip)))))
+    chip))
+
+(defun romacs-agent-ui--header-less (parts yields)
+  "The header's PARTS without YIELDS, one of `romacs-agent-ui--header-yields'."
+  (pcase yields
+    ('short (mapcar (lambda (part)
+                      (cons (car part) (or (get-text-property 0 'romacs-agent-ui-short (cdr part)) (cdr part))))
+                    parts))
+    ('effort (mapcar (lambda (part)
+                       (if (eq (car part) 'chip) (cons 'chip (romacs-agent-ui--without-effort (cdr part))) part))
+                     parts))
+    (_ (assq-delete-all yields (copy-sequence parts)))))
+
+(defun romacs-agent-ui--header-line (parts)
+  "PARTS as a header line.  Its first character names the line for a
+narrower window (`romacs-header-narrower'), and so does that one's."
+  (let ((forms (list parts)) (line nil))
+    (dolist (yields romacs-agent-ui--header-yields)
+      (let ((less (romacs-agent-ui--header-less (car forms) yields)))
+        (unless (equal less (car forms)) (push less forms))))
+    (dolist (form forms line)
+      (let ((text (string-replace "%" "%%" (romacs-agent-ui--header-join form))))
+        (when line (put-text-property 0 1 'romacs-header-narrower line text))
+        (setq line text)))))
 
 (defun romacs-agent-log--header-inputs (session)
   "What SESSION's header reads (`romacs-agent-ui--header-inputs'), its
@@ -217,7 +257,7 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
     (unless (equal-including-properties inputs made)
       (setq romacs-agent-log--header-made inputs)
       (let* ((chip romacs-agent-ui--chip)
-             (header (string-replace "%" "%%" (apply #'romacs-agent-log--header inputs))))
+             (header (apply #'romacs-agent-log--header inputs)))
         (unless (equal-including-properties header header-line-format)
           (setq header-line-format header)
           (force-mode-line-update))
@@ -225,25 +265,27 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
         (when (and romacs-agent-log--floating
                    (not (and (eq chip romacs-agent-ui--chip)
                              (eq (plist-get (car inputs) :mode) (plist-get (car made) :mode)))))
-          (romacs-agent-composer-refresh-header (current-buffer)))))))
+          (romacs-agent-composer-refresh-foot (current-buffer)))))))
 
 (defun romacs-agent-log--header (inputs pending elapsed history)
   "Render the chat header from INPUTS, PENDING requests and ELAPSED seconds.
 HISTORY says the chat shows a read-only transcript.  What waits on the
 user is said once: its count stands for the state."
-  (concat (romacs-agent-ui--header-text (if (> pending 0) (plist-put (copy-sequence inputs) :state nil) inputs))
-          (when (> pending 0)
-            (propertize (format "  %s %d wait%s on you" (romacs-agent-glyph 'asks) pending (if (= pending 1) "s" ""))
-                        'face 'romacs-agent-log-ask))
-          (when history
-            (concat " read-only · "
-                    (propertize (substitute-command-keys
-                                 "\\<romacs-agent-history-text-map>\\[romacs-agent-history-resume-this]")
-                                'face 'romacs-agent-log-header-key)
-                    " resumes"))
-          (when elapsed
-            (concat (propertize (concat "  " (romacs-duration elapsed) " · ") 'face 'romacs-agent-log-note)
-                    (romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))
+  (romacs-agent-ui--header-line
+   (append
+    (romacs-agent-ui--header-parts (if (> pending 0) (plist-put (copy-sequence inputs) :state nil) inputs))
+    (when (> pending 0)
+      `((asks . ,(propertize (format "%s %d wait%s on you" (romacs-agent-glyph 'asks) pending (if (= pending 1) "s" ""))
+                             'face 'romacs-agent-log-ask))))
+    (when history
+      `((history . ,(concat "read-only · "
+                            (propertize (substitute-command-keys
+                                         "\\<romacs-agent-history-text-map>\\[romacs-agent-history-resume-this]")
+                                        'face 'romacs-agent-log-header-key)
+                            " resumes"))))
+    (when elapsed
+      `((elapsed . ,(propertize (romacs-duration elapsed) 'face 'romacs-agent-log-note))
+        (stops . ,(romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))))
 
 (provide 'romacs-agent-log-header)
 ;;; romacs-agent-log-header.el ends here

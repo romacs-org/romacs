@@ -36,7 +36,7 @@
 (declare-function romacs-agents "romacs-agent-board-mode" ())
 (autoload 'romacs-agent-read-session "romacs-agent-delegate")
 (declare-function romacs-agent-tools--cancel-resume "romacs-agent-reap" (session &optional why))
-(declare-function romacs-agent-log--selection-label "romacs-agent-log-render" (selection))
+(declare-function romacs-agent-log--selection-label "romacs-agent-log-turns" (selection))
 (declare-function romacs-agent-log-attach-paste "romacs-agent-log-attach" (type at &optional spaced))
 (declare-function romacs-agent-log-link "romacs-agent-log-links" (&optional copy))
 
@@ -672,6 +672,7 @@ the session, the view."
 (keymap-set romacs-agent-log-mode-map "C-c C-r" #'romacs-agent-chat-rename)
 (keymap-set romacs-agent-log-mode-map "C-c C-e" #'romacs-agent-chat-effort)
 (keymap-set romacs-agent-ui-chip-map "<header-line> <mouse-1>" #'romacs-agent-ui-chip-click)
+(keymap-set romacs-agent-ui-chip-map "<mode-line> <mouse-1>" #'romacs-agent-ui-chip-click)
 (keymap-set romacs-agent-log-mode-map "C-c C-m" #'romacs-agent-chat-switch)
 
 (provide 'romacs-agent-menu)

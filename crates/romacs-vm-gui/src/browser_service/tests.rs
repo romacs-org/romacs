@@ -15,7 +15,7 @@ fn open() -> BrowserOpen {
 /// one's temporary profiles never stand in another's way.
 #[test]
 fn temporary_profiles_are_each_users_own() {
-    let (dir, _) = scratch("profiles");
+    let (_temp, dir, _) = scratch("profiles");
     let run = Root::new(Some(dir.join("run")), Some(dir.clone()), 7);
     assert!(!run.shared);
     let shared = [7, 8].map(|uid| Root::new(None, Some(dir.clone()), uid));
@@ -28,20 +28,18 @@ fn temporary_profiles_are_each_users_own() {
             assert_eq!(std::fs::metadata(&profile).expect("made").permissions().mode() & 0o777, 0o700);
         }
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A directory gone between its making and its check is not a checked one.
 #[test]
 fn a_vanished_temporary_directory_gets_no_profile() {
-    let (dir, _) = scratch("vanished");
+    let (_temp, dir, _) = scratch("vanished");
     // Whatever the umask left others.
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("made private");
     checked(&dir, 0o022).expect("there");
     let gone = dir.join("gone");
     let refused = checked(&gone, 0o022).expect_err("refused");
     assert!(refused.to_string().contains(&gone.display().to_string()), "{refused}");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// In shared temporary space another user may have made a directory of the
@@ -49,7 +47,7 @@ fn a_vanished_temporary_directory_gets_no_profile() {
 /// made in it.
 #[test]
 fn a_planted_temporary_directory_gets_no_profile() {
-    let (dir, _) = scratch("planted");
+    let (_temp, dir, _) = scratch("planted");
     let parts = ["", "romacs", "romacs/browser", "romacs/browser/profiles"];
     for (n, part) in parts.iter().enumerate() {
         for link in [true, false] {
@@ -69,7 +67,6 @@ fn a_planted_temporary_directory_gets_no_profile() {
             assert_eq!(std::fs::read_dir(&target).expect("read").count(), 0, "nothing made in {}", target.display());
         }
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A start the service thread cannot take fails as a start does: the
@@ -119,13 +116,15 @@ impl Frames for Display {
 }
 
 /// A private directory for test NAME, with a directory in it that looks
-/// like a CEF runtime to the stub: (it, the runtime).
-fn scratch(name: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(format!("romacs-browser-service-{}-{name}", std::process::id()));
+/// like a CEF runtime to the stub: (its guard, it, the runtime).
+fn scratch(name: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+    // A short path: the service's sockets lie under it.
+    let temp = tempfile::Builder::new().prefix(&format!("browser-{name}-")).tempdir().expect("a private directory");
+    let dir = temp.path().to_path_buf();
     let cef = dir.join("cef");
     std::fs::create_dir_all(&cef).expect("the runtime's directory");
     for file in ["libcef.so", "icudtl.dat"] { std::fs::write(cef.join(file), "").expect("the runtime's file"); }
-    (dir, cef)
+    (temp, dir, cef)
 }
 
 /// A service whose helpers stage under DIR, painting for FRAMES.
@@ -151,7 +150,7 @@ fn started(service: &mut Service, cef: &Path) -> BrowserStatus {
 /// after a shutdown hands over a new one.
 #[test]
 fn a_gui_start_tells_the_helper_its_display_and_hands_over_its_frames() {
-    let (dir, cef) = scratch("framed");
+    let (_temp, dir, cef) = scratch("framed");
     let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0), (0x3432_5241, 0x0100_0000_0000_0001)]).expect("dmabuf");
     let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
     let mut service = service(&dir, Some(display.clone()));
@@ -165,7 +164,6 @@ fn a_gui_start_tells_the_helper_its_display_and_hands_over_its_frames() {
     let line = "display 57984 0x34325241:0x0 0x34325241:0x100000000000001";
     assert_eq!(*display.seen.lock().expect("the lines"), [line, line]);
     drop(service);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// The display side of a window, as the render thread runs it: its
@@ -222,7 +220,7 @@ fn a_window_helper_paints_its_page_into_the_import_thread() {
     if romacs_browser_proto::stage::Runtime::at(&cef).is_none() { return skip("no CEF at /usr/lib/cef"); }
     let Some(helper) = helper_binary() else { return skip("no romacs-browser helper beside the test") };
     let Some(import) = Import::new() else { return skip("no GPU that imports DMA-BUFs") };
-    let (dir, _) = scratch("real");
+    let (_temp, dir, _) = scratch("real");
     let page_file = dir.join("page.html");
     std::fs::write(&page_file, "<!doctype html><title>Page</title><body style=background:#204080>").expect("the page");
     let importing = Arc::new(Importing(import));
@@ -241,7 +239,6 @@ fn a_window_helper_paints_its_page_into_the_import_thread() {
     let status = service.status();
     service.shutdown();
     drop(service);
-    let _ = std::fs::remove_dir_all(dir);
     assert!(status.running && status.note.is_none(), "{status:?}");
     assert!(landed, "no paint of page {page} was imported within a minute: {status:?}");
 }
@@ -261,7 +258,7 @@ fn gui_display_fact_maps_missing_or_invalid_dmabuf_to_shm() {
 /// session starts headless and says nothing.
 #[test]
 fn a_start_with_no_display_that_imports_is_headless() {
-    let (dir, cef) = scratch("headless");
+    let (_temp, dir, cef) = scratch("headless");
     let display = Arc::new(Display::new(proto::Presentation::Headless));
     let mut gui = service(&dir, Some(display.clone()));
     let status = started(&mut gui, &cef);
@@ -272,7 +269,6 @@ fn a_start_with_no_display_that_imports_is_headless() {
     let status = started(&mut batch, &cef);
     assert!(status.running && status.note.is_none() && status.headless.is_none() && status.cef_version.as_deref().is_some_and(|v| v.starts_with("0.0.0+stub ")), "{status:?}");
     drop(batch);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A GUI lacking DMA-BUF negotiates SHM on a v7 helper, attaches its frame
@@ -280,7 +276,7 @@ fn a_start_with_no_display_that_imports_is_headless() {
 /// on restart once the renderer reports validated formats.
 #[test]
 fn a_gui_lacking_dmabuf_uses_shm_and_upgrades_when_dmabuf_appears() {
-    let (dir, cef) = scratch("shm-and-upgrade");
+    let (_temp, dir, cef) = scratch("shm-and-upgrade");
     std::fs::write(cef.join("STUB-VERSION"), "7").expect("version ceiling");
     let display = Arc::new(Display::new(proto::Presentation::Shm));
     let mut gui = service(&dir, Some(display.clone()));
@@ -293,14 +289,13 @@ fn a_gui_lacking_dmabuf_uses_shm_and_upgrades_when_dmabuf_appears() {
     assert!(status.running && status.headless.is_none(), "{status:?}");
     assert_eq!(*display.seen.lock().expect("lines"), ["shm", "display 57984 0x34325241:0x0"]);
     drop(gui);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A legacy v6 Linux helper still runs Headless and DMA-BUF, and is
 /// rejected explicitly when the session requires SHM.
 #[test]
 fn a_legacy_v6_helper_runs_headless_and_dmabuf_but_rejects_shm() {
-    let (dir, cef) = scratch("v6-compat");
+    let (_temp, dir, cef) = scratch("v6-compat");
     std::fs::write(cef.join("STUB-VERSION"), "6").expect("version ceiling");
     let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf");
 
@@ -322,7 +317,6 @@ fn a_legacy_v6_helper_runs_headless_and_dmabuf_but_rejects_shm() {
     let err = status.error.as_deref().unwrap_or("");
     assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
     drop(gui);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// `cef_runtime` returns the running helper's directory with zero
@@ -330,7 +324,7 @@ fn a_legacy_v6_helper_runs_headless_and_dmabuf_but_rejects_shm() {
 /// probes off-thread for non-running paths (returning None for empty dirs).
 #[test]
 fn cef_runtime_fast_paths_running_helper_and_probes_off_thread() {
-    let (dir, cef) = scratch("cef-probe");
+    let (_temp, dir, cef) = scratch("cef-probe");
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).expect("empty");
     let mut svc = service(&dir, None);
@@ -350,14 +344,13 @@ fn cef_runtime_fast_paths_running_helper_and_probes_off_thread() {
         assert_eq!(svc.cef_runtime(std::slice::from_ref(root)), Some(framework.clone()));
     }
     drop(svc);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Shutting down during the ready handoff kills and waits on the starting
 /// child and removes its temporary profile only once it has exited.
 #[test]
 fn shutdown_during_start_handoff_tracks_and_ends_the_child() {
-    let (dir, cef) = scratch("handoff");
+    let (_temp, dir, cef) = scratch("handoff");
     std::fs::write(cef.join("STUB-SLOW"), b"").expect("slow marker");
     let mut svc = service(&dir, None);
     let open = BrowserOpen { url: "about:blank".into(), cef_path: vec![cef], helper: Some(STUB.into()), profile: None, ..open() };
@@ -370,7 +363,6 @@ fn shutdown_during_start_handoff_tracks_and_ends_the_child() {
     svc.shutdown_handle().run();
     assert!(lock(&svc.owned).waiting.is_none());
     assert!(lock(&svc.owned).temporary.is_empty(), "temporary profile cleaned after confirmed exit");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Two-step shutdown during startup: explicit `shutdown()` retires
@@ -378,7 +370,7 @@ fn shutdown_during_start_handoff_tracks_and_ends_the_child() {
 /// observes child exit before cleaning temporary profiles.
 #[test]
 fn explicit_shutdown_during_startup_then_final_exit_cleans_after_exit() {
-    let (dir, cef) = scratch("explicit-startup");
+    let (_temp, dir, cef) = scratch("explicit-startup");
     std::fs::write(cef.join("STUB-SLOW"), b"").expect("slow marker");
     let mut svc = service(&dir, None);
     let open = BrowserOpen { url: "about:blank".into(), cef_path: vec![cef], helper: Some(STUB.into()), profile: None, ..open() };
@@ -398,14 +390,13 @@ fn explicit_shutdown_during_startup_then_final_exit_cleans_after_exit() {
     for temp in temp_dirs {
         assert!(!temp.exists(), "temporary profile {} removed after confirmed exit", temp.display());
     }
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Helper launch, live stderr output during its run, and terminating signal
 /// exit with paint totals are all recorded to the browser diagnostic log.
 #[test]
 fn helper_launch_live_stderr_and_signal_exit_are_logged() {
-    let (dir, cef) = scratch("diag-log");
+    let (_temp, dir, cef) = scratch("diag-log");
     let mut svc = service(&dir, None);
     let log_path = svc.place.log.path().to_path_buf();
     let status = started(&mut svc, &cef);
@@ -429,7 +420,6 @@ fn helper_launch_live_stderr_and_signal_exit_are_logged() {
         std::thread::sleep(Duration::from_millis(10));
     };
     drop(svc);
-    let _ = std::fs::remove_dir_all(dir);
     assert!(content.contains("[start] launch pid="), "{content}");
     assert!(content.contains("mode=headless"), "{content}");
     assert!(content.contains("[helper:"), "{content}");
@@ -467,7 +457,7 @@ fn events_until(service: &mut Service, found: impl Fn(&BrowserEvent) -> bool) ->
 /// its `window.close()` closes it alone.
 #[test]
 fn a_popup_is_a_page_of_the_session() {
-    let (dir, cef) = scratch("popup");
+    let (_temp, dir, cef) = scratch("popup");
     let mut svc = service(&dir, None);
     assert!(started(&mut svc, &cef).running);
     let popup = proto::POPUP_BASE + 1;
@@ -485,14 +475,13 @@ fn a_popup_is_a_page_of_the_session() {
     assert_eq!(closed.map(|event| event.fields.clone()), Some(vec![(":itself", romacs_vm::BrowserField::Flag(true))]), "{events:?}");
     assert!(svc.page_state(popup).is_err() && svc.page_state(1).is_ok(), "the opener stays");
     drop(svc);
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// Each helper's popups take ids no earlier helper's took: a dead
 /// popup's buffer, until it hears, never names a new one's page.
 #[test]
 fn a_restarted_helpers_popups_take_ids_of_their_own() {
-    let (dir, cef) = scratch("popup-ids");
+    let (_temp, dir, cef) = scratch("popup-ids");
     let mut svc = service(&dir, None);
     assert!(started(&mut svc, &cef).running);
     let first = answered(&mut svc, 1, "Stub.popup", "{}");
@@ -502,5 +491,4 @@ fn a_restarted_helpers_popups_take_ids_of_their_own() {
     assert_eq!(first, Ok(format!("{{\"page\":{}}}", proto::POPUP_BASE + 1)));
     assert_eq!(again, Ok(format!("{{\"page\":{}}}", 3 * proto::POPUP_BASE + 1)), "the third start's base, past the first's ids");
     drop(svc);
-    let _ = std::fs::remove_dir_all(dir);
 }

@@ -34,11 +34,10 @@ fn restored_case(name: &str, initial: &str, test: impl FnOnce(&mut Vm)) {
             Launch::Chain { reason } => panic!("fixture must restore its image: {reason}"),
         }
     } else {
-        let directory = scratch(name);
+        let (_temp, directory) = scratch(name);
         let output = child_of(name, "written-bit", &directory.join("worlds"))
             .output()
             .unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(

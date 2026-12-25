@@ -8,6 +8,9 @@
 //! once. Where the process's heap is no world arena (Linux under an
 //! address-space limit below 4 GiB), compiled Lisp is off from the start
 //! (src/batch.rs `worlds_unavailable`).
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
+use disk_tempdir::disk_tempdir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -30,11 +33,11 @@ const FORM: &str = "(progn (require 't-noworld-a)
                    (delete-dups (mapcar #'cdr (plist-get s :misses))))
              (current-buffer)))))";
 
-/// A fresh ROOT, by its true name, with the libraries in ROOT/lib and the
+/// A fresh ROOT, by its true name, and its guard, with the libraries in ROOT/lib and the
 /// directory ROOT/real, which ROOT/link names.
-fn fresh(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-compiled-no-world-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+fn fresh(name: &str) -> (tempfile::TempDir, PathBuf) {
+    let temp = disk_tempdir(&format!("compiled-no-world-{name}-"));
+    let root = temp.path().to_path_buf();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::create_dir_all(root.join("real")).unwrap();
     std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
@@ -43,7 +46,7 @@ fn fresh(name: &str) -> PathBuf {
         std::fs::write(root.join("lib").join(format!("{name}.el")), source).unwrap();
         std::fs::write(root.join("lib").join(format!("{name}.elc")), "").unwrap();
     }
-    root
+    (temp, root)
 }
 
 /// A batch session in ROOT/home with compiled Lisp on over STORE, its
@@ -83,7 +86,7 @@ fn compile_logs(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn a_store_through_a_symlink_starts_no_compile() {
     use std::os::unix::ffi::OsStrExt;
-    let root = fresh("symlink");
+    let (_temp, root) = fresh("symlink");
     // APFS rejects invalid UTF-8 before the compiler can check the symlink.
     let name = if cfg!(target_os = "macos") { b"store".as_slice() } else { b"store-\xff" };
     let store = root.join("link").join(std::ffi::OsStr::from_bytes(name));
@@ -104,7 +107,6 @@ fn a_store_through_a_symlink_starts_no_compile() {
         assert_eq!(written, "(6 0 nil nil nil)", "{stderr}");
         assert_eq!(notices, Vec::<&str>::new());
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// Without a world arena (the system allocator serves the heap) compiled
@@ -116,11 +118,10 @@ fn a_store_through_a_symlink_starts_no_compile() {
 #[cfg(target_os = "linux")]
 #[test]
 fn without_a_world_arena_compiled_lisp_is_off() {
-    let root = fresh("no-arena");
+    let (_temp, root) = fresh("no-arena");
     let limit = Some(3584 << 10);
     let (written, stderr) = session(&root, &root.join("real/store"), limit);
     assert_eq!(written, "(6 0 nil nil nil)", "{stderr}");
     assert_eq!(compile_logs(&root.join("real")), Vec::<PathBuf>::new(), "a compile process ran: {stderr}");
     assert!(!stderr.lines().any(|line| line.starts_with("romacs-compiled-lisp: ")), "{stderr}");
-    let _ = std::fs::remove_dir_all(&root);
 }

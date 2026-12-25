@@ -5,6 +5,11 @@
 //! IN_IGNORED that ends a deleted file's watch), `sleep-for' leaving them
 //! queued, and removal. The expected value is pinned GNU 32.0.50's answer
 //! to the same forms on the same steps.
+#[cfg(target_os = "linux")]
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+#[cfg(target_os = "linux")]
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 include!("support/eval.rs");
 #[cfg(target_os = "linux")]
@@ -60,15 +65,14 @@ const GNU: &str = r#"(((file-notify-error "Invalid descriptor ") (file-notify-er
 #[cfg(target_os = "linux")] // Linux's: macOS refuses file notification.
 #[test]
 fn inotify_watches_and_events_match_gnu() {
-    let dir = std::env::temp_dir().join(format!("romacs-inotify-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = fast_tempdir("inotify-");
+    let dir = temp.path();
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.eval_source(&format!("(progn {CASE})")).unwrap();
     // prin1, as GNU printed its answer.
     let got = vm.eval_source(&format!("(string-to-unibyte (prin1-to-string (case-run {:?})))", dir.display().to_string()))
         .and_then(|v| v.bytes().map(|b| String::from_utf8_lossy(b).into_owned())).unwrap_or_else(|e| format!("ERROR {e}"));
-    std::fs::remove_dir(&dir).unwrap();
     assert_eq!(got, GNU);
 }
 
@@ -119,14 +123,13 @@ fn insert_special_event_matches_gnu() {
 #[test]
 fn batch_read_ends_when_a_timer_removes_the_last_watch() {
     let mut vm = gnu_ert_vm::bootstrapped();
-    let dir = std::env::temp_dir().join(format!("romacs-inotify-timer-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = fast_tempdir("inotify-timer-");
+    let dir = temp.path();
     let got = eval_display(&mut vm, &format!(r"(let ((w (inotify-add-watch {:?} 'create #'ignore)))
           (run-with-timer 0.2 nil (lambda () (inotify-rm-watch w)))
           (catch 'guard
             (let ((guard (run-with-timer 3 nil (lambda () (throw 'guard 'hung)))))
               (prog1 (condition-case nil (read-event) (end-of-file 'end-of-input))
                 (cancel-timer guard)))))", dir.display().to_string())).unwrap_or_else(|e| format!("ERROR {e}"));
-    std::fs::remove_dir(&dir).unwrap();
     assert_eq!(got, "end-of-input");
 }
