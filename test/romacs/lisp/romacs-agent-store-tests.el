@@ -265,10 +265,25 @@ change of its files or its supervisor's loads it at the next look."
                 (leave 0 nil)
                 (write-region "{}\n" nil journal nil 'silent)
                 (should (equal (look) (list id)))
-                ;; Its supervisor gone, nothing written.
+                ;; Its supervisor gone, its exit written: read.  Nothing
+                ;; written, there is nothing to read: let go, not loaded.
                 (leave 120 idle)
+                (put "{\"state\":\"idle\",\"seq\":121}")
                 (delete-file socket)
                 (should (equal (look) (list id)))
+                ;; What its harness said after its turn is in its journal
+                ;; alone: nothing to load it for.
+                (leave 120 idle)
+                (write-region "{\"out\":{},\"seq\":121,\"t\":1.5}\n" nil journal nil 'silent)
+                (delete-file socket)
+                (should-not (look))
+                (should (zerop (hash-table-count romacs-agent--quiet)))
+                (dolist (text (list idle nil))
+                  (leave 120 text)
+                  (delete-file socket)
+                  (should-not (look))
+                  (should (zerop (hash-table-count romacs-agent--quiet)))
+                  (should-not romacs-agent--quiet-timer))
                 ;; Loaded meanwhile: let go, not loaded again.
                 (leave 120 idle)
                 (puthash id t romacs-agent--sessions)
