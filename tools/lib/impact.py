@@ -712,6 +712,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
             if package in by_hand and re.fullmatch(r'tests/(?:all\.rs|support/.+|.+/[^/]+\.rs)', rest):
                 every_target(package, f'{rest} changed')
                 other_crates(path, pdir)
+            elif (main := re.fullmatch(r'tests/([^/]+)/main\.rs', rest)) and main[1] in test_modules.FOLDED.get(package, ()):
+                files.setdefault(f'{package}::{main[1]}', f'{rest} changed')
             elif rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')

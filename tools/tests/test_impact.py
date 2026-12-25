@@ -532,7 +532,8 @@ class Select(unittest.TestCase):
     def test_a_file_that_counts_and_the_allocator_it_uses_run_in_counting(self):
         for name, quick, rest in (
                 ('counted.rs', 'binary_id(=romacs-vm::counting) & test(/^(counted)::/)', impact.test_file('romacs-vm::counted', self.root)),
-                ('support/counting_alloc.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)')):
+                ('support/counting_alloc.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)'),
+                ('counting/main.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)')):
             path = f'crates/romacs-vm/tests/{name}'
             self.assertEqual(impact.quick_runs([path], self.root, self.metadata), ([('romacs-vm', ['--test', 'counting'], quick)], []))
             for kwargs in ({}, {'direct': True}, {'landing': True}):
