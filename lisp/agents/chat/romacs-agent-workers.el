@@ -179,13 +179,17 @@ whose row runs it.  A task's event finds its row by it, not by a scan.")
     (remhash task (romacs-agent-ui--task-tools session))))
 
 (defun romacs-agent-ui--progress-row (row event)
-  "Keep EVENT's plain activity on ROW and draw any tool like a chat call."
+  "Keep EVENT's plain activity on ROW and draw any tool like a chat call.
+:heard is when the worker last told of itself, which a message sent to it
+\(:sent) does not."
   (let* ((name (plist-get event :name))
          (input (plist-get event :input))
          (text (and name (hash-table-p input)
                     (romacs-agent-log--call-row (romacs-agent-rows-name name) input))))
     (setq row (plist-put row :activity-row text))
     (setq row (plist-put row :activity (plist-get event :activity)))
+    (unless (plist-get event :sent)
+      (setq row (plist-put row :heard (or (plist-get event :time) (plist-get row :heard)))))
     (plist-put row :time (or (plist-get event :time) (plist-get row :time)))))
 
 (defun romacs-agent-ui--task-row (row event)
@@ -200,7 +204,7 @@ harness's own report of it."
        (when (plist-get event :subagent)
          (setq row (plist-put (plist-put row :subagent t) :hidden nil)))
        (unless (equal (plist-get row :state) "running")
-         (setq row (plist-put row :activity-row nil))
+         (setq row (plist-put (plist-put row :activity-row nil) :heard nil))
          (setq row (plist-put (plist-put (plist-put (plist-put row :activity nil) :started (plist-get event :time))
                                          :since (plist-get event :seq))
                               :inferred nil)))

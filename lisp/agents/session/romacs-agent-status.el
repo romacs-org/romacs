@@ -237,11 +237,12 @@ failure is settled with it."
 ;; Work goes on until its end is told.  That nothing was heard of it says
 ;; nothing about its health: only that there is nothing to see move.
 (defconst romacs-agent-ui--silent-after 30
-  "Seconds after which work nothing was heard of is shown standing still.")
+  "Seconds after which work that told of itself and fell silent is shown quiet.")
 
 (defun romacs-agent-ui-silent-p (time)
-  "Whether work last heard of at TIME, if ever, is silent now."
-  (or (not (numberp time)) (>= (- (float-time) time) romacs-agent-ui--silent-after)))
+  "Whether work that last told of itself at TIME is silent now.
+With no such time it never did, and most never do: it works until its end."
+  (and (numberp time) (>= (- (float-time) time) romacs-agent-ui--silent-after)))
 
 (defun romacs-agent-ui--status-key (word)
   "A task's status WORD, as `romacs-agent-tools--status' or a harness

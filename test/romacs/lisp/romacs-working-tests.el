@@ -98,18 +98,18 @@ then no timer runs.  A mark written over meanwhile is left as it is."
       (let ((undo buffer-undo-list) (marks '((1 . 4) (7 . 2) (11 . 4))))
         (cl-flet ((wound () (mapcar (lambda (mark)
                                       (should (>= (next-single-property-change (car mark) 'romacs-film) (+ (car mark) (cdr mark))))
-                                      (get (get-text-property (car mark) 'romacs-film) 'romacs-working-wound))
+                                      (get (get-text-property (car mark) 'romacs-film) 'romacs-working-stage))
                                     marks)))
-          (should (equal (wound) '(3 0 0)))
+          (should (equal (wound) '(5 0 0)))
           (pcase-dolist (`(,start . ,cols) marks) (romacs-working-turn start cols))
-          (should (equal (wound) '(0 3 3)))
+          (should (equal (wound) '(0 5 5)))
           (romacs-working--turn-all)
-          (should (equal (wound) '(1 2 2)))
+          (should (equal (wound) '(1 4 4)))
           ;; The line above it is written anew, as a list does.
           (with-silent-modifications
             (let ((text (delete-and-extract-region 1 7))) (goto-char 1) (insert text)))
           (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 11 15 'romacs-film 'other)))
-          (romacs-working--turn-all)
+          (dotimes (_ 3) (romacs-working--turn-all))
           (should (timerp romacs-working--turner))
           (romacs-working--turn-all)
           (should (equal (wound) '(1 0 nil)))
@@ -124,7 +124,7 @@ narrowing left; one that signals an error is given up, and the timer ends."
             (film (symbol-function 'romacs-working--film)))
     (let ((buffers (mapcar #'generate-new-buffer '(" before" " after" " bad" " whole"))))
       (unwind-protect
-          (cl-flet ((wound () (mapcar (lambda (buffer) (with-current-buffer buffer (save-restriction (widen) (get (get-text-property 3 'romacs-film) 'romacs-working-wound))))
+          (cl-flet ((wound () (mapcar (lambda (buffer) (with-current-buffer buffer (save-restriction (widen) (get (get-text-property 3 'romacs-film) 'romacs-working-stage))))
                                       buffers)))
             (dolist (buffer buffers)
               (with-current-buffer buffer
@@ -133,9 +133,9 @@ narrowing left; one that signals an error is given up, and the timer ends."
             (with-current-buffer " before" (narrow-to-region 1 2))
             (with-current-buffer " after" (narrow-to-region 7 8))
             (cl-letf (((symbol-function 'romacs-working--film)
-                       (lambda (cols wound) (if (= cols 4) (error "Bad film") (funcall film cols wound)))))
-              (dotimes (_ 3) (romacs-working--turn-all)))
-            (should (equal (wound) '(0 0 3 0)))
+                       (lambda (cols stage) (if (= cols 4) (error "Bad film") (funcall film cols stage)))))
+              (dotimes (_ 5) (romacs-working--turn-all)))
+            (should (equal (wound) '(0 0 5 0)))
             (should-not (or romacs-working--turner romacs-working--turning))
             (should (equal (with-current-buffer " before" (list (point-min) (point-max))) '(1 2)))
             (should (equal (with-current-buffer " after" (list (point-min) (point-max))) '(7 8))))
@@ -145,7 +145,7 @@ narrowing left; one that signals an error is given up, and the timer ends."
 (ert-deftest romacs-working-draws-no-film-until-a-mark-asks ()
   "Loading it, as mail does, draws none; a mark draws its own, once."
   (dolist (cols '(2 4))
-    (dotimes (wound (length romacs-working--wound)) (put (romacs-working--film cols wound) 'romacs-film nil)))
+    (dotimes (stage (length romacs-working--stages)) (put (romacs-working--film cols stage) 'romacs-film nil)))
   (let ((drawn nil) (define (symbol-function 'define-film)))
     (cl-letf (((symbol-function 'define-film) (lambda (name &rest props) (push name drawn) (apply define name props))))
       (load "romacs-working" nil t)
@@ -155,20 +155,31 @@ narrowing left; one that signals an error is given up, and the timer ends."
         (should (equal drawn (list film)))
         (should (get film 'romacs-film))))))
 
-(ert-deftest romacs-working-thread-goes-round ()
-  "What is drawn from the other end for half the loop is the thread itself."
+(ert-deftest romacs-working-threads-go-round-in-step ()
+  "At any stage a loop ends where it began, after as long as the thread takes
+for it at every other: no mark jumps, and one that changes is the same thread."
   (dolist (cols '(2 4))
-    (let ((frames (romacs-working--frames cols 1.0)))
-      (should (= (length frames) 20))
-      (dolist (step '(11 15 19))
-        (should (equal (cdr (nth step frames)) (romacs-working--picture cols step 1.0)))))))
+    (seq-doseq (stage romacs-working--stages)
+      (let* ((frames (romacs-working--frames cols stage)) (long (/ (round (apply #'+ (mapcar #'car frames)) 1000) 1.0))
+             (at (/ (* float-pi long) 2)))
+        (cl-flet ((points (picture) (sort (mapcar (lambda (point) (mapcar (lambda (n) (round (* n 1000))) (butlast point)))
+                                                  (apply #'append (mapcar #'cdr picture)))
+                                          #'value<)))
+          (should (memql long '(2.0 4.0)))
+          (dolist (share '(0 2 5))
+            (let ((later (+ at (/ (* at share) 10))))
+              (should (equal (points (cdr (nth (/ (* share (length frames)) 10) frames)))
+                             (points (romacs-working--picture cols stage (- later) later)))))))))))
 
-(ert-deftest romacs-working-rests-in-nearly-all-its-ink ()
-  "Quiet text is just far enough from some themes' cards, and less is not."
+(ert-deftest romacs-working-quiet-moves-slowly-in-all-its-ink ()
+  "A quiet thread's work runs, so it moves, and no more than a few times a
+second.  Quiet text is just far enough from some themes' cards, and less is not."
   (dolist (cols '(2 4))
-    (let ((rows (romacs-working--picture cols 0 0.0)))
-      (cl-loop for at from 3 below (- (* 8 cols) 3)
-               do (should (>= (apply #'max (mapcar (lambda (row) (string-to-number (string (aref row at)) 16)) rows)) 13))))))
+    (let* ((frames (get (romacs-working--film cols 0) 'romacs-film)) (drawn (romacs-working--frames cols (aref romacs-working--stages 0))))
+      (should (> (length (delete-dups (mapcar #'cdr (nthcdr 4 frames)))) 10))
+      (dolist (frame drawn)
+        (should (>= (car frame) 150))
+        (should (seq-every-p (lambda (point) (= (nth 3 point) 1.0)) (cdadr frame)))))))
 
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
   (dolist (work '(idle running waiting failed))
