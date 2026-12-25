@@ -18,7 +18,6 @@
 (declare-function project-current "project" (&optional maybe-prompt directory))
 (declare-function project-files "project" (project &optional dirs))
 (defvar project-files-relative-names)
-(defvar isolate-boot)
 
 (defun romacs-agent-complete-paths--index (dir &optional prefix)
   "Collect paths under DIR in a worker, using PREFIX outside projects."
@@ -46,9 +45,8 @@
   "Index DIR for PREFIX and call FINISH with the result and any failure."
   (condition-case err
       (isolate-on-done
-       (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-         (isolate-spawn 'romacs-agent-complete-paths--index dir prefix
-                        :require '(project romacs-agent-complete-paths)))
+       (isolate-spawn 'romacs-agent-complete-paths--index dir prefix
+                      :require '(project romacs-agent-complete-paths))
        (lambda (done)
          (condition-case failure
              (funcall finish (condition-case nil (isolate-await done) (quit nil)) nil)
