@@ -248,6 +248,14 @@ that is short, or nil."
                 ((integerp seq)))
       seq)))
 
+(defun romacs-agent-events-journal-whole-p (session)
+  "Whether SESSION's `journal.jsonl' holds its records from the first.
+One a notes host left beside a ring host's logs is empty, or starts past
+it."
+  (when-let* ((dir (romacs-agent-dir session)))
+    (eql 1 (ignore-error file-missing
+             (romacs-agent-events--first-seq (expand-file-name "journal.jsonl" dir))))))
+
 (defun romacs-agent-events-journal-records (items)
   "`journal.jsonl' Rust page ITEMS (`romacs--harness-log-fill') as records
 to replay: a line's JSON hash table, a record too long to read its

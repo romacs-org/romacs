@@ -84,6 +84,7 @@
 (declare-function org-inlinetask-outline-regexp "org-inlinetask" ())
 (declare-function outline-next-heading "outline" ())
 (require 'org-romacs-engine nil t)
+(require 'org-romacs-engine-map nil t)
 
 (defvar org-complex-heading-regexp)
 (defvar org-done-keywords)

@@ -8,8 +8,7 @@ use crate::db::search::{clear_search_results, execute_count};
 use crate::db::tags::{folders, tag_counts};
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
 use crate::model::{
-    AccountStatus, IndexStatus, IndexingProgress, MAX_LINE_BYTES, MailConfig, MailError,
-    SearchReply, StatusPayload,
+    AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload,
 };
 use crate::net::{AccountConfig, send_message};
 use crate::now_unix;
@@ -31,7 +30,7 @@ use std::io::{BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -116,9 +115,8 @@ struct SharedState {
     writer_tx: Sender<WriteCmd>,
     clients: Mutex<Vec<Sender<String>>>,
     config: Mutex<MailConfig>,
-    indexing: Mutex<Option<IndexingProgress>>,
-    msg_count: AtomicI64,
-    thread_count: AtomicI64,
+    /// Told only once `fast_index` has it: see `publish_index`.
+    index_status: Mutex<IndexStatus>,
     last_status_emit: Mutex<Option<Instant>>,
     fast_index: RwLock<FastIndex>,
     /// No new clients.
@@ -163,7 +161,7 @@ impl SharedState {
         paths: ServerPaths,
         writer_tx: Sender<WriteCmd>,
         config: MailConfig,
-        counts: (i64, i64),
+        (messages, threads): (i64, i64),
         fast_index: FastIndex,
     ) -> Arc<Self> {
         Arc::new_cyclic(|host: &Weak<Self>| Self {
@@ -172,9 +170,7 @@ impl SharedState {
             writer_tx,
             clients: Mutex::new(Vec::new()),
             config: Mutex::new(config),
-            indexing: Mutex::new(None),
-            msg_count: AtomicI64::new(counts.0),
-            thread_count: AtomicI64::new(counts.1),
+            index_status: Mutex::new(IndexStatus { messages, threads, indexing: None }),
             last_status_emit: Mutex::new(None),
             fast_index: RwLock::new(fast_index),
             closing: AtomicBool::new(false),
@@ -203,38 +199,6 @@ impl SharedState {
             .map_err(|_| MailError::Internal("config lock poisoned".into()))
     }
 
-    fn refresh_counts(&self, conn: &Connection) -> i64 {
-        let (messages, threads) = rescan::read_counts(conn);
-        self.msg_count.store(messages, Ordering::Relaxed);
-        self.thread_count.store(threads, Ordering::Relaxed);
-        messages
-    }
-
-    /// Take the committed changes of `threads` into the index in memory.
-    /// Each thread costs four lookups, so with many of them reading every
-    /// table once is cheaper, and holds up no reader.  What is committed is
-    /// so whatever goes wrong here: an index half refreshed is read anew.
-    fn refresh_index(&self, conn: &Connection, threads: &[i64]) {
-        let all = usize::try_from(self.thread_count.load(Ordering::Relaxed)).unwrap_or(0);
-        if threads.len() > all / 4 {
-            self.reload_index(conn);
-        } else if !threads.is_empty()
-            && let Ok(mut index) = self.fast_index.write()
-            && index.refresh_threads(conn, threads).is_err()
-            && let Ok(read) = FastIndex::load(conn)
-        {
-            *index = read;
-        }
-    }
-
-    fn reload_index(&self, conn: &Connection) {
-        if let Ok(read) = FastIndex::load(conn)
-            && let Ok(mut index) = self.fast_index.write()
-        {
-            *index = read;
-        }
-    }
-
     /// Queue at most one incremental local Maildir rescan pass on the writer thread.
     fn queue_index(&self) {
         if !self.index_queued.swap(true, Ordering::SeqCst) {
@@ -260,15 +224,7 @@ impl SharedState {
                     .collect()
             })
             .unwrap_or_default();
-        let indexing = self.indexing.lock().ok().and_then(|g| g.clone());
-        StatusPayload {
-            accounts,
-            index: IndexStatus {
-                messages: self.msg_count.load(Ordering::Relaxed),
-                threads: self.thread_count.load(Ordering::Relaxed),
-                indexing,
-            },
-        }
+        StatusPayload { accounts, index: self.index_status().clone() }
     }
 
     fn broadcast(&self, line: &str) {

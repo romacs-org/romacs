@@ -266,6 +266,42 @@ level, that colour's alone."
       (romacs-list-tests-mode)
       (should-not hl-line-mode))))
 
+(ert-deftest romacs-list-selects-the-row-at-point ()
+  "The highlight is on the row by the end of its command, with a box named
+after the row, a selection: in each window that shows it, off a row none."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-list-tests-mode)
+      (romacs-list-render (current-buffer) '((:kind item :id one) (:kind item :id two)) 24)
+      (let ((shown (lambda ()
+                     (romacs-list-highlight)
+                     (list (overlay-get hl-line-overlay 'face)
+                           (plist-get (cdr (overlay-get hl-line-overlay 'romacs-block)) :id)
+                           (plist-get (cdr (overlay-get hl-line-overlay 'romacs-block)) :motion)))))
+        (romacs-list-goto 'one)
+        (should (equal (funcall shown) '(romacs-list-row one selection)))
+        (romacs-list-next 1)
+        (should (equal (funcall shown) '(romacs-list-row two selection)))
+        (let ((mark (make-overlay (pos-bol) (pos-eol))))
+          (overlay-put mark 'romacs-list-marked t)
+          (should (equal (funcall shown) '(romacs-list-row-marked-active two selection))))
+        (goto-char (point-max))
+        (should (equal (funcall shown) '(romacs-list-row nil nil)))
+        (romacs-list-goto 'two))
+      (let ((list (selected-window)))
+        (select-window (split-window))
+        (switch-to-buffer "*scratch*")
+        (with-current-buffer (window-buffer list)
+          (romacs-list-highlight)
+          ;; A drawer's list takes its first key out of the selected window.
+          (should (equal (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)
+                         '(romacs-block :id two :face romacs-list-row-inactive :radius 0 :motion selection)))
+          (romacs-list-inset 6)
+          (romacs-list-highlight)
+          (should (equal (plist-get (cdr (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)) :radius) 4)))))))
+
 (ert-deftest romacs-list-highlight-runs-its-hook-in-the-list ()
   "A list that marks its row itself is told after each draw."
   (with-temp-buffer
@@ -289,6 +325,57 @@ level, that colour's alone."
           (should (eq (default-value 'hl-line-face) 'hl-line)))
       (set-default 'hl-line-face saved))))
 
+(defun romacs-list-tests--boxes ()
+  "The rows at point shown in this buffer: ((WINDOW TEXT FACE) ...), in order."
+  (cl-loop for overlay in (sort (overlays-in (point-min) (1+ (point-max))) :key #'overlay-start)
+           for block = (cdr (overlay-get overlay 'romacs-block))
+           when (eq (plist-get block :motion) 'selection)
+           collect (list (overlay-get overlay 'window)
+                         (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
+                         (plist-get block :face))))
+
+(ert-deftest romacs-list-select-setup-shows-a-row-of-any-view ()
+  "In a plain buffer: on the row at point of each window showing it, off it
+nothing, after a command, another window's selection, a scroll or a draw."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "words\n" (propertize "one\n" 'row 1) (propertize "two\n" 'row 2) "more\n")
+      (let ((one (selected-window)) (two (split-window)))
+        (romacs-list-select-setup
+         (lambda (focused)
+           (when-let* ((row (get-text-property (point) 'row)))
+             (list (pos-bol) (1+ (pos-eol)) (list 'romacs-block :id row :face (if focused 'highlight 'shadow))))))
+        (set-window-point two (point-min))
+        (goto-char 1)
+        (run-hooks 'post-command-hook)
+        (should-not (romacs-list-tests--boxes))
+        (goto-char 8)
+        (run-hooks 'post-command-hook)
+        (should (equal (romacs-list-tests--boxes) `((,one "one\n" highlight))))
+        ;; Another window's point moves with no command there.
+        (set-window-point two 12)
+        (run-window-scroll-functions two)
+        (should (equal (romacs-list-tests--boxes) `((,one "one\n" highlight) (,two "two\n" shadow))))
+        (select-window two)
+        (run-hook-with-args 'window-selection-change-functions two)
+        (should (equal (romacs-list-tests--boxes) `((,one "one\n" shadow) (,two "two\n" highlight))))
+        ;; Point leaves the rows: that window's goes, the other's stays.
+        (goto-char (point-max))
+        (run-hooks 'post-command-hook)
+        (should (equal (romacs-list-tests--boxes) `((,one "one\n" shadow))))
+        ;; Drawn anew from a timer, the selected window elsewhere.
+        (switch-to-buffer "*scratch*")
+        (with-current-buffer (window-buffer one)
+          (erase-buffer)
+          (insert "words\n" (propertize "three\n" 'row 3))
+          (set-window-point one 8)
+          (romacs-list-highlight)
+          (should (equal (romacs-list-tests--boxes) `((,one "three\n" shadow))))
+          (fundamental-mode)
+          (should-not (romacs-list-tests--boxes)))))))
+
 (ert-deftest romacs-list-multiline-rows-move-select-and-preserve-col-zero ()
   (with-temp-buffer
     (romacs-list-mode)
@@ -306,7 +393,7 @@ level, that colour's alone."
           (romacs-list-next 1)
           (should (eq (plist-get (romacs-list-row) :id) 'second))
           (romacs-list-highlight)
-          (should (equal (overlay-get romacs-list--selection-ov 'romacs-block) '(romacs-block :id second)))
+          (should (equal (overlay-get romacs-list--selection-ov 'romacs-block) '(romacs-block :id second :motion selection)))
           (should (string-search "sub-second"
                                  (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                                  (overlay-end romacs-list--selection-ov))))
@@ -317,19 +404,18 @@ level, that colour's alone."
           (save-window-excursion
             (delete-other-windows)
             (switch-to-buffer (current-buffer))
-            (let* ((list (current-buffer)) (window (selected-window)) (overlays nil)
+            (let* ((list (current-buffer)) (window (selected-window))
                    (look (lambda (rows)
                            (with-current-buffer list
                              (romacs-list-render list rows 24)
                              (romacs-list--unfocus (romacs-list--other-windows))
-                             (let ((overlay (cdr (assq window romacs-list--inactive-ovs))))
-                               (cl-pushnew overlay overlays)
-                               (list (overlay-get overlay 'romacs-block) (overlay-get overlay 'face)))))))
+                             (cl-loop for overlay in (overlays-in (point-min) (point-max))
+                                      when (eq (overlay-get overlay 'window) window)
+                                      collect (list (overlay-get overlay 'romacs-block) (overlay-get overlay 'face)))))))
               (select-window (split-window))
               (switch-to-buffer "*scratch*")
               (should (equal (mapcar look '(((:kind item :id one)) nil ((:kind item :id two))))
-                             '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil))))
-              (should (= (length overlays) 1))
+                             '((((romacs-block :id one :motion selection) nil)) nil (((romacs-block :id two :motion selection) nil)))))
               ;; A command run in the window alone, as a drawer's is, moves the
               ;; one box there: the unfocused one does not stay behind.
               (with-current-buffer list (romacs-list-render list '((:kind item :id one) (:kind item :id two)) 24))
@@ -340,7 +426,7 @@ level, that colour's alone."
                 (should (equal (cl-loop for overlay in (overlays-in (point-min) (point-max))
                                         when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
                                         collect it)
-                               '((romacs-block :id two))))))))
+                               '((romacs-block :id two :motion selection))))))))
       (romacs-working-stop (romacs-list--banner-id)))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()

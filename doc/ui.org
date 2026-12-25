@@ -203,7 +203,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =panel=   | Modal key menu (=keymap-popup=, =which-key= pages)   | Centred above the minibuffer  | 8 / 10 px    | No (caller's active keymap)          |
 | =palette= | Centred prompt or picker (=romacs-complete=, ask)  | Centred or explicit pixel top | 8 / 10 px    | No (minibuffer or =take-keys=)         |
 | =cursor=  | Short inline chip after point (=romacs-eval-chip=) | =(at WINDOW POS)=               | 6 / 4 px     | No                                   |
-| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 6 / 4 px     | No                                   |
+| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 8 / 10 px    | No                                   |
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
 | =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
@@ -602,7 +602,7 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-fit-chips=       | Chips fitted to a width, the overflow as =+N=                        |
 | =romacs-ui-hue-face=        | A stable hue of the 8-hue Oklch wheel for a key (authors, tags)      |
 | =romacs-ui-kv-block=        | Aligned key-value header lines (VC's header block)                   |
-| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
+| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count tag, meta, trailing hairline        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
 ** Reading width (=romacs-measure=)
@@ -651,8 +651,9 @@ the words alone.
   =:footer= a muted last line.  =:outline= draws the edge alone.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
-- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
-  mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-tag= is a small one within a line of buffer text, as a section
+  heading's count.  Header and mode lines draw no boxes: a badge there is a
+  pill or a chip.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.
@@ -690,11 +691,45 @@ these, the outermost first and at most four, for a box inside a box.
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
 | =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
 switch recolours the boxes.  A malformed value draws nothing.
+
+*** The afterglow of a selection
+
+A box with =:motion selection= is a window's one selected thing.  On an
+overlay it does not hide the row's own card: it lies over that card's
+fill, under its edge, its rail and the chips in it.  Text in its =:face='s
+background, as =hl-line= gives it, shows the box and the tags on it.  Text on
+it is drawn lighter or darker than its face, in its own hue, by what keeps the
+contrast it has on a row that is not selected, or as near that as the hue goes.
+
+When the box goes to another row it is there, whole, in the key's own
+frame.  The box it was stays on the row it left and fades in 90 ms, from
+about a quarter of its fill and a sixth of the way to its outline as the eye
+sees that: nothing moves, and a held key never shows a row late.  Each window
+has one such glow at most, of the last row that was drawn as selected.  There
+is none while a list scrolls by under a box that stays in its place, where the
+row's text is gone or reads otherwise, in a buffer the window did not show, or
+with =romacs-animation= off.  One that glows as the theme changes fades out in
+its old colour.  A list may mark its selected row with signs, not letters or
+digits, in the first eight columns.  On a card with a fill of its own, which
+says its state, the outline alone glows.
+
+=romacs-list= gives every list's row at point such a box, and a picker's
+layer the row its =romacs-layer-selection= parameter names.  A list's box is
+square, for text right at the window's side, and round as a picker's once
+=romacs-list-inset= has its text stand in from there.  Any other view of
+rows calls =romacs-list-select-setup= once in its buffer, with a function that
+gives the bounds and the box of the row at point, or nil where there is none.
+The box then follows point in each window showing the view, and costs next to
+nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
+the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
+each.  =:motion-selection= in the theme's style is =glow=, the default, or nil,
+and =romacs-style-overrides= wins over it.
 
 ** Faces
 
@@ -746,6 +781,11 @@ red.
   =romacs-ui-surface-selected-TONE= for =romacs-ui-selected-tones=
   (=romacs-ui-selected-face= picks by tone): a plain box lifted, a tone's
   card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
+  The plain one, and a list's row at point (=romacs-ui-row-active=), step off
+  the background only as far as the text on them keeps 7:1, or 80% of what it
+  has on a low-contrast theme's background.  A plain box is still seen on
+  what it lies on, a drawer's lighter surface too: 1.08:1 at least.  Marked
+  rows stay calmer than the row at point, and muted text is floored on both.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 
