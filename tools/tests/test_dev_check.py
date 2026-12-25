@@ -660,13 +660,13 @@ class Quick(unittest.TestCase):
         for call in self.python_stage.call_args_list:
             self.assertTrue(all((ROOT / file).is_file() for file in call.args[1]))
 
-    def test_only_bootstrap_lisp_reaches_the_rust_stage(self):
+    def test_only_bootstrap_and_startup_lisp_reaches_the_rust_stage(self):
         with patch.object(check, 'lint', return_value=('ok', '', [])), \
              patch.object(check, 'quick_ert', return_value=('ok', '', [])), \
              patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
             self.assertEqual(self.quick('lisp/editing/simple.el'), 0)
             tests.assert_not_called()
-            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el'):
+            for path in ('lisp/elisp/subr.el', 'lisp/files/files.el', 'lisp/elisp/cl-lib.el', 'lisp/session/startup.el'):
                 self.assertEqual(self.quick(path, 'lisp/editing/simple.el'), 0)
                 tests.assert_called_with(ROOT, {path}, 1, focused=True)
 

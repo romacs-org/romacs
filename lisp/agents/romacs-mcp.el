@@ -11,10 +11,13 @@
 ;;; Code:
 
 (require 'cl-lib)
-(require 'server)
 (require 'romacs-agent-rpc)
 (require 'romacs-mcp-peer)
 (require 'romacs-mcp-protocol)
+
+;; Starting a listener is what needs GNU's server; loading this file only
+;; defines, so the startup image can hold it.
+(autoload 'server-ensure-safe-dir "server")
 
 (defconst romacs-mcp--frame-limit 131072)
 (defconst romacs-mcp--id-limit 1024
