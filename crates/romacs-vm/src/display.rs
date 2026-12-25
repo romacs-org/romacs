@@ -31,6 +31,7 @@ mod publish;
 mod read_copy;
 mod redisplay;
 mod shown_text;
+mod spacing;
 
 pub use display_trigger::{DisplayAcceptance, Staleness};
 pub(crate) use faces::{FaceTable, OverlayCursor, TableRef, WindowFaces};
@@ -253,11 +254,11 @@ impl DisplayState {
     /// A layout record of no window: what an image must refuse.
     #[cfg(test)]
     pub(crate) fn record_laid_for_test(&mut self) {
-        let key = ShownKey { collections: 0, overlays: 0, hosted: false, buffer: Value::NIL, shows: 0, selected_id: 0, selected: Value::NIL,
+        let key = ShownKey { collections: 0, overlays: 0, hosted: false, buffer: Value::NIL, spacing: romacs_layout_input::Spacing::default(), shows: 0, selected_id: 0, selected: Value::NIL,
             modiff: 0, accessible: (0, 0), start: 0, mark: Value::NIL, native_region: false, terminal: None, geometry: (0, 0, 0, 0, 0), min_hscroll: 0,
             suspended: false, chrome: ([0; 2], [0; 2], false, false), root: (0, 0), metrics: (0, 0), faces: 0, table: 0,
             variables: [Value::NIL; DISPLAY_VARIABLES.len()], tables: TableEdits::default(), header: Value::NIL };
-        self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0 }));
+        self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0, filled: shown_text::Filled::default() }));
     }
     /// SOURCE with each face showing background CHANGE.0 in CHANGE.1: the
     /// one made before while SOURCE is the same publication, so a frame

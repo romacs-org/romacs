@@ -240,9 +240,18 @@ of all, equal those made anew; each is kept again for the next change."
   (romacs-agent-summary-cache-tests--with
     (romacs-agent--raise worker '(:type input :seq 3 :request "w3" :text "Work"))
     (romacs-agent-summary-cache-tests--same)
-    (should (romacs-agent-summary-children-rows (romacs-agent-summary (romacs-agent-id lead))))
-    (romacs-agent--raise worker '(:type done :seq 4))
-    (romacs-agent-summary-cache-tests--same)
+    (let* ((held (romacs-agent-summary (romacs-agent-id lead))) (rows (romacs-agent-summary-children-rows held)))
+      (should rows)
+      ;; Its own stream leaves the workers, and none is read again.
+      (romacs-agent--raise lead (list :type 'delta :text "Hel" :message "m1" :seq 12 :time 100.0))
+      (should-not (eq held (romacs-agent-summary (romacs-agent-id lead))))
+      (should (eq rows (romacs-agent-summary-children-rows (romacs-agent-summary (romacs-agent-id lead)))))
+      (romacs-agent--raise worker '(:type done :seq 4))
+      (romacs-agent-summary-cache-tests--same)
+      ;; One a view still holds never says the old rows.
+      (should-not (equal rows (romacs-agent-summary-children-rows held)))
+      (should (equal (romacs-agent-summary-children-rows held)
+                     (romacs-agent-summary-children-rows (romacs-agent-summary (romacs-agent-id lead))))))
     ;; No view of it following: its watch alone.
     (let ((romacs-agent-event-functions nil))
       (romacs-agent-watch--set other '((:unit "fixture.service")))
@@ -347,7 +356,7 @@ summary, say what one made anew does."
   '((romacs-agent-tools--resumes . romacs-agent-tools--put-resume)
     (romacs-agent-watch--watches . romacs-agent-watch--put)
     (romacs-agent-ui--unloaded-waiting . romacs-agent-ui--put-unloaded-waiting)
-    (romacs-agent-children-rows . romacs-agent-ui--make-rows)
+    (romacs-agent-crew . romacs-agent-ui--make-rows)
     (romacs-agent-children-summary . romacs-agent-ui--make-rows)
     (romacs-agent-kept . romacs-agent--kept))
   "Each fact a summary reads from beside its session's record or event
@@ -423,6 +432,7 @@ anywhere within it."
           (setq calls 0)
           (romacs-agent--summary-stale id)
           (should (eq 'settled (romacs-agent-summary-state-key (romacs-agent-summary id))))
+          (should (romacs-agent-summary-children-rows (romacs-agent-summary id)))
           (should (> calls 0)))
         (add-hook 'romacs-agent-event-functions #'romacs-agent-ui--reparented)
         (romacs-agent-adopt-session (romacs-agent-id worker) (romacs-agent-id other) nil t)

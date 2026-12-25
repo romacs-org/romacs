@@ -13,7 +13,14 @@
   (require 'romacs-agent-ui))
 
 (defun romacs-agent-state-tests--session (&rest fields)
-  (apply #'romacs-agent--make (append fields (list :id "s" :harness 'claude :provider "claude"))))
+  "A session with FIELDS, and :workers, the state key of each."
+  (let ((session (apply #'romacs-agent--make (append (romacs-agent--without fields '(:workers))
+                                                     (list :id "s" :harness 'claude :provider "claude")))))
+    (when-let* ((keys (plist-get fields :workers)))
+      (setf (romacs-agent-crew session)
+            (romacs-agent-crew-fill (romacs-agent-crew--make)
+                                    (seq-map-indexed (lambda (key i) (list :key key :tool (number-to-string i))) keys))))
+    session))
 
 (ert-deftest romacs-agent-state-withdrawal-forgets-the-parent-notice-through-its-owner ()
   (let* ((session (romacs-agent-state-tests--session))
@@ -68,10 +75,10 @@
     ((:state history) history)
     ;; Plan mode is the harness's own: no state of Romacs's.
     ((:state idle :options (:plan t) :input-seq 4 :done-seq 5 :seen-seq 5) idle)
-    ((:state idle :children-rows ((:key working))) waiting)
-    ((:state idle :children-rows ((:key question))) waiting)
-    ((:state idle :children-rows ((:key idle) (:key failed))) idle)
-    ((:state idle :failed t :done-seq 3 :children-rows ((:key working))) failed))
+    ((:state idle :workers (working)) waiting)
+    ((:state idle :workers (question)) waiting)
+    ((:state idle :workers (idle failed)) idle)
+    ((:state idle :failed t :done-seq 3 :workers (working)) failed))
   "Each session's FIELDS and the state key it is in.")
 
 (ert-deftest romacs-agent-state-table ()

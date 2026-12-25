@@ -695,10 +695,10 @@ as a board of every session recorded would."
           (should (plist-get (romacs-agent-summary-window 4) :unread)))
         (should-error (romacs-agent-summary-window 4) :type 'romacs-agent-store-unread)
         ;; Its rows as they were, and made again by the next batch.
-        (let ((parent (romacs-agent--make :id "p" :children-rows '((:key idle))))
+        (let ((parent (romacs-agent--make :id "p" :crew (romacs-agent-crew-fill (romacs-agent-crew--make) '((:tool "job" :key idle)))))
               (romacs-agent-ui--children-changed (make-hash-table :test #'eq)) (romacs-agent-ui--children-timer t))
           (romacs-agent-ui--summarize-children parent)
-          (should (equal (romacs-agent-children-rows parent) '((:key idle))))
+          (should (equal (romacs-agent-children-rows parent) '((:tool "job" :key idle))))
           (should (gethash parent romacs-agent-ui--children-changed)))))))
 
 (defun romacs-agent-index-tests--write-parity-script (path)

@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'text-property-search)
+(require 'romacs-agent-menu)
 
 ;; Import the chat fixture without selecting the other file's tests.
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
@@ -14,15 +15,19 @@
 
 (defun romacs-agent-log-activity-tests--check (session)
   "Compare the visible block and both menu snapshots to a cold read of SESSION."
-  (let* ((fresh (romacs-agent-ui--ranked-rows (romacs-agent-ui--rank-workers session)))
+  (let* ((crew (romacs-agent-crew-fill (romacs-agent-crew--make) (romacs-agent-ui--worker-rows session)))
+         (fresh (romacs-agent-children-rows (romacs-agent--make :crew crew)))
          (rows (romacs-agent-children-rows session))
          (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width (romacs-agent-round-at session)))
          (bounds (romacs-agent-log-activity-bounds)))
     (should (equal rows fresh))
-    (should (equal (romacs-agent-summary--workers rows nil)
-                   (romacs-agent-summary--workers fresh nil)))
+    (should (equal (romacs-agent-summary-children-rows (romacs-agent-summary-held session))
+                   (romacs-agent-summary--plain (mapcar (lambda (row) (romacs-agent-summary--worker row nil)) fresh))))
+    (dolist (kind '(approval question failed threads subagents live))
+      (should (equal (list kind (romacs-agent-crew-count (romacs-agent-crew session) kind))
+                     (list kind (romacs-agent-crew-count crew kind)))))
     (should (equal-including-properties (romacs-agent-children-summary session)
-                                        (romacs-agent-ui--workers-summary fresh)))
+                                        (romacs-agent-ui--workers-summary crew)))
     (if (string-empty-p full)
         (should-not bounds)
       (should (= (car bounds) (1+ romacs-agent-log--end)))
@@ -139,6 +144,52 @@
           (romacs-agent-ui--parent-changed child)
           (flush))))))
 
+(ert-deftest romacs-agent-log-activity-ranks-once-for-each-draw-that-asks ()
+  "However many threads were heard, an open menu ranks them once a draw,
+and a list handed out stays as it was.  None is made for who does not ask."
+  (romacs-agent-log-activity-tests--chat
+    (let* ((romacs-agent--sessions (make-hash-table :test #'equal)) (romacs-agent--children (make-hash-table :test #'equal))
+           (romacs-agent-event-functions '(romacs-agent-ui--on-event))
+           (place (symbol-function 'romacs-agent-crew--place)) (placed 0) (seen nil)
+           (children (mapcar (lambda (i)
+                               (let ((child (romacs-agent--make :id (format "t%02d" i) :harness 'codex :title (format "Task %d" i) :title-auto t
+                                                                :created (float i) :options '(:parent "L") :state 'running :last-time i)))
+                                 (puthash (romacs-agent-id child) child romacs-agent--sessions)
+                                 (romacs-agent--index child)
+                                 child))
+                             (number-sequence 1 40))))
+      (puthash "L" session romacs-agent--sessions)
+      (setq romacs-agent-log--session-id "L")
+      (romacs-agent-ui--children-changed session)
+      (romacs-agent-ui--children-flush)
+      (cl-letf (((symbol-function 'romacs-agent-crew--place) (lambda (row) (cl-incf placed) (funcall place row))))
+        (dotimes (draw 3)
+          (dotimes (n 100)
+            (romacs-agent--raise (nth (mod (* 7 n) 40) children) (list :type 'title :title (format "Step %d.%d" draw n) :time (+ 100 n))))
+          (setq romacs-agent-ui--children-timer 'coalesced placed 0)
+          (romacs-agent-ui--children-flush)
+          (should (= placed 0))
+          (dotimes (i 9) (should (string-search (format "Step %d." draw) (romacs-agent-menu--worker-label i))))
+          (should (= placed 40))
+          (let ((rows (romacs-agent-children-rows session)))
+            (pcase-dolist (`(,old . ,copy) seen) (should (equal old copy)) (should-not (eq old rows)))
+            (push (cons rows (mapcar #'copy-sequence rows)) seen))
+          (should (= placed 40)))))))
+
+(ert-deftest romacs-agent-log-activity-tells-one-session-record-from-another ()
+  "A record made anew for the same thread, its workers changed as often, is read."
+  (romacs-agent-log-activity-tests--chat
+    (cl-flet ((shows (id)
+                (let ((fresh (romacs-agent--make :id "L" :harness 'claude :state 'running)))
+                  (romacs-agent-ui--track-task fresh (list :type 'task :state 'started :background t :id id :title id :time 1))
+                  (romacs-agent-ui--make-rows fresh)
+                  (setq romacs-agent-log--session fresh)
+                  (romacs-agent-log--activity-refresh)
+                  (should (romacs-agent-log-activity-tests--mark id)))))
+      (shows "first")
+      (shows "second")
+      (should-not (romacs-agent-log-activity-tests--mark "first")))))
+
 (ert-deftest romacs-agent-log-activity-hears-a-thread-through-its-turn ()
   "What a thread's own events say reaches the card, and one leaves it done."
   (romacs-agent-log-activity-tests--chat
@@ -208,7 +259,7 @@
         (should (equal (line) "aaa Working sonnet-5-6"))
         ;; The menu's line keeps its last column free.
         (let* ((row (seq-find (lambda (row) (equal (plist-get row :title) "aaa"))
-                              (romacs-agent-summary--workers (romacs-agent-children-rows session) nil)))
+                              (mapcar (lambda (row) (romacs-agent-summary--worker row nil)) (romacs-agent-children-rows session))))
                (all (string-width (romacs-agent-log-activity-delegated-line row 80))))
           (should (string-suffix-p "sonnet-5-6" (romacs-agent-log-activity-delegated-line row (1+ all))))
           (should (string-suffix-p "aaa · Working" (romacs-agent-log-activity-delegated-line row all))))
@@ -238,11 +289,6 @@
     (romacs-agent--raise b '(:type delta :text "b" :time 23))
     (should-not (gethash session romacs-agent-ui--children-changed))
     (deliver '(:type task :state progress :id "s" :time 24 :activity "Review"))
-    ;; So do more of them than are folded in one by one.
-    (let ((romacs-agent-ui--drain-most 1))
-      (romacs-agent--raise b '(:type delta :text "b" :time 26))
-      (romacs-agent--raise a '(:type tool-output :id "r" :text "a" :time 27))
-      (deliver '(:type task :state progress :id "s" :time 24 :activity "Review again")))
     (let ((win (selected-window)))
       (set-window-start win (1- (cdr (romacs-agent-log-activity-bounds))) t)
       (deliver '(:type task :state progress :id "s" :time 25 :activity "Working"))

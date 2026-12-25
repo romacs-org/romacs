@@ -214,6 +214,7 @@ pub struct WindowCtx<'a> {
     pub right_fringe: u32,
     pub line_glyphs: [Option<char>; 2],
     pub line_numbers: Option<&'a LineNumbers>,
+    pub spacing: crate::Spacing,
     pub faces: &'a [Face],
     /// Window start in this view's bytes. Point and arrow queries share
     /// the first painted row even when it starts inside a natural row.
