@@ -1,6 +1,6 @@
 use super::RenderApp;
 use super::frame_sched::{FrameCoordinator, NativeWindowId, PacingAction};
-use super::frame_windows::{FrameLifecycle, NativeTextInputPolicy};
+use super::frame_windows::{FrameLifecycle, enable_text_input};
 use super::gpu_startup::PendingGpu;
 use super::state::RenderGpuContext;
 use romacs_display_protocol::frame_time::EventTime;
@@ -64,7 +64,7 @@ impl RenderApp {
                 return;
             }
         };
-        NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
+        enable_text_input(window.as_ref());
         if self.clipboard.is_err() {
             self.clipboard = crate::clipboard::ClipboardService::for_display(
                 event_loop.owned_display_handle(), self.comms.facts_tx.clone(),
@@ -238,7 +238,7 @@ impl RenderApp {
 
     /// Suspend frame work during retry backoff or a failed recovery.
     fn recover_gpu_if_needed(&mut self, event_loop: &dyn ActiveEventLoop, now: EventTime) -> bool {
-        // Device-loss recovery (SHADER_SURFACES.md: user shader hang → TDR):
+        // Device-loss recovery (user shader hang → TDR):
         // latched by the wgpu device-lost callback, by a streak of
         // consecutive surface-Lost acquisitions, or by the debug simulation
         // command. Rebuild the whole GPU stack before doing anything else

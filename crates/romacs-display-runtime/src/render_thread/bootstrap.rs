@@ -202,21 +202,18 @@ impl RenderApp {
     /// shader hang / TDR, or a simulated loss via
     /// `AssetCommand::DebugSimulateDeviceLoss`).
     ///
-    /// Everything renderer-owned (pipelines and the image/video/
+    /// Everything renderer-owned (pipelines and the image and
     /// shader-surface caches) dies with the old device and is recreated
     /// empty; each window's committed `current_frame` is CPU data and is
-    /// kept, so the next redraw re-renders the same scene (media quads stay
-    /// blank for a moment while the native video system reopens its retained
-    /// GPU-independent recovery manifests; other media is re-resolved after
-    /// `Fact::DisplayReset`.
+    /// kept, so the next redraw re-renders the same scene; media quads stay
+    /// blank until media is re-resolved after `Fact::DisplayReset`.
     pub(super) fn recover_from_device_loss(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
         tracing::error!(
             "wgpu device lost — rebuilding GPU state and asking the evaluator to re-resolve media"
         );
 
-        // Renderer first: pipelines and every media cache (image, video,
-        // shader surfaces) hold old-device
-        // objects.
+        // Renderer first: pipelines and every media cache (images, shader
+        // surfaces) hold old-device objects.
         self.renderer = None;
         self.note_renderer_lost();
 
@@ -270,9 +267,8 @@ impl RenderApp {
             .for_each_top_level_window(super::frame_windows::GuiFrameWindowState::request_redraw);
 
         // Tell the evaluator: declarative surfaces re-create on the
-        // next redisplay walk, video memo IDs remain stable for the restored
-        // native sessions, images are re-uploaded, and a
-        // full redisplay is forced.
+        // next redisplay walk, images are re-uploaded, and a full
+        // redisplay is forced.
         self.comms.tell(crate::thread_comm::Fact::DisplayReset);
         true
     }
@@ -284,7 +280,7 @@ fn native_window_on(
     pixels: super::PixelPolicy,
     window: Arc<dyn Window>,
 ) -> Result<GuiFrameNativeWindowState, String> {
-    super::frame_windows::NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
+    super::frame_windows::enable_text_input(window.as_ref());
     let surface = gpu.instance.create_surface(window.clone()).map_err(|error| error.to_string())?;
     let config = configure_surface(&surface, &gpu.adapter, &gpu.device, window.surface_size());
     let scale = pixels.effective_scale(window.scale_factor());
