@@ -118,6 +118,13 @@ place among them."
         (push (cons (list 'other (cl-incf index)) form) others)))
     (cons (nreverse definitions) (nreverse others))))
 
+(defun romacs-live-forms-valued (forms)
+  "The variables FORMS give a value: a bare (defvar VAR) gives none."
+  (cl-loop for form in (romacs-live-forms-flatten forms)
+           for (kind name) = (romacs-live-forms-key form)
+           when (or (eq kind 'keymap) (and (memq kind '(variable constant option)) (cddr form)))
+           collect name))
+
 (defun romacs-live-forms-diff (old new)
   "How the forms NEW differ from OLD, definition by definition: a plist of
 `:added', `:changed' and `:removed' keys, `:others' (the number of forms

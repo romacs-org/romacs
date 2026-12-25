@@ -185,12 +185,24 @@ when a session image cannot be read.  The deleted directories."
 
 ;;;; Keymaps, in place
 
-(defun romacs-live--keymap-variables (entry)
-  "The variables a load-history ENTRY defines whose value is a keymap list."
-  (delete-dups
-   (cl-loop for item in (cdr entry)
-            when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item)))
-            collect item)))
+(defun romacs-live--keymap-owned-p (var entry defined)
+  "Whether load-history ENTRY's file makes the keymap VAR, not a file below it.
+Its forms do when DEFINED, the variables they give a value, has VAR.
+`define-derived-mode' says its mode's map too, whoever made it: that is
+this file's only when no other file's entry has it."
+  (or (memq var defined)
+      (not (cl-some (lambda (other) (and (not (eq other entry)) (memq var (cdr other)))) load-history))))
+
+(defun romacs-live--keymap-variables (entry record)
+  "The variables whose value is a keymap list that ENTRY's file makes.
+ENTRY is the file's in `load-history', RECORD its survey."
+  (let ((defined (append (romacs-live-forms-valued (plist-get record :old-forms))
+                         (romacs-live-forms-valued (plist-get record :forms)))))
+    (delete-dups
+     (cl-loop for item in (cdr entry)
+              when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item))
+                        (romacs-live--keymap-owned-p item entry defined))
+              collect item))))
 
 (defun romacs-live--substitute-in (map pairs seen)
   "Make every NEW of PAIRS ((NEW . OLD) ...) held in MAP's cells OLD."
@@ -227,11 +239,11 @@ minor modes' map lists and the function cells of the file's prefix commands."
     (dolist (cell alist)
       (when-let* ((old (and (consp cell) (cdr (assq (cdr cell) pairs))))) (setcdr cell old)))))
 
-(defun romacs-live--before-keymaps (entry defaults)
-  "Unbind the keymap variables ENTRY's file defines, so its load makes them
-anew; their old objects, with the user's bindings (from DEFAULTS, an alist
-of variable to its library's bindings, or :unknown)."
-  (let ((saved (cl-loop for var in (romacs-live--keymap-variables entry)
+(defun romacs-live--before-keymaps (variables defaults)
+  "Unbind the keymap VARIABLES a file makes, so its load makes them anew;
+their old objects, with the user's bindings (from DEFAULTS, an alist of
+variable to its library's bindings, or :unknown)."
+  (let ((saved (cl-loop for var in variables
                         collect (let* ((old (default-value var))
                                        (default (and (listp defaults) (assq var defaults))))
                                   (list var old (and default (romacs-live-forms-user-bindings
@@ -438,7 +450,8 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
          (failure (unwind-protect
                       (condition-case err
                           (progn (setq keymaps (romacs-live--before-keymaps
-                                                entry (if defaults (cdr (assoc path defaults)) :unknown)))
+                                                (romacs-live--keymap-variables entry record)
+                                                (if defaults (cdr (assoc path defaults)) :unknown)))
                                  (load (or exact (file-name-sans-extension name)) nil t)
                                  nil)
                         (error (error-message-string err))
@@ -584,7 +597,7 @@ given to CALLBACK."
          (loaded (romacs-live--loaded roots))
          (wanted (cl-loop for r in (plist-get plan :records)
                           for vars = (and (memq (plist-get r :action) '(load revert dependent))
-                                          (romacs-live--keymap-variables (romacs-live--history-entry (gethash (plist-get r :path) loaded))))
+                                          (romacs-live--keymap-variables (romacs-live--history-entry (gethash (plist-get r :path) loaded)) r))
                           when vars collect (list (plist-get r :path) (gethash (plist-get r :path) loaded) vars)))
          (ledger (mapcar (lambda (e) (plist-get e :file)) (plist-get romacs-live-ledger :entries)))
          (results nil))
