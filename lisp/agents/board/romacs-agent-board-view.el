@@ -466,12 +466,15 @@ another machine's, listed for every view at once, always do."
 (defvar-local romacs-agent-board--drawn-look nil "Snapshot of `romacs-agent-board--look' at the last draw.")
 
 (defun romacs-agent-board--font-changed ()
-  "Measure and draw the board's text afresh on its next refresh."
+  "Measure and draw the board's text afresh, at once while it shows."
   (setq romacs-agent-board--small-width nil)
   (when-let* ((buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer (setq romacs-agent-board--drawn-look nil))))
+    (with-current-buffer buffer
+      (setq romacs-agent-board--drawn-look nil)
+      (when (romacs-agent-board--shown) (romacs-agent-board--draw-soon)))))
 
 (add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
+(add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-board--font-changed)
 
 (defun romacs-agent-board--look ()
   "What a line shows that its row does not hold: a change draws all anew."
@@ -479,7 +482,10 @@ another machine's, listed for every view at once, always do."
 
 (defun romacs-agent-board--look-snapshot ()
   "Copy `romacs-agent-board--look', whose glyphs may be edited in place."
-  (mapcar (lambda (part) (if (consp part) (cons (car part) (copy-sequence (cdr part))) part))
+  (mapcar (lambda (part)
+            (if (consp part)
+                (cons (car part) (if (stringp (cdr part)) (copy-sequence (cdr part)) (cdr part)))
+              part))
           (romacs-agent-board--look)))
 
 (defvar-local romacs-agent-board--wanted nil
