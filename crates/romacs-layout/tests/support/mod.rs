@@ -66,7 +66,7 @@ pub fn window(width: u32, height: u32, text: TextSlice, faces: Vec<Face>) -> Win
         cursor: CursorKinds::default(),
         stretches: vec![],
         images: vec![],
-        wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
+        wrap_flips: vec![], prefixes: vec![], spacing: romacs_layout_input::Spacing::default(), blocks: vec![], films: vec![],
         line_numbers: None,
         chrome: WindowChrome::default(),
         underline_rules: UnderlineRules::default(),
