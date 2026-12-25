@@ -164,15 +164,16 @@ RULED.  Each call is another row, so give one value to a whole row."
 in a card's box and between two of them."
   :group 'romacs-ui)
 
-(cl-defun romacs-ui-row-box (id face &key edge card spaced)
+(cl-defun romacs-ui-row-box (id face &key edge card on-card spaced)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
 A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
 the next row's; the box of a plain row takes the whole of its last line,
-for letters that go below it.  A row SPACED starts
-with a blank line, which its box leaves out."
+for letters that go below it.  ON-CARD it is a row of a card, and stands in
+from that one's sides.  A row SPACED starts with a blank line, which its box
+leaves out."
   (let ((above (- (if card 0 -1) (if spaced (default-line-height) 0)))
         (below (if card -8 0)))
-    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
+    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (,(if on-card (- romacs-ui-card--bleed) 0) . ,(cons above below)))))
 
 (defun romacs-ui-band (id face &optional round)
   "The `romacs-block' of the row ID as FACE's background across its lines

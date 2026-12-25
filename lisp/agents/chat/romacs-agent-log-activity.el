@@ -61,6 +61,8 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
   "The round's threads, a `romacs-agent-log-threads'.")
 (defvar-local romacs-agent-log-activity--groups nil
   "The harness's own workers at their last change of order, by heading.")
+(defvar-local romacs-agent-log-activity--on nil
+  "The id of the thread point was on after the last command, or nil.")
 (defvar-local romacs-agent-log-activity--card nil
   "How many columns wide the threads' card is.")
 (defvar-local romacs-agent-log-activity--columns nil
@@ -236,15 +238,33 @@ MODEL comes last, and only where all of it fits in what these leave."
 
 ;;; The thread at point
 
+(defun romacs-agent-log-activity--at-point ()
+  "The id of the thread at point.  Nil at once off the view, as in the composer."
+  (when-let* ((bounds (romacs-agent-log-activity-bounds))
+              ((<= (car bounds) (point) (cdr bounds))))
+    (get-text-property (pos-bol) 'romacs-agent-log-delegated-thread)))
+
+(defun romacs-agent-log-activity--title-at (start)
+  "Where the title of the thread whose line begins at START does, or nil."
+  (and (get-text-property start 'romacs-agent-log-delegated-thread)
+       (next-single-property-change start 'romacs-agent-log-thread-title)))
+
+(defun romacs-agent-log-activity--rest ()
+  "Rest point on the title of a thread that a key brought it to, clear of
+its mark.  A click leaves it where it was made, a search on what it found,
+and a selection where it ends."
+  (let ((id (romacs-agent-log-activity--at-point)))
+    (unless (equal id romacs-agent-log-activity--on)
+      (setq romacs-agent-log-activity--on id)
+      (when (and id (not (or mark-active (bound-and-true-p isearch-mode) (mouse-event-p last-command-event))))
+        (goto-char (romacs-agent-log-activity--title-at (pos-bol)))))))
+
 (defun romacs-agent-log-activity--row-at-point (focused)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
-only when FOCUSED.  Nil at once off the view, as in the composer."
-  (when-let* ((bounds (romacs-agent-log-activity-bounds))
-              ((<= (car bounds) (point) (cdr bounds)))
-              (start (pos-bol))
-              (id (get-text-property start 'romacs-agent-log-delegated-thread)))
-    (list start (1+ (pos-eol))
-          (romacs-ui-row-box (cons 'session id) (romacs-ui-selected-face) :edge focused))))
+only when FOCUSED."
+  (when-let* ((id (romacs-agent-log-activity--at-point)))
+    (list (pos-bol) (1+ (pos-eol))
+          (romacs-ui-row-box (cons 'session id) (romacs-ui-selected-face) :edge focused :on-card t))))
 
 (defun romacs-agent-log-activity--untrack ()
   "Remove the current buffer from tracked active-activity buffers."
@@ -367,6 +387,7 @@ Dead or stale entries are pruned."
             romacs-agent-log-activity--nodes (make-hash-table :test #'equal))
       (romacs-agent-log-activity--track)
       (romacs-list-select-setup #'romacs-agent-log-activity--row-at-point)
+      (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
       ewoc)))
 
 (defun romacs-agent-log-activity--group (row)
@@ -548,7 +569,8 @@ Nil when only a full read will do."
       t)))
 
 (defun romacs-agent-log-activity--anchor (pos)
-  "Save POS in the activity by worker and offset into its line.
+  "Save POS in the activity by worker and offset into its line, or into the
+title of a thread, whose mark may come to be longer.
 When a line has no worker property, keep a marker one character
 inside it.  A marker at its start would stick to the previous row
 when EWOC deletes and reinserts that row."
@@ -558,12 +580,14 @@ when EWOC deletes and reinserts that row."
     (save-excursion
       (goto-char pos)
       (let* ((start (line-beginning-position))
+             (title (romacs-agent-log-activity--title-at start))
+             (title (and title (<= title pos) title))
              (id (or (get-text-property start 'romacs-agent-worker)
                      (when-let* ((thread (get-text-property start 'romacs-agent-log-delegated-thread)))
                        (cons 'session thread)))))
-        (cons (or id (and (= start (1- (cddr romacs-agent-log-activity--view))) 'footer)
+        (list (or id (and (= start (1- (cddr romacs-agent-log-activity--view))) 'footer)
                   (copy-marker (1+ start)))
-              (- pos start))))))
+              (- pos (or title start)) title)))))
 
 (defun romacs-agent-log-activity--resolve (anchor)
   "Find ANCHOR after a change, leaving a departed row to normal marker motion."
@@ -576,7 +600,8 @@ when EWOC deletes and reinserts that row."
              (save-excursion
                (goto-char (if node (ewoc-location node) id))
                (unless (bolp) (backward-char))
-               (min (+ (point) (cdr anchor)) (line-end-position))))))))
+               (min (+ (or (and (nth 2 anchor) (romacs-agent-log-activity--title-at (point))) (point)) (nth 1 anchor))
+                    (line-end-position))))))))
 
 (defun romacs-agent-log-activity--anchors ()
   "Keep point and scroll positions only for windows looking into this view."
