@@ -610,9 +610,11 @@ class GateArguments(unittest.TestCase):
         self.assertEqual(list(gate.SHORT.iterdir()), [])
 
     def test_default_jobs_scale_with_cpus(self):
-        self.slot_command([])
-        cpu = os.cpu_count() or 4
-        self.assertEqual(self.environment['CARGO_BUILD_JOBS'], str(min(cpu, max(8, cpu * 3 // 4))))
+        for cpus, jobs in ((2, 2), (8, 6), (64, 20)):  # the default --mem, 20G, has room for 20
+            with self.subTest(cpus=cpus), mock.patch.object(gate.os, 'cpu_count', return_value=cpus), \
+                 mock.patch.object(gate, 'host_ram_gib', return_value=128):
+                self.slot_command([])
+                self.assertEqual(self.environment['CARGO_BUILD_JOBS'], str(jobs))
 
     def test_default_threads_reach_inner_nextest(self):
         self.assert_nextest_threads(self.slot_command([]), gate.default_threads(), gate.default_display_threads())

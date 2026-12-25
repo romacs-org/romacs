@@ -1057,9 +1057,32 @@ def save_receipt(run_dir, receipt):
         f.write(data)
 
 
-def default_jobs():
+def host_ram_gib():
+    """The host's memory in whole GiB, or None where it does not say."""
+    try:
+        size = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+        if size > 0:
+            return size // 1024 ** 3
+    except (OSError, ValueError):
+        pass
+    try:
+        kib = re.search(r'^MemTotal:\s*(\d+) kB', pathlib.Path('/proc/meminfo').read_text(), re.M)
+    except OSError:
+        return None
+    return int(kib[1]) // 1024 ** 2 if kib else None
+
+
+def default_jobs(mem_gib=None):
+    """Compiler jobs: three quarters of the CPUs, at least four, where the
+    host's memory and the job's cap MEM_GIB have a GiB for each. The
+    stages.json of builds of 24 jobs peak at 11 GiB with their file cache,
+    under 0.5 GiB a job."""
     cpu = os.cpu_count() or 4
-    return min(cpu, max(8, cpu * 3 // 4))
+    limits = [cpu, max(4, cpu * 3 // 4)]
+    budgets = [gib for gib in (host_ram_gib(), mem_gib) if gib is not None]
+    if budgets:
+        limits.append(max(2, min(budgets)))
+    return min(limits)
 
 
 def default_threads():
@@ -1158,7 +1181,7 @@ def job_environment(group, args):
     the job's parallelism."""
     threads = args.threads + args.display_threads
     return dict(os.environ, CARGO_TARGET_DIR=str(group_dir(group) / 'target'),
-                CARGO_BUILD_JOBS=str(args.jobs or default_jobs()),
+                CARGO_BUILD_JOBS=str(args.jobs or default_jobs(gibibytes(args.mem))),
                 NEXTEST_TEST_THREADS=str(threads), RUST_TEST_THREADS=str(threads))
 
 

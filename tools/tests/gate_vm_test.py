@@ -182,6 +182,23 @@ class Scheduling(unittest.TestCase):
                           config['profile']['default']['overrides'])
         self.assertEqual(written['profile']['default']['overrides'], checkout['profile']['default']['overrides'])
 
+    def test_default_jobs_fit_the_memory_of_host_and_job(self):
+        for cpus, host, cap, jobs in ((32, 8, 20, 8), (32, 16, 20, 16), (32, 46, 20, 20), (32, 128, 20, 20),
+                                      (32, 128, 64, 24), (32, 46, 4, 4), (32, 46, 1, 2), (32, None, 20, 20),
+                                      (32, None, None, 24), (16, 16, 20, 12), (8, 8, 20, 6), (2, 8, 20, 2)):
+            with self.subTest(cpus=cpus, host=host, cap=cap), \
+                 mock.patch.object(gate, 'host_ram_gib', return_value=host), \
+                 mock.patch.object(gate.os, 'cpu_count', return_value=cpus):
+                self.assertEqual(gate.default_jobs(cap), jobs)
+
+    def test_host_memory_falls_back_to_meminfo_then_to_unknown(self):
+        self.assertGreater(gate.host_ram_gib(), 0)
+        with mock.patch.object(gate.os, 'sysconf', side_effect=ValueError):
+            with mock.patch.object(gate.pathlib.Path, 'read_text', return_value='MemTotal:       16777216 kB\n'):
+                self.assertEqual(gate.host_ram_gib(), 16)
+            with mock.patch.object(gate.pathlib.Path, 'read_text', side_effect=FileNotFoundError):
+                self.assertIsNone(gate.host_ram_gib())
+
     def test_every_scaling_shard_has_its_time_threads_and_priority(self):
         # The names scaling.rs defines, against every rule that names them: a
         # rule that misses one leaves it 300 s, one thread or the graphics limit.
