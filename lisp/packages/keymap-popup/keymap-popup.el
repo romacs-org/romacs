@@ -2660,20 +2660,15 @@ and dispatch still select the current native description and binding."
       row))
    descriptions))
 
-;; Romacs: a text buffer inserts a letter the popup does not bind.  One of a
-;; layout that writes no Latin is first tried as the popup's Latin letter.
-(defun keymap-popup--insert-letter ()
-  "Insert the character typed, which is no key of the popup."
-  (declare (completion ignore))
-  (interactive)
-  (setq this-command #'self-insert-command)
-  (call-interactively #'self-insert-command))
-(put 'keymap-popup--insert-letter 'romacs-refuses-key t)
-
-(defconst keymap-popup--letter-binding
-  '(menu-item "" keymap-popup--insert-letter
-              :filter (lambda (command) (and (romacs-latin-key last-input-event) command)))
-  "What replaces inserting while a popup shows: nothing for a Latin letter.")
+;; Romacs: the maps below may insert or send a letter of a layout that writes
+;; no Latin.  Where MAP binds the Latin letter of its key, the key is refused,
+;; and the Latin one tried; any other key stays theirs, as a Latin one does.
+(defun keymap-popup--letter-binding (map)
+  "The binding by which MAP, a popup's, refuses a key it takes as a Latin one."
+  (list 'menu-item "" #'undefined
+        :filter (lambda (command)
+                  (let ((latin (romacs-latin-key last-input-event)))
+                    (and latin (lookup-key map (vector latin)) command)))))
 
 (defun keymap-popup--build-wrapper-map (keymap descriptions buf exit-key)
   "Build wrapper keymap over KEYMAP with DESCRIPTIONS for BUF.
@@ -2687,7 +2682,7 @@ here at keypress time."
                      (keymap-popup--core-overrides exit-key))))
     (set-keymap-parent map keymap)
     (unless (command-remapping 'self-insert-command nil keymap)
-      (define-key map [remap self-insert-command] keymap-popup--letter-binding))
+      (define-key map [remap self-insert-command] (keymap-popup--letter-binding map)))
     (pcase-dolist (`(,key . ,cmd) overrides)
       (keymap-set map key cmd))
     map))
