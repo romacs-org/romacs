@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 pub(crate) struct Kept {
     /// Every character is simple left-to-right text (`text/ltr.rs`).
     pub(crate) ltr: Proof,
-    /// No letter nor form feed, and nothing that runs right to left (`text/last.rs`).
+    /// No letter, neither one nor a form feed, and nothing that runs right to
+    /// left (`text/last.rs`).
     pub(crate) no_letter: Proof,
+    pub(crate) no_mark: Proof,
     pub(crate) no_rtl: Proof,
     /// Where its blank lines are, as `text/last/blank.rs` packs it.
     pub(crate) lines: Slot,
@@ -17,7 +19,7 @@ pub(crate) struct Kept {
 impl Kept {
     // Only a successful proof applies to every substring.
     pub(crate) fn part(&self) -> Self {
-        Self { ltr: self.ltr.part(), no_letter: self.no_letter.part(), no_rtl: self.no_rtl.part(), lines: Slot::default() }
+        Self { ltr: self.ltr.part(), no_letter: self.no_letter.part(), no_mark: self.no_mark.part(), no_rtl: self.no_rtl.part(), lines: Slot::default() }
     }
 }
 

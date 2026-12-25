@@ -22,12 +22,15 @@ struct Search<S> {
     before_scan: S,
 }
 
-/// The end of the last character that gives a paragraph its direction, or
-/// form feed, as a line of those and spaces ends one.
+/// The end of the last character that gives a paragraph its direction.
 fn letter(text: &str) -> usize {
-    let strong = |c| c == '\u{c}' || matches!(bidi_class(c), BidiClass::L | BidiClass::R | BidiClass::AL);
+    let strong = |c| matches!(bidi_class(c), BidiClass::L | BidiClass::R | BidiClass::AL);
     text.char_indices().rev().find(|&(_, c)| strong(c)).map_or(0, |(at, c)| at + c.len_utf8())
 }
+
+/// The end of the last letter or form feed: a line of those and spaces ends a
+/// paragraph.
+fn mark(text: &str) -> usize { letter(text).max(text.rfind('\u{c}').map_or(0, |at| at + 1)) }
 
 /// The end of the last right-to-left letter, or mark, embedding, override or
 /// isolate that makes text run that way. Only a few first bytes can begin
@@ -104,9 +107,8 @@ impl Text {
         self.last(range, &Search { none: |kept| &kept.no_rtl, last: right_to_left, before_scan }) == Some(start)
     }
 
-    /// The end of the last character in RANGE that may be a strong one, or a
-    /// form feed, else its start: neither follows. None is no answer,
-    /// `before_scan` as in [`Self::free_of_rtl`].
+    /// The end of the last character in RANGE that may be a strong one, else its
+    /// start. None is no answer, `before_scan` as in [`Self::free_of_rtl`].
     #[must_use]
     pub fn last_letter(&self, range: Range<usize>, before_scan: impl Fn(usize) -> bool) -> Option<usize> {
         self.last(range, &Search { none: |kept| &kept.no_letter, last: letter, before_scan })
@@ -117,10 +119,11 @@ impl Text {
     /// `before_scan` as in [`Self::last_letter`].
     #[must_use]
     pub fn letterless(&self, Range { start: mut low, end: mut high }: Range<usize>, before_scan: impl Fn(usize) -> bool) -> Option<usize> {
+        let search = Search { none: |kept| &kept.no_mark, last: mark, before_scan };
         while high - low > BLOCK_BYTES {
             let half = low.midpoint(high);
             let middle = (low..half).rev().find(|&at| self.is_boundary(at))?;
-            if self.last_letter(low..middle, &before_scan)? == low { low = middle } else { high = middle }
+            if self.last(low..middle, &search)? == low { low = middle } else { high = middle }
         }
         Some(low)
     }

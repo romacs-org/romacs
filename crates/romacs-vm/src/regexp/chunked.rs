@@ -551,8 +551,10 @@ impl bidi::BidiText for StoreBidiText<'_> {
     fn last_letter(&self, at: usize) -> Result<Option<usize>, bidi::Quit> {
         self.answer(self.text.last_letter(self.low..self.low + at, |_| !(self.quit)()))
     }
-    fn letterless(&self, at: usize) -> Result<usize, bidi::Quit> {
-        let end = self.text.letterless(self.low + at..self.high, |_| !(self.quit)());
+    fn letterless(&self, at: usize, chars: usize) -> Result<usize, bidi::Quit> {
+        let from = self.low + at;
+        let to = self.text.byte_of_char(self.text.char_of_byte(from).saturating_add(chars));
+        let end = self.text.letterless(from..to.min(self.high), |_| !(self.quit)());
         Ok(self.answer(end)?.unwrap_or(at))
     }
     fn poll(&self) -> Result<(), bidi::Quit> { if (self.quit)() { Err(bidi::Quit) } else { Ok(()) } }

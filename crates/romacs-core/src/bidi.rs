@@ -73,11 +73,12 @@ pub trait BidiText {
     /// # Errors
     /// As [`Self::last_blank`].
     fn last_letter(&self, _at: usize) -> Result<Option<usize>, Quit> { Ok(None) }
-    /// A place that no letter and no form feed comes before from AT on.
+    /// A place among the CHARS from AT on that no letter and no form feed
+    /// comes before.
     ///
     /// # Errors
     /// As [`Self::last_blank`].
-    fn letterless(&self, at: usize) -> Result<usize, Quit> { Ok(at) }
+    fn letterless(&self, at: usize, _chars: usize) -> Result<usize, Quit> { Ok(at) }
     /// Whether to end a search.
     ///
     /// # Errors
@@ -256,7 +257,7 @@ fn first_strong<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking,
         if pos >= text.len() { return Ok(BidiClass::B); }
         if class == BidiClass::B && at_paragraph_end(pos, looks) { break; }
         if class == BidiClass::B && leaps && examined > leap {
-            let next = leap_from(text, pos)?;
+            let next = leap_from(text, pos, MAX_STRONG_CHAR_SEARCH - examined)?;
             examined += text.chars_in(pos, next);
             (pos, leap) = (next, examined + CHARS_A_LEAP);
             if examined >= MAX_STRONG_CHAR_SEARCH || at_paragraph_end(pos, looks) { break; }
@@ -268,11 +269,11 @@ fn first_strong<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking,
     Ok(class)
 }
 
-/// The line that a search from the line at POS comes to past others without
-/// a letter or the end of the paragraph, else POS. An object there may hide
-/// the newline that ends an isolate.
-fn leap_from<T: BidiText + ?Sized>(text: &T, pos: usize) -> Result<usize, Quit> {
-    let line = text.line_start(text.letterless(pos)?);
+/// The line that a search of CHARS from the line at POS comes to past others
+/// without a letter or the end of the paragraph, else POS. An object there may
+/// hide the newline that ends an isolate.
+fn leap_from<T: BidiText + ?Sized>(text: &T, pos: usize, chars: usize) -> Result<usize, Quit> {
+    let line = text.line_start(text.letterless(pos, chars)?);
     let clear = line > pos && text.last_blank(pos..line)? == Some(pos) && text.char_at(line - 1) == Some(('\n', 1));
     Ok(if clear { line } else { pos })
 }
@@ -367,9 +368,10 @@ mod tests {
             self.poll()?;
             Ok(Some(self.text[..at].char_indices().rev().find(|(_, c)| c.is_alphabetic()).map_or(0, |(at, c)| at + c.len_utf8())))
         }
-        fn letterless(&self, at: usize) -> Result<usize, Quit> {
+        fn letterless(&self, at: usize, chars: usize) -> Result<usize, Quit> {
             self.poll()?;
-            Ok(self.text[at..].find(|c: char| c == '\u{c}' || c.is_alphabetic()).map_or(self.text.len(), |to| at + to))
+            let end = self.text[at..].char_indices().nth(chars).map_or(self.text.len(), |(to, _)| at + to);
+            Ok(self.text[at..end].find(|c: char| c == '\u{c}' || c.is_alphabetic()).map_or(end, |to| at + to))
         }
         fn poll(&self) -> Result<(), Quit> { if self.read.get() >= self.quit { Err(Quit) } else { Ok(()) } }
     }

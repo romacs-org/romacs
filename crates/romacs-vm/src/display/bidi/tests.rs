@@ -224,6 +224,45 @@ fn a_command_scans_no_ascii_text() {
     assert_eq!(unread.get(), LEN);
 }
 
+/// The direction at byte AT of the current buffer, and the matches tried for it.
+fn matches_for(vm: &mut Vm, at: usize) -> (Direction, usize) {
+    let patterns = [bidi::START_RE, bidi::SEPARATE_RE, bidi::TRAILING_BLANK_RE].map(pattern);
+    let mut tried = 0;
+    let direction = vm.with_buffer_looking_at(false, &patterns, |_, _| None, |_, text, _, looks| {
+        Paragraphs::asking(&patterns[1].bytes).at(text, at, &mut |re, pos| {
+            tried += 1;
+            looks(re as usize, pos)
+        })
+    });
+    (direction.ok().unwrap().unwrap(), tried)
+}
+
+/// Digits enough to ask the text for the next letter, which is far past the
+/// end of their paragraph and of any search.
+#[test]
+fn a_search_for_a_letter_reads_no_more_text_than_it_may() {
+    const FAR: usize = 2 << 20;
+    let (mut vm, _, buffer) = setup(&format!(r#"(insert (make-string 1024 ?1) "\n1\n\n" (make-string {FAR} ?1) "א")"#));
+    assert_eq!(matches_for(&mut vm, 0).0, Direction::LeftToRight);
+    let unread = std::cell::Cell::new(0);
+    let text = vm.shown_text(buffer).unwrap().store_text();
+    let count = |n| {
+        unread.set(unread.get() + n);
+        true
+    };
+    assert!(text.letterless(1028..1028 + FAR, count).is_some());
+    assert!(unread.get() > FAR - 200_000, "{} of {FAR} bytes were not read", unread.get());
+}
+
+#[test]
+fn paragraphs_of_form_feeds_and_digits_are_passed_over_at_once() {
+    let (mut vm, _, buffer) = setup(r#"(insert "א\n" (apply #'concat (make-list 50000 "\f\n1\n")) "1")"#);
+    let end = vm.shown_text(buffer).unwrap().accessible().end.0;
+    let (direction, tried) = matches_for(&mut vm, end);
+    assert_eq!(direction, Direction::RightToLeft);
+    assert!(tried < 20, "{tried} matches");
+}
+
 #[test]
 fn the_shortcut_gives_every_line_the_direction_a_search_gives() {
     let (mut answered, mut turned) = (0, 0);
