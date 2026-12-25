@@ -5,9 +5,11 @@ use super::file_error::errno;
 use super::fileio::{expanding, handler, open_for_reading};
 use super::filename::utf8_file_names;
 use super::filesave::umask;
+use super::temp_file::letters;
 use crate::host;
 use std::fs::{File, Metadata, Permissions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::Path;
 
 /// fileio.c `expand_cp_target` (FILE, NEWNAME) for a primitive whose N
 /// arguments lead SAVED, FILE first and NEWNAME second, VALUE being the
@@ -48,7 +50,7 @@ pub(super) fn expand_target(cx: &mut Leaf<'_>, value: Value, saved: &[Value], n:
 
 /// `barf_or_query_if_file_exists` for a NAME known to exist: nil signals,
 /// an integer asks, which a leaf cannot do; any other value replaces.
-pub(super) fn may_replace(cx: &mut Leaf<'_>, ok: Value, name: Value, operation: &str) -> std::result::Result<(), Fault> {
+fn may_replace(cx: &mut Leaf<'_>, ok: Value, name: Value, operation: &str) -> std::result::Result<(), Fault> {
     if ok == Value::NIL {
         return Err(already_exists(cx, name));
     }
@@ -63,6 +65,38 @@ pub(super) fn already_exists(cx: &mut Leaf<'_>, name: Value) -> Fault {
     let message = cx.string("File already exists");
     let data = cx.list(&[message, name]);
     Fault::Signal(cx.intern("file-already-exists"), data)
+}
+
+/// Make PATH with CREATE; when it exists and OK allows, replace it
+/// (`Fadd_name_to_file`, `Fmake_symbolic_link`).
+pub(super) fn create_name(
+    cx: &mut Leaf<'_>,
+    create: impl Fn(&Path) -> std::io::Result<()>,
+    path: &Path,
+    name: Value,
+    ok: Value,
+    operation: &str,
+) -> std::result::Result<std::io::Result<()>, Fault> {
+    match create(path) {
+        Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
+            may_replace(cx, ok, name, operation)?;
+            let directory = host::symlink_metadata(path).is_ok_and(|m| m.is_dir());
+            Ok(if directory { Err(e) } else { replace_name(create, path) })
+        }
+        result => Ok(result),
+    }
+}
+
+/// Make a name beside PATH with CREATE and move it over PATH, which stays
+/// as it is when either fails.
+fn replace_name(create: impl Fn(&Path) -> std::io::Result<()>, path: &Path) -> std::io::Result<()> {
+    let temp = path.with_file_name(format!(".romacs-link-{}", letters()?));
+    create(&temp)?;
+    let renamed = host::rename(&temp, path);
+    // Still there after a failure, and when both were one file already:
+    // rename(2) then does nothing.
+    let _ = host::remove_file(&temp);
+    renamed
 }
 
 pub(super) fn copy_staged(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
@@ -255,5 +289,46 @@ mod copy_write_tests {
         let mut read = [0; 8];
         assert_eq!(rustix::io::read(&reader, &mut read), Ok(5));
         assert_eq!(&read[..5], b"bytes");
+    }
+}
+
+#[cfg(test)]
+mod create_name_tests {
+    use super::super::directory::wait_tests::{text, vm};
+    use std::fs;
+
+    /// Replacing a name never costs the file it had: a link that fails, or
+    /// that is to the file itself, leaves it, and nothing else, behind.
+    #[test]
+    fn a_link_replaces_a_name_or_leaves_it_as_it_was() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let long = "n".repeat(255);
+        for name in ["new", "old", "same", &long] {
+            fs::write(tmp.path().join(name), name).unwrap();
+        }
+        fs::create_dir(tmp.path().join("dir")).unwrap();
+        let mut vm = vm();
+        let mut put = |form: &str| {
+            let form = form.replace("LONG", &long).replace("@", &format!("{}/", tmp.path().display()));
+            text(&mut vm, &format!("(condition-case err {form} (error (car err)))"))
+        };
+        let read = |name: &str| fs::read_to_string(tmp.path().join(name)).unwrap_or_else(|e| e.to_string());
+
+        assert_eq!(put("(add-name-to-file \"@new\" \"@dir\" t)"), "file-already-exists");
+        assert_eq!(put("(make-symbolic-link \"new\" \"@dir\" t)"), "file-already-exists");
+        // A directory takes no second name, which the kernel says only once OLD is out of the way.
+        assert_ne!(put("(add-name-to-file \"@dir\" \"@old\" t)"), "nil");
+        assert_eq!(read("old"), "old");
+        assert_eq!(put("(add-name-to-file \"@same\" \"@same\" t)"), "nil");
+        assert_eq!(read("same"), "same");
+        assert_eq!(put("(add-name-to-file \"@new\" \"@old\" t)"), "nil");
+        assert_eq!(put("(add-name-to-file \"@new\" \"@old\" t)"), "nil", "both are one file by now");
+        assert_eq!(read("old"), "new");
+        assert_eq!(put("(make-symbolic-link \"old\" \"@LONG\" t)"), "nil");
+        assert_eq!(fs::read_link(tmp.path().join(&long)).unwrap().to_str(), Some("old"));
+
+        let mut names: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["dir", "new", &long, "old", "same"]);
     }
 }
