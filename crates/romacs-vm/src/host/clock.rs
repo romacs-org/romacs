@@ -192,7 +192,6 @@ pub fn load_average() -> Option<Vec<f64>> {
     p_read(Fact::Machine, "load-average");
     #[cfg(target_os = "linux")]
     let read = || {
-        #[expect(clippy::cast_precision_loss, reason = "getloadavg rounds the kernel's fixed-point word to double before scaling")]
         let loads = rustix::system::sysinfo().loads.map(|load| load as f64 / 65_536.0);
         Some(loads.to_vec())
     };

@@ -16,10 +16,6 @@ pub(crate) struct ModelBudget {
     reserved: HashMap<u32, u64>,
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "only the diagnostic rounds byte counts to tenths of a MiB; reservations use u64"
-)]
 fn mebibytes(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }

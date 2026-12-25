@@ -85,10 +85,6 @@ fn probe_px_metrics(
     None
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "variation identities and replay store 16.16 design coordinates at f32 precision"
-)]
 fn design_units(value: ft::FT_Fixed) -> f32 {
     value as f32 / 65536.0
 }

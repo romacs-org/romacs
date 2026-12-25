@@ -53,6 +53,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
+import git_changes  # noqa: E402
 import lisp_layout  # noqa: E402
 SCRUBBED = ('DISPLAY', 'WAYLAND_DISPLAY', 'NOTMUCH_CONFIG', 'NOTMUCH_DATABASE', 'MAIL', 'MAILDIR')
 FINDING = re.compile(r'^(?P<file>.+?):\d+: (?P<level>error|warning|hint): (?P<text>.*)$')
@@ -64,12 +65,6 @@ def host(given):
     """The host to run: GIVEN, $ROMACS_TEST_BINARY, or the gate build."""
     target = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'target'))
     return Path(given or os.environ.get('ROMACS_TEST_BINARY') or target / 'gate/romacs-vm-gui').expanduser().resolve()
-
-
-def merge_base(root, trunk):
-    """ROOT's merge-base with TRUNK, or None."""
-    found = subprocess.run(['git', '-C', str(root), 'merge-base', 'HEAD', trunk], capture_output=True, text=True)
-    return found.stdout.strip() if found.returncode == 0 else None
 
 
 def installed(binary):
@@ -420,7 +415,12 @@ def main():
         parser.error('no such file: ' + ', '.join(missing))
     # A file named twice is one file: its findings and the base's compare once.
     files = list(dict.fromkeys(path.resolve() for path in args.files))
-    base = args.base or merge_base(ROOT, os.environ.get('ROMACS_BASE', 'beta'))
+    try:
+        base = args.base or git_changes.merge_base(ROOT, os.environ.get('ROMACS_BASE') or 'beta')
+    except ValueError as error:
+        if not args.all:
+            parser.error(f'{error}, or show every finding with --all')
+        base = None
     names = [name(path) for path in files]
     results, errors, based, base_errors = lint_run(binary, files, base, not args.all, args.timeout)
     shown, older, quiet, broken, unbased = judged(names, results, based)

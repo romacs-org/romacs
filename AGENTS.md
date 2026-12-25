@@ -87,7 +87,8 @@ your branch, as does `romacs_dev_guide` given a worktree.
   `clippy::pedantic`. Run `python3 tools/check-derived` to check the workspace.
 - `tools/lib/smells.py` compares source against the merge-base with
   `ROMACS_BASE` (default `beta`). No new or growing files over 800 lines or
-  functions over 40 Lisp or 50 Rust code lines. Respect the unsafe, unused,
+  functions over 40 Lisp or 50 Rust code lines. No new mutable statics. A new
+  or growing struct over 15 fields is a warning. Respect the unsafe, unused,
   primitive, generated, unwrap and unfinished-work checks. Explain deliberate
   exceptions where they occur (`#[expect(lint, reason = "...")]`, `TODO(#N)`
   or `SMELL(kind): reason`).
