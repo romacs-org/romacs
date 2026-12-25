@@ -306,7 +306,7 @@ fn parse_step(
     let (eff_end, eff_next) = line_bounds(bytes, post_aff);
     let eff_line = &bytes[post_aff..eff_end];
     if post_aff > pos && (post_aff >= bytes.len() || is_blank_line(eff_line) || headline_level(eff_line).is_some()) {
-        return emit_orphan_affiliated(bytes, pos, post_aff, base, poll, out);
+        return emit_orphan_affiliated(bytes, pos, post_aff, base, cache, poll, out);
     }
     if needs_lisp(eff_line) {
         cache.hand_over();
@@ -330,6 +330,7 @@ fn emit_orphan_affiliated(
     start: usize,
     end: usize,
     base: usize,
+    cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
     out: &mut Vec<Element>,
 ) -> Result<usize, OrgInterrupted> {
@@ -345,6 +346,10 @@ fn emit_orphan_affiliated(
         let elem = if let Some((key, value)) = parse_keyword_line(&bytes[cur..lend], base + cur) {
             plain_elem(ElementKind::Keyword { key, value }, base + cur, base + elem_end, post_blank)
         } else {
+            if end >= bytes.len() {
+                // Lisp makes a keyword of `#+caption[a b]: c` where its container ends.
+                cache.hand_over();
+            }
             let mut p = plain_elem(ElementKind::Paragraph, base + cur, base + elem_end, post_blank);
             (p.contents_begin, p.contents_end) = (Some(base + cur), Some(base + lnext));
             p
@@ -401,8 +406,8 @@ fn try_parse_structured(
     if parse_list_item_start(ctx.line).is_some() {
         return Ok(Some(parse_plain_list(ctx, cache, poll)?));
     }
-    if parse_footnote_def_start(ctx.line).is_some() && ctx.affiliated.is_empty() {
-        return Ok(Some(parse_footnote_def(ctx.root_bytes, ctx.bytes, ctx.pos, ctx.base, cache, poll)?));
+    if parse_footnote_def_start(ctx.line).is_some() {
+        return Ok(Some(parse_footnote_def(ctx, cache, poll)?));
     }
     try_parse_simple_element(ctx, poll)
 }

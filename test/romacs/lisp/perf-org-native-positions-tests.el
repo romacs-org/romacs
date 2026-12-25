@@ -22,7 +22,9 @@
     "\\begin{a} x \\end{a}\ntext\n" "\\begin{a}\nq \\end{a}\ntext\n"
     "\\begin{a}\n\\begin{b}\nq \\end{b}\ntext\n"
     "CLOCK: [2024-01-01 Mon 10:00]\n" "CLOCK: => 1:30\n"
-    "text\nCLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:30] =>  1:30\n")
+    "text\nCLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:30] =>  1:30\n"
+    "#+name: n\n[fn:1] a\n#+begin:v\nx\n#+end:\n"
+    "#+begin_quote\n#+caption[a b]: c\n#+end_quote\n")
   "Texts after which the native engine still answers.")
 
 (defconst perf-org-native--given-up
@@ -30,7 +32,7 @@
     "CLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:30]\n"
     "+--+--+\n| a | b |\n+--+--+\n" "text\n+--+\nmore\n"
     "#+begin: x\nq\n#+end\n" "#+begin: x\nq\n#+end\nz\n#+end:\n")
-  "Texts whose whole section the Lisp parser must read.")
+  "Texts whose section the Lisp parser must read, all but its headline.")
 
 (defun perf-org-native--answers-p (pos)
   "Return non-nil if the native engine answers for the element at POS."
@@ -78,14 +80,15 @@ Return how many lines the native engine answered, and whether the last."
       (should (cdr (perf-org-native--compare-places text)))))
   (dolist (text perf-org-native--given-up)
     (ert-info (text :prefix "text: ")
-      (should (equal '(0) (perf-org-native--compare-places text))))))
+      (should (equal '(1) (perf-org-native--compare-places text))))))
 
 (ert-deftest perf-org-native-random-places ()
   "Random small sections, always the same, have the same places in both parsers."
   (random "perf-org-native-places")
   (let ((lines (vconcat (mapcar #'string-trim-right perf-org-native--repaired)
                         ["" "" "text" "  text" "- a" "  - b" "\t1. c" "| t |" "# c" ": f"
-                         "-----" "#+name: n" "#+title: t" "[fn:1] n" ":end:" "\\end{a}"]))
+                         "-----" "#+name: n" "#+begin_quote" "#+end_quote"
+                         "#+title: t" "[fn:1] n" ":end:" "\\end{a}"]))
         (answered 0))
     (dotimes (_ 300)
       (let ((text (mapconcat (lambda (_) (aref lines (random (length lines))))
