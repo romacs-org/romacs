@@ -117,8 +117,8 @@ Interactively, open the chat without sending an initial prompt."
 (defun romacs-agent--create (&rest fields)
   "A new session of FIELDS (`romacs-agent--make''s, :id among them),
 known, with its private directory."
-  (let* ((id (plist-get fields :id))
-         (session (apply #'romacs-agent--make
+  (let* ((id (plist-get fields :id)) (now (float-time))
+         (session (apply #'romacs-agent--make :created now :round-at now
                          :dir (expand-file-name id (romacs-agent--state-root))
                          :host-socket (romacs-agent--host-socket id)
                          fields)))

@@ -644,7 +644,8 @@ the words alone.
 - =romacs-ui-card= takes a body and =:look=, a tone of
   =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
   =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
-  =:footer= a muted last line.  =:outline= draws the edge alone.
+  =:footer= a muted last line.  =:outline= draws the edge alone, =:airy=
+  parts the first and last lines from the rows between them by some pixels.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, as a section

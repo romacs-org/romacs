@@ -241,6 +241,7 @@ WRITES has the connections written to."
     (let ((put (symbol-function 'romacs-agent-store-queued-put)) (save #'ignore)
           (item (romacs-agent-item "never" :id "never" :user t)))
       (romacs-agent-attach-race-tests--saving nil
+        (setf (romacs-agent-round-at session) 5.0)
         (process-put old 'ring-host (eq how 'ring))
         (romacs-agent-attach-race-tests--journal dir)
         (when (eq how 'perturn) (setf (romacs-agent-connection session) nil (romacs-agent-harness session) 'perturn))
@@ -258,6 +259,8 @@ WRITES has the connections written to."
                    (lambda (&rest _) (funcall save) (unless (eq how 'missing) (error "No write")))))
           (romacs-agent--enqueue session item))
         (should (equal (romacs-agent-queue session) (list item)))
+        ;; It began no round.
+        (should (equal (romacs-agent-round-at session) 5.0))
         (should (equal (romacs-agent-attach-race-tests--restart session) '(("never"))))))))
 
 (ert-deftest romacs-agent-attach-race-changed-while-it-is-moved ()

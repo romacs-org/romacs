@@ -150,10 +150,16 @@ task's row says it, as a state key."
 (defun romacs-agent-ui--child-row (child)
   "Delegated session CHILD as a row: its state's :key, and the one it
 shows once nothing goes on in it, :inactive.  Its :harness and :model
-are those it runs on now."
-  (let* ((key (if (romacs-agent-settled-p child) 'settled (romacs-agent-ui--state-key child)))
+are those it runs on now.  Settled while something goes on in it, :going is
+that state.  :started, :ended and :resets are times, if known."
+  (let* ((state (romacs-agent-ui--state-key child))
+         (settled (romacs-agent-settled-p child))
+         (key (if settled 'settled state))
          (unit (and (eq key 'watching) (romacs-agent-watch-unit child))))
     (list :session child :key key :inactive (romacs-agent-ui--inactive-key child key)
+          :going (and settled (memq state romacs-agent-ui--live-keys) state)
+          :started (romacs-agent-created child) :ended (romacs-agent-ended-at child)
+          :resets (and (eq key 'limited) (plist-get (romacs-agent-limited child) :resets))
           :title (romacs-agent-title child) :time (romacs-agent-last-time child)
           :harness (romacs-agent-harness child)
           :model (or (romacs-agent-model child) (plist-get (romacs-agent-options child) :model))

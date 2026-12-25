@@ -178,7 +178,8 @@ two, running a line the display sets moving."
 ;; A thread is COLS columns of 8 by 16 samples, wound from 0, at rest, to 1.
 ;; At work two strands go round one another, once in 4 columns and less in 2,
 ;; where a whole turn closes to a blot, and meet at its ends.  At rest it lies
-;; a little slack, in less ink: a line that is neither a rule nor a cursor.
+;; a little slack, one line that is neither a rule nor a cursor.  It has all its
+;; ink there too: quiet text is only just far enough from some themes' cards.
 
 (defun romacs-working--lay (long)
   "How far round the strands of a thread LONG samples long go in one of them."
@@ -208,9 +209,9 @@ ink there, from 0 to 1."
 STEP of 20 turns its strands until each is where the other was."
   (let* ((angle (- (* (- at (/ long 2.0)) (romacs-working--lay long)) (/ (* step float-pi) 20))) (depth (cos angle))
          (angles (list angle (+ angle float-pi))) (angles (if (< depth 0) (nreverse angles) angles)) (depth (abs depth))
-         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.7 (* 0.2 depth wound))))
+         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.7 (* 0.2 (max (- 1 wound) (* depth wound))))))
          (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.7 (* 0.2 depth))))
-         (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.65 (* 0.35 wound)))) (behind (- 1 (* 0.25 depth))))
+         (all (min 1.0 (/ (min at (- long at)) 2.5))) (behind (- 1 (* 0.25 depth))))
     (cl-loop for across from -7.5 to 7.5 collect
              ;; The one behind is thinner, and cut where the other passes.
              (let ((ink (funcall far across 0)))
