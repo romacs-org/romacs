@@ -45,14 +45,15 @@ def plan(tree, external):
     """The run: UNITS (name -> {files, load, require}) and GROUPS
     (extra load-path directories -> files), each file once.  EXTERNAL is the
     units file's mapping (see `tools/compat --help')."""
+    for name, spec in external.items():
+        if 'gnu' in spec:
+            raise ValueError(f'{name}: obsolete "gnu" suite key is no longer supported')
     ert = test_ert(tree)
     units, groups = {}, {(): set()}
     for name, files in modules(ert).items():
         units[name] = dict(kind='module', files=[str(f) for f in files])
         groups[()].update(files)
     for name, spec in external.items():
-        if 'gnu' in spec:
-            raise ValueError(f'{name}: obsolete "gnu" suite key is no longer supported')
         unit = dict(kind='external', files=[], load=spec.get('load', []),
                     require=spec.get('require'))
         if spec.get('tests'):
