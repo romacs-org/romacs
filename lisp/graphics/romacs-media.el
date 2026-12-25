@@ -358,13 +358,17 @@
 
 (put 'romacs-media-mode 'mode-class 'special)
 
+;; Startup defines this whole: every file visited asks it, and only a media
+;; file is to load the rest.
 ;;;###autoload
-(defun romacs-media-visit (file)
-  "Return a new player buffer for local media FILE, or nil to visit normally."
-  (when (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
-             (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
-    (romacs-media--player (expand-file-name file) t)))
+(progn
+  (defun romacs-media-visit (file)
+    "Return a new player buffer for local media FILE, or nil to visit normally."
+    (when (and (member (downcase (or (file-name-extension file) "")) romacs-media-extensions)
+               (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))
+      (romacs-media--player (expand-file-name file) t))))
 
+;;;###autoload
 (defun romacs-media--player (source visit &optional playlist first)
   "A new player of SOURCE, its buffer; with VISIT one that visits the file.
 PLAYLIST, a list of files, plays from the one at FIRST, or 0."
