@@ -1,7 +1,8 @@
 //! The pool ends its own workers without waiting for them: one that
 //! ignores its signals (stopped here) holds neither the pump that finds it
 //! overdue nor the submission that replaces it, and is killed at a later
-//! wait point.
+//! wait point. Jobs sent back meanwhile wait in the order they were
+//! submitted.
 //!
 //! Linux's: the zygote needs fork and pidfds, and the tests read /proc.
 #![cfg(target_os = "linux")]
@@ -91,5 +92,20 @@ fn a_stale_zygote_that_ignores_its_signals_holds_no_submission() {
                                       (isolate-await first 20) (isolate-await second 20)))"), "(quick 3 7)");
     assert_eq!(eval(&mut vm, "(gone zygote)"), "t");
     assert!(!exists(pid), "zygote {pid} was never killed");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
+#[test]
+fn jobs_a_retired_worker_sends_back_wait_in_the_order_they_were_submitted() {
+    let mut vm = vm("nil");
+    let out = eval(&mut vm, "(progn
+        (setq isolate-pool-size 1 busy (isolate-spawn '(lambda () (while t))) iso (isolate-create)
+              jobs (list (isolate-spawn '(lambda () (provide 'sent-back-feature)) :isolate iso)
+                         (isolate-spawn 'list 'b :isolate iso) (isolate-spawn 'list 'c :isolate iso)
+                         (isolate-spawn 'list 'd :isolate iso))
+              later (isolate-spawn 'list 'later))
+        (list (pump-until (lambda () (= (length romacs--isolate-waiting) 4)))
+              (mapcar (lambda (future) (nth 0 (thaw (nth 1 (aref future 6))))) romacs--isolate-waiting)))");
+    assert_eq!(out, "(t (b c d later))");
     eval(&mut vm, "(isolate-kill-all)");
 }

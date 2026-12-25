@@ -585,6 +585,16 @@ Unlike `isolate-spawn', never kill a worker of other features to make room."
              (aset zygote 4 nil)
              zygote)))))
 
+(defun romacs--isolate-waiting-insert (future waiting)
+  "WAITING, futures oldest first, with FUTURE sent back to wait among them.
+Those sent to a worker before, whose generations tell their order, stand
+before those never sent, whose generation is 0; one never sent that finds
+no room goes back to the head it was taken from."
+  (let ((generation (aref future 2)) (earlier nil))
+    (while (and waiting (< 0 (aref (car waiting) 2) generation))
+      (push (pop waiting) earlier))
+    (nconc (nreverse earlier) (cons future waiting))))
+
 (defun romacs--isolate-resubmit (future)
   "Queue FUTURE again with its original requirements and frozen payload."
   (let* ((job (aref future 6))
@@ -592,7 +602,7 @@ Unlike `isolate-spawn', never kill a worker of other features to make room."
          (isolate (romacs--isolate-acquire require nil)))
     (if (eq isolate 'queued)
         (progn (aset future 1 nil)
-               (setq romacs--isolate-waiting (cons future romacs--isolate-waiting)))
+               (setq romacs--isolate-waiting (romacs--isolate-waiting-insert future romacs--isolate-waiting)))
       (aset future 7 (romacs--isolate-refuse-degraded (romacs--isolate-degradation isolate)))
       (romacs--isolate-check-room isolate)
       (romacs--isolate-send-job isolate future))))
