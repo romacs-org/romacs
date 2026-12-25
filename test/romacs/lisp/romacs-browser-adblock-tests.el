@@ -219,9 +219,11 @@ Binds `dir', `port', and `log-file' for BODY."
 (ert-deftest romacs-browser-adblock-configures-each-helper-once-and-after-edits ()
   "Opening a page configures its helper unless that has the current
 options: not twice, but again in a new helper, and after an option
-changed whose own push failed, though an older push ended after it."
+changed whose own push failed, though an older push ended after it.
+Another function's failure on the hook keeps none from it."
   (let ((romacs-browser--buffers (make-hash-table)) (romacs-browser-page 1)
         (romacs-browser-adblock--sent nil) (romacs-browser-adblock-enabled t)
+        (romacs-browser-opened-functions (list (lambda (_) (error "Not this one")) #'romacs-browser-adblock-configure))
         (generation 1) (during nil) (sent nil))
     (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation generation)))
               ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
@@ -241,9 +243,10 @@ changed whose own push failed, though an older push ended after it."
         ;; The option changes while a push waits, and the page asks.
         (setq during (lambda ()
                        (setq during (lambda () (error "Page asks")))
-                       (setopt romacs-browser-adblock-enabled nil)))
-        (romacs-browser-adblock--sync)
-        (should (equal (opened) '(:false)))
+                       (setopt romacs-browser-adblock-enabled t)))
+        (setopt romacs-browser-adblock-enabled nil)
+        (should (equal sent '(t :false)))
+        (should (equal (opened) '(t)))
         (should-not (opened))))))
 
 (ert-deftest romacs-browser-adblock-first-page-of-a-helper-is-configured-cef ()

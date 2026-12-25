@@ -141,15 +141,20 @@ naming the helper as `romacs-browser-status' does."
         (romacs-browser-json (romacs-browser-adblock--config-params))))
 
 ;;;###autoload
-(defun romacs-browser-adblock-configure (page)
-  "Give the helper of PAGE, just opened, the options unless it has them.
-The call waits for nothing: it goes right behind PAGE's open, so a new
-helper has them before the page starts to load."
+(defun romacs-browser-adblock-configure (page &optional wait)
+  "Give the helper of PAGE the options unless it has them.
+With WAIT, wait until it took them.  Else the call goes right behind
+PAGE's open, so a new helper has them before the page starts to load."
   (let ((config (romacs-browser-adblock--config)))
     (unless (equal config romacs-browser-adblock--sent)
-      ;; Out of time at once is an error, the call being on its way.
-      (ignore-errors (romacs-browser--call page "Romacs.adblock.configure" (cdr config) 0))
-      (setq romacs-browser-adblock--sent config))))
+      ;; Noted first: options changed during a wait are noted over these.
+      (setq romacs-browser-adblock--sent config)
+      (condition-case err
+          (romacs-browser--call page "Romacs.adblock.configure" (cdr config) (if wait 5 0))
+        ;; Out of time at once, the call is on its way.
+        (error (when wait
+                 (when (eq config romacs-browser-adblock--sent) (setq romacs-browser-adblock--sent nil))
+                 (signal (car err) (cdr err))))))))
 
 ;; A launch runs this: a session need not have loaded this file.
 ;;;###autoload
@@ -160,11 +165,7 @@ helper has them before the page starts to load."
 Wait until it took them, unless it still starts.  With no live page the
 next one opened brings them, as it does after a call that failed."
   (when-let* ((target (or page (romacs-browser-adblock--any-live-page))))
-    (if (plist-get (romacs-browser-status) :starting)
-        (romacs-browser-adblock-configure target)
-      (let ((config (romacs-browser-adblock--config)))
-        (romacs-browser--call target "Romacs.adblock.configure" (cdr config) 5)
-        (setq romacs-browser-adblock--sent config)))))
+    (romacs-browser-adblock-configure target (not (plist-get (romacs-browser-status) :starting)))))
 
 (defun romacs-browser-adblock--refresh-badge (_)
   "Ask for this buffer's page's adblock status and show it in the mode line."

@@ -144,7 +144,12 @@ page is dead and its `start-failed' event says what to do."
   (let ((page (romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
                                     (romacs-browser--open-plist))))
     (when buffer (romacs-browser-own-page page buffer))
-    (with-demoted-errors "Page not set up: %S" (run-hook-with-args 'romacs-browser-opened-functions page))
+    (run-hook-wrapped 'romacs-browser-opened-functions
+                      (lambda (function)
+                        ;; One function's failure is said, and the rest still run.
+                        (condition-case err (funcall function page)
+                          (error (message "Page %s not set up by %s: %s" page function (error-message-string err))))
+                        nil))
     page))
 
 (defun romacs-browser-own-page (page buffer)
