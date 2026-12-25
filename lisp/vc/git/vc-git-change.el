@@ -48,7 +48,7 @@ standard error's buffer, whole once PIPE, its standard error, is read."
           (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))))))
 
 (defconst vc-git--redirecting-variables
-  '("GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"
+  '("GIT_DIR" "GIT_COMMON_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"
     "GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_NAMESPACE")
   "Variables that turn git from the repository it runs in to another one.
 A Romacs started by a git hook inherits them.  As entries of

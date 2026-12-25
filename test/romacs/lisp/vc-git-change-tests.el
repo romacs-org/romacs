@@ -214,6 +214,7 @@ new mode 100755
       (make-directory other)
       (vc-git-change-tests--git other "init" "-q")
       (let ((process-environment (append (list (concat "GIT_DIR=" other ".git")
+                                               (concat "GIT_COMMON_DIR=" other ".git")
                                                (concat "GIT_WORK_TREE=" other)
                                                (concat "GIT_INDEX_FILE=" other "index")
                                                (concat "GIT_OBJECT_DIRECTORY=" other ".git/objects"))
