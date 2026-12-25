@@ -92,13 +92,6 @@ on disk has an entry in each."
                                 files)))))))
     (plist-put status :files (nreverse files))))
 
-(defun vc-git-status-parse-log (text)
-  "TEXT, `git log' lines of ID US SUBJECT, as (:id ID :subject SUBJECT) plists."
-  (mapcar (lambda (line)
-            (pcase-let ((`(,id . ,subject) (split-string line "\x1f")))
-              (list :id id :subject (string-join subject "\x1f"))))
-          (split-string text "\n" t)))
-
 (defun vc-git-status-parse-commits (text)
   "TEXT, `git log' lines of ID US SHORT US REFS US AUTHOR US TIME US SUBJECT,
 as (:id :short :refs :author :time :subject) plists."

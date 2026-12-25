@@ -192,13 +192,10 @@ made are killed after."
 
 (ert-deftest vc-change-marks-write-whole-then-rename ()
   (vc-change-marks-tests--with-repo
-    (let* ((file (vc-git-change-state-file root))
-           (marks (vc-change-marks-empty)))
-      (vc-change-marks-set marks (cons "a" "1") t)
-      (vc-change-marks-write file marks)
+    (let ((file (vc-git-change-state-file root)))
+      (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks (cons "a" "1") t)))
       (let ((inode (file-attribute-inode-number (file-attributes file))))
-        (vc-change-marks-set marks (cons "b" "2") t)
-        (vc-change-marks-write file marks)
+        (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks (cons "b" "2") t)))
         ;; Another file renamed over it, nothing left beside it.
         (should-not (equal inode (file-attribute-inode-number (file-attributes file))))
         (should (equal (directory-files (file-name-directory file) nil "\\`[^.]\\|\\`\\.[^.]") '("reviewed")))
