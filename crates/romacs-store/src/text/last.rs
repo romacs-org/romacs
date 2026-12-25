@@ -22,9 +22,10 @@ struct Search<S> {
     before_scan: S,
 }
 
-/// The end of the last character that gives a paragraph its direction.
+/// The end of the last character that gives a paragraph its direction, or
+/// form feed, as a line of those and spaces ends one.
 fn letter(text: &str) -> usize {
-    let strong = |c| matches!(bidi_class(c), BidiClass::L | BidiClass::R | BidiClass::AL);
+    let strong = |c| c == '\u{c}' || matches!(bidi_class(c), BidiClass::L | BidiClass::R | BidiClass::AL);
     text.char_indices().rev().find(|&(_, c)| strong(c)).map_or(0, |(at, c)| at + c.len_utf8())
 }
 
@@ -103,12 +104,25 @@ impl Text {
         self.last(range, &Search { none: |kept| &kept.no_rtl, last: right_to_left, before_scan }) == Some(start)
     }
 
-    /// The end of the last character in RANGE that may be a strong one, else
-    /// its start: no letter follows. None is no answer, `before_scan` as in
-    /// [`Self::free_of_rtl`].
+    /// The end of the last character in RANGE that may be a strong one, or a
+    /// form feed, else its start: neither follows. None is no answer,
+    /// `before_scan` as in [`Self::free_of_rtl`].
     #[must_use]
     pub fn last_letter(&self, range: Range<usize>, before_scan: impl Fn(usize) -> bool) -> Option<usize> {
         self.last(range, &Search { none: |kept| &kept.no_letter, last: letter, before_scan })
+    }
+
+    /// Where some text from RANGE's start on ends that holds no letter and no
+    /// form feed. The rest may still begin with a little more of it.
+    /// `before_scan` as in [`Self::last_letter`].
+    #[must_use]
+    pub fn letterless(&self, Range { start: mut low, end: mut high }: Range<usize>, before_scan: impl Fn(usize) -> bool) -> Option<usize> {
+        while high - low > BLOCK_BYTES {
+            let half = low.midpoint(high);
+            let middle = (low..half).rev().find(|&at| self.is_boundary(at))?;
+            if self.last_letter(low..middle, &before_scan)? == low { low = middle } else { high = middle }
+        }
+        Some(low)
     }
 
     fn last(&self, range: Range<usize>, search: &Search<impl Fn(usize) -> bool>) -> Option<usize> {

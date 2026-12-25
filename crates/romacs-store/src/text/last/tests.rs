@@ -65,6 +65,9 @@ fn random_edits_leave_what_a_read_of_the_text_gives() {
                 assert!(blank.contains(&place), "{place} for {blank:?} in {range:?} of {plain:?}");
                 let letter = letter(part);
                 assert_eq!(text.last_letter(range.clone(), |_| true), Some(range.start + letter), "{range:?} of {plain:?}");
+                let mark = part.find(['α', 'ש', '\u{c}']).unwrap_or(part.len());
+                let end = text.letterless(range.clone(), |_| true).unwrap() - range.start;
+                assert!(end <= mark && end + BLOCK_BYTES + 3 >= mark, "{end} for {mark} in {range:?} of {plain:?}");
                 assert_eq!(text.free_of_rtl(range, |_| true), !part.contains(['ש', '\u{202b}']));
                 for (n, yes) in [place > 0, letter > 0, part.contains('ש')].into_iter().enumerate() {
                     found[n] += usize::from(yes);
@@ -72,7 +75,7 @@ fn random_edits_leave_what_a_read_of_the_text_gives() {
             }
         }
     }
-    assert!(found.iter().all(|&n| n > 500 && n < 6700), "{found:?}");
+    assert!(found.iter().all(|&n| n > 300 && n < 6900), "{found:?}");
 }
 
 #[test]

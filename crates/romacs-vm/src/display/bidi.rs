@@ -64,7 +64,7 @@ impl Vm {
         // drawing goes on, as GNU's.
         let quits = window.is_none() || self.mutator.native_quit;
         self.with_buffer_looking_at(quits, &patterns, replacement, |vm, text, point, looks| {
-            let mut paragraphs = if asks { Paragraphs::asking() } else { Paragraphs::default() };
+            let mut paragraphs = if asks { Paragraphs::asking(&patterns[1].bytes) } else { Paragraphs::default() };
             let resolve = RefCell::new(|at: usize| {
                 if ascii { return false; }
                 let byte = at.clamp(low, high) - low;

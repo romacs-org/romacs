@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 pub(crate) struct Kept {
     /// Every character is simple left-to-right text (`text/ltr.rs`).
     pub(crate) ltr: Proof,
-    /// No letter, and nothing that runs right to left (`text/last.rs`).
+    /// No letter nor form feed, and nothing that runs right to left (`text/last.rs`).
     pub(crate) no_letter: Proof,
     pub(crate) no_rtl: Proof,
     /// Where its blank lines are, as `text/last/blank.rs` packs it.
