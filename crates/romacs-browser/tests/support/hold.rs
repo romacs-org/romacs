@@ -24,6 +24,9 @@ fn slow_to_paint(head: &str) -> String {
         "<!doctype html><title>Slow</title><script>{leave}addEventListener('mousedown', event => {{ document.title = 'Clicked ' + event.x; }})</script>{sheet}<p>text</p>"))
 }
 
+/// Waits for the document's text, which its style sheet does not hold up.
+const PARSED: &str = r#"{"expression":"new Promise(function wait(done) { document.querySelector('p') ? done() : setTimeout(wait, 5, done) })","awaitPromise":true}"#;
+
 /// Page 1 of a fresh helper, at the server's PATH once its document started.
 fn slow(name: &str, path: &str) -> Option<(std::process::Child, Session, Arc<AtomicBool>)> {
     let runtime = cef()?;
@@ -75,6 +78,9 @@ fn a_click_on_a_document_that_leaves_is_not_the_next_ones() {
 #[test]
 fn a_stop_does_not_wait_behind_input() {
     let Some((child, mut session, stop)) = slow("hold-stop", "/") else { return };
+    // Chromium calls a document whole that is stopped before it is parsed.
+    session.send(&Request::Call { page: 1, request: 1, method: "Runtime.evaluate".into(), params: PARSED.into() });
+    session.until("the parsed document", |push| matches!(push, Push::Reply { request: 1, .. }));
     session.send(&Request::Hidden { page: 1, hidden: true });
     click(&mut session, 100);
     session.send(&Request::Go { page: 1, go: Go::Stop, load: 2 });
