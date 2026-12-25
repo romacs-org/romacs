@@ -311,7 +311,7 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 #[test]
 fn retired_kernels_report_their_own_image_names() {
     use crate::Primitive::{
-        BareSymbol, CurrentKill, CustomVariableP, ExpandFileName, FileDirectoryP, FramePixelHeight,
+        BareSymbol, Bignump, CurrentKill, CustomVariableP, ExpandFileName, FileDirectoryP, FramePixelHeight,
         FramePixelWidth, HashKeyAt, HashNext, HashTableContainsP, HashTableKeys, HashTableValues,
         HashValueAt, InsertInherit, KillNew, LookupKey, Message, Nconc, RemoveOverlays, Widen, WindowChild,
         YankFinalize, YankPart, YankPropertyRun,
@@ -342,6 +342,7 @@ fn retired_kernels_report_their_own_image_names() {
         (FramePixelWidth, "retired primitive #:vm2-frame-pixel-width"),
         (FramePixelHeight, "retired primitive #:vm2-frame-pixel-height"),
         (RemoveOverlays, "retired primitive #:vm2-remove-overlays"),
+        (Bignump, "retired primitive #:vm2-bignump"),
     ] {
         for engine in [false, true] {
             let result = call_kernel(&mut vm, p, &[Value::NIL], engine);

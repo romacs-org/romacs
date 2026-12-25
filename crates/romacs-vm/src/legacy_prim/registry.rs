@@ -159,7 +159,7 @@ legacy! {
     HashValueAt = "#:vm2-hash-value", (2, Some(2));
     Integerp = "integerp", (1, Some(1));
     Fixnump = "fixnump", (1, Some(1));
-    Bignump = "bignump", (1, Some(1));
+    Bignump = "#:vm2-bignump", (1, Some(1));
     LookingAt = "looking-at", (1, Some(2));
     StringMatch = "string-match", (2, Some(4));
     MatchString = "match-string", (1, Some(2));
