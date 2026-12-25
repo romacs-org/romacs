@@ -121,7 +121,7 @@ pub(crate) fn regex_unibyte_to_char(byte: u8) -> u32 {
 
 /// Rust scalar used by Unicode predicates and the
 /// existing standalone category matcher. Syntax and word-boundary table reads
-/// instead retain the full `EmacsChar`.
+/// instead read the full code.
 pub(crate) fn regex_scalar_char(code: u32) -> char {
     if emacs_char::char_byte8_p(code) {
         char::from(emacs_char::char_to_byte8(code))

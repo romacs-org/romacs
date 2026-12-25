@@ -62,7 +62,7 @@ fn group_numbers_above_gnus_max_regnum_never_alias_lower_slots() {
         assert_eq!((regs.start[0], regs.end[0]), (0, 4));
         assert_eq!((regs.start[1], regs.end[1]), (0, 1));
         assert_eq!((regs.start[255], regs.end[255]), (1, 2));
-        assert_eq!(regs.num_regs(), 256, "later groups take no room");
+        assert_eq!(regs.start.len(), 256, "later groups take no room");
     }
 }
 

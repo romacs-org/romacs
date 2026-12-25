@@ -53,7 +53,7 @@ pub mod syntax_class;
 #[cfg(test)]
 mod test_utils;
 
-pub use case_table::{CaseTable, EmacsStr, EmacsText, emacs_downcase_compat};
+pub use case_table::{CaseTable, EmacsStr, EmacsText};
 pub use syntax_class::{
     SyntaxClass, standard_syntax_class_for_code,
 };

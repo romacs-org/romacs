@@ -76,11 +76,6 @@ impl EmacsText for EmacsStr<'_> {
 /// The built-in downcase the matcher's standard canon uses: Unicode
 /// lowercase (first char of the mapping), except for the listed codes, which
 /// stay themselves.
-#[must_use]
-pub fn emacs_downcase_compat(code: i64) -> i64 {
-    u32::try_from(code).map_or(code, |c| i64::from(downcase_code(c)))
-}
-
 pub(crate) fn downcase_code(code: u32) -> u32 {
     if preserve_emacs_downcase_payload(code) {
         return code;

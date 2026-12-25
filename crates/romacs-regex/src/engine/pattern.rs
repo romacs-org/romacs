@@ -196,9 +196,4 @@ impl MatchRegisters {
             end: SmallVec::from_elem(-1, num_groups),
         }
     }
-
-    #[must_use]
-    pub fn num_regs(&self) -> usize {
-        self.start.len()
-    }
 }
