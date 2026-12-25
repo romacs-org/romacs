@@ -126,7 +126,7 @@ fn a_partial_span_keeps_isolates_and_the_following_text() {
 }
 
 /// What can turn a paragraph, or keep it from turning, and plain text.
-const PIECES: [&str; 26] = ["α", "λόγος", "▾", "\u{e0b0}", "1", " ", "\t", "abc", "—", "\n", "\n\n", "\n \t\n", "\u{2029}", "\u{2066}",
+const PIECES: [&str; 29] = ["α", "λόγος", "▾", "\u{e0b0}", "1", " ", "\t", "abc", "—", "\n", "\n\n", "\n \t\n", "\n\u{c}\n", "\u{c}", "\n\u{c} \n", "\u{2029}", "\u{2066}",
     "\u{2068}", "\u{2069}", "ש", "ש", "مر", "١", "\u{200f}", "\u{61c}", "\u{202b}", "\u{202e}", "\u{2067}", "\u{2069}"];
 
 /// Random edits of a text made of a few pieces, so that they meet often.
@@ -135,12 +135,14 @@ struct Edits { dice: u64, pieces: [&'static str; 5] }
 impl Edits {
     fn new(seed: u64) -> Self {
         let mut edits = Self { dice: 0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed), pieces: ["\n"; 5] };
-        match seed % 4 {
+        match seed % 5 {
             // A letter inside an isolate settles nothing for what follows it,
             // which a next line without a letter of its own shows.
             0 => edits.pieces = ["\n1", "α", "ש", "\u{2066}α\u{2069}", "\u{2066}"],
             // An object over a newline leaves an isolate open past it.
             1 => edits.pieces = ["\n", "α", "α\u{2069}ש", "\u{2066}", "\u{2066}\n"],
+            // Blanks that end a paragraph, and yet start none.
+            4 => edits.pieces = [["\n\u{c} \n", "\n\u{c}\n"][edits.below(2)], "α\n", "ש", [" ", "\u{c}", "1"][edits.below(3)], "\n"],
             _ => for at in 1..5 { edits.pieces[at] = edits.pick(&PIECES); },
         }
         edits
@@ -215,7 +217,10 @@ fn a_command_scans_no_ascii_text() {
         unread.set(unread.get() + n);
         true
     };
-    assert!(vm.shown_text(buffer).unwrap().store_text().free_of_rtl(0..LEN, count));
+    let shown = vm.shown_text(buffer).unwrap();
+    assert!(shown.store_text().free_of_rtl(0..LEN, count));
+    assert_eq!(unread.replace(0), LEN);
+    assert_eq!(shown.store_text().last_blank(0..LEN, count), Some(0));
     assert_eq!(unread.get(), LEN);
 }
 
@@ -225,7 +230,7 @@ fn the_shortcut_gives_every_line_the_direction_a_search_gives() {
     for seed in 1..=150 {
         let (mut vm, window, buffer) = setup("(insert \"α\")");
         // A paragraph that starts inside a line.
-        if seed % 4 == 2 { vm.eval_source_raw("(setq bidi-paragraph-start-re \"ש\")").unwrap(); }
+        if seed % 5 == 2 { vm.eval_source_raw("(setq bidi-paragraph-start-re \"ש\")").unwrap(); }
         let mut edits = Edits::new(seed);
         for step in 0..14 {
             let edit = edits.next();
