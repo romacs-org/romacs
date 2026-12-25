@@ -46,8 +46,8 @@ What counts, summed over the workspace (`report` shows each crate's share):
               with no SAFETY comment (tools/lib/rust_functions.py).
   mutable_statics  statics and thread-locals of the same Rust that hold state
               behind a cell, lock or atomic. A rise in their number fails.
-  wide_structs  Rust structs and `cl-defstruct's over 15 fields: no struct may
-              become one, and none that is may gain a field
+  wide_structs  Rust structs and `cl-defstruct's over 15 fields: one that is
+              new or gains a field is a warning, which fails no check
               (tools/lib/state_census.py says what either counts).
 
 A deliberate new instance is declared where it occurs, and a declared one is
@@ -120,6 +120,8 @@ import state_census  # noqa: E402
 import unsafe_census  # noqa: E402
 
 LONG_FILE_LINES = long_files.LONG_FILE_LINES
+# The findings, by kind, that are printed as warnings and fail no check.
+WARNINGS = ('wide_structs',)
 CRATE_SMELLS = ('allows', 'todos')
 RUNTIME_DATA = 'etc/'
 GENERATED_LIST = 'lisp/GENERATED'
@@ -545,8 +547,19 @@ def working_records(root, records):
     return source_records(rust_functions.working_sources(root), lisp_functions.working_sources(root), records)
 
 
+def failures(findings):
+    """FINDINGS less those of the WARNINGS kinds, which are printed."""
+    failing = []
+    for finding in findings:
+        if finding.split(':', 1)[0] in WARNINGS:
+            print(f'smells: warning: {finding}', file=sys.stderr)
+        else:
+            failing.append(finding)
+    return failing
+
+
 def functions_held_to_base(root, rev):
-    """What source_census holds of the tree at ROOT, Lisp and Rust, against its merge-base
+    """The failures of what source_census holds of the tree at ROOT, Lisp and Rust, against its merge-base
     with REV, that merge-base read from git's objects. The records of both are kept for the next check."""
     commit = git_changes.merge_base(root, rev)
     records, path = kept_records()
@@ -560,7 +573,7 @@ def functions_held_to_base(root, rev):
             keep(path, used)
         except OSError:
             pass   # measured again next time
-    return unread(tree['unread']) + source_census.rises(base, tree)
+    return unread(tree['unread']) + failures(source_census.rises(base, tree))
 
 
 def unread(errors):

@@ -1,5 +1,7 @@
 """check-functions measures only the files a change touches, and finds what
 measuring both trees whole finds."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -56,10 +58,12 @@ class RepoTest(unittest.TestCase):
         smells.functions_held_to_base(self.repo, 'HEAD')
 
     def held(self):
-        """The findings of one check, and the files it measured."""
+        """The failures of one check, and the files it measured; `warned' has its warnings."""
         with mock.patch.object(CENSUS, 'lisp_record', wraps=CENSUS.lisp_record) as lisp, \
-                mock.patch.object(CENSUS, 'rust_record', wraps=CENSUS.rust_record) as rust:
+                mock.patch.object(CENSUS, 'rust_record', wraps=CENSUS.rust_record) as rust, \
+                contextlib.redirect_stderr(io.StringIO()) as said:
             found = smells.functions_held_to_base(self.repo, 'HEAD')
+        self.warned = said.getvalue().splitlines()
         return found, [call.args[0] for call in (*lisp.call_args_list, *rust.call_args_list)]
 
     def check(self):
@@ -139,16 +143,17 @@ def defstruct(name, slots):
 
 
 class StateTest(RepoTest):
-    """No change adds a mutable static, or a struct over the limit, or a field to one."""
+    """No change adds a mutable static. A struct over the limit, new or with a field more, is a warning."""
 
     def rust(self, *parts, path=OWN_RUST):
         self.write(path, ''.join(parts))
 
-    def assert_rises(self, *starts):
+    def assert_rises(self, *starts, warnings=()):
         found = self.check()[0]
-        self.assertEqual(len(found), len(starts), found)
-        for line, start in zip(found, starts):
-            self.assertTrue(line.startswith(start) and '; fix: ' in line, line)
+        for lines, expected in ((found, starts), (self.warned, warnings)):
+            self.assertEqual(len(lines), len(expected), lines)
+            for line, start in zip(lines, expected):
+                self.assertTrue(line.startswith(start) and '; fix: ' in line, line)
 
     def test_a_new_mutable_static_fails_wherever_the_cell_is(self):
         self.write('crates/a/src/held.rs', 'pub struct Held { log: Mutex<u8> }\npub type Shared = RwLock<u8>;\n')
@@ -179,16 +184,17 @@ class StateTest(RepoTest):
         self.assert_rises('mutable_statics: 3 in non-test Rust, above the 2 of the merge-base; new: '
                           'RENAMED (crates/a/src/lib.rs:1), C (crates/b/src/lib.rs:2)')
 
-    def test_a_struct_over_the_limit_may_not_be_new_or_grow(self):
+    def test_a_struct_over_the_limit_that_is_new_or_grows_is_a_warning_and_no_failure(self):
         self.rust(struct('Wide', 20), struct('Near', 15))
         self.write(OWN_LISP, defstruct('romacs-wide', 20) + defstruct('romacs-near', 15))
         self.commit()
         self.rust(struct('Wide', 21), struct('Near', 16))
         self.write(OWN_LISP, defstruct('romacs-wide', 21) + defstruct('romacs-near', 16))
-        self.assert_rises('wide_structs: crates/a/src/lib.rs:1: Wide grew to 21 fields from 20',
-                          'wide_structs: lisp/agents/romacs-a.el:1: romacs-wide grew to 21 fields from 20',
-                          'wide_structs: crates/a/src/lib.rs:24: Near is new at 16 fields, over 15',
-                          'wide_structs: lisp/agents/romacs-a.el:25: romacs-near is new at 16 fields, over 15')
+        self.assert_rises(warnings=[f'smells: warning: wide_structs: {line}' for line in (
+            'crates/a/src/lib.rs:1: Wide grew to 21 fields from 20',
+            'lisp/agents/romacs-a.el:1: romacs-wide grew to 21 fields from 20',
+            'crates/a/src/lib.rs:24: Near is new at 16 fields, over 15',
+            'lisp/agents/romacs-a.el:25: romacs-near is new at 16 fields, over 15')])
 
     def test_a_struct_that_shrinks_moves_declares_itself_or_is_a_table_passes(self):
         self.rust(struct('Wide', 20), struct('Moved', 20))

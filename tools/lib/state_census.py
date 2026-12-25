@@ -14,7 +14,7 @@ out. A Rust struct of at most TABLE_TYPES field types is a table (interned
 symbols, pipelines), not state.
 
 tools/lib/smells.py holds both to the merge-base: the statics' number may not
-rise, no struct may become wide, and none that is may gain a field. A
+rise, and a struct that becomes wide, or is and gains a field, is a warning. A
 deliberate one is declared in the comment lines directly above it:
 `SMELL(mutable-static): reason`, `SMELL(wide-struct): reason`.
 """
