@@ -19,7 +19,7 @@ use std::path::PathBuf;
 /// [`workspace_root`] should read it; call sites never choose it directly.
 #[must_use]
 pub fn cargo_workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_WORKSPACE_DIR"))
+    PathBuf::from(env!("ROMACS_WORKSPACE_DIR"))
 }
 
 /// The workspace root nextest exports at runtime: the live workspace on
