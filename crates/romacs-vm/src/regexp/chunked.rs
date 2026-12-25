@@ -74,7 +74,7 @@ type Chunk<'a> = (&'a [u8], usize, usize);
 
 /// A search over pieces of the text from `low`, and where the last one
 /// starts.
-struct Asked {
+pub(super) struct Asked {
     engine: regex::Search,
     low: usize,
     base: usize,
@@ -82,7 +82,8 @@ struct Asked {
 
 impl Asked {
     /// The groups of the last answer, in the text's positions.
-    fn groups(&mut self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+    #[inline]
+    pub(super) fn groups(&mut self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
         let base = self.base;
         let shifted = move |(start, end)| (base + start, base + end);
         self.engine.groups().map(move |group| group.map(shifted))
@@ -156,10 +157,26 @@ pub(super) struct ChunkSearch<'a> {
     of: Accessible<'a>,
     /// A copy of a window that no chunk holds.
     scratch: Vec<u8>,
+    /// Its own: a borrowed one costs a load at each of a text's chunks.
     search: Asked,
 }
 
 impl<'a> Accessible<'a> {
+    #[inline]
+    fn new(buffer: TextRef<'a>) -> Self {
+        let visible = buffer.accessible();
+        Self {
+            text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
+            multibyte: buffer.multibyte(), point: buffer.point().0,
+        }
+    }
+
+    /// A new search over it.
+    #[inline]
+    fn search(&self) -> Asked {
+        Asked { engine: regex::Search::default(), low: self.low, base: 0 }
+    }
+
     fn floor(&self, cur: &mut Cursor<'a>, at: usize) -> usize {
         floor_boundary(self.text, cur, self.low, self.high, at)
     }
@@ -196,21 +213,78 @@ impl<'a> Accessible<'a> {
         let end = if more { target } else { self.ceil(cur, limit.saturating_add(SEARCH_MARGIN)) };
         Piece { bytes: self.window(scratch, cur, start..end), start, stop: target.min(limit), more }
     }
+
+    /// The match at ORIGIN that ends by STOP, over longer and longer pieces.
+    #[inline(never)]
+    fn match_in_pieces(&self, cur: &mut Cursor<'a>, search: &mut Asked, q: Query<'_>, origin: usize, stop: usize) -> Answer {
+        let mut scratch = Vec::new();
+        let mut span = 32usize;
+        loop {
+            let target = self.ceil(cur, origin.saturating_add(span).min(stop));
+            let piece = self.piece(&mut scratch, cur, origin, target, stop);
+            match q.match_at(search, &piece, self.point, origin) {
+                Err(Stop::More(_)) => span = span.saturating_mul(2),
+                answer => return answer,
+            }
+        }
+    }
+}
+
+/// Point, where a match may start, and the chunk it is in, if one holds it as
+/// it lies.
+pub(super) struct Here<'a> {
+    of: Accessible<'a>,
+    chunk: Option<Chunk<'a>>,
+}
+
+impl<'a> Here<'a> {
+    /// Point in BUFFER, unless PATTERN cannot match there for the byte after it.
+    #[inline]
+    pub(super) fn new(buffer: TextRef<'a>, pattern: &CompiledPattern) -> Option<Self> {
+        let of = Accessible::new(buffer);
+        let chunk = if of.point < of.high { of.chunk(&mut of.text.cursor(), of.point) } else { None };
+        let first = match chunk {
+            Some((bytes, start, _)) => bytes.get(of.point - start).copied(),
+            None => of.text.bytes(of.point..of.high.min(of.point + 1)).first().copied(),
+        };
+        (!pattern.rejects_first_byte(first)).then_some(Self { of, chunk })
+    }
+
+    /// A search to look with, which keeps the groups.
+    #[inline]
+    pub(super) fn search(&self) -> Asked {
+        self.of.search()
+    }
+
+    /// The match there: most often the chunk tells.
+    #[inline]
+    pub(super) fn look(self, search: &mut Asked, q: Query<'_>) -> Answer {
+        let Accessible { low, high, point, .. } = self.of;
+        // The character before point is in it too, or there is none.
+        if let Some((bytes, start, end)) = self.chunk && (point == low || point > start) {
+            match q.match_at(search, &Piece { bytes, start, stop: end, more: end < high }, point, point) {
+                Err(Stop::More(_)) => {}
+                answer => return answer,
+            }
+        }
+        self.of.match_in_pieces(&mut self.of.text.cursor(), search, q, point, high)
+    }
 }
 
 impl<'a> ChunkSearch<'a> {
     #[inline]
     pub(super) fn new(buffer: TextRef<'a>) -> Self {
-        let visible = buffer.accessible();
-        let of = Accessible {
-            text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
-            multibyte: buffer.multibyte(), point: buffer.point().0,
-        };
-        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::default(), low: of.low, base: 0 } }
+        let of = Accessible::new(buffer);
+        Self { of, scratch: Vec::new(), search: of.search() }
     }
 
-    /// The match at `origin` (`looking-at`) that ends by `stop`: in most
-    /// texts one chunk tells.
+    /// The search, with the groups of the last match.
+    pub(super) fn asked(self) -> Asked {
+        self.search
+    }
+
+    /// The match at `origin` that ends by `stop`: in most texts one chunk
+    /// tells.
     #[inline]
     fn match_at(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, stop: usize) -> Answer {
         let Accessible { low, high, point, .. } = self.of;
@@ -227,47 +301,32 @@ impl<'a> ChunkSearch<'a> {
                 }
             }
         }
-        self.match_in_pieces(cur, q, origin, stop)
+        self.of.match_in_pieces(cur, &mut self.search, q, origin, stop)
     }
 
-    /// `match_at` over longer and longer pieces.
-    #[inline(never)]
-    fn match_in_pieces(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, origin: usize, stop: usize) -> Answer {
-        let Accessible { point, .. } = self.of;
-        let mut span = 32usize;
-        loop {
-            let target = self.of.ceil(cur, origin.saturating_add(span).min(stop));
-            let piece = self.of.piece(&mut self.scratch, cur, origin, target, stop);
-            match q.match_at(&mut self.search, &piece, point, origin) {
-                Err(Stop::More(_)) => span = span.saturating_mul(2),
-                answer => return answer,
-            }
-        }
-    }
-
-    /// Run `looking-at` or `count.unsigned_abs()` forward/backward searches,
-    /// each a search of its own. REGISTERS, if given, keep the last match
-    /// even when a later search fails. Only success supplies a new point.
+    /// Run COUNT searches, backward if it is negative, each a search of its
+    /// own and all to LIMIT: where the last match leaves point. BEFORE gets
+    /// the groups of the last match with one to follow it, which a failure
+    /// leaves as the match data.
     #[inline]
-    pub(super) fn run_repeat(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, looking: bool, count: i64, limit: usize, mut registers: Option<&mut Registers>)
-        -> Result<Option<usize>, Stop> {
+    pub(super) fn run_repeat(&mut self, q: Query<'_>, count: i64, limit: usize, before: &mut Registers) -> Result<Option<usize>, Stop> {
+        let mut cursor = self.of.text.cursor();
         // `\=` still tests the original point on each repetition.
         let mut point = self.of.point;
         let mut left = count.unsigned_abs();
         while left > 0 {
-            let found = if looking { self.match_at(cur, q, point, self.of.high) }
-                else if count > 0 { self.search_forward(cur, q, point, limit) }
-                else { self.search_backward(cur, q, point, limit) };
+            let found = if count > 0 { self.search_forward(&mut cursor, q, point, limit) }
+                else { self.search_backward(&mut cursor, q, point, limit) };
             #[cfg(test)]
             super::note(&super::WORK, usize::try_from(self.search.engine.work()).unwrap_or(usize::MAX));
             let Some(found) = found? else { return Ok(None) };
             point = if count > 0 { found.end } else { found.start };
-            if let Some(registers) = &mut registers {
-                registers.clear();
-                registers.extend(self.search.groups());
-            }
             left -= 1;
-            if left > 0 { self.search.engine.renew(); }
+            if left > 0 {
+                before.clear();
+                before.extend(self.search.groups());
+                self.search.engine.renew();
+            }
         }
         Ok(Some(point))
     }

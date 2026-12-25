@@ -65,7 +65,9 @@ it knows of and the files it knows one side deleted.")
 (defvar romacs-agent-colleagues--changed (make-hash-table :test #'equal)
   "(REPOSITORY . PATH) to the worktree roots that change it.")
 (defvar romacs-agent-colleagues--shared (make-hash-table :test #'equal)
-  "Session ids to a list of what they share (`romacs-agent-colleagues--sharing').")
+  "Session ids to (SHARING . UNTOLD) since the last comparison: what each
+shares (`romacs-agent-colleagues--sharing'), and the part of it not yet
+looked at for news (`romacs-agent-colleagues-line').")
 
 ;;; Where sessions work
 
@@ -260,13 +262,18 @@ a file many change."
                             (romacs-agent-changes-meet path changes (romacs-agent-changes-of there)))
              when met collect (list theirs there (if (eq (car met) 'changed) changed (car met)) path (cdr met))))))
 
+(defun romacs-agent-colleagues--shared-of (id)
+  "Session ID's (SHARING . UNTOLD) of `romacs-agent-colleagues--shared'."
+  (with-memoization (gethash id romacs-agent-colleagues--shared)
+    (let* ((lead (romacs-agent-colleagues--lead id))
+           (sharing (seq-group-by #'car (cl-loop for here in (romacs-agent-colleagues--worktrees id)
+                                                 append (romacs-agent-colleagues--meetings here lead)))))
+      (cons sharing sharing))))
+
 (defun romacs-agent-colleagues--sharing (id)
-  "What session ID shares with its colleagues, as
-`romacs-agent-colleagues--meetings' says it."
-  (car (with-memoization (gethash id romacs-agent-colleagues--shared)
-         (let ((lead (romacs-agent-colleagues--lead id)))
-           (list (cl-loop for here in (romacs-agent-colleagues--worktrees id)
-                          append (romacs-agent-colleagues--meetings here lead)))))))
+  "What session ID shares with its colleagues: ((LEAD . ITEMS)...), ITEMS
+as `romacs-agent-colleagues--meetings' says them."
+  (car (romacs-agent-colleagues--shared-of id)))
 
 (defun romacs-agent-colleagues--files (items &rest hows)
   "The files of ITEMS that meet as one of HOWS, a moved one with where to:
@@ -301,8 +308,8 @@ with session READER (sharedWithYou), each only when there is any."
   (when romacs-agent-colleagues
     (let* ((roots (romacs-agent-colleagues--worktrees id)) (lead (romacs-agent-colleagues--lead id))
            (work (delq nil (mapcar #'romacs-agent-colleagues--work-json roots)))
-           (items (and reader (cl-remove-if-not (lambda (item) (and (equal (car item) lead) (member (nth 1 item) roots)))
-                                                (romacs-agent-colleagues--sharing reader))))
+           (items (and reader (cl-remove-if-not (lambda (item) (member (nth 1 item) roots))
+                                                (cdr (assoc lead (romacs-agent-colleagues--sharing reader))))))
            (shared (romacs-mcp--object)))
       (when work (puthash "work" (vconcat (seq-take work romacs-agent-colleagues--shown)) task))
       (when items
@@ -329,14 +336,17 @@ with session READER (sharedWithYou), each only when there is any."
 (defun romacs-agent-colleagues-line (reader)
   "What session READER should know of its colleagues now, or nil.
 It is news once: asking again gives nil until a file is newly deleted.
-More than three colleagues wait for the next answer."
+More than three colleagues wait for the next answer.
+Every tool's answer asks, so what was looked at once is not again: only a
+comparison can make it news."
   (when romacs-agent-colleagues
-    (cl-loop for (lead . items) in (seq-group-by #'car (romacs-agent-colleagues--sharing reader))
-             when (and (romacs-agent-colleagues--present-p lead)
-                       (romacs-agent-colleagues--tell reader lead items))
-             collect (romacs-agent-colleagues--sentence lead items) into lines
-             until (length> lines 2)
-             finally return (and lines (string-join lines "\n")))))
+    (let ((shared (romacs-agent-colleagues--shared-of reader)) (lines nil) (untold nil))
+      (pcase-dolist ((and group `(,lead . ,items)) (cdr shared))
+        (cond ((or (length> lines 2) (not (romacs-agent-colleagues--present-p lead))) (push group untold))
+              ((romacs-agent-colleagues--tell reader lead items)
+               (push (romacs-agent-colleagues--sentence lead items) lines))))
+      (setcdr shared (nreverse untold))
+      (and lines (string-join (nreverse lines) "\n")))))
 
 (defun romacs-agent-colleagues-add (reader tool answer)
   "ANSWER of TOOL to session READER, with what it should know of its

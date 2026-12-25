@@ -7,8 +7,7 @@
 //! loading it sets the same widths again.
 //!
 //! Every run of `(aref char-width-table C)` other than 1 over 0..#x3FFFFF,
-//! read from pinned GNU 32.0.50 (`emacs -Q --batch`, any UTF-8 locale);
-//! `tests/char_width_sweep.rs` holds a bare VM to it.
+//! read from pinned GNU 32.0.50 (`emacs -Q --batch`, any UTF-8 locale).
 use crate::forwarded::Init;
 
 pub(crate) const DUMPED: &[(u32, u32, Init)] = &[

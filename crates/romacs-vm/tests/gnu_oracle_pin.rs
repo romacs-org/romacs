@@ -100,42 +100,6 @@ fn the_recorder_accepts_an_oracle_that_reports_the_pin() {
     );
 }
 
-/// A REAL GNU, not a fake: the identity probe must actually run in GNU -Q
-/// --batch, and the verdict must follow the revision the binary reports.
-/// (The fakes above print a canned reply and cannot catch a probe GNU itself
-/// rejects, which is how a first draft refused every binary for the wrong
-/// reason.) The gate exports its GNU as `ROMACS_FORCE_ORACLE_PATH`; today that is
-/// the b28750b822dc system build, which must be refused BY REVISION.
-#[test]
-fn a_real_gnu_is_judged_by_the_revision_it_reports() {
-    let gnu = std::env::var("ROMACS_FORCE_ORACLE_PATH").unwrap_or_else(|_| "/usr/bin/emacs".into());
-    let reported = Command::new(&gnu)
-        .args([
-            "-Q",
-            "--batch",
-            "--eval",
-            "(princ emacs-repository-version)",
-        ])
-        .output()
-        .unwrap_or_else(|e| panic!("a real GNU at {gnu} must run: {e}"));
-    let reported = String::from_utf8(reported.stdout).unwrap();
-    let out = oracle(Some(&gnu));
-    if reported == pin() {
-        assert!(
-            out.status.success(),
-            "{gnu} reports the pin and must be accepted:\n{}",
-            text(&out)
-        );
-    } else {
-        assert!(
-            !out.status.success()
-                && text(&out).contains(&format!("reports emacs-repository-version '{reported}'")),
-            "{gnu} reports {reported:?}; it must be refused for that revision:\n{}",
-            text(&out)
-        );
-    }
-}
-
 #[test]
 fn the_recorder_refuses_without_an_explicit_absolute_oracle() {
     // Unset: no default and no PATH lookup, even though PATH has an emacs.

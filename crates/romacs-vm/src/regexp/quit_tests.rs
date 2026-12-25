@@ -49,7 +49,7 @@ fn a_short_search_ends_in_a_press_made_before_it() {
     let nil = Value::NIL;
     let run = |vm: &mut Vm, p: Primitive| match p {
         Primitive::StringMatch => vm.regexp_string_match([group, string, nil, nil], false),
-        Primitive::LookingAt => vm.regexp_buffer_search(p, false, [word, nil, nil, nil]),
+        Primitive::LookingAt => vm.regexp_looking_at(word, nil, false),
         p => vm.regexp_buffer_search(p, false, [group, nil, nil, nil]),
     };
     for p in [Primitive::StringMatch, Primitive::LookingAt, Primitive::ReSearchForward, Primitive::ReSearchBackward] {
@@ -101,7 +101,7 @@ fn assert_short_searches_quit(vm: &mut Vm, signal: &QuitSignal, mut make: impl F
     let [pattern, string] = [r#""foo""#, r#""foo""#].map(|source| vm.eval_source_raw(source).unwrap());
     let nil = Value::NIL;
     for looking in [false, true] {
-        let search = |vm: &mut Vm| if looking { vm.regexp_buffer_search(Primitive::LookingAt, false, [pattern, nil, nil, nil]) }
+        let search = |vm: &mut Vm| if looking { vm.regexp_looking_at(pattern, nil, false) }
             else { vm.regexp_string_match([pattern, string, nil, nil], false) };
         assert!(search(vm).is_ok_and(|found| found != nil));
         make(vm);
