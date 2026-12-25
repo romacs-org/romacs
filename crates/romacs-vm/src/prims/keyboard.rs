@@ -216,6 +216,15 @@ fn turn_left(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     Ok(Step::Done(Value::TRUE))
 }
 
+// keyboard.c handle_user_signal's debugger entry, for a host whose loop found the signal
+// (`Vm::run_debug_event'): the quit that enters it, raised here.
+defsubr! { name = "romacs--debug-event", gnu = "romacs:keyboard", effect = Global,
+fn debug_event(cx) {
+    cx.debug_event();
+    cx.maybe_quit()?;
+    Ok(Value::NIL)
+}}
+
 // command_loop_2 one command for an embedder with no host keyboard, whose
 // keys it queued: `romacs--transport-command' of the Lisp half, which ends
 // input at once where a read finds the queues empty.

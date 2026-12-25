@@ -1,13 +1,16 @@
 //! `top-level` from Lisp a host runs outside a command (keyboard.c
 //! `command_loop_2`'s catch, which holds whatever `read_char` runs while it
 //! waits): a timer, a process filter, the idle round, a redisplay's hook, a
-//! special event, a turn that parked first. Each enters a recursive edit, as
-//! the debugger does, and reads `top-level` there.
+//! special event, a turn that parked first, a debug event found while idle.
+//! Each enters a recursive edit, as the debugger does, and reads `top-level`
+//! there.
 use romacs_core::{Step, TurnId, Wait, Woke};
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
+#[path = "support/own_test.rs"]
+mod own_test;
 
 /// `t-dig` notes how far it got. Its second key, `exit-recursive-edit`, is
 /// read only when `top-level` left it where it was.
@@ -91,5 +94,26 @@ fn a_turn_that_parked_is_left_for_the_top_level() {
             if let Some(at) = deadline { std::thread::sleep(at.saturating_duration_since(std::time::Instant::now())); }
             step = vm.resume_turn(TurnId(1), Woke::Polled(vec![0; fds.len()])).unwrap();
         }
+    });
+}
+
+/// SIGUSR2 while the host's loop waits: the debugger it enters is left as
+/// one a callback entered.
+#[test]
+fn a_debug_event_while_idle_is_left_for_the_top_level() {
+    if !own_test::alone(module_path!(), "a_debug_event_while_idle_is_left_for_the_top_level") { return; }
+    romacs_vm::host::catch_user_signals().unwrap();
+    leaves("(setq debug-on-event 'sigusr2 debugger #'t-dig)", |vm| {
+        assert!(!vm.debug_event_waiting());
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR2).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !vm.debug_event_waiting() {
+            assert!(std::time::Instant::now() < end, "the signal arrived");
+            std::thread::yield_now();
+        }
+        vm.enter_non_command_busy();
+        vm.run_debug_event().unwrap();
+        vm.leave_busy();
+        assert!(!vm.debug_event_waiting(), "taken once");
     });
 }
