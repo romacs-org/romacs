@@ -125,7 +125,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
   "A chip of something stopped at its account's usage limit.")
 (defconst romacs-agent-ui--marks
   '((you chip-you romacs-agent-approval romacs-agent-chip-you "needs you")
-    (failed chip-failed romacs-agent-failed romacs-agent-chip-failed "failed")
+    (failed chip-failed romacs-agent-error romacs-agent-chip-failed "failed")
     (limited limited romacs-agent-limited romacs-agent-chip-limited "at its limit")
     (working chip-working romacs-agent-running romacs-agent-chip-working "working")
     (done ok romacs-agent-done romacs-agent-chip-done "done")

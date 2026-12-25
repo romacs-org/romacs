@@ -5,8 +5,8 @@
 ;;; Commentary:
 ;; A harness tells the steps of its turn again each time one moves on
 ;; (the `steps' event).  A turn has one block of them, rewritten where it
-;; is.  It folds to its first line once every step is done or its turn
-;; ends, and opens again if a step is left after all.  RET shows all of it.
+;; is.  It folds to its first line once its turn ends, never before: what
+;; is under it would move while it is read.  RET shows all of it.
 ;; An update costs what the block holds, never the transcript.
 
 ;;; Code:
@@ -61,12 +61,13 @@ each is under, nil for the session's own, to its `romacs-agent-log-step-list'.")
 
 (defun romacs-agent-log-steps--text (shown width)
   "What SHOWN, (STEPS NOTE OPEN), reads as in WIDTH columns: a line that
-counts the steps done and, OPEN, its note and a row for each step."
-  (pcase-let ((`(,steps ,note ,open) shown))
+counts the steps done, ticked when all are, and, OPEN, its note and a row for each step."
+  (pcase-let* ((`(,steps ,note ,open) shown)
+               (done (cl-count-if #'romacs-agent-log-steps--done-p steps)))
     (string-join
-     (cons (propertize (format "%s Plan · %d/%d" (romacs-agent-glyph 'plan)
-                               (cl-count-if #'romacs-agent-log-steps--done-p steps) (length steps))
-                       'face 'romacs-agent-log-note)
+     (cons (concat (if (= done (length steps)) (romacs-agent-glyph-styled 'ok)
+                     (propertize (romacs-agent-glyph 'plan) 'face 'romacs-agent-log-note))
+                   (propertize (format " Plan · %d/%d" done (length steps)) 'face 'romacs-agent-log-note))
            (when open
              (append (when note (list (propertize (romacs-one-line note width) 'face 'romacs-agent-log-note)))
                      (mapcar (lambda (step) (romacs-agent-log-steps--row step width)) steps))))
@@ -130,6 +131,10 @@ counts the steps done and, OPEN, its note and a row for each step."
       ;; before and after it are at its edges.
       (romacs-agent-log--writing
         (romacs-agent-log-rounds--replace-quote (1+ start) (1- end) (substring text 1 -1))
+        ;; Its mark became another: put after the old one, which then goes.
+        (unless (eq (char-after start) (aref text 0))
+          (save-excursion (goto-char (1+ start)) (insert (substring text 0 1)))
+          (delete-region start (1+ start)))
         (put-text-property start end 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full text))))))
 
 ;;; The divider
@@ -154,7 +159,7 @@ is.  How many are done is the list's to say: a second count would differ."
   "Draw the step list EVENT gives: in the turn's block when the chat still
 has it, else in a new one."
   (let* ((parent (plist-get event :parent)) (steps (plist-get event :steps))
-         (shown (list steps (plist-get event :note) (not (seq-every-p #'romacs-agent-log-steps--done-p steps))))
+         (shown (list steps (plist-get event :note) t))
          (block (alist-get parent romacs-agent-log-steps--blocks nil nil #'equal)))
     (if (and block (romacs-agent-log-steps--there-p block))
         (progn

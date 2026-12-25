@@ -94,7 +94,7 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                     (romacs-markdown-plain-string-with-links body 4096)
                   (romacs-markdown-plain-string (substring body 0 (min (length body) 4096)))))
          ;; A thematic break says nothing in a preview of a few lines.
-         (lines (seq-remove (lambda (line) (string-match-p "\\`\\(?:-\\{3,\\}\\|\\*\\{3,\\}\\|_\\{3,\\}\\)\\'" line))
+         (lines (seq-remove (lambda (line) (string-match-p "\\`\\([-*_]\\)\\(?:[ \t]*\\1\\)\\{2,\\}\\'" line))
                             (split-string plain "\n" t "[ \t]*")))
          (shown (seq-take lines romacs-agent-log-rounds-other-lines))
          ;; How many lines it leaves out, when all of it was read.

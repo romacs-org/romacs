@@ -2205,6 +2205,12 @@ none when dropped.")
     (search-forward "Go on")
     (should (equal (filter-buffer-substring (line-beginning-position) (line-end-position)) "Go on"))))
 
+(ert-deftest romacs-agent-log-quotes-leave-out-thematic-breaks ()
+  (let ((romacs-agent-log-rounds-other-lines 9))
+    (should (equal (substring-no-properties
+                    (romacs-agent-log-rounds--quote '(:text "a\n\n---\n\nb\n\n* * *\n\n_ _ _\n\nc --- d") 40))
+                   "a\nb\nc --- d"))))
+
 (ert-deftest romacs-agent-log-quote-hints-follow-the-transcript-map ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
         (romacs-agent-log-rounds-other-lines 1)

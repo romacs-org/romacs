@@ -174,7 +174,7 @@ state, dim after a dot; a history read later shows the call's moment."
 
 (defun romacs-agent-rows--message-to (title)
   "Draw the recipient TITLE of a message to another session or subagent."
-  (concat (romacs-agent-glyph-styled 'message) " → " (propertize title 'face 'romacs-agent-message)))
+  (concat (romacs-agent-glyph-styled 'message) " " (propertize title 'face 'romacs-agent-message)))
 
 (defun romacs-agent-rows--sent (title)
   "Draw a sent message once its recipient TITLE is known."
@@ -398,12 +398,12 @@ and its usage after it).  RET still shows all of it."
 (romacs-agent-rows-define
  "romacs_task_watch"
  :row (lambda (input)
-        (romacs-agent-rows--romacs (concat (concat (romacs-agent-glyph-styled 'tasks) (if (eq (gethash "stop" input) t) " stop watching " " watch "))
+        (romacs-agent-rows--romacs (concat (concat (romacs-agent-glyph-styled 'watching) (if (eq (gethash "stop" input) t) " stop watching " " watch "))
                                            (romacs-agent-rows--watched input))))
  :ended (lambda (input output)
           (let ((watching (romacs-agent-rows--get (romacs-agent-rows--json output) "watching")))
             (romacs-agent-rows--romacs
-             (concat (concat (romacs-agent-glyph-styled 'tasks) (if (eq (gethash "stop" input) t) " stopped watching " " watching ")) (romacs-agent-rows--watched input)
+             (concat (concat (romacs-agent-glyph-styled 'watching) (if (eq (gethash "stop" input) t) " stopped watching " " watching ")) (romacs-agent-rows--watched input)
                      (if (and (vectorp watching) (> (length watching) 1))
                          (romacs-agent-rows--dim (format " · %d watches" (length watching)))
                        "")))))
@@ -614,7 +614,7 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
   "A skill row: scroll glyph, styled skill NAME, and optional dim DETAIL."
   (let ((label (if (and (stringp name) (not (string-blank-p name))) name "skill")))
     (concat (romacs-agent-glyph-styled 'skill) " "
-            (propertize label 'face 'romacs-agent-glyph-skill)
+            (propertize label 'face '(bold romacs-agent-glyph-skill))
             (if (and (stringp detail) (not (string-empty-p detail)))
                 (romacs-agent-rows--dim detail) ""))))
 

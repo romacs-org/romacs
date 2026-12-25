@@ -466,10 +466,12 @@ another machine's, listed for every view at once, always do."
 (defvar-local romacs-agent-board--drawn-look nil "Snapshot of `romacs-agent-board--look' at the last draw.")
 
 (defun romacs-agent-board--font-changed ()
-  "Measure and draw the board's text afresh on its next refresh."
+  "Measure and draw the board's text afresh, at once while it shows."
   (setq romacs-agent-board--small-width nil)
   (when-let* ((buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer (setq romacs-agent-board--drawn-look nil))))
+    (with-current-buffer buffer
+      (setq romacs-agent-board--drawn-look nil)
+      (when (romacs-agent-board--shown) (romacs-agent-board--draw-soon)))))
 
 (add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
 (add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-board--font-changed)

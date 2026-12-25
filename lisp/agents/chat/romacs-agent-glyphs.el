@@ -69,13 +69,14 @@
     (codex "◎" "Codex")
     (agy "✦" "Antigravity")
     ;; A session's state, where views show it
-    (approval agent-approval "A session that needs an approval")
+    (approval "◆" "A session that needs an approval, as on the board")
     (question agent-question "A session that asks the user")
     (failure agent-failed "A session failed, or never started")
     (speed "»" "A faster service tier")
     (working agent-working "A session working")
     (threads agent-threads "Threads live under a session")
-    (watching agent-watching "A session waiting on a watched job")
+    (queued agent-queued "A session waiting on its queued messages")
+    (watching agent-watching "A session waiting on a watched job, or a watch")
     (waiting agent-waiting "A session waiting on its workers")
     (completed agent-done "A session that completed")
     (detached agent-detached "A session detached")
@@ -114,16 +115,18 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
 
 ;;; Semantic faces for monochrome marks (Tier 2 HUD accents)
 
+;; None that an icon takes is bold: drawn thicker, it stands out of its row.
+
 (defface romacs-agent-glyph-inspect '((t :inherit font-lock-constant-face))
-  "Face for read, search, listing, and task inspection glyphs."
+  "Face for read, search, listing, check and task inspection glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-skill '((t :inherit (font-lock-type-face bold)))
-  "Face for skill load glyphs and names."
+(defface romacs-agent-glyph-skill '((t :inherit font-lock-type-face))
+  "Face for skill load glyphs, and in bold for their names."
   :group 'romacs-agent)
 
 (defface romacs-agent-glyph-mutate '((t :inherit warning))
-  "Face for edit, write, restart, and dev-check glyphs."
+  "Face for edit, write and restart glyphs."
   :group 'romacs-agent)
 
 (defface romacs-agent-glyph-exec '((t :inherit (font-lock-keyword-face bold)))
@@ -138,15 +141,15 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
   "Face for delegation, agent message, and queue glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-ok '((t :inherit (success bold)))
+(defface romacs-agent-glyph-ok '((t :inherit romacs-ui-success))
   "Face for positive verdict glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-fail '((t :inherit (error bold)))
+(defface romacs-agent-glyph-fail '((t :inherit romacs-ui-error))
   "Face for negative verdict and failure glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-warn '((t :inherit (warning bold)))
+(defface romacs-agent-glyph-warn '((t :inherit romacs-ui-warning))
   "Face for warning and cancellation glyphs."
   :group 'romacs-agent)
 
@@ -175,7 +178,7 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
     (todos . romacs-agent-glyph-inspect)
     (edit . romacs-agent-glyph-mutate)
     (restart . romacs-agent-glyph-mutate)
-    (dev-check . romacs-agent-glyph-mutate)
+    (dev-check . romacs-agent-glyph-inspect)
     (shell . romacs-agent-glyph-exec)
     (eval . romacs-agent-glyph-exec)
     (fetch . romacs-agent-glyph-net)

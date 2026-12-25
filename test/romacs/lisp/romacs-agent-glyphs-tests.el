@@ -26,7 +26,8 @@
               (when (symbolp default)
                 (should (eq font (<= #xE000 (aref mark 0)))))))))))
   ;; A role left out of the table draws its default.
-  (should (equal (romacs-agent-glyph 'skill) "§"))
+  (let ((romacs-icons-source 'text))
+    (should (equal (romacs-agent-glyph 'skill) "§")))
   (should (eq (romacs-agent-glyph-face 'skill) 'romacs-agent-glyph-skill))
   (should (eq (romacs-agent-glyph-face 'shell) 'romacs-agent-glyph-exec))
   (should (eq (get-text-property 0 'face (romacs-agent-glyph-styled 'shell)) 'romacs-agent-glyph-exec))
@@ -34,6 +35,15 @@
   (let ((romacs-agent-glyph-alist nil))
     (should (equal (romacs-agent-glyph 'tool) "·")))
   (should-error (romacs-agent-glyph 'no-such-role)))
+
+(ert-deftest romacs-agent-glyphs-a-users-mark-wins-over-its-icon ()
+  (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
+    (let ((romacs-icons-mode t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil)
+          (romacs-agent-glyph-alist (cons '(skill . "S!") romacs-agent-glyph-alist)))
+      (should (equal (romacs-agent-glyph 'skill) "S!"))
+      (let ((romacs-icons-ascii t))
+        (should (equal (romacs-agent-glyph 'skill) "S!"))
+        (should (string-match-p "\\`[[:ascii:]]+\\'" (romacs-agent-glyph 'thinking)))))))
 
 (ert-deftest romacs-agent-glyphs-a-change-draws-at-once ()
   ;; No reload: what is drawn next reads the table, and the views drawn

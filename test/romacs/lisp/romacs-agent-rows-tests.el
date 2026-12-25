@@ -129,17 +129,17 @@
 (ert-deftest romacs-agent-rows-messages-and-delegations ()
   (romacs-agent-rows-tests--plain
    (should (equal (romacs-agent-rows-tests--draw "romacs_task_send" :row (romacs-agent-rows-tests--table "taskId" "gone"))
-                  "◈ ✉\uFE0E → a task"))
+                  "◈ ✉\uFE0E a task"))
    ;; Ended: to whom, and how that task is now.
    (should (equal (romacs-agent-rows-tests--draw "romacs_task_send" :ended (romacs-agent-rows-tests--table "taskId" "gone")
                                                  "{\"title\":\"lane x\",\"state\":\"running\",\"result\":\"long\"}")
-                  "◈ ✉\uFE0E → lane x · sent"))
+                  "◈ ✉\uFE0E lane x · sent"))
    (should (equal (romacs-agent-rows-tests--draw "romacs_task_send" :body
                                                  (romacs-agent-rows-tests--table "message" "one\ntwo") "{}")
                   "one\ntwo"))
    (should (equal (romacs-agent-rows-tests--draw "romacs_task_reply" :ended (romacs-agent-rows-tests--table)
                                                  "{\"title\":\"lane x\"}")
-                  "◈ ✉\uFE0E → lane x · sent"))
+                  "◈ ✉\uFE0E lane x · sent"))
    (let ((input (romacs-agent-rows-tests--table
                  "title" "lane x" "target" (romacs-agent-rows-tests--table "provider" "claude3"))))
      (should (equal (romacs-agent-rows-tests--draw "romacs_delegate_task" :row input) "◈ ⑂ lane x · claude3"))
@@ -160,11 +160,11 @@
                                                  "{\"title\":\"lane x\",\"status\":\"waiting\"}")
                   "◈ ◷ lane x · waiting"))
    (let ((input (romacs-agent-rows-tests--table "unit" "check-1")))
-     (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row input) "◈ ◷ watch check-1"))
+     (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row input) "◈ ⧖ watch check-1"))
      (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :ended input "{\"watching\":[\"check-1\",\"q.md\",\"x\"]}")
-                    "◈ ◷ watching check-1 · 3 watches"))
+                    "◈ ⧖ watching check-1 · 3 watches"))
      (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row (romacs-agent-rows-tests--table "interval" "o"))
-                    "◈ ◷ watch interval:o")))))
+                    "◈ ⧖ watch interval:o")))))
 
 (ert-deftest romacs-agent-rows-task-list-obeys-the-output-bound ()
   (romacs-agent-rows-tests--plain
@@ -282,17 +282,17 @@
     ;; Message subagent: title or shortened UUID, empty output says sent, body quotes message/prompt.
     (let ((msg (funcall T "recipient" "28d33c1f-8496-4613-b467-b6d4b9c66d8b"
                         "recipient_title" "Log Auditor" "message" "Check logs")))
-      (should (equal (funcall draw "Message subagent" :row msg) "✉\uFE0E → Log Auditor"))
-      (should (equal (funcall draw "Message subagent" :ended msg "") "✉\uFE0E → Log Auditor · sent"))
+      (should (equal (funcall draw "Message subagent" :row msg) "✉\uFE0E Log Auditor"))
+      (should (equal (funcall draw "Message subagent" :ended msg "") "✉\uFE0E Log Auditor · sent"))
       (should (equal (funcall draw "Message subagent" :body msg "") "Check logs")))
     (should (equal (funcall draw "Message subagent" :row
                             (funcall T "recipient" "28d33c1f-8496-4613-b467-b6d4b9c66d8b"))
-                   "✉\uFE0E → 28d33c1f"))
+                   "✉\uFE0E 28d33c1f"))
     (should (equal (funcall draw "Message subagent" :body (funcall T "prompt" "Ping") "") "Ping"))
     ;; Claude Code's own: its receipt is no outcome.
     (let ((msg (funcall T "to" "reviewer" "message" "Look again")))
       (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true,\"message\":\"Message queued\"}")
-                     "✉\uFE0E → reviewer · sent"))
+                     "✉\uFE0E reviewer · sent"))
       (should (equal (romacs-agent-rows-sent "SendMessage" msg) "Look again")))
     ;; Manage subagents: list, kill singular/plural, kill_all.
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "list")) "◷ list subagents"))
@@ -315,7 +315,7 @@
            (styled (funcall (plist-get (romacs-agent-rows-get "Skill") :row) input)))
       (should (equal (substring-no-properties styled) "§ sol-loop"))
       (should (eq (get-text-property 0 'face styled) 'romacs-agent-glyph-skill))
-      (should (eq (get-text-property (string-search "sol-loop" styled) 'face styled) 'romacs-agent-glyph-skill))
+      (should (equal (get-text-property (string-search "sol-loop" styled) 'face styled) '(bold romacs-agent-glyph-skill)))
       (should (equal (funcall draw "Skill" :ended input "ok") "§ sol-loop · loaded")))
     (should (equal (funcall draw "Skill" :row (funcall T "skill" "omarchy" "args" "theme list"))
                    "§ omarchy  theme list"))

@@ -101,6 +101,33 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       (should-not (string-match-p "update_steps\\|Plan: " (text)))
       (should (= 1 (romacs-agent-log-steps-tests--count "Plan" (text)))))))
 
+(ert-deftest romacs-agent-log-steps-leaves-the-draft-its-undo ()
+  "A list that grew, then folded as its turn ended, moves what undo takes back."
+  (romacs-agent-log-steps-tests--with 'codex
+    (out (romacs-agent-log-steps-tests--codex nil '("one" . "inProgress")))
+    (undo-boundary)
+    (insert " tail")
+    (undo-boundary)
+    (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress")))
+    (out romacs-agent-log-steps-tests--codex-end)
+    (let ((above (text)) (last-command nil) (this-command 'undo) (pending-undo-list nil))
+      (call-interactively #'undo)
+      (should (string-suffix-p "my draft" (buffer-string)))
+      (should (equal above (text))))))
+
+(ert-deftest romacs-agent-log-steps-takes-a-new-mark-whole ()
+  "A plan mark changed mid-turn replaces the old one, its first character too."
+  (romacs-agent-log-steps-tests--with 'codex
+    (draw '(:type input :text "Go"))
+    (let ((romacs-agent-glyph-alist (copy-alist romacs-agent-glyph-alist)))
+      (setf (alist-get 'plan romacs-agent-glyph-alist) "P")
+      (out (romacs-agent-log-steps-tests--codex nil '("one" . "inProgress")))
+      (setf (alist-get 'plan romacs-agent-glyph-alist) "[Q]")
+      (out (romacs-agent-log-steps-tests--codex nil '("one" . "inProgress") '("two" . "pending")))
+      (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress")))
+      (should (string-match-p "^\\[Q\\] Plan · 1/2\n" (text)))
+      (should (= 1 (romacs-agent-log-steps-tests--count "Plan" (text)))))))
+
 (ert-deftest romacs-agent-log-steps-keeps-point-and-window ()
   ;; A reader on a step, the block at the window's top, stays there.
   (romacs-agent-log-steps-tests--with 'codex
@@ -120,9 +147,9 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
     (let ((long (concat "write " (make-string 300 ?w))))
       (out (romacs-agent-log-steps-tests--codex "Tests first" '("read" . "completed") (cons long "inProgress")))
       (should (string-match-p "Plan · 1/2\nTests first\n. read\n. write w+…\n\n\\'" (text)))
-      ;; Done, it folds; a step left after all opens it again.
+      ;; Done, it stays open while the turn goes on: what is under it is read.
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "completed")))
-      (should (string-match-p "Plan · 2/2\n\n\\'" (text)))
+      (should (string-match-p "✓ Plan · 2/2\n. read\n. write" (text)))
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "inProgress")))
       (should (string-match-p "Plan · 1/2\n. read\n. write" (text)))
       (out romacs-agent-log-steps-tests--codex-end)
