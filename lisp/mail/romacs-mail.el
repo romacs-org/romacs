@@ -582,6 +582,12 @@ so this asks before: a message it is sending could be cut short."
                                             'error)))
                    (romacs-mail-connect))))))
 
+;;; What views show
+
+(defvar-local romacs-mail-context-function nil
+  "Function of no argument returning what this mail view shows, for agents: a
+plist of its `:kind', a string, and what that kind has.")
+
 ;;; What views ask
 
 (defvar-local romacs-mail-view--asked nil
