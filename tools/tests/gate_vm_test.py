@@ -90,6 +90,32 @@ class WorkspaceInventory(unittest.TestCase):
         self.assertEqual(set(sum(suites.values(), [])), set(names))
         self.assertIn('new-vm-tests', suites['vm'])
 
+    def test_the_capture_oracle_runs_only_when_a_selection_names_it(self):
+        names = ['romacs-vm', 'romacs-layout', 'romacs-gui-oracle']
+        metadata = {'workspace_members': names, 'packages': [dict(id=n, name=n) for n in names]}
+        self.assertEqual(gate.workspace_suites(metadata), {'vm': ['romacs-vm'], 'display': ['romacs-layout']})
+        for expr in ('package(romacs-gui-oracle)', gate.EVERY_CRATE):
+            self.assertEqual(gate.workspace_suites(metadata, expr)['display'], ['romacs-gui-oracle', 'romacs-layout'])
+
+    def test_a_full_receipt_does_not_stand_for_the_capture_oracle(self):
+        full = {'mode': 'full', 'expr': 'all()'}
+        self.assertTrue(gate.covers(full, 'focused', 'test(selected)'))
+        oracle = 'package(romacs-gui-oracle)'
+        self.assertFalse(gate.covers(full, 'changed', oracle))
+        self.assertTrue(gate.covers({'mode': 'changed', 'expr': oracle}, 'changed', oracle))
+
+    def test_no_crate_run_on_demand_shares_code_with_the_workspace(self):
+        # Otherwise a change elsewhere could break it, and a full gate would not say.
+        crates = {path.parent.name: gate.tomllib.loads(path.read_text()) for path in (ROOT / 'crates').glob('*/Cargo.toml')}
+
+        def uses(manifest):
+            tables = [manifest, *manifest.get('target', {}).values()]
+            return {name for table in tables for kind in ('dependencies', 'dev-dependencies', 'build-dependencies')
+                    for name in table.get(kind, {})}
+        self.assertLess(gate.ON_DEMAND, crates.keys())
+        for name, manifest in crates.items():
+            self.assertFalse(uses(manifest) & (crates.keys() if name in gate.ON_DEMAND else gate.ON_DEMAND), name)
+
     def test_missing_vm_is_refused(self):
         with self.assertRaises(ValueError):
             gate.workspace_suites({'workspace_members': [], 'packages': []})
@@ -103,6 +129,7 @@ class Scheduling(unittest.TestCase):
     def test_only_full_runs_lend_vm_slots_to_batch_work(self):
         budget = {'vm': 4, 'display': 1}
         self.assertEqual(gate.full_workers(budget, 'all()', 1), {'vm': 2, 'display': 3})
+        self.assertEqual(gate.full_workers(budget, gate.EVERY_CRATE, 1), {'vm': 2, 'display': 3})
         self.assertEqual(gate.full_workers(budget, 'test(scale)', 1), budget)
         self.assertEqual(gate.full_workers(budget, 'all()', 2), budget)
         serial = {'vm': 1, 'display': 1}
@@ -144,6 +171,19 @@ class Scheduling(unittest.TestCase):
                             found = {**rule, **found}
                     self.assertEqual((found['slow-timeout']['period'], found['threads-required']), ('3600s', 2))
                     self.assertEqual(found.get('priority'), 50 if where == 'gate' else None)
+
+    def test_headless_sessions_and_timers_bypass_graphics(self):
+        rules = re.findall(r'binary_id\((?:/([^/]+)/|=([^)]+))\) & test\(/([^/]+)/\)', gate.BATCH)
+
+        def batch(binary, name):
+            return any((re.search(pattern, binary) if pattern else exact == binary) and re.search(test, name)
+                       for pattern, exact, test in rules)
+        for module in ('compile_lisp_exit', 'compile_parent', 'compiled_lisp_no_world', 'installed_source_directory',
+                       'late_special_eval', 'locale_startup', 'loadup_errors_shown'):
+            self.assertTrue(batch('romacs-vm-gui::all', module + '::probe'), module)
+        # The timers are modules of the program, not of its library.
+        self.assertTrue(batch('romacs-vm-gui::bin/romacs-vm-gui', 'timers::tests::probe'))
+        self.assertFalse(batch('romacs-vm-gui::bin/romacs-vm-gui', 'frame_tests::probe'))
 
 
 class Completion(unittest.TestCase):
