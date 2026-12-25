@@ -343,10 +343,14 @@ impl Leaf<'_> {
     /// Move TASK's cursor by STEP. A stop that is no quit lets the same STEP
     /// go on, from where it left the cursor.
     fn ts_walk_step(&mut self, task: Value, polls: &Polls, step: impl Fn(&mut native::Cursor, &NativeStop) -> std::result::Result<bool, Stopped>) -> R<bool> {
-        let moved = step(&mut self.ts_walk(task).cursor, &polls.stop);
-        if let Ok(moved) = moved { return Ok(moved); }
-        self.native_poll()?;
-        Ok(step(&mut self.ts_walk(task).cursor, &NativeStop::never()).expect("nothing stops it"))
+        let never = NativeStop::never();
+        let mut stop = &polls.stop;
+        loop {
+            let moved = step(&mut self.ts_walk(task).cursor, stop);
+            if let Ok(moved) = moved { return Ok(moved); }
+            self.native_poll()?;
+            stop = &never;
+        }
     }
 
     /// Run TASK's walk until it finishes or calls Lisp. A C-g quits it: the
