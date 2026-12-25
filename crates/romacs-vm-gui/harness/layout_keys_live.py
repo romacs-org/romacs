@@ -112,6 +112,11 @@ CASES = (
     unsaved('closing: another key, Latin', 'F9', 'a', '(nil "ax" nil)', 'us'),
     unsaved('closing in Evil normal state', 'F9', 'y', '((quit) "x" nil)', setup='(evil-local-mode 1) (evil-normal-state)'),
     unsaved('closing in Evil normal state, Latin', 'F9', 'y', '((quit) "x" nil)', 'us', '(evil-local-mode 1) (evil-normal-state)'),
+    *(unsaved(f'the window closes in a search: {answer}, {layout}', 'C-s z ~ ~ ~ ~', answer, f'({noted} "x" nil)', layout, '(lk-close-soon)')
+      for layout in ('gr', 'us') for answer, noted in (('n', 'nil'), ('y', '(quit)'))),
+    Case('closing: C-x C-s', '(lk-unsaved "x")', 'gr F9 ~ C-x C-s', "(list (lk-commands 'quit 'save-buffer) (buffer-modified-p) romacs-gui-pending)",
+         '((save-buffer) nil nil)'),
+    unsaved('closing: C-g', 'F9', 'C-g', '(nil "x" nil)'),
     unsaved('quitting: n', 'F10', 'n', '(nil "x" nil)'),
     unsaved('quitting: y', 'F10', 'y', '((quit) "x" nil)'),
     *both('a popup over Evil normal state', '(lk-evil "x")', 'F7 ~ S-u', '(buffer-string)', '"x"', '"x"'),

@@ -11,6 +11,9 @@
 (require 'keymap-popup)
 (require 'romacs-popup)
 (require 'rmc)
+(declare-function romacs-gui-quit "romacs-startup" ())
+(declare-function romacs-gui-application-quit "romacs-startup" ())
+(declare-function romacs-term "romacs-term" (&optional shell arg))
 
 (setq inhibit-startup-screen t)
 
@@ -75,6 +78,10 @@
   (lk-text text)
   (setq buffer-file-name (make-temp-name (expand-file-name "lk" temporary-file-directory)))
   (set-buffer-modified-p t))
+
+(defun lk-close-soon ()
+  "Ask in a second what a closed window asks, which is no command."
+  (run-with-timer 1 nil (lambda () (with-current-buffer (window-buffer) (romacs-gui-quit)))))
 
 (defun lk-dired ()
   "A directory of three files, point on the first."
