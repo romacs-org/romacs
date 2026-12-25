@@ -62,7 +62,11 @@ impl Vm {
                 let pixels = n > 1 && self.mutator.stack[start + 1] != Value::NIL;
                 self.window_vscroll(window, pixels)
             }
-            Op::SetWindowVscroll => self.set_window_vscroll_primitive(start, n),
+            Op::SetWindowVscroll => {
+                // The first use makes the windows, whatever the amount is.
+                self.selected_window_value()?;
+                self.set_window_vscroll_primitive(start, n)
+            }
             _ => Err("unknown display primitive".into()),
         }
     }
