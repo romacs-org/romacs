@@ -244,9 +244,9 @@ kept) then its directory in `romacs-complete-directory'."
 
 (defun romacs-complete--arrange-candidates ()
   "Format visible candidates, keeping the selection among group titles.
-While a row is pressed (`romacs-complete--pressed') no row moves."
-  (unless romacs-complete--pressed (romacs-complete--compute-scroll))
-  (let* ((index romacs-complete--scroll)
+While a button is down on a row no row moves."
+  (let* ((held (romacs-gesture-shows-p (list romacs-complete--candidates)))
+         (index (progn (unless held (romacs-complete--compute-scroll)) romacs-complete--scroll))
          (group (and romacs-complete-group-format (romacs-complete--metadata-get 'group-function)))
          (visible (cl-loop for i from index below (min romacs-complete--total (+ index romacs-complete-count))
                            collect (romacs-complete--hilit (aref romacs-complete--candidates i))))
@@ -263,7 +263,7 @@ While a row is pressed (`romacs-complete--pressed') no row moves."
       (incf index))
     (let* ((extra (max 0 (- (length lines) romacs-complete-count)))
            (middle (/ (1- romacs-complete-count) 2))
-           (above (min extra (if romacs-complete--pressed romacs-complete--titles-above
+           (above (min extra (if held romacs-complete--titles-above
                                (max 0 (- curr-line middle))))))
       (setq romacs-complete--titles-above above
             lines (nthcdr above (nreverse (nthcdr (- extra above) lines)))

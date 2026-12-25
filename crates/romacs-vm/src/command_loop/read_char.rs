@@ -438,8 +438,22 @@ fn finish<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, own: &RootFrame,
         if untimed && (!reread || vm.streams().keys(vm.stream()).is_empty()) {
             vm.store_stream(Store::PushKey(event));
         }
+        end_gesture(vm, at, event)?;
         store(vm, at, Known::LastInputEvent, event)
     })
+}
+
+/// A click under way on a panel's row (lisp/vm/pointer.el
+/// `romacs--gesture`) ends at any EVENT but a motion, a frame's or a
+/// window's selection, and its own release.
+fn end_gesture(vm: &mut Vm, at: usize, event: Value) -> Done<()> {
+    let gesture = var(vm, Known::RomacsGesture);
+    if gesture == Value::NIL || echo_kept(vm, event) { return Ok(()); }
+    let motion = vm.known_symbol(Known::MouseMovement);
+    let cx = Leaf::new(vm);
+    let release = cx.pair(gesture).map(|(head, _)| head);
+    if cx.pair(event).is_some_and(|(head, _)| head == motion || Some(head) == release) { return Ok(()); }
+    store(vm, at, Known::RomacsGesture, Value::NIL)
 }
 
 /// keyboard.c `read_filtered_event` behind `read-event` (ASCII nil),

@@ -4,16 +4,19 @@
 The pointer is the compositor's (`server_live.VirtualPointer'), so a click
 runs the whole way: the display's hit on the panel, the host's report, the
 event's keys and the command.  After each click nobody should take, the
-windows, their text and the panels are what they were.
+windows, their text and the panels are what they were.  A row pressed and
+released chooses nothing when the pointer left it meanwhile, or another
+button went down.
 
   picker    a click chooses its row; a slip, another button, a wheel and a
             click outside choose nothing and leave the prompt
   question  a click picks its option; a slip and another button do nothing
   page      a key menu's row runs its command; a click outside only ends it
   composer  a click puts point there; a drag selects, and ends outside
-  card      a click on a completion's row accepts it
+  card      a click on a completion's row accepts it; the wheel scrolls them
   menu      a click on a keymap opens it there; its release is no click, one
             outside or ESC only closes it, and a row's is the rest of the keys
+  stale     a click made while Lisp is busy, on rows it then changes, is none
   calendar  a click picks its day; a slip and a click off the days do not
   board     a click on a thread in the drawer opens it; a slip does not
   message   a click on a message, or on a prefix's keys, is nobody's; one
@@ -72,6 +75,18 @@ SETUP = r"""(progn
   (setq calendar-pick-function (lambda (date) (push date panel-ran)))
   (global-set-key [f3] (lambda () (interactive) (calendar) (calendar-goto-date '(12 3 2026))))
   (global-set-key [f7] (lambda () (interactive) (keymap-popup panel-page-map)))
+  (defun panel-rows (first second)
+    (with-current-buffer (get-buffer-create "*stale rows*")
+      (erase-buffer) (insert first "\n" second) (goto-char (point-min))
+      (setq-local mode-line-format nil romacs-floater-row-function (lambda (at) (save-excursion (goto-char at) (pos-bol))))
+      (use-local-map (define-keymap "RET" (lambda () (interactive) (push (thing-at-point 'line t) panel-ran)) "q" #'quit-window))
+      (current-buffer)))
+  (defun panel-swap ()
+    "Be busy a while, then show the rows the other way round."
+    (let ((end (+ 1.5 (float-time)))) (while (< (float-time) end)))
+    (panel-rows "Delete" "Keep"))
+  (global-set-key [f12] (lambda () (interactive)
+    (romacs-popup-show 'palette (panel-rows "Keep" "Delete") :columns 20 :lines 2) (romacs-popup-take-keys (get-buffer "*stale rows*"))))
   (global-set-key [f8] (lambda () (interactive) (romacs-agent-show panel-chat)))
   (global-set-key [f9] (lambda () (interactive) (romacs-ui-floating-badge "A message" :body "told in passing")))
   (global-set-key [f11] (lambda () (interactive) (goto-char (point-min)) (search-forward "2)") (eval-last-sexp nil)))
@@ -150,6 +165,20 @@ class Panels:
                 raise AssertionError(f'{button:#x} at {places}: {now} was {before}')
         return True
 
+    def slips(self, row, away):
+        """No click on ROW: dragged AWAY and back, with another button between
+        the press and the release, or that one's release alone between."""
+        self.untouched((LEFT, row, away, row))
+        for buttons in ((LEFT, RIGHT, RIGHT, LEFT), (LEFT, RIGHT, LEFT, RIGHT)):
+            before, held = self.state(), set()
+            self.move(row)
+            for button in buttons:
+                self.button(button, button not in held)
+                held ^= {button}
+            time.sleep(0.2)
+            if (now := self.state()) != before:
+                raise AssertionError(f'{buttons} on {row}: {now} was {before}')
+
 
 def picker(p):
     name = 'romacs-complete'
@@ -158,6 +187,7 @@ def picker(p):
     row = p.at(name, 'item-05')
     outside = p.at(None, 'work line 02')
     p.untouched((LEFT, row, p.at(name, 'item-02')), (LEFT, row, outside), (RIGHT, row), (RIGHT, row), (MIDDLE, row))
+    p.slips(row, p.at(name, 'item-02'))
     # The text beside the prompt takes its clicks as ever; the prompt stays.
     for places in ((outside,), (outside, row)):
         p.drag(*places)
@@ -181,6 +211,7 @@ def question(p):
     row, other = p.at(name, 'Tail'), p.at(name, 'Virtual')
     p.untouched((LEFT, row, other), (LEFT, other, p.at(None, 'work line 02')), (RIGHT, other), (MIDDLE, other),
                 (LEFT, p.at(name, 'Which')))
+    p.slips(other, row)
     p.drag(other)
     return p.hidden(name) and 'Virtual' in p.ran()
 
@@ -197,8 +228,25 @@ def page(p):
         raise AssertionError('the click that ended the menu did more')
     p.key('F7')
     p.shows(name)
+    p.slips(p.at(name, 'Second row'), p.at(name, 'First row'))
     p.drag(p.at(name, 'Second row'))
     return until(lambda: p.ran() == '(second)', 10, 'the row run')
+
+
+def stale(p):
+    name = 'stale rows'
+    p.key('F12')
+    p.shows(name)
+    row = p.at(name, 'Keep')
+    p.server.eval("(progn (run-at-time 0.2 nil #'panel-swap) t)")
+    time.sleep(0.7)
+    p.drag(row)
+    if (ran := p.ran()) != 'nil' or 'Delete' not in p.server.eval(f'(panel-text "{name}")')[:8]:
+        raise AssertionError(f'a click on Keep, read once Delete was there: {ran}')
+    p.drag(p.at(name, 'Keep'))
+    until(lambda: p.ran() == '("Keep")', 10, 'the row run')
+    p.server.keys('q')
+    return p.hidden(name)
 
 
 def calendar(p):
@@ -208,6 +256,7 @@ def calendar(p):
     day, other = p.at(name, '15'), p.at(name, '16')
     p.untouched((LEFT, day, other), (LEFT, day, p.at(None, 'work line 02')), (RIGHT, day), (MIDDLE, day),
                 (LEFT, p.at(name, '2026')))
+    p.slips(day, other)
     p.drag(day)
     p.hidden(name)
     if p.ran() != '((12 15 2026))':
@@ -222,6 +271,7 @@ def board(p):
     p.shows(name)
     row = p.at(name, 'clicks')
     p.untouched((LEFT, row, beside), (RIGHT, row), (MIDDLE, row))
+    p.slips(row, beside)
     p.drag(row)
     return until(lambda: 'clicks' in p.server.eval('(buffer-name (window-buffer))'), 10, 'the thread opened')
 
@@ -280,6 +330,14 @@ def card(p):
     p.shows(name)
     row, other = p.at(name, '/compact'), p.at(name, '/clear')
     p.untouched((RIGHT, row), (MIDDLE, row), (LEFT, row, other), (LEFT, other, p.at(COMPOSER, '/')))
+    p.slips(row, other)
+    shown = f'(panel-text "{name}")'
+    before = p.server.eval(shown)
+    p.wheel(2)
+    scrolled = p.server.eval(shown)
+    p.wheel(-2)
+    if scrolled == before or p.server.eval(shown).replace('›', ' ') != before.replace('›', ' '):
+        raise AssertionError(f'the wheel left {scrolled} of {before}')
     p.drag(p.at(name, '/compact'))
     p.hidden(name)
     return '/compact' in p.server.eval(TYPED)
@@ -325,6 +383,16 @@ def menu(p):
             raise AssertionError(f'{how}: the menu closed, and {p.state()} was {before}')
     opened()
     p.untouched((LEFT, p.at(name, 'Paste'), p.at(name, 'Select')), (LEFT, p.at(name, 'Paste'), outside))
+    # Down to another item with a key, the button held over the first.
+    before, row = p.state(), p.at(name, 'Paste')
+    p.slips(row, p.at(name, 'Select'))
+    p.move(row)
+    p.button(LEFT, 1)
+    p.key('Down')
+    p.button(LEFT, 0)
+    time.sleep(0.2)
+    if p.state() != before:
+        raise AssertionError(f'a key between: {p.state()} was {before}')
     p.drag(p.at(name, 'Select'))
     p.drag(p.at(name, 'All'))
     p.hidden(name)
@@ -332,7 +400,7 @@ def menu(p):
     return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
 
 
-STEPS = (picker, question, page, calendar, board, message, composer, card, menu)
+STEPS = (picker, question, page, stale, calendar, board, message, composer, card, menu)
 
 
 def journey(args, out):

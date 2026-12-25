@@ -313,20 +313,26 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 ** The mouse on layers
 
 - A click in a layer runs only what the layer binds: its own keys and the
-  text's, never the global map.  With no binding it does nothing.
+  text's, never the global map.  With no binding it does nothing.  In a layer
+  one types in, a composer or a prompt, the left button also places the
+  cursor and selects, and the wheel scrolls.
 - A press belongs to the layer it was made on.  Released on another frame it
   runs nothing, and a selection being dragged ends there.
 - Rows are buttons: the press selects the row, the release on that same row
-  does what =RET= does.  A release anywhere else, a drag, or rows that changed
-  meanwhile choose nothing.
+  does what =RET= does.  Anything between the two ends the click for good: a
+  key, another button, the wheel, a drag off the row and back, other rows, the
+  layer hiding.  A layer keeps no press of its own: it calls
+  =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
+  release, with the row and what its rows are drawn from.
+- A press made on rows that were replaced before Romacs read it does nothing.
 - The wheel scrolls the rows under the pointer.
-- In a composer a click puts the cursor there.
 - While a menu takes keys, a click outside closes it and is used up
   (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
   as it is.
 - A click bound to a keymap shows it as a menu at the click
   (=romacs-click-menu=), and what is chosen goes on as the rest of the key
-  sequence.  =x-popup-menu= shows its menus the same way.
+  sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
+  menus the same way.
 
 * Visual and interaction invariants
 

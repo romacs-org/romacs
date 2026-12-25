@@ -98,9 +98,6 @@ the menu's rows take no click.")
 (defvar-local romacs-floater-select-function #'goto-char
   "How a click selects a row of this menu: called with its place.")
 
-(defvar romacs-floater--pressed nil
-  "The menu's row a mouse button is down on (`romacs-floater--menu-row').")
-
 (defvar romacs-floater--keys-buffer nil "The buffer whose menu takes keys.")
 (defvar romacs-floater--keys-exit nil "What ends its transient map.")
 
@@ -170,6 +167,7 @@ buffer.  Return non-nil when FRAME was visible."
   (let ((return-p (and (not keep-focus) (romacs-floater-should-return-focus-p return-focus frame)))
         (shown (and (frame-live-p frame) (frame-visible-p frame) t)))
     (when shown
+      (romacs-gesture-end (window-buffer (frame-root-window frame)))
       (make-frame-invisible frame)
       (run-hook-with-args 'romacs-floater-hide-functions frame (window-buffer (frame-root-window frame))))
     (when return-p (romacs-floater-return-focus frame anchor owner))
@@ -341,41 +339,55 @@ through `romacs-floater-outside-display-function', LEAVE hiding the menu."
          (target (and (consp ev) (posnp (event-start ev)) (posn-window (event-start ev)))))
     (and (windowp target) (not (eq target window)))))
 
-(defun romacs-floater--menu-row (position)
-  "The row of the menu at POSITION, an event's, as shown: its place, the
-window's start and its text's tick; nil off its rows."
-  (let* ((window (posn-window position)) (at (posn-point position)))
-    (with-current-buffer (window-buffer window)
-      (when-let* ((find romacs-floater-row-function) ((integerp at)) (row (funcall find at)))
-        (list row (window-start window) (buffer-chars-modified-tick))))))
+(defun romacs-floater--menu-row (window at)
+  "The row at AT of the menu WINDOW shows, or nil off its rows."
+  (with-current-buffer (window-buffer window)
+    (and romacs-floater-row-function (integerp at) (funcall romacs-floater-row-function at))))
+
+(defun romacs-floater--menu-shown (window)
+  "What the menu in WINDOW shows, as `romacs-gesture-hold' takes it."
+  (list (window-start window) (buffer-chars-modified-tick (window-buffer window))))
 
 (defun romacs-floater--menu-select (event)
-  "Put the menu's point on the row EVENT presses, and note the press."
+  "Put the menu's point on the row EVENT presses, and start a click there."
   (interactive (list last-input-event))
-  (when-let* ((row (car (romacs-floater--menu-row (event-start event)))))
-    (funcall romacs-floater-select-function row)
-    ;; Selecting may draw the menu anew.
-    (let ((shown (romacs-floater--menu-row (event-start event))))
-      (setq romacs-floater--pressed (and (equal (car shown) row) shown)))))
+  (let* ((window (posn-window (event-start event))) (at (posn-point (event-start event))))
+    (when-let* ((row (romacs-floater--menu-row window at)))
+      (funcall romacs-floater-select-function row)
+      ;; Selecting may draw the menu anew.
+      (when (equal row (romacs-floater--menu-row window at))
+        (romacs-gesture-hold event row (romacs-floater--menu-shown window))))))
 
 (defun romacs-floater--mouse-command (event window)
   "What EVENT, the mouse's in WINDOW, the menu taking keys, runs there:
-a press selects its row, a release on that very row does what RET does,
-a wheel scrolls and another event is its map's.  The menu stays."
-  (let ((pressed (prog1 romacs-floater--pressed (setq romacs-floater--pressed nil)))
-        (map (with-current-buffer (window-buffer window) (current-local-map))))
+a press selects its row, its release on that very row does what RET does
+\(`romacs-gesture-choose-p'), a wheel scrolls and another event is its
+map's.  The menu stays."
+  (let ((map (with-current-buffer (window-buffer window) (current-local-map))))
     (pcase (event-basic-type event)
       ((or 'wheel-up 'wheel-down) #'mwheel-scroll)
       ('mouse-1 (cond ((memq 'down (event-modifiers event)) #'romacs-floater--menu-select)
-                      ((and pressed (memq 'click (event-modifiers event))
-                            (equal pressed (romacs-floater--menu-row (event-start event))))
+                      ((romacs-gesture-choose-p
+                        event (romacs-floater--menu-row window (posn-point (event-start event)))
+                        (romacs-floater--menu-row window (window-point window))
+                        (romacs-floater--menu-shown window))
                        (romacs-floater--menu-command (kbd "RET") map))))
       (_ (romacs-floater--menu-command (vector (car event)) map)))))
+
+(defun romacs-floater-wheel-lines (event)
+  "How many rows the wheel EVENT scrolls a panel, less than none upwards."
+  (let* ((step (car mouse-wheel-scroll-amount))
+         (lines (* (if (integerp step) step 1) (event-line-count event)
+                   (if mouse-wheel-progressive-speed (event-click-count event) 1))))
+    (if (eq (event-basic-type event) 'wheel-up) (- lines) lines)))
 
 (defun romacs-floater-spend-click (event)
   "Use up EVENT when it is a mouse button's, its release too: it only ends
 a menu it is outside of.  Nil for any other event, a wheel's among them."
-  (when (mouse-event-p event)
+  (when (or (mouse-event-p event)
+            ;; The side buttons, which GNU's predicate leaves out.
+            (and (consp event) (symbolp (car event))
+                 (string-match-p "\\`mouse-[0-9]+\\'" (symbol-name (event-basic-type event)))))
     (romacs--pointer-spend event)
     t))
 

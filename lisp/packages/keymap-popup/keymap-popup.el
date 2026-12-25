@@ -2221,6 +2221,24 @@ Like keyboard input, dispatch remains subject to later command hooks."
     (add-hook 'pre-command-hook guard -90)
     (setq unread-command-events (append events unread-command-events))))
 
+(defun keymap-popup--mouse-press (buf event entry)
+  "Note that EVENT pressed the button on BUF's ENTRY, or on none.
+Romacs keeps the press itself, and ends it at whatever is read next."
+  (let ((shown (list (keymap-popup--active-get buf :wrapper-map)
+                     (keymap-popup--session-get buf :mouse-epoch))))
+    (if (fboundp 'romacs-gesture-hold) (romacs-gesture-hold event entry shown)
+      (keymap-popup--set-session buf :mouse-press (cons entry shown)))))
+
+(defun keymap-popup--mouse-released-p (buf event entry)
+  "Whether EVENT releases the button on the ENTRY of BUF it pressed."
+  (let ((shown (list (keymap-popup--active-get buf :wrapper-map)
+                     (keymap-popup--session-get buf :mouse-epoch)))
+        (press (keymap-popup--session-get buf :mouse-press)))
+    (keymap-popup--set-session buf :mouse-press nil)
+    (and entry
+         (if (fboundp 'romacs-gesture-choose-p) (romacs-gesture-choose-p event entry entry shown)
+           (equal press (cons entry shown))))))
+
 (defun keymap-popup--mouse (event)
   "Handle owned popup EVENT without selecting its display window.
 Only a matched left-button press and release activates an entry.
@@ -2232,17 +2250,13 @@ popup policy apply."
     (let* ((entry (keymap-popup--mouse-entry buf (event-start event)))
            (wrapper (keymap-popup--active-get buf :wrapper-map))
            (epoch (keymap-popup--session-get buf :mouse-epoch))
-           (window (keymap-popup--session-get buf :source-window))
-           (press (keymap-popup--session-get buf :mouse-press)))
-      (keymap-popup--set-session buf :mouse-press nil)
+           (window (keymap-popup--session-get buf :source-window)))
       (pcase (car event)
         ('down-mouse-1
          (unless (active-minibuffer-window)
-           (keymap-popup--set-session buf :mouse-press (cons wrapper entry))))
+           (keymap-popup--mouse-press buf event entry)))
         ('mouse-1
-         (when (and press
-                    (eq wrapper (car press))
-                    (equal entry (cdr press))
+         (when (and (keymap-popup--mouse-released-p buf event entry)
                     (not (active-minibuffer-window))
                     (window-live-p window)
                     (eq (window-buffer window)
@@ -2251,7 +2265,8 @@ popup policy apply."
                       (keymap-popup--mouse-current-p buf wrapper entry))
                     (eq epoch (keymap-popup--session-get buf :mouse-epoch)))
            (select-window window)
-           (keymap-popup--mouse-replay buf wrapper entry)))))))
+           (keymap-popup--mouse-replay buf wrapper entry)))
+        (_ (keymap-popup--set-session buf :mouse-press nil))))))
 
 (defun keymap-popup--failure-command (condition)
   "Return a native command that signals the captured CONDITION.

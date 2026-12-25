@@ -168,6 +168,7 @@ known! {
     EventKind = "event-kind",
     MouseClick = "mouse-click",
     MouseMovement = "mouse-movement",
+    RomacsGesture = "romacs--gesture",
     SwitchFrame = "switch-frame",
     SelectWindow = "select-window",
     Message = "message",

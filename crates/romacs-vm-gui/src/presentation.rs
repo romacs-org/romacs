@@ -747,7 +747,7 @@ mod tests {
         let release = InputEvent::PositionedPointer(PositionedPointerInput {
             position: PointerPosition { x: 10.0, y: 20.0, target_frame_id: 1, root_frame_id: 1 },
             target: PointerTarget::Unpresented,
-            action: PointerAction::Button { button: 1, pressed: false, modifiers: 0 },
+            action: PointerAction::Button { button: 1, pressed: false, travel: 0, modifiers: 0 },
         });
         let mut queue = std::collections::VecDeque::from([
             wrap(native_key('x')),

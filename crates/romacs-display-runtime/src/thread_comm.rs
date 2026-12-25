@@ -56,6 +56,9 @@ pub enum PointerAction {
     Button {
         button: u32,
         pressed: bool,
+        /// How far from its press the pointer went before a release, in
+        /// whole logical pixels: motion between them may have been dropped.
+        travel: u32,
         modifiers: u32,
     },
     Move {

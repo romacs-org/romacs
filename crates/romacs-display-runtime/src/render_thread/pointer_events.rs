@@ -364,8 +364,13 @@ impl RenderApp {
             let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
             self.send_surface_pointer(events);
         }
-        self.surface_pointers.lisp_button(number, pressed);
-        let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers_for(EventKind::Mouse) };
+        let travel = if pressed {
+            self.surface_pointers.lisp_press(number, at.window);
+            0
+        } else {
+            self.surface_pointers.lisp_release(number).unwrap_or(0)
+        };
+        let action = PointerAction::Button { button: u32::from(number), pressed, travel, modifiers: self.modifiers_for(EventKind::Mouse) };
         self.send_positioned(window_id, &at, action);
     }
 
@@ -385,10 +390,10 @@ impl RenderApp {
         }
         // Behind the surface's own release, never waiting on a full queue.
         if !pressed
-            && self.surface_pointers.lisp_release_while_captured(number)
+            && let Some(travel) = self.surface_pointers.lisp_release(number)
             && let Some(at) = self.pointer_at(window_id, false)
         {
-            let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers_for(EventKind::Mouse) };
+            let action = PointerAction::Button { button: u32::from(number), pressed, travel, modifiers: self.modifiers_for(EventKind::Mouse) };
             let event = self.positioned(window_id, &at, action).map(|event| self.comms.prepared_input(event));
             self.send_in_order(event);
         }
@@ -420,6 +425,7 @@ impl RenderApp {
         window_state.render.set_mouse_pos((lx, ly));
         window_state.set_mouse_hidden_for_typing(false);
         let frame_id = window_state.render.emacs_frame_id;
+        self.surface_pointers.lisp_moved((lx, ly));
         let Some(at) = self.pointer_at(window_id, self.motion_wants_hit()) else { return };
         if let Some(frame) = pointer_frame {
             let pixels = |x, y| (px::position(x), px::position(y));

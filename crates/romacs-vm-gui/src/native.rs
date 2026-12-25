@@ -13,7 +13,7 @@ use romacs_display_runtime::backend::wgpu::{
 };
 use romacs_display_runtime::host_types::FrontendKey;
 use romacs_display_runtime::thread_comm::{InputEvent, PointerAction, PointerPosition, PositionedPointerInput, ScrollDelta};
-use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent};
+use romacs_vm::{CommandEvent, PointerAction as Action, PointerEvent, PointerPanel};
 
 /// GNU's modifier bits on a character event (lisp.h `CHAR_ALT` ... `CHAR_META`).
 const CHAR_SHIFT: i64 = 1 << 25;
@@ -139,15 +139,15 @@ fn pointer(input: &PositionedPointerInput, over: Over) -> Option<CommandEvent> {
     let (x, y) = if outside { (-1, -1) } else { (px::whole(position.x.trunc()), px::whole(position.y.trunc())) };
     let (modifiers, action) = match input.action {
         PointerAction::Move { .. } => (0, Action::Move),
-        PointerAction::Button { button, pressed: true, modifiers } => (modifiers, Action::Press(lisp_button(button))),
-        PointerAction::Button { button, pressed: false, modifiers } => (modifiers, Action::Release(lisp_button(button))),
+        PointerAction::Button { button, pressed: true, modifiers, .. } => (modifiers, Action::Press(lisp_button(button))),
+        PointerAction::Button { button, pressed: false, travel, modifiers } => (modifiers, Action::Release { button: lisp_button(button), travel }),
         PointerAction::Scroll { delta, modifiers } => {
             let (ScrollDelta::Lines { x, y } | ScrollDelta::Pixels { lines: [x, y], .. }) = delta;
             (modifiers, wheel(x, y)?)
         }
     };
     Some(CommandEvent::Pointer(PointerEvent {
-        panel: if let Over::Panel(id) = over { Some(id) } else { None },
+        panel: if let Over::Panel(frame) = over { Some(PointerPanel { frame, replaced: false }) } else { None },
         x, y, modifiers: prefix(modifiers), action,
     }))
 }
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn event_root_extracts_frame_ids_across_tracked_and_window_events() {
         let k = InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed: true, emacs_frame_id: 2 };
-        let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, modifiers: 0 });
+        let p = pointer_event(4, 10.0, 20.0, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
         let resize = InputEvent::WindowResize { width: 500, height: 400, scale_factor: 1.0, emacs_frame_id: 3 };
         let close = InputEvent::WindowClose { emacs_frame_id: 5 };
         let focus = InputEvent::WindowFocus { focused: true, emacs_frame_id: 6 };
@@ -457,8 +457,8 @@ mod tests {
         let motion = tracked(pointer_event(2, 40.0, 50.0, PointerAction::Move { modifiers: 0 }));
         assert!(!reaches_reader(&motion, Some(&frame2), Held::default()));
         assert!(reaches_reader(&motion, Some(&frame2), down));
-        let press = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: true, modifiers: 0 });
-        let release = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: false, modifiers: 0 });
+        let press = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: true, travel: 0, modifiers: 0 });
+        let release = |fid, y| pointer_event(fid, 40.0, y, PointerAction::Button { button: 1, pressed: false, travel: 0, modifiers: 0 });
         let wheel = |fid| pointer_event(fid, 40.0, 50.0, PointerAction::Scroll { delta: ScrollDelta::Lines { x: 0.0, y: -1.0 }, modifiers: 0 });
         assert!(on_window(&press(2, 50.0), Some(&frame2)));
         assert!(on_window(&tracked(press(2, 50.0)), Some(&frame2)));
@@ -481,7 +481,7 @@ mod tests {
         assert_eq!(translate_pointer(&press(3, 50.0), Some(&frame2)), None);
         assert_eq!(
             translate_pointer(&tracked(release(3, 50.0)), None),
-            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: -1, y: -1, modifiers: String::new(), action: Action::Release(1) })),
+            Some(CommandEvent::Pointer(PointerEvent { panel: None, x: -1, y: -1, modifiers: String::new(), action: Action::Release { button: 1, travel: 0 } })),
         );
         assert_eq!(
             translate(press(2, 50.0)),
@@ -501,20 +501,20 @@ mod tests {
             windows: vec![], selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None,
         });
         let on_panel = |pressed| {
-            let InputEvent::PositionedPointer(mut input) = pointer_event(3, 40.0, 5.0, PointerAction::Button { button: 1, pressed, modifiers: 0 })
+            let InputEvent::PositionedPointer(mut input) = pointer_event(3, 40.0, 5.0, PointerAction::Button { button: 1, pressed, travel: 0, modifiers: 0 })
                 else { unreachable!() };
             input.position.root_frame_id = 2;
             tracked(InputEvent::PositionedPointer(input))
         };
         let read = |event: InputEvent, painted| translate_pointer(&event, Some(painted));
-        let pointer = |panel, x, y, action| Some(CommandEvent::Pointer(PointerEvent { panel, x, y, modifiers: String::new(), action }));
+        let pointer = |panel: Option<u64>, x, y, action| Some(CommandEvent::Pointer(PointerEvent { panel: panel.map(|frame| PointerPanel { frame, replaced: false }), x, y, modifiers: String::new(), action }));
         assert_eq!(event_root(&on_panel(true)), Some(2));
         assert!(on_window(&on_panel(true), Some(&shown)), "the tab bar's height is the window's, not the panel's");
         assert_eq!(read(on_panel(true), &shown), pointer(Some(3), 40, 5, Action::Press(1)));
-        assert_eq!(read(on_panel(false), &shown), pointer(Some(3), 40, 5, Action::Release(1)));
+        assert_eq!(read(on_panel(false), &shown), pointer(Some(3), 40, 5, Action::Release { button: 1, travel: 0 }));
         assert!(!on_window(&on_panel(true), Some(&hidden)));
         assert_eq!(read(on_panel(true), &hidden), None);
-        assert_eq!(read(on_panel(false), &hidden), pointer(None, -1, -1, Action::Release(1)));
+        assert_eq!(read(on_panel(false), &hidden), pointer(None, -1, -1, Action::Release { button: 1, travel: 0 }));
     }
 }
 

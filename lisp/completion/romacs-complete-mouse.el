@@ -5,9 +5,8 @@
 ;;; Commentary:
 
 ;; A row of the panel (`romacs-complete-panel') is a button: a press
-;; selects it, a release on it does what RET does.  Released anywhere
-;; else, after a drag, or once the rows changed, it chooses nothing.  No
-;; row moves while the button is down.  The wheel scrolls the rows.  Any
+;; selects it, a release on it does what RET does
+;; (`romacs-gesture-choose-p').  No row moves while the button is down.  The wheel scrolls the rows.  Any
 ;; other mouse event there does nothing: the global map's commands would
 ;; take the focus from the prompt.
 
@@ -17,42 +16,39 @@
 
 (declare-function romacs-complete--rows "romacs-complete-panel" ())
 (declare-function romacs-complete--exhibit "romacs-complete" ())
+(declare-function romacs-floater-wheel-lines "romacs-floater" (event))
 
 (defvar-local romacs-complete--shown nil
   "In a candidate buffer, the vector its rows show candidates of.")
 
-(defvar-local romacs-complete--pressed nil
-  "In a minibuffer, the row a mouse button is down on, (INDEX . CANDIDATES),
-or nil.")
-
 (defun romacs-complete-mouse--row (event)
-  "The row EVENT is on, (INDEX . CANDIDATES), as shown, or nil."
+  "The row EVENT is on, its candidate's index, or nil: also when it shows
+one of candidates that are no longer the current buffer's, a prompt's."
   (let* ((position (event-start event)) (window (posn-window position)) (at (posn-point position)))
     (and (windowp window) at
-         (with-current-buffer (window-buffer window)
-           (when-let* ((index (get-text-property at 'romacs-complete-index)))
-             (cons index romacs-complete--shown))))))
+         (eq romacs-complete--candidates (buffer-local-value 'romacs-complete--shown (window-buffer window)))
+         (get-text-property at 'romacs-complete-index (window-buffer window)))))
 
 (defun romacs-complete-mouse-press (event)
   "Select the row EVENT presses, if it still is the prompt's."
   (declare (completion ignore))
   (interactive "e")
-  (when-let* ((prompt (active-minibuffer-window)) (row (romacs-complete-mouse--row event)))
+  (when-let* ((prompt (active-minibuffer-window)))
     (select-window prompt)
-    (when (eq (cdr row) romacs-complete--candidates)
-      (romacs-complete--goto (car row))
-      (setq romacs-complete--pressed row))))
+    (when-let* ((row (romacs-complete-mouse--row event)))
+      (romacs-complete--goto row)
+      (romacs-gesture-hold event row (list romacs-complete--candidates)))))
 
 (defun romacs-complete-mouse-choose (event)
   "Do what RET does when EVENT releases the button on the row it pressed."
   (declare (completion ignore))
   (interactive "e")
-  (when-let* ((prompt (active-minibuffer-window)) (row (romacs-complete-mouse--row event)))
+  (when-let* ((prompt (active-minibuffer-window)))
     (with-current-buffer (window-buffer prompt)
-      (when-let* ((pressed romacs-complete--pressed)
-                  ((eq (cdr pressed) (cdr row))) ((eql (car row) romacs-complete--index)))
+      (when (romacs-gesture-choose-p event (romacs-complete-mouse--row event) romacs-complete--index
+                                     (list romacs-complete--candidates))
         (select-window prompt)
-        (setq romacs-complete--pressed nil this-command (key-binding (kbd "RET")))
+        (setq this-command (key-binding (kbd "RET")))
         (call-interactively this-command)))))
 
 (defun romacs-complete-mouse-wheel (event)
@@ -63,11 +59,8 @@ The selection stays on its candidate while that is shown."
   (when-let* ((prompt (active-minibuffer-window)) (from (selected-window)))
     (with-selected-window prompt
       (let* ((romacs-complete-count (romacs-complete--rows))
-             (step (car mouse-wheel-scroll-amount))
-             (lines (* (if (integerp step) step 1) (event-line-count event)
-                       (if mouse-wheel-progressive-speed (event-click-count event) 1)))
              (last (- romacs-complete--total romacs-complete-count))
-             (top (max 0 (min last (+ romacs-complete--scroll (if (eq (event-basic-type event) 'wheel-up) (- lines) lines)))))
+             (top (max 0 (min last (+ romacs-complete--scroll (romacs-floater-wheel-lines event)))))
              (margin (max 0 (min romacs-complete-scroll-margin (/ (1- romacs-complete-count) 2))))
              (index romacs-complete--index))
         (when (> last 0)

@@ -1,2 +1,6 @@
-A pointer's host event names the floating panel it is on, and a click
-bound to a keymap runs `romacs-click-menu'.
+A pointer's host event is (romacs-pointer PREFIX BASE X Y AMOUNT AGE PANEL
+REPLACED): AMOUNT a wheel's lines or how far a released button's pointer
+went, PANEL the floating panel it is on, REPLACED whether a press was made
+on other text than PANEL shows by now.  A click bound to a keymap runs
+`romacs-click-menu'.  The key reader ends `romacs--gesture', the click under
+way on a panel's row, at any event but its own release.

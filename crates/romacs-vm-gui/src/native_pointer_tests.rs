@@ -29,7 +29,7 @@ fn button(button: u32, pressed: bool) -> PointerAction {
     PointerAction::Button {
         button,
         pressed,
-        modifiers: 0,
+        travel: 0, modifiers: 0,
     }
 }
 
@@ -323,7 +323,7 @@ fn pointer_every_button_reaches_lisp_by_its_name() {
     with_display(|vm, host| {
         setup(vm, host, "single");
         for (index, name) in [(1, "mouse-1"), (2, "mouse-2"), (3, "mouse-3"), (4, "mouse-8"), (5, "mouse-9")] {
-            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, modifiers })).unwrap();
+            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, travel: 0, modifiers })).unwrap();
             vm.set_host_input(Some(Box::new(PointerInput(VecDeque::from([
                 edge(40.0, true, 0), edge(40.0, false, 0), edge(40.0, true, 0), edge(40.0, false, 0),
                 edge(80.0, true, CTRL), edge(120.0, false, CTRL),
@@ -363,7 +363,7 @@ fn pointer_lisp_binding_receives_both_positions_and_counts() {
         let modified = [true, false].map(|pressed| PointerAction::Button {
             button: 1,
             pressed,
-            modifiers: mods,
+            travel: 0, modifiers: mods,
         });
         check_logged(
             vm,

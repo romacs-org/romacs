@@ -239,7 +239,6 @@ them: for a table whose candidates change while it is open."
 
 (defun romacs-complete--prepare ()
   "Ensure that the state is prepared before running the next command."
-  (unless (eq this-command 'romacs-complete-mouse-choose) (setq romacs-complete--pressed nil))
   (when-let* ((cmd (and (symbolp this-command) (symbol-name this-command)))
               ((string-prefix-p "romacs-complete-" cmd))
               ((not (and romacs-complete--metadata (string-prefix-p "romacs-complete-directory-" cmd)))))

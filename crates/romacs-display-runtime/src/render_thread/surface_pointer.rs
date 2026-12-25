@@ -10,6 +10,7 @@
 use super::RenderApp;
 use crate::thread_comm::InputEvent;
 use romacs_display_protocol::frame_time::EventTime;
+use romacs_display_protocol::px;
 use romacs_display_protocol::surface_pointer::{
     PendingPointer, PointerCaptureState, PointerResetReason, SurfacePointerEvent, SurfacePointerKind, fold,
 };
@@ -46,6 +47,15 @@ pub(super) struct ActiveCapture {
 /// the place in it, as a fraction.
 pub(super) type LispHit = (u32, f32, f32);
 
+/// A button Lisp's mouse saw go down: where, and how far from there the
+/// pointer went since, along the further axis.
+#[derive(Debug)]
+struct LispPress {
+    button: u8,
+    at: (f32, f32),
+    farthest: f32,
+}
+
 /// The render thread's surface pointer state.
 #[derive(Debug, Default)]
 pub(super) struct SurfacePointers {
@@ -73,7 +83,7 @@ pub(super) struct SurfacePointers {
     /// The buttons Lisp's mouse saw go down and not yet up: each one's
     /// release goes to Lisp even after a capture began, so a handler that
     /// captures on `down` leaves no press held in the command loop.
-    lisp_held: Vec<u8>,
+    lisp_held: Vec<LispPress>,
 }
 
 /// KIND over surface `surface_id`, of no capture.
@@ -198,20 +208,26 @@ impl SurfacePointers {
         }
     }
 
-    /// BUTTON went down or up (PRESSED) as Lisp's mouse event.
-    pub fn lisp_button(&mut self, button: u8, pressed: bool) {
-        self.lisp_held.retain(|&held| held != button);
-        if pressed {
-            self.lisp_held.push(button);
+    /// BUTTON went down as Lisp's mouse event, with the pointer AT its
+    /// place in the window.
+    pub fn lisp_press(&mut self, button: u8, at: (f32, f32)) {
+        let _ = self.lisp_release(button);
+        self.lisp_held.push(LispPress { button, at, farthest: 0.0 });
+    }
+
+    /// The pointer moved TO a place in the window: Lisp may get no event of
+    /// it, being behind, and still learns how far a button's pointer went.
+    pub fn lisp_moved(&mut self, to: (f32, f32)) {
+        for press in &mut self.lisp_held {
+            press.farthest = press.farthest.max((to.0 - press.at.0).abs()).max((to.1 - press.at.1).abs());
         }
     }
 
-    /// BUTTON came up while captured: whether Lisp's mouse saw it go down,
-    /// before the capture, and so gets this release too.
-    pub fn lisp_release_while_captured(&mut self, button: u8) -> bool {
-        let held = self.lisp_held.contains(&button);
-        self.lisp_button(button, false);
-        held
+    /// BUTTON came up: how far from its press the pointer went meanwhile,
+    /// in whole pixels, or nothing when Lisp's mouse saw no press of it.
+    pub fn lisp_release(&mut self, button: u8) -> Option<u32> {
+        let held = self.lisp_held.iter().position(|press| press.button == button)?;
+        Some(px::extent(self.lisp_held.remove(held).farthest))
     }
 
     /// Lisp stopped asking: what waits and what was hovered or held is

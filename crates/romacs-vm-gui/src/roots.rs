@@ -315,6 +315,7 @@ pub(super) fn peers(vm: &mut Vm, host: &Host, engine: &RefCell<romacs_layout::La
         }
         let p = next_presentation(host)?;
         let shown = paint(&mut engine.borrow_mut(), vm, paints, p, frame, Wait::Peer, &mut None)?;
+        host.borrow_mut().panels.painted(&shown.frame.snapshot, p);
         if let Some(w) = host.borrow_mut().roots.windows.get_mut(&id) {
             w.accepted = Some(accepted);
             w.pending = Some(p);

@@ -42,7 +42,7 @@ fn click(root: u64) -> InputEvent {
         action: PointerAction::Button {
             button: 1,
             pressed: true,
-            modifiers: 0,
+            travel: 0, modifiers: 0,
         },
     })
 }

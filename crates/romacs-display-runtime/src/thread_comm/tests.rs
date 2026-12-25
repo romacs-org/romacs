@@ -227,7 +227,7 @@ fn input_event_mouse_button_construction() {
         PointerAction::Button {
             button: 1,
             pressed: true,
-            modifiers: 0,
+            travel: 0, modifiers: 0,
         },
     );
     match event {
@@ -238,7 +238,7 @@ fn input_event_mouse_button_construction() {
                 PointerAction::Button {
                     button,
                     pressed,
-                    modifiers,
+                    travel: 0, modifiers,
                 },
         }) => {
             assert_eq!(
