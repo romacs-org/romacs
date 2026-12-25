@@ -20,6 +20,7 @@
 
 (require 'cl-lib)
 (require 'romacs-attach)
+(require 'romacs-ui-card)
 (require 'romacs-agent-glyphs)
 
 (declare-function romacs-markdown--fontify "crates/romacs-vm/src/prims/markdown.rs"
@@ -228,7 +229,7 @@ the message's still, for a copy or a search."
 
 (defun romacs-agent-log-images--mark-box (lit)
   "The box a composer's mark stands on, a selection's when LIT."
-  `(romacs-block :face ,(if lit 'romacs-input-mark-lit 'romacs-input-mark) :radius 6 :extent inline :bleed (0 . -1)))
+  (romacs-ui-box :face (if lit 'romacs-input-mark-lit 'romacs-input-mark) :radius 6 :extent 'inline :bleed '(0 . -1)))
 
 (defun romacs-agent-log-images-light (lit-p)
   "Light the composer's marks whose link LIT-P, called with where one

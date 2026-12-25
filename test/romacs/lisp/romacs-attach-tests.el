@@ -137,7 +137,9 @@
           (should-not (string-search "\n" row))
           (should (seq-some (lambda (i) (equal (get-text-property i 'romacs-attach-id row) (or selected "9")))
                             (number-sequence 0 (1- (length row)))))
-          ;; An image's chip has no name: the row's end always says it.
-          (should (string-search "nn" row (string-search (or selected "9") row))))))))
+          ;; An image's chip has no name: the row's end says the lit one's, and
+          ;; with none lit names none, which would be a guess.
+          (should (if selected (string-search "nn" row (string-search selected row))
+                    (string-suffix-p "9\u00a0files" row))))))))
 
 ;;; romacs-attach-tests.el ends here

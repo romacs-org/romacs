@@ -416,7 +416,8 @@ three minimal, general improvements there (and *zero* additions to
   card tucked behind it and its menu.
 - =romacs-input-mark=, =romacs-input-mark-lit= (faces): a chip in a draft that
   stands for something else, such as an image's link, and the one selected or
-  at point.
+  at point, its words in =romacs-input-mark-ink=.
+- =romacs-input-chosen= (face): the box of the one selected on a card.
 - =romacs-input-rim= (face): the rim of an input at rest and of its card.  A
   draft being written takes the accent.
 - =romacs-input-key= (face, inherits =romacs-popup-key=): key-hint face
@@ -580,7 +581,8 @@ Operations on a =romacs-input-session= struct:
   right the one key that matters now.  It goes first where room is short.
 - =(romacs-input-show-above session buffer lines &optional rim)= — shows =BUFFER= in
   a passive card tucked behind the input's top edge, its text in the draft's
-  column.  =RIM= is its edge while the keys go to it.
+  column.  =RIM= is its edge while the keys go to it: it is whole then, clear
+  of the input.
 - =(romacs-input-refresh-foot session)= — recomputes =mode-line-format= and
   rim/glow frame parameters without full refit.
 - =(romacs-input-visible-p session)= / =(romacs-input-pill-visible-p session)= —

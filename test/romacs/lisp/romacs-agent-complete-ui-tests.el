@@ -50,6 +50,19 @@
         (should (romacs-agent-complete-ui--submitted-p (car rows)))
         (should-not (romacs-agent-complete-ui--submitted-p (cadr rows)))))))
 
+;; The menu's own frame, first shown, is the selected one as window hooks run.
+(ert-deftest romacs-agent-complete-ui-stays-as-another-window-is-selected ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let ((input (split-window)) drawn-in)
+        (set-window-buffer input (current-buffer))
+        (setq romacs-agent-complete-ui--rows '(("/clear" "new")))
+        (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
+                   (lambda () (setq drawn-in (selected-window)))))
+          (romacs-agent-complete-ui--refit))
+        (should romacs-agent-complete-ui--rows)
+        (should (eq drawn-in input))))))
+
 (ert-deftest romacs-agent-complete-ui-reconfirm-modified-file ()
   (let ((source (generate-new-buffer "example.txt")))
     (unwind-protect

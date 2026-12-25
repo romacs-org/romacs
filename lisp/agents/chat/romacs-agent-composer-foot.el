@@ -113,10 +113,11 @@ last at its right end."
       (when (>= (setq room (- room (string-width word) 3)) 0) (push word left)))
     (romacs-input-format-header (string-join (nreverse left) "   ") last width)))
 
-(cl-defun romacs-agent-composer--foot (session width &key chip blank running editing sending slash fx menu)
+(cl-defun romacs-agent-composer--foot (session width &key chip blank running editing sending slash fx menu away)
   "The foot of a draft to SESSION, WIDTH columns wide: CHIP, what the chat
 runs on (`romacs-agent-ui-chip-of'), or what is being done with the draft, the
-permission mode, and the one key for it (`romacs-agent-composer--key')."
+permission mode, and the one key for it (`romacs-agent-composer--key'), none
+while the keys go elsewhere, AWAY."
   (let* ((slash (unless editing slash))
          (state (when romacs-agent-composer-editing-state-function
                   (string-trim (or (funcall romacs-agent-composer-editing-state-function) ""))))
@@ -126,7 +127,7 @@ permission mode, and the one key for it (`romacs-agent-composer--key')."
                                 (romacs-agent-composer--mode-badge session)))
                 " · "))
          (left (if (member state '(nil "")) left (concat state "  " left)))
-         (key (romacs-agent-composer--key blank running editing sending slash menu)))
+         (key (unless away (romacs-agent-composer--key blank running editing sending slash menu))))
     (romacs-input-format-header
      left (romacs-agent-composer--key-hint key (- width (string-width left) 4)) width)))
 

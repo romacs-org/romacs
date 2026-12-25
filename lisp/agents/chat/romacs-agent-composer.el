@@ -377,13 +377,13 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
          (not (and romacs-agent-log--session
                    (romacs-agent--background-waiting-p romacs-agent-log--session))))))
 
-(defun romacs-agent-composer--focused-p (chat)
-  "Whether CHAT's composer has the focus."
-  (when-let* ((s (romacs-agent-composer--session-of chat)))
-    (eq (romacs-floater-focused-frame) (romacs-input-session-frame s))))
+(defvar-local romacs-agent-composer--focused nil
+  "Whether this composer has the focus.  It is kept, not asked for: while
+window hooks run, each frame in turn is the selected one.")
 
-(defun romacs-agent-composer--follow-focus (&rest _)
-  "Draw this composer's edge anew as its window is selected or left."
+(defun romacs-agent-composer--follow-focus (window)
+  "Draw this composer anew as WINDOW, which shows it, is selected or left."
+  (setq romacs-agent-composer--focused (eq (window-frame window) (romacs-floater-focused-frame)))
   (when (buffer-live-p romacs-agent-composer--chat)
     (romacs-agent-composer-refresh-foot romacs-agent-composer--chat)))
 
@@ -397,7 +397,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
        ;; The accent is where the keys go: not here from another window, nor
        ;; while the card of attachments has them.
        (or (not (buffer-live-p comp)) (romacs-agent-composer--blank-p comp)
-           (not (romacs-agent-composer--focused-p chat))
+           (not (buffer-local-value 'romacs-agent-composer--focused comp))
            (with-current-buffer comp (romacs-attach-editing-p)))
        editing
        (and (not editing) (buffer-live-p comp) (romacs-agent-composer-slash-match comp))))))
@@ -425,7 +425,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                   :min-lines romacs-agent-composer-min-lines
                   :max-lines romacs-agent-composer-max-lines
                   :align 'left
-                  :side-inset 0 :bottom-inset 8 :top-inset 12
+                  :side-inset 0 :bottom-inset 12 :top-inset 12
                   :placeholder (romacs-agent-composer--placeholder nil)
                   :foot-fn (lambda (w) (romacs-agent-composer--chat-foot chat w))
                   :rim-fn (lambda () (romacs-agent-composer--session-rim chat))
@@ -590,7 +590,8 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
            :sending (buffer-local-value 'romacs-agent-log--sending chat)
            :slash (and (buffer-live-p comp) (romacs-agent-composer-slash-match comp))
            :fx (buffer-local-value 'romacs-agent-composer--fx chat)
-           :menu (bound-and-true-p romacs-agent-complete-ui--rows)))))))
+           :menu (bound-and-true-p romacs-agent-complete-ui--rows)
+           :away (not romacs-agent-composer--focused)))))))
 
 (defun romacs-agent-composer-refresh-foot (chat)
   "Say anew what CHAT's floating composer is: its foot, rim and placeholder."

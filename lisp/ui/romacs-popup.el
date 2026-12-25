@@ -295,9 +295,11 @@ around each read, with no hints, schedules nothing."
     (romacs-popup--hints-schedule)))
 
 (defun romacs-popup--set-transient-map (orig map &rest args)
-  "Register MAP for hints and call ORIG, `set-transient-map', with MAP
-and ARGS unchanged; its MESSAGE text is what it then shows."
-  (unless romacs-popup-hints-inhibit (puthash map t romacs-popup--hint-maps))
+  "Register MAP for hints, or with them inhibited forget it, and call ORIG,
+`set-transient-map', with MAP and ARGS unchanged; its MESSAGE text is what
+it then shows."
+  (if romacs-popup-hints-inhibit (remhash map romacs-popup--hint-maps)
+    (puthash map t romacs-popup--hint-maps))
   (prog1 (apply orig map args)
     (when (and (nth 2 args) (not romacs-popup-hints-inhibit) (current-message))
       (puthash map (substring-no-properties (current-message)) romacs-popup--hint-maps))))

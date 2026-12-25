@@ -17,6 +17,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-quantity)
 (require 'romacs-attach-core)
 (require 'romacs-attach-storage)
 (require 'romacs-attach-preview)
@@ -148,8 +149,15 @@ whether it is lit, GAP between them."
             (and (> after 0) (propertize (format "%s+%d" gap after) 'face 'romacs-attach-badge)))))
 
 (defun romacs-attach--told (columns)
-  "The current chip in words of at most COLUMNS (`romacs-attach--detail')."
-  (romacs-attach--detail (nth (romacs-attach--current) romacs-attach-items) columns))
+  "The lit chip, or the only one, in words of at most COLUMNS
+\(`romacs-attach--detail'); how many there are while none of them is lit."
+  (if (or (romacs-attach--index) (romacs-attach--index-of romacs-attach--pointed) (not (cdr romacs-attach-items)))
+      (romacs-attach--detail (nth (romacs-attach--current) romacs-attach-items) columns)
+    (let ((count (romacs-counted (length romacs-attach-items)
+                                 (if (seq-every-p (lambda (item) (string-prefix-p "image/" (or (plist-get item :mime) "")))
+                                                  romacs-attach-items)
+                                     "image" "file"))))
+      (if (> (string-width count) columns) "" (romacs-attach--glued (propertize count 'face 'romacs-attach-badge))))))
 
 (defun romacs-attach--render-tray ()
   "The tray as lines: at most `romacs-attach-tray-max-chips' chips, and the

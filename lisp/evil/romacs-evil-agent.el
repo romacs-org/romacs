@@ -120,11 +120,18 @@ since leader commands would act on the floating window."
   (if romacs-evil-agent-composer-mode
       (when (fboundp 'romacs-pane-header-editing-state)
         (setq-local romacs-agent-composer-editing-state-function
-                    #'romacs-pane-header-editing-state))
+                    #'romacs-evil-agent--composer-state))
     (kill-local-variable 'romacs-agent-composer-editing-state-function)
     (romacs-evil-agent--restore-state))
   (evil-normalize-keymaps)
   (romacs-evil-agent--refresh-foot))
+
+(defun romacs-evil-agent--composer-state ()
+  "The Vim state for a composer's foot: Insert, which it opens in, is quiet."
+  (when-let* ((state (romacs-pane-header-editing-state)))
+    (if (eq evil-state 'insert)
+        (propertize (substring-no-properties state) 'face 'romacs-agent-composer-hint)
+      state)))
 
 (defun romacs-evil-agent--refresh-foot ()
   "Redraw the composer's foot, whose words follow the state.

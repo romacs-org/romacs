@@ -489,8 +489,9 @@ its card takes, :above."
 (defconst romacs-input--card-lead 8
   "Pixels before a card's text, for the box of what is lit there.")
 
-(defconst romacs-input--card-seam 3
-  "Pixels a card keeps its text off the glow of the input before it.")
+(defconst romacs-input--card-seam 6
+  "Pixels a card keeps off the input: its text while tucked behind it, its
+edge while it is whole.")
 
 (defun romacs-input-above-height (lines root)
   "The pixels a card of LINES lines shows over an input on ROOT."

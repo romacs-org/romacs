@@ -186,11 +186,12 @@ below may start that much before its column.")
     (with-current-buffer buffer (romacs-agent-complete-ui--hide))))
 
 (defun romacs-agent-complete-ui--refit ()
-  "Keep an open card attached to the focused input after a resize."
-  (when (and romacs-agent-complete-ui--rows
-             (not (and (eq (window-buffer) (current-buffer))
-                       (romacs-agent-complete-ui--draw))))
-    (romacs-agent-complete-ui--hide)))
+  "Keep an open card attached to its input, fitted anew.  Another frame may
+be the selected one meanwhile, the card's own as it first shows."
+  (when romacs-agent-complete-ui--rows
+    (let ((window (get-buffer-window nil t)))
+      (unless (and window (with-selected-window window (romacs-agent-complete-ui--draw)))
+        (romacs-agent-complete-ui--hide)))))
 
 (defun romacs-agent-complete-ui--focus (_window)
   (unless (eq (window-buffer) (current-buffer))
