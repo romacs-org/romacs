@@ -14,14 +14,14 @@
   (require 'romacs-agent-composer))
 
 (defmacro romacs-agent-composer-tests--in-composer (&rest body)
-  "Run BODY in a buffer with the composer's keys, as its header is built."
+  "Run BODY in a buffer with the composer's keys, as its foot is built."
   (declare (indent 0) (debug t))
   `(with-temp-buffer
      (use-local-map romacs-agent-composer-mode-map)
      ,@body))
 
-(ert-deftest romacs-agent-composer-pure-geometry-and-header ()
-  ;; Geometry delegates to `romacs-input-geometry' with 16px side insets + 1 header row.
+(ert-deftest romacs-agent-composer-pure-geometry-and-foot ()
+  ;; Geometry delegates to `romacs-input-geometry' with 16px side insets + 1 foot row.
   (let ((g0 (romacs-input-geometry 800 400 10 20 10 "" 1 10 :header-lines 1))
         (g4 (romacs-input-geometry 800 400 10 20 10 "a\nb\nc\nd" 1 10 :header-lines 1))
         (gw (romacs-input-geometry 800 400 10 20 10 (make-string 300 ?x) 1 10 :header-lines 1))
@@ -32,33 +32,62 @@
     (should (equal (list (plist-get gw :columns) (plist-get gw :lines) (plist-get gw :fits)) '(74 6 t)))
     (should (equal (list (plist-get g10 :columns) (plist-get g10 :lines) (plist-get g10 :fits)) '(74 11 t)))
     (should (equal (list (plist-get g20 :columns) (plist-get g20 :lines) (plist-get g20 :fits)) '(74 11 nil))))
-  ;; Draft pill is nil when blank, descriptive with Romacs mark when non-blank.
-  (should-not (romacs-agent-composer--draft-pill ""))
-  (should-not (romacs-agent-composer--draft-pill "   \n  "))
-  (let ((pill (romacs-agent-composer--draft-pill "hello world")))
-    (should (string-match-p "draft (11 chars)" pill))
-    (should (string-match-p (regexp-quote (romacs-agent-composer--mark 'romacs-agent-composer-pill-mark)) pill)))
-  ;; Header shows clean Romacs R mark alone when idle/default, mode/status when relevant.
   (let ((s-plan (romacs-agent--make :id "c1" :harness 'agy :state 'idle :options '(:mode "plan")))
-        (s-ask (romacs-agent--make :id "c2" :harness 'agy :state 'idle :options '(:mode "default")))
-        (s-run (romacs-agent--make :id "c3" :harness 'agy :state 'running :options '(:mode "default"))))
-    (should (eq (romacs-agent-composer--rim-face nil) 'romacs-layer-glow))
-    (should (eq (romacs-agent-composer--rim-face t) 'romacs-agent-glyph-warn))
-    (let ((h-plan (romacs-agent-composer-tests--in-composer (romacs-agent-composer--header s-plan 90 nil nil nil)))
-          (h-ask (romacs-agent-composer--header s-ask 90 nil nil nil))
-          (h-steer (romacs-agent-composer--header s-run 90 t nil nil))
-          (h-edit (romacs-agent-composer--header s-plan 90 nil t nil))
-          (h-send (romacs-agent-composer--header s-plan 90 nil nil t)))
-      (should (<= (string-width h-plan) 89))
-      (should-not (string-match-p "[✦◜◠◝◞◡◟]" h-plan))
-      (should (string-match-p "plan" h-plan))
-      (should-not (string-match-p "compose" h-plan))
-      (should-not (string-match-p "compose" h-ask))
-      (should (string-match-p "ESC hide" h-plan))
-      (should (string-match-p "steer" h-steer))
-      (should-not (string-match-p "ask" h-steer))
-      (should (string-match-p "editing queued" h-edit))
-      (should (string-match-p "sending" h-send)))))
+        (s-ask (romacs-agent--make :id "c2" :harness 'agy :state 'idle :options '(:mode "default"))))
+    ;; Quiet until there is a draft.
+    (should (eq (romacs-agent-composer--rim-face t nil) 'romacs-input-rim))
+    (should (eq (romacs-agent-composer--rim-face nil nil) 'romacs-layer-glow))
+    (should (eq (romacs-agent-composer--rim-face nil t) 'romacs-agent-glyph-warn))
+    (romacs-agent-composer-tests--in-composer
+      (cl-flet ((foot (session &rest state) (apply #'romacs-agent-composer--foot session 90 state)))
+        (should (string-match-p "plan .*RET send" (foot s-plan)))
+        (should-not (string-match-p "ask" (foot s-ask)))
+        ;; The one key is the one that does something now.
+        (should (string-match-p "C-c \\? keys" (foot s-ask :blank t)))
+        (should (string-match-p "C-c C-c stop" (foot s-ask :blank t :running t)))
+        (should (string-match-p "RET steer" (foot s-ask :running t)))
+        (should (string-match-p "editing a queued message.*RET save" (foot s-ask :editing t :running t)))
+        (let ((sending (foot s-ask :sending t)))
+          (should (string-match-p "sending" sending))
+          (should-not (string-match-p "RET" sending)))))))
+
+(ert-deftest romacs-agent-composer-pill-says-how-its-draft-starts ()
+  (cl-flet ((start (text) (with-temp-buffer (insert text) (romacs-agent-composer--draft-start (current-buffer)))))
+    (should-not (start "   \n  "))
+    (should (equal (start "\n Look at [image](/tmp/a b.png)\nand  fix it") "Look at image and fix it"))
+    ;; Cut after a whole word.
+    (should (string-suffix-p "word…" (start (apply #'concat (make-list 40 "word ")))))
+    (should (<= (string-width (start (make-string 5000 ?x))) romacs-agent-composer--pill-words))
+    ;; A secret is never shown over a chat.
+    (should (equal (start (concat "key " (propertize "hunter2" 'romacs-secret t))) "draft (11 chars)"))))
+
+;; A cursor left hidden is a buffer nobody can find their place in.
+(ert-deftest romacs-agent-composer-a-hidden-cursor-comes-back ()
+  (romacs-agent-composer-tests--in-composer
+    (let ((had cursor-type) (choosing t))
+      (cl-letf (((symbol-function 'romacs-attach-editing-p) (lambda () choosing)))
+        ;; The keys are the chips': no cursor in the draft, however often drawn.
+        (dotimes (_ 2) (romacs-agent-composer-tray-draw))
+        (should-not cursor-type)
+        (setq choosing nil)
+        (dotimes (_ 2) (romacs-agent-composer-tray-draw))
+        (should (equal cursor-type had)))))
+  (with-temp-buffer
+    (insert "page\n")
+    (setq romacs-agent-log--input (point-marker))
+    (let ((had cursor-type) (pill t))
+      (cl-letf (((symbol-function 'romacs-agent-composer-pill-p) (lambda (_) pill)))
+        (romacs-agent-log-activity--rest)
+        (should-not cursor-type)
+        ;; Over the page it says where point is.
+        (goto-char (point-min))
+        (romacs-agent-log-activity--rest)
+        (should (equal cursor-type had))
+        (goto-char (point-max))
+        (romacs-agent-log-activity--rest)
+        (setq pill nil)
+        (romacs-agent-log-activity--rest)
+        (should (equal cursor-type had))))))
 
 (ert-deftest romacs-agent-composer-numbers-no-lines ()
   ;; Global line numbers would take the columns the draft's wrapping counts on.
@@ -84,7 +113,7 @@
           (set-window-buffer comp-win comp)
           (cl-letf (((symbol-function 'romacs-input-active-p) (lambda (&optional _) t))
                     ((symbol-function 'romacs-input-window-for) (lambda (&rest _) chat-win))
-                    ((symbol-function 'romacs-input-refresh-header) #'ignore)
+                    ((symbol-function 'romacs-input-refresh-foot) #'ignore)
                     ((symbol-function 'window-edges) (lambda (&rest _) (list 0 0 800 400)))
                     ((symbol-function 'frame-char-width) (lambda (&rest _) 10))
                     ((symbol-function 'frame-char-height) (lambda (&rest _) 20))
@@ -135,42 +164,32 @@
       (when (buffer-live-p chat) (kill-buffer chat))
       (when (buffer-live-p comp) (kill-buffer comp)))))
 
-(ert-deftest romacs-agent-composer-header-shows-the-chats-chip ()
-  ;; What the chat runs on, after the mark and before its state: the chip
-  ;; its header made, its click and help with it.
-  (let* ((session (romacs-agent--make :id "c4" :harness 'agy :state 'running :options '(:mode "default")))
-         (chip (propertize "✦ gemini-4-neon · high" 'help-echo "full"))
-         (header (romacs-agent-composer--header session 90 t nil nil nil nil chip)))
-    (should (string-match-p "  ✦ gemini-4-neon · high  .*steer" header))
-    (should (< (string-search "gemini" header) (string-search "steer" header)))
-    (should (equal (get-text-property (string-search "gemini" header) 'help-echo header) "full"))
-    ;; Its glyph quiet, not in the bright title; the chat's own chip untouched.
-    (should (eq (get-text-property (string-search "✦" header) 'face header) 'shadow))
-    (should-not (get-text-property 0 'face chip))
-    (should (<= (string-width header) 89))
-    ;; At any width the hints give way before the chip loses a letter.
-    (should-not (romacs-agent-composer-tests--in-composer
-                 (cl-loop for width from 40 to 90
-                          unless (string-search "gemini-4-neon · high" (romacs-agent-composer--header session width nil nil nil nil nil chip))
-                          collect width)))))
+(ert-deftest romacs-agent-composer-foot-shows-the-chats-chip ()
+  ;; What the chat runs on, with its click and help; what is being done with
+  ;; the draft takes its place.
+  (let ((session (romacs-agent--make :id "c4" :harness 'agy :state 'running :options '(:mode "default")))
+        (chip (propertize "✦ gemini-4-neon · high" 'help-echo "full")))
+    (romacs-agent-composer-tests--in-composer
+      (let ((foot (romacs-agent-composer--foot session 90 :chip chip)))
+        (should (equal (get-text-property (string-search "gemini" foot) 'help-echo foot) "full"))
+        (should (<= (string-width foot) 89)))
+      (should-not (string-search "gemini" (romacs-agent-composer--foot session 90 :chip chip :editing t)))
+      ;; At any width the hint gives way before the chip loses a letter.
+      (should-not (cl-loop for width from 26 to 90
+                           unless (string-search "gemini-4-neon · high" (romacs-agent-composer--foot session width :chip chip))
+                           collect width)))))
 
-(ert-deftest romacs-agent-composer-queue-edit-hints-fit-the-local-bindings ()
+(ert-deftest romacs-agent-composer-foot-names-the-local-binding ()
   (with-temp-buffer
     (romacs-agent-composer-mode)
-    (let ((map (copy-keymap (current-local-map)))
-          (slash (romacs-agent-composer-slash-match "/compact")))
+    (let ((map (copy-keymap (current-local-map))))
       (use-local-map map)
       (keymap-unset map "RET")
       (keymap-unset map "C-c C-s")
       (keymap-set map "M-s" #'romacs-agent-composer-send)
-      (let ((wide (romacs-agent-composer--header nil 96 t t nil slash))
-            (short (romacs-agent-composer--header nil 45 t t nil slash))
-            (tiny (romacs-agent-composer--header nil 37 t t nil slash)))
-        (should (string-match-p "editing queued M-s save  C-j line  ESC hide" wide))
-        (should (string-match-p "editing queued M-s send  ESC hide" short))
-        (should (eq (get-text-property (string-search "M-s" short) 'face short)
-                    'romacs-input-key))
-        (should-not (string-match-p "M-s\\|ESC" tiny))))))
+      (let ((foot (romacs-agent-composer--foot nil 60 :editing t)))
+        (should (string-match-p "M-s save" foot))
+        (should (eq (get-text-property (string-search "M-s" foot) 'face foot) 'romacs-input-key))))))
 
 (ert-deftest romacs-agent-composer-inline-mode-keeps-self-insert ()
   (let ((chat (generate-new-buffer " *test-inline-chat*")))
@@ -301,7 +320,7 @@
                      (let* ((comp (buffer-local-value 'romacs-agent-log--composer c))
                             (txt (and (buffer-live-p comp)
                                       (with-current-buffer comp (buffer-string)))))
-                       (setq pill-shown (and (not shown) (romacs-agent-composer--draft-pill txt))))))
+                       (setq pill-shown (and (not shown) (romacs-agent-composer--draft-pill (and (not (string-blank-p txt)) txt)))))))
                   ((symbol-function 'romacs-input-fit) #'ignore)
                   ((symbol-function 'romacs-agent-log--act)
                    (lambda (fn &rest args)
@@ -335,7 +354,7 @@
               (with-current-buffer romacs-agent-log--composer
                 (romacs-agent-composer-dismiss))
               (should (= hidden 1))
-              (should (and pill-shown (string-match-p "draft (5 chars)" pill-shown)))
+              (should (and pill-shown (string-match-p "hello" pill-shown)))
               ;; Desktop save captures the floating composer's draft.
               (should (equal (plist-get (romacs-agent-log--desktop-save nil) :draft) "hello"))
               ;; Sending from the composer submits, clears draft, hides floater & pill, restores placeholder.
@@ -486,24 +505,22 @@
     (should-not (romacs-agent-composer-slash-match "/compacting"))
     (should-not (romacs-agent-composer-slash-match "/unknown"))
     (should-not (romacs-agent-composer-slash-match "hello /compact"))
-    ;; Rim, header, hints, and draft pill adapt to /compact and /clear.
+    ;; Rim, foot and draft pill adapt to /compact and /clear.
     (let ((s (romacs-agent--make :id "sl-1" :harness 'agy :state 'idle :options '(:mode "default"))))
-      (should (eq (romacs-agent-composer--rim-face nil m-compact) 'romacs-agent-mode-plan))
-      (should (eq (romacs-agent-composer--rim-face nil m-clear) 'romacs-working-waiting))
+      (should (eq (romacs-agent-composer--rim-face nil nil m-compact) 'romacs-agent-mode-plan))
+      (should (eq (romacs-agent-composer--rim-face nil nil m-clear) 'romacs-working-waiting))
       (let ((h-compact (romacs-agent-composer-tests--in-composer
-                        (romacs-agent-composer--header s 96 nil nil nil m-compact)))
+                        (romacs-agent-composer--foot s 96 :slash m-compact)))
             (h-clear (romacs-agent-composer-tests--in-composer
-                      (romacs-agent-composer--header s 96 nil nil nil m-clear))))
+                      (romacs-agent-composer--foot s 96 :slash m-clear))))
         (should (string-match-p "/compact" h-compact))
         (should (string-match-p "compress context" h-compact))
         (should (string-match-p "RET compact" h-compact))
-        (should (string-match-p "queue" h-compact))
         (should (string-match-p "/clear" h-clear))
         (should (string-match-p "new conversation" h-clear))
-        (should (string-match-p "RET clear" h-clear))
-        (should-not (string-match-p "queue" h-clear)))
-      (should (string-match-p "/compact" (romacs-agent-composer--draft-pill 8 m-compact)))
-      (should (string-match-p "/clear" (romacs-agent-composer--draft-pill 6 m-clear)))))
+        (should (string-match-p "RET clear" h-clear)))
+      (should (string-match-p "/compact" (romacs-agent-composer--draft-pill "/compact" m-compact)))
+      (should (string-match-p "/clear" (romacs-agent-composer--draft-pill "/clear" m-clear)))))
   ;; FX pill rendering across active, done (with context % drop), failed, and deferred phases.
   (let ((run (romacs-agent-composer--fx-pill
               '(:name "compact" :phase active :start 10.0 :before-pct 74)))
@@ -517,10 +534,10 @@
     (should (eq (cdr ok) 'romacs-agent-glyph-ok))
     (should (eq (cdr fail) 'romacs-agent-glyph-fail))
     (should (eq (cdr clear) 'romacs-working-waiting))
-    (should (string-match-p "compacting context\\.\\.\\.  74%" (car run)))
+    (should (string-match-p "compacting context…  74%" (car run)))
     (should (string-match-p "context compacted · 74% → 18%" (car ok)))
     (should (string-match-p "compaction failed" (car fail)))
-    (should (string-match-p "clears after this turn\\.\\.\\." (car clear)))
+    (should (string-match-p "clears after this turn…" (car clear)))
     (should (string-match-p "fresh conversation" (car fresh)))))
 
 (ert-deftest romacs-agent-composer-slash-overlay-and-event-lifecycle ()
@@ -531,7 +548,7 @@
         (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () t))
                   ((symbol-function 'romacs-input-fit) #'ignore)
                   ((symbol-function 'romacs-agent-composer-sync-pill) #'ignore)
-                  ((symbol-function 'romacs-agent-composer-refresh-header) #'ignore))
+                  ((symbol-function 'romacs-agent-composer-refresh-foot) #'ignore))
           (with-current-buffer chat
             (romacs-agent-log-mode)
             (setq romacs-agent-log--session session
@@ -552,7 +569,7 @@
                 (should-not romacs-agent-composer--slash-overlay)))
             ;; /compact lifecycle: start captures before-pct, divider reports compacting, done settles with after-pct.
             (romacs-agent-composer-slash-start chat "compact")
-            (should (equal (romacs-agent-composer-slash-doing chat) '(working . "compacting context...")))
+            (should (equal (romacs-agent-composer-slash-doing chat) '(working . "compacting context…")))
             (should (= (plist-get romacs-agent-composer--fx :before-pct) 74))
             (setf (romacs-agent-context-used session) 18000)
             (romacs-agent-composer-observe-event chat session '(:type done))
@@ -564,7 +581,7 @@
             (should-not (romacs-agent-composer-slash-doing chat))
             (romacs-agent-composer-observe-event chat session '(:type done))
             (should-not (plist-get romacs-agent-composer--fx :deferred))
-            (should (equal (romacs-agent-composer-slash-doing chat) '(working . "clearing conversation...")))
+            (should (equal (romacs-agent-composer-slash-doing chat) '(working . "clearing conversation…")))
             (romacs-agent-composer-observe-event chat session '(:type renewed :why "clear"))
             (should (eq (plist-get romacs-agent-composer--fx :phase) 'done))
             ;; Killing chat cleans up settle timer and session cleanly.

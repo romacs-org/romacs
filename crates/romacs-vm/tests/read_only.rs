@@ -1,3 +1,6 @@
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 include!("support/eval_signal.rs");
 
@@ -66,7 +69,8 @@ fn readonly_dynamic_inhibition_unwinds_and_is_buffer_local() {
 
 #[test]
 fn readonly_literal_file_insert_cannot_change_representation() {
-    let path = std::env::temp_dir().join(format!("romacs-readonly-{}.bin", std::process::id()));
+    let temp = fast_tempdir("readonly-");
+    let path = temp.path().join("bytes.bin");
     std::fs::write(&path, [255, 0, 10]).unwrap();
     let mut vm = Vm::new();
     vm.eval_source("(insert \"sentinel\") (setq buffer-read-only t)").unwrap();
@@ -74,7 +78,6 @@ fn readonly_literal_file_insert_cannot_change_representation() {
     let result = printed(&mut vm, &format!(
         "(condition-case e (insert-file-contents-literally {filename}) (buffer-read-only (eq (car (cdr e)) (current-buffer))))"
     ));
-    std::fs::remove_file(path).unwrap();
     assert_eq!(result, "t", "READONLY_BEFORE_REPRESENTATION_CHANGE");
     assert_eq!(printed(&mut vm, "(list (buffer-string) enable-multibyte-characters)"), "(\"sentinel\" t)");
 }

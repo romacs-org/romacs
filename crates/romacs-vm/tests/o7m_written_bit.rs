@@ -1,7 +1,10 @@
 //! O7m C4 write-site evidence using the public Lisp primitive.
 
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/o7m_written.rs"]
 mod bits;
+use fast_tempdir::fast_tempdir;
 
 use bits::{assert_bit, check_write, observed, written};
 use romacs_vm::Vm;
@@ -156,11 +159,10 @@ fn lazy_syntax_table_plist_sets_written() {
 fn load_sets_written() {
     let mut vm = Vm::new();
     let initial = written(&mut vm, "o7m-bit-load");
-    let file = std::env::temp_dir().join(format!("o7m-written-load-{}.el", std::process::id()));
+    let temp = fast_tempdir("o7m-written-load-");
+    let file = temp.path().join("load.el");
     std::fs::write(&file, "(setq o7m-bit-load 42)").unwrap();
-    let load = vm.load_file(&file).map(drop);
-    std::fs::remove_file(file).unwrap();
-    load.unwrap();
+    vm.load_file(&file).unwrap();
     assert_eq!(observed(&mut vm, "o7m-bit-load").as_deref(), Ok("42"));
     assert_eq!(
         (

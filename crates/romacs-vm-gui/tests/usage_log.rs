@@ -1,7 +1,10 @@
 //! lisp/session/romacs-usage-log.el's ERT tests (fixtures/usage-log-test.el) in
 //! Romacs's `--batch` session: every test runs and passes.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+use disk_tempdir::disk_tempdir;
 use std::process::Command;
 
 fn run(binary: &str, dir: &std::path::Path) -> (Option<i32>, String) {
@@ -20,9 +23,8 @@ fn run(binary: &str, dir: &std::path::Path) -> (Option<i32>, String) {
 
 #[test]
 fn usage_log_tests_pass() {
-    let dir = std::env::temp_dir().join(format!("romacs-usage-log-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = disk_tempdir("usage-log-");
+    let dir = temp.path().to_path_buf();
     let actual = run(installed::romacs(), &dir);
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(actual, (Some(0), "Ran 11 tests, 11 results as expected, 0 unexpected".to_owned()));
 }

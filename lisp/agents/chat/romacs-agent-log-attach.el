@@ -327,6 +327,7 @@ the separator, written again, takes that line's start with it."
 function run when they change, draws them."
   (romacs-attach-tray-setup
    :consumer 'agent-chat
+   :tells-keys (and show t)
    :redisplay (lambda ()
                 (unless romacs-agent-log-attach--reading (romacs-agent-log-attach--write))
                 (funcall (or show #'romacs-agent-log-attach--show))))

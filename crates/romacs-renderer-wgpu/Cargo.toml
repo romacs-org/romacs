@@ -50,6 +50,7 @@ romacs-test-fonts.workspace = true
 tracing-test.workspace = true
 image.workspace = true
 rustix.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

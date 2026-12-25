@@ -2,6 +2,9 @@
 //! `hash_table_from_plist` (src/lread.c:3153, dispatched at :3770-3780 from
 //! the `#s(` reader state at :3852) and prints tables through
 //! `print_object`'s `PVEC_HASH_TABLE` arm (src/print.c:2631-2675).
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_vm::Vm;
 
 /// The reader builds a table from values it holds in `external_roots`, and an
@@ -36,8 +39,8 @@ fn a_read_eq_table_keeps_moving_keys_across_collections() {
 /// second left it.
 #[test]
 fn reading_and_printing_tables_retains_no_objects_or_bytes() {
-    let dir = std::env::temp_dir().join(format!("vm2-hash-read-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let temp = fast_tempdir("vm2-hash-read-");
+    let dir = temp.path().to_path_buf();
     let file = dir.join("hrs-cycle.el");
     std::fs::write(
         &file,

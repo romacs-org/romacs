@@ -4,6 +4,9 @@
 //! `romacs--display-stats`). The window streams lines in above point, as
 //! an agent chat does, plain and with hidden delimiters, over the layout
 //! that paints.
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use std::{cell::RefCell, rc::Rc};
 #[path = "support/gui_probe.rs"]
 #[expect(dead_code, reason = "uses the display host and printer on its own VM")]
@@ -25,7 +28,16 @@ impl romacs_vm::LayoutHost for Engine {
     }
 }
 
-struct Session { vm: romacs_vm::Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width: u32, height: u32, presentation: u64 }
+/// Lisp's temporary files go to `_temp`, removed after `vm`: no exit removes
+/// the directories Org makes.
+struct Session {
+    vm: romacs_vm::Vm,
+    engine: Rc<RefCell<romacs_layout::LayoutEngine>>,
+    width: u32,
+    height: u32,
+    presentation: u64,
+    _temp: tempfile::TempDir,
+}
 
 /// A frame 100 columns by 24 lines of its real font, laid out as the GUI lays it out.
 fn session() -> Session {
@@ -37,7 +49,8 @@ fn session_of(lines: u32) -> Session {
 /// A session whose display is HOST.
 fn session_on(lines: u32, host: Box<dyn romacs_vm::DisplayHost>) -> Session {
     let mut vm = gui_probe::gnu_ert_vm::bootstrapped();
-    vm.eval_source("(setq noninteractive nil)").unwrap();
+    let temp = fast_tempdir("redisplay-session-");
+    vm.eval_source(&format!("(setq noninteractive nil temporary-file-directory {:?})", format!("{}/", temp.path().display()))).unwrap();
     let (line, column) = romacs_layout::frame_metrics(&vm.display_default_face().unwrap()).unwrap();
     let (width, height) = (102 * column, lines * line);
     vm.set_frame_geometry(width, height, line, column).unwrap();
@@ -45,7 +58,7 @@ fn session_on(lines: u32, host: Box<dyn romacs_vm::DisplayHost>) -> Session {
     assert!(vm.open_display());
     let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
     vm.set_layout_host(Some(Box::new(Engine(engine.clone()))));
-    Session { vm, engine, width, height, presentation: 0 }
+    Session { vm, engine, width, height, presentation: 0, _temp: temp }
 }
 
 impl Session {
@@ -748,13 +761,15 @@ fn shows_image(s: &mut Session, file: &str) {
                 (put-text-property 15 18 'display image-spec) (goto-char (point-min)))"#));
     for _ in 0..3 { s.paint(); }
 }
-fn scratch(name: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("redisplay-image-{}-{name}", std::process::id()));
-    dir.display().to_string()
+/// A path for an image file in a fresh directory, and its guard.
+fn scratch() -> (tempfile::TempDir, String) {
+    let temp = fast_tempdir("redisplay-image-");
+    let file = temp.path().join("image").display().to_string();
+    (temp, file)
 }
 fn a_flushed_image_shows(test: &str, point: &str) {
     beside_twin(test, imaged, |s, twin| {
-        let file = scratch(test);
+        let (_temp, file) = scratch();
         std::fs::write(&file, [b'x'; 12]).unwrap();
         s.eval("(setq-default mode-line-format \"band\")");
         shows_image(s, &file);
@@ -769,7 +784,6 @@ fn a_flushed_image_shows(test: &str, point: &str) {
         s.eval(point);
         s.force(twin);
         let shown = s.shown();
-        std::fs::remove_file(&file).unwrap();
         twin.agrees(&shown, &format!("the flushed image shows after {point}"));
     });
 }
@@ -784,8 +798,7 @@ fn a_flushed_image_shows_with_point_still() {
 #[test]
 fn an_image_whose_file_appears_is_shown_where_the_window_is_reused() {
     beside_twin("an_image_whose_file_appears_is_shown_where_the_window_is_reused", imaged, |s, twin| {
-        let file = scratch("appearing");
-        let _ = std::fs::remove_file(&file);
+        let (_temp, file) = scratch();
         s.eval("(setq-default mode-line-format \"band\")");
         shows_image(s, &file);
         for _ in 0..3 { s.eval("(forward-char 1)"); s.paint(); }
@@ -794,7 +807,6 @@ fn an_image_whose_file_appears_is_shown_where_the_window_is_reused() {
         s.eval("(forward-char 1)");
         s.force(twin);
         let shown = s.shown();
-        std::fs::remove_file(&file).unwrap();
         twin.agrees(&shown, "the file that appeared shows");
     });
 }
@@ -806,7 +818,7 @@ fn an_image_whose_file_appears_is_shown_where_the_window_is_reused() {
 #[test]
 fn an_animated_image_in_a_second_view_shows_its_frame() {
     beside_twin("an_animated_image_in_a_second_view_shows_its_frame", imaged, |s, twin| {
-        let file = scratch("animated");
+        let (_temp, file) = scratch();
         std::fs::write(&file, [b'x'; 20]).unwrap();
         let frame = |n: u32| format!("(progn (plist-put (cdr anim) :index {n}) (force-window-update (get-buffer \"anim\")))");
         s.eval("(setq-default mode-line-format \"band\")");
@@ -825,7 +837,6 @@ fn an_animated_image_in_a_second_view_shows_its_frame() {
             let shown = s.shown();
             twin.agrees(&shown, &format!("frame {n}, {step}"));
         }
-        std::fs::remove_file(&file).unwrap();
     });
 }
 
@@ -933,12 +944,13 @@ fn a_glyphless_acronym_written_in_place_shows() {
 /// An image's file, named by a string its spec holds.
 #[test]
 fn an_image_file_name_written_in_place_shows() {
-    let (first, then) = (scratch("named-a"), scratch("named-b"));
+    // One name but for its last character, which the write below changes.
+    let temp = fast_tempdir("redisplay-image-");
+    let [first, then] = ["named-a", "named-b"].map(|name| temp.path().join(name).display().to_string());
     std::fs::write(&first, [b'x'; 12]).unwrap();
     std::fs::write(&then, [b'x'; 40]).unwrap();
     compare_writes("an_image_file_name_written_in_place_shows", imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
                    &["(aset file (1- (length file)) ?b)"]);
-    for file in [first, then] { std::fs::remove_file(file).unwrap(); }
 }
 /// So do a row of an XBM's data and a mask's colour, which a vector and a
 /// list in the spec hold. Beside a plain image, unwritten, they leave their
@@ -952,13 +964,12 @@ fn nested_strings(file: &str) -> String {
 }
 #[test]
 fn a_string_nested_in_an_image_spec_written_in_place_shows() {
-    let file = scratch("nested");
+    let (_temp, file) = scratch();
     compare_writes("a_string_nested_in_an_image_spec_written_in_place_shows", imaged, &nested_strings(&file), &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
-    std::fs::remove_file(file).unwrap();
 }
 #[test]
 fn strings_nested_in_image_specs_unwritten_leave_their_window_reused() {
-    let file = scratch("nested-unwritten");
+    let (_temp, file) = scratch();
     let make = nested_strings(&file);
     let mut s = imaged();
     s.eval("(setq-default mode-line-format \"band\")");
@@ -969,7 +980,6 @@ fn strings_nested_in_image_specs_unwritten_leave_their_window_reused() {
     let rebuilt = s.count("windows-rebuilt");
     for _ in 0..4 { s.eval("(forward-char 1)"); s.paint(); }
     assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
-    std::fs::remove_file(file).unwrap();
 }
 /// A window measured with the acronym a character no font has shows as, or
 /// with a string that is none until a byte of it is written. Only that
