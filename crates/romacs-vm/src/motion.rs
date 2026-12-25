@@ -303,7 +303,12 @@ impl Vm {
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 if to >= zv || span.height >= limit {
-                    return Ok(Some(if span.end >= shown.text.utf8.len() && to >= zv { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }));
+                    // Hidden text at the end is in the window where the row
+                    // it is on is: the last one, or an empty one after it.
+                    let last = shown.text.utf8.len();
+                    let ends = to >= zv && span.end >= last && (span.height < limit || !shown.text.utf8.ends_with('\n')
+                        || span.rows.last().is_some_and(|row| row.start >= last));
+                    return Ok(Some(if ends { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }));
                 }
                 vm.native_poll_text()?;
                 lines = lines.saturating_mul(2);

@@ -31,12 +31,12 @@ OUTSIDE = ('lisp/', 'test/gnu/test/')
 # Test files another runner owns: path -> the runner that names it.
 ELSEWHERE = {
     **{f'test/gnu/tests/{name}.py': 'crates/romacs-gnu-tests/tests/python_contract.rs'
-       for name in ('test_run', 'test_ert_report', 'test_real_romacs', 'test_ert_adapter',
-                    'test_scoreboard')},
+       for name in ('test_run', 'test_ert_report', 'test_real_romacs', 'test_scoreboard')},
     'crates/romacs-vm-gui/harness/test_find_file_live.py': 'crates/romacs-vm-gui/tests/find_file.rs',
     'crates/romacs-vm-gui/harness/test_perkey_ab.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_perkey_live.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_scaling_live.py': 'crates/romacs-vm-gui/tests/scaling.rs',
+    'tools/tests/test_module_ert.py': 'crates/romacs-vm-gui/tests/module_ert.rs',
 }
 RAN = re.compile(r'^Ran (\d+) tests? in ', re.M)
 SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?\bskipped=(\d+)', re.M)
@@ -68,13 +68,6 @@ def command(path):
             else [sys.executable, '-B', Path(path).name])
 
 
-def oracle_root():
-    """The pinned GNU oracle's cache, resolved against the caller's HOME before a
-    test's private HOME hides it (as tools/lib/gnu_oracle.py's callers find it)."""
-    return os.environ.get('GNU_ORACLE_ROOT') or str(
-        Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'gnu-emacs-pin')
-
-
 # What a hung test file takes, not what a quiet host does: gate_test.py
 # runs 66 s on an idle host and 279 s at load 90.
 HANG = 1800
@@ -89,7 +82,7 @@ def run(root, path, timeout=HANG):
         with tempfile.TemporaryDirectory(prefix='pytest-') as private:
             home, tmp = Path(private, 'home'), Path(private, 'tmp')
             home.mkdir(), tmp.mkdir()
-            env = {**os.environ, 'GNU_ORACLE_ROOT': oracle_root(), 'HOME': str(home), 'TMPDIR': str(tmp),
+            env = {**os.environ, 'HOME': str(home), 'TMPDIR': str(tmp),
                    'PYTHONDONTWRITEBYTECODE': '1'}
             try:
                 done = subprocess.run(command(path), cwd=(root / path).parent, env=env, stdin=subprocess.DEVNULL,

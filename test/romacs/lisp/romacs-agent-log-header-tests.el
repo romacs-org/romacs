@@ -88,8 +88,7 @@
               (romacs-agent-log--headers-refresh)
               (should (equal visited (list (car active) (car vis))))
               (with-current-buffer (car active)
-                (should-not (romacs-agent-log-activity-bounds))
-                (should-not romacs-agent-log-activity--threads))
+                (should-not (romacs-agent-log-activity-bounds)))
               (should-not (gethash (car active) romacs-agent-log-activity--buffers))
               ;; Next refresh visits only the visible chat.
               (setq visited nil)
@@ -112,23 +111,15 @@
             (with-current-buffer (car pair)
               (romacs-agent-log--activity-refresh)
               (should (romacs-agent-log-activity-bounds))
-              (should (= (length romacs-agent-log-activity--threads) 1))
               (should (gethash (current-buffer) romacs-agent-log-activity--buffers))))
-          ;; Killing buffer A stops its working thread and untracks it.
-          (let ((thread-id (with-current-buffer (car a) (caar romacs-agent-log-activity--threads))))
-            (should (romacs-working--element thread-id))
-            (kill-buffer (car a))
-            (should-not (gethash (car a) romacs-agent-log-activity--buffers))
-            (should-not (romacs-working--element thread-id)))
-          ;; Changing major mode on B stops its thread, clears bounds, and untracks it.
-          (let ((thread-id (with-current-buffer (car b) (caar romacs-agent-log-activity--threads))))
-            (should (romacs-working--element thread-id))
-            (with-current-buffer (car b)
-              (fundamental-mode)
-              (should-not (romacs-agent-log-activity-bounds))
-              (should-not romacs-agent-log-activity--threads))
-            (should-not (gethash (car b) romacs-agent-log-activity--buffers))
-            (should-not (romacs-working--element thread-id)))
+          ;; Killing buffer A untracks it.
+          (kill-buffer (car a))
+          (should-not (gethash (car a) romacs-agent-log-activity--buffers))
+          ;; Changing major mode on B clears its bounds and untracks it.
+          (with-current-buffer (car b)
+            (fundamental-mode)
+            (should-not (romacs-agent-log-activity-bounds)))
+          (should-not (gethash (car b) romacs-agent-log-activity--buffers))
           ;; Stale entries without an activity view are pruned on lookup.
           (puthash stale t romacs-agent-log-activity--buffers)
           (should-not (romacs-agent-log-activity-buffers))

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rustc_hash::FxHasher;
 
-use crate::Grid;
+use crate::{Change, Grid};
 
 /// The limits a definition is held to: a film that would be dear to play
 /// cannot be made.
@@ -124,9 +124,9 @@ impl Film {
         &self.samples[picture * size..][..size]
     }
 
-    /// The picture at TICK of GRID, and the first tick after it at which a
-    /// column of VISIBLE, a bit each, is drawn otherwise: none if never.
-    pub(crate) fn at(&self, grid: Grid, tick: u64, visible: u16) -> (usize, Option<u64>) {
+    /// The picture at TICK of GRID, and the ticks after it at which a column
+    /// of VISIBLE, a bit each, is drawn otherwise: none if never.
+    pub(crate) fn at(&self, grid: Grid, tick: u64, visible: u16) -> (usize, Option<Change<u64>>) {
         let ticks = |run: usize| grid.ticks(self.runs[run].hold);
         let into = tick % (0..self.runs.len()).map(ticks).sum::<u64>();
         let (mut shown, mut end) = (0, ticks(0));
@@ -134,10 +134,16 @@ impl Film {
             shown += 1;
             end += ticks(shown);
         }
-        let mut change = tick - into + end;
+        let (mut at, mut first) = (tick - into + end, None);
         for run in (shown..self.runs.len()).chain(0..shown) {
-            if self.runs[run].changes & visible != 0 { return (shown, Some(change)); }
-            change += ticks((run + 1) % self.runs.len());
+            let to = (run + 1) % self.runs.len();
+            if self.runs[run].changes & visible != 0 {
+                let Some(next) = first.replace(at) else { at += ticks(to); continue };
+                // The next but one may be what is shown now, as in a film of two.
+                let slow = if self.differing(shown, to) & visible == 0 { next } else { at };
+                return (shown, Some(Change { next, slow }));
+            }
+            at += ticks(to);
         }
         (shown, None)
     }
@@ -189,11 +195,13 @@ pub(crate) mod tests {
 
     /// Every tick over several loops: the named change is the first tick
     /// that draws a visible column otherwise, whatever equal frames, equal
-    /// ends or changes in hidden columns lie between.
+    /// ends or changes in hidden columns lie between; the slow one is the
+    /// change after it, unless that shows again what is shown now.
     #[test]
     fn the_next_change_is_the_first_visible_one() {
         let films = [film(&[(60, &[1, 1]), (60, &[1, 1]), (90, &[2, 1]), (30, &[2, 7]), (400, &[1, 1])]),
-                     film(&[(30, &[0, 9]), (30, &[3, 9])]), film(&[(50, &[4, 4]), (70, &[4, 4])])];
+                     film(&[(30, &[0, 9]), (30, &[3, 9])]), film(&[(50, &[4, 4]), (70, &[4, 4])]),
+                     film(&[(99, &[1, 5]), (30, &[2, 5]), (30, &[3, 6]), (60, &[2, 7])])];
         for film in &films {
             for grid in [grid(60, 33), grid(165, 33), grid(75, 33), grid(10, 33)] {
                 for visible in [0b01_u16, 0b10, 0b11] {
@@ -202,7 +210,8 @@ pub(crate) mod tests {
                         (0..2).filter(|column| visible >> column & 1 == 1).map(|column| picture[column]).collect::<Vec<_>>()
                     };
                     for tick in 0..200 {
-                        let changed = (tick + 1..tick + 100).find(|&later| seen(later) != seen(tick));
+                        let after = |tick: u64| (tick + 1..tick + 100).find(|&later| seen(later) != seen(tick));
+                        let changed = after(tick).map(|next| Change { next, slow: after(next).filter(|&slow| seen(slow) != seen(tick)).unwrap_or(next) });
                         assert_eq!(film.at(grid, tick, visible).1, changed, "tick {tick} of {grid:?}, columns {visible:b}, {film:?}");
                     }
                 }

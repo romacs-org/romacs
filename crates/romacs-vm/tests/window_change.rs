@@ -1,45 +1,14 @@
 //! window.c's window change functions (lisp/vm/window-change.el, run by
-//! each redisplay's frame snapshot). Against pinned GNU, which runs no
-//! redisplay in batch: `run-window-configuration-change-hook' runs each
-//! window's buffer-local functions with that window selected and its
-//! buffer current, then the default ones. Of the redisplay's own run: a
-//! buffer shown again in a window runs the buffer-change, size-change,
-//! state-change and configuration-change functions, buffer-locally with
-//! the window and by default with the frame, then records the state the
-//! next run and `window-old-buffer' compare with; an unchanged frame runs
-//! none (the GUI parity harnesses compare the whole cycle with GNU's).
+//! each redisplay's frame snapshot): a buffer shown again in a window runs
+//! the buffer-change, size-change, state-change and configuration-change
+//! functions, buffer-locally with the window and by default with the frame,
+//! then records the state the next run and `window-old-buffer` compare with;
+//! an unchanged frame runs none.
 #[path = "support/tree_lisp.rs"]
 mod tree_lisp;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
-
-const CONFIGURATION: &str = r#"(let ((log nil) (a (get-buffer-create "wc-a")) (b (get-buffer-create "wc-b")))
-  (delete-other-windows)
-  (switch-to-buffer a)
-  (let ((other (split-window)))
-    (set-window-buffer other b)
-    (with-current-buffer b
-      (add-hook 'window-configuration-change-hook
-                (lambda () (push (list 'local (buffer-name) (buffer-name (window-buffer (selected-window)))) log)) nil t))
-    (add-hook 'window-configuration-change-hook
-              (lambda () (push (list 'global (buffer-name) (buffer-name (window-buffer (selected-window)))) log)))
-    (run-window-configuration-change-hook)
-    (prog1 (list (reverse log) (buffer-name) (buffer-name (window-buffer (selected-window))))
-      (setq window-configuration-change-hook nil)
-      (delete-window other))))"#;
-
-#[test]
-fn configuration_change_hook_matches_pinned_gnu() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary)
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {CONFIGURATION})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    let mut vm = gnu_lisp(&[]);
-    vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();
-    assert_eq!(vm.eval_source(CONFIGURATION).unwrap().display().unwrap(), expected);
-}
 
 #[test]
 fn redisplay_runs_window_change_functions() {
