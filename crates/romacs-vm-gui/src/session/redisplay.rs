@@ -171,7 +171,7 @@ impl CommandLoop<'_> {
         let sender = self.session.sender;
         let lent = self.view.lend();
         let Some(ran) = run_non_command(vm, host, lent, sender, Vm::run_debug_event)? else {
-            return shutdown_editor(vm, sender, exit::Exit::new("window-close", "", 0)).map(Some);
+            return Ok(Some(exit::Exit::new("window-close", "", 0)));
         };
         if let Err(error) = ran { echo::show(vm, &error)?; }
         self.trigger.after_lisp(vm, true, &mut self.view.presentation, &self.previous, sender, host)?;
