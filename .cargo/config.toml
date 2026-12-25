@@ -1,8 +1,10 @@
 [env]
 # Cargo does not expose the workspace root to member crates. Resolve this
 # workspace-owned variable relative to `.cargo/config.toml`, so package depth
-# never leaks into build scripts or test fixture paths.
-CARGO_WORKSPACE_DIR = { value = "", relative = true, force = true }
+# never leaks into build scripts or test fixture paths. Not a CARGO_ name:
+# sccache puts every CARGO_ variable in its keys, so a checkout would reuse
+# nothing another one compiled.
+ROMACS_WORKSPACE_DIR = { value = "", relative = true, force = true }
 
 # 128 MB stack for test threads.  Conservative GC scans the main thread
 # stack, so we avoid stacker::maybe_grow (which creates separate mmap

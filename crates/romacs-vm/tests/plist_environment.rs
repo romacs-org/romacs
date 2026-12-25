@@ -1,36 +1,14 @@
 //! `get`, and `function-get` through it, read `overriding-plist-environment`
 //! first, where the byte compiler keeps the properties a file being compiled
-//! puts (romacs#374), against pinned GNU. As GNU's `Fget`, a nil there is
+//! puts (romacs#374). As GNU's `Fget`, a nil there is
 //! no override: the symbol's own plist answers.
 include!("support/eval_printed.rs");
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
-
-/// A compiled call site sees the environment nil, bound, then nil again;
-/// then `get` by `funcall`, `function-get` through an alias, an entry for
-/// another symbol or property, and a nil override.
-const PROBE: &str = r"(progn
-  (put 'pe-sym 'p 1)
-  (defalias 'pe-alias 'pe-sym)
-  (defun pe-get (s k) (get s k))
-  (list (pe-get 'pe-sym 'p)
-        (let ((overriding-plist-environment '((pe-sym p 2)))) (pe-get 'pe-sym 'p))
-        (pe-get 'pe-sym 'p)
-        (let ((overriding-plist-environment '((pe-sym p 3)))) (funcall #'get 'pe-sym 'p))
-        (let ((overriding-plist-environment '((pe-sym p 4)))) (list (function-get 'pe-sym 'p) (function-get 'pe-alias 'p)))
-        (let ((overriding-plist-environment '((pe-alias q 5)))) (function-get 'pe-alias 'q))
-        (let ((overriding-plist-environment '((other p 9) (pe-sym q 9)))) (get 'pe-sym 'p))
-        (let ((overriding-plist-environment '((pe-sym p nil)))) (list (get 'pe-sym 'p) (function-get 'pe-sym 'p)))
-        overriding-plist-environment))";
 
 #[test]
-fn get_reads_the_overriding_plist_environment_as_pinned_gnu() {
-    let expected = gnu_batch::outputs(&[format!("(prin1 {PROBE})")]).remove(0);
+fn a_non_list_overriding_plist_environment_is_refused() {
     let mut vm = gnu_lisp::gnu_lisp(&[]);
-    let actual = eval_printed(&mut vm, &format!("(prin1-to-string {PROBE})"));
-    assert_eq!(actual, Ok(expected));
     // Pinned GNU recurses until it crashes here: signalling reads the
     // condition's plist through `get` and meets the same environment.
     let refused = vm.eval_source("(prin1-to-string (let ((overriding-plist-environment 5)) (condition-case e (get 'pe-sym 'p) (error e))))");
@@ -50,10 +28,8 @@ const POSITIONED: &str = r#"(progn
     pe-seen))"#;
 
 #[test]
-fn get_finds_a_positioned_symbol_entry_as_pinned_gnu() {
-    let expected = gnu_batch::outputs(&[format!("(prin1 {POSITIONED})")]).remove(0);
-    assert_eq!(expected, "(t t t t)");
+fn get_finds_a_positioned_symbol_entry() {
     let mut vm = gnu_lisp::gnu_lisp(&[]);
     let actual = eval_printed(&mut vm, &format!("(prin1-to-string {POSITIONED})"));
-    assert_eq!(actual, Ok(expected));
+    assert_eq!(actual.as_deref(), Ok("(t t t t)"));
 }

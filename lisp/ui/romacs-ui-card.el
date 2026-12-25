@@ -64,16 +64,16 @@ The boxes TEXT has already are drawn on it."
   "TEXT on one box of its own drawn behind it, of LOOK (`romacs-ui-box')."
   (romacs-ui-on-block text (apply #'romacs-ui-box look)))
 
-(cl-defun romacs-ui-tag (text &key look on face (edge t) bleed)
+(cl-defun romacs-ui-tag (text &key look on face (edge t) (bleed '(0 . -1)))
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
 a key and what it does.  Without one its text keeps its own faces, on the
 surface of ON, the look of the card it is on: an edge and no fill.  FACE is
 another surface, EDGE nil draws no outline, and BLEED is the box's, by
-default as tall as its line."
+default a pixel inside its line, so that those of two rows do not touch."
   (let ((text (concat " " text " ")))
-    (apply #'romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-           :face (or face (romacs-ui-surface-face (or look on))) :edge edge :radius 9 :extent 'inline
-           (and bleed (list :bleed bleed)))))
+    (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
+                     :face (or face (romacs-ui-surface-face (or look on)))
+                     :edge edge :radius 9 :extent 'inline :bleed bleed)))
 
 (defun romacs-ui-card--padded (text &optional inset)
   "TEXT, its lines and those they wrap onto standing in from the box, which

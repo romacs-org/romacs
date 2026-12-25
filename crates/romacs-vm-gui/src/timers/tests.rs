@@ -464,15 +464,10 @@ fn process_body() {
             (make-network-process :name \"p\" :host \"127.0.0.1\" :service {port} :nowait t
               :filter (lambda (_ s) (push s got)) :sentinel (lambda (_ e) (push (car (split-string e)) states)))
             (list (read-event nil nil 1) (reverse states) got (< (- (float-time) start) 3)))");
-    let gnu = std::process::Command::new(std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle"))
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {form})")])
-        .stdin(std::process::Stdio::piped()).output().unwrap();
-    let expected = String::from_utf8(gnu.stdout).unwrap();
-    assert_eq!(expected, "(nil (\"open\") (\"hi\") t)", "pinned GNU");
     let mut vm = timer_vm("timers-process", Boot::LOADUP);
     vm.set_host_input(Some(Box::new(Waiting(vec![]))));
     printed(&mut vm, "(setq timer-list nil timer-idle-list nil)");
-    assert_eq!(printed(&mut vm, &form), expected, "read-event's wait");
+    assert_eq!(printed(&mut vm, &form), "(nil (\"open\") (\"hi\") t)", "read-event's wait");
     // The command loop: idle, block on the process, idle again.
     printed(&mut vm, &format!("(setq got nil states nil)
             (make-network-process :name \"q\" :host \"127.0.0.1\" :service {port} :nowait t

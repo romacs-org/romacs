@@ -89,10 +89,10 @@ fn object_kind(object: &Object) -> &'static str {
 
 /// The frames by name, for a poll inside a native loop that holds other
 /// parts of the VM: only what never changes while it runs, with no values.
-pub(crate) fn snapshot_names(backtrace: &backtrace::Backtrace, frames: &[crate::threaded::Frame], symbols: &[String], place: &str) -> String {
+pub(crate) fn snapshot_names(leaf: Option<Value>, backtrace: &backtrace::Backtrace, frames: &[crate::threaded::Frame], symbols: &[String], place: &str) -> String {
     let mut out = String::from(r#"{"frames":["#);
     let mut depth = 0;
-    for function in backtrace::functions(&backtrace.frames, frames) {
+    for function in leaf.into_iter().chain(backtrace::functions(&backtrace.frames, frames)) {
         depth += 1;
         if depth > FRAMES { continue; }
         if depth > 1 { out.push(','); }

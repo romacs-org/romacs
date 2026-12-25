@@ -15,9 +15,10 @@ slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
 [profile.default.junit]
 path = "junit.xml"
 
-# A check of all of romacs-vm and a 20,000-file prune can pass 240s under load.
+# A check of all of romacs-vm and a 20,000-file prune can pass 240s under load,
+# and the ERT runner's 48 tests, one after another, took 342s at load 85.
 [[profile.default.overrides]]
-filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once)$/)'
+filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)$/)'
 slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 
 # The boundary test runs the compiler on its programs, against the libraries
@@ -40,9 +41,9 @@ threads-required = 4
 # processes: it takes four test threads. Its store under the target is reused,
 # but a new build's compile identity compiles every file of lisp/ again, which
 # took 2 to 7 min at load 30 and 19 min under heavier load. An installer's
-# tree compile (compiled_lisp_install.rs) is the same, in a fresh store. A
-# wrong verdict is its failure, not time. tools/gate writes the same override
-# for its runs.
+# tree compile (compiled_lisp_install.rs) is the same over the libraries its
+# session loads, in a fresh store. A wrong verdict is its failure, not time.
+# tools/gate writes the same override for its runs.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)(every_file_of_the_lisp_tree_compiles_but_the_known_failures|an_installers_tree_compile_keys_by_the_world_its_first_compile_built)$/)'
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }

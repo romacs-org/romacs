@@ -1,5 +1,5 @@
-//! `funcall-with-delayed-message' and `with-delayed-message' against pinned
-//! GNU in batch: FUNCTION's value, the type checks, and MESSAGE shown (batch
+//! `funcall-with-delayed-message' and `with-delayed-message' in
+//! batch: MESSAGE shown (batch
 //! prints it to stderr) once FUNCTION has waited past TIMEOUT and not for a
 //! call that ends first. Romacs shows it when FUNCTION waits, as a timer
 //! runs (lisp/elisp/romacs-eval.el, romacs#245); these calls wait.
@@ -18,7 +18,6 @@ fn batch(binary: &str, dir: &std::path::Path, form: &str) -> (String, String) {
 
 #[test]
 fn a_delayed_message_shows_as_gnu_shows_it() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let romacs = installed::romacs();
     let dir = std::env::temp_dir().join(format!("romacs-delayed-message-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -33,8 +32,7 @@ fn a_delayed_message_shows_as_gnu_shows_it() {
                        (funcall-with-delayed-message 0.0e+NaN "nan" (lambda () (sleep-for 0.2) 3))
                        (funcall-with-delayed-message -1 "neg" (lambda () (sleep-for 0.2) 4))
                        (funcall-with-delayed-message 0 "zero" (lambda () (sleep-for 0.2) 5)))"#;
-    let expected = batch(&gnu, &dir, form);
-    assert_eq!(expected.1, "slow-one\nmacro-slow\nninf\nnan\nneg\nzero", "{expected:?}");
-    assert_eq!(batch(romacs, &dir, form), expected);
+    let actual = batch(romacs, &dir, form);
+    assert_eq!(actual.1, "slow-one\nmacro-slow\nninf\nnan\nneg\nzero", "{actual:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -11,6 +11,16 @@ use super::program::lower_function;
 /// `apply` as one list (`Vm::reader_trampoline`).
 pub(super) const TRAMPOLINE_ARITY: usize = 8;
 
+/// The function and arguments of the call at SITE (`MutatorRest::site_leaf`).
+fn site_call<'a>(site: (usize, usize)) -> Option<(Value, &'a [Value])> {
+    if site.0 == 0 {
+        return None;
+    }
+    // `leaf_call' set SITE and is still running: the instruction and its
+    // registers are live, and nothing has widened them.
+    call_window::<false>(site.0 + std::mem::size_of::<Inst>(), site.1)
+}
+
 impl Vm {
     /// Call FUNCTION with ARGS from native code, the caller's register stack
     /// set aside (traced, its allocation unmoved for suspended engines' raw
@@ -72,16 +82,16 @@ impl Vm {
     }
     /// The activation `trace_call` would have made for the leaf at SITE.
     fn record_site_leaf(&mut self, site: (usize, usize)) -> Option<usize> {
-        if site.0 == 0 {
-            return None;
-        }
-        // `leaf_call' set SITE and is still running: the instruction and its
-        // registers are live, and nothing has widened them.
-        let (function, args) = call_window::<false>(site.0 + std::mem::size_of::<Inst>(), site.1)?;
+        let (function, args) = site_call(site)?;
         let slot = std::mem::size_of::<Value>();
         let offset = (args.as_ptr() as usize - self.mutator.stack.as_ptr() as usize) / slot;
         let args = backtrace::Arguments::Registers { stack: self.mutator.stack.depth(), offset, count: args.len() };
         Some(self.mutator.backtrace.enter(function, args, self.mutator.dynamic.len()))
+    }
+    /// What the site calls whose leaf is running with no activation: None
+    /// once `with_site_leaf` has recorded it.
+    pub(crate) fn site_leaf_function(&self) -> Option<Value> {
+        site_call(self.mutator_rest.site_leaf).map(|(function, _)| function)
     }
 
     /// One run of a collection's aftermath: RUNNER (`romacs--run-finalizers`)

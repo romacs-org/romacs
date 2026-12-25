@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 /// the compile-time constant otherwise (see romacs-infra).
 pub fn workspace_root() -> PathBuf {
     std::env::var_os("NEXTEST_WORKSPACE_ROOT")
-        .map_or_else(|| PathBuf::from(env!("CARGO_WORKSPACE_DIR")), PathBuf::from)
+        .map_or_else(|| PathBuf::from(env!("ROMACS_WORKSPACE_DIR")), PathBuf::from)
 }
 
 /// The cache the fetch script fills: OVERRIDE, else HOME's

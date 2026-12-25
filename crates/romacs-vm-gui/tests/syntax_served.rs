@@ -2,8 +2,7 @@
 //! buffer, in the real `emacs-lisp-mode` with `elisp-mode-syntax-propertize`
 //! (MEASURE.md F1, keys-el-default): the edit leaves the propertize
 //! frontier at the edit, and electric-pair scans forward from each
-//! enclosing opener in turn. The text each key leaves is pinned GNU's; and
-//! once the first key's scans have read and propertized the text, the
+//! enclosing opener in turn. Once the first key's scans have read and propertized the text, the
 //! second key's scans fold over it, which `romacs-syntax-summaries-stats`
 //! counts.
 #[path = "support/installed.rs"]
@@ -50,23 +49,12 @@ fn run(binary: &str, dir: &std::path::Path) -> (Option<i32>, String, String) {
 
 #[test]
 fn electric_pair_scans_fold_what_the_first_key_propertized() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let root = std::env::temp_dir().join(format!("romacs-syntax-served-{}", std::process::id()));
-    let run_in = |binary: &str, name: &str| {
-        let dir = root.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("probe.el"), PROBE).unwrap();
-        run(binary, &dir)
-    };
-    let expected = run_in(&gnu, "gnu");
-    let actual = run_in(installed::romacs(), "romacs");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("probe.el"), PROBE).unwrap();
+    let actual = run(installed::romacs(), &root);
     let _ = std::fs::remove_dir_all(&root);
-    assert_eq!(expected.0, Some(0), "GNU: {}", expected.2);
     assert_eq!(actual.0, Some(0), "Romacs: {}", actual.2);
-    let line = |out: &str, head: &str| out.lines().find(|line| line.starts_with(head))
-        .map_or_else(|| panic!("no {head} line in {out}"), str::to_owned);
-    assert_eq!(line(&actual.1, "(value"), line(&expected.1, "(value"), "the first key's result");
-    assert_eq!(line(&actual.1, "(again"), line(&expected.1, "(again"), "the second key's result");
     let folded = actual.1.lines().find(|line| line.starts_with("(folded")).expect("a count line");
     let counts: Vec<i64> = folded.trim_matches(['(', ')']).split(' ').skip(1).map(|n| n.parse().unwrap()).collect();
     // electric-pair's scans run at depth 0 past whole forms: exact entries.

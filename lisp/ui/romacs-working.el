@@ -3,6 +3,15 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
+;; A row at work, in a list or a chat, is marked by a text of its own:
+;;
+;;   (insert (romacs-working-mark COLS))   ; a twisted thread, 2 or 4 columns
+;;
+;; It is a film (romacs-film.el), so any number of rows cost what one does
+;; and none is registered.  Work nothing was heard of lately takes the same
+;; mark with SILENT, one loose strand, and `romacs-working-turn' shows a
+;; mark just written unwind or wind to what it is.
+;;
 ;; The working thread: a row of cells in a buffer's text that the render
 ;; thread animates by itself (romacs-animate.el), so it moves while the
 ;; evaluator is busy, and tells "alive, working" from "frozen".  It says
@@ -18,7 +27,7 @@
 ;; Any module shows one over COLS characters of its own text (a long
 ;; command, a mail send, a build, an agent's turn):
 ;;
-;;   (romacs-working-show ID BUFFER START COLS &optional WORK RUNNING-FACE)
+;;   (romacs-working-show ID BUFFER START COLS &optional WORK)
 ;;   (romacs-working-set ID WORK)
 ;;   (romacs-working-advance ID &optional N)  ; N pieces of progress
 ;;   (romacs-working-stop ID)
@@ -42,6 +51,7 @@
 
 (require 'cl-lib)
 (require 'romacs-animate)
+(require 'romacs-film)
 (require 'romacs-theme)
 (require 'romacs-chrome)
 (require 'romacs-ui-faces)
@@ -128,27 +138,30 @@ wins."
     (romacs-faces-derive 'romacs-working-running
                          (if colour (list :foreground colour) '(:inherit default)))))
 
+(defun romacs-working-colour (face)
+  "FACE's colour for a kind of work that runs; where the theme's error is
+nearly that, the colour of all work that runs."
+  (romacs-color-legible (romacs-working--colour (list (face-foreground face nil t) (romacs-working--running-colour)))))
+
 (add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
 
 (defvar romacs-working--threads (make-hash-table :test #'equal)
   "Each thread shown, by id: a plist of :buffer, :start (a marker), :own
-\(whether the thread made the marker), :cols, :work, :running-face, :beats,
+\(whether the thread made the marker), :cols, :work, :beats,
 :kill (its cleanup hook) and :animated (whether the display draws its motion).")
 
-(defun romacs-working--face (work running-face)
-  "Return the face for WORK, using RUNNING-FACE for running when given."
-  (or (and (eq work 'running) running-face)
-      (intern (format "romacs-working-%s" work))))
+(defun romacs-working--face (work)
+  "The face of WORK."
+  (intern (format "romacs-working-%s" work)))
 
 (defun romacs-working--moving-p (work)
   (eq work 'running))
 
-(defun romacs-working-still (cols work &optional running-face)
+(defun romacs-working-still (cols work)
   "COLS characters of the thread for WORK at rest, in its face: idle a
 line sagging in its middle, waiting a taut solid bar, failed cut in
-two, running a line the display sets moving.  RUNNING-FACE overrides
-the running face when given."
+two, running a line the display sets moving."
   (propertize (pcase work
                 ('idle (if (< cols 3) (make-string cols ?⠤)
                          (concat "⠤" (make-string (- cols 2) ?⣀) "⠤")))
@@ -158,7 +171,144 @@ the running face when given."
                              (concat (make-string left ?⠤) (make-string gap ?⠀)
                                      (make-string (- cols left gap) ?⠤)))))
                 (_ (if (= cols 1) "⣶" (make-string cols ?⠤))))
-              'face (romacs-working--face work running-face)))
+              'face (romacs-working--face work)))
+
+;;; The thread of rows at work
+;;
+;; A thread is COLS columns of 8 by 16 samples, wound from 0, at rest, to 1.
+;; At work two strands go round one another, once in 4 columns and less in 2,
+;; where a whole turn closes to a blot, and meet at its ends.  At rest it lies
+;; a little slack, in less ink: a line that is neither a rule nor a cursor.
+
+(defun romacs-working--lay (long)
+  "How far round the strands of a thread LONG samples long go in one of them."
+  (/ (* 2 float-pi (if (< long 32) 0.75 1)) long))
+
+(defun romacs-working--strand (at angle wound long)
+  "How far from its middle a strand of a thread LONG samples long is at AT.
+It is at ANGLE there round the other, and the thread is WOUND so far."
+  (let* ((open (min 1.0 (max 0.0 (/ (min at (- long at)) (* 0.3 long))))) (open (* open open (- 3 (* 2 open)))))
+    (* open (- (* (min 4.0 (* 0.22 long)) wound (sin angle))
+               ;; Up, then down: the other way round is a tick, for what is done.
+               (* (min 2.0 (* 0.08 long)) (- 1 wound) (sin (/ (* 2 float-pi at) long)))))))
+
+(defun romacs-working--strand-slice (at angle wound long half)
+  "Where a strand (`romacs-working--strand') of HALF a breadth is at AT.
+A function of a place across the thread and how much broader to take it: its
+ink there, from 0 to 1."
+  (let* ((by (/ (romacs-working--lay long) 2)) (middle (romacs-working--strand at angle wound long))
+         (climbs (- (romacs-working--strand (+ at 0.5) (+ angle by) wound long)
+                    (romacs-working--strand (- at 0.5) (- angle by) wound long)))
+         ;; Across a strand that climbs is more than its breadth.
+         (lean (sqrt (1+ (* climbs climbs)))))
+    (lambda (across more) (max 0.0 (min 1.0 (- (+ half more 0.5) (/ (abs (- across middle)) lean)))))))
+
+(defun romacs-working--slice (at step wound long)
+  "The inks of the 16 samples across a thread LONG samples long at AT.
+STEP of 20 turns its strands until each is where the other was."
+  (let* ((angle (- (* (- at (/ long 2.0)) (romacs-working--lay long)) (/ (* step float-pi) 20))) (depth (cos angle))
+         (angles (list angle (+ angle float-pi))) (angles (if (< depth 0) (nreverse angles) angles)) (depth (abs depth))
+         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.7 (* 0.2 depth wound))))
+         (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.7 (* 0.2 depth))))
+         (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.65 (* 0.35 wound)))) (behind (- 1 (* 0.25 depth))))
+    (cl-loop for across from -7.5 to 7.5 collect
+             ;; The one behind is thinner, and cut where the other passes.
+             (let ((ink (funcall far across 0)))
+               (* all (max (funcall near across 0)
+                           (if (zerop ink) 0 (* behind ink (- 1 (funcall near across 0.9))))))))))
+
+(defun romacs-working--picture (cols step wound)
+  "The rows of a thread COLS columns long at STEP."
+  (apply #'cl-mapcar #'string
+         (cl-loop with long = (* 8 cols) for at below long collect
+                  (mapcar (lambda (ink) (aref "0123456789abcdef" (round (* 15 ink))))
+                          (romacs-working--slice (+ at 0.5) step wound long)))))
+
+(defun romacs-working--frames (cols wound)
+  "The frames of a thread COLS columns long: a loop of two seconds.
+One on its way is seen for a moment, and has fewer."
+  (if (zerop wound) `((1000 . ,(romacs-working--picture cols 0 wound)))
+    (let* ((by (if (= wound 1) 1 2)) (hold (* 99 by))
+           (first (cl-loop for step from 0 to 10 by by collect (romacs-working--picture cols step wound))))
+      ;; From there on it is what it was, seen from the other end.
+      (mapcar (lambda (rows) (cons hold rows))
+              (append first (mapcar (lambda (rows) (reverse (mapcar #'reverse rows)))
+                                    (reverse (butlast (cdr first)))))))))
+
+(defconst romacs-working--wound [0.0 0.35 0.72 1.0]
+  "How far a thread is wound, from rest to work.")
+
+(defun romacs-working--film (cols wound)
+  "The film of a thread COLS columns long at WOUND of `romacs-working--wound'.
+It is drawn when first asked for: much that loads this shows none."
+  (let ((film (intern (format "romacs-working-%d-%d" cols wound))))
+    (unless (get film 'romacs-film)
+      ;; Still, it shows the first: its strands cross in the middle.
+      (define-film film :columns cols
+        :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
+      (put film 'romacs-working-wound wound))
+    film))
+
+(defun romacs-working-mark (cols &optional face silent)
+  "COLS characters, 2 or 4, that say work goes on here, in FACE.
+A thread of two strands the display turns, or with SILENT one that lies
+loose, for work nothing was heard of lately.  It is its text:
+nothing is registered, and any number cost what one does."
+  (propertize (if silent (make-string cols ?⠤) (romacs-working-still cols 'running))
+              'face (or face 'romacs-working-running)
+              'romacs-film (romacs-working--film cols (if silent 0 (1- (length romacs-working--wound))))))
+
+(defun romacs-working-mark-silent-p (text)
+  "Whether the mark TEXT starts with is a silent one's."
+  (eq 0 (get (get-text-property 0 'romacs-film text) 'romacs-working-wound)))
+
+(defvar romacs-working--turning nil
+  "The marks on their way from one state to the other, a list each:
+a marker at its end, its columns, what it is wound to and will be.
+The end stays with a mark when the line above it is written anew.")
+(defvar romacs-working--turner nil "The timer that takes them on.")
+
+(defun romacs-working--turn (mark)
+  "Take MARK of `romacs-working--turning' a step on.
+Whether it has some to go: not where its text is no more what was put there."
+  (pcase-let ((`(,end ,cols ,wound ,goal) mark))
+    (when-let* ((buffer (marker-buffer end)) (start (- end cols)))
+      (with-current-buffer buffer
+        (save-restriction
+          (widen)
+          (when (and (>= start (point-min))
+                     (eq (get-text-property start 'romacs-film) (romacs-working--film cols wound)))
+            (setf (nth 2 mark) (+ wound (if (< wound goal) 1 -1)))
+            (with-silent-modifications
+              (put-text-property start end 'romacs-film (romacs-working--film cols (nth 2 mark))))
+            (/= (nth 2 mark) goal)))))))
+
+(defun romacs-working--turn-all ()
+  "Take every mark a step on; the timer ends with the last.
+One that cannot be is given up, and holds up no other."
+  (setq romacs-working--turning
+        (seq-filter (lambda (mark)
+                      (condition-case err (romacs-working--turn mark)
+                        (error (message "A working mark stopped turning: %s" (error-message-string err)) nil)))
+                    romacs-working--turning))
+  (unless romacs-working--turning
+    (when romacs-working--turner (cancel-timer romacs-working--turner))
+    (setq romacs-working--turner nil)))
+
+(defun romacs-working-turn (start cols)
+  "Show the mark of COLS columns at START of this buffer come to what it is.
+A silent one unwinds and another is wound, in a few steps: all threads
+turn in step, so one looser is the same thread."
+  (when (romacs-animate-motion-p)
+    (let* ((goal (get (get-text-property start 'romacs-film) 'romacs-working-wound))
+           (from (- (1- (length romacs-working--wound)) goal)))
+      (with-silent-modifications
+        (put-text-property start (+ start cols) 'romacs-film (romacs-working--film cols from)))
+      (push (list (copy-marker (+ start cols)) cols from goal) romacs-working--turning)
+      (unless romacs-working--turner
+        (setq romacs-working--turner (run-at-time 0.08 0.08 #'romacs-working--turn-all))))))
+
+;;; Threads the display draws from a registration
 
 (defun romacs-working--paint (thread)
   "Write THREAD's still frame over its cells, in place: every braille
@@ -167,8 +317,7 @@ keeps its other properties.  A character that is no braille is not
 the thread's, and is left."
   (let* ((buffer (plist-get thread :buffer))
          (start (marker-position (plist-get thread :start)))
-         (still (romacs-working-still (plist-get thread :cols) (plist-get thread :work)
-                                     (plist-get thread :running-face))))
+         (still (romacs-working-still (plist-get thread :cols) (plist-get thread :work))))
     (when (and start (buffer-live-p buffer))
       (with-current-buffer buffer
         (with-silent-modifications
@@ -186,7 +335,7 @@ the display reads as it freezes each frame, its state, colour and beats."
               ((marker-position (plist-get thread :start))))
     (list :start (plist-get thread :start) :cols (plist-get thread :cols) :rows 1
           :kind (list 'working (plist-get thread :work) 0
-                      (romacs-working--face (plist-get thread :work) (plist-get thread :running-face))
+                      (romacs-working--face (plist-get thread :work))
                       (plist-get thread :beats)))))
 
 (defun romacs-working--animate (id thread)
@@ -202,16 +351,15 @@ registered for it."
                                  (lambda (_dt) (romacs-working--paint thread))
                                  (lambda (_window) (romacs-working--element id))))))
 
-(defun romacs-working-show (id buffer start cols &optional work running-face)
+(defun romacs-working-show (id buffer start cols &optional work)
   "Show thread ID over the COLS characters from START, a line's start in
 BUFFER (a marker, followed as it moves), its work WORK (`idle' by
-default).  RUNNING-FACE overrides the running face when given.
-A thread ID shown already moves there."
+default).  A thread ID shown already moves there."
   (romacs-working-stop id)
   (let ((thread (list :buffer buffer
                       :start (if (markerp start) start (with-current-buffer buffer (copy-marker start)))
                       :own (not (markerp start)) :cols cols :work (or work 'idle)
-                      :running-face running-face :beats 0 :kill nil)))
+                      :beats 0 :kill nil)))
     (puthash id thread romacs-working--threads)
     (with-current-buffer buffer
       (let ((kill (lambda () (when (eq (gethash id romacs-working--threads) thread) (romacs-working-stop id)))))
