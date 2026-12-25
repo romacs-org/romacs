@@ -5,7 +5,7 @@
 //! and `sweep`.
 use image::ImageEncoder;
 use romacs_attach::prepare::{Options, prepare};
-use romacs_attach::{store::sha256_hex, sweep};
+use romacs_attach::sweep;
 use std::path::{Path, PathBuf};
 
 /// A W×H picture with some structure, so a wrong decode shows.
