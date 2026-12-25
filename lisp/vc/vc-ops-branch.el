@@ -239,6 +239,35 @@ repository; no worktree holding a directory in use is removed."
                                     (if branch (concat ", and " aside) "")))
             finish drop-branch)))))))
 
+(defun vc-ops--unreviewed (counts)
+  "What a question says of COUNTS, (REVIEWED . TOTAL) files or nil, while
+some are not reviewed; else the empty string."
+  (if (and counts (< (car counts) (cdr counts)))
+      (format ", %d of its %s unreviewed" (- (cdr counts) (car counts)) (romacs-counted (cdr counts) "file"))
+    ""))
+
+(cl-defun vc-ops-land (root row trunk &key base (counts (plist-get row :progress)))
+  "Move TRUNK, a branch, up to ROW's commit in ROOT's repository, after
+asking: to the commit ROW shows, whatever its branch did since; only a
+fast-forward, refused when TRUNK has commits the work lacks.  ROW is a
+worktree's or a branch's, with its :target, :head, :ahead and :behind.
+The question says how many of COUNTS, (REVIEWED . TOTAL) files, are not
+reviewed.  With BASE, the backend refuses unless ROW's commit still
+leaves TRUNK at BASE."
+  (let ((target (plist-get row :target))
+        (ahead (or (plist-get row :ahead) 0))
+        (behind (or (plist-get row :behind) 0)))
+    (cond ((not trunk) (user-error "The trunk is not known yet"))
+          ((> behind 0)
+           (user-error "%s lacks %s of %s: rebase it onto %s first" target (romacs-counted behind "commit") trunk trunk))
+          ((zerop ahead) (user-error "%s has no commit %s lacks" target trunk)))
+    (vc-ops-run root (format "Landing %s" target) (format "landed %s into %s" target trunk)
+                (lambda (finish)
+                  (vc-ops-ask finish (format "Land %s of %s into %s%s? " (romacs-counted ahead "commit") target trunk
+                                             (vc-ops--unreviewed counts))
+                              (lambda () (vc-ops-step finish root 'ops-land (plist-get row :head) trunk finish
+                                                      :base base)))))))
+
 (defun vc-ops--commits (count)
   "COUNT commits as a question's aside, or nothing when none."
   (if (and count (> count 0)) (format " (%s)" (romacs-counted count "commit")) ""))

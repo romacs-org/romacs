@@ -757,6 +757,40 @@ come from the backend as the prompt shows, hold it."
           (should (string-match-p "2 of its 3 files unreviewed" (car vc-ops-tests--questions)))
           (should (equal (vc-ops-tests--head root) (vc-ops-tests--head tree))))))))
 
+(defun vc-ops-tests--status-on-worktree (root)
+  "ROOT's status, point on its one other worktree, once that is counted."
+  (let ((deadline (+ (float-time) 20)) (buffer (vc-status root)))
+    (with-current-buffer buffer
+      (while (and (or (vc-change-busy-p) (vc-status-worktrees-busy-p)) (< (float-time) deadline))
+        (accept-process-output nil 0.05))
+      (goto-char (point-min))
+      (while (not (or (vc-status-worktrees-at-point) (eobp))) (forward-line 1))
+      (should (vc-status-worktrees-at-point)))
+    buffer))
+
+(ert-deftest vc-ops-status-and-review-list-land-with-one-question ()
+  "Both name the files not reviewed, and refuse in the same words."
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)) (vc-review-trunk "main"))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--commit tree "b.txt" "b\n" "feature b")
+      (let* ((list (vc-ops-tests--reviewing root)) (view (vc-ops-tests--open-row list (list 'worktree tree))))
+        (with-current-buffer view (vc-change-record-progress))
+        (with-current-buffer list
+          (vc-review--draw)
+          (should (romacs-list-goto (list 'worktree tree)))
+          (vc-ops-tests--do nil #'vc-review-land))
+        (let ((question (car vc-ops-tests--questions)))
+          (should (string-match-p "Land 1 commit of feat into main, 1 of its 1 file unreviewed" question))
+          (with-current-buffer (vc-ops-tests--status-on-worktree root)
+            (vc-ops-tests--do nil #'vc-status-worktrees-land)
+            (should (equal vc-ops-tests--questions (list question)))
+            (vc-ops-tests--commit root "a.txt" "more\n" "trunk goes on")
+            (vc-status-refresh)
+            (vc-ops-tests--status-on-worktree root)
+            (should (equal (cadr (should-error (vc-status-worktrees-land) :type 'user-error))
+                           "feat lacks 1 commit of main: rebase it onto main first"))))))))
+
 (ert-deftest vc-ops-review-landing-keeps-the-view-s-unfolded-files ()
   (vc-ops-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)))

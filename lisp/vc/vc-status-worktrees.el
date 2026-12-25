@@ -401,29 +401,20 @@ changes when no commits are ahead, or open its status when clean."
   (interactive nil vc-status-mode)
   (dired (plist-get (vc-status-worktrees--require) :path)))
 
+(defun vc-status-worktrees--repository ()
+  "Where what is done to a worktree runs: the main one, or this one."
+  (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
+
 (defun vc-status-worktrees-land ()
   "Fast-forward land the worktree at point's commit into the trunk."
   (interactive nil vc-status-mode)
-  (let* ((row (vc-status-worktrees--require))
-         (target (plist-get row :target))
-         (trunk (or vc-status-worktrees--trunk (user-error "The trunk is not known yet")))
-         (ahead (or (plist-get row :ahead) 0))
-         (behind (or (plist-get row :behind) 0))
-         (head (plist-get row :head))
-         (root (or vc-status-worktrees--main-root (vc-change-root vc-change--change))))
-    (cond ((> behind 0) (user-error "%s lacks %d commits of %s: rebase it onto %s first" target behind trunk trunk))
-          ((zerop ahead) (user-error "%s has no commit %s lacks" target trunk)))
-    (vc-ops-run root (format "Landing %s" target) (format "landed %s into %s" target trunk)
-                (lambda (finish)
-                  (vc-ops-ask finish (format "Land %d commits of %s into %s? " ahead target trunk)
-                              (lambda () (vc-ops-step finish root 'ops-land head trunk finish)))))))
+  (vc-ops-land (vc-status-worktrees--repository) (vc-status-worktrees--require) vc-status-worktrees--trunk))
 
 (defun vc-status-worktrees-drop ()
   "Drop the worktree at point and its branch after confirmation."
   (interactive nil vc-status-mode)
-  (let* ((row (vc-status-worktrees--require))
-         (root (or vc-status-worktrees--main-root (vc-change-root vc-change--change))))
-    (vc-ops-drop root (plist-get row :path) (plist-get row :branch)
+  (let ((row (vc-status-worktrees--require)))
+    (vc-ops-drop (vc-status-worktrees--repository) (plist-get row :path) (plist-get row :branch)
                  (plist-get row :head) (plist-get row :ahead))))
 
 (defun vc-status-worktrees-remove ()

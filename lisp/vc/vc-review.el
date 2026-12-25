@@ -417,33 +417,7 @@ their state as they show, and move up should one have changes."
 row shows, whatever its branch did since; only a fast-forward, refused
 when the trunk has commits the work lacks."
   (interactive nil vc-review-mode)
-  (vc-review--land (vc-review--row)))
-
-(defun vc-review--unreviewed-note (counts)
-  "What a question says of COUNTS, (REVIEWED . TOTAL) files, while some
-are not reviewed; else the empty string."
-  (if (and counts (< (car counts) (cdr counts)))
-      (format ", %d of its %s unreviewed" (- (cdr counts) (car counts)) (romacs-counted (cdr counts) "file"))
-    ""))
-
-(defun vc-review--land (row &optional counts base)
-  "Move the trunk up to ROW's commit after asking, the question saying
-how many of COUNTS, (REVIEWED . TOTAL) files, are not reviewed.  With
-BASE, the backend refuses unless ROW's commit still leaves the trunk at
-BASE."
-  (let* ((target (plist-get row :target))
-         (trunk (or vc-review--trunk (user-error "The trunk is not known yet")))
-         (ahead (or (plist-get row :ahead) 0))
-         (behind (or (plist-get row :behind) 0))
-         (head (plist-get row :head))
-         (root vc-review--root))
-    (cond ((> behind 0) (user-error "%s lacks %s of %s: rebase it onto %s first" target (romacs-counted behind "commit") trunk trunk))
-          ((zerop ahead) (user-error "%s has no commit %s lacks" target trunk)))
-    (vc-ops-run root (format "Landing %s" target) (format "landed %s into %s" target trunk)
-                (lambda (finish)
-                  (vc-ops-ask finish (format "Land %s of %s into %s%s? " (romacs-counted ahead "commit") target trunk
-                                             (vc-review--unreviewed-note counts))
-                              (lambda () (vc-ops-step finish root 'ops-land head trunk finish :base base)))))))
+  (vc-ops-land vc-review--root (vc-review--row) vc-review--trunk))
 
 (defun vc-review-drop ()
   "Drop the row's work, after one question listing what goes: its
@@ -544,7 +518,7 @@ the work no longer leaves it where the view's change starts."
         (trunk (plist-get vc-review--origin :trunk)))
     (with-current-buffer (vc-review--origin-list)
       (unless (equal vc-review--trunk trunk) (user-error "The trunk changed; reopen the view"))
-      (vc-review--land row counts base))))
+      (vc-ops-land vc-review--root row trunk :counts counts :base base))))
 
 (defun vc-review-change-drop ()
   "Drop the work this view shows, a review list's worktree and branch,
