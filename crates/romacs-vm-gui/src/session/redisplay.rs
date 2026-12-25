@@ -140,8 +140,8 @@ impl CommandLoop<'_> {
             return shutdown_editor(vm, sender, exit::Exit::new("window-close", "", 0)).map(Some);
         };
         let idle = idle.unwrap_or_else(|error| {
-            let _ = echo::show(vm, &format!("Timer: {error}"));
-            timers::Idle { ran: true, message: false, delay: None }
+            let _ = echo::say(vm, &format!("Timer: {error}"));
+            timers::Idle { ran: true, message: true, delay: None }
         });
         // After any ran, check again before blocking.
         if idle.ran || idle.message {
