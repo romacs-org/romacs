@@ -209,7 +209,7 @@
   "Else sessions would be recorded beside the buffer that is current."
   (let ((process-environment (cons "XDG_STATE_HOME" process-environment)) (default-directory "/usr/"))
     (let ((unset (romacs-agent--state-root)))
-      (dolist (value '("" "state"))
+      (dolist (value '("" "state" "~/state"))
         (setenv "XDG_STATE_HOME" value)
         (should (equal (romacs-agent--state-root) unset))))
     (setenv "XDG_STATE_HOME" "/var/state")

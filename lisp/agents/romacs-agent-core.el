@@ -532,7 +532,7 @@ end, `romacs-agent-caught-up-functions', and is done once then."
   (defun romacs-agent--state-root ()
     "The root of agent session state; a relative XDG_STATE_HOME counts as unset."
     (let ((state (or (getenv "XDG_STATE_HOME") "")))
-      (expand-file-name "romacs/agents/" (if (file-name-absolute-p state) state "~/.local/state"))))
+      (expand-file-name "romacs/agents/" (if (string-prefix-p "/" state) state "~/.local/state"))))
 
   (defun romacs-agent--runtime-root ()
     "Return the runtime directory for live agent sockets."
