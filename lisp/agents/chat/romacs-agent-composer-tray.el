@@ -42,9 +42,7 @@
 
 (defun romacs-agent-composer-tray-reserve ()
   "Have this composer leave its card room while it has attachments."
-  (when romacs-input--session
-    (setf (romacs-input-session-above-lines romacs-input--session)
-          (if romacs-attach-items romacs-agent-composer-tray--lines 0))))
+  (setq romacs-input-above-lines (if romacs-attach-items romacs-agent-composer-tray--lines 0)))
 
 (defun romacs-agent-composer-tray-draw ()
   "Show this composer's attachments on top of it, or no card without any."

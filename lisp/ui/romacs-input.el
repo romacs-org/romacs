@@ -22,7 +22,7 @@
   "Window-anchored floating input session with optional collapsed 1-line pill."
   owner buffer pill-buffer frame pill-frame window
   (min-lines 1) (max-lines 10) (align 'center)
-  (side-inset 16) (bottom-inset 22) (top-inset 12) (above-lines 0)
+  (side-inset 16) (bottom-inset 22) (top-inset 12)
   header-fn rim-fn pill-fn placeholder on-pill-click
   placeholder-ov dismiss-map last-geom last-rim pill-last-geom
   open-p pill-open-p pending-pill-p suspended-p destroyed-p)
@@ -32,6 +32,10 @@
 
 (defvar-local romacs-input--session nil
   "The `romacs-input-session' attached to this companion input buffer.")
+
+(defvar-local romacs-input-above-lines 0
+  "The lines of the card on top of this input buffer's input, 0 without one.
+The input leaves it that room in its window.")
 
 (defvar-local romacs-input--pill-session nil
   "The `romacs-input-session' owning this internal pill buffer.")
@@ -327,10 +331,10 @@ BUFFER defaults to the current buffer."
     (romacs-input-sync-pill session win)))
 
 (defun romacs-input--above-room (session height root)
-  "The pixels SESSION's input leaves for the card on top of it, its
-`above-lines' tall, in a window HEIGHT pixels tall on ROOT: none where
+  "The pixels SESSION's input leaves for the card on top of it,
+`romacs-input-above-lines' tall, in a window HEIGHT pixels tall on ROOT: none where
 the input itself would have no line left."
-  (let* ((lines (romacs-input-session-above-lines session))
+  (let* ((lines (buffer-local-value 'romacs-input-above-lines (romacs-input-session-buffer session)))
          (card (if (> lines 0) (romacs-input-above-height lines root) 0))
          (least (+ (romacs-input-session-top-inset session) (romacs-input-session-bottom-inset session)
                    (* 2 (if romacs-layer-glass (romacs-input--look :padding) 1))
