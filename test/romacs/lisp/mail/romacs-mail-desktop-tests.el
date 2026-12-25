@@ -431,7 +431,7 @@ One message without its tree knows but the thread."
   (dolist (open '(romacs-mail-desktop-tests--thread romacs-mail-desktop-tests--viewer romacs-mail-desktop-tests--tree
                   (lambda () (romacs-mail-desktop-tests--search "*"))))
     (romacs-mail-desktop-tests--with
-      (let ((buffer (funcall open)))
+      (let* ((buffer (funcall open)) (terms (romacs-mail-desktop-tests--thread-terms buffer)))
         (romacs-mail-desktop-tests--dropped
           (romacs-mail-desktop-tests--index-anew)
           (setq fake-requests nil)
@@ -441,7 +441,7 @@ One message without its tree knows but the thread."
               ('romacs-mail-tree-mode (romacs-mail-tree-archive-thread))
               (_ (romacs-mail-archive)))))
         (should (equal (romacs-mail-desktop-tests--tagged fake-requests)
-                       (list (romacs-mail-desktop-tests--thread-terms buffer))))))))
+                       (list terms)))))))
 
 (ert-deftest romacs-mail-desktop-a-message-is-changed-by-its-message-id-while-away ()
   (romacs-mail-desktop-tests--with
