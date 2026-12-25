@@ -7,7 +7,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
 
 - Generic views carry no "git" literal and no process call: `vc-change*.el`,
   `vc-commit.el`, `vc-status*.el`, `vc-review*.el`, `vc-log-*.el`,
-  `vc-ref-tag.el` (a ref's one look), `vc-region-history.el`, `vc-blame.el`, `vc-reflog.el`, `vc-rebase.el`,
+  `vc-ref-tag.el` (a ref's one look), `vc-region-history.el`, `vc-blame.el`, `vc-reflog.el`, `vc-rebase.el`, `vc-request.el`,
   `vc-ops*.el`, `lisp/ui/romacs-sections.el`.  They reach git only through
   `vc-call-backend` (`vc-ops-step` inside an operation).
 - Git lives in one backend file per view, `vc-git-change.el` (runner and
@@ -26,9 +26,9 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   `vc-git--async` (paths go through it), `vc-git--review-run` (gives text),
   `vc-git--ops-run` (no prompt, no editor; hooks inherit no literal pathspecs)
   or `vc-git--bisect-run`.  All unset an inherited GIT_DIR and its like.
-  Async backend calls return a stopper (`vc-change-cancel`); views drop
-  stale results by generation.  Parallel queries meet in
-  `vc-git--change-join`, gits in a row run in `vc-git--steps`.
+  Async calls return a stopper.  A view asks through `vc-request`, which
+  drops late answers (vc-change and vc-log-graph by generation).  Parallel
+  gits meet in `vc-git--change-join`, gits in a row run in `vc-git--steps`.
 - One write at a time: a view holds it (`vc-change-write`) until its
   refresh shows; operations hold one lock per repository (`vc-ops-core.el`).
 - After a restart a view has no change or root until it is shown (`lisp/session/romacs-desktop-view.el`).

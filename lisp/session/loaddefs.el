@@ -28747,6 +28747,11 @@ for backends without `region-history-stream'.
 (register-definition-prefixes "vc-region-history" '("vc-region-history-"))
 
 
+;;; Generated autoloads from ../vc/vc-request.el
+
+(register-definition-prefixes "vc-request" '("vc-request"))
+
+
 ;;; Generated autoloads from ../vc/vc-review.el
 
 (autoload 'vc-review "vc-review"

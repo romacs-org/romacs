@@ -981,7 +981,7 @@ READ is the backend function reading it."
          (settle (lambda ()
                    (let ((deadline (+ (float-time) 20)))
                      (with-current-buffer view
-                       (while (and vc-reflog--stop (< (float-time) deadline))
+                       (while (and vc-reflog--reading (< (float-time) deadline))
                          (accept-process-output nil 0.02)))))))
     (funcall settle)
     (delete-other-windows)

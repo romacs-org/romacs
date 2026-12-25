@@ -462,7 +462,7 @@ TARGET) once its files are listed, and the files."
               (deadline (+ (float-time) 20)))
           (unwind-protect
               (with-current-buffer inspector
-                (while (and (or (null vc-commit--info) vc-commit--stop) (< (float-time) deadline))
+                (while (and (or (null vc-commit--info) vc-commit--reading) (< (float-time) deadline))
                   (accept-process-output nil 0.02))
                 (should (derived-mode-p 'vc-commit-mode))
                 (should (string-match-p "second commit" (buffer-string)))

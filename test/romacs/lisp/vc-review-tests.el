@@ -466,10 +466,12 @@ dirty, an even one clean."
 
 (ert-deftest vc-review-list-stale-answers-are-dropped ()
   (vc-review-tests--with-list
-    (let ((late (vc-review--landing (current-buffer) vc-review--generation
-                                    (lambda (_) (error "Stale answer applied")))))
+    (let ((late nil) (rows vc-review--work))
+      (cl-letf (((symbol-function 'vc-fake-review-work) (lambda (_root _trunk callback) (setq late callback) nil)))
+        (vc-review-refresh))
       (vc-review-refresh)
-      (funcall late '(:worktrees nil :branches nil)))))
+      (funcall late '(:worktrees nil :branches nil))
+      (should (equal vc-review--work rows)))))
 
 (ert-deftest vc-review-list-says-why-there-is-no-trunk ()
   (dolist (case '((nil . "No trunk found") ((:error "fatal: no luck") . "fatal: no luck")))
