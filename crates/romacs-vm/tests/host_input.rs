@@ -400,33 +400,39 @@ fn ripe_timer_runs_during_host_read_with_host_parking_enabled() {
     assert_eq!(eval(&mut vm, "t-ran"), "nil");
 
     // Inside a host read, the ripe ordinary timer runs instead of hot-spinning.
+    // The key is there at the first wait, so the limit is only what that wait
+    // is told: an hour, which no load brings near a zero-delay poll.
     let timeouts = Rc::new(RefCell::new(Vec::new()));
     vm.set_host_input(Some(Box::new(TimedScript {
         events: VecDeque::from([key('x')]),
         timeouts: timeouts.clone(),
     })));
-    assert_eq!(eval(&mut vm, "(read-event nil nil 0.2)"), "120");
+    assert_eq!(eval(&mut vm, "(read-event nil nil 3600)"), "120");
     assert_eq!(eval(&mut vm, "t-ran"), "ran");
     assert_eq!(timeouts.borrow().len(), 1);
     assert!(timeouts.borrow()[0].is_some_and(|d| d > Duration::from_millis(50)), "must not hot-poll at 0s: {:?}", *timeouts.borrow());
 
     // Inside a prefix read (e.g. C-x waiting for the next key), an idle timer
-    // becomes ripe and runs, then the read waits with no zero-delay spin.
+    // becomes ripe and runs, then the read waits with no zero-delay spin. As
+    // the GUI does, the key ends the outer round's idleness. An event of the
+    // first wait makes the timer ripe, not the clock, which could before it.
     timeouts.borrow_mut().clear();
+    vm.timer_stop_idle();
     eval(&mut vm, "(progn
         (use-local-map (make-sparse-keymap))
         (define-key (current-local-map) [24 97] 'done)
+        (define-key special-event-map [focus-in] (lambda () (interactive) (aset (car timer-idle-list) 2 0)))
         (setq timer-list nil
-              timer-idle-list (list (vector nil 0 0 10000 nil (lambda () (setq t-idle-ran 'idle-ran)) nil t 0 nil))))");
+              timer-idle-list (list (vector nil 0 3600 0 nil (lambda () (setq t-idle-ran 'idle-ran)) nil t 0 nil))))");
     vm.set_host_input(Some(Box::new(TimedScript {
-        events: VecDeque::from([HostEvent::Timeout, key('a')]),
+        events: VecDeque::from([HostEvent::Focus(true), key('a')]),
         timeouts: timeouts.clone(),
     })));
     assert_eq!(eval(&mut vm, "(let ((unread-command-events (list 24))) (read-key-sequence-vector nil))"), "[24 97]");
     assert_eq!(eval(&mut vm, "t-idle-ran"), "idle-ran");
     let seen = timeouts.borrow();
     assert_eq!(seen.len(), 2, "one wait until idle timer, one blocking wait after it ran: {seen:?}");
-    assert!(seen[0].is_some_and(|d| d <= Duration::from_millis(50)), "first wait bounded by idle timer: {seen:?}");
+    assert!(seen[0].is_some_and(|d| d > Duration::from_mins(1) && d <= Duration::from_hours(1)), "first wait bounded by idle timer: {seen:?}");
     assert_eq!(seen[1], None, "second wait blocks cleanly instead of spinning at 0s: {seen:?}");
 }
 
