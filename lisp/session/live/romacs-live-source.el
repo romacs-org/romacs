@@ -5,7 +5,8 @@
 ;;; Commentary:
 ;; A survey compares files from Git or disk with the session's build
 ;; and live copies.  The worker only needs the request.  The main VM
-;; plans the changes against loaded definitions before applying any.
+;; reads the session (`romacs-live--session') and plans the changes against
+;; it (romacs-live-plan.el) before applying any.
 
 ;;; Code:
 
@@ -13,6 +14,7 @@
 (require 'subr-x)
 (require 'romacs-build)
 (require 'romacs-live-forms)
+(require 'romacs-live-plan)
 (require 'warm-restart-paths)
 
 (declare-function romacs-runtime-epoch "crates/romacs-vm/src/prims/sysname.rs" ())
@@ -70,6 +72,10 @@ it cannot be told, as on Linux once it was replaced."
             append (list (file-name-as-directory (expand-file-name dir))
                          (file-name-as-directory (file-truename dir))))))
 
+(defun romacs-live--roots ()
+  "The directory names this session's build has its Lisp tree under."
+  (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
+
 (defun romacs-live--relative (file roots)
   "FILE as lisp/... when it is under one of ROOTS, else nil."
   (cl-loop for root in roots
@@ -83,6 +89,24 @@ it cannot be told, as on Linux once it was replaced."
   "The store copy of ledger ENTRY's file that last loaded whole or waits
 for a `require'; nil when that is the build's own copy."
   (plist-get entry (if (eq (plist-get entry :state) 'partial) :applied :file)))
+
+(defun romacs-live--set-entry (entry)
+  "Put ENTRY in the ledger in place of PATH's, or drop PATH's when ENTRY
+has only `:path', with its directory first on `load-path' in place of the
+old one's."
+  (let* ((path (plist-get entry :path))
+         (old (romacs-live--entry path))
+         (others (cl-remove path (plist-get romacs-live-ledger :entries) :key (lambda (e) (plist-get e :path)) :test #'equal)))
+    (when-let* ((dir (plist-get old :dir))
+                ((not (equal dir (plist-get entry :dir))))
+                ((not (cl-find dir others :key (lambda (e) (plist-get e :dir)) :test #'equal))))
+      (setq load-path (delete dir load-path)))
+    (when-let* ((dir (plist-get entry :dir)))
+      (setq load-path (cons dir (delete dir load-path))))
+    (setq romacs-live-ledger
+          (list :build (or (plist-get romacs-live-ledger :build) (romacs-live-build))
+                :entries (if (plist-get entry :file) (append others (list entry)) others)))
+    (unless (plist-get romacs-live-ledger :entries) (setq romacs-live-ledger nil))))
 
 (defun romacs-live--loaded (roots)
   "A table of the files the session loaded, each path (lisp/... or
@@ -99,6 +123,14 @@ copy of the ledger's, or a file by its own name."
         (puthash (or (gethash file stored) (gethash (ignore-errors (file-truename file)) stored)
                      (romacs-live--relative file roots) file)
                  file table)))
+    table))
+
+(defun romacs-live--histories ()
+  "A table of the files the session loaded, each path to its load-history entry."
+  (let ((table (romacs-live--loaded (romacs-live--roots))) (entries (make-hash-table :test #'equal)))
+    (dolist (entry load-history)
+      (unless (gethash (car entry) entries) (puthash (car entry) entry entries)))
+    (maphash (lambda (path file) (puthash path (gethash file entries) table)) table)
     table))
 
 (defun romacs-live--request (source)
@@ -376,143 +408,78 @@ whose store file is gone `dropped': each left out, and said."
                 files))))
     (list :label "the ledger" :files (nreverse files) :refusals nil :warnings nil :dropped (nreverse dropped))))
 
-;;;; The plan: decisions, before anything loads
+;;;; The session, as the plan reads it
 
-(defun romacs-live--layout-now (name)
-  "The slot names struct NAME has in this session, or nil."
-  (and (get name 'cl--class) (fboundp 'cl-struct-slot-info)
-       (ignore-errors (mapcar #'car (cdr (cl-struct-slot-info name))))))
+(defun romacs-live--definers (files)
+  "The definers FILES' macros stand for, an alist (`romacs-live-forms-canonical'):
+those the files declare, loaded or not, before those the session has."
+  (append (cl-loop for file in files append (romacs-live-forms-declarations (plist-get file :forms)))
+          (cl-loop for head in (delete-dups (cl-loop for file in files
+                                                     append (mapcar #'car-safe (romacs-live-forms-canonical (plist-get file :forms)))
+                                                     append (mapcar #'car-safe (romacs-live-forms-canonical (plist-get file :old-forms)))))
+                   for definer = (and (symbolp head) (get head 'romacs-live-definer))
+                   when definer collect (cons head definer))))
 
-(defun romacs-live--layout-refusals (path old new)
-  "Why loading NEW over OLD (forms of PATH) would break records already
-made: a struct or class whose layout changed."
-  (let ((old-defs (car (romacs-live-forms-definitions old))))
-    (cl-loop for (key . form) in (car (romacs-live-forms-definitions new))
-             when (memq (car key) '(struct class))
-             append (let* ((before (cdr (assoc key old-defs)))
-                           (now (romacs-live-forms-layout form))
-                           ;; With no old text, the slots the session's struct has.
-                           (was (if before (romacs-live-forms-layout before)
-                                  (and (eq (car key) 'struct) (romacs-live--layout-now (cadr key))
-                                       (list (car now) (romacs-live--layout-now (cadr key)) (nth 2 now)))))
-                           (names (lambda (slots) (mapcar (lambda (s) (if (consp s) (car s) s)) slots))))
-                      (when (and was (not (equal was now)))
-                        (list (format "%s: %s %s changes its layout (%s); live updates of a layout wait for live-structs, so restart onto a build"
-                                      path (car key) (cadr key)
-                                      (string-join
-                                       (or (append (mapcar (lambda (s) (format "+%s" s))
-                                                           (cl-set-difference (funcall names (cadr now)) (funcall names (cadr was))))
-                                                   (mapcar (lambda (s) (format "-%s" s))
-                                                           (cl-set-difference (funcall names (cadr was)) (funcall names (cadr now))))
-                                                   (and (not (equal (car was) (car now))) (list "parent"))
-                                                   (and (not (equal (nth 2 was) (nth 2 now))) (list "representation")))
-                                           (list "slot order or allocation"))
-                                       " "))))))))
+(defun romacs-live--parse (survey)
+  "SURVEY with its files' texts read, `:text' as `:forms' and `:old', as far
+as it reads, as `:old-forms'.  A file whose text does not read is a refusal."
+  (let ((files nil) (refusals (plist-get survey :refusals)))
+    (dolist (file (plist-get survey :files))
+      (let ((path (plist-get file :path)))
+        (condition-case err
+            (push (append (list :forms (romacs-live-forms-read (or (plist-get file :text) "") path)
+                                :old-forms (ignore-errors (romacs-live-forms-read (or (plist-get file :old) "") path)))
+                          file)
+                  files)
+          (romacs-live-unreadable
+           (push (format "%s does not read at %s: %s" (nth 1 err) (nth 2 err) (nth 3 err)) refusals)))))
+    (let ((definers (romacs-live--definers files)))
+      (append (list :files (mapcar (lambda (file)
+                                     (append (list :forms (romacs-live-forms-canonical (plist-get file :forms) definers)
+                                                   :old-forms (romacs-live-forms-canonical (plist-get file :old-forms) definers))
+                                             file))
+                                   (nreverse files))
+                    :refusals refusals)
+              survey))))
 
-(defun romacs-live--order (records)
-  "RECORDS in the order their files' `require's give, ties by path."
-  (let ((provider (make-hash-table :test #'eq))
-        (seen (make-hash-table :test #'eq))
-        out)
-    (dolist (r records) (dolist (f (plist-get r :provides)) (puthash f r provider)))
-    (cl-labels ((visit (r)
-                  (unless (gethash r seen)
-                    (puthash r t seen)
-                    (dolist (f (plist-get r :requires))
-                      (when-let* ((dep (gethash f provider))) (visit dep)))
-                    (push r out))))
-      (mapc #'visit records))
-    (nreverse out)))
+(defun romacs-live--layouts (files)
+  "The slot names the session's structs have of those FILES' `:forms'
+define, an alist by struct."
+  (cl-loop for file in files
+           append (cl-loop for ((kind name)) in (car (romacs-live-forms-definitions (plist-get file :forms)))
+                           for slots = (and (eq kind 'struct) (get name 'cl--class) (fboundp 'cl-struct-slot-info)
+                                            (ignore-errors (mapcar #'car (cdr (cl-struct-slot-info name)))))
+                           when slots collect (cons name slots))))
 
-(defun romacs-live--history-entry (file)
-  "FILE's load-history entry, by the name it was loaded by."
-  (and file (assoc file load-history)))
+(defun romacs-live--session (files)
+  "What `romacs-live-plan' reads of this session for FILES, a survey's.
+A plist: `:live' and `:retired', the paths of the ledger's files and of the
+deleted ones; `:loaded', the table of `romacs-live--histories';
+`:reloadable', by path, a plist for each file that can load again: `:path',
+`:exact' (the name it was loaded by), `:requires' and `:provides'; and
+`:layouts' (`romacs-live--layouts')."
+  (let* ((loaded (romacs-live--histories))
+         (retired (mapcar #'car romacs-live--retired))
+         (reloadable (cl-loop for path in (sort (hash-table-keys loaded) #'string<)
+                              for entry = (gethash path loaded)
+                              unless (or (member path retired) (not (file-regular-p (car entry))))
+                              collect (list :path path :exact (car entry)
+                                            :requires (romacs-live--history 'require entry)
+                                            :provides (romacs-live--history 'provide entry)))))
+    (list :live (mapcar (lambda (e) (plist-get e :path)) (plist-get romacs-live-ledger :entries))
+          :retired retired :loaded loaded :reloadable reloadable :layouts (romacs-live--layouts files))))
 
-(defun romacs-live--definition-changes (old new)
-  "Describe the change from OLD to NEW forms for a plan record."
-  (list :forms new :old-forms old :diff (romacs-live-forms-diff old new)
-        :requires (romacs-live-forms-requires new) :provides (romacs-live-forms-provides new)))
+(defun romacs-live--read-dependent (record)
+  "Dependent RECORD with its file's forms, old and new, if it still reads."
+  (let ((text (romacs-live--text (cdr (romacs-live--read-file (plist-get record :exact))))))
+    (append (car (plist-get (romacs-live--parse (list :files (list (list :path (plist-get record :path) :text text :old text))))
+                            :files))
+            record)))
 
-(defun romacs-live--dependents (records loaded)
-  "Records for the loaded files that require a feature RECORDS change a
-macro or struct of, not among RECORDS: they load again after them."
-  (let* ((features (cl-loop for r in records
-                            when (and (memq (plist-get r :action) '(load revert))
-                                      (romacs-live-forms-macro-change-p (plist-get r :diff)))
-                            append (plist-get r :provides)))
-         (paths (mapcar (lambda (r) (plist-get r :path)) records))
-         (out nil))
-    (when features
-      (maphash (lambda (path file)
-                 (unless (or (member path paths) (assoc path romacs-live--retired))
-                   (when (cl-some (lambda (item) (and (eq (car-safe item) 'require) (memq (cdr item) features)))
-                                  (cdr (romacs-live--history-entry file)))
-                     (when-let* ((bytes (and (file-regular-p file) (romacs-live--bytes file)))
-                                 (forms (ignore-errors (romacs-live-forms-read (romacs-live--text bytes) path))))
-                       (push path paths)
-                       (push (append (list :path path :action 'dependent :bytes bytes :file file :exact file
-                                           :new (plist-get (romacs-live--entry path) :new))
-                                     (romacs-live--definition-changes forms forms))
-                             out)))))
-               loaded))
-    out))
-
-(defun romacs-live--file-action (file loaded)
-  "Choose the action for survey FILE given the LOADED files."
-  (let ((path (plist-get file :path)))
-    (cond ((null (plist-get file :new))
-           (if (and (romacs-live--entry path) (not (gethash path loaded))) 'unstage 'deleted))
-          ((and (equal (plist-get file :new) (plist-get file :build-blob))
-                (or (romacs-live--entry path) (assoc path romacs-live--retired))) 'revert)
-          ((plist-get file :loaded) 'load)
-          (t 'stage))))
-
-(defun romacs-live-plan (survey loaded)
-  "The plan of SURVEY (`romacs-live-survey') for a session that LOADED
-\(`romacs-live--loaded'): a plist `:label', `:records' in load order,
-`:refusals' and `:warnings'.  A record is the survey's file with
-`:action' (`load', `stage', `revert', `dependent', `unstage' or `deleted'), its
-`:forms', `:old-forms', `:diff', `:requires' and `:provides'."
-  (let* ((refusals (copy-sequence (plist-get survey :refusals)))
-         (warnings (copy-sequence (plist-get survey :warnings)))
-         (records nil)
-         (parsed (cl-loop for file in (plist-get survey :files)
-                          collect (condition-case err
-                                      (list file (and (plist-get file :text)
-                                                      (romacs-live-forms-read (plist-get file :text) (plist-get file :path)))
-                                            (and (plist-get file :old)
-                                                 (ignore-errors (romacs-live-forms-read (plist-get file :old) (plist-get file :path)))))
-                                    (romacs-live-unreadable
-                                     (push (format "%s does not read at %s: %s" (nth 1 err) (nth 2 err) (nth 3 err)) refusals)
-                                     nil))))
-         ;; What the source declares holds as it is read, loaded or not.
-         (romacs-live-forms--declared (cl-loop for (_ new) in parsed append (romacs-live-forms-declarations new))))
-    (pcase-dolist (`(,file ,new ,old) (delq nil parsed))
-      (let ((path (plist-get file :path))
-            (action (romacs-live--file-action file loaded)))
-        (when (memq action '(load revert))
-          (setq refusals (append refusals (romacs-live--layout-refusals path old new))))
-        (when (and (memq action '(load stage)) (romacs-live-forms-beside-itself-p new))
-          (push (format "%s reads files beside it in the installation: restart onto a build to load it" path)
-                refusals))
-        (push (append (list :action action) (romacs-live--definition-changes old new) file) records)))
-    (setq records (nreverse records))
-    ;; The files that use a changed macro join the changed ones in one
-    ;; order, so a changed file that requires them loads after them.
-    (let ((dependents (romacs-live--dependents records loaded)))
-      (list :label (plist-get survey :label) :declared romacs-live-forms--declared :dropped (plist-get survey :dropped)
-            :records (romacs-live--order (append records dependents))
-            :refusals refusals
-            :warnings (append warnings (romacs-live--relocation-warnings records))))))
-
-(defun romacs-live--relocation-warnings (records)
-  "Warnings for RECORDS' files that find files beside themselves: they load
-from their store copy, where those files are not."
-  (cl-loop for r in records
-           when (and (memq (plist-get r :action) '(load stage)) (plist-get r :text)
-                     (string-match-p "\\_<load-\\(?:true-\\)?file-name\\_>" (plist-get r :text)))
-           collect (format "%s reads load-file-name: it runs from its store copy, so files it finds beside itself are looked up there"
-                           (plist-get r :path))))
+(defun romacs-live--plan-now (survey)
+  "The plan of SURVEY (`romacs-live-survey') for the session as it is."
+  (let ((survey (romacs-live--parse survey)))
+    (romacs-live-plan survey (romacs-live--session (plist-get survey :files)))))
 
 (provide 'romacs-live-source)
 ;;; romacs-live-source.el ends here

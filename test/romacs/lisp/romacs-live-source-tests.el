@@ -21,7 +21,7 @@
           (with-temp-file c (insert "(require 'a) (require 'd) (provide 'c)"))
           (with-temp-file d (insert "(provide 'd)"))
           (let* ((survey (romacs-live-survey (list :source source)))
-                 (plan (romacs-live-plan survey (make-hash-table :test #'equal)))
+                 (plan (romacs-live--plan-now survey))
                  (path (lambda (item) (plist-get item :path))))
             (should-not (plist-get plan :refusals))
             (should (equal (mapcar path (plist-get survey :files)) (list a b c d)))

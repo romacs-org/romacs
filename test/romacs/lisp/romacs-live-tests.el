@@ -628,10 +628,10 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (delete-file (expand-file-name path (plist-get fx :src)))
       (let* ((source (list :kind 'worktree :directory (plist-get fx :src)))
              (survey (romacs-live-survey (romacs-live--request source)))
-             (plan (romacs-live-plan survey (romacs-live--loaded nil))))
+             (plan (romacs-live--plan-now survey)))
         (should (eq (plist-get (car (plist-get plan :records)) :action) 'unstage))
         (require 'rlt-late)
-        (let ((fresh (romacs-live-plan survey (romacs-live--loaded nil))))
+        (let ((fresh (romacs-live--plan-now survey)))
           (should (eq (plist-get (car (plist-get fresh :records)) :action) 'deleted)))
         (let ((report (romacs-live-apply plan)))
           (should (eq (plist-get (romacs-live-tests--row report path) :action) 'deleted))
@@ -762,9 +762,7 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
   (romacs-live-tests--with fx
       `(("lisp/rlt-lt.el" . ,(romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a)")))
     (romacs-live-tests--edit fx "lisp/rlt-lt.el" (romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a b)"))
-    (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
-           (plan (romacs-live-plan (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))
-                                   (romacs-live--loaded roots))))
+    (let ((plan (romacs-live--plan-now (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src)))))))
       (should (eq (plist-get (car (plist-get plan :records)) :action) 'stage))
       (require 'rlt-lt)
       (let ((report (romacs-live-apply plan)))
@@ -875,6 +873,18 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
                                  "(put 'rlt-sd--defstruct 'romacs-live-definer 'cl-defstruct)"
                                  "(rlt-sd--defstruct rlt-sd-rec a b c)"))
     (should (string-match-p "rlt-sd-rec changes its layout" (car (plist-get (romacs-live-tests--update fx) :refusals))))))
+
+(ert-deftest romacs-live-a-definer-another-loaded-file-declares-is-checked ()
+  ;; The declaring file is not in the update: the session's word counts.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-od.el" . ,(romacs-live-tests--file "rlt-od"
+                                 "(defmacro rlt-od--defstruct (name &rest slots) `(cl-defstruct ,name ,@slots))"
+                                 "(put 'rlt-od--defstruct 'romacs-live-definer 'cl-defstruct)"))
+        ("lisp/rlt-ou.el" . ,(romacs-live-tests--file "rlt-ou" "(require 'rlt-od)" "(rlt-od--defstruct rlt-ou-rec a b)")))
+    (require 'rlt-ou)
+    (romacs-live-tests--edit fx "lisp/rlt-ou.el"
+                             (romacs-live-tests--file "rlt-ou" "(require 'rlt-od)" "(rlt-od--defstruct rlt-ou-rec a b c)"))
+    (should (string-match-p "rlt-ou-rec changes its layout" (car (plist-get (romacs-live-tests--update fx) :refusals))))))
 
 (ert-deftest romacs-live-an-after-load-load-keeps-the-files-history ()
   ;; A hook that loads another library as the file loads puts its entry
