@@ -374,6 +374,13 @@ Falls back to TREE's row at point when ID is nil."
   (when-let* ((id (romacs-mail-tree--id-at-point)) (row (and romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
     (list id row (concat (romacs-mail-tree--name row) ", " (gethash "subject" row)))))
 
+(defun romacs-mail-tree--view-context ()
+  "This tree and the message at point, as `romacs-mail-context-function' has it."
+  (let* ((id (romacs-mail-tree--id-at-point)) (row (and id romacs-mail-tree--by-id (gethash id romacs-mail-tree--by-id))))
+    (list :kind "tree" :buffer (buffer-name) :thread romacs-mail-tree--thread-id :message id
+          :subject (and row (gethash "subject" row))
+          :filter romacs-mail-tree--filter :query romacs-mail-tree--query)))
+
 (defun romacs-mail-tree--all ()
   "The query of all the tree shows, for `*', or a refusal."
   ;; Until it is answered what shows is not what was asked for.
@@ -717,6 +724,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-tree--target
+              romacs-mail-context-function #'romacs-mail-tree--view-context
               romacs-mail-next-function #'romacs-mail-tree--next
               header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))

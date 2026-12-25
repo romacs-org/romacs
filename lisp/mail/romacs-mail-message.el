@@ -84,6 +84,13 @@ The digest is its file's: copies of a mail can differ.")
    ((string-match-p "\\b\\(Good\\|OK\\)\\b" info) 'good)
    (t 'unknown)))
 
+(defun romacs-mail-show--sig-face (sig-status)
+  "Return the semantic face for EPG verification SIG-STATUS."
+  (pcase sig-status
+    ('good 'success)
+    ('bad 'error)
+    (_ 'romacs-mail-muted)))
+
 (defun romacs-mail-show--verify-status (handles)
   "Inspect MIME HANDLES for EPG verification status: (STATUS . INFO)."
   (cond

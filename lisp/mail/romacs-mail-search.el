@@ -447,6 +447,12 @@ but those that have just asked."
   (when-let* ((meta (romacs-mail-search--current-meta)))
     (list (plist-get meta :thread) meta (plist-get meta :subject))))
 
+(defun romacs-mail-search--view-context ()
+  "This list and the thread at point, as `romacs-mail-context-function' has it."
+  (pcase-let ((`(,thread ,_ ,subject) (romacs-mail-search--at-point)))
+    (list :kind "search" :buffer (buffer-name) :query romacs-mail-search--query :filter romacs-mail-search--filter
+          :thread thread :subject subject)))
+
 (defun romacs-mail-search--row (name)
   "The number of the row whose thread the mail NAME is in, nil without one.
 An older mail that comes gives a thread another name."
@@ -685,6 +691,7 @@ It persists in the image, as `romacs-option-save' does."
               romacs-list-rows-filter-command #'romacs-mail-search-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-search--target
+              romacs-mail-context-function #'romacs-mail-search--view-context
               romacs-mail-next-function #'romacs-list-next
               header-line-format '(:eval (romacs-mail-search--header-line))
               romacs-list-empty-function (lambda () (propertize "No matching threads." 'face 'romacs-mail-muted))
