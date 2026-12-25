@@ -127,13 +127,13 @@ string, an overlay."
           (setq buffer (romacs-agent-history-open
                         (list :path file :title "h" :harness 'claude :provider "claude" :id "h1" :cwd "/")))
           (with-current-buffer buffer
-            (should (string-search "History  " (romacs-agent-header-tests--header)))
+            (should (string-search "History " (romacs-agent-header-tests--header)))
             (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
               (unwind-protect
                   (progn (customize-set-variable 'romacs-agent-glyphs t)
-                         (should (string-search "📜  " (romacs-agent-header-tests--header))))
+                         (should (string-search "📜 " (romacs-agent-header-tests--header))))
                 (customize-set-variable 'romacs-agent-glyphs nil)))
-            (should (string-search "History  " (romacs-agent-header-tests--header)))))
+            (should (string-search "History " (romacs-agent-header-tests--header)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))
 
@@ -422,7 +422,7 @@ string, an overlay."
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list session))))
         (unwind-protect
             (progn (customize-set-variable 'romacs-agent-glyphs t)
-                   (should (string-suffix-p "✳ opus-5-5 · high  🛠️  bypass  🧵1  44%%" (romacs-agent-header-tests--header))))
+                   (should (string-suffix-p "✳ opus-5-5 · high  🛠️  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
           (customize-set-variable 'romacs-agent-glyphs nil))
         (should (string-suffix-p "✳ opus-5-5 · high  Working  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
       ;; A font set that cannot draw the harness's icon: its name.
@@ -574,12 +574,12 @@ string, an overlay."
 
 (ert-deftest romacs-agent-header-says-every-harness-s-mode-alike ()
   ;; Each harness names its permission modes its own way; the header says
-  ;; them in the same five words, each in its colour, else a shadowed "?".
+  ;; them in the same five words, each in its colour, and nothing until it is known.
   (cl-flet ((codex (json) (romacs-agent--codex-mode-kind
                            (romacs-agent--codex-mode (json-parse-string json))))
             (shown (session)
               (let ((text (romacs-agent-ui--header-text (romacs-agent-ui--header-inputs session))))
-                (string-match "  \\([a-z?]+\\)\\'" text)
+                (string-match "  \\([a-z]+\\)\\'" text)
                 (list (match-string-no-properties 1 text)
                       (get-text-property (match-beginning 1) 'face text)))))
     (should (equal (mapcar #'romacs-agent--claude-mode-kind
@@ -596,7 +596,7 @@ string, an overlay."
           (session (romacs-agent--make :id "S-mode" :harness 'codex :provider "codex" :state 'idle
                                        :model "gpt-6.2-sol")))
       ;; A Codex that has not said its mode yet.
-      (should (equal (shown session) '("?" romacs-agent-mode-unknown)))
+      (should-not (string-search "?" (romacs-agent-ui--header-text (romacs-agent-ui--header-inputs session))))
       (setf (romacs-agent-permission-mode session) "never dangerFullAccess user")
       (should (equal (shown session) '("bypass" romacs-agent-mode-bypass)))
       (setf (romacs-agent-options session) '(:plan t))

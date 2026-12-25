@@ -82,8 +82,6 @@ user.")
   "A chat's header: its harness edits files unasked, and asks the rest.")
 (defface romacs-agent-mode-plan '((t :inherit font-lock-keyword-face :weight bold))
   "A chat's header: its harness plans and changes nothing.")
-(defface romacs-agent-mode-unknown '((t :inherit shadow))
-  "A chat's header: its harness's permission mode not known.")
 (defface romacs-agent-speed '((t :weight normal)) "A faster service tier reported by a harness.")
 
 ;;; A session's permission mode
@@ -103,7 +101,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
   (pcase kind
     ('bypass 'romacs-agent-mode-bypass) ('auto 'romacs-agent-mode-auto)
     ('ask 'romacs-agent-mode-ask) ('edits 'romacs-agent-mode-edits)
-    ('plan 'romacs-agent-mode-plan) (_ 'romacs-agent-mode-unknown)))
+    ('plan 'romacs-agent-mode-plan)))
 
 ;;; A state's mark
 
@@ -173,12 +171,12 @@ each character, but the joiners and variation selectors between them."
     (and glyph (romacs-agent-ui--glyph glyph word face))))
 
 (defun romacs-agent-ui--count (state count &optional one)
-  "COUNT of what is in STATE: its glyph and the count, else the count and
-its word, ONE for a single one if given."
+  "COUNT of what is in STATE: its glyph and the count, or with none to draw
+the count and its word, ONE for a single one if given."
   (pcase-let* ((`(,_ ,glyph ,word ,face) state)
-               (shown (romacs-agent-ui--glyph glyph word face))
+               (drawn (and glyph (not (equal (substring-no-properties (romacs-agent-ui--glyph glyph word face)) word))))
                (word (downcase (or (and (= count 1) one) word))))
-    (propertize (if (equal (substring-no-properties shown) (nth 2 state)) (format "%d %s" count word)
+    (propertize (if (not drawn) (format "%d %s" count word)
                   (format "%s%d" (romacs-agent-glyph glyph) count))
                 'face face 'help-echo (format "%d %s" count word))))
 

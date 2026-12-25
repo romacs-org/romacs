@@ -58,7 +58,7 @@
     (child 'running) (child 'waiting-approval) (child 'idle :failed t :done-seq 3)
     (romacs-agent-ui--summarize-children parent)
     (let ((summary (romacs-agent-children-summary parent)))
-      (should (eq (get-text-property (string-search "threads" summary) 'face summary) 'romacs-agent-running))
+      (should (eq (get-text-property (string-search "threads" summary) 'face summary) 'romacs-agent-dim))
       (should (eq (get-text-property (string-search "approval" summary) 'face summary) 'romacs-agent-approval))
       (should (eq (get-text-property (string-search "failed" summary) 'face summary) 'romacs-agent-error)))))
 
@@ -115,7 +115,7 @@
       (romacs-agent-ui--track-children parent '(:type tool :state started :id "t2" :name "Bash"))
       (romacs-agent-ui--track-children parent (list :type 'tool :state 'started :id "t3" :name "Agent" :parent "t1"
                                                     :input (romacs-mcp--object "description" "nested")))
-      (should (equal (romacs-agent-children-tests--summary parent) "1 working"))
+      (should (equal (romacs-agent-children-tests--summary parent) "1 subagent"))
       (should (equal (plist-get (car (romacs-agent-children-rows parent)) :title) "read the code"))
       (funcall event 'completed)
       (should (equal (romacs-agent-children-tests--summary parent) ""))
@@ -609,7 +609,7 @@
     (child 'running) (child 'waiting-approval)
     (let ((romacs-agent-glyphs t))
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
-        (should (equal (romacs-agent-children-tests--summary parent) "✋1 🧵2"))
+        (should (equal (romacs-agent-children-tests--summary parent) "◆1 · 2 threads live"))
         ;; Hovering lists them, what wants the user first.
         (with-temp-buffer
           (setq-local romacs-agent-log--session parent)
@@ -626,7 +626,7 @@
         (customize-set-variable 'romacs-agent-glyphs t))
       ;; A frame that cannot draw them gets the words.
       (cl-letf (((symbol-function 'char-displayable-p) #'ignore))
-        (should (equal (romacs-agent-children-tests--summary parent) "1 needs approval 2 threads live"))
+        (should (equal (romacs-agent-children-tests--summary parent) "1 needs approval · 2 threads live"))
         (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "Working"))))))
 
 (ert-deftest romacs-agent-children-a-command-is-no-subagent ()
@@ -636,7 +636,7 @@
     (should (equal (romacs-agent-children-tests--summary parent) ""))
     (should (= (length (romacs-agent-children-rows parent)) 1))
     (romacs-agent-ui--track-subagent parent '(:type tool :id "s1" :state started :name "Agent" :input nil))
-    (should (equal (romacs-agent-children-tests--summary parent) "1 working"))))
+    (should (equal (romacs-agent-children-tests--summary parent) "1 subagent"))))
 
 (ert-deftest romacs-agent-children-an-old-failure-is-seen-after-a-turn ()
   ;; Tasks that failed long ago: news while the parent's turn that knew of

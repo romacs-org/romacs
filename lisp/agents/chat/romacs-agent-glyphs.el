@@ -71,7 +71,6 @@
     (failure "✗" "A session failed, or never started")
     (speed "»" "A faster service tier")
     (working "🛠️" "A session working")
-    (threads "🧵" "Threads live under a session")
     (watching "⏳" "A session waiting on a watched job")
     (waiting "👥" "A session waiting on its workers")
     (completed "✓" "A session that completed")

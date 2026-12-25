@@ -56,11 +56,9 @@ its SUMMARY's (`romacs-agent-summary'), when given."
 
 (defun romacs-agent-ui--mode (kind said)
   "Permission mode KIND (`romacs-agent-ui--mode-kind') as a chat's header
-shows it, each in its colour, \"?\" when not known; SAID, the harness's
-own name for it, on hover."
-  (propertize (if kind (symbol-name kind) "?")
-              'face (romacs-agent-ui--mode-face kind)
-              'help-echo (if said (format "Permission mode: %s" said) "Permission mode not known yet")))
+shows it, each in its colour; SAID, the harness's own name for it, on hover."
+  (propertize (symbol-name kind) 'face (romacs-agent-ui--mode-face kind)
+              'help-echo (format "Permission mode: %s" (or said kind))))
 
 ;; A pending harness change exists only while the renewal handler is
 ;; installed. Reading a transcript must not install that handler.
@@ -177,7 +175,7 @@ window ends."
      (delq nil
            (list (romacs-agent-ui-chip-copy (romacs-agent-ui--chip inputs) "\\[romacs-agent-chat-switch]")
                  (romacs-agent-ui--label (romacs-agent-ui--state-of state unit))
-                 (romacs-agent-ui--mode mode mode-said)
+                 (and mode (romacs-agent-ui--mode mode mode-said))
                  (and resume (romacs-agent-ui--resume resume))
                  workers
                  (and share (propertize (format "%d%%" share) 'face 'romacs-agent-context))))
