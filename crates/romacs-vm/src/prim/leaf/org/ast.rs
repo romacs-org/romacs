@@ -435,7 +435,9 @@ impl Leaf<'_> {
     pub(crate) fn org_element_at(&mut self, pos: Value, config: Value) -> R<Value> {
         let buffer = self.org_multibyte_buffer()?;
         let byte_pos = self.org_pos_to_byte(buffer, pos)?;
-        let cfg = self.org_decode_config(config, false)?;
+        let mut cfg = self.org_decode_config(config, false)?;
+        // A heading read at point can gain planning or properties before they are asked for.
+        cfg.keep_deferred = true;
         let granularity = self.intern("element");
         let syms = OrgSyms::resolve(self, buffer, granularity);
         let (store_text, doc_len) = match self.vm.object_if(buffer) {
