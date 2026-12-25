@@ -46,14 +46,12 @@ marks a message a search or filter matched."
 (defun romacs-mail-truncate-width (text max-cols)
   "Truncate TEXT to at most MAX-COLS display columns using `…'.
 Trims trailing comma, hyphen, or whitespace before `…', which has the
-face TEXT starts with."
-  (let ((s (or text "")))
-    (cond
-     ((<= (string-width s) max-cols) s)
-     ((< max-cols 1) "")
-     (t (let* ((prefix (romacs-truncate-head s (1- max-cols)))
-               (cut (string-trim-right prefix "[,;: \t-]+")))
-          (concat (if (string-empty-p cut) prefix cut) (propertize "…" 'face (get-text-property 0 'face s))))))))
+face of what it follows."
+  (let* ((s (or text "")) (fits (romacs-truncate-head s max-cols)))
+    (if (or (eq fits s) (< max-cols 1)) fits
+      (let* ((prefix (romacs-truncate-head s (1- max-cols)))
+             (cut (string-trim-right prefix "[,;: \t-]+")))
+        (romacs-truncate-mark s (length (if (string-empty-p cut) prefix cut)) "…")))))
 
 (defun romacs-mail-rename-for-subject (placeholder label subject)
   "Rename the current buffer from PLACEHOLDER or `*LABEL: ...*' to
