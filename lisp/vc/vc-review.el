@@ -43,6 +43,7 @@
 (require 'vc-ops)
 (require 'vc-review-probe)
 (require 'vc-review-view)
+(require 'romacs-quantity)
 
 (declare-function vc-status "vc-status" (&optional directory))
 
@@ -167,7 +168,7 @@ rows hold: worktrees, branches, and those with changes once known."
             (vc-review--icon-space 'vc-branch 'vc-review-chip)
             (propertize (format " %s " (or vc-review--trunk "...")) 'face 'vc-review-chip)
             (when worktrees
-              (propertize (concat (format "  %d worktrees · %d branches" worktrees branches)
+              (propertize (concat (format "  %s · %s" (romacs-counted worktrees "worktree") (romacs-counted branches "branch" "branches"))
                                   (and dirty (format " · %d dirty" dirty)))
                           'face 'vc-review-hint)))))
 
@@ -455,7 +456,7 @@ when the trunk has commits the work lacks."
   "What a question says of COUNTS, (REVIEWED . TOTAL) files, while some
 are not reviewed; else the empty string."
   (if (and counts (< (car counts) (cdr counts)))
-      (format ", %d of its %d files unreviewed" (- (cdr counts) (car counts)) (cdr counts))
+      (format ", %d of its %s unreviewed" (- (cdr counts) (car counts)) (romacs-counted (cdr counts) "file"))
     ""))
 
 (defun vc-review--land (row &optional counts base)
@@ -469,11 +470,11 @@ BASE."
          (behind (or (plist-get row :behind) 0))
          (head (plist-get row :head))
          (root vc-review--root))
-    (cond ((> behind 0) (user-error "%s lacks %d commits of %s: rebase it onto %s first" target behind trunk trunk))
+    (cond ((> behind 0) (user-error "%s lacks %s of %s: rebase it onto %s first" target (romacs-counted behind "commit") trunk trunk))
           ((zerop ahead) (user-error "%s has no commit %s lacks" target trunk)))
     (vc-ops-run root (format "Landing %s" target) (format "landed %s into %s" target trunk)
                 (lambda (finish)
-                  (vc-ops-ask finish (format "Land %d commits of %s into %s%s? " ahead target trunk
+                  (vc-ops-ask finish (format "Land %s of %s into %s%s? " (romacs-counted ahead "commit") target trunk
                                              (vc-review--unreviewed-note counts))
                               (lambda () (vc-ops-step finish root 'ops-land head trunk finish :base base)))))))
 
