@@ -724,6 +724,17 @@ nil for a face not defined."
              (or (and glow (romacs-chrome--chromatic glow)) (and link (romacs-chrome--chromatic link))))
         glow link)))
 
+(defun romacs-ui-faces--current-line ()
+  "The current line's band as lists take it: `hl-line''s background, or
+the neutral glass where no theme sets that face and it still shows
+`highlight', a bright mark.  Nil until `hl-line' is loaded."
+  (when (facep 'hl-line)
+    (romacs-ui-faces--hex (if (and (eq (face-attribute 'hl-line :inherit) 'highlight)
+                                   (eq (face-attribute 'hl-line :background) 'unspecified))
+                              'romacs-layer-glass
+                            'hl-line)
+                          t)))
+
 (defun romacs-ui-faces-colours ()
   "The theme's colours `romacs-ui-faces-derive' takes, read from its faces."
   (let ((bg (romacs-ui-faces--hex 'default t)) (fg (romacs-ui-faces--hex 'default)))
@@ -733,7 +744,7 @@ nil for a face not defined."
           :note (and bg fg (romacs-ui-hue-colour 295 bg fg))
           :success (romacs-ui-faces--hex 'success) :warning (romacs-ui-faces--hex 'warning)
           :error (romacs-ui-faces--hex 'error) :muted (romacs-ui-faces--hex 'shadow)
-          :hl-line (romacs-ui-faces--hex 'hl-line t))))
+          :hl-line (romacs-ui-faces--current-line))))
 
 (defun romacs-ui-faces-refresh (&rest _)
   "Give the kit's faces the theme's colours (`romacs-ui-faces-derive').
