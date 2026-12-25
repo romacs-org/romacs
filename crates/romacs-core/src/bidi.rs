@@ -40,7 +40,8 @@ pub type Looking<'a> = dyn FnMut(Re, usize) -> Option<usize> + 'a;
 
 const MAX_PARAGRAPH_SEARCH: usize = 7500;
 const MAX_STRONG_CHAR_SEARCH: usize = 100_000;
-/// Characters read ahead to save a search back, which may have ended at once.
+/// Characters a pass reads past the first of its lines, to save a search
+/// back which may have ended at once.
 const MAX_LOOK_AHEAD: usize = 10_000;
 
 /// Read-only text view for `paragraph_direction`: implemented for `&str` and
@@ -108,6 +109,8 @@ struct Opened {
     /// Lines that share a first strong character, and whether it is, or its
     /// lack leaves them, left to right.
     ahead: Option<(RangeInclusive<usize>, bool)>,
+    /// Characters read ahead, of [`MAX_LOOK_AHEAD`].
+    spent: usize,
 }
 
 impl Opened {
@@ -119,12 +122,32 @@ impl Opened {
         ltr
     }
 
-    /// None where [`look_ahead`] gives up.
+    /// None where [`Self::look_ahead`] gives up.
     fn ltr_from<T: BidiText + ?Sized>(&mut self, text: &T, line: usize, looks: &mut Looking) -> Option<bool> {
         if let Some((lines, ltr)) = &self.ahead && lines.contains(&line) { return Some(*ltr); }
-        let (ltr, end) = look_ahead(text, line, looks)?;
+        let (ltr, end) = self.look_ahead(text, line, looks)?;
         self.ahead = Some((line..=text.line_start(end), ltr));
         Some(ltr)
+    }
+
+    /// Whether the paragraph from LINE on opens left to right, or with no
+    /// strong character at all, and where that shows. None at an isolate,
+    /// whose end may be far away, and once [`MAX_LOOK_AHEAD`] is spent.
+    fn look_ahead<T: BidiText + ?Sized>(&mut self, text: &T, line: usize, looks: &mut Looking) -> Option<(bool, usize)> {
+        let mut at = line;
+        while self.spent < MAX_LOOK_AHEAD {
+            if let Some((lines, ltr)) = &self.ahead && *lines.start() == at { return Some((*ltr, *lines.end())); }
+            let (class, next) = fetch(text, at);
+            match class {
+                BidiClass::L => return Some((true, at)),
+                BidiClass::R | BidiClass::AL => return Some((false, at)),
+                BidiClass::LRI | BidiClass::RLI | BidiClass::FSI => return None,
+                BidiClass::B if next >= text.len() || at_paragraph_end(next, looks) => return Some((true, at)),
+                _ => at = next,
+            }
+            self.spent += 1;
+        }
+        None
     }
 }
 
@@ -238,24 +261,6 @@ fn first_strong<T: BidiText + ?Sized>(text: &T, pos: usize, looks: &mut Looking)
     class
 }
 
-/// Whether the paragraph from LINE on opens left to right, or with no strong
-/// character at all, and where that shows. None at an isolate, whose end may
-/// be far away, and after [`MAX_LOOK_AHEAD`] characters.
-fn look_ahead<T: BidiText + ?Sized>(text: &T, line: usize, looks: &mut Looking) -> Option<(bool, usize)> {
-    let mut at = line;
-    for _ in 0..MAX_LOOK_AHEAD {
-        let (class, next) = fetch(text, at);
-        match class {
-            BidiClass::L => return Some((true, at)),
-            BidiClass::R | BidiClass::AL => return Some((false, at)),
-            BidiClass::LRI | BidiClass::RLI | BidiClass::FSI => return None,
-            BidiClass::B if next >= text.len() || at_paragraph_end(next, looks) => return Some((true, at)),
-            _ => at = next,
-        }
-    }
-    None
-}
-
 /// `bidi_at_paragraph_end`'s answer >= -1: a separator or a new paragraph
 /// starts at POS.
 fn at_paragraph_end(pos: usize, looks: &mut Looking) -> bool {
@@ -339,16 +344,23 @@ mod tests {
         fn opens_ltr(&self, _: Range<usize>) -> bool { true }
     }
 
+    /// The characters a pass reads for LINES of TEXT, each as a search has it.
+    fn reads(text: &str, lines: impl IntoIterator<Item = usize>) -> usize {
+        let known = Known { text, read: 0.into() };
+        let (mut by_line, mut search) = (Paragraphs::by_line(), Paragraphs::default());
+        for at in lines {
+            assert_eq!(by_line.at(&known, at, &mut looks(text)), search.at(text, at, &mut looks(text)), "at {at}");
+        }
+        known.read.get()
+    }
+
     #[test]
     fn lines_without_letters_look_ahead_once_for_the_pass() {
         for end in ["", "abc", "\n\nשלום"] {
             let text = format!("{}{end}", "123\n".repeat(500));
-            let known = Known { text: &text, read: 0.into() };
-            let mut paragraphs = Paragraphs::by_line();
-            for at in (0..500).map(|line| 4 * line) {
-                assert_eq!(paragraphs.at(&known, at, &mut looks(&text)), direction(&text, at), "{end:?} at {at}");
-            }
-            assert!(known.read.get() < 2 * text.len(), "{} characters read", known.read.get());
+            let lines = (0..500).map(|line| 4 * line);
+            let (down, up) = (reads(&text, lines.clone()), reads(&text, lines.rev()));
+            assert!(down.max(up) < 2 * text.len(), "{down} characters read down, {up} up");
         }
     }
 
@@ -357,11 +369,19 @@ mod tests {
     fn a_look_ahead_gives_up_on_what_may_be_far_away() {
         for line in ["\u{2066}", "1"] {
             let text = format!("α\n{line}{}א", "x1".repeat(100_000).replace('x', if line == "1" { "1" } else { "x" }));
-            let known = Known { text: &text, read: 0.into() };
-            let mut paragraphs = Paragraphs::by_line();
-            for at in [3, 3, 0] { assert_eq!(paragraphs.at(&known, at, &mut looks(&text)), Direction::LeftToRight); }
-            assert!(known.read.get() < 2 * MAX_LOOK_AHEAD, "{} characters read", known.read.get());
+            let read = reads(&text, [3, 3, 0]);
+            assert!(read < 2 * MAX_LOOK_AHEAD, "{read} characters read");
         }
+    }
+
+    #[test]
+    fn a_pass_that_gave_up_or_spent_its_look_ahead_searches() {
+        let paragraph = format!("α\n{}\n\n", "1".repeat(3000));
+        let read = reads(&paragraph.repeat(20), (0..20).map(|n| 3 + n * paragraph.len()));
+        assert!(read < 2 * MAX_LOOK_AHEAD, "{read} characters read for twenty paragraphs");
+        let isolate = "\u{2066}x\u{2069}1\n\n";
+        let read = reads(&format!("{isolate}{paragraph}"), [0, isolate.len() + 3]);
+        assert!(read < 100, "{read} characters read");
     }
 
     #[test]
