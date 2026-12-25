@@ -3117,6 +3117,11 @@ search again, as for changed mail, keeps the row at point."
       (should (< (string-search "Content-Security-Policy" hardened) (string-search "<!--" hardened)))
       (should (string-match-p "<meta name=\"referrer\" content=\"no-referrer\">" hardened))
       (should (string-match-p "alert(1)" with-js))
+      ;; Tags within tags take a pass a level, and mail can nest thousands.
+      (let ((nested (romacs-mail-html-harden (mapconcat #'identity (append (make-list 5000 "<me") (make-list 5000 "ta >")) "")
+                                             (romacs-mail-html-policy))))
+        (should (string-match-p "&lt;meta >" nested))
+        (should (= 4 (length (split-string nested "<meta")))))
       (should (string-prefix-p "<!doctype html><html><head>" frag))
       (should (string-match-p "<body><p>Hello</p></body></html>\\'" frag)))
     ;; Plain-text preview via shr must inhibit remote image fetching.
