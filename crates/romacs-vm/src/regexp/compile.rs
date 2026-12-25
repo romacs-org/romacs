@@ -18,25 +18,26 @@ pub(super) struct Prepared {
 }
 
 impl Vm {
-    /// A cached pattern independent of syntax and category tables needs
-    /// no syntax prepared for either a string or a buffer.
+    /// What a search of SUBJECT for PATTERN starts with. A pattern that reads
+    /// no syntax or category table needs none prepared.
+    #[inline]
     pub(super) fn prepare_search(&mut self, pattern: Value, subject: Subject, posix: bool, multibyte: bool) -> SearchResult<Prepared> {
-        let (folded, preserve) = (self.regexp_case_fold()?, self.regexp_preserve());
-        let key = if folded { Translation::Standard } else { Translation::None };
-        let literal = matches!(subject, Subject::Literal(_));
-        if !literal && let Some(id) = self.regexp_plain_hit(pattern, posix, key, Some(multibyte)) {
-            return Ok(Prepared { id, source: None, preserve });
+        let [folded, preserve] = self.regexp_obeys()?;
+        if let Subject::Literal(_) = subject {
+            return Ok(Prepared { id: self.regexp_compiled_literal(pattern, multibyte, posix, folded)?, source: None, preserve });
         }
-        let source = match subject {
-            Subject::String(string) => self.regexp_syntax(Some(string))?,
-            Subject::Buffer(index) | Subject::Literal(index) => self.regexp_syntax_of(index, None)?,
+        let (id, reads_lookup) = match self.regexp_hit(pattern, posix, translation_key(folded), Some(multibyte)) {
+            Some(hit) => hit,
+            None => self.regexp_missed(pattern, multibyte, posix, folded)?,
         };
-        let id = if literal {
-            self.regexp_compiled_literal(pattern, multibyte, posix, folded)?
-        } else {
-            self.regexp_compiled_string(pattern, multibyte, posix, folded)?
-        };
-        Ok(Prepared { id, source: Some(source), preserve })
+        let source = if reads_lookup { Some(self.subject_syntax(subject)?) } else { None };
+        Ok(Prepared { id, source, preserve })
+    }
+    fn subject_syntax(&mut self, subject: Subject) -> SearchResult<syntax::SyntaxSource> {
+        match subject {
+            Subject::String(string) => self.regexp_syntax(Some(string)),
+            Subject::Buffer(index) | Subject::Literal(index) => self.regexp_syntax_of(index, None),
+        }
     }
     /// PATTERN compiled, for the longest match when POSIX, with the
     /// TRANSLATION KEY names (built as TRANSLATION), its spaces read as
@@ -58,18 +59,17 @@ impl Vm {
         -> SearchResult<PatternId> {
         let cache = &mut self.mutator_rest.regexp_cache;
         if let Some(slot) = cache.find(pattern, posix, key)
-            && let Some(id) = cache.touch(slot, None) {
+            && let Some((id, _)) = cache.touch(slot, None) {
             return Ok(id);
         }
-        let run = |vm: &mut Self| {
-            let armed = vm.arm_regexp_quit();
-            let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
-            // One that ended leaves a press to the next poll.
-            if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); vm.regexp_quit(due)?; }
-            compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })
-        };
-        let compiled = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) }?;
-        let entry = CachedPattern { source: pattern.emacs_bytes().into(), spaced: pattern.emacs_bytes().contains(&b' '),
+        let armed = self.arm_regexp_quit();
+        let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
+        // One that ended leaves a press to the next poll.
+        if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); self.regexp_quit(due)?; }
+        let compiled = compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })?;
+        // Not the spaces of `[ \t]*`, which no value of the variable replaces.
+        let spaced = pattern.emacs_bytes().contains(&b' ') && expand_spaces(pattern.emacs_bytes(), b" ") != Ok(None);
+        let entry = CachedPattern { source: pattern.emacs_bytes().into(), spaced,
             multibyte: pattern.is_multibyte(), posix, translation: key,
             compiled: Box::new(compiled), used: 0, serial: 0 };
         Ok(self.mutator_rest.regexp_cache.insert(entry))
@@ -96,9 +96,7 @@ impl Vm {
     /// Whether `search-spaces-regexp` is known to replace no space in the
     /// current buffer.
     fn spaces_stay(&self) -> bool {
-        self.mutator_rest.regexp_cache.slots.as_ref()
-            .and_then(|slots| self.read_places(&slots.spaces))
-            .is_some_and(|[value]| self.str_view(value).is_none())
+        self.kept_values(|slots| &slots.spaces).is_some_and(|[value]| self.str_view(value).is_none())
     }
 
     /// The slot of the string PATTERN's compilation: first the one the same
@@ -119,12 +117,11 @@ impl Vm {
         Some(slot)
     }
 
+    /// PATTERN's compilation if the cache has it (`PatternCache::touch`).
     #[inline]
-    pub(super) fn regexp_plain_hit(&mut self, pattern: Value, posix: bool, key: Translation, target: Option<bool>) -> Option<PatternId> {
+    pub(super) fn regexp_hit(&mut self, pattern: Value, posix: bool, key: Translation, target: Option<bool>) -> Option<(PatternId, bool)> {
         let slot = self.regexp_slot(pattern, posix, key)?;
-        let cache = &mut self.mutator_rest.regexp_cache;
-        if cache.entries[slot].as_ref().is_none_or(|entry| entry.compiled.reads_lookup()) { return None; }
-        cache.touch(slot, target)
+        self.mutator_rest.regexp_cache.touch(slot, target)
     }
 
     /// PATTERN for a search of MULTIBYTE text, for the longest match when
@@ -139,7 +136,7 @@ impl Vm {
     ) -> SearchResult<PatternId> {
         // The translation is built only for a pattern the cache lacks: the
         // standard one is a 256-entry table.
-        let key = if folded { Translation::Standard } else { Translation::None };
+        let key = translation_key(folded);
         let id = self.regexp_pattern(pattern, posix, key, || folded.then(regex::CaseTranslation::standard))?;
         self.mutator_rest.regexp_cache.aim(id, multibyte)?;
         Ok(id)
@@ -153,12 +150,15 @@ impl Vm {
         posix: bool,
         folded: bool,
     ) -> SearchResult<PatternId> {
-        let key = if folded { Translation::Standard } else { Translation::None };
-        if let Some(id) = self.regexp_slot(pattern, posix, key).and_then(|slot| self.mutator_rest.regexp_cache.touch(slot, Some(multibyte))) {
-            return Ok(id);
-        }
+        if let Some((id, _)) = self.regexp_hit(pattern, posix, translation_key(folded), Some(multibyte)) { return Ok(id); }
+        self.regexp_missed(pattern, multibyte, posix, folded).map(|(id, _)| id)
+    }
+    /// PATTERN, which `regexp_hit` lacks, compiled.
+    #[cold]
+    fn regexp_missed(&mut self, pattern: Value, multibyte: bool, posix: bool, folded: bool) -> SearchResult<(PatternId, bool)> {
         let pattern = self.regexp_input(pattern)?;
-        self.regexp_compiled(&pattern, multibyte, posix, folded)
+        let id = self.regexp_compiled(&pattern, multibyte, posix, folded)?;
+        Ok((id, self.mutator_rest.regexp_cache.pattern(id)?.reads_lookup()))
     }
 
     /// The compiled pattern that matches exactly STRING: `search_command`
@@ -177,13 +177,19 @@ impl Vm {
             quoted.push(byte);
         }
         let pattern_multibyte = view.is_multibyte();
-        let key = if folded { Translation::Standard } else { Translation::None };
+        let key = translation_key(folded);
         let quoted_input = EmacsStr::new(&quoted, pattern_multibyte);
         let compiled = self.regexp_pattern_text(quoted_input, posix, key, || folded.then(regex::CaseTranslation::standard))
             .and_then(|id| self.mutator_rest.regexp_cache.aim(id, multibyte).map(|()| id));
         self.mutator_rest.regexp_cache.quoted = quoted;
         compiled
     }
+}
+
+/// What a search folds case with.
+#[inline]
+fn translation_key(folded: bool) -> Translation {
+    if folded { Translation::Standard } else { Translation::None }
 }
 
 /// The longest text an expansion makes: GNU's compiler signals

@@ -700,6 +700,7 @@
           (cl-letf (((symbol-function 'romacs-agent--session-host-tracking) (lambda (_) 'unit))
                     ((symbol-function 'romacs-agent--host-command) #'ignore)
                     ((symbol-function 'romacs-agent--launch-unit) #'always)
+                    ((symbol-function 'romacs-agent--project-environment) #'identity)
                     ((symbol-function 'make-process) (lambda (&rest args) (push (plist-get args :sentinel) calls)))
                     ((symbol-function 'process-status) (lambda (_) 'exit))
                     ((symbol-function 'process-exit-status) (lambda (_) 0)))
