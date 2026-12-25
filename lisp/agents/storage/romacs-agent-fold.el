@@ -370,14 +370,17 @@ read only when its inode, size or time is not as when last read."
 of, go now, as (ID . PLACE): one query for those in SQLite, a journal's
 size for the others.  None while the store is not read."
   (ignore-error romacs-agent-store-unread
-    (let* ((imported (and looks (romacs-agent-store--ids-in 'imported))) (ends nil) (in-sqlite nil))
+    (let* ((imported (and looks (romacs-agent-store--ids-in 'imported))) (ends nil)
+           (in-sqlite (make-hash-table :test #'equal)))
       (pcase-dolist (`(,id . ,look) looks)
         (let ((journal (expand-file-name "journal.jsonl" (romacs-agent--quiet-look-dir look))))
-          (if (and imported (gethash id imported)) (push (cons id journal) in-sqlite)
+          (if (and imported (gethash id imported)) (puthash id journal in-sqlite)
             (push (cons id (or (file-attribute-size (file-attributes journal)) 0)) ends))))
       ;; Past SQLite's records, an old chat resumed writes its journal.
-      (pcase-dolist (`(,id . ,end) (and in-sqlite (romacs-agent-events-ends (mapcar #'car in-sqlite))) ends)
-        (push (cons id (max end (1+ (or (romacs-agent-store--last-seq (cdr (assoc id in-sqlite))) 0)))) ends)))))
+      (pcase-dolist (`(,id . ,end) (and (< 0 (hash-table-count in-sqlite))
+                                      (romacs-agent-events-ends (hash-table-keys in-sqlite)))
+                    ends)
+        (push (cons id (max end (1+ (or (romacs-agent-store--last-seq (gethash id in-sqlite)) 0)))) ends)))))
 
 (defun romacs-agent--quiet-due ()
   "The ids of the quiet sessions to load: whose supervisor wrote more, or

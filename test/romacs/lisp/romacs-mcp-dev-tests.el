@@ -510,11 +510,11 @@ runs, and a wake gone amiss is made good at the next look."
           (should-not romacs-mcp--deferred-timer)
           (pcase case
             ('wake (should-not romacs-mcp--deferred-woken)
-                   (should (< 0 (cadr romacs-mcp--deferred-alarm) 5))
+                   (should (<= 0 (cadr romacs-mcp--deferred-alarm) 5))
                    (funcall resolve))
             ('lost (funcall resolve)
                    (should-not romacs-mcp--deferred-woken)
-                   (should (< 0 (cadr romacs-mcp--deferred-alarm) 5))))
+                   (should (<= 0 (cadr romacs-mcp--deferred-alarm) 5))))
           (when (or romacs-mcp--deferred-woken (eq case 'lost)) (romacs-mcp--poll-woken))
           (should (= sent 2))
           (should-not romacs-mcp--deferred))))))

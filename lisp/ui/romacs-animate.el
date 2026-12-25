@@ -352,8 +352,6 @@ date, and run the Lisp clock if a Lisp-drawn animation moves.  On
 may be a hidden one's."
   (setq romacs-animate--awake (copy-sequence romacs-animate--animations))
   (romacs-animate--wake))
-;; The buffer's animations outlast a change of its mode.
-(put 'romacs-animate--shown 'permanent-local-hook t)
 
 (defun romacs-animate--watch (on)
   "Wake on commands, window sizes and focus when ON, an animation being
@@ -370,6 +368,14 @@ a layer."
 
 (add-hook 'romacs-layer-show-functions #'romacs-animate--shown)
 
+(defun romacs-animate--of (buffer)
+  "The animations of BUFFER."
+  (seq-filter (lambda (animation) (eq (romacs-animate--slot animation :buffer) buffer)) romacs-animate--animations))
+
+(defun romacs-animate--killed ()
+  "Stop the animations of the current buffer, which is being killed."
+  (dolist (animation (romacs-animate--of (current-buffer))) (romacs-animate-stop (car animation))))
+
 (defun romacs-animate-start (id buffer fps frame-fn &optional element-fn)
   "Animate BUFFER as ID at up to FPS frames a second with FRAME-FN.
 FRAME-FN is called with BUFFER current and the seconds of motion since
@@ -384,16 +390,17 @@ shown; ID stops when BUFFER is killed."
                          :buffer buffer :fps fps :fn frame-fn :element element-fn)))
     (push animation romacs-animate--animations)
     (push animation romacs-animate--awake)
+    ;; Shared by the buffer's animations: gone with the last of them.
     (with-current-buffer buffer
-      ;; Only this registration: a later one of ID may animate elsewhere.
-      (let ((hook (lambda () (when (eq (romacs-animate--get id) animation) (romacs-animate-stop id)))))
-        (romacs-animate--set animation :kill hook)
-        (add-hook 'kill-buffer-hook hook nil t))
-      ;; Shared by the buffer's animations: gone with the last of them.
+      (add-hook 'kill-buffer-hook #'romacs-animate--killed nil t)
       (add-hook 'window-buffer-change-functions #'romacs-animate--shown nil t)))
   (romacs-animate--watch t)
   (run-at-time 0 nil #'romacs-animate--wake)
   id)
+
+;; A buffer's animations outlast a change of its mode.
+(put 'romacs-animate--shown 'permanent-local-hook t)
+(put 'romacs-animate--killed 'permanent-local-hook t)
 
 (defun romacs-animate-stop (id)
   "Stop and forget animation ID."
@@ -404,9 +411,9 @@ shown; ID stops when BUFFER is killed."
             romacs-animate--awake (delq animation romacs-animate--awake))
       (let ((buffer (romacs-animate--slot animation :buffer)))
         (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (remove-hook 'kill-buffer-hook (romacs-animate--slot animation :kill) t)
-            (unless (memq buffer (mapcar (lambda (other) (romacs-animate--slot other :buffer)) romacs-animate--animations))
+          (unless (romacs-animate--of buffer)
+            (with-current-buffer buffer
+              (remove-hook 'kill-buffer-hook #'romacs-animate--killed t)
               (remove-hook 'window-buffer-change-functions #'romacs-animate--shown t)))))))
   (romacs-animate--wake))
 
