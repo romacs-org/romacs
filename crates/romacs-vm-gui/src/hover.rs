@@ -1,0 +1,75 @@
+//! When Lisp looks at what the pointer is over (`romacs--pointer-look`,
+//! lisp/ui/romacs-hover.el), for the help its text carries. The display
+//! keeps only the pointer's latest place (`PaintSender::pointer_over`), so
+//! any number of motions, also while Lisp was busy, ask for one look, and a
+//! place already looked at asks for none.
+use romacs_core::{Step, TurnId};
+use romacs_display_runtime::input_bridge::FramePlace;
+use romacs_vm::Vm;
+use romacs_vm_gui::turn_waits::TurnWaits;
+use std::time::{Duration, Instant};
+
+/// The least time between two looks.
+const BETWEEN: Duration = Duration::from_millis(50);
+
+#[derive(Default)]
+pub struct Hover {
+    /// The place last looked at: None is over no frame.
+    seen: Option<FramePlace>,
+    last: Option<Instant>,
+    /// The last look's turn, which a function it called may have parked.
+    turn: Option<TurnId>,
+}
+
+impl Hover {
+    /// How long from NOW until PLACE is looked at: None when it was. A
+    /// place reached sooner than `BETWEEN` after the last look waits its
+    /// turn, so the one the pointer stops at is looked at too.
+    fn due(&self, place: Option<FramePlace>, now: Instant) -> Option<Duration> {
+        if place == self.seen { return None; }
+        Some(self.last.map_or(Duration::ZERO, |last| BETWEEN.saturating_sub(now.saturating_duration_since(last))))
+    }
+
+    /// Look at PLACE if it is due at NOW: whether the look showed, changed
+    /// or hid a help, and how long to wait for the next. No look starts
+    /// while the last is parked in WAITS; its end wakes the loop.
+    pub fn turn(&mut self, vm: &mut Vm, waits: &mut TurnWaits, place: Option<FramePlace>, now: Instant) -> Result<(bool, Option<Duration>), String> {
+        if self.turn.is_some_and(|id| waits.holds(id)) { return Ok((false, None)); }
+        match self.due(place, now) {
+            None => return Ok((false, None)),
+            Some(wait) if !wait.is_zero() => return Ok((false, Some(wait))),
+            Some(_) => {}
+        }
+        let id = waits.next_id();
+        (self.seen, self.last, self.turn) = (place, Some(now), Some(id));
+        romacs_display_protocol::call_count::count("hover.look");
+        let step = vm.run_pointer_turn(id)?;
+        let changed = step.is_some();
+        if let Some(Step::Waiting(wait)) = step { waits.park_lisp(id, wait); }
+        Ok((changed, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A burst of motion is one look at once and one at its end, and a
+    /// resting pointer none.
+    #[test]
+    fn a_burst_of_motion_ends_in_a_look_at_its_last_place() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let place = |x| Some((1, (x, 0)));
+        let mut hover = Hover::default();
+        assert_eq!(hover.due(None, start), None, "over nothing from the start");
+        assert_eq!(hover.due(place(1), start), Some(Duration::ZERO));
+        (hover.seen, hover.last) = (place(1), Some(start));
+        assert_eq!(hover.due(place(2), at(10)), Some(Duration::from_millis(40)));
+        assert_eq!(hover.due(place(3), at(20)), Some(Duration::from_millis(30)));
+        assert_eq!(hover.due(place(3), at(50)), Some(Duration::ZERO), "the place it stopped at");
+        (hover.seen, hover.last) = (place(3), Some(at(50)));
+        assert_eq!(hover.due(place(3), at(5000)), None, "a resting pointer");
+        assert_eq!(hover.due(None, at(5000)), Some(Duration::ZERO), "leaving the frame");
+    }
+}

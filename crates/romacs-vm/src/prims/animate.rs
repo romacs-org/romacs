@@ -37,6 +37,11 @@ fn startup_progress(cx, stage: Value; optional label: Value, state: Value) -> Ne
 // `mouse_position_hook' finds it; nil with no pointer over the frame, or no display.
 defsubr! { name = "romacs--pointer", gnu = "romacs:display", effect = Reads,
 fn pointer(cx) -> Value { cx.pointer() }}
+// The frame under the pointer and where on it, in pixels: (FRAME X . Y), a
+// floating panel's when the pointer is on one that takes it; nil with no
+// pointer over a window, or no display.
+defsubr! { name = "romacs--pointer-over", gnu = "romacs:display", effect = Reads,
+fn pointer_over(cx) -> Value { cx.pointer_over() }}
 // The latest native outputs as (NAME GEOMETRY ROOT-IDS) records. A
 // query requests a fresh observation without waiting for the compositor.
 defsubr! { name = "romacs--native-monitors", gnu = "romacs:display", effect = Reads,

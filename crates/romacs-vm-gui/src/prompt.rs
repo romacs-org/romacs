@@ -584,6 +584,8 @@ impl HostInput for GuiHost {
         pointer_at(&self.shared.borrow(), self.sender.pointer())
     }
 
+    fn pointer_over(&mut self) -> Option<(u64, (i32, i32))> { self.sender.pointer_over() }
+
     fn top_level_frames(&mut self) -> bool {
         true
     }

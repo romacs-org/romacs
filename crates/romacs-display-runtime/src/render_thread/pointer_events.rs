@@ -447,10 +447,17 @@ impl RenderApp {
         window_state.render.set_mouse_pos((lx, ly));
         window_state.set_mouse_hidden_for_typing(false);
         let frame_id = window_state.render.emacs_frame_id;
-        if let Some(frame) = pointer_frame {
-            self.comms.tell(crate::thread_comm::Fact::PointerOver { frame, at: Some((px::position(lx), px::position(ly))) });
-        }
         let Some(at) = self.pointer_at(window_id, self.motion_wants_hit()) else { return };
+        if let Some(frame) = pointer_frame {
+            let pixels = |x, y| (px::position(x), px::position(y));
+            let under = match at.owner {
+                PointerOwner::Child { frame_id, x, y } => Some((frame_id, pixels(x, y))),
+                PointerOwner::Root { x, y, .. } => Some((frame, pixels(x, y))),
+                PointerOwner::Expose { .. } => None,
+            };
+            let place = crate::input_bridge::PointerPlace { window: pixels(lx, ly), frame: under };
+            self.comms.tell(crate::thread_comm::Fact::PointerOver { frame, at: Some(place) });
+        }
         // A model orbit owns the motion of its capture: it is not
         // forwarded to Lisp, so no drag tracking can start (design §5.1).
         let model_owned = self.models.motion(frame_id, (f64::from(lx), f64::from(ly)));

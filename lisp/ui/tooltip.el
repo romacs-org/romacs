@@ -57,11 +57,9 @@ echo area, instead of making a pop-up window."
   :group 'tooltip
   (if (and tooltip-mode (fboundp 'x-show-tip))
       (progn
-	(add-hook 'pre-command-hook #'tooltip-hide)
 	(add-hook 'tooltip-functions #'tooltip-help-tips)
         (add-hook 'x-pre-popup-menu-hook #'tooltip-hide))
     (unless (and (boundp 'gud-tooltip-mode) gud-tooltip-mode)
-      (remove-hook 'pre-command-hook #'tooltip-hide)
       (remove-hook 'x-pre-popup-menu-hook #'tooltip-hide))
     (remove-hook 'tooltip-functions #'tooltip-help-tips))
   (setq show-help-function
@@ -170,6 +168,8 @@ rest are not called.")
 (defvar tooltip-hide-time nil
   "Time when the last tooltip was hidden.")
 
+(defvar tooltip-help-message)
+
 (defvar gud-tooltip-mode) ;; Prevent warning.
 
 ;;; Event accessors
@@ -197,8 +197,14 @@ This might return nil if the event did not occur over a buffer."
     (cancel-timer tooltip-timeout-id)
     (setq tooltip-timeout-id nil)))
 
+(defun tooltip--command ()
+  "Hide the tip that waits or shows: a command runs."
+  (tooltip-hide))
+
 (defun tooltip-start-delayed-tip ()
-  "Add a one-shot timeout to call function `tooltip-timeout'."
+  "Add a one-shot timeout to call function `tooltip-timeout'.
+Until the tip is hidden, any command hides it."
+  (add-hook 'pre-command-hook #'tooltip--command)
   (setq tooltip-timeout-id
         (run-with-timer (tooltip-delay) nil 'tooltip-timeout nil)))
 
@@ -286,6 +292,9 @@ toolkit."
   "Hide a tooltip, if one is displayed.
 Value is non-nil if tooltip was open."
   (tooltip-cancel-delayed-tip)
+  (remove-hook 'pre-command-hook #'tooltip--command)
+  ;; Coming to the same help again shows it again.
+  (setq tooltip-help-message nil)
   (if (display-graphic-p)
       (when (x-hide-tip)
         (setq tooltip-hide-time (float-time)))
@@ -395,7 +404,6 @@ MSG is either a help string to display, or nil to cancel the display."
       (not (and (eq window-system 'ns)
                 (menu-or-popup-active-p)))
       (let ((previous-help tooltip-help-message))
-	(setq tooltip-help-message msg)
 	(cond ((null msg)
 	       ;; Cancel display.  This also cancels a delayed tip, if
 	       ;; there is one.
@@ -411,6 +419,7 @@ MSG is either a help string to display, or nil to cancel the display."
 	       ;; A different help.  Remove a previous tooltip, and
 	       ;; display a new one, with some delay.
 	       (tooltip-hide)
+	       (setq tooltip-help-message msg)
 	       (tooltip-start-delayed-tip))))))
 
 (defun tooltip-help-tips (_event)

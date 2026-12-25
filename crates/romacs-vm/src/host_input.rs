@@ -157,6 +157,10 @@ pub trait HostInput {
         None
     }
 
+    /// The frame under the pointer, a child frame's that takes the pointer
+    /// or a top-level one, and where in it, in pixels.
+    fn pointer_over(&mut self) -> Option<(u64, (i32, i32))> { None }
+
     /// Whether the host shows top-level frames beyond the first, each in
     /// a window of its own that it shows, hides and iconifies as the frame
     /// is: what lets `make-frame` make one, and a top-level frame hide. A

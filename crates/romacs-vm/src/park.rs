@@ -75,6 +75,15 @@ impl Vm {
         self.run_background_turn(id, "(and (fboundp 'romacs--browser-dispatch) (romacs--browser-dispatch))")
     }
 
+    /// Look at what the pointer is over, for its help
+    /// (lisp/ui/romacs-hover.el). None when the help is as it was.
+    ///
+    /// # Errors
+    /// As `run_turn`'s.
+    pub fn run_pointer_turn(&mut self, id: TurnId) -> Result<Option<Step>> {
+        self.run_background_turn(id, "(and (fboundp 'romacs--pointer-look) (romacs--pointer-look))")
+    }
+
     fn run_background_turn(&mut self, id: TurnId, source: &str) -> Result<Option<Step>> {
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();
