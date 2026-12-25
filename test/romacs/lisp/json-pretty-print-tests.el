@@ -23,6 +23,11 @@
   (let ((bytes (encode-coding-string "{\"😀αé\":\"😀αé\"}" 'utf-8)))
     (should (equal (json-pretty-print-tests--minimized bytes) bytes))))
 
+(ert-deftest json-pretty-print-keeps-an-object-whose-key-has-a-raw-byte ()
+  (should (equal (json-pretty-print-tests--minimized
+                  (concat "{\"a\":1,\"caf" (string #x3fffe9) "\":2,\"b\":3}"))
+                 "{\"a\":1,\"caf\\\\351\":2,\"b\":3}")))
+
 (ert-deftest json-pretty-print-sorts-by-string-keys ()
   (let ((json-encoding-object-sort-predicate
          (lambda (a b) (< (length a) (length b)))))

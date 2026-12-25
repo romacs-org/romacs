@@ -793,8 +793,8 @@ MAX-SECS.")
   "Read the JSON value at point so that it prints as it was written.
 Leave point right after it.
 Its objects keep their order and every key.  Their keys are strings if
-STRINGS is non-nil, as a sort predicate expects, and else keywords,
-which `json-read' reads much faster."
+STRINGS is non-nil, as a sort predicate or a key with a raw byte needs,
+and else keywords, which `json-read' reads much faster."
   (let ((json-object-type (if strings 'alist 'plist))
         (json-key-type (if strings 'string 'keyword))
         ;; A list of plists would print as an object.
@@ -820,7 +820,7 @@ With prefix argument MINIMIZE, minimize it instead."
     ;; Stop as soon as we get an error from reading.
     (with-temp-buffer
       (let ((tmp-buf (current-buffer))
-            (sorts json-encoding-object-sort-predicate))
+            (strings json-encoding-object-sort-predicate))
         ;; This apparently affords decent performance gains in `json--print'.
         (setq-local inhibit-modification-hooks t)
         (set-buffer orig-buf)
@@ -828,12 +828,16 @@ With prefix argument MINIMIZE, minimize it instead."
           (save-restriction
             (narrow-to-region begin end)
             (goto-char begin)
+            ;; A name with a raw byte is no keyword.
+            (unless strings
+              (setq strings (save-excursion
+                              (re-search-forward "[\x3fff80-\x3fffff]" nil t))))
             (while
                 (progn
                   (json-skip-whitespace)
                   (condition-case nil
                       (let ((beg (point))
-                            (json (json--read-to-print sorts))
+                            (json (json--read-to-print strings))
                             (standard-output tmp-buf))
                         (with-current-buffer tmp-buf
                           (erase-buffer) (json--print json))
