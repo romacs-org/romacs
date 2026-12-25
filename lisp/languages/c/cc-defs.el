@@ -56,7 +56,6 @@
 (cc-external-require 'regexp-opt)
 
 ;; Silence the compiler.
-(cc-bytecomp-defvar c-enable-xemacs-performance-kludge-p) ; In cc-vars.el
 (cc-bytecomp-defun region-active-p)	; XEmacs
 (cc-bytecomp-defvar mark-active)	; Emacs
 (cc-bytecomp-defvar deactivate-mark)	; Emacs
@@ -907,39 +906,8 @@ be after it."
   `(progn
      (while
 	 (progn
-	   (if (and ,(fboundp 'buffer-syntactic-context-depth)
-		    c-enable-xemacs-performance-kludge-p)
-	       ,(when (fboundp 'buffer-syntactic-context-depth)
-		  ;; XEmacs only.  This can improve the performance of
-		  ;; c-parse-state to between 3 and 60 times faster when
-		  ;; braces are hung.  It can also degrade performance by
-		  ;; about as much when braces are not hung.
-		  '(let (beginning-of-defun-function end-of-defun-function
-						     pos)
-		     (while (not pos)
-		       (save-restriction
-			 (widen)
-			 (setq pos (c-safe-scan-lists
-				    (point) -1 (buffer-syntactic-context-depth))))
-		       (cond
-			((bobp) (setq pos (point-min)))
-			((not pos)
-			 (let ((distance (skip-chars-backward "^{")))
-			   ;; unbalanced parenthesis, while invalid C code,
-			   ;; shouldn't cause an infloop!  See unbal.c
-			   (when (zerop distance)
-			     ;; Punt!
-			     (beginning-of-defun)
-			     (setq pos (point)))))
-			((= pos 0))
-			((not (eq (char-after pos) ?{))
-			 (goto-char pos)
-			 (setq pos nil))
-			))
-		     (goto-char pos)))
-	     ;; Emacs, which doesn't have buffer-syntactic-context-depth
-	     (let (beginning-of-defun-function end-of-defun-function)
-	       (beginning-of-defun)))
+	   (let (beginning-of-defun-function end-of-defun-function)
+	     (beginning-of-defun))
 	   (and (not (bobp))
 		;; if defun-prompt-regexp is non-nil, b-o-d won't leave us at
 		;; the open brace.

@@ -789,15 +789,13 @@ The function `json-pretty-print' uses `replace-region-contents'
 \(which see) passing the value of this variable as argument
 MAX-SECS.")
 
-(defun json--read-to-print (strings)
+(defun json--read-to-print ()
   "Read the JSON value at point so that it prints as it was written.
-Leave point right after it.
-Its objects keep their order and every key.  Their keys are strings if
-STRINGS is non-nil, as a sort predicate or a key with a raw byte needs,
-and else keywords, which `json-read' reads much faster."
-  (let ((json-object-type (if strings 'alist 'plist))
-        (json-key-type (if strings 'string 'keyword))
-        ;; A list of plists would print as an object.
+Leave point right after it."
+  (let ((json-object-type 'alist)   ; keeps the order and every key
+        ;; Interned, the keys of each document would stay for good.
+        (json-key-type 'string)
+        ;; A list of alists would print as an object.
         (json-array-type 'vector))
     (prog1 (json-read)
       ;; `json-read' goes past the blanks after a number or keyword, and
@@ -819,8 +817,7 @@ With prefix argument MINIMIZE, minimize it instead."
     ;; marks, etc. are kept.
     ;; Stop as soon as we get an error from reading.
     (with-temp-buffer
-      (let ((tmp-buf (current-buffer))
-            (strings json-encoding-object-sort-predicate))
+      (let ((tmp-buf (current-buffer)))
         ;; This apparently affords decent performance gains in `json--print'.
         (setq-local inhibit-modification-hooks t)
         (set-buffer orig-buf)
@@ -828,16 +825,12 @@ With prefix argument MINIMIZE, minimize it instead."
           (save-restriction
             (narrow-to-region begin end)
             (goto-char begin)
-            ;; A name with a raw byte is no keyword.
-            (unless strings
-              (setq strings (save-excursion
-                              (re-search-forward "[\x3fff80-\x3fffff]" nil t))))
             (while
                 (progn
                   (json-skip-whitespace)
                   (condition-case nil
                       (let ((beg (point))
-                            (json (json--read-to-print strings))
+                            (json (json--read-to-print))
                             (standard-output tmp-buf))
                         (with-current-buffer tmp-buf
                           (erase-buffer) (json--print json))
