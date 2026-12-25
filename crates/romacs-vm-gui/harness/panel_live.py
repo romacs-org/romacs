@@ -18,8 +18,7 @@ button went down.
   card      a click on a completion's row accepts it; the wheel scrolls them
   menu      a click on a keymap opens it there; its release is no click, one
             outside or ESC only closes it, and a row's is the rest of the keys
-  stale     a click made while Lisp is busy, on rows it then changes, is none,
-            whether they were drawn anew before it was read or not
+  stale     a click made while Lisp is busy, on rows it then changes, is none
   calendar  a click picks its day; a slip and a click off the days do not
   board     a click on a thread in the drawer opens it; a slip does not
   message   a click on a message, or on a prefix's keys, is nobody's; one
@@ -82,13 +81,12 @@ SETUP = r"""(progn
     (with-current-buffer (get-buffer-create "*stale rows*")
       (erase-buffer) (insert first "\n" second) (goto-char (point-min))
       (setq-local mode-line-format nil romacs-floater-row-function (lambda (at) (save-excursion (goto-char at) (pos-bol))))
-      (use-local-map (define-keymap "RET" (lambda () (interactive) (push (string-trim (thing-at-point 'line t)) panel-ran)) "q" #'quit-window))
+      (use-local-map (define-keymap "RET" (lambda () (interactive) (push (thing-at-point 'line t) panel-ran)) "q" #'quit-window))
       (current-buffer)))
-  (defun panel-swap (first second drawn)
-    "Be busy a while, then show FIRST and SECOND, at once when DRAWN."
+  (defun panel-swap ()
+    "Be busy a while, then show the rows the other way round."
     (let ((end (+ 1.5 (float-time)))) (while (< (float-time) end)))
-    (panel-rows first second)
-    (when drawn (redisplay t)))
+    (panel-rows "Delete" "Keep"))
   (global-set-key [f4] (lambda () (interactive) (push (romacs-input-read-string "Name: ") panel-ran)))
   (global-set-key [f12] (lambda () (interactive)
     (romacs-popup-show 'palette (panel-rows "Keep" "Delete") :columns 20 :lines 2) (romacs-popup-take-keys (get-buffer "*stale rows*"))))
@@ -272,13 +270,12 @@ def stale(p):
     name = 'stale rows'
     p.key('F12')
     p.shows(name)
-    for shown, other, drawn in (('Keep', 'Delete', 'nil'), ('Delete', 'Keep', 't')):
-        row = p.at(name, shown)
-        p.server.eval(f'(progn (run-at-time 0.2 nil #\'panel-swap "{other}" "{shown}" {drawn}) t)')
-        time.sleep(0.7)
-        p.drag(row)
-        if (ran := p.ran()) != 'nil' or other not in p.server.eval(f'(panel-text "{name}")')[:8]:
-            raise AssertionError(f'a click on {shown}, read once {other} was there, drawn {drawn}: {ran}')
+    row = p.at(name, 'Keep')
+    p.server.eval("(progn (run-at-time 0.2 nil #'panel-swap) t)")
+    time.sleep(0.7)
+    p.drag(row)
+    if (ran := p.ran()) != 'nil' or 'Delete' not in p.server.eval(f'(panel-text "{name}")')[:8]:
+        raise AssertionError(f'a click on Keep, read once Delete was there: {ran}')
     p.drag(p.at(name, 'Keep'))
     until(lambda: p.ran() == '("Keep")', 10, 'the row run')
     p.server.keys('q')

@@ -87,7 +87,7 @@ fn popup_menus_answer_as_menu_c_does() {
         report.push(probe(&mut vm, "(x-popup-menu nil menu-probe-map)", ""));
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\r\r"));
         report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\rp\rp\r"));
-        report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n\r"));
+        report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n"));
         // F10 on the frame: the menu bar's menus.
         let signal = command(&mut vm, CommandEvent::Named("f10".into()), "\x07");
         report.push(format!("{:?}", signal.map(|signal| signal.condition)));
