@@ -23,7 +23,7 @@ GNU's vc plus Romacs's review views.  GNU's files (`vc.el`, `vc-git.el`,
   `:worktree`, BASE nil the empty tree; every review surface is one, shown
   by `vc-change-show`.
 - Git runs async, never blocking an interactive path, through
-  `vc-git--async` (paths go through it), `vc-git--review-run` (gives a process),
+  `vc-git--async` (paths go through it), `vc-git--review-run` (gives text),
   `vc-git--ops-run` (no prompt, no editor; hooks inherit no literal pathspecs)
   or `vc-git--bisect-run`.  All unset an inherited GIT_DIR and its like.
   Async backend calls return a stopper (`vc-change-cancel`); views drop

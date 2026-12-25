@@ -64,7 +64,8 @@ nil; the first string wins.  Called once per worktree per refresh.")
 (defvar-local vc-review--work nil "What `review-work' gave last, or nil before its first answer.")
 (defvar-local vc-review--loading nil "Whether a refresh waits on its answer: the rows drawn are the last ones.")
 (defvar-local vc-review--action 0 "The latest action waiting on the backend: an older one's answer is dropped.")
-(defvar-local vc-review--jobs nil "The backend's processes working for the list, killed with it.")
+(defvar-local vc-review--jobs nil "What stops the backend calls of the refresh under way.")
+(defvar-local vc-review--showing nil "What stops the merge base looked up to show a row's change.")
 (defvar-local vc-review--generation 0 "Which refresh is current: older answers are dropped.")
 (defvar-local vc-review--show-settled nil "Whether the settled rows show, not only their group's count.")
 (defvar-local vc-review--probes nil
@@ -178,25 +179,22 @@ rows hold: worktrees, branches, and those with changes once known."
 
 ;;; Asking
 
-(defun vc-review--live-handle-p (handle)
-  "Whether HANDLE, a process or a list of them, has one running."
-  (seq-some (lambda (p) (and (processp p) (process-live-p p))) (ensure-list handle)))
+(defun vc-review--stop-refresh ()
+  "Stop the refresh under way and what it asks of the worktrees: their
+answers are dropped first, as a git killed answers from inside its stopper."
+  (cl-incf vc-review--generation)
+  (vc-review-probe-stop vc-review--queue)
+  (mapc #'vc-change-cancel (prog1 vc-review--jobs (setq vc-review--jobs nil))))
 
-(defun vc-review--track (handle)
-  "Keep HANDLE, what a backend call returned, to kill its processes with
-the list; return it.  A list is kept itself: the backend may add the
-processes a call starts later to it."
-  (setq vc-review--jobs (cons handle (seq-filter #'vc-review--live-handle-p vc-review--jobs)))
-  handle)
+(defun vc-review--stop-show ()
+  "Stop the change waiting to show, its answer dropped first."
+  (cl-incf vc-review--action)
+  (vc-change-cancel (prog1 vc-review--showing (setq vc-review--showing nil))))
 
 (defun vc-review--stop ()
-  "Stop the list's work: drop every answer to come, kill its processes and
-timers."
-  (cl-incf vc-review--generation)
-  (cl-incf vc-review--action)
-  (vc-review-probe-stop vc-review--queue)
-  (mapc #'vc-review-cancel vc-review--jobs)
-  (setq vc-review--jobs nil)
+  "Stop the list's work: its backend calls and its timers."
+  (vc-review--stop-refresh)
+  (vc-review--stop-show)
   (when (consp vc-review--timers)
     (dolist (timer (list (car vc-review--timers) (cdr vc-review--timers)))
       (when (timerp timer) (cancel-timer timer)))
@@ -241,32 +239,33 @@ on none: the banner or the reading line held it before the rows came."
 names it; GENERATION drops an answer a newer refresh made stale."
   (cond (vc-review-trunk (funcall then (setq vc-review--trunk vc-review-trunk)))
         (vc-review--found-trunk (funcall then (setq vc-review--trunk vc-review--found-trunk)))
-        (t (vc-review--track
+        (t (push
             (vc-call-backend vc-review--backend 'review-trunk vc-review--root
                             (vc-review--landing
                              (current-buffer) generation
                              (lambda (trunk)
                                (if (stringp trunk)
                                    (funcall then (setq vc-review--trunk trunk vc-review--found-trunk trunk))
-                                 (vc-review--landed (or trunk '(:error "No trunk found: set `vc-review-trunk'")))))))))))
+                                 (vc-review--landed (or trunk '(:error "No trunk found: set `vc-review-trunk'")))))))
+            vc-review--jobs))))
 
 (defun vc-review-refresh ()
   "Read the repository's work in flight anew and draw it, the worktrees'
 uncommitted state asked again as they show.  The rows drawn stay until
 the new ones come."
   (interactive nil vc-review-mode)
-  (let ((generation (cl-incf vc-review--generation))
+  (vc-review--stop-refresh)
+  (let ((generation vc-review--generation)
         (buffer (current-buffer)))
     (setq vc-review--loading t)
-    (vc-review-probe-stop vc-review--queue)
     (unless vc-review--probes (setq vc-review--probes (make-hash-table :test #'equal)))
     (vc-review--draw)
     (vc-review--with-trunk
      generation
      (lambda (trunk)
-       (vc-review--track
-        (vc-call-backend vc-review--backend 'review-work vc-review--root trunk
-                         (vc-review--landing buffer generation #'vc-review--landed)))))))
+       (push (vc-call-backend vc-review--backend 'review-work vc-review--root trunk
+                              (vc-review--landing buffer generation #'vc-review--landed))
+             vc-review--jobs)))))
 
 ;;; The worktrees shown: their uncommitted state
 
@@ -369,19 +368,21 @@ no longer shows it."
 (defun vc-review--show (row)
   "Show the change of ROW's branch, from where it left the trunk to its
 tip, as a review of ROW (`vc-review--opened')."
+  (vc-review--stop-show)
   (let* ((root (vc-review--row-root row))
          (target (plist-get row :target))
          (buffer (current-buffer))
          (trunk vc-review--trunk)
-         (action (cl-incf vc-review--action)))
-    (vc-review--track
-     (vc-call-backend vc-review--backend 'change-merge-base root trunk target
-                      (lambda (base error)
-                        ;; Dropped once the list is gone or a newer action asked.
-                        (when (and (buffer-live-p buffer) (eql action (buffer-local-value 'vc-review--action buffer)))
-                          (if error
-                              (message "No common ancestor of %s and %s: %s" trunk target error)
-                            (vc-review--opened (vc-change-show root base target) buffer row trunk))))))))
+         (action vc-review--action))
+    (setq vc-review--showing
+          (vc-call-backend
+           vc-review--backend 'change-merge-base root trunk target
+           (lambda (base error)
+             ;; Dropped once the list is gone or a newer action asked.
+             (when (and (buffer-live-p buffer) (eql action (buffer-local-value 'vc-review--action buffer)))
+               (if error
+                   (message "No common ancestor of %s and %s: %s" trunk target error)
+                 (vc-review--opened (vc-change-show root base target) buffer row trunk))))))))
 
 (defun vc-review--opened (view list row trunk)
   "VIEW, a change view, shows ROW's change against TRUNK, a row of the

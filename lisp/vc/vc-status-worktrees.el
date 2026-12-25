@@ -37,7 +37,7 @@ Worktrees owned by a live agent are always shown."
 
 (defvar-local vc-status-worktrees--gen 0 "Generation counter dropping stale worktree answers.")
 (defvar-local vc-status-worktrees--review nil "What stops the merge base looked up to open a review from here.")
-(defvar-local vc-status-worktrees--jobs nil "Running backend handles for worktree queries.")
+(defvar-local vc-status-worktrees--jobs nil "What stops the listing's backend calls.")
 (defvar-local vc-status-worktrees--loading nil
   "Non-nil while `review-work' is in flight, or its rows are yet to be asked.")
 (defvar-local vc-status-worktrees--queue nil "The queue asking the worktrees their state (vc-review-probe.el).")
@@ -133,7 +133,7 @@ answers at once, from inside its stopper."
   (cl-incf vc-status-worktrees--gen)
   (setq vc-status-worktrees--loading nil)
   (vc-review-probe-stop vc-status-worktrees--queue)
-  (mapc #'vc-review-cancel vc-status-worktrees--jobs)
+  (mapc #'vc-change-cancel vc-status-worktrees--jobs)
   (setq vc-status-worktrees--jobs nil)
   (when (timerp vc-status-worktrees--timer)
     (cancel-timer vc-status-worktrees--timer)
