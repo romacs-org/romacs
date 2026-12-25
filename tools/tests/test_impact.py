@@ -537,11 +537,55 @@ class Select(unittest.TestCase):
         # Nextest exits 94 on a filter naming any other, and a landing's names many files.
         built = {f'{package["name"]}::{target["name"]}' for package in impact.metadata_of(ROOT)['packages']
                  for target in package['targets'] if 'test' in target['kind']}
-        files = [f'{name}::{file}' for name in impact.test_modules.PACKAGES
-                 for file in impact.test_modules.test_files(ROOT / impact.test_modules.PACKAGES[name] / 'tests')]
+        files = [f'{name}::{file}' for name, home in impact.test_modules.folding(ROOT).items()
+                 for file in impact.test_modules.test_files(ROOT / home / 'tests')]
         named = {binary for file in (*files, *impact.STRUCTURAL)
                  for binary in re.findall(r'binary_id\(([^)]+)\)', impact.test_file(file, ROOT))}
         self.assertEqual(named - built, set())
+
+    def test_a_handwritten_list_holds_its_files_tests(self):
+        path = 'crates/romacs-layout/tests/blocks.rs'
+        metadata = impact.metadata_of(ROOT)
+        rule = '((binary_id(romacs-layout::all)) & test(/^blocks::/))'
+        self.assertIn(('romacs-layout', ['--tests'], rule), impact.runs(impact.select([path], ROOT, metadata), ROOT))
+        self.assertEqual(impact.quick_runs([path], ROOT, metadata)[0],
+                         [('romacs-layout', ['--test', 'all'], 'binary_id(=romacs-layout::all) & test(/^(blocks)::/)')])
+
+    def assert_runs_whole(self, path, root, metadata, package):
+        """Every mode runs the whole `all` target of PACKAGE for PATH."""
+        whole = f'binary_id({package}::all)'
+        for kwargs in ({}, {'direct': True}, {'landing': True}):
+            with self.subTest(path=path, **kwargs):
+                found = {name: rule for name, _, rule in impact.runs(impact.select([path], root, metadata, **kwargs), root)}
+                self.assertIn(whole, found.get(package, '').split(' | '))
+        with self.subTest(path=path, mode='quick'):
+            quick = {name: (flags, rule) for name, flags, rule in impact.quick_runs([path], root, metadata)[0]}
+            self.assertEqual(quick.get(package), (['--test', 'all'], f'binary_id(={package}::all)'))
+
+    def test_a_handwritten_list_and_its_helpers_run_the_whole_target(self):
+        metadata = impact.metadata_of(ROOT)
+        for path in ('all.rs', 'support/mod.rs', 'support/deep/helper.rs', 'support/scene.json', 'blocks/helper.rs'):
+            self.assert_runs_whole(f'crates/romacs-layout/tests/{path}', ROOT, metadata, 'romacs-layout')
+        # Another crate's helper, which the list declares for its modules.
+        self.assert_runs_whole('crates/romacs-vm/tests/support/own_test.rs', ROOT, metadata, 'romacs-layout')
+
+    def test_a_helper_the_list_and_a_file_both_include_runs_the_whole_target(self):
+        tests = self.root / 'crates/romacs-display-runtime/tests'
+        include = '#[path = "../../romacs-vm/tests/support/twin.rs"]\nmod twin;\n'
+        for name, text in (('all.rs', 'mod user;\n' + include), ('user.rs', include)):
+            (tests / name).parent.mkdir(exist_ok=True)
+            (tests / name).write_text(text)
+            self.addCleanup((tests / name).unlink)
+        metadata = json.loads(json.dumps(self.metadata))
+        package = next(p for p in metadata['packages'] if p['name'] == 'romacs-display-runtime')
+        package['targets'].append({'name': 'all', 'kind': ['test'], 'test': True})
+        self.assert_runs_whole('crates/romacs-vm/tests/support/twin.rs', self.root, metadata, 'romacs-display-runtime')
+        # A folded package's own helper still reaches another crate that includes it.
+        other = self.root / 'crates/romacs-vm-gui/tests/shared_user.rs'
+        other.write_text('#[path = "../../romacs-display-runtime/tests/support/shared.rs"]\nmod shared;\n')
+        self.addCleanup(other.unlink)
+        found = impact.select(['crates/romacs-display-runtime/tests/support/shared.rs'], self.root, metadata)
+        self.assertEqual(set(found['files']), {'romacs-display-runtime::all', 'romacs-vm-gui::shared_user'})
 
     def test_a_standalone_list_reaches_only_its_own_package(self):
         found = self.select('crates/romacs-vm/tests/all/standalone.txt')
