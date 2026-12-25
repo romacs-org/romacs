@@ -12,14 +12,12 @@
 
 (require 'cl-lib)
 (require 'subr-x)
-(require 'disp-table)
+(require 'romacs-layer)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-fit)
 
 (defconst romacs-agent-log--display-table
-  (let ((table (make-display-table)))
-    (set-display-table-slot table 'selective-display [?…])
-    table)
+  (romacs-layer-make-display-table 4 [?…])
   "How a chat shows characters: hidden text as one, in the face around it.")
 
 (defconst romacs-agent-log--thinking-preview-invis '(romacs-agent-log-thinking-all)

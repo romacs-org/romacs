@@ -152,8 +152,7 @@ a scrolled window measures its lines unwrapped."
 
 (defun romacs-input--measure-rows (columns limit window)
   "The rows the current buffer takes in WINDOW wrapped to COLUMNS, at most LIMIT,
-as the layout that draws it lays it out: overlays, images and all.  They
-are not whole where something in it is no whole rows high."
+as the layout that draws it lays it out: overlays, images and all."
   (let* ((window (romacs-input--unscrolled-window window))
          (frame (window-frame window))
          (line (romacs-input--row-height frame))
@@ -165,8 +164,8 @@ are not whole where something in it is no whole rows high."
                  ;; The layout reads on to the end of a line it can see.
                  (save-restriction
                    (narrow-to-region (point-min) end)
-                   (let ((height (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))))
-                     (if (zerop (% height line)) (/ height line) (/ height (float line)))))))
+                   (ceiling (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))
+                            (float line)))))
          ;; What fills the rows asked for, unless overlays shorten it.
          (enough (+ (point-min) (* 2 limit (1+ columns)))))
     (cond ((and (< enough (point-max)) (>= (funcall rows enough) limit)) limit)

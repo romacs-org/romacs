@@ -110,8 +110,8 @@ and META at the right."
                   (t (concat "  " (propertize state 'face 'romacs-ui-card-note))))
             (if meta (romacs-ui-card--meta meta) ""))))
 
-(cl-defun romacs-ui-card-look (look &key id outline quiet inset)
-  "The `romacs-block' of a card in LOOK: ID, OUTLINE, QUIET and INSET as
+(cl-defun romacs-ui-card-look (look &key id outline quiet inset (below romacs-ui-card--bleed))
+  "The `romacs-block' of a card in LOOK: ID, OUTLINE, QUIET, INSET and BELOW as
 `romacs-ui-card's.  A view gives it to a card's text to change its look."
   (let ((ink (romacs-ui-card--ink look)))
     `(romacs-block ,@(and id (list :id id))
@@ -119,9 +119,9 @@ and META at the right."
                    :face ,(romacs-ui-surface-face (cond (outline 'muted) (quiet nil) (t look)))
                    :edge t
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
-                   :radius 8 :bleed (0 . ,romacs-ui-card--bleed))))
+                   :radius 8 :bleed (0 . (,romacs-ui-card--bleed . ,below)))))
 
-(cl-defun romacs-ui-card (body &key head footer look id outline quiet inset airy)
+(cl-defun romacs-ui-card (body &key head footer look id outline quiet inset airy (below romacs-ui-card--bleed))
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
 `romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
@@ -130,7 +130,8 @@ nor rail: what goes out, beside what comes in.  QUIET keeps the plain
 surface beside LOOK's rail.  INSET stands the box and its lines that many
 columns in from both edges of the window.  ID names the box where its
 properties may be copied apart.  AIRY parts HEAD from the lines under it,
-and FOOTER, less, from those above it.  Ends in a newline; its caller
+and FOOTER, less, from those above it.  BELOW is the pixels of the card
+under its last row, more where that has buttons.  Ends in a newline; its caller
 leaves a blank line above and below."
   (when airy
     (setq head (and head (concat head (romacs-ui-card-air 50))) footer (and footer (concat (romacs-ui-card-air 95) footer))))
@@ -141,7 +142,7 @@ leaves a blank line above and below."
                                            (romacs-ui--muted footer 'romacs-ui-card-note)))
                        (and (or footer (not ended)) "\n"))))
     (apply #'romacs-ui-block (romacs-ui-card--padded text inset)
-           (cdr (romacs-ui-card-look look :id id :outline outline :quiet quiet :inset inset)))))
+           (cdr (romacs-ui-card-look look :id id :outline outline :quiet quiet :inset inset :below below)))))
 
 (defconst romacs-ui-cards--max-depth 4
   "Most boxes `romacs-block' nests at one character (blocks.rs NESTED).")

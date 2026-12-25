@@ -106,8 +106,8 @@ call's input, or nil for a plan, shown above it."
                                    'romacs-agent-log-deny "deny"))))
 
 (defun romacs-agent-log--ask-row (event)
-  "The buttons that answer EVENT, a few pixels of the card under them."
-  (concat "  " (romacs-agent-log--ask-keys event) (propertize (romacs-ui-card-air 50) 'romacs-agent-log-air t)))
+  "The buttons that answer EVENT."
+  (concat "  " (romacs-agent-log--ask-keys event)))
 
 (defun romacs-agent-log--ask-text (event)
   "The approval block of EVENT, a request: heading, why, what it asks, keys."
@@ -138,7 +138,7 @@ call's input, or nil for a plan, shown above it."
     (romacs-agent-log--put (if (romacs-agent-log--blank-p) "" "\n"))
     (set-marker start romacs-agent-log--end)
     (romacs-agent-log--put (propertize (romacs-agent-log--entry
-                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning) 'ask event)
+                                        (romacs-ui-card (romacs-agent-log--ask-text event) :look 'warning :below 12) 'ask event)
                                        'romacs-agent-log-request id
                                        'romacs-agent-log-full (list (plist-get event :input))
                                        'romacs-agent-log-questions (plist-get event :questions)

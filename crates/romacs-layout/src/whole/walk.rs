@@ -430,7 +430,8 @@ impl Walk<'_> {
         } else {
             let x = pen.x;
             let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && x + width > pen.x0 + pen.shift;
-            self.paint(frame, resolver, item, width, visible && (panned || self.in_from_left(x, width)), at_point);
+            let sized = own_height(&item.shown) && Px(x) == Px(self.pen.x0 + self.pen.shift);
+            self.paint(frame, resolver, item, width, visible && (panned || sized || self.in_from_left(x, width)), at_point);
             if !matches!(item.shown, Shown::Stretch(_)) || width > 0.0 { self.pen.hpos += 1; }
         }
         // Past the truncation the rest of the line still counts toward point's x.
@@ -523,7 +524,8 @@ impl Walk<'_> {
         let cursor = match &item.shown {
             Shown::Tab | Shown::Stretch(_) => {
                 let tab = matches!(item.shown, Shown::Tab);
-                if visible && (tab || width > 0.0) {
+                // One with a height of its own makes its row as high, however narrow.
+                if visible && (tab || own_height(&item.shown) || width > 0.0) {
                     self.ink.mark_stretch(mark, item);
                     self.stretch(frame, item, width);
                 }

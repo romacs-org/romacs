@@ -30,6 +30,9 @@
   (romacs-agent-log-cards-tests--with
     (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "ls")))
     (draw :type 'delta :text "Meanwhile.")
+    ;; The chat's marks are its own: one for all takes every window's plain
+    ;; text off the fast path.
+    (should-not standard-display-table)
     (let* ((at (text-property-not-all (point-min) (point-max) 'romacs-block nil))
            (card (get-text-property at 'romacs-block))
            (keys (text-property-any at (point-max) 'romacs-agent-log-keys t)))
@@ -39,6 +42,10 @@
       (should (eq (get-text-property keys 'romacs-block) card))
       (search-forward "allow")
       (should (eq (car (get-text-property (match-beginning 0) 'romacs-block)) card))
+      ;; The room under its keys is the card's: the row, and so its boxes, is
+      ;; as high as its words.
+      (should (> (cddr (plist-get (cdr card) :bleed)) (cadr (plist-get (cdr card) :bleed))))
+      (should-not (text-property-not-all (pos-bol) (pos-eol) 'display nil))
       ;; What follows stands a blank line off it.
       (should (string-match-p "deny *\n\nMeanwhile" (shown)))
       ;; Settled, it is two lines of the page: no card, none of its input.

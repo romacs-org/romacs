@@ -364,33 +364,42 @@ BUFFER defaults to the current buffer."
       (romacs-floater-return-focus root win (romacs-input-session-owner session)))
     (romacs-input-sync-pill session win)))
 
+(defun romacs-input--header-rows (session row root)
+  "How high SESSION's header is on ROOT, with the air under it, in rows of
+the draft, ROW pixels each; 0 without one."
+  (if (romacs-input-session-header-fn session) (+ 0.25 (/ (frame-char-height root) (float row))) 0))
+
 (defun romacs-input--session-geometry (session win root)
   "Compute `romacs-input-geometry' for SESSION over WIN on ROOT."
-  (let ((edges (window-edges win t nil t))
-        (border (if romacs-layer-glass (romacs-input--look :padding) 1))
-        (row (with-current-buffer (romacs-input-session-buffer session) (romacs-input--row-height root))))
-    (cons edges
-          (romacs-input-geometry
-           (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
-           (frame-char-width root) row border
-           (romacs-input-session-buffer session)
-           ;; An empty buffer measures nothing, not the air over its row either.
-           (+ (romacs-input-session-min-lines session) (if (romacs-input-session-header-fn session) 0.25 0))
-           (romacs-input-session-max-lines session)
-           :side-inset (romacs-input-session-side-inset session)
-           :bottom-inset (romacs-input-session-bottom-inset session)
-           :top-inset (romacs-input-session-top-inset session)
-           :header-lines (cond ((not (romacs-input-session-header-fn session)) 0)
-                               ((= row (frame-char-height root)) 1)
-                               (t (/ (frame-char-height root) (float row))))
-           :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))))
+  (let* ((edges (window-edges win t nil t))
+         (border (if romacs-layer-glass (romacs-input--look :padding) 1))
+         (row (with-current-buffer (romacs-input-session-buffer session) (romacs-input--row-height root)))
+         (start (romacs-input-session-start-ov session))
+         (air (overlay-get start 'before-string)))
+    ;; The air is the header's, not the draft's: rows of plain text alone
+    ;; are measured in place, without a text laid out for it.
+    (overlay-put start 'before-string nil)
+    (unwind-protect
+        (cons edges
+              (romacs-input-geometry
+               (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
+               (frame-char-width root) row border
+               (romacs-input-session-buffer session)
+               (romacs-input-session-min-lines session)
+               (romacs-input-session-max-lines session)
+               :side-inset (romacs-input-session-side-inset session)
+               :bottom-inset (romacs-input-session-bottom-inset session)
+               :top-inset (romacs-input-session-top-inset session)
+               :header-lines (romacs-input--header-rows session row root)
+               :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))
+      (overlay-put start 'before-string air))))
 
 (defvar-local romacs-input-after-fit-hook nil
   "Hook run in the input buffer after its floating frame is repositioned.")
 
-(defconst romacs-input--header-air (propertize " " 'display '(space :width (1) :height 1.1 :ascent 100))
-  "What the first row starts with under a header: a space that makes it a
-few pixels taller above, so the header's words are not its first line.")
+(defconst romacs-input--header-air (propertize " " 'display '(space :width (0) :height 1.1 :ascent 100))
+  "What the first row starts with under a header: no width, and a few pixels
+more height above, so the header's words are not its first line.")
 
 (defun romacs-input--sync-header (session shown)
   "Show SESSION's header and the air under it when SHOWN, or neither."

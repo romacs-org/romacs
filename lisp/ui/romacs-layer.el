@@ -121,6 +121,17 @@ selected frame's top-level frame), if it has one there."
 (defvar romacs-layer--display-table nil
   "`romacs-layer-display-table', once made.")
 
+(defun romacs-layer-make-display-table (&rest slots)
+  "A display table with SLOTS, the index of an extra slot and its value, ….
+Made as disp-table.el's `make-display-table' makes one, without loading that
+file: it gives `standard-display-table' a value and so every window a display
+table to look through, its plain text too."
+  (unless (get 'display-table 'char-table-extra-slots)
+    (put 'display-table 'char-table-extra-slots 18))
+  (let ((table (make-char-table 'display-table nil)))
+    (while slots (set-char-table-extra-slot table (pop slots) (pop slots)))
+    table))
+
 (defun romacs-layer-display-table ()
   "The display table Romacs's own text surfaces show: a truncated line
 ends in `›' and a continued row in a blank, where a window without
@@ -128,15 +139,8 @@ fringes, as every layer is, shows `$' and `\\'.  The window
 keeps one column for that glyph, so it must be one cell in the frame's
 font: Iosevka's own `…' is two."
   (or romacs-layer--display-table
-      ;; Made as disp-table.el's `make-display-table' makes one, without
-      ;; loading that file, which gives `standard-display-table' a value
-      ;; and so every window a display table to look through.
-      (progn (unless (get 'display-table 'char-table-extra-slots)
-               (put 'display-table 'char-table-extra-slots 18))
-             (let ((table (make-char-table 'display-table nil)))
-               (set-char-table-extra-slot table 0 ?›)
-               (set-char-table-extra-slot table 1 ?\s)
-               (setq romacs-layer--display-table table)))))
+      ;; The marks of a truncated and of a continued line.
+      (setq romacs-layer--display-table (romacs-layer-make-display-table 0 ?› 1 ?\s))))
 
 (defun romacs-layer-wrap-words (&optional buffer)
   "Make BUFFER (the current buffer) wrap its lines at words, as prose,

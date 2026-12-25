@@ -367,7 +367,8 @@ fn a_composer_takes_room_in_its_own_window_alone() {
 
 /// An input is as high as its header and the draft as drawn, whose rows are
 /// spaced by its buffer and start with air: counted in the frame's lines,
-/// the last of a draft was cut.
+/// the last of a draft was cut. The air moves no letter, and counting the
+/// rows of plain words lays out no text.
 #[test]
 fn an_input_is_as_high_as_its_spaced_draft() {
     let mut h = windowed();
@@ -378,13 +379,21 @@ fn an_input_is_as_high_as_its_spaced_draft() {
     for lines in 1..=6_i64 {
         h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n"))
             (overlay-put (romacs-input-session-start-ov session) 'before-string romacs-input--header-air))"#));
+        let texts = |h: &mut Hosted| h.eval("(cdr (assq 'window-texts (romacs--display-stats)))");
+        let before = texts(&mut h);
         let high: i64 = h.eval("(round (* (plist-get (cdr (romacs-input--session-geometry session (selected-window) (selected-frame))) :lines)
             (with-current-buffer draft (romacs-input--row-height (selected-frame)))))").parse().unwrap();
+        assert_eq!(texts(&mut h), before, "{lines}: counted in a text of its own");
+        let widths = h.eval("(with-current-buffer draft (let ((ov (romacs-input-session-start-ov session)))
+            (cons (car (buffer-text-pixel-size)) (progn (overlay-put ov 'before-string nil) (prog1 (car (buffer-text-pixel-size)) (overlay-put ov 'before-string romacs-input--header-air))))))");
+        let (aired, bare) = widths.trim_matches(['(', ')']).split_once(" . ").unwrap();
+        assert_eq!(aired, bare, "{lines}: the first line starts apart from the others");
         let drawn: i64 = h.eval("(progn (set-window-buffer nil draft) (prog1 (cdr (window-text-pixel-size)) (set-window-buffer nil (romacs-input-session-owner session))))").parse().unwrap();
         let row: i64 = h.eval("(with-current-buffer draft (romacs-input--row-height (selected-frame)))").parse().unwrap();
         assert!(row > line && drawn > lines * row, "{lines}: {drawn}, a row {row} of {line}");
         assert!((line + drawn..=line + drawn + 4).contains(&high), "{lines}: {high} for {drawn} under a line of {line}");
-    }    // One that says none is not spaced, whatever text one reads is.
+    }
+    // One that says none is not spaced, whatever text one reads is.
     let row = h.eval(r#"(progn (setq-default line-spacing 0.5)
         (defvar plain (romacs-input-create :owner (current-buffer) :buffer (generate-new-buffer " *plain*")))
         (with-current-buffer (romacs-input-session-buffer plain) (romacs-input--row-height (selected-frame))))"#);
