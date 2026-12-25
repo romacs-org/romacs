@@ -19,6 +19,8 @@
 ;; The selected row's face inherits `hl-line': its background must exist
 ;; when faces are derived, or they are only legible off the selection.
 (require 'hl-line)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 
 (defcustom romacs-mail-glyphs
@@ -43,14 +45,15 @@ marks a message a search or filter matched."
 
 (defun romacs-mail-truncate-width (text max-cols)
   "Truncate TEXT to at most MAX-COLS display columns using `…'.
-Trims trailing comma, hyphen, or whitespace before `…'."
+Trims trailing comma, hyphen, or whitespace before `…', which has the
+face TEXT starts with."
   (let ((s (or text "")))
     (cond
      ((<= (string-width s) max-cols) s)
      ((< max-cols 1) "")
-     (t (let* ((prefix (truncate-string-to-width s (1- max-cols)))
+     (t (let* ((prefix (romacs-truncate-head s (1- max-cols)))
                (cut (string-trim-right prefix "[,;: \t-]+")))
-          (concat (if (string-empty-p cut) prefix cut) "…"))))))
+          (concat (if (string-empty-p cut) prefix cut) (propertize "…" 'face (get-text-property 0 'face s))))))))
 
 (defun romacs-mail-rename-for-subject (placeholder label subject)
   "Rename the current buffer from PLACEHOLDER or `*LABEL: ...*' to
@@ -67,19 +70,6 @@ truncated to 40 columns."
           (rename-buffer target t))))))
 
 ;;; Dates
-
-(defun romacs-mail--elapsed (seconds)
-  "Format elapsed SECONDS in whole minutes, hours or days."
-  (cond ((< seconds 60) "now")
-        ((< seconds 3600) (format "%dm" (/ seconds 60)))
-        ((< seconds 86400) (format "%dh" (/ seconds 3600)))
-        (t (format "%dd" (/ seconds 86400)))))
-
-(defun romacs-mail-relative-ago (unix-seconds &optional now)
-  "Format elapsed time since UNIX-SECONDS relative to NOW as e.g. `2m' or `1h'."
-  (if (numberp unix-seconds)
-      (romacs-mail--elapsed (truncate (- (or now (float-time)) unix-seconds)))
-    "idle"))
 
 (defvar romacs-mail--date-cache nil
   "Cached date boundaries `(MINUTE . CTX)' for fast per-row formatting.")
@@ -155,7 +145,7 @@ month and day this year (`Nov 24'), else the year."
            (ago (truncate (- now unix-seconds))))
       (cond
        ((< ago 0) (format-time-string "%b %-d" unix-seconds))
-       ((< ago (* 7 86400)) (romacs-mail--elapsed ago))
+       ((< ago (* 7 86400)) (romacs-age unix-seconds now))
        ((equal (format-time-string "%Y" unix-seconds) (format-time-string "%Y" now))
         (format-time-string "%b %-d" unix-seconds))
        (t (format-time-string "%Y" unix-seconds))))))

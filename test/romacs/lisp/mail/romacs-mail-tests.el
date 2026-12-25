@@ -1240,10 +1240,6 @@ the one that took its number has its own.")
       (should (equal (get-text-property disp-pos 'display subj)
                      `(space :align-to ,romacs-mail-search--subject-col)))))
   ;; H1/H2 + Round 3 #2/#5: fixed line-1 Mail title, "files" unit, hl-line kept after indexing ends.
-  (should (equal (romacs-mail-relative-ago 1000 1030) "now"))
-  (should (equal (romacs-mail-relative-ago 1000 1120) "2m"))
-  (should (equal (romacs-mail-relative-ago 1000 8200) "2h"))
-  (should (equal (romacs-mail-relative-ago nil 1000) "idle"))
   (let ((romacs-mail--status
          (romacs-agent-rpc-object
           "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
