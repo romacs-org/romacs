@@ -13,10 +13,9 @@
 ;; The backend does the work, without waiting for it, through
 ;; `vc-call-backend': `change-files', `change-patch', `change-patches',
 ;; `change-resolve', `change-parent', `change-merge-base',
-;; `change-file-content' and `change-head-revision', under each
-;; backend's ";;; Changes" heading.  Each call returns a function that
-;; stops it; its result comes to a callback, dropped when the view was
-;; refreshed since.
+;; `change-file-content' and `change-head-revision'.  Each call returns
+;; a function that stops it; its result comes to a callback, dropped when
+;; the view was refreshed since.
 ;;
 ;; Patch lines get their faces, and the hunks their word refinement, as
 ;; they show, so a large change costs what its window shows.

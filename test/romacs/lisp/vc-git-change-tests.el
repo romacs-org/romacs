@@ -309,6 +309,18 @@ Return how many of them ran."
       (mapc #'kill-buffer buffers))
     quits))
 
+(ert-deftest vc-git-whose-output-was-killed-answers-with-an-error ()
+  "It ended well, but its buffer went before that was heard, as when a
+session's buffers are all killed."
+  (let* ((answer nil)
+         (process (vc-git--async-process temporary-file-directory '("version")
+                                         (lambda (out error) (setq answer (list out error))))))
+    (call-process "sleep" nil nil nil "0.3")
+    (kill-buffer (process-buffer process))
+    (with-timeout (10) (while (null answer) (accept-process-output nil 0.05)))
+    (should-not (car answer))
+    (should (stringp (cadr answer)))))
+
 (ert-deftest vc-git-change-other-gits-quitting-lose-no-answer ()
   "The end of one git runs the sentinels of others that ended meanwhile."
   (let* ((out (generate-new-buffer " *out*")) (err (generate-new-buffer " *err*"))

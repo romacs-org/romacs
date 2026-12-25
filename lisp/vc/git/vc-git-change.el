@@ -37,8 +37,10 @@ keep any of them."
              (vc-git--async-discard (cdr processes) buffers)))))
 
 (defun vc-git--async-answer (process out err callback okstatus)
-  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
-  (if (and (eq (process-status process) 'exit)
+  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR.
+An output killed meanwhile, as with every other buffer, is an error too."
+  (if (and (buffer-live-p out)
+           (eq (process-status process) 'exit)
            (memq (process-exit-status process) (or okstatus '(0))))
       (funcall callback out nil)
     ;; Git says some failures, as "nothing to commit", on its output.
