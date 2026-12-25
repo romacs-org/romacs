@@ -676,10 +676,8 @@ any reason to call this function directly."
 			     (copy-alist c-style-variables)))))
     (mapc func varsyms)
     ;; Hooks must be handled specially
-    (if this-buf-only-p
-	(if (featurep 'xemacs) (make-local-hook 'c-special-indent-hook))
-      (setq c-style-variables-are-local-p t))
-    ))
+    (unless this-buf-only-p
+      (setq c-style-variables-are-local-p t))))
 
 (defun cc-choose-style-for-mode (mode default-style)
   "Return suitable style for MODE from DEFAULT-STYLE.

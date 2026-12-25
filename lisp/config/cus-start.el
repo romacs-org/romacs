@@ -212,12 +212,10 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	     ;; simpler to just use #ifdefs in coding.c.
 	     (eol-mnemonic-unix mule string nil
 				:standard
-				(if (memq system-type '(ms-dos windows-nt))
-				    "(Unix)" ":"))
+				":")
 	     (eol-mnemonic-dos mule string nil
 			       :standard
-			       (if (memq system-type '(ms-dos windows-nt))
-				   "\\" "(DOS)"))
+			       "(DOS)")
 	     (eol-mnemonic-mac mule string nil
 			       :standard "(Mac)")
 	     (file-coding-system-alist
@@ -254,12 +252,6 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
                                   (const :tag "\\='Straight\\=' quotes" straight)
                                   (const :tag "\\=`Grave\\=' quotes (no translation)" grave)))
 
-             ;; dosfns.c
-	     (dos-display-scancodes display boolean)
-	     (dos-hyper-key keyboard integer)
-	     (dos-super-key keyboard integer)
-	     (dos-keypad-mode keyboard integer)
-
 	     ;; editfns.c
 	     (user-full-name mail string)
 	     ;; emacs.c
@@ -293,10 +285,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	       ;; more robustly (cf set_local_socket in emacsclient.c).
 	       ;; It could be used elsewhere, eg Fcall_process_region,
 	       ;; server-socket-dir.  See bug#7135.
-	       (cond ((memq system-type '(ms-dos windows-nt))
-		      (or (getenv "TEMP") (getenv "TMPDIR") (getenv "TMP")
-			  "c:/temp"))
-		     ((eq system-type 'darwin)
+	       (cond ((eq system-type 'darwin)
 		      (or (getenv "TMPDIR") (getenv "TMP") (getenv "TEMP")
 			  ;; See bug#7135.
 			  (let* (file-name-handler-alist
@@ -476,8 +465,6 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	     (read-buffer-function minibuffer
 				   (choice (const nil)
 					   function))
-	     ;; msdos.c
-	     (dos-unsupported-char-glyph display integer)
 	     ;; nsterm.m
 	     (ns-control-modifier
 	      ns
@@ -650,8 +637,6 @@ This should only be chosen under exceptional circumstances,
 since it could result in memory overflow and make Romacs crash."
 					      nil))
 			       "27.1")
-             ;; w32fns.c
-             (w32-follow-system-dark-mode display boolean "30.1")
 	     ;; window.c
 	     (temp-buffer-show-function windows (choice (const nil) function))
 	     (next-screen-context-lines windows integer)
@@ -892,11 +877,7 @@ since it could result in memory overflow and make Romacs crash."
 	     ;; xsettings.c
 	     (font-use-system-font font-selection boolean "23.2")
              ;; xwidget.c
-             (xwidget-webkit-disable-javascript xwidget boolean "30.1")
-             ;; haikuterm.c
-             (haiku-debug-on-fatal-error debug boolean "29.1")
-             ;; haikufns.c
-             (haiku-use-system-tooltips tooltip boolean "29.1")))
+             (xwidget-webkit-disable-javascript xwidget boolean "30.1")))
       )
   (pcase-dolist (`(,symbol ,group ,type ,version . ,rest) builtin-cus-vars)
     (if (not (boundp symbol))
@@ -906,16 +887,8 @@ since it could result in memory overflow and make Romacs crash."
 	       ;; irrelevant to this platform.
                (let ((sym-name (symbol-name symbol)))
 		 (cond
-		  ((string-prefix-p "dos-" sym-name)
-                   (eq system-type 'ms-dos))
-		  ((string-prefix-p "w32-" sym-name)
-                   (eq system-type 'windows-nt))
 		  ((string-prefix-p "ns-" sym-name)
 		   (featurep 'ns))
-                  ((string-prefix-p "haiku-" sym-name)
-                   (featurep 'haiku))
-                  ((eq symbol 'process-error-pause-time)
-                   (not (eq system-type 'ms-dos)))
                   ((eq symbol 'x-gtk-use-native-input)
                    (and (featurep 'x)
                         (featurep 'gtk)))

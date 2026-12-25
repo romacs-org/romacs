@@ -417,10 +417,7 @@ Sort entries alphabetically across.")
      ;; list the files!
      (eshell-ls-entries
       (mapcar (lambda (arg)
-		(cons (if (and (eshell-under-windows-p)
-			       (file-name-absolute-p arg))
-			  (expand-file-name arg)
-			arg)
+		(cons arg
 		      (eshell-file-attributes
 		       arg (if numeric-uid-gid 'integer 'string))))
 	      args)

@@ -164,12 +164,8 @@ DEFAULT-MAP specifies the default key map for ICON-LIST."
 	      (cond ((eq command 'gmm-ignore)
 		     ;; The dummy `gmm-ignore', see `gmm-tool-bar-item'
 		     ;; widget.  Suppress tooltip by adding `:enable nil'.
-		     (if (fboundp 'tool-bar-local-item)
-			 (apply #'tool-bar-local-item icon nil nil
-				map :enable nil props)
-		       ;; (tool-bar-local-item ICON DEF KEY MAP &rest PROPS)
-		       ;; (tool-bar-add-item ICON DEF KEY &rest PROPS)
-		       (apply #'tool-bar-add-item icon nil nil :enable nil props)))
+		     (apply #'tool-bar-local-item icon nil nil
+			    map :enable nil props))
 		    ((equal fmap t) ;; Not a menu command
 		     (apply #'tool-bar-local-item
 			    icon command

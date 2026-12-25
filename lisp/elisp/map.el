@@ -470,11 +470,7 @@ Returns non-nil if KEY is a valid index in MAP, ignoring TESTFN."
 Returns non-nil if MAP contains KEY, ignoring TESTFN.
 In a map that is a hash-table, the keys in the table serve as the map
 keys and the associated values are the key values."
-  ;; FIXME: use `hash-table-contains-p' from Compat when available.
-  (if (fboundp 'hash-table-contains-p)
-      (hash-table-contains-p key map)
-    (let ((v '(nil)))
-      (not (eq v (gethash key map v))))))
+  (hash-table-contains-p key map))
 
 (cl-defgeneric map-some (pred map)
   "Return the first non-nil value from applying PRED to elements of MAP.
@@ -725,37 +721,16 @@ Example:
     (map-into \\='((1 . 3)) \\='(hash-table :test eql))"
   (map--into-hash map (cdr type)))
 
-(defmacro map--pcase-map-elt (key default map)
-  "A macro to make MAP the last argument to `map-elt'.
-
-This allows using default values for `map-elt', which can't be
-done using `pcase--flip'.
-
-KEY is the key sought in the map.  DEFAULT is the default value."
-  ;; It's obsolete in Emacs>29, but `map.el' is distributed via GNU ELPA
-  ;; for earlier Emacsen.
-  (declare (obsolete _ "30.1"))
-  `(map-elt ,map ,key ,default))
-
 (defun map--make-pcase-bindings (args)
   "Return a list of pcase bindings from ARGS to the elements of a map."
-  (mapcar (if (< emacs-major-version 30)
-              (lambda (elt)
-                (cond ((consp elt)
-                       `(app (map--pcase-map-elt ,(car elt) ,(caddr elt))
-                             ,(cadr elt)))
-                      ((keywordp elt)
-                       (let ((var (intern (substring (symbol-name elt) 1))))
-                         `(app (pcase--flip map-elt ,elt) ,var)))
-                      (t `(app (pcase--flip map-elt ',elt) ,elt))))
-            (lambda (elt)
-              (cond ((consp elt)
-                     `(app (map-elt _ ,(car elt) ,(caddr elt))
-                           ,(cadr elt)))
-                    ((keywordp elt)
-                     (let ((var (intern (substring (symbol-name elt) 1))))
-                       `(app (map-elt _ ,elt) ,var)))
-                    (t `(app (map-elt _ ',elt) ,elt)))))
+  (mapcar (lambda (elt)
+            (cond ((consp elt)
+                   `(app (map-elt _ ,(car elt) ,(caddr elt))
+                         ,(cadr elt)))
+                  ((keywordp elt)
+                   (let ((var (intern (substring (symbol-name elt) 1))))
+                     `(app (map-elt _ ,elt) ,var)))
+                  (t `(app (map-elt _ ',elt) ,elt))))
           args))
 
 (defun map--make-pcase-patterns (args)

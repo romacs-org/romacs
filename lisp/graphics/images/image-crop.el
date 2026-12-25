@@ -160,19 +160,9 @@ be the name of a color to fill the rectangle."
   (interactive)
   (unless (image-type-available-p 'svg)
     (error "SVG support is needed to crop and cut images"))
-  (let* ((crop-cmd (car image-crop-crop-command))
-         (found (executable-find crop-cmd)))
-    (unless found
-      (error "Couldn't find `%s' command to crop/cut the image" crop-cmd))
-    (if (and (memq system-type '(windows-nt ms-dos))
-             ;; MS-Windows has an incompatible convert.exe, used to
-             ;; convert filesystems...
-             (string-equal crop-cmd "convert")
-             (= 0 (string-search "Invalid drive specification."
-                                 (shell-command-to-string
-                                  (format "%s %s" crop-cmd null-device)))))
-        (error "The program `%s' is not an image conversion program"
-               found)))
+  (let ((crop-cmd (car image-crop-crop-command)))
+    (unless (executable-find crop-cmd)
+      (error "Couldn't find `%s' command to crop/cut the image" crop-cmd)))
   (let ((image (image--get-image)))
     (unless (imagep image)
       (user-error "No image under point"))

@@ -2488,11 +2488,10 @@ To work around that, do:
   (setq-local sentence-end-base "[.?!][]\"'”)}]*\\(<[^>]*>\\)*")
   (add-hook 'completion-at-point-functions #'html-mode--complete-at-point nil t)
 
-  (when (fboundp 'libxml-parse-html-region)
-    (defvar css-class-list-function)
-    (setq-local css-class-list-function #'html-current-buffer-classes)
-    (defvar css-id-list-function)
-    (setq-local css-id-list-function #'html-current-buffer-ids))
+  (defvar css-class-list-function)
+  (setq-local css-class-list-function #'html-current-buffer-classes)
+  (defvar css-id-list-function)
+  (setq-local css-id-list-function #'html-current-buffer-ids)
 
   (setq imenu-create-index-function #'html-imenu-index)
   (yank-media-handler 'text/html #'html-mode--html-yank-handler)

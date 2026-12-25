@@ -108,10 +108,6 @@ it up to them."
 		    ;; ftp: URL.
 		    ((or user (not (url-file-host-is-local-p host)))
 		     (concat "/" (or user "anonymous") "@" site ":" file))
-		    ;; file: URL on Windows.
-		    ((and (string-match "\\`/[a-zA-Z]:/" file)
-			  (memq system-type '(ms-dos windows-nt)))
-		     (substring file 1))
 		    ;; file: URL with a file:/bar:/foo-like spec.
 		    ((and (not url-allow-non-local-files)
                           (string-match "\\`/[^/]+:/" file))

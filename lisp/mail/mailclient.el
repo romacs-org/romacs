@@ -49,11 +49,10 @@
 (require 'browse-url)
 (require 'mail-parse)
 
-(defcustom mailclient-place-body-on-clipboard-flag
-  (fboundp 'w32-set-clipboard-data)
+(defcustom mailclient-place-body-on-clipboard-flag nil
   "If non-nil, put the e-mail body on the clipboard in mailclient.
 This is useful on systems where only short mailto:// URLs are
-supported.  Defaults to non-nil on Windows, nil otherwise."
+supported."
   :type 'boolean
   :group 'mail)
 

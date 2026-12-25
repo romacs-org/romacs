@@ -4425,9 +4425,7 @@ is non-nil."
         (TeX-parse-self nil))
     (org-export-to-buffer 'latex "*Org LATEX Export*"
       async subtreep visible-only body-only ext-plist
-      (if (fboundp 'major-mode-remap)
-          (major-mode-remap 'latex-mode)
-        #'LaTeX-mode))))
+      (major-mode-remap 'latex-mode))))
 
 ;;;###autoload
 (defun org-latex-convert-region-to-latex ()

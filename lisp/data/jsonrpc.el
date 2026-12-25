@@ -206,8 +206,7 @@ JSONRPC message."
 ;;;
 (cl-defmacro jsonrpc-lambda (cl-lambda-list &body body)
   (declare (indent 1) (debug (sexp &rest form)))
-  (let ((e (funcall (if (fboundp 'gensym) 'gensym 'cl-gensym)
-                    "jsonrpc-lambda-elem")))
+  (let ((e (gensym "jsonrpc-lambda-elem")))
     `(lambda (,e) (apply (cl-function (lambda ,cl-lambda-list ,@body)) ,e))))
 
 (defun jsonrpc-events-jq-at-point ()
@@ -464,8 +463,7 @@ nullifies the effect of CANCEL-ON-QUIT.
 
 On either cancellation scenario, any future remote endpoint replies
 to the original request (normal or error) are ignored."
-  (let* ((tag (funcall (if (fboundp 'gensym) 'gensym 'cl-gensym)
-                       "jsonrpc-request-catch-tag"))
+  (let* ((tag (gensym "jsonrpc-request-catch-tag"))
          id-and-timer
          canceled
          (throw-on-input nil)
@@ -730,19 +728,10 @@ With CLEANUP, kill live output and stderr buffers except the current buffer."
                      :false-object :json-false))
 
 (defalias 'jsonrpc--json-encode
-  (if (fboundp 'json-serialize)
-      (lambda (object)
-        (json-serialize object
-                        :false-object :json-false
-                        :null-object nil))
-    (require 'json)
-    (defvar json-false)
-    (defvar json-null)
-    (declare-function json-encode "json" (object))
-    (lambda (object)
-      (let ((json-false :json-false)
-            (json-null nil))
-        (json-encode object))))
+  (lambda (object)
+    (json-serialize object
+                    :false-object :json-false
+                    :null-object nil))
   "Encode OBJECT into a JSON string.")
 
 (cl-defun jsonrpc--reply

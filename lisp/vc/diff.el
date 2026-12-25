@@ -214,9 +214,8 @@ returns the buffer used."
       (let ((inhibit-read-only t))
 	(insert command "\n"))
       (with-file-modes #o600
-        (if (and (not no-async) (fboundp 'make-process))
+        (if (not no-async)
             (diff--start-process command buf old-alt new-alt)
-	  ;; Async processes aren't available.
 	  (let* ((default-directory temporary-file-directory)
                  (inhibit-read-only t))
 	    (diff-sentinel
