@@ -8121,7 +8121,7 @@ The value includes `line-spacing', if any, defined for the buffer
 or the frame.
 This function uses the definition of the default face for the currently
 selected frame."
-  (+ (default-font-height) (romacs--line-spacing)))
+  (romacs--line-height))
 
 (defun window-screen-lines ()
   "Return the number of screen lines in the text area of the selected window.

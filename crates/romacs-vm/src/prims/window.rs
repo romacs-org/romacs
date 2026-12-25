@@ -233,11 +233,12 @@ fn window_body_left(cx; optional window: Value) {
     cx.windows().window_body_left(window)
 }}
 
-// The pixels `line-spacing' adds to a row of WINDOW, or of the current buffer
-// in the selected window.
-defsubr! { name = "romacs--line-spacing", gnu = "romacs:window", effect = Reads,
-fn line_spacing(cx; optional window: Value) {
-    cx.windows().line_spacing(window)
+// The height in pixels of a row of default text in WINDOW, or of the current
+// buffer in the selected window, zoomed and spaced as it is painted.  PART
+// `spacing' is its `line-spacing' alone, `above' what of that is above the text.
+defsubr! { name = "romacs--line-height", gnu = "romacs:window", effect = Reads,
+fn line_height(cx; optional window: Value, part: Value) {
+    cx.windows().line_height(window, part)
 }}
 
 defsubr! { name = "frame-live-p", gnu = "frame.c:326", effect = Reads,

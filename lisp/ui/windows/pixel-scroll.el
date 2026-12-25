@@ -509,14 +509,13 @@ equal to the text height of the current window in pixels."
 					(window-header-line-height))))
 	 (desired-start (posn-point desired-pos))
          (current-vs (window-vscroll nil t))
-         ;; By the height of the rows above, as DESIRED-START's glyph can
-         ;; stand below its row's top.
-	 (desired-vscroll (if (eq desired-start (window-start))
-                              (+ current-vs delta)
-                            (- (+ current-vs delta)
-                               (cdr (window-text-pixel-size
-                                     nil (window-start) desired-start
-                                     nil nil nil t)))))
+         (start-posn (unless (eq desired-start (window-start))
+                       (posn-at-point desired-start)))
+	 (desired-vscroll (if start-posn
+                              ;; Its glyph stands below its row's room.
+                              (- (+ delta (romacs--line-height (selected-window) 'above))
+                                 (cdr (posn-x-y start-posn)))
+                            (+ current-vs delta)))
          (scroll-preserve-screen-position nil)
          (auto-window-vscroll nil)
          (new-start-position (if (zerop (window-hscroll))

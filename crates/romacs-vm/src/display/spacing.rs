@@ -32,24 +32,21 @@ impl Vm {
         Ok(Spacing { above, below: total - above })
     }
 
-    /// `romacs--line-spacing`: the pixels rows of WINDOW, or by default of
-    /// the current buffer in the selected window, are taller for their room.
-    pub(crate) fn line_spacing_pixels(&mut self, window: Option<Value>) -> Result<u32> {
+    /// The height of a row of plain text in WINDOW, or by default of the
+    /// current buffer in the selected one: of its default face, taller where
+    /// the text is zoomed, with its room; and that room.
+    pub(crate) fn plain_row(&mut self, window: Option<Value>) -> Result<(u32, Spacing)> {
         let (selected, current) = (self.selected_window_value()?, self.buffer_cell());
         let shown = self.window(window.unwrap_or(selected))?.buffer;
         // Another buffer than the shown one may be on its way to any window.
-        let spacing = if let Some(window) = window { self.window_spacing(window, shown)? }
-            else if shown == current { self.window_spacing(selected, current)? }
-            else { self.buffer_spacing(selected, current)? };
-        Ok(spacing.total())
+        let (window, buffer) = window.map_or((selected, current), |window| (window, shown));
+        let spacing = if shown == buffer { self.window_spacing(window, buffer)? } else { self.buffer_spacing(window, buffer)? };
+        let table = self.display_faces_for(window, buffer)?;
+        Ok((self.default_row_height(&table).max(1) + spacing.total(), spacing))
     }
 
-    /// The height of a row of plain text in WINDOW: the frame's line and
-    /// the room its buffer has around it.
-    pub(crate) fn window_row_height(&mut self, window: Value) -> Result<u32> {
-        let buffer = self.window(window)?.buffer;
-        Ok(self.window_state.line.max(1) + self.window_spacing(window, buffer)?.total())
-    }
+    /// The height of a row of plain text in WINDOW (`plain_row`).
+    pub(crate) fn window_row_height(&mut self, window: Value) -> Result<u32> { Ok(self.plain_row(Some(window))?.0) }
 
     /// The pixels of PART of a `line-spacing`: itself, or that fraction of
     /// a default row LINE pixels tall.

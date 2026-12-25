@@ -2025,12 +2025,13 @@ pixels.  POSITION should be a list of the form returned by
 (defun posn-col-row (position &optional use-window)
   "Return the nominal column and row in POSITION, measured in characters.
 The column and row values are approximations calculated from the x
-and y coordinates in POSITION and the frame's default character width
-and default line height, including spacing.
+and y coordinates in POSITION, the frame's default character width
+and the height of a line of default text in the window POSITION
+indicates, with its zoom level and `line-spacing'.
 
 If USE-WINDOW is non-nil, use the typical width of a character in
-the window indicated by POSITION instead of the frame.  (This
-makes a difference is a window has a zoom level.)
+that window instead of the frame.  (This makes a difference if the
+window has a zoom level.)
 
 For a scroll-bar event, the result column is 0, and the row
 corresponds to the vertical position of the click in the scroll bar.
@@ -2053,12 +2054,8 @@ and `event-end' functions."
      ((eq area 'horizontal-scroll-bar)
       (cons (scroll-bar-scale pair (window-width window)) 0))
      (t
-      (if use-window
-          (cons (/ (car pair) (window-font-width window))
-                (/ (cdr pair) (window-font-height window)))
-        (cons (/ (car pair) (frame-char-width frame))
-              (/ (cdr pair) (+ (frame-char-height frame)
-                               (romacs--line-spacing (frame-selected-window frame))))))))))
+      (cons (/ (car pair) (if use-window (window-font-width window) (frame-char-width frame)))
+            (/ (cdr pair) (if window (window-default-line-height window) (frame-char-height frame))))))))
 
 (defun posn-actual-col-row (position)
   "Return the window row number in POSITION and character number in that row.

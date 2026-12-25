@@ -9931,8 +9931,7 @@ WINDOW must be a live window and defaults to the selected one.
 The return value includes any line spacing defined for WINDOW's
 buffer or frame and accounts for any remapping of the default
 face on WINDOW's frame."
-  (let ((window (window-normalize-window window t)))
-    (+ (window-default-font-height window) (romacs--line-spacing window))))
+  (romacs--line-height (window-normalize-window window t)))
 
 ;;; Resizing windows and frames to fit their contents exactly.
 (defcustom fit-window-to-buffer-horizontally nil

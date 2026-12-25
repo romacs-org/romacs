@@ -229,7 +229,7 @@ impl ShownKey {
     pub(super) fn same_display(&self, other: &Self) -> bool {
         (self.shows, self.modiff, self.accessible, self.start, self.overlays, self.geometry, self.min_hscroll, self.suspended)
             == (other.shows, other.modiff, other.accessible, other.start, other.overlays, other.geometry, other.min_hscroll, other.suspended)
-            && (self.chrome, self.root, self.metrics, self.spacing, self.faces) == (other.chrome, other.root, other.metrics, other.spacing, other.faces)
+            && (self.chrome, self.root, self.metrics, self.spacing, self.faces, self.table) == (other.chrome, other.root, other.metrics, other.spacing, other.faces, other.table)
     }
 }
 

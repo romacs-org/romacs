@@ -258,7 +258,7 @@ impl DisplayState {
             modiff: 0, accessible: (0, 0), start: 0, mark: Value::NIL, native_region: false, terminal: None, geometry: (0, 0, 0, 0, 0), min_hscroll: 0,
             suspended: false, chrome: ([0; 2], [0; 2], false, false), root: (0, 0), metrics: (0, 0), faces: 0, table: 0,
             variables: [Value::NIL; DISPLAY_VARIABLES.len()], tables: TableEdits::default(), header: Value::NIL };
-        self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0 }));
+        self.laid.insert(0, (key, Laid { end: 0, visible_end: 0, body_height: 0.0, filled: shown_text::Filled::default() }));
     }
     /// SOURCE with each face showing background CHANGE.0 in CHANGE.1: the
     /// one made before while SOURCE is the same publication, so a frame

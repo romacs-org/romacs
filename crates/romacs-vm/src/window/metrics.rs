@@ -317,11 +317,12 @@ impl Windows<'_> {
         Self::int(i64::from(self.vm.window_sides(w).map_err(internal)?.start()))
     }
 
-    /// The pixels a row of live WINDOW, or of the current buffer when nil, is
-    /// taller for its `line-spacing`.
-    pub(crate) fn line_spacing(&mut self, window: Value) -> Out {
+    /// The height of a row of default text in live WINDOW, or of the current
+    /// buffer when nil; or the PART of it that is `line-spacing`.
+    pub(crate) fn line_height(&mut self, window: Value, part: Value) -> Out {
         let window = if window == Value::NIL { None } else { Some(self.live(window)?) };
-        Self::int(i64::from(self.vm.line_spacing_pixels(window).map_err(internal)?))
+        let (height, room) = self.vm.plain_row(window).map_err(internal)?;
+        Self::int(i64::from(if part == Value::NIL { height } else if part == self.vm.intern("above") { room.above.into() } else { room.total() }))
     }
 
     /// `set_window_fringes` (window.c:8544) on a live WINDOW.

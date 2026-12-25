@@ -105,21 +105,21 @@ fn the_left_truncation_mark_stands_with_its_text() {
     assert_eq!(place('$'), place('e'));
 }
 
-/// Scrolling by pixels moves the text by as many, across rows whose first
-/// glyph stands below their top: by their room, or beside larger text.
+/// Scrolling by pixels moves the text by as many, although a row's glyphs
+/// stand below its top by their room.
 #[test]
 fn precision_scrolling_moves_by_the_pixels_asked_for() {
     let mut h = windowed();
     h.eval("(require 'pixel-scroll)");
-    for (spacing, line) in [("'(6 . 0)", r#""plain\n""#), ("nil", r#"(concat "small" (propertize "big" 'face 'hosted-big) "\n")"#)] {
-        h.eval(&format!("(progn (erase-buffer) (setq line-spacing {spacing}) (dotimes (_ 60) (insert {line})) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"));
+    for spacing in ["'(6 . 0)", "5"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing}) (dotimes (_ 60) (insert "plain\n")) (goto-char 1) (set-window-start nil 1) (set-window-vscroll nil 0 t))"#));
         h.paint();
         let mut moved = 0;
         for delta in [5, 40, 3, 71, 20] {
             h.eval(&format!("(pixel-scroll-precision-scroll-down-page {delta})"));
             h.paint();
             moved += delta;
-            assert_eq!(h.eval("(+ (window-vscroll nil t) (cdr (window-text-pixel-size nil 1 (window-start) nil nil nil t)))"), moved.to_string(), "{spacing} {line}");
+            assert_eq!(h.eval("(+ (window-vscroll nil t) (* (1- (line-number-at-pos (window-start))) (default-line-height)))"), moved.to_string(), "{spacing}");
         }
     }
 }
@@ -130,7 +130,7 @@ fn precision_scrolling_moves_by_the_pixels_asked_for() {
 #[test]
 fn a_sliced_picture_has_no_seams() {
     let mut h = windowed();
-    for spacing in 0..6 {
+    for spacing in ["0", "1", "2", "3", "4", "5", "'(8 . 0)", "'(0 . 7)", "'(2 . 9)"] {
         h.eval(&format!(r#"(progn (setq line-spacing {spacing}) (erase-buffer)
             (let* ((line (default-line-height))
                    (spec (list 'image :type 'svg :width 40 :height (* 3 line) :ascent 'center
@@ -228,4 +228,73 @@ fn a_page_skips_no_row_however_tall() {
             before = now;
         }
     }
+}
+
+/// The rows counted in a window are those it shows whole: not the row its
+/// top cuts, nor the one below that shows only as far as that was scrolled.
+/// Where a row is taller than the window it is the only one.
+#[test]
+fn a_cut_row_is_not_counted_as_shown() {
+    let mut h = windowed();
+    let line = i64::from(h.vm.canonical_cell().0);
+    h.eval(r#"(progn (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i))) (goto-char 9) (set-window-start nil 5) (setq line-spacing 1.0) (set-window-vscroll nil 1 t))"#);
+    h.paint();
+    let fit = h.eval("(/ (1- (window-body-height nil t)) (* 2 (frame-char-height)))").parse::<i64>().unwrap();
+    let row = |h: &mut Hosted, form: &str| h.eval(&format!("(progn {form} (/ (1- (point)) 4))")).parse::<i64>().unwrap();
+    assert_eq!([row(&mut h, "(move-to-window-line 0)"), row(&mut h, "(move-to-window-line -1)")], [2, 1 + fit]);
+    assert_eq!(h.eval("(progn (scroll-up) (/ (1- (window-start)) 4))"), fit.to_string());
+
+    h.eval(&format!(r#"(let ((picture '(image :type svg :width 40 :height {} :data "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='90'/>")))
+        (erase-buffer) (insert "one\n" (propertize " " 'display picture) "\nthree\n") (goto-char 5) (set-window-start nil 5))"#, 40 * line));
+    for vscroll in [0, line] {
+        h.eval(&format!("(set-window-vscroll nil {vscroll} t)"));
+        assert!(heights(&h.paint())[0] > 20 * line);
+        for target in ["0", "nil", "-1"] {
+            assert_eq!(h.eval(&format!("(progn (move-to-window-line {target}) (point))")), "5", "{target} at {vscroll}");
+        }
+    }
+}
+
+/// A page over a truncated line reads what the window shows of it, however
+/// long it is. Painting reads all of one with a line number, so a page up,
+/// which lays out the window it leads to, does too.
+#[test]
+fn a_page_reads_no_more_of_a_long_line_than_shows() {
+    let mut h = windowed();
+    let read = |h: &mut Hosted, form: &str| h.eval(&format!("(progn (romacs--display-stats t) {form} (alist-get 'window-text-bytes (romacs--display-stats)))")).parse::<usize>().unwrap();
+    for numbers in ["nil", "t"] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq truncate-lines t display-line-numbers {numbers} noninteractive nil)
+            (dotimes (i 200) (insert (if (= i 60) (make-string 2000000 ?x) (propertize (format "%03d" i) 'face 'bold)) "\n"))
+            (goto-char 1) (forward-line 50) (set-window-start nil (point)))"#));
+        h.paint();
+        let down = read(&mut h, "(scroll-up)");
+        assert!(down < 200_000, "down, numbers {numbers}: {down} bytes");
+        h.paint();
+        let up = read(&mut h, "(scroll-down)");
+        assert!(up < if numbers == "t" { 2_200_000 } else { 200_000 }, "up, numbers {numbers}: {up} bytes");
+        h.paint();
+    }
+}
+
+/// A zoom counts at once, before the window is painted again: where the
+/// window ends, the margin kept around point, the height
+/// Lisp is told and the row of a press.
+#[test]
+fn a_zoomed_row_counts_before_it_is_painted() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'picture) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i))) (goto-char 1) (set-window-start nil 1) (setq line-spacing 10))"#);
+    h.paint();
+    let told = h.eval("(progn (setq-local face-remapping-alist '((default (:height 2.0) default))) (window-end nil t))");
+    let row = heights(&h.paint())[0];
+    assert_eq!(told, h.eval("(window-end nil t)"));
+    assert_eq!(h.eval("(window-default-line-height)"), row.to_string());
+
+    let press = |h: &mut Hosted, y: i64| h.eval(&format!(
+        "(let ((posn (posn-at-x-y 0 {y}))) (picture-mouse-set-point (list 'mouse-1 posn)) (list (line-number-at-pos) (cdr (with-selected-window (minibuffer-window) (posn-col-row posn)))))"));
+    assert_eq!([press(&mut h, row - 1), press(&mut h, row)], ["(1 0)", "(2 1)"]);
+
+    let fit = h.eval("(window-body-height nil t)").parse::<i64>().unwrap() / row;
+    h.eval(&format!("(progn (setq scroll-margin 2 scroll-conservatively 101) (goto-char {}))", 1 + 4 * (fit - 2)));
+    h.paint();
+    assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
 }

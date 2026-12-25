@@ -232,11 +232,10 @@ Use \"\\[command-apropos] picture-movement\" to see commands which control motio
 	     (start-pair (posn-x-y (posn-at-point start-pos)))
 	     (dx (- (car pair) (car start-pair)))
 	     (dy (+ (cdr pair) (window-vscroll window t)))
-	     (char-ht (frame-char-height frame))
-	     (spacing (romacs--line-spacing
-		       (if (framep window) (frame-selected-window window) window))))
+	     (line-height (window-default-line-height
+			   (if (framep window) (frame-selected-window window) window))))
 	(goto-char start-pos)
-	(picture-move-down      (/ dy (+ char-ht spacing)))
+	(picture-move-down      (/ dy line-height))
 	(picture-forward-column (/ dx (frame-char-width frame)))))))
 
 

@@ -266,7 +266,7 @@ frame's value, meant for text one reads, would push their last rows out."
     (with-current-buffer (window-buffer window)
       (unless (and line-spacing (local-variable-p 'line-spacing))
         (setq-local line-spacing 0)))
-    (romacs--line-spacing window)))
+    (romacs--line-height window 'spacing)))
 
 (defun romacs-layer--placement (position columns lines border &optional root spacing)
   "Where POSITION puts a layer of COLUMNS by LINES with BORDER pixels on ROOT:
