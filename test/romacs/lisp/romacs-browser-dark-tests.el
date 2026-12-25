@@ -230,6 +230,26 @@ so a hook function that dispatches again ends."
         (should-not (romacs--browser-dispatch))
         (should (= runs 1))))))
 
+(ert-deftest romacs-browser-quit-amid-a-batch-loses-no-other-event ()
+  "C-g while one event is delivered, or while one page is waited on, gives
+up that alone: the other pages' events and calls follow, no new one needed."
+  (let ((events '((3 prompt) (1 load-finished) (2 load-finished))) (romacs-browser--buffers (make-hash-table))
+        (romacs-browser-event-handlers `((prompt . ,(lambda (&rest _) (signal 'quit nil)))))
+        (romacs-browser-page-functions (list #'romacs-browser-adblock--on-event))
+        (romacs-browser--due nil) (asked nil) (buffers nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-browser--take-events) (lambda () (prog1 events (setq events nil))))
+                  ((symbol-function 'romacs-browser-call)
+                   (lambda (page &rest _) (push page asked) (when (eql page 1) (signal 'quit nil)))))
+          (dolist (page '(1 2))
+            (push (generate-new-buffer "*web*") buffers)
+            (puthash page (car buffers) romacs-browser--buffers)
+            (with-current-buffer (car buffers) (setq romacs-browser-page page)))
+          (should (eq 'quit (condition-case nil (romacs--browser-dispatch) (quit 'quit))))
+          (dotimes (_ 3) (condition-case nil (sleep-for 0.05) (quit nil)))
+          (should (equal asked '(2 1))))
+      (mapc #'kill-buffer buffers))))
+
 (ert-deftest romacs-browser-due-calls-leave-the-rest-to-a-newer-batch ()
   "A batch that starts while one page is waited on has the next page's
 call wait for its own end."
