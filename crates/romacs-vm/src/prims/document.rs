@@ -16,9 +16,12 @@ defsubr! { name = "romacs-document--scroll", gnu = "romacs:documents", effect = 
 fn romacs_document_scroll(cx, id: Value, lines: Value, pages: Value) { cx.document_scroll(id, lines, pages) }}
 
 // Show PAGE in view ID with point Y of it (nil: the page's top) at the top,
-// or a third of the way down when CENTER.
+// or a third of the way down when CENTER.  Optional SEQUENCE is a positive
+// 32-bit request number returned in the moved event's :goto field.
 defsubr! { name = "romacs-document--goto", gnu = "romacs:documents", effect = Global,
-fn romacs_document_goto(cx, id: Value, page: Value, y: Value, center: Value) { cx.document_goto(id, page, y, center) }}
+fn romacs_document_goto(cx, id: Value, page: Value, y: Value, center: Value; optional sequence: Value) {
+    cx.document_goto(id, page, y, center, sequence)
+}}
 
 // Show view ID's pages to fit FIT: `width', `page', or a scale in logical
 // pixels per point.

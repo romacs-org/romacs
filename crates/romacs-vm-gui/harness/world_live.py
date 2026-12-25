@@ -253,7 +253,8 @@ def main():
                     path.write_text('old')
                     os.utime(path, (week_ago, week_ago))
                 built = store_state(store)
-                later = launch('later', {})
+                # Without its own pages a launch still prunes.
+                later = launch('later', {'ROMACS_NO_OWN_PAGES': '1'})
                 after = store_state(store)
                 check('a later launch restores the world without building, and says nothing of preparing',
                       (later['world'] or {}).get('mode') == 'restored' and not later['preparing']

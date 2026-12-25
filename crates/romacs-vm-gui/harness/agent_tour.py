@@ -8,9 +8,10 @@ TREE = Path(__file__).resolve().parents[3]
 # workflow uses its own database.  romacs-agent-{mail,term,settle,watch}-tests.el
 # cover indexed mail, terminal I/O, authorized settlement and scheduled prompts.
 # Each entry gives arguments, expected error flag and required answer text.
-GNOSIS_TOOLS = ('gnosis_cards', 'gnosis_content', 'gnosis_library', 'gnosis_model', 'gnosis_study', 'gnosis_tutor')
+GNOSIS_TOOLS = ('gnosis_cards', 'gnosis_content', 'gnosis_model', 'gnosis_study', 'gnosis_tutor')
 RELAY_ONLY = {
     **{name: ({'action': 'tour'}, True, f'Unknown {name} action: tour') for name in GNOSIS_TOOLS},
+    'library': ({'action': 'search', 'query': 'type:book "Tour guide"'}, False, '"items":[]'),
     'mail_attachment': ({}, True, 'Specify message, as mail_search or mail_read gave it'),
     'mail_contacts': ({}, False, '"contacts":[]'),
     'mail_draft': ({}, False, '"draft":'),
@@ -103,6 +104,8 @@ def tour(work, delegate_target):
         ('romacs_buffer_edit', {'name': 'notes', 'edits': [{'start': 1, 'end': 6, 'text': 'ALPHA'}]}, lambda t: '"tick"' in t),
         ('romacs_visit', {'path': page}, lambda t: '"tour.txt"' in t),
         ('romacs_file_write', {'path': page, 'text': 'written by the tour\n', 'save': True}, lambda t: '"saved":true' in t),
+        ('library', {'action': 'add', 'path': str(work / 'tour.pdf'), 'title': 'Tour guide', 'type': 'book'},
+         lambda t: '[[library:' in t),
         ('document_open', {'file': str(work / 'tour.pdf'), 'page': 1, 'mark': 'kidney'}, lambda t: '"marked":1' in t),
         ('document_view', {}, lambda t: '"tour.pdf"' in t or 'tour.pdf' in t),
         ('document_read', {'file': str(work / 'tour.pdf'), 'pages': '1'}, lambda t: 'kidney' in t),

@@ -713,6 +713,7 @@ in the user's init.el, which only its owner writes: propose that edit to the use
  (lambda (arguments) (romacs-agent-tools--option-write #'romacs-option-save "saved" arguments)))
 
 (romacs-mcp-enable-editor-tools)
+(require 'romacs-agent-library)
 ;; Gnosis's agent API, when gnosis is installed (it loads at a tool's first call).
 (when (locate-library "gnosis-agent") (require 'romacs-agent-gnosis))
 (require 'romacs-agent-context) (require 'romacs-agent-documents) (require 'romacs-agent-browser) (require 'romacs-agent-mail) (require 'romacs-agent-term)

@@ -172,6 +172,7 @@ currently active keymaps."
 
 (defcustom which-key-replacement-alist
   `(((nil . "which-key-show-next-page-no-cycle") . (nil . "wk next pg"))
+    ((nil . "\\`library-info-dispatch\\'") . (nil . "Library / manuals"))
     ,@(unless which-key-dont-use-unicode
         '((("<left>") . ("←"))
           (("<right>") . ("→"))))
