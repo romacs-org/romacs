@@ -99,9 +99,7 @@ Use `$$' to insert a single dollar sign."
   (substitute-env-vars filename
                        ;; How 'bout we lookup other tables than the env?
                        ;; E.g. we could accept bookmark names as well!
-                       (if (memq system-type '(windows-nt ms-dos))
-                           (lambda (var) (getenv (upcase var)))
-                         t)))
+                       t))
 
 (defun setenv-internal (env variable value keep-empty)
   "Set VARIABLE to VALUE in ENV, adding empty entries if KEEP-EMPTY.

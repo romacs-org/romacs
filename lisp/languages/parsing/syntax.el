@@ -364,6 +364,20 @@ running the hook."
          ;; a nil state.
          (parse-partial-sexp (point-min) pos))))))
 
+(defun syntax-ppss-code-positions (positions)
+  "Return those of POSITIONS that are outside strings and comments.
+POSITIONS ascend.  Each is judged as `syntax-ppss' there would be, but one
+parse goes from the first to the last."
+  (save-excursion
+    (when positions
+      (save-match-data (syntax-propertize (car (last positions)))))
+    (with-syntax-table (or syntax-ppss-table (syntax-table))
+      (let ((at (point-min)) state code)
+        (dolist (pos positions (nreverse code))
+          (setq state (parse-partial-sexp at pos nil nil state)
+                at pos)
+          (unless (nth 8 state) (push pos code)))))))
+
 ;; Debugging functions
 
 (defun syntax-ppss-debug ()

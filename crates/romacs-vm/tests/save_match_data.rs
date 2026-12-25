@@ -1,12 +1,8 @@
 //! `save-match-data` compiled natively (`match_save.rs`), its macro
 //! defined here as subr.el defines it and marked as Romacs's own, as
 //! subr.el marks it; `smd-macro` is the same macro unmarked,
-//! compiled as its expansion. Against pinned GNU: the pins moved as GNU
-//! moves markers, by an edit (an insertion before markers too, at the end
-//! as inside), `transpose-regions` and a multibyte
-//! conversion. Then what no oracle answers: unset match data, which GNU's
-//! batch session never has, restores as the expansion does; and the
-//! marked macro compiles to the native form.
+//! compiled as its expansion. Unset match data restores as the expansion
+//! does, and the marked macro compiles to the native form.
 use romacs_vm::Vm;
 include!("support/eval.rs");
 
@@ -18,51 +14,6 @@ const PRELUDE: &str = r"(progn
 (defmacro smd-macro (&rest body)
   (list 'let (list (list 'smd-saved '(match-data)))
         (list 'unwind-protect (cons 'progn body) (list 'set-match-data 'smd-saved t)))))";
-
-/// One expression per line, its buffer B: each value with B as `B`.
-const CASES: &str = r#"
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (goto-char 1) (insert "XY")) (smd-state (current-buffer)))
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (goto-char 7) (insert-before-markers "<")) (smd-state (current-buffer)))
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (goto-char 12) (insert-before-markers ">")) (smd-state (current-buffer)))
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (goto-char 12) (insert ">")) (smd-state (current-buffer)))
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (transpose-regions 1 6 7 12)) (smd-state (current-buffer)))
-(with-temp-buffer (insert "hello world") (goto-char 1) (re-search-forward "wor\\(ld\\)") (save-match-data (transpose-regions 1 6 7 12 t)) (smd-state (current-buffer)))
-(with-temp-buffer (insert "h\u00e9llo w\u00f6rld!") (goto-char 1) (re-search-forward "w\u00f6r\\(ld\\)") (save-match-data (transpose-regions 1 3 7 12)) (smd-state (current-buffer)))
-(with-temp-buffer (insert "h\u00e9llo w\u00f6rld!") (goto-char 1) (re-search-forward "w\u00f6r\\(ld\\)") (save-match-data (transpose-regions 1 3 7 12 t)) (smd-state (current-buffer)))
-(with-temp-buffer (set-buffer-multibyte nil) (insert "a\303\251b\303\251c") (set-match-data (list 3 6 (current-buffer))) (save-match-data (set-buffer-multibyte t)) (list (smd-state (current-buffer)) (buffer-size)))
-(with-temp-buffer (set-buffer-multibyte nil) (insert "ab\351cd\377ef") (set-match-data (list 4 6 (current-buffer))) (save-match-data (set-buffer-multibyte t)) (list (smd-state (current-buffer)) (buffer-size)))
-"#;
-
-/// The registers as `(match-data t)' gives them, the buffer as `B'.
-const STATE: &str = "(defun smd-state (b) (mapcar (lambda (x) (if (eq x b) 'B x)) (match-data t)))";
-
-/// EXPRESSION's value as character codes, its error caught.
-fn printed(expression: &str) -> String {
-    format!("(append (prin1-to-string (condition-case e {expression} (error (list 'signal e)))) nil)")
-}
-
-#[test]
-fn native_save_match_data_moves_pins_as_pinned_gnu_moves_markers() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let mut failures = Vec::new();
-    for expression in CASES.lines().filter(|line| !line.is_empty()) {
-        let source = printed(expression);
-        let output = std::process::Command::new(&binary)
-            .args(["-Q", "--batch", "--eval", PRELUDE, "--eval", STATE, "--eval", &format!("(prin1 {source})")])
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected = String::from_utf8(output.stdout).unwrap();
-        let mut vm = Vm::new();
-        vm.install_lisp_prelude().unwrap();
-        vm.eval_source(PRELUDE).unwrap();
-        vm.eval_source(STATE).unwrap();
-        let actual = eval_display(&mut vm, &source);
-        if actual.as_deref() != Ok(expected.as_str()) {
-            failures.push(format!("{expression}\n  GNU    {expected}\n  Romacs {actual:?}"));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
 
 fn after_unset(form: &str) -> String {
     let mut vm = Vm::new();

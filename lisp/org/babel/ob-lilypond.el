@@ -82,8 +82,6 @@ Do not set it directly.  Customize `org-babel-lilypond-commands' instead.")
   (cond
    ((eq system-type 'darwin)
     '("/Applications/lilypond.app/Contents/Resources/bin/lilypond" "open" "open"))
-   ((eq system-type 'windows-nt)
-    '("lilypond" "" ""))
    (t
     '("lilypond" "xdg-open" "xdg-open")))
   "Commands to run lilypond and view or play the results.
@@ -346,8 +344,7 @@ If TEST is non-nil, the shell command is returned and is not run."
 FILE-NAME is full path to lilypond file.
 If TEST is non-nil, the shell command is returned and is not run."
   (when org-babel-lilypond-play-midi-post-tangle
-    (let* ((ext (if (eq system-type 'windows-nt)
-                    ".mid" ".midi"))
+    (let* ((ext ".midi")
            (midi-file (org-babel-lilypond-switch-extension file-name ext)))
       (if (file-exists-p midi-file)
           (let ((cmd-string

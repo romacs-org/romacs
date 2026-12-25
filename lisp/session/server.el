@@ -372,11 +372,8 @@ Updates `server-clients'."
       (or (eq noframe 'dont-kill-client)
           (setq server-clients (delq proc server-clients)))
 
-      ;; Delete the client's tty, except on Windows (both GUI and
-      ;; console), where there's only one terminal and does not make
-      ;; sense to delete it, or if we are explicitly told not.
-      (unless (or (eq system-type 'windows-nt)
-                  ;; 'find-alternate-file' caused the last client
+      ;; Delete the client's tty, unless we are explicitly told not.
+      (unless (or ;; 'find-alternate-file' caused the last client
                   ;; buffer to be killed, but we will reuse the client
                   ;; for another buffer.
                   (eq noframe 'dont-kill-client)
@@ -569,32 +566,15 @@ Creates the directory if necessary and makes sure:
 
     ;; Check that it's safe for use.
     (let* ((uid (file-attribute-user-id attrs))
-	   (w32 (eq system-type 'windows-nt))
            (unsafe (cond
                     ((not (eq t (file-attribute-type attrs)))
                      (if (null attrs) "its attributes can't be checked"
                        (format "it is a %s"
                                (if (stringp (file-attribute-type attrs))
                                    "symlink" "file"))))
-                    ((and w32 (zerop uid)) ; on FAT32?
-                     (display-warning
-                      'server
-                      (format-message "\
-Using `%s' to store server authentication files.
-Directories on FAT32 filesystems are NOT secure against tampering.
-See variable `server-auth-dir' for details."
-                                      (file-name-as-directory dir))
-                      :warning)
-                     nil)
-                    ((and (/= uid (user-uid)) ; is the dir ours?
-                          (or (not w32)
-                              ;; Files created on Windows by Administrator
-                              ;; (RID=500) have the Administrators (RID=544)
-                              ;; group recorded as the owner.
-                              (/= uid 544) (/= (user-uid) 500)))
+                    ((/= uid (user-uid)) ; is the dir ours?
                      (format "it is not owned by you (owner = %s (%d))"
                              (user-full-name uid) uid))
-                    (w32 nil)           ; on NTFS?
                     ((let ((modes (file-modes dir 'nofollow)))
                        (unless (zerop (logand (or modes 0) #o077))
                          (format "it is accessible by others (%03o)" modes))))
@@ -1207,11 +1187,10 @@ The following commands are accepted by the client:
       (server--message-sit-for 2 "Authentication failed")
       (server-send-string
        proc (concat "-error " (server-quote-arg "Authentication failed") "\n"))
-      (unless (eq system-type 'windows-nt)
-        (let ((terminal (process-get proc 'terminal)))
-          ;; Only delete the terminal if it is non-nil.
-          (when (and terminal (eq (terminal-live-p terminal) t))
-	    (delete-terminal terminal))))
+      (let ((terminal (process-get proc 'terminal)))
+        ;; Only delete the terminal if it is non-nil.
+        (when (and terminal (eq (terminal-live-p terminal) t))
+	  (delete-terminal terminal)))
       ;; Before calling `delete-process', give emacsclient time to
       ;; receive the error string and shut down on its own.
       ;; FIXME: Why do we wait 1s here but 5s in the other one?
@@ -1329,21 +1308,7 @@ The following commands are accepted by the client:
                  (setq tty-name (pop args-left)
                        tty-type (pop args-left)
                        dontkill (or dontkill
-                                    (not use-current-frame)))
-                 ;; On Windows, emacsclient always asks for a tty
-                 ;; frame.  If running a GUI server, force the frame
-                 ;; type to GUI.  (Cygwin is perfectly happy with
-                 ;; multi-tty support, so don't override the user's
-                 ;; choice there.)  In daemon mode on Windows, we can't
-                 ;; make tty frames, so force the frame type to GUI
-                 ;; there too.
-                 (when (or (and (eq system-type 'windows-nt)
-                                (or (daemonp)
-                                    (eq window-system 'w32)))
-                           ;; Client runs on Windows, but the server
-                           ;; runs on a Posix host.
-                           (equal tty-name "CONOUT$"))
-                   (push "-window-system" args-left)))
+                                    (not use-current-frame))))
 
                 ;; -position +LINE[:COLUMN]:  Set point to the given
                 ;;  position in the next file.
@@ -1362,12 +1327,6 @@ The following commands are accepted by the client:
                  (let ((file (pop args-left)))
                    (if coding-system
                        (setq file (decode-coding-string file coding-system)))
-                   ;; Allow Cygwin's emacsclient to be used as a file
-                   ;; handler on MS-Windows, in which case FILENAME
-                   ;; might start with a drive letter.
-                   (when (and (fboundp 'cygwin-convert-file-name-from-windows)
-                              (string-match "\\`[A-Za-z]:" file))
-                     (setq file (cygwin-convert-file-name-from-windows file)))
                    (setq file (expand-file-name file dir))
                    (push (cons file filepos) files)
                    (server-log (format "New file: %s %s"
@@ -1426,10 +1385,7 @@ The following commands are accepted by the client:
                    ((equal tty-type "dumb")
                     (server-create-dumb-terminal-frame nowait proc
                                                        frame-parameters))
-		   ((or (and (eq system-type 'windows-nt)
-			     (daemonp)
-			     (setq display "w32"))
-		        (eq tty-name 'window-system))
+		   ((eq tty-name 'window-system)
 		    (server-create-window-system-frame display nowait proc
 						       parent-id
 						       frame-parameters))
@@ -1565,11 +1521,10 @@ invocations of \"emacs\".")
 			     (error-message-string err))
 		  "\n"))
     (server-log (error-message-string err) proc)
-    (unless (eq system-type 'windows-nt)
-      (let ((terminal (process-get proc 'terminal)))
-        ;; Only delete the terminal if it is non-nil.
-        (when (and terminal (eq (terminal-live-p terminal) t))
-	  (delete-terminal terminal))))
+    (let ((terminal (process-get proc 'terminal)))
+      ;; Only delete the terminal if it is non-nil.
+      (when (and terminal (eq (terminal-live-p terminal) t))
+	(delete-terminal terminal)))
     ;; Before calling `delete-process', give emacsclient time to
     ;; receive the error string and shut down on its own.
     ;; FIXME: Why do we wait 5s here but 1s in the other one?

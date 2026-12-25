@@ -3306,7 +3306,6 @@ s   Search for keywords                 S   Like s, but only TODO entries
 (defun org-agenda-fit-window-to-buffer ()
   "Fit the window to the buffer size."
   (and (memq org-agenda-window-setup '(reorganize-frame))
-       (fboundp 'fit-window-to-buffer)
        (if (and (= (cdr org-agenda-window-frame-fractions) 1.0)
 		(= (car org-agenda-window-frame-fractions) 1.0))
            (display-buffer (current-buffer) '(org-display-buffer-full-frame))
@@ -3904,9 +3903,7 @@ FILTER-ALIST is an alist of filters we need to apply when
      ((eq org-agenda-window-setup 'other-frame)
       (switch-to-buffer-other-frame abuf))
      ((eq org-agenda-window-setup 'other-tab)
-      (if (fboundp 'switch-to-buffer-other-tab)
-	  (switch-to-buffer-other-tab abuf)
-	(user-error "Tab bar support is not available")))
+      (switch-to-buffer-other-tab abuf))
      ((eq org-agenda-window-setup 'only-window)
       (pop-to-buffer abuf '(org-display-buffer-full-frame)))
      ((eq org-agenda-window-setup 'reorganize-frame)
@@ -7745,9 +7742,7 @@ agenda."
        ((eq org-agenda-window-setup 'other-frame)
 	(delete-frame))
        ((eq org-agenda-window-setup 'other-tab)
-	(if (fboundp 'tab-bar-close-tab)
-	    (tab-bar-close-tab)
-	  (user-error "Tab bar mode is not available")))
+	(tab-bar-close-tab))
        ((and org-agenda-restore-windows-after-quit
 	     wconf)
 	;; Maybe restore the pre-agenda window configuration.  Reset

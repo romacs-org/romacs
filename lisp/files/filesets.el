@@ -127,10 +127,7 @@ Is buffer local variable.")
   "An integer defining the level of verbosity.
 0 means no messages at all.")
 
-(defvar filesets-menu-ensure-use-cached
-  (and (featurep 'xemacs)
-       (if (fboundp 'emacs-version>=)
-	   (not (emacs-version>= 21 5))))
+(defvar filesets-menu-ensure-use-cached nil
   "Make sure filesets' cache is used.
 
 This matters when custom.el is loaded after init.el: settings saved in the
@@ -441,10 +438,7 @@ Caveat: Changes will take effect after rebuilding the menu."
 			:value save-buffer)
                  (function :tag "Function")))
 
-(defcustom filesets-find-file-delay
-  (if (and (featurep 'xemacs) gutter-buffers-tab-visible-p)
-      0.5
-    0)
+(defcustom filesets-find-file-delay 0
   "Delay before calling `find-file'.
 This is for calls via `filesets-find-or-display-file'
 or `filesets-find-file'.

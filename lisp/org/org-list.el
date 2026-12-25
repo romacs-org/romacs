@@ -1056,6 +1056,28 @@ type is determined by the first item of the list."
      ((org-list-get-tag first struct) 'descriptive)
      (t 'unordered))))
 
+(defun org-list--counter-number (counter)
+  "Return the number an item with COUNTER, a string or nil, starts from."
+  (cond ((not counter) 1)
+	((string-match "[A-Za-z]" counter)
+	 (- (string-to-char (upcase (match-string 0 counter))) 64))
+	((string-match "[0-9]+" counter)
+	 (string-to-number (match-string 0 counter)))
+	(t 1)))
+
+(defun org-list-item-numbers (struct)
+  "Return a hash table of the number of each item of STRUCT in its sub-list.
+Its keys are the positions the items start at.  A number is the last
+one `org-list-get-item-number' returns for that item."
+  (let ((numbers (make-hash-table :size (length struct))))
+    (cl-loop for (pos . prev) in (org-list-prevs-alist struct)
+	     for counter = (nth 3 (pop struct))
+	     do (puthash pos (if (and prev (not counter))
+				 (1+ (gethash prev numbers 0))
+			       (org-list--counter-number counter))
+			 numbers))
+    numbers))
+
 (defun org-list-get-item-number (item struct prevs parents)
   "Return ITEM's sequence number.
 
@@ -1074,14 +1096,7 @@ that value."
 	     (while (and (not (setq counter (org-list-get-counter pos struct)))
 			 (setq pos (org-list-get-prev-item pos struct prevs)))
 	       (cl-incf seq))
-	     (if (not counter) (1+ seq)
-	       (cond
-		((string-match "[A-Za-z]" counter)
-		 (+ (- (string-to-char (upcase (match-string 0 counter))) 64)
-		    seq))
-		((string-match "[0-9]+" counter)
-		 (+ (string-to-number (match-string 0 counter)) seq))
-		(t (1+ seq))))))))
+	     (+ (org-list--counter-number counter) seq)))))
     ;; Cons each parent relative number into return value (OUT).
     (let ((out (list (funcall get-relative-number item struct prevs)))
 	  (parent item))

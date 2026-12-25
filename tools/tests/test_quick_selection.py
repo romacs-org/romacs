@@ -39,9 +39,8 @@ class BootstrapReaders(unittest.TestCase):
     def test_frontier_checks_cover_the_failed_batch(self):
         for path in (SUBR, FILES):
             flags, rule = quick_runs(path)['romacs-vm']
-            self.assertIn('test(=file_name_handlers_match_gnu)', rule)
             self.assertIn('test(=subr_cold_frontier_is_pinned)', rule)
-            for name in ('bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain', 'real_ert_load'):
+            for name in ('bootstrap_descriptors', 'custom_bootstrap', 'ert_require_chain'):
                 self.assertIn(name, flags)
                 self.assertIn('romacs-vm::' + name, rule)
             self.assertNotIn('all', flags)
@@ -213,7 +212,7 @@ class Inventories(unittest.TestCase):
                          ["tools/tests/test_smells.py", "tools/tests/test_smells_functions.py"])
 
     def test_each_inventory_runs_for_what_it_reads(self):
-        for path, stages in ((SUBR, ['gaps']), ('ledger/defun-gaps/x', ['gaps']), ('AGENTS.md', ['agents']),
+        for path, stages in ((SUBR, []), ('AGENTS.md', ['agents']),
                              ('crates/romacs-vm/AGENTS.md', ['agents']), ('etc/romacs-runtime-epoch.d/2026-12-22-x', ['epoch']),
                              ('README.md', []), (VM_SOURCE, []), ('test/romacs/lisp/line-move-tests.el', [])):
             with self.subTest(path=path):

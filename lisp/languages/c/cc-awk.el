@@ -1065,8 +1065,7 @@ std\\(err\\|in\\|out\\)\\|user\\)\\)\\_>\
       ("\\s|" 0 font-lock-warning-face t nil)
       ;; gawk 3.1 localizable strings ( _"translate me!").  2002/5/21
       ("\\(_\\)\\s|" 1 font-lock-warning-face)
-      ,@(unless (featurep 'xemacs)
-	  '(("\\(_\\)\\s\"" 1 font-lock-string-face)))
+      ("\\(_\\)\\s\"" 1 font-lock-string-face)
       ))
   "Default expressions to highlight in AWK mode.")
 

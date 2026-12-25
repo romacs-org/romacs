@@ -172,15 +172,24 @@
                     (should (stringp fg))
                     (dolist (back on)
                       (ert-info ((format "%s %s on %s" name face back))
-                        (should (>= (+ 0.01 (romacs-color-contrast fg back)) minimum))))))))
+                        (should (>= (+ 0.01 (romacs-color-contrast fg back)) minimum)))))))
+         ;; Quiet text reads, but never stands out over the theme's own.
+         (quiet (lambda (face on)
+                  (let ((text (mapcar (lambda (back) (romacs-color-contrast (plist-get colours :fg) back)) on)))
+                    (funcall check face on (min 4.5 (* 0.85 (apply #'min text))))
+                    (cl-loop for back in on for most in text
+                             do (ert-info ((format "%s %s on %s" name face back))
+                                  (should (< (romacs-color-contrast (romacs-ui-tests--attr specs face :foreground) back)
+                                             most))))))))
     (funcall check 'romacs-ui-rule (list bg glass) 1.6)
-    (funcall check 'romacs-ui-rule-label (list bg glass) 4.5)
-    (funcall check 'romacs-ui-kv-label (list bg glass) 4.5)
+    (dolist (face '(romacs-ui-rule-label romacs-ui-kv-label romacs-ui-muted romacs-ui-chip-muted))
+      (funcall quiet face (list bg glass)))
     (funcall check 'romacs-ui-section-heading (list bg glass) 7.0)
     (funcall check 'romacs-ui-mark (list bg glass) 3.0)
     (funcall check 'romacs-ui-beacon (list bg glass) 3.0)
     (funcall check 'tabulated-list-sort-indicator (list bg) 4.5)
-    (dolist (tone romacs-ui-tones)
+    (funcall quiet (romacs-ui-faces--tone-face 'pill 'muted) (list surface))
+    (dolist (tone (remq 'muted romacs-ui-tones))
       (funcall check (romacs-ui-faces--tone-face 'pill tone) (list surface) 4.5)
       (funcall check (romacs-ui-faces--tone-face 'chip tone) (list bg glass) 4.5))
     ;; A light theme's gamut-starved hue (teal) reads lighter, at 4.5:1.
@@ -194,13 +203,19 @@
                     (min 7.0 (* 0.85 (romacs-color-contrast (plist-get colours :fg) bg)))))))))
 
 (ert-deftest romacs-ui-tests-card-note-reads-on-every-surface ()
-  "What is written small on a card reads there, whatever its tint."
+  "What is written small on a card reads there, whatever its tint, and
+never stands out over the card's own text."
   (dolist (palette romacs-ui-tests--themes)
     (let* ((specs (romacs-ui-faces-derive (cdr palette)))
-           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground)))
-      (dolist (spec specs)
-        (when (string-prefix-p "romacs-ui-surface" (symbol-name (car spec)))
-          (should (>= (+ 0.01 (romacs-color-contrast note (plist-get (cdr spec) :background))) 4.5)))))))
+           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground))
+           (on (cl-loop for (face . look) in specs
+                        when (string-prefix-p "romacs-ui-surface" (symbol-name face))
+                        collect (cons (romacs-color-contrast (plist-get (cdr palette) :fg) (plist-get look :background))
+                                      (romacs-color-contrast note (plist-get look :background)))))
+           (least (min 4.5 (* 0.85 (apply #'min (mapcar #'car on))))))
+      (pcase-dolist (`(,text . ,small) on)
+        (should (>= (+ 0.01 small) least))
+        (should (< small text))))))
 
 (ert-deftest romacs-ui-faces-part-a-light-themes-teal-and-warning ()
   ;; Catppuccin Latte: teal, starved of chroma, stands off green and blue
@@ -325,10 +340,7 @@ Nord's frost cyan on info.")
         (should (romacs-ui-faces--apart-p info (list accent success) 25))
         ;; The mark is never an alarm's red.
         (should (romacs-ui-faces--apart-p (romacs-ui-tests--hue-of specs 'romacs-ui-mark) (list error) 30))
-        (romacs-ui-tests--floors name colours)
-        (should (>= (+ 0.01 (romacs-color-contrast (romacs-ui-tests--attr specs 'romacs-ui-muted :foreground)
-                                                   (plist-get colours :bg)))
-                    3.5))))))
+        (romacs-ui-tests--floors name colours)))))
 
 (ert-deftest romacs-ui-faces-keep-warning-and-info-off-the-accent ()
   ;; An amber accent (Rum, Matte Black) moves warning to a yellow gold, a

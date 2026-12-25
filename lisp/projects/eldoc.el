@@ -258,17 +258,12 @@ expression point is on." :lighter eldoc-minor-mode-string
 (defun eldoc--eval-expression-setup ()
   ;; Setup `eldoc', similar to `emacs-lisp-mode'.  FIXME: Call
   ;; `emacs-lisp-mode' itself?
-  (cond ((<= emacs-major-version 27)
-         (declare-function elisp-eldoc-documentation-function "elisp-mode")
-         (with-no-warnings
-           (add-function :before-until (local 'eldoc-documentation-function)
-                         #'elisp-eldoc-documentation-function)))
-        (t (add-hook 'eldoc-documentation-functions
-                     #'elisp-eldoc-var-docstring nil t)
-           (add-hook 'eldoc-documentation-functions
-                     #'elisp-eldoc-funcall nil t)
-           (setq-local eldoc-documentation-strategy
-                       'eldoc-documentation-default)))
+  (add-hook 'eldoc-documentation-functions
+            #'elisp-eldoc-var-docstring nil t)
+  (add-hook 'eldoc-documentation-functions
+            #'elisp-eldoc-funcall nil t)
+  (setq-local eldoc-documentation-strategy
+              'eldoc-documentation-default)
   (eldoc-mode +1))
 
 ;;;###autoload
@@ -765,13 +760,9 @@ This is meant to be used as a value for `eldoc-documentation-strategy'."
     (main secondary value docstring &rest more)
   "Defcustom helper macro for sorting `eldoc-documentation-strategy'."
   (declare (indent 2))
-  `(if (< emacs-major-version 28)
-       (progn
-         (defcustom ,secondary ,value ,docstring ,@more)
-         (define-obsolete-variable-alias ',main ',secondary "eldoc-1.1.0"))
-       (progn
-         (defcustom ,main ,value ,docstring  ,@more)
-         (defvaralias ',secondary ',main ,docstring))))
+  `(progn
+     (defcustom ,main ,value ,docstring  ,@more)
+     (defvaralias ',secondary ',main ,docstring)))
 
 (eldoc--documentation-strategy-defcustom eldoc-documentation-strategy
     eldoc-documentation-function
