@@ -88,6 +88,13 @@
       (should (equal toasts '("Completed — Worker")))
       (should (equal desktop toasts)))))
 
+(defun romacs-agent-notify-tests--receive (proc frames)
+  "Feed FRAMES to PROC and let the attachment finish any deferred records."
+  (romacs-agent--filter proc frames)
+  (with-timeout (10 (ert-fail "Queued notification records did not drain"))
+    (while (romacs-agent--output-waits-p proc)
+      (accept-process-output nil 0.01))))
+
 (ert-deftest romacs-agent-notify-attach-is-silent-until-live ()
   (romacs-agent-notify-tests--with
     (setq focus nil)
@@ -97,15 +104,17 @@
                     ((symbol-function 'romacs-agent--allow-tool-calls) #'ignore))
             (process-put proc 'romacs-agent session)
             (setf (romacs-agent-caught-up session) nil (romacs-agent-connection session) proc)
-            (romacs-agent--filter proc '("{\"seq\":1,\"out\":{\"type\":\"result\",\"result\":\"old\"}}"
-                                         "{\"attached\":1}"))
+            (romacs-agent-notify-tests--receive
+             proc '("{\"seq\":1,\"out\":{\"type\":\"result\",\"result\":\"old\"}}"
+                    "{\"attached\":1}"))
             (should (romacs-agent-caught-up session))
             (should (eq (romacs-agent-ui--state-key session) 'completed))
             (romacs-agent--changed session)
             (romacs-agent-ui--children-flush)
             (should-not (or toasts desktop))
-            (romacs-agent--filter proc '("{\"seq\":2,\"in\":{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}}"
-                                         "{\"seq\":3,\"out\":{\"type\":\"result\",\"result\":\"new\"}}"))
+            (romacs-agent-notify-tests--receive
+             proc '("{\"seq\":2,\"in\":{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}}"
+                    "{\"seq\":3,\"out\":{\"type\":\"result\",\"result\":\"new\"}}"))
             (should (equal toasts '("Completed — Worker")))
             (should (equal desktop toasts)))
         (delete-process proc)))))

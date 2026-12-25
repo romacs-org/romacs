@@ -13,7 +13,6 @@ use crate::known::Known;
 enum Place { Column(i64), Row(f64) }
 
 /// The variables one `line-move` reads, once.
-#[expect(clippy::struct_excessive_bools, reason = "one flag per option `line-move` reads")]
 struct Options {
     visual: bool,
     goal_column: Option<f64>,
@@ -77,7 +76,6 @@ impl Leaf<'_> {
     /// Point's x on its row as paint draws it, in canonical columns (GNU:
     /// `posn-at-point` less the line numbers, over `frame-char-width`);
     /// with no layout host, its column.
-    #[expect(clippy::cast_precision_loss, reason = "a column and its width are far below 2^24")]
     fn point_columns(&mut self, window: Value) -> std::result::Result<Value, Fault> {
         let (buffer, point) = (self.current_buffer()?, self.point()?);
         let byte = self.byte_of(buffer, point)?;
@@ -272,7 +270,7 @@ impl Leaf<'_> {
     /// than WINDOW's text area scrolls it by one row height instead,
     /// down while its bottom is hidden (first bringing it to the top), up
     /// while more than a row of it is scrolled away. True when it did.
-    #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "pixel heights, the hidden part positive")]
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "pixel heights, the hidden part positive")]
     fn vscroll_step(&mut self, window: Value, arg: i64) -> std::result::Result<bool, Fault> {
         let (buffer, vscroll, step) = { let w = self.vm.window(window).map_err(Fault::Error)?; (w.buffer, w.vscroll_px, self.vm.min_row_height()) };
         if buffer != self.current_buffer()? { return Ok(false); }

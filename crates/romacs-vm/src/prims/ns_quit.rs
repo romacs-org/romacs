@@ -1,6 +1,5 @@
 //! The platform's request to quit, which GNU's NS port hands Lisp as the
 //! event `ns-power-off` (src/nsterm.m): Lisp's answer when it stays.
-#![expect(clippy::unnecessary_wraps, reason = "a leaf primitive's body returns Out; telling the display cannot fail")]
 use super::Value;
 
 // Tell the display that the platform's request to quit, which Lisp got as

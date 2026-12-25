@@ -1394,11 +1394,17 @@ sys.exit(g['main']())
         expected = __import__('hashlib').sha256(gate.env(self.wt)['PATH'].encode()).hexdigest()
         self.assertEqual(identity[1]['build']['PATH'], expected)
         self.assertEqual(identity[1]['test']['PATH'], expected)
+        # One profile can hold both tools. A toolchain with a nextest of its own follows NEXTEST.
+        own = (pathlib.Path(gate.TOOLCHAIN) / 'cargo-nextest').is_file()
+        rust = list(dict.fromkeys([gate.NEXTEST, gate.TOOLCHAIN] if own else [gate.TOOLCHAIN, gate.NEXTEST]))
         for value in ('', 'relative/bin', '/somewhere:/shadow'):
             with self.subTest(value=value), mock.patch.dict(os.environ, {
                     'ROMACS_GATE_TOOLCHAIN': value, 'ROMACS_GATE_NEXTEST': value}):
                 self.assertEqual(gate.env()['PATH'], gate.gate_path())
-                self.assertEqual(gate.gate_path().split(':')[:2], [gate.TOOLCHAIN, gate.NEXTEST])
+                path = gate.gate_path().split(':')
+                self.assertEqual(path[:len(rust)], rust)
+                self.assertEqual(len(path), len(set(path)))
+                self.assertTrue(set(value.split(':')).isdisjoint(path))
 
     def test_environment_source_scan_failure_refuses(self):
         self.assertEqual(self.submit(), 0)

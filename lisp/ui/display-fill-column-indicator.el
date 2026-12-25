@@ -88,8 +88,7 @@ See Info node `Displaying Boundaries' for details."
           (setq display-fill-column-indicator-character
                 (if (and (char-displayable-p ?\u2502)
                          (or (not (display-graphic-p))
-                             (eq (aref (query-font (car (internal-char-font nil ?\u2502))) 0)
-                                 (face-font 'default))))
+                             (eq (face-font 'default nil ?\u2502) (face-font 'default))))
                     ?\u2502
                   ?|)))
         (if display-fill-column-indicator-warning

@@ -177,7 +177,6 @@ pub(crate) struct SidebandState {
 
 /// Sideband changes waiting for Lisp.
 #[derive(Default, romacs_snapshot::Snapshot)]
-#[expect(clippy::struct_excessive_bools, reason = "independent pending-change flags Lisp drains together")]
 pub(crate) struct SidebandEvents {
     pub(crate) status: bool,
     pub(crate) progress: bool,

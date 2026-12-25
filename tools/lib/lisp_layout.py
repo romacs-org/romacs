@@ -1,5 +1,5 @@
 """The Lisp tree's layout for the Python tools, from lisp/bundled.json, which Rust and
-romacs-bundled-autoloads.el read too. crates/romacs-vm-gui/src/startup.rs runtime_load_path
+romacs-bundled-autoloads.el read too. crates/romacs-vm-gui/src/lisp_layout.rs own_load_path
 follows the same rules.
 
 `directories' are the library directories under lisp/, in load-path order: lisp/ comes first,

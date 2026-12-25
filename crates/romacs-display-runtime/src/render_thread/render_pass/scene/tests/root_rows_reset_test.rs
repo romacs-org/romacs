@@ -7,7 +7,6 @@ use romacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole, WindowCur
 
 /// Rows of coloured cells with a box cursor, the second row's cells in
 /// SECOND's order of colours (no font: this crate's tests have none).
-#[expect(clippy::cast_precision_loss, reason = "a test surface's few pixels")]
 fn text(second: &str) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     (frame.char_width, frame.char_height) = (7.0, 12.0);
