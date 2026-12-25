@@ -265,6 +265,38 @@
       (romacs-agent--raise b '(:type title :title "Finished checks" :time 6))
       (flush))))
 
+(ert-deftest romacs-agent-log-activity-shows-the-thread-at-point-as-its-line-changes ()
+  "In each window its own; none for the composer, whatever the threads do."
+  (romacs-agent-log-activity-tests--siblings
+    (cl-flet ((at (id) (save-excursion
+                         (goto-char (point-min))
+                         (prop-match-beginning (text-property-search-forward 'romacs-agent-log-delegated-thread id #'equal))))
+              ;; The first word of the title in each box, and whether it has an edge.
+              (boxes () (cl-loop for overlay in (sort (overlays-in (point-min) (point-max)) :key #'overlay-start)
+                                 for block = (cdr (overlay-get overlay 'romacs-block))
+                                 when (eq (plist-get block :motion) 'selection)
+                                 collect (list (overlay-get overlay 'window)
+                                               (cadr (split-string (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))))
+                                               (plist-get block :edge))))
+              (title (child title) (setf (romacs-agent-title-auto child) t)
+                     (romacs-agent--raise child (list :type 'title :title title :time 3))))
+      (delete-other-windows)
+      (let ((one (selected-window)) (two (split-window)))
+        (run-hooks 'post-command-hook)
+        (should-not (boxes))
+        (set-window-point two (at "bbb"))
+        (romacs-list-highlight)
+        (should (equal (boxes) `((,two "bbb" nil))))
+        ;; Its line is written anew while the user types in the composer.
+        (title b "second")
+        (flush)
+        (should (equal (boxes) `((,two "second" nil))))
+        (goto-char (at "aaa"))
+        (run-hooks 'post-command-hook)
+        (title a "first")
+        (romacs-agent-ui--children-flush)
+        (should (equal (boxes) `((,one "first" t) (,two "second" nil))))))))
+
 (ert-deftest romacs-agent-log-activity-unwinds-every-thread-that-falls-silent ()
   "Rows redrawn in one tick, one under the other, all come to what they are."
   (let ((now 3.0) (romacs-working--turning nil) (romacs-working--turner nil) (romacs-agent-log--ticker nil))
