@@ -197,7 +197,7 @@ impl Vm {
         };
         let new = [dim(left)?, dim(right)?];
         let column = self.window_state.column;
-        let sides = Sides { margins: Sides::margin_pixels(new, column), ..self.window_sides(v)? };
+        let sides = Sides { margins: Sides::margin_pixels(new, column), ..self.own_sides(v)? };
         let w = self.window_mut(v)?;
         if new == [w.left_margin, w.right_margin] || !sides.leave_text(w.width, column) {
             return Ok(Value::NIL);
