@@ -51,7 +51,9 @@ as it waits for an answer and once it has one."
                  (cond ((plist-get event :questions) '("asks you:" . "asked you:"))
                        ((plist-get event :plan) '("presents its plan: proceed?" . "presented its plan"))
                        (t (let ((tool (romacs-agent-rows-name (plist-get event :tool))))
-                            (cons (format "wants to run %s:" tool) (format "asked to run %s:" tool)))))))
+                            (cons (format "wants to run %s:" tool)
+                                  (concat "asked to run: " (romacs-agent-log--one-line
+                                                            (romacs-agent-log--call-row tool (plist-get event :input))))))))))
       (cons (concat who " " open) (concat who " " settled)))))
 
 (defun romacs-agent-log--ask-command (event)
@@ -78,9 +80,9 @@ call's input, or nil for a plan, shown above it."
   (let ((questions (plist-get event :questions)))
     (cond (questions
            (mapconcat (lambda (q)
-                        (concat "  " (car q)
+                        (concat (car q)
                                 (when-let* ((options (plist-get (cdr q) :options)))
-                                  (concat "\n    " (string-join options " · ")))))
+                                  (concat "\n" (propertize (concat "  " (string-join options " · ")) 'romacs-agent-log-keys 'open)))))
                       questions "\n"))
           ((plist-get event :plan) nil)
           ((romacs-agent-log--ask-command event))
@@ -115,7 +117,7 @@ call's input, or nil for a plan, shown above it."
               (let ((text (replace-regexp-in-string "^" "  " body)))
                 (add-face-text-property 0 (length text)
                                         (if (plist-get event :questions) 'default 'romacs-ui-card-note) t text)
-                (concat "\n" text)))
+                (concat "\n" (if (plist-get event :questions) text (propertize text 'romacs-agent-log-keys 'open)))))
             "\n" (propertize "\n" 'romacs-agent-log-keys 'gap)
             (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
 
@@ -165,33 +167,34 @@ call's input, or nil for a plan, shown above it."
                 (insert row)))))))))
 
 (defun romacs-agent-log--settle-head (start)
-  "Say of the request whose card is at START that it was asked."
+  "Say of the request whose card is at START that it was asked, and what for."
   (when-let* ((text (get-text-property start 'romacs-agent-log-settled)))
     (let ((first (text-properties-at start)) (rest (text-properties-at (1+ start))))
       (save-excursion
         (goto-char start)
         (delete-region start (line-end-position))
-        (insert (apply #'propertize (substring text 0 1) first)
-                (apply #'propertize (substring text 1) rest))))))
+        (insert (apply #'propertize (substring-no-properties text 0 1) first)
+                (apply #'propertize (substring-no-properties text 1) rest))
+        (put-text-property start (point) 'romacs-agent-log-fit #'romacs-agent-log--fit-row)))))
 
 (defun romacs-agent-log--settle-ask (id)
-  "The approval block of request ID answered: no longer a warning."
+  "The request ID answered: a few quiet lines of the page, no card."
   (when-let* ((ask (romacs-agent-log--ask-of id)))
-    (let ((start (romacs-agent-log-ask-start ask)) (end (romacs-agent-log-ask-end ask)))
+    (let ((start (romacs-agent-log-ask-start ask)) (end (romacs-agent-log-ask-end ask)) (at nil))
       (romacs-agent-log--writing
         (romacs-agent-log--settle-head start)
-        ;; Its keys answer nothing any more: their row goes, and the blank
-        ;; one over it.
-        (dolist (row '(gap t))
-          (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys row)))
-            (delete-region keys (min end (save-excursion (goto-char keys) (line-beginning-position 2))))))
+        ;; What helped to answer goes: its keys, and all of its input but the
+        ;; heading's line, which RET shows.
+        (while (setq at (text-property-not-all start end 'romacs-agent-log-keys nil))
+          (save-excursion
+            (goto-char at)
+            (delete-region (max start (pos-bol)) (min end (pos-bol 2)))))
         ;; Its answer stays as it reads, the rest steps back, heading and all.
         (put-text-property start (or (text-property-any start end 'romacs-agent-log-answer t) end) 'face 'romacs-ui-card-note)
-        ;; The box goes quiet with its words.
-        (put-text-property start end 'romacs-block (romacs-ui-card-look 'muted))
-        ;; It answers nothing any more: no keys, no request to answer.
-        (remove-text-properties start end '(keymap nil romacs-agent-log-request nil))
-        (put-text-property start end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map))))
+        ;; It answers nothing any more: no card, no keys, no request.
+        (remove-list-of-text-properties start end '(romacs-block line-prefix wrap-prefix romacs-agent-log-request))
+        (put-text-property start end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map))
+        (romacs-agent-log--fit-row start (romacs-agent-log-fit-known-width))))
     (setq romacs-agent-log--asks (delq ask romacs-agent-log--asks))))
 
 (defun romacs-agent-log--close-asks (session event how)

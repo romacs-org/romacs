@@ -41,29 +41,41 @@
       (should (eq (car (get-text-property (match-beginning 0) 'romacs-block)) card))
       ;; What follows stands a blank line off it.
       (should (string-match-p "deny *\n\nMeanwhile" (shown)))
-      ;; Settled, its keys leave no line behind and the card goes quiet.
+      ;; Settled, it is two lines of the page: no card, none of its input.
       (draw :type 'answered :request-id "r" :behavior "deny")
-      (should-not (string-search "allow" (shown)))
-      (let ((end (next-single-property-change at 'romacs-block)))
-        (should-not (string-suffix-p "\n\n" (buffer-substring at end)))
-        (should-not (plist-get (cdr (get-text-property at 'romacs-block)) :rail))))))
+      (should (string-match-p "asked to run: \\$ ls\n. denied (who: not recorded)\n\nMeanwhile" (shown)))
+      (dolist (key '(romacs-block line-prefix romacs-agent-log-keys romacs-agent-log-request))
+        (should-not (text-property-not-all (point-min) (point-max) key nil)))
+      ;; RET on it shows what was asked whole.
+      (should (hash-table-p (car (get-text-property at 'romacs-agent-log-full)))))))
+
+(ert-deftest romacs-agent-log-cards-an-answered-question-keeps-its-question ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)
+          :questions '(("Which one?" :options ("Red" "Blue"))))
+    (should (string-search "Red · Blue" (shown)))
+    (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
+          :answers #s(hash-table test equal data ("Which one?" "Blue")))
+    (draw :type 'answered :request-id "q" :behavior "allow")
+    (should (string-match-p "^· The agent asked you:\n  Which one\\?\n✓ answered: Blue\n" (shown)))))
 
 (ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
-  ;; Who answered is the card's last line, whether or not words came after it.
+  ;; Who answered is its last line, whether or not words came after it.
   (romacs-agent-log-cards-tests--with
     (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "make")))
     (draw :type 'delta :text "Meanwhile.")
     (draw :type 'attributed :request-id "r" :actor '(:kind "user") :decision "allow")
-    (draw :type 'answered :request-id "r" :behavior "allow")
     (goto-char (point-min))
     (search-forward "allowed by you")
     (let ((at (match-beginning 0)))
+      ;; The harness has not taken it yet: on its card still.
       (should (eq (get-text-property at 'romacs-block)
                   (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-block nil) 'romacs-block)))
       (should-not (memq 'romacs-agent-log-note (ensure-list (get-text-property at 'face)))))
+    (draw :type 'answered :request-id "r" :behavior "allow")
     (should (string-match-p "allowed by you\n\nMeanwhile" (shown)))
     ;; It asks nothing any more, nor warns.
-    (should (string-match-p "^· The agent asked to run Bash:$" (shown)))
+    (should (string-match-p "^· The agent asked to run: \\$ make\n✓ allowed by you\n" (shown)))
     (should-not (string-search "wants to run" (shown)))
     (should-not (string-search "not recorded" (shown)))))
 
@@ -84,7 +96,7 @@
     (should-not romacs-agent-log--asks)
     (widen)
     (let ((shown (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "asked to run Bash" shown))
+      (should (string-match-p "asked to run: \\$ make" shown))
       (should-not (string-search "wants to run" shown))
       (should (= (how-many "allowed by you" (point-min) (point-max)) 1))
       (should (string-suffix-p "my draft" shown)))))
