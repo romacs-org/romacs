@@ -58,7 +58,7 @@ Every message shows then, as none is known not to match.")
   "Return a predicate over rows for FILTER and sender ONLY, or nil when neither.
 A row matches when it is from ONLY, has every `tag:T' of FILTER as a tag,
 and FILTER's words: as FOUND (a hash table of message ids) says, else
-each in its author, subject or snippet."
+each in its author, subject or snippet, whatever its case or accents."
   (let ((terms (romacs-mail-tree--terms filter)))
     (when (or terms only)
       (lambda (row)
@@ -71,7 +71,7 @@ each in its author, subject or snippet."
                  (found (gethash (gethash "id" row) found))
                  (t (cl-some (lambda (key)
                                (let ((text (gethash key row)))
-                                 (and (stringp text) (string-search term (downcase text)))))
+                                 (and (stringp text) (romacs-search-folded term text))))
                              '("name" "from" "subject" "snippet")))))
               terms))))))
 

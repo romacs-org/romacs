@@ -265,19 +265,14 @@ marked where they show; a trailing `*' marks a prefix.")
   "Mark TERMS, words, where this buffer shows them, as `romacs-mail-show-terms'."
   (setq romacs-mail-show-terms terms)
   (remove-overlays (point-min) (point-max) 'romacs-mail-term t)
-  (let ((case-fold-search t))
-    (dolist (term terms)
-      (let ((word (string-trim-right term "\\*"))
-            (left romacs-mail-show--most-marks))
-        (unless (string-empty-p word)
-          (save-excursion
-            (goto-char (point-min))
-            (while (and (> left 0) (search-forward word nil t))
-              (setq left (1- left))
-              (let ((ov (make-overlay (match-beginning 0) (match-end 0))))
-                (overlay-put ov 'romacs-mail-term t)
-                (overlay-put ov 'evaporate t)
-                (overlay-put ov 'face 'romacs-mail-match)))))))))
+  (when terms
+    (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+      (dolist (term terms)
+        (pcase-dolist (`(,beg . ,end) (romacs-mail-places (string-trim-right term "\\*") text romacs-mail-show--most-marks))
+          (let ((ov (make-overlay (+ (point-min) beg) (+ (point-min) end))))
+            (overlay-put ov 'romacs-mail-term t)
+            (overlay-put ov 'evaporate t)
+            (overlay-put ov 'face 'romacs-mail-match)))))))
 
 (provide 'romacs-mail-message)
 ;;; romacs-mail-message.el ends here
