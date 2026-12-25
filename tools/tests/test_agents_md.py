@@ -73,13 +73,19 @@ class Problems(unittest.TestCase):
             'AGENTS.md:1: `tools/gone` does not exist; fix: name what replaced it, or drop the line',
             'AGENTS.md:2: `gone-tree/guide.md` does not exist; fix: name what replaced it, or drop the line',
             'AGENTS.md:3: `make gone` is no target of the Makefile (gone); fix: name the target that replaced it',
-            'AGENTS.md:4: `cargo test -p a --test gone` names no test target of a (gone); fix: name the test file that holds it',
-            'AGENTS.md:5: `cargo test -p a --test bin` names no test target of a (bin); fix: name the test file that holds it',
+            'AGENTS.md:4: `cargo test -p a --test gone` names no test target of a (gone); fix: name the target that holds it',
+            'AGENTS.md:5: `cargo test -p a --test bin` names no test target of a (bin); fix: name the target that holds it',
             'AGENTS.md:6: `gone_live` is no harness under crates/romacs-vm-gui/harness; fix: name the harness that replaced it',
             'AGENTS.md:7: `src/lib.rs` starts at a crate; fix: write it from the repository root',
             'AGENTS.md:8: `Cargo.lock.old` is the name of no file here; fix: name what replaced it, or drop the line',
             'AGENTS.md:9: `etc/GONE` does not exist; fix: name what replaced it, or drop the line',
         ])
+
+    def test_a_file_is_no_target_of_a_package_that_declares_its_own(self):
+        manifest = self.root / 'crates/a/Cargo.toml'
+        manifest.write_text(manifest.read_text().replace('name = "a"\n', 'name = "a"\nautotests = false\n', 1))
+        self.assertEqual(self.problems('AGENTS.md', '`cargo test -p a --test declared`\n`cargo test -p a --test held`\n'),
+                         ['AGENTS.md:2: `cargo test -p a --test held` names no test target of a (held); fix: name the target that holds it'])
 
     def test_a_modules_file_opens_with_its_directory_and_is_short(self):
         self.assertEqual(self.problems('crates/a/AGENTS.md', '# crates/a\nWhat it is.\n'), [])

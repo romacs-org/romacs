@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """tools/lib/test_modules.py: the modules are the directory's files less the
 standalone ones, in romacs-vm those that boot GNU's Lisp in `gnu` and the rest
-in `all`, and `equal` passes only when each holds exactly the tests of its
-files."""
+in `all`; the manifests declare just the targets left; and `equal` passes only
+when each folded target holds its files as modules, with their tests."""
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/lib'))
 import test_modules  # noqa: E402
 
 
@@ -29,6 +31,7 @@ class TestModulesTest(unittest.TestCase):
         self.tests = self.root / 'crates/romacs-vm/tests'
         (self.tests / 'all').mkdir(parents=True)
         (self.tests / 'support').mkdir()
+        self.enterContext(mock.patch.object(test_modules, 'FRONTIERS', {'romacs-vm': {'b': 'one'}}))
         for name in ('b', 'a', 'alone', 'support/helper'):
             (self.tests / f'{name}.rs').write_text('')
         (self.tests / 'g.rs').write_text('#[path = "support/gnu_lisp.rs"]\nmod gnu_lisp;\n')
@@ -60,10 +63,29 @@ class TestModulesTest(unittest.TestCase):
         (tests / 'all/standalone.txt').write_text('alone: why\n')
         self.assertEqual(test_modules.package(self.root, 'romacs-vm-gui'), ({'a': 'all', 'g': 'all'}, {'alone': 'why'}))
         self.assertEqual(test_modules.targets(self.root, 'romacs-vm-gui'), ['--lib', '--bins', '--test', 'all', '--test', 'alone'])
-        apart = [suite(name, ['one'], package='romacs-vm-gui') for name in ('a', 'g', 'alone')]
-        whole = suite('all', ['a::one', 'g::one'], package='romacs-vm-gui')
-        self.assertEqual(test_modules.equal(inventory(*apart, whole), 'romacs-vm-gui', {'a': 'all', 'g': 'all'}, {'alone': 'why'}),
-                         (2, []))
+
+    def test_a_manifest_that_drifts_is_named(self):
+        manifest = self.tests.parent / 'Cargo.toml'
+        entry = '[[test]]\nname = "{0}"\npath = "tests/{1}.rs"\n'.format
+        head = '[package]\nname = "romacs-vm"\n'
+        entries = [entry('all', 'all/main'), entry('gnu', 'gnu/main'), entry('alone', 'alone'), entry('b', 'b')]
+        manifest.write_text(head + 'autotests = false\n' + ''.join(entries))
+        self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [])
+        manifest.write_text(head + ''.join(entries[:2] + entries[3:]) + entry('a', 'a'))
+        self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [
+            'romacs-vm: its Cargo.toml lacks `autotests = false`',
+            'romacs-vm: its Cargo.toml declares the test target a, which no list names',
+            'romacs-vm: its Cargo.toml lacks the test target alone'])
+
+    def test_a_target_declared_without_its_path_is_named(self):
+        # Cargo finds tests/a.rs for a bare `[[test]]`, which `a` in `all` holds already.
+        manifest = self.tests.parent / 'Cargo.toml'
+        entry = '[[test]]\nname = "{0}"\npath = "tests/{1}.rs"\n'.format
+        manifest.write_text('[package]\nname = "romacs-vm"\nautotests = false\n' + entry('all', 'all/main') + entry('gnu', 'gnu/main')
+                            + entry('b', 'b') + '[[test]]\nname = "alone"\n[[test]]\nname = "a"\n')
+        self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [
+            'romacs-vm: its Cargo.toml declares the test target a, which no list names',
+            'romacs-vm: its Cargo.toml declares the test target alone at None, not tests/alone.rs'])
 
     def test_a_standalone_entry_needs_a_file_and_a_reason(self):
         (self.tests / 'all/standalone.txt').write_text('gone: it was here\n')
@@ -76,31 +98,32 @@ class TestModulesTest(unittest.TestCase):
     def equal(self, *suites):
         return test_modules.equal(inventory(*suites), 'romacs-vm', {'a': 'all', 'b': 'all', 'g': 'gnu'}, {'alone': 'why'})
 
-    def test_equal_passes_when_all_holds_each_files_tests(self):
-        apart = (suite('a', ['one', 'deep::two_ignored']), suite('b', ['one']), suite('g', ['one']), suite('alone', ['one']),
-                 suite('romacs_vm', ['unit'], kind='lib'), suite('a', ['other'], package='romacs-vm-gui'))
-        whole = suite('all', ['a::one', 'a::deep::two_ignored', 'b::one', 'its_own_test'])
-        self.assertEqual(self.equal(*apart, whole, suite('gnu', ['g::one'])), (4, []))
+    def test_equal_passes_when_the_folded_targets_hold_each_file(self):
+        self.assertEqual(self.equal(suite('all', ['a::deep::two_ignored', 'b::one', 'its_own_test']), suite('gnu', ['g::one']),
+                                    suite('alone', ['one']), suite('b', ['one']),
+                                    suite('romacs_vm', ['unit'], kind='lib'), suite('a', ['other'], package='romacs-vm-gui')), (3, []))
 
-    def test_equal_names_a_test_on_one_side_only(self):
-        apart = (suite('a', ['one']), suite('b', ['one', 'two']), suite('g', ['one']), suite('alone', ['one']))
-        count, found = self.equal(*apart, suite('all', ['a::one', 'b::one', 'b::three', 'g::one']), suite('gnu', []))
-        self.assertEqual(count, 4)
-        self.assertEqual(found, ['romacs-vm: b::two is in its own target, not so in `all`',
-                                 'romacs-vm: b::three is in `all`, not so in its own target',
-                                 'romacs-vm: g::one is in `all`, not so in its own target',
-                                 'romacs-vm: g::one is in its own target, not so in `gnu`'])
+    def test_equal_names_a_file_in_the_wrong_target_or_in_none(self):
+        rest = (suite('alone', ['one']), suite('b', ['one']))
+        self.assertEqual(self.equal(*rest, suite('all', ['b::one', 'g::one']), suite('gnu', []))[1],
+                         ['romacs-vm: a lists no test in `all`', 'romacs-vm: g is a module of `all`, not so by its file',
+                          'romacs-vm: g lists no test in `gnu`'])
 
-    def test_equal_holds_ignored_tests_to_the_same_state(self):
-        apart = (suite('a', ['one_ignored']), suite('b', []), suite('g', ['one']), suite('alone', []))
-        whole = suite('all', ['a::one_ignored'])
-        whole['testcases']['a::one_ignored']['ignored'] = False
-        self.assertEqual(len(self.equal(*apart, whole, suite('gnu', ['g::one']))[1]), 2)
+    def test_equal_holds_a_frontier_to_the_same_tests_in_both_its_targets(self):
+        rest = (suite('gnu', ['g::one']), suite('alone', ['one']))
+        for test in ('two', 'one_ignored'):
+            found = self.equal(*rest, suite('all', ['a::one', 'b::one']), suite('b', [test]))[1]
+            self.assertEqual(found, ['romacs-vm: b lists other tests in `all` than in its own target'])
 
-    def test_equal_refuses_an_inventory_that_lacks_a_target_or_any_test(self):
-        self.assertIn('no test target listed for all, alone, g, gnu', self.equal(suite('a', ['one']), suite('b', []))[1][0])
-        empty = (suite('a', []), suite('b', []), suite('g', ['one']), suite('alone', ['one']), suite('all', []), suite('gnu', ['g::one']))
-        self.assertIn('modules of `all` list no test', self.equal(*empty)[1][0])
+    def test_equal_refuses_other_targets_than_the_lists_name(self):
+        self.assertEqual(self.equal(suite('all', ['a::one', 'b::one']), suite('gnu', ['g::one']), suite('b', ['one']), suite('a', ['one'])),
+                         (0, ['romacs-vm: no test target listed for alone', 'romacs-vm: a is a test target no list names']))
+
+
+class Repository(unittest.TestCase):
+    def test_the_manifests_declare_exactly_the_targets_the_lists_name(self):
+        for name in test_modules.PACKAGES:
+            self.assertEqual(test_modules.undeclared(ROOT, name), [])
 
 
 if __name__ == '__main__':

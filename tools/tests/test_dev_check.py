@@ -697,6 +697,7 @@ class Quick(unittest.TestCase):
              patch.object(check.impact, 'metadata_of', return_value=metadata), \
              patch.object(check.impact, 'users_of', return_value=set()), \
              patch.object(check.impact, 'nonincremental_tests', return_value=()), \
+             patch.object(check.impact, 'STRUCTURAL', ()), \
              patch.object(check.subprocess, 'run') as run:
             for result, expected in [(0, 0), (1, 1)]:
                 with self.subTest(result=result), patch('sys.stdout', new_callable=io.StringIO) as output:
