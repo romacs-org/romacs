@@ -67,16 +67,17 @@ changed is: the rest of its rows need no new look."
 
 (defun romacs-list--show (overlay window focused)
   "Show the row at point in WINDOW alone, FOCUSED or not, by OVERLAY or a new
-one, and return that.  Off a row OVERLAY goes, and nothing is returned."
-  (if-let* ((row (funcall romacs-list--at-point focused)))
+one, and return that.  Off a row, and where it is still to come, OVERLAY
+goes, and nothing is returned."
+  (if-let* (((not (romacs-list-pending-p window))) (row (funcall romacs-list--at-point focused)))
       (pcase-let ((`(,start ,end ,block ,face) row))
         (cond ((null overlay) (setq overlay (make-overlay start end nil t nil)))
               ((not (and (eql start (overlay-start overlay)) (eql end (overlay-end overlay))))
                (move-overlay overlay start end)))
-        (romacs-list--put overlay 'window window 'priority -50 'face face
-                          'romacs-block (and block (romacs-ui-selection block)))
+        (setq block (and block (romacs-ui-selection block)))
+        (romacs-list--put overlay 'window window 'priority -50 'face face 'romacs-block block)
         overlay)
-    (when overlay (delete-overlay overlay) nil)))
+    (when overlay (delete-overlay overlay))))
 
 (defun romacs-list--sync-selection ()
   "Show the row at point, the only one its window shows: a command may run
@@ -164,31 +165,46 @@ what names it: the row is made a plist, its :cells the source's."
         (list :id (get-text-property position 'romacs-list-id) :kind 'row :cells row)
       row)))
 
-(defun romacs-list-row ()
-  "The row on point's line, or nil: anywhere on it, its newline too, as a
-mark put over its first columns (`tabulated-list-put-tag') carries none."
+(defvar-local romacs-list-pending nil
+  "What waits for rows asked for (romacs-list-rows.el): t, the whole list,
+or some of its windows, each (WINDOW . PLACE) until it leaves PLACE.  What
+shows there is no row at point to any command.")
+
+(defun romacs-list-pending-p (&optional window)
+  "Whether the row of WINDOW, by default the selected one, is still to come."
+  (if-let* ((window (or window (selected-window))) (at (cdr-safe (assq window (ensure-list romacs-list-pending)))))
+      (and (eq (window-buffer window) (current-buffer)) (= at (window-point window)))
+    (eq romacs-list-pending t)))
+
+(defun romacs-list--row-place ()
+  "Where on point's line its row says what it is, or nil if it has none.
+A mark put over its first columns (`tabulated-list-put-tag') does not."
   (let ((start (pos-bol)))
-    (or (romacs-list--row-at start)
-        (let* ((end (min (point-max) (1+ (pos-eol))))
-               (at (next-single-property-change start 'romacs-list-row nil end)))
-          (and (< at end) (romacs-list--row-at at))))))
+    (if (get-text-property start 'romacs-list-row) start
+      (let* ((end (min (point-max) (1+ (pos-eol)))) (at (next-single-property-change start 'romacs-list-row nil end)))
+        (and (< at end) at)))))
+
+(defun romacs-list-row ()
+  "The row on point's line, or nil: anywhere on it, its newline too.
+There is none while the list's rows are still to come."
+  (unless (romacs-list-pending-p)
+    (when-let* ((at (romacs-list--row-place))) (romacs-list--row-at at))))
+
+(defun romacs-list--bounds (at)
+  "(START . END) of all lines of the row that AT, `romacs-list--row-place', is in."
+  (save-excursion
+    (let ((start (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min)))
+          (end (or (next-single-property-change at 'romacs-list-row) (point-max))))
+      (goto-char start)
+      (setq start (pos-bol))
+      (goto-char (max start (1- end)))
+      (cons start (min (point-max) (1+ (pos-eol)))))))
 
 (defun romacs-list-row-bounds (&optional position)
   "Return (START . END) covering all lines of the row at POSITION, or nil."
   (save-excursion
     (when position (goto-char position))
-    (when-let* ((row (romacs-list-row)))
-      (let* ((bol (pos-bol))
-             (at (if (eq (romacs-list--row-at bol) row) bol
-                   (next-single-property-change bol 'romacs-list-row nil (min (point-max) (1+ (pos-eol))))))
-             (start (if (eq (get-text-property at 'romacs-list-row) row)
-                        (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min))
-                      bol))
-             (end (or (next-single-property-change at 'romacs-list-row) (point-max))))
-        (goto-char start)
-        (setq start (pos-bol))
-        (goto-char (max start (1- end)))
-        (cons start (min (point-max) (1+ (pos-eol))))))))
+    (when-let* (((not (romacs-list-pending-p))) (at (romacs-list--row-place))) (romacs-list--bounds at))))
 
 (defun romacs-list--band (row face)
   "The box of ROW shown in FACE: where FACE's background is the text's, the
@@ -200,8 +216,10 @@ box shows in its place, under the row's tags.  Nil off a row."
 FOCUSED, one of a single line is `hl-line-mode's to show, and a list that
 turns that off draws its own (as mail's do) and gets none of ours."
   (when-let* (((or romacs-list-multiline (and (not focused) (bound-and-true-p hl-line-mode))))
-              (bounds (if romacs-list-multiline (romacs-list-row-bounds) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
-    (let ((row (romacs-list-row))
+              ;; Point is another window's here, which may have its row though the selected one waits.
+              (at (or (romacs-list--row-place) (not romacs-list-multiline)))
+              (bounds (if romacs-list-multiline (romacs-list--bounds at) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
+    (let ((row (and (integerp at) (romacs-list--row-at at)))
           (face (if (or focused (not (eq hl-line-face 'romacs-list-row))) hl-line-face 'romacs-list-row-inactive)))
       (if romacs-list-selection-box (list (car bounds) (cdr bounds) (and row (funcall romacs-list-selection-box row)))
         (list (car bounds) (cdr bounds) (romacs-list--band row face) face)))))
@@ -211,10 +229,11 @@ turns that off draws its own (as mail's do) and gets none of ours."
 point is on a row marked with a `romacs-list-marked' overlay, else the
 list's `hl-line-face', and put its box with it."
   (when (overlayp (bound-and-true-p hl-line-overlay))
-    (let ((face (if (and (eq hl-line-face 'romacs-list-row)
-                         (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked)) (overlays-at (pos-bol))))
-                    'romacs-list-row-marked-active
-                  hl-line-face)))
+    (let ((face (cond ((romacs-list-pending-p) nil)
+                      ((and (eq hl-line-face 'romacs-list-row)
+                            (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked)) (overlays-at (pos-bol))))
+                       'romacs-list-row-marked-active)
+                      (t hl-line-face))))
       (romacs-list--put hl-line-overlay 'face face
                         'romacs-block (when-let* ((band (romacs-list--band (romacs-list-row) face))) (romacs-ui-selection band))))))
 

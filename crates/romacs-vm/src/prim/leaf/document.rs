@@ -70,9 +70,10 @@ impl Leaf<'_> {
         self.document_update(id, change)
     }
 
-    pub(crate) fn document_goto(&mut self, id: Value, page: Value, y: Value, center: Value) -> Out {
+    pub(crate) fn document_goto(&mut self, id: Value, page: Value, y: Value, center: Value, sequence: Value) -> Out {
         let y = if y == Value::NIL { None } else { Some(self.doc_number(y)?) };
-        let change = DocumentChange::Goto { page: parse_natural(page)?.max(1), y, center: center != Value::NIL };
+        let sequence = if sequence == Value::NIL { 0 } else { parse_natural(sequence)? };
+        let change = DocumentChange::Goto { page: parse_natural(page)?.max(1), y, center: center != Value::NIL, sequence };
         self.document_update(id, change)
     }
 

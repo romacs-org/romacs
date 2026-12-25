@@ -31,7 +31,8 @@
                "BEFORE DELETE ON node_links BEGIN "
                "SELECT RAISE(ABORT, 'forced delete failure'); END"))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (should-error (gnosis-links-cleanup)))
+        (should (string-search "forced delete failure"
+                               (error-message-string (should-error (gnosis-links-cleanup) :type 'sqlite-error)))))
       (should (equal (gnosis-select '[source dest] 'thema-links)
                      `((,source ,orphan))))
       (should (equal (gnosis-select '[source dest] 'node-links)
@@ -54,7 +55,8 @@
                "BEFORE INSERT ON thema_links BEGIN "
                "SELECT RAISE(ABORT, 'forced insert failure'); END"))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (should-error (gnosis-links-sync)))
+        (should (string-search "forced insert failure"
+                               (error-message-string (should-error (gnosis-links-sync) :type 'sqlite-error)))))
       (should (equal (gnosis-select '[source dest] 'thema-links)
                      `((,source ,orphan))))
       (should-not

@@ -45,8 +45,9 @@
   (apply #'concat (mapcar #'romacs-list-rows--line rows)))
 
 (defun romacs-list-rows-tests--ids ()
-  "The ids of the lines of the current list."
-  (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
+  "The ids of the lines of the current list, those of the rows before too."
+  (let ((romacs-list-pending nil))
+    (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
 
 (defun romacs-list-rows-tests--same (text rows)
   "Check TEXT is ROWS as Lisp prints them, properties too."
@@ -883,8 +884,10 @@ as rows come above."
     (romacs-list-rows-tests--with (romacs-rows-sequence (romacs-list-rows-tests--rows 60))
       (should (equal (romacs-list-rows-tests--ids) '(0 1 2)))
       (should (string-suffix-p "\n⋯ 3 rows shown\n" (buffer-string)))
+      ;; Its end is the source's.
       (call-interactively #'romacs-list-rows-last)
-      (should (= (plist-get (romacs-list-row) :id) 2)))))
+      (should (= (plist-get (romacs-list-row) :id) 59))
+      (should (equal (romacs-list-rows-tests--ids) '(57 58 59))))))
 
 (ert-deftest romacs-list-rows-a-raised-limit-grows-on ()
   (let ((romacs-list-rows-limit 3))
@@ -990,7 +993,9 @@ as rows come above."
       (romacs-list-rows--filter "title 800" nil)
       (while (romacs-list-rows--drawable-p)
         (should (> (length (romacs-list-rows-tests--ids)) 20))
-        (should (= (plist-get (romacs-list-row) :id) 0))
+        (should (= (get-text-property (point) 'romacs-list-id) 0))
+        ;; It is none of the filter's.
+        (should-not (romacs-list-row))
         (romacs-list-rows--turn (current-buffer))
         (should (< (setq turns (1+ turns)) 100)))
       (should (> turns 1))

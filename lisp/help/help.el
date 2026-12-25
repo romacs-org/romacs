@@ -61,6 +61,7 @@ buffer.")
 
 (autoload 'romacs-manual "romacs-manual" "Read the Romacs manual." t)
 (autoload 'romacs-manuals "romacs-manuals" "List every manual there is to read." t)
+(autoload 'library-info-dispatch "library-ui" "Open the Library, Manuals, or GNU Info." t)
 (autoload 'romacs-tutorial "romacs-tutorial" "Learn the keys of Romacs by using them." t)
 (defalias 'help-with-tutorial #'romacs-tutorial)
 
@@ -96,7 +97,7 @@ buffer.")
   "u"    #'apropos-user-option
 
   "r"    #'romacs-manual
-  "i"    #'romacs-manuals
+  "i"    #'library-info-dispatch
 
   "k"    #'describe-key
   "l"    #'view-lossage
@@ -418,6 +419,7 @@ Do not call this in the scope of `with-help-window'."
        ("describe-variable" "Show help for variable")
        ("describe-symbol" "Show help for function or variable"))
       ("Manuals"
+       ("library-info-dispatch" "Open the Library, all manuals, or GNU Info (see `library-info-command')")
        ("romacs-manuals" "List every manual: Romacs's, guides and man pages")
        ("romacs-manual" "Read the Romacs manual")
        ("romacs-tutorial" "Learn the keys by using them")

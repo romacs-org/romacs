@@ -35,7 +35,8 @@ pub enum DocumentChange {
     Scroll { lines: f32, pages: f32 },
     /// Show `page` with point `y` of it at the surface's top (the page's top
     /// when None); `center` puts `y` a third of the way down instead.
-    Goto { page: u32, y: Option<f32>, center: bool },
+    /// The next settled viewport answers the latest request's sequence.
+    Goto { page: u32, y: Option<f32>, center: bool, sequence: u32 },
     Fit(DocumentFit),
     /// Zoom by a factor around the surface's centre.
     Zoom(f32),
@@ -57,6 +58,8 @@ pub struct DocumentPlace {
     pub page: u32,
     pub top: f32,
     pub scale: f32,
+    /// The jump answered, zero for layout alone, or None for a user scroll.
+    pub goto: Option<u32>,
 }
 
 /// What the render thread reports about one document view.
@@ -66,7 +69,7 @@ pub enum DocumentEvent {
     Ready { pages: u32 },
     /// Could not be opened. Terminal. `password` when it needs one.
     Failed { error: String, password: bool },
-    /// The view settled somewhere new (after a scroll, a zoom, a resize).
+    /// The view moved or answered a jump, even one to the same place.
     Moved(DocumentPlace),
     /// A link was clicked: to a page (and point down it) or a URI.
     Link { page: Option<u32>, y: Option<f32>, uri: Option<String> },

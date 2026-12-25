@@ -133,6 +133,8 @@ struct Doc {
     /// Where Lisp last sent the view while the pages' own sizes are not
     /// laid out: gone to again once they are. Scrolling drops it.
     goal: Option<(u32, Option<f32>, bool)>,
+    /// What the next settled viewport answers. Layout alone is sequence zero.
+    answer: Option<u32>,
     told: Option<DocumentPlace>,
     sized: bool,
     dirty: bool,
@@ -170,7 +172,7 @@ impl Doc {
         Self {
             source: None, sizes: Vec::new(), sizes_from: Sizes::Estimated, logical, fit: DocumentFit::Width, column: layout::column(&[], 1.0, px::of(logical.0)),
             top: 0.0, target: 0.0, glide: None, invert: false, background: [0.5, 0.5, 0.5], marks: Vec::new(), selection: None,
-            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, told: None, sized: false, dirty: true, failed: false,
+            drag: None, asked: HashMap::new(), held: Vec::new(), goal: None, answer: Some(0), told: None, sized: false, dirty: true, failed: false,
         }
     }
 
@@ -204,8 +206,14 @@ impl Doc {
     }
 
     fn scroll_by(&mut self, pixels: f32) {
+        let target = (self.target + pixels).clamp(0.0, self.column.most(self.surface().1));
+        // A key at the edge neither moves the view nor supersedes a jump.
+        if target - self.target == 0.0 {
+            return;
+        }
         self.goal = None;
-        self.target = (self.target + pixels).clamp(0.0, self.column.most(self.surface().1));
+        self.answer = None;
+        self.target = target;
         self.glide = self.glide.map(|glide| glide.onward(self.top));
     }
 
@@ -237,7 +245,7 @@ impl Doc {
     fn place(&self) -> Option<DocumentPlace> {
         let (i, _) = self.column.page_at(self.top + self.surface().1 / 3.0)?;
         let top = ((self.top - self.column.tops[i]) / self.column.scale).max(0.0);
-        Some(DocumentPlace { page: u32::try_from(i).unwrap_or(u32::MAX - 1) + 1, top, scale: self.column.scale })
+        Some(DocumentPlace { page: u32::try_from(i).unwrap_or(u32::MAX - 1) + 1, top, scale: self.column.scale, goto: Some(0) })
     }
 }
 
@@ -304,7 +312,11 @@ impl DocumentStore {
         let Some(doc) = self.docs.get_mut(&id) else { return };
         match change {
             DocumentChange::Scroll { lines, pages } => doc.scroll_by(lines * LINE + pages * (doc.surface().1 - 2.0 * LINE)),
-            DocumentChange::Goto { page, y, center } => doc.goto(page, y, center),
+            DocumentChange::Goto { page, y, center, sequence } => {
+                doc.answer = Some(sequence);
+                doc.told = None; // Even an unchanged viewport must answer.
+                doc.goto(page, y, center);
+            }
             DocumentChange::Fit(fit) => { doc.fit = fit; doc.relayout(); }
             DocumentChange::Zoom(factor) => { doc.fit = DocumentFit::Scale(doc.column.scale * factor); doc.relayout(); }
             DocumentChange::Invert(invert) => { doc.invert = invert; doc.dirty = true; }
@@ -518,9 +530,12 @@ fn ease(doc: &mut Doc, now: Instant) {
 }
 
 fn tell_place(id: u32, doc: &mut Doc, events: &mut Vec<(u32, DocumentEvent)>) {
-    if let Some(place) = doc.place() && Some(place) != doc.told {
-        doc.told = Some(place);
-        events.push((id, DocumentEvent::Moved(place)));
+    if let Some(place) = doc.place() {
+        let goto = doc.answer.replace(0);
+        if Some(place) != doc.told {
+            doc.told = Some(place);
+            events.push((id, DocumentEvent::Moved(DocumentPlace { goto, ..place })));
+        }
     }
 }
 
