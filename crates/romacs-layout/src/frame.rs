@@ -4,6 +4,7 @@ use super::{LayoutEngine, Store, color, differ, face_at, ink, new_frame, px, win
 use crate::bars::paint_bars;
 use crate::catalog::stamp;
 use crate::placed::{hide_cursors_off, place_busy_logo, placed_windows};
+use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
 use romacs_display_protocol::{
     Color, DisplayFrameId, DisplayWindowId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
@@ -210,6 +211,12 @@ fn next_layout_identity() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Say that the boxes of FRAME from FIRST on that select do so in BUFFER.
+fn own_selections(frame: &mut FrameGlyphBuffer, first: usize, buffer: Option<u64>) {
+    if frame.blocks[first..].iter().all(|block| block.selected.is_none()) { return; }
+    for selected in Arc::make_mut(&mut frame.blocks)[first..].iter_mut().filter_map(|block| block.selected.as_mut()) { selected.buffer = buffer; }
+}
+
 /// SNAPSHOT laid out with every cursor its windows own, on or off, its
 /// windows' ink reaching into the PADDING round them no window owns.
 fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<(FrameGlyphBuffer, Bars, Vec<WindowEnd>), String> {
@@ -227,7 +234,9 @@ fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64,
             let placed = placed?;
             let cursor = window_cursor(placed, cursor);
             let echo_face = (placed.snapshot.id == chrome.minibuffer).then_some(next_face);
+            let boxes = frame.blocks.len();
             ends.push(store.window(&placed.snapshot, Some((&mut frame, &mut next_face)), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &OneColumn)?);
+            own_selections(&mut frame, boxes, placed.buffer_id);
             if let (Some(ink), Some(face)) = (chrome.busy_caption, echo_face.map(FaceId::new))
                 && frame.faces.contains_key(&face)
             {
@@ -367,6 +376,6 @@ fn selection_box(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: &
         bounds: Rect::new(x, y + shown.y, width, shown.height), clip: Rect::new(x, y, width, px::of(window.height)),
         radius: style.band_radius,
         fill: Some(color(window.faces.get(face)?.background)), edge: None, rail: None,
-        base: color(window.faces.first()?.background), within: None, selected: Some(u64::from(row)),
+        base: color(window.faces.first()?.background), within: None, selected: Some(Selected { row: u64::from(row), buffer: placed.buffer_id }),
     })
 }

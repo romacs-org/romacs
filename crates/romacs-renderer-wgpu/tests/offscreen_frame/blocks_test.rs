@@ -3,7 +3,7 @@
 //! whole does, while the boxes grow, move, recolour and go.
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
-use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
+use romacs_display_protocol::frame_glyphs::{RoundBox, Selected, StretchLook, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
@@ -19,6 +19,7 @@ const EDGE: Color = Color::rgb(0.0, 1.0, 0.0);
 const RAIL: Color = Color::rgb(1.0, 0.0, 0.0);
 const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
+const POINT: Option<Selected> = Some(Selected { row: 2, buffer: None });
 
 fn block(bounds: Rect) -> TextBlock {
     TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, selected: None }
@@ -388,7 +389,7 @@ fn a_glow_lies_on_its_card_and_under_the_selection() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     let card = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) };
     let chip = TextBlock { depth: 1, fill: Some(BASE), ..block(Rect::new(40.0, 5.0, 10.0, 10.0)) };
-    let selected = TextBlock { fill: Some(RAIL), selected: Some(2), ..block(Rect::new(10.0, 18.0, 60.0, 20.0)) };
+    let selected = TextBlock { fill: Some(RAIL), selected: POINT, ..block(Rect::new(10.0, 18.0, 60.0, 20.0)) };
     let shown = frame(1.0, &BLANK, &[card, chip, selected]);
     let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 18), (20, 30)];
     h.renderer.afterglow = vec![TextBlock { fill: Some(BAND), edge: Some(BASE), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) }];
@@ -403,7 +404,7 @@ fn a_tag_shows_on_a_highlighted_row() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     let tag = TextBlock { depth: 1, edge: Some(EDGE), ..block(Rect::new(72.0, 11.0, 12.0, 8.0)) };
     let row = |selected| TextBlock { fill: Some(BAND), selected, ..block(Rect::new(4.0, 10.0, 88.0, ROW)) };
-    let [lit, selected] = [None, Some(2)].map(|selected| frame(1.0, &TEXT, &[row(selected), tag]));
+    let [lit, selected] = [None, POINT].map(|selected| frame(1.0, &TEXT, &[row(selected), tag]));
     assert_eq!(colours(&mut h, &selected, 1.0, &[(71, 15), (72, 15), (78, 15), (88, 15)]), [BAND, EDGE, FILL, BAND].map(rgb));
     assert_eq!(colours(&mut h, &lit, 1.0, &[(78, 15)]), [BAND].map(rgb), "another box says nothing of the face");
     let mut rows = RowCache::default();

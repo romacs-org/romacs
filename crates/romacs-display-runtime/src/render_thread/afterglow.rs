@@ -13,7 +13,7 @@
 //! row is there still: the rows both frames show say how far the text
 //! scrolled, and that far off its own row must read as it did. In any doubt
 //! there is no glow.
-use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, RowId, RowKind};
+use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, RowExtra, RowId, RowKind};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, GlyphRowRole, TextBlock};
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_display_protocol::{Color, DisplayWindowId, Rect};
@@ -22,8 +22,12 @@ use std::sync::Arc;
 
 use super::motion_clock::Motion;
 
-/// How strong a glow starts beside the box it was.
-const START: f32 = 0.28;
+/// How much of the light of the box's fill a glow starts with.
+const FILL: f32 = 0.28;
+/// How far a glow's outline starts from the ground toward the box's, as the
+/// eye sees it: light alone would show a bright one on a dark ground half
+/// as strong as a selection, and a dark one on a light ground hardly at all.
+const EDGE: f32 = 0.16;
 /// How long it lasts, in seconds.
 const LASTS: f32 = 0.09;
 /// The columns a list may mark its selected row in, before what it says.
@@ -36,10 +40,11 @@ struct Line {
     row: Arc<DisplayRow>,
 }
 
-/// The box a selection left, and when it did.
+/// The box a selection left, what it lies on, and when it was left.
 #[derive(Clone)]
 struct Glow {
     block: TextBlock,
+    ground: Color,
     since: EventTime,
 }
 
@@ -77,7 +82,7 @@ impl Afterglow {
             let lines = lines_of(frame, block.window);
             let drawn = last.iter_mut().find(|last| last.now.block.window == block.window).and_then(|last| last.drawn.take());
             let glow = drawn.as_ref().filter(|_| glows).and_then(|drawn| drawn.glow_beside(&block, &lines, now));
-            let glow = glow.map(|glow| Glow { block: uncoloured_on_a_card(glow.block, frame), ..glow });
+            let glow = glow.map(|glow| glow.on_its_card(frame));
             Seen { now: Shown { block, lines, glow }, drawn }
         }).collect();
         if !seen.is_empty() { self.frames.insert(id, seen); }
@@ -137,13 +142,15 @@ impl Shown {
     /// its LINES, after this was drawn: the box this was, when BLOCK is
     /// elsewhere, or what glowed beside this still.
     fn glow_beside(&self, block: &TextBlock, lines: &[Line], now: EventTime) -> Option<Glow> {
-        let place = |block: &TextBlock| (block.clip, block.base);
+        let place = |block: &TextBlock| (block.clip, block.base, block.selected.map(|selected| selected.buffer));
         if place(&self.block) != place(block) { return None; }
         let down = scrolled(&self.lines, lines)?;
         let left = self.follow(&self.block, down, lines)?;
-        if !near((left.bounds.x, left.bounds.y), (block.bounds.x, block.bounds.y)) { return Some(Glow { block: left, since: now }); }
-        let glow = self.glow.as_ref()?;
-        Some(Glow { block: self.follow(&glow.block, down, lines)?, since: glow.since })
+        let at = |block: &TextBlock| (block.bounds.x, block.bounds.y);
+        // Where it is on the screen still, the list went by under it.
+        if !near(at(&left), at(block)) && !near(at(&self.block), at(block)) { return Some(Glow { block: left, ground: left.base, since: now }); }
+        let glow = self.glow.as_ref().filter(|_| near((0.0, down), (0.0, 0.0)))?;
+        Some(Glow { block: self.follow(&glow.block, down, lines)?, ..*glow })
     }
 
     /// BLOCK, on lines of this, DOWN on the screen among LINES; none when a
@@ -163,38 +170,56 @@ impl Shown {
 }
 
 impl Glow {
-    /// How strong it is at NOW beside the box it was.
-    fn strength(&self, now: EventTime) -> f32 {
+    /// The share of it left at NOW.
+    fn left(&self, now: EventTime) -> f32 {
         let left = (1.0 - now.saturating_since(self.since).as_secs_f32() / LASTS).max(0.0);
-        START * left * left
+        left * left
     }
 
     /// Whether it differs at NOW from what it lies on.
     fn seen_at(&self, now: EventTime) -> bool {
-        let levels = |color: Color| [color.r, color.g, color.b].map(|level| f32::from(Color::linear_component_to_srgb_u8(level)));
-        let base = levels(self.block.base);
-        let apart = |color: Color| levels(color).into_iter().zip(base).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
-        let most = [self.block.fill, self.block.edge].into_iter().flatten().map(apart).fold(0.0, f32::max);
-        most * self.strength(now) >= 1.0
+        let glow = self.at(now);
+        let levels = |color: Color| [color.r, color.g, color.b].map(Color::linear_component_to_srgb_u8);
+        [glow.fill, glow.edge].into_iter().flatten().any(|color| levels(mixed(self.ground, color, color.a)) != levels(self.ground))
     }
 
     /// It at NOW.
     fn at(&self, now: EventTime) -> TextBlock {
-        let faint = |color: Color| Color { a: color.a * self.strength(now), ..color };
-        TextBlock { fill: self.block.fill.map(faint), edge: self.block.edge.map(faint), rail: None, selected: None, ..self.block }
+        let left = self.left(now);
+        let fill = self.block.fill.map(|color| Color { a: color.a * FILL * left, ..color });
+        let edge = self.block.edge.map(|color| Color { a: color.a * light_of(self.ground, color, EDGE * left), ..color });
+        TextBlock { fill, edge, rail: None, selected: None, ..self.block }
+    }
+
+    /// It on the card of FRAME it lies on, if one with a fill: that says what
+    /// state the card is in, so the glow has none.
+    fn on_its_card(self, frame: &FrameGlyphBuffer) -> Self {
+        let glow = &self.block;
+        let (x, y) = (glow.bounds.x + glow.bounds.width / 2.0, glow.bounds.y + glow.bounds.height / 2.0);
+        let on = |card: &&TextBlock| {
+            let b = &card.bounds;
+            card.window == glow.window && card.depth == glow.depth && card.selected.is_none()
+                && b.x <= x && x <= b.right() && b.y <= y && y <= b.bottom()
+        };
+        let Some(ground) = frame.blocks.iter().filter(on).find_map(|card| card.fill) else { return self };
+        Self { block: TextBlock { fill: None, ..self.block }, ground, ..self }
     }
 }
 
-/// GLOW, less its fill where it lies on a card of FRAME with one: that says
-/// what state the card is in.
-fn uncoloured_on_a_card(glow: TextBlock, frame: &FrameGlyphBuffer) -> TextBlock {
-    let (x, y) = (glow.bounds.x + glow.bounds.width / 2.0, glow.bounds.y + glow.bounds.height / 2.0);
-    let on = |card: &TextBlock| {
-        let b = &card.bounds;
-        card.window == glow.window && card.depth == glow.depth && card.selected.is_none() && card.fill.is_some()
-            && b.x <= x && x <= b.right() && b.y <= y && y <= b.bottom()
-    };
-    if frame.blocks.iter().any(on) { TextBlock { fill: None, ..glow } } else { glow }
+/// PART of the way from A to B, in light.
+fn mixed(a: Color, b: Color, part: f32) -> Color {
+    let mix = |a: f32, b: f32| a + (b - a) * part;
+    Color { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: a.a }
+}
+
+/// How much of INK's light over GROUND's looks PART of the way to INK: the
+/// display mixes light, and the eye sees steps as sRGB has them.
+fn light_of(ground: Color, ink: Color, part: f32) -> f32 {
+    let seen = mixed(ground.linear_to_srgb(), ink.linear_to_srgb(), part).srgb_to_linear();
+    let way = |to: Color| [to.r - ground.r, to.g - ground.g, to.b - ground.b];
+    let along = |by: [f32; 3]| by.into_iter().zip(way(ink)).map(|(a, b)| a * b).sum::<f32>();
+    let whole = along(way(ink));
+    if whole > 0.0 { along(way(seen)) / whole } else { 0.0 }
 }
 
 /// The selections of FRAME, one a window: of two, neither glows.
@@ -213,17 +238,16 @@ fn lines_of(frame: &FrameGlyphBuffer, window: DisplayWindowId) -> Arc<[Line]> {
 
 fn near(a: (f32, f32), b: (f32, f32)) -> bool { (a.0 - b.0).abs() < 0.5 && (a.1 - b.1).abs() < 0.5 }
 
-/// Whether A and B read the same, in whatever faces.
+/// Whether A and B read the same, in whatever colours.
 fn reads_as(a: &Arc<DisplayRow>, b: &Arc<DisplayRow>) -> bool { Arc::ptr_eq(a, b) || said(a).eq(said(b)) }
 
 /// What ROW says and where, but what its being selected may change: the
-/// stretch that fills its line, and the signs and numbers in its first
-/// columns, as a bar or its line's number.
-fn said(row: &DisplayRow) -> impl Iterator<Item = (RowKind, u32, Option<char>)> {
+/// stretch that fills its line, and the signs in its first columns, as a bar.
+fn said(row: &DisplayRow) -> impl Iterator<Item = (u32, Option<char>, Option<&RowExtra>)> {
     row.glyphs.iter().filter_map(|glyph| {
         let ch = if glyph.kind == RowKind::Char { char::from_u32(glyph.ch) } else { None };
-        let marks = glyph.x < MARKS * glyph.width && ch.is_some_and(|ch| !ch.is_alphabetic());
-        (glyph.kind != RowKind::Stretch && !marks).then_some((glyph.kind, glyph.x.to_bits(), ch))
+        let marks = glyph.x < MARKS * glyph.width && ch.is_some_and(|ch| !ch.is_alphanumeric());
+        (glyph.kind != RowKind::Stretch && !marks).then(|| (glyph.x.to_bits(), ch, row.extra(glyph)))
     })
 }
 

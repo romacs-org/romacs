@@ -4,6 +4,7 @@
 //! before it, so it has another id in each frame and one glyph more.
 use super::*;
 use romacs_display_protocol::display_rows::{Look, PlacedRow, RowExtra, RowGlyph, RowInk};
+use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::frame_time::observe_platform_now;
 use romacs_display_protocol::types::Px;
 use romacs_display_protocol::{BoxVerticalEdges, FaceId};
@@ -79,7 +80,7 @@ fn selection(first: usize, row: usize) -> TextBlock {
     let clip = Rect::new(0.0, 0.0, 200.0, 80.0);
     TextBlock {
         window: WINDOW, depth: 0, bounds: Rect::new(0.0, top(row) - top(first), 200.0, HIGH), clip, radius: 4.0, fill: Some(Color::BLUE),
-        edge: Some(Color::WHITE), rail: None, base: Color::BLACK, within: None, selected: Some(row as u64),
+        edge: Some(Color::WHITE), rail: None, base: Color::BLACK, within: None, selected: Some(Selected { row: row as u64, buffer: Some(1) }),
     }
 }
 
@@ -95,9 +96,9 @@ fn the_row_a_selection_leaves_glows() {
         let mut before = f32::INFINITY;
         for _ in 0..4 {
             let glow = list.glowing().expect("it glows");
-            assert_eq!(TextBlock { fill: Some(Color::BLUE), edge: Some(Color::WHITE), selected: Some(1), ..glow }, selection(0, 1));
+            assert_eq!(TextBlock { fill: Some(Color::BLUE), edge: Some(Color::WHITE), selected: selection(0, 1).selected, ..glow }, selection(0, 1));
             let strength = glow.fill.unwrap().a;
-            assert!(strength < before.min(0.5) && glow.edge.unwrap().a.to_bits() == strength.to_bits(), "{strength} after {before}");
+            assert!(strength < before.min(0.5), "{strength} after {before}");
             before = strength;
             list.after(20);
         }
@@ -121,18 +122,63 @@ fn a_held_key_leaves_one_row_glowing() {
     assert_eq!(list.at(), Some(Px(20.0)));
 }
 
-/// The glow is its row's: it goes with that as the list scrolls, under a
-/// selection that goes on or stays, and out of sight with it.
+/// The outline that glows is as faint to the eye on any theme: in light
+/// alone, a pale one on black looks half as strong as the selection's.
 #[test]
-fn a_glow_scrolls_with_its_row() {
+fn an_outline_glows_as_faintly_on_a_dark_theme_as_on_a_light_one() {
+    let grey = |level: u32| Color::from_pixel(level * 0x01_0101);
+    for (ground, edge) in [(0x12, 0xA7), (0x00, 0xFF), (0xEB, 0x1E), (0xFF, 0x00)] {
+        let boxed = |row| TextBlock { base: grey(ground), edge: Some(grey(edge)), fill: None, ..selection(0, row) };
+        let mut list = List::new();
+        list.show(0, vec![boxed(0)]);
+        list.show(0, vec![boxed(1)]);
+        let glow = list.glowing().expect("it glows").edge.unwrap();
+        let level = |color: Color| f32::from(Color::linear_component_to_srgb_u8(color.r));
+        let way = (level(mixed(grey(ground), glow, glow.a)) - level(grey(ground))) / (level(grey(edge)) - level(grey(ground)));
+        assert!((0.12..=0.20).contains(&way), "{ground:x} to {edge:x}: {way}");
+    }
+}
+
+/// A key held where the list scrolls: the box stays where it is on the
+/// screen, and the rows go by under it. Nothing beside it flickers, and a
+/// glow from before goes out. One that moves on the screen too leaves one.
+#[test]
+fn a_box_a_list_scrolls_by_under_leaves_no_glow() {
     let mut list = List::new();
+    list.select(0, 2);
     list.select(0, 3);
-    list.select(1, 4);
     assert_eq!(list.at(), Some(Px(40.0)));
-    list.select(2, 4);
-    assert_eq!(list.at(), Some(Px(20.0)));
-    list.select(4, 4);
-    assert_eq!(list.at(), None);
+    for first in 1..4 {
+        list.select(first, first + 3);
+        assert_eq!(list.at(), None, "scrolled by {first}");
+    }
+    list.select(4, 5);
+    assert_eq!(list.at(), Some(Px(40.0)), "row 6, scrolled up by one");
+    list.select(5, 5);
+    assert_eq!(list.at(), None, "scrolled with its row");
+}
+
+/// What a row says, by turns: another number, and another cluster of one
+/// base character, neither of which is the row it was.
+#[test]
+fn a_row_that_says_another_number_or_cluster_does_not_glow() {
+    let glyph = |x: f32, ch: u32, kind| RowGlyph { x, ch, kind, ..row(65, false).glyphs[1] };
+    let file = |n: char| DisplayRow::new(vec![glyph(8.0, 102, RowKind::Char), glyph(16.0, u32::from(n), RowKind::Char)], vec![]);
+    let flag = |text: &str| DisplayRow::new(vec![glyph(8.0, 0, RowKind::Composed)], vec![RowExtra::Composed { text: text.into(), base: 'e' }]);
+    for (what, was, is) in [("file1, file2", file('1'), file('2')), ("a cluster", flag("e\u{301}"), flag("e\u{300}"))] {
+        let same = Arc::new(was.clone());
+        for (is, glows) in [(Arc::new(is), false), (same, true)] {
+            let mut list = List::new();
+            // The rows are new to each frame: they are known by what they say.
+            list.rows = std::iter::repeat_n(Arc::new(was.clone()), 40).collect();
+            let shown = |list: &List, selected| { let mut frame = list.frame(0, vec![]); frame.blocks = vec![selection(0, selected)].into(); frame };
+            list.glow.observe(&shown(&list, 0), list.now);
+            list.glow.note_drawn(|_| true);
+            list.rows = std::iter::repeat_n(is, 40).collect();
+            list.glow.observe(&shown(&list, 1), list.now);
+            assert_eq!(list.glowing().is_some(), glows, "{what}");
+        }
+    }
 }
 
 /// Another list in the window, a filter, a theme, a second selection: the
@@ -143,9 +189,10 @@ fn a_row_that_is_gone_does_not_glow() {
     let filtered = |list: &mut List| { list.rows.drain(..2); };
     let replaced = |list: &mut List| list.rows = (0..40).map(|n| row(200 + n, false)).collect();
     let nothing = |_: &mut List| ();
-    let cases: [(&str, Change, Vec<TextBlock>); 5] = [
+    let cases: [(&str, Change, Vec<TextBlock>); 6] = [
         ("another list", replaced, vec![selection(0, 1)]), ("a filter", filtered, vec![selection(0, 1)]),
         ("another theme", nothing, other(|block| block.base = Color::WHITE)), ("the text area", nothing, other(|block| block.clip.width = 100.0)),
+        ("a list that reads alike in another buffer", nothing, other(|block| block.selected.as_mut().unwrap().buffer = Some(2))),
         ("two selections", nothing, vec![selection(0, 1), selection(0, 2)]),
     ];
     for (what, change, boxes) in cases {

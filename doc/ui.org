@@ -702,12 +702,14 @@ background, as =hl-line= gives it, shows the box and the tags on it.
 
 When the box goes to another row it is there, whole, in the key's own
 frame.  The box it was stays on the row it left and fades in 90 ms, from
-about a quarter of its strength: nothing moves, and a held key never shows
-a row late.  Each window has one such glow at most, of the last row that was
-drawn as selected.  It goes with its text as that scrolls, and there is none
-where that text is gone or reads otherwise, nor after a theme switch, nor
-with =romacs-animation= off.  A list may mark its selected row with signs or
-a number in the first eight columns.  On a card with a fill of its own, which
+about a quarter of its fill and a sixth of the way to its outline as the eye
+sees that: nothing moves, and a held key never shows a row late.  Each window
+has one such glow at most, of the last row that was drawn as selected.  There
+is none while a list scrolls by under a box that stays in its place, where the
+row's text is gone or reads otherwise, in a buffer the window did not show, or
+with =romacs-animation= off.  One that glows as the theme changes fades out in
+its old colour.  A list may mark its selected row with signs, not letters or
+digits, in the first eight columns.  On a card with a fill of its own, which
 says its state, the outline alone glows.
 
 =romacs-list= gives every list's row at point such a box, and a picker's

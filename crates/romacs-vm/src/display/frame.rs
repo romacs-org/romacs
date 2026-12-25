@@ -296,11 +296,11 @@ impl Vm {
         // A peer may own this prompt even while another root is selected.
         // Save its window id before formatting the child can run Lisp.
         let mini = if hosts { Some(self.window(self.frame(self.top_frame(frame))?.minibuffer)?.id) } else { None };
-        let mut windows = self.snapshot_leaves(self.leaf_ids(root)?, false)?;
+        let mut windows = self.snapshot_leaves(self.leaf_ids(root)?)?;
         if let Some(mini) = mini {
             *echo_plate = Some((background, px::of(radius)));
             let local = |n: u32, origin: i32| u32::try_from(i64::from(n) - i64::from(origin)).unwrap_or(0);
-            windows.extend(self.snapshot_leaves(vec![mini], false)?.into_iter().map(|placed|
+            windows.extend(self.snapshot_leaves(vec![mini])?.into_iter().map(|placed|
                 romacs_layout_input::PlacedWindowSnapshot { x: local(placed.x, x), y: local(placed.y, y), ..placed }));
         }
         // The frame's `background-color' is its default face's background

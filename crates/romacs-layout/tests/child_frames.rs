@@ -77,7 +77,9 @@ fn a_layer_shows_its_selected_row_in_a_box() {
     let [band] = children[0].blocks[..] else { panic!("row 1 is shown") };
     assert_eq!((band.bounds.y, band.bounds.height), (support::px(line), support::px(line)));
     assert_eq!(band.fill, Some(romacs_display_protocol::Color::from_pixel(0xff_00_00)));
-    assert_eq!((band.selected, children[0].afterglow), (Some(1), true));
+    let selected = band.selected.expect("it is a selection");
+    assert_eq!((selected.row, selected.buffer, children[0].afterglow), (1, child.windows[0].buffer_id, true));
+    assert!(selected.buffer.is_some());
     // Whether what it leaves glows is the style's of the moment, on windows
     // laid out before too.
     let mut still = snapshot.clone();

@@ -3,6 +3,7 @@
 //! much of their width as its extent says. The rows know nothing of it.
 use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
+use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use romacs_layout_input::{Block, Extent, FaceHandle, WindowSnapshot};
 use std::ops::Range;
@@ -84,22 +85,28 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
 }
 
 /// Make one box of the pieces of each selected tile among BLOCKS, where its
-/// first is: text of many tiles has a stretch of each on every line, and so
-/// a box of each.
+/// first is: text of many tiles has a stretch of each on every line, as wide
+/// on each, and so a box of each. Pieces that make no rectangle, as of text
+/// that wraps or is read both ways, stay as they are, over none but their own.
 fn join_tiles(blocks: &mut Vec<TextBlock>) {
     let mut tiles: Vec<TextBlock> = vec![];
-    for block in blocks.iter().filter(|block| block.selected.is_some()) {
-        let Some(tile) = tiles.iter_mut().find(|tile| tile.selected == block.selected) else { tiles.push(*block); continue };
-        let (a, b) = (tile.bounds, block.bounds);
-        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-        tile.bounds = Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y);
-        tile.radius = tile.radius.max(block.radius);
-    }
-    blocks.retain_mut(|block| {
+    // Of a tile its first piece stays, and becomes the whole.
+    blocks.retain(|block| {
         if block.selected.is_none() { return true; }
-        let whole = tiles.iter().position(|tile| tile.selected == block.selected).map(|at| tiles.remove(at));
-        whole.is_some_and(|whole| { *block = whole; true })
+        let above = tiles.iter_mut().find(|tile| tile.selected == block.selected && stands_on(tile.bounds, block.bounds));
+        let Some(tile) = above else { tiles.push(*block); return true };
+        tile.bounds.height = block.bounds.bottom() - tile.bounds.y;
+        tile.radius = tile.radius.max(block.radius);
+        false
     });
+    for (block, tile) in blocks.iter_mut().filter(|block| block.selected.is_some()).zip(tiles) { *block = tile; }
+}
+
+/// Whether A stands on B, as wide, with nothing between: the two are one
+/// rectangle.
+fn stands_on(a: Rect, b: Rect) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    near(a.x, b.x) && near(a.right(), b.right()) && a.y < b.y && b.y < a.bottom() + 0.5
 }
 
 fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= inner.start && inner.end <= outer.end }
@@ -227,6 +234,6 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
         base: color(base),
         within: None,
-        selected: block.selected,
+        selected: block.selected.map(|row| Selected { row, buffer: None }),
     }
 }

@@ -252,7 +252,8 @@ pub struct ChildFrameSnapshot {
 pub struct PlacedWindowSnapshot {
     pub x: u32,
     pub y: u32,
-    /// Opaque buffer identity for the busy badge.
+    /// The buffer it shows, by an opaque id no other has: whose busy badge
+    /// it takes, and whose selection it shows. None in the minibuffer.
     pub buffer_id: Option<u64>,
     pub snapshot: std::sync::Arc<WindowSnapshot>,
 }

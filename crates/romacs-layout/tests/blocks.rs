@@ -49,13 +49,21 @@ fn cells(rect: Rect) -> [Px; 4] {
 fn at(cells: [f32; 4]) -> [Px; 4] { cells.map(Px) }
 
 /// A tile's text has a stretch on every line of tiles. It is one tile, so
-/// its selection is one box, and one that glows.
+/// its selection is one box, and one that glows. Text that is no rectangle,
+/// wrapped or read both ways, keeps its runs: a box round them all would
+/// cover what is between them.
 #[test]
 fn the_pieces_of_a_selected_tile_are_one_box() {
     let piece = |bytes| Block { selected: Some(2), ..block(bytes, Extent::Inline) };
-    let made = boxes(&window("one two\nthree four\n", 6, vec![piece(4..7), piece(14..18), block(8..13, Extent::Inline)]));
-    assert_eq!(made.iter().map(|block| cells(block.bounds)).collect::<Vec<_>>(), [at([4.0, 10.0, 0.0, 2.0]), at([0.0, 5.0, 1.0, 2.0])]);
-    assert_eq!(made[0].selected, Some(2));
+    let of = |text: &str, blocks| boxes(&window(text, 6, blocks));
+    let places = |made: &[TextBlock]| made.iter().map(|block| cells(block.bounds)).collect::<Vec<_>>();
+    let made = of("one two \nsix four\n", vec![piece(4..8), piece(13..17), block(9..12, Extent::Inline)]);
+    assert_eq!(places(&made), [at([4.0, 8.0, 0.0, 2.0]), at([0.0, 3.0, 1.0, 2.0])]);
+    assert_eq!(made[0].selected.map(|selected| selected.row), Some(2));
+    assert_eq!(places(&of("one two\nthree four\n", vec![piece(4..13)])), [at([4.0, 7.0, 0.0, 1.0]), at([0.0, 5.0, 1.0, 2.0])]);
+    let text = "ab \u{5d0}\u{5d1} \u{5d2}\u{5d3} cd\n";
+    let made = of(text, vec![piece(0..text.find('\u{5d0}').unwrap() + 4)]);
+    assert_eq!(made.len(), 2, "not over the word between: {made:?}");
 }
 
 #[test]
