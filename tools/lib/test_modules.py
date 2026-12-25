@@ -17,8 +17,10 @@ declared by its own proc-macro crate (romacs-vm-test-build,
 romacs-vm-gui-test-build), so an edit of one package's tests rebuilds no other
 package's. In romacs-vm, a file that boots GNU's Lisp (it includes
 support/gnu_lisp.rs transitively) is a module of `tests/gnu` instead, whose executable
-restores that boot from a world (support/gnu_lisp.rs);
-crates/romacs-vm-test-build holds the same rule.
+restores that boot from a world (support/gnu_lisp.rs). One that counts
+allocations (it uses `crate::counting_alloc`) is a module of `tests/counting`,
+whose allocator counts them, even when it boots that Lisp.
+crates/romacs-vm-test-build holds the same rules.
 
 Any other package folds by hand: its `tests/all.rs` declares each file (`mod
 FILE;`), its manifest turns `autotests` off and declares `all` there. A file
@@ -28,7 +30,7 @@ of the list that is not of LIST_LINE, so that what it reads is what Rust reads.
 
 In a package of PACKAGES a file that cannot be a module is named in
 `tests/all/standalone.txt`, one `FILE: reason` a line. It stays a target of
-its own, and `targets` names it beside `all` and `gnu`, so what a check runs is every test either way. Those,
+its own, and `targets` names it beside the folded targets, so what a check runs is every test either way. Those,
 the folded targets and FRONTIERS are what the manifest declares (`undeclared`).
 
 usage: test_modules.py modules [--root ROOT]
@@ -55,8 +57,9 @@ import tomllib
 PACKAGES = {'romacs-vm': 'crates/romacs-vm', 'romacs-vm-gui': 'crates/romacs-vm-gui'}
 ALL = 'all'
 GNU = 'gnu'
+COUNTING = 'counting'
 # package name -> its folded targets
-FOLDED = {'romacs-vm': (ALL, GNU), 'romacs-vm-gui': (ALL,)}
+FOLDED = {'romacs-vm': (ALL, GNU, COUNTING), 'romacs-vm-gui': (ALL,)}
 # package name -> {file: its test that pins how far bootstrap Lisp loads}: the
 # modules that are targets of their own too, so `make quick` builds one of them
 # instead of `all` for an edit of that Lisp (impact.py).
@@ -162,6 +165,14 @@ def gnu_support(directory):
     return [f'support/{name}' for name in found]
 
 
+def target_of(source, support):
+    """The folded target of romacs-vm's test file of SOURCE, SUPPORT being the
+    helpers that boot GNU's Lisp: as romacs-vm-test-build/gnu.rs has it."""
+    if 'use crate::counting_alloc::' in source:
+        return COUNTING
+    return GNU if any(includes(source, path) for path in support) else ALL
+
+
 def alone(root, name):
     """{file: reason} of the package NAME's standalone files under ROOT."""
     if name not in PACKAGES:
@@ -206,12 +217,11 @@ def package(root, name):
     """({module: its target}, standalone) of the package NAME under ROOT."""
     tests = Path(root) / folding(root)[name] / 'tests'
     apart = alone(root, name)
-    support = gnu_support(tests / 'support') if GNU in folded_targets(name) else []
-    folded = {}
-    for file in modules(test_files(tests), apart):
-        source = (tests / f'{file}.rs').read_text()
-        folded[file] = GNU if any(includes(source, path) for path in support) else ALL
-    return folded, apart
+    files = modules(test_files(tests), apart)
+    if folded_targets(name) == (ALL,):
+        return dict.fromkeys(files, ALL), apart
+    support = gnu_support(tests / 'support')
+    return {file: target_of((tests / f'{file}.rs').read_text(), support) for file in files}, apart
 
 
 def test_targets(root, name):
@@ -220,9 +230,10 @@ def test_targets(root, name):
 
 
 def targets(root, name, files=None):
-    """Build just the targets holding FILES, or the full set for an unknown file."""
+    """Build just the targets holding FILES, each a test file or a folded target,
+    or the full set for an unknown one."""
     folded, alone = package(root, name)
-    if files is not None and set(files) <= folded.keys() | alone.keys():
+    if files is not None and set(files) <= {*folded, *alone, *folded_targets(name)}:
         targets = sorted({folded.get(file, file) for file in files})
         return [arg for target in targets for arg in ('--test', target)]
     if name not in PACKAGES:  # --lib refuses a package with no library.

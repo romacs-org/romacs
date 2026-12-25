@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/lib/test_modules.py: the modules are the directory's files less the
-standalone ones, in romacs-vm those that boot GNU's Lisp in `gnu` and the rest
-in `all`; the manifests declare just the targets left; and `equal` passes only
+standalone ones, in romacs-vm those that count allocations in `counting`,
+those that boot GNU's Lisp in `gnu` and the rest in `all`; the manifests declare just the targets left; and `equal` passes only
 when each folded target holds its files as modules, with their tests."""
 import shutil
 import sys
@@ -35,13 +35,17 @@ class TestModulesTest(unittest.TestCase):
         for name in ('b', 'a', 'alone', 'support/helper'):
             (self.tests / f'{name}.rs').write_text('')
         (self.tests / 'g.rs').write_text('#[path = "support/gnu_lisp.rs"]\nmod gnu_lisp;\n')
+        # It boots that Lisp too: the executable's one allocator decides.
+        (self.tests / 'c.rs').write_text('use crate::counting_alloc::measure;\n#[path = "support/gnu_lisp.rs"]\nmod gnu_lisp;\n')
         (self.tests / 'all/standalone.txt').write_text('# why\nalone: it has an allocator of its own\n')
 
     def test_modules_are_the_files_less_the_standalone_ones(self):
         self.assertEqual(test_modules.package(self.root, 'romacs-vm'),
-                         ({'a': 'all', 'b': 'all', 'g': 'gnu'}, {'alone': 'it has an allocator of its own'}))
+                         ({'a': 'all', 'b': 'all', 'c': 'counting', 'g': 'gnu'}, {'alone': 'it has an allocator of its own'}))
         self.assertEqual(test_modules.targets(self.root, 'romacs-vm'),
-                         ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'alone'])
+                         ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'counting', '--test', 'alone'])
+        self.assertEqual(test_modules.targets(self.root, 'romacs-vm', ['c']), ['--test', 'counting'])
+        self.assertEqual(test_modules.targets(self.root, 'romacs-vm', ['a', 'counting']), ['--test', 'all', '--test', 'counting'])
 
     def test_support_cycles_reach_gnu_only_when_a_branch_boots_it(self):
         (self.tests / 'a.rs').write_text('#[path = "support/helper.rs"]')
@@ -68,10 +72,11 @@ class TestModulesTest(unittest.TestCase):
         manifest = self.tests.parent / 'Cargo.toml'
         entry = '[[test]]\nname = "{0}"\npath = "tests/{1}.rs"\n'.format
         head = '[package]\nname = "romacs-vm"\n'
-        entries = [entry('all', 'all/main'), entry('gnu', 'gnu/main'), entry('alone', 'alone'), entry('b', 'b')]
+        entries = [entry('all', 'all/main'), entry('gnu', 'gnu/main'), entry('counting', 'counting/main'),
+                   entry('alone', 'alone'), entry('b', 'b')]
         manifest.write_text(head + 'autotests = false\n' + ''.join(entries))
         self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [])
-        manifest.write_text(head + ''.join(entries[:2] + entries[3:]) + entry('a', 'a'))
+        manifest.write_text(head + ''.join(entries[:3] + entries[4:]) + entry('a', 'a'))
         self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [
             'romacs-vm: its Cargo.toml lacks `autotests = false`',
             'romacs-vm: its Cargo.toml declares the test target a, which no list names',
@@ -81,7 +86,7 @@ class TestModulesTest(unittest.TestCase):
         # Cargo finds tests/a.rs for a bare `[[test]]`, which `a` in `all` holds already.
         manifest = self.tests.parent / 'Cargo.toml'
         entry = '[[test]]\nname = "{0}"\npath = "tests/{1}.rs"\n'.format
-        manifest.write_text('[package]\nname = "romacs-vm"\nautotests = false\n' + entry('all', 'all/main') + entry('gnu', 'gnu/main')
+        manifest.write_text('[package]\nname = "romacs-vm"\nautotests = false\n' + entry('all', 'all/main') + entry('gnu', 'gnu/main') + entry('counting', 'counting/main')
                             + entry('b', 'b') + '[[test]]\nname = "alone"\n[[test]]\nname = "a"\n')
         self.assertEqual(test_modules.undeclared(self.root, 'romacs-vm'), [
             'romacs-vm: its Cargo.toml declares the test target a, which no list names',
@@ -147,27 +152,28 @@ class TestModulesTest(unittest.TestCase):
                 test_modules.standalone(text)
 
     def equal(self, *suites):
-        return test_modules.equal(inventory(*suites), 'romacs-vm', {'a': 'all', 'b': 'all', 'g': 'gnu'}, {'alone': 'why'})
+        return test_modules.equal(inventory(*suites), 'romacs-vm', {'a': 'all', 'b': 'all', 'c': 'counting', 'g': 'gnu'}, {'alone': 'why'})
 
     def test_equal_passes_when_the_folded_targets_hold_each_file(self):
         self.assertEqual(self.equal(suite('all', ['a::deep::two_ignored', 'b::one', 'its_own_test']), suite('gnu', ['g::one']),
-                                    suite('alone', ['one']), suite('b', ['one']),
-                                    suite('romacs_vm', ['unit'], kind='lib'), suite('a', ['other'], package='romacs-vm-gui')), (3, []))
+                                    suite('counting', ['c::one']), suite('alone', ['one']), suite('b', ['one']),
+                                    suite('romacs_vm', ['unit'], kind='lib'), suite('a', ['other'], package='romacs-vm-gui')), (4, []))
 
     def test_equal_names_a_file_in_the_wrong_target_or_in_none(self):
-        rest = (suite('alone', ['one']), suite('b', ['one']))
+        rest = (suite('counting', ['c::one']), suite('alone', ['one']), suite('b', ['one']))
         self.assertEqual(self.equal(*rest, suite('all', ['b::one', 'g::one']), suite('gnu', []))[1],
                          ['romacs-vm: a lists no test in `all`', 'romacs-vm: g is a module of `all`, not so by its file',
                           'romacs-vm: g lists no test in `gnu`'])
 
     def test_equal_holds_a_frontier_to_the_same_tests_in_both_its_targets(self):
-        rest = (suite('gnu', ['g::one']), suite('alone', ['one']))
+        rest = (suite('gnu', ['g::one']), suite('counting', ['c::one']), suite('alone', ['one']))
         for test in ('two', 'one_ignored'):
             found = self.equal(*rest, suite('all', ['a::one', 'b::one']), suite('b', [test]))[1]
             self.assertEqual(found, ['romacs-vm: b lists other tests in `all` than in its own target'])
 
     def test_equal_refuses_other_targets_than_the_lists_name(self):
-        self.assertEqual(self.equal(suite('all', ['a::one', 'b::one']), suite('gnu', ['g::one']), suite('b', ['one']), suite('a', ['one'])),
+        self.assertEqual(self.equal(suite('all', ['a::one', 'b::one']), suite('gnu', ['g::one']), suite('counting', ['c::one']),
+                                    suite('b', ['one']), suite('a', ['one'])),
                          (0, ['romacs-vm: no test target listed for alone', 'romacs-vm: a is a test target no list names']))
 
 

@@ -25,7 +25,8 @@ The rule, by path:
       that file's tests, in the target that holds them (test_modules.py).
   crates/P/tests/support/S.rs
       the test files that name S (`#[path]', `include!'), directly or through
-      another support file; every test of P when none does.
+      another support file, and every test of a folded target whose main.rs
+      includes it; every test of P when none does.
   crates/P/tests/all.rs, and any helper under tests/ where P has that list
       every test target of P (`all` and those apart). So does another crate's
       helper which the list or such a helper names.
@@ -528,16 +529,21 @@ def rust_sources(root, dirs):
 def includers(support, sources, tests_dir):
     """The test files of TESTS_DIR that include SUPPORT (a path under it),
     directly or through another support file: those that name its file, by
-    `#[path]', `include!' or any other way."""
+    `#[path]', `include!' or any other way. And the folded targets whose
+    main.rs includes it for all its modules. Each by its name."""
     wanted, found, files = {support}, set(), [p for p in sources if p.startswith(tests_dir)]
+    mains, targets = [p for p in files if re.fullmatch(r'[^/]+/main\.rs', p[len(tests_dir):])], set()
     while wanted:
         name = pathlib.PurePosixPath(wanted.pop()).name
+        targets |= {pathlib.PurePosixPath(p).parent.name for p in mains
+                    if test_modules.includes(sources[p], f'../support/{name}')}
         for path in files:
             if path not in found and name in sources[path]:
                 found.add(path)
                 if '/support/' in path:
                     wanted.add(path)
-    return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
+    return targets | {pathlib.PurePosixPath(p).stem for p in found
+                      if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
 def cross_includers(support, sources, tests_dir, by_dir):
@@ -706,6 +712,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
             if package in by_hand and re.fullmatch(r'tests/(?:all\.rs|support/.+|.+/[^/]+\.rs)', rest):
                 every_target(package, f'{rest} changed')
                 other_crates(path, pdir)
+            elif (main := re.fullmatch(r'tests/([^/]+)/main\.rs', rest)) and main[1] in test_modules.FOLDED.get(package, ()):
+                files.setdefault(f'{package}::{main[1]}', f'{rest} changed')
             elif rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
@@ -719,7 +727,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 sources = sources or rust_sources(root, dirs)
                 users = includers(path, sources, f'{pdir}/tests/')
                 for user in sorted(users):
-                    files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
+                    files.setdefault(f'{package}::{user}', f'includes {rest}')
                 other_crates(path, pdir)
                 if not users:
                     whole(package, f'{rest}: no test file names it')

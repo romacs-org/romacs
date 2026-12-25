@@ -1,12 +1,12 @@
-//! One-test process: exact allocator counters cannot race unrelated tests.
+//! Runs in a process of its own: exact whole-process allocator counters cannot
+//! race unrelated tests.
 use romacs_vm::{Form, Vm, coordinates::ByteOffset};
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure};
-#[global_allocator]
-static A: Counting = Counting;
+#[path = "support/own_test.rs"]
+mod own_test;
+use crate::counting_alloc::measure;
 #[test]
 fn native_queries_at_notmuch_scale_allocate_no_lists_or_cons_cells() {
+    if !own_test::alone(module_path!(), "native_queries_at_notmuch_scale_allocate_no_lists_or_cons_cells") { return; }
     let mut vm = Vm::new();
     let source = serde_json::json!(["with-current-buffer", ["get-buffer-create", {"string": "overlay-allocation-live"}, "t"],
         ["insert", {"string": "x".repeat(886 * 1024)}],

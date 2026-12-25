@@ -34,6 +34,9 @@ def workspace(root):
         'crates/romacs-vm/tests/support/gui_probe.rs': '#[path = "gnu_lisp.rs"]\nmod gnu_lisp;\n',
         'crates/romacs-vm/tests/support/gnu_lisp.rs': 'fn f() { root.join("lisp/session/x.el"); }\n',
         'crates/romacs-vm/tests/plain.rs': '',
+        'crates/romacs-vm/tests/counted.rs': 'use crate::counting_alloc::measure;\n#[path = "support/gui_probe.rs"]\nmod gui_probe;\n',
+        'crates/romacs-vm/tests/counting/main.rs': '//! See support/orphan.rs.\n#[path = "../support/counting_alloc.rs"]\nmod counting_alloc;\n',
+        'crates/romacs-vm/tests/support/counting_alloc.rs': '',
         'crates/romacs-vm/tests/support/pinned_gnu.rs': '',
         'crates/romacs-vm/tests/filelock.rs': 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/pinned_gnu.rs"));\n',
         'crates/romacs-vm/tests/support/orphan.rs': '',
@@ -526,6 +529,18 @@ class Select(unittest.TestCase):
         unfolded = self.select('crates/romacs-display-runtime/tests/previous.rs', landing=True)
         self.assertEqual((unfolded['files'], unfolded['filter'], impact.runs(unfolded, self.root)), ({}, '', []))
 
+    def test_a_file_that_counts_and_the_allocator_it_uses_run_in_counting(self):
+        for name, quick, rest in (
+                ('counted.rs', 'binary_id(=romacs-vm::counting) & test(/^(counted)::/)', impact.test_file('romacs-vm::counted', self.root)),
+                ('support/counting_alloc.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)'),
+                ('counting/main.rs', 'binary_id(=romacs-vm::counting)', 'binary_id(romacs-vm::counting)')):
+            path = f'crates/romacs-vm/tests/{name}'
+            self.assertEqual(impact.quick_runs([path], self.root, self.metadata), ([('romacs-vm', ['--test', 'counting'], quick)], []))
+            for kwargs in ({}, {'direct': True}, {'landing': True}):
+                with self.subTest(path=path, **kwargs):
+                    self.assertEqual(impact.runs(self.select(path, **kwargs), self.root, structural=False),
+                                     [('romacs-vm', ['--test', 'counting'], rest)])
+
     def test_a_test_file_is_named_in_the_targets_that_can_hold_it_only(self):
         self.assertEqual(impact.test_file('romacs-vm-gui::samples', self.root),
                          '((binary_id(romacs-vm-gui::all)) & test(/^samples::/))')
@@ -591,11 +606,11 @@ class Select(unittest.TestCase):
         found = self.select('crates/romacs-vm/tests/all/standalone.txt')
         self.assertEqual(set(found['packages']), {'romacs-vm'})
         runs = {package: flags for package, flags, _ in impact.runs(found, self.root)}
-        self.assertEqual(runs['romacs-vm'], ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'plain'])
+        self.assertEqual(runs['romacs-vm'], ['--lib', '--bins', '--test', 'all', '--test', 'gnu', '--test', 'counting', '--test', 'plain'])
 
     def test_a_support_file_reaches_the_tests_that_include_it_through_another(self):
         found = self.select('crates/romacs-vm/tests/support/gnu_lisp.rs')
-        self.assertEqual(set(found['files']), {'romacs-vm::pane_header'})
+        self.assertEqual(set(found['files']), {'romacs-vm::counted', 'romacs-vm::pane_header'})
 
     def test_a_support_file_included_by_include_reaches_its_includers(self):
         self.assertEqual(set(self.select('crates/romacs-vm/tests/support/pinned_gnu.rs')['files']), {'romacs-vm::filelock'})
@@ -859,12 +874,12 @@ class Select(unittest.TestCase):
     def test_default_and_explicit_non_landing_keep_the_same_json_bytes(self):
         # Digests of the selector's JSON, including field order and whitespace.
         cases = {
-            'crates/romacs-vm/src/gc.rs': '28f9848bee6a740e89b401f8d54ecb4930feb78ff777aef2fea45060bec72270',
-            'lisp/vm/insdel.el': '4330fbaad1ecdd6d925e44f83c941f0b28bda4054ba0f0aef78e9a1181ae4385',
-            'crates/romacs-vm-gui/src/loading.rs': '3290905739ea348292b267c6784bc104c4b9124e8e9410c4805cda66b48e9ffd',
+            'crates/romacs-vm/src/gc.rs': '27acc4bcb2a2d0bae2af382c422b6b6ac8b26e5eb19d95353c8f0b8403503d5f',
+            'lisp/vm/insdel.el': '9e08ea2db049722a5e199579fdf3a8d282238026f1ddc766b0371db3a9dde7ca',
+            'crates/romacs-vm-gui/src/loading.rs': '356b6effce2b3d8e89c149c19ec7da82598a396ebe9188a82c23b1207f6881aa',
             'crates/romacs-vm-gui/harness/live_oracle.py': '85add523a815d87a0618cb009358b603d3f6ccf2fe3bd5d3393ecb92ec65af0b',
-            'lisp/emacs-lisp/macroexp.el': '7870b534733c7d0eaab06c30552406c797e3f7db4026ac9a700193cd6ac3a435',
-            'crates/romacs-vm/src/compiled_lisp/tree.rs': '56ca6b22753019144acd9efa1cd863c8ea6b73b1457cf43a803051c42bffd16a',
+            'lisp/emacs-lisp/macroexp.el': '1b637305a9e219286ca205b5105b849ce9feee3f40ebff1d5882dedf97b04cd0',
+            'crates/romacs-vm/src/compiled_lisp/tree.rs': '7884711f6fd5d12dfa1f2710b1876f4d4142517e8caed36ef23ef700f0e52338',
         }
         for path, digest in cases.items():
             with self.subTest(path):

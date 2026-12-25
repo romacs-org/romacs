@@ -80,7 +80,8 @@ those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui integration files build together
 (`autotests = false`). A test from `tests/FILE.rs` is `FILE::TEST_NAME` in
-`all`, or in the VM's `gnu` target if it boots GNU Lisp. Each package's
+`all`. In the VM it is in `counting` if it counts allocations, or in `gnu` if
+it boots GNU Lisp. Each package's
 `tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
 declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).
