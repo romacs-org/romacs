@@ -93,8 +93,11 @@ background: no subagent, no thread, shown (not :hidden), running."
         lo))))
 
 (defun romacs-agent-log-activity--heard (row)
-  "When worker ROW last told of itself, or nil: most of a harness never do."
-  (if-let* ((session (plist-get row :session))) (romacs-agent-last-time session)
+  "When worker ROW last told of itself, or nil: most of a harness never do.
+A summary's row names a thread by :id, and keeps the time it was made at."
+  (if-let* ((id (romacs-agent-log-threads-id row)))
+      (if-let* ((session (or (plist-get row :session) (romacs-agent-loaded id)))) (romacs-agent-last-time session)
+        (plist-get row :time))
     (plist-get row :heard)))
 
 (defun romacs-agent-log-activity--silent-p (row)
@@ -699,9 +702,9 @@ buffer, or WIDTH while none does."
   "Have the mark in NODE show that its worker told of itself just before NOW.
 One that tells all the time shows it every few seconds."
   (let* ((data (ewoc-data node)) (heard (romacs-agent-log-activity--heard (nth 3 data))))
-    (when (and heard (> heard (- now 2)) (> now (+ 3 (or (nth 4 data) 0))))
-      (setf (nth 4 data) now)
-      (romacs-working-heard (ewoc-location node) (romacs-agent-log-activity--mark-columns (nth 1 data))))))
+    (when (and heard (> heard (- now 2)) (>= now (+ 3 (or (nth 4 data) 0)))
+               (romacs-working-heard (ewoc-location node) (romacs-agent-log-activity--mark-columns (nth 1 data))))
+      (setf (nth 4 data) now))))
 
 (defun romacs-agent-log-activity-tick ()
   "Redraw the workers shown that fell silent or were heard again, and have
