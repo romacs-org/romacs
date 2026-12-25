@@ -103,9 +103,8 @@ Return nil if all of the reasoning fits."
 
 (defun romacs-agent-log--stream-open (stream)
   "Give STREAM its line at the end, a blank line apart from thinking or
-work that the agent's words follow."
-  (when (and (eq (romacs-agent-log-stream-kind stream) 'text)
-             (memq romacs-agent-log--root-kind '(thinking tool)))
+work that the agent's words follow, and from a quote."
+  (when (memq romacs-agent-log--root-kind (if (eq (romacs-agent-log-stream-kind stream) 'text) '(thinking tool quote) '(quote)))
     (romacs-agent-log--apart))
   ;; Its text goes before its line's newline: the separator is never on it.
   (let* ((thinking (eq (romacs-agent-log-stream-kind stream) 'thinking))
@@ -497,7 +496,7 @@ of it (`romacs-agent-rows-ended'), after its mark."
 
 (defun romacs-agent-log--sent-words (block words full)
   "Quote the first lines of WORDS, what BLOCK's call sent another session,
-under its row; RET on them shows FULL."
+under its row, a blank line before what comes next; RET on them shows FULL."
   (let* ((depth (romacs-agent-log-call-depth block)) (indent "  "))
     (romacs-agent-log--put
      (romacs-agent-log--indent
@@ -505,7 +504,10 @@ under its row; RET on them shows FULL."
                           'romacs-agent-log-full full 'wrap-prefix (concat (romacs-agent-log--card-indent depth) indent))
               "\n")
       depth)
-     block)))
+     block)
+    (when (zerop depth)
+      (if (= (romacs-agent-log-call-under block) romacs-agent-log--end) (setq romacs-agent-log--root-kind 'quote)
+        (unless (eq (char-after (romacs-agent-log-call-under block)) ?\n) (romacs-agent-log--put "\n" block))))))
 
 (defun romacs-agent-log--failure (output)
   "A failed call's OUTPUT as its error says it, normalized by its driver."
@@ -596,9 +598,9 @@ its call, in place of those shown before."
          (romacs-agent-log--tool-unseen event))))))
 
 (defun romacs-agent-log--work-apart ()
-  "Have a blank line between the agent's words and work it does next.
-One call follows another closely."
-  (when (eq romacs-agent-log--root-kind 'text) (romacs-agent-log--apart)))
+  "Have a blank line between words, the agent's or a quote's, and work it
+does next.  One call follows another closely."
+  (when (memq romacs-agent-log--root-kind '(text quote)) (romacs-agent-log--apart)))
 
 (defun romacs-agent-log--tool-started (event)
   "Draw EVENT's call as it starts, open for what comes under it."

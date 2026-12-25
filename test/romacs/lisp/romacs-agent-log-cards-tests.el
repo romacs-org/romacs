@@ -235,5 +235,19 @@
     (romacs-agent-log-previous 1)
     (should (bobp))))
 
+(ert-deftest romacs-agent-log-cards-what-was-sent-stands-apart-from-what-follows ()
+  ;; Whether the next call was drawn before its answer came or after it.
+  (cl-flet ((sent (id) `(:type tool :state started :id ,id :name "SendMessage" :input ,(let ((h (make-hash-table :test 'equal))) (puthash "message" id h) h)))
+            (ran (id) `(:type tool :state started :id ,id :name "Bash" :input ,(let ((h (make-hash-table :test 'equal))) (puthash "command" id h) h)))
+            (ends (id) `(:type tool :state completed :id ,id :output "{}")))
+    (pcase-dolist (`(,events . ,want)
+                   `(((,(sent "one") ,(ends "one") ,(ran "ls")) . "one\n\n[^\n]+ ls\n")
+                     ((,(sent "one") ,(ran "ls") ,(ends "one")) . "one\n\n[^\n]+ ls\n")
+                     ((,(sent "one") ,(sent "two") ,(ends "one") ,(ends "two") (:type delta :text "Sent.")) . "  one\n\n[^\n]+\n  two\n\nSent\\.")
+                     ((,(sent "one") ,(ends "one") (:type done :duration 9) (:type input :text "Next")) . "  one\n\n[^\n]+ 9s\n\n\n[^\n]*Next")))
+      (romacs-agent-log-cards-tests--with
+        (dolist (event events) (apply #'draw event))
+        (should (string-match-p want (shown)))))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here
