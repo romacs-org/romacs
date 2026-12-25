@@ -16,4 +16,4 @@ The editor core: the turn, wait and claim types `romacs-vm`'s command loop parks
 
 ## Tests
 
-- `cargo test --offline -p romacs-core` runs the unit tests. `crates/romacs-core/src/claims/model.rs` checks every state three turns and three keys can reach: change what a call means there first; `cargo test --offline -p romacs-vm --test parked_turns` drives parked turns through the VM.
+- `cargo test --offline -p romacs-core` runs the unit tests. `crates/romacs-core/src/claims/model.rs` checks every state three turns and three keys can reach: change what a call means there first; `cargo test --offline -p romacs-vm --test all -- parked_turns::` drives parked turns through the VM.

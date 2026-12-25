@@ -6,11 +6,10 @@
 //! A file is a module here when it includes `support/gnu_lisp.rs` or a
 //! support file built on it; every other file is a module of `all`
 //! (`crates/romacs-vm-test-build`). Its tests keep their names, `FILE::NAME`,
-//! and `cargo test --test FILE` still builds one file alone, booting from
-//! source.
+//! and `cargo test --test gnu -- FILE::` runs one file, booting from source
+//! as its tests share a process.
 
-// A support file is a module of every test file that uses it, as it is in
-// those files' own targets.
+// A support file is a module of every test file that uses it.
 #![allow(clippy::duplicate_mod)]
 
 use romacs_vm::world::arena::Arena;
