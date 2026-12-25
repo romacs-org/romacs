@@ -942,6 +942,130 @@ comment delimiters."
     (save-excursion
       (funcall uncomment-region-function beg end arg))))
 
+(defun uncomment-region--next (limit)
+  "Find the next comment that starts between point and LIMIT.
+Return (START INSIDE END), INSIDE being where its text begins, and
+leave point at END.  Return nil when there is none."
+  (when-let* (((< (point) limit))
+              (start (comment-search-forward limit t)))
+    (let ((inside (point)))
+      (goto-char start)
+      ;; Allow non-terminated comments.
+      (unless (or (comment-forward) (eobp))
+        (error "Can't find the comment end"))
+      (list start inside (point)))))
+
+(defun uncomment-region--delete-start (inside arg csre srei)
+  "Delete the start marker of the comment the buffer is narrowed to.
+INSIDE is where its text begins, ARG as in `uncomment-region'.  CSRE
+matches the padded comment start, SREI a continuation marker or is nil.
+Return (BOX . EQUAL): whether it is a box comment, and whether a box
+might be drawn with `='."
+  (let (box box-equal)
+    (goto-char inside)
+    (skip-syntax-backward " ")
+    ;; A box-comment starts with a looong comment-start marker.
+    (when (and (or (and (= (- (point) (point-min)) 1)
+                        (setq box-equal t)
+                        (looking-at "=\\{7\\}")
+                        (not (eq (char-before (point-max)) ?\n))
+                        (skip-chars-forward "="))
+                   (> (- (point) (point-min) (length comment-start)) 7))
+               (> (count-lines (point-min) (point-max)) 2))
+      (setq box t))
+    ;; Skip the padding.  Padding can come from comment-padding and/or
+    ;; from comment-start, so we first check comment-start.
+    (if (or (save-excursion (goto-char (point-min)) (looking-at csre))
+            (looking-at (regexp-quote comment-padding)))
+        (goto-char (match-end 0)))
+    (when (and srei (looking-at (concat "\\s-*\n\\s-*" srei)))
+      (goto-char (match-end 0)))
+    (if (null arg) (delete-region (point-min) (point))
+      (let ((opoint (point-marker)))
+        (skip-syntax-backward " ")
+        (delete-char (- (prefix-numeric-value arg)))
+        (unless (and (not (bobp))
+                     (save-excursion (goto-char (point-min))
+                                     (looking-at comment-start-skip)))
+          ;; If there's something left but it doesn't look like
+          ;; a comment-start any more, just remove it.
+          (delete-region (point-min) opoint))))
+    (cons box box-equal)))
+
+(defun uncomment-region--delete-end (arg equal)
+  "Delete the end marker of the comment the buffer is narrowed to.
+ARG is as in `uncomment-region'.  EQUAL means a run of `=' may belong
+to the marker."
+  (goto-char (point-max)) (comment-enter-backward)
+  ;; Check for special `=' used sometimes in comment-box.
+  (when (and equal (not (eq (char-before (point-max)) ?\n)))
+    (let ((pos (point)))
+      ;; skip `=' but only if there are at least 7.
+      (when (> (skip-chars-backward "=") -7) (goto-char pos))))
+  (unless (looking-at "\\(\n\\|\\s-\\)*\\'")
+    (when (and (bolp) (not (bobp))) (backward-char))
+    (if (null arg) (delete-region (point) (point-max))
+      (skip-syntax-forward " ")
+      (delete-char (prefix-numeric-value arg))
+      (unless (or (eobp) (looking-at comment-end-skip))
+        ;; If there's something left but it doesn't look like
+        ;; a comment-end any more, just remove it.
+        (delete-region (point) (point-max))))))
+
+(defun uncomment-region--delete-continuations (srei box)
+  "Delete the continuation markers of the comment the buffer is narrowed to.
+SREI matches one at a line's start.  BOX means they end lines as well."
+  (let* ((sre (concat "^\\s-*?\\(" srei "\\)"))
+         (cce (comment-string-reverse (or comment-continue comment-start)))
+         (erei (and box (comment-padleft cce 're)))
+         (ere (and erei (concat "\\(" erei "\\)\\s-*$"))))
+    (goto-char (point-min))
+    (while (progn
+             (if (and ere (re-search-forward ere (line-end-position) t))
+                 (replace-match "" t t nil (if (match-end 2) 2 1))
+               (setq ere nil))
+             (forward-line 1)
+             (re-search-forward sre (line-end-position) t))
+      (replace-match "" t t nil (if (match-end 2) 2 1)))))
+
+(defun uncomment-region--delete-spaces (start)
+  "Delete the obtrusive spaces a comment deleted at START left before a tab."
+  (when (and (eq (char-after start) ?\t) (eq (char-before start) ?\s)
+             (> tab-width 0))
+    (save-excursion
+      (goto-char start)
+      (let* ((fcol (current-column))
+             (slim (- (point) (mod fcol tab-width))))
+        (delete-char (- (skip-chars-backward " " slim)))))))
+
+(defun uncomment-region--one (comment shift arg csre srei)
+  "Uncomment COMMENT, a value of `uncomment-region--next', and go to its end.
+Its positions have moved by SHIFT since.  For ARG, CSRE and SREI see
+`uncomment-region--delete-start'."
+  (pcase-let ((`(,start ,inside ,end)
+               (mapcar (lambda (pos) (+ pos shift)) comment)))
+    (save-restriction
+      (narrow-to-region start end)
+      (pcase-let ((`(,box . ,equal) (uncomment-region--delete-start
+                                     inside arg csre srei)))
+        (uncomment-region--delete-end arg equal)
+        ;; Unquote any nested end-comment.
+        (comment-quote-nested comment-start comment-end t)
+        (when srei
+          (uncomment-region--delete-continuations srei box)))
+      ;; Go to the end for the next comment.
+      (goto-char (point-max)))
+    (uncomment-region--delete-spaces start)))
+
+(defun uncomment-region--positions-hold-p ()
+  "Whether nothing but our own edits can move text while uncommenting.
+Change hooks can, and so might a `comment-quote-nested-function'."
+  (and (null after-change-functions)
+       (or (null first-change-hook) (buffer-modified-p))
+       (listp before-change-functions)
+       (null (remq 'syntax-ppss-flush-cache before-change-functions))
+       (eq comment-quote-nested-function #'comment-quote-nested-default)))
+
 (defun uncomment-region-default-1 (beg end &optional arg)
   "Uncomment each line in the BEG .. END region.
 The numeric prefix ARG can specify a number of chars to remove from the
@@ -949,104 +1073,21 @@ comment delimiters.
 This function is the default value of `uncomment-region-function'."
   (goto-char beg)
   (setq end (copy-marker end))
-  (let* ((numarg (prefix-numeric-value arg))
-	 (ccs comment-continue)
-	 (srei (or (comment-padright ccs 're)
-		   (and (stringp comment-continue) comment-continue)))
-	 (csre (comment-padright comment-start 're))
-	 (sre (and srei (concat "^\\s-*?\\(" srei "\\)")))
-	 spt)
-    (while (and (< (point) end)
-		(setq spt (comment-search-forward end t)))
-      (let ((ipt (point))
-	    ;; Find the end of the comment.
-	    (ept (progn
-		   (goto-char spt)
-		   (unless (or (comment-forward)
-			       ;; Allow non-terminated comments.
-			       (eobp))
-		     (error "Can't find the comment end"))
-		   (point)))
-	    (box nil)
-	    (box-equal nil))	   ;Whether we might be using `=' for boxes.
-	(save-restriction
-	  (narrow-to-region spt ept)
-
-	  ;; Remove the comment-start.
-	  (goto-char ipt)
-	  (skip-syntax-backward " ")
-	  ;; A box-comment starts with a looong comment-start marker.
-	  (when (and (or (and (= (- (point) (point-min)) 1)
-			      (setq box-equal t)
-			      (looking-at "=\\{7\\}")
-			      (not (eq (char-before (point-max)) ?\n))
-			      (skip-chars-forward "="))
-			 (> (- (point) (point-min) (length comment-start)) 7))
-		     (> (count-lines (point-min) (point-max)) 2))
-	    (setq box t))
-	  ;; Skip the padding.  Padding can come from comment-padding and/or
-	  ;; from comment-start, so we first check comment-start.
-	  (if (or (save-excursion (goto-char (point-min)) (looking-at csre))
-		  (looking-at (regexp-quote comment-padding)))
-	      (goto-char (match-end 0)))
-	  (when (and sre (looking-at (concat "\\s-*\n\\s-*" srei)))
-	    (goto-char (match-end 0)))
-	  (if (null arg) (delete-region (point-min) (point))
-            (let ((opoint (point-marker)))
-              (skip-syntax-backward " ")
-              (delete-char (- numarg))
-              (unless (and (not (bobp))
-                           (save-excursion (goto-char (point-min))
-                                           (looking-at comment-start-skip)))
-                ;; If there's something left but it doesn't look like
-                ;; a comment-start any more, just remove it.
-                (delete-region (point-min) opoint))))
-
-	  ;; Remove the end-comment (and leading padding and such).
-	  (goto-char (point-max)) (comment-enter-backward)
-	  ;; Check for special `=' used sometimes in comment-box.
-	  (when (and box-equal (not (eq (char-before (point-max)) ?\n)))
-	    (let ((pos (point)))
-	      ;; skip `=' but only if there are at least 7.
-	      (when (> (skip-chars-backward "=") -7) (goto-char pos))))
-	  (unless (looking-at "\\(\n\\|\\s-\\)*\\'")
-	    (when (and (bolp) (not (bobp))) (backward-char))
-	    (if (null arg) (delete-region (point) (point-max))
-	      (skip-syntax-forward " ")
-	      (delete-char numarg)
-	      (unless (or (eobp) (looking-at comment-end-skip))
-		;; If there's something left but it doesn't look like
-		;; a comment-end any more, just remove it.
-		(delete-region (point) (point-max)))))
-
-	  ;; Unquote any nested end-comment.
-	  (comment-quote-nested comment-start comment-end t)
-
-	  ;; Eliminate continuation markers as well.
-	  (when sre
-	    (let* ((cce (comment-string-reverse (or comment-continue
-						    comment-start)))
-		   (erei (and box (comment-padleft cce 're)))
-		   (ere (and erei (concat "\\(" erei "\\)\\s-*$"))))
-	      (goto-char (point-min))
-	      (while (progn
-		       (if (and ere (re-search-forward
-				     ere (line-end-position) t))
-			   (replace-match "" t t nil (if (match-end 2) 2 1))
-			 (setq ere nil))
-		       (forward-line 1)
-		       (re-search-forward sre (line-end-position) t))
-		(replace-match "" t t nil (if (match-end 2) 2 1)))))
-	  ;; Go to the end for the next comment.
-	  (goto-char (point-max)))
-        ;; Remove any obtrusive spaces left preceding a tab at `spt'.
-        (when (and (eq (char-after spt) ?\t) (eq (char-before spt) ? )
-                   (> tab-width 0))
-          (save-excursion
-            (goto-char spt)
-            (let* ((fcol (current-column))
-                   (slim (- (point) (mod fcol tab-width))))
-              (delete-char (- (skip-chars-backward " " slim)))))))))
+  (let ((csre (comment-padright comment-start 're))
+        (srei (or (comment-padright comment-continue 're)
+                  (and (stringp comment-continue) comment-continue)))
+        comment)
+    (if (uncomment-region--positions-hold-p)
+        ;; Find them all before the first edit: a search after an edit
+        ;; makes a tree-sitter mode parse the buffer again.
+        (let ((size (buffer-size)) comments)
+          (while (setq comment (uncomment-region--next end))
+            (push comment comments))
+          (dolist (comment (nreverse comments))
+            (uncomment-region--one comment (- (buffer-size) size)
+                                   arg csre srei)))
+      (while (setq comment (uncomment-region--next end))
+        (uncomment-region--one comment 0 arg csre srei))))
   (set-marker end nil))
 
 (defun uncomment-region-default (beg end &optional arg)
