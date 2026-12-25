@@ -18,6 +18,7 @@
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-ops)
+(require 'romacs-quantity)
 
 (defface vc-reflog-action '((t :inherit font-lock-keyword-face))
   "What made a reflog entry: a commit, a checkout, a reset...")
@@ -35,7 +36,7 @@ the oldest, 1 the oldest, which newer entries leave alone; the full ids
 MESSAGE names shortened."
   (vector (- count (plist-get entry :index)) (vc-change-short (plist-get entry :id)) (plist-get entry :action)
           (replace-regexp-in-string "\\_<[0-9a-f]\\{40,64\\}\\_>" #'vc-change-short (plist-get entry :message) t t)
-          (vc-change-age (plist-get entry :time) now) entry))
+          (romacs-age (plist-get entry :time) now) entry))
 
 (defconst vc-reflog--columns
   '(("Commit" 1 8 :face vc-change-id)

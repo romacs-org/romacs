@@ -1004,6 +1004,27 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--commit-done status)
       (should (equal (vc-status-tests--git root "log" "--format=%s" "refs/heads/main") "one, reworded\n")))))
 
+;;;; The header's refs
+
+(ert-deftest vc-status-a-tag-named-like-the-branch-still-shows ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "branch" "elsewhere")
+    (vc-status-tests--git root "tag" "main")
+    (vc-status-tests--open root)
+    (goto-char (point-min))
+    (let ((head (and (re-search-forward "^Head.*" nil t) (match-string-no-properties 0))))
+      ;; The branch is not repeated, the tag is not taken for it.
+      (should (= (seq-count (lambda (word) (equal word "main")) (split-string head)) 2))
+      (should (string-search "elsewhere" head)))))
+
+(ert-deftest vc-status-header-line-keeps-the-look-of-a-percent-sign ()
+  (let* ((line (vc-status-render-header-line "/tmp/a%b/" '(:branch "c%d") nil nil))
+         (path (string-search "a%%b" line)) (branch (string-search "c%%d" line)))
+    (dolist (at (list path branch))
+      (should at)
+      (should (get-text-property at 'face line))
+      (should (equal (get-text-property at 'face line) (get-text-property (1+ at) 'face line))))))
+
 ;;;; Refactored UI: no hints, diffstat, tag, worktrees and project-vc-dir
 
 (ert-deftest vc-status-has-no-hints-and-shows-rich-header-line ()
@@ -1431,6 +1452,22 @@ that holds the git whose command line has the word `hold' names, until
         (let ((mutated (substring-no-properties (vc-status--header-line))))
           (should (= calls 3))
           (should (string-match-p "\\+1 −0  1 file" mutated)))))))
+
+;;;; What a commit's hooks run with
+
+(ert-deftest vc-status-a-commit-s-hook-may-use-pathspec-patterns ()
+  "A query's git takes paths literally; a hook that inherited it would refuse."
+  (vc-status-tests--with-repo
+    (let ((hook (expand-file-name ".git/hooks/pre-commit" root)) (done nil) (deadline (+ (float-time) 20)))
+      (make-directory (file-name-directory hook) t)
+      (write-region "#!/bin/sh\ntest -n \"$(git diff --cached --name-only -- '*.txt')\" || { echo none matched >&2; exit 1; }\n"
+                    nil hook nil 'silent)
+      (set-file-modes hook #o755)
+      (vc-status-tests--write root "b.txt" "wasp\n")
+      (vc-status-tests--git root "add" "b.txt")
+      (vc-git-commit root "two" (lambda (error) (setq done (list error))))
+      (while (and (not done) (< (float-time) deadline)) (accept-process-output nil 0.05))
+      (should (equal done '(nil))))))
 
 (provide 'vc-status-tests)
 ;;; vc-status-tests.el ends here

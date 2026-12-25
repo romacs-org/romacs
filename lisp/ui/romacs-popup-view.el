@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-layer)
 (require 'romacs-theme)
+(require 'romacs-truncate)
 
 (defgroup romacs-popup nil
   "Romacs's floating menus."
@@ -323,7 +324,7 @@ definition order, by character code in full maps and newest last in sparse maps.
              (when (string-prefix-p prefix name) (setq name (substring name (length prefix)))))))
         ((functionp binding)
          (let ((doc (ignore-errors (documentation binding t))))
-           (if (and doc (not (string-empty-p doc))) (car (split-string doc "\n")) "function")))))
+           (if (and doc (not (string-empty-p doc))) (romacs-first-line doc) "function")))))
 
 (defun romacs-popup--hint-entries (map)
   "Return one (KEY . LABEL) per binding in MAP's definition order."

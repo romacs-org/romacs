@@ -40,8 +40,10 @@
 ;; Beside this file, not on `load-path': an installed host's is its own.
 (let ((sibling (and load-file-name (expand-file-name "romacs-call.el" (file-name-directory load-file-name)))))
   (require 'romacs-call (and sibling (file-exists-p sibling) sibling)))
-(let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
-  (require 'romacs-lint-modules (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-load.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-load (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules-graph.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-modules-graph (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-worker.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
@@ -391,7 +393,7 @@ ROOT is the source tree a Rust FILE is relative to."
           (format "declare-function `%s' names \"%s\", which is not on the load path; fix: name the library that defines it" function file))
          ((progn (ignore-errors (load file nil t)) (fboundp function)) nil)
          (t (format "declare-function `%s': loading \"%s\" does not define it; fix: name the library that does, or correct the name" function file)))
-        (let ((real (and (listp arglist) (romacs-call-arity function))))
+        (let ((real (and (listp arglist) (romacs-lint-load-arity function))))
           ;; (0 . many) is what a generic function or an advised one answers.
           (when (and real (not (equal real '(0 . many)))
                      (not (equal (romacs-call-arglist-arity arglist)
@@ -604,7 +606,7 @@ DECLARED are the functions the file declares, OWN the ones it defines."
                                                   "require its library, or correct the name")))
                     findings))))
          (t
-          (let ((arity (and argc (romacs-call-arity name))))
+          (let ((arity (and argc (romacs-lint-load-arity name))))
             (when (and arity (not (romacs-call-takes-p arity argc)))
               (push (list 'error (format "`%s' called with %d argument%s, takes %S; fix: match its argument list%s"
                                          name argc (if (= argc 1) "" "s") arity
@@ -725,14 +727,6 @@ revision its struct layouts are held to."
 
 ;;;; Several files, and the command line
 
-(defun romacs-lint--load (files)
-  "Load Lisp FILES, the ones that fail once more after the rest.
-Return (FILE . ERROR) for each that still does not load."
-  (let ((try (lambda (file) (condition-case err (progn (load file nil t t) nil)
-                              (error (cons file (error-message-string err)))))))
-    (delq nil (mapcar (lambda (failure) (funcall try (car failure)))
-                      (delq nil (mapcar try files))))))
-
 (defun romacs-lint-files (files &optional base-revision)
   "Lint FILES together: ((FILE . FINDINGS)...), FINDINGS as `romacs-lint-file'.
 Snapshot commands, then load with FILES' directories first on `load-path'."
@@ -744,7 +738,8 @@ Snapshot commands, then load with FILES' directories first on `load-path'."
                             (and root (romacs-lint--source-directories root)) load-path))
          (romacs-lint-modules--catalog (and lisp (romacs-lint-modules-batch lisp)))
          (needs (romacs-lint-binding-needs))
-         (unloaded (romacs-lint--load lisp))
+         romacs-lint-load-replaced
+         (unloaded (romacs-lint-load-files lisp))
          (romacs-lint-binding-loaded (cl-set-difference (mapcar #'car load-history) needs :test #'equal)))
     (mapcar (lambda (file)
               (cons file (romacs-lint-file file base-revision (cdr (assoc file unloaded)))))
@@ -784,12 +779,13 @@ directories declared by ROOT's `lisp/bundled.json', where ROOT has them."
 (defun romacs-lint-batch ()
   "Lint the files named on the command line and exit: 1 when any finding
 is an error or a warning.  Before the files, `--base REVISION' names the
-git revision struct layouts are held to, and `--root DIRECTORY' the
-source tree of files kept outside it."
+git revision struct layouts are held to, `--root DIRECTORY' the source tree
+of files kept outside it, and `--nodes FILE' what the tree's files own."
   (let (base)
-    (while (member (car command-line-args-left) '("--base" "--root"))
+    (while (member (car command-line-args-left) '("--base" "--root" "--nodes"))
       (pcase (pop command-line-args-left)
         ("--base" (setq base (pop command-line-args-left)))
+        ("--nodes" (setq romacs-lint-modules-nodes-file (pop command-line-args-left)))
         ("--root" (setq romacs-lint-root (file-name-as-directory (expand-file-name (pop command-line-args-left)))))))
     (let ((files command-line-args-left))
       (setq command-line-args-left nil)

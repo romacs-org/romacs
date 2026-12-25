@@ -218,7 +218,7 @@ Refuse to run outside the test's scratch directory."
     (vc-ops-tests--commit root "b.txt" "b\n" "b")
     (vc-ops-tests--git root "checkout" "-q" "main")
     (vc-ops-tests--do nil #'vc-ops-branch-delete "ahead")
-    (should (string-match-p "ahead has 1 commits HEAD lacks" (car vc-ops-tests--questions)))
+    (should (string-match-p "ahead has 1 commit HEAD lacks" (car vc-ops-tests--questions)))
     (should (member "ahead" (vc-ops-tests--branches root)))
     ;; Moved on while asked: kept, with the commit nobody was asked about.
     (should (string-match-p "cannot lock ref"
@@ -425,7 +425,7 @@ Refuse to run outside the test's scratch directory."
       (vc-ops-tests--write root "a.txt" "dirty\n")
       ;; Hard: asked with the files that lose their changes; no keeps them.
       (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard first))
-      (should (string-match-p "losing the changes of 1 files" (car vc-ops-tests--questions)))
+      (should (string-match-p "losing the changes of 1 file" (car vc-ops-tests--questions)))
       (should (equal (vc-ops-tests--read root "a.txt") "dirty\n"))
       (should-not (vc-ops-tests--do t #'vc-ops-reset-hard first))
       (should (equal (vc-ops-tests--head root) first))
@@ -1076,7 +1076,7 @@ READ is the backend function reading it."
         (vc-ops-tests--write root "d/y.txt" "mine too\n")
         (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "target"))
         (should (equal vc-ops-tests--questions
-                       (list (format "Reset hard to %s, overwriting 1 untracked paths in its way? " (substring target 0 7)))))
+                       (list (format "Reset hard to %s, overwriting 1 untracked path in its way? " (substring target 0 7)))))
         (should (equal (vc-ops-tests--read root "c.txt") "mine, untracked\n"))
         ;; The name moves while asked: the reset goes where it was asked to.
         (should-not (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "branch" "-f" "target" first) t)
@@ -1131,7 +1131,7 @@ READ is the backend function reading it."
       (delete-directory sub t)
       (vc-ops-tests--write root "sub" "mine\n")
       (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "link"))
-      (should (string-match-p "overwriting 1 untracked paths" (car vc-ops-tests--questions)))
+      (should (string-match-p "overwriting 1 untracked path" (car vc-ops-tests--questions)))
       (should (equal (vc-ops-tests--read root "sub") "mine\n"))
       ;; The other way, one not there is an empty directory: nothing to lose.
       (delete-file sub)

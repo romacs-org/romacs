@@ -1286,8 +1286,6 @@ To find out what version of Prolog mode you are running, enter
         ((string-match "\\`[rf] *[0-9]*\\'" str) nil) ;r(edo) or f(ail)
         (t t)))
 
-;; This statement was missing in Emacs 24.1, 24.2, 24.3.
-(define-obsolete-function-alias 'switch-to-prolog 'run-prolog "24.1") ; "24.4" ; for grep
 ;;;###autoload
 (defun run-prolog (arg)
   "Run an inferior Prolog process, input and output via buffer *prolog*.
@@ -2377,9 +2375,6 @@ In effect it sets the `fill-prefix' when inside comments and then calls
     (beginning-of-line)
     (recenter 0)
     (pop-to-buffer buffer)))
-
-(define-obsolete-function-alias 'prolog-Info-follow-nearest-node
-  #'Info-follow-nearest-node "27.1")
 
 (defun prolog-help-online (predicate)
   (prolog-ensure-process)

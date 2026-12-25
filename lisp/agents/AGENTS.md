@@ -50,9 +50,9 @@ Agent sessions, chat, the board and the MCP bridge.
   driver and check the outgoing request or visible result. Cover the
   fallback for unsupported capabilities. Report any untested harness.
 - Run `make check-romacs-agent` or `tools/test-ert --module romacs-agent`.
+- Require `romacs-agent-test-state` in a test file, or a run by hand uses the user's sessions.
 - See `romacs-agent-submit-admission-tests.el` for hooks, `romacs-agent-ring-tests.el`
-  for reconnects and `romacs-agent-delegate-tests.el` for delivery during a busy turn.
-- `romacs-agent-log-golden-tests.el` checks transcript properties.
+  for reconnects, `romacs-agent-delegate-tests.el` for delivery during a busy turn, `romacs-agent-log-golden-tests.el` for transcripts.
 
 ## Traps
 - Desktop restore needs `romacs-agent-chat-mode` as an alias of `romacs-agent-log-mode`.

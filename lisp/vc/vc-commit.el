@@ -19,11 +19,11 @@
 (require 'romacs-ui)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
+(require 'romacs-quantity)
 
 (declare-function vc-change-show "vc-change" (root base target &optional title))
 (declare-function vc-change-cancel "vc-change-root" (handle))
 (declare-function vc-change-short "vc-change" (id))
-(declare-function vc-change-age "vc-change" (time now))
 
 (defgroup vc-commit nil
   "Commit message formatting and inspection."
@@ -127,7 +127,7 @@ Only trailing trailer paragraphs at the end of BODY are separated into
       ""
     (format "%s (%s)"
             (format-time-string "%Y-%m-%d %H:%M" (seconds-to-time time))
-            (vc-change-age time now))))
+            (romacs-age time now))))
 
 (defun vc-commit--format-trailers (trailers &optional highlight indent)
   "Format TRAILERS ((KEY . VALUE) ...) with aligned keys and optional INDENT."

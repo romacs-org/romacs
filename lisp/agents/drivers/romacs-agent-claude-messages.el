@@ -15,6 +15,7 @@
 (require 'romacs-agent-transcript)
 (require 'romacs-agent-transport)
 (require 'romacs-mcp)
+(require 'romacs-truncate)
 
 (defun romacs-agent--claude-request (id subtype &rest fields)
   "Build a control request with ID and SUBTYPE.  FIELDS alternate keys and values."
@@ -149,10 +150,9 @@ on one line, cut to `romacs-agent--claude-injected-width' columns."
   (string-match romacs-agent--claude-injected-head text)
   (let* ((start (match-end 0))
          (start (if (< start (length text)) start 0))
-         (end (string-match "\n[ \t]*\n" text start)))
-    (truncate-string-to-width
-     (string-trim (replace-regexp-in-string "[ \t\n]+" " " (substring text start end)))
-     romacs-agent--claude-injected-width nil nil (truncate-string-ellipsis))))
+         ;; Indented text has a few blanks to a character shown.
+         (text (substring text start (min (length text) (+ start (* 8 romacs-agent--claude-injected-width))))))
+    (romacs-one-line (substring text 0 (string-match-p "\n[ \t]*\n" text)) romacs-agent--claude-injected-width)))
 
 (defun romacs-agent--claude-text-status (text parent synthetic)
   "The `status' event of TEXT, a user line's block, from PARENT.

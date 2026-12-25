@@ -1022,9 +1022,6 @@ Use `set-face-attribute' to \"unspecify\" the inverse video attribute."
      (list (car list) (if (cadr list) t))))
   (set-face-attribute face frame :inverse-video inverse-video-p))
 
-(define-obsolete-function-alias 'set-face-inverse-video-p
-                                'set-face-inverse-video "24.4")
-
 (defun set-face-bold (face bold-p &optional frame)
   "Specify whether face FACE is bold.
 BOLD-P non-nil means FACE should explicitly display bold.
@@ -1035,9 +1032,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
       (make-face-unbold face frame)
     (make-face-bold face frame)))
 
-(define-obsolete-function-alias 'set-face-bold-p 'set-face-bold "24.4")
-
-
 (defun set-face-italic (face italic-p &optional frame)
   "Specify whether face FACE is italic.
 ITALIC-P non-nil means FACE should explicitly display italic.
@@ -1047,8 +1041,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
   (if (null italic-p)
       (make-face-unitalic face frame)
     (make-face-italic face frame)))
-
-(define-obsolete-function-alias 'set-face-italic-p 'set-face-italic "24.4")
 
 (defun set-face-extend (face extend-p &optional frame)
   "Specify whether face FACE should be extended.
@@ -1828,13 +1820,8 @@ If there is neither a user setting nor a default for FACE, return nil."
 ;;; Frame-type independent color support.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun defined-colors (&optional frame)
-  "Return a list of colors supported for a particular frame.
-The argument FRAME specifies which frame to try.
-The value may be different for frames on different display types.
-If FRAME doesn't support colors, the value is nil.
-If FRAME is nil, that stands for the selected frame."
-  (xw-defined-colors frame))
+;; The color queries themselves (`color-values', `display-color-p' and so
+;; on) are in romacs-frame.el.
 
 (defun defined-colors-with-face-attributes (&optional frame foreground)
   "Return a list of colors supported for a particular FRAME.
@@ -1901,64 +1888,6 @@ contrast color with RGB as background and as foreground."
          (b (expt sb 2.2))
          (y (+ (* r 0.2126) (* g 0.7152) (* b 0.0722))))
     (< y color-luminance-dark-limit)))
-
-(declare-function xw-color-defined-p "xfns.c" (color &optional frame))
-
-(defun color-defined-p (color &optional frame)
-  "Return non-nil if COLOR is supported on frame FRAME.
-COLOR should be a string naming a color (e.g. \"white\"), or a
-string specifying a color's RGB components (e.g. \"#ff12ec\"), or
-the symbol `unspecified'.
-
-This function returns nil if COLOR is the symbol `unspecified',
-or one of the strings \"unspecified-fg\" or \"unspecified-bg\".
-
-If FRAME is omitted or nil, use the selected frame."
-  (unless (member color '(unspecified "unspecified-bg" "unspecified-fg"))
-    (xw-color-defined-p color frame)))
-
-(declare-function xw-color-values "xfns.c" (color &optional frame))
-
-(defun color-values (color &optional frame)
-  "Return a description of the color named COLOR on frame FRAME.
-COLOR should be a string naming a color (e.g. \"white\"), or a
-string specifying a color's RGB components (e.g. \"#ff12ec\").
-
-Return a list of three integers, (RED GREEN BLUE), each between 0
-and 65535 inclusive.
-Use `color-name-to-rgb' if you want RGB floating-point values
-normalized to 1.0.
-
-If FRAME is omitted or nil, use the selected frame.
-If FRAME cannot display COLOR, the value is nil.
-
-COLOR can also be the symbol `unspecified' or one of the strings
-\"unspecified-fg\" or \"unspecified-bg\", in which case the
-return value is nil."
-  (cond
-   ((member color '(unspecified "unspecified-fg" "unspecified-bg"))
-    nil)
-   (t
-    (xw-color-values color frame))))
-
-(declare-function xw-display-color-p "xfns.c" (&optional terminal))
-
-(defun display-color-p (&optional display)
-  "Return t if DISPLAY supports color.
-The optional argument DISPLAY specifies which display to ask about.
-DISPLAY should be either a frame or a display name (a string).
-If omitted or nil, that stands for the selected frame's display."
-  (if (display-graphic-p display)
-      (xw-display-color-p display)
-    (tty-display-color-p display)))
-
-(declare-function x-display-grayscale-p "xfns.c" (&optional terminal))
-
-(defun display-grayscale-p (&optional display)
-  "Return non-nil if frames on DISPLAY can display shades of gray.
-DISPLAY should be either a frame or a display name (a string).
-If omitted or nil, that stands for the selected frame's display."
-  (x-display-grayscale-p display))
 
 (defun read-color (&optional prompt convert-to-RGB allow-empty-name msg
 			     foreground face)
@@ -2281,23 +2210,6 @@ frame parameters in PARAMETERS."
   	    (set-face-attribute (nth 1 param) frame
 				(nth 2 param) value))))))
 
-(defun tty-handle-reverse-video (frame parameters)
-  "Handle the reverse-video frame parameter for terminal frames."
-  (when (cdr (assq 'reverse parameters))
-    (let* ((params (frame-parameters frame))
-	   (bg (cdr (assq 'foreground-color params)))
-	   (fg (cdr (assq 'background-color params))))
-      (modify-frame-parameters frame
-			       (list (cons 'foreground-color fg)
-				     (cons 'background-color bg)))
-      (if (equal bg (cdr (assq 'mouse-color params)))
-	  (modify-frame-parameters frame
-				   (list (cons 'mouse-color fg))))
-      (if (equal bg (cdr (assq 'cursor-color params)))
-	  (modify-frame-parameters frame
-				   (list (cons 'cursor-color fg)))))))
-
-
 (defun tty-find-type (pred type)
   "Return the longest prefix of TYPE to which PRED returns non-nil.
 TYPE should be a tty type name such as \"xterm-16color\".
@@ -2361,13 +2273,6 @@ If you set `term-file-prefix' to nil, this function does nothing."
 	(set-terminal-parameter frame 'terminal-initted term-init-func)
 	(if run-hook (run-hooks 'tty-setup-hook))))))
 
-;; Called from C function init_display to initialize faces of the
-;; dumped terminal frame on startup.
-(defun tty-set-up-initial-frame-faces ()
-  (progn
-    (let ((frame (selected-frame)))
-      (frame-set-background-mode frame t)
-      (face-set-after-frame-default frame))))
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -2908,7 +2813,7 @@ Note: Other faces cannot inherit from the cursor face."
   '((default
      :box (:line-width 1 :style released-button)
      :foreground "black")
-    (((type x ns pgtk android) (class color))
+    (((type x ns pgtk) (class color))
      :background "grey75")
     (((type x) (class mono))
      :background "grey"))

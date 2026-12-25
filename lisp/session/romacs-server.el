@@ -365,8 +365,6 @@ client's end does not delete it."
   (let ((frame (selected-frame)))
     (unless nowait (process-put proc 'romacs-opening (romacs-server--opening)))
     (process-put proc 'frame frame)
-    ;; The session's terminal outlives every client.
-    (process-put proc 'no-delete-terminal t)
     frame))
 
 (defun romacs-server--execute (orig proc files nowait commands evalexprs dontkill frame tty)
@@ -395,10 +393,6 @@ bound while a request is read, and the window frame is the server's."
       (funcall orig proc string)
     (cl-letf (((symbol-function 'x-create-frame) #'romacs--create-frame))
       (funcall orig proc string))))
-
-(defun romacs-server--refuse-tty (&rest _)
-  "Romacs has no text-terminal frames (SERVER1)."
-  (error "Romacs has no text-terminal frames; use -c"))
 
 (defun romacs-server--kill-terminal (orig &optional arg)
   "Close this server frame.  Offer to save before hiding the last window."
@@ -503,7 +497,6 @@ launcher started this server while it was under way."
     (advice-add 'server-done :around #'romacs-server--done)
     (advice-add 'server-edit :around #'romacs-server--edit)
     (advice-add 'server-create-window-system-frame :override #'romacs-server--create-frame)
-    (advice-add 'server-create-tty-frame :override #'romacs-server--refuse-tty)
     (advice-add 'server-process-filter :around #'romacs-server--filter)
     (advice-add 'server-execute :around #'romacs-server--execute)
     (advice-add 'save-buffers-kill-terminal :around #'romacs-server--kill-terminal)

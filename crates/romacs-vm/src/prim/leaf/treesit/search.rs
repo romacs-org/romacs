@@ -1,5 +1,9 @@
 //! Thing predicates and resumable cursor walks for searches and sparse trees.
 use super::{Fault, Kind, Leaf, Next, R, RECURSION_LIMIT, RefCell, Value, native, ts};
+use crate::quit::{NativeStop, Steps};
+
+/// When a walk's run polls for a C-g: one count of all its STEPS.
+struct Polls { stop: NativeStop, steps: Steps }
 
 /// A thing predicate's verdict on a node, or the function it must call
 /// first (guarded when GNU checks the call left the tree alone).
@@ -334,8 +338,44 @@ impl Leaf<'_> {
         Next::Done(self.ts_walk_node(task, node))
     }
 
-    /// Run TASK's walk until it finishes or calls Lisp.
+    /// Quit for a C-g, asked every so many steps of a walk's run.
+    fn ts_poll(&mut self, polls: &mut Polls) -> R<()> {
+        if polls.steps.tick() && polls.stop.due() { self.native_poll()?; }
+        Ok(())
+    }
+    /// One STEP of TASK's cursor, after the poll.
+    fn ts_walk_step(&mut self, task: Value, polls: &mut Polls, step: fn(&mut native::Cursor) -> bool) -> R<bool> {
+        self.ts_poll(polls)?;
+        Ok(step(&mut self.ts_walk(task).cursor))
+    }
+    /// `treesit_traverse_sibling_helper`.
+    fn ts_walk_sibling(&mut self, task: Value, polls: &mut Polls, forward: bool, named: bool) -> R<bool> {
+        let step: fn(&mut native::Cursor) -> bool = if forward { native::Cursor::next_sibling } else { native::Cursor::previous_sibling };
+        while self.ts_walk_step(task, polls, step)? {
+            if !named || self.ts_walk(task).cursor.node().is_named() { return Ok(true); }
+        }
+        Ok(false)
+    }
+    /// `treesit_traverse_child_helper`.
+    fn ts_walk_child(&mut self, task: Value, polls: &mut Polls, forward: bool, named: bool) -> R<bool> {
+        if !self.ts_walk_step(task, polls, native::Cursor::first_child)? { return Ok(false); }
+        while !forward && self.ts_walk_step(task, polls, native::Cursor::next_sibling)? {}
+        if !named || self.ts_walk(task).cursor.node().is_named() || self.ts_walk_sibling(task, polls, forward, true)? {
+            return Ok(true);
+        }
+        self.ts_walk(task).cursor.parent();
+        Ok(false)
+    }
+
+    /// Run TASK's walk until it finishes or calls Lisp. A C-g quits it: the
+    /// walk so far is the task's alone.
     fn ts_walk_run(&mut self, task: Value) -> R<Next> {
+        self.quittable(|cx| {
+            let mut polls = Polls { stop: cx.native_stop(), steps: Steps::default() };
+            cx.ts_walk_run_polled(task, &mut polls)
+        })
+    }
+    fn ts_walk_run_polled(&mut self, task: Value, polls: &mut Polls) -> R<Next> {
         enum Kind { Match, Subtree(bool, bool), Forward(bool, bool), Sparse }
         let kind = match &self.ts_walk(task).kind {
             ts::WalkKind::Match => Kind::Match,
@@ -348,9 +388,9 @@ impl Leaf<'_> {
                 Ok(found) => Next::Done(Value::from_bool(found)),
                 Err(call) => call,
             }),
-            Kind::Subtree(forward, named) => self.ts_subtree_run(task, forward, named),
-            Kind::Forward(forward, named) => self.ts_forward_run(task, forward, named),
-            Kind::Sparse => self.ts_sparse_run(task),
+            Kind::Subtree(forward, named) => self.ts_subtree_run(task, forward, named, polls),
+            Kind::Forward(forward, named) => self.ts_forward_run(task, forward, named, polls),
+            Kind::Sparse => self.ts_sparse_run(task, polls),
         }
     }
     fn ts_dfs_stack(&self, task: Value) -> std::cell::RefMut<'_, Vec<ts::Dfs>> {
@@ -361,7 +401,7 @@ impl Leaf<'_> {
     }
     /// `treesit_search_dfs`, iterative: each level is entered (its node
     /// matched, then its first child) or iterating its children.
-    fn ts_subtree_run(&mut self, task: Value, forward: bool, named: bool) -> R<Next> {
+    fn ts_subtree_run(&mut self, task: Value, forward: bool, named: bool, polls: &mut Polls) -> R<Next> {
         loop {
             let Some(&top) = self.ts_dfs_stack(task).last() else { return Ok(Next::Done(Value::NIL)) };
             match top {
@@ -371,7 +411,7 @@ impl Leaf<'_> {
                         Ok(false) => {}
                         Err(call) => return Ok(call),
                     }
-                    let entered = limit != 0 && native::step_child(&mut self.ts_walk(task).cursor, forward, named);
+                    let entered = limit != 0 && self.ts_walk_child(task, polls, forward, named)?;
                     let mut stack = self.ts_dfs_stack(task);
                     stack.pop();
                     if entered {
@@ -380,7 +420,7 @@ impl Leaf<'_> {
                     }
                 }
                 ts::Dfs::Children { limit } => {
-                    let more = native::step_sibling(&mut self.ts_walk(task).cursor, forward, false);
+                    let more = self.ts_walk_sibling(task, polls, forward, false)?;
                     if more {
                         self.ts_dfs_stack(task).push(ts::Dfs::Enter { limit: limit - 1 });
                     } else {
@@ -398,7 +438,7 @@ impl Leaf<'_> {
         *current
     }
     /// `treesit_search_forward`: leaves first, then upwards.
-    fn ts_forward_run(&mut self, task: Value, forward: bool, named: bool) -> R<Next> {
+    fn ts_forward_run(&mut self, task: Value, forward: bool, named: bool, polls: &mut Polls) -> R<Next> {
         loop {
             match self.ts_forward_phase(task, None) {
                 ts::ForwardPhase::Initial => {}
@@ -408,13 +448,10 @@ impl Leaf<'_> {
                     Err(call) => return Ok(call),
                 },
             }
-            let mut w = self.ts_walk(task);
-            if native::step_sibling(&mut w.cursor, forward, named) {
-                while native::step_child(&mut w.cursor, forward, false) {}
-                drop(w);
+            if self.ts_walk_sibling(task, polls, forward, named)? {
+                while self.ts_walk_child(task, polls, forward, false)? {}
                 self.ts_forward_phase(task, Some(ts::ForwardPhase::Leaf));
-            } else if w.cursor.parent() {
-                drop(w);
+            } else if self.ts_walk(task).cursor.parent() {
                 self.ts_forward_phase(task, Some(ts::ForwardPhase::Parent));
             } else {
                 return Ok(Next::Done(Value::NIL));
@@ -480,8 +517,9 @@ impl Leaf<'_> {
         let _ = self.setcdr(cell, list);
     }
     /// `treesit_build_sparse_tree`, iterative.
-    fn ts_sparse_run(&mut self, task: Value) -> R<Next> {
+    fn ts_sparse_run(&mut self, task: Value, polls: &mut Polls) -> R<Next> {
         loop {
+            self.ts_poll(polls)?;
             let Some(&top) = self.ts_sparse_stack(task).last() else {
                 let root = self.ts_task(task).values[WALK_PARENTS];
                 self.ts_nreverse_cdr(root);

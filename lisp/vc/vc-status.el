@@ -5,7 +5,7 @@
 ;;; Commentary:
 ;; `vc-status' shows a repository's state in one buffer per root: a
 ;; compact persistent header line (no key hints), a Magit-style header
-;; block with ref chips, then foldable sections of conflicts, untracked,
+;; block with ref tags, then foldable sections of conflicts, untracked,
 ;; unstaged and staged files (with per-file diffstat bars), linked and
 ;; agent-owned worktrees, stashes, unpushed/unpulled commits and recent
 ;; commits.  Rendering lives in `vc-status-render.el' and worktree

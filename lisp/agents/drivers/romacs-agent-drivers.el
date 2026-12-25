@@ -12,6 +12,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-core)
+(require 'vc-git-environment)
 
 (defun romacs-agent-mode-kind-of (harness mode &optional plan)
   "Canonical mode kind for HARNESS's permission MODE, or `plan' when PLAN."
@@ -516,11 +517,6 @@ one of the editor's (its relay and supervisor read none)."
                      (romacs-agent--editor-variable-p (match-string 1 entry)))
            collect (match-string 1 entry)))
 
-(defconst romacs-agent-git-variables '("GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE")
-  "What points git at another repository than the directory it runs in:
-an editor's, inherited, would send a harness's git (and Romacs's own) to
-the editor's checkout.")
-
 (defconst romacs-agent-orchestrator-variables '("T3CODE_THREAD_ID" "T3CODE_CLI_PATH")
   "Variables an orchestrator running this editor sets for its own child:
 no harness Romacs runs is that child.")
@@ -535,7 +531,7 @@ by `env'."
   ;; The launch markers are named whatever the editor's environment holds:
   ;; it holds none (`romacs--launch-markers'), the user manager's may.
   (delete-dups (append (romacs-agent--editor-variables) (romacs--launch-markers)
-                       romacs-agent-orchestrator-variables romacs-agent-git-variables
+                       romacs-agent-orchestrator-variables vc-git-redirecting-variables
                        (cl-loop for (_ . driver) in romacs-agent--drivers
                                 append (cons (plist-get driver :config-variable) (plist-get driver :scrub))))))
 

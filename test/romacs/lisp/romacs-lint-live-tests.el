@@ -136,6 +136,15 @@
     (romacs-lint-live-tests--answer)
     (should (equal '((:error 1 "car") (:error 4 "cdr")) (romacs-lint-live-tests--marks)))))
 
+(ert-deftest romacs-lint-live-reads-an-unchanged-buffer-once ()
+  "A result for the text the buffer still has is placed without comparing."
+  (romacs-lint-live-tests--here
+    (romacs-lint-live-tests--start "(car 1 2)\n")
+    (cl-letf (((symbol-function 'romacs-lint-live--mover)
+               (lambda (&rest _) (ert-fail "The whole text was compared"))))
+      (romacs-lint-live-tests--answer))
+    (should (equal '((:error 1 "car")) (romacs-lint-live-tests--marks)))))
+
 (ert-deftest romacs-lint-live-checks-again-after-a-late-request ()
   "A request made while a worker reads is answered from the newest text."
   (romacs-lint-live-tests--here

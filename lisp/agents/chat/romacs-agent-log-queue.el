@@ -23,6 +23,7 @@
 
 (require 'romacs-agent-log)
 (require 'romacs-key-hint)
+(require 'romacs-truncate)
 
 (defface romacs-agent-log-queued-mark '((t :inherit romacs-working-waiting :weight bold))
   "A queued message's place: the theme's colour for what waits.")
@@ -109,10 +110,9 @@ rows says how it goes back."
                  ;; of the text's own font, every row one height.
                  (mark (format "%s%-2d" (cond (held held-mark) (own own-mark) (t other-mark))
                                (setq place (1+ place))))
-                 (line (car (split-string (string-trim (or (romacs-agent-item-text item) "")) "\n")))
                  (room (max 8 (- width 3 (string-width mark)))))
             (propertize (concat "  " (propertize mark 'face (if held '(romacs-agent-log-queued-held bold) 'romacs-agent-log-queued-mark))
-                                " " (propertize (truncate-string-to-width line room nil nil (truncate-string-ellipsis))
+                                " " (propertize (romacs-first-line (romacs-agent-item-text item) room)
                                                 'face (if held 'romacs-agent-log-queued-held 'romacs-agent-log-queued))
                                 "\n")
                         'romacs-agent-log-queued item 'keymap romacs-agent-log-queue-map
@@ -150,10 +150,9 @@ harness's now: no key changes one."
   (mapconcat
    (lambda (text)
      (let* ((mark (concat "  " (romacs-agent-glyph 'steer) " ")) (end " · queued")
-            (line (car (split-string (string-trim (or text "")) "\n")))
             (room (max 8 (- width (string-width mark) (string-width end)))))
        (propertize (concat (propertize mark 'face 'romacs-agent-log-queued-mark)
-                           (propertize (truncate-string-to-width line room nil nil (truncate-string-ellipsis))
+                           (propertize (romacs-first-line text room)
                                        'face 'romacs-agent-log-queued)
                            (propertize end 'face 'romacs-agent-log-queued-mark) "\n")
                    'romacs-agent-log-queue-label t)))

@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-test-state)
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-events)

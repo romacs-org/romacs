@@ -178,16 +178,6 @@
                                     (format "%s +12 -345 2h   %-5s %s" prefix cell suffix)))))
                  rows '("" "12/12" "1/2"))))))
 
-(ert-deftest vc-change-age-is-compact ()
-  (should (equal (vc-change-age 100 130) "now"))
-  (should (equal (vc-change-age 0 (* 5 60)) "5m"))
-  (should (equal (vc-change-age 0 (* 3 3600)) "3h"))
-  (should (equal (vc-change-age 0 (* 2 86400)) "2d"))
-  (should (equal (vc-change-age 0 (* 21 86400)) "3w"))
-  (should (equal (vc-change-age 0 (* 90 86400)) "3mo"))
-  (should (equal (vc-change-age 0 (* 800 86400)) "2y"))
-  (should (equal (vc-change-age nil 10) "")))
-
 (ert-deftest vc-review-lines-show-counts-and-work-with-icons-off ()
   (let ((romacs-icons-surfaces nil)
         (row (list :kind 'worktree :path "/w/new" :branch "b" :ahead 1 :behind 3 :time 0 :now 7200
@@ -531,7 +521,7 @@ dirty, an even one clean."
 (ert-deftest vc-review-header-tallies-and-point-lands-on-a-row ()
   (vc-review-tests--with-list
     (should (equal vc-review--tally '(60 1 nil)))
-    (should (string-match-p "60 worktrees · 1 branches" (vc-review--header)))
+    (should (string-match-p "60 worktrees · 1 branch" (vc-review--header)))
     (should (eq (get-text-property (string-match " beta " (vc-review--header)) 'face (vc-review--header))
                 'vc-review-chip))
     (should (romacs-list-row))
