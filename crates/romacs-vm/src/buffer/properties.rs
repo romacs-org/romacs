@@ -266,10 +266,9 @@ impl Vm {
         Ok(())
     }
 
-    /// Install PLAN, recording its undo entries first with UNDO, for a
-    /// buffer that keeps undo.
-    pub(crate) fn property_install(&mut self, plan: PropertyPlan, undo: bool) -> Result<(), Fault> {
-        let prepared = self.prepare_property_install(&plan, undo)?;
+    /// Install PLAN, recording no undo.
+    pub(crate) fn property_install(&mut self, plan: PropertyPlan) -> Result<(), Fault> {
+        let prepared = self.prepare_property_install(&plan, false)?;
         self.commit_property_install(plan, prepared)
     }
 

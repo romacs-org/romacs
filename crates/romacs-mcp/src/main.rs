@@ -1,38 +1,26 @@
 #![forbid(unsafe_code)]
-#[cfg(unix)]
 mod relay;
-#[cfg(unix)]
 mod reconnect;
-#[cfg(unix)]
 use romacs_keeper::run::runtime_base;
 
 fn main() {
-    #[cfg(unix)]
-    {
-        let args: Vec<String> = std::env::args().skip(1).collect();
-        if args.iter().any(|arg| arg == "--inspect") {
-            std::process::exit(inspect(&args));
-        }
-        if args.iter().any(|arg| arg == "--reconnect") {
-            let Some(config) = reconnecting(&args) else {
-                eprintln!("usage: romacs-mcp (--socket ABSOLUTE-PATH | --server NAME) --reconnect --session ID [--reply-timeout SECONDS] [--restart-pending FILE]");
-                std::process::exit(1);
-            };
-            reconnect::main(config);
-        }
-        relay::main();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--inspect") {
+        std::process::exit(inspect(&args));
     }
-    #[cfg(not(unix))]
-    {
-        eprintln!("romacs-mcp: Unix sockets are unsupported on this platform");
-        std::process::exit(1);
+    if args.iter().any(|arg| arg == "--reconnect") {
+        let Some(config) = reconnecting(&args) else {
+            eprintln!("usage: romacs-mcp (--socket ABSOLUTE-PATH | --server NAME) --reconnect --session ID [--reply-timeout SECONDS] [--restart-pending FILE]");
+            std::process::exit(1);
+        };
+        reconnect::main(config);
     }
+    relay::main();
 }
 
 /// `--inspect (--socket PATH | --server NAME)`: ask a session for a snapshot
 /// of its call stack and print the answer. The endpoint beside the session's
 /// socket is served off its evaluator, so this answers while MCP cannot.
-#[cfg(unix)]
 fn inspect(args: &[String]) -> i32 {
     use std::io::Write;
     let mut socket = None;
@@ -58,7 +46,6 @@ fn inspect(args: &[String]) -> i32 {
 
 /// What the session beside SOCKET says about its call stack. Bounded by
 /// the session's own deadlines, and past them by these.
-#[cfg(unix)]
 pub(crate) fn inspect_answer(socket: &std::path::Path) -> std::io::Result<Vec<u8>> {
     use std::io::{Read, Write};
     // Beside the socket itself: SOCKET may be a route, retargeted at any time.
@@ -77,7 +64,6 @@ pub(crate) fn inspect_answer(socket: &std::path::Path) -> std::io::Result<Vec<u8
 /// `romacs_keeper::run::runtime_base` use `romacsUID` under `$TMPDIR` or
 /// `/tmp` (always `/tmp` on macOS), with the effective uid. Returns
 /// `None` for an invalid name.
-#[cfg(unix)]
 pub(crate) fn server_socket(name: &str) -> Option<std::path::PathBuf> {
     let valid = (1..=32).contains(&name.len()) && !name.starts_with('.')
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
@@ -88,7 +74,6 @@ pub(crate) fn server_socket(name: &str) -> Option<std::path::PathBuf> {
 
 /// `--socket PATH | --server NAME', `--reconnect --session ID [--reply-timeout S] [--restart-pending FILE]',
 /// in any order.
-#[cfg(unix)]
 fn reconnecting(args: &[String]) -> Option<reconnect::Config> {
     let (mut socket, mut session, mut restart_pending) = (None, None, None);
     let mut reply_timeout = std::time::Duration::from_mins(2);
@@ -107,18 +92,4 @@ fn reconnecting(args: &[String]) -> Option<reconnect::Config> {
     }
     let socket = socket.filter(|s| s.is_absolute())?;
     Some(reconnect::Config { socket, session: session.filter(|s| !s.is_empty())?, reply_timeout, restart_pending })
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use std::path::PathBuf;
-
-    #[test]
-    fn the_runtime_directory_uses_the_platform_fallback() {
-        let (runtime, temporary) = (Some(PathBuf::from("/run/user/7")), Some(PathBuf::from("/var/folders/x/T")));
-        assert_eq!(super::runtime_base(runtime, temporary.clone(), 7), PathBuf::from("/run/user/7"));
-        let fallback = if cfg!(target_os = "macos") { "/tmp/romacs7" } else { "/var/folders/x/T/romacs7" };
-        assert_eq!(super::runtime_base(None, temporary, 7), PathBuf::from(fallback));
-        assert_eq!(super::runtime_base(None, None, 7), PathBuf::from("/tmp/romacs7"));
-    }
 }

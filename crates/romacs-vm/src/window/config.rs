@@ -534,9 +534,8 @@ mod tests {
                   (eq (selected-window) right)
                   (eq (window-parent right) branch)
                   (eq (window-top-child (frame-root-window)) first)
-                  (eq (window-left-child branch) (window-child branch))
                   (eq (window-next-sibling first) branch)
-                  (eq (window-next-sibling (window-child branch)) right)
+                  (eq (window-next-sibling (window-left-child branch)) right)
                   (equal (window-combination-limit branch) '(kept))
                   (= (window-hscroll right) 7)
                   (window-configuration-equal-p nested (current-window-configuration)))",

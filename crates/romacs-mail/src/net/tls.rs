@@ -61,15 +61,6 @@ impl TlsStream {
         self.socket_ref().set_read_timeout(timeout)
     }
 
-    /// Update the underlying socket's write timeout.
-    ///
-    /// # Errors
-    ///
-    /// Propagates socket `set_write_timeout` I/O errors.
-    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.socket_ref().set_write_timeout(timeout)
-    }
-
     /// A second handle on the underlying socket, to shut it down from
     /// another thread.
     ///

@@ -20,32 +20,23 @@
 use super::image::Transfer;
 use super::*;
 
-/// The smallest backend that honours the contract: one owned string per
-/// selection.
+/// The smallest backend that honours the contract: one owned string.
 #[derive(Default)]
 struct FakeBackend {
-    selections: std::collections::HashMap<ClipboardSelection, String>,
+    held: Option<String>,
 }
 
 impl ClipboardBackend for FakeBackend {
     fn set_text(
         &mut self,
-        selection: ClipboardSelection,
         text: Option<&str>,
     ) -> Result<(), String> {
-        match text {
-            Some(text) => {
-                self.selections.insert(selection, text.to_owned());
-            }
-            None => {
-                self.selections.remove(&selection);
-            }
-        }
+        self.held = text.map(str::to_owned);
         Ok(())
     }
 
-    fn text(&mut self, selection: ClipboardSelection, _deadline: Instant) -> Result<text_policy::TextRead, String> {
-        Ok(match self.selections.get(&selection) {
+    fn text(&mut self, _deadline: Instant) -> Result<text_policy::TextRead, String> {
+        Ok(match &self.held {
             Some(text) => text_policy::TextRead::Text(text.clone()),
             None => text_policy::TextRead::NoSelection,
         })
@@ -59,13 +50,12 @@ struct LyingBackend;
 impl ClipboardBackend for LyingBackend {
     fn set_text(
         &mut self,
-        _selection: ClipboardSelection,
         _text: Option<&str>,
     ) -> Result<(), String> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection, _deadline: Instant) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _deadline: Instant) -> Result<text_policy::TextRead, String> {
         Err("selection is empty".to_owned())
     }
 }
@@ -73,40 +63,39 @@ impl ClipboardBackend for LyingBackend {
 /// Assert the text contract against any backend.
 fn assert_contract(backend: &mut dyn ClipboardBackend) {
     const PROBE: &str = "romacs clipboard contract probe 3f8a2c";
-    let clipboard = ClipboardSelection::Clipboard;
     let soon = || Instant::now() + Duration::from_secs(5);
 
     // 1. Absence is an answer, not a transport error.
     backend
-        .text(clipboard, soon())
+        .text(soon())
         .expect("absence must be an answer, not a transport error");
 
     // 2. Text round-trips.
     backend
-        .set_text(clipboard, Some(PROBE))
+        .set_text(Some(PROBE))
         .expect("setting text must not fail");
     assert_eq!(
-        backend.text(clipboard, soon()).expect("reading text must not fail"),
+        backend.text(soon()).expect("reading text must not fail"),
         text_policy::TextRead::Text(PROBE.to_owned()),
         "a backend must read back the text it was given"
     );
 
     // 3. An empty string is text, not absence.
     backend
-        .set_text(clipboard, Some(""))
+        .set_text(Some(""))
         .expect("setting empty text must not fail");
     assert_eq!(
-        backend.text(clipboard, soon()).expect("reading text must not fail"),
+        backend.text(soon()).expect("reading text must not fail"),
         text_policy::TextRead::Text(String::new()),
         "an empty selection is text, not absence"
     );
 
     // 1 again, for the cleared state.
     backend
-        .set_text(clipboard, None)
+        .set_text(None)
         .expect("clearing must not fail");
     let cleared = backend
-        .text(clipboard, soon())
+        .text(soon())
         .expect("absence must be an answer, not a transport error");
     assert_ne!(
         cleared,

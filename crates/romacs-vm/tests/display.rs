@@ -120,7 +120,7 @@ fn one_window_frame_owns_buffer_independent_of_current_buffer() {
     let mut vm = Vm::new();
     vm.eval_source(SCENE).expect("source scene");
     vm.display_snapshot(711, 433).unwrap();
-    let v=vm.eval_source("(list (eq (selected-window) (selected-window)) (eq (selected-frame) (selected-frame)) (eq (window-buffer) (current-buffer)) (window-start) (window-point) (frame-pixel-width) (frame-pixel-height))").unwrap();
+    let v=vm.eval_source("(list (eq (selected-window) (selected-window)) (eq (selected-frame) (selected-frame)) (eq (window-buffer) (current-buffer)) (window-start) (window-point) (frame-native-width) (frame-native-height))").unwrap();
     assert_eq!(v.display().unwrap(), "(t t t 1 13 711 433)");
     vm.eval_source(r#"(set-buffer (get-buffer-create "other"))"#)
         .unwrap();

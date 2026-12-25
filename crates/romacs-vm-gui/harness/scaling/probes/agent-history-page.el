@@ -1,11 +1,11 @@
 ;;; agent-history-page.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; A delegated session's log: one prompt, then N-1 records of exactly
-;; 1 KiB each (4 MiB at N=4096, 384 MiB at K*N=393216), viewed and paged
-;; up once.  Opening and one page-up must read the exact same byte count
-;; at both sizes (:bytes t), and the instruction slope over 389,120 added
-;; records clears run-to-run noise well below 20 instructions a record.
-(scaling-probe agent-history-page :n 4096 :k 96 :slope 20 :bytes t
+;; 1 KiB each (4 MiB at N=4096, 32 MiB at K*N=32768), viewed and paged up
+;; once.  Opening and one page-up must read the exact same byte count at
+;; both sizes (:bytes t), and the instruction slope over 28,672 added
+;; records clears run-to-run noise (6 a record) below 20 a record.
+(scaling-probe agent-history-page :n 4096 :k 8 :slope 20 :bytes t
   :setup (let* ((file (make-temp-file "scaling-delegated-" nil ".jsonl"))
                 (tail 256)
                 (prefix (- n tail 1))

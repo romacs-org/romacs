@@ -72,7 +72,7 @@ fn resolve_relative_raster(href: &str, base_directory: Option<&Path>) -> Option<
 
 type Raster = fn(Arc<Vec<u8>>) -> usvg::ImageKind;
 
-pub fn resolve_embedded_image(
+pub(crate) fn resolve_embedded_image(
     mime: &str,
     data: Arc<Vec<u8>>,
     options: &usvg::Options<'_>,

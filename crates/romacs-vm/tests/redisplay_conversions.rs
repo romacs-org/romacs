@@ -8,6 +8,9 @@ use std::{cell::RefCell, rc::Rc};
 #[path = "support/gui_probe.rs"]
 #[expect(dead_code, reason = "uses the display host and printer on its own VM")]
 mod gui_probe;
+#[path = "support/twin.rs"]
+mod twin;
+use twin::Twin;
 
 struct Engine(Rc<RefCell<romacs_layout::LayoutEngine>>);
 impl romacs_vm::LayoutHost for Engine {
@@ -75,6 +78,10 @@ impl Session {
             w.images.iter().map(|i| (i.byte, i.image, i.width, i.ascent, i.descent, i.full)).collect::<Vec<_>>(), w.wrap_flips, w.line_numbers, w.chrome)).collect();
         format!("{places} cursors {cursors:?} {each:?}")
     }
+    /// Lay the windows out in full at the next redisplay, in the twin.
+    fn force(&mut self, twin: &Twin) {
+        if twin.is_twin() { self.eval("(force-window-update)"); }
+    }
     fn count(&mut self, name: &str) -> u64 {
         self.eval(&format!("(cdr (assq '{name} (romacs--display-stats)))")).parse().unwrap()
     }
@@ -137,22 +144,29 @@ fn a_band_running_lisp_converts_the_window_again() {
 /// What the rows a redisplay reuses publish is what converting the window
 /// afresh publishes (`romacs-display-check` builds both and counts any
 /// difference).
+fn reused_rows_publish_a_fresh_conversion(hidden: bool) {
+    let mut s = session();
+    s.eval("(setq romacs-display-check t)");
+    chat(&mut s, hidden);
+    for _ in 0..4 {
+        stream(&mut s, hidden);
+        s.paint();
+    }
+    s.eval("(goto-char 2000)");
+    s.paint();
+    s.eval("(goto-char (point-max))");
+    s.paint();
+    assert_eq!(s.count("check-mismatches"), 0, "hidden {hidden}: {:?}", s.vm.take_display_diagnostics());
+}
+
 #[test]
 fn reused_rows_publish_what_a_fresh_conversion_does() {
-    for hidden in [false, true] {
-        let mut s = session();
-        s.eval("(setq romacs-display-check t)");
-        chat(&mut s, hidden);
-        for _ in 0..4 {
-            stream(&mut s, hidden);
-            s.paint();
-        }
-        s.eval("(goto-char 2000)");
-        s.paint();
-        s.eval("(goto-char (point-max))");
-        s.paint();
-        assert_eq!(s.count("check-mismatches"), 0, "hidden {hidden}: {:?}", s.vm.take_display_diagnostics());
-    }
+    reused_rows_publish_a_fresh_conversion(false);
+}
+
+#[test]
+fn reused_rows_over_hidden_text_publish_what_a_fresh_conversion_does() {
+    reused_rows_publish_a_fresh_conversion(true);
 }
 
 /// A redisplay after edits early in a large buffer, which leave its flat
@@ -291,16 +305,13 @@ fn faces_convert_once(faces: usize, remapped: bool) {
 /// one showing a few does: the table its rows filled serves the redisplay
 /// under way.
 #[test]
-fn a_window_that_fills_its_face_table_converts_once() {
-    faces_convert_once(100, false);
-    faces_convert_once(5000, false);
-}
-
+fn a_window_that_fills_its_face_table_converts_once() { faces_convert_once(5000, false); }
 #[test]
-fn a_remapped_window_that_fills_its_face_table_converts_once() {
-    faces_convert_once(100, true);
-    faces_convert_once(5000, true);
-}
+fn a_window_of_a_few_faces_converts_once() { faces_convert_once(100, false); }
+#[test]
+fn a_remapped_window_that_fills_its_face_table_converts_once() { faces_convert_once(5000, true); }
+#[test]
+fn a_remapped_window_of_a_few_faces_converts_once() { faces_convert_once(100, true); }
 
 /// A folded outline of 120 headings, the body under each hidden.
 fn folded(s: &mut Session) {
@@ -323,77 +334,87 @@ fn read_chat(s: &mut Session) {
 
 /// Line motion that scrolls no window reuses what it shows, converting
 /// nothing, where the window shows display elements.
-#[test]
-fn line_motion_over_hidden_text_converts_nothing() {
-    for (name, make) in [("chat", read_chat as fn(&mut Session)), ("folded", folded)] {
-        for lines in [39, 95] {
-            let mut s = session_of(lines);
-            s.eval("(setq-default mode-line-format \"band\")");
-            make(&mut s);
-            s.eval("(goto-char (window-start))");
-            for _ in 0..2 { s.paint(); }
-            for step in 0..6 {
-                let point = s.eval("(point)");
-                s.eval("(let ((last-command 'next-line)) (call-interactively 'next-line))");
-                assert_ne!(s.eval("(point)"), point, "{name} {lines}: step {step} moved");
-                let start = s.eval("(window-start)");
-                s.eval("(romacs--display-stats t)");
-                s.paint();
-                assert_eq!(s.eval("(window-start)"), start, "{name} {lines}: step {step} did not scroll");
-                assert_eq!(s.count("window-text-bytes"), 0, "{name} {lines}: step {step}");
-            }
-        }
+fn line_motion_converts_nothing(name: &str, make: fn(&mut Session), lines: u32) {
+    let mut s = session_of(lines);
+    s.eval("(setq-default mode-line-format \"band\")");
+    make(&mut s);
+    s.eval("(goto-char (window-start))");
+    for _ in 0..2 { s.paint(); }
+    for step in 0..6 {
+        let point = s.eval("(point)");
+        s.eval("(let ((last-command 'next-line)) (call-interactively 'next-line))");
+        assert_ne!(s.eval("(point)"), point, "{name} {lines}: step {step} moved");
+        let start = s.eval("(window-start)");
+        s.eval("(romacs--display-stats t)");
+        s.paint();
+        assert_eq!(s.eval("(window-start)"), start, "{name} {lines}: step {step} did not scroll");
+        assert_eq!(s.count("window-text-bytes"), 0, "{name} {lines}: step {step}");
     }
 }
+
+#[test]
+fn line_motion_over_hidden_text_converts_nothing() { line_motion_converts_nothing("chat", read_chat, 39); }
+#[test]
+fn line_motion_over_hidden_text_in_a_tall_window_converts_nothing() { line_motion_converts_nothing("chat", read_chat, 95); }
+#[test]
+fn line_motion_over_folds_converts_nothing() { line_motion_converts_nothing("folded", folded, 39); }
+#[test]
+fn line_motion_over_folds_in_a_tall_window_converts_nothing() { line_motion_converts_nothing("folded", folded, 95); }
 
 /// Where the window's elements show point is where a fresh conversion shows
 /// it, hidden text and all (`romacs-display-check` builds both).
+fn a_reused_window_shows_point(make: fn(&mut Session)) {
+    let mut s = session();
+    s.eval("(setq romacs-display-check t)");
+    make(&mut s);
+    for at in 0..60 {
+        s.eval(&format!("(goto-char (+ (window-start) (* 7 {at})))"));
+        s.paint();
+        s.eval("(goto-char (window-start))");
+        s.paint();
+    }
+    assert_eq!(s.count("check-mismatches"), 0, "{:?}", s.vm.take_display_diagnostics());
+}
+
 #[test]
-fn a_reused_window_shows_point_where_a_conversion_does() {
-    for make in [read_chat as fn(&mut Session), folded] {
-        let mut s = session();
-        s.eval("(setq romacs-display-check t)");
-        make(&mut s);
-        for at in 0..60 {
-            s.eval(&format!("(goto-char (+ (window-start) (* 7 {at})))"));
-            s.paint();
-            s.eval("(goto-char (window-start))");
-            s.paint();
-        }
-        assert_eq!(s.count("check-mismatches"), 0, "{:?}", s.vm.take_display_diagnostics());
-    }
+fn a_reused_window_shows_point_where_a_conversion_does() { a_reused_window_shows_point(read_chat); }
+#[test]
+fn a_reused_folded_window_shows_point_where_a_conversion_does() { a_reused_window_shows_point(folded); }
+
+/// The test TEST of this file run beside its twin, each in a session NEW
+/// gives: BODY shows the same at every step in both, though the twin lays its
+/// windows out in full each time (`Session::force`).
+fn beside_twin(test: &str, new: fn() -> Session, body: impl FnOnce(&mut Session, &mut Twin)) {
+    twin::twins(module_path!(), test, |twin| body(&mut new(), twin));
 }
 
-/// Runs STEPS after MAKE and SETTINGS in two sessions, one of which lays
-/// its window out in full each time (`force-window-update`): both show the
-/// same at every step. Returns the steps the other reused the window at.
-fn twins(name: &str, make: fn(&mut Session), settings: &str, steps: &[String]) -> usize {
-    let (mut reuses, mut full) = (session(), session());
-    walk_twins(&mut reuses, &mut full, name, make, settings, steps)
-}
-
-fn walk_twins(
-    reuses: &mut Session, full: &mut Session, name: &str,
-    make: fn(&mut Session), settings: &str, steps: &[String],
-) -> usize {
+/// Runs STEPS after MAKE and SETTINGS, S showing what the twin does at every
+/// step. Returns the steps S reused its windows at.
+fn walk(s: &mut Session, twin: &mut Twin, name: &str, make: fn(&mut Session), settings: &str, steps: &[String]) -> usize {
     let mut hits = 0;
-    for s in [&mut *reuses, &mut *full] {
-        s.eval("(setq-default mode-line-format \"band\")");
-        make(s);
-        s.eval(settings);
-        for _ in 0..2 { s.paint(); }
-    }
+    s.eval("(setq-default mode-line-format \"band\")");
+    make(s);
+    s.eval(settings);
+    for _ in 0..2 { s.paint(); }
     for (at, step) in steps.iter().enumerate() {
-        let before = reuses.count("windows-reused");
-        reuses.eval(step);
-        let shown = reuses.shown();
-        hits += usize::from(reuses.count("windows-reused") > before);
-        full.eval(step);
-        full.eval("(force-window-update)");
-        assert_eq!(shown, full.shown(), "{name}, {settings}: step {at}, {step}");
+        let before = s.count("windows-reused");
+        s.eval(step);
+        s.force(twin);
+        let shown = s.shown();
+        hits += usize::from(s.count("windows-reused") > before);
+        twin.agrees(&shown, &format!("{name}, {settings}: step {at}, {step}"));
     }
     eprintln!("{name}, {settings}: {hits} of {} steps reused", steps.len());
     hits
+}
+
+/// `walk` in a session of the test TEST's own, reusing its windows at LEAST
+/// of the steps or more.
+fn walks(test: &str, name: &str, make: fn(&mut Session), settings: &str, steps: &[String], least: usize) {
+    beside_twin(test, session, |s, twin| {
+        let hits = walk(s, twin, name, make, settings, steps);
+        assert!(twin.is_twin() || hits >= least, "{name}: {hits} steps reused");
+    });
 }
 
 /// Every position of the window's first 120 characters, then the moves that
@@ -445,46 +466,45 @@ fn org(s: &mut Session) {
     for _ in 0..3 { s.paint(); }
 }
 
-fn walk_trial(
-    reuses: &mut Session, full: &mut Session, name: &str,
-    make: fn(&mut Session), settings: &str, steps: &[String],
-) -> usize {
-    let hits = walk_twins(reuses, full, name, make, settings, steps);
-    for s in [reuses, full] {
-        s.discard(name);
-        // Switching buffers resets horizontal scroll. Vertical scroll belongs to the window.
-        s.vm.eval_source("(set-window-vscroll nil 0 t)").unwrap();
-    }
+/// `walk`, then what it left is undone.
+fn walk_trial(s: &mut Session, twin: &mut Twin, name: &str, make: fn(&mut Session), settings: &str, steps: &[String]) -> usize {
+    let hits = walk(s, twin, name, make, settings, steps);
+    s.discard(name);
+    // Switching buffers resets horizontal scroll. Vertical scroll belongs to the window.
+    s.vm.eval_source("(set-window-vscroll nil 0 t)").unwrap();
     hits
 }
 
 #[test]
 fn reused_elements_place_point_as_a_full_redisplay_does() {
-    let (mut reuses, mut full) = (session(), session());
-    let steps = walk_steps();
-    for (name, make) in [("chat", read_chat as fn(&mut Session)), ("folded", folded), ("elements", elements)] {
-        assert!(walk_trial(&mut reuses, &mut full, name, make, "t", &steps) > 40, "{name}");
-    }
+    beside_twin("reused_elements_place_point_as_a_full_redisplay_does", session, |s, twin| {
+        let steps = walk_steps();
+        for (name, make) in [("chat", read_chat as fn(&mut Session)), ("folded", folded), ("elements", elements)] {
+            let hits = walk_trial(s, twin, name, make, "t", &steps);
+            assert!(twin.is_twin() || hits > 40, "{name}");
+        }
+    });
 }
 
 #[test]
 fn reuse_over_a_folded_org_file_shows_what_a_full_redisplay_does() {
-    assert!(twins("org", org, "t", &walk_steps()) > 20);
+    walks("reuse_over_a_folded_org_file_shows_what_a_full_redisplay_does", "org", org, "t", &walk_steps(), 21);
 }
 
 /// The scrolls and margins that decide where a window shows point.
 #[test]
 fn reuse_under_margins_and_scrolls_shows_what_a_full_redisplay_does() {
-    let (mut reuses, mut full) = (session(), session());
-    let steps = walk_steps();
-    for settings in ["(setq-local scroll-margin 3)", "(setq-local auto-hscroll-mode t)", "(setq-local auto-hscroll-mode 'current-line)",
-                     "(progn (setq-local auto-hscroll-mode t) (set-window-hscroll nil 20))", "(set-window-vscroll nil 5 t)",
-                     // The window's start inside hidden text.
-                     "(set-window-start nil (+ 3 (next-single-property-change (point-min) 'invisible)))"] {
-        for (name, make) in [("wide", wide as fn(&mut Session)), ("folded", folded)] {
-            walk_trial(&mut reuses, &mut full, name, make, settings, &steps);
+    beside_twin("reuse_under_margins_and_scrolls_shows_what_a_full_redisplay_does", session, |s, twin| {
+        let steps = walk_steps();
+        for settings in ["(setq-local scroll-margin 3)", "(setq-local auto-hscroll-mode t)", "(setq-local auto-hscroll-mode 'current-line)",
+                         "(progn (setq-local auto-hscroll-mode t) (set-window-hscroll nil 20))", "(set-window-vscroll nil 5 t)",
+                         // The window's start inside hidden text.
+                         "(set-window-start nil (+ 3 (next-single-property-change (point-min) 'invisible)))"] {
+            for (name, make) in [("wide", wide as fn(&mut Session)), ("folded", folded)] {
+                walk_trial(s, twin, name, make, settings, &steps);
+            }
         }
-    }
+    });
 }
 
 /// Where no element is point's own the window is converted again: text
@@ -513,30 +533,43 @@ fn wrapped(s: &mut Session) {
     for _ in 0..2 { s.paint(); }
 }
 
-/// A row break and the last byte published, on both sides.
-#[test]
-fn reuse_across_row_breaks_and_ends_shows_what_a_full_redisplay_does() {
+/// `walk_steps`, then a row break and the last byte published, on both sides.
+fn row_break_steps() -> Vec<String> {
     let mut steps = walk_steps();
     for step in ["(goto-char (max (point-min) (1- (window-end nil t))))", "(goto-char (window-end nil t))", "(forward-char 1)", "(end-of-line)", "(forward-char 1)", "(backward-char 1)"] {
         steps.push(step.into());
     }
-    for (name, make) in [("wrapped", wrapped as fn(&mut Session)), ("chat", read_chat)] {
-        twins(name, make, "t", &steps);
-    }
+    steps
+}
+
+#[test]
+fn reuse_across_row_breaks_and_ends_shows_what_a_full_redisplay_does() {
+    walks("reuse_across_row_breaks_and_ends_shows_what_a_full_redisplay_does", "wrapped", wrapped, "t", &row_break_steps(), 0);
+}
+#[test]
+fn reuse_across_a_chats_row_breaks_and_ends_shows_what_a_full_redisplay_does() {
+    walks("reuse_across_a_chats_row_breaks_and_ends_shows_what_a_full_redisplay_does", "chat", read_chat, "t", &row_break_steps(), 0);
 }
 
 /// Two windows on one buffer, each with its own point, and a mini-window
 /// that grows under them.
-#[test]
-fn reuse_beside_another_window_shows_what_a_full_redisplay_does() {
+fn two_window_steps() -> Vec<String> {
     let mut steps: Vec<String> = vec![];
     for _ in 0..20 { steps.push("(forward-char 1)".into()); }
     for step in ["(other-window 1)", "(forward-char 7)", "(let ((last-command 'next-line)) (call-interactively 'next-line))", "(other-window 1)", "(forward-char 3)",
                  "(message \"one\\ntwo\\nthree\")", "(forward-char 2)", "(message nil)", "(forward-char 2)"] {
         steps.push(step.into());
     }
-    twins("chat", read_chat, "(split-window-below)", &steps);
-    twins("elements", elements, "(split-window-below)", &steps);
+    steps
+}
+
+#[test]
+fn reuse_beside_another_window_shows_what_a_full_redisplay_does() {
+    walks("reuse_beside_another_window_shows_what_a_full_redisplay_does", "chat", read_chat, "(split-window-below)", &two_window_steps(), 0);
+}
+#[test]
+fn reuse_of_elements_beside_another_window_shows_what_a_full_redisplay_does() {
+    walks("reuse_of_elements_beside_another_window_shows_what_a_full_redisplay_does", "elements", elements, "(split-window-below)", &two_window_steps(), 0);
 }
 
 /// A mode that moves an overlay with point: its redisplay's key holds the
@@ -546,9 +579,12 @@ fn reuse_beside_another_window_shows_what_a_full_redisplay_does() {
 fn overlays_that_follow_point_are_converted_for() {
     let step = "(progn (forward-char 1) (hl-line-highlight))";
     let walked: Vec<String> = (0..30).map(|_| step.into()).collect();
-    twins("chat, hl-line", read_chat, "(progn (require 'hl-line) (hl-line-mode 1))", &walked);
+    walks("overlays_that_follow_point_are_converted_for", "chat, hl-line", read_chat, "(progn (require 'hl-line) (hl-line-mode 1))", &walked, 0);
+}
+#[test]
+fn show_paren_overlays_that_follow_point_are_converted_for() {
     let paren: Vec<String> = (0..30).map(|_| "(progn (forward-char 1) (show-paren-function))".into()).collect();
-    twins("chat, show-paren", read_chat, "(progn (setq show-paren-delay 0) (show-paren-mode 1))", &paren);
+    walks("show_paren_overlays_that_follow_point_are_converted_for", "chat, show-paren", read_chat, "(progn (setq show-paren-delay 0) (show-paren-mode 1))", &paren, 0);
 }
 
 /// A display that decodes an image as its file's length by 20 pixels, so a
@@ -580,37 +616,29 @@ const POINT_AT_CHANGE: [(&str, &str); 2] = [("moved", "(forward-char 1)"), ("sti
 /// A change to what rows read must show at the next redisplay and allow reuse again.
 /// The twin forces each redisplay to get its expected result.
 fn compare_row_change(
-    name: &str, reuses: &mut Session, full: &mut Session, make: fn(&mut Session),
+    name: &str, s: &mut Session, twin: &mut Twin, make: fn(&mut Session),
     settings: &str, change: &str, (point, motion): (&str, &str),
 ) {
-    for s in [&mut *reuses, &mut *full] {
-        s.eval("(setq-default mode-line-format \"band\")");
-        make(s);
-        s.eval(settings);
-        for _ in 0..3 { s.paint(); }
-    }
-    let step = |reuses: &mut Session, full: &mut Session, form: &str| {
-        for s in [&mut *reuses, &mut *full] { s.eval(form); }
-        full.eval("(force-window-update)");
-        (reuses.shown(), full.shown())
+    s.eval("(setq-default mode-line-format \"band\")");
+    make(s);
+    s.eval(settings);
+    for _ in 0..3 { s.paint(); }
+    let step = |s: &mut Session, twin: &mut Twin, form: &str, context: &str| {
+        s.eval(form);
+        s.force(twin);
+        let shown = s.shown();
+        twin.agrees(&shown, &format!("{name}: {context}"));
     };
-    let before = reuses.count("windows-reused");
-    for at in 0..3 {
-        let (shown, forced) = step(reuses, full, "(forward-char 1)");
-        assert_eq!(shown, forced, "{name}: step {at}, before the change");
-    }
-    assert!(reuses.count("windows-reused") > before, "{name}: the window is reused before the change");
-    let rebuilt = reuses.count("windows-rebuilt");
-    for s in [&mut *reuses, &mut *full] { s.eval(change); }
-    let (shown, forced) = step(reuses, full, motion);
-    assert_eq!(shown, forced, "{name}: the change {change} shows, point {point}");
-    assert!(reuses.count("windows-rebuilt") > rebuilt, "{name}: {change} is converted for, point {point}");
-    let before = reuses.count("windows-reused");
-    for at in 0..4 {
-        let (shown, forced) = step(reuses, full, "(forward-char 1)");
-        assert_eq!(shown, forced, "{name}: step {at}, after the change");
-    }
-    assert!(reuses.count("windows-reused") > before, "{name}: the window is reused again after {change}");
+    let before = s.count("windows-reused");
+    for at in 0..3 { step(s, twin, "(forward-char 1)", &format!("step {at}, before the change")); }
+    assert!(twin.is_twin() || s.count("windows-reused") > before, "{name}: the window is reused before the change");
+    let rebuilt = s.count("windows-rebuilt");
+    s.eval(change);
+    step(s, twin, motion, &format!("the change {change} shows, point {point}"));
+    assert!(s.count("windows-rebuilt") > rebuilt, "{name}: {change} is converted for, point {point}");
+    let before = s.count("windows-reused");
+    for at in 0..4 { step(s, twin, "(forward-char 1)", &format!("step {at}, after the change")); }
+    assert!(twin.is_twin() || s.count("windows-reused") > before, "{name}: the window is reused again after {change}");
 }
 
 /// 60 lines of text with what display tables, control characters, raw bytes
@@ -629,25 +657,24 @@ type Path = (&'static str, fn(&mut Session));
 const PATHS: [Path; 2] = [("characters", tricky_text), ("elements", tricky_elements)];
 
 /// Compare each display change over both conversion paths.
-fn compare_tricky_changes(changes: &[(&str, &str)]) {
-    let (mut reuses, mut full) = (row_variable_session(), row_variable_session());
-    for &(change, settings) in changes {
+fn compare_tricky_changes(test: &str, changes: &[(&str, &str)]) {
+    beside_twin(test, row_variable_session, |s, twin| for &(change, settings) in changes {
         for (path, make) in PATHS {
             for point in POINT_AT_CHANGE {
-                compare_row_change(path, &mut reuses, &mut full, make, settings, change, point);
-                for s in [&mut reuses, &mut full] { reset_row_variable_trial(s); }
+                compare_row_change(path, s, twin, make, settings, change, point);
+                reset_row_variable_trial(s);
             }
         }
-    }
+    });
 }
 
 #[test]
 fn a_toggled_ctl_arrow_shows_where_the_window_is_reused() {
-    compare_tricky_changes(&[("(setq ctl-arrow nil)", "t")]);
+    compare_tricky_changes("a_toggled_ctl_arrow_shows_where_the_window_is_reused", &[("(setq ctl-arrow nil)", "t")]);
 }
 #[test]
 fn a_set_standard_display_table_shows_where_the_window_is_reused() {
-    compare_tricky_changes(&[(
+    compare_tricky_changes("a_set_standard_display_table_shows_where_the_window_is_reused", &[(
         "(setq standard-display-table (let ((table (make-display-table))) (aset table ?z [?Q]) table))",
         "(progn (require 'disp-table) (unless standard-display-table (setq standard-display-table (make-display-table))))",
     )]);
@@ -655,7 +682,7 @@ fn a_set_standard_display_table_shows_where_the_window_is_reused() {
 #[test]
 fn a_standard_display_table_changed_in_place_shows_where_the_window_is_reused() {
     let set = "(setq standard-display-table (make-display-table))";
-    compare_tricky_changes(&[
+    compare_tricky_changes("a_standard_display_table_changed_in_place_shows_where_the_window_is_reused", &[
         ("(aset standard-display-table ?z [?Q])", set),
         ("(set-char-table-range standard-display-table '(?z . ?z) [?Q])", set),
         ("(set-display-table-slot standard-display-table 'escape ?!)", set),
@@ -664,7 +691,7 @@ fn a_standard_display_table_changed_in_place_shows_where_the_window_is_reused() 
 #[test]
 fn a_buffer_display_table_changed_in_place_shows_where_the_window_is_reused() {
     let set = "(setq-local buffer-display-table (make-display-table))";
-    compare_tricky_changes(&[
+    compare_tricky_changes("a_buffer_display_table_changed_in_place_shows_where_the_window_is_reused", &[
         ("(aset buffer-display-table ?z [?Q])", set),
         ("(set-char-table-range buffer-display-table '(?z . ?z) [?Q])", set),
     ]);
@@ -672,7 +699,7 @@ fn a_buffer_display_table_changed_in_place_shows_where_the_window_is_reused() {
 /// A table's glyph vector changed in place: no table's write moves.
 #[test]
 fn a_glyph_vector_changed_in_place_shows_where_the_window_is_reused() {
-    compare_tricky_changes(&[("(aset (aref buffer-display-table ?z) 0 ?R)",
+    compare_tricky_changes("a_glyph_vector_changed_in_place_shows_where_the_window_is_reused", &[("(aset (aref buffer-display-table ?z) 0 ?R)",
         "(progn (setq-local buffer-display-table (make-display-table)) (aset buffer-display-table ?z (vector ?Q)))")]);
 }
 fn row_variable_session() -> Session {
@@ -698,7 +725,7 @@ fn reset_row_variable_trial(s: &mut Session) {
 
 #[test]
 fn display_variables_rows_read_show_where_the_window_is_reused() {
-    compare_tricky_changes(&[
+    compare_tricky_changes("display_variables_rows_read_show_where_the_window_is_reused", &[
         ("(setq nobreak-char-display nil)", "t"),
         ("(setq nobreak-char-ascii-display t)", "t"),
         ("(setq glyphless-char-display (let ((table (copy-sequence glyphless-char-display))) (aset table ?z 'zero-width) table))", "t"),
@@ -725,50 +752,51 @@ fn scratch(name: &str) -> String {
     let dir = std::env::temp_dir().join(format!("redisplay-image-{}-{name}", std::process::id()));
     dir.display().to_string()
 }
+fn a_flushed_image_shows(test: &str, point: &str) {
+    beside_twin(test, imaged, |s, twin| {
+        let file = scratch(test);
+        std::fs::write(&file, [b'x'; 12]).unwrap();
+        s.eval("(setq-default mode-line-format \"band\")");
+        shows_image(s, &file);
+        for _ in 0..3 { s.eval("(forward-char 1)"); s.paint(); }
+        assert_eq!(s.painted().0[0].images.len(), 1, "the image shows");
+        let before = s.count("windows-reused");
+        s.eval("(forward-char 1)");
+        s.paint();
+        assert!(s.count("windows-reused") > before, "the window is reused");
+        std::fs::write(&file, [b'x'; 40]).unwrap();
+        s.eval("(image-flush image-spec t)");
+        s.eval(point);
+        s.force(twin);
+        let shown = s.shown();
+        std::fs::remove_file(&file).unwrap();
+        twin.agrees(&shown, &format!("the flushed image shows after {point}"));
+    });
+}
 #[test]
 fn a_flushed_image_shows_where_the_window_is_reused() {
-    for (name, first, then) in [("rewritten", 12usize, 40usize)] {
-        let file = scratch(name);
-        std::fs::write(&file, vec![b'x'; first]).unwrap();
-        let make_file = file.clone();
-        for (moved, point) in [("moved", "(forward-char 1)"), ("still", "t")] {
-            std::fs::write(&file, vec![b'x'; first]).unwrap();
-            let (mut reuses, mut full) = (imaged(), imaged());
-            for s in [&mut reuses, &mut full] {
-                s.eval("(setq-default mode-line-format \"band\")");
-                shows_image(s, &make_file);
-            }
-            for _ in 0..3 { for s in [&mut reuses, &mut full] { s.eval("(forward-char 1)"); s.paint(); } }
-            assert_eq!(reuses.painted().0[0].images.len(), 1, "the image shows");
-            let before = reuses.count("windows-reused");
-            reuses.eval("(forward-char 1)"); reuses.paint();
-            assert!(reuses.count("windows-reused") > before, "the window is reused");
-            full.eval("(forward-char 1)"); full.paint();
-            std::fs::write(&file, vec![b'x'; then]).unwrap();
-            for s in [&mut reuses, &mut full] { s.eval("(image-flush image-spec t)"); s.eval(point); }
-            full.eval("(force-window-update)");
-            let (shown, forced) = (reuses.shown(), full.shown());
-            assert_eq!(shown, forced, "{name}: the flushed image shows, point {moved}");
-        }
-        std::fs::remove_file(&file).unwrap();
-    }
+    a_flushed_image_shows("a_flushed_image_shows_where_the_window_is_reused", "(forward-char 1)");
+}
+#[test]
+fn a_flushed_image_shows_with_point_still() {
+    a_flushed_image_shows("a_flushed_image_shows_with_point_still", "t");
 }
 #[test]
 fn an_image_whose_file_appears_is_shown_where_the_window_is_reused() {
-    let file = scratch("appearing");
-    let _ = std::fs::remove_file(&file);
-    let (mut reuses, mut full) = (imaged(), imaged());
-    for s in [&mut reuses, &mut full] {
+    beside_twin("an_image_whose_file_appears_is_shown_where_the_window_is_reused", imaged, |s, twin| {
+        let file = scratch("appearing");
+        let _ = std::fs::remove_file(&file);
         s.eval("(setq-default mode-line-format \"band\")");
         shows_image(s, &file);
-    }
-    for _ in 0..3 { for s in [&mut reuses, &mut full] { s.eval("(forward-char 1)"); s.paint(); } }
-    std::fs::write(&file, vec![b'x'; 33]).unwrap();
-    for s in [&mut reuses, &mut full] { s.eval("(image-flush image-spec t)"); s.eval("(forward-char 1)"); }
-    full.eval("(force-window-update)");
-    let (shown, forced) = (reuses.shown(), full.shown());
-    std::fs::remove_file(&file).unwrap();
-    assert_eq!(shown, forced, "the file that appeared shows");
+        for _ in 0..3 { s.eval("(forward-char 1)"); s.paint(); }
+        std::fs::write(&file, [b'x'; 33]).unwrap();
+        s.eval("(image-flush image-spec t)");
+        s.eval("(forward-char 1)");
+        s.force(twin);
+        let shown = s.shown();
+        std::fs::remove_file(&file).unwrap();
+        twin.agrees(&shown, "the file that appeared shows");
+    });
 }
 
 /// One image descriptor shown in a buffer and in its indirect clone, as EWW's
@@ -777,11 +805,10 @@ fn an_image_whose_file_appears_is_shown_where_the_window_is_reused() {
 /// cached and of one size, so only the frame's id tells them apart.
 #[test]
 fn an_animated_image_in_a_second_view_shows_its_frame() {
-    let file = scratch("animated");
-    std::fs::write(&file, vec![b'x'; 20]).unwrap();
-    let (mut reuses, mut full) = (imaged(), imaged());
-    let frame = |n: u32| format!("(progn (plist-put (cdr anim) :index {n}) (force-window-update (get-buffer \"anim\")))");
-    for s in [&mut reuses, &mut full] {
+    beside_twin("an_animated_image_in_a_second_view_shows_its_frame", imaged, |s, twin| {
+        let file = scratch("animated");
+        std::fs::write(&file, [b'x'; 20]).unwrap();
+        let frame = |n: u32| format!("(progn (plist-put (cdr anim) :index {n}) (force-window-update (get-buffer \"anim\")))");
         s.eval("(setq-default mode-line-format \"band\")");
         s.eval(&format!(r#"(progn (switch-to-buffer (get-buffer-create "anim"))
                     (dotimes (i 20) (insert (format "line %02d of text to read here\n" i)))
@@ -790,14 +817,16 @@ fn an_animated_image_in_a_second_view_shows_its_frame() {
                     (set-window-buffer (split-window-below) (make-indirect-buffer "anim" "anim-clone")))"#));
         for n in [0, 1, 0] { s.eval(&frame(n)); s.eval("(force-window-update)"); s.paint(); }
         for _ in 0..3 { s.eval("(forward-char 1)"); s.paint(); }
-    }
-    assert_eq!(reuses.painted().0.iter().map(|w| w.images.len()).sum::<usize>(), 2, "both views show the image");
-    for (n, step) in [(1, "t"), (0, "(forward-char 1)"), (1, "(forward-char 1)")] {
-        for s in [&mut reuses, &mut full] { s.eval(&frame(n)); s.eval(step); }
-        full.eval("(force-window-update)");
-        assert_eq!(reuses.shown(), full.shown(), "frame {n}, {step}");
-    }
-    std::fs::remove_file(&file).unwrap();
+        assert_eq!(s.painted().0.iter().map(|w| w.images.len()).sum::<usize>(), 2, "both views show the image");
+        for (n, step) in [(1, "t"), (0, "(forward-char 1)"), (1, "(forward-char 1)")] {
+            s.eval(&frame(n));
+            s.eval(step);
+            s.force(twin);
+            let shown = s.shown();
+            twin.agrees(&shown, &format!("frame {n}, {step}"));
+        }
+        std::fs::remove_file(&file).unwrap();
+    });
 }
 
 /// Strings a window's rows show, changed in place.
@@ -813,19 +842,18 @@ fn strings(s: &mut Session) {
                 (goto-char (point-min)))"#);
     for _ in 0..3 { s.paint(); }
 }
-fn compare_string_changes(changes: &[&str]) {
-    let (mut reuses, mut full) = (session(), session());
-    for &change in changes {
+fn compare_string_changes(test: &str, changes: &[&str]) {
+    beside_twin(test, session, |s, twin| for &change in changes {
         for point in POINT_AT_CHANGE {
-            compare_row_change("strings", &mut reuses, &mut full, strings, "t", change, point);
-            for s in [&mut reuses, &mut full] { s.discard("strings"); }
+            compare_row_change("strings", s, twin, strings, "t", change, point);
+            s.discard("strings");
         }
-    }
+    });
 }
 
 #[test]
 fn a_published_string_changed_in_place_shows_where_the_window_is_reused() {
-    compare_string_changes(&["(aset before 0 ?X)", "(aset after 1 ?X)", "(aset shown 2 ?X)",
+    compare_string_changes("a_published_string_changed_in_place_shows_where_the_window_is_reused", &["(aset before 0 ?X)", "(aset after 1 ?X)", "(aset shown 2 ?X)",
                    "(put-text-property 0 3 'face 'bold before)", "(add-face-text-property 0 2 'italic nil after)",
                    "(put-text-property 0 5 'face 'underline shown)", "(put-text-property 0 1 'cursor t before)",
                    "(put-text-property 0 1 'cursor t after)", "(store-substring before 0 \"ZZ\")", "(fillarray after ?Y)"]);
@@ -870,29 +898,28 @@ fn only_a_shown_string_written_in_place_converts_a_window_showing_strings() {
 }
 /// Each of CHANGES to what MAKE shows beside a string, written in place with
 /// point still, shows as in the twin's forced redisplay.
-fn compare_writes(new: fn() -> Session, make: &str, changes: &[&str]) {
-    let (mut reuses, mut full) = (new(), new());
-    for s in [&mut reuses, &mut full] {
+fn compare_writes(test: &str, new: fn() -> Session, make: &str, changes: &[&str]) {
+    beside_twin(test, new, |s, twin| {
         s.eval("(setq-default mode-line-format \"band\")");
         tricky(s, false);
         s.eval("(overlay-put (make-overlay 3 3) 'before-string \"shown\")");
         s.eval(make);
         for _ in 0..3 { s.paint(); }
-    }
-    for change in changes {
-        let before = reuses.shown();
-        for s in [&mut reuses, &mut full] { s.eval(change); }
-        full.eval("(force-window-update)");
-        let (shown, forced) = (reuses.shown(), full.shown());
-        assert_ne!(before, shown, "{change} shows");
-        assert_eq!(shown, forced, "{change} shows as a full redisplay shows it");
-    }
+        for change in changes {
+            let before = s.shown();
+            s.eval(change);
+            s.force(twin);
+            let shown = s.shown();
+            assert_ne!(before, shown, "{change} shows");
+            twin.agrees(&shown, &format!("{change} shows as a full redisplay shows it"));
+        }
+    });
 }
 /// The mini-window splices its overlay strings in itself: what their face
 /// lists hold is read as an element's is.
 #[test]
 fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
-    compare_writes(session, r##"(with-current-buffer (window-buffer (minibuffer-window))
+    compare_writes("a_colour_in_a_minibuffer_overlay_string_written_in_place_shows", session, r##"(with-current-buffer (window-buffer (minibuffer-window))
         (insert "M-x fi")
         (setq colour (copy-sequence "#102030"))
         (overlay-put (make-overlay (point-min) (point-max)) 'after-string
@@ -901,7 +928,7 @@ fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
 /// Where the acronym ends at its first character past ASCII, its box narrows.
 #[test]
 fn a_glyphless_acronym_written_in_place_shows() {
-    compare_writes(session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
+    compare_writes("a_glyphless_acronym_written_in_place_shows", session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
 }
 /// An image's file, named by a string its spec holds.
 #[test]
@@ -909,22 +936,30 @@ fn an_image_file_name_written_in_place_shows() {
     let (first, then) = (scratch("named-a"), scratch("named-b"));
     std::fs::write(&first, [b'x'; 12]).unwrap();
     std::fs::write(&then, [b'x'; 40]).unwrap();
-    compare_writes(imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
+    compare_writes("an_image_file_name_written_in_place_shows", imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
                    &["(aset file (1- (length file)) ?b)"]);
     for file in [first, then] { std::fs::remove_file(file).unwrap(); }
 }
 /// So do a row of an XBM's data and a mask's colour, which a vector and a
 /// list in the spec hold. Beside a plain image, unwritten, they leave their
 /// window reused.
+fn nested_strings(file: &str) -> String {
+    std::fs::write(file, [b'x'; 12]).unwrap();
+    format!(r##"(progn (setq row (copy-sequence "A") colour (copy-sequence "#102030"))
+        (put-text-property 15 18 'display (list 'image :type 'xbm :data-width 8 :data-height 2 :data (vector row "B")))
+        (put-text-property 45 48 'display (list 'image :type 'png :file {file:?} :mask (list 'heuristic colour)))
+        (put-text-property 75 78 'display '(image :type png :file {file:?} :ascent center :margin (2 . 3))))"##)
+}
 #[test]
 fn a_string_nested_in_an_image_spec_written_in_place_shows() {
     let file = scratch("nested");
-    std::fs::write(&file, [b'x'; 12]).unwrap();
-    let make = format!(r##"(progn (setq row (copy-sequence "A") colour (copy-sequence "#102030"))
-        (put-text-property 15 18 'display (list 'image :type 'xbm :data-width 8 :data-height 2 :data (vector row "B")))
-        (put-text-property 45 48 'display (list 'image :type 'png :file {file:?} :mask (list 'heuristic colour)))
-        (put-text-property 75 78 'display '(image :type png :file {file:?} :ascent center :margin (2 . 3))))"##);
-    compare_writes(imaged, &make, &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
+    compare_writes("a_string_nested_in_an_image_spec_written_in_place_shows", imaged, &nested_strings(&file), &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
+    std::fs::remove_file(file).unwrap();
+}
+#[test]
+fn strings_nested_in_image_specs_unwritten_leave_their_window_reused() {
+    let file = scratch("nested-unwritten");
+    let make = nested_strings(&file);
     let mut s = imaged();
     s.eval("(setq-default mode-line-format \"band\")");
     tricky(&mut s, false);
@@ -939,26 +974,31 @@ fn a_string_nested_in_an_image_spec_written_in_place_shows() {
 /// A window measured with the acronym a character no font has shows as, or
 /// with a string that is none until a byte of it is written. Only that
 /// window has text to convert.
+fn a_no_font_acronym_converts(acronym: &str, write: &str) {
+    let mut s = session();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, true);
+    s.eval(&format!(r#"(progn (aset glyphless-char-display ?z "ZED")
+                (set-char-table-extra-slot glyphless-char-display 0 (setq acronym {acronym})))"#));
+    for _ in 0..3 { s.paint(); }
+    let converted = s.count("window-text-bytes");
+    s.paint();
+    assert_eq!(s.count("window-text-bytes"), converted, "{acronym}: the window is reused");
+    s.eval(write);
+    s.paint();
+    assert!(s.count("window-text-bytes") > converted, "{acronym}: the window is measured again");
+}
 #[test]
 fn a_no_font_acronym_written_in_place_converts_a_window_measured_with_it() {
-    for (acronym, write) in [(r#"(copy-sequence "NONE")"#, "(aset acronym 0 ?X)"), ("(unibyte-string ?N 200 ?E)", "(aset acronym 1 ?O)")] {
-        let mut s = session();
-        s.eval("(setq-default mode-line-format \"band\")");
-        tricky(&mut s, true);
-        s.eval(&format!(r#"(progn (aset glyphless-char-display ?z "ZED")
-                    (set-char-table-extra-slot glyphless-char-display 0 (setq acronym {acronym})))"#));
-        for _ in 0..3 { s.paint(); }
-        let converted = s.count("window-text-bytes");
-        s.paint();
-        assert_eq!(s.count("window-text-bytes"), converted, "{acronym}: the window is reused");
-        s.eval(write);
-        s.paint();
-        assert!(s.count("window-text-bytes") > converted, "{acronym}: the window is measured again");
-    }
+    a_no_font_acronym_converts(r#"(copy-sequence "NONE")"#, "(aset acronym 0 ?X)");
+}
+#[test]
+fn a_no_font_acronym_that_becomes_one_converts_a_window_measured_with_it() {
+    a_no_font_acronym_converts("(unibyte-string ?N 200 ?E)", "(aset acronym 1 ?O)");
 }
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
-    compare_string_changes(&["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);
+    compare_string_changes("a_display_spec_changed_in_place_shows_where_the_window_is_reused", &["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);
 }
 
 /// A face list changed in place, as Gnus's summary highlighting does with
@@ -966,7 +1006,7 @@ fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
 /// `remove-from-invisibility-spec` deletes from it: nothing in the key moves.
 #[test]
 fn a_face_list_or_invisibility_spec_changed_in_place_shows_where_the_window_is_reused() {
-    compare_tricky_changes(&[
+    compare_tricky_changes("a_face_list_or_invisibility_spec_changed_in_place_shows_where_the_window_is_reused", &[
         ("(setcdr r1-face (list 'warning))", "(progn (setq r1-face (list 'italic 'success)) (put-text-property 1 30 'face r1-face))"),
         ("(setcar r1-invisible 'other)", "(progn (setq r1-invisible (list 'hide)) (setq-local buffer-invisibility-spec (list r1-invisible)) (put-text-property 1 5 'invisible 'hide))"),
     ]);
@@ -976,20 +1016,19 @@ fn a_face_list_or_invisibility_spec_changed_in_place_shows_where_the_window_is_r
 /// each time.
 #[test]
 fn a_spec_s_variable_shows_with_point_still() {
-    let (mut reuses, mut full) = (session(), session());
-    for s in [&mut reuses, &mut full] {
+    beside_twin("a_spec_s_variable_shows_with_point_still", session, |s, twin| {
         s.eval("(setq-default mode-line-format \"band\")");
         tricky(s, true);
         s.eval("(progn (setq r1-width 4) (put-text-property 20 24 'display '(space :width r1-width)))");
         for _ in 0..3 { s.paint(); }
-    }
-    let before = reuses.shown();
-    assert_eq!(before, full.shown(), "before the change");
-    for s in [&mut reuses, &mut full] { s.eval("(setq r1-width 20)"); }
-    full.eval("(force-window-update)");
-    let (changed, forced) = (reuses.shown(), full.shown());
-    assert_ne!(before, changed, "the change shows");
-    assert_eq!(changed, forced, "as a full conversion shows it");
+        let before = s.shown();
+        twin.agrees(&before, "before the change");
+        s.eval("(setq r1-width 20)");
+        s.force(twin);
+        let changed = s.shown();
+        assert_ne!(before, changed, "the change shows");
+        twin.agrees(&changed, "as a full conversion shows it");
+    });
 }
 
 /// A line the window truncates, its `$' replaced by a wide glyph, fringes
@@ -997,22 +1036,27 @@ fn a_spec_s_variable_shows_with_point_still() {
 /// point as the window's own layout does. A margin of one column lies between
 /// where `$' and where the wide glyph cut the row, so the glyph decides
 /// whether point at the cut scrolls it.
+fn cut(s: &mut Session) {
+    s.eval(r#"(progn (switch-to-buffer (get-buffer-create "cut")) (setq-local truncate-lines t) (setq-local auto-hscroll-mode t)
+                (setq-local hscroll-margin 1) (setq-local hscroll-step 1)
+                (set-window-fringes nil 0 0)
+                (setq-local buffer-display-table (make-display-table))
+                (set-display-table-slot buffer-display-table 'truncation ?\u4e2d)
+                (dotimes (i 20) (insert (format "line %02d " i) (make-string 260 ?x) "hidden end\n"))
+                (goto-char 1) (while (search-forward "hidden" nil t) (put-text-property (- (point) 6) (point) 'invisible t))
+                (goto-char (point-min)))"#);
+    for _ in 0..2 { s.paint(); }
+}
+
+#[test]
+fn a_replaced_truncation_glyph_is_wider_than_the_one_it_replaces() {
+    let mut s = session();
+    cut(&mut s);
+    assert_ne!(s.eval("(string-pixel-width \"\u{4e2d}\")"), s.eval("(string-pixel-width \"$\")"), "the replacement glyph is wider than `$'");
+}
+
 #[test]
 fn automatic_hscroll_at_a_replaced_truncation_glyph_places_point_as_a_full_redisplay_does() {
-    let make: fn(&mut Session) = |s| {
-        s.eval(r#"(progn (switch-to-buffer (get-buffer-create "cut")) (setq-local truncate-lines t) (setq-local auto-hscroll-mode t)
-                    (setq-local hscroll-margin 1) (setq-local hscroll-step 1)
-                    (set-window-fringes nil 0 0)
-                    (setq-local buffer-display-table (make-display-table))
-                    (set-display-table-slot buffer-display-table 'truncation ?\u4e2d)
-                    (dotimes (i 20) (insert (format "line %02d " i) (make-string 260 ?x) "hidden end\n"))
-                    (goto-char 1) (while (search-forward "hidden" nil t) (put-text-property (- (point) 6) (point) 'invisible t))
-                    (goto-char (point-min)))"#);
-        for _ in 0..2 { s.paint(); }
-    };
-    let mut s = session();
-    make(&mut s);
-    assert_ne!(s.eval("(string-pixel-width \"\u{4e2d}\")"), s.eval("(string-pixel-width \"$\")"), "the replacement glyph is wider than `$'");
     let steps: Vec<String> = (0..280).map(|_| "(forward-char 1)".into()).collect();
-    assert!(twins("cut", make, "t", &steps) > 200, "the windows are reused");
+    walks("automatic_hscroll_at_a_replaced_truncation_glyph_places_point_as_a_full_redisplay_does", "cut", cut, "t", &steps, 201);
 }

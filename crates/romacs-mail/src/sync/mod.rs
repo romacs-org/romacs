@@ -183,14 +183,11 @@ impl SyncManager {
         let root = expand_tilde(&cfg.root);
         let mut wanted = BTreeMap::new();
         let mut notes = Vec::new();
-        for raw in &cfg.accounts {
-            let account: AccountConfig = match serde_json::from_value(raw.clone()) {
-                Ok(a) => a,
-                Err(e) => {
-                    if let Some(name) = raw.get("name").and_then(serde_json::Value::as_str) {
-                        let error = format!("bad account: {e}");
-                        notes.push(account_status(name, "failed", Some(error), None));
-                    }
+        for account in cfg.parsed_accounts() {
+            let account = match account {
+                Ok(account) => account,
+                Err(bad) => {
+                    notes.push(account_status(&bad.name, "failed", Some(bad.error), None));
                     continue;
                 }
             };
@@ -303,12 +300,20 @@ pub fn dry_run_accounts(
     account: Option<&str>,
 ) -> Result<Vec<AccountReport>, MailError> {
     let root = expand_tilde(&cfg.root);
+    let asked = |name: &str| account.is_none_or(|n| n == name);
     let reports: Vec<_> = cfg
         .parsed_accounts()
-        .into_iter()
-        .filter(|a| account.is_none_or(|n| n == a.name))
-        .filter_map(|a| AccountCtx::new(&a, root.clone(), index_path.to_path_buf()))
-        .map(|ctx| dry_run(&ctx))
+        .filter_map(|a| match a {
+            Ok(a) if asked(&a.name) => {
+                AccountCtx::new(&a, root.clone(), index_path.to_path_buf()).map(|c| dry_run(&c))
+            }
+            Err(bad) if asked(&bad.name) => Some(AccountReport {
+                name: bad.name,
+                error: Some(bad.error),
+                folders: Vec::new(),
+            }),
+            _ => None,
+        })
         .collect();
     if let Some(name) = account
         && reports.is_empty()
@@ -362,6 +367,7 @@ mod tests {
                 serde_json::json!({"name": "A", "imap": {"host": "127.0.0.1", "port": 0, "user": "fake"}}),
                 serde_json::json!({"name": "local"}),
                 serde_json::json!({"name": "bad", "imap": false}),
+                serde_json::json!({"imap": null}),
             ],
             ..MailConfig::default()
         };
@@ -388,7 +394,14 @@ mod tests {
         assert_eq!(status.state, "idle");
         assert_eq!(status.error.as_deref(), Some("readonly: sync is off"));
         assert!(manager.status("local").is_none());
-        assert_eq!(manager.status("bad").expect("invalid").state, "failed");
+        for name in ["bad", "account 4"] {
+            let status = manager.status(name).expect("invalid");
+            assert_eq!(status.state, "failed");
+            assert!(cfg.account_names().contains(&status.name), "shown");
+            let reports = dry_run_accounts(&cfg, &PathBuf::new(), Some(name)).expect("report");
+            assert_eq!(reports[0].error, status.error);
+        }
+        assert!(dry_run_accounts(&cfg, &PathBuf::new(), Some("local")).is_err());
     }
 
     #[test]

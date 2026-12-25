@@ -61,6 +61,6 @@ impl Vm {
     fn edit_terminal_properties(&mut self, buffer: Value, bytes: std::ops::Range<usize>, edit: &PropertyEdit) -> Option<()> {
         let bytes = ByteOffset(bytes.start)..ByteOffset(bytes.end);
         let plan = self.property_plan_whole(edit, buffer, bytes).ok()??;
-        self.property_install(plan, false).ok()
+        self.property_install(plan).ok()
     }
 }

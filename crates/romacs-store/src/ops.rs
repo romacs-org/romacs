@@ -39,8 +39,8 @@ pub enum PropEdit<V> {
 }
 
 /// A change to an overlay's geometry or typed fields. Its plist is the
-/// VM's; the VM sends `Evaporate` and `Invisible` when `overlay-put` (or a
-/// category) changes what they read.
+/// VM's, which resolves `evaporate` and `invisible` from it; a restored
+/// snapshot sends `Evaporate` and `Invisible`.
 #[derive(Clone, Debug)]
 pub enum OverlayEdit {
     Make {

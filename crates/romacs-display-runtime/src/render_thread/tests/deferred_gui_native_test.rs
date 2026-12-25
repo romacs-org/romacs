@@ -95,7 +95,6 @@ fn recreate(owner: &dyn ActiveEventLoop, app: &mut super::RenderApp, stale: wini
         width: 640,
         height: 480,
         title: "recreated".into(),
-        visual: None,
         adopt_primary: false,
         request: None,
     });

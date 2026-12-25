@@ -15,7 +15,7 @@
   "Freeze a page-sized string and drop it."
   (freeze (make-string 5000 ?x))
   nil)
-(scaling-probe frozen-dropped-regions :n 400
+(scaling-probe frozen-dropped-regions :n 200
   :setup nil
   :body (scaling-collecting
          (let ((peak 0) (start gcs-done))

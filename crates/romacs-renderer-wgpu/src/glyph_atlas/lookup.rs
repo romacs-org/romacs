@@ -116,7 +116,6 @@ impl WgpuGlyphAtlas {
             "atlas page evicted (working set exceeds page budget)"
         );
         self.remove_page_entries(material, evicted_id);
-        self.page_evictions_this_frame += 1;
         self.allocate_page_slot(material, size, device)
             .ok_or(GlyphAtlasError::PageBudgetExhausted { material })
     }

@@ -80,7 +80,6 @@ pub(super) fn for_each_tail_step(cx: &Leaf<'_>, tail: Value, tortoise: Value, st
 pub(super) fn equal(cx: &Leaf<'_>, a: Value, b: Value) -> std::result::Result<bool, Fault> {
     cx.equal(a, b).map_err(|e| match e {
         crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
-        crate::hash::HashFault::Error("circular-list", Some(v)) => Fault::Circular(v),
         crate::hash::HashFault::Error(m, _) => Fault::Error(m.into()),
         _ => Fault::Error("equal failed".into()),
     })
@@ -149,7 +148,6 @@ defsubr! { name = "equal-including-properties", gnu = "fns.c:2822", effect = Pur
 fn equal_including_properties(cx, o1: Value, o2: Value) {
     let same = cx.equal_including_properties(o1, o2).map_err(|e| match e {
         crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
-        crate::hash::HashFault::Error("circular-list", Some(v)) => Fault::Circular(v),
         crate::hash::HashFault::Error(m, _) => Fault::Error(m.into()),
         crate::hash::HashFault::Internal(m) => Fault::Error(m),
         _ => Fault::Error("equal-including-properties failed".into()),

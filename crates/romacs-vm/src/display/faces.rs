@@ -344,7 +344,7 @@ impl Vm {
                 let pixels = ((px::signed64(*height) / 10.0) * 96.0 / 72.0 + 0.5).floor();
                 let realized = px::truncate64((pixels * 10.0 * 72.0 / 96.0 + 0.5).floor());
                 if realized != *height {
-                    let mut def = romacs_face::FaceSource::def(&view, "default").cloned().unwrap_or_default();
+                    let mut def = view.def("default").cloned().unwrap_or_default();
                     if let Ok(value) = BoundedDatum::parse(&realized.to_string()) && def.set("default", ":height", &value).is_ok() {
                         view.define("default".into(), Some(def));
                     }

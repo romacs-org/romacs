@@ -54,7 +54,6 @@ impl Vm {
             Op::OverlayStart | Op::OverlayEnd => self.overlay_position_value(p, x),
             Op::OverlayGet => self.overlay_get(x, args[1]),
             Op::OverlayPut => self.overlay_put_primitive(x, args),
-            Op::RemoveOverlays => self.remove_overlays_primitive(args),
             Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange => self.query_overlays_primitive(p, args, None),
             _ => self.marker_primitive(p, x, args),
         }
@@ -225,54 +224,6 @@ impl Vm {
         let mask = property.map_or(u64::MAX, |key| self.overlay_query_mask_for(buffer, key));
         let found = target.matching_overlays_masked(query, mask)?;
         Ok(self.list_value(&found))
-    }
-
-    fn remove_overlays_primitive(&mut self, args: &[Value]) -> Result<Value> {
-        let buffer = self.current_annotation_buffer()?;
-        let target = self.annotated(buffer)?;
-        let bound = |i: usize, default: ByteOffset| {
-            let value = args.get(i).copied().unwrap_or(Value::NIL);
-            if value == Value::NIL { Ok(default.0) } else { self.overlay_position(buffer, value, false) }
-        };
-        let a = bound(0, target.accessible().start)?;
-        let b = bound(1, target.accessible().end)?;
-        let (a, b) = (a.min(b), a.max(b));
-        let key = args.get(2).copied().unwrap_or(Value::NIL);
-        let value = args.get(3).copied().unwrap_or(Value::NIL);
-        if self.remove_covers_index(buffer, a, b, key, value)? {
-            self.clear_overlay_index(buffer)?;
-            return Ok(Value::NIL);
-        }
-        for overlay in target.matching_overlays(Query::In(a..b))? {
-            if self.overlay_get(overlay, key)? == value {
-                self.exclude_overlay_span(buffer, overlay, a, b)?;
-            }
-        }
-        Ok(Value::NIL)
-    }
-
-    fn exclude_overlay_span(&mut self, buffer: Value, overlay: Value, a: usize, b: usize) -> Result<()> {
-        let Some((s, e)) = self.overlay_range(overlay)? else { return Ok(()) };
-        let position = |vm: &Self, at| {
-            Value::integer(vm.annotated(buffer)?.char_of_byte(ByteOffset(at))?.0 + 1)
-        };
-        if s < a && e > b {
-            let mut left = self.overlay(overlay)?.clone();
-            left.buffer = Value::NIL;
-            left.id = None;
-            left.front = Bias::Left;
-            left.rear = Bias::Left;
-            let copy = self.allocate_object(Object::Overlay(Box::new(left)));
-            self.move_overlay_object(copy, position(self, s)?, position(self, a)?, buffer)?;
-            self.move_overlay_object(overlay, position(self, b)?, position(self, e)?, buffer)?;
-        } else if s < a {
-            self.move_overlay_object(overlay, position(self, s)?, position(self, a)?, buffer)?;
-        } else if e > b {
-            self.move_overlay_object(overlay, position(self, b)?, position(self, e)?, buffer)?;
-        } else {
-            self.delete_overlay_object(overlay)?;
-        }
-        Ok(())
     }
 }
 

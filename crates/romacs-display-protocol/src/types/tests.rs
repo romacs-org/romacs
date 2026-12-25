@@ -403,36 +403,3 @@ fn rect_contains_rounded_clamps_radius_and_excludes_corner_cutouts() {
     assert!(tall.contains_rounded(Point::new(13.0, 23.0), 50.0), "inside tall semicircle cap");
     assert!(tall.contains_rounded(Point::new(10.0, 60.0), 50.0), "tall left straight edge");
 }
-
-#[test]
-fn ease_out_expo_hits_exact_dyadic_half_lives_and_clamps_at_one() {
-    // For 1 - 2^(-10t), every 0.1 step halves the remaining distance to 1.0.
-    let dyadic_anchors = [
-        (0.0, 0.0),
-        (0.1, 0.5),
-        (0.2, 0.75),
-        (0.3, 0.875),
-        (0.5, 0.968_75),
-        (0.8, 255.0 / 256.0),
-    ];
-    for (t, want) in dyadic_anchors {
-        assert_close(ease_out_expo(t), want, EPS, &format!("ease_out_expo({t})"));
-    }
-
-    for t in [1.0, 1.5, 10.0] {
-        assert_eq!(ease_out_expo(t).to_bits(), 1.0_f32.to_bits(), "clamp at t={t}");
-    }
-
-    let (mut prev, mut prev_delta) = (ease_out_expo(0.0), f32::INFINITY);
-    for i in 1..=100u16 {
-        let t = f32::from(i) / 100.0;
-        let val = ease_out_expo(t);
-        let delta = val - prev;
-        assert!(delta >= 0.0, "non-monotonic at t={t}: {val} < {prev}");
-        if i < 100 {
-            assert!(delta < prev_delta, "not strictly decelerating at t={t}: {delta} >= {prev_delta}");
-        }
-        prev = val;
-        prev_delta = delta;
-    }
-}

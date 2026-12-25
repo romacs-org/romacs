@@ -96,7 +96,6 @@ impl Vm {
             Primitive::WindowStart => self.marker_position_value(self.window(window)?.start),
             Primitive::SetWindowStart => self.set_lisp_window_start(window, arg, extra != Value::NIL),
             Primitive::WindowParent => Ok(self.window(window)?.parent),
-            Primitive::WindowChild => Ok(self.window(window)?.children.first().copied().unwrap_or(Value::NIL)),
             Primitive::WindowNextSibling | Primitive::WindowPrevSibling => self.prim_window_sibling(window, op == Primitive::WindowNextSibling),
             Primitive::SetWindowNewPixel => self.prim_set_window_new_pixel(window, arg, extra != Value::NIL),
             Primitive::WindowNewPixel => Value::integer(self.window(window)?.new_pixel),

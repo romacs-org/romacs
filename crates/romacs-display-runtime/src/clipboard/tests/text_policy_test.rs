@@ -169,7 +169,7 @@ fn a_compositor_without_data_control_keeps_smithays_absence() {
 #[test]
 fn a_clipboard_absence_may_be_answered_by_data_control() {
     let consulted = Cell::new(false);
-    let result = wayland_read(ClipboardSelection::Clipboard, no_offer(), || {
+    let result = text_or_fallback(no_offer(), || {
         consulted.set(true);
         Ok(Some(TextRead::Text("foreign".to_owned())))
     });

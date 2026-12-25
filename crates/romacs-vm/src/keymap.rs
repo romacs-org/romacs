@@ -229,7 +229,6 @@ impl Vm {
             // access_keymap_1: a vector binds each character below its
             // length, a nil slot an explicit nil that shadows a parent.
             Some(Object::Vector(slots)) => event.index_value().and_then(|c| slots.get(c).copied()).map(Element::Binding),
-            Some(Object::SyntaxTable(_)) => return Err("dense keymaps are not supported".into()),
             _ => None,
         })
     }
@@ -565,7 +564,7 @@ impl Vm {
             if i + 1 == events.len() { self.keymap_store(map, event, value, remove)?; return Ok(value); }
             // Fdefine_key: a range must be a leaf.
             if event.tag_is(3) { return Err("Key sequence contains invalid event".into()); }
-            let binding = self.keymap_access(map, event, false, false)?;
+            let binding = self.keymap_access(map, event)?;
             map = if binding == Value::NIL {
                 let prefix = self.sparse_keymap(Value::NIL);
                 self.keymap_store(map, event, prefix, false)?;
@@ -621,7 +620,7 @@ impl Vm {
     }
 
     pub(super) fn keymap_primitive(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
-        use Primitive::{CurrentGlobalMap, DefineKey, GlobalSetKey, Kbd, Keymapp, LookupKey, MakeSparseKeymap, UseLocalMap};
+        use Primitive::{CurrentGlobalMap, DefineKey, GlobalSetKey, Kbd, Keymapp, MakeSparseKeymap, UseLocalMap};
         self.ensure_keymaps();
         let args = self.mutator.stack.get(start..).and_then(|stack| stack.get(..n));
         match (p, args) {
@@ -641,10 +640,6 @@ impl Vm {
             (DefineKey, Some([map, sequence, value, remove @ ..])) if remove.len() <= 1 => {
                 let remove = remove.first().is_some_and(|&flag| flag != Value::NIL);
                 self.bind_sequence(*map, *sequence, *value, remove)
-            }
-            (LookupKey, Some([map, sequence, default @ ..])) if default.len() <= 1 => {
-                let default = default.first().is_some_and(|&flag| flag != Value::NIL);
-                self.key_lookup_native(*map, *sequence, default)
             }
             (UseLocalMap, Some(&[map])) => {
                 if map != Value::NIL && self.resolve_keymap(map).is_none() { return Err("keymap required".into()); }

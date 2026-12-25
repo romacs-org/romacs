@@ -90,10 +90,13 @@ impl Receiver {
     /// # Errors
     /// The first message is incompatible with the negotiated protocol.
     pub fn presentation(&mut self) -> Result<romacs_browser_proto::Presentation, String> {
-        let request = Self::record(&mut self.stream, &mut self.decoder)
+        let missing = "display-missing: expected an initial browser control record";
+        let record = Self::record(&mut self.stream, &mut self.decoder)
             .filter(|record| record.class == romacs_browser_proto::CLASS)
-            .and_then(|record| Request::decode(record.kind, &record.payload).ok().flatten())
-            .ok_or("display-missing: expected an initial browser control record")?;
+            .ok_or(missing)?;
+        let request = Request::decode(record.kind, &record.payload)
+            .map_err(|error| format!("{missing}: {error}"))?
+            .ok_or(missing)?;
         romacs_browser_proto::Presentation::from_startup_request(self.version, request)
             .map_err(|error| format!("display-missing: {error}"))
     }

@@ -113,7 +113,7 @@ impl<'a> Seen<'a> {
             Object::String(s) | Object::RawString(s) => Seen::Text { bytes: s.bytes().len(), properties: !s.properties.is_empty() },
             Object::Bignum(_) | Object::Bytes(..) | Object::BoolVector(_) => Seen::Memory(data::payload_bytes(object)),
             Object::HashTable(t) => Seen::Table(t),
-            Object::SyntaxTable(_) | Object::Sqlite(_) | Object::Backing(_) | Object::FileChunks(_) => Seen::Inert,
+            Object::Sqlite(_) | Object::Backing(_) | Object::FileChunks(_) => Seen::Inert,
             Object::Finalizer(function) | Object::SymbolWithPos(function, _) => Seen::Finalizer(*function),
             Object::Buffer(_) | Object::ByteBuffer(_) => Seen::Buffer,
             // Each kind is named, so a new one is classified before it compiles.
@@ -796,7 +796,7 @@ mod tests {
             worker.keep_strings(1);
             let mut kept = Dead::default();
             let mut objects = [
-                Object::Float(1.0), Object::Free, Object::SyntaxTable(std::collections::BTreeMap::new()),
+                Object::Float(1.0), Object::Free, Object::Finalizer(Value::NIL),
                 Object::RawString(Box::new(LispString::new("x"))),
                 Object::String(Box::new(LispString::new("y"))),
                 Object::Vector(vec![Value::NIL]),
@@ -805,7 +805,7 @@ mod tests {
                 worker.sweep_object(i, object, defer, &mut kept);
             }
             assert!(kept.iter().eq([2]));
-            assert!(matches!(objects[2], Object::SyntaxTable(_)));
+            assert!(matches!(objects[2], Object::Finalizer(_)));
             for i in [0, 1, 3, 4, 5] { assert!(matches!(objects[i], Object::Free)); }
             assert_eq!(worker.strings.len(), 1);
             assert_eq!(worker.strings[0].as_str(), "x");

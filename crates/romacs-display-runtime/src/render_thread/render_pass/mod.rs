@@ -8,8 +8,8 @@
 //! - `surface` — getting the swapchain texture, and naming how that fails.
 //! - `composition_targets` — the offscreen textures a frame composes through.
 //! - `scene` — the editor's own picture: glyphs, child frames, content
-//!   overlays. Its root pass blits its retained cursorless picture when the
-//!   frame's rows are unchanged.
+//!   overlays. Its root pass draws again only the rows that changed
+//!   (`RowCache`).
 //! - `chrome` — the window-level overlays drawn over it.
 //! - `present` — handing the result to the platform and publishing what it
 //!   says about the screen.
@@ -196,10 +196,10 @@ fn render_reserved(
     })
 }
 
-/// Draw COMPOSITION with the renderer sized and scaled to this window.
+/// Draw COMPOSITION with the renderer scaled to this window.
 ///
-/// One renderer serves every frame window, so its previous size and scale
-/// come back once the frame is drawn, whether or not drawing succeeded.
+/// One renderer serves every frame window, so its previous scale
+/// comes back once the frame is drawn, whether or not drawing succeeded.
 fn compose_at_window_scale(
     renderer: &mut WgpuRenderer,
     native: &GuiFrameNativeWindowState,
@@ -207,9 +207,8 @@ fn compose_at_window_scale(
     composition: &Composition<'_>,
     models: &super::models::ModelPicture,
 ) -> Result<super::models::ModelPicture, FrameRenderFailure> {
-    let previous = (renderer.scale_factor(), renderer.width(), renderer.height());
+    let previous = renderer.scale_factor();
     renderer.set_scale_factor(px::narrow(native.scale_factor));
-    renderer.resize(native.content_size().0, native.content_size().1);
     composition_targets::report_unpooled_gpu_textures(renderer, render);
     let drawn = draw_frame(renderer, native, render, composition, models);
     if drawn.is_err() {
@@ -217,8 +216,7 @@ fn compose_at_window_scale(
         renderer.flush_frame_submission();
         render.mark_dirty();
     }
-    renderer.set_scale_factor(previous.0);
-    renderer.resize(previous.1, previous.2);
+    renderer.set_scale_factor(previous);
     drawn
 }
 
@@ -242,8 +240,7 @@ fn draw_frame(
         placement,
     } = *composition;
     let size = native.content_size();
-    // A live frame always shows its cursor; only `scene`'s retained root
-    // picture is drawn without one.
+    // A live frame always shows its cursor.
     scene::render_frame_root_glyphs(renderer, render, view, frame, mapping, true);
     let _non_root = Span::new(
         Stage::NonRootStart,

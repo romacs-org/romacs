@@ -453,7 +453,7 @@ fn the_content_check_sees_every_hash_table_field() {
     // Two later entries iterate in the other order than in a table freed
     // as tracking-order was before startup ended.
     let probes = "\
-(let ((later (lambda (table) (let ((copy (copy-hash-table table))) (puthash 'c 3 copy) (puthash 'd 4 copy) (hash-table-keys copy))))
+(let ((later (lambda (table) (let ((copy (copy-hash-table table))) (puthash 'c 3 copy) (puthash 'd 4 copy) (let (keys) (maphash (lambda (key _) (push key keys)) copy) keys))))
       (before (make-hash-table :test 'eq :size 10)))
   (puthash 'a 1 before) (puthash 'b 2 before) (remhash 'a before) (remhash 'b before)
   (list (hash-table-test (aref tracking-test 0)) (hash-table-weakness (aref tracking-weak 0)) (hash-table-size (aref tracking-size 0))
