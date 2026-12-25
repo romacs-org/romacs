@@ -180,5 +180,17 @@
         (when narrowed (should (= (- (point-max) (point-min)) 3)) (widen))
         (if narrowed (should (equal (shown) whole)) (setq whole (shown)))))))
 
+;; Defect: the row its answer rewrote pushed its open call's start past it.
+(ert-deftest romacs-agent-log-cards-an-open-call-starts-at-its-row ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'delta :text "I ask.")
+    (draw :type 'tool :state 'started :id "a" :name "Agent" :input #s(hash-table test equal data ("description" "look" "run_in_background" t)))
+    (draw :type 'task :state 'started :id "a" :task "T" :subagent t)
+    (let* ((block (romacs-agent-log--block "a")) (start (marker-position (romacs-agent-log-call-start block))))
+      (draw :type 'tool :state 'completed :id "a" :output "started")
+      (should (romacs-agent-log--block "a"))
+      (should (= (romacs-agent-log-call-start block) start))
+      (should (eq (get-text-property start 'romacs-agent-log-entry) 'tool)))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here

@@ -469,7 +469,8 @@ Mark FAILED calls in the error face."
 (defun romacs-agent-log--replace-tool-row (block row &optional failed)
   "Replace BLOCK's row text with ROW, styling it for FAILED."
   (save-excursion
-    (let* ((at (+ (romacs-agent-log-call-start block) (romacs-agent-log-call-indent block)))
+    (let* ((start (marker-position (romacs-agent-log-call-start block)))
+           (at (+ start (romacs-agent-log-call-indent block)))
            (text (romacs-agent-log--style-tool-row row failed (romacs-agent-log-call-depth block))))
       (dolist (property '(romacs-agent-log-seq romacs-agent-log-at romacs-agent-log-full romacs-agent-log-tool))
         (when-let* ((value (get-text-property at property)))
@@ -479,7 +480,9 @@ Mark FAILED calls in the error face."
       (romacs-agent-log--writing
         (goto-char at)
         (delete-region at (line-end-position))
-        (insert (romacs-agent-log--sealed text))))))
+        (insert (romacs-agent-log--sealed text))
+        ;; At the top level it is where the row went in: it moved past it.
+        (set-marker (romacs-agent-log-call-start block) start)))))
 
 (defun romacs-agent-log--ended-row (block output)
   "BLOCK's row, its call ended well with OUTPUT, rewritten to say what came
