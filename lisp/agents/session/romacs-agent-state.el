@@ -669,7 +669,8 @@ Return the public events in their original order."
            do (romacs-agent--raise session (append event (list :seq seq :last (null rest) :time time)))))
 
 (defun romacs-agent--record-from-disk (session record)
-  "Fold RECORD from disk into SESSION without announcing old activity."
+  "Fold RECORD from disk into SESSION, or a copy, without announcing old
+activity.  Everything but a live connection's records is folded by this."
   (let ((romacs-agent--journal-replay session))
     (romacs-agent--record session record)))
 
@@ -733,7 +734,7 @@ does: nothing of the live session's is written (its manifest), nor, as
 for any copy, let go (`romacs-agent--held-echoed')."
   (unless (romacs-agent--replay-copy-p copy)
     (error "Replay requires a copy of the session"))
-  (romacs-agent--record copy record))
+  (romacs-agent--record-from-disk copy record))
 
 (defconst romacs-agent--events-page 2000
   "The seqs of SQLite's records `romacs-agent-events' reads at a time: each
@@ -747,7 +748,7 @@ Records in SQLite are read a page of seqs at a time
 \(`romacs-agent--events-page')."
   (let* ((scratch (romacs-agent--scratch session)) (events nil)
          (romacs-agent-event-functions (list (lambda (_ event) (push event events))))
-         (fold (lambda (record) (romacs-agent--record scratch record))))
+         (fold (lambda (record) (romacs-agent--record-from-disk scratch record))))
     (if (not (romacs-agent-events-p session))
         (romacs-agent--read-journal session fold from end)
       ;; Its journal's records past them read at once.

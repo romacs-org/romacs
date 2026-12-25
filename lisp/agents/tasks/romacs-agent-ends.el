@@ -131,11 +131,13 @@ ends nothing, and a start that failed has told its own end."
   (pcase (plist-get event :type)
     ((or 'done 'unstarted) t)
     ('exit (romacs-agent--cut-short-p session))
-    ;; Said of a session whose state is ended by then.  One cancelled ended
-    ;; at that, not when it is stopped.
-    ('status (and (or (equal (plist-get event :text) "cancelled")
-                      (and (equal (plist-get event :text) "stopped") (not (romacs-agent-cancelled session))))
-                  (romacs-agent--open-work-p session)))))
+    ('status (pcase (plist-get event :text)
+               ;; One that finished no turn ends too: its brief can still wait.
+               ("cancelled" (or (zerop (romacs-agent-done-seq session)) (romacs-agent--open-work-p session)
+                                (romacs-agent--cut-short-p session)))
+               ;; Said of a session whose state is ended by then.  One
+               ;; cancelled ended at that, not when it is stopped.
+               ("stopped" (and (not (romacs-agent-cancelled session)) (romacs-agent--open-work-p session)))))))
 
 (defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
 

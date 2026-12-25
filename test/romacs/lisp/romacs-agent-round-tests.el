@@ -86,6 +86,20 @@
     (romacs-agent--raise sender (list :type 'exit :status 1 :seq 6 :time 30.0))
     (should (equal (list (romacs-agent-failed sender) (romacs-agent-ended-at sender)) '(t 30.0)))))
 
+(ert-deftest romacs-agent-round-keeps-when-a-start-was-cancelled ()
+  "A thread cancelled before its first input, or that of a later run, ended
+then, not as it is stopped.  One with nothing to do had ended before."
+  (pcase-dolist (`(,done ,run ,ended) '((0 nil 30.0) (0 5 30.0) (3 5 30.0) (3 nil 10.0)))
+    (romacs-agent-contact-tests--with
+      (setf (romacs-agent-options sender) (list :parent (romacs-agent-id peer)) (romacs-agent-state sender) 'starting
+            (romacs-agent-done-seq sender) done (romacs-agent-ended-at sender) (and (> done 0) 10.0))
+      (when run (romacs-agent--apply-driver-state sender (list :run run)))
+      (setf (romacs-agent-cancelled sender) t)
+      (romacs-agent--raise sender (list :type 'status :text "cancelled" :time 30.0))
+      (setf (romacs-agent-state sender) 'ended)
+      (romacs-agent--raise sender (list :type 'status :text "stopped" :time 40.0))
+      (should (equal (list done run (romacs-agent-ended-at sender)) (list done run ended))))))
+
 (ert-deftest romacs-agent-round-hears-an-end-from-the-journal ()
   "A record heard again moves no end noted later, and one whose time cannot
 be read, or that has none, does not end now."

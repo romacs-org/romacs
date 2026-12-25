@@ -190,7 +190,7 @@ session that switched harness.  Non-nil when folded."
     (when (stringp (gethash "harness" manifest))
       (setf (romacs-agent-harness session) (intern (gethash "harness" manifest))))
     (let ((romacs-agent-event-functions nil))
-      (dolist (record (append handshake tail)) (romacs-agent--record session record)))
+      (dolist (record (append handshake tail)) (romacs-agent--record-from-disk session record)))
     (romacs-agent--apply-status session status)
     t))
 
@@ -271,7 +271,7 @@ Never treat a damaged or incomplete slice as proof of delivery."
                (seq (and (hash-table-p record) (gethash "seq" record))))
           (unless (eql seq (1+ (romacs-agent-seq probe)))
             (error "Invalid result journal after record %d" (romacs-agent-seq probe)))
-          (romacs-agent--record probe record)
+          (romacs-agent--record-from-disk probe record)
           (when (= (1+ seq) stop) (throw 'stop nil))))
       (unless (cdr page)
         (error "Missing result records through %d" (1- stop)))
@@ -324,7 +324,7 @@ Signals on an unreadable journal; returns non-nil when handled."
               (puthash session 0 romacs-agent--turns-partial))
             (when (and large (hash-table-p manifest) (stringp (gethash "harness" manifest)))
               (setf (romacs-agent-harness session) (intern (gethash "harness" manifest))))
-            (dolist (rec records) (romacs-agent--record session rec))
+            (dolist (rec records) (romacs-agent--record-from-disk session rec))
             t))))))
 
 (defconst romacs-agent--events-tail-seqs 500
@@ -343,7 +343,7 @@ query finds it.  Non-nil when handled."
       (setf (romacs-agent-harness session) (intern (gethash "harness" manifest))))
     (let ((romacs-agent-event-functions nil))
       ;; Its journal's records past SQLite's after them (`romacs-agent--read-journal').
-      (romacs-agent--read-journal session (lambda (rec) (romacs-agent--record session rec)) from))
+      (romacs-agent--read-journal session (lambda (rec) (romacs-agent--record-from-disk session rec)) from))
     t))
 
 (defun romacs-agent--load-rest (session manifest)
@@ -373,7 +373,7 @@ supervisor runs, else its journal read on here."
            ((romacs-agent--load-events-tail session manifest))
            (t
             (let ((romacs-agent-event-functions nil))
-              (romacs-agent--read-journal session (lambda (record) (romacs-agent--record session record))
+              (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
                                           (romacs-agent-journal-start session))))))
       (romacs-agent--unsupervised session))
     ;; A cancelled or settled one's goes nowhere.
