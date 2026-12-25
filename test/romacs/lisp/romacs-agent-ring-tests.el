@@ -320,7 +320,7 @@ be its last, after the reply."
          (cfg (expand-file-name "claude-cfg" root))
          (control (expand-file-name "control" root))
          (script (expand-file-name "harness.py" root))
-         (id "a6171100-1111-4111-8111-111111111111")
+         (id (romacs-agent--uuid))
          (native "a6172200-1111-4111-8111-111111111111")
          (log (expand-file-name (concat "projects/-test/" native ".jsonl") cfg))
          (process-environment (append (list (concat "HOME=" root)

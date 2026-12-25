@@ -294,6 +294,13 @@ is not delivered or answered yet."
   (and (not (romacs-agent-summary-cancelled (or summary (romacs-agent-summary-held session))))
        (romacs-agent--unacknowledged-p session seq)))
 
+(defun romacs-agent-tools--any-wanted-p (session &optional summary)
+  "Whether any recorded turn end of SESSION is still due to its parent.
+When building SUMMARY, pass it with its cancellation flag already set
+to avoid recursively building the same summary."
+  (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end) summary))
+           (romacs-agent-ends session)))
+
 (defun romacs-agent-summary--task (summary session offer)
   "SUMMARY of SESSION with what a task record says of it
 \(`romacs-agent-tools--task'), OFFER whether the plan it offers waits on
@@ -330,14 +337,8 @@ its user: as data, its reply shared, not copied
                  (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
                       (romacs-agent-live-subagent-p session t)))
              (setf (romacs-agent-summary-state summary) 'running (romacs-agent-summary-reply summary) nil))))
-    ;; Its cancellation read first, above.
-    ;; Of the ends it keeps for its parent alone: a seq a note advanced is
-    ;; none, and one with no ends kept reads no file.
     (setf (romacs-agent-summary-undelivered summary)
-          (and (plist-get options :parent)
-               (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end) summary))
-                        (romacs-agent-ends session))
-               t))
+          (and (plist-get options :parent) (romacs-agent-tools--any-wanted-p session summary)))
     summary))
 
 (defun romacs-agent-summary--kept (source entry)
