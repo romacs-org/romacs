@@ -59,7 +59,8 @@ and TITLE empty where the name says none."
 ;;;; What is kept of them
 
 (defun library-parts-kept (id)
-  "What is kept of the parts of the item ID: a table of (DONE TIME DURATION) by part.
+  "What is kept of the parts of the item ID, a table by part.
+Each is (DONE TIME DURATION).
 DONE is when it was, and TIME and DURATION are seconds, or nil."
   (let ((kept (make-hash-table :test #'equal)))
     (pcase-dolist (`(,part . ,facts) (library--select "SELECT part, done, time, duration FROM parts WHERE id = ?" id) kept)
