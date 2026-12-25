@@ -1,7 +1,10 @@
 //! A compile process ends with the process that started it, and so does the
 //! compile it waits for in turn: neither outlives a session that was killed.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -16,17 +19,27 @@ fn until(seconds: u64, met: impl Fn() -> bool) -> bool {
     met()
 }
 
+/// Whether the process PID, which started at START, still runs.
+fn alive(&(pid, start): &(u32, u64)) -> bool { romacs_keeper::process::alive(pid, Some(start)) }
+
 /// The process whose pid the file at PATH holds, once it does, and its start.
 fn process(path: &Path) -> Option<(u32, u64)> {
     let pid = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
     Some((pid, romacs_keeper::process::start(pid)?))
 }
 
+/// Let COMPILES, which work in ROOT, end, and wait until they have: ROOT is
+/// about to go, and the inner one waits for a file in it. None is signalled.
+fn release(root: &Path, compiles: &[Option<(u32, u64)>]) {
+    std::fs::write(root.join("release"), "").unwrap();
+    until(30, || !compiles.iter().flatten().any(alive));
+}
+
 #[test]
 fn a_nested_compile_ends_with_the_killed_session() {
     use std::os::unix::fs::DirBuilderExt;
-    let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-compile-parent-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-parent-");
+    let root = temp.path().to_path_buf();
     let (store, lib) = (root.join("store"), root.join("lib"));
     compiled_store::seed(&store);
     for dir in ["home", "tmp", "worlds-2"] {
@@ -35,9 +48,8 @@ fn a_nested_compile_ends_with_the_killed_session() {
     std::fs::create_dir_all(&lib).unwrap();
     // The outer compile loads the inner file, whose own compile then waits
     // for the release, or five minutes.
-    let release = root.join("release");
     let inner = format!("(eval-when-compile (with-temp-file {:?} (princ (emacs-pid) (current-buffer)))
-  (dotimes (_ 3000) (unless (file-exists-p {release:?}) (sleep-for 0.1))))", root.join("inner"));
+  (dotimes (_ 3000) (unless (file-exists-p {:?}) (sleep-for 0.1))))", root.join("inner"), root.join("release"));
     let outer = format!("(eval-when-compile (with-temp-file {:?} (princ (emacs-pid) (current-buffer))) (load {:?}))",
                         root.join("outer"), lib.join("t-parent-inner"));
     for (name, text) in [("t-parent-inner", inner), ("t-parent-outer", outer)] {
@@ -59,12 +71,9 @@ fn a_nested_compile_ends_with_the_killed_session() {
     let compiles = [process(&root.join("outer")), process(&root.join("inner"))];
     session.kill().unwrap();
     session.wait().unwrap();
-    let alive = |&(pid, start): &(u32, u64)| romacs_keeper::process::alive(pid, Some(start));
     let ended = until(10, || !compiles.iter().flatten().any(alive));
-    // Ends what is left without naming a pid another process may have by now.
-    std::fs::write(&release, "").unwrap();
+    release(&root, &compiles);
     let [Some(outer), Some(inner)] = compiles else { panic!("both compiles run: {compiles:?}") };
     assert_ne!(outer, inner, "a compile of its own");
     assert!(ended, "the compiles outlived the session: {compiles:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }

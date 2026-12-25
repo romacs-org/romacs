@@ -17,8 +17,11 @@
 //! which must be the same tree by every name a compile identity keys.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/lisp_tree.rs"]
 mod lisp_tree;
+use disk_tempdir::disk_tempdir;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,6 +39,7 @@ const LOADS: &str = "(load (expand-file-name \"themes/romacs-theme-rum\" data-di
           (error \"Org engine failed to recognize a headline\")))";
 
 struct Installation {
+    _temp: tempfile::TempDir,
     root: PathBuf,
     exe: PathBuf,
     home: PathBuf,
@@ -46,16 +50,12 @@ struct Installation {
 impl Installation {
     fn copy_tree() -> Self {
         // Outside the checkout, as an installation is: a compile's `normal-mode'
-        // reads the .dir-locals.el of every directory above a file. A directory
-        // of this run's own, made new: nothing of another run's is removed.
+        // reads the .dir-locals.el of every directory above a file.
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-        let parent = std::env::temp_dir().canonicalize().unwrap();
+        let temp = disk_tempdir("install-");
+        let root = temp.path().to_path_buf();
+        let parent = root.parent().unwrap();
         assert!(!parent.starts_with(&checkout), "the temporary directory {} is inside the checkout: set TMPDIR elsewhere", parent.display());
-        let root = (0..16).find_map(|_| {
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos();
-            let root = parent.join(format!("romacs-compile-install-{}-{nanos}", std::process::id()));
-            std::fs::create_dir(&root).ok().map(|()| root)
-        }).expect("a new directory for the installation");
         let (bin, home) = (root.join("bin"), root.join("home"));
         for dir in ["config", "cache", "data", "state", "runtime", "tmp"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
@@ -75,7 +75,7 @@ impl Installation {
             let copied = Command::new("cp").args(["-a", "--reflink=auto"]).arg(checkout.join(dir)).arg(&share).status().unwrap();
             assert!(copied.success(), "copying {dir}");
         }
-        let install = Self { root, exe, home, share, store: bin.join("romacs-vm-gui.lisp") };
+        let install = Self { _temp: temp, root, exe, home, share, store: bin.join("romacs-vm-gui.lisp") };
         let read = install.libraries_read();
         for file in lisp_tree::inventory(&install.share).difference(&read) {
             std::fs::remove_file(file).unwrap();
@@ -230,5 +230,4 @@ fn an_installers_tree_compile_keys_by_the_world_its_first_compile_built() {
     }
     install.check_session(&install.share, &install.share.join("lisp"), &source_only);
     install.check_session(&install.root, &install.root.join("gnu-lisp"), &source_only);
-    let _ = std::fs::remove_dir_all(&install.root);
 }

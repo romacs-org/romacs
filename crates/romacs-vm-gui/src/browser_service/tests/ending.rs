@@ -74,7 +74,7 @@ fn a_helper_made_after_the_session_gave_up_is_refused() {
 /// without reading a word from it.
 #[test]
 fn a_refused_helper_is_ended() {
-    let (dir, cef) = scratch("refused");
+    let (_temp, dir, cef) = scratch("refused");
     std::fs::write(cef.join("STUB-SLOW"), b"").expect("slow marker");
     let kept = RefCell::new(None);
     let refuse = |child: Option<&Child>| {
@@ -89,5 +89,4 @@ fn a_refused_helper_is_ended() {
     assert!(made.err().is_some_and(|why| why.contains("gave up")));
     let pidfd = kept.into_inner().expect("a helper was made");
     assert!(browser_start::exits_within(&pidfd, Duration::ZERO), "it runs on");
-    let _ = std::fs::remove_dir_all(dir);
 }

@@ -3,6 +3,9 @@
 //! `maybe_quit` acts on it at its safepoints, honouring `inhibit-quit` and
 //! `throw-on-input`. Each press here comes from another thread, as the GUI's
 //! render thread sends it, and must end the evaluation within 100 ms.
+#[path = "support/fast_tempdir.rs"]
+mod fast_tempdir;
+use fast_tempdir::fast_tempdir;
 use romacs_display_protocol::frame_time::EventTime;
 use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, QuitSignal, Vm, WindowEnd};
 use std::sync::Arc;
@@ -80,8 +83,8 @@ fn quit_after_marker(vm: &mut Vm, signal: &Arc<QuitSignal>, source: &str, marker
 #[test]
 fn a_long_nreverse_quits() {
     let (mut vm, signal) = busy_vm();
-    let marker = std::env::temp_dir().join(format!("quit-async-nreverse-{}.ran", std::process::id()));
-    let _cleanup = Cleanup([marker.clone()]);
+    let temp = fast_tempdir("quit-async-nreverse-");
+    let marker = temp.path().join("ran");
     eval(&mut vm, "(defvar quit-async-l (make-list 3000000 1))");
     let quit = quit_after_marker(&mut vm, &signal, &format!(
         "(condition-case nil (progn (write-region \"\" nil {:?}) (dotimes (_ 60) (setq quit-async-l (nreverse quit-async-l))) 'done) (quit 'quit))",
@@ -98,8 +101,8 @@ fn a_long_nreverse_quits() {
 #[test]
 fn a_syntax_summary_build_over_ten_megabytes_quits() {
     let (mut vm, signal) = busy_vm();
-    let marker = std::env::temp_dir().join(format!("quit-async-ppss-{}.ran", std::process::id()));
-    let _cleanup = Cleanup([marker.clone()]);
+    let temp = fast_tempdir("quit-async-ppss-");
+    let marker = temp.path().join("ran");
     eval(&mut vm, r#"(progn (set-buffer (get-buffer-create "quit-async-ppss"))
                        (let ((chunk (apply #'concat (make-list 100 "(defun f (x) \"s\" (list x 'y)) (g [1 2])\n"))))
                          (dotimes (_ 2500) (insert chunk))))"#);
@@ -130,8 +133,8 @@ fn a_syntax_summary_build_over_ten_megabytes_quits() {
 #[test]
 fn a_long_mapc_of_a_leaf_quits() {
     let (mut vm, signal) = busy_vm();
-    let marker = std::env::temp_dir().join(format!("quit-async-mapc-{}.ran", std::process::id()));
-    let _cleanup = Cleanup([marker.clone()]);
+    let temp = fast_tempdir("quit-async-mapc-");
+    let marker = temp.path().join("ran");
     eval(&mut vm, "(defvar quit-async-m (make-list 3000000 nil))");
     let quit = quit_after_marker(&mut vm, &signal, &format!(
         "(condition-case nil (progn (write-region \"\" nil {:?}) (dotimes (_ 600) (mapc #'car quit-async-m)) 'done) (quit 'quit))",
@@ -287,16 +290,13 @@ fn eval_buffer_and_load_quit_between_forms_keeping_what_ran() {
     // a count. Only the poll between forms can end the load.
     const FORMS: usize = 200_000;
     let (mut vm, signal) = busy_vm();
-    let marker = std::env::temp_dir().join(format!("quit-async-{}.ran", std::process::id()));
+    let temp = fast_tempdir("quit-async-");
+    let [marker, file] = ["ran", "forms.el"].map(|name| temp.path().join(name));
     // The eleventh form leaves MARKER, so C-g comes after ten counted forms
     // ran even when reading the file is slow under load.
     let form = "(progn (make-string 30000 ?a) (setq quit-async-n (1+ quit-async-n)))\n";
     let text = form.repeat(10) + &format!("(write-region \"\" nil {:?})\n", marker.display().to_string())
         + &form.repeat(FORMS - 10);
-    let file = std::env::temp_dir().join(format!("quit-async-{}.el", std::process::id()));
-    // Removed however the test ends: a failed run must not leave its
-    // megabytes in TMPDIR for other suites to list.
-    let _cleanup = Cleanup([file.clone(), marker.clone()]);
     std::fs::write(&file, &text).unwrap();
     eval(&mut vm, &format!("(progn (defvar quit-async-n 0) (set-buffer (get-buffer-create \"quit-async\")) (insert-file-contents {:?}) t)", file.display().to_string()));
     let quit = quit_after_marker(&mut vm, &signal, "(condition-case nil (progn (eval-buffer) 'done) (quit 'quit))", &marker);
@@ -345,8 +345,8 @@ fn an_endless_macroexpand_quits() {
 #[test]
 fn an_endless_expansion_during_load_quits_unwrapped() {
     let (mut vm, signal) = endless_macro_vm();
-    let file = std::env::temp_dir().join(format!("quit-async-macro-{}.el", std::process::id()));
-    let _cleanup = Cleanup([file.clone()]);
+    let temp = fast_tempdir("quit-async-macro-");
+    let file = temp.path().join("macro.el");
     std::fs::write(&file, ";;; -*- lexical-binding: t -*-\n(quit-async-endless)\n").unwrap();
     let load = format!("(condition-case nil (progn (load {:?} nil t t) 'done) (quit 'quit))", file.display().to_string());
     assert_eq!(quit_into(&mut vm, &signal, &load), "quit");
@@ -411,8 +411,8 @@ fn a_quit_in_a_loaded_function_s_expansion_is_raised_once() {
                        (setq quit-async-arm nil quit-flag t)
                        (let ((i 0)) (while (< i 100000) (setq i (1+ i)))))
                      ''expanded)");
-    let file = std::env::temp_dir().join(format!("quit-async-once-{}.el", std::process::id()));
-    let _cleanup = Cleanup([file.clone()]);
+    let temp = fast_tempdir("quit-async-once-");
+    let file = temp.path().join("once.el");
     std::fs::write(&file, ";;; -*- lexical-binding: t -*-\n(defun quit-async-l () (list 'before (quit-async-once)))\n").unwrap();
     let first = format!("(condition-case nil (progn (setq quit-async-arm t) (load {:?} nil t t) (quit-async-l)) (quit 'quit))",
                         file.display().to_string());
@@ -607,17 +607,6 @@ fn quit_flag_in_an_expansion_raises_what_gnu_does() {
     ];
     for (form, gnu) in cases {
         assert_eq!(eval(&mut vm, form), gnu, "{form}");
-    }
-}
-
-/// Removes its paths when dropped, so a panicking test cleans up too.
-struct Cleanup<const N: usize>([std::path::PathBuf; N]);
-
-impl<const N: usize> Drop for Cleanup<N> {
-    fn drop(&mut self) {
-        for path in &self.0 {
-            let _ = std::fs::remove_file(path);
-        }
     }
 }
 

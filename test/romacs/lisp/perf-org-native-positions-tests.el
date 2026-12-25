@@ -31,7 +31,7 @@
   '("CLOCK: x\n" "text\nCLOCK:\nmore\n" "clock: [2024-01-01 Mon 10:00]\n"
     "CLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:30]\n"
     "+--+--+\n| a | b |\n+--+--+\n" "text\n+--+\nmore\n"
-    "#+begin: x\nq\n#+end\n" "#+begin: x\nq\n#+end\nz\n#+end:\n")
+    "a\n \r\nb\n" "#+begin: x\nq\n#+end\n" "#+begin: x\nq\n#+end\nz\n#+end:\n")
   "Texts whose section the Lisp parser must read, all but its headline.")
 
 (defun perf-org-native--answers-p (pos)
@@ -81,6 +81,14 @@ Return how many lines the native engine answered, and whether the last."
   (dolist (text perf-org-native--given-up)
     (ert-info (text :prefix "text: ")
       (should (equal '(1) (perf-org-native--compare-places text))))))
+
+(ert-deftest perf-org-native-lone-keywords-keep-what-follows ()
+  "Keywords above a comment or clock belong to nothing, so no drawer below is special."
+  (dolist (line '("# c" "CLOCK: [2024-01-01 Mon 10:00]"))
+    (let ((text (concat "#+name: n\n" line "\n:PROPERTIES:\n:a: 1\n:END:\ntext\n")))
+      (ert-info (text :prefix "text: ")
+        (should (equal (perf-org-native--scan-lines text t)
+                       (perf-org-native--scan-lines text nil)))))))
 
 (defconst perf-org-native--odd-lines
   (vconcat

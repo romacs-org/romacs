@@ -3,7 +3,10 @@
 //! what it reads stands still (`SlowCache::header_line`), then made a
 //! compact signal (`normalize`): no blank at either end, no wide gap, no
 //! `header-line` face of its own on the pane's canvas.
+use super::cut::text_columns;
 use super::mode_line::Band;
+use crate::{Value, Vm};
+use crate::data::Object;
 use std::ops::Range;
 
 /// The key a window's expanded header line is kept under: its window, its
@@ -23,6 +26,30 @@ pub(super) const ROOM: usize = 2;
 /// The faces a header line's own band shows on, which the pane's canvas
 /// replaces.
 const BAND_FACES: [&str; 3] = ["header-line", "header-line-active", "header-line-inactive"];
+
+/// The most forms of one header line looked at.
+const FORMS: usize = 16;
+
+impl Vm {
+    /// The form of the header line FORMAT of BUFFER to show in ROOM columns:
+    /// a string too wide names a narrower one as its first character's
+    /// `romacs-header-narrower`, and that may name another. The first that
+    /// fits, else the last.
+    pub(super) fn header_form(&mut self, buffer: Value, format: Value, room: usize) -> crate::Result<Value> {
+        let key = crate::store_val::store_key(self.intern_property_key("romacs-header-narrower"));
+        let mut form = format;
+        for _ in 0..FORMS {
+            let Some(Object::String(s)) = self.object_if(form) else { break };
+            let narrower = s.properties.runs().iter(0..1).next().and_then(|(_, set)| set.get(key).map(|p| self.store_pool.resolve(&p.value)));
+            let Some(narrower) = narrower.filter(|&v| self.str_view(v).is_some()) else { break };
+            let text = String::from_utf8_lossy(&self.string_bytes(form)?).replace("%%", "%");
+            let rule = (!text.is_ascii()).then(|| self.buffer_width_rule(buffer)).transpose()?;
+            if text_columns(&text, rule.as_ref()) <= room { break; }
+            form = narrower;
+        }
+        Ok(form)
+    }
+}
 
 /// Whether a format string's BYTES read nothing but themselves: each `%`
 /// in them a literal `%%`.
@@ -107,5 +134,18 @@ mod tests {
         remap(&mut runs, &map);
         assert_eq!(runs, vec![(0..2, 'a'), (2..4, 's'), (4..6, 'c')]);
         assert_eq!(&out[runs[2].0.clone()], "cd");
+    }
+
+    /// A header line without narrower forms loses its last segments, what
+    /// matters most of a chat's among them.
+    #[test]
+    fn a_header_line_shows_its_first_form_that_fits() {
+        let mut vm = crate::Vm::new();
+        let wide = vm.eval_source_raw(r#"(propertize "chip  2 subagents  30%%" 'romacs-header-narrower
+            (propertize "chip  2 sub  30%%" 'romacs-header-narrower "chip  30%%"))"#).unwrap();
+        for (room, shown) in [(22, "chip  2 subagents  30%%"), (21, "chip  2 sub  30%%"), (16, "chip  2 sub  30%%"), (15, "chip  30%%"), (4, "chip  30%%")] {
+            let form = vm.header_form(vm.buffer_cell(), wide, room).unwrap();
+            assert_eq!(vm.str_view(form).unwrap().bytes(), shown.as_bytes(), "{room} columns");
+        }
     }
 }

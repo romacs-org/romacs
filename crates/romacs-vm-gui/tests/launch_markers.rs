@@ -3,10 +3,13 @@
 //! whichever way it starts one (`call-process`, `make-process` on a pipe or
 //! a pty, the terminal's shell). A variable beside them passes through, so
 //! each child's environment is read.
+#[path = "../../romacs-vm/tests/support/fast_tempdir.rs"]
+mod fast_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
 #[path = "../../romacs-vm/tests/support/own_test.rs"]
 mod own_test;
+use fast_tempdir::fast_tempdir;
 
 use romacs_vm::{TerminalHost, TerminalPublication};
 use romacs_vm_gui::terminal::service::Service;
@@ -48,8 +51,8 @@ fn clean(what: &str, text: &str) {
 
 #[test]
 fn lisp_and_its_children_see_no_launch_marker() {
-    let home = std::env::temp_dir().join(format!("romacs-launch-markers-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap();
+    let temp = fast_tempdir("launch-markers-");
+    let home = temp.path().to_path_buf();
     let output = with_markers(&mut std::process::Command::new(installed::romacs()))
         .args(["--batch", "--eval", CHILDREN]).env("HOME", &home).output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

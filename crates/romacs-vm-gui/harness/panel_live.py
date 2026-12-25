@@ -384,9 +384,11 @@ def card(p):
     p.wheel(2)
     scrolled = p.server.eval(shown)
     p.wheel(-2)
-    if scrolled == before or p.server.eval(shown).replace('›', ' ') != before.replace('›', ' '):
+    if scrolled == before or p.server.eval(shown) != before:
         raise AssertionError(f'the wheel left {scrolled} of {before}')
-    p.drag(p.at(name, '/compact'))
+    # A row goes on past its text, to the card's padding.
+    edge = int(p.server.eval(f'(let ((card (panel-frame "{name}"))) (+ (car (frame-position card)) (frame-pixel-width card) -16))'))
+    p.drag((edge, p.at(name, '/compact')[1]))
     p.hidden(name)
     return '/compact' in p.server.eval(TYPED)
 

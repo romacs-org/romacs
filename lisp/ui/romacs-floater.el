@@ -55,7 +55,7 @@ selected while open (`romacs-input')."
     (card :radius 8 :padding 12 :interaction passive)
     (viewer :radius 10 :padding 12 :interaction passive)
     (drawer :radius 10 :padding 12 :interaction passive)
-    (input :radius 10 :padding 10 :interaction focusable))
+    (input :radius 12 :padding 14 :interaction focusable))
   "Each floater kind's look and interaction, (KIND . PLIST): `:radius' and
 `:padding' in pixels, and `:interaction', a mode of
 `romacs-floater-interactions'.  `romacs-popup-look' is this table."

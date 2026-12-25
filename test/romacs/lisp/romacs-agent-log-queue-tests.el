@@ -257,19 +257,24 @@
   ;; send empties it, its image overlays gone with the text.
   (let ((session (romacs-agent-test-attach
                   (romacs-agent--make :id "c2c2c2c2-0000-4000-8000-000000000000" :harness 'claude :state 'running)
-                  t)))
-    (romacs-agent-log-queue-tests--chat session
-      (romacs-agent-log-queue-tests--queue "one")
-      (romacs-agent-log-queue-tests--row 1)
-      (romacs-agent-log-queue-tests--key romacs-agent-log-queue-map "e")
-      (let ((timer-list nil) (timer-idle-list nil))
-        (romacs-agent-log-queue-tests--compose "see [image](/tmp/romacs-queue-test.png)")
-        (romacs--timer-check)
-        (should romacs-agent-log-images--composer)
-        (romacs-agent-log-queue-tests--key romacs-agent-log-mode-map "RET")
-        (romacs--timer-check)
-        (should (string-empty-p (buffer-substring-no-properties romacs-agent-log--input (point-max))))
-        (should-not romacs-agent-log-images--composer)))))
+                  t))
+        (image (make-temp-file "romacs-queue" nil ".png")))
+    (unwind-protect
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent-log-queue-tests--queue "one")
+          (romacs-agent-log-queue-tests--row 1)
+          (romacs-agent-log-queue-tests--key romacs-agent-log-queue-map "e")
+          (cl-letf ((timer-list nil) (timer-idle-list nil)
+                    ;; A link is marked where its file's image can be read.
+                    ((symbol-function 'romacs-image-header-size) (lambda (_) '(1 . 1))))
+            (romacs-agent-log-queue-tests--compose (romacs-agent-log-images-link image))
+            (romacs--timer-check)
+            (should romacs-agent-log-images--composer)
+            (romacs-agent-log-queue-tests--key romacs-agent-log-mode-map "RET")
+            (romacs--timer-check)
+            (should (string-empty-p (buffer-substring-no-properties romacs-agent-log--input (point-max))))
+            (should-not romacs-agent-log-images--composer)))
+      (delete-file image))))
 
 (ert-deftest romacs-agent-log-queue-a-steer-never-passes-a-hold ()
   ;; A steer passes what waits for a new turn, not what its user holds.

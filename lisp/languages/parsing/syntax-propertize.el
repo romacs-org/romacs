@@ -442,10 +442,19 @@ Return where that began."
     (save-match-data (syntax-propertize--run start end pos))
     start))
 
+(defvar treesit--syntax-propertize-start)
+
+(defun syntax-propertize--treeless (start)
+  "Have the text from START propertized again once it has a tree."
+  (setq treesit--syntax-propertize-start
+        (min start (or treesit--syntax-propertize-start start))))
+
 (defun syntax-propertize--run (start end pos)
   "Propertize START to END, a slice on the way to POS.
 A quit or a throw (`while-no-input') puts the frontier back where it was,
-at START at most; an error leaves the text up to POS plain and done."
+at START at most; an error leaves the text up to POS plain and done.
+Text whose mode asks a tree it cannot have (`treesit-parse-error') is
+plain too, with no error: most who ask for syntax run by themselves."
   (let ((frontier syntax-propertize--done) (over nil))
     (unwind-protect
         (handler-bind ((error (lambda (_) (setq over 'error))))
@@ -456,7 +465,9 @@ at START at most; an error leaves the text up to POS plain and done."
                                   '(syntax-table nil syntax-multiline nil))
           ;; Bind `syntax-propertize--done' to avoid recursion!
           (let ((syntax-propertize--done most-positive-fixnum))
-            (funcall syntax-propertize-function start end))
+            (condition-case nil
+                (funcall syntax-propertize-function start end)
+              (treesit-parse-error (syntax-propertize--treeless start))))
           (setq over t))
       (cond ((null over) (syntax-ppss-flush-cache frontier))
             ((eq over 'error)

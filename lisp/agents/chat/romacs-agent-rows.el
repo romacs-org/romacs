@@ -91,12 +91,13 @@ renderer's :body for INPUT and OUTPUT, or nil."
       (and (stringp details) (not (string-empty-p details)) details))))
 
 (defun romacs-agent-rows-sent (name input)
-  "The words tool NAME's call with INPUT sent to another session, or nil."
+  "The words tool NAME's call with INPUT sent to another session, as they
+were written, or nil."
   (when-let* ((renderer (romacs-agent-rows-get (romacs-agent-rows-name name)))
               (sent (plist-get renderer :sent))
               (words (and (hash-table-p input) (funcall sent input)))
               ((stringp words)))
-    (unless (string-blank-p words) (string-trim words))))
+    (unless (string-blank-p words) words)))
 
 (defun romacs-agent-rows-texts (name input output)
   "What a call of tool NAME with INPUT (a table) shows on its row, as a
@@ -557,12 +558,12 @@ found none."
     (with-temp-buffer (insert text) (how-many "^[ \t]*[^ \t\n]" (point-min) (point-max)))))
 
 (defun romacs-agent-rows--shell (input)
-  "Draw shell INPUT with syntax highlighting on literal commands."
+  "Draw shell INPUT, a command in one quiet colour: green and red are for
+what it came to."
   (cond ((or (gethash "file_path" input) (gethash "read_paths" input)) (romacs-agent-rows--read input))
         ((gethash "pattern" input) (romacs-agent-rows--searched input))
         ((gethash "directory" input) (concat (romacs-agent-glyph-styled 'listing) " " (romacs-agent-rows--path (gethash "directory" input))))
-        (t (concat (romacs-agent-glyph-styled 'shell) " "
-                   (romacs-agent-shell-title input (lambda (text) (romacs-lexical-string 'shell text)))))))
+        (t (concat (romacs-agent-glyph-styled 'shell) " " (romacs-agent-shell-title input)))))
 
 (defcustom romacs-agent-rows-command-outcomes
   '(("\\_<git\\(?: -C [^ ]+\\)? commit\\_>" "^\\[[^] ]+ \\([0-9a-f]\\{7,\\}\\)\\] \\(.*\\)$" ok "committed %s %s")
@@ -673,15 +674,22 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
                       (romacs-agent-rows--change
                        (mapcar #'romacs-agent-rows--pair (if (vectorp edits) edits (list input)))))))))
 
-(romacs-agent-rows-define "Edit" :row #'romacs-agent-rows--edit)
-(romacs-agent-rows-define "MultiEdit" :row #'romacs-agent-rows--edit)
+;; Each says what it changed: how a harness says that it went well is in
+;; its answer, which RET shows.
+(dolist (name '("Edit" "MultiEdit"))
+  (romacs-agent-rows-define name :row #'romacs-agent-rows--edit
+                            :ended (lambda (input _output) (romacs-agent-rows--edit input))))
+
+(defun romacs-agent-rows--write (input)
+  "A Write's row: the file and how much is in it."
+  (concat (romacs-agent-glyph-styled 'edit) " " (romacs-agent-rows--path (romacs-agent-rows--field input "file_path"))
+          (romacs-agent-rows--dim
+           (format " · written, %s" (romacs-agent-rows-extent (or (romacs-agent-rows--field input "content") ""))))))
 
 (romacs-agent-rows-define
  "Write"
- :row (lambda (input)
-        (concat (romacs-agent-glyph-styled 'edit) " " (romacs-agent-rows--path (romacs-agent-rows--field input "file_path"))
-                (romacs-agent-rows--dim
-                 (format "  written · %s" (romacs-agent-rows-extent (or (romacs-agent-rows--field input "content") "")))))))
+ :row #'romacs-agent-rows--write
+ :ended (lambda (input _output) (romacs-agent-rows--write input)))
 
 (defun romacs-agent-rows--where (input)
   "Where a search looked: its path or glob, dim, or nothing."
@@ -717,17 +725,21 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
  "WebSearch"
  :row (lambda (input) (concat (romacs-agent-glyph-styled 'web-search) " " (romacs-first-line (romacs-agent-rows--field input "query")))))
 
+(defun romacs-agent-rows--todos (input)
+  "A TodoWrite's row: how many are done, and the one under way."
+  (let* ((todos (romacs-agent-rows--get input "todos"))
+         (todos (if (vectorp todos) (append todos nil) nil))
+         (done (cl-count-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "completed")) todos))
+         (now (cl-find-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "in_progress")) todos)))
+    (concat (romacs-agent-glyph-styled 'todos) (format " %d/%d done" done (length todos))
+            (if now (romacs-agent-rows--dim (concat "  " (or (romacs-agent-rows--field now "activeForm")
+                                                             (romacs-agent-rows--field now "content") "")))
+              ""))))
+
 (romacs-agent-rows-define
  "TodoWrite"
- :row (lambda (input)
-        (let* ((todos (romacs-agent-rows--get input "todos"))
-               (todos (if (vectorp todos) (append todos nil) nil))
-               (done (cl-count-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "completed")) todos))
-               (now (cl-find-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "in_progress")) todos)))
-          (concat (concat (romacs-agent-glyph-styled 'todos) (format " %d/%d done" done (length todos)))
-                  (if now (romacs-agent-rows--dim (concat "  " (or (romacs-agent-rows--field now "activeForm")
-                                                                   (romacs-agent-rows--field now "content") "")))
-                    "")))))
+ :row #'romacs-agent-rows--todos
+ :ended (lambda (input _output) (romacs-agent-rows--todos input)))
 
 (defun romacs-agent-rows--asked (input)
   "An AskUserQuestion's row: its first question."

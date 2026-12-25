@@ -1,0 +1,1 @@
+romacs--shutdown-signal names the signal whose shutdown runs kill-emacs-hook. The host binds it round kill-emacs, and romacs--exit-hook-call (lisp/vm/hooks.el) reads it for subr.el.

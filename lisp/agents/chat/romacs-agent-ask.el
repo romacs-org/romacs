@@ -54,7 +54,7 @@ background.")
 and the user's own answer's."
   (if multi '(checked unchecked own) '(picked unpicked own)))
 
-(defun romacs-agent-ask--at-once-p (questions)
+(defun romacs-agent-ask-at-once-p (questions)
   "Whether a pick answers QUESTIONS whole: one question, one choice."
   (and (= (length questions) 1) (not (plist-get (cdar questions) :multi))))
 
@@ -126,7 +126,7 @@ one pick does not answer it all.  Each choosing row carries
                                          " " (if label (propertize label 'face 'romacs-agent-ask-picked)
                                                (propertize "Other" 'face 'romacs-popup-dim)) "\n")
                                  'romacs-agent-ask (cons index (if (and multi label) (cons 'edit label) 'other))))))))
-   (if (romacs-agent-ask--at-once-p questions) ""
+   (if (romacs-agent-ask-at-once-p questions) ""
      (concat "\n" (propertize (concat (propertize (concat "   " (romacs-agent-glyph 'send) " Send") 'face 'romacs-popup-key) "\n")
                               'romacs-agent-ask (cons nil 'send))))))
 
@@ -406,7 +406,7 @@ them.")
     (setq romacs-agent-ask--picks
           (romacs-agent-ask-repick romacs-agent-ask--picks index label (plist-get (cdr question) :multi)))
     (romacs-agent-ask--draw)
-    (when (romacs-agent-ask--at-once-p romacs-agent-ask--questions)
+    (when (romacs-agent-ask-at-once-p romacs-agent-ask--questions)
       (romacs-agent-ask--send))))
 
 (defun romacs-agent-ask-denial-prompt (session)

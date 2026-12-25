@@ -47,7 +47,7 @@ them inherits."
         ;; A fence's box shows its language, not its marks.
         (should (string-search "\nsh\nmake\n" shown))
         (should-not (string-search "```" shown))
-        (should (string-match-p "^  1    2$" shown)))
+        (should (string-match-p "^1    2$" shown)))
       ;; The text itself is whole: copied, it is the Markdown.
       (should (string-search "**bold**" (buffer-substring-no-properties (point-min) romacs-agent-log--end))))))
 
@@ -67,6 +67,7 @@ them inherits."
     (should (eq (get-text-property 1 'invisible) 'fold))))
 
 (ert-deftest romacs-agent-eye-the-user-has-one-prompt-mark ()
+  ;; In the text for who reads the buffer, neither shown nor copied.
   (let ((session (romacs-agent--make :id "E" :harness 'claude :state 'running
                                      :tools (make-hash-table :test #'equal)
                                      :streamed (make-hash-table :test #'equal))))
@@ -80,10 +81,12 @@ them inherits."
       (goto-char (1+ (point-min)))
       (should (looking-at "❯ first line\nsecond line"))
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
+      (should (invisible-p (point)))
+      (should-not (invisible-p (+ 2 (point))))
       (forward-line)
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt (get-text-property (point) 'face)))
       (should (equal (string-trim (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))
-                     "❯ first line\nsecond line")))))
+                     "first line\nsecond line")))))
 
 (ert-deftest romacs-agent-eye-a-message-from-elsewhere-previews-as-it-reads ()
   ;; Its first lines that say something, without their Markdown marks.
@@ -102,12 +105,13 @@ them inherits."
                                                          "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...).")))
       (let ((text (substring-no-properties (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))))
         (should (string-search "← lane x  child\nDone: the fix landed.\n- next" text))
-        ;; Its Markdown faces: bold reads bold, and none is dimmed.
+        ;; Its Markdown faces: bold reads bold, dim as all that is not
+        ;; the agent's own words.
         (goto-char (point-min))
         (search-forward "Done:")
         (let ((faces (ensure-list (get-text-property (match-beginning 0) 'face))))
           (should (memq 'romacs-markdown-strong faces))
-          (should-not (memq 'romacs-agent-log-other faces)))
+          (should (memq 'romacs-agent-log-other faces)))
         (should-not (string-search "**" text))))))
 
 (ert-deftest romacs-agent-eye-a-sender-is-cut-at-a-word ()
@@ -195,18 +199,18 @@ them inherits."
                         "[r]: https://example.org/r\n"))
     (draw :type 'message-end)
     (let ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end)))
-      (should (string-search "\n  a [](y) <https://e.org> ![i](p)" shown))
-      (should (string-search "\n  b <https://ex.org> ![alt](img)" shown))
-      (should (string-search "\n  cell\n" shown)))
+      (should (string-search "\na [](y) <https://e.org> ![i](p)" shown))
+      (should (string-search "\nb <https://ex.org> ![alt](img)" shown))
+      (should (string-search "\ncell\n" shown)))
     (romacs-markdown-toggle-link-display)
     (let ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end)))
-      (should (string-search "\n  [a](x) [](y) <https://e.org> ![i](p)" shown))
-      (should (string-search "\n  [b](y) <https://ex.org> ![alt](img)" shown))
-      (should (string-search "\n  [cell][r]\n" shown)))
+      (should (string-search "\n[a](x) [](y) <https://e.org> ![i](p)" shown))
+      (should (string-search "\n[b](y) <https://ex.org> ![alt](img)" shown))
+      (should (string-search "\n[cell][r]\n" shown)))
     (romacs-markdown-toggle-link-display)
     (let ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end)))
-      (should (string-search "\n  a [](y) <https://e.org> ![i](p)" shown))
-      (should (string-search "\n  cell\n" shown)))
+      (should (string-search "\na [](y) <https://e.org> ![i](p)" shown))
+      (should (string-search "\ncell\n" shown)))
     ;; Copying/restoring source still recovers original Markdown table.
     (let ((restored (romacs-agent-log-tables-source (buffer-substring (point-min) romacs-agent-log--end))))
       (should (string-search "| [cell][r] |" restored)))))
@@ -225,7 +229,7 @@ them inherits."
           :at 50 :seq 7 :request 2
           :text "one [site](https://example.org)\ntwo")
     (let* ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end))
-           (indent "    ")
+           (indent "│ ")
            (mark-top (save-excursion (goto-char (point-min)) (search-forward "read") (copy-marker (match-beginning 0))))
            (mark-sub (save-excursion (goto-char (point-min)) (search-forward "two") (copy-marker (match-beginning 0)))))
       ;; Simulate rollback dimming on the subagent preview.
@@ -285,14 +289,14 @@ them inherits."
     (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
                    "∴ First thought.\n\n∴ Second thought.\n\n∴ Third.\n"))))
 
-(ert-deftest romacs-agent-eye-copy-keeps-the-prompt-mark ()
+(ert-deftest romacs-agent-eye-copy-leaves-the-prompt-mark-out ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "keep **this**" :request 1)
     (goto-char (point-min))
     (search-forward "keep")
     (let ((kill-ring nil))
       (romacs-agent-log-copy)
-      (should (equal (car kill-ring) "❯ keep **this**")))))
+      (should (equal (car kill-ring) "keep **this**")))))
 
 (ert-deftest romacs-agent-eye-copy-takes-a-reply-whole ()
   ;; From inside its text, w copies the reply from its first character.
