@@ -81,9 +81,6 @@ If non-nil and not t, the user will be asked for each refresh request."
   :type 'boolean
   :group 'url-cache)
 
-(define-obsolete-variable-alias 'url-bug-address
-  'report-emacs-bug-address "24.5")
-
 (defcustom url-personal-mail-address nil
   "Your full email address.
 This is what is sent to HTTP servers as the FROM field in an HTTP

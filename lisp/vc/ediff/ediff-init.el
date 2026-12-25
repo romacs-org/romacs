@@ -712,11 +712,6 @@ Ediff needs to find fine differences."
   (if (and (ediff-has-face-support-p) ediff-use-faces) 'face 'ascii))
 
 
-(define-obsolete-function-alias 'ediff-display-pixel-width
-  #'display-pixel-width "27.1")
-(define-obsolete-function-alias 'ediff-display-pixel-height
-  #'display-pixel-height "27.1")
-
 ;; A-list of current-diff-overlay symbols associated with buf types
 (defconst ediff-current-diff-overlay-alist
   '((A . ediff-current-diff-overlay-A)
@@ -1496,18 +1491,6 @@ This default should work without changes."
   (ediff-file-attributes filename 5))
 
 
-(define-obsolete-function-alias 'ediff-has-gutter-support-p #'ignore "27.1")
-(define-obsolete-function-alias 'ediff-event-key #'identity "27.1")
-(define-obsolete-function-alias 'ediff-frame-char-width #'frame-char-width "27.1")
-(define-obsolete-function-alias 'ediff-frame-char-height #'frame-char-height "27.1")
-(define-obsolete-function-alias 'ediff-overlay-buffer #'overlay-buffer "27.1")
-(define-obsolete-function-alias 'ediff-overlay-get #'overlay-get "27.1")
-(define-obsolete-function-alias 'ediff-read-event #'read-event "27.1")
-(define-obsolete-function-alias 'ediff-overlayp #'overlayp "27.1")
-(define-obsolete-function-alias 'ediff-make-overlay #'make-overlay "27.1")
-(define-obsolete-function-alias 'ediff-delete-overlay #'delete-overlay "27.1")
-(define-obsolete-function-alias 'ediff-color-display-p #'display-color-p "27.1")
-(define-obsolete-function-alias 'ediff-with-syntax-table #'with-syntax-table "27.1")
 (define-obsolete-function-alias 'ediff-convert-standard-filename #'convert-standard-filename "28.1")
 (define-obsolete-function-alias 'ediff-hide-face #'ignore "28.1")
 (define-obsolete-function-alias 'ediff-file-remote-p #'file-remote-p "29.1")

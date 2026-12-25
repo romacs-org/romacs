@@ -248,10 +248,6 @@ gnutls-boot (as returned by `gnutls-boot-parameters')."
 	(and key cert (file-readable-p key) (file-readable-p cert)
 	     (list key cert)))))))
 
-;;;###autoload
-(define-obsolete-function-alias 'open-protocol-stream #'open-network-stream
-  "26.1")
-
 (defun network-stream-open-plain (name buffer host service parameters)
   (let ((start (with-current-buffer buffer (point)))
 	(stream (make-network-process :name name :buffer buffer

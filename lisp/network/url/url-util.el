@@ -175,9 +175,6 @@ Will not do anything if `url-show-status' is nil."
 (define-obsolete-function-alias 'url-strip-leading-spaces
   #'string-trim-left "29.1")
 
-(define-obsolete-function-alias 'url-pretty-length
-  #'file-size-human-readable "24.4")
-
 ;;;###autoload
 (defun url-display-message (fmt &rest args)
   "Like `message', but do nothing if `url-show-status' is nil."
