@@ -340,8 +340,9 @@ fn emit_orphan_affiliated(
         let elem = if let Some((key, value)) = parse_keyword_line(&bytes[cur..lend], base + cur) {
             plain_elem(ElementKind::Keyword { key, value }, base + cur, base + elem_end, post_blank)
         } else {
-            if end >= bytes.len() {
-                // Lisp makes a keyword of `#+caption[a b]: c` where its container ends.
+            if end >= bytes.len() || lnext < end {
+                // Lisp makes a keyword of `#+caption[a b]: c` where its container
+                // ends, and may read more of these lines into the paragraph.
                 cache.hand_over();
             }
             let mut p = plain_elem(ElementKind::Paragraph, base + cur, base + elem_end, post_blank);
@@ -450,13 +451,14 @@ fn parse_planning(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
     let line = &bytes[pos..line_end];
+    let folded = line.to_ascii_uppercase();
     let mut data = PlanningData::default();
     for (kw, slot) in [
         (&b"SCHEDULED:"[..], &mut data.scheduled),
         (&b"DEADLINE:"[..], &mut data.deadline),
         (&b"CLOSED:"[..], &mut data.closed),
     ] {
-        if let Some(rel) = find_subslice(line, kw) {
+        if let Some(rel) = find_subslice(&folded, kw) {
             let kw_range = (base + pos + rel)..(base + pos + rel + kw.len());
             let after = rel + kw.len() + skip_indent(&line[rel + kw.len()..]);
             if let Some(ts_end) = scan_planning_timestamp(line, after) {

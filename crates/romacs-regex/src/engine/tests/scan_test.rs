@@ -80,7 +80,7 @@ fn a_scan_agrees_with_every_start() {
     for (multibyte, texts) in [(true, MULTIBYTE), (false, UNIBYTE)] {
         for source in PATTERNS {
             for fold in [false, true] {
-                let mut pattern = regex_compile(source, false, fold).expect("compiles");
+                let mut pattern = regex_compile(source, fold).expect("compiles");
                 pattern.set_target_multibyte(multibyte);
                 for &text in texts {
                     for start in 0..=text.len() {
@@ -100,7 +100,7 @@ fn a_scan_agrees_with_every_start() {
 /// next one.
 #[test]
 fn a_search_from_inside_a_character_starts_at_the_next_one() {
-    let pattern = regex_compile(".", false, false).expect("compiles");
+    let pattern = regex_compile(".", false).expect("compiles");
     let (at, regs) = re_search(&pattern, "éa".as_bytes(), 1, 2, &Standard, 0).expect("`.` matches the `a`");
     assert_eq!((at, regs.start[0], regs.end[0]), (2, 2, 3));
 }
@@ -108,6 +108,9 @@ fn a_search_from_inside_a_character_starts_at_the_next_one() {
 /// The same past the span from which a search looks for literals.
 #[test]
 fn a_long_scan_agrees_with_every_start() {
+    // Words written with either small letter of a capital.
+    let greek = format!("ΟΔΟΣ ϐάρος {}Οδοσ µέτρο οδος ΒΆΡΟΣ ", "λόγος ".repeat(60));
+    compare_long(greek.as_bytes(), &["οδος", "οδοσ", "ΟΔΟΣ", "βάρο[ς]", "ϐάρ\\(ο\\)", "\\(?:μέ\\|ϐά\\)", "[ϐ-ϕ]άρ", "[Α-Ω]δο", "ς ο", "\\_<οδο"]);
     let mut text = "(defmacro one) é(defun two) LET* ".as_bytes().to_vec();
     text.extend(std::iter::repeat_n(b'x', 300));
     text.extend_from_slice("ä(defmacro three)(def let*".as_bytes());
@@ -115,13 +118,17 @@ fn a_long_scan_agrees_with_every_start() {
         "defmacro", "(def\\(un\\|macro\\)", "[(x]def", "o\\'", "é(def", "mac\\(ro\\)", "ä(defmacro three)", "\\(let\\|def\\)",
         "\\_<let", "d+ef", "\\(?:de\\)\\{1,2\\}f", "^(\\|def",
     ];
+    compare_long(&text, &sources);
+}
+
+fn compare_long(text: &[u8], sources: &[&str]) {
     for source in sources {
         for fold in [false, true] {
-            let pattern = regex_compile(source, false, fold).expect("compiles");
+            let pattern = regex_compile(source, fold).expect("compiles");
             for start in [text.len(), text.len() - 3, 340, 40, 20, 5, 0] {
                 for limit in [0, 3, 16, 300, text.len()] {
                     let range = limit.cast_signed() - start.cast_signed();
-                    let search = || re_search(&pattern, &text, start, range, &Standard, start);
+                    let search = || re_search(&pattern, text, start, range, &Standard, start);
                     assert_eq!(search(), every_start(search), "{source:?} fold={fold} {start} -> {limit}");
                 }
             }
@@ -132,7 +139,7 @@ fn a_long_scan_agrees_with_every_start() {
 /// A stretch ends inside a literal, and a shorter one follows its start.
 #[test]
 fn a_stretch_cuts_no_literal() {
-    let pattern = regex_compile(r"xbcdefgh\|cde", false, false).expect("compiles");
+    let pattern = regex_compile(r"xbcdefgh\|cde", false).expect("compiles");
     for at in [STARTS - 3, STARTS, STARTS + 1, STARTS + 2] {
         let text = format!("{}xbcdefgh{}", "z".repeat(at), "z".repeat(100));
         for more in [false, true] {
@@ -147,7 +154,7 @@ fn a_stretch_cuts_no_literal() {
 fn a_scan_tries_only_its_candidates() {
     let text = format!("{}(throw x)", "(cat (thr ".repeat(40));
     let tries = |source: &str, fold: bool| {
-        let pattern = regex_compile(source, false, fold).expect("compiles");
+        let pattern = regex_compile(source, fold).expect("compiles");
         attempts(|| re_search(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0).map(|(at, _)| at))
     };
     // One literal of several; then the first byte alone, folded or not.

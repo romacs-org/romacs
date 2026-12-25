@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (n, line) in patterns.lines().enumerate().skip(first).step_by(step) {
         let hex = line.split('\t').next().unwrap_or_default();
         let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16)).collect::<Result<Vec<_>, _>>()?;
-        let pattern = match regex_compile_lisp(&EmacsStr::multibyte(&bytes), false, fold) {
+        let pattern = match regex_compile_lisp(&EmacsStr::multibyte(&bytes), fold) {
             Ok(pattern) => pattern,
             Err(error) => { eprintln!("{n} {error}"); continue }
         };

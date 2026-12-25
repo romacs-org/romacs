@@ -45,7 +45,7 @@ Queued work, unresolved writes and unknown ends all keep the mark."
                    (romacs-agent-queue session) (romacs-agent--pending-renewal-input session)
                    (gethash session romacs-agent--unconfirmed)
                    (gethash session romacs-agent-tools--held)
-                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))
+                   (romacs-agent-tools--any-wanted-p session)
                    (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 

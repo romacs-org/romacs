@@ -331,7 +331,7 @@ impl Vm {
     /// one returned to a read by `host_input`. No event outlives the call.
     fn dispatch_display_event(&mut self, event: Value) -> crate::Result<()> {
         // REENTRY(call_prepared_source_raw, clean): the event is only the call's argument and no heap value is used after it
-        self.call_prepared_source_raw("(lambda (event) (romacs--run-special-event event))", &[event])?;
+        self.call_prepared_source_raw("(lambda (event) (romacs--host-turn 'romacs--run-special-event event))", &[event])?;
         Ok(())
     }
 

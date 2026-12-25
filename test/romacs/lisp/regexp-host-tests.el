@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'isearch)
 (require 'ert)
 
 (defconst regexp-host-tests--patterns
@@ -56,7 +57,7 @@
   "Search for RE from several places: value and match data of each."
   (cl-loop for (search from bound) in '((re-search-forward 4000) (re-search-backward 4000)
                                         (re-search-forward 4000 5003) (re-search-backward 5700 4990)
-                                        (posix-search-forward 5001))
+                                        (re-search-forward 5001))
            do (goto-char from) (set-match-data nil)
            collect (cons (funcall search re bound t) (seq-filter #'integerp (match-data t)))))
 
@@ -67,6 +68,47 @@
       (regexp-host-tests--fill unibyte)
       (should (equal (mapcan #'regexp-host-tests--searches regexp-host-tests--patterns)
                      regexp-host-tests--answers)))))
+
+(ert-deftest regexp-host-folds-as-the-case-table ()
+  "A search that ignores case takes a letter for what the case table says.
+Greek has a second small sigma for the end of a word, so \"οδος\" is \"ΟΔΟΣ\" by
+that table only, not by lower case."
+  (let ((case-fold-search t) (canon (char-table-extra-slot (standard-case-table) 1)) wrong)
+    ;; The table is a Unicode version ahead of the engine from #xa7dd on.
+    (cl-loop for code from 0 below #xa7dd
+             for same = (aref canon code)
+             do (dolist (other (list same (downcase code) (upcase code)))
+                  (unless (or (eq other code) (null other) (>= other #xa7dd)
+                              (eq (eq same (aref canon other))
+                                  (eq (string-match (regexp-quote (string other)) (string code)) 0)))
+                    (push (string code other) wrong))))
+    (should-not wrong)))
+
+(ert-deftest regexp-host-finds-a-word-with-either-sigma ()
+  "Each way to search and to replace takes both sigmas and their capital for one."
+  (let ((case-fold-search t) (case-replace t) (search-upper-case nil) (inhibit-message t))
+    (dolist (words '(("οδος" "ΟΔΟΣ") ("ΟΔΟΣ" "οδος") ("οδοσ" "Οδος") ("οδος" "οδοσ")))
+      (pcase-let ((`(,word ,text) words))
+        (dolist (re (list word "οδο[ς]" "οδο[σ]" "οδο[Σ]" "οδο[ρ-τ]" "\\_<οδ[α-ω]+\\_>" "\\(οδος\\|x\\)"))
+          (should (equal (string-match re (concat "η " text)) 2)))
+        (with-temp-buffer
+          (set-window-buffer nil (current-buffer))
+          (insert "η " text " αυτή")
+          (dolist (search `((search-forward ,word) (re-search-forward ,word) (word-search-forward ,word)
+                            (search-backward ,word) (re-search-backward ,word)))
+            (goto-char (if (memq (car search) '(search-backward re-search-backward)) (point-max) (point-min)))
+            (should (funcall (car search) (cadr search) nil t))
+            (should (equal (match-string 0) text)))
+          (goto-char (point-min))
+          (isearch-forward nil 1)
+          (unwind-protect
+              (progn (isearch-process-search-string word word)
+                     (should isearch-success)
+                     (should (= (point) 7)))
+            (isearch-done t)))))
+    ;; The replacement takes the case of what was found.
+    (should (equal (mapcar (lambda (text) (replace-regexp-in-string "οδος" "δρόμος" text)) '("ΟΔΟΣ" "Οδοσ" "οδος"))
+                   '("ΔΡΌΜΟΣ" "Δρόμος" "δρόμος")))))
 
 (provide 'regexp-host-tests)
 ;;; regexp-host-tests.el ends here

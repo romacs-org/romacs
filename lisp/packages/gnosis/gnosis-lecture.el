@@ -9,21 +9,27 @@
 ;; Attach a local raster or natively rendered physical document page to a
 ;; native draft's Parathema.  Only the extracted raster is managed; citations
 ;; retain the external original, which is never bundled or fetched.  A
-;; document in `gnosis-library' is cited by its source ID
-;; (`gnosis-library-citation'); any other keeps a `gnosis-lecture:' path link.
+;; Library item is cited by ID and page.  Other files retain their local
+;; `gnosis-lecture:' path link.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'isolate)
 (require 'documents)
 (require 'gnosis-image)
-(require 'gnosis-library-cite)
+(require 'gnosis-links)
+(require 'gnosis-org)
 (require 'ol)
 (require 'org-element)
 (require 'url-util)
 
 (declare-function gnosis--draft-check-owner "gnosis" ())
 (declare-function gnosis-export-parse-themata "gnosis-export-import" (&optional separator))
+(declare-function library-item "library-store" (id-or-path))
+(declare-function library-id "library-store" (path))
+(declare-function library-open "library" (id-or-path &optional fields then))
+(declare-function library-open-cancel "library" (&optional then))
 (declare-function pdf-view-goto-page "ext:pdf-view" (page &optional window))
 (declare-function romacs-document-query "prims/document.rs" (path password query))
 
@@ -73,13 +79,30 @@ whole; an image's the SHA256 of all its bytes, refused unread past
    (format "%s%s" (file-name-nondirectory file)
            (if page (format ", physical page %d" page) ""))))
 
-(defun gnosis-lecture--source-citation (file page)
-  "Return a citation of FILE at optional physical PAGE.
-Cite a `gnosis-library' source by its ID, so relocating its document
-keeps the citation; cite any other FILE by path."
-  (if-let* ((id (gnosis-library-cite-source-for-file file)))
-      (gnosis-library-citation id page)
+(defun gnosis-lecture--source-citation (file page &optional preview)
+  "Cite FILE by Library ID at physical PAGE, falling back to a path link.
+For PREVIEW use the catalog ID without asking the Library to keep FILE."
+  (require 'library)
+  (if-let* ((item (library-item (expand-file-name file))))
+      (org-link-make-string
+       (concat "library:" (if preview (plist-get item :id) (library-id (plist-get item :path)))
+               (and page (format "::page=%d" page)))
+       (concat (plist-get item :title) (and page (format ", p. %d" page))))
     (gnosis-lecture--citation file page)))
+
+(defun gnosis-lecture-keep-cited-file (file themata)
+  "Mark FILE kept once if a Parathema in THEMATA cites its Library item."
+  (require 'library)
+  (when-let* ((item (library-item (expand-file-name file)))
+              (id (plist-get item :id)))
+    (catch 'cited
+      (dolist (thema themata)
+        (let ((text (nth 5 thema)) (start 0))
+          (while (and text (string-match gnosis-links--id-link-regexp text start))
+            (setq start (match-end 0))
+            (when (equal id (gnosis-links--matched-item text))
+              (library-id (plist-get item :path))
+              (throw 'cited nil))))))))
 
 (defun gnosis-lecture--docview-target (path)
   "Decode a docview or pdfview link PATH as (FILE PAGE)."
@@ -181,10 +204,40 @@ documents.  Call optional VALIDATE through navigation before changing the page."
 
 (org-link-set-parameters "gnosis-lecture" :follow #'gnosis-lecture-open)
 
+(defun gnosis-lecture-open-item (id fields validate)
+  "Visit Library ID at FIELDS for a review guarded by VALIDATE.
+Yield until the source can own the return key.  Cancel on quit or stale review."
+  (require 'library)
+  (let* ((origin (current-buffer))
+         (hooks '(kill-buffer-hook change-major-mode-hook))
+         result
+         (then (lambda (buffer error) (setq result (cons buffer error))))
+         (cancel (lambda () (unless result (library-open-cancel then)))))
+    (unwind-protect
+        (progn
+          (dolist (hook hooks) (add-hook hook cancel nil t))
+          (library-open id fields then)
+          (while (not result)
+            (accept-process-output nil 0.05)
+            (when validate (funcall validate))
+            (isolate-poll))
+          (when (cdr result) (user-error "%s" (cdr result)))
+          (unless (buffer-live-p (car result)) (user-error "Source buffer closed"))
+          (when validate (funcall validate))
+          (unless (eq (current-buffer) (car result))
+            (pop-to-buffer (car result))))
+      (funcall cancel)
+      (when (buffer-live-p origin)
+        (with-current-buffer origin
+          (dolist (hook hooks) (remove-hook hook cancel t)))))))
+
 (defun gnosis-lecture--source-candidate (type path)
   "Return a source completion candidate for Org link TYPE and PATH, or nil."
-  (if (equal type "gnosis-cite")
-      (gnosis-library-cite-candidate path)
+  (if-let* ((target (gnosis-org-library-link type path)))
+      (pcase-let* ((`(,id . ,fields) target)
+                   (title (or (plist-get (library-item id) :title) id)))
+        (list (concat "Source: " title (and fields (concat " · " fields)))
+              'library id fields))
     (gnosis-lecture--path-candidate type path)))
 
 (defun gnosis-lecture--path-candidate (type path)
@@ -206,7 +259,7 @@ documents.  Call optional VALIDATE through navigation before changing the page."
 
 (defun gnosis-lecture-sources (text)
   "Return source completion candidates from authored TEXT.
-Recognize `gnosis-cite:', `gnosis-lecture:', `docview:', and `pdfview:'
+Recognize `library:', `gnosis-lecture:', `docview:', and `pdfview:'
 Org links."
   (with-temp-buffer
     (insert (or text ""))
@@ -395,8 +448,8 @@ content export, never the original document."
           job)
       (gnosis-lecture--cleanup job))))
 
-(defun gnosis-lecture--pick-document ()
-  "Return (FILE . PAGE) for a visible or open `documents-mode' buffer."
+(defun gnosis-lecture--pick-document (&optional prompt)
+  "Return (FILE . PAGE) for an open document, asking with PROMPT if needed."
   (let ((pool (or (gnosis-lecture--visible-document-buffers)
                   (gnosis-lecture--document-buffers))))
     (unless pool (user-error "No open document buffer"))
@@ -407,8 +460,15 @@ content export, never the original document."
                                collect (cons (format "[%d] %s (page %d)"
                                                      index (buffer-name buf) (cdr place))
                                              place)))
-             (picked (completing-read "Attach page from document: " choices nil t)))
+             (picked (completing-read (or prompt "Attach page from document: ") choices nil t)))
         (or (cdr (assoc picked choices)) (user-error "No document selected"))))))
+
+;;;###autoload
+(defun gnosis-lecture-insert-citation ()
+  "Cite the page being read in a visible or open document."
+  (interactive nil org-mode)
+  (pcase-let ((`(,file . ,page) (gnosis-lecture--pick-document "Cite page from document: ")))
+    (insert (gnosis-lecture--source-citation file page))))
 
 ;;;###autoload
 (defun gnosis-lecture-attach-from-document ()

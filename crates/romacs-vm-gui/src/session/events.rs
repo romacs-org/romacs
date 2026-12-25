@@ -56,6 +56,7 @@ impl CommandLoop<'_> {
         let host = self.session.host;
         let sender = self.session.sender;
         terminate(vm, host, self.view.lend())?;
+        if let Some(end) = self.debug_event(vm)? { return Ok(Some(end)); }
         // Background callbacks are Lisp the loop runs, and may prompt.
         let lent = self.view.lend();
         let (native, closed) = lent.run(host, |_| service_native(vm));

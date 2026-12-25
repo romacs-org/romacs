@@ -7,9 +7,9 @@ use romacs_regex::{Search, Window, regex_compile};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-const CASES: [Case; 17] = [
+const CASES: [Case; 16] = [
     Case::Square(4000), Case::Square(60_000), Case::Empty, Case::Rollback, Case::Captures, Case::Stars, Case::Slots,
-    Case::Burst(true), Case::Burst(false), Case::Groups, Case::Anchored, Case::Sparse, Case::Longest,
+    Case::Burst(true), Case::Burst(false), Case::Groups, Case::Anchored, Case::Sparse,
     Case::Branches(true), Case::Branches(false), Case::Refbib(true), Case::Refbib(false),
 ];
 
@@ -62,7 +62,7 @@ unsafe impl GlobalAlloc for Counting {
 
 fn peak(case: Case) -> usize {
     let (source, text) = case.input();
-    let pattern = regex_compile(&source, case == Case::Longest, false).expect("compiles");
+    let pattern = regex_compile(&source, false).expect("compiles");
     let (start, last) = case.bounds(text.len());
     let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     let baseline = LIVE.load(Relaxed);

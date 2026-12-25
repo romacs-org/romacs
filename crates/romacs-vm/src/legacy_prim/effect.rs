@@ -35,8 +35,7 @@ impl Primitive {
             | Op::WindowParameter | Op::WindowParameters | Op::WindowMargins | Op::WindowPixelWidth
             | Op::WindowPixelHeight | Op::WindowTotalWidth | Op::WindowTotalHeight | Op::WindowNewPixel => Effect::Reads,
             Op::SearchForward | Op::SearchBackward | Op::LookingAt | Op::StringMatch | Op::ReSearchForward
-            | Op::ReSearchBackward | Op::PosixLookingAt | Op::PosixStringMatch | Op::PosixSearchForward
-            | Op::PosixSearchBackward
+            | Op::ReSearchBackward
             | Op::EncodeBufferUtf8 | Op::DecodeBufferUtf8 | Op::InsertFileBytes | Op::ProcessLines
             | Op::SwitchToBuffer | Op::YankFontLockFace | Op::YankCategory
             | Op::SetMarker | Op::CopyMarker | Op::SetMarkerInsertionType | Op::MakeOverlay | Op::MoveOverlay
