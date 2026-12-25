@@ -73,12 +73,6 @@ them the lanes are cut, so a merge of many leaves its subject room."
 (defface vc-log-graph-commit '((t :inherit bold))
   "A commit's mark in a log's graph.")
 
-(defface vc-log-graph-author '((t :inherit font-lock-variable-name-face))
-  "A commit's author in a log.")
-
-(defface vc-log-graph-age '((t :inherit shadow))
-  "How old a commit is, in a log.")
-
 (defface vc-log-graph-marked '((t :inherit secondary-selection :extend t))
   "The marked commit's line in a log.")
 
@@ -175,7 +169,7 @@ ref's name, for filters, tags shown or not."
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
                 (vc-log-graph--text graph (vc-ref-tag-order (plist-get record :refs)) (plist-get record :subject) width)
-                (plist-get record :author) (vc-change-age (plist-get record :time) now) index record width
+                (plist-get record :author) (vc-change-age-cell (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))
 
@@ -183,8 +177,8 @@ ref's name, for filters, tags shown or not."
   "The log's columns, its ids ID-WIDTH wide."
   `(("Commit" 1 ,id-width :face vc-log-graph-id)
     ("Subject" 2 fill)
-    ("Author" 3 ,vc-log-graph-author-width :face vc-log-graph-author)
-    ("Age" 4 4 :align right :face vc-log-graph-age)))
+    ("Author" 3 ,vc-log-graph-author-width :face vc-change-author)
+    ("Age" 4 ,vc-change-age-width)))
 
 ;;; The feed: a stream's lines, made rows as they are asked for
 

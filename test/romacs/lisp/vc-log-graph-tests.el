@@ -67,7 +67,7 @@
     (should (equal (aref row 0) "a24c3c85b284081b788d0bb84e8154645f55d2fb"))
     (should (equal (aref row 1) "a24c3c85b"))
     (should (equal (aref row 3) "Ann Author"))
-    (should (equal (aref row 4) "2h"))
+    (should (equal (string-trim (aref row 4)) "2h"))
     (should (equal (aref row 5) 3))
     (should (string-prefix-p "│ ● " text))
     (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-2))

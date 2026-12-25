@@ -43,12 +43,6 @@
 (defface vc-status-behind '((t :inherit romacs-ui-warning))
   "Commits behind upstream or trunk.")
 
-(defface vc-status-author '((t :inherit romacs-ui-muted))
-  "A commit author in a status commit row.")
-
-(defface vc-status-age '((t :inherit romacs-ui-muted))
-  "A commit or stash age in a status row.")
-
 (defface vc-status-stash '((t :inherit font-lock-type-face))
   "A stash reference name such as stash@{0}.")
 
@@ -64,7 +58,7 @@
 (defface vc-status-worktree-untracked '((t :inherit vc-locally-added-state))
   "The mark of a worktree whose only uncommitted files are untracked.")
 
-(defface vc-status-worktree-settled '((t :inherit shadow))
+(defface vc-status-worktree-settled '((t :inherit romacs-ui-muted))
   "A settled worktree row.")
 
 ;;;; Helpers
@@ -103,15 +97,10 @@ without a remote's HEAD and the names in EXCLUDE."
            collect (concat (vc-ref-tag kind name) " ")))
 
 (defun vc-status-render--age (time now)
-  "The cell that ends a row: how long before NOW its TIME was, or \"\".
-It ends at the window's edge, not after a count of columns: a subject in
-another script may be drawn wider than its columns."
-  (let ((age (vc-change-age time now)))
-    (if (string-empty-p age) ""
-      (let ((cell (concat "  " (vc-status-render--pad age 4 'right))))
-        (put-text-property 0 (- (length cell) (length age))
-                           'display `(space :align-to (- right ,(string-width age))) cell)
-        (propertize cell 'face 'vc-status-age)))))
+  "The cell that ends a row, `vc-change-age-cell' of TIME and NOW, and a space
+before it, or \"\"."
+  (let ((age (vc-change-age-cell time now)))
+    (if (string-empty-p age) "" (concat " " age))))
 
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
@@ -306,7 +295,7 @@ scanning DATA's files."
   (let* ((tag (plist-get data :tag))
          (distance (or (plist-get tag :distance) 0)))
     (concat (vc-ref-tag 'tag (plist-get tag :name))
-            (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-status-age) ""))))
+            (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-change-time) ""))))
 
 (defun vc-status-render--tag-row (data)
   "Render the Tag row of DATA when a reachable tag exists."
@@ -417,7 +406,7 @@ it, ruled to the edge: a function of whether the section is open, for
             "  "
             (vc-status-render--pad (concat tags-text (vc-status-render--truncate subject subj-w)) body-w)
             (when show-author
-              (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-status-author)))
+              (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-change-author)))
             age)))
 
 (defun vc-status-render-stash (stash now width)
@@ -441,7 +430,7 @@ it, ruled to the edge: a function of whether the section is open, for
                                (propertize "*" 'face 'vc-status-worktree-dirty))
                            'help-echo "Modified tracked files"))
     ('untracked (propertize "+" 'face 'vc-status-worktree-untracked 'help-echo "Untracked files"))
-    ('unknown (propertize "?" 'face 'vc-status-age 'help-echo "Worktree state unknown"))
+    ('unknown (propertize "?" 'face 'vc-change-time 'help-echo "Worktree state unknown"))
     (_ " ")))
 
 (defun vc-status-render--wt-where (row &optional width)
@@ -457,13 +446,13 @@ in at most WIDTH columns."
         (behind (plist-get row :behind)))
     (cond ((not (numberp ahead)) "")
           ((and (zerop ahead) (zerop (or behind 0)))
-           (propertize "≡" 'face 'vc-status-age))
+           (propertize "≡" 'face 'vc-change-time))
           (t (vc-status-render--ab ahead behind)))))
 
 (defun vc-status-render--wt-progress (row)
   "Return the review progress badge of worktree ROW, or nil."
   (when-let* ((prog (plist-get row :progress)))
-    (let ((face (if (= (car prog) (cdr prog)) 'vc-status-ahead 'vc-status-age)))
+    (let ((face (if (= (car prog) (cdr prog)) 'vc-status-ahead 'vc-change-time)))
       (concat (vc-status-render--icon-space 'check face)
               (propertize (format "%d/%d" (car prog) (cdr prog)) 'face face)))))
 
