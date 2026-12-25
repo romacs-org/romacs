@@ -15,7 +15,8 @@ use arc_swap::ArcSwap;
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
 use romacs_browser::adblock::cosmetic::{self, ISOLATED_WORLD};
-use romacs_browser::adblock::{BlockerState, ConfigureParams, host_of_url, normalize_host, site_disabled};
+use romacs_browser::adblock::{BlockerConfig, BlockerState, host_of_url, normalize_host, site_disabled};
+use romacs_browser::loads::Loads;
 use romacs_browser_proto::Push;
 use serde_json::{Value, json};
 
@@ -277,22 +278,15 @@ pub fn send_internal(host: &BrowserHost, method: &str, params: &Value, call: Int
     true
 }
 
-fn adjust_bootstrap_pending(page: u64, delta: i32) {
-    state::with(|helper| {
-        if let Some(entry) = helper.pages.get_mut(&page) {
-            if delta > 0 {
-                entry.bootstrap_pending = entry.bootstrap_pending.saturating_add(delta.unsigned_abs());
-            } else {
-                entry.bootstrap_pending = entry.bootstrap_pending.saturating_sub(delta.unsigned_abs());
-            }
-        }
-    });
+/// Have STEP work on PAGE's loads.
+fn loads<R>(page: u64, step: impl FnOnce(&mut Loads) -> R) -> Option<R> {
+    state::with(|helper| helper.pages.get_mut(&page).map(|entry| step(&mut entry.loads))).flatten()
 }
 
 /// Register a document-start script during two-step `"about:blank"` bootstrap
 /// and track its ack so the target URL loads only after registration completes.
 pub fn send_bootstrap_script(page: u64, host: &BrowserHost, source: &str) {
-    adjust_bootstrap_pending(page, 1);
+    loads(page, Loads::script_sent);
     let sent = send_internal(
         host,
         "Page.addScriptToEvaluateOnNewDocument",
@@ -300,7 +294,7 @@ pub fn send_bootstrap_script(page: u64, host: &BrowserHost, source: &str) {
         InternalCall::Bootstrap(page),
     );
     if !sent {
-        adjust_bootstrap_pending(page, -1);
+        loads(page, Loads::script_done);
     }
 }
 
@@ -322,7 +316,7 @@ pub fn enable_page(page: u64) {
 
 /// Update `Page.addScriptToEvaluateOnNewDocument` registrations for `page`
 /// whenever its host or the blocker's generation changed. When `inject_live`
-/// is true and `page` is not bootstrapping, also injects cosmetic CSS into
+/// is true and `page` is at a document of its own, also injects cosmetic CSS into
 /// the currently loaded document in [`ISOLATED_WORLD`].
 pub fn prepare_cosmetics(page: u64, host: &str, page_url: &str, inject_live: bool) {
     let normalized = normalize_host(host);
@@ -341,7 +335,7 @@ pub fn prepare_cosmetics(page: u64, host: &str, page_url: &str, inject_live: boo
         );
     }
     if let Some(css_js) = plan.scripts.css_js {
-        let live_css = (inject_live && !plan.bootstrap && !plan.bootstrap_blank).then(|| css_js.clone());
+        let live_css = (inject_live && !plan.at_blank).then(|| css_js.clone());
         send_adblock_script(
             &host_handle,
             page,
@@ -353,7 +347,7 @@ pub fn prepare_cosmetics(page: u64, host: &str, page_url: &str, inject_live: boo
         if let Some(js) = live_css {
             inject_live_css(page, &host_handle, plan.seq, js);
         }
-    } else if inject_live && !plan.bootstrap && !plan.bootstrap_blank
+    } else if inject_live && !plan.at_blank
         && let Some(clear_js) = cosmetic::build_clear_css_js(&normalized)
     {
         inject_live_css(page, &host_handle, plan.seq, clear_js);
@@ -379,7 +373,7 @@ fn send_adblock_script(
     params: &Value,
 ) {
     if bootstrap {
-        adjust_bootstrap_pending(page, 1);
+        loads(page, Loads::script_sent);
     }
     let sent = send_internal(
         host,
@@ -388,7 +382,7 @@ fn send_adblock_script(
         InternalCall::AdblockScript { page, kind, seq, bootstrap },
     );
     if bootstrap && !sent {
-        adjust_bootstrap_pending(page, -1);
+        loads(page, Loads::script_done);
     }
 }
 
@@ -405,7 +399,7 @@ struct CosmeticPlan {
     browser: Browser,
     need_enable: bool,
     bootstrap: bool,
-    bootstrap_blank: bool,
+    at_blank: bool,
     old_ids: Vec<String>,
     seq: u64,
     scripts: cosmetic::PageScripts,
@@ -438,24 +432,17 @@ fn plan_cosmetics(
     entry.cosmetics.prepared_generation = blocker_state.generation;
     entry.cosmetics.seq = entry.cosmetics.seq.saturating_add(1);
     let seq = entry.cosmetics.seq;
-    let bootstrap = entry.bootstrap_url.is_some();
-    let bootstrap_blank = entry.bootstrap_blank;
+    let (bootstrap, at_blank) = (entry.loads.waits(), entry.loads.at_blank());
     let scripts = if host.is_empty() || blocker_state.is_site_disabled(host) {
         cosmetic::PageScripts::default()
     } else {
         cosmetic::build_scripts(&blocker_state.engine, page_url, host)
     };
-    Some(CosmeticPlan { browser, need_enable, bootstrap, bootstrap_blank, old_ids, seq, scripts })
+    Some(CosmeticPlan { browser, need_enable, bootstrap, at_blank, old_ids, seq, scripts })
 }
 
 fn bootstrap_acked(page: u64) {
-    let ready = state::with(|helper| {
-        let entry = helper.pages.get_mut(&page)?;
-        entry.bootstrap_pending = entry.bootstrap_pending.saturating_sub(1);
-        Some(entry.bootstrap_pending == 0 && entry.bootstrap_url.is_some())
-    })
-    .flatten();
-    if ready == Some(true) {
+    if loads(page, Loads::script_done) == Some(true) {
         crate::requests::launch_bootstrap(page);
     }
 }
@@ -586,22 +573,20 @@ pub fn handle_rpc(page: u64, request: u64, method: &str, params: &str) {
 }
 
 fn rpc_configure(page: u64, request: u64, params: &str) {
-    let parsed: ConfigureParams = if params.trim().is_empty() {
-        ConfigureParams::default()
-    } else {
-        match serde_json::from_str(params) {
-            Ok(val) => val,
-            Err(err) => {
-                reply_err(request, format!("Romacs.adblock.configure: {err}"));
-                return;
-            }
+    let config: BlockerConfig = match serde_json::from_str(params) {
+        Ok(config) => config,
+        Err(err) => {
+            // A session opening a page does not wait for the reply: the
+            // status says it too.
+            let refused = format!("Romacs.adblock.configure: {err}");
+            state::with(|helper| helper.config_error = Some(refused.clone()));
+            reply_err(request, refused);
+            return;
         }
     };
+    state::with(|helper| helper.config_error = None);
     let Some(blocker) = state::with(|helper| Arc::clone(&helper.blocker)) else { return };
-    if let Err(err) = blocker.configure(&parsed) {
-        reply_err(request, format!("Romacs.adblock.configure: {err}"));
-        return;
-    }
+    blocker.configure(&config);
     reprepare_all_pages();
     let body = state::with(|helper| status_json(helper, page)).unwrap_or_else(|| "{}".into());
     reply_ok(request, body);
@@ -665,7 +650,7 @@ fn status_json(helper: &state::Helper, page: u64) -> String {
         "resources": st.meta.resources,
         "lastUpdated": st.meta.last_updated,
         "lists": st.meta.lists,
-        "error": st.meta.error,
+        "error": helper.config_error.as_ref().or(st.meta.error.as_ref()),
         "disabledSites": disabled_sites,
     })
     .to_string()

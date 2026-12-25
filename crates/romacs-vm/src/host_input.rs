@@ -133,9 +133,7 @@ pub trait HostInput {
     /// Whether the display shows frame-by-frame animation
     /// (`romacs--display-animates`): None until it knows its adapter.  A
     /// host with no window, every test's, shows none.
-    fn display_animates(&mut self) -> Option<bool> {
-        Some(false)
-    }
+    fn display_animates(&mut self) -> Option<bool> { Some(false) }
 
     /// Ask about or change the host frame's native window
     /// (`romacs--native-window`): whether one shows after the request is
@@ -153,9 +151,10 @@ pub trait HostInput {
 
     /// Where the pointer is over the host frame, in pixels: GNU's
     /// `mouse_position_hook`.  None with no pointer there, or no display.
-    fn pointer(&mut self) -> Option<(i32, i32)> {
-        None
-    }
+    fn pointer(&mut self) -> Option<(i32, i32)> { None }
+
+    /// The frame under the pointer, a child or a top-level one, and where in it, in pixels.
+    fn pointer_over(&mut self) -> Option<(u64, (i32, i32))> { None }
 
     /// Whether the host shows top-level frames beyond the first, each in
     /// a window of its own that it shows, hides and iconifies as the frame

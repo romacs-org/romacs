@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import errno
 import hashlib
+import io
 import json
 import os
 import runpy
@@ -228,19 +229,20 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
                 self.assertIn('passed=1', result.stdout)
                 self.assertIn(native, result.stderr)
 
-    def test_only_imported_results_do_not_cover_an_edited_suite(self):
+    def test_another_suites_test_does_not_cover_an_edited_suite(self):
         suite = 'test/romacs/lisp/romacs-buffer-switch-parity-tests.el'
         command = [sys.executable, '-IB', 'tools/test-ert', '--binary', str(self.binary),
                    '--store', self.store, '--selector', 'romacs-buffer-switch-dedicated-nil']
-        for mode, status in [('--file', 0), ('--related', 2)]:
+        for mode in ('--file', '--related'):
             with self.subTest(mode=mode):
                 result = subprocess.run([*command, mode, suite], cwd=ROOT, timeout=120,
                                         env=dict(os.environ, MODULE='', TEST_FILES=''),
                                         capture_output=True, text=True)
-                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-                self.assertIn('passed=1', result.stdout)
-                if status:
-                    self.assertIn(suite, result.stderr)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('selected=0', result.stdout)
+                self.assertIn('No tests selected', result.stderr)
+                if mode == '--related':
+                    self.assertIn(f'no related test bodies completed for {suite}', result.stderr)
 
     def test_focused_suite_follows_fixture_users(self):
         command = [sys.executable, '-IB', 'tools/test-ert', '--plan', '--related',
@@ -368,6 +370,53 @@ with open({str(record)!r}, 'a') as runs:
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertIn('selected=2 started=2 completed=2 passed=2', result.stdout)
 
+    def run_consumer(self, selector):
+        """The runner, a suite alone in a tree of its own, and its result under SELECTOR. It
+        requires another suite of that tree and loads a helper file outside it."""
+        home = self.home.resolve()
+        (home / 'tree').mkdir()
+        suite, helper, consumer = home / 'tree/suite-tests.el', home / 'helper.el', home / 'tree/consumer-tests.el'
+        suite.write_text("(ert-deftest suite-test () (should nil))\n(provide 'suite-tests)\n")
+        helper.write_text('(ert-deftest helper-test () (should t))\n')
+        consumer.write_text(f"""(require 'suite-tests)
+(load {json.dumps(str(helper))} nil t t)
+(ert-deftest own-test () (should t))
+""")
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        run = runner['run_files']
+        args = SimpleNamespace(store=Path(self.store), selector=selector, timeout=120, compiled=False,
+                               jobs=1, logs=None)
+        # As `main' does: the host starts on this checkout's Lisp.
+        pins = dict(ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT))
+        with patch.dict(run.__globals__, SUITES=(home / 'tree',)), patch.dict(os.environ, pins):
+            result, = run(args, [consumer], self.binary, [], lambda: False)
+        return runner, consumer, result
+
+    def test_a_file_alone_leaves_a_required_suite_of_the_tree_to_its_own_run(self):
+        # The mail suites require one another: one of 12 tests ran 202.
+        _, _, result = self.run_consumer('t')
+        self.assertEqual((result['status'], result['selected'], result['passed']), ('pass', 2, 2), result['output'])
+
+    def test_a_suite_of_the_tree_loaded_through_a_link_is_left_to_its_own_run(self):
+        link = self.home / 'linked-tests.el'
+        link.symlink_to(ROOT / 'test/romacs/lisp/romacs-buffer-switch-tests.el')
+        self.fixture.write_text(f"""(load {json.dumps(str(link))} nil t t)
+(ert-deftest local-test () (should t))
+""")
+        for selector, status, selected in (('romacs-buffer-switch-dedicated-nil', 2, 0), ('t', 0, 1)):
+            with self.subTest(selector=selector):
+                result = self.invoke('--selector', selector)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn(f'selected={selected} ', result.stdout)
+
+    def test_only_a_helpers_results_do_not_cover_an_edited_suite(self):
+        runner, consumer, result = self.run_consumer('helper-test')
+        self.assertEqual((result['status'], result['passed']), ('pass', 1), result['output'])
+        for coverage, status in (({}, 0), ({consumer: {consumer}}, 2)):
+            with self.subTest(status=status), patch('sys.stderr', new_callable=io.StringIO) as said:
+                self.assertEqual(runner['summarize']([result], coverage, time.monotonic()), status)
+                self.assertEqual(str(consumer) in said.getvalue(), bool(status))
+
     def test_an_imported_failure_counts_once_in_its_defining_file(self):
         dependency = self.home / 'dependency.el'
         dependency.write_text("(require 'ert)\n(ert-deftest imported-fail () (should nil))\n")
@@ -385,10 +434,11 @@ with open({str(record)!r}, 'a') as runs:
     def test_every_file_shares_one_selector_and_inventory(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         files = [self.home / f'{n}-tests.el' for n in range(600)]
-        self.assertIsNone(runner['write_inventory'](files[:1], self.home))
-        self.assertEqual(runner['suite_selector']('t', None), "'t")
+        alone = runner['write_inventory'](files[:1], self.home).read_text()
+        for suite in (files[0], ROOT / 'test/romacs/lisp/mail/romacs-mail-tests.el'):
+            self.assertIn(json.dumps(str(suite)), alone, 'one file alone leaves the tree\'s suites to theirs')
         inventory = runner['write_inventory'](files, self.home)
-        selector = runner['suite_selector']('t', inventory)
+        selector = runner['suite_selector']('t')
         self.assertNotIn(str(files[0]), selector)
         sizes = {len(runner['driver'](p, selector, inventory)) for p in files[:10]}
         self.assertEqual(len(sizes), 1)
@@ -556,23 +606,25 @@ signal.pause()
                 self.assertIn('incomplete=1', result.stdout)
 
     def test_interruption_during_suite_setup_leaves_no_result_or_log(self):
-        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        inventory = runner['write_inventory']([self.fixture], self.home)
         interrupted = (self.home / 'driver.el').exists
         with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
               patch.object(subprocess, 'Popen') as spawn):
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
-                               str(self.home), False, interrupted)
+            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                         str(self.home), False, interrupted)
         self.assertTrue(interrupted())
         spawn.assert_not_called()
         self.assertIsNone(result, 'queued suite reported after interruption')
         self.assertFalse((self.home / 'output').exists())
 
     def test_interrupted_silent_host_is_incomplete(self):
-        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        inventory = runner['write_inventory']([self.fixture], self.home)
         with patch.object(subprocess, 'Popen') as spawn:
             spawn.return_value.returncode = None
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
-                               str(self.home), False, lambda: spawn.called)
+            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                         str(self.home), False, lambda: spawn.called)
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
         self.assertEqual(result['output'], '')

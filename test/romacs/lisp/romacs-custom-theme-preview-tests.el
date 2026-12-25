@@ -9,6 +9,7 @@
 
 (require 'ert)
 (require 'romacs-theme)
+(require 'romacs-chrome)
 (require 'romacs-pane-header)
 
 (defun romacs-preview-test--state ()
@@ -301,6 +302,19 @@ enabled now back after it."
             (romacs-theme-preview--show nil)
             (should (eq romacs-preview-test-variable 'standard)))
         (remove-hook 'enable-theme-functions hook)))))
+
+(ert-deftest romacs-theme-preview-derives-the-faces-once-a-candidate ()
+  ;; Between two candidates the stock theme comes back unseen.
+  (let* ((derived 0) (count (lambda () (cl-incf derived))))
+    (romacs-theme-preview--session
+      (dolist (theme '(tokyonight-night catppuccin-latte)) (romacs-theme-preview--show theme))
+      (add-hook 'romacs-chrome-faces-functions count)
+      (unwind-protect
+          (dolist (theme '(tokyonight-night nil catppuccin-latte))
+            (setq derived 0)
+            (romacs-theme-preview--show theme)
+            (should (equal (list theme derived) (list theme 1))))
+        (remove-hook 'romacs-chrome-faces-functions count)))))
 
 (ert-deftest romacs-theme-preview-keeps-load-theme-s-prompt-as-a-command ()
   (should (equal (interactive-form 'load-theme) '(interactive (romacs-theme-preview-read))))

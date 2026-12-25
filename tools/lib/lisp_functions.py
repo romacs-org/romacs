@@ -53,18 +53,32 @@ def census(layout, sources):
 
 def source_census(sources):
     """Index the definitions in selected (path, text) pairs and report unreadable files."""
-    found, errors = {}, []
+    files, errors = {}, []
     for path, text in sorted(sources):
         try:
-            for f in functions(text):
-                key, k = f'{path} {f.name}', 1
-                while key in found:
-                    k += 1
-                    key = f'{path} {f.name}#{k}'
-                found[key] = (path, f)
+            files[path] = functions(text)
         except ReadError as exc:
             errors.append(f'{path}: {exc}')
-    return found, errors
+    return joined(files), errors
+
+
+def fresh_key(found, path, name):
+    """NAME's key in PATH that FOUND lacks: `PATH NAME', or `PATH NAME#2' for a second one."""
+    key, k = f'{path} {name}', 1
+    while key in found:
+        k += 1
+        key = f'{path} {name}#{k}'
+    return key
+
+
+def joined(files):
+    """{key: (path, Function)} of FILES, {path: its functions' fields}."""
+    found = {}
+    for path, rows in sorted(files.items()):
+        for row in rows:
+            f = Function(*row)
+            found[fresh_key(found, path, f.name)] = (path, f)
+    return found
 
 
 def long_functions(found, limit=LONG_FUNCTION_LINES):
@@ -95,6 +109,16 @@ def paired(base, tree, base_keys, tree_keys):
     return pairs + [pair for name, entries in sorted(rest.items()) for pair in zip(entries, had.get(name, []))]
 
 
+def changes(base, tree, base_keys=None, tree_keys=None):
+    """([(entry, base entry) that grew], [entry new since BASE, by place]) of TREE's
+    entries, [size, place, name]; the keys as `paired' takes them, default the entries' own."""
+    pairs = paired(base, tree, set(base) if base_keys is None else set(base_keys),
+                   set(tree) if tree_keys is None else set(tree_keys))
+    old = {id(entry) for entry, _ in pairs}
+    return ([pair for pair in pairs if pair[0][0] > pair[1][0]],
+            sorted((entry for entry in tree.values() if id(entry) not in old), key=lambda e: e[1]))
+
+
 def rises(base, tree, base_keys=None, tree_keys=None, limit=LONG_FUNCTION_LINES, kind=KIND,
           declare=None, each_new=False):
     """Why TREE adds to BASE's long functions, one line each, each headed
@@ -103,13 +127,10 @@ def rises(base, tree, base_keys=None, tree_keys=None, limit=LONG_FUNCTION_LINES,
     A rise in their number is one finding, or with EACH_NEW each long
     function the base had not is."""
     declare = declare or DECLARE
-    pairs = paired(base, tree, set(base) if base_keys is None else set(base_keys),
-                   set(tree) if tree_keys is None else set(tree_keys))
+    longer, new = changes(base, tree, base_keys, tree_keys)
     grown = [f'{kind}: {place}: {name} grew to {code} code lines from {was[0]}; '
              f'fix: move a job out of it into a function of its own, or {declare}'
-             for (code, place, name), was in pairs if code > was[0]]
-    old = {id(entry) for entry, _ in pairs}
-    new = sorted((entry for entry in tree.values() if id(entry) not in old), key=lambda e: e[1])
+             for (code, place, name), was in longer]
     if each_new:
         return grown + [f'{kind}: {place}: {name} is new at {code} code lines, over {limit}; '
                         f'fix: split it into functions of one job, or {declare}' for code, place, name in new]
@@ -126,10 +147,14 @@ def git(root, *args):
     return subprocess.run(['git', '-C', str(root), *args], check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
-def working_sources(root, layout):
-    """(path, text) of the own Lisp git has, or would have, in the working tree at ROOT."""
+def working_sources(root):
+    """(path, text) of the own Lisp git has, or would have, in the working tree at ROOT;
+    a tree without lisp/bundled.json has none."""
+    if not (Path(root) / LAYOUT).is_file():
+        return []
+    own_path = lisp_layout.own_lisp(lisp_layout.layout(root))
     names = git(root, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', 'lisp').split('\0')
-    files = [(name, Path(root) / name) for name in names if name and own(layout, name)]
+    files = [(name, Path(root) / name) for name in names if name and own_path(name)]
     return [(name, read_file(path)) for name, path in files if path.is_file()]
 
 
@@ -147,7 +172,7 @@ def commit_sources(root, commit):
     if shown.returncode:
         return None, []
     layout = json.loads(shown.stdout)
-    return layout, blobs(root, commit, 'lisp', lambda path: own(layout, path))
+    return layout, blobs(root, commit, 'lisp', lisp_layout.own_lisp(layout))
 
 
 def blobs(root, commit, scope, keep):
@@ -168,17 +193,8 @@ def blobs(root, commit, scope, keep):
 
 
 def tree_census(root):
-    """census of the working tree at ROOT; a tree without lisp/bundled.json has no own Lisp."""
-    path = Path(root) / LAYOUT
-    if not path.is_file():
-        return {}, []
-    layout = json.loads(path.read_text())
-    return census(layout, working_sources(root, layout))
-
-
-def commit_census(root, commit):
-    """census of COMMIT's tree."""
-    return census(*commit_sources(root, commit))
+    """source_census of the working tree at ROOT."""
+    return source_census(working_sources(root))
 
 
 def report(found, over):

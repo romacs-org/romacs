@@ -48,10 +48,6 @@ fn draw(page: &Page, pixmap: &Pixmap, ctm: &Matrix) -> Result<(), Error> {
 }
 
 /// Pixels per point.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "pixel sizes stay far below f32's exact 2^24"
-)]
 fn scale(pixels: u32, points: f32) -> f32 {
     pixels as f32 / points
 }

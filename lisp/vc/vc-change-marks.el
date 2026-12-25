@@ -122,26 +122,6 @@ read here; empty marks when it is missing or unreadable."
   (run-hook-with-args 'vc-change-marks-changed-functions file)
   marks)
 
-(defun vc-change-marks--replace (file function)
-  "Write the marks FUNCTION returns to FILE whole, publish and return them:
-to a file beside it first, then renamed over it, so a reader never sees
-half of it.  Making that file can let another turn run, so it comes before
-FUNCTION reads FILE: no other write falls between the two."
-  (make-directory (file-name-directory file) t)
-  (let ((temp (make-temp-file (expand-file-name ".reviewed-" (file-name-directory file))))
-        (coding-system-for-write 'utf-8-unix)
-        marks)
-    (unwind-protect
-        (progn (setq marks (funcall function))
-               (write-region (vc-change-marks-print marks) nil temp nil 'silent)
-               (rename-file temp file t))
-      (when (file-exists-p temp) (delete-file temp)))
-    (vc-change-marks--publish file marks)))
-
-(defun vc-change-marks-write (file marks)
-  "Write MARKS to FILE whole, publish and return them."
-  (vc-change-marks--replace file (lambda () marks)))
-
 (defun vc-change-marks--for-update (file)
   "Read FILE independently of any view.  Only a missing file starts empty."
   (condition-case err
@@ -156,13 +136,22 @@ FUNCTION reads FILE: no other write falls between the two."
 
 (defun vc-change-marks-update (file function)
   "Call FUNCTION with FILE's marks as they are on disk now, to change them,
-then write and return them.  Signal before calling FUNCTION if an
-existing file cannot be read in full."
-  (vc-change-marks--replace
-   file (lambda ()
-          (let ((marks (vc-change-marks--for-update file)))
-            (funcall function marks)
-            marks))))
+then write FILE whole, publish the marks and return them: to a file
+beside it first, then renamed over it, so a reader never sees half of it.
+Signal before calling FUNCTION if an existing file cannot be read in full."
+  (make-directory (file-name-directory file) t)
+  ;; Making that file can let another turn run, so it comes before FILE is
+  ;; read: no other write falls between the two.
+  (let ((temp (make-temp-file (expand-file-name ".reviewed-" (file-name-directory file))))
+        (coding-system-for-write 'utf-8-unix)
+        marks)
+    (unwind-protect
+        (progn (setq marks (vc-change-marks--for-update file))
+               (funcall function marks)
+               (write-region (vc-change-marks-print marks) nil temp nil 'silent)
+               (rename-file temp file t))
+      (when (file-exists-p temp) (delete-file temp)))
+    (vc-change-marks--publish file marks)))
 
 (defun vc-change-marks-set (marks key reviewed)
   "Mark KEY reviewed in MARKS, or with REVIEWED nil take the mark away."

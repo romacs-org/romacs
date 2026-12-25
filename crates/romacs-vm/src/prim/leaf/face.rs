@@ -5,6 +5,7 @@ use crate::Known;
 /// The symbols the face primitives compare against, as `Known` resolves
 /// them, copied out once as the VM starts: a recalculation runs through
 /// thousands of these per theme switch. Symbols never move.
+// SMELL(wide-struct): a table of interned symbols, one field per name.
 #[derive(Clone, Copy, romacs_snapshot::Snapshot)]
 pub(crate) struct FaceKeys {
     pub unspecified: Value,

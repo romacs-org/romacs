@@ -211,8 +211,15 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 
 Frame-level chrome sits outside the 7+1 table: pane gaps, rounded corners,
 focus edge, and inactive dimming (=lisp/ui/romacs-chrome.el=), each pane's
-header (=lisp/ui/romacs-pane-header.el=), and top-right message toasts
-(=romacs-layer-toast=).
+header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
+(=romacs-layer-toast=), and the tip by the pointer.  The tip
+(=lisp/ui/romacs-tip.el=) shows the =help-echo= of what the pointer is over
+(=lisp/ui/romacs-hover.el=) after =tooltip-delay=.  It takes no focus and no
+click: what is under it does.  Give text that can be clicked a =help-echo=; a
+function there is called only when the pointer comes to its stretch.  It may
+wait but not ask (=inhibit-interaction=), and what it returns after a command
+ran or its text or window changed is not shown.  A help that fails to show is
+told once in =*Messages*= and tried again when the text or the handler changes.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -793,9 +800,8 @@ red.
 - Hues: =romacs-ui-hue-faces=, 8 Oklch hues 45° apart (20° to 335°) at
   5.5:1: they tell keys apart and mean nothing.  =romacs-ui-hue-assign= keeps keys shown
   together apart, where =romacs-ui-hue-face= goes by the hash alone.
-  =romacs-ui-hue-quiet= names a hue's calmer face, for what is at rest.  On a light background a
-  hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
-  lighter, so lightness keeps it from its neighbours.
+  On a light background a hue the gamut leaves under chroma 0.1 at 5.5:1
+  (teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
   =romacs-ui-band= (the row at point in a table).
 - Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for
