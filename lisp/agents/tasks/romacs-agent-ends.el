@@ -132,9 +132,11 @@ ends nothing, and a start that failed has told its own end."
     ((or 'done 'unstarted) t)
     ('exit (romacs-agent--cut-short-p session))
     ('status (pcase (plist-get event :text)
-               ;; One that finished no turn ends too: its brief can still wait.
-               ("cancelled" (or (zerop (romacs-agent-done-seq session)) (romacs-agent--open-work-p session)
-                                (romacs-agent--cut-short-p session)))
+               ;; Said with its time once, and again as it is retried.  One that
+               ;; finished no turn ends too: its brief can still wait.
+               ("cancelled" (and (plist-get event :time)
+                                 (or (zerop (romacs-agent-done-seq session)) (romacs-agent--open-work-p session)
+                                     (romacs-agent--cut-short-p session))))
                ;; Said of a session whose state is ended by then.  One
                ;; cancelled ended at that, not when it is stopped.
                ("stopped" (and (not (romacs-agent-cancelled session)) (romacs-agent--open-work-p session)))))))

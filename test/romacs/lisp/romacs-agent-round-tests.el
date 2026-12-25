@@ -10,6 +10,7 @@
   (cl-letf (((symbol-function 'ert-set-test) #'ignore))
     (require 'romacs-agent-contact-tests)))
 (require 'romacs-agent-kept)
+(require 'romacs-agent-tools)
 
 (defmacro romacs-agent-round-tests--at (time &rest body)
   "Run BODY with the clock at TIME."
@@ -99,6 +100,31 @@ then, not as it is stopped.  One with nothing to do had ended before."
       (setf (romacs-agent-state sender) 'ended)
       (romacs-agent--raise sender (list :type 'status :text "stopped" :time 40.0))
       (should (equal (list done run (romacs-agent-ended-at sender)) (list done run ended))))))
+
+(ert-deftest romacs-agent-round-ends-once-when-cancelled ()
+  "A thread ends as it is first cancelled, its supervisor's records still
+arriving or not.  A retry stops its harness and marks it, and moves no end."
+  (pcase-dolist (`(,caught-up ,before ,ended) '((t nil 30.0) (nil nil 30.0)
+                                                ;; An earlier build kept no end.
+                                                (t t nil)))
+    (romacs-agent-contact-tests--with
+      (let ((marker (expand-file-name "cancelled" (romacs-agent-dir sender))) (stops 0))
+        (setf (romacs-agent-options sender) (list :parent (romacs-agent-id peer)) (romacs-agent-state sender) 'starting
+              (romacs-agent-caught-up sender) caught-up (romacs-agent-cancelled sender) before)
+        (romacs-agent--manifest sender nil)
+        (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id peer)))
+                  ((symbol-function 'romacs-agent-stop) (lambda (_) (when (= 1 (cl-incf stops)) (error "Still runs")))))
+          (cl-flet ((cancel () (romacs-agent-tools--cancel (romacs-mcp--object "taskId" (romacs-agent-id sender)))))
+            (romacs-agent-round-tests--at 30.0 (should-error (cancel)))
+            (delete-file marker)
+            (romacs-agent-round-tests--at 50.0 (cancel))
+            ;; Its supervisor goes: what its replay put off is written.
+            (let ((connection (romacs-agent-connection sender)))
+              (romacs-agent-round-tests--at 60.0 (romacs-agent--connection-closed sender))
+              (setf (romacs-agent-connection sender) connection))))
+        (should (equal (list caught-up stops (file-exists-p marker) (romacs-agent-ended-at sender)
+                             (nth 1 (romacs-agent-round-tests--kept sender)))
+                       (list caught-up 2 t ended ended)))))))
 
 (ert-deftest romacs-agent-round-hears-an-end-from-the-journal ()
   "A record heard again moves no end noted later, and one whose time cannot
