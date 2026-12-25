@@ -412,7 +412,9 @@ pub(crate) mod tests {
     /// inspection asked during the stretch is answered at the next poll, in
     /// the Lisp after it, while `stall_sample::current_native()` names the
     /// stuck primitive immediately (for both named calls and direct primitive
-    /// objects via `funcall`).
+    /// objects via `funcall`). The sampler asks once it sees the primitive
+    /// begin, and the stretch is measured in CPU time, which a loaded host
+    /// does not shorten: it outlasts the sample.
     // Linux's: the sampler reads the thread's state from /proc.
     #[cfg(target_os = "linux")]
     #[test]
@@ -422,9 +424,9 @@ pub(crate) mod tests {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         let probe_iters = 500u64;
-        let t0 = std::time::Instant::now();
+        let t0 = crate::host::thread_cpu_time();
         vm.eval_source(&format!("(romacs-pbkdf2-hmac 'sha256 \"p\" \"s\" {probe_iters})")).unwrap();
-        let probe_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX).max(1);
+        let probe_us = u64::try_from(crate::host::thread_cpu_time().saturating_sub(t0).as_micros()).unwrap_or(u64::MAX).max(1);
         let iters = (probe_iters.saturating_mul(400_000) / probe_us).max(1_000);
         vm.eval_source(&format!("(progn
           (defun burn () (funcall (symbol-function 'romacs-pbkdf2-hmac) 'sha256 \"p\" \"s\" {iters}))
@@ -434,7 +436,11 @@ pub(crate) mod tests {
         crate::host::inspect_target();
         crate::host::stall_sample_watch().unwrap();
         let sampler = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(80));
+            let start = std::time::Instant::now();
+            while crate::stall_sample::current_native() != Some("romacs-pbkdf2-hmac") {
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "the primitive was never published");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             let generation = crate::host::inspect_raise();
             let state = crate::host::stall_sample_state();
             let native = crate::stall_sample::current_native();
