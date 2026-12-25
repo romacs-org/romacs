@@ -10,6 +10,8 @@
 //! The *Romacs* landing (lisp/ui/romacs-landing.el) shows a still frame from
 //! `romacs--logo-frame`, the render thread draws its motion, and the GUI
 //! host draws it while a first start prepares its world.
+#![forbid(unsafe_code)]
+
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub mod landing;
