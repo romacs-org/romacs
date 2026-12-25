@@ -823,7 +823,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (romacs-agent-ui--children-flush)))
 
 (defun romacs-agent-board-tests--activity (session)
-  (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 120))
+  (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 120 (romacs-agent-round-at session)))
 
 (defun romacs-agent-board-tests--activity-rows (text)
   "Return the rendered thread IDs and their lines in TEXT."

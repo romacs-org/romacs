@@ -702,7 +702,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
       (romacs-agent-composer-refresh-header (current-buffer)))))
 
 (defun romacs-agent-log--activity-refresh ()
-  "Show the session's unsettled threads and active subagents above the divider."
+  "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)

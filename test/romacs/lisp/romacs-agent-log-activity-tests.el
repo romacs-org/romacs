@@ -16,7 +16,7 @@
   "Compare the visible block and both menu snapshots to a cold read of SESSION."
   (let* ((fresh (romacs-agent-ui--ranked-rows (romacs-agent-ui--rank-workers session)))
          (rows (romacs-agent-children-rows session))
-         (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width))
+         (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width (romacs-agent-round-at session)))
          (bounds (romacs-agent-log-activity-bounds)))
     (should (equal rows fresh))
     (should (equal (romacs-agent-summary--workers rows nil)
@@ -89,27 +89,43 @@
                '(:type task-end :state completed :id "c" :time 12))
       (deliver '(:type task-end :state stopped :id "b" :time 14)))))
 
-(ert-deftest romacs-agent-log-activity-thread-changes-rank ()
+(defun romacs-agent-log-activity-tests--step (child step now)
+  "Have CHILD do STEP at NOW, as its events would leave it."
+  (pcase step
+    ('progress nil)
+    ((or 'running 'waiting-approval)
+     (setf (romacs-agent-state child) step (romacs-agent-failed child) nil (romacs-agent-settled-seq child) nil))
+    (_ (setf (romacs-agent-state child) 'idle (romacs-agent-done-seq child) (1+ (romacs-agent-done-seq child))
+             (romacs-agent-failed child) (eq step 'failed) (romacs-agent-ended-at child) now
+             (romacs-agent-settled-seq child) (and (eq step 'settled) romacs-agent--inactive-settlement))))
+  (setf (romacs-agent-last-time child) now))
+
+(ert-deftest romacs-agent-log-activity-follows-threads-through-any-change ()
+  "Drawn one change at a time, the block is what a cold read draws."
   (romacs-agent-log-activity-tests--chat
     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent--children (make-hash-table :test #'equal)))
+          (romacs-agent--children (make-hash-table :test #'equal))
+          (children nil) (seed 7))
       (puthash "L" session romacs-agent--sessions)
-      (deliver '(:type task :state started :background t :id "build" :title "Build" :time 1))
-      (dolist (name '("x" "y"))
-        (let ((child (romacs-agent--make :id name :harness 'codex :provider "codex" :title name
-                                         :options '(:parent "L") :state 'running :last-time 2)))
-          (puthash name child romacs-agent--sessions)
+      (setf (romacs-agent-round-at session) 100.0)
+      (dotimes (i 12)
+        (let ((child (romacs-agent--make :id (format "t%02d" i) :harness 'codex :provider "codex" :title (format "Task %d" i)
+                                         :created (- 50.0 i) :options '(:parent "L") :state 'running :last-time 2)))
+          (puthash (romacs-agent-id child) child romacs-agent--sessions)
           (romacs-agent--index child)
-          (romacs-agent-ui--track-children child '(:type run))
-          (flush)))
-      (let ((child (romacs-agent-loaded "y")))
-        (dolist (step '((waiting-approval approval 4) (running answered 1) (running input 5) (idle done 6)))
-          (setf (romacs-agent-state child) (car step)
-                (romacs-agent-last-time child) (nth 2 step))
-          (romacs-agent-ui--track-children child (list :type (cadr step)))
-          (flush)
-          (should (eq (and (memq (car step) '(running)) t)
-                      (and (romacs-agent-log-activity-tests--mark '(session . "y")) t))))))))
+          (push child children)))
+      (romacs-agent-ui--children-changed session)
+      (flush)
+      (dotimes (n 150)
+        (setq seed (mod (+ (* seed 1103515245) 12345) 2147483648))
+        (let ((child (nth (mod (/ seed 65536) 12) children)) (now (+ 90.0 n)))
+          (romacs-agent-log-activity-tests--step
+           child (nth (mod (/ seed 1024) 6) '(running waiting-approval done failed settled progress)) now)
+          ;; Its user writes: a new round, now and then.
+          (when (zerop (mod n 40)) (setf (romacs-agent-round-at session) now))
+          (romacs-agent-ui--track-children child '(:type changed))
+          (romacs-agent-ui--parent-changed child)
+          (flush))))))
 
 (defmacro romacs-agent-log-activity-tests--siblings (&rest body)
   "Run BODY with two delegated threads in the same chat."
@@ -143,21 +159,21 @@
                   (flush)))
       ;; Nothing stands in for a model no one has named yet.
       (should (equal (line) "aaa · Working"))
-      (dolist (case '((claude "claude-opus-5-6" "claude@opus-5-6")
-                      (codex "gpt-6.3-astra" "codex@gpt-6.3-astra")
-                      (agy "gemini-4-neon" "agy@gemini-4-neon")))
+      (dolist (case '((claude "claude-opus-5-6" "opus-5-6")
+                      (codex "gpt-6.3-astra" "gpt-6.3-astra")
+                      (agy "gemini-4-neon" "gemini-4-neon")))
         (setf (romacs-agent-harness a) (car case))
         (hear :type 'session :harness-session "native" :model (nth 1 case))
         (should (equal (line) (concat "aaa · Working · " (nth 2 case)))))
       ;; A model changed in the middle of a turn, no new run to say so.
       (setf (romacs-agent-harness a) 'claude)
       (hear :type 'selection :from '(:model "claude-opus-5-6") :to '(:model "claude-sonnet-5-6"))
-      (should (equal (line) "aaa · Working · claude@sonnet-5-6"))
+      (should (equal (line) "aaa · Working · sonnet-5-6"))
       ;; The last column is kept free, and the menu draws the same line.
       (let* ((row (seq-find (lambda (row) (equal (plist-get row :title) "aaa"))
                             (romacs-agent-summary--workers (romacs-agent-children-rows session) nil)))
              (all (string-width (romacs-agent-log-activity-delegated-line row 80))))
-        (should (string-suffix-p "claude@sonnet-5-6" (romacs-agent-log-activity-delegated-line row (1+ all))))
+        (should (string-suffix-p "sonnet-5-6" (romacs-agent-log-activity-delegated-line row (1+ all))))
         (should (string-suffix-p "aaa · Working" (romacs-agent-log-activity-delegated-line row all))))
       ;; On its harness's default, the model left is not said to run still.
       (hear :type 'selection :from '(:model "claude-sonnet-5-6") :to nil)
@@ -165,7 +181,7 @@
       ;; The model asked for stands until the harness names its own.
       (setf (romacs-agent-options a) (list :parent "L" :model "claude-haiku-5-5"))
       (hear :type 'run)
-      (should (equal (line) "aaa · Working · claude@haiku-5-5"))
+      (should (equal (line) "aaa · Working · haiku-5-5"))
       ;; Short of room, the model goes, not the title or the state.
       (let ((romacs-agent-log-row-width 24))
         (flush)

@@ -347,6 +347,8 @@
        (lambda ()
          (should (string-match-p "child" (romacs-agent-menu--worker-label 0)))
          (should (equal (aref (romacs-agent-menu--slots) 0) "child"))
+         ;; One that started before it takes its place.
+         (setf (romacs-agent-created other) 1.0)
          (push (romacs-agent-ui--child-row other) (romacs-agent-children-rows parent))
          (romacs-agent--summary-stale "parent")
          (should (equal (romacs-agent-menu--workers) '("working" "child")))
