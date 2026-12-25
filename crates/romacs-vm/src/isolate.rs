@@ -720,6 +720,12 @@ impl Vm {
         }
         served
     }
+
+    /// Kill the retired isolates still there, as `kill-emacs` does last: for
+    /// a session that ends without it. The close goes on whatever this does.
+    pub(crate) fn end_isolates(&mut self) {
+        if !self.isolates.workers.is_empty() { let _ = self.eval_source("(romacs--isolate-end-session)"); }
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,9 @@
 //! synchronous definitions.
 #[path = "support/installed.rs"]
 mod installed;
+#[cfg(target_os = "linux")]
+#[path = "support/stopped_worker.rs"]
+mod stopped_worker;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -155,35 +158,19 @@ fn a_worker_killed_from_outside_has_its_reported_child_reached() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_retired_worker_that_does_not_run_ends_with_its_session() {
-    // Stopped, it takes no bye and no SIGTERM: not even its parent's death
-    // ends it. A job that needs another feature retires it, and the session
-    // ends before its deadline.
-    let script = format!("(progn {PREAMBLE} (setq isolate-zygotes nil)
-      (isolate-await (isolate-spawn 'list 1) 60)
-      (let* ((iso (car (isolate-list))) (pid (romacs--isolate-pid (romacs--isolate-id iso))))
-        (call-process \"kill\" nil nil nil \"-STOP\" (number-to-string pid))
-        (isolate-spawn 'list 2 :require '(ring))
-        (write-region (format \"%d %s\" pid (romacs--isolate-get iso :state)) nil \"worker\")
-        (kill-emacs 7)))");
     let scratch = std::env::temp_dir().join(format!("romacs-isolates-gnu-{}-stopped", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     // No pipe: a worker left behind would hold its end open.
-    let status = Command::new(installed::romacs()).args(["--batch", "-Q", "--eval", &script])
+    let status = Command::new(installed::romacs()).args(["--batch", "-Q", "-l"]).arg(stopped_worker::fixture())
+        .args(["--eval", "(kill-emacs 7)"])
         .current_dir(&scratch).env("HOME", &scratch)
         .env("XDG_CACHE_HOME", scratch.join("cache")).env("XDG_CONFIG_HOME", scratch.join("config"))
         .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
         .status().expect("batch session");
-    let report = std::fs::read_to_string(scratch.join("worker")).expect("the worker's pid");
-    let (pid, state) = report.split_once(' ').unwrap();
-    let pid: i64 = pid.parse().unwrap();
-    let ended = (0..100).any(|_| {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        !process_exists(pid)
-    });
-    if !ended { let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status(); }
+    assert_eq!(status.code(), Some(7));
+    stopped_worker::assert_ended(&scratch);
     std::fs::remove_dir_all(&scratch).unwrap();
-    assert_eq!((status.code(), state), (Some(7), "retired"));
-    assert!(ended, "worker {pid} outlived its session");
 }
 
 #[test]

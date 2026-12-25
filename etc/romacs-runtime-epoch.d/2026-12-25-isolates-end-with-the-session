@@ -1,1 +1,1 @@
-kill-emacs calls romacs--isolate-end-session last, which kills the retired isolates still there.
+romacs--isolate-end-session kills the retired isolates still there: kill-emacs calls it last, and so does a window that closes without kill-emacs.

@@ -357,10 +357,11 @@ before their zygotes."
     nil))
 
 (defun romacs--isolate-end-session ()
-  "Kill every isolate already asked to end, as `kill-emacs' ends the
-session, waiting for none: SIGKILL, its subprocess groups SIGHUP.  No
-deadline runs after this, and one that does not run (stopped, say) would
-outlive the session.  A live one ends itself when its spawner is gone."
+  "Kill every isolate already asked to end, as the session ends (by
+`kill-emacs' or its window's close), waiting for none: SIGKILL, its
+subprocess groups SIGHUP.  No deadline runs after this, and one that
+does not run (stopped, say) would outlive the session.  A live one ends
+itself when its spawner is gone."
   (let ((inhibit-quit t))
     (dolist (isolate romacs--isolates)
       (unless (eq (romacs--isolate-get isolate :state) 'live)

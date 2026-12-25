@@ -12,6 +12,8 @@ use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt};
 
 #[path = "support/display_test.rs"]
 mod display_test;
+#[path = "support/stopped_worker.rs"]
+mod stopped_worker;
 
 fn editor_smoke(
     binary: &Path,
@@ -135,7 +137,9 @@ fn wayland_editor_smoke_inserts_pastes_and_resizes() {
 fn live_command(root: &Path, display: &DisplaySession) -> std::process::Command {
     let log = std::fs::File::create(root.join("editor.log")).unwrap();
     let mut command = display.isolated_command(root, "timeout").unwrap();
-    command.args(["--kill-after=5", "90"]).arg(display_test::editor_binary())
+    // In this process's group: the end of one of its own would continue the
+    // stopped processes in it, which no session's end does.
+    command.args(["--foreground", "--kill-after=5", "90"]).arg(display_test::editor_binary())
         .args(["--loadup", "--geometry", "640x480"])
         .env("ROMACS_RUNTIME_ROOT", romacs_infra::workspace_root())
         .env("ROMACS_WORLD", "off").env("ROMACS_DIAGNOSTICS", "1")
@@ -187,6 +191,28 @@ fn closing_a_server_prompt_allows_subsequent_waits() {
     let status = child.wait().unwrap();
     assert!(ready && close.unwrap().success() && status.success(), "{}", log());
     assert_eq!(std::fs::read_to_string(root.join("calls")).unwrap(), "closed\nresumed\n");
+}
+
+/// The window's close runs no `kill-emacs`, but ends the workers as it does.
+#[test]
+fn closing_the_window_ends_a_retired_worker_that_does_not_run() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let root = dir.path();
+    let config = concat!("<labwc_config><core><xwayland>no</xwayland></core>",
+        r#"<keyboard><keybind key="C-F12"><action name="Close"/></keybind></keyboard></labwc_config>"#);
+    let Some((display, wtype)) = display_test::start_labwc_or_skip(root, config) else { return };
+    let mut child = launch(root, &display, false).args(["--eval", r#"(run-at-time 0.5 nil (lambda ()
+        (add-hook 'kill-emacs-hook (lambda () (write-region "ran" nil "hook")))
+        (load (getenv "ROMACS_SMOKE_WORKER") nil t)))"#])
+        .env("ROMACS_SMOKE_WORKER", stopped_worker::fixture()).spawn().unwrap();
+    let log = || std::fs::read_to_string(root.join("editor.log")).unwrap_or_default();
+    let ready = until_ready(&mut child, || root.join("worker").exists());
+    let close = display.isolated_command(root, "timeout").unwrap().arg("5").arg(wtype)
+        .args(["-M", "ctrl", "-k", "F12", "-m", "ctrl"]).status();
+    let status = child.wait().unwrap();
+    assert!(ready && close.unwrap().success() && status.success(), "{}", log());
+    assert!(log().contains("\"reason\":\"window-close\"") && !root.join("hook").exists(), "{}", log());
+    stopped_worker::assert_ended(root);
 }
 
 /// Wait for a frame drawn on the replacement device, independent of focus:
