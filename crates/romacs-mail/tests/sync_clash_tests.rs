@@ -30,7 +30,7 @@ impl SyncHost for Writer {
 }
 
 /// A mail root with an index, and a server that has `INBOX`: the mail and the
-/// flags of each UID.
+/// flags of each UID.  It gives no mail named `refused` or `absent`.
 struct World {
     dir: TempDir,
     writer: Writer,
@@ -63,9 +63,16 @@ fn serve(stream: UnixStream, mails: &BTreeMap<u32, (&str, &str)>) -> Vec<String>
             }
         } else if command.contains("BODY.PEEK[]") {
             let uid = command.split(' ').nth(2).and_then(|uid| uid.parse().ok()).expect("uid");
-            let text = format!("Message-ID: <{}@example.org>\r\n\r\nbody\r\n", mails[&uid].0);
-            reply = format!("* 1 FETCH (UID {uid} BODY[] {{{}}}\r\n{text})\r\n", text.len());
             asked.push(command.to_owned());
+            let id = mails[&uid].0;
+            if id == "refused" {
+                out.write_all(format!("{tag} NO cannot open it\r\n").as_bytes()).expect("refuse");
+                continue;
+            }
+            if id != "absent" {
+                let text = format!("Message-ID: <{id}@example.org>\r\n\r\nbody\r\n");
+                reply = format!("* 1 FETCH (UID {uid} BODY[] {{{}}}\r\n{text})\r\n", text.len());
+            }
         } else if command != "LOGOUT" && !command.starts_with("UID SEARCH") {
             asked.push(command.to_owned());
         }
@@ -305,4 +312,51 @@ fn a_folder_that_is_gone_or_unreadable_forgets_no_pair() {
     // Without pairs there is nothing to lose with it.
     std::fs::remove_dir_all(&inbox).expect("remove");
     assert_eq!(world.pass(), NOTHING);
+}
+
+/// It is asked for in every pass, the mail after it once, and no flag waits.
+#[test]
+fn mail_the_server_withholds_holds_up_no_other_and_is_not_given_up() {
+    let get = |uid: u32| format!("UID FETCH {uid} (BODY.PEEK[])");
+    let withheld = |world: &World| {
+        let (done, asked) = world.try_pass();
+        assert!(matches!(&done, Err(FolderError::Folder(why)) if why.starts_with("2 new") && why.contains("UID 2")), "{done:?}");
+        asked
+    };
+    let mut world = World::new(SyncMode::TwoWay, &[], &[(1, "one", ""), (2, "refused", ""), (3, "absent", ""), (4, "four", "")]);
+    assert_eq!(withheld(&world), [get(1), get(2), get(3), get(4)]);
+    let ids = |world: &World| world.files().into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+    assert_eq!(ids(&world), ["one", "four"]);
+    let (rows, mark) = world.rows();
+    assert_eq!((rows.iter().map(|row| row.0).collect::<Vec<_>>(), mark), (vec![1, 4], 1));
+
+    let four = format!("Inbox/new/{}:2,", rows[1].1);
+    let read = four.replace("/new/", "/cur/") + "S";
+    std::fs::rename(world.path(&four), world.path(&read)).expect("read it");
+    world.rescan();
+    assert_eq!(withheld(&world), [get(2), get(3), "UID STORE 4 +FLAGS.SILENT (\\Seen)".to_owned()]);
+    world.server.insert(4, ("four", "S"));
+    world.remove(&read);
+    for _ in 0..2 {
+        assert_eq!(withheld(&world), [get(2), get(3)], "deleted here, so not fetched again");
+    }
+
+    world.server.insert(2, ("two", ""));
+    world.server.insert(3, ("three", ""));
+    assert_eq!(world.pass(), [get(2), get(3)]);
+    assert_eq!(world.pass(), NOTHING);
+    world.server.insert(5, ("five", ""));
+    assert_eq!(world.pass(), [get(5)]);
+    assert_eq!(world.pass(), NOTHING);
+    assert_eq!(ids(&world), ["one", "two", "three", "five"]);
+    let (rows, mark) = world.rows();
+    assert_eq!((rows.iter().map(|row| row.0).collect::<Vec<_>>(), mark), (vec![1, 2, 3, 5], 5));
+}
+
+#[test]
+fn a_folder_that_gives_no_mail_is_not_asked_for_all_of_it() {
+    let server: Vec<_> = (1..=50).map(|uid| (uid, "refused", "")).collect();
+    let (done, asked) = World::new(SyncMode::Pull, &[], &server).try_pass();
+    assert!(matches!(done, Err(FolderError::Folder(_))), "{done:?}");
+    assert_eq!(asked.len(), 10);
 }

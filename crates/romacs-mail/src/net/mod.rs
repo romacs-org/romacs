@@ -38,8 +38,8 @@ pub enum ErrorKind {
     /// The message went out whole, and no answer says whether it was taken.
     Unconfirmed,
     Imap,
-    /// The server answered an IMAP command with NO or BAD: the connection
-    /// is still good for the next one.
+    /// The server answered an IMAP command with NO or BAD, or without the
+    /// mail it asked for: the connection is still good for the next one.
     ImapRefused,
     Config,
 }

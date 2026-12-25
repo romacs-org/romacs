@@ -278,32 +278,32 @@ fn status_matches(manifest: &Json, status: &Json, host: &Json) -> bool {
     status.get("harness").and_then(Json::as_str) == Some(m_harness)
 }
 
-fn read_stopped_state(root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>) -> Option<&'static str> {
+/// What the marker files of a session say of its host, whatever its status does.
+#[derive(Clone, Copy)]
+enum Marker {
+    /// Cancelled or stopped by its user.
+    Over,
+    /// Its idle host was reaped: the session goes on with the next.
+    Reaped,
+}
+
+fn read_marker(root_fd: &OwnedFd, id: &str, rel: &mut String, buf: &mut Vec<u8>) -> Option<Marker> {
+    if statx_exists(root_fd, rel_path(rel, id, "/cancelled")) {
+        return Some(Marker::Over);
+    }
     let path = rel_path(rel, id, "/stopped");
     statx_exists(root_fd, path).then(|| {
-        if read_bytes_at(root_fd, path, buf) && buf.as_slice() == b"reaped" { "idle" } else { "ended" }
+        if read_bytes_at(root_fd, path, buf) && buf.as_slice() == b"reaped" { Marker::Reaped } else { Marker::Over }
     })
 }
 
-fn derive_state(
-    root_fd: &OwnedFd,
-    id: &str,
-    manifest: &Json,
-    valid: Option<&(Json, Json)>,
-    has_journal: bool,
-    rel: &mut String,
-    buf: &mut Vec<u8>,
-) -> &'static str {
-    if statx_exists(root_fd, rel_path(rel, id, "/cancelled")) {
-        "ended"
-    } else if let Some(st) = read_stopped_state(root_fd, id, rel, buf) {
-        st
-    } else if let Some((st, _)) = valid {
-        map_host_state(st.get("state").and_then(Json::as_str).unwrap_or("detached"))
-    } else if has_journal || json_i64(manifest, "seenSeq").is_some() {
-        "idle"
-    } else {
-        "unstarted"
+/// A session's state: its marker's, else its valid STATUS's, else by whether it was USED.
+fn state_of(marker: Option<Marker>, status: Option<&Json>, used: bool) -> &'static str {
+    match (marker, status) {
+        (Some(Marker::Over), _) => "ended",
+        (Some(Marker::Reaped), _) => "idle",
+        (None, Some(status)) => map_host_state(status.get("state").and_then(Json::as_str).unwrap_or("detached")),
+        (None, None) => if used { "idle" } else { "unstarted" },
     }
 }
 
@@ -390,8 +390,9 @@ fn read_session(root: &Path, root_fd: &OwnedFd, id: &str, alive: Alive, rel: &mu
     } else {
         None
     };
-    let state = derive_state(root_fd, id, &manifest, valid.as_ref(), journal_stamp.is_some(), rel, buf);
     let status = valid.as_ref().map(|(status, _)| status);
+    let used = journal_stamp.is_some() || json_i64(&manifest, "seenSeq").is_some();
+    let state = state_of(read_marker(root_fd, id, rel, buf), status, used);
     let last_time = row_display_time(root_fd, id, &manifest, status, journal_stamp, rel);
     let dir = root.join(id).to_string_lossy().into_owned();
     let mut row = build_row(id, dir, &manifest, status, state.to_owned(), last_time)?;

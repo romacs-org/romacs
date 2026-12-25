@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; What mail views draw with, apart from the daemon: the glyphs a user may
-;; change, dates, tag chips and faces derived from the theme when it
+;; change, notices, dates, tag chips and faces derived from the theme when it
 ;; changes: one colour per author from the theme's hues, and quiet
 ;; neutrals for snippets, rails and dates blended from its foreground and
 ;; background, each kept readable.  Derived colours go in as the faces'
@@ -22,6 +22,7 @@
 (require 'romacs-quantity)
 (require 'romacs-truncate)
 
+(declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
 
 (defcustom romacs-mail-glyphs
   '((selected . "▌") (unread . "●") (replied . "↩")
@@ -67,7 +68,31 @@ truncated to 40 columns."
         (unless (equal name target)
           (rename-buffer target t))))))
 
+;;; Notices
+
+(defun romacs-mail-error-text (err)
+  "What ERR, a request's error, says."
+  (or (and (hash-table-p err) (gethash "message" err)) "unknown error"))
+
+(defun romacs-mail--notify (text &optional kind icon-role icon-face)
+  "Log TEXT in *Messages* and show a toast of KIND when layers are loaded.
+When ICON-ROLE is non-nil (and KIND is not `error', which already renders
+an error icon), prefix TEXT with that icon in ICON-FACE."
+  (let* ((glyph (and icon-role (not (eq kind 'error))
+                     (romacs-mail-icon icon-role icon-face)))
+         (shown (if (and (stringp glyph) (not (string-empty-p glyph)))
+                    (concat glyph " " text)
+                  text))
+         (inhibit-message (fboundp 'romacs-layer-notify)))
+    (message "%s" shown)
+    (when (fboundp 'romacs-layer-notify)
+      (romacs-layer-notify shown kind))))
+
 ;;; Dates
+
+(defun romacs-mail-utc-offset ()
+  "The user's offset from UTC in seconds, as the daemon's requests take it."
+  (or (car (current-time-zone)) 0))
 
 (defvar romacs-mail--date-cache nil
   "Cached date boundaries `(MINUTE . CTX)' for fast per-row formatting.")
@@ -98,15 +123,11 @@ Returns a plist (:today :tomorrow :yesterday :year-start :year-end)."
         (setq romacs-mail--date-cache (cons minute ctx))
         ctx))))
 
-(defun romacs-mail-relative-date (unix-seconds &optional ctx-or-now)
-  "Format UNIX-SECONDS relative to CTX-OR-NOW.
-CTX-OR-NOW may be a plist from `romacs-mail-date-context', Unix seconds,
-or nil for a minute-cached current context."
+(defun romacs-mail-relative-date (unix-seconds &optional ctx)
+  "Format UNIX-SECONDS relative to CTX, a `romacs-mail-date-context', else now."
   (if (not (numberp unix-seconds))
       ""
-    (let* ((ctx (cond ((consp ctx-or-now) ctx-or-now)
-                      ((numberp ctx-or-now) (romacs-mail-date-context ctx-or-now))
-                      (t (romacs-mail--current-date-context))))
+    (let* ((ctx (or ctx (romacs-mail--current-date-context)))
            (today (plist-get ctx :today))
            (tomorrow (plist-get ctx :tomorrow))
            (yesterday (plist-get ctx :yesterday)))
@@ -415,11 +436,21 @@ A view with several authors sets it from `romacs-mail-author-palette',
 so that no two of its authors share a colour while there are colours to
 spare.")
 
+(defun romacs-mail-split-from (from)
+  "The first sender of FROM as (NAME . ADDRESS), nil for what it has not.
+All of one without an address in brackets is NAME."
+  (let* ((from (string-trim (or from "")))
+         (open (string-search "<" from))
+         (close (and open (string-search ">" from open)))
+         (name (string-trim (if close (substring from 0 open) from)))
+         (name (if (string-match-p "\\`\".*\"\\'" name) (substring name 1 -1) name))
+         (address (if close (string-trim (substring from (1+ open) close)) "")))
+    (cons (and (not (string-empty-p name)) name) (and (not (string-empty-p address)) address))))
+
 (defun romacs-mail--author-key (from)
-  "The address in sender FROM, else FROM itself, in lower case."
-  (let ((from (or from "")))
-    (downcase (save-match-data
-                (if (string-match "<\\([^>]+\\)>" from) (match-string 1 from) (string-trim from))))))
+  "The address in sender FROM, else its name, in lower case."
+  (pcase-let ((`(,name . ,address) (save-match-data (romacs-mail-split-from from))))
+    (downcase (or address name ""))))
 
 (defun romacs-mail--author-slot (key)
   "The author face KEY prefers: the same one in every view."
@@ -463,12 +494,19 @@ else the one they prefer."
                (gethash (romacs-mail--author-key from) romacs-mail-author-palette)))
       (aref romacs-mail-author-faces (romacs-mail--author-slot (romacs-mail--author-key from)))))
 
-(defun romacs-mail-sender-chip (from &optional face)
-  "Return a single-initial badge for sender FROM, in their colour or FACE."
-  (let* ((clean (string-trim (replace-regexp-in-string "[\"'<>]" "" (or from ""))))
-         (letter (if (string-empty-p clean) "?" (upcase (substring clean 0 1)))))
-    (propertize (concat " " letter " ")
-                'face (list (or face (romacs-mail-author-face from)) 'romacs-mail-avatar))))
+;;; Matches
+
+(defun romacs-mail-highlight (text terms)
+  "TEXT with each place one of TERMS is in it, case folded, in `romacs-mail-match'."
+  (if (null terms)
+      text
+    (let ((text (copy-sequence text)) (case-fold-search t))
+      (dolist (term terms)
+        (let ((start 0))
+          (while (string-match (regexp-quote term) text start)
+            (add-face-text-property (match-beginning 0) (match-end 0) 'romacs-mail-match nil text)
+            (setq start (max (1+ start) (match-end 0))))))
+      text)))
 
 ;;; Theme changes
 
