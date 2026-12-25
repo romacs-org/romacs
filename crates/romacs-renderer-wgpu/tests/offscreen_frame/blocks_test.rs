@@ -382,7 +382,7 @@ fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
 }
 
 /// The box a selection left lies on its row's card, under its rail and the
-/// chips in it, and the selection beside it lies over it.
+/// chips in it, and the fill of a selection that meets it over its own.
 #[test]
 fn a_glow_lies_on_its_card_and_under_the_selection() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
@@ -390,10 +390,10 @@ fn a_glow_lies_on_its_card_and_under_the_selection() {
     let chip = TextBlock { depth: 1, fill: Some(BASE), ..block(Rect::new(40.0, 5.0, 10.0, 10.0)) };
     let selected = TextBlock { fill: Some(RAIL), selected: Some(2), ..block(Rect::new(10.0, 18.0, 60.0, 20.0)) };
     let shown = frame(1.0, &BLANK, &[card, chip, selected]);
-    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 19), (20, 30)];
+    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 18), (20, 30)];
     h.renderer.afterglow = vec![TextBlock { fill: Some(BAND), edge: Some(BASE), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) }];
     assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, BASE, BAND, BASE, RAIL, RAIL].map(rgb));
-    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, EDGE, RAIL].map(rgb), "of one pass alone");
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, RAIL, RAIL].map(rgb), "of one pass alone");
 }
 
 /// A list's row at point is highlighted by a face and by a box of the same
