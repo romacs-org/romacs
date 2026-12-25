@@ -17783,10 +17783,9 @@ this numeric value."
   (interactive "r")
   (let ((parts nil))
     (while (/= beg end)
-      (while (org-invisible-p beg)
-	(setq beg (org-fold-next-visibility-change beg end)))
       (let ((next (org-fold-next-visibility-change beg end)))
-	(push (buffer-substring beg next) parts)
+	(unless (org-invisible-p beg)
+	  (push (buffer-substring beg next) parts))
 	(setq beg next)))
     ;; Prevent Emacs from adding full selected text to `kill-ring'
     ;; when `select-enable-primary' is non-nil.  This special value of
