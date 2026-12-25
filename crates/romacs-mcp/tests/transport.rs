@@ -2,6 +2,8 @@
 //! `romacs-mcp`: real pipes and sockets, a fixture peer, the plain relay
 //! and the reconnecting one a session's harness runs. Here so that a change
 //! to the relay runs them in every check that selects this package's tests.
+#![forbid(unsafe_code)]
+
 use std::path::Path;
 use std::process::Command;
 

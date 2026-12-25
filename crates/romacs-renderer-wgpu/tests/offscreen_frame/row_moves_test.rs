@@ -52,7 +52,6 @@ struct View {
 
 /// What a session's frames hold besides plain text.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools, reason = "independent things a test frame may hold")]
 struct Extras {
     /// A line whose glyphs leave its row.
     inky: bool,

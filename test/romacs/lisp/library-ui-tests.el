@@ -750,5 +750,42 @@ esac
               (should (looking-back "SEE" (pos-bol))))))
       (delete-directory bin t))))
 
+;;;; Episodes
+
+(ert-deftest library-ui-episodes-are-played-and-done-one-by-one ()
+  "The list starts at the one left, and tells what is done of each season."
+  (let ((parts '("S01E01.One.mkv" "S01E02.Two.mkv" "S02E01.Three.mkv")) (asked nil))
+    (library-ui-tests--with '(("/demo/show/" "Show" :type series))
+      (let ((id (library-ui-tests--id "/demo/show/")))
+        (library--write-place `((filename . ,(concat library-scan-mark "S01E02.Two.mkv")) (time . 30) (duration . 100) (part . 1) (parts-count . 3)) 1.0 id)
+        (cl-letf (((symbol-function 'library-parts-read) (lambda (_ then) (funcall then parts nil)))
+                  ((symbol-function 'library-open) (lambda (&rest what) (setq asked what))))
+          (library-ui "type:series")
+          (library-ui-tests--keys "e")
+          (should (string-match-p "Two" (thing-at-point 'line)))
+          (library-ui-tests--keys "RET")
+          (should (equal asked (list id "filename=.%2FS01E02.Two.mkv&time=30.0")))
+          (library-ui-tests--keys "D")
+          (should (string-match-p "Season 1 +2 of 2 done" (buffer-string)))
+          (should (string-match-p "Two" (thing-at-point 'line)))
+          ;; Over the heading of the next season, and one done begins again.
+          (library-ui-tests--keys "n" "d" "RET")
+          (should (equal asked (list id "filename=.%2FS02E01.Three.mkv&time=0")))
+          (should (string-match-p "Season 2 +1 of 1 done" (buffer-string)))
+          (library-ui-tests--keys "d")
+          (should (string-match-p "Season 2 +0 of 1 done" (buffer-string)))
+          ;; Played on meanwhile, it is at the part that is now left.
+          (library-ui-tests--keys "p")
+          (let ((player (generate-new-buffer "player")))
+            (switch-to-buffer player)
+            (romacs--run-window-change-functions)
+            (library--write-place `((filename . ,(concat library-scan-mark "S02E01.Three.mkv")) (time . 9) (duration . 100) (part . 2) (parts-count . 3)) 2.0 id)
+            (kill-buffer player))
+          (romacs--run-window-change-functions)
+          (set-buffer (window-buffer))
+          (should (string-match-p "Three +0:09 of 1:40" (thing-at-point 'line)))
+          (library-ui-tests--keys "q")
+          (should (derived-mode-p 'library-ui-mode)))))))
+
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

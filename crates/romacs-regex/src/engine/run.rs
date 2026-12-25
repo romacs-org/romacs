@@ -204,7 +204,6 @@ impl Matcher {
 
     /// The allowance a test sets.
     #[inline]
-    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test sets one"))]
     fn forced(&self) -> Option<u64> {
         #[cfg(test)]
         return self.allowance;
@@ -219,7 +218,6 @@ impl Matcher {
 
     /// Whether to try every start.
     #[inline]
-    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test turns them off"))]
     pub(crate) fn filters_off(&self) -> bool {
         #[cfg(test)]
         return self.every_start;
