@@ -49,7 +49,7 @@
 (declare-function romacs-browser-show-page-in-buffer "romacs-browser-show" (buffer))
 (declare-function romacs-browser-downloads-destination "romacs-browser-downloads" (plist))
 (declare-function romacs-browser-downloads-quietly "romacs-browser-downloads" (id))
-(declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id &optional path))
+(declare-function romacs-browser-downloads-release "romacs-browser-downloads" (id))
 (defvar romacs-browser-page)
 (defvar romacs-browser-download-prompt)
 
@@ -295,7 +295,7 @@ downloads go, without asking or telling the user: its start tells it
          (file (let ((romacs-browser-download-prompt nil)) (romacs-browser-downloads-destination plist))))
     (romacs-browser-downloads-quietly id)
     (unless (ignore-errors (romacs-browser-answer (plist-get plist :prompt) t (list file)) t)
-      (romacs-browser-downloads-release id file))))
+      (romacs-browser-downloads-release id))))
 
 (defun romacs-agent-browser--claim-question (page plist)
   "Answer PAGE's question PLIST when PAGE answers it itself, as the act

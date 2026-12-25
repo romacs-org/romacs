@@ -30,9 +30,7 @@
   (declare (indent 0))
   `(let ((romacs-browser-downloads nil)
          (romacs-browser-downloads--by-id (make-hash-table))
-         (romacs-browser-downloads--active (make-hash-table))
-         (romacs-browser-downloads--taken (make-hash-table :test #'equal))
-         (romacs-browser-downloads--badge ""))
+         (romacs-browser-downloads--live (make-hash-table)))
      ,@body))
 
 (defmacro romacs-browser-dialogs-tests--answers (&rest body)
@@ -91,7 +89,7 @@ even when the timer fires inside the first one's minibuffer."
 directory, and every other question is refused."
   (romacs-browser-dialogs-tests--answers
     (let* ((noninteractive t)
-           (romacs-browser-downloads--taken (make-hash-table :test #'equal))
+           (romacs-browser-downloads--live (make-hash-table))
            (dir (make-temp-file "romacs-browser-dialogs" t))
            (romacs-browser-download-directory (expand-file-name "saved/" dir))
            (romacs-browser-download-prompt nil))
@@ -99,7 +97,7 @@ directory, and every other question is refused."
           (progn
             (dolist (type '(alert confirm prompt before-unload file permission auth))
               (romacs-browser-dialogs--settle 1 (list :prompt type :type type)))
-            (romacs-browser-dialogs--settle 1 '(:prompt 9 :type download :name "a.zip"))
+            (romacs-browser-dialogs--settle 1 '(:prompt 9 :type download :download 1 :name "a.zip"))
             (should (equal (mapcar #'cadr answers) '(t nil nil nil nil nil nil t)))
             (should (equal (cddr (car (last answers))) (list (expand-file-name "saved/a.zip" dir))))
             (should (file-directory-p romacs-browser-download-directory)))
@@ -159,7 +157,7 @@ without asking; a once choice keeps nothing; a kept denial wins."
   "A download takes the suggested name, numbered before its extension
 while a file of that name exists or another download was given it."
   (let ((dir (make-temp-file "romacs-browser-downloads" t))
-        (romacs-browser-downloads--taken (make-hash-table :test #'equal)))
+        (romacs-browser-downloads--live (make-hash-table)))
     (unwind-protect
         (progn
           (should (equal (romacs-browser-downloads--fresh-name dir "a.tar.gz") (expand-file-name "a.tar.gz" dir)))
@@ -168,15 +166,14 @@ while a file of that name exists or another download was given it."
           (should (equal (romacs-browser-downloads--fresh-name dir "") (expand-file-name "download" dir)))
           (should (equal (romacs-browser-downloads--fresh-name dir "../x") (expand-file-name "x" dir)))
           (let ((romacs-browser-download-directory dir) (romacs-browser-download-prompt nil))
-            (should (equal (list (romacs-browser-downloads-destination '(:name "b.bin"))
-                                 (romacs-browser-downloads-destination '(:name "b.bin")))
+            (should (equal (mapcar (lambda (id) (romacs-browser-downloads-destination (list :download id :name "b.bin"))) '(1 2))
                            (list (expand-file-name "b.bin" dir) (expand-file-name "b (1).bin" dir))))
             (romacs-browser-dialogs-tests--downloads
-              (should (equal (romacs-browser-downloads-destination '(:name "b.bin")) (expand-file-name "b.bin" dir)))
+              (should (equal (romacs-browser-downloads-destination '(:download 1 :name "b.bin")) (expand-file-name "b.bin" dir)))
               (cl-letf (((symbol-function 'message) #'ignore))
                 (romacs-browser-downloads-update 1 (list :download 1 :status 'complete :path (expand-file-name "b.bin" dir))))
               ;; An ended download's file is free again.
-              (should (equal (romacs-browser-downloads-destination '(:name "b.bin")) (expand-file-name "b.bin" dir))))))
+              (should (equal (romacs-browser-downloads-destination '(:download 1 :name "b.bin")) (expand-file-name "b.bin" dir))))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-browser-downloads-ask-before-replacing ()
@@ -186,16 +183,16 @@ to replace it; else the question is asked again."
          (old (expand-file-name "old.bin" dir))
          (romacs-browser-download-directory dir)
          (romacs-browser-download-prompt t)
-         (romacs-browser-downloads--taken (make-hash-table :test #'equal))
+         (romacs-browser-downloads--live (make-hash-table))
          (chosen (list old old (expand-file-name "new.bin" dir)))
          (replace '(nil t)))
     (write-region "" nil old nil 'silent)
     (unwind-protect
         (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) (pop chosen)))
                   ((symbol-function 'y-or-n-p) (lambda (_) (pop replace))))
-          (should (equal (romacs-browser-downloads-destination '(:name "old.bin")) old))
+          (should (equal (romacs-browser-downloads-destination '(:download 1 :name "old.bin")) old))
           (should (equal chosen (list (expand-file-name "new.bin" dir))))
-          (should (equal (romacs-browser-downloads-destination '(:name "old.bin")) (expand-file-name "new.bin" dir))))
+          (should (equal (romacs-browser-downloads-destination '(:download 1 :name "old.bin")) (expand-file-name "new.bin" dir))))
       (delete-directory dir t))))
 
 (ert-deftest romacs-browser-downloads-replaced-file-stays-the-later-ones ()
@@ -204,15 +201,16 @@ the file the second's, whose own end releases it."
   (romacs-browser-dialogs-tests--downloads
     (let* ((file (expand-file-name "same.bin" temporary-file-directory))
            (romacs-browser-download-directory temporary-file-directory)
-           (romacs-browser-download-prompt t)
-           (romacs-browser-downloads--taken-by-id (make-hash-table)))
+           (romacs-browser-download-prompt t))
       (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
                 ((symbol-function 'y-or-n-p) #'always))
         (dolist (id '(1 2)) (romacs-browser-downloads-destination (list :name "same.bin" :download id))))
-      (romacs-browser-downloads-release 1 file)
-      (should (eql (gethash file romacs-browser-downloads--taken) 2))
+      ;; Neither has started.
+      (should (equal (romacs-browser-downloads-badge) ""))
+      (romacs-browser-downloads-release 1)
+      (should (romacs-browser-downloads--taken-p file))
       (romacs-browser-downloads-release 2)
-      (should-not (gethash file romacs-browser-downloads--taken)))))
+      (should-not (romacs-browser-downloads--taken-p file)))))
 
 (ert-deftest romacs-browser-downloads-are-recorded-and-said ()
   "A download's changes replace its record, newest first; its start and
@@ -244,8 +242,7 @@ is recorded."
          (romacs-browser-download-prompt nil)
          (romacs-browser-downloads nil)
          (romacs-browser-downloads--by-id (make-hash-table))
-         (romacs-browser-downloads--active (make-hash-table))
-         (romacs-browser-downloads--taken (make-hash-table :test #'equal))
+         (romacs-browser-downloads--live (make-hash-table))
          (romacs-browser-dialogs--queue nil)
          (romacs-browser-dialogs--asking nil)
          (noninteractive t))
