@@ -395,13 +395,13 @@ message left so."
 
 (defun romacs-mail-desktop-tests--thread-terms (buffer)
   "The query a change of the thread BUFFER shows has: its messages.
-One message without its tree knows but the thread."
+Nil for one message without its tree, which says nothing of the others."
   (with-current-buffer buffer
     (pcase major-mode
       ('romacs-mail-search-mode "id:\"<m1@example.org>\"")
       ((or 'romacs-mail-tree-mode (guard (and romacs-mail-show--message-id (romacs-mail-show--tree-op :thread))))
        (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 4 3 5))))
-      ((guard romacs-mail-show--message-id) "thread:\"<m1@example.org>\"")
+      ((guard romacs-mail-show--message-id) nil)
       (_ (romacs-mail-names-terms (mapcar (lambda (n) (format "m%d@example.org" n)) '(1 2 3)))))))
 
 (ert-deftest romacs-mail-desktop-an-open-view-never-takes-the-mail-its-number-has-now ()
@@ -421,10 +421,11 @@ One message without its tree knows but the thread."
         (setq romacs-mail-desktop-tests--rows rows romacs-mail-desktop-tests--messages messages)
         (call-interactively (key-binding "g"))
         (romacs-mail-desktop-tests--settled buffer)
-        (romacs-mail-desktop-tests--asks 1 "tag"
-          (if (derived-mode-p 'romacs-mail-tree-mode) (romacs-mail-tree-archive-thread) (romacs-mail-show-archive-thread)))
-        (should (equal (romacs-mail-desktop-tests--tagged fake-requests)
-                       (list (romacs-mail-desktop-tests--thread-terms buffer))))))))
+        (setq fake-requests nil)
+        (let ((terms (romacs-mail-desktop-tests--thread-terms buffer))
+              (archive (if (derived-mode-p 'romacs-mail-tree-mode) #'romacs-mail-tree-archive-thread #'romacs-mail-show-archive-thread)))
+          (if terms (romacs-mail-desktop-tests--asks 1 "tag" (funcall archive)) (should-error (funcall archive) :type 'user-error))
+          (should (equal (romacs-mail-desktop-tests--tagged fake-requests) (ensure-list terms))))))))
 
 (ert-deftest romacs-mail-desktop-a-thread-is-changed-by-its-messages-while-away ()
   "Its number is another thread's by the time the command goes out."

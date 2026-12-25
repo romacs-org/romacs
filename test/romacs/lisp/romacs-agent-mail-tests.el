@@ -397,6 +397,10 @@ is read only when there is none."
         (should (= 2 (length threads)))
         (should (= 3 (gethash "messages_changed" (tag "threads" names "seen" seen))))
         (should (= 3 (gethash "messages_changed" (romacs-agent-mail-tests--ok "mail_tag" "remove" ["kept"] "threads" names "seen" seen))))
+        ;; A thread's deleted mail is of what a change of the thread reaches.
+        (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "message" "start@example.org")
+        (let ((whole (gethash "seen" (tag "threads" names "dry_run" t))))
+          (should (= 3 (gethash "messages_changed" (romacs-agent-mail-tests--ok "mail_tag" "add" ["whole"] "threads" names "seen" whole)))))
         (index '(("200" "late" "Re: Plans" "In-Reply-To: <reply@example.org>")))
         (refused "threads" names "seen" seen)
         (refused "query" "subject:plans" "seen" dry)

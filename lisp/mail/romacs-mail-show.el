@@ -446,12 +446,12 @@ just asked.  The index there is now has numbers of its own."
       (user-error "This mail has not been read yet")))
 
 (defun romacs-mail-show--thread-terms ()
-  "The query of the messages of the thread shown.
-One message shown alone, its tree gone, has only the thread as it is now."
-  (let ((thread (romacs-mail-term 'thread (romacs-mail-show--thread))))
-    (cond ((not romacs-mail-show--message-id) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages)))
-          ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread)))
-          (t thread))))
+  "The query of the messages of the thread shown, or a refusal.
+One message shown alone, its tree gone, says nothing of the others."
+  (romacs-mail-show--thread)
+  (cond ((not romacs-mail-show--message-id) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages)))
+        ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread)))
+        (t (user-error "Only this mail shows, not its thread: open that to archive it"))))
 
 (defun romacs-mail-show-next ()
   "Move point to the next message header in the thread.
