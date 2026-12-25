@@ -54,11 +54,8 @@
 ;; inhibit idle sleep, keep the display active, and forward events from
 ;; logind for system sleep events.
 ;;
-;; On macOS and MS-Windows, native APIs are used to block idle sleep,
-;; keep the display active, and provide sleep event notifications.
-;;
-;; On MS-Windows, an idle sleep block that keeps the display active may
-;; not inhibit the screen saver.
+;; On macOS, native APIs are used to block idle sleep, keep the display
+;; active, and provide sleep event notifications.
 ;;
 ;; Externally to Emacs, there are system utility functions that you can
 ;; use to inspect all processes on your system that might be blocking it
@@ -78,11 +75,6 @@
 ;; On macOS, you can use the command:
 ;;
 ;;   pmset -g assertions
-;;
-;; On MS-Windows, you can use the following command which may need to be
-;; run as an administrator:
-;;
-;;   powercfg -requests
 
 ;;; Code:
 
@@ -200,11 +192,9 @@ The block is unblocked when BODY completes."
 
 (defun system-sleep--set-back-end ()
   "Determine sleep/wake host system type."
-  ;; Order matters to accommodate the cases where an NS or MS-Windows
-  ;; build have the dbus feature.
+  ;; Order matters: an NS build can have the dbus feature too.
   (setq system-sleep--back-end
         (cond ((featurep 'ns) 'ns)
-              ((featurep 'w32) 'w32)
               ((and (featurep 'dbusbind)
                     (require 'dbus))
                'dbus)
@@ -458,51 +448,6 @@ The default is \"sleep\" which is compatible with the other supported
             t
           (warn "Unable to unblock system sleep (blocks are released when Romacs dies)")
           nil))
-    (warn "Unknown `system-sleep' sleep token")
-    nil))
-
-
-;; MS-Windows support.
-
-(declare-function w32-block-system-sleep "w32fns.c")
-(declare-function w32-unblock-system-sleep "w32fns.c")
-(declare-function w32-system-sleep-block-count "w32fns.c")
-
-(cl-defmethod system-sleep--enable (&context
-                                    (system-sleep--back-end (eql 'w32)))
-  t)
-
-(cl-defmethod system-sleep--disable (&context
-                                     (system-sleep--back-end (eql 'w32)))
-  (ignore))
-
-(cl-defmethod system-sleep--block-sleep (why
-                                         allow-display-sleep
-                                         &context
-                                         (system-sleep--back-end (eql 'w32)))
-  (if-let* ((cookie (w32-block-system-sleep allow-display-sleep))
-            (token (list :system 'w32 :why why
-                         :token (cons 'w32-sleep-block cookie))))
-      (progn
-        (let ((inhibit-quit t))
-          (push token system-sleep--sleep-block-tokens))
-        token)
-    (warn "Unable to block system sleep")))
-
-(cl-defmethod system-sleep--unblock-sleep (token
-                                           &context
-                                           (system-sleep--back-end (eql 'w32)))
-  (if (memq token system-sleep--sleep-block-tokens)
-      (progn
-        (let ((inhibit-quit t))
-          (setq system-sleep--sleep-block-tokens
-                (remq token system-sleep--sleep-block-tokens)))
-        (if (eq 0 (w32-system-sleep-block-count))
-            (warn "Unable to unblock system sleep (no active tokens)")
-          (if (w32-unblock-system-sleep)
-              t
-            (warn "Unable to unblock system sleep (blocks are released when Romacs dies)")
-            nil)))
     (warn "Unknown `system-sleep' sleep token")
     nil))
 

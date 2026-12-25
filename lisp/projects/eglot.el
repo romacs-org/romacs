@@ -118,12 +118,7 @@
   ;; since that's the best we can do anyway.
   ;; FIXME: Maybe the ELPA packages for those preloaded packages should
   ;; force-reload themselves eagerly when the package is activated!
-  (let ((reload (if (fboundp 'require-with-check) ;Emacs≥30
-                    #'require-with-check
-                  (lambda (feature &rest _)
-                    ;; Just blindly reload like we used to do before
-                    ;; `require-with-check'.
-                    (load (symbol-name feature) nil 'nomessage)))))
+  (let ((reload #'require-with-check))
 
     (funcall reload 'eldoc nil 'reload)
     (funcall reload 'seq nil 'reload)
@@ -301,11 +296,8 @@ automatically)."
      . ("dart" "language-server"
         "--client-id" "emacs.eglot-dart"))
     ((elixir-mode elixir-ts-mode heex-ts-mode)
-     . ,(if (and (fboundp 'w32-shell-dos-semantics)
-                 (w32-shell-dos-semantics))
-            '("language_server.bat")
-          (eglot-alternatives
-           '("language_server.sh" "start_lexical.sh"))))
+     . ,(eglot-alternatives
+         '("language_server.sh" "start_lexical.sh")))
     ((ada-mode ada-ts-mode) . ("ada_language_server"))
     ((gpr-mode gpr-ts-mode) . ("ada_language_server" "--language-gpr"))
     (scala-mode . ,(eglot-alternatives
@@ -733,8 +725,7 @@ This can be useful when using docker to run a language server.")
 
 (defun eglot--executable-find (command &optional remote)
   "Like `executable-find', but ignore REMOTE if it is not supported."
-  (if (>= emacs-major-version 27) (executable-find command remote)
-    (executable-find command)))
+  (executable-find command remote))
 
 (declare-function treesit-grammar-location "treesit.c")
 
@@ -1254,7 +1245,6 @@ object."
   :documentation
   "Represents a server. Wraps a process for LSP communication.")
 
-(declare-function w32-long-file-name "w32proc.c" (fn))
 (defun eglot-uri-to-path (uri)
   "Convert URI to file path, helped by `eglot-current-server'."
   (when (keywordp uri) (setq uri (substring (symbol-name uri) 1)))
@@ -1267,15 +1257,8 @@ object."
     ;; `file-name-handler-alist' should know how to handle them
     ;; (bug#58790).
     (if (string= "file" (url-type url))
-        (let* ((unhexed (decode-coding-string
-                         (url-unhex-string (url-filename url)) 'utf-8-unix))
-               ;; Remove the leading "/" for local MS Windows-style paths.
-               (norm (if (and (not remote-prefix)
-                                    (eq system-type 'windows-nt)
-                                    (cl-plusp (length unhexed))
-                                    (eq (aref unhexed 0) ?/))
-                               (w32-long-file-name (substring unhexed 1))
-                             unhexed))
+        (let* ((norm (decode-coding-string
+                      (url-unhex-string (url-filename url)) 'utf-8-unix))
                ;; Even though we exchange truename URIs with the server,
                ;; ensure paths exchanged with Emacs facilities such as
                ;; Xref contains the familiar root as found by
@@ -1297,20 +1280,12 @@ TRUENAMEP indicated PATH is already a truename."
   ;; target.  Make sure we hand the server the true name of a file by
   ;; calling file-truename.
   (let ((truepath (if truenamep path (file-truename path))))
-    (if (and (url-type (url-generic-parse-url path))
-             ;; PATH might be MS Windows file name which includes a
-             ;; drive letter that looks like a URL scheme (bug#59338).
-             (not (and (eq system-type 'windows-nt)
-                       (file-name-absolute-p truepath))))
+    (if (url-type (url-generic-parse-url path))
         ;; PATH is already a URI, so forward it to the LSP server
         ;; untouched.  The server should be able to handle it, since
         ;; it provided this URI to clients in the first place.
         path
       (concat "file://"
-              ;; Add a leading "/" for local MS Windows-style paths.
-              (if (and (eq system-type 'windows-nt)
-                       (not (file-remote-p truepath)))
-                  "/")
               (url-hexify-string
                ;; Again watch out for trampy paths.
                (directory-file-name (file-local-name truepath))
@@ -1980,9 +1955,7 @@ in project `%s'."
 ;;;
 (defun eglot--format (format &rest args)
   "Like `format`, but substitutes quotes."
-  (apply #'format (if (fboundp 'substitute-quotes)
-                      (substitute-quotes format)
-                    format)
+  (apply #'format (substitute-quotes format)
          args))
 
 (defun eglot--error (format &rest args)
@@ -2016,10 +1989,7 @@ TYPE is a number indicating the message severity."
     (xref--goto-char beg)
     (pulse-momentary-highlight-region beg end 'highlight)))
 
-(defalias 'eglot--bol
-  (if (fboundp 'pos-bol) #'pos-bol
-    (lambda (&optional n) (let ((inhibit-field-text-motion t))
-                            (line-beginning-position n))))
+(defalias 'eglot--bol #'pos-bol
   "Return position of first character in current line.")
 
 (cl-defun eglot--request (server method params &key
@@ -2322,9 +2292,7 @@ and just return it.  PROMPT shouldn't end with a question mark."
 (defun eglot--plist-keys (plist) "Get keys of a plist."
   (cl-loop for (k _v) on plist by #'cddr collect k))
 
-(defalias 'eglot--ensure-list
-  (if (fboundp 'ensure-list) #'ensure-list
-    (lambda (x) (if (listp x) x (list x)))))
+(defalias 'eglot--ensure-list #'ensure-list)
 
 
 ;;; Minor modes
@@ -2861,9 +2829,7 @@ return it back to the server.  :null is returned if the list was empty."
   (_server (_method (eql telemetry/event)) &rest _any)
   "Handle notification telemetry/event.") ;; noop, use events buffer
 
-(defalias 'eglot--reporter-update
-  (if (> emacs-major-version 26) #'progress-reporter-update
-    (lambda (a b &optional _c) (progress-reporter-update a b))))
+(defalias 'eglot--reporter-update #'progress-reporter-update)
 
 (cl-defmethod eglot-handle-notification
   (server (_method (eql $/progress)) &key token value)
@@ -4459,18 +4425,7 @@ If SILENT, don't echo progress in mode-line."
                         0 howmany)))
            (done 0))
       (mapc (pcase-lambda (`(,newText ,beg . ,end))
-              (if (> emacs-major-version 30)
-                  (replace-region-contents beg end newText)
-                (let ((source (current-buffer)))
-                  (with-temp-buffer
-                    (insert newText)
-                    (let ((temp (current-buffer)))
-                      (with-current-buffer source
-                        (save-excursion
-                          (save-restriction
-                            (narrow-to-region beg end)
-                            (with-no-warnings
-                              (replace-buffer-contents temp)))))))))
+              (replace-region-contents beg end newText)
               (when reporter
                 (eglot--reporter-update reporter (cl-incf done))))
             (eglot--resolve-text-edits edits))

@@ -166,18 +166,6 @@ do not use this variable."
   "External program used by `file-cache-add-directory-using-find'."
   :type 'string)
 
-(defcustom file-cache-find-command-posix-flag 'not-defined
-  "Set to t, if `file-cache-find-command' handles wildcards POSIX style.
-This variable is automatically set to nil or non-nil
-if it has the initial value `not-defined' whenever you first
-call the `file-cache-add-directory-using-find'.
-
-Under Windows operating system where Cygwin is available, this value
-should be t."
-  :type  '(choice (const :tag "Yes" t)
-		  (const :tag "No" nil)
-		  (const :tag "Unknown" not-defined)))
-
 (defcustom file-cache-locate-command "locate"
   "External program used by `file-cache-add-directory-using-locate'."
   :type 'string)
@@ -196,26 +184,18 @@ should be t."
   "Message to display when there is a non-unique completion."
   :type 'string)
 
-(defcustom file-cache-completion-ignore-case
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      t
-     completion-ignore-case)
+(defcustom file-cache-completion-ignore-case completion-ignore-case
   "If non-nil, file-cache completion should ignore case.
 Defaults to the value of `completion-ignore-case'."
   :type 'boolean)
 
-(defcustom file-cache-case-fold-search
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      t
-    case-fold-search)
+(defcustom file-cache-case-fold-search case-fold-search
   "If non-nil, file-cache completion should ignore case.
 Defaults to the value of `case-fold-search'."
   :type 'boolean)
 
-(defcustom file-cache-ignore-case
-  (not (not (memq system-type '(ms-dos windows-nt cygwin))))
-  "Non-nil means ignore case when checking completions in the file cache.
-Defaults to nil on DOS and Windows, and t on other systems."
+(defcustom file-cache-ignore-case nil
+  "Non-nil means ignore case when checking completions in the file cache."
   :type 'boolean)
 
 (defvar file-cache-multiple-directory-message nil)
@@ -338,19 +318,9 @@ If called interactively, read the file names one by one."
 Find is run in DIRECTORY."
   (interactive "DAdd files under directory: ")
   (let ((dir (expand-file-name directory)))
-    (when (memq system-type '(windows-nt cygwin))
-      (if (eq file-cache-find-command-posix-flag 'not-defined)
-	  (setq file-cache-find-command-posix-flag
-		(executable-command-find-posix-p file-cache-find-command))))
     (with-temp-buffer
       (call-process file-cache-find-command nil t nil
-		    dir "-name"
-		    (if (memq system-type '(windows-nt cygwin))
-		        (if file-cache-find-command-posix-flag
-			    "\\*"
-			  "'*'")
-		      "*")
-		    "-print")
+		    dir "-name" "*" "-print")
       (file-cache--add-from-buffer))))
 
 ;;;###autoload

@@ -394,11 +394,7 @@ user@host, using `user-login-name' and `mail-host-address' (or `system-name')."
   :group 'mail)
 
 (defcustom auto-save-list-file-prefix
-  (cond ((eq system-type 'ms-dos)
-	 ;; MS-DOS cannot have initial dot, and allows only 8.3 names
-	 (concat user-emacs-directory "auto-save.list/_s"))
-	(t
-	 (concat user-emacs-directory "auto-save-list/.saves-")))
+  (concat user-emacs-directory "auto-save-list/.saves-")
   "Prefix for generating `auto-save-list-file-name'.
 This is used after reading your init file to initialize
 `auto-save-list-file-name', by appending Romacs's pid and the system name,
@@ -436,19 +432,13 @@ or `CVS', and any subdirectory that contains a file named `.nosearch'."
       (push (pop pending) dirs)
       (let* ((this-dir (car dirs))
 	     (contents (directory-files this-dir))
-	     (default-directory this-dir)
-	     (canonicalized (if (fboundp 'w32-untranslated-canonical-name)
-				(w32-untranslated-canonical-name this-dir))))
-	;; The Windows version doesn't report meaningful inode numbers, so
-	;; use the canonicalized absolute file name of the directory instead.
-	(setq attrs (or canonicalized
-			(file-attribute-file-identifier
-                         (file-attributes this-dir))))
+	     (default-directory this-dir))
+	(setq attrs (file-attribute-file-identifier
+                     (file-attributes this-dir)))
 	(unless (member attrs normal-top-level-add-subdirs-inode-list)
 	  (push attrs normal-top-level-add-subdirs-inode-list)
 	  (dolist (file contents)
 	    (and (string-match "\\`[[:alnum:]]" file)
-		 ;; The lower-case variants of RCS and CVS are for DOS/Windows.
 		 (not (member file '("RCS" "CVS" "rcs" "cvs")))
 		 (file-directory-p file)
 		 (let ((expanded (expand-file-name file)))
@@ -467,9 +457,7 @@ DIRS are relative."
     (while (and tail
 		;;Don't go all the way to the nil terminator.
 		(cdr tail)
-		(not (equal thisdir (car tail)))
-		(not (and (memq system-type '(ms-dos windows-nt))
-			  (equal (downcase thisdir) (downcase (car tail))))))
+		(not (equal thisdir (car tail))))
       (setq tail (cdr tail)))
     ;;Splice the new section in.
     (when tail
@@ -485,20 +473,10 @@ DIRS are relative."
 ;; USER-NAME is nil or "", use the current user.  Prefer the XDG
 ;; location only if the .emacs.d location does not exist.
 (defun startup--xdg-or-homedot (xdg-dir user-name)
-  (let ((emacs-d-dir (concat "~" user-name
-                             (if (eq system-type 'ms-dos)
-                                 "/_emacs.d/"
-                               "/.emacs.d/"))))
+  (let ((emacs-d-dir (concat "~" user-name "/.emacs.d/")))
     (cond
      ((or (file-exists-p emacs-d-dir)
-          (if (eq system-type 'windows-nt)
-              (if (file-directory-p (concat "~" user-name))
-                  (directory-files (concat "~" user-name) nil
-                                   "\\`[._]emacs\\(\\.elc?\\)?\\'"))
-            (file-exists-p (concat "~" init-file-user
-                                   (if (eq system-type 'ms-dos)
-                                       "/_emacs"
-                                     "/.emacs")))))
+          (file-exists-p (concat "~" init-file-user "/.emacs")))
       emacs-d-dir)
      ((file-exists-p xdg-dir)
       xdg-dir)
@@ -627,13 +605,8 @@ It is the default value of the variable `top-level'."
     ;; formats that aren't native to this platform.  This should be
     ;; done before calling set-locale-environment, as the latter might
     ;; use these mnemonics.
-    (cond
-     ((memq system-type '(ms-dos windows-nt))
-      (setq eol-mnemonic-unix "(Unix)"
-	    eol-mnemonic-mac  "(Mac)"))
-     (t                                   ; this is for Unix/GNU/Linux systems
-      (setq eol-mnemonic-dos  "(DOS)"
-	    eol-mnemonic-mac  "(Mac)")))
+    (setq eol-mnemonic-dos  "(DOS)"
+	  eol-mnemonic-mac  "(Mac)")
 
     (if (and (featurep 'android)
              (eq system-type 'android)
@@ -658,29 +631,13 @@ It is the default value of the variable `top-level'."
     ;; for many other file-name variables and directory lists, so it
     ;; is important to decode it ASAP.
     (when locale-coding-system
-      (let ((coding (if (eq system-type 'windows-nt)
-			;; MS-Windows build converts all file names to
-			;; UTF-8 during startup.
-			'utf-8
-		      locale-coding-system)))
+      (let ((coding locale-coding-system))
 	(save-excursion
 	  (dolist (elt (buffer-list))
 	    (set-buffer elt)
 	    (if default-directory
 		(setq default-directory
-                      (if (eq system-type 'windows-nt)
-                          ;; We pass the decoded default-directory as
-                          ;; the 2nd arg to expand-file-name to make
-                          ;; sure it sees a multibyte string as the
-                          ;; default directory; this avoids the side
-                          ;; effect of returning a unibyte string from
-                          ;; expand-file-name because it still sees
-                          ;; the undecoded value of default-directory.
-                          (let ((defdir (decode-coding-string default-directory
-                                                              coding t)))
-                            ;; Convert backslashes to forward slashes.
-                            (expand-file-name defdir defdir))
-                        (decode-coding-string default-directory coding t))))))
+                      (decode-coding-string default-directory coding t)))))
 
 	;; Decode all the important variables and directory lists, now
 	;; that we know the locale's encoding.  This is because the
@@ -747,9 +704,7 @@ It is the default value of the variable `top-level'."
     ;; need for encoding them are already loaded, we are ready to
     ;; decode charset-map-path.
     (if (listp charset-map-path)
-	(let ((coding (if (eq system-type 'windows-nt)
-			  'utf-8
-			locale-coding-system)))
+	(let ((coding locale-coding-system))
 	  (setq charset-map-path
 		(mapcar (lambda (dir)
 			  (decode-coding-string dir coding t))
@@ -772,25 +727,11 @@ It is the default value of the variable `top-level'."
 	(or auto-save-list-file-name
 	    (and auto-save-list-file-prefix
 		 (setq auto-save-list-file-name
-		       ;; Under MS-DOS our PID is almost always reused between
-		       ;; Emacs invocations.  We need something more unique.
-		       (cond ((eq system-type 'ms-dos)
-			      ;; We are going to access the auto-save
-			      ;; directory, so make sure it exists.
-			      (make-directory
-			       (file-name-directory auto-save-list-file-prefix)
-			       t)
-			      (concat
-			       (make-temp-name
-				(expand-file-name
-				 auto-save-list-file-prefix))
-			       "~"))
-			     (t
-			      (expand-file-name
-			       (format "%s%d-%s~"
-				       auto-save-list-file-prefix
-				       (emacs-pid)
-				       (system-name))))))))
+		       (expand-file-name
+			(format "%s%d-%s~"
+				auto-save-list-file-prefix
+				(emacs-pid)
+				(system-name))))))
 	(unless inhibit-startup-hooks
 	  (run-hooks 'emacs-startup-hook 'term-setup-hook))
 
@@ -799,8 +740,7 @@ It is the default value of the variable `top-level'."
 	(when (or frame-initial-frame
 		  ;; If frame-initial-frame has no meaning, do this anyway.
 		  (not (and initial-window-system
-			    (not noninteractive)
-			    (not (eq initial-window-system 'pc)))))
+			    (not noninteractive))))
 
 	  ;; FIXME: The user's init file may change
 	  ;; face-font-rescale-alist.  However, the default face
@@ -1475,18 +1415,7 @@ please check its value")
                          (format "Invalid user name %s"
                                  init-file-user)
                          :error)
-      (if (file-directory-p (expand-file-name
-                             ;; We don't support ~USER on MS-Windows
-                             ;; and MS-DOS except for the current
-                             ;; user, and always load .emacs from
-                             ;; the current user's home directory
-                             ;; (see below).  So always check "~",
-                             ;; even if invoked with "-u USER", or
-                             ;; if $USER or $LOGNAME are set to
-                             ;; something different.
-                             (if (memq system-type '(windows-nt ms-dos))
-                                 "~"
-                               (concat "~" init-file-user))))
+      (if (file-directory-p (expand-file-name (concat "~" init-file-user)))
           nil
         (display-warning 'initialization
                          (format "User %s has no home directory"
@@ -1624,23 +1553,7 @@ please check its value")
      (lambda ()
        (cond
 	((eq startup-init-directory xdg-dir) nil)
-        ((eq system-type 'ms-dos)
-         (concat "~" init-file-user "/_emacs"))
-        ((not (eq system-type 'windows-nt))
-         (concat "~" init-file-user "/.emacs"))
-        ;; Else deal with the Windows situation.
-        ((directory-files "~" nil "\\`\\.emacs\\(\\.elc?\\)?\\'")
-         ;; Prefer .emacs on Windows.
-         "~/.emacs")
-        ((directory-files "~" nil "\\`_emacs\\(\\.elc?\\)?\\'")
-         ;; Also support _emacs for compatibility, but warn about it.
-         (push `(initialization
-                 ,(format-message
-                   "`_emacs' init file is deprecated, please use `.emacs'"))
-               delayed-warnings-list)
-         "~/_emacs")
-        (t ;; But default to .emacs if _emacs does not exist.
-         "~/.emacs")))
+        (t (concat "~" init-file-user "/.emacs"))))
      (lambda ()
        (expand-file-name
         "init.el"
@@ -2292,17 +2205,10 @@ nil default-directory" name)
     ;; Use arg 1 so that we don't collapse // at the start of the file name.
     ;; That is significant on some systems.
     ;; However, /// at the beginning is supposed to mean just /, not //.
-    (if (string-match
-	 (if (memq system-type '(ms-dos windows-nt))
-	     "^\\([\\/][\\/][\\/]\\)+"
-	   "^///+")
-	 file)
+    (if (string-match "^///+" file)
 	(setq file (replace-match "/" t t file)))
-    (if (memq system-type '(ms-dos windows-nt))
-	(while (string-match "\\([\\/][\\/]\\)+" file 1)
-	  (setq file (replace-match "/" t t file)))
-      (while (string-match "//+" file 1)
-	(setq file (replace-match "/" t t file))))
+    (while (string-match "//+" file 1)
+      (setq file (replace-match "/" t t file)))
     file))
 
 ;;; startup.el ends here

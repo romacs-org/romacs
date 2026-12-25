@@ -22,9 +22,6 @@
 # Do not warn about trailing whitespace with these files.
 *.bat whitespace=cr-at-eol
 admin/charsets/mapfiles/PTCP154 whitespace=cr-at-eol
-test/gnu/test/manual/etags/c-src/dostorture.c whitespace=cr-at-eol
-test/gnu/test/manual/etags/cp-src/c.C whitespace=cr-at-eol
-test/gnu/test/manual/etags/html-src/algrthms.html whitespace=cr-at-eol
 
 # Preserve Lisp source bytes on both check-in and checkout.  Generated
 # Unicode tables can contain encoded CRLF bytes that are not line endings.
@@ -44,7 +41,6 @@ leim/MISC-DIC/cangjie-table.* -diff
 leim/MISC-DIC/pinyin.map -diff
 leim/MISC-DIC/ziranma.cin -diff
 src/msdos.c -diff
-test/gnu/test/lisp/gnus/mm-decode-resources/win1252-multipart.bin -diff
 
 # Some files should not be treated as text when diffing or merging.
 *.bmp binary

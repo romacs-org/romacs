@@ -47,27 +47,6 @@
 ;; cli-command".  This code replaces gdb-ui.el and uses MI tokens instead
 ;; of queues.  Eventually MI should be asynchronous.
 
-;; Windows Platforms:
-
-;; If you are using Emacs and GDB on Windows you will need to flush the buffer
-;; explicitly in your program if you want timely display of I/O in Emacs.
-;; Alternatively you can make the output stream unbuffered, for example, by
-;; using a macro:
-
-;;           #ifdef UNBUFFERED
-;;	     setvbuf (stdout, (char *) NULL, _IONBF, 0);
-;;	     #endif
-
-;; and compiling with -DUNBUFFERED while debugging.
-
-;; If you are using Cygwin GDB and find that the source is not being displayed
-;; in Emacs when you step through it, possible solutions are to:
-
-;;   1) Use Cygwin X Windows and Cygwin Emacs.
-;;        (Since 22.1 Emacs builds under Cygwin.)
-;;   2) Use MinGW GDB instead.
-;;   3) Use cygwin-mount.el
-
 ;;; macOS:
 
 ;; GDB in Emacs on macOS works best with FSF GDB as Apple have made
@@ -466,7 +445,7 @@ valid signal handlers.")
           (const   :tag "Unlimited" nil))
   :version "22.1")
 
-(defcustom gdb-non-stop-setting (not (eq system-type 'windows-nt))
+(defcustom gdb-non-stop-setting t
   "If non-nil, GDB sessions are expected to support the non-stop mode.
 When in the non-stop mode, stopped threads can be examined while
 other threads continue to execute.
@@ -475,19 +454,12 @@ If this is non-nil, GDB will be sent the \"set non-stop 1\" command,
 and if that results in an error, the non-stop setting will be
 turned off automatically.
 
-On MS-Windows, this is off by default, because MS-Windows targets
-don't support the non-stop mode.
-
 GDB session needs to be restarted for this setting to take effect."
   :type 'boolean
   :group 'gdb-non-stop
   :version "30.1")
 
-(defcustom gdb-debuginfod-enable-setting
-  ;; debuginfod servers are only for ELF executables, and elfutils, of
-  ;; which libdebuginfod is a part, is not usually available on
-  ;; MS-Windows.
-  (if (not (eq system-type 'windows-nt)) 'ask)
+(defcustom gdb-debuginfod-enable-setting 'ask
   "Whether to enable downloading missing debug info from debuginfod servers.
 The debuginfod servers are HTTP servers for distributing source
 files and debug info files of programs.  If GDB was built with
@@ -835,10 +807,7 @@ NOARG must be t when this macro is used outside `gud-def'."
 The name of the history file is given by environment variable GDBHISTFILE,
 falling back to \".gdb_history\" and \".gdbinit\"."
   (when (ring-empty-p comint-input-ring) ; cf shell-mode
-    (let ((hfile (expand-file-name (or (getenv "GDBHISTFILE")
-				       (if (eq system-type 'ms-dos)
-					   "_gdb_history"
-					 ".gdb_history"))))
+    (let ((hfile (expand-file-name (or (getenv "GDBHISTFILE") ".gdb_history")))
 	  ;; gdb defaults to 256, but we'll default to comint-input-ring-size.
 	  (hsize (getenv "HISTSIZE")))
       (dolist (file (append '("~/.gdbinit")
@@ -1131,14 +1100,6 @@ The following commands help control operation :
     (gdb-get-buffer-create 'gdb-inferior-io)
     (gdb-clear-inferior-io)
     (gdb-inferior-io--init-proc (get-process "gdb-inferior")))
-
-  (when (eq system-type 'windows-nt)
-    ;; Don't create a separate console window for the debuggee.
-    (gdb-input "-gdb-set new-console off" 'ignore)
-    ;; Force GDB to behave as if its input and output stream were
-    ;; connected to a TTY device (since on Windows we use pipes for
-    ;; communicating with GDB).
-    (gdb-input "-gdb-set interactive-mode on" 'ignore))
   (gdb-input "-gdb-set height 0" 'ignore)
 
   (when gdb-non-stop-setting
@@ -2032,9 +1993,7 @@ commands to be prefixed by \"-interpreter-exec console\".")
 	(setq gdb-first-done-or-error t)
 	(process-send-string proc (concat string "\n"))
 	(if (and (string-match
-                  (concat "^\\("
-                          (if (eq system-type 'windows-nt) "\026" "\004")
-                          "\\|,q\\|,quit\\|end\\)$")
+                  "^\\(\004\\|,q\\|,quit\\|end\\)$"
                   string)
 		 (> gdb-control-level 0))
 	    (setq gdb-control-level (1- gdb-control-level))))
@@ -2052,9 +2011,7 @@ commands to be prefixed by \"-interpreter-exec console\".")
             (push (cons 'mi-send to-send) gdb-debug-log))
         (process-send-string proc to-send))
       (if (and (string-match
-                  (concat "^\\("
-                          (if (eq system-type 'windows-nt) "\026" "\004")
-                          "\\|,q\\|,quit\\|end\\)$")
+                  "^\\(\004\\|,q\\|,quit\\|end\\)$"
                   string)
 	       (> gdb-control-level 0))
 	  (setq gdb-control-level (1- gdb-control-level)))

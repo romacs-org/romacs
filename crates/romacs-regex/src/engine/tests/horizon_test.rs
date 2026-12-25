@@ -269,13 +269,13 @@ fn first_lisp_string(line: &str) -> Option<String> {
 fn load_corpus_patterns() -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(|p| p.parent()).unwrap();
     let mut pats = Vec::new();
-    if let Ok(src) = std::fs::read_to_string(root.join("test/gnu/test/src/regex-resources/TESTS")) {
+    if let Ok(src) = std::fs::read_to_string(root.join("crates/romacs-regex/tests/fixtures/TESTS")) {
         for line in src.lines() {
             let p: Vec<&str> = line.splitn(3, ':').collect();
             if p.len() == 3 && !p[1].is_empty() && !p[1].contains("(.*)*") { pats.push(p[1].into()); }
         }
     }
-    if let Ok(src) = std::fs::read_to_string(root.join("test/gnu/test/src/regex-emacs-tests.el")) {
+    if let Ok(src) = std::fs::read_to_string(root.join("crates/romacs-regex/tests/fixtures/regex-emacs-tests.el")) {
         for line in src.lines().filter(|l| l.contains("string-match") || l.contains("looking-at") || l.contains("re-search")) {
             if let Some(q) = first_lisp_string(line) && !q.is_empty() && q.len() <= 64 { pats.push(q); }
         }
