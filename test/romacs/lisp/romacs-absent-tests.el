@@ -3,8 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; `make-byte-code' and `make-terminal-frame' say why Romacs leaves them
-;; out and what to use instead, as a `void-function' handler still sees,
+;; `make-byte-code', `native-compile' and the like say why Romacs leaves
+;; them out and what to use instead, as a `void-function' handler still sees,
 ;; and the dev guide tells it.  The positioned-symbol readers GNU also has
 ;; are real here.
 
@@ -43,6 +43,14 @@ callers are told; the declared paths list it."
       (should (string-match-p "callers are told: absent by design" text))
       (should (string-match-p "lisp/elisp/romacs-absent\\.el" text))))
   (should (string-match-p "make-terminal-frame: absent by design" (romacs-dev-guide ""))))
+
+(ert-deftest romacs-absent-no-native-compile-stays-a-safe-variable ()
+  "Package autoloads set `no-native-compile' for GNU's compiler; visiting
+one must not ask whether that is safe."
+  (with-temp-buffer
+    (insert ";; Local Variables:\n;; no-native-compile: t\n;; End:\n")
+    (let ((enable-local-variables :safe)) (hack-local-variables))
+    (should (equal (alist-get 'no-native-compile file-local-variables-alist) t))))
 
 (ert-deftest romacs-absent-positioned-symbols-are-real ()
   "GNU's positioned-symbol primitives are Romacs's own, not stubs."

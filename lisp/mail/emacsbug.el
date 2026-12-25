@@ -286,9 +286,6 @@ With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
     (emacs-build-description)
     (insert "Configured features:\n" system-configuration-features "\n\n")
     (fill-region (line-beginning-position -1) (point))
-    (when (and (featurep 'native-compile)
-               (null (native-comp-available-p)))
-      (insert "(NATIVE_COMP present but libgccjit not available)\n\n"))
     (insert "Important settings:\n")
     (mapc
      (lambda (var)

@@ -482,39 +482,6 @@ DIRS are relative."
       xdg-dir)
      (t emacs-d-dir))))
 
-(defvar native-comp-eln-load-path)
-(defvar native-comp-jit-compilation)
-(defvar native-comp-enable-subr-trampolines)
-
-(defvar startup--original-eln-load-path nil
-  "Original value of `native-comp-eln-load-path'.")
-
-(defun startup-redirect-eln-cache (cache-directory)
-  "Redirect the user's eln-cache directory to CACHE-DIRECTORY.
-CACHE-DIRECTORY must be a single directory, a string.
-This function destructively changes `native-comp-eln-load-path'
-so that its first element is CACHE-DIRECTORY.  If CACHE-DIRECTORY
-is not an absolute file name, it is interpreted relative
-to `user-emacs-directory'.
-For best results, call this function in your early-init file,
-so that the rest of initialization and package loading uses
-the updated value."
-  ;; Remove the original eln-cache.
-  (setq native-comp-eln-load-path (cdr native-comp-eln-load-path))
-  ;; Add the new eln-cache.
-  (push (expand-file-name (file-name-as-directory cache-directory)
-                          user-emacs-directory)
-        native-comp-eln-load-path))
-
-(defun startup--update-eln-cache ()
-  "Update the user eln-cache directory due to user customizations."
-  ;; Don't override user customizations!
-  (when (equal native-comp-eln-load-path
-               startup--original-eln-load-path)
-    (startup-redirect-eln-cache "eln-cache")
-    (setq startup--original-eln-load-path
-          (copy-sequence native-comp-eln-load-path))))
-
 (defun startup--rescale-elt-match-p (font-pattern font-object)
   "Test whether FONT-OBJECT matches an element of `face-font-rescale-alist'.
 FONT-OBJECT is a font-object that specifies a font to test.
@@ -555,24 +522,6 @@ It is the default value of the variable `top-level'."
 	      startup--xdg-config-default)))
     (setq user-emacs-directory
 	  (startup--xdg-or-homedot startup--xdg-config-home-emacs nil))
-
-    (when (featurep 'native-compile)
-      (unless (native-comp-available-p)
-        ;; Disable deferred async compilation and trampoline synthesis
-        ;; in this session.  This is necessary if libgccjit is not
-        ;; available on MS-Windows, but Emacs was built with
-        ;; native-compilation support.
-        (setq native-comp-jit-compilation nil
-              native-comp-enable-subr-trampolines nil))
-
-      ;; Form `native-comp-eln-load-path'.
-      (let ((path-env (getenv "EMACSNATIVELOADPATH")))
-        (when path-env
-          (dolist (path (split-string path-env path-separator))
-            (unless (string= "" path)
-              (push path native-comp-eln-load-path)))))
-      (push (expand-file-name "eln-cache/" user-emacs-directory)
-            native-comp-eln-load-path))
 
     ;; Look in each dir in load-path for a subdirs.el file.  If we
     ;; find one, load it, which will add the appropriate subdirs of
@@ -658,18 +607,6 @@ It is the default value of the variable `top-level'."
 		(set pathsym (mapcar (lambda (dir)
 				       (decode-coding-string dir coding t))
 				     path)))))
-        (when (featurep 'native-compile)
-          (let ((npath (symbol-value 'native-comp-eln-load-path)))
-            (set 'native-comp-eln-load-path
-                 (mapcar (lambda (dir)
-                           ;; Call expand-file-name to remove all the
-                           ;; pesky ".." from the directory names in
-                           ;; native-comp-eln-load-path.
-                           (expand-file-name
-                            (decode-coding-string dir coding t)))
-                         npath)))
-          (setq startup--original-eln-load-path
-                (copy-sequence native-comp-eln-load-path)))
 	(dolist (filesym '(data-directory doc-directory exec-directory
 					  installation-directory
 					  invocation-directory invocation-name
@@ -715,9 +652,6 @@ It is the default value of the variable `top-level'."
     (let ((old-face-font-rescale-alist face-font-rescale-alist))
       (unwind-protect
 	  (command-line)
-
-        (when (featurep 'native-compile)
-          (startup--update-eln-cache))
 
 	;; Do this again, in case .emacs defined more abbreviations.
 	(if default-directory
@@ -1009,31 +943,18 @@ init-file, or to a default value if loading is not possible."
 
              ;; If we loaded a compiled file, set `user-init-file' to
              ;; the source version if that exists.
-             (if (equal (file-name-extension user-init-file) "elc")
-                 (let* ((source (file-name-sans-extension user-init-file))
-                        (alt (concat source ".el")))
-                   (setq source (cond ((file-exists-p alt) alt)
-                                      ((file-exists-p source) source)
-                                      (t nil)))
-                   (when source
-                     (when (file-newer-than-file-p source user-init-file)
-                       (message "Warning: %s is newer than %s"
-                                source user-init-file)
-                       (sit-for 1))
-                     (setq user-init-file source)))
-               ;; Else, perhaps the user init file was compiled
-               (when (and (equal (file-name-extension user-init-file) "eln")
-                          ;; The next test is for builds without native
-                          ;; compilation support.
-                          (boundp 'comp-eln-to-el-h))
-                 (if-let* ((source (gethash (file-name-nondirectory
-                                             user-init-file)
-                                            comp-eln-to-el-h)))
-                     ;; source exists or the .eln file would not load
-                     (setq user-init-file source)
-                   (message "Warning: unknown source file for init file %S"
-                            user-init-file)
-                   (sit-for 1))))
+             (when (equal (file-name-extension user-init-file) "elc")
+               (let* ((source (file-name-sans-extension user-init-file))
+                      (alt (concat source ".el")))
+                 (setq source (cond ((file-exists-p alt) alt)
+                                    ((file-exists-p source) source)
+                                    (t nil)))
+                 (when source
+                   (when (file-newer-than-file-p source user-init-file)
+                     (message "Warning: %s is newer than %s"
+                              source user-init-file)
+                     (sit-for 1))
+                   (setq user-init-file source))))
 
              (when (and load-defaults
                         (not inhibit-default-init))
@@ -1212,9 +1133,7 @@ unconditionally."
       (loaddefs-generate dirs autoload-file excluded nil nil force)
       (dolist (file files)
         (with-demoted-errors "Error while compiling: %S"
-          (byte-recompile-file file force 0)
-          (when (native-comp-available-p)
-            (native-compile-async file)))))
+          (byte-recompile-file file force 0))))
     (when (file-exists-p autoload-file)
       (load autoload-file nil t))))
 
@@ -1465,12 +1384,6 @@ please check its value")
       startup-init-directory)))
   (setq early-init-file user-init-file)
 
-  ;; Amend `native-comp-eln-load-path', since the early-init file may
-  ;; have altered `user-emacs-directory' and/or changed the eln-cache
-  ;; directory.
-  (when (featurep 'native-compile)
-    (startup--update-eln-cache))
-
   ;; If any package directory exists, initialize the package system.
   (and user-init-file
        package-enable-at-startup
@@ -1559,12 +1472,6 @@ please check its value")
         "init.el"
         startup-init-directory))
      t)
-
-    ;; Amend `native-comp-eln-load-path' again, since the early-init
-    ;; file may have altered `user-emacs-directory' and/or changed the
-    ;; eln-cache directory.
-    (when (featurep 'native-compile)
-      (startup--update-eln-cache))
 
     (when (and deactivate-mark transient-mark-mode)
       (with-current-buffer (window-buffer)
