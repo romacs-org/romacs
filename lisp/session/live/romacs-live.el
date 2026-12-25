@@ -228,17 +228,15 @@ minor modes' map lists and the function cells of the file's prefix commands."
       (when-let* ((old (and (consp cell) (cdr (assq (cdr cell) pairs))))) (setcdr cell old)))))
 
 (defun romacs-live--before-keymaps (entry defaults)
-  "Unbind the keymap variables ENTRY's file defines, so its load makes them
-anew; their old objects, with the user's bindings (from DEFAULTS, an alist
-of variable to its library's bindings, or :unknown)."
-  (let ((saved (cl-loop for var in (romacs-live--keymap-variables entry)
-                        collect (let* ((old (default-value var))
-                                       (default (and (listp defaults) (assq var defaults))))
-                                  (list var old (and default (romacs-live-forms-user-bindings
-                                                              (romacs-live-forms-keymap-flat old t) (cdr default)))
-                                        (and default t))))))
-    (dolist (item saved) (makunbound (car item)))
-    saved))
+  "The keymap variables ENTRY's file defines, each (VARIABLE OLD USER KNOWN):
+its map, the user's bindings in it (from DEFAULTS, an alist of variable to
+its library's bindings, or :unknown) and whether those are known."
+  (cl-loop for var in (romacs-live--keymap-variables entry)
+           collect (let* ((old (default-value var))
+                          (default (and (listp defaults) (assq var defaults))))
+                     (list var old (and default (romacs-live-forms-user-bindings
+                                                 (romacs-live-forms-keymap-flat old t) (cdr default)))
+                           (and default t)))))
 
 (defun romacs-live--after-keymaps (saved entry)
   "Give each old keymap in SAVED the contents its variable now has, set the
@@ -445,6 +443,8 @@ LOADED-P names the previous copy.  DEFAULTS and ROOTS come from the plan."
                       (condition-case err
                           (progn (setq keymaps (romacs-live--before-keymaps
                                                 entry (if defaults (cdr (assoc path defaults)) :unknown)))
+                                 ;; Unbound, the load makes each anew.
+                                 (dolist (item keymaps) (makunbound (car item)))
                                  (load (or exact (file-name-sans-extension name)) nil t)
                                  nil)
                         (error (error-message-string err))

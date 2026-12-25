@@ -208,6 +208,21 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (eq (lookup-key rlt-uk-map "b") #'forward-char))
       (should (equal (plist-get row :user) (list [?u]))))))
 
+;; A quit while they are unbound: the first is unbound, the second is not.
+(ert-deftest romacs-live-a-quit-before-the-load-leaves-every-keymap-bound ()
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-kq.el" . ,(romacs-live-tests--file "rlt-kq" "(defvar rlt-kq-a-map (make-sparse-keymap))"
+                                                      "(defvar rlt-kq-b-map (make-sparse-keymap))")))
+    (require 'rlt-kq)
+    (let ((maps (mapcar #'symbol-value '(rlt-kq-a-map rlt-kq-b-map)))
+          (quit (lambda (_ _ operation _) (when (eq operation 'makunbound) (signal 'quit nil)))))
+      (romacs-live-tests--edit fx "lisp/rlt-kq.el" (romacs-live-tests--file "rlt-kq" "(defvar rlt-kq-a-map (make-sparse-keymap))"
+                                                                         "(defvar rlt-kq-b-map (make-sparse-keymap))" "(defvar rlt-kq-c 1)"))
+      (add-variable-watcher 'rlt-kq-b-map quit)
+      (unwind-protect (should (equal (plist-get (romacs-live-tests--update fx) :failed) "lisp/rlt-kq.el"))
+        (remove-variable-watcher 'rlt-kq-b-map quit))
+      (should (cl-every #'eq maps (mapcar (lambda (map) (and (boundp map) (symbol-value map))) '(rlt-kq-a-map rlt-kq-b-map)))))))
+
 ;;;; Options, variables, faces
 
 (ert-deftest romacs-live-an-untouched-option-takes-its-new-default ()
