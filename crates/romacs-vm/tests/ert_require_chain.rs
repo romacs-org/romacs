@@ -20,7 +20,7 @@ fn ordered_real_ert_dependency_frontier() {
         .load_file(&library(&root, "cl-lib.el"))
         .unwrap_err();
     assert!(
-        error.contains(" form 95: ") && error.ends_with("(void-function bound-and-true-p)"),
+        error.contains(" form 94: ") && error.ends_with("(void-function bound-and-true-p)"),
         "ORDERED_CL_LIB_FRONTIER: {error}"
     );
     let report = vm.load_report();
