@@ -64,6 +64,8 @@ pub struct Loads {
     /// request. CEF may report the end after a newer request's load started
     /// at the same URL, where it ends nothing.
     error_page: Option<(String, Option<u32>)>,
+    /// The latest load when the session asked for a stop CEF has yet to make.
+    stopping: Option<u32>,
     start: Start,
 }
 
@@ -75,7 +77,7 @@ impl Loads {
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
         let target = if url.is_empty() { Target::Unnamed } else { Target::Address(url.to_owned()) };
-        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, start: Start::Own }
+        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, stopping: None, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -195,10 +197,14 @@ impl Loads {
     /// CEF stopped loading, the page at URL. The departing document can
     /// change its own address to the exact history target during
     /// beforeunload, so a move that starts no document ends only here. A
-    /// document's start or failure would have taken the request.
+    /// document's start or failure would have taken the request. Nor does
+    /// CEF's abort name a reload or a move, so what the session stopped, if
+    /// it still waits, ends here too.
     pub fn stopped(&mut self, url: &str) -> Option<End> {
+        let stopping = self.stopping.take();
         let there = matches!(self.requested.first(), Some((_, Target::History(asked))) if asked == url);
-        (there && !self.at_blank()).then(|| self.moved_within(url))
+        if there && !self.at_blank() { return Some(self.moved_within(url)) }
+        self.give_up_to(stopping?)
     }
 
     /// The page's address changed FROM one TO another. A navigation straight
@@ -245,7 +251,11 @@ impl Loads {
             }
             (Start::Waiting { .. }, Go::Stop) => {
                 self.start = Start::Blank;
-                (false, Some(self.give_up().unwrap_or_else(|| self.end(PageEvent::LoadFailed, ABORTED, self.latest))))
+                (false, self.give_up())
+            }
+            (_, Go::Stop) => {
+                self.stopping = Some(self.latest);
+                (true, None)
             }
             _ => {
                 self.request(load, Target::Unnamed);
@@ -257,9 +267,12 @@ impl Loads {
     /// The page stays where it is: its leave-page question was refused, so
     /// the loads the session asked for never start, and CEF says nothing of
     /// them. The newest ends as aborted, settling all of them.
-    pub fn give_up(&mut self) -> Option<End> {
-        let load = self.requested.last()?.0;
-        self.requested.clear();
+    pub fn give_up(&mut self) -> Option<End> { self.give_up_to(self.requested.last()?.0) }
+
+    /// End request LOAD, if it still waits, as aborted, for those before it too.
+    fn give_up_to(&mut self, load: u32) -> Option<End> {
+        let at = self.requested.iter().position(|(serial, _)| *serial == load)?;
+        self.requested.drain(..=at);
         Some(self.end(PageEvent::LoadFailed, ABORTED, load))
     }
 
@@ -354,9 +367,37 @@ mod tests {
         loads.go(Go::Forward, 3);
         loads.destination(3, A.into());
         assert_eq!(loads.stopped(A), Some(finished(0, 3, true)));
-        // A stop asks for no load.
+        // A stop asks for no load, and at rest ends none.
         assert_eq!(loads.go(Go::Stop, 3), (true, None));
         assert_eq!(loads.stopped(A), None);
+    }
+
+    #[test]
+    fn a_stop_ends_what_waits_once_loading_stops() {
+        for go in [Go::Reload, Go::Back] {
+            let mut loads = at_a();
+            loads.go(go, 2);
+            assert_eq!(loads.go(Go::Stop, 2), (true, None));
+            // The next request may come before CEF's word.
+            loads.navigate(3, B);
+            assert_eq!(loads.stopped(A), Some(failed(ABORTED, 2, false)));
+            loads.started(B);
+            assert_eq!(loads.stopped(B), None);
+            assert_eq!(loads.finished(B, 200), Some(finished(200, 3, true)));
+        }
+    }
+
+    #[test]
+    fn a_load_that_commits_despite_a_stop_is_its_own() {
+        let mut loads = at_a();
+        loads.navigate(2, B);
+        assert_eq!(loads.go(Go::Stop, 2), (true, None));
+        loads.navigate(3, A);
+        loads.started(B);
+        assert_eq!(loads.finished(B, 200), Some(finished(200, 2, false)));
+        assert_eq!(loads.stopped(B), None);
+        loads.started(A);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 3, true)));
     }
 
     #[test]
