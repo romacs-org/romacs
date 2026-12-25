@@ -638,7 +638,9 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
                             ('failed 'romacs-agent-log-denied)
                             (_ (or accent 'romacs-agent-log-rule)))))
                 (concat " " (propertize label 'face (list face 'bold)) " ")))
-            (propertize "\n" 'face line))))
+            ;; What is last stands off the composer, which covers the rest,
+            ;; by the space between two cards at least.
+            (apply #'propertize "\n" 'face line (and romacs-agent-log--floating '(line-spacing 0.36))))))
 
 (defun romacs-agent-log--sweep (_window)
   "Draw light only before the label, while its marker is live."

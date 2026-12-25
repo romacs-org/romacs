@@ -590,7 +590,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
                   :min-lines romacs-agent-composer-min-lines
                   :max-lines romacs-agent-composer-max-lines
                   :align 'left
-                  :side-inset 0 :bottom-inset 22 :top-inset 12
+                  :side-inset 0 :bottom-inset 0 :top-inset 12
                   :placeholder "Ask anything…"
                   :header-fn (lambda (w) (romacs-agent-composer-refresh-header chat w))
                   :rim-fn (lambda () (romacs-agent-composer--session-rim chat))
