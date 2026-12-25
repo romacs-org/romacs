@@ -241,18 +241,33 @@ def compose(p, text):
     p.server.keys(text)
 
 
+def typed(p, expected):
+    """Wait until the composer's text, point and mark are EXPECTED."""
+    try:
+        until(lambda: p.server.eval(TYPED) == expected, 10, expected)
+    except Exception as error:
+        raise AssertionError(f'{p.server.eval(TYPED)}, not {expected}') from error
+
+
 def composer(p):
     compose(p, 'hello brave new world')
     until(lambda: 'world' in p.server.eval(TYPED), 10, 'the text')
     text = '"hello brave new world"'
     p.drag(p.at(COMPOSER, 'new'))
-    clicked = p.server.eval(TYPED)
+    typed(p, f'({text} 13 nil nil)')
     start = p.at(COMPOSER, 'brave')
-    p.drag(start, (start[0] + 20, start[1]), p.at(COMPOSER, ' new'), (start[0] + 100, start[1] - 200))
+    end = p.at(COMPOSER, ' new')
+    p.move(start)
+    p.button(LEFT, 1)
+    p.move((start[0] + 20, start[1]))
+    p.move(end)
+    # Motion is dropped while Lisp is behind: leave only once it came.
+    typed(p, f'({text} 12 7 drag-tracking)')
+    p.move((start[0] + 100, start[1] - 200))
+    p.button(LEFT, 0)
+    typed(p, f'({text} 12 7 nil)')
     p.move(p.at(COMPOSER, 'world'))
-    dragged = p.server.eval(TYPED)
-    if (clicked, dragged) != (f'({text} 13 nil nil)', f'({text} 12 7 nil)'):
-        raise AssertionError(f'{clicked} {dragged}')
+    typed(p, f'({text} 12 7 nil)')
     p.untouched((RIGHT, start), (RIGHT, start), (RIGHT, start))
     return p.server.eval(TYPED).startswith(f'({text} ')
 
@@ -331,9 +346,9 @@ def journey(args, out):
         for step in STEPS:
             if args.only and step.__name__ not in args.only:
                 continue
-            panels.key('F10')
-            until(lambda: server.eval('(and (get-buffer-window "work") (null panel-ran))') == 't', 10, 'the work window')
             try:
+                panels.key('F10')
+                until(lambda: server.eval('(and (get-buffer-window "work") (null panel-ran))') == 't', 10, 'the work window')
                 results[step.__name__] = bool(step(panels))
             except Exception as error:  # a step's failure is its result
                 results[step.__name__] = repr(error)
