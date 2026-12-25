@@ -2,9 +2,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; `json-pretty-print' reads with the fast settings of `json-read' where
-;; it can.  These hold it to the text, the keys and the errors of
-;; json.el's own reader where those settings do not serve.
+;; `json-pretty-print' prints a document as `json-read' reads it.  These
+;; hold it to the document's own text, keys and errors, whatever the
+;; settings of `json-read' and the encoder.
 
 ;;; Code:
 
@@ -27,6 +27,13 @@
   (should (equal (json-pretty-print-tests--minimized
                   (concat "{\"a\":1,\"caf" (string #x3fffe9) "\":2,\"b\":3}"))
                  "{\"a\":1,\"caf\\\\351\":2,\"b\":3}")))
+
+(ert-deftest json-pretty-print-leaves-no-key-behind ()
+  (let ((obarray (obarray-make))
+        (text "{\"abc\":42}"))
+    (should (equal (json-pretty-print-tests--minimized text) text))
+    (dolist (name '("abc" ":abc"))
+      (should-not (intern-soft name)))))
 
 (ert-deftest json-pretty-print-sorts-by-string-keys ()
   (let ((json-encoding-object-sort-predicate
