@@ -385,12 +385,10 @@ impl RenderApp {
     }
 
     fn declare_frame_demands(&mut self, now: EventTime) {
-        // A dirty model needs one redraw and leaves any animation cap intact.
         let shader = self
             .renderer
             .as_ref()
-            .and_then(romacs_renderer_wgpu::WgpuRenderer::shader_surface_demand)
-            .or_else(|| self.models.has_dirty().then_some(ShaderRate::Display));
+            .and_then(romacs_renderer_wgpu::WgpuRenderer::shader_surface_demand);
         self.frame_coordinator
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
@@ -402,12 +400,15 @@ impl RenderApp {
                 self.frame_coordinator.remove_window(id);
                 continue;
             }
+            // A model that changed leaves any animation cap intact.
+            let asked = self.frame_coordinator.request_pending(id);
+            let surfaces = shader.or_else(|| super::models::frame_rate(&self.models, window, asked));
             let action = reconcile_window_demands(
                 &mut self.frame_coordinator,
                 id,
                 now,
                 window.has_presentable_dirty_content(),
-                shader,
+                surfaces,
                 || Self::window_max_rate(window),
             );
             let motion = window.render.motion(plays_move);
@@ -542,7 +543,7 @@ impl RenderApp {
     }
 }
 
-fn reconcile_window_demands(
+pub(super) fn reconcile_window_demands(
     coordinator: &mut FrameCoordinator,
     id: NativeWindowId,
     now: EventTime,

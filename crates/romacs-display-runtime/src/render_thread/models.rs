@@ -13,9 +13,11 @@ use std::time::Instant;
 
 use romacs_display_protocol::frame_time::EventTime;
 
-use romacs_renderer_wgpu::model::store::ModelGpuHost;
+use romacs_renderer_wgpu::model::store::{ModelGpuHost, ModelStore};
+use romacs_renderer_wgpu::shader_surface_cache::ShaderRate;
 
 use super::RenderApp;
+use super::frame_windows::GuiFrameWindowState;
 
 /// The models a picture holds, each with the snapshot its pixels show.
 pub(super) type ModelPicture =
@@ -29,6 +31,14 @@ pub(super) fn picture_of(drawn: Option<HashSet<u32>>, current: &ModelPicture) ->
         .into_iter()
         .filter_map(|id| Some((id, *current.get(&id)?)))
         .collect()
+}
+
+/// The rate at which WINDOW needs frames for its models: its display's, while
+/// its last picture holds one that has changed since. Nothing once a redraw
+/// is ASKED: every draw takes all models as they are by then, and a deadline
+/// beside it would wake the loop for a window the platform draws no more.
+pub(super) fn frame_rate(models: &ModelStore, window: &GuiFrameWindowState, asked: bool) -> Option<ShaderRate> {
+    (!asked && models.outdates(&window.render.compositor.shown_models)).then_some(ShaderRate::Display)
 }
 
 impl RenderApp {
@@ -98,11 +108,13 @@ impl RenderApp {
 
     /// Top-level window `emacs_frame_id` presented a frame whose whole
     /// picture (root and child frames, fresh or retained) holds `picture`.
-    pub(super) fn note_models_presented(&mut self, emacs_frame_id: u64, picture: &ModelPicture) {
-        if self.models.is_empty() {
-            return;
+    pub(super) fn note_models_presented(&mut self, emacs_frame_id: u64, picture: ModelPicture) {
+        if !self.models.is_empty() {
+            self.models.presented(emacs_frame_id, &picture);
         }
-        self.models.presented(emacs_frame_id, picture);
+        if let Some(window) = self.frame_windows.get_mut(emacs_frame_id) {
+            window.render.compositor.shown_models = picture;
+        }
         self.flush_model_events();
     }
 

@@ -10,7 +10,11 @@ use romacs_display_protocol::model::{ModelChange, ModelEvent, ModelMeshSpec, Mod
 use romacs_renderer_wgpu::model::store::{GlyphHit, ModelGpuHost, ModelStatus};
 use romacs_renderer_wgpu::model::{ModelDraw, ModelScene, PickPoll, PickRequest};
 
+use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
+
 use super::RenderApp;
+use crate::render_thread::frame_sched::{FrameTick, LoopWake, NativeWindowId, PacingAction};
+use crate::render_thread::lifecycle::reconcile_window_demands;
 use crate::thread_comm::{EmacsComms, InputEvent, ThreadComms};
 
 /// Records what the store asks of the GPU.
@@ -154,7 +158,7 @@ pub(super) fn present(app: &mut RenderApp, window: u64) {
         Some(std::collections::HashSet::from([MODEL])),
         &app.model_picture(),
     );
-    app.note_models_presented(window, &picture);
+    app.note_models_presented(window, picture);
 }
 
 fn yaw(yaw: f64) -> ModelChange {
@@ -237,9 +241,9 @@ fn a_full_frame_with_the_model_fully_clipped_leaves() {
     present(&mut app, A);
     present(&mut app, B);
     assert_eq!(delivered(&emacs), ["ready", "R{true,1,0}"]);
-    app.note_models_presented(A, &super::ModelPicture::new());
+    app.note_models_presented(A, super::ModelPicture::new());
     assert!(delivered(&emacs).is_empty(), "B still shows it");
-    app.note_models_presented(B, &super::ModelPicture::new());
+    app.note_models_presented(B, super::ModelPicture::new());
     assert_eq!(delivered(&emacs), ["R{false,1,0}"]);
 }
 
@@ -647,4 +651,106 @@ fn an_orbit_ended_while_captured_waits_in_order_on_a_full_queue() {
         .collect();
     assert!(held < Duration::from_millis(150), "the render thread waited {held:?}");
     assert_eq!(heard, ["surface up", "model view"]);
+}
+
+// ----------------------------------------------------------------------
+// Which windows a model asks a frame of.
+
+/// An app with windows `A` and `B`, both showing `MODEL`.
+fn app_with_two_viewers(host: &mut FakeHost) -> RenderApp {
+    let (mut app, _emacs) = app_with_channel();
+    for window in [A, B] {
+        app.frame_windows.prepare_window(window, 800, 600, "viewer".into());
+    }
+    with_ready_model(&mut app, host);
+    for window in [A, B] {
+        draw(&mut app, host, window, observe_platform_now());
+    }
+    app
+}
+
+/// Window `window` takes its tick at `now` and draws, as `draw_frame` does:
+/// every dirty model first, whichever window shows it.
+fn draw(app: &mut RenderApp, host: &mut FakeHost, window: u64, now: EventTime) {
+    let tick = FrameTick { frame_time: now, estimated_interval: Duration::from_millis(6) };
+    app.frame_coordinator.begin_frame(NativeWindowId(window), tick);
+    app.models.render_dirty(host);
+    present(app, window);
+}
+
+/// What the loop pass at `now` does for window `window` on an `hz` display.
+fn pace(app: &mut RenderApp, window: u64, hz: u16, now: EventTime) -> PacingAction {
+    let id = NativeWindowId(window);
+    let asked = app.frame_coordinator.request_pending(id);
+    let rate = super::frame_rate(&app.models, app.frame_windows.get(window).unwrap(), asked);
+    let hz = std::num::NonZeroU16::new(hz).unwrap();
+    reconcile_window_demands(&mut app.frame_coordinator, id, now, false, rate, || hz)
+}
+
+/// The model turns in A while another window, which does not show it, has a
+/// scene of its own. That draw renders the model and clears its mark: A
+/// must still be asked, and the other must not.
+#[test]
+fn a_turn_drawn_by_an_unrelated_window_still_asks_its_viewer() {
+    let mut host = FakeHost::default();
+    let mut app = app_with_two_viewers(&mut host);
+    let now = observe_platform_now();
+    app.note_models_presented(B, super::ModelPicture::new());
+
+    update(&mut app, &mut host, 1, yaw(30.0));
+    app.models.render_dirty(&mut host);
+    app.note_models_presented(B, super::ModelPicture::new());
+
+    assert_eq!(pace(&mut app, B, 165, now), PacingAction::Sleep);
+    assert_eq!(pace(&mut app, A, 60, now), PacingAction::RequestRedraw);
+    draw(&mut app, &mut host, A, now);
+    assert_eq!(pace(&mut app, A, 60, now), PacingAction::Sleep, "A shows the turn");
+}
+
+/// Two viewers, on 165 and 60 Hz displays. The fast one draws several turns
+/// before the slow one's tick comes: the slow one is asked once, sleeps
+/// with no wake of its own until then, and ends on the last turn.
+#[test]
+fn a_slow_viewer_ends_on_the_last_turn() {
+    let mut host = FakeHost::default();
+    let mut app = app_with_two_viewers(&mut host);
+    let start = observe_platform_now();
+    let at = |ms| start.plus(Duration::from_millis(ms));
+    for step in 0..3_u32 {
+        update(&mut app, &mut host, u64::from(step) + 1, yaw(f64::from(step + 1) * 10.0));
+        let now = at(u64::from(step) * 7);
+        assert_eq!(pace(&mut app, A, 165, now), PacingAction::RequestRedraw);
+        let slow = pace(&mut app, B, 60, now);
+        assert_eq!(slow == PacingAction::RequestRedraw, step == 0, "one request, {slow:?}");
+        draw(&mut app, &mut host, A, now);
+        pace(&mut app, B, 60, now);
+        assert_eq!(app.frame_coordinator.service_deadlines(now).wake, LoopWake::Idle, "nothing to wake for");
+    }
+    draw(&mut app, &mut host, B, at(20));
+    for window in [A, B] {
+        assert_eq!(pace(&mut app, window, 60, at(40)), PacingAction::Sleep, "both show the last turn");
+    }
+    // A last turn that comes after B's tick is not lost to A's draw either.
+    update(&mut app, &mut host, 9, yaw(90.0));
+    draw(&mut app, &mut host, A, at(41));
+    assert_eq!(pace(&mut app, B, 60, at(41)), PacingAction::RequestRedraw);
+}
+
+/// The model turns under a covered window, and another window's draw takes
+/// the turn. The covered one makes no wake, and draws once it is exposed:
+/// macOS and X11 may send no redraw of their own then.
+#[test]
+fn a_covered_viewer_draws_the_turn_it_missed_once_exposed() {
+    let mut host = FakeHost::default();
+    let mut app = app_with_two_viewers(&mut host);
+    let now = observe_platform_now();
+    app.handle_window_occluded(A, true);
+    update(&mut app, &mut host, 1, yaw(30.0));
+    draw(&mut app, &mut host, B, now);
+    for _ in 0..2 {
+        assert_ne!(pace(&mut app, A, 60, now), PacingAction::RequestRedraw);
+        assert_eq!(app.frame_coordinator.service_deadlines(now).wake, LoopWake::Idle);
+    }
+    app.handle_window_occluded(A, false);
+    assert!(app.frame_coordinator.request_pending(NativeWindowId(A)));
 }
