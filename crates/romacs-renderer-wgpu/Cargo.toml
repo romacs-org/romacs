@@ -52,6 +52,7 @@ image.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
 rustix.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true
