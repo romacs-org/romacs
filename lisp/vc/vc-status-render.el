@@ -99,10 +99,14 @@ ref it is: a branch and a tag may share it."
    (max 0 (- room (min (string-width subject) 24)))))
 
 (defun vc-status-render--age (time now)
-  "The cell that ends a row, `vc-change-age-cell' of TIME and NOW, and a space
-before it, or \"\"."
-  (let ((age (vc-change-age-cell time now)))
-    (if (string-empty-p age) "" (concat " " age))))
+  "The cell that ends a row: how long before NOW its TIME was, or \"\".
+It ends at the window's edge, not after a count of columns: a subject in
+another script may be drawn wider than its columns."
+  (let ((age (vc-change-age time now)))
+    (if (string-empty-p age) ""
+      (concat (propertize (make-string (max 2 (- 6 (string-width age))) ?\s)
+                          'display `(space :align-to (- right ,(string-width age))))
+              (propertize age 'face 'vc-change-time)))))
 
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."

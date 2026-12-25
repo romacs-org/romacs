@@ -149,16 +149,18 @@ ref's name, for filters, tags shown or not."
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
                 (vc-log-graph--text graph (plist-get record :refs) (plist-get record :subject) width)
-                (plist-get record :author) (vc-change-age-cell (plist-get record :time) now) index record width
+                (plist-get record :author) (vc-change-age (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))
 
 (defun vc-log-graph--columns (id-width)
-  "The log's columns, its ids ID-WIDTH wide."
+  "The log's columns, its ids ID-WIDTH wide.  No cell of a plain row has a
+`display' property, which would have Lisp print the row, at ten times the
+cost: the age ends where the list's text does."
   `(("Commit" 1 ,id-width :face vc-log-graph-id)
     ("Subject" 2 fill)
     ("Author" 3 ,vc-log-graph-author-width :face vc-change-author)
-    ("Age" 4 ,vc-change-age-width)))
+    ("Age" 4 4 :align right :face vc-change-time)))
 
 ;;; The feed: a stream's lines, made rows as they are asked for
 

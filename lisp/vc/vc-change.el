@@ -242,19 +242,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
             ((< s (* 365 86400)) (format "%dmo" (/ s (* 30 86400))))
             (t (format "%dy" (/ s (* 365 86400))))))))
 
-(defconst vc-change-age-width 5
-  "The columns of `vc-change-age-cell', one of them always blank.")
-
-(defun vc-change-age-cell (time now)
-  "`vc-change-age' of TIME and NOW as the cell that ends a row, or \"\".
-It ends at the window's edge, not after a count of columns: a subject in
-another script may be drawn wider than its columns."
-  (let ((age (vc-change-age time now)))
-    (if (string-empty-p age) ""
-      (concat (propertize (make-string (max 1 (- vc-change-age-width (string-width age))) ?\s)
-                          'display `(space :align-to (- right ,(string-width age))))
-              (propertize age 'face 'vc-change-time)))))
-
 (defun vc-change--endpoint-label (endpoint id)
   "ENDPOINT as the header shows it, ID its full object name if known."
   (pcase endpoint

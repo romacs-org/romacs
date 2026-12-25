@@ -67,7 +67,7 @@
     (should (equal (aref row 0) "a24c3c85b284081b788d0bb84e8154645f55d2fb"))
     (should (equal (aref row 1) "a24c3c85b"))
     (should (equal (aref row 3) "Ann Author"))
-    (should (equal (string-trim (aref row 4)) "2h"))
+    (should (equal (aref row 4) "2h"))
     (should (equal (aref row 5) 3))
     (should (string-prefix-p "│ ● " text))
     (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-2))
@@ -130,6 +130,16 @@
   ;; Unbounded, nothing is cut.
   (let ((text (aref (vc-log-graph-row 0 (list :graph "*" :id "c" :short "c" :time 0 :refs '((tag . "v1")) :subject "s") 0) 2)))
     (should (string-search "v1" text))))
+
+(ert-deftest vc-log-graph-rows-are-printed-natively ()
+  "Printed in Lisp, a row costs ten times as much."
+  (with-temp-buffer
+    (let ((row (vc-log-graph-row 0 '(:graph "*" :id "c" :short "c" :refs ((branch . "b")) :author "a" :time 0 :subject "s") 7200 60)))
+      (setq romacs-list-rows--source (romacs-rows-sequence (vector row))
+            romacs-list-rows--printed (romacs-list-rows--spec (vc-log-graph--columns 7) 90))
+      (cl-letf (((symbol-function 'romacs-list-rows--line) (lambda (_row) (ert-fail "Printed in Lisp"))))
+        (romacs-list-rows--insert (list :rows (vector row))))
+      (should (string-match-p "\\`c .* 2h$" (buffer-string))))))
 
 ;;; A commit's many refs
 
