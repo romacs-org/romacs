@@ -1691,11 +1691,13 @@ last reply; a selected row lights the rails and branches up to its root."
     (should (equal (funcall field #'romacs-mail-tree-place-child) '(t t nil t nil)))
     (should (equal (funcall field #'romacs-mail-tree-place-rails) '(0 0 1 0 0)))
     ;; Message 5's path: up from 3, up from the root.
-    (let ((path (romacs-mail-tree--path places 4)))
+    (let ((path (romacs-mail-tree--path places 4 0)))
       (should (equal path '((0 . 3) (3 . 4))))
       (should (equal (mapcar (lambda (i) (romacs-mail-tree--lit places path i)) '(0 1 2 3 4))
                      '((1) (1) (1) (2 . t) (0 . t)))))
-    (should-not (romacs-mail-tree--path places 0))
+    ;; With 5 the first row on screen, what is above it is not gone through.
+    (should (equal (romacs-mail-tree--path places 4 4) '((3 . 4))))
+    (should-not (romacs-mail-tree--path places 0 0))
     ;; Lanes up to 16px apart, closer for a graph too deep for a quarter of the room,
     ;; always accounting for horizontal stretch padding within the budget.
     (should (= (romacs-mail-tree--step places 800) 16))

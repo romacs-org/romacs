@@ -283,8 +283,9 @@ first unread row, else the first."
   (when-let* ((id (romacs-mail-tree--id-at-point))
               (index (and romacs-mail-tree--index (gethash id romacs-mail-tree--index)))
               (places romacs-mail-tree--places)
-              (path (romacs-mail-tree--path places index))
               (win (get-buffer-window (current-buffer)))
+              (from (gethash (get-text-property (window-start win) 'romacs-list-id) romacs-mail-tree--index 0))
+              (path (romacs-mail-tree--path places index from))
               (end (min (point-max) (window-end win t))))
     (save-excursion
       (goto-char (window-start win))
