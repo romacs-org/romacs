@@ -326,7 +326,6 @@ impl Vm {
     pub fn run_debug_event(&mut self) -> crate::Result<()> {
         crate::host::clear_user_signal_arrival();
         if !crate::host::take_user_signals(self.debug_event_mask()) { return Ok(()); }
-        // REENTRY(eval_as_wait, clean): the source is text and its value is dropped
         self.eval_as_wait("(romacs--host-turn 'romacs--debug-event)").map(drop)
     }
 
