@@ -147,7 +147,6 @@ fn a_small_edit_is_parsed_off_the_evaluator() {
 #[test]
 fn a_small_edit_shows_for_one_frame_before_its_parse() {
     let mut vm = gnu_lisp(&[]);
-    // It counts hook calls, and a collection between frames tells every window.
     vm.set_gc_stress(0);
     vm.eval_source("(require 'treesit)").unwrap();
     let setup = format!("(progn {SYSTEM_SETUP} \
@@ -160,8 +159,15 @@ fn a_small_edit_shows_for_one_frame_before_its_parse() {
         (add-hook 'pre-redisplay-functions (lambda (_) (setq pre (1+ pre)) (treesit-parser-root-node treesit-test-parser))) \
         (setq fontification-functions (list (lambda (pos) (setq fontified (1+ fontified)) (put-text-property pos (point-max) 'fontified t)))))");
     vm.eval_source(&setup).unwrap();
+    // It counts hook calls, and a collection between frames tells every
+    // window: one now, at rest, puts the next past the last frame.
+    vm.collect_garbage();
+    let collections = vm.heap_stats().collections;
     vm.frame_snapshot(800, 600).unwrap();
-    let counts = |vm: &mut Vm| eval_display(vm, "(list parsed pre (> fontified 0))").unwrap();
+    let counts = |vm: &mut Vm| {
+        assert_eq!(vm.heap_stats().collections, collections, "a collection came between the frames");
+        eval_display(vm, "(list parsed pre (> fontified 0))").unwrap()
+    };
     assert_eq!(counts(&mut vm), "(1 1 t)");
     vm.eval_source("(progn (setq fontified 0) (goto-char (point-max)) (insert \"x\"))").unwrap();
     vm.defer_parse().unwrap();
