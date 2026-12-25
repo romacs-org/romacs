@@ -506,8 +506,41 @@ fn inspect_save(store: &Path, snapshot: &InspectSnapshot, live: &InspectStore) -
     for (_, path) in &saved[..surplus] {
         if live.stopped() { break; }
         let _ = std::fs::remove_file(path);
+        #[cfg(test)]
+        prune_pause::after_removal(live);
     }
     Ok(())
+}
+
+/// Hold the store's writer in a prune, for the test of a stop that finds it there.
+#[cfg(test)]
+pub(crate) mod prune_pause {
+    use super::{Duration, InspectStore, Mutex, inspect_lock};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    static ARMED: Mutex<Option<Sender<()>>> = Mutex::new(None);
+
+    /// Disarms on drop, so a test that fails leaves no later prune held.
+    pub(crate) struct Armed;
+    impl Drop for Armed {
+        fn drop(&mut self) { *inspect_lock(&ARMED) = None; }
+    }
+
+    /// The next prune's first removal is told here, and the writer then
+    /// waits for its stop.
+    pub(crate) fn arm() -> (Armed, Receiver<()>) {
+        let (removed, told) = channel();
+        *inspect_lock(&ARMED) = Some(removed);
+        (Armed, told)
+    }
+
+    /// Return once STORE is stopped, or at once if no one listens. The prune
+    /// itself must then see the stop.
+    pub(super) fn after_removal(store: &InspectStore) {
+        let Some(removed) = inspect_lock(&ARMED).take() else { return };
+        if removed.send(()).is_err() { return; }
+        let _ = store.changed.wait_timeout_while(store.lock(), Duration::from_secs(30), |queue| !queue.stopped);
+    }
 }
 
 fn inspect_store_thread(directory: &Path, store: &InspectStore) {
@@ -657,5 +690,30 @@ mod tests {
         assert!(waited >= INSPECT_STOP_WAIT && waited < Duration::from_secs(10), "{waited:?}");
         store.end();
         assert!(store.stop(INSPECT_STOP_WAIT), "an ended writer is seen at once");
+    }
+
+    /// A test that fails drops its half of a pause before the prune comes to
+    /// it. Either half gone, a later prune runs to its end unheld.
+    #[test]
+    fn an_abandoned_pause_holds_no_later_prune() {
+        let _turn = crate::inspect::tests::inspection();
+        let root = std::env::temp_dir().join(format!("romacs-inspect-abandoned-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let prune = |generation| {
+            for n in 0..INSPECT_KEEP { std::fs::write(root.join(format!("inspect-0-{n}.json")), "").unwrap(); }
+            let snapshot = InspectSnapshot { generation, at: Instant::now(), span: 0, cpu: None, waiting: None, json: "{}".into() };
+            let started = Instant::now();
+            inspect_save(&root, &snapshot, &InspectStore::default()).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(30), "the prune was held");
+            assert_eq!(std::fs::read_dir(&root).unwrap().count(), INSPECT_KEEP);
+        };
+        let (armed, removed) = prune_pause::arm();
+        drop(armed);
+        prune(1);
+        assert!(removed.try_recv().is_err(), "a disarmed pause was told of a removal");
+        let (_armed, removed) = prune_pause::arm();
+        drop(removed);
+        prune(2);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
