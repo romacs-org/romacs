@@ -131,8 +131,8 @@ impl MailError {
 
 /// Daemon configuration persisted in the `SQLite` `config` table.
 ///
-/// Account objects are stored verbatim as JSON (writer C owns typed account/credential
-/// handling in `src/net/`); passwords are never stored.
+/// Account objects are stored verbatim as JSON (`src/net/` owns typed account and
+/// credential handling); passwords are never stored.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct MailConfig {
     /// Maildir root directory (may begin with `~/`).

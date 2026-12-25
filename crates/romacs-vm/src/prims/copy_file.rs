@@ -80,6 +80,7 @@ pub(super) fn create_name(
     match create(path) {
         Err(e) if e.raw_os_error() == Some(libc::EEXIST) => {
             may_replace(cx, ok, name, operation)?;
+            // HOST(Path::is_dir, pure): inspect the metadata just read
             let directory = host::symlink_metadata(path).is_ok_and(|m| m.is_dir());
             Ok(if directory { Err(e) } else { replace_name(create, path) })
         }
@@ -309,7 +310,7 @@ mod create_name_tests {
         fs::create_dir(tmp.path().join("dir")).unwrap();
         let mut vm = vm();
         let mut put = |form: &str| {
-            let form = form.replace("LONG", &long).replace("@", &format!("{}/", tmp.path().display()));
+            let form = form.replace("LONG", &long).replace('@', &format!("{}/", tmp.path().display()));
             text(&mut vm, &format!("(condition-case err {form} (error (car err)))"))
         };
         let read = |name: &str| fs::read_to_string(tmp.path().join(name)).unwrap_or_else(|e| e.to_string());
