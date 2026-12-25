@@ -27,24 +27,27 @@
    view))
 
 (defmacro romacs-agent-board-tests--with (&rest body)
-  "BODY with a registry of its own, `mk' making a session in it (ID TITLE
-STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
+  "BODY with a registry and a state root of its own, `mk' making a session
+in it (ID TITLE STATE AGE &rest FIELDS), and `rows' the board's rows for a
+VIEW plist.  A board also reads and settles sessions that are on disk alone,
+so on the user's state root a test would reach their real ones."
   (declare (indent 0))
-  `(let ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent--children (make-hash-table :test #'equal))
-         (romacs-agent-glyphs nil)
-         (romacs-agent-event-functions nil)
-         (romacs-agent-board-history-limit 2)
-         (now (float-time)))
-     (cl-flet ((mk (id title state age &rest fields)
-                 (let ((session (apply #'romacs-agent--make
-                                       (append fields (list :id id :harness 'claude :provider "claude" :title title
-                                                            :state state :cwd "/p/one/" :last-time (- now age))))))
-                   (puthash id session romacs-agent--sessions)
-                   (romacs-agent--index session)
-                   session))
-               (rows #'romacs-agent-board-tests--rows))
-       ,@body)))
+  `(romacs-agent-test-with-store
+     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent--children (make-hash-table :test #'equal))
+           (romacs-agent-glyphs nil)
+           (romacs-agent-event-functions nil)
+           (romacs-agent-board-history-limit 2)
+           (now (float-time)))
+       (cl-flet ((mk (id title state age &rest fields)
+                   (let ((session (apply #'romacs-agent--make
+                                         (append fields (list :id id :harness 'claude :provider "claude" :title title
+                                                              :state state :cwd "/p/one/" :last-time (- now age))))))
+                     (puthash id session romacs-agent--sessions)
+                     (romacs-agent--index session)
+                     session))
+                 (rows #'romacs-agent-board-tests--rows))
+         ,@body))))
 
 (defun romacs-agent-board-tests--ids (rows)
   "The ids of ROWS but the headings of projects."
@@ -1016,21 +1019,18 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                          '(("busy" working) ("lane" waiting) ("idle" idle)))))))))
 
 (defmacro romacs-agent-board-tests--with-store (&rest body)
-  "Run BODY with a private SQLite store and worker refresh batch."
+  "BODY with ROOT, the state root of its own, made, and a worker refresh batch."
   (declare (indent 0))
   `(romacs-agent-board-tests--with
-     (let* ((root (make-temp-file "romacs-thread-store-" t))
-            (romacs-agent-store--db nil)
-            (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
-            (romacs-agent-ui--announced (make-hash-table :test #'eq))
-            (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
-            (romacs-agent-ui--children-timer nil)
-            (romacs-agent-event-functions '(romacs-agent-ui--on-event)))
-       (cl-letf (((symbol-function 'romacs-agent--state-root) (lambda () root)))
-         (unwind-protect (progn ,@body)
-           (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
-           (when (cdr romacs-agent-store--db) (sqlite-close (cdr romacs-agent-store--db)))
-           (delete-directory root t))))))
+     (let ((root (romacs-agent--state-root))
+           (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
+           (romacs-agent-ui--announced (make-hash-table :test #'eq))
+           (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+           (romacs-agent-ui--children-timer nil)
+           (romacs-agent-event-functions '(romacs-agent-ui--on-event)))
+       (make-directory root t)
+       (unwind-protect (progn ,@body)
+         (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))))))
 
 (ert-deftest romacs-agent-board-round-two-reopened-chat-includes-stored-children ()
   (romacs-agent-board-tests--with-store
