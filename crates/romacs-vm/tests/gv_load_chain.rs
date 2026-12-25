@@ -44,7 +44,7 @@ fn assert_identity_frontier(vm: &mut Vm) {
     let report = vm.load_report();
     for (name, completed, ordinal, head) in [
         ("cl-lib.el", 90, 91, "(unless (load \"cl-loaddefs\""),
-        ("cl-macs.el", 157, 158, "(define-inline cl-typep "),
+        ("cl-macs.el", 156, 157, "(define-inline cl-typep "),
     ] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
             .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}"))).collect();

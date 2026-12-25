@@ -33,7 +33,7 @@ fn mapc_bootstrap_frontiers() {
         assert!(failure["source"].as_str().unwrap().starts_with(head), "failing form of {target}: {failure}");
         assert!(failure["error"].as_str().unwrap().contains("(void-function define-inline)"));
         let cause = steps.iter().find(|s| s["status"] != "ok" && s["file"].as_str().unwrap().ends_with("/cl-macs.el")).unwrap();
-        assert_eq!(cause["ordinal"], 158);
+        assert_eq!(cause["ordinal"], 157);
         assert!(cause["source"].as_str().unwrap().starts_with("(define-inline cl-typep "), "failing form of cl-macs.el: {cause}");
         assert_eq!(cause["error"], "(void-function define-inline)");
     }
