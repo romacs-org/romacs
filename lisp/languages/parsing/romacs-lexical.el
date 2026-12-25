@@ -193,16 +193,17 @@ own; its newline starts the next line afresh."
     (slash romacs-lexical--slash . code) (diff romacs-lexical--diff . bol))
   "Each family's step function and first state.")
 
-(defvar romacs-lexical--scanners nil
-  "The scanners of the families lexed so far, an alist by family.")
+(defconst romacs-lexical--scanners (make-hash-table :test 'eq)
+  "The scanners of the families lexed so far, by family.
+Loading this file again empties it: its lexers may be other ones then.")
 
 (defun romacs-lexical--scanner (family)
   "FAMILY's scanner, tabulated at its first use: a table costs millions
 of instructions, and a session may colour no code of the family."
-  (or (alist-get family romacs-lexical--scanners)
+  (or (gethash family romacs-lexical--scanners)
       (pcase-let ((`(,step . ,initial) (alist-get family romacs-lexical--families)))
-        (setf (alist-get family romacs-lexical--scanners)
-              (romacs-scanner-make (romacs-scanner-marking step) initial)))))
+        (puthash family (romacs-scanner-make (romacs-scanner-marking step) initial)
+                 romacs-lexical--scanners))))
 
 (defun romacs-lexical--class (state)
   "The lexical class of text in STATE, or nil for plain code."
