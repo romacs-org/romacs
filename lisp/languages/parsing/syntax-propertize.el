@@ -71,7 +71,7 @@ from its opener again in each.  A call cut short keeps nearly half its way.")
 (defvar syntax-propertize-deadline nil
   "If non-nil, the `float-time' at which `syntax-propertize' gives up.
 It then throws to `syntax-propertize-late', which whoever binds this must
-catch.  The slices finished stay, so the next call goes on from there.")
+catch, and binds it in the buffer it is meant for alone.  The slices finished stay, so the next call goes on from there.")
 
 (defvar-local syntax-propertize-extend-region-functions
   '(syntax-propertize-wholelines)

@@ -74,10 +74,13 @@ While the timer reads on, that is at once."
                 (setq jit-lock--frame-deadline (+ (float-time) jit-lock-jump-budget))))))
 
 (defmacro jit-lock--in-time (deadline late &rest body)
-  "Return BODY's value, or LATE's if reading text is not done by DEADLINE."
+  "Return BODY's value, or LATE's if reading text is not done by DEADLINE.
+That is for this buffer's text.  A hidden one that BODY fills and fontifies, as
+Org does for source blocks, starts anew each time: cut short, it never ends."
   (declare (indent 2) (debug t))
   (let ((value (make-symbol "value")))
     `(let (,value)
+       (make-local-variable 'syntax-propertize-deadline) ; So the `let' is local.
        (if (catch 'syntax-propertize-late
              (let ((syntax-propertize-deadline ,deadline))
                (setq ,value (progn ,@body)))

@@ -106,6 +106,25 @@
       (should (eq (get-text-property start 'fontified) t)))
     (should-not jit-lock--catch-up-timer)))
 
+(ert-deftest jit-lock-catch-up-hidden-code-is-read-whole ()
+  "A mode that colours code in a hidden buffer, as Org does, is never cut short there."
+  (jit-lock-catch-up-tests--in 40000
+    (let ((code (generate-new-buffer "code")) (text (buffer-string)))
+      (unwind-protect
+          (progn
+            (setq-local font-lock-fontify-region-function
+                        (lambda (beg end &rest _)
+                          (with-current-buffer code
+                            (erase-buffer)
+                            (insert text)
+                            (jit-lock-catch-up-tests--mode)
+                            (syntax-propertize (point-max)))
+                          (put-text-property beg end 'face 'bold)))
+            (should (= (jit-lock-catch-up-tests--jump 30001) 80))
+            (should (eq (get-text-property 30001 'fontified) t))
+            (should (eq (get-text-property 30001 'face) 'bold)))
+        (kill-buffer code)))))
+
 (ert-deftest jit-lock-catch-up-two-windows-share-a-frame ()
   "Each buffer has its text, but one frame has one budget and one timer."
   (jit-lock-catch-up-tests--in 100000
