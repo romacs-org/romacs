@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'romacs-keeper)
+(require 'seq)
 (require 'warm-restart-paths)
 
 (defvar romacs-term-session)
@@ -26,26 +27,12 @@
 (declare-function romacs--term-close "terminal.rs" (session))
 (declare-function romacs--term-helper-version "terminal.rs" (session))
 
-(defvar romacs-keeper-enabled)
-(defvar romacs-keeper-attachment)
 (defvar desktop-save-buffer)
 (defvar desktop-buffer-mode-handlers)
 (defvar warm-restart-passive)
 (defvar warm-restart-activate-functions)
 (defvar warm-restart-blocker-functions)
-(declare-function romacs-keeper-attached-p "romacs-keeper" ())
-(declare-function romacs-keeper-protocol-version "romacs-keeper" ())
-(declare-function romacs-keeper-upgrade "romacs-keeper" ())
-(declare-function romacs-keeper-attach "romacs-keeper" (&optional name))
-(declare-function romacs-keeper-spawn "romacs-keeper" (kind version argv &rest args))
-(declare-function romacs-keeper-claim "romacs-keeper" (handle &optional supersedes))
-(declare-function romacs-keeper-release "romacs-keeper" (handle))
-(declare-function romacs-keeper-set-kept "romacs-keeper" (handle kept))
-(declare-function romacs-keeper-close "romacs-keeper" (handle &optional signal))
-(declare-function romacs-keeper-handles "romacs-keeper" (&optional timeout))
-(declare-function romacs-keeper-events "romacs-keeper" ())
-(declare-function romacs-keeper-socket "romacs-keeper" (&optional name))
-(declare-function romacs-restart--command "warm-restart-launch" ())
+(declare-function romacs-restart-successor-command "warm-restart-launch" ())
 (declare-function romacs-checkpoint-restart-under-way-p "romacs-checkpoint" ())
 
 (defvar-local romacs-term-handle nil
@@ -53,6 +40,14 @@
 
 (defvar-local romacs-term-keep--spawned nil
   "Non-nil when this buffer spawned its keeper handle rather than reattaching.")
+
+(defun romacs-term-keep--hold (handle &optional spawned)
+  "Make HANDLE the current buffer's, to be reattached after a restart.
+SPAWNED non-nil says this buffer spawned it.  With nil HANDLE the buffer
+holds none."
+  (setq romacs-term-handle handle
+        romacs-term-keep--spawned (and handle spawned))
+  (setq-local desktop-save-buffer (and handle #'romacs-term--desktop-save)))
 
 (defvar romacs-term-keep--watch nil
   "Timer polling keeper status while kept terminals are open.")
@@ -69,7 +64,6 @@
 
 (defun romacs-term--keeper ()
   "Return non-nil when `romacs-keeper' is enabled and attached."
-  (require 'romacs-keeper)
   (and romacs-keeper-enabled
        (or (romacs-keeper-attached-p) (romacs-keeper-attach))))
 
@@ -102,9 +96,17 @@
   "Release this buffer's keeper handle when its terminal closes."
   (when romacs-term-handle
     (ignore-errors (romacs-keeper-close romacs-term-handle))
-    (setq romacs-term-handle nil
-          romacs-term-keep--spawned nil))
+    (romacs-term-keep--hold nil))
   (romacs-term-keep--maybe-stop-watch))
+
+(defun romacs-term-keep--row (handle)
+  "Return the attached keeper's row for HANDLE, or nil."
+  (seq-find (lambda (row) (eql (plist-get row :handle) handle)) (romacs-keeper-handles)))
+
+(defun romacs-term-keep--dead-p (row)
+  "Return non-nil when the helper in the keeper's ROW has ended.
+One stopped, or continued since, still runs its shell."
+  (memq (car (plist-get row :status)) '(exited signaled)))
 
 (defun romacs-term-keep--drain-events ()
   "Record handles of terminal helpers reported exited or signaled by keeper."
@@ -112,12 +114,10 @@
     (let ((row (cdr event)))
       (when (and (eq (car event) 'status)
                  (equal (plist-get row :kind) "terminal")
-                 (memq (car (plist-get row :status)) '(exited signaled)))
+                 (romacs-term-keep--dead-p row))
         (dolist (buffer (buffer-list))
           (when (eql (buffer-local-value 'romacs-term-handle buffer) (plist-get row :handle))
-            (with-current-buffer buffer
-              (setq romacs-term-handle nil)
-              (kill-local-variable 'desktop-save-buffer))))
+            (with-current-buffer buffer (romacs-term-keep--hold nil))))
         (push (plist-get row :handle) romacs-term-keep--dead)))))
 
 (defun romacs-term-keep--release-dead ()
@@ -148,21 +148,21 @@ Attempts an in-place keeper upgrade when attached to an older keeper."
     (>= ver 2)))
 
 (defun romacs-term-keep--on-attach-failed (error-message)
-  "Clean up keeper state in the current buffer after a failed async handshake."
-  (let ((cleanup-err nil))
-    (when romacs-term-handle
-      (let ((handle romacs-term-handle)
-            (spawned romacs-term-keep--spawned))
-        (condition-case err
-            (progn
-              (if spawned
-                  (romacs-keeper-close handle)
-                (romacs-keeper-release handle))
-              (setq romacs-term-handle nil
-                    romacs-term-keep--spawned nil
-                    desktop-save-buffer nil))
-          (error
-           (setq cleanup-err (error-message-string err))))))
+  "Clean up keeper state in the current buffer after a failed async handshake.
+The buffer lets go of its handle even when the keeper refuses: killing it
+must not close a shell that still runs."
+  (let ((handle romacs-term-handle)
+        (spawned romacs-term-keep--spawned)
+        (cleanup-err nil))
+    (when handle
+      (romacs-term-keep--hold nil)
+      (condition-case err
+          (if spawned (romacs-keeper-close handle) (romacs-keeper-release handle))
+        (error
+         (setq cleanup-err (error-message-string err))
+         (unless spawned
+           (when-let* ((row (ignore-errors (romacs-term-keep--row handle))))
+             (romacs-term-keep--protect row))))))
     (when romacs-term-session
       (ignore-errors (romacs--term-close romacs-term-session))
       (setq romacs-term-session nil))
@@ -190,11 +190,9 @@ Attempts an in-place keeper upgrade when attached to an older keeper."
            (bound nil))
       (unwind-protect
           (prog1 (romacs--term-adopt handle)
-            (setq romacs-term-handle handle
-                  romacs-term-keep--spawned t
-                  bound t)
-            (romacs-term-keep--ensure-watch)
-            (setq-local desktop-save-buffer #'romacs-term--desktop-save))
+            (romacs-term-keep--hold handle t)
+            (setq bound t)
+            (romacs-term-keep--ensure-watch))
         (unless bound (ignore-errors (romacs-keeper-close handle)))))))
 
 (defun romacs-term--desktop-save (_dirname)
@@ -228,42 +226,55 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
       (romacs-term--reattach-1 misc)
       (push (cons (buffer-name) (- (float-time) started)) romacs-term-reattach-seconds))))
 
+(defun romacs-term-keep--verdict (row same-keeper unreachable)
+  "Decide what becomes of a kept terminal from the keeper's ROW for it.
+SAME-KEEPER is nil when the attached keeper is not the one that held it,
+and UNREACHABLE says why no keeper could be asked, or is nil.  Return
+\(ACTION . WHY): `adopt' it, `close' its handle, `forget' it where it is,
+or tell the user the keeper is `unreachable'."
+  (let ((version (plist-get row :version)))
+    (cond
+     (unreachable (cons 'unreachable unreachable))
+     ((not same-keeper) '(forget . "the keeper that held it is gone"))
+     ((not row) '(forget . "its keeper no longer holds it"))
+     ((romacs-term-keep--dead-p row)
+      (cons 'close (format "its helper process ended (%s)"
+                           (mapconcat (lambda (part) (format "%s" part)) (plist-get row :status) " "))))
+     ((not (eql version romacs-term-keep-protocol-version))
+      (cons 'forget (format "its helper speaks protocol version %s (this build requires %d)"
+                            version romacs-term-keep-protocol-version)))
+     (t '(adopt)))))
+
+(defun romacs-term-keep--protect (row)
+  "Keep ROW's handle, which cannot be claimed yet, from the sweep of orphans."
+  (let* ((handle (plist-get row :handle))
+         (key (romacs-term-keep--protect-key handle)))
+    (when (and (not (plist-get row :kept))
+               (ignore-errors (romacs-keeper-set-kept handle t) t)
+               (not (member key romacs-term-keep--protected)))
+      (push key romacs-term-keep--protected))))
+
 (defun romacs-term--reattach-1 (misc)
   "Perform keeper lookup and adoption for MISC in an unbound buffer."
   (let* ((handle (plist-get misc :handle))
          (unreachable nil)
-         (keeper (and (condition-case err (romacs-term--keeper)
-                        (romacs-keeper-error (setq unreachable (error-message-string err)) nil))
-                      (equal (plist-get romacs-keeper-attachment :incarnation) (plist-get misc :incarnation))))
-         (row nil))
-    (when keeper
-      (dolist (candidate (romacs-keeper-handles))
-        (when (eql (plist-get candidate :handle) handle) (setq row candidate))))
-    (cond
-     (unreachable
-      (romacs-term--ended unreachable 'error)
-      (romacs-term--say-error (format "Terminal %s did not come back: %s" (buffer-name) unreachable)))
-     ((not keeper) (romacs-term--ended "the keeper that held it is gone"))
-     ((not row) (romacs-term--ended "its keeper no longer holds it"))
-     ((not (equal (plist-get row :status) '(running)))
-      (ignore-errors (romacs-keeper-close handle))
-      (romacs-term--ended (format "its helper process ended (%s)"
-                                  (mapconcat (lambda (part) (format "%s" part)) (plist-get row :status) " "))))
-     ((not (eql (plist-get row :version) romacs-term-keep-protocol-version))
-      (romacs-term--ended
-       (format "its helper speaks protocol version %s (this build requires %d)"
-               (plist-get row :version) romacs-term-keep-protocol-version)))
-     ((not (romacs-term-keep--ensure-release-support))
-      (let ((key (romacs-term-keep--protect-key handle)))
-        (when (and (not (plist-get row :kept))
-                   (ignore-errors (romacs-keeper-set-kept handle t) t)
-                   (not (member key romacs-term-keep--protected)))
-          (push key romacs-term-keep--protected)))
-      (romacs-term--ended
-       (format "its keeper speaks protocol version %s and cannot release failed claims; upgrade keeper first"
-               (or (romacs-keeper-protocol-version) 0))))
-     (t
-      (romacs-term--claim-and-adopt handle misc)))))
+         (same-keeper (and (condition-case err (romacs-term--keeper)
+                             (romacs-keeper-error (setq unreachable (error-message-string err)) nil))
+                           (equal (plist-get romacs-keeper-attachment :incarnation) (plist-get misc :incarnation))))
+         (row (and same-keeper (romacs-term-keep--row handle))))
+    (pcase-let ((`(,action . ,why) (romacs-term-keep--verdict row same-keeper unreachable)))
+      (cond
+       ((not (eq action 'adopt))
+        (when (eq action 'close) (ignore-errors (romacs-keeper-close handle)))
+        (romacs-term--ended why (and (eq action 'unreachable) 'error))
+        (when (eq action 'unreachable)
+          (romacs-term--say-error (format "Terminal %s did not come back: %s" (buffer-name) why))))
+       ((romacs-term-keep--ensure-release-support) (romacs-term--claim-and-adopt handle misc))
+       (t
+        (romacs-term-keep--protect row)
+        (romacs-term--ended
+         (format "its keeper speaks protocol version %s and cannot release failed claims; upgrade keeper first"
+                 (or (romacs-keeper-protocol-version) 0))))))))
 
 (defun romacs-term--claim-and-adopt (handle misc)
   "Claim keeper HANDLE using MISC and bind the current buffer to its terminal."
@@ -275,14 +286,12 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
           (setq romacs-term-session
                 (condition-case nil (romacs--term-adopt handle)
                   (error (romacs--term-adopt handle (plist-get misc :columns) (plist-get misc :rows)))))
-          (setq romacs-term-handle handle
-                romacs-term-keep--spawned nil
-                bound t)
+          (romacs-term-keep--hold handle)
+          (setq bound t)
           (when (and (member key romacs-term-keep--protected)
                      (ignore-errors (romacs-keeper-set-kept handle nil) t))
             (setq romacs-term-keep--protected (delete key romacs-term-keep--protected)))
           (romacs-term-keep--ensure-watch)
-          (setq-local desktop-save-buffer #'romacs-term--desktop-save)
           (romacs-term--bound))
       (unless bound
         (ignore-errors (romacs-keeper-release handle))))))
@@ -294,7 +303,7 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
   "Return the helper version range (LOW . HIGH) supported by the restart target.
 A terminal's own directory may be a remote host's: the program is not."
   (let ((program (with-current-buffer (window-buffer (selected-window))
-                   (car (car (romacs-restart--command))))))
+                   (caar (romacs-restart-successor-command)))))
     (warm-restart-locally (romacs-term--program-versions program))))
 
 (defun romacs-term--program-versions (program)
@@ -361,35 +370,53 @@ Its resume command (OSC 7577) waits for `romacs-term-resume'; nothing runs it."
         (funcall attach)))
     buffer))
 
+(defun romacs-term-keep--buffer-name (row)
+  "Return the name the terminal in the keeper's ROW had, or a plain one."
+  (let ((name (decode-coding-string (or (plist-get row :metadata) "") 'utf-8)))
+    (if (string-empty-p name) "*romacs-term*" name)))
+
+(defun romacs-term-keep--adopt-orphan (row)
+  "Reattach the terminal in the keeper's ROW in a new buffer, and return that.
+It takes over no buffer of the same name: that one may hold another
+terminal, or say why one did not come back."
+  (with-current-buffer (generate-new-buffer (romacs-term-keep--buffer-name row))
+    (condition-case err
+        (progn
+          (romacs-term--prepare default-directory)
+          (romacs-term--reattach (list :handle (plist-get row :handle)
+                                       :incarnation (plist-get romacs-keeper-attachment :incarnation)
+                                       :columns 80 :rows 24)))
+      (error
+       (unless romacs-term-session (romacs-term--ended (error-message-string err) 'error))))
+    (current-buffer)))
+
+(defun romacs-term-keep--say-adopted (buffers)
+  "Tell which of BUFFERS, made for orphans, have their terminal and which not."
+  (let ((names (lambda (buffers) (mapconcat #'buffer-name buffers ", ")))
+        (lost (seq-remove (lambda (buffer) (buffer-local-value 'romacs-term-session buffer)) buffers)))
+    (when-let* ((back (seq-difference buffers lost)))
+      (message "Terminals brought back: %s" (funcall names back)))
+    (when lost
+      (romacs-term--say-error (format "Terminals that did not come back: %s" (funcall names lost))))))
+
 ;;;###autoload
 (defun romacs-term-adopt-orphans ()
-  "Reattach any running orphan terminals left in the keeper by an earlier session."
+  "Reattach the terminals an earlier session left running in the keeper.
+Each gets a buffer of its own, which says why if it did not come back.
+Return the buffers."
   (interactive)
-  (require 'romacs-keeper)
   (let ((buffers nil))
     (when (and romacs-keeper-enabled
                (or (romacs-keeper-attached-p) (file-exists-p (romacs-keeper-socket)))
                (romacs-term--keeper))
       (dolist (row (romacs-keeper-handles))
-        (when (and (equal (plist-get row :kind) "terminal")
-                   (not (plist-get row :owner-alive))
-                   (memq (car (plist-get row :status)) '(exited signaled)))
-          (ignore-errors (romacs-keeper-close (plist-get row :handle))))
-        (let ((name (decode-coding-string (plist-get row :metadata) 'utf-8)))
-          (when (and (equal (plist-get row :kind) "terminal")
-                     (not (plist-get row :owner-alive))
-                     (equal (plist-get row :status) '(running))
-                     (not (string-empty-p name))
-                     (not (and (get-buffer name) (buffer-local-value 'romacs-term-session (get-buffer name)))))
-            (with-current-buffer (get-buffer-create name)
-              (romacs-term--prepare default-directory)
-              (romacs-term--reattach (list :handle (plist-get row :handle)
-                                           :incarnation (plist-get romacs-keeper-attachment :incarnation)
-                                           :columns 80 :rows 24))
-              (push (current-buffer) buffers)))))
-      (when buffers
-        (message "Terminals brought back: %s" (mapconcat #'buffer-name buffers ", "))))
-    (nreverse buffers)))
+        (when (and (equal (plist-get row :kind) "terminal") (not (plist-get row :owner-alive)))
+          (if (romacs-term-keep--dead-p row)
+              (ignore-errors (romacs-keeper-close (plist-get row :handle)))
+            (push (romacs-term-keep--adopt-orphan row) buffers))))
+      (setq buffers (nreverse buffers))
+      (romacs-term-keep--say-adopted buffers))
+    buffers))
 
 ;;;###autoload
 (defun romacs-term--adopt-saying-why ()

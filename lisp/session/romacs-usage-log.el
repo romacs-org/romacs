@@ -125,6 +125,8 @@
 
 ;;; Code:
 
+(declare-function xdg-state-home "xdg" ())
+
 (defconst romacs-usage-log-user-conditions
   '(beginning-of-buffer end-of-buffer quit minibuffer-quit user-error text-read-only buffer-read-only
     mark-inactive)
@@ -541,13 +543,19 @@ names one and the session is interactive."
     (when (and file (not (string-empty-p file)) (not noninteractive))
       (romacs-usage-log--enable file))))
 
+(defun romacs-usage-log--state (name)
+  "The file or directory NAME of the state directory."
+  ;; Not at the top: every launch loads this file.
+  (require 'xdg)
+  (expand-file-name name (xdg-state-home)))
+
 (defun romacs-usage-log-sessions ()
   "Where session records are: the launcher's, STATE/romacs/sessions/."
-  (expand-file-name "romacs/sessions/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+  (romacs-usage-log--state "romacs/sessions/"))
 
 (defun romacs-usage-log--session-pointer (name)
   "The file naming server NAME's session record, for its unit's end."
-  (expand-file-name (format "romacs/server-%s.session" name) (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+  (romacs-usage-log--state (format "romacs/server-%s.session" name)))
 
 (defvar romacs-usage-log--session nil
   "This server's session record: (DIRECTORY . SESSION-PLIST).")

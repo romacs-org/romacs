@@ -67,6 +67,14 @@ fn isolate_signal(cx, isolate: Value, signal: Value) {
     cx.isolate_signal(natural_number(isolate)?, signal)
 }}
 
+// (romacs--isolate-leave ID): worker ID is live no more, so the session's
+// end kills it if it is still there (`Isolates::kill_leaving').
+defsubr! { name = "romacs--isolate-leave", gnu = "romacs:isolate", effect = Global,
+fn isolate_leave(cx, isolate: Value) {
+    cx.isolate_leave(natural_number(isolate)?);
+    Ok(Value::NIL)
+}}
+
 // (romacs--isolate-reap ID): worker ID's wait status once it exited, else nil.
 defsubr! { name = "romacs--isolate-reap", gnu = "romacs:isolate", effect = Global,
 fn isolate_reap(cx, isolate: Value) {

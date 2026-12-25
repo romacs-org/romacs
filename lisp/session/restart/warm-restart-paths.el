@@ -10,6 +10,8 @@
 
 ;;; Code:
 
+(require 'xdg)
+
 (defvar warm-restart-directory)
 
 ;; A file name operation, on an absolute local name too, goes to the host
@@ -32,7 +34,7 @@ image records each buffer's own directory, so none is bound."
   (warm-restart-locally
     (file-name-as-directory
      (expand-file-name (or (bound-and-true-p warm-restart-directory)
-                           (expand-file-name "romacs/warm-restart/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))))))
+                           (expand-file-name "romacs/warm-restart/" (xdg-state-home)))))))
 
 (defun warm-restart--directory ()
   "The image directory, made private when new."

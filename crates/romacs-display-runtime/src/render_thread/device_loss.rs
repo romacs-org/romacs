@@ -64,6 +64,9 @@ pub(super) struct DeviceLossDetector {
     /// Set by a newly seen validation error; drained by [`Self::take_repaint`].
     repaint: Arc<AtomicBool>,
     failed_recoveries: u32,
+    /// The device was lost and none installed since: the evaluator has yet
+    /// to hear that its images went with it.
+    reset_owed: bool,
     /// After a failed rebuild, none before this: other wakes come sooner.
     retry_at: Option<romacs_display_protocol::frame_time::EventTime>,
 }
@@ -75,6 +78,7 @@ impl DeviceLossDetector {
             consecutive_surface_lost: 0,
             repaint: Arc::new(AtomicBool::new(false)),
             failed_recoveries: 0,
+            reset_owed: false,
             retry_at: None,
         }
     }
@@ -146,8 +150,17 @@ impl DeviceLossDetector {
         let lost = self.flag.swap(false, Ordering::SeqCst);
         if lost {
             self.consecutive_surface_lost = 0;
+            self.reset_owed = true;
         }
         lost
+    }
+
+    /// A new device is up, whichever way it came: no rebuild has failed
+    /// since. True, once, when it replaces a lost one.
+    pub(super) fn installed(&mut self) -> bool {
+        self.failed_recoveries = 0;
+        self.retry_at = None;
+        std::mem::take(&mut self.reset_owed)
     }
 
     /// Record one `CurrentSurfaceTexture::Lost` acquisition. Returns true

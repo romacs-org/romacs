@@ -5,7 +5,6 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,10 +12,11 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 
 use crossbeam_channel::{Sender, unbounded};
-use romacs_keeper::spawn::{self, End, Pidfd, Spec, Status};
+use romacs_keeper::spawn::{self, End, Pidfd, Spec};
 use romacs_remote_proto::msg::{ErrorCode, Event, ExecResult, Frame, PROC_WINDOW, Response, RpcError};
 use rustix::termios::{Winsize, tcsetwinsize};
 
+use crate::child_end::ChildEnd;
 use crate::lock;
 
 struct ManagedProc {
@@ -303,32 +303,21 @@ fn spawn_io_pumps(
             for handle in handles.into_iter().flatten() {
                 let _ = handle.join();
             }
-            let (exit_code, signal) = wait_and_remove(proc_id, &procs);
+            let (exit_code, signal) = wait_and_remove(proc_id, &procs).to_wire();
             let _ = tx.send(Frame::Event(Event::ProcExit { proc_id, exit_code, signal }));
         });
 }
 
-fn wait_and_remove(proc_id: u64, procs: &Mutex<HashMap<u64, ManagedProc>>) -> (Option<i32>, Option<i32>) {
+fn wait_and_remove(proc_id: u64, procs: &Mutex<HashMap<u64, ManagedProc>>) -> ChildEnd {
     loop {
         let poll_fd = {
-            let guard = procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut guard = procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let Some(entry) = guard.get(&proc_id) else {
-                return (None, None);
+                return ChildEnd::Unknown;
             };
-            if let Some(status) = spawn::wait(&entry.pidfd) {
-                match status {
-                    Status::Exited(code) => {
-                        drop(guard);
-                        procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&proc_id);
-                        return (Some(code), None);
-                    }
-                    Status::Signaled(sig) => {
-                        drop(guard);
-                        procs.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&proc_id);
-                        return (None, Some(sig));
-                    }
-                    _ => {}
-                }
+            if let Some(end) = spawn::wait(&entry.pidfd).and_then(ChildEnd::of) {
+                guard.remove(&proc_id);
+                return end;
             }
             entry.pidfd.try_clone().ok()
         };
@@ -337,7 +326,7 @@ fn wait_and_remove(proc_id: u64, procs: &Mutex<HashMap<u64, ManagedProc>>) -> (O
             let timeout = rustix::event::Timespec { tv_sec: 0, tv_nsec: 25_000_000 };
             let _ = rustix::event::poll(&mut pfds, Some(&timeout));
         } else {
-            return (None, None);
+            return ChildEnd::Unknown;
         }
     }
 }
@@ -417,7 +406,7 @@ fn collect_and_wait(
         if exit.is_none()
             && let Ok(Some(status)) = child.try_wait()
         {
-            exit = Some((status.code(), status.signal()));
+            exit = Some(ChildEnd::from(status));
         }
         if let Some(ref f) = out_fd
             && drain_pipe_nonblock(f, &mut stdout)
@@ -429,10 +418,11 @@ fn collect_and_wait(
         {
             err_fd = None;
         }
-        if let Some((exit_code, signal)) = exit
+        if let Some(end) = exit
             && out_fd.is_none()
             && err_fd.is_none()
         {
+            let (exit_code, signal) = end.to_wire();
             return Ok(ExecResult { exit_code, signal, stdout, stderr });
         }
         poll_exec_fds(if exit.is_none() { pidfd } else { None }, out_fd.as_ref(), err_fd.as_ref());

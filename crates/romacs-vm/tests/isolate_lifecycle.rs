@@ -50,6 +50,21 @@ fn a_retired_zygote_has_a_deadline_only_once_nothing_lingers() {
     assert_eq!(step(&mut vm, &retired("t"), "(child-gone)"), "(nil (end nil))", "the clock restarts, still no deadline");
 }
 
+/// Only a kill its caller asked for, or a shutdown, waits for a worker.
+/// The pool's own end of a busy one signals it, tells a child's zygote and
+/// settles its calls at once; a zygote gets SIGKILL, having no deadline
+/// while it lingers.
+#[test]
+fn an_end_never_waits_for_its_worker() {
+    let mut vm = vm();
+    let busy = |role: &str| format!(":role {role} :phase live :signal nil :forked t :pending t :child {}", if role == "job" { "t" } else { "nil" });
+    let settled = "(settle isolate-killed nil) (hook isolate-killed nil nil))";
+    assert_eq!(step(&mut vm, &busy("nil"), "(end)"), format!("(retired (signal 15) (end 15) {settled}"));
+    assert_eq!(step(&mut vm, &busy("job"), "(end)"), format!("(retired (signal 15) (end 15) (zygote-gone) {settled}"));
+    assert_eq!(step(&mut vm, &busy("zygote"), "(end)"), format!("(retired (signal 9) (end 9) {settled}"));
+    assert_eq!(step(&mut vm, ":role zygote :phase retired :pending t", "(end)"), "nil");
+}
+
 /// Shutdown signals zygotes and unforked job children without waiting,
 /// SIGKILL and SIGHUP before any settlement or report; a dead one is left
 /// alone; a forked job child is killed and waited for.

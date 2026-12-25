@@ -1,0 +1,1 @@
+romacs--isolate-leave tells Rust that an isolate is live no more: the session's end kills those still there with no Lisp.

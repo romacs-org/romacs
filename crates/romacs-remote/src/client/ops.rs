@@ -7,7 +7,7 @@ use std::time::Duration;
 use romacs_remote_proto::msg::{ErrorCode, Request, Response, RpcError};
 use romacs_remote_proto::path::RemotePath;
 
-use super::conn::{LONG_CALL, RemoteConn};
+use super::conn::{LONG_CALL, RemoteConn, closed};
 use super::transport::{self, Serve};
 use super::{Quit, RemoteManager};
 use crate::lock;
@@ -98,14 +98,17 @@ impl RemoteManager {
     pub fn watch_add(&self, remote: &RemotePath, watch_attributes: bool, quit: &mut Quit<'_>) -> Result<(String, u64), RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
         match conn.ask(Request::WatchAdd { path: remote.localname.clone(), watch_attributes }, quit)? {
-            Response::WatchId(id) => Ok((conn.key.clone(), id)),
+            Response::WatchId(id) if conn.live.watching.add(id, remote.localname.clone()) => Ok((conn.key.clone(), id)),
+            Response::WatchId(_) => Err(closed()),
             other => Err(RpcError::new(ErrorCode::Io, format!("unexpected watch_add reply: {other:?}"))),
         }
     }
 
     /// End a watch. Nothing depends on the answer, so none is awaited.
     pub fn watch_remove(&self, conn_key: &str, watch_id: u64) {
-        if let Some(conn) = lock(&self.conns).get(conn_key) {
+        if let Some(conn) = lock(&self.conns).get(conn_key)
+            && conn.live.watching.remove(watch_id)
+        {
             let _ = conn.fire_and_forget(Request::WatchRemove { watch_id });
         }
     }
