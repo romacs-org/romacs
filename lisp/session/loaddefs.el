@@ -28802,6 +28802,11 @@ DIRECTORY, of a directory read), else run `vc-dir' as a command.
 (register-definition-prefixes "vc-status-worktrees" '("vc-"))
 
 
+;;; Generated autoloads from ../vc/vc-worktree-rows.el
+
+(register-definition-prefixes "vc-worktree-rows" '("vc-worktree-"))
+
+
 ;;; Generated autoloads from ../languages/vera-mode.el
 
 (push '(vera-mode 2 28) package--builtin-versions)

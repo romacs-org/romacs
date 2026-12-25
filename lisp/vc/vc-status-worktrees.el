@@ -23,6 +23,7 @@
 (require 'vc-status-render)
 (require 'vc-ops)
 (require 'vc-review-probe)
+(require 'vc-worktree-rows)
 
 (declare-function vc-status "vc-status" (&optional directory))
 (declare-function vc-log-graph-show "vc-log-graph" (root scope &optional title))
@@ -59,26 +60,11 @@ standing until the next one replaces it.")
 
 ;;;; Pure selection and ordering
 
-(defun vc-status-worktrees--newest (rows)
-  "Return ROWS sorted by :time descending, entries without time last."
-  (sort (copy-sequence rows)
-        (lambda (a b) (> (or (plist-get a :time) -1) (or (plist-get b :time) -1)))))
-
-(defun vc-status-worktrees--decorate (wt probes marks)
-  "Enrich raw worktree plist WT with PROBES, MARKS and :settled."
-  (let* ((path (plist-get wt :path))
-         (probe (and probes (gethash path probes)))
-         (target (or (plist-get wt :branch) (plist-get wt :head)))
-         (progress (and marks (vc-change-marks-progress marks target (plist-get wt :head))))
-         (row (append (list :target target)
-                      (and progress (list :progress progress))
-                      ;; The listing counts a branch: counts probed are of the
-                      ;; detached head it had before.
-                      (if (plist-get wt :branch) (list :dirty (plist-get probe :dirty)) probe)
-                      wt))
-         (settled (not (or (> (or (plist-get row :ahead) 0) 0)
-                           (memq (plist-get row :dirty) '(modified untracked))))))
-    (append (list :settled settled) row)))
+(defun vc-status-worktrees--row (worktree probes marks)
+  "WORKTREE as a row, with what PROBES learnt of it and its progress in MARKS."
+  (let* ((row (vc-worktree-row worktree (and probes (gethash (plist-get worktree :path) probes))))
+         (progress (vc-change-marks-progress marks (plist-get row :target) (plist-get row :head))))
+    (append (and progress (list :progress progress)) row)))
 
 (defun vc-status-worktrees-select (worktrees trunk probes marks limit)
   "Select and order WORKTREES for display against TRUNK.
@@ -88,9 +74,9 @@ non-agent rows.
 Return (:shown :probe :more :total :active :agents :trunk): :probe are
 the rows to ask, those shown and the ones the listing alone puts first.
 A state kept in PROBES takes no other worktree's turn to be asked."
-  (let* ((rows (mapcar (lambda (w) (vc-status-worktrees--decorate w probes marks)) worktrees))
-         (owned (vc-status-worktrees--newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
-         (rest (vc-status-worktrees--newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
+  (let* ((rows (mapcar (lambda (w) (vc-status-worktrees--row w probes marks)) worktrees))
+         (owned (vc-worktree-newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
+         (rest (vc-worktree-newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
          (room (max 0 (- limit (length owned))))
          (active (seq-remove (lambda (r) (plist-get r :settled)) rest))
          (shown (if (or owned active)
@@ -355,7 +341,7 @@ changes when no commits are ahead, or open its status when clean."
          (target (plist-get row :target))
          (trunk vc-status-worktrees--trunk)
          (ahead (or (plist-get row :ahead) 0))
-         (dirty (memq (plist-get row :dirty) '(modified untracked))))
+         (dirty (vc-worktree-changed-p row)))
     (vc-request-drop 'vc-status-worktrees--review)
     (cond
      ((and (> ahead 0) trunk) (vc-status-worktrees--review-from-base path trunk target))

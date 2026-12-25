@@ -16,6 +16,7 @@
 (require 'vc-change)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
+(require 'vc-worktree-rows)
 
 (defgroup vc-review nil
   "The work in flight in a repository, for review."
@@ -51,30 +52,15 @@ colour on the glass background.")
 
 ;;; Rows: pure
 
-(defun vc-review--newest-first (entries)
-  "ENTRIES sorted by :time, newest first, those without one last."
-  (sort (copy-sequence entries)
-        (lambda (a b) (> (or (plist-get a :time) -1) (or (plist-get b :time) -1)))))
-
-(defun vc-review--settled-p (row)
-  "Whether ROW is settled work: no commit known that the trunk lacks and,
-for a worktree, no uncommitted change known.  A detached head is settled
-until its counts, asked as it shows, say otherwise."
-  (not (or (> (or (plist-get row :ahead) 0) 0) (memq (plist-get row :dirty) '(modified untracked)))))
-
 (defun vc-review--worktree-row (worktree probes)
-  "WORKTREE as a row, with what PROBES learnt of it: its uncommitted state
-and, detached, its counts."
-  (let ((row (append (list :id (list 'worktree (plist-get worktree :path)) :kind 'worktree
-                           :target (or (plist-get worktree :branch) (plist-get worktree :head)))
-                     (gethash (plist-get worktree :path) probes)
-                     worktree)))
-    (append (list :settled (vc-review--settled-p row)) row)))
+  "WORKTREE as a row, with what PROBES learnt of it."
+  (append (list :id (list 'worktree (plist-get worktree :path)) :kind 'worktree)
+          (vc-worktree-row worktree (gethash (plist-get worktree :path) probes))))
 
 (defun vc-review--branch-row (branch)
   "BRANCH as a row."
   (append (list :id (list 'branch (plist-get branch :name)) :kind 'branch
-                :target (plist-get branch :name) :settled (vc-review--settled-p branch))
+                :target (plist-get branch :name) :settled (vc-worktree-settled-p branch))
           branch))
 
 (defun vc-review-rows (work trunk show-settled probes)
@@ -89,24 +75,24 @@ no WORK."
   (when (and work (not (plist-get work :error)))
     (let* ((held (cons trunk (mapcar (lambda (w) (plist-get w :branch)) (plist-get work :worktrees))))
            (worktrees (mapcar (lambda (w) (vc-review--worktree-row w probes))
-                              (vc-review--newest-first
+                              (vc-worktree-newest
                                (seq-remove (lambda (w) (plist-get w :main)) (plist-get work :worktrees)))))
            (branches (mapcar #'vc-review--branch-row
-                             (vc-review--newest-first
+                             (vc-worktree-newest
                               (seq-remove (lambda (b) (member (plist-get b :name) held))
                                           (plist-get work :branches)))))
-           (settled (append (seq-filter #'vc-review--settled-p worktrees)
-                            (seq-filter #'vc-review--settled-p branches))))
+           (settled (append (seq-filter #'vc-worktree-settled-p worktrees)
+                            (seq-filter #'vc-worktree-settled-p branches))))
       (cl-flet ((group (id title icon rows &rest props)
                   (append (list :id (list 'group id) :kind 'group :title title :icon icon
                                 :count (length rows))
                           props)))
         (append
          (when worktrees
-           (let ((rows (seq-remove #'vc-review--settled-p worktrees)))
+           (let ((rows (seq-remove #'vc-worktree-settled-p worktrees)))
              (cons (group 'worktrees "Worktrees to review" 'worktree rows) rows)))
          (when branches
-           (let ((rows (seq-remove #'vc-review--settled-p branches)))
+           (let ((rows (seq-remove #'vc-worktree-settled-p branches)))
              (cons (group 'branches "Branches to review" 'vc-branch rows) rows)))
          (when settled
            (cons (group 'settled "Settled" 'vc-settled settled :folded (not show-settled))
@@ -119,7 +105,7 @@ to have uncommitted changes, nil while none was asked."
     (list (length worktrees)
           (cl-count 'branch rows :key (lambda (r) (plist-get r :kind)))
           (and (seq-some (lambda (r) (memq (plist-get r :dirty) '(modified untracked clean))) worktrees)
-               (cl-count-if (lambda (r) (memq (plist-get r :dirty) '(modified untracked))) worktrees)))))
+               (cl-count-if #'vc-worktree-changed-p worktrees)))))
 
 (defun vc-review-next-row (rows id)
   "The row of ROWS to review after the one ID names, wrapping round: not

@@ -162,7 +162,8 @@
     "lisp/vc/vc-status-commit.el",
     "lisp/vc/vc-status-render.el",
     "lisp/vc/vc-status-worktrees.el",
-    "lisp/vc/vc-status.el"
+    "lisp/vc/vc-status.el",
+    "lisp/vc/vc-worktree-rows.el"
   ],
   "files": [
     "lisp/text/markdown/markdown-mode.el",
