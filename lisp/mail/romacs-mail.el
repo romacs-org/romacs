@@ -18,8 +18,6 @@
 (require 'romacs-mail-point)
 (require 'romacs-mail-runtime)
 
-(declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
-
 (defgroup romacs-mail nil
   "Built-in mail client for Romacs."
   :group 'mail
@@ -221,20 +219,6 @@ PLIST accepts :address, :name (display name), :imap \"host[:port]\",
         (format "%s <%s>" display address)
       (or address ""))))
 
-(defun romacs-mail--notify (text &optional kind icon-role icon-face)
-  "Log TEXT in *Messages* and show a toast of KIND when layers are loaded.
-When ICON-ROLE is non-nil (and KIND is not `error', which already renders
-an error icon), prefix TEXT with that icon in ICON-FACE."
-  (let* ((glyph (and icon-role (not (eq kind 'error))
-                     (romacs-mail-icon icon-role icon-face)))
-         (shown (if (and (stringp glyph) (not (string-empty-p glyph)))
-                    (concat glyph " " text)
-                  text))
-         (inhibit-message (fboundp 'romacs-layer-notify)))
-    (message "%s" shown)
-    (when (fboundp 'romacs-layer-notify)
-      (romacs-layer-notify shown kind))))
-
 ;;; Names of mail, and tagging by them
 
 (defun romacs-mail-name (mail)
@@ -303,7 +287,8 @@ DONE is called with how many messages changed."
 ;;; Daemon connection and RPC
 
 (defvar romacs-mail-status-functions nil
-  "Functions called with `status' event params (a hash table).")
+  "Functions called with the daemon's `status', a hash table: empty once it
+is gone.")
 
 (defvar romacs-mail-changed-functions nil
   "Functions called with `changed' event params (a hash table).")
@@ -315,15 +300,13 @@ thread's snippets by message id, read after its `tree' reply.")
 (defvar romacs-mail-reconnect-functions nil
   "Functions called with no arguments after reconnecting to the daemon.")
 
-(defvar romacs-mail--status nil
-  "Most recent `status' event params received from the daemon.")
-
 (cl-defstruct (romacs-mail--conn (:constructor romacs-mail--conn-make) (:copier nil))
   "State of the single connection to the `romacs-mail' daemon.
 REFUSED is the error every request gets of a daemon that cannot be asked.
 RETIRING is t for one that ends: what is queued goes to the next.
-PENDING has (METHOD . CALLBACK) of each request not answered, by its id."
-  rpc ready refused retiring hello index-path db
+PENDING has (METHOD . CALLBACK) of each request not answered, by its id.
+STATUS is what the daemon last said of its accounts and index."
+  rpc ready refused retiring hello index-path db status
   (next 0)
   (pending (make-hash-table :test #'eql))
   queued retry-timer (attempts 0) spawned connecting)
@@ -389,15 +372,27 @@ It is beside the index and, unlike the outbox, outlasts the login."
        (romacs-mail--conn-ready romacs-mail--conn)
        (romacs-mail--socket-live-p romacs-mail--conn)))
 
+(defun romacs-mail-status ()
+  "The daemon's last `status', or nil when it said none on this connection."
+  (and romacs-mail--conn (romacs-mail--conn-status romacs-mail--conn)))
+
+(defun romacs-mail--take-status (status)
+  "Have STATUS, a reply or an event, be what the daemon last said."
+  (when romacs-mail--conn
+    (setf (romacs-mail--conn-status romacs-mail--conn) status)
+    (run-hook-with-args 'romacs-mail-status-functions status)))
+
+(defun romacs-mail-indexing-p (status)
+  "Whether the daemon's STATUS, nil for none, says that it builds its index."
+  (let ((index (and status (gethash "index" status))))
+    (and (hash-table-p index) (hash-table-p (gethash "indexing" index)))))
+
 (defun romacs-mail-syncing-p ()
-  "Return non-nil when any account is syncing or indexing is active."
-  (when (hash-table-p romacs-mail--status)
-    (let ((accounts (gethash "accounts" romacs-mail--status))
-          (index (gethash "index" romacs-mail--status)))
-      (or (and (hash-table-p index) (hash-table-p (gethash "indexing" index)))
-          (and (vectorp accounts)
-               (cl-some (lambda (acc) (equal (gethash "state" acc) "syncing"))
-                        accounts))))))
+  "Whether the daemon syncs an account or builds its index."
+  (when-let* ((status (romacs-mail-status)))
+    (or (romacs-mail-indexing-p status)
+        (cl-some (lambda (account) (equal (gethash "state" account) "syncing"))
+                 (gethash "accounts" status)))))
 
 (defun romacs-mail-awaiting-p (method)
   "Whether a METHOD request is queued, or sent and not yet answered."
@@ -710,9 +705,7 @@ It upgrades the index, or cannot: each request is then answered with that."
 (defun romacs-mail--handle-event (method params)
   "Dispatch daemon notification METHOD with PARAMS."
   (pcase method
-    ("status"
-     (setq romacs-mail--status params)
-     (run-hook-with-args 'romacs-mail-status-functions params))
+    ("status" (romacs-mail--take-status params))
     ("changed" (run-hook-with-args 'romacs-mail-changed-functions params))
     ("snippets" (run-hook-with-args 'romacs-mail-snippets-functions params))
     ("arrived" (romacs-mail--notify-arrived params))
@@ -762,7 +755,8 @@ ended before it was ready would end so again: the next request starts it."
        ((null unready) (romacs-mail--schedule-reconnect))
        ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
         (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
-                             'error))))))
+                             'error)))
+      (run-hook-with-args 'romacs-mail-status-functions (romacs-agent-rpc-object)))))
 
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."

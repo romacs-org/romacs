@@ -71,11 +71,6 @@
     (romacs-working-stop id))
   (setq romacs-mail-home--working-ids nil))
 
-(defun romacs-mail-home--indexing-p (status)
-  "Return non-nil when daemon STATUS reports active indexing."
-  (let ((index (and (hash-table-p status) (gethash "index" status))))
-    (and (hash-table-p index) (hash-table-p (gethash "indexing" index)))))
-
 (defun romacs-mail-home--format-summary (status)
   "Format the index summary string from daemon STATUS hash table."
   (let* ((index (and (hash-table-p status) (gethash "index" status)))
@@ -269,7 +264,7 @@ show a steady check or error glyph without dotted braille cells."
 Icon and \"Mail\" stay fixed on line 1; while INDEXING-P, line 2 hosts the
 column-0 `romacs-working' indicator so layout never jumps when indexing ends."
   (let ((icon (romacs-mail-icon 'mail 'romacs-mail-section))
-        (summary (propertize (romacs-mail-home--format-summary romacs-mail--status)
+        (summary (propertize (romacs-mail-home--format-summary (romacs-mail-status))
                              'face 'romacs-mail-muted
                              'romacs-mail-home-summary t)))
     (insert (if (string-empty-p icon) "" (concat icon " "))
@@ -323,8 +318,8 @@ Preserves point on KEEP-QUERY when given, else starts on the first search.
 Each window keeps its own search or tag, else goes where point does."
   (let* ((inhibit-read-only t)
          (spots (romacs-mail-home--window-spots))
-         (indexing-p (romacs-mail-home--indexing-p romacs-mail--status))
-         (accounts (romacs-mail-home--account-entries romacs-mail--status)))
+         (indexing-p (romacs-mail-indexing-p (romacs-mail-status)))
+         (accounts (romacs-mail-home--account-entries (romacs-mail-status))))
     (romacs-mail-home--stop-working)
     (setq romacs-mail-home--indexing indexing-p
           romacs-mail-home--account-states
@@ -405,7 +400,7 @@ Each window keeps its own search or tag, else goes where point does."
          (states (mapcar (lambda (a) (cons (or (gethash "name" a) "")
                                            (or (gethash "state" a) "idle")))
                          accounts))
-         (now-indexing (romacs-mail-home--indexing-p status))
+         (now-indexing (romacs-mail-indexing-p status))
          (was-indexing romacs-mail-home--indexing))
     (if (or (not (equal states romacs-mail-home--account-states))
             (not (eq (not (null now-indexing)) (not (null was-indexing)))))
@@ -436,7 +431,7 @@ Each window keeps its own search or tag, else goes where point does."
 
 (defun romacs-mail-home--fetch-counts ()
   "Request live thread counts asynchronously for every saved search."
-  (unless (romacs-mail-home--indexing-p romacs-mail--status)
+  (unless (romacs-mail-indexing-p (romacs-mail-status))
     (let ((buf (current-buffer))
           (gen (cl-incf romacs-mail-home--generation)))
       (dolist (entry romacs-mail-saved-searches)
@@ -461,8 +456,7 @@ Each window keeps its own search or tag, else goes where point does."
                  'romacs-mail-home-summary t
                  (propertize (format "unavailable: %s" (or (gethash "message" err) "unknown error")) 'face 'error)))
            ((hash-table-p result)
-            (setq romacs-mail--status result)
-            (romacs-mail-home--update-status result))))))
+            (romacs-mail--take-status result))))))
 
 (defun romacs-mail-home--on-status (params)
   "Update the live home buffer in place when a `status' event arrives."

@@ -359,7 +359,6 @@ and `fake-toasts'."
                                        process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
                                    :imap "imap.example.org" :smtp "smtp.example.org:587")))
-          (romacs-mail--status nil)
           (romacs-mail--conn nil)
           (romacs-mail--was-connected nil)
           (romacs-mail--reconnect-timer nil)
@@ -1240,11 +1239,13 @@ the one that took its number has its own.")
       (should (equal (get-text-property disp-pos 'display subj)
                      `(space :align-to ,romacs-mail-search--subject-col)))))
   ;; H1/H2 + Round 3 #2/#5: fixed line-1 Mail title, "files" unit, hl-line kept after indexing ends.
-  (let ((romacs-mail--status
-         (romacs-agent-rpc-object
-          "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
-          "index" (romacs-agent-rpc-object "messages" 0 "threads" 0
-                                           "indexing" (romacs-agent-rpc-object "done" 50 "total" 200)))))
+  (let ((romacs-mail--conn
+         (romacs-mail--conn-make
+          :status
+          (romacs-agent-rpc-object
+           "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
+           "index" (romacs-agent-rpc-object "messages" 0 "threads" 0
+                                            "indexing" (romacs-agent-rpc-object "done" 50 "total" 200))))))
     (with-temp-buffer
       (romacs-mail-home-mode)
       (romacs-mail-home--build)
@@ -1261,12 +1262,12 @@ the one that took its number has its own.")
           (should (= (line-number-at-pos) 2))
           (should (= (current-column) 0))))
       ;; Transition indexing -> done: hl-line stays active on the Inbox row.
-      (setq romacs-mail--status
+      (setf (romacs-mail--conn-status romacs-mail--conn)
             (romacs-agent-rpc-object
              "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
              "index" (romacs-agent-rpc-object "messages" 10 "threads" 5 "indexing" :null)))
       (cl-letf (((symbol-function 'romacs-mail-home--fetch-counts) #'ignore))
-        (romacs-mail-home--update-status romacs-mail--status))
+        (romacs-mail-home--update-status (romacs-mail-status)))
       (should (bound-and-true-p hl-line-overlay))
       (should (= (overlay-start hl-line-overlay) (pos-bol)))
       (should (> (overlay-end hl-line-overlay) (overlay-start hl-line-overlay)))
@@ -1931,7 +1932,7 @@ clean Cc, and point on a dedicated blank reply line."
 
 (ert-deftest romacs-mail-home-saved-search-keys-sit-under-jump ()
   (let ((romacs-mail-saved-searches '((:name "Sent" :query "tag:sent" :key "s")))
-        (romacs-mail--status nil))
+        (romacs-mail--conn nil))
     (with-temp-buffer
       (romacs-mail-home-mode)
       (romacs-mail-home--build)
@@ -1962,7 +1963,7 @@ clean Cc, and point on a dedicated blank reply line."
 (ert-deftest romacs-mail-home-windows-keep-their-rows ()
   "A count, the tags and a new layout leave each window on its own search
 or tag; one on a tag that a saved search asks for too stays on the tag."
-  (let ((romacs-mail--status nil)
+  (let ((romacs-mail--conn nil)
         (romacs-mail--tag-counts '(("inbox" . 4) ("work" . 2))))
     (save-window-excursion
       (delete-other-windows)

@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; What mail views draw with, apart from the daemon: the glyphs a user may
-;; change, dates, tag chips and faces derived from the theme when it
+;; change, notices, dates, tag chips and faces derived from the theme when it
 ;; changes: one colour per author from the theme's hues, and quiet
 ;; neutrals for snippets, rails and dates blended from its foreground and
 ;; background, each kept readable.  Derived colours go in as the faces'
@@ -22,6 +22,7 @@
 (require 'romacs-quantity)
 (require 'romacs-truncate)
 
+(declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
 
 (defcustom romacs-mail-glyphs
   '((selected . "▌") (unread . "●") (replied . "↩")
@@ -66,6 +67,22 @@ truncated to 40 columns."
              (target (format "%s%s*" prefix title)))
         (unless (equal name target)
           (rename-buffer target t))))))
+
+;;; Notices
+
+(defun romacs-mail--notify (text &optional kind icon-role icon-face)
+  "Log TEXT in *Messages* and show a toast of KIND when layers are loaded.
+When ICON-ROLE is non-nil (and KIND is not `error', which already renders
+an error icon), prefix TEXT with that icon in ICON-FACE."
+  (let* ((glyph (and icon-role (not (eq kind 'error))
+                     (romacs-mail-icon icon-role icon-face)))
+         (shown (if (and (stringp glyph) (not (string-empty-p glyph)))
+                    (concat glyph " " text)
+                  text))
+         (inhibit-message (fboundp 'romacs-layer-notify)))
+    (message "%s" shown)
+    (when (fboundp 'romacs-layer-notify)
+      (romacs-layer-notify shown kind))))
 
 ;;; Dates
 

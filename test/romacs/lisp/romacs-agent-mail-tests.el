@@ -29,7 +29,6 @@
 (defvar romacs-mail-ignore)
 (defvar romacs-mail-readonly)
 (defvar romacs-mail-accounts)
-(defvar romacs-mail--status)
 (defvar romacs-mail--conn)
 (declare-function romacs-mail--program "romacs-mail" ())
 (declare-function romacs-mail--error "romacs-mail" (kind message))
@@ -170,7 +169,6 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
               :maildir "Work" :smtp "127.0.0.1:1")
              ("Personal" :address "home@example.net" :name "Home"
               :maildir "Personal")))
-          (romacs-mail--status nil)
           (romacs-mail--conn nil)
           (romacs-agent-mail--free-slots nil)
           (daemon-proc nil))
