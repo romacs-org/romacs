@@ -3,7 +3,7 @@
 use crate::db::schema::expand_tilde;
 use crate::model::MailError;
 use rustc_hash::{FxHashMap, FxHashSet};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use rustix::fs::{Access, CWD, RenameFlags, access, renameat_with};
 use rustix::io::Errno;
 use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasher;
@@ -453,7 +453,7 @@ pub fn write_sent_maildir_copy(sent_dir: &Path, raw: &[u8]) -> Result<PathBuf, M
         seq,
     );
     let path = deliver(sent_dir, &unique, "S", raw)?;
-    sync_names(std::slice::from_ref(&path))?;
+    sync_names([path.as_path()])?;
     Ok(path)
 }
 
@@ -500,8 +500,10 @@ pub fn stage_delivery(
     flags: &str,
     bytes: &[u8],
 ) -> std::io::Result<StagedDelivery> {
-    for sub in ["tmp", "cur", "new"] {
-        std::fs::create_dir_all(dir.join(sub))?;
+    for sub in ["tmp", "cur", "new"].map(|sub| dir.join(sub)) {
+        if !sub.is_dir() {
+            create_lasting(&sub)?;
+        }
     }
     let tmp = dir.join("tmp").join(base);
     let sub = if flags.contains('S') { "cur" } else { "new" };
@@ -533,21 +535,43 @@ pub fn deliver(dir: &Path, base: &str, flags: &str, bytes: &[u8]) -> std::io::Re
     staged.publish()
 }
 
-/// Make the names of `files` survive a power cut, as their contents do: what
-/// is noted of them elsewhere can reach the disk before their directories.
+/// Create `dir`, each directory above it made to survive a power cut before
+/// the next goes into it.  Only the last one there can thus be one that a
+/// daemon made and died before it synced, so that is synced again.
+fn create_lasting(dir: &Path) -> std::io::Result<()> {
+    let parent = match dir.parent() {
+        None => return Ok(()),
+        Some(here) if here.as_os_str().is_empty() => Path::new("."),
+        Some(parent) => parent,
+    };
+    if !dir.is_dir() {
+        create_lasting(parent)?;
+        std::fs::create_dir(dir).or_else(|err| if dir.is_dir() { Ok(()) } else { Err(err) })?;
+    } else if access(parent, Access::WRITE_OK).is_err() {
+        // As `/home`: no daemon of the user's made `dir` there.
+        return Ok(());
+    }
+    sync_dir(parent)
+}
+
+/// A file system that syncs no directory is no error.
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(dir)?.sync_all() {
+        Err(err) if matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => Ok(()),
+        done => done,
+    }
+}
+
+/// Make the names of `files`, all in Maildirs, survive a power cut, as their
+/// contents do: what is noted of them elsewhere can reach the disk before
+/// their directories.
 ///
 /// # Errors
-/// I/O errors from opening or syncing a directory; a file system that syncs
-/// none is no error.
-pub fn sync_names(files: &[PathBuf]) -> std::io::Result<()> {
-    let dirs: BTreeSet<&Path> = files.iter().filter_map(|file| file.parent()).collect();
-    for dir in dirs {
-        match std::fs::File::open(dir)?.sync_all() {
-            Err(err) if matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {}
-            done => done?,
-        }
-    }
-    Ok(())
+/// I/O errors from opening or syncing a directory.
+pub fn sync_names<'a>(files: impl IntoIterator<Item = &'a Path>) -> std::io::Result<()> {
+    // `new/` or `cur/`, and the Maildir, which can have got them just now.
+    let dirs: BTreeSet<&Path> = files.into_iter().flat_map(|file| file.ancestors().skip(1).take(2)).collect();
+    dirs.into_iter().try_for_each(sync_dir)
 }
 
 /// List the message files in a Maildir's `new/` and `cur/`, and whether both
@@ -584,6 +608,22 @@ pub fn split_maildir_info(name: &str) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_whose_new_directories_may_not_last_is_not_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().expect("tempdir");
+        let mode = |bits| std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(bits)).expect("chmod");
+        let sent = root.path().join("Acct/Sent");
+        // Directories can be made in it, but it cannot be opened to be synced.
+        mode(0o300);
+        // The second time the first directory is there, and lasts no more.
+        let copies = [(); 2].map(|()| write_sent_maildir_copy(&sent, b"Subject: s\n\nbody\n"));
+        mode(0o700);
+        assert!(copies.iter().all(Result::is_err), "{copies:?}");
+        assert!(root.path().join("Acct").is_dir());
+        write_sent_maildir_copy(&sent, b"Subject: s\n\nbody\n").expect("all synced");
+    }
 
     #[test]
     fn a_link_in_place_of_a_rename_replaces_nothing_either() {

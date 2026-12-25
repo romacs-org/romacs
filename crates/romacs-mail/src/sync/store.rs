@@ -214,7 +214,7 @@ pub fn apply_commit_with_partial(
         let published = publish_staged(commit);
         // Rows that outlive their files would name them as deleted here.  With
         // none, the next pass finds the files there.
-        sync_names(&published.all_new)?;
+        sync_names(published.all_new.iter().map(PathBuf::as_path))?;
         index_commit_files(conn, config, &commit.local_folder, &published.all_new, &mut out)?;
         // A file renamed since the pass listed it (the user retagged it) keeps
         // its old agreed flags, so the next pass merges both changes.
