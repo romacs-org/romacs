@@ -3795,6 +3795,7 @@ dependencies = [
  "rustix",
  "sha2",
  "swash",
+ "tempfile",
  "thiserror 2.0.21",
  "tiny-skia",
  "tracing",

@@ -4,15 +4,14 @@ use crate::model::scene::{ModelScene, remaining_limits};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-/// A fresh scratch directory per test (this crate has no temp-dir dependency).
-fn scratch_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "romacs-model-loader-{}-{name}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh scratch directory per test, and the guard that removes it.
+fn scratch_dir(name: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let temp = tempfile::Builder::new()
+        .prefix(&format!("romacs-model-loader-{name}-"))
+        .tempdir()
+        .unwrap();
+    let dir = temp.path().to_path_buf();
+    (temp, dir)
 }
 
 fn obj_file(dir: &std::path::Path, name: &str, body: &[u8]) -> std::path::PathBuf {
@@ -42,7 +41,7 @@ const TRIANGLE: &[u8] = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
 
 #[test]
 fn a_load_completes_off_thread_and_reports_its_identity() {
-    let dir = scratch_dir("complete");
+    let (_temp, dir) = scratch_dir("complete");
     let a = obj_file(dir.as_path(), "a.obj", TRIANGLE);
     let mut loader = ModelLoader::spawn().unwrap();
     loader
@@ -64,7 +63,7 @@ fn a_load_completes_off_thread_and_reports_its_identity() {
 
 #[test]
 fn digest_mismatch_and_missing_files_fail_with_the_path() {
-    let dir = scratch_dir("digest");
+    let (_temp, dir) = scratch_dir("digest");
     let a = obj_file(dir.as_path(), "a.obj", TRIANGLE);
     let cancel = AtomicBool::new(false);
     let wrong = ModelMeshSpec {
@@ -88,7 +87,7 @@ fn digest_mismatch_and_missing_files_fail_with_the_path() {
 
 #[test]
 fn cancel_stops_a_queued_load_and_its_result_is_an_error() {
-    let dir = scratch_dir("cancel");
+    let (_temp, dir) = scratch_dir("cancel");
     let a = obj_file(dir.as_path(), "a.obj", TRIANGLE);
     let mut loader = ModelLoader::spawn().unwrap();
     let cancel = Arc::new(AtomicBool::new(true));
@@ -131,7 +130,7 @@ fn more_than_the_queue_limit_is_busy_not_blocking() {
 
 #[test]
 fn drop_cancels_and_joins_promptly() {
-    let dir = scratch_dir("drop");
+    let (_temp, dir) = scratch_dir("drop");
     let a = obj_file(dir.as_path(), "a.obj", TRIANGLE);
     let mut loader = ModelLoader::spawn().unwrap();
     for i in 0..3 {
@@ -161,7 +160,7 @@ fn heavy_body() -> Vec<u8> {
 }
 
 fn drop_while_in(phase: &'static str) {
-    let dir = scratch_dir(&format!("mid-{phase}"));
+    let (_temp, dir) = scratch_dir(&format!("mid-{phase}"));
     let body = heavy_body();
     let path = obj_file(dir.as_path(), "heavy.obj", &body);
     // How long the phase alone takes in this build, uncancelled.
@@ -252,7 +251,7 @@ fn dropping_a_loader_mid_scene_returns_within_one_step() {
 /// capacity, so a stalled render thread cannot accumulate scenes.
 #[test]
 fn completed_results_awaiting_admission_are_bounded() {
-    let dir = scratch_dir("bounded-results");
+    let (_temp, dir) = scratch_dir("bounded-results");
     let a = obj_file(dir.as_path(), "a.obj", TRIANGLE);
     let mut loader = ModelLoader::spawn().unwrap();
     let request = |id| LoadRequest {
