@@ -86,19 +86,21 @@ the one before, else the nearest other host, in every window."
 
 (ert-deftest romacs-remote-ui-columns-go-whole ()
   "Names start at one column in every section, two columns part any two
-fields, and a narrower line loses whole columns, never a part of one."
-  (let* ((peers (list (list :name "far" :ip "100.64.0.7" :os "linux" :online t :relay "fra")
-                      (list :name "Αθήνα-with-a-name-longer-than-its-room" :ip "100.64.0.18" :os "android"
+fields, and a narrower line loses whole columns, never a part of one.  A
+name is cut only for want of room."
+  (let* ((long "Αθήνα-with-a-name-longer-than-its-room")
+         (alias (make-string 55 ?x))
+         (peers (list (list :name "far" :ip "100.64.0.7" :os "linux" :online t :relay "fra")
+                      (list :name long :ip "100.64.0.18" :os "android"
                             :online nil :relay "")))
-         (rows (romacs-remote--rows (list (romacs-remote-ui-tests--connection "ssh:a")) peers '("a") ""))
+         (rows (romacs-remote--rows (list (romacs-remote-ui-tests--connection "ssh:a")) peers (list alias) ""))
          (whole '("100.64.0.7" "linux" "relay:fra" "ssh" "native" "rtt" "0.84" "ms" "rpcs" "3" "cache" "50%"
                   "far" "ssh:a" "●"))
+         (line (lambda (id width) (romacs-remote--line (seq-find (lambda (row) (equal id (nth 1 (plist-get row :id)))) rows) width)))
          (shown (lambda (width)
                   (let ((romacs-remote--layout (romacs-remote--lay-out rows width)))
                     (mapcar (lambda (id)
-                              (let ((line (substring-no-properties
-                                           (romacs-remote--line (seq-find (lambda (row) (equal (car id) (nth 1 (plist-get row :id)))) rows)
-                                                                width))))
+                              (let ((line (substring-no-properties (funcall line (car id) width))))
                                 (should (<= (string-width (string-trim-right line)) width))
                                 (should (string-search (concat " " (cdr id)) line))
                                 (string-trim line)))
@@ -109,6 +111,13 @@ fields, and a narrower line loses whole columns, never a part of one."
     (pcase-let ((`(,connection ,peer) (funcall shown 100)))
       (should (string-match-p "  ssh  native  rtt 0.84 ms  rpcs 3  cache 50%\\'" connection))
       (should (string-match-p "  100.64.0.7   linux    relay:fra\\'" peer)))
+    ;; The names take what the columns leave: whole, then cut.
+    (cl-flet ((names (width) (car (romacs-remote--lay-out rows width))))
+      (should (= (names 88) (string-width long)))
+      (should (= (names 87) (1- (string-width long)))))
+    (should (string-match-p "cache 50%\\'" (car (funcall shown 87))))
+    ;; An alias has no column to leave room for.
+    (should (string-search alias (funcall line (concat "ssh:" alias) 60)))
     ;; What goes first: the cache, the calls, the route.
     (should (string-match-p "rpcs 3\\'" (car (funcall shown 62))))
     (should (string-match-p "linux\\'" (cadr (funcall shown 51))))))
