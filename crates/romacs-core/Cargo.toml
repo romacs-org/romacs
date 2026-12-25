@@ -6,14 +6,13 @@ license.workspace = true
 description = "The editor core: turn and claim types and pure editor modules"
 
 [dependencies]
-# Canonical decompositions, for folding accents (src/search_fold.rs).
+# Canonical decompositions and combining classes, for folding accents (src/search_fold.rs).
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 memchr.workspace = true
 # Parallel scoring of decoded completion candidates (src/fzf.rs).
 rayon.workspace = true
 # UAX#9 bidi classes for current-bidi-paragraph-direction.
 unicode-bidi = "0.3.18"
-unicode-general-category.workspace = true
 
 [lints]
 workspace = true

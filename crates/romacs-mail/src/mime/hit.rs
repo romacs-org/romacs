@@ -56,7 +56,7 @@ impl Needles {
                     let prefix = term.ends_with('*');
                     // Folded first: an accent of its own is no letter, but ends no word.
                     let folded = fold(term);
-                    let tokens: Vec<&[char]> = folded.split(|c| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+                    let tokens: Vec<&[char]> = folded.split(|c| !in_word(*c)).filter(|t| !t.is_empty()).collect();
                     let last = tokens.len().saturating_sub(1);
                     let words: Vec<Needle> = tokens
                         .into_iter()
@@ -107,7 +107,7 @@ impl Needles {
             }
             merge
         });
-        if !spans.is_empty() {
+        if !spans.is_empty() && !line.is_ascii() {
             let sources = sources(line);
             for span in &mut spans {
                 *span = source_span(&sources, *span);
@@ -122,7 +122,7 @@ impl Needles {
         for (k, word) in phrase.iter().enumerate() {
             if k > 0 {
                 let gap = i;
-                while i < hay.len() && !hay[i].is_alphanumeric() {
+                while i < hay.len() && !in_word(hay[i]) {
                     i += 1;
                 }
                 if i == gap {
@@ -148,8 +148,8 @@ impl Needles {
         if self.mode == Mode::Substring {
             return true;
         }
-        let before = at == 0 || !hay[at - 1].is_alphanumeric();
-        let after = prefix || hay.get(at + n).is_none_or(|c| !c.is_alphanumeric());
+        let before = at == 0 || !in_word(hay[at - 1]);
+        let after = prefix || hay.get(at + n).is_none_or(|c| !in_word(*c));
         before && after
     }
 
@@ -167,6 +167,12 @@ impl Needles {
             n <= hay.len() && (0..=hay.len() - n).any(|at| hay[at..at + n] == needle.word[..] && self.bounded(hay, at, n, needle.prefix))
         })
     }
+}
+
+/// Whether folded `c` is part of a word: a letter, a digit, or the voicing
+/// mark of a kana, which `fold` sets apart from its letter.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '\u{3099}' | '\u{309a}')
 }
 
 /// A line that shows a match, and where in it the words are.
@@ -226,8 +232,8 @@ fn clip(line: &str, spans: &[(usize, usize)]) -> Hit {
     }
     let spans = spans
         .iter()
-        .filter(|(s, e)| *s >= start && *e <= end)
-        .map(|(s, e)| (s - start + pre, e - start + pre))
+        .filter(|(s, e)| *s < end && *e > start)
+        .map(|(s, e)| (s.max(&start) - start + pre, e.min(&end) - start + pre))
         .collect();
     Hit { snippet, spans }
 }
@@ -242,6 +248,8 @@ mod tests {
         assert_eq!(words.spans("Emacs and xemacs at the Café"), [(0, 5), (24, 27)]);
         let bug = Needles::new(&["bug#123"], Mode::Words);
         assert_eq!(bug.spans("see bug 123 and bug#1234"), [(4, 11), (16, 19)]);
+        let kana = Needles::new(&["か"], Mode::Words);
+        assert_eq!(kana.spans("が か"), [(2, 3)], "a voiced kana is another letter");
     }
 
     #[test]
@@ -284,6 +292,8 @@ mod tests {
         let chars: Vec<char> = hit.snippet.chars().collect();
         assert_eq!(chars[s..e].iter().collect::<String>(), "needle");
         assert!(chars.len() <= SNIPPET_CHARS + 2);
+        let whole = find(&"a".repeat(300), &Needles::new(&["a"], Mode::Substring)).unwrap();
+        assert_eq!(whole.spans, [(0, SNIPPET_CHARS)], "a mark longer than the snippet is cut");
     }
 
     /// Offsets are those of the text as it is, whichever way its accents

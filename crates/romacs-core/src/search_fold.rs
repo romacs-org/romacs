@@ -2,15 +2,23 @@
 //! `ΑΝΤΩΝΗΣ` and `αντωνης` are one word.
 //!
 //! A character folds to its canonical decomposition in lower case, without
-//! the nonspacing marks (category Mn).  So text folds alike whichever way
-//! its accents are written, and one character may fold to none (an accent)
-//! or to several (some Indic vowels).  A Hangul syllable is one letter, not
-//! an accented one, and stays whole.
+//! the marks that are accents: those of combining class 200 and above, and
+//! the Hebrew and Arabic points, 10 to 35.  The other classes are kept, for
+//! there marks tell words apart: vowels of Hindi and Thai (0, 103), nukta,
+//! kana voicing and virama (7 to 9), the tones of Thai and Lao (107, 122).
+//!
+//! So text folds alike whichever way its accents are written, and one
+//! character may fold to none (an accent) or to several (a Hangul syllable
+//! to its letters).
 
-use icu_normalizer::properties::{CanonicalDecompositionBorrowed, Decomposed};
-use unicode_general_category::{GeneralCategory, get_general_category};
+use icu_normalizer::properties::{
+    CanonicalCombiningClassMapBorrowed, CanonicalDecompositionBorrowed, Decomposed,
+};
 
-const DECOMPOSITIONS: CanonicalDecompositionBorrowed<'static> = CanonicalDecompositionBorrowed::new();
+const DECOMPOSITIONS: CanonicalDecompositionBorrowed<'static> =
+    CanonicalDecompositionBorrowed::new();
+const CLASSES: CanonicalCombiningClassMapBorrowed<'static> =
+    CanonicalCombiningClassMapBorrowed::new();
 
 /// Give EMIT what `c` folds to.
 #[inline]
@@ -25,25 +33,17 @@ pub fn fold_char(c: char, emit: &mut impl FnMut(char)) {
 }
 
 /// Whether `c` folds to itself, told without a table: the small letters
-/// most text is made of, and Hangul syllables.
+/// most text is made of.
 fn stays(c: char) -> bool {
-    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я' | '가'..='힣')
+    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я')
 }
 
 fn decompose(c: char, emit: &mut impl FnMut(char)) {
     if stays(c) {
         return emit(c);
     }
-    // The accents of those letters, nonspacing marks all.
-    if matches!(c, '\u{300}'..='\u{36f}') {
-        return;
-    }
     match DECOMPOSITIONS.decompose(c) {
-        Decomposed::Default => {
-            if let Some(c) = letter(c) {
-                emit(c);
-            }
-        }
+        Decomposed::Default => undecomposed(c, emit),
         Decomposed::Singleton(c) => decompose(c, emit),
         Decomposed::Expansion(first, second) => {
             decompose(first, emit);
@@ -52,19 +52,25 @@ fn decompose(c: char, emit: &mut impl FnMut(char)) {
     }
 }
 
-/// What `c`, which has no decomposition, is searched as; None for a mark.
-fn letter(c: char) -> Option<char> {
+/// Give EMIT what `c`, which has no decomposition, is searched as.
+fn undecomposed(c: char, emit: &mut impl FnMut(char)) {
     match c {
         // Letters typed without a stroke or dot that Unicode calls no accent.
-        'ø' => Some('o'),
-        'ł' => Some('l'),
-        'đ' => Some('d'),
-        'ı' => Some('i'),
-        // One letter or sign in two shapes.
-        'ς' => Some('σ'),
-        '’' => Some('\''),
-        c if c.is_ascii() => Some(c),
-        c => (get_general_category(c) != GeneralCategory::NonspacingMark).then_some(c),
+        'ø' => emit('o'),
+        'ł' => emit('l'),
+        'đ' => emit('d'),
+        'ı' => emit('i'),
+        // One letter or sign written two ways.
+        'ς' => emit('σ'),
+        'ß' => "ss".chars().for_each(emit),
+        '’' => emit('\''),
+        // Variation selectors: the same character, drawn otherwise.
+        '\u{180b}'..='\u{180d}'
+        | '\u{180f}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{e0100}'..='\u{e01ef}' => {}
+        c if c.is_ascii() || !matches!(CLASSES.get_u8(c), 10..=35 | 200..) => emit(c),
+        _ => {}
     }
 }
 
@@ -72,7 +78,8 @@ fn letter(c: char) -> Option<char> {
 #[must_use]
 pub fn fold(text: &str) -> Vec<char> {
     let mut folded = Vec::with_capacity(text.len());
-    text.chars().for_each(|c| fold_char(c, &mut |c| folded.push(c)));
+    text.chars()
+        .for_each(|c| fold_char(c, &mut |c| folded.push(c)));
     folded
 }
 
@@ -118,8 +125,13 @@ mod tests {
             ("Việt Đỗ", "viet do"),
             ("Møller Łódź İı", "moller lodz ii"),
             ("Ёлкин Й", "елкин и"),
-            ("don’t", "don't"),
-            ("한국 שׁ", "한국 ש"),
+            ("Straße don’t ❤\u{fe0f}", "strasse don't ❤"),
+            ("שָׁלוֹם كِتَاب أ", "שלום كتاب ا"),
+            // Not accents: Hindi vowels and virama, Thai vowels and tones, kana voicing.
+            ("की हिन्दी", "की हिन्दी"),
+            ("กี่ น้ำ", "กี่ น้ำ"),
+            ("が", "か\u{3099}"),
+            ("한", "\u{1112}\u{1161}\u{11ab}"),
         ] {
             assert_eq!(folded(text), typed);
         }
@@ -130,7 +142,7 @@ mod tests {
     #[test]
     fn every_character_folds_alike_composed_and_decomposed() {
         let nfd = DecomposingNormalizerBorrowed::new_nfd();
-        for c in ('\0'..'\u{30000}').filter(|c| !matches!(c, '가'..='힣')) {
+        for c in '\0'..'\u{30000}' {
             let text = c.to_string();
             let once = folded(&text);
             assert_eq!(folded(&nfd.normalize(&text)), once, "{c:?} decomposed");
@@ -138,7 +150,8 @@ mod tests {
         }
     }
 
-    /// A character that folds to two, U+0BCA, is marked whole by either.
+    /// A character that folds to two, U+0BCA, is marked whole by either, and
+    /// a syllable by the letters it begins with.
     #[test]
     fn spans_are_those_of_the_text() {
         let text = "e\u{301}x\u{bca}y";
@@ -147,5 +160,6 @@ mod tests {
         assert_eq!(source_span(&sources, (0, 1)), (0, 2), "with its accent");
         assert_eq!(source_span(&sources, (2, 3)), (3, 4));
         assert_eq!(source_span(&sources, (3, 5)), (3, 5));
+        assert_eq!(source_span(&super::sources("한국"), (0, 2)), (0, 1));
     }
 }
