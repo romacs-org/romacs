@@ -89,7 +89,8 @@ a new test file adds its `mod FILE;` there.
 Run `python3 tools/lib/test_modules.py targets PACKAGE` for the Cargo flags.
 
 `python3 tools/check-derived` rejects any rustc or Clippy warning across the
-workspace, including `clippy::pedantic`. This applies to tests, examples and
+workspace. The root `Cargo.toml` turns on `clippy::pedantic` less a few lints,
+and every package inherits that. This applies to tests, examples and
 build scripts too. Run `python3 tools/lib/smells.py report` to see distinct
 diagnostics by crate and lint.
 
@@ -99,8 +100,8 @@ as built for use. The second includes tests, which enable the VM's
 To run both locally, use
 
 ```sh
-cargo clippy --locked --offline --workspace -- -W clippy::pedantic -D warnings
-cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic -D warnings
+cargo clippy --locked --offline --workspace -- -D warnings
+cargo clippy --locked --offline --workspace --all-targets -- -D warnings
 ```
 
 ## Lisp
