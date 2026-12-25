@@ -441,17 +441,21 @@ then: from a local directory."
      (t (funcall answer (lambda () (romacs-live-survey request)))))))
 
 (defun romacs-live--keymaps (plan)
-  "The keymaps PLAN's files make anew, each file's as (PATH FILE VARIABLES)."
+  "The keymaps PLAN's files make anew, each file's as (PATH FILE VARIABLES).
+Not those of a file edited where the session loaded it from: its old text,
+which had the library's keys, is gone."
   (let ((loaded (romacs-live--loaded (romacs-live--roots))))
     (cl-loop for r in (plist-get plan :records)
              for file = (gethash (plist-get r :path) loaded)
              for vars = (and (memq (plist-get r :action) '(load revert dependent))
+                             (or (plist-get r :old) (not (eq (plist-get r :action) 'load)))
                              (romacs-live--keymap-variables (assoc file load-history)))
              when vars collect (list (plist-get r :path) file vars))))
 
-(defun romacs-live--worker-keymap-defaults (files library variables callback)
+(defun romacs-live--worker-keymap-defaults (files library variables callback &optional again)
   "`romacs-live-keymap-defaults-function' in a worker VM: the world alone,
-FILES loaded, then LIBRARY."
+FILES loaded, then LIBRARY.  A worker that finds the world older than the
+Lisp tree, edited since, makes the session forget it: AGAIN, from source."
   (if (not (and (not noninteractive) (fboundp 'isolate-spawn) (isolate-main-p)))
       (funcall callback nil)
     (condition-case nil
@@ -463,7 +467,13 @@ FILES loaded, then LIBRARY."
                                                                 (romacs-live-forms-keymap-flat (symbol-value var)))))
                                    variables))
                         files library variables :require '(romacs-live-forms) :fresh t)
-         (lambda (future) (funcall callback (condition-case nil (isolate-await future 0) (error nil)))))
+         (lambda (future)
+           (let* ((refused nil)
+                  (defaults (condition-case nil (isolate-await future 0)
+                              (isolate-world-unavailable (setq refused (not again)) nil)
+                              (error nil))))
+             (if refused (romacs-live--worker-keymap-defaults files library variables callback t)
+               (funcall callback defaults)))))
       (error (funcall callback nil)))))
 
 (defun romacs-live--defaults-then (keymaps callback)
