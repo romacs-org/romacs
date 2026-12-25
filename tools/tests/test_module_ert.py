@@ -397,6 +397,18 @@ with open({str(record)!r}, 'a') as runs:
         _, _, result = self.run_consumer('t')
         self.assertEqual((result['status'], result['selected'], result['passed']), ('pass', 2, 2), result['output'])
 
+    def test_a_suite_of_the_tree_loaded_through_a_link_is_left_to_its_own_run(self):
+        link = self.home / 'linked-tests.el'
+        link.symlink_to(ROOT / 'test/romacs/lisp/romacs-buffer-switch-tests.el')
+        self.fixture.write_text(f"""(load {json.dumps(str(link))} nil t t)
+(ert-deftest local-test () (should t))
+""")
+        for selector, status, selected in (('romacs-buffer-switch-dedicated-nil', 2, 0), ('t', 0, 1)):
+            with self.subTest(selector=selector):
+                result = self.invoke('--selector', selector)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertIn(f'selected={selected} ', result.stdout)
+
     def test_only_a_helpers_results_do_not_cover_an_edited_suite(self):
         runner, consumer, result = self.run_consumer('helper-test')
         self.assertEqual((result['status'], result['passed']), ('pass', 1), result['output'])
@@ -594,23 +606,25 @@ signal.pause()
                 self.assertIn('incomplete=1', result.stdout)
 
     def test_interruption_during_suite_setup_leaves_no_result_or_log(self):
-        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        inventory = runner['write_inventory']([self.fixture], self.home)
         interrupted = (self.home / 'driver.el').exists
         with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
               patch.object(subprocess, 'Popen') as spawn):
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
-                               str(self.home), False, interrupted)
+            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                         str(self.home), False, interrupted)
         self.assertTrue(interrupted())
         spawn.assert_not_called()
         self.assertIsNone(result, 'queued suite reported after interruption')
         self.assertFalse((self.home / 'output').exists())
 
     def test_interrupted_silent_host_is_incomplete(self):
-        run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
+        runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
+        inventory = runner['write_inventory']([self.fixture], self.home)
         with patch.object(subprocess, 'Popen') as spawn:
             spawn.return_value.returncode = None
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
-                               str(self.home), False, lambda: spawn.called)
+            result = runner['run_suite'](self.fixture, "'t", inventory, self.binary, 120, [], None, [],
+                                         str(self.home), False, lambda: spawn.called)
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
         self.assertEqual(result['output'], '')

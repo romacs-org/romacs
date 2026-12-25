@@ -128,17 +128,20 @@ ELSEWHERE = 'romacs-test-ert--elsewhere'
 
 def suite_selector(selector):
     """Lisp form for every file: the tests of SELECTOR but those of a suite in ELSEWHERE,
-    which each file's driver fills from the inventory."""
+    which each file's driver fills from the inventory.  A test names its file as it was
+    loaded, perhaps through a link, so ELSEWHERE also keeps the answer for each such name."""
     # ert-run-tests-batch treats a top-level nil as t.
     return (f"(list 'and (or '{selector} t) '(satisfies (lambda (test) "
-            f"(not (gethash (ert-test-file-name test) {ELSEWHERE})))))")
+            f"(let* ((file (ert-test-file-name test)) (known (gethash file {ELSEWHERE} 'new))) "
+            f"(not (if (and file (eq known 'new)) "
+            f"(puthash file (gethash (file-truename file) {ELSEWHERE}) {ELSEWHERE}) (eq known t)))))))")
 
 
 def write_inventory(files, directory):
     """The suites whose tests run in their own process alone, the run's FILES and every
-    suite of the tree, read once by each file's driver."""
+    suite of the tree by its true name, read once by each file's driver."""
     inventory = directory / 'suites.eld'
-    suites = sorted({*files, *all_suites()})
+    suites = sorted({p.resolve() for p in (*files, *all_suites())})
     inventory.write_text('(' + ' '.join(json.dumps(str(p), ensure_ascii=False) for p in suites) + ')\n',
                          encoding='utf-8')
     return inventory
@@ -151,7 +154,7 @@ def driver(path, selector, inventory):
         f"(defvar {ELSEWHERE} (make-hash-table :test 'equal))\n"
         f"(with-temp-buffer (insert-file-contents {json.dumps(str(inventory), ensure_ascii=False)})\n"
         f"  (dolist (file (read (current-buffer))) (puthash file t {ELSEWHERE})))\n"
-        f"(remhash {quote} {ELSEWHERE})\n")
+        f"(remhash {json.dumps(str(path.resolve()), ensure_ascii=False)} {ELSEWHERE})\n")
     return (f"(setq load-prefer-newer t)\n(require 'ert)\n{elsewhere}(load {quote} nil t t)\n"
             f"(setq ert-scoreboard--suite-file {quote} ert-scoreboard-selector {selector})\n(kill-emacs (progn {reporter}))\n")
 
