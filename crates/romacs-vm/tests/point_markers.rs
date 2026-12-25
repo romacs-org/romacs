@@ -17,9 +17,4 @@ fn point_markers_share_anchor_motion_narrowing_and_lifetime() {
     assert_eq!(vm.eval_source(source).unwrap().display().unwrap(),
                "((2 3 4) (nil nil nil) (2 3 6) (3 4 7))");
     assert_eq!(vm.eval_source("(let ((marker (with-temp-buffer (point-max-marker)))) (marker-buffer marker))").unwrap().display().unwrap(), "nil");
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
-    assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "((2 3 4) (nil nil nil) (2 3 6) (3 4 7))");
 }

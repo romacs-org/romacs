@@ -793,13 +793,13 @@ The selected font will be the default on both the existing and future frames."
     (define-key menu [customize]
       '(menu-item "Customize" menu-bar-window-divider-customize
                   :help "Customize window dividers"
-                  :visible (memq (window-system) '(x w32))))
+                  :visible (eq (window-system) 'x)))
 
     (define-key menu [bottom-and-right]
       '(menu-item "Bottom and Right"
                   menu-bar-bottom-and-right-window-divider
                   :help "Display window divider on the bottom and right of each window"
-                  :visible (memq (window-system) '(x w32))
+                  :visible (eq (window-system) 'x)
                   :button (:radio
 			   . (and (window-divider-width-valid-p
 				   (cdr (assq 'bottom-divider-width
@@ -811,7 +811,7 @@ The selected font will be the default on both the existing and future frames."
       '(menu-item "Right Only"
                   menu-bar-right-window-divider
                   :help "Display window divider on the right of each window only"
-                  :visible (memq (window-system) '(x w32))
+                  :visible (eq (window-system) 'x)
                   :button (:radio
 			   . (and (not (window-divider-width-valid-p
 					(cdr (assq 'bottom-divider-width
@@ -823,7 +823,7 @@ The selected font will be the default on both the existing and future frames."
       '(menu-item "Bottom Only"
                   menu-bar-bottom-window-divider
                   :help "Display window divider on the bottom of each window only"
-                  :visible (memq (window-system) '(x w32))
+                  :visible (eq (window-system) 'x)
                   :button (:radio
 			   . (and (window-divider-width-valid-p
 				   (cdr (assq 'bottom-divider-width
@@ -835,7 +835,7 @@ The selected font will be the default on both the existing and future frames."
       '(menu-item "None"
                   menu-bar-no-window-divider
                   :help "Do not display window dividers"
-                  :visible (memq (window-system) '(x w32))
+                  :visible (eq (window-system) 'x)
                   :button (:radio
 			   . (and (not (window-divider-width-valid-p
 					(cdr (assq 'bottom-divider-width
@@ -1267,7 +1267,7 @@ mail status in mode line"))
 
     (define-key menu [showhide-window-divider]
       `(menu-item "Window Divider" ,menu-bar-showhide-window-divider-menu
-                  :visible (memq (window-system) '(x w32))))
+                  :visible (eq (window-system) 'x)))
 
     (define-key menu [showhide-fringe]
       `(menu-item "Fringe" ,menu-bar-showhide-fringe-menu
@@ -2409,9 +2409,7 @@ See `menu-bar-mode' for more information."
 	    0 1))
     (menu-bar-mode arg)))
 
-(declare-function w32-menu-bar-open "term/w32-win" (&optional frame))
 (declare-function pgtk-menu-bar-open "pgtk-win" (&optional frame))
-(declare-function haiku-menu-bar-open "haikumenu.c" (&optional frame))
 
 (defun lookup-key-ignore-too-long (map key)
   "Call `lookup-key' and convert numeric values to nil."
@@ -2420,15 +2418,14 @@ See `menu-bar-mode' for more information."
         nil
       binding)))
 
-(defun popup-menu (menu &optional position prefix from-menu-bar)
+(defun popup-menu (menu &optional position prefix _from-menu-bar)
   "Popup MENU and call the selected option.
 MENU can be a keymap, an easymenu-style menu or a list of keymaps as for
 `x-popup-menu'.
 The menu is shown at the location specified by POSITION, which
 defaults to the place of the mouse click that popped the menu.
 For the form of POSITION, see `popup-menu-normalize-position'.
-PREFIX is the prefix argument (if any) to pass to the command.
-FROM-MENU-BAR, if non-nil, means we are dropping one of menu-bar's menus."
+PREFIX is the prefix argument (if any) to pass to the command."
   (let* ((map (cond
 	       ((keymapp menu) menu)
 	       ((and (listp menu) (keymapp (car menu))) menu)
@@ -2437,58 +2434,19 @@ FROM-MENU-BAR, if non-nil, means we are dropping one of menu-bar's menus."
 			 (filter (when (symbolp map)
 				   (plist-get (get map 'menu-prop) :filter))))
 		    (if filter (funcall filter (symbol-function map)) map)))))
-	 (selected-frame (selected-frame))
-	 (frame (if (and (eq (framep selected-frame) t) (frame-parent)
-			 from-menu-bar
-			 (zerop (or (frame-parameter nil 'menu-bar-lines) 0)))
-		    ;; If the selected frame is a tty child frame
-		    ;; without its own menu bar and we are called from
-		    ;; the menu bar, the menu bar must be on the root
-		    ;; frame of the selected frame.
-		    (frame-root-frame)
-		  (selected-frame)))
+	 (position (popup-menu-normalize-position position))
 	 event cmd)
-    (with-selected-frame frame
-      (if from-menu-bar
-	  (let* ((xy (posn-x-y position))
-		 (menu-symbol (menu-bar-menu-at-x-y (car xy) (cdr xy))))
-	    (setq position (list menu-symbol (list frame '(menu-bar)
-						   xy 0))))
-	(setq position (popup-menu-normalize-position position)))
-
-      ;; The looping behavior was taken from lmenu's popup-menu-popup
-      (while (and map (setq event
-			    ;; map could be a prefix key, in which case
-			    ;; we need to get its function cell
-			    ;; definition.
-			    (x-popup-menu position (indirect-function map))))
-	;; Strangely x-popup-menu returns a list.
-	;; mouse-major-mode-menu was using a weird:
-	;; (key-binding (apply 'vector (append '(menu-bar) menu-prefix events)))
-	(setq cmd
-	      (cond
-	       ((and from-menu-bar
-		     (consp event)
-		     (numberp (car event))
-		     (numberp (cdr event)))
-		(let ((x (car event))
-		      (y (cdr event))
-		      menu-symbol)
-		  (setq menu-symbol (menu-bar-menu-at-x-y x y))
-		  (setq position (list menu-symbol (list frame '(menu-bar)
-							 event 0)))
-		  (if (not (eq frame selected-frame))
-		      ;; If we are using the menu bar from the root
-		      ;; frame, look up the key binding in the keymaps
-		      ;; of the initially selected window's buffer to
-		      ;; make sure that navigating the menu bar with the
-		      ;; keyboard works as intended.
-		      (setq map
-			    (key-binding (vector 'menu-bar menu-symbol) nil nil
-					 (frame-selected-window selected-frame)))
-		    (setq map
-			  (key-binding (vector 'menu-bar menu-symbol))))))
-	       ((and (not (keymapp map)) (listp map))
+    ;; The looping behavior was taken from lmenu's popup-menu-popup
+    (while (and map (setq event
+			  ;; map could be a prefix key, in which case
+			  ;; we need to get its function cell
+			  ;; definition.
+			  (x-popup-menu position (indirect-function map))))
+      ;; Strangely x-popup-menu returns a list.
+      ;; mouse-major-mode-menu was using a weird:
+      ;; (key-binding (apply 'vector (append '(menu-bar) menu-prefix events)))
+      (setq cmd
+	    (if (and (not (keymapp map)) (listp map))
 		;; We were given a list of keymaps.  Search them all
 		;; in sequence until a first binding is found.
 		(let ((mouse-click (apply 'vector event))
@@ -2496,14 +2454,13 @@ FROM-MENU-BAR, if non-nil, means we are dropping one of menu-bar's menus."
 		  (while (and map (null binding))
 		    (setq binding (lookup-key-ignore-too-long (car map) mouse-click))
 		    (setq map (cdr map)))
-		  binding))
-	       (t
-		;; We were given a single keymap.
-		(lookup-key map (apply 'vector event)))))
-	;; Clear out echoing, which perhaps shows a prefix arg.
-	(message "")
-	;; Maybe try again but with the submap.
-	(setq map (if (keymapp cmd) cmd))))
+		  binding)
+	      ;; We were given a single keymap.
+	      (lookup-key map (apply 'vector event))))
+      ;; Clear out echoing, which perhaps shows a prefix arg.
+      (message "")
+      ;; Maybe try again but with the submap.
+      (setq map (if (keymapp cmd) cmd)))
 
     ;; If the user did not cancel by refusing to select,
     ;; and if the result is a command, run it.
@@ -2543,76 +2500,16 @@ If nil, the current mouse position is used, or nil if there is no mouse."
     ;; Some other value.
     (t position)))
 
-(defcustom tty-menu-open-use-tmm nil
-  "If non-nil, \\[menu-bar-open] on a TTY will invoke `tmm-menubar'.
-
-If nil, \\[menu-bar-open] will drop down the menu corresponding to the
-first (leftmost) menu-bar item; you can select other items by typing
-\\[forward-char], \\[backward-char], \\[right-char] and \\[left-char]."
-  :type '(choice (const :tag "F10 drops down TTY menus" nil)
-		 (const :tag "F10 invokes tmm-menubar" t))
-  :group 'display
-  :version "24.4")
-
-(defvar tty-menu--initial-menu-x 1
-  "X coordinate of the first menu-bar menu dropped by F10.
-
-This is meant to be used only for debugging TTY menus.")
-
-(defun menu-bar-open (&optional frame initial-x)
+(defun menu-bar-open (&optional frame _initial-x)
   "Start key navigation of the menu bar in FRAME.
-
-Optional argument INITIAL-X gives the X coordinate of the
-first TTY menu-bar menu to be dropped down.  Interactively,
-this is the numeric argument to the command.
-This function decides which method to use to access the menu
-depending on FRAME's terminal device.  On X displays, it calls
-`x-menu-bar-open'; on Windows, `w32-menu-bar-open'; on Haiku,
-`haiku-menu-bar-open'; otherwise it calls either `popup-menu'
-or `tmm-menubar' depending on whether `tty-menu-open-use-tmm'
-is nil or not.
-
-If FRAME is nil or not given, use the selected frame."
-  (interactive
-   (list nil (prefix-numeric-value current-prefix-arg)))
-  (let* ((type (framep (or frame (selected-frame))))
-	 root
-	 (frame (if (and (eq type t) (frame-parent frame)
-			 (null tty-menu-open-use-tmm)
-			 (zerop (or (frame-parameter frame 'menu-bar-lines) 0))
-			 (setq root (frame-root-frame))
-			 (not (zerop
-			       (or (frame-parameter root 'menu-bar-lines) 0))))
-		    ;; If FRAME is a tty child frame without its own
-		    ;; menu bar, 'tty-menu-open-use-tmm' is false and
-		    ;; FRAME's root frame has a menu bar, use that root
-		    ;; frame's menu bar.
-		    root
-		  frame)))
-    (cond
-     ((eq type 'w32) (w32-menu-bar-open frame))
-     ((eq type 'haiku) (haiku-menu-bar-open frame))
-     ((eq type 'pgtk) (pgtk-menu-bar-open frame))
-     ((and (null tty-menu-open-use-tmm)
-	   (not (zerop (or (frame-parameter frame 'menu-bar-lines) 0))))
-      ;; Make sure the menu bar is up to date.  One situation where
-      ;; this is important is when this function is invoked by name
-      ;; via M-x, in which case the menu bar includes the "Minibuf"
-      ;; menu item that should be removed when we exit the minibuffer.
-      (force-mode-line-update)
-      (redisplay)
-      (let* ((x (max initial-x tty-menu--initial-menu-x))
-	     (menu (menu-bar-menu-at-x-y x 0 frame)))
-	(popup-menu (or
-		     (lookup-key-ignore-too-long
-                      global-map (vector 'menu-bar menu))
-		     (lookup-key-ignore-too-long
-                      (current-local-map) (vector 'menu-bar menu))
-		     (cdar (minor-mode-key-binding (vector 'menu-bar menu)))
-                     (mouse-menu-bar-map))
-		    (posn-at-x-y x 0 frame t) nil t)))
-     (t (with-selected-frame (or frame (selected-frame))
-          (tmm-menubar))))))
+Where FRAME has no menu bar to show, as in a batch session, ask with
+`tmm-menubar' instead.  If FRAME is nil or not given, use the selected
+frame."
+  (interactive)
+  (if (eq (framep (or frame (selected-frame))) 'pgtk)
+      (pgtk-menu-bar-open frame)
+    (with-selected-frame (or frame (selected-frame))
+      (tmm-menubar))))
 
 (global-set-key [f10] 'menu-bar-open)
 
@@ -2726,80 +2623,6 @@ This is the keyboard interface to \\[mouse-buffer-menu]."
           (list name 'keymap name
                 (menu-bar-buffer-vector item)))))
     km))
-
-(defun menu-bar-define-mouse-key (map key def)
-  "Like `define-key', but add all possible prefixes for the mouse."
-  (define-key map (vector key) def)
-  (mapc (lambda (prefix) (define-key map (vector prefix key) def))
-        ;; This list only needs to contain special window areas that
-        ;; are rendered in TTYs.  No need for *-scroll-bar, *-fringe,
-        ;; or *-divider.
-        '(tab-line header-line menu-bar tab-bar mode-line vertical-line
-          left-margin right-margin)))
-
-(defvar tty-menu-navigation-map
-  (let ((map (make-sparse-keymap)))
-    ;; The next line is disabled because it breaks interpretation of
-    ;; escape sequences, produced by TTY arrow keys, as tty-menu-*
-    ;; commands.  Instead, we explicitly bind some keys to
-    ;; tty-menu-exit.
-    ;;(define-key map [t] 'tty-menu-exit)
-
-    ;; The tty-menu-* are just symbols interpreted by term.c, they are
-    ;; not real commands.
-    (dolist (bind '((keyboard-quit . tty-menu-exit)
-                    (keyboard-escape-quit . tty-menu-exit)
-                    ;; The following two will need to be revised if we ever
-                    ;; support a right-to-left menu bar.
-                    (forward-char . tty-menu-next-menu)
-                    (backward-char . tty-menu-prev-menu)
-                    (right-char . tty-menu-next-menu)
-                    (left-char . tty-menu-prev-menu)
-                    (next-line . tty-menu-next-item)
-                    (previous-line . tty-menu-prev-item)
-                    (newline . tty-menu-select)
-                    (newline-and-indent . tty-menu-select)
-		    (menu-bar-open . tty-menu-exit)))
-      (substitute-key-definition (car bind) (cdr bind)
-                                 map (current-global-map)))
-
-    ;; The bindings of menu-bar items are so that clicking on the menu
-    ;; bar when a menu is already shown pops down that menu.
-    (define-key map [menu-bar t] 'tty-menu-exit)
-
-    (define-key map [?\C-r] 'tty-menu-select)
-    (define-key map [?\C-j] 'tty-menu-select)
-    (define-key map [return] 'tty-menu-select)
-    (define-key map [linefeed] 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'mouse-1 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'drag-mouse-1 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'mouse-2 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'drag-mouse-2 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'mouse-3 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'drag-mouse-3 'tty-menu-select)
-    (menu-bar-define-mouse-key map 'wheel-down 'tty-menu-next-item)
-    (menu-bar-define-mouse-key map 'wheel-up 'tty-menu-prev-item)
-    (menu-bar-define-mouse-key map 'wheel-left 'tty-menu-prev-menu)
-    (menu-bar-define-mouse-key map 'wheel-right 'tty-menu-next-menu)
-    ;; The following 6 bindings are for those whose text-mode mouse
-    ;; lack the wheel.
-    (menu-bar-define-mouse-key map 'S-mouse-1 'tty-menu-next-item)
-    (menu-bar-define-mouse-key map 'S-drag-mouse-1 'tty-menu-next-item)
-    (menu-bar-define-mouse-key map 'S-mouse-2 'tty-menu-prev-item)
-    (menu-bar-define-mouse-key map 'S-drag-mouse-2 'tty-menu-prev-item)
-    (menu-bar-define-mouse-key map 'S-mouse-3 'tty-menu-prev-item)
-    (menu-bar-define-mouse-key map 'S-drag-mouse-3 'tty-menu-prev-item)
-    ;; The down-mouse events must be bound to tty-menu-ignore, so that
-    ;; only releasing the mouse button pops up the menu.
-    (menu-bar-define-mouse-key map 'down-mouse-1 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'down-mouse-2 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'down-mouse-3 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'C-down-mouse-1 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'C-down-mouse-2 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'C-down-mouse-3 'tty-menu-ignore)
-    (menu-bar-define-mouse-key map 'mouse-movement 'tty-menu-mouse-movement)
-    map)
-  "Keymap used while processing TTY menus.")
 
 (provide 'menu-bar)
 

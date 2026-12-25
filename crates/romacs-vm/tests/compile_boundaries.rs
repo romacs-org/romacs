@@ -6,24 +6,15 @@
 //! or reaches for the raw moving index. A `threaded_core/fail/` program is a
 //! handler body misusing the threaded engine's capabilities. The rooting
 //! rule's are romacs-brand's own.
-//!
-//! No `pass` program for trybuild: one makes it `cargo build` this crate, where
-//! with only failures it runs `cargo check`.
-//!
-//! One test for the whole crate: trybuild keeps one project per crate and
-//! rewrites its manifest. A second test binary, run in parallel by nextest,
-//! can take it over when trybuild's file lock looks stale under load; cargo
-//! then builds the other's programs, and trybuild counts a program it has no
-//! message for as compiled.
+#[path = "../../romacs-compile-fail/tests/support/refuses.rs"]
+mod refuses;
 
 #[test]
 fn the_compiler_enforces_the_boundaries() {
-    let t = trybuild::TestCases::new();
-    t.compile_fail("tests/heap_boundary/fail/*.rs");
-    t.compile_fail("tests/snapshot_safe/fail/*.rs");
-    // The threaded engine's audited core: what a handler body cannot do
-    // (lisp-speed.md §13.6). `control` fails only on its marker lint.
-    t.compile_fail("tests/threaded_core/fail/*.rs");
+    // `threaded_core` is the threaded engine's audited core: what a handler
+    // body cannot do (lisp-speed.md §13.6). Its `control` fails only on its
+    // marker lint.
+    refuses::refuses(&["tests/heap_boundary/fail", "tests/snapshot_safe/fail", "tests/threaded_core/fail"]);
 }
 
 /// Positive control: the sealed API is usable. Results are read inside one

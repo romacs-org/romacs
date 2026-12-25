@@ -48,8 +48,7 @@ that Ediff doesn't know about.")
 (defun ediff-has-face-support-p ()
   (cond ((display-graphic-p))
 	(ediff-force-faces)
-	((display-color-p))
-	(t (memq window-system '(pc)))))
+	((display-color-p))))
 
 ;; toolbar support for emacs hasn't been implemented in ediff
 (defun ediff-has-toolbar-support-p ()
@@ -713,11 +712,6 @@ Ediff needs to find fine differences."
   (if (and (ediff-has-face-support-p) ediff-use-faces) 'face 'ascii))
 
 
-(define-obsolete-function-alias 'ediff-display-pixel-width
-  #'display-pixel-width "27.1")
-(define-obsolete-function-alias 'ediff-display-pixel-height
-  #'display-pixel-height "27.1")
-
 ;; A-list of current-diff-overlay symbols associated with buf types
 (defconst ediff-current-diff-overlay-alist
   '((A . ediff-current-diff-overlay-A)
@@ -897,8 +891,6 @@ this variable represents.")
      :background "#ffff55")
     (((class color) (min-colors 88) (background dark))
      :background "#aaaa22")
-    (((type pc))
-     (:foreground "white" :background "Turquoise"))
     (((class color) (min-colors 16))
      (:foreground "Black" :background "Turquoise"))
     (((class color))
@@ -947,9 +939,7 @@ this variable represents.")
 	(t "Stipple")))
 
 (defface ediff-even-diff-A
-  `((((type pc))
-     (:foreground "green3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -990,9 +980,7 @@ widget to customize the actual face object `ediff-even-diff-B'
 this variable represents.")
 
 (defface ediff-even-diff-C
-  `((((type pc))
-     (:foreground "yellow3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -1013,9 +1001,7 @@ widget to customize the actual face object `ediff-even-diff-C'
 this variable represents.")
 
 (defface ediff-even-diff-Ancestor
-  `((((type pc))
-     (:foreground "cyan3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))
@@ -1043,9 +1029,7 @@ this variable represents.")
     (Ancestor . ediff-even-diff-Ancestor)))
 
 (defface ediff-odd-diff-A
-  '((((type pc))
-     (:foreground "green3" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))
@@ -1065,9 +1049,7 @@ widget to customize the actual face object `ediff-odd-diff-A'
 this variable represents.")
 
 (defface ediff-odd-diff-B
-  '((((type pc))
-     (:foreground "White" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -1087,9 +1069,7 @@ widget to customize the actual face object `ediff-odd-diff-B'
 this variable represents.")
 
 (defface ediff-odd-diff-C
-  '((((type pc))
-     (:foreground "yellow3" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))
@@ -1511,18 +1491,6 @@ This default should work without changes."
   (ediff-file-attributes filename 5))
 
 
-(define-obsolete-function-alias 'ediff-has-gutter-support-p #'ignore "27.1")
-(define-obsolete-function-alias 'ediff-event-key #'identity "27.1")
-(define-obsolete-function-alias 'ediff-frame-char-width #'frame-char-width "27.1")
-(define-obsolete-function-alias 'ediff-frame-char-height #'frame-char-height "27.1")
-(define-obsolete-function-alias 'ediff-overlay-buffer #'overlay-buffer "27.1")
-(define-obsolete-function-alias 'ediff-overlay-get #'overlay-get "27.1")
-(define-obsolete-function-alias 'ediff-read-event #'read-event "27.1")
-(define-obsolete-function-alias 'ediff-overlayp #'overlayp "27.1")
-(define-obsolete-function-alias 'ediff-make-overlay #'make-overlay "27.1")
-(define-obsolete-function-alias 'ediff-delete-overlay #'delete-overlay "27.1")
-(define-obsolete-function-alias 'ediff-color-display-p #'display-color-p "27.1")
-(define-obsolete-function-alias 'ediff-with-syntax-table #'with-syntax-table "27.1")
 (define-obsolete-function-alias 'ediff-convert-standard-filename #'convert-standard-filename "28.1")
 (define-obsolete-function-alias 'ediff-hide-face #'ignore "28.1")
 (define-obsolete-function-alias 'ediff-file-remote-p #'file-remote-p "29.1")

@@ -3,7 +3,7 @@
 mod common;
 
 use common::Case;
-use romacs_regex::{DefaultSyntaxLookup, Search, Window, regex_compile};
+use romacs_regex::{Search, Window, regex_compile};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
@@ -64,7 +64,7 @@ fn peak(case: Case) -> usize {
     let (source, text) = case.input();
     let pattern = regex_compile(&source, case == Case::Longest, false).expect("compiles");
     let (start, last) = case.bounds(text.len());
-    let window = Window { text: text.as_bytes(), stop: text.len(), more: false, point: 0, syntax: &DefaultSyntaxLookup, quit: &|| false };
+    let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     let baseline = LIVE.load(Relaxed);
     PEAK.store(baseline, Relaxed);
     let mut search = Search::default();

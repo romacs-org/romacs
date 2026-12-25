@@ -27,24 +27,27 @@
    view))
 
 (defmacro romacs-agent-board-tests--with (&rest body)
-  "BODY with a registry of its own, `mk' making a session in it (ID TITLE
-STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
+  "BODY with a registry and a state root of its own, `mk' making a session
+in it (ID TITLE STATE AGE &rest FIELDS), and `rows' the board's rows for a
+VIEW plist.  A board also reads and settles sessions that are on disk alone,
+so on the user's state root a test would reach their real ones."
   (declare (indent 0))
-  `(let ((romacs-agent--sessions (make-hash-table :test #'equal))
-         (romacs-agent--children (make-hash-table :test #'equal))
-         (romacs-agent-glyphs nil)
-         (romacs-agent-event-functions nil)
-         (romacs-agent-board-history-limit 2)
-         (now (float-time)))
-     (cl-flet ((mk (id title state age &rest fields)
-                 (let ((session (apply #'romacs-agent--make
-                                       (append fields (list :id id :harness 'claude :provider "claude" :title title
-                                                            :state state :cwd "/p/one/" :last-time (- now age))))))
-                   (puthash id session romacs-agent--sessions)
-                   (romacs-agent--index session)
-                   session))
-               (rows #'romacs-agent-board-tests--rows))
-       ,@body)))
+  `(romacs-agent-test-with-store
+     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent--children (make-hash-table :test #'equal))
+           (romacs-agent-glyphs nil)
+           (romacs-agent-event-functions nil)
+           (romacs-agent-board-history-limit 2)
+           (now (float-time)))
+       (cl-flet ((mk (id title state age &rest fields)
+                   (let ((session (apply #'romacs-agent--make
+                                         (append fields (list :id id :harness 'claude :provider "claude" :title title
+                                                              :state state :cwd "/p/one/" :last-time (- now age))))))
+                     (puthash id session romacs-agent--sessions)
+                     (romacs-agent--index session)
+                     session))
+                 (rows #'romacs-agent-board-tests--rows))
+         ,@body))))
 
 (defun romacs-agent-board-tests--ids (rows)
   "The ids of ROWS but the headings of projects."
@@ -129,20 +132,29 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
       (let ((active (rows :history history)))
         (should (equal (romacs-agent-board-tests--ids active) '("a")))))))
 
-(ert-deftest romacs-agent-board-a-line-says-what-goes-on-and-what-for ()
+(ert-deftest romacs-agent-board-a-line-says-what-goes-on-and-on-what ()
   (romacs-agent-board-tests--with
-    (mk "a" "Port the theme" 'running 30 :options '(:objective "Name each colour's role"))
+    (mk "a" "Port the theme" 'running 30 :model "claude-opus-5-6" :options '(:objective "Name each colour's role"))
     (mk "b" "Rest" 'idle 7200 :options '(:objective "Long done"))
     (dolist (width '(48 100))
       (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) width)) "\n")))
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
         (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
-        (should (string-match-p "\\` +Name each colour's role +working\\'" (cadr lines)))))
-    ;; Over, it says how it ended: its reply's first line, plain.
+        (should (string-match-p "\\` +claude · opus-5-6 +working\\'" (cadr lines)))))
+    ;; What it is about is on hover; over, how it ended: its reply's first line, plain.
     (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
+    (cl-flet ((hover (row) (get-text-property 0 'help-echo (romacs-agent-board-title row))))
+      (should (equal (hover (car (rows))) "Port the theme\nName each colour's role"))
+      (should (equal (hover (cadr (rows))) "Rest\nDone. It is in.")))
+    ;; No model known yet: the harness by name, never its icon alone.
     (let ((romacs-agent-glyphs t))
-      (should (string-match-p "\n +Done\\. It is in\\. *\\'" (substring-no-properties (romacs-agent-board--line (cadr (rows)) 100)))))))
+      (should (string-match-p "\n.* claude *\\'" (substring-no-properties (romacs-agent-board--line (cadr (rows)) 100)))))))
+
+;; Defect: a thread switched to another model still names the last one.
+(ert-deftest romacs-agent-board-hears-of-another-model ()
+  (romacs-agent-board-tests--with
+    (should (romacs-agent-ui--state-moved-p (mk "a" "a" 'idle 10) '(:type selection)))))
 
 (ert-deftest romacs-agent-board-project-names-disambiguate-same-basenames ()
   (romacs-agent-board-tests--with
@@ -491,7 +503,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (should (equal (substring-no-properties (romacs-agent-board-doing rest)) "Idle"))
       (let ((romacs-agent-glyphs t)) (should-not (romacs-agent-board-doing rest))))))
 
-(ert-deftest romacs-agent-board-details-say-a-full-context ()
+(ert-deftest romacs-agent-board-says-a-full-context ()
   (romacs-agent-board-tests--with
     (mk "low" "Low ctx" 'idle 10 :context-used 59000 :context-window 100000)
     (mk "mid" "Mid ctx" 'idle 20 :context-used 60000 :context-window 100000)
@@ -502,9 +514,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (should (equal (list (romacs-agent-context-share 120 100) (romacs-agent-context-share 1 3)
                            (romacs-agent-context-share nil 100) (romacs-agent-context-share 1 0))
                      '(100 33 nil nil)))
-      (should-not (string-search "%" (romacs-agent-board-details (funcall by-id "low"))))
-      (should (string-suffix-p " 60%" (romacs-agent-board-details (funcall by-id "mid"))))
-      (should (string-suffix-p " 90%" (romacs-agent-board-details (funcall by-id "high")))))))
+      (should (equal (romacs-agent-board-context (funcall by-id "mid")) "60%"))
+      (should (equal (romacs-agent-board-context (funcall by-id "high")) "90%")))))
 
 (ert-deftest romacs-agent-board-glyph-card-layout-and-title-faces ()
   (romacs-agent-board-tests--with
@@ -607,7 +618,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 (ert-deftest romacs-agent-board-selects-both-lines-in-one-box ()
   (romacs-agent-board-tests--with
     (mk "a" "Alpha" 'idle 10)
-    (mk "b" "Beta" 'running 20 :cwd "/p/two/" :options '(:objective "Port the parser"))
+    (mk "b" "Beta" 'running 20 :cwd "/p/two/" :model "claude-opus-5-6")
     (romacs-agent-board-tests--board
       (romacs-list-goto "a")
       (romacs-list-highlight)
@@ -623,7 +634,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
-        (should (string-search "Port the parser" span))))))
+        (should (string-search "opus-5-6" span))))))
 
 ;; Defects: a box lost as a live cell is asked again each second, which
 ;; cuts it in two; a selection that hides what waits for the user.
@@ -678,14 +689,14 @@ Record each chat shown in `shown' as (SESSION ACTION)."
   (romacs-agent-board-tests--with
     (let ((session (mk "a" "a" 'idle 10)))
       (romacs-agent-board-tests--board
-        (dolist (state '(idle running))
+        (pcase-dolist (`(,state . ,said) '((idle . "nothing needs you · 1 session") (running . "nothing needs you · 1 working")))
           (setf (romacs-agent-state session) state)
           (romacs-agent--changed session)
           (romacs-agent-board--redraw t)
           (should (stringp header-line-format))
           (let ((header (substring-no-properties header-line-format)))
             (should (string-search "Agents" header))
-            (should (string-search "1" header)))
+            (should (string-suffix-p said (string-trim-right header))))
           ;; Nothing over the rows that would scroll away from under it.
           (should (get-text-property (point-min) 'romacs-list-row)))
         (setq romacs-agent-board--words '("a"))
@@ -978,7 +989,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (romacs-agent-ui--summarize-children lead)
       (let* ((rows (romacs-agent-children-rows lead))
              (summary (romacs-agent-ui--workers-summary rows)))
-        (should (equal (substring-no-properties summary) "1 failed · 1 threads live"))
+        (should (equal (substring-no-properties summary) "1 failed · 1 thread live"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows
                                      (romacs-agent-board-tests--activity lead)))
                        '("busy")))
@@ -1008,21 +1019,18 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                          '(("busy" working) ("lane" waiting) ("idle" idle)))))))))
 
 (defmacro romacs-agent-board-tests--with-store (&rest body)
-  "Run BODY with a private SQLite store and worker refresh batch."
+  "BODY with ROOT, the state root of its own, made, and a worker refresh batch."
   (declare (indent 0))
   `(romacs-agent-board-tests--with
-     (let* ((root (make-temp-file "romacs-thread-store-" t))
-            (romacs-agent-store--db nil)
-            (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
-            (romacs-agent-ui--announced (make-hash-table :test #'eq))
-            (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
-            (romacs-agent-ui--children-timer nil)
-            (romacs-agent-event-functions '(romacs-agent-ui--on-event)))
-       (cl-letf (((symbol-function 'romacs-agent--state-root) (lambda () root)))
-         (unwind-protect (progn ,@body)
-           (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
-           (when (cdr romacs-agent-store--db) (sqlite-close (cdr romacs-agent-store--db)))
-           (delete-directory root t))))))
+     (let ((root (romacs-agent--state-root))
+           (romacs-agent-ui--unloaded-waiting (make-hash-table :test #'equal))
+           (romacs-agent-ui--announced (make-hash-table :test #'eq))
+           (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+           (romacs-agent-ui--children-timer nil)
+           (romacs-agent-event-functions '(romacs-agent-ui--on-event)))
+       (make-directory root t)
+       (unwind-protect (progn ,@body)
+         (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))))))
 
 (ert-deftest romacs-agent-board-round-two-reopened-chat-includes-stored-children ()
   (romacs-agent-board-tests--with-store

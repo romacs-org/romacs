@@ -1,3 +1,0 @@
-platform: X11 build only (Romacs frames are Wayland, pgtk-style)
-called: lisp/faces.el display-grayscale-p
-called: lisp/frame.el frame-set-background-mode

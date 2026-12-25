@@ -11,6 +11,8 @@
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
 ;;   `romacs-ui-row-box'  a row of a list, or a section's heading
+;;   `romacs-ui-band'     a row's whole lines, square or as a layer's
+;;   `romacs-ui-selection' either, as the selected one: it moves
 ;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
 ;;                       and `romacs-ui-box-shown-code' in a view
 ;;
@@ -30,6 +32,7 @@
 ;;; Code:
 
 (require 'romacs-ui)
+(autoload 'romacs-style-token "romacs-chrome")
 
 (defconst romacs-ui-card--pad "  "
   "What a card's lines stand in from its box's left edge.")
@@ -41,17 +44,15 @@ half a blank line, so two cards one blank line apart do not touch.")
 (defun romacs-ui-on-block (text block)
   "TEXT on BLOCK, the very `romacs-block' value of the box it joins.
 The boxes TEXT has already are drawn on it."
-  (let ((text (copy-sequence text)) (at 0))
-    (while (< at (length text))
+  (let* ((end (length text))
+         (at (text-property-not-all 0 end 'romacs-block nil text))
+         (on (propertize text 'romacs-block block)))
+    (while at
       (let ((inner (get-text-property at 'romacs-block text))
-            (next (next-single-property-change at 'romacs-block text (length text))))
-        (put-text-property at next 'romacs-block
-                           (cond ((null inner) block)
-                                 ((eq (car inner) 'romacs-block) (list block inner))
-                                 (t (cons block inner)))
-                           text)
-        (setq at next)))
-    text))
+            (next (next-single-property-change at 'romacs-block text end)))
+        (put-text-property at next 'romacs-block (if (eq (car inner) 'romacs-block) (list block inner) (cons block inner)) on)
+        (setq at (text-property-not-all next end 'romacs-block nil text))))
+    on))
 
 (defun romacs-ui-block (text &rest look)
   "TEXT on one box of its own drawn behind it: LOOK is `romacs-block's plist,
@@ -64,7 +65,9 @@ a key and what it does.  Without one its text keeps its own faces, on the
 surface of ON, the look of the card it is on: an edge and no fill."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline)))
+                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline
+                     ;; So that those of two rows, one over the other, do not touch.
+                     :bleed '(0 . -1))))
 
 (defun romacs-ui-card--padded (text)
   "TEXT, its lines and those they wrap onto standing in from the box."
@@ -72,9 +75,7 @@ surface of ON, the look of the card it is on: an edge and no fill."
 
 (defun romacs-ui-card--ink (look)
   "The text face of LOOK, a tone or a hue face; nil for none."
-  (cond ((null look) nil)
-        ((memq look romacs-ui-surface-tones) (intern (format "romacs-ui-%s" look)))
-        (t look)))
+  (or (cadr (assq look romacs-ui-looks)) look))
 
 (defun romacs-ui-card--meta (meta)
   "META, muted, at a card's right edge."
@@ -161,9 +162,22 @@ A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
 the next row's; the box of a plain row takes the whole of its last line,
 for letters that go below it.  A row SPACED starts
 with a blank line, which its box leaves out."
-  (let ((above (cond (spaced (- -1 (default-line-height))) (t -1)))
-        (below (if card -7 0)))
+  (let ((above (- (if card 0 -1) (if spaced (default-line-height) 0)))
+        (below (if card -8 0)))
     `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
+
+(defun romacs-ui-band (id face &optional round)
+  "The `romacs-block' of the row ID as FACE's background across its lines
+shows it: from side to side, with no edge, and corners only when ROUND,
+as a layer's row has them, for text that stands in from its side."
+  (list 'romacs-block :id id :face face :radius (if round (romacs-style-token :radius-band) 0)))
+
+(defun romacs-ui-selection (block)
+  "BLOCK, a row's box or a tile's (`:extent inline'), as the selected one's.
+On an overlay it lies on the row's own card, and as it goes to another
+`:id', the row it leaves glows a while, as the theme's `:motion-selection'
+says."
+  (append block '(:motion selection)))
 
 ;;;; Code, in a buffer
 

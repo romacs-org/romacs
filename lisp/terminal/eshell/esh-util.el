@@ -171,10 +171,6 @@ function `string-to-number'.")
 
 ;;; Functions:
 
-(defsubst eshell-under-windows-p ()
-  "Return non-nil if we are running under MS-DOS/Windows."
-  (memq system-type '(ms-dos windows-nt)))
-
 (defmacro eshell-condition-case (tag form &rest handlers)
   "If `eshell-handle-errors' is non-nil, this is `condition-case'.
 Otherwise, evaluates FORM with no error handling."
@@ -474,8 +470,7 @@ It might be different from \(getenv \"PATH\"), when
 (defun eshell-get-path (&optional literal-p)
   "Return $PATH as a list.
 If LITERAL-P is nil, return each directory of the path as a full,
-possibly-remote file name; on MS-Windows, add the current
-directory as the first directory in the path as well.
+possibly-remote file name.
 
 If LITERAL-P is non-nil, return the local part of each directory,
 as the $PATH was actually specified."
@@ -488,11 +483,6 @@ as the $PATH was actually specified."
                ;; `exec-directory'.
                (setq-connection-local eshell-path-env-list
                                       (butlast (exec-path))))))
-      (when (and (not literal-p)
-                 (not remote)
-                 (eshell-under-windows-p)
-                 (not (member "." path)))
-        (push "." path))
       (if (and remote (not literal-p))
           (mapcar (lambda (x) (concat remote x)) path)
         path))))
@@ -528,9 +518,6 @@ Prepend remote identification of `default-directory', if any."
          (len (length filename))
          (index 0) (curr-start 0)
          parts)
-    (when (and (eshell-under-windows-p)
-               (string-prefix-p "//" filename))
-      (setq index 2))
     (while (< index len)
       (when (eq (aref filename index) ?/)
         (push (if (= curr-start index) "/"
@@ -541,9 +528,6 @@ Prepend remote identification of `default-directory', if any."
     (when (< curr-start len)
       (push (substring filename curr-start) parts))
     (setq parts (nreverse parts))
-    (when (and (eshell-under-windows-p)
-               (string-match "\\`[A-Za-z]:\\'" (car parts)))
-      (setcar parts (concat (car parts) "/")))
     (if remote (cons remote parts) parts)))
 
 (define-obsolete-function-alias 'eshell-split-path
@@ -784,8 +768,8 @@ gid format.  Valid values are `string' and `integer', defaulting to
   (file-attributes file id-format))
 
 (defsubst eshell-processp (proc)
-  "If the `processp' function does not exist, PROC is not a process."
-  (and (fboundp 'processp) (processp proc)))
+  "Return non-nil if PROC is a process."
+  (processp proc))
 
 (cl-defgeneric eshell-task-p (_object)
   "Return non-nil if OBJECT is a task.

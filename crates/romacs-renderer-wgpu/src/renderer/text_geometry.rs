@@ -33,16 +33,17 @@ fn snap(v: f32) -> i32 {
 #[derive(Default)]
 pub(super) struct UnderlineRun(Option<((i64, Px, f32), UnderlinePosition, UnderlineGeometry)>);
 
-/// Where an underlined glyph is: its window, its x, its row's y, its width.
+/// Where an underlined glyph is: its window, its x, its baseline, which the
+/// glyphs of a row share whatever their sizes, and its width.
 pub(super) type UnderlineCell = (i64, f32, f32, f32);
 
 impl UnderlineRun {
-    /// The geometry of the underline of a glyph in CELL (its window, x, row
-    /// and width) placed by RULE, a WAVE or not, RESOLVE giving its own.
+    /// The geometry of the underline of a glyph in CELL placed by RULE, a
+    /// WAVE or not, RESOLVE giving its own.
     pub(super) fn geometry(&mut self, cell: UnderlineCell, rule: UnderlinePosition,
                            wave: bool, resolve: impl FnOnce() -> UnderlineGeometry) -> UnderlineGeometry {
         use UnderlinePosition::{DescentLine, FontMetric};
-        let (window, x, row, width) = cell;
+        let (window, x, baseline, width) = cell;
         if wave {
             self.0 = None;
             return resolve();
@@ -53,12 +54,12 @@ impl UnderlineRun {
             _ => false,
         };
         let geometry = match self.0 {
-            // The run's window, row and right end.
+            // The run's window, baseline and right end.
             Some(((in_window, at, end), before, geometry))
-                if in_window == window && at == Px(row) && (end - x).abs() < 0.5 && same_rule(before, rule) => geometry,
+                if in_window == window && at == Px(baseline) && (end - x).abs() < 0.5 && same_rule(before, rule) => geometry,
             _ => resolve(),
         };
-        self.0 = Some(((window, Px(row), x + width), rule, geometry));
+        self.0 = Some(((window, Px(baseline), x + width), rule, geometry));
         geometry
     }
 

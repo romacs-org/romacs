@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-mode-menu)
@@ -259,11 +261,8 @@ them inherits."
           (should (string-match-p "Read the docs · Reading guide.org" (chrome)))
           (should (equal (cdr (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (should (< (car (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
-          (should (= (length romacs-agent-log-activity--threads) 1))
-          (pcase-let ((`(,id . ,mark) (car romacs-agent-log-activity--threads)))
+          (let ((mark (text-property-not-all (point-min) (point-max) 'romacs-agent-worker nil)))
             (should (eq (get-text-property mark 'face) 'romacs-agent-log-subagent))
-            (should (eq (nth 3 (plist-get (romacs-working--element id) :kind))
-                        'romacs-agent-log-subagent))
             (save-excursion
               (goto-char mark)
               (search-forward "Read the docs" (line-end-position))
@@ -286,7 +285,6 @@ them inherits."
             (should (string-suffix-p "A different queue\n❯ " (chrome))))
           (deliver '(:type task :id "a" :state completed :summary "Finished reading"))
           (should-not (romacs-agent-log-activity-bounds))
-          (should-not romacs-agent-log-activity--threads)
           (deliver '(:type task :id "a" :state progress :activity "Stale update"))
           (should-not (string-match-p "Stale update\\|Read the docs" (chrome)))
           (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "draft"))
@@ -306,14 +304,12 @@ them inherits."
             (romacs-agent-ui--children-flush)
             (setq romacs-agent-ui--children-timer 'coalesced)
             (should (romacs-agent-log-activity-bounds))
-            (should (= (length romacs-agent-log-activity--threads) 1))
             (switch-to-buffer other)
             (romacs-agent-ui-track-workers session '(:type status :text "asleep"))
             (romacs-agent-ui--children-flush)
             (setq romacs-agent-ui--children-timer 'coalesced)
             (with-current-buffer chat
-              (should-not (romacs-agent-log-activity-bounds))
-              (should-not romacs-agent-log-activity--threads)))
+              (should-not (romacs-agent-log-activity-bounds))))
         (when (buffer-live-p other) (kill-buffer other))))))
 
 (ert-deftest romacs-agent-log-watched-job-names-the-transcript-binding ()
@@ -347,10 +343,7 @@ them inherits."
           (should (= (cdr bounds) romacs-agent-log--divider))
           (should (equal (get-text-property start 'romacs-agent-log-delegated-thread) "worker"))
           (should (string-search mark (buffer-substring-no-properties start (cdr bounds))))
-          (should (= (length romacs-agent-log-activity--threads) 1))
-          (let ((id (caar romacs-agent-log-activity--threads)))
-            (should (eq (nth 3 (plist-get (romacs-working--element id) :kind))
-                        'romacs-agent-log-delegated-work)))
+          (should (eq (get-text-property start 'face) 'romacs-agent-log-delegated-work))
           (save-excursion
             (goto-char start)
             (search-forward "Review the patch" (line-end-position))
@@ -367,14 +360,14 @@ them inherits."
         (romacs-agent-ui--summarize-children session)
         (romacs-agent-log--activity-refresh)
         (pcase-let ((`(,start . ,end) (romacs-agent-log-activity-bounds)))
-          (should (string-search "Needs approval" (buffer-substring-no-properties start end))))
-        (should-not romacs-agent-log-activity--threads)
+          (should (string-search "Needs approval" (buffer-substring-no-properties start end)))
+          ;; Its mark is no fainter than those of threads at work.
+          (should (text-property-any start end 'face 'romacs-working-waiting)))
         (setf (romacs-agent-state child) 'idle
               (romacs-agent-settled-seq child) romacs-agent--inactive-settlement)
         (romacs-agent-ui--summarize-children session)
         (romacs-agent-log--activity-refresh)
         (should-not (romacs-agent-log-activity-bounds))
-        (should-not romacs-agent-log-activity--threads)
         (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "parent draft"))))))
 
 (ert-deftest romacs-agent-log-remote-history-leaves-live-workers-alone ()

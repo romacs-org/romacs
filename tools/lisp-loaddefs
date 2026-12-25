@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Generate lisp/'s loaddefs files from the tree, as GNU's build does for its own.
+"""Generate lisp/'s loaddefs files from the tree.
 
-    lisp-loaddefs [--binary EMACS] [--check]
+    lisp-loaddefs [--binary ROMACS] [--check]
 
 Loads our loaddefs-gen library and runs its `loaddefs-generate` over the directories
 lisp_layout.loaddefs_directories names (packages/ and vm/ left out); its
-`loaddefs-generate--file-load-name` names each library the autoloads load. It leaves out the files GNU's build leaves out, the libraries loadup.el
-preloads, and the files the bundled-autoloads scan holds (lisp_layout.scanned_files:
+`loaddefs-generate--file-load-name` names each library the autoloads load. It leaves out the libraries
+the boot chain, romacs-loadup-bootstrap.el, preloads and the files the bundled-autoloads scan holds (lisp_layout.scanned_files:
 Romacs's runtime files, whose cookies run after loadup). Our files are found by library name
 (lisp_layout.library), wherever lisp/ keeps them, never on the binary's own load-path. Always in
 full, into the loaddefs and theme-loaddefs libraries (theme-loaddefs from etc/themes) and the
@@ -14,9 +14,10 @@ full, into the loaddefs and theme-loaddefs libraries (theme-loaddefs from etc/th
 before anything could make them; `--check` generates into a scratch copy of lisp/ and etc/themes and
 exits 1 naming each file that differs from the tree's.
 
-The pinned GNU binary runs it (tools/lib/gnu_oracle.py, which refuses a binary that is not the
-recorded oracle), as a build tool over our sources, until Romacs runs loaddefs-gen.el; --binary
-overrides it. The locale is fixed, so the bytes do not depend on the caller's.
+Romacs runs it on this checkout's Lisp: --binary, else $ROMACS_TEST_BINARY, else this tree's newest
+build (tools/lib/built_host.py). It boots from source, since a macro may read what the session has
+defined, and the locale is fixed, so the bytes do not depend on the caller's world or locale. Its
+boot loads the loaddefs files it replaces: restore a broken one from Git first.
 """
 import argparse
 import filecmp
@@ -31,6 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
+from built_host import built_host  # noqa: E402
 import lisp_layout  # noqa: E402
 
 GENERATE = '''(let* ((lisp-directory (file-name-as-directory {lisp}))
@@ -42,18 +44,23 @@ GENERATE = '''(let* ((lisp-directory (file-name-as-directory {lisp}))
     (loaddefs-generate {themes} {theme_output} nil nil nil t)))'''
 
 
-def preloaded(loadup: str) -> list[str]:
-    """The libraries LOADUP, loadup.el's text, preloads, read as GNU's build reads them: each
-    `(load "NAME")` that starts a line, but site- files, by library name."""
-    return [lisp_layout.library_name(name) for name in re.findall(r'^\(load "([^"]+)"', loadup, re.M)
-            if not name.startswith('site-')]
+# Preloaded libraries whose autoloads stay: an earlier link of the chain may call them (characters.el
+# needs regexp-opt), and cl-lib.el loads cl-macs through cl-loaddefs.el.
+AUTOLOADED = frozenset(['cl-macs', 'common-win', 'dnd', 'dynamic-setting', 'fontset', 'fringe', 'image', 'mwheel',
+                        'pgtk-dnd', 'pgtk-win', 'regexp-opt', 'scroll-bar', 'tool-bar'])
 
 
-def excluded(loadup: str, find) -> list[Path]:
-    """The files loaddefs.el leaves out as GNU's build does: the libraries LOADUP (loadup.el's text)
-    preloads, each of which the tree must have. FIND gives a library's file by name, raising
+def preloaded(chain: str) -> list[str]:
+    """The libraries CHAIN, the boot chain's text, preloads: each `(load "NAME"` that starts a line,
+    by library name, and cl-generic, which it loads through romacs-cl-generic."""
+    return ['cl-generic', *map(lisp_layout.library_name, re.findall(r'^\(load "([^"]+)"', chain, re.M))]
+
+
+def excluded(chain: str, find) -> list[Path]:
+    """The files loaddefs.el leaves out: the libraries CHAIN, the boot chain's text, preloads, but
+    AUTOLOADED, each of which the tree must have. FIND gives a library's file by name, raising
     LookupError."""
-    return [*map(find, preloaded(loadup))]
+    return [find(name) for name in preloaded(chain) if name not in AUTOLOADED]
 
 
 def quoted(*paths) -> str:
@@ -62,12 +69,12 @@ def quoted(*paths) -> str:
 
 
 def source(root: Path) -> str:
-    """The Lisp the pinned binary evaluates to generate ROOT's loaddefs files: our libraries by name,
+    """The Lisp Romacs evaluates to generate ROOT's loaddefs files: our libraries by name,
     or a refusal naming the one the tree lacks or has twice."""
     def find(name):
         return Path(root) / lisp_layout.library(root, name)
     try:
-        skip = [*excluded(find('loadup').read_text(), find), *lisp_layout.scanned_files(root)]
+        skip = [*excluded(find('romacs-loadup-bootstrap').read_text(), find), *lisp_layout.scanned_files(root)]
         return GENERATE.format(lisp=quoted(root / 'lisp'), generator=quoted(find('loaddefs-gen')),
                                path=quoted(*lisp_layout.load_path(root)),
                                dirs=quoted(*lisp_layout.loaddefs_directories(root)), output=quoted(find('loaddefs')),
@@ -82,12 +89,13 @@ def generated(lisp: Path) -> list[Path]:
     return sorted(p.relative_to(lisp) for p in lisp.rglob('*loaddefs.el'))
 
 
-def run(binary: str, root: Path) -> None:
+def run(binary: Path, root: Path) -> None:
     """Generate under ROOT (a checkout or a copy of one) with a private HOME and XDG."""
     generate = source(root)
     with tempfile.TemporaryDirectory(prefix='lisp-loaddefs-') as home:
-        env = {k: os.environ[k] for k in ('PATH',) if k in os.environ}
-        env.update(HOME=home, TMPDIR=home, LANG='C.UTF-8', LC_ALL='C.UTF-8',
+        env = {k: os.environ[k] for k in ('PATH', 'LD_LIBRARY_PATH') if k in os.environ}
+        env.update(HOME=home, TMPDIR=home, LANG='C.UTF-8', LC_ALL='C.UTF-8', ROMACS_WORLD='off',
+                   ROMACS_LISP_DIR=str(ROOT / 'lisp'), ROMACS_RUNTIME_ROOT=str(ROOT),
                    **{k: str(Path(home) / k.lower()) for k in ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
                                                                 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR')})
         done = subprocess.run([binary, '-Q', '--batch', '--eval', generate], env=env, stdin=subprocess.DEVNULL,
@@ -101,11 +109,12 @@ def main():
     parser.add_argument('--binary')
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    if not args.binary:
-        import gnu_oracle
-        args.binary = gnu_oracle.require()['path']
+    try:
+        binary = built_host(ROOT, args.binary)
+    except RuntimeError as error:
+        raise SystemExit(f'lisp-loaddefs: {error}') from None
     if not args.check:
-        run(args.binary, ROOT)
+        run(binary, ROOT)
         print('\n'.join(map(str, generated(ROOT / 'lisp'))))
         return 0
     with tempfile.TemporaryDirectory(prefix='lisp-loaddefs-check-') as tmp:
@@ -113,7 +122,7 @@ def main():
         shutil.copytree(ROOT / 'lisp', copy / 'lisp', symlinks=True)
         shutil.copytree(ROOT / 'etc/themes', copy / 'etc/themes', symlinks=True)
         shutil.copytree(ROOT / 'etc/romacs-runtime-epoch.d', copy / 'etc/romacs-runtime-epoch.d')
-        run(args.binary, copy)
+        run(binary, copy)
         names = sorted(set(generated(ROOT / 'lisp')) | set(generated(copy / 'lisp')))
         stale = [n for n in names if not ((ROOT / 'lisp' / n).is_file() and (copy / 'lisp' / n).is_file()
                                           and filecmp.cmp(ROOT / 'lisp' / n, copy / 'lisp' / n, shallow=False))]

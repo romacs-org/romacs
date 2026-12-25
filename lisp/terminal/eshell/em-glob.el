@@ -88,7 +88,7 @@ argument as a list."
   :type 'boolean
   :group 'eshell-glob)
 
-(defcustom eshell-glob-case-insensitive (not (not (eshell-under-windows-p)))
+(defcustom eshell-glob-case-insensitive nil
   "If non-nil, glob pattern matching will ignore case."
   :type 'boolean
   :group 'eshell-glob)

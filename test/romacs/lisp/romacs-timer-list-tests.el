@@ -48,4 +48,21 @@ cannot read, a bignum's, goes in by `timer--time-less-p'."
       (should (eq (nth 3 timer-list) later))
       (should (eq (nth 4 timer-list) far)))))
 
+(ert-deftest timer-list-refresh-stays-on-its-timer ()
+  "`c' cancels the timer at point: a refresh leaves it there."
+  (let ((timer-list nil) (timer-idle-list nil))
+    (save-window-excursion
+      (unwind-protect
+          (let ((timer (romacs-timer-list-tests--at 200)))
+            (timer-activate (romacs-timer-list-tests--at 100))
+            (timer-activate timer)
+            (list-timers)
+            (goto-char (point-min))
+            (forward-line 1)
+            (should (eq timer (get-text-property (pos-bol) 'timer)))
+            (timer-activate (romacs-timer-list-tests--at 50))
+            (revert-buffer)
+            (should (eq timer (get-text-property (pos-bol) 'timer))))
+        (kill-buffer "*timer-list*")))))
+
 ;;; romacs-timer-list-tests.el ends here

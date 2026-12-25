@@ -68,8 +68,9 @@ a copy without them (`romacs-agent-summary--plain')."
 asks for it at each draw, so a long one is cut, and no more of it read."
   (let ((reply (romacs-agent-summary-reply summary)))
     (when (and reply (string-match "[^ \t\n]" reply))
-      (let* ((start (match-beginning 0)) (most (min (length reply) (+ start 256))))
-        (substring reply start (min most (or (string-search "\n" reply start) most)))))))
+      (let* ((start (match-beginning 0))
+             (cut (substring reply start (min (length reply) (+ start 256)))))
+        (substring cut 0 (string-search "\n" cut))))))
 
 (defun romacs-agent-summary-alternatives (summary)
   "The enabled instances the session SUMMARY says could go on under, with
@@ -376,11 +377,9 @@ what they list."
       (mapcar (lambda (entry) (romacs-agent-summary--kept source entry)) entries))))
 
 (defun romacs-agent-summary--loaded (&optional parent)
-  "The loaded sessions, PARENT's children alone when given, as the
-registry holds them."
-  (let ((sessions (hash-table-values romacs-agent--sessions)))
-    (if (null parent) sessions
-      (seq-filter (lambda (session) (equal (plist-get (romacs-agent-options session) :parent) parent)) sessions))))
+  "The loaded sessions as the registry holds them, or when given PARENT's
+children alone (`romacs-agent--children', not to be changed), newest first."
+  (if parent (gethash parent romacs-agent--children) (hash-table-values romacs-agent--sessions)))
 
 (defun romacs-agent-summary--listed (sessions rows)
   "The summaries of the loaded SESSIONS, then of the ROWS of others."

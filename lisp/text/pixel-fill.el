@@ -58,9 +58,8 @@ If WINDOW is nil or omitted, this defaults to the selected window."
          ;; We need to adjust the available width for when the user
          ;; disables the fringes, which will cause the display
          ;; engine usurp one column for the continuation glyph.
-         (if (and (fboundp 'fringe-columns)
-                  (or (not (zerop (fringe-columns 'right)))
-                      (not (zerop (fringe-columns 'left)))))
+         (if (or (not (zerop (fringe-columns 'right)))
+                 (not (zerop (fringe-columns 'left))))
              0
            (* (frame-char-width frame) 2))
          1))))

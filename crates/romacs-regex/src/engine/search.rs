@@ -9,8 +9,7 @@ pub(crate) mod starts;
 use super::pattern::{CompiledPattern, MatchRegisters, register_position};
 use super::required;
 use super::run::{Matcher, Stop};
-use super::subject::{Quit, Subject};
-use super::syntax::SyntaxLookup;
+use super::facts::{Facts, Quit, Subject};
 use std::cell::Cell;
 
 /// Where a match lies in its window. Its groups stay with the search that
@@ -28,14 +27,21 @@ pub type Answer = Result<Option<Found>, Stop>;
 #[derive(Clone, Copy)]
 pub struct Window<'a> {
     pub text: &'a [u8],
-    /// Where a match must end by.
+    /// Where a match must end by: never within a character.
     pub stop: usize,
     /// Whether the text goes on past `stop`: a match that could depend on
     /// it is [`Stop::More`].
     pub more: bool,
-    pub syntax: &'a dyn SyntaxLookup,
-    /// Where `\\=` matches.
-    pub point: usize,
+    /// Where `text` begins in the whole that is searched. Only at 0 does it
+    /// begin where that does: elsewhere no start at its first character can
+    /// be tried, for want of the one before.
+    pub base: usize,
+    /// What the caller knows of the characters, asked for by their place in
+    /// the whole. None if the pattern asks nothing
+    /// ([`CompiledPattern::reads_lookup`]), or for the standard table.
+    pub facts: Option<&'a Facts<'a>>,
+    /// The place in the whole where `\\=` matches.
+    pub mark: usize,
     /// Asked once every few thousand steps, first when a search has done
     /// that many: its host looks itself after a short one.
     pub quit: Quit<'a>,
@@ -58,16 +64,18 @@ thread_local! {
 }
 
 impl Drop for Search {
+    #[inline]
     fn drop(&mut self) {
-        KEPT.set(self.matcher.take());
+        if let Some(mut matcher) = self.matcher.take() {
+            matcher.renew();
+            KEPT.set(Some(matcher));
+        }
     }
 }
 
 impl Default for Search {
     fn default() -> Self {
-        let mut matcher = KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()));
-        matcher.renew();
-        Self { matcher: Some(matcher) }
+        Self { matcher: Some(KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()))) }
     }
 }
 
@@ -110,13 +118,14 @@ impl Search {
     /// # Errors
     /// Why there is no answer.
     #[inline]
-    pub fn match_at(&mut self, pattern: &CompiledPattern, window: Window<'_>, at: usize) -> Answer {
+    pub fn match_at(&mut self, pattern: &CompiledPattern, mut window: Window<'_>, at: usize) -> Answer {
         if at > window.text.len() { return Ok(None); }
-        let (subject, program) = (subject(pattern, window), &pattern.program);
+        window.clip();
+        let (subject, program) = (Subject { pattern, window: &window }, &pattern.program);
         let matcher = self.matcher();
         matcher.look_if_due(&subject)?;
         matcher.enter(program, at, subject.stop.saturating_sub(at));
-        let found = matcher.candidate(&subject, window.more, at, at);
+        let found = matcher.candidate(&subject, at, at);
         matcher.leave();
         found
     }
@@ -128,10 +137,11 @@ impl Search {
     /// # Errors
     /// Why there is no answer.
     #[inline(never)]
-    pub fn find(&mut self, pattern: &CompiledPattern, window: Window<'_>, start: usize, last: usize) -> Answer {
+    pub fn find(&mut self, pattern: &CompiledPattern, mut window: Window<'_>, start: usize, last: usize) -> Answer {
         if start > window.text.len() { return Ok(None); }
         let forward = last >= start;
-        let (subject, program) = (subject(pattern, window), &pattern.program);
+        window.clip();
+        let (subject, program) = (Subject { pattern, window: &window }, &pattern.program);
         let mut last = last.min(window.text.len());
         if forward && window.more {
             if start >= subject.stop { return Err(Stop::More(start)); }
@@ -146,18 +156,20 @@ impl Search {
         matcher.enter(program, start, reach);
         let hopeless = !window.more && !matcher.filters_off() && pattern.required.may_reject()
             && required::rejects(pattern, subject.text, lowest, subject.stop);
-        let mut scan = Scan { subject, matcher, more: window.more, last, end: last };
+        let mut scan = Scan { subject, matcher, last, end: last };
         let found = if hopeless { None } else { scan.run(start, last, forward) };
+        if found.is_none() { matcher.pass_over(last); }
         matcher.leave();
-        found.transpose()
+        found.unwrap_or(Ok(None))
     }
 }
 
-#[inline]
-fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> {
-    // A host's limit may lie past the text.
-    let Window { text, stop, syntax, point, quit, .. } = window;
-    Subject { pattern, text, stop: stop.min(text.len()), syntax, point, quit }
+impl Window<'_> {
+    /// A caller's limit may lie past the text.
+    #[inline]
+    fn clip(&mut self) {
+        self.stop = self.stop.min(self.text.len());
+    }
 }
 
 /// A window under search. What finds the next start may pass one that no
@@ -165,32 +177,41 @@ fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> 
 struct Scan<'p, 'm> {
     subject: Subject<'p>,
     matcher: &'m mut Matcher,
-    more: bool,
     /// Inclusive limit on candidate starts, distinct from the input bound.
     last: usize,
     /// The last of the whole search, of which `last` ends a stretch.
     end: usize,
 }
 
-/// A match, or why the search stops.
-type End = Result<Found, Stop>;
+/// What a search ends with before its last start.
+type End = Answer;
 
 impl Scan<'_, '_> {
     /// Every start from START to LAST, a stretch at a time.
     fn run(&mut self, mut start: usize, last: usize, forward: bool) -> Option<End> {
         loop {
+            let past = if forward { start > last } else { start < last };
+            if past { return None; }
             self.last = if forward { last.min(start.saturating_add(STARTS)) } else { last.max(start.saturating_sub(STARTS)) };
             let found = if forward { self.forward(start) } else { self.backward(start) };
+            if self.matcher.decided {
+                start = self.matcher.next_start(forward)?;
+                continue;
+            }
             if found.is_some() || self.last == last { return found; }
             if let Err(stop) = self.subject.poll() { return Some(Err(stop)); }
             start = if forward { self.last + 1 } else { self.last - 1 };
         }
     }
 
-    /// Try a match at POS. `None` goes on to the next start.
+    /// Try a match at POS. `None` goes on to the next start. If others have
+    /// been looked at with it, `run` goes on past them.
     #[inline]
     fn candidate(&mut self, pos: usize) -> Option<End> {
-        self.matcher.candidate(&self.subject, self.more, pos, self.end).transpose()
+        match self.matcher.candidate(&self.subject, pos, self.end) {
+            Ok(None) if !self.matcher.decided => None,
+            answer => Some(answer),
+        }
     }
 
     /// Whether POS is inside a character, where no match starts.

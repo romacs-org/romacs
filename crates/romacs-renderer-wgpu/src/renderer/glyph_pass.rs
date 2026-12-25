@@ -10,6 +10,7 @@
 use romacs_display_protocol::px;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::RectInstance;
+use super::blocks::BoxLayers;
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
 use super::layer_media::Media;
@@ -76,6 +77,8 @@ pub(super) struct GlyphLayers {
     backgrounds: Vec<RectInstance>,
     /// How many of them, the first, are the windows' own.
     windows: u32,
+    /// The boxes between the windows' backgrounds and the rows'.
+    pub(super) boxes: BoxLayers,
     /// Fringe bitmaps, over the backgrounds and under the text.
     fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
@@ -132,8 +135,7 @@ impl WgpuRenderer {
     /// Draw LAYERS into CTX's pass in z-order, the glyphs through ATLAS:
     ///   1. windows' backgrounds, text blocks, backgrounds of the text
     ///      rows, fringes, box fills
-    ///   2. filled-box cursor bodies, under the inverse-video text, then a
-    ///      child's selection band (which, as before, covers such a body)
+    ///   2. filled-box cursor bodies, under the inverse-video text
     ///   3. text rows' boxes, vectors, text and lines, then their media
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
@@ -155,13 +157,13 @@ impl WgpuRenderer {
             &fresh
         };
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        self.draw_backgrounds(ctx, uploads.backgrounds.as_ref(), layers.windows);
+        let glows = BoxLayers::of(&std::mem::take(&mut self.afterglow), ctx.params).upload(&self.device, &self.queue, &mut self.arenas.boxes);
+        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), (&uploads.boxes, &glows));
         if let Some(fringes) = &uploads.fringes {
             fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
         }
         super::layer_backgrounds::draw_background_quads(ctx, uploads.box_fills[0].as_ref(), opacity);
         self.draw_pre_text_cursor_layers(ctx, &chrome.cursor_bg);
-        self.draw_selection_band(ctx);
         self.draw_text_and_overlay_passes(ctx, (layers, uploads), atlas, &mut stats);
         self.draw_cursor_layer(ctx, &chrome);
         self.pane_quads += uploads.panes.draw(ctx);
@@ -190,6 +192,7 @@ impl WgpuRenderer {
         if self.may_reset_arenas() {
             self.arenas.glyph.begin_frame();
             self.arenas.coverage.begin_frame();
+            self.arenas.boxes.begin_frame();
         }
         let logical = [px::of(width) / self.scale_factor, px::of(height) / self.scale_factor];
         let uniforms = Uniforms::new(logical, content.alpha);
@@ -199,7 +202,7 @@ impl WgpuRenderer {
             frame_glyphs: frame,
             faces: &frame.faces,
             cursor_visible,
-            cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
+            inverse: self.inverse_cells(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
             drawable: scissor.map_or(Rect::new(0.0, 0.0, px::of(width), px::of(height)), SurfaceScissor::bounds),
@@ -211,7 +214,7 @@ impl WgpuRenderer {
             let (layers, uploads) = self.child_layers(&params, atlas, picture, epoch);
             (layers, Some(uploads))
         } else {
-            whole = self.collect_glyph_layers(&params, atlas);
+            whole = self.whole_layers(&params, atlas);
             (&whole, None)
         };
         self.play_films(&layers.0.films, atlas);

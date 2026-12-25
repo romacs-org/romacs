@@ -51,8 +51,6 @@
 ;;; Code:
 
 (eval-when-compile (require 'cl-lib))
-(when (< emacs-major-version 28)  ; preloaded in Emacs 28
-  (require 'easymenu))
 
 (defvar reftex-tables-dirty t
   "Flag showing if tables need to be re-computed.")
@@ -2108,9 +2106,7 @@ Font-Lock otherwise refuses operation."
 
 (defun reftex-select-font-lock-fontify-region (beg end &optional _loudly)
   "Fontify a region, but only lines starting with a dot."
-  (let ((func (if (fboundp 'font-lock-default-fontify-region)
-                  'font-lock-default-fontify-region
-                'font-lock-fontify-region))
+  (let ((func 'font-lock-default-fontify-region)
         beg1 end1)
     (goto-char beg)
     (while (re-search-forward "^\\." end t)

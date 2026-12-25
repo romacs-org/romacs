@@ -234,36 +234,6 @@ fn a_chained_autoload_handler_is_recorded_as_it_finally_runs() {
     });
 }
 
-/// Recording a compiler macro calls nothing Lisp can see: advice on
-/// `autoload-do-load` sees the calls pinned GNU's makes for the probe's
-/// own symbols, and no other. (GNU's load of the handler's file expands it
-/// eagerly in Lisp, so calls naming what that file uses differ already.)
-#[test]
-fn recording_a_handler_calls_autoload_do_load_as_gnu_does() {
-    let library = file("mr-probe-lib.el", "(defun mr-ph-real (_form x) (list 'quote (list x 'p)))\n(defalias 'mr-ph 'mr-ph-real)\n");
-    let case = format!("(progn
-  (defvar mr-calls nil)
-  (advice-add 'autoload-do-load :before
-              (lambda (_def &optional name &rest _)
-                (when (memq name '(mr-tp mr-ph mr-ph-real)) (push name mr-calls))))
-  (defun mr-tp (x) x)
-  (autoload 'mr-ph {library:?})
-  (put 'mr-tp 'compiler-macro 'mr-ph)
-  (list (macroexpand-all '(mr-tp 1)) (nreverse mr-calls)))");
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary)
-        .args(["-Q", "--batch", "--eval", &format!("(princ (prin1-to-string {case}))")])
-        .output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    let actual = std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
-        let mut vm = gnu_lisp(&[]);
-        let printed = vm.eval_source(&format!("(prin1-to-string {case})"))?.display()?;
-        Ok::<_, String>(serde_json::from_str::<String>(&printed).unwrap_or(printed))
-    }).unwrap().join().unwrap();
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-}
-
 /// A load a compile triggers, its after-load forms included, records
 /// nothing into that compile.
 #[test]

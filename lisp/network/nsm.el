@@ -1124,8 +1124,6 @@ protocol."
 	     elem)))
        (nreverse result)))))
 
-(define-obsolete-function-alias 'nsm--encryption #'nsm-cipher-suite "27.1")
-
 (provide 'nsm)
 
 ;;; nsm.el ends here

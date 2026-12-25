@@ -12,13 +12,17 @@
 ;; (`tools/test-ert --module LIBRARY': a library's NAME-tests.el and
 ;; NAME-*-tests.el, a package's directory).  Nothing runs in this session:
 ;; its state, files and agents stay as they are.  The runner's lines fill
-;; *romacs-live-tests* as they come, its logs kept beside them.
+;; *romacs-live-tests* as they come, a card for each library, its logs
+;; kept beside them.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
 (require 'subr-x)
 (require 'warm-restart-paths)
+(require 'romacs-desktop-view)
+(require 'romacs-ui-card)
 
 (defvar romacs-live-ledger)
 (defvar romacs-live-last-source)
@@ -29,12 +33,12 @@
   "How many suite files `romacs-live-test' runs at once."
   :type 'natnum :group 'romacs-live)
 
-(defface romacs-live-test-pass '((t :inherit success))
-  "A suite file whose tests passed.")
-(defface romacs-live-test-fail '((t :inherit (bold error)))
-  "A suite file or test that failed.")
-(defface romacs-live-test-dim '((t :inherit shadow))
-  "The runner's other lines.")
+(defface romacs-live-test-pass '((t :inherit romacs-ui-success))
+  "The word that a suite file's tests passed.")
+(defface romacs-live-test-fail '((t :inherit (bold romacs-ui-error)))
+  "The word that a suite file or a test failed.")
+(defface romacs-live-test-dim '((t :inherit romacs-ui-card-note))
+  "How long a suite file or a test took, and the runner's other lines.")
 
 (defvar romacs-live-test--run nil
   "The run in progress, a plist, or nil.")
@@ -57,6 +61,10 @@ names), `:exits' (each module's runner's exit status), `:logs' and
             when (string-prefix-p "lisp/" path)
             collect (file-name-base path))))
 
+(defun romacs-live-test--failure (line)
+  "The test the runner's LINE says failed, or nil."
+  (and (string-match "\\` +FAILED +\\(?:[0-9]+/[0-9]+ +\\)?\\([^ ]+\\)" line) (match-string 1 line)))
+
 (defun romacs-live-test--parse (line result)
   "RESULT, the run's plist, with the runner's LINE taken in."
   (cond ((string-match "\\`\\(PASS\\|FAIL\\|INCOMPLETE\\|TIMEOUT\\) +\\([^ ]+\\) +\\(.*\\)\\'" line)
@@ -65,23 +73,105 @@ names), `:exits' (each module's runner's exit status), `:logs' and
                             (list (list :file (match-string 2 line) :tests (match-string 3 line)
                                         :status (pcase (match-string 1 line)
                                                   ("PASS" 'pass) ("FAIL" 'fail) (_ 'incomplete)))))))
-        ((string-match "\\` +FAILED +\\(?:[0-9]+/[0-9]+ +\\)?\\([^ ]+\\)" line)
-         (plist-put result :failed (delete-dups (append (plist-get result :failed) (list (match-string 1 line))))))
+        ((romacs-live-test--failure line)
+         (plist-put result :failed (delete-dups (append (plist-get result :failed) (list (romacs-live-test--failure line))))))
         (t result)))
 
-(defun romacs-live-test--face (line)
-  (cond ((string-match-p "\\`PASS" line) 'romacs-live-test-pass)
-        ((string-match-p "\\`\\(?:FAIL\\|INCOMPLETE\\|TIMEOUT\\)\\| FAILED " line) 'romacs-live-test-fail)
-        (t 'romacs-live-test-dim)))
+(defconst romacs-live-test--file-column 11
+  "Where the runner's rows name their suite file, after the verdict.")
 
-(defun romacs-live-test--show (line)
-  "Put the runner's LINE at the end of *romacs-live-tests*."
+(defun romacs-live-test--dim (regexp line)
+  "Make what REGEXP matches in LINE dim, and return LINE."
+  (when (string-match regexp line)
+    (put-text-property (match-beginning 0) (match-end 0) 'face 'romacs-live-test-dim line))
+  line)
+
+(defun romacs-live-test--styled (line)
+  "The runner's LINE as a card shows it.  A suite file's row has its verdict,
+the first word, in the verdict's face, and how many tests it skipped, if
+any, and its time dim; a test that failed is named under its file, a cross
+before it.  Any other line is dim."
+  (cond ((string-match "\\` +FAILED +\\(?:[0-9]+/[0-9]+ +\\)?\\(.*\\)" line)
+         (concat (make-string romacs-live-test--file-column ?\s)
+                 (propertize "✗ " 'face 'romacs-live-test-fail)
+                 (romacs-live-test--dim " ([0-9][0-9.]* sec)" (match-string 1 line))))
+        ((string-match "\\`\\(?:\\(PASS\\)\\|FAIL\\|INCOMPLETE\\|TIMEOUT\\)\\_>" line)
+         (let* ((face (if (match-beginning 1) 'romacs-live-test-pass 'romacs-live-test-fail))
+                (word (propertize (match-string 0 line) 'face face))
+                (rest (romacs-live-test--dim " [0-9][0-9.]*s\\'" (substring line (match-end 0)))))
+           (concat word (replace-regexp-in-string
+                         " skipped=[0-9]+\\_>"
+                         (lambda (count) (propertize (format "  %s skipped " (substring count 9)) 'face 'romacs-live-test-dim))
+                         rest))))
+        (t (propertize line 'face 'romacs-live-test-dim))))
+
+(defun romacs-live-test--append (text &optional apart)
+  "Put TEXT at the end of *romacs-live-tests*, APART: after a blank line,
+which a card's box grows into.  Return the position it starts at, or nil
+when the buffer is gone."
   (when-let* ((buffer (get-buffer "*romacs-live-tests*")))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (save-excursion
           (goto-char (point-max))
-          (insert (propertize line 'face (romacs-live-test--face line)) "\n"))))))
+          (when apart (insert "\n"))
+          (prog1 (point) (insert text)))))))
+
+(defun romacs-live-test--head (module &optional meta verdict)
+  "The head of MODULE's card, with META at its right, how much it runs, and
+its VERDICT, (STATE TONE), once it has them."
+  (romacs-ui-card nil :id (list 'romacs-live-test module)
+                  :head (romacs-ui-card-head module :state (car verdict) :state-tone (cadr verdict) :meta meta)))
+
+(defun romacs-live-test--start-card (run module)
+  "Start MODULE's card, RUN's next one, whose head alone is written anew."
+  (let ((start (romacs-live-test--append (romacs-live-test--head module) 'apart)))
+    (setf (plist-get run :meta) nil
+          (plist-get run :failed) nil
+          (plist-get run :head) (and start (set-marker (make-marker) start (get-buffer "*romacs-live-tests*"))))))
+
+(defun romacs-live-test--show-head (run module &optional verdict)
+  "Write the head of MODULE's card, RUN's last one, anew with VERDICT."
+  (when-let* ((head (plist-get run :head)) (buffer (marker-buffer head)))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (save-excursion
+          (goto-char head)
+          (delete-region (point) (pos-bol 2))
+          (insert (romacs-live-test--head module (plist-get run :meta) verdict)))))))
+
+(defun romacs-live-test--scope (line)
+  "What the runner's first LINE says it runs, as \"2 files, 4 jobs\", or nil
+for any other line."
+  (when (string-match "\\`ERT module=\\S-+ files=\\([0-9]+\\) \\(?:.* \\)?jobs=\\([0-9]+\\)\\_>" line)
+    (cl-flet ((count (group noun) (let ((n (match-string group line))) (format "%s %s%s" n noun (if (equal n "1") "" "s")))))
+      (concat (count 1 "file") ", " (count 2 "job")))))
+
+(defun romacs-live-test--show (module line)
+  "Put the runner's LINE at the foot of MODULE's card, the last one: a
+piece of the same card, by its ID, as its lines come one at a time.  A
+count of no tests skipped is left out."
+  (romacs-live-test--append
+   (romacs-ui-card (romacs-live-test--styled (string-replace " skipped=0 " " " line))
+                   :id (list 'romacs-live-test module))))
+
+(defun romacs-live-test--repeats-p (run line)
+  "Whether LINE is of ERT's closing list of the tests that failed, and RUN's
+last card has them: its heading, or a test already named under its file."
+  (or (string-match-p "\\`[0-9]+ unexpected results?:\\'" line)
+      (and (string-match-p "\\` +FAILED +[^ ]+\\'" line)
+           (member (romacs-live-test--failure line) (plist-get run :failed)))))
+
+(defun romacs-live-test--take (run module line)
+  "Take the runner's LINE into RUN and show it on MODULE's card, the last
+one: in its head what it runs, any other under it, a failure once."
+  (setf (plist-get run :result) (romacs-live-test--parse line (plist-get run :result)))
+  (if-let* ((scope (romacs-live-test--scope line)))
+      (progn (setf (plist-get run :meta) scope)
+             (romacs-live-test--show-head run module))
+    (unless (romacs-live-test--repeats-p run line)
+      (when-let* ((test (romacs-live-test--failure line))) (push test (plist-get run :failed)))
+      (romacs-live-test--show module line))))
 
 (defun romacs-live-test--command (tree module logs)
   "The runner of TREE on MODULE's suites, its logs in LOGS, run by this
@@ -92,6 +182,7 @@ session's executable."
 
 (defun romacs-live-test--next (run)
   "Run RUN's next module, or finish RUN when none is left."
+  (when-let* ((head (plist-get run :head))) (set-marker head nil)) ; That card is done.
   (let ((module (pop (plist-get run :pending))))
     (if (null module)
         (romacs-live-test--finish run)
@@ -105,12 +196,18 @@ session's executable."
                                                 (concat "ROMACS_LISP_DIR=" (expand-file-name "lisp" tree)))
                                           (cl-remove-if (lambda (e) (string-match-p "\\`\\(?:ROMACS_RUNTIME_ROOT\\|ROMACS_LISP_DIR\\|TEST_FILES\\|SELECTOR\\)=" e))
                                                         process-environment))))
-        (romacs-live-test--show (format "── %s" module))
+        (romacs-live-test--start-card run module)
         (condition-case err
             (romacs-live-test--launch run module tree logs)
-          (error (romacs-live-test--show (format "%s: the runner did not start: %s" module (error-message-string err)))
-                 (push (list module 'unstarted 0 0 nil) (plist-get run :exits))
-                 (romacs-live-test--next run)))))))
+          (error (romacs-live-test--show module (format "%s: the runner did not start: %s" module (error-message-string err)))
+                 (romacs-live-test--end-module run (list module 'unstarted 0 0 nil))))))))
+
+(defun romacs-live-test--end-module (run exit)
+  "Record EXIT, an entry of RUN's `:exits', show how its library did, and go
+on to the next one."
+  (push exit (plist-get run :exits))
+  (romacs-live-test--show-head run (car exit) (romacs-live-test--verdict exit (length (plist-get run :failed))))
+  (romacs-live-test--next run))
 
 (defun romacs-live-test--frame (&rest args)
   "`make-process' of ARGS, its output framed in lines."
@@ -123,7 +220,8 @@ session's executable."
 framed in lines (`set-process-framing'), each parsed and shown.  Its end
 records the exit and how many files it reported, and how many of them
 did not pass."
-  (let ((seen (length (plist-get (plist-get run :result) :files))) (none nil))
+  (let ((seen (length (plist-get (plist-get run :result) :files)))
+        (none nil))
     (romacs-live-test--frame
      :name (format "romacs-live-test-%s" module) :noquery t :connection-type 'pipe
      :command (romacs-live-test--command tree module logs)
@@ -131,16 +229,15 @@ did not pass."
                (dolist (line lines)
                  ;; The runner's own word that the library has no suites.
                  (when (string-match-p "No suites selected" line) (setq none t))
-                 (setf (plist-get run :result) (romacs-live-test--parse line (plist-get run :result)))
-                 (romacs-live-test--show line)))
+                 (romacs-live-test--take run module line)))
      :sentinel (lambda (process _event)
                  (unless (process-live-p process)
                    (let ((files (nthcdr seen (plist-get (plist-get run :result) :files))))
-                     (push (list module (process-exit-status process) (length files)
-                                 (cl-count-if-not (lambda (f) (eq (plist-get f :status) 'pass)) files)
-                                 none)
-                           (plist-get run :exits)))
-                   (romacs-live-test--next run))))))
+                     (romacs-live-test--end-module
+                      run
+                      (list module (process-exit-status process) (length files)
+                            (cl-count-if-not (lambda (f) (eq (plist-get f :status) 'pass)) files)
+                            none))))))))
 
 (defun romacs-live-test--finish (run)
   "End RUN: its result, kept and handed to its callback."
@@ -149,20 +246,34 @@ did not pass."
                               :seconds (round (- (float-time) (plist-get run :start))))
                         (plist-get run :result))))
     (setq romacs-live-test--run nil romacs-live-test-last result)
-    (romacs-live-test--show (romacs-live-test-summary result))
+    (romacs-live-test--show-result result)
     (when-let* ((callback (plist-get run :callback))) (funcall callback result))))
 
+(defun romacs-live-test--broken-p (exit)
+  "Whether the runner of EXIT, an entry of `:exits', failed, by its exit
+and the files it reported: one that did not start, exited 0 or 1 at odds
+with its files (1 with none failing: suites all skipped), exited 2 but
+for the runner's own word that the library has no suites, or exited
+otherwise."
+  (pcase-let ((`(,_ ,code ,files ,failing ,none) exit))
+    (not (pcase code
+           (0 (zerop failing))
+           (1 (> failing 0))
+           (2 (and none (zerop files)))))))
+
 (defun romacs-live-test--broken (result)
-  "The modules whose runner failed in RESULT, by its exit and the files it
-reported: one that did not start, exited 0 or 1 at odds with its files
-\(1 with none failing: suites all skipped), exited 2 but for the runner's
-own word that the library has no suites, or exited otherwise."
-  (cl-loop for (module exit files failing none) in (plist-get result :exits)
-           unless (pcase exit
-                    (0 (zerop failing))
-                    (1 (> failing 0))
-                    (2 (and none (zerop files))))
-           collect module))
+  "The modules whose runner failed in RESULT."
+  (mapcar #'car (seq-filter #'romacs-live-test--broken-p (plist-get result :exits))))
+
+(defun romacs-live-test--verdict (exit failed)
+  "How the library of EXIT, an entry of `:exits', did with FAILED tests, as
+the (STATE TONE) of its card's tag."
+  (pcase-let ((`(,_ ,_ ,files ,failing ,_) exit))
+    (cond ((romacs-live-test--broken-p exit) '("✗ runner failed" error))
+          ((> failed 0) (list (format "✗ %d failed" failed) 'error))
+          ((> failing 0) '("✗ failed" error)) ; A suite cut short names no test.
+          ((zerop files) '("no suites" muted))
+          (t '("✓ passed" success)))))
 
 (defun romacs-live-test-passed-p (result)
   "Whether RESULT's run passed: suite files ran, each passed, and every
@@ -175,13 +286,24 @@ module's runner ended well."
   "One line saying how RESULT's run went."
   (let* ((files (plist-get result :files))
          (failing (cl-count-if-not (lambda (f) (eq (plist-get f :status) 'pass)) files))
-         (broken (romacs-live-test--broken result)))
+         (broken (romacs-live-test--broken result))
+         (time (if (eql (plist-get result :seconds) 0) "<1 s" (format "%s s" (plist-get result :seconds)))))
     (cond (broken (format "The runner failed for %s%s" (string-join broken ", ")
                           (if (plist-get result :failed) (concat "; failed: " (string-join (plist-get result :failed) ", ")) "")))
           ((null files) (format "No suite ran for %s" (string-join (plist-get result :modules) ", ")))
-          ((zerop failing) (format "%d suite files passed in %d s" (length files) (plist-get result :seconds)))
-          (t (format "%d of %d suite files failed in %d s: %s" failing (length files) (plist-get result :seconds)
+          ((zerop failing) (format "%d suite files passed in %s" (length files) time))
+          (t (format "%d of %d suite files failed in %s: %s" failing (length files) time
                      (string-join (plist-get result :failed) ", "))))))
+
+(defun romacs-live-test--show-result (result)
+  "Show RESULT on a card of its own under the libraries', plain as they are:
+its tag says how the run went."
+  (let ((passed (romacs-live-test-passed-p result)))
+    (romacs-live-test--append
+     (romacs-ui-card (romacs-live-test-summary result)
+                     :head (romacs-ui-card-head "Result" :state (if passed "✓ passed" "✗ failed")
+                                                :state-tone (if passed 'success 'error)))
+     'apart)))
 
 (defun romacs-live-test-start (tree modules callback)
   "Run MODULES' suites from TREE, a Romacs source tree, calling CALLBACK
@@ -202,8 +324,18 @@ with the result (`romacs-live-test-last')."
   (setq romacs-live-test--run
         (list :tree (expand-file-name tree) :modules modules :pending (copy-sequence modules)
               :logs (make-temp-file "romacs-live-tests-" t) :start (float-time) :callback callback
-              :result nil :exits nil))
-  (romacs-live-test--next romacs-live-test--run))
+              :result nil :exits nil :head nil :meta nil :failed nil))
+  (romacs-live-test--next romacs-live-test--run)
+  (romacs-live-test--to-title))
+
+(defun romacs-live-test--to-title ()
+  "Put point on the first card's title, in each window that shows it: a
+cursor on the blank line above cuts the box's corner.  A run that is over
+at once may have had its buffer killed by its callback."
+  (when-let* ((buffer (get-buffer "*romacs-live-tests*")))
+    (with-current-buffer buffer
+      (goto-char (point-min))
+      (romacs-desktop-view-goto (pos-bol 2)))))
 
 (defun romacs-live-test--default-tree ()
   "The tree the last update came from, when it was a worktree."

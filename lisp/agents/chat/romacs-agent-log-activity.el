@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'ewoc)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-selection)
 (require 'romacs-agent-status)
 (require 'romacs-agent-workers)
 (require 'romacs-agent-glyphs)
@@ -21,7 +22,15 @@
 (require 'romacs-working)
 
 (defface romacs-agent-log-subagent '((t :inherit font-lock-keyword-face :weight bold))
-  "The name and animation of a running harness subagent in chat.")
+  "The name and animation of a running harness subagent in chat.
+Its colour is derived from the theme (`romacs-working-colour').")
+
+(defun romacs-agent-log-activity--derive ()
+  "Make the subagent face's colour one that is not nearly the theme's error."
+  (romacs-faces-derive 'romacs-agent-log-subagent
+                       (list :weight 'bold :foreground (romacs-working-colour 'font-lock-keyword-face))))
+(add-hook 'romacs-chrome-faces-functions #'romacs-agent-log-activity--derive)
+(romacs-agent-log-activity--derive)
 
 (defface romacs-agent-log-delegated-work '((t :inherit font-lock-type-face))
   "The animation of a thread delegated by Romacs.")
@@ -39,8 +48,8 @@
 
 (defvar-local romacs-agent-log-activity--nodes nil
   "Heading, tool id or (session . ID) to EWOC node.
-Node data holds (KEY TEXT ORDER-ROW ANIMATION).  ORDER-ROW supplies
-the sort key only and can outlive a change of progress text.")
+Node data holds (KEY TEXT ORDER-ROW ROW).  ROW is what TEXT says.
+ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
 (defvar-local romacs-agent-log-activity--rows nil
   "The ranked worker snapshot last drawn here.")
 (defvar-local romacs-agent-log-activity--groups nil
@@ -48,14 +57,11 @@ the sort key only and can outlive a change of progress text.")
 (defvar-local romacs-agent-log-activity--format nil
   "Width, truncation style and key bindings used in job hover text.")
 
-(defvar-local romacs-agent-log-activity--threads nil
-  "The working threads in the live activity, from id to their marker.")
-
 (defvar romacs-agent-log-activity--buffers (make-hash-table :test #'eq)
   "Live buffers currently displaying an activity view.")
 
 (defconst romacs-agent-log-activity--cols 4
-  "How many cells a native subagent's animation fills.")
+  "How many columns a native subagent's thread fills.")
 
 (defconst romacs-agent-log-activity--delegated-states
   '((working chip-working "Working") (approval chip-you "Needs approval") (question chip-you "Asks you")
@@ -94,6 +100,14 @@ own subagent: a row as the session's record has it, or as its summary does."
     (if unit (romacs-agent-watch-label unit)
       (nth 2 (assq (plist-get row :key) romacs-agent-log-activity--delegated-states)))))
 
+(defun romacs-agent-log-activity--model (row)
+  "What delegated thread ROW runs on, as HARNESS@MODEL, or nil if not known."
+  (when-let* ((harness (plist-get row :harness))
+              (model (plist-get row :model))
+              ((stringp model))
+              ((not (string-empty-p model))))
+    (format "%s@%s" harness (romacs-agent-ui--instance nil harness model nil))))
+
 (defun romacs-agent-log-activity--running-p (row)
   "Whether session worker ROW belongs in the live subagent view."
   (and (plist-get row :subagent) (equal (plist-get row :state) "running")))
@@ -110,34 +124,50 @@ background: no subagent, no thread, shown (not :hidden), running."
         (y (or (plist-get b :started) 0)))
     (if (= x y) (string< (plist-get a :tool) (plist-get b :tool)) (< x y))))
 
-(defun romacs-agent-log-activity--animation (id width face)
-  "The animation in FACE for worker ID when WIDTH has room for it."
-  ;; The display overlays working cells at the start of their line.
+(defun romacs-agent-log-activity--silent-p (row)
+  "Whether nothing was heard lately of what worker ROW does."
+  (romacs-agent-ui-silent-p (if-let* ((session (plist-get row :session))) (romacs-agent-last-time session)
+                              (or (plist-get row :time) (plist-get row :started)))))
+
+(defun romacs-agent-log-activity--mark (row cols face)
+  "The mark of COLS columns in FACE for ROW at work: it moves unless silent."
+  (propertize (romacs-working-mark cols face (romacs-agent-log-activity--silent-p row))
+              'romacs-agent-worker (romacs-agent-log-activity--id row)))
+
+(defun romacs-agent-log-activity--marked-p (text)
+  "Whether TEXT, a worker's, starts with the mark of one at work."
+  (get-text-property 0 'romacs-agent-worker text))
+
+(defun romacs-agent-log-activity--lead (row width)
+  "What comes before the title of ROW, no thread, when WIDTH has room for it."
   (when (> width (+ romacs-agent-log-activity--cols 8))
-    (concat (romacs-agent-log-activity--spinner id romacs-agent-log-activity--cols face) "⠀⠀")))
+    (concat (romacs-agent-log-activity--mark row romacs-agent-log-activity--cols 'romacs-agent-log-subagent) "⠀⠀")))
 
-(defun romacs-agent-log-activity--spinner (id cols face)
-  "Draw the shared resting frame of worker ID in COLS cells and FACE."
-  (propertize (romacs-working-still cols 'running face)
-              'romacs-agent-worker id 'romacs-agent-worker-cols cols))
+(defun romacs-agent-log-activity--note (text face)
+  "TEXT in FACE over the note's, after the dot that parts it from what it follows."
+  (let ((note (copy-sequence text)))
+    (add-face-text-property 0 (length note) face t note)
+    (concat (propertize " · " 'face 'romacs-agent-log-note) note)))
 
-(defun romacs-agent-log-activity--line (title activity prefix width face &optional activity-face)
+(defun romacs-agent-log-activity--line (title activity prefix width face &optional activity-face model)
   "Draw TITLE in FACE and ACTIVITY after PREFIX, within WIDTH, wrapping
 under TITLE in a narrower window.
-With ACTIVITY-FACE, make room for the inactive state word before the title."
+With ACTIVITY-FACE, make room for the inactive state word before the title.
+MODEL comes last, and only where all of it fits in what these leave."
   (let* ((room (max 1 (- width (string-width (or prefix "")) 1)))
          (title-width (if (> room 14) (min 40 (/ room 2)) room))
          (name (romacs-agent-log-activity--clip
                 title (if (and activity-face activity)
                           (max 1 (min title-width (- room 3 (string-width activity)))) title-width)))
-         (action (- room (string-width name) 3)))
+         (action (- room (string-width name) 3))
+         (note-face (or activity-face 'romacs-agent-log-note))
+         (doing (and activity (> action 2) (romacs-agent-log-activity--clip activity action)))
+         (left (- action (if doing (+ (string-width doing) 3) 0))))
     (concat (propertize (concat prefix (propertize name 'face face)
-                                 (when (and activity (> action 2))
-                                   (concat (propertize " · " 'face 'romacs-agent-log-note)
-                                           (let ((text (romacs-agent-log-activity--clip activity action)))
-                                             (add-face-text-property 0 (length text) (or activity-face 'romacs-agent-log-note) t text)
-                                             text))))
-                        'help-echo (if activity (concat title " · " activity) title)
+                                (and doing (romacs-agent-log-activity--note doing note-face))
+                                (and model (<= (string-width model) left)
+                                     (romacs-agent-log-activity--note model note-face)))
+                        'help-echo (string-join (delq nil (list title activity model)) " · ")
                         'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
 (defun romacs-agent-log-activity--subagent-line (row width &optional default)
@@ -145,18 +175,18 @@ With ACTIVITY-FACE, make room for the inactive state word before the title."
 \(\"Subagent\") when it has no title."
   (concat (romacs-agent-log-activity--line (or (plist-get row :title) default "Subagent")
                                   (or (plist-get row :activity-row) (plist-get row :activity) "Working")
-                                  (romacs-agent-log-activity--animation (plist-get row :tool) width
-                                                                        'romacs-agent-log-subagent)
+                                  (romacs-agent-log-activity--lead row width)
                                   width 'romacs-agent-log-subagent)
           "\n"))
 
-(defun romacs-agent-log-activity--slot (key id)
-  "Draw KEY's state for thread ID, with a fixed gap before the icon."
-  (concat (if (eq key 'working)
-              (romacs-agent-log-activity--spinner (cons 'session id) 1 'romacs-agent-log-delegated-work)
+(defun romacs-agent-log-activity--slot (row)
+  "Draw the state of thread ROW, with a fixed gap before the icon."
+  (concat (if-let* ((key (plist-get row :key)) ((eq key 'working)))
+              (romacs-agent-log-activity--mark row 2 'romacs-agent-log-delegated-work)
             (let ((glyph (romacs-agent-glyph (nth 1 (assq key romacs-agent-log-activity--delegated-states))))
                   (face (pcase key
                           ('failed 'romacs-agent-error)
+                          ((or 'approval 'question) 'romacs-working-waiting)
                           ((or 'watching 'completed) 'default)
                           (_ 'shadow))))
               (propertize glyph 'face face)))
@@ -170,11 +200,12 @@ With ACTIVITY-FACE, make room for the inactive state word before the title."
          (unit (plist-get row :unit))
          (name (or (plist-get row :title) "Delegated thread"))
          (icon (propertize (or (romacs-icon 'romacs) (romacs-agent-glyph 'romacs)) 'face 'romacs-agent-log-note))
-         (prefix (concat (romacs-agent-log-activity--slot key id) icon " "))
+         (prefix (concat (romacs-agent-log-activity--slot row) icon " "))
          (face (if (memq key romacs-agent-ui--live-keys) 'romacs-agent-log-delegated-title 'default))
          (state-face (if (eq key 'failed) 'romacs-agent-error 'romacs-agent-log-activity-idle))
          (line (romacs-agent-log-activity--line name (romacs-agent-log-activity--delegated-label row)
-                                               prefix width face state-face)))
+                                               prefix width face state-face
+                                               (romacs-agent-log-activity--model row))))
     (when unit
       (add-text-properties
        0 (length line)
@@ -213,10 +244,7 @@ With ACTIVITY-FACE, make room for the inactive state word before the title."
 
 (defun romacs-agent-log-activity--teardown ()
   "Release the live activity view and remove this buffer from tracking."
-  (dolist (entry romacs-agent-log-activity--threads)
-    (romacs-working-stop (car entry))
-    (set-marker (cdr entry) nil))
-  (setq romacs-agent-log-activity--threads nil romacs-agent-log-activity--nodes nil
+  (setq romacs-agent-log-activity--nodes nil
         romacs-agent-log-activity--rows nil romacs-agent-log-activity--format nil
         romacs-agent-log-activity--groups nil)
   (pcase romacs-agent-log-activity--view
@@ -269,44 +297,20 @@ Dead or stale entries are pruned."
       (romacs-agent-log-activity--subagent-line row width (unless (plist-get row :subagent) "Command"))
     (concat (romacs-agent-log-activity-delegated-line row width) "\n")))
 
-(defun romacs-agent-log-activity--attach (node)
-  "Let the animation follow NODE's own marker, even across adjacent edits."
-  (let* ((marker (ewoc-location node))
-         (worker (get-text-property marker 'romacs-agent-worker)))
-    (when worker
-      (let* ((id (list (current-buffer) worker))
-             (entry (cons id marker)))
-        (romacs-working-show id (current-buffer) marker (get-text-property marker 'romacs-agent-worker-cols)
-                             'running (get-text-property marker 'face))
-        (setf (nth 3 (ewoc-data node)) entry)
-        (push entry romacs-agent-log-activity--threads)))))
-
-(defun romacs-agent-log-activity--detach (node)
-  "Stop only NODE's animation."
-  (when-let* ((entry (nth 3 (ewoc-data node))))
-    (romacs-working-stop (car entry))
-    (setf (nth 3 (ewoc-data node)) nil)
-    (setq romacs-agent-log-activity--threads (delq entry romacs-agent-log-activity--threads))))
-
-(defun romacs-agent-log-activity--replace (ewoc node text)
-  "Redraw NODE in EWOC if its sealed TEXT differs."
-  (unless (equal-including-properties (cadr (ewoc-data node)) text)
-    (let ((changed (not (equal (get-text-property 0 'romacs-agent-worker text)
-                               (get-text-property (ewoc-location node) 'romacs-agent-worker)))))
-      (when changed (romacs-agent-log-activity--detach node))
-      (setcar (cdr (ewoc-data node)) text)
+(defun romacs-agent-log-activity--replace (ewoc node text row)
+  "Have NODE in EWOC say ROW, and redraw it if its sealed TEXT differs."
+  (let* ((data (ewoc-data node)) (old (nth 1 data)))
+    (setf (nth 3 data) row)
+    (unless (equal-including-properties old text)
+      (setf (nth 1 data) text)
       (ewoc-invalidate ewoc node)
-      ;; A transferred animation has a right-advancing marker.  It
-      ;; follows insertions above it, including its own replacement.
-      (when-let* ((entry (nth 3 (ewoc-data node)))
-                  ((not (eq (cdr entry) (ewoc-location node)))))
-        (set-marker (cdr entry) (ewoc-location node)))
-      (when changed (romacs-agent-log-activity--attach node)))))
+      (when (and (romacs-agent-log-activity--marked-p old) (romacs-agent-log-activity--marked-p text)
+                 (not (eq (romacs-working-mark-silent-p old) (romacs-working-mark-silent-p text))))
+        (romacs-working-turn (ewoc-location node) (next-single-property-change 0 'romacs-film text))))))
 
 (defun romacs-agent-log-activity--remove (ewoc node)
-  "Remove NODE and its registration from EWOC."
+  "Remove NODE from EWOC."
   (remhash (car (ewoc-data node)) romacs-agent-log-activity--nodes)
-  (romacs-agent-log-activity--detach node)
   (ewoc-delete ewoc node))
 
 (defun romacs-agent-log-activity--put (ewoc before key text &optional row)
@@ -314,23 +318,13 @@ Dead or stale entries are pruned."
   (let ((old (gethash key romacs-agent-log-activity--nodes)))
     (if (and old (eq old before))
         (progn
-          (setcar (cddr (ewoc-data old)) row)
-          (romacs-agent-log-activity--replace ewoc old text)
+          (setf (nth 2 (ewoc-data old)) row)
+          (romacs-agent-log-activity--replace ewoc old text row)
           (ewoc-next ewoc old))
-      (let ((entry (and old (get-text-property 0 'romacs-agent-worker text) (nth 3 (ewoc-data old)))))
-        ;; EWOC releases its marker on deletion.  Reuse it for the same
-        ;; running worker so the scheduler keeps its phase and beats.
-        (when old
-          (unless entry (romacs-agent-log-activity--detach old))
-          (ewoc-delete ewoc old))
-        (let* ((data (list key text row entry))
-               (node (if before (ewoc-enter-before ewoc before data) (ewoc-enter-last ewoc data))))
-          (puthash key node romacs-agent-log-activity--nodes)
-          (if entry
-              (progn
-                (set-marker (cdr entry) (ewoc-location node))
-                (set-marker-insertion-type (cdr entry) t))
-            (romacs-agent-log-activity--attach node))))
+      (when old (ewoc-delete ewoc old))
+      (let ((data (list key text row row)))
+        (puthash key (if before (ewoc-enter-before ewoc before data) (ewoc-enter-last ewoc data))
+                 romacs-agent-log-activity--nodes))
       before)))
 
 (defun romacs-agent-log-activity--groups (rows)
@@ -385,7 +379,7 @@ Dead or stale entries are pruned."
            (keep (make-hash-table :test #'equal))
            (node (ewoc-nth ewoc 0)))
       (setq romacs-agent-log-activity--groups groups)
-      ;; Drop only departures.  Put retains registrations across moves.
+      ;; Drop only departures: the others keep their places.
       (pcase-dolist (`(,title . ,rows) groups)
         (when rows (puthash title t keep))
         (dolist (row rows) (puthash (romacs-agent-log-activity--id row) t keep)))
@@ -449,6 +443,12 @@ Dead or stale entries are pruned."
         (romacs-agent-log-activity-clear))
       t)))
 
+(defun romacs-agent-log-activity--redraw (node row width)
+  "Have NODE say ROW at WIDTH."
+  (romacs-agent-log-activity--replace
+   (car romacs-agent-log-activity--view) node
+   (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width)) row))
+
 (defun romacs-agent-log-activity--update (change width)
   "Apply one CHANGE at WIDTH, looking up only its own node on progress."
   (let* ((old (car change)) (row (cdr change))
@@ -456,9 +456,7 @@ Dead or stale entries are pruned."
          (node (gethash (romacs-agent-log-activity--id (or row old)) romacs-agent-log-activity--nodes)))
     (if (romacs-agent-log-activity--same-position old row)
         (progn
-          (when node
-            (romacs-agent-log-activity--replace
-             ewoc node (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width))))
+          (when node (romacs-agent-log-activity--redraw node row width))
           t)
       (save-excursion (romacs-agent-log-activity--move ewoc node row width)))))
 
@@ -528,6 +526,29 @@ when EWOC deletes and reinserts that row."
           (save-excursion (romacs-agent-log-activity--sync (romacs-agent-log-activity--groups rows) width at)))
         (when saved (romacs-agent-log-activity--restore saved)))
       (setq romacs-agent-log-activity--rows rows romacs-agent-log-activity--format style))))
+
+(defun romacs-agent-log-activity--stale-p (data)
+  "Whether the mark in node DATA moves while its worker is silent, or stands."
+  (not (eq (romacs-working-mark-silent-p (nth 1 data)) (romacs-agent-log-activity--silent-p (nth 3 data)))))
+
+(defun romacs-agent-log-activity-tick ()
+  "Redraw the workers shown that fell silent or were heard again.
+Whether any is at work, so that this is to be asked again."
+  (let ((working nil) (stale nil))
+    (when romacs-agent-log-activity--view
+      (maphash (lambda (_key node)
+                 (let ((data (ewoc-data node)))
+                   (when (romacs-agent-log-activity--marked-p (nth 1 data))
+                     (setq working t)
+                     (when (romacs-agent-log-activity--stale-p data) (push node stale)))))
+               romacs-agent-log-activity--nodes))
+    (when stale
+      (let ((saved (romacs-agent-log-activity--anchors)))
+        (save-excursion
+          (dolist (node stale)
+            (romacs-agent-log-activity--redraw node (nth 3 (ewoc-data node)) (car romacs-agent-log-activity--format))))
+        (when saved (romacs-agent-log-activity--restore saved))))
+    working))
 
 (provide 'romacs-agent-log-activity)
 ;;; romacs-agent-log-activity.el ends here

@@ -17,6 +17,8 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-tables)
 (require 'romacs-agent-log-blocks)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defvar-local romacs-agent-log-turns--rollbacks nil
   "Rollbacks whose prompt is among the turns not drawn: (TO . NOTE), TO
@@ -28,10 +30,9 @@ back, and to before which prompt; the turns it took back are dimmed
 \(`romacs-agent-log-turns--dim-rollback')."
   (let ((turns (or (plist-get event :turns) 0)))
     (romacs-agent-log--line event 'note
-                            (propertize (format "· %s rolled back %d turn%s%s to before: %s" (romacs-agent-glyph 'rolled-back) turns (if (= turns 1) "" "s")
+                            (propertize (format "· %s rolled back %s%s to before: %s" (romacs-agent-glyph 'rolled-back) (romacs-counted turns "turn")
                                                 (if (plist-get event :files) " and their files" "")
-                                                (truncate-string-to-width (car (split-string (or (plist-get event :prompt) "") "\n"))
-                                                                          60 nil nil t))
+                                                (romacs-first-line (plist-get event :prompt) 60))
                                         'romacs-agent-log-rolled-back (plist-get event :to))
                             'romacs-agent-log-note)
     ;; The note just drawn, at the transcript's end.

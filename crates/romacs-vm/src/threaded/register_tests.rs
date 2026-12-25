@@ -170,9 +170,8 @@ fn named_calls_dispatch_in_constant_native_stack() {
         // `eieio-oref') overflowed the native stack there.
         ("alias of a primitive", "(nd-car nil)"),
         ("alias of a function", "(nd-id i)"),
-        // The hot paths of functions ALLOWED a break on their lend paths
-        // (`threaded/dispatch_tests.rs`): `apply' of a closure, and a
-        // site whose closure changes every call (`resolve_entry`).
+        // `apply' of a closure, and a site whose closure changes every call
+        // (`resolve_entry`).
         ("apply of a closure", "(apply #'nd-identity i nil)"),
         ("alternating closures", "(funcall (if (= (% i 2) 0) #'nd-identity (lambda (x) x)) i)"),
         // A T2 continuation's primitive callback (`t2_dispatch`), and a

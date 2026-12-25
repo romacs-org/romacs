@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-test-socket)
@@ -40,7 +42,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
                 (lambda (delay _repeat function &rest _)
                   (when (eq function #'romacs-agent-tools--reap-look) (push delay scheduled))
                   (timer-create)))
-               ((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped _temp) (push s stopped) (when reaped (push s asleep))))
+               ((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped) (push s stopped) (when reaped (push s asleep))))
                ((symbol-function 'romacs-agent-tools--working-p) (lambda (_s) working)))
        (unwind-protect (progn ,@body)
          (mapc #'delete-process supervisors)

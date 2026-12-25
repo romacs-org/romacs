@@ -31,7 +31,6 @@
 ;;; Code:
 
 (eval-when-compile (require 'subr-x)) ; for string-trim-right
-(declare-function dosified-file-name "dos-fns" (file-name))
 (declare-function project-root "project" (project))
 
 
@@ -516,9 +515,7 @@ should be an expanded filename."
                      (car (last (dir-locals--all-files (car dir-or-cache))))
                    (cadr dir-or-cache)))
                 ;; Try to make a proper file-name.
-                (t (expand-file-name (if (eq system-type 'ms-dos)
-                                         (dosified-file-name dir-locals-file)
-                                       dir-locals-file)))))))
+                (t (expand-file-name dir-locals-file))))))
           variables)
       ;; I can't be bothered to handle this case right now.
       ;; Dir locals were set directly from a class.  You need to

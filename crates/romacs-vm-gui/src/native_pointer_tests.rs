@@ -97,10 +97,8 @@ fn pointer_mouse_press_and_release_are_distinct() {
 }
 
 #[test]
-fn pointer_unsupported_actions_are_ignored() {
+fn pointer_empty_scrolls_are_ignored() {
     for action in [
-        button(2, true),
-        button(3, false),
         wheel(0.0, 0),
         PointerAction::Scroll {
             delta: ScrollDelta::Pixels { x: 0.0, y: -12.0, lines: [0.0; 2] },
@@ -109,7 +107,7 @@ fn pointer_unsupported_actions_are_ignored() {
     ] {
         assert!(
             translate(at(72.0, 33.0, action)).is_none(),
-            "out-of-scope or empty input must not enqueue a Lisp event: {action:?}"
+            "empty input must not enqueue a Lisp event: {action:?}"
         );
     }
 }
@@ -313,6 +311,26 @@ fn pointer_drag_updates_region_before_release() {
         send(vm, "wide", &[button(1, false)]);
         assert_eq!(printed(vm, region), "(4 12)");
         assert_eq!(printed(vm, "track-mouse"), "nil");
+    });
+}
+
+/// Every button takes the left one's path: its press and release under its
+/// own name (back and forward past the wheel's old ones), counted, with the
+/// modifiers, and dragged.
+#[test]
+fn pointer_every_button_reaches_lisp_by_its_name() {
+    with_display(|vm, host| {
+        setup(vm, host, "single");
+        for (index, name) in [(1, "mouse-1"), (2, "mouse-2"), (3, "mouse-3"), (4, "mouse-8"), (5, "mouse-9")] {
+            let edge = |x, pressed, modifiers| translate(at(x, 25.0, PointerAction::Button { button: index, pressed, modifiers })).unwrap();
+            vm.set_host_input(Some(Box::new(PointerInput(VecDeque::from([
+                edge(40.0, true, 0), edge(40.0, false, 0), edge(40.0, true, 0), edge(40.0, false, 0),
+                edge(80.0, true, CTRL), edge(120.0, false, CTRL),
+            ])))));
+            let read = printed(vm, "(cl-loop repeat 6 collect (car (read-event nil nil 4)))");
+            let kinds = ["down-", "", "double-down-", "double-", "C-down-", "C-drag-"];
+            assert_eq!(read, format!("({})", kinds.map(|kind| format!("{kind}{name}")).join(" ")));
+        }
     });
 }
 
@@ -687,5 +705,37 @@ fn pointer_key_ends_a_run_of_clicks() {
         ])))));
         let counts = printed(vm, "(list (event-click-count (read-event nil nil 1)) (read-event nil nil 1) (event-click-count (read-event nil nil 1)))");
         assert_eq!(counts, "(1 97 1)", "GNU's button_down_time is zero after a key (keyboard.c:6345)");
+    });
+}
+
+/// A press and release in the room centring leaves beside a page does what
+/// it does in the text, on the row beside it, and nothing else: no link,
+/// button or keymap of the row's text answers there, on either side. The
+/// margins of a window without a measure do what their bindings say: here
+/// nothing.
+#[test]
+fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
+    with_display(|vm, host| {
+        setup(vm, host, "single");
+        vm.eval_source(r#"(progn (setq side-pressed 0) (erase-buffer) (insert "first\nsecond row\n")
+            (insert-text-button "link" 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t) (insert " and more\n")
+            (insert-text-button (make-string 90 ?w) 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t)
+            (insert "\n" (propertize "a row\n" 'keymap (define-keymap "<mouse-1>" (lambda () (interactive) (setq side-pressed (+ 10 side-pressed))))))
+            (set-window-margins nil 2 2))"#).unwrap();
+        // X pixels from the window's left, or its right if negative, on POS's row.
+        let mut press = |measure: &str, x: i32, pos: usize| {
+            std::thread::sleep(Duration::from_millis(550));
+            vm.eval_source(&format!("(progn (setq romacs-measure {measure}) (deactivate-mark) (goto-char 1))")).unwrap();
+            paint(vm, host);
+            click_header(vm, host, &format!("(let ((e (window-pixel-edges)) (y (cdr (posn-x-y (posn-at-point {pos})))))
+                (list (+ {x} (if (< {x} 0) (nth 2 e) (car e))) (+ (nth 1 (window-body-pixel-edges)) y 5)))"));
+            printed(vm, "(list (point) (region-active-p) side-pressed)")
+        };
+        assert_eq!([press("nil", 5, 7), press("nil", -5, 7)], ["(1 nil 0)"; 2], "a plain window's margins");
+        assert_eq!([press("40", 30, 7), press("40", -30, 7)], ["(7 nil 0)", "(17 nil 0)"], "beside the second row");
+        assert_eq!([press("40", 30, 18), press("40", 300, 18)], ["(18 nil 0)", "(20 nil 1)"], "beside the link and on it");
+        // The button wraps: its second row starts at 72.
+        assert_eq!([press("40", 30, 80), press("40", -30, 80), press("40", 300, 80)], ["(72 nil 1)", "(111 nil 1)", "(74 nil 2)"], "beside a wrapped button and on it");
+        assert_eq!([press("40", 30, 124), press("40", -30, 124), press("40", 300, 124)], ["(123 nil 2)", "(128 nil 2)", "(125 nil 12)"], "beside a row's own keymap and on it");
     });
 }

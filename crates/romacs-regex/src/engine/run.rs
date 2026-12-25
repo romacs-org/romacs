@@ -1,22 +1,24 @@
 //! The matcher.
 //!
 //! It tries alternatives in priority order, as GNU's does, and returns the
-//! first match. A search that has done more work than an ordinary one goes on
-//! in [`lockstep`]: the same program, all its paths at once. Only one with a
-//! back reference cannot, and gives up at a limit instead.
+//! first match. A search that has done more work than an ordinary one asks a
+//! [`scan`] whether there is any match ahead. If so, and that takes long to
+//! find as well, it goes on in [`lockstep`]: the same program, all its paths
+//! at once. Only one with a back reference can do neither, and gives up at a
+//! limit instead.
 
+mod compare;
+mod kinds;
 mod lockstep;
 mod loops;
+mod scan;
 
 use super::gap;
-use super::one_char::{Reader, char_equal};
+use super::one_char::Reader;
 use super::parse::MAX_GROUP;
 use super::program::{Inst, Program};
 use super::search::Found;
-use super::subject::{Subject, text_char};
-use crate::emacs_char;
-use crate::engine::class::regex_unibyte_to_char;
-use crate::engine::translate::re_tr;
+use super::facts::{Behind, Subject};
 use std::ops::Range;
 
 /// Entries a stack may hold: 24 MB of choices, 16 MB of saved slots.
@@ -30,10 +32,15 @@ const QUANTUM: i64 = 4096;
 const SHORT: i64 = 256;
 /// Characters a loop, or bytes a comparison, passes between looks for `C-g`.
 const STRETCH: usize = 4096;
-/// A literal longer than this is work by its length too.
-const LONG_LITERAL: usize = 64;
-/// Work a search may do before it goes on in lockstep: a base, and so much
-/// per byte it has covered.
+/// Work a search may do before it asks a scan whether there is a match at all:
+/// so much, or one for so many bytes it has covered, twice that where the
+/// scan would change its state at each word. A start counts for some more
+/// here, being dear for the little it runs if it fails.
+const SCAN_WORK: u64 = 4 << 10;
+const BYTES_PER_WORK: u64 = 4;
+const START_WORK: u64 = 4;
+/// And after that, if there is one or no telling, before it goes on in
+/// lockstep: so much more, or in all as much per byte.
 const FREE_WORK: u64 = 8 << 10;
 const WORK_PER_BYTE: u64 = 8;
 /// Work a search may do that cannot go on so, with a back reference or
@@ -112,6 +119,7 @@ pub(crate) struct Matcher {
     groups: usize,
     best: Option<(usize, Vec<usize>)>,
     crowd: lockstep::Crowd,
+    scan: scan::Scan,
     fuel: i64,
     /// What `fuel` was last filled to.
     filled: i64,
@@ -119,11 +127,14 @@ pub(crate) struct Matcher {
     /// It decides only when the next look is, never what a search does.
     unlooked: i64,
     work: u64,
-    /// The bytes of all windows until now.
+    /// The bytes of all windows until now, and of those before this one.
     bytes: u64,
+    before: u64,
     /// Those read in the windows before this one, and the stretch of this.
-    covered: usize,
+    covered: u64,
     read: Range<usize>,
+    /// The starts tried.
+    starts: u64,
     /// Work paths did at once, which no attempt is charged with.
     apart: u64,
     pace: Pace,
@@ -136,6 +147,8 @@ pub(crate) struct Matcher {
     /// Will be `fails` if the candidate fails.
     passes: (usize, usize),
     dirty: bool,
+    /// The starts looked at together with the last candidate have no match.
+    pub(crate) decided: bool,
     /// The work each attempt may do before lockstep goes on, if not what a
     /// search in use may: none at 0, all it needs at the most.
     #[cfg(test)]
@@ -158,13 +171,16 @@ impl Matcher {
             groups: 0,
             best: None,
             crowd: lockstep::Crowd::default(),
+            scan: scan::Scan::default(),
             fuel: SHORT,
             filled: SHORT,
             unlooked: 0,
             work: 0,
             bytes: 0,
+            before: 0,
             covered: 0,
             read: 0..0,
+            starts: 0,
             apart: 0,
             pace: Pace::Short,
             run: UNSET,
@@ -172,6 +188,7 @@ impl Matcher {
             fails: NOWHERE,
             passes: NOWHERE,
             dirty: false,
+            decided: false,
             #[cfg(test)]
             allowance: None,
             #[cfg(test)]
@@ -197,6 +214,11 @@ impl Matcher {
         None
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_states(&mut self, states: Option<usize>) {
+        self.scan.room = states;
+    }
+
     /// Whether to try every start.
     #[inline]
     #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test turns them off"))]
@@ -215,7 +237,7 @@ impl Matcher {
     pub(crate) fn renew(&mut self) {
         self.unlooked += SHORT - self.fuel;
         (self.fuel, self.filled) = (SHORT, SHORT);
-        (self.work, self.bytes) = (0, 0);
+        (self.work, self.bytes, self.starts) = (0, 0, 0);
         if self.busy() { self.end_busy(); }
     }
 
@@ -240,9 +262,11 @@ impl Matcher {
         self.slots.resize(program.slots, UNSET);
         self.groups = program.groups.min(MAX_GROUP);
         self.fuel -= slot_work(program.slots);
-        self.dirty = false;
-        self.bytes += span as u64;
+        (self.dirty, self.decided) = (false, false);
+        (self.before, self.bytes) = (self.bytes, self.bytes + span as u64);
         self.at = start;
+        // What a filter passes over before there is much work counts too.
+        self.read = start..start;
         if self.busy() { self.forget(); }
     }
 
@@ -262,7 +286,7 @@ impl Matcher {
         self.drop_stacks();
         if self.busy() {
             self.saw(self.at);
-            self.covered += self.read.len();
+            self.covered += self.read.len() as u64;
             self.crowd.shrink();
         }
     }
@@ -295,11 +319,16 @@ impl Matcher {
         self.read = self.read.start.min(self.at)..self.read.end.max(d);
     }
 
-    /// Whether attempts have not yet done all the work they may.
-    fn affords(&mut self) -> bool {
+    /// Whether attempts at POS have not yet done all the work they may.
+    fn affords(&mut self, program: &Program, pos: usize) -> bool {
         if let Some(work) = self.forced() { return work > 0; }
         self.settle(self.fuel);
-        self.work - self.apart <= FREE_WORK + WORK_PER_BYTE * (self.covered + self.read.len()) as u64
+        let bytes = self.covered + self.read.len() as u64;
+        let work = self.work - self.apart;
+        if self.scan.helps(program, pos) {
+            return work + START_WORK * self.starts <= SCAN_WORK.max((1 + u64::from(program.behind.has(Behind::WORD | Behind::SYMBOL))) * bytes / BYTES_PER_WORK);
+        }
+        work <= (FREE_WORK + self.scan.free).max(WORK_PER_BYTE * bytes)
     }
 
     /// Whether an attempt may go on.
@@ -323,14 +352,15 @@ impl Matcher {
             let (most, why) = limit(program);
             return if self.work > most + ALONE_WORK_PER_BYTE * self.bytes { Err(End::Stopped(Stop::GaveUp(why))) } else { Ok(()) };
         }
-        let goes_on = self.forced().map_or_else(|| self.affords(), |work| work == u64::MAX);
+        let goes_on = self.forced().map_or_else(|| self.affords(program, self.at), |work| work == u64::MAX);
         if goes_on { Ok(()) } else { Err(End::Spent) }
     }
 
     #[cold]
     fn start_busy(&mut self, program: &Program) {
         (self.pace, self.run) = (Pace::Busy, program.run);
-        (self.covered, self.apart) = (0, 0);
+        // Till now none was counted but by the window.
+        (self.covered, self.apart) = (self.before, 0);
         self.forget();
     }
 
@@ -349,20 +379,21 @@ impl Matcher {
     #[cold]
     fn end_busy(&mut self) {
         self.crowd.renew();
+        self.scan.renew();
         (self.pace, self.run) = (Pace::Short, UNSET);
         self.unlooked += QUANTUM - SHORT;
     }
 
     /// Nothing is known yet of this window.
     fn forget(&mut self) {
-        self.read = self.at..self.at;
         (self.fails, self.passes) = (NOWHERE, NOWHERE);
         self.crowd.enter();
+        self.scan.enter();
     }
 
     /// Whether no match starts at POS, as other starts have shown.
     fn is_past(&self, program: &Program, pos: usize) -> bool {
-        self.crowd.tried.contains(&pos) || self.fails.0 < pos && pos <= self.fails.1 && program.run_stands && !self.filters_off()
+        self.fails.0 < pos && pos <= self.fails.1 && program.run_stands && !self.filters_off()
     }
 
     /// Charge for STEPS each less than an instruction's work.
@@ -370,6 +401,12 @@ impl Matcher {
     fn spend(&mut self, steps: usize) {
         gap::step(steps);
         self.fuel -= (steps / 2).cast_signed() as i64;
+    }
+
+    /// A filter asked the caller STEPS times: that is work.
+    pub(crate) fn asked(&mut self, subject: &Subject<'_>, steps: usize) -> Result<(), Stop> {
+        self.spend(2 * steps);
+        self.breathe(subject)
     }
 
     /// Within a long step, which has charged its work: hear `C-g`.
@@ -386,22 +423,30 @@ impl Matcher {
             + self.undo.capacity() * size_of::<(u32, usize)>()
             + slots * size_of::<usize>()
             + self.crowd.bytes()
+            + self.scan.bytes()
+    }
+
+    /// The bytes a filter passes over on its way to POS are cheap, but not
+    /// free.
+    #[inline]
+    pub(crate) fn pass_over(&mut self, pos: usize) {
+        self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
     }
 
     /// The match at POS, its groups left in `slots`. In lockstep, that of the
     /// first start from POS to LAST which has one.
-    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, more: bool, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
+    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
         let program = &subject.pattern.program;
         #[cfg(test)]
         { self.tried += 1; }
-        // The bytes a filter has passed over are cheap, but not free.
-        self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
+        self.pass_over(pos);
         self.at = pos;
         if (!self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos])) || self.busy() && self.is_past(program, pos) {
             // Many in a row must still hear `C-g`.
             self.breathe(subject)?;
             return Ok(None);
         }
+        self.starts += 1;
         self.reset();
         let reader = subject.reader();
         let exact = reader.translate.is_none() && (program.ascii || subject.pattern.multibyte() == reader.multibyte);
@@ -411,8 +456,8 @@ impl Matcher {
             if work == 0 && !self.busy() { self.start_busy(program); }
             if work == 0 { self.pace = Pace::Broke; }
         }
-        let attempts = self.pace != Pace::Broke || program.alone || self.affords();
-        let mut machine = Machine { matcher: self, program, subject, reader, more, exact };
+        let attempts = self.pace != Pace::Broke || program.alone || !self.scan.goes_on() && self.affords(program, pos);
+        let mut machine = Machine { matcher: self, program, subject: *subject, reader, exact };
         let end = if attempts { machine.run::<false>(0, pos) } else { End::Spent };
         let found = match end {
             End::Found(end) => Found { start: pos, end },
@@ -422,14 +467,30 @@ impl Matcher {
             }
             End::Stopped(stop) => return Err(stop),
             End::Full if program.alone => return Err(Stop::GaveUp(STACK_FULL)),
+            End::Spent | End::Full if machine.matcher.scan.helps(program, pos) => {
+                // If some start matches, on from here as without a scan.
+                return if machine.look_ahead(pos, last)? { self.candidate(subject, pos, last) } else { Ok(self.none_together()) };
+            }
             End::Spent | End::Full => match machine.together(pos, last)? {
                 Some(found) => found,
-                None => return Ok(None),
+                None => return Ok(self.none_together()),
             },
         };
         // Slots no instruction names: the whole match is the first group.
         self.slots[..2].copy_from_slice(&[found.start, found.end]);
         Ok(Some(found))
+    }
+
+    /// No match, from any of the starts looked at together either.
+    fn none_together(&mut self) -> Option<Found> {
+        self.decided = true;
+        None
+    }
+
+    /// The start to go on from after those, if any is left.
+    pub(crate) fn next_start(&mut self, forward: bool) -> Option<usize> {
+        self.decided = false;
+        if forward { Some(self.crowd.tried.end) } else { self.crowd.tried.start.checked_sub(1) }
     }
 
     /// Forget the candidate before this one.
@@ -463,10 +524,8 @@ fn limit(program: &Program) -> (u64, &'static str) {
 struct Machine<'a> {
     matcher: &'a mut Matcher,
     program: &'a Program,
-    subject: &'a Subject<'a>,
+    subject: Subject<'a>,
     reader: Reader<'a>,
-    /// More text follows `subject.stop`.
-    more: bool,
     /// Literals compare as bytes.
     exact: bool,
 }
@@ -576,8 +635,8 @@ impl Machine<'_> {
                         if count < limit as usize { flow!(self.set::<STEP>(slot, count + 1)); }
                         pc += 1;
                     }
-                    Inst::Assert(assertion) => {
-                        go = self.subject.holds(assertion, d);
+                    Inst::Assert(mark) => {
+                        go = self.subject.has(mark, d);
                         pc += 1;
                     }
                     Inst::Backref(group) => {
@@ -585,7 +644,7 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Match => {
-                        if self.more && d >= stop { return self.wants_more(); }
+                        if self.subject.more && d >= stop { return self.wants_more(); }
                         if !program.posix || d >= stop { return End::Found(d); }
                         if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
                             gap::step(program.slots / 8);
@@ -598,7 +657,7 @@ impl Machine<'_> {
                 }
             }
             if !go {
-                if self.more && d >= stop { return self.wants_more(); }
+                if self.subject.more && d >= stop { return self.wants_more(); }
                 (pc, d) = flow!(self.retry::<STEP>());
             }
         }
@@ -613,7 +672,7 @@ impl Machine<'_> {
     #[cold]
     #[inline(never)]
     fn refuel(&mut self, d: usize) -> Flow<()> {
-        self.matcher.check(self.subject, d)
+        self.matcher.check(&self.subject, d)
     }
 
     /// The matches to try next, or the end of the candidate.
@@ -647,7 +706,7 @@ impl Machine<'_> {
             // No instruction runs between this choice and the next: pay for it
             // and for the character it looked at.
             self.matcher.fuel -= 2;
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
     }
 
@@ -658,7 +717,7 @@ impl Machine<'_> {
             let from = self.matcher.undo.len().saturating_sub(STRETCH).max(mark);
             self.matcher.spend(self.matcher.undo.len() - from);
             for (slot, value) in self.matcher.undo.drain(from..).rev() { self.matcher.slots[slot as usize] = value; }
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         Ok(())
     }
@@ -677,99 +736,16 @@ impl Machine<'_> {
     fn set<const STEP: bool>(&mut self, slot: u32, value: usize) -> Flow<()> {
         let matcher = &mut *self.matcher;
         matcher.dirty = true;
-        if STEP && (slot as usize) < self.program.kept { matcher.crowd.held = lockstep::CHANGED; }
+        if STEP && (slot as usize) < self.program.kept {
+            if matcher.crowd.blind { return Ok(()); }
+            matcher.crowd.held = lockstep::CHANGED;
+        }
         let old = std::mem::replace(&mut matcher.slots[slot as usize], value);
         if !matcher.frames.is_empty() {
             if matcher.undo.len() == matcher.undo.capacity() { grow(&mut matcher.undo)?; }
             matcher.undo.push((slot, old));
         }
         Ok(())
-    }
-
-    #[inline]
-    fn literal(&mut self, literal: &[u8], d: usize) -> (bool, usize) {
-        let text = &self.subject.text[d..self.subject.stop.max(d)];
-        if self.exact {
-            if let Some(window) = text.get(..literal.len()) {
-                // Most differ early: only a long one that agrees is dear.
-                if literal.len() > LONG_LITERAL && window[..LONG_LITERAL] == literal[..LONG_LITERAL] {
-                    gap::step(literal.len() / 16);
-                    self.matcher.fuel -= (literal.len() / LONG_LITERAL).cast_signed() as i64;
-                }
-                return if window == literal { (true, d + literal.len()) } else { (false, d) };
-            }
-            // Report the end of the text only if all before it matched.
-            return (false, if self.more && literal.starts_with(text) { d + text.len() } else { d });
-        }
-        let (same, end) = self.folded_literal(literal, d);
-        self.matcher.fuel -= ((end - d) / 4).cast_signed() as i64;
-        (same, end)
-    }
-
-    fn folded_literal(&self, literal: &[u8], mut d: usize) -> (bool, usize) {
-        let mut at = 0;
-        while at < literal.len() {
-            gap::step(1);
-            let Some((width, len)) = self.literal_char(literal, at, d) else { return (false, d) };
-            (at, d) = (at + width, d + len);
-        }
-        (true, d)
-    }
-
-    /// The lengths of the character of LITERAL at AT and of that of the text
-    /// at D, if they are the same.
-    #[inline]
-    fn literal_char(&self, literal: &[u8], at: usize, d: usize) -> Option<(usize, usize)> {
-        let Subject { text, stop, pattern, .. } = *self.subject;
-        if d >= stop { return None; }
-        let (byte, wanted) = (text[d], literal[at]);
-        if byte < 0x80 && wanted < 0x80 {
-            let folded = re_tr(self.reader.translate, u32::from(byte));
-            if folded < 0x80 { return (folded == u32::from(wanted)).then_some((1, 1)); }
-        }
-        let (wanted, width) = if pattern.multibyte() {
-            emacs_char::string_char(&literal[at..])
-        } else {
-            (regex_unibyte_to_char(wanted), 1)
-        };
-        let (code, len) = text_char(text, d, self.reader.multibyte)?;
-        char_equal(&self.reader, code, wanted).then_some((width, len))
-    }
-
-    /// Whether the text at D repeats GROUP. It spans as many bytes, as in
-    /// GNU, even where characters of other lengths fold together.
-    fn backref(&mut self, group: usize, d: usize) -> Flow<(bool, usize)> {
-        let text = self.subject.text;
-        let (start, end) = (self.matcher.slots[2 * group], self.matcher.slots[2 * group + 1]);
-        let Some(captured) = (start != UNSET && end != UNSET).then(|| text.get(start..end)).flatten() else { return Ok((false, d)) };
-        let next = d + captured.len();
-        if next > self.subject.stop { return Ok((false, self.subject.stop.max(d))); }
-        let window = &text[d..next];
-        let mut same = true;
-        for (a, b) in captured.chunks(STRETCH).zip(window.chunks(STRETCH)) {
-            gap::step(a.len() / 16);
-            self.matcher.fuel -= (a.len() / 128).cast_signed() as i64;
-            same = a == b;
-            if !same { break; }
-            self.matcher.breathe(self.subject)?;
-        }
-        Ok((same || (self.reader.translate.is_some() && self.folds_to(captured, window)?), next))
-    }
-
-    /// Whether A and B are the same characters but for their case.
-    fn folds_to(&mut self, a: &[u8], b: &[u8]) -> Flow<bool> {
-        let (mut at, mut other, mut seen) = (0, 0, 0usize);
-        loop {
-            gap::step(1);
-            let multibyte = self.reader.multibyte;
-            let (Some((x, width)), Some((y, wide))) = (text_char(a, at, multibyte), text_char(b, other, multibyte)) else {
-                return Ok(at == a.len() && other == b.len());
-            };
-            if x != y && re_tr(self.reader.translate, x) != re_tr(self.reader.translate, y) { return Ok(false); }
-            (at, other, seen) = (at + width, other + wide, seen + 1);
-            if seen.is_multiple_of(STRETCH) { self.subject.poll()?; }
-            if seen.is_multiple_of(4) { self.matcher.fuel -= 1; }
-        }
     }
 }
 

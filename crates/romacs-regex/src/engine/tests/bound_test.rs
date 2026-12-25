@@ -2,7 +2,7 @@
 //! timed) through the entries the host calls, in both directions.
 use crate::engine::pattern::regex_compile;
 use crate::engine::run::Stop;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{Lab, find, gave_up, lab};
 
 /// Five doublings from FIRST.
@@ -45,7 +45,7 @@ fn run(pattern: &str, text: &str, forward: bool, allowance: Option<u64>) -> (Lab
     let size = text.len().cast_signed();
     let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
     let (answer, done) = lab(|lab| lab.allowance = allowance, || {
-        find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false)
+        find(&compiled, text.as_bytes(), start, range, &Standard, 0, false)
     });
     (done, gave_up(&answer).is_some())
 }
@@ -90,6 +90,19 @@ fn work_is_linear_in_the_text() {
 fn work_over_quotes_stays_under_a_line() {
     let found = costly(QUOTES, sizes(1024), |costs, sizes| costs.iter().zip(sizes).any(|(&cost, &n)| cost > 40 * n as u64));
     assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// A text without a match is read about once, whatever each start would cost:
+/// attempts hand over early, also from within a loop, and none of the starts
+/// decided is asked about again.
+#[test]
+fn a_long_miss_is_read_once() {
+    let text = "2026-12-24 Fri word Number_7 [info] some.host Another thing, and more of it\n".repeat(4000);
+    // Work for each ten bytes.
+    let found: Vec<_> = [
+        r"\w+ .*(.*).*", r"^\([^@]+\)@", r"__[^@]+@\|e[^@]+@", ".*foo.*bar", r"\(?:\w+\s-+\)+zzz", r"[A-Z]\w+ [A-Z]\w+", r"\([^@]*?\)@", r"\w+@\w+",
+    ].into_iter().flat_map(|pattern| [true, false].map(|forward| (pattern, forward, 10 * work(pattern, &text, forward, None).0 / text.len() as u64))).collect();
+    assert!(found.iter().all(|&(_, forward, each)| each < if forward { 12 } else { 17 }), "{found:?}");
 }
 
 /// A generator of nested loops, alternations and counts over a few atoms.
@@ -144,7 +157,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
     ] {
         let compiled = regex_compile(&pattern, false, false).expect("pattern compiles");
         for (start, range) in [(0, 40), (40, -40)] {
-            let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false));
+            let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), start, range, &Standard, 0, false));
             let said = gave_up(&answer);
             assert!(done.work > 1 << 15 && (why.is_none() || done.work < 1 << 20), "{pattern}: {}", done.work);
             assert!(match why { Some(why) => said.is_some_and(|said| said.contains(why)), None => answer == Ok(None) }, "{pattern}: {answer:?}");
@@ -157,7 +170,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
 fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
     let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
     let text = "a".repeat(131_072);
-    let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true));
+    let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &Standard, 0, true));
     assert_eq!(found, Err(Stop::More(0)));
     assert!(done.work < 4 * 131_072);
 }
@@ -203,7 +216,9 @@ fn runs_deep_in_empty_loops_are_followed_once() {
     let open: Vec<_> = (1..=65).map(|n| format!(r"\(?:\(?{n}:a?\)")).collect();
     let arms: Vec<_> = (0..55).map(|n| format!(r"\(?{}:a\{{0,6\}}\)b", 66 + n)).collect();
     let source = format!("{}\\(?:{}\\){}{}[;q]", open.concat(), arms.join(r"\|"), r"\)*".repeat(65), r"\(z\)".repeat(135));
-    let (Lab { peak, kept, .. }, gave_up) = run(&source, &"a".repeat(25), true, None);
+    // A scan would find that nothing matches, and hold no slots at all.
+    let run = || run(&source, &"a".repeat(25), true, None);
+    let (Lab { peak, kept, .. }, gave_up) = lab(|lab| lab.states = Some(0), run).0;
     assert!(!gave_up && peak <= 16 << 20 && kept <= peak / 4 && kept <= 2 << 20, "{peak} bytes, {kept} kept");
 }
 
@@ -246,7 +261,7 @@ fn a_program_of_many_states_keeps_to_the_limit() {
 fn a_back_reference_gives_up_and_says_why() {
     let compiled = regex_compile(r"\(a*\)*\1b", false, false).expect("pattern compiles");
     let text = "a".repeat(3000);
-    let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &DefaultSyntaxLookup, 0, false));
+    let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &Standard, 0, false));
     assert!(done.work < 1 << 29);
     assert!(gave_up(&answer).is_some_and(|why| why.contains("back reference")), "{answer:?}");
 }

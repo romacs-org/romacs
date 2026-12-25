@@ -477,7 +477,7 @@
                 (should (eq (romacs-agent--owed-p child)
                             (and (or broken (memq case '(both newer torn receipt empty))) t)))))))))))
 
-(ert-deftest romacs-agent-kept-adopter-cancelled-during-receipt ()
+(ert-deftest romacs-agent-kept-adopter-cancelled-before-the-transfer ()
   (romacs-agent-kept-tests--with
     (let* ((id (romacs-agent--uuid)) (old (romacs-agent--uuid))
            (new (romacs-agent--make :id id :dir (expand-file-name id root) :state 'idle :harness 'codex
@@ -485,7 +485,7 @@
            (romacs-agent-tools--pending (make-hash-table :test #'equal))
            (romacs-agent-tools--waking (make-hash-table :test #'equal))
            (romacs-agent--children (make-hash-table :test #'equal))
-           (prepare (symbol-function 'romacs-mcp-private-temporary)))
+           (transfer (symbol-function 'romacs-agent-tools--transfer)))
       (make-directory (romacs-agent-dir new))
       (puthash old (romacs-agent--make :id old :dir root :state 'idle :harness 'claude) romacs-agent--sessions)
       (puthash id new romacs-agent--sessions)
@@ -498,11 +498,10 @@
         (romacs-agent-tools--wake-missed)
         (should (gethash old romacs-agent-tools--pending))
         (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () old))
-                  ((symbol-function 'romacs-mcp-private-temporary)
-                   (lambda (path)
-                     (when (string-suffix-p "/woken" path)
-                       (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id)))
-                     (funcall prepare path))))
+                  ((symbol-function 'romacs-agent-tools--transfer)
+                   (lambda (&rest args)
+                     (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id))
+                     (apply transfer args))))
           (should-error (romacs-agent-adopt-session (romacs-agent-id child) id "all" t) :type 'user-error))
         (should (romacs-agent-cancelled new))
         (should (equal (plist-get (romacs-agent-options child) :parent) old))
@@ -516,18 +515,21 @@
         (should (equal (mapcar #'cadr (gethash old romacs-agent-tools--pending)) '(5)))))))
 
 (ert-deftest romacs-agent-kept-failed-rename-leaves-previous-wake ()
-  (romacs-agent-kept-tests--with
-    (let* ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir))
-           (file (romacs-agent-tools--woken-file session))
-           (rename (symbol-function 'rename-file)))
-      (write-region "5" nil file nil 'silent)
-      (cl-letf (((symbol-function 'rename-file)
-                 (lambda (from to &rest args)
-                   (if (equal to file) (signal 'file-error '("rename failed"))
-                     (apply rename from to args)))))
-        (should-error (romacs-agent-tools--mark-woken session 9) :type 'file-error))
-      (should (= (romacs-agent-tools--woken session) 9))
-      (should (= (romacs-agent--receipts file) 5)))))
+  ;; In an adoption the old owner's result is not taken for told either.
+  (dolist (adoption '(nil t))
+    (romacs-agent-kept-tests--with
+      (let* ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir))
+             (file (romacs-agent-tools--woken-file session))
+             (rename (symbol-function 'rename-file)))
+        (write-region "5" nil file nil 'silent)
+        (cl-letf (((symbol-function 'rename-file)
+                   (lambda (from to &rest args)
+                     (if (equal to file) (signal 'file-error '("rename failed"))
+                       (apply rename from to args)))))
+          (should-error (romacs-agent-tools--mark-woken session 9 adoption) :type 'file-error))
+        (should (= (romacs-agent-tools--woken session) (if adoption 5 9)))
+        (should (= (romacs-agent--receipts file) 5))
+        (should-not (directory-files dir nil "\\.tmp\\'"))))))
 
 (ert-deftest romacs-agent-kept-torn-receipt-does-not-join-the-next ()
   (romacs-agent-kept-tests--with

@@ -164,11 +164,11 @@ impl Glyphless {
         let trail = match kind { Cell::Text { trail } => trail, Cell::Button => 0.0 };
         let width = px::signed(i64::from(glyph.width));
         let bg = frame.faces.get(&face).map(|f| f.background).unwrap_or_default();
-        let fill = |frame: &mut FrameGlyphBuilder<'_>, face: FaceId, (x, y, w, h): (f32, f32, f32, f32)| {
+        let fill = |frame: &mut FrameGlyphBuilder<'_>, face: FaceId, (x, y, w, h): (f32, f32, f32, f32), look: StretchLook| {
             let bg = frame.faces.get(&face).map(|f| f.background).unwrap_or_default();
-            frame.add_stretch((x, y, frame.slot_row(y)), (w, h), bg, face, StretchLook::default());
+            frame.add_stretch((x, y, frame.slot_row(y)), (w, h), bg, face, look);
         };
-        fill(frame, face, (x, y, width + trail, height));
+        fill(frame, face, (x, y, width + trail, height), StretchLook::default());
         let cell = frame.rows.len() - 1;
         // The text's cells stay inside the bars, which their backgrounds
         // would otherwise cover.
@@ -180,7 +180,7 @@ impl Glyphless {
         let Some(&Faces { digits, line, spare }) = self.faces.get(&index) else { return cell };
         if glyph.boxed && width >= 1.0 && height >= 1.0 {
             for rect in [(x, y, width, 1.0), (x, y + height - 1.0, width, 1.0), (x, y, 1.0, height), (x + width - 1.0, y, 1.0, height)] {
-                fill(frame, line, rect);
+                fill(frame, line, rect, StretchLook::ink());
             }
         }
         let (Cell::Text { .. }, Some((digits, digit_cell))) = (kind, digits) else { return cell };

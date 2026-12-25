@@ -85,7 +85,7 @@ fn marked_frame(scale: f32, first: usize, identity: u64) -> FrameGlyphBuffer {
     frame.panes = vec![pane(0.0, 0.0), pane(frame.width / 2.0, 0.3)];
     let bounds = Rect::new(0.0, -7.0 * px::count(first), frame.width, 700.0);
     frame.blocks = vec![TextBlock { window: DisplayWindowId::new(1), depth: 0, bounds, clip: area, radius: 0.0, fill: Some(Color::rgb(0.1, 0.1, 0.3)),
-                                    edge: None, rail: None, base: BAND, within: None }];
+                                    edge: None, rail: None, base: BAND, within: None, selected: None }].into();
     frame
 }
 
@@ -299,9 +299,8 @@ fn a_replayed_frame_uploads_nothing_of_its_rows_or_panes() {
         return;
     };
     let mut rows = RowCache::default();
-    let mut frame = marked_frame(1.0, 0, 7);
-    // The boxes behind text are drawn from the frame's own list each time.
-    frame.blocks.clear();
+    let frame = marked_frame(1.0, 0, 7);
+    assert!(!frame.blocks.is_empty(), "nor of its boxes");
     let first = rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "first");
     let (replay, pixels) = through_rows(&mut h, &mut rows, &frame, 1.0, false);
     let (again, _) = through_rows(&mut h, &mut rows, &frame, 1.0, false);

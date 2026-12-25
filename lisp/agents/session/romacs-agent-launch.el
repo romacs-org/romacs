@@ -17,6 +17,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-project-environment)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
@@ -414,12 +415,15 @@ harnesses, its journal otherwise, numbered on from its last seq
             (and images (list "--input-images" (json-serialize (vconcat images))))
             (cons "--" argv))))
 
-(defun romacs-agent--launch-unit (unit command)
-  "Return non-nil if the user manager started COMMAND as UNIT."
+(defun romacs-agent--launch-unit (unit command environment)
+  "Return non-nil if the user manager started COMMAND as UNIT in ENVIRONMENT."
   (let* ((coding-system-for-write 'utf-8-unix)
-         ;; Name these before clearing the editor's environment.
-         (dropped (romacs-agent--dropped-variables))
-         (process-environment (romacs-agent--harness-environment)))
+         ;; Name these before clearing the editor's environment.  The user
+         ;; manager may hold any of them, one the project unsets too.
+         (dropped (append (romacs-agent--dropped-variables)
+                          (mapcar (lambda (entry) (car (split-string entry "="))) process-environment)))
+         (process-environment environment)
+         (dropped (seq-remove #'getenv (delete-dups dropped))))
     (zerop
      (apply #'call-process "systemd-run" nil nil nil
             ;; The kernel kills a tool that runs out of memory: its call
@@ -432,6 +436,16 @@ harnesses, its journal otherwise, numbered on from its last seq
                     (romacs-agent--environment-arguments)
                     (cons "--" command))))))
 
+(defun romacs-agent--launch-environment (session)
+  "The environment SESSION's supervisor gets, its project's.
+Signal when the user stopped it while that was read: there was no
+supervisor to stop yet, and none is to start."
+  (let* ((cancelled (romacs-agent-cancelled session))
+         (environment (romacs-agent--project-environment (romacs-agent--harness-environment))))
+    (when (or (romacs-agent-stopped session) (and (romacs-agent-cancelled session) (not cancelled)))
+      (error "Session %s was stopped before it started" (romacs-agent-title session)))
+    environment))
+
 (defun romacs-agent--launch (session argv &optional input images)
   "Run SESSION's supervisor with harness ARGV, as a user unit when a user
 manager answers, else detached.  INPUT is a file the supervisor gives the
@@ -442,21 +456,22 @@ to it."
          (tracking (romacs-agent--session-host-tracking session))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
          (default-directory (file-name-as-directory (romacs-agent-cwd session)))
+         (environment (romacs-agent--launch-environment session))
          ;; Read before the new supervisor writes its own status.
          (last (romacs-agent--last-seq session)))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
     (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
-    ;; environment but for the editor's own launch variables.
+    ;; environment but for the editor's own launch variables, and its project's.
     (if (and (memq tracking '(unit unit-or-setsid))
              (progn (romacs-agent--end-unit-stop unit t)
-                    (romacs-agent--launch-unit unit command)))
+                    (romacs-agent--launch-unit unit command environment)))
         (setf (romacs-agent-unit session) unit)
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
-            (process-environment (romacs-agent--harness-environment)))
+            (process-environment environment))
         (if (eq tracking 'unit-or-setsid)
             (apply #'call-process "setsid" nil 0 nil "--fork" command)
           (apply #'call-process (car command) nil 0 nil (cdr command))))

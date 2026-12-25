@@ -4,11 +4,12 @@
 use crate::face::FrameFaceMap;
 use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
+use std::sync::Arc;
 
 pub use crate::cursor::CursorStyle;
 mod blocks;
 mod buffer;
-pub use blocks::{RoundBox, TextBlock};
+pub use blocks::{RoundBox, Selected, TextBlock};
 mod builder;
 mod elements;
 mod glyph;
@@ -79,8 +80,12 @@ pub struct FrameGlyphBuffer {
 
     /// Rounded backgrounds behind chrome rows' text (`RoundedFill`).
     pub rounded_fills: Vec<RoundedFill>,
-    /// Boxes behind the windows' own text, outer ones before inner.
-    pub blocks: Vec<TextBlock>,
+    /// Boxes behind the windows' own text, outer ones before inner: shared,
+    /// so a frame drawn again shows them unchanged by their place alone.
+    pub blocks: Arc<Vec<TextBlock>>,
+
+    /// The box a selection leaves glows a while (`:motion-selection`).
+    pub afterglow: bool,
 
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
@@ -168,7 +173,8 @@ impl FrameGlyphBuffer {
             // (child-frame placement and decoration, window effects).
             busy_logo_text_area: _, busy_logo_foreground: _, busy_caption: _,
             busy_logo_owner_areas: _, busy_plate: _,
-            // Drawn over the frame after its glyph pass.
+            // Drawn beside the frame's own glyphs, or over them after.
+            afterglow: _,
             motion_overlays: _,
             layer: _,
             border_width: _,
@@ -183,7 +189,7 @@ impl FrameGlyphBuffer {
             && background_alpha.to_bits() == other.background_alpha.to_bits()
             && *panes == other.panes
             && *rounded_fills == other.rounded_fills
-            && *blocks == other.blocks
+            && (Arc::ptr_eq(blocks, &other.blocks) || *blocks == other.blocks)
             && *fringe_bitmaps == other.fringe_bitmaps
             && *font_catalog_generation == other.font_catalog_generation
     }

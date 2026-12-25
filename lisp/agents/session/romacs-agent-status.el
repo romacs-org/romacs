@@ -123,6 +123,15 @@ failure is settled with it."
         ((and (eq key 'idle) (> done 0)) 'completed)
         (t key)))
 
+;; Work goes on until its end is told.  That nothing was heard of it says
+;; nothing about its health: only that there is nothing to see move.
+(defconst romacs-agent-ui--silent-after 30
+  "Seconds after which work nothing was heard of is shown standing still.")
+
+(defun romacs-agent-ui-silent-p (time)
+  "Whether work last heard of at TIME, if ever, is silent now."
+  (or (not (numberp time)) (>= (- (float-time) time) romacs-agent-ui--silent-after)))
+
 (defun romacs-agent-ui--status-key (word)
   "A task's status WORD, as `romacs-agent-tools--status' or a harness
 task's row says it, as a state key."
@@ -140,11 +149,14 @@ task's row says it, as a state key."
 
 (defun romacs-agent-ui--child-row (child)
   "Delegated session CHILD as a row: its state's :key, and the one it
-shows once nothing goes on in it, :inactive."
+shows once nothing goes on in it, :inactive.  Its :harness and :model
+are those it runs on now."
   (let* ((key (if (romacs-agent-settled-p child) 'settled (romacs-agent-ui--state-key child)))
          (unit (and (eq key 'watching) (romacs-agent-watch-unit child))))
     (list :session child :key key :inactive (romacs-agent-ui--inactive-key child key)
           :title (romacs-agent-title child) :time (romacs-agent-last-time child)
+          :harness (romacs-agent-harness child)
+          :model (or (romacs-agent-model child) (plist-get (romacs-agent-options child) :model))
           :unit unit :activity (and unit (nth 2 (romacs-agent-ui--state-of key unit))))))
 
 (defun romacs-agent-ui--inactive-key (session key)

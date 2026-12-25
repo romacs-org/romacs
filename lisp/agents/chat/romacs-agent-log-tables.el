@@ -166,13 +166,18 @@ A line still coming may yet become a row."
           (setq at next))))
     (romacs-markdown-links-in-string (apply #'concat (nreverse parts)))))
 
-(defun romacs-agent-log-tables--slice-links (links start beg stop)
-  "Return LINKS inside BEG..STOP with offsets relative to BEG (origin START)."
-  (let ((lo (- beg start)) (hi (- stop start)) (out nil))
-    (pcase-dolist (`(,lbeg ,lend ,label ,dest) links)
-      (when (and (<= lo lbeg) (<= lend hi))
-        (push (list (- lbeg lo) (- lend lo) label dest) out)))
-    (nreverse out)))
+(defun romacs-agent-log-tables--with-links (tables links start)
+  "TABLES, blocks in order, as (BEG STOP LINKS) each, the last first.
+Its links are those of LINKS, in order with offsets from START, that lie
+in it, with offsets from BEG."
+  (let ((out nil))
+    (pcase-dolist (`(,_ ,beg ,stop . ,_) tables out)
+      (let ((lo (- beg start)) (hi (- stop start)) (own nil))
+        (while (and links (< (caar links) lo)) (pop links))
+        (while (and links (< (caar links) hi))
+          (pcase-let ((`(,lbeg ,lend . ,target) (pop links)))
+            (when (<= lend hi) (push `(,(- lbeg lo) ,(- lend lo) . ,target) own))))
+        (push (list beg stop (nreverse own)) out)))))
 
 (defun romacs-agent-log-tables-draw (start end &optional closed)
   "Draw each top-level pipe table of the reply START..END as a grid at
@@ -191,11 +196,10 @@ drawn ends, if any."
                             (romacs-agent-log-tables--entry-links start end)))
           last)
       ;; From the last, so the places of those before stay.
-      (pcase-dolist (`(,_ ,beg ,stop . ,_) (reverse tables))
+      (pcase-dolist (`(,beg ,stop ,links) (romacs-agent-log-tables--with-links tables entry-links start))
         (when-let* (((not (get-text-property beg 'romacs-agent-log-table)))
                     (grid (romacs-agent-log-tables--grid
-                           (buffer-substring-no-properties beg stop) width labels
-                           (and entry-links (romacs-agent-log-tables--slice-links entry-links start beg stop)))))
+                           (buffer-substring-no-properties beg stop) width labels links)))
           (let ((length (romacs-agent-log-tables--put beg stop grid)))
             (setq last (or last (+ beg length))))))
       last)))

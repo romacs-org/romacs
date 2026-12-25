@@ -274,7 +274,7 @@ When NEXT starts a new turn, discard the rows of finished workers."
   "Whether EVENT may change its session's state (`romacs-agent-ui--state-key'):
 a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
   (or (memq (plist-get event :type)
-            '(run session input approval answered done exit unstarted settled watch-changed rolled-back title))
+            '(run session selection input approval answered done exit unstarted settled watch-changed rolled-back title))
       (and (eq (plist-get event :type) 'plan) (plist-get event :proceed))
       (and (eq (plist-get event :type) 'status) (member (plist-get event :text) romacs-agent-ui--state-statuses))))
 
@@ -598,11 +598,11 @@ requires a fresh read, just like a change of membership."
     (question question "Asks you" romacs-agent-approval)
     (failed failure "Failed" romacs-agent-error)
     (subagents delegate "Working" romacs-agent-running)
-    (threads threads "Threads live" romacs-agent-running))
+    (threads threads "Threads live" romacs-agent-running "Thread live"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE), GLYPH its mark's role (`romacs-agent-glyph-alist'): what wants
-the user, then its harness's own subagents running, then its delegated
-threads still live.")
+FACE ONE), ONE the word for a single one if another, GLYPH its mark's
+role (`romacs-agent-glyph-alist'): what wants the user, then its
+harness's own subagents running, then its delegated threads still live.")
 
 (defun romacs-agent-ui--worker-kind (row)
   "The kinds worker ROW counts as (`romacs-agent-ui--worker-kinds')."
@@ -620,7 +620,7 @@ up to twenty workers by title and state.  Use COUNTS when already tallied."
     (setq counts (make-hash-table :test #'eq))
     (dolist (row rows) (romacs-agent-ui--tally counts row 1)))
   (let ((parts (delq nil (mapcar (lambda (kind) (let ((count (gethash (car kind) counts 0)))
-                                                   (and (> count 0) (romacs-agent-ui--count kind count))))
+                                                   (and (> count 0) (romacs-agent-ui--count kind count (nth 4 kind)))))
                                   romacs-agent-ui--worker-kinds))))
     (when parts
       (let ((text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim)))

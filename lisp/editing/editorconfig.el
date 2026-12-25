@@ -63,60 +63,6 @@ coding styles between different editors and IDEs."
   :tag "EditorConfig"
   :prefix "editorconfig-"
   :group 'tools)
-
-(when (< emacs-major-version 30)
-  (define-obsolete-variable-alias
-    'edconf-custom-hooks
-    'editorconfig-after-apply-functions
-    "0.5")
-  (define-obsolete-variable-alias
-    'editorconfig-custom-hooks
-    'editorconfig-after-apply-functions
-    "0.7.14")
-  (defcustom editorconfig-after-apply-functions ()
-    "A list of functions after loading common EditorConfig settings.
-
-Each element in this list is a hook function.  This hook function
-takes one parameter, which is a property hash table.  The value
-of properties can be obtained through gethash function.
-
-The hook does not have to be coding style related; you can add
-whatever functionality you want.  For example, the following is
-an example to add a new property emacs_linum to decide whether to
-show line numbers on the left:
-
-  (add-hook \\='editorconfig-after-apply-functions
-    \\='(lambda (props)
-       (let ((show-line-num (gethash \\='emacs_linum props)))
-         (cond ((equal show-line-num \"true\") (linum-mode 1))
-           ((equal show-line-num \"false\") (linum-mode -1))))))
-
-This hook will be run even when there are no matching sections in
-\".editorconfig\", or no \".editorconfig\" file was found at all."
-    :type 'hook))
-
-(when (< emacs-major-version 30)
-  (defcustom editorconfig-hack-properties-functions ()
-    "A list of function to alter property values before applying them.
-
-These functions will be run after loading \".editorconfig\" files and before
-applying them to current buffer, so that you can alter some properties from
-\".editorconfig\" before they take effect.
-\(Since 2021/08/30 (v0.9.0): Buffer coding-systems are set before running
-this functions, so this variable cannot be used to change coding-systems.)
-
-For example, Makefiles always use tab characters for indentation: you can
-overwrite \"indent_style\" property when current `major-mode' is a
-`makefile-mode' with following code:
-
-  (add-hook \\='editorconfig-hack-properties-functions
-            \\='(lambda (props)
-               (when (derived-mode-p \\='makefile-mode)
-                 (puthash \\='indent_style \"tab\" props))))
-
-This hook will be run even when there are no matching sections in
-\".editorconfig\", or no \".editorconfig\" file was found at all."
-    :type 'hook))
 (make-obsolete-variable 'editorconfig-hack-properties-functions
                         'editorconfig-get-local-variables-functions
                         "2024")
@@ -309,14 +255,7 @@ Major modes are expected to set this buffer-locally.")
  "Guess which variables to set to for the indentation step to have size SIZE.
 This relies on `editorconfig-indentation-alist' supplemented with a crude
 heuristic for those modes not found there."
-  (let ((parents (if (fboundp 'derived-mode-all-parents) ;Emacs-30
-                     (derived-mode-all-parents major-mode)
-                   (let ((modes nil)
-                         (mode major-mode))
-                     (while mode
-                       (push mode modes)
-                       (setq mode (get mode 'derived-mode--parent)))
-                     (nreverse modes))))
+  (let ((parents (derived-mode-all-parents major-mode))
         entry)
     (let ((parents parents))
       (while (and parents (not entry))

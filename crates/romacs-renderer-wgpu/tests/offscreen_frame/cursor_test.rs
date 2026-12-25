@@ -192,6 +192,29 @@ fn a_cursor_moving_under_a_tall_header_line_is_drawn_through_rows_as_whole() {
     cursor_moves_through_rows(&[&on_icon, &on_icon, &on_a, &on_icon]);
 }
 
+/// The box of a window that is not selected, filled in the plain look,
+/// draws its character in its own foreground too: whole, and as the box
+/// comes, moves and is selected over rows that are kept.
+#[test]
+fn a_filled_box_in_a_window_not_selected_draws_its_character_inverse() {
+    let Some(mut h) = try_harness() else {
+        return;
+    };
+    let left = |fg| {
+        let mut frame = tall_header_frame(CursorStyle::FilledBox, Some(fg));
+        frame.window_cursors[0].active = false;
+        frame.window_cursors.insert(0, WindowCursor { style: CursorStyle::FilledBox, ..bar(2, 70.0, true) });
+        frame
+    };
+    h.renderer.cursor_look = CursorLookConfig { style: CursorLookStyle::Plain, ..Default::default() };
+    let (black, white) = (left(Color::BLACK), left(Color::WHITE));
+    let drawn = [&black, &white].map(|frame| draw(&mut h, frame, "not-selected"));
+    assert!(differs_in_rows(&drawn[0], &drawn[1], (18, 28)), "the character takes the box's foreground");
+    let selected = tall_header_frame(CursorStyle::FilledBox, Some(Color::BLACK));
+    let bare = tall_header_frame(CursorStyle::FilledBox, None);
+    cursor_moves_through_rows(&[&bare, &black, &white, &selected, &black, &bare]);
+}
+
 /// A box narrower and shorter than the character it covers (a box run's
 /// side, a glyph taller than point's row): the whole pass draws all of the
 /// character in the cursor's colours, and so must the rows.

@@ -12,15 +12,12 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-rows)
+(require 'romacs-quantity)
 
 (defun romacs-agent-mail-rows--out (output key)
   "Return OUTPUT JSON object field KEY, or nil."
   (when-let* ((rec (romacs-agent-rows--json output)))
     (gethash key rec)))
-
-(defun romacs-agent-mail-rows--count (n one &optional many)
-  "Format integer N with singular ONE or plural MANY."
-  (format "%d %s" (or n 0) (if (eql n 1) one (or many (concat one "s")))))
 
 (defun romacs-agent-mail-rows--search-row (input)
   "Format starting row for `mail_search' INPUT."
@@ -40,7 +37,7 @@
     (concat "search mail"
             (romacs-agent-rows--dim (format " · %s · %s"
                                             (truncate-string-to-width (format "%s" q) 44 nil nil "…")
-                                            (romacs-agent-mail-rows--count total "thread"))))))
+                                            (romacs-counted total "thread"))))))
 
 (defun romacs-agent-mail-rows--read-row (input)
   "Format starting row for `mail_read' INPUT."
@@ -58,7 +55,7 @@
          (subj (and vec (> (length vec) 0) (gethash "subject" (aref vec 0)))))
     (concat "read mail"
             (romacs-agent-rows--dim
-             (concat " · " (romacs-agent-mail-rows--count (length vec) "message")
+             (concat " · " (romacs-counted (length vec) "message")
                      (if (and (stringp subj) (not (string-empty-p subj)))
                          (concat " · " (truncate-string-to-width subj 42 nil nil "…"))
                        ""))))))
@@ -77,7 +74,7 @@
                (romacs-agent-mail-rows--out output "matching_threads") 0)))
     (concat (if dry "preview tag" "tagged mail")
             (romacs-agent-rows--dim
-             (format " · %s" (romacs-agent-mail-rows--count n (if dry "thread" "message")))))))
+             (format " · %s" (romacs-counted n (if dry "thread" "message")))))))
 
 (defun romacs-agent-mail-rows--compose-row (verb input)
   "Format starting row for VERB (`draft' or `send') from INPUT."
@@ -107,7 +104,7 @@
     (pcase act
       ("list"
        (let ((ds (romacs-agent-mail-rows--out output "drafts")))
-         (concat "drafts" (romacs-agent-rows--dim (format " · %s" (romacs-agent-mail-rows--count
+         (concat "drafts" (romacs-agent-rows--dim (format " · %s" (romacs-counted
                                                                    (and (vectorp ds) (length ds)) "draft"))))))
       ("discard" (concat "discarded draft"
                          (if-let* ((d (romacs-agent-mail-rows--out output "draft")))
@@ -135,7 +132,7 @@
          (threads (and (hash-table-p idx) (gethash "threads" idx))))
     (concat "mail status"
             (if (integerp threads)
-                (romacs-agent-rows--dim (format " · %s" (romacs-agent-mail-rows--count threads "thread")))
+                (romacs-agent-rows--dim (format " · %s" (romacs-counted threads "thread")))
               ""))))
 
 (defun romacs-agent-mail-rows--attachment-ended (_input output)
@@ -150,7 +147,7 @@
   (let ((cs (romacs-agent-mail-rows--out output "contacts")))
     (concat "contacts"
             (romacs-agent-rows--dim
-             (format " · %s" (romacs-agent-mail-rows--count (and (vectorp cs) (length cs)) "contact"))))))
+             (format " · %s" (romacs-counted (and (vectorp cs) (length cs)) "contact"))))))
 
 (defun romacs-agent-mail-rows--define ()
   "Register text-only chat row renderers for all `mail_*' MCP tools."

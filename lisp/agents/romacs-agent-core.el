@@ -530,8 +530,9 @@ end, `romacs-agent-caught-up-functions', and is done once then."
 ;;;###autoload
 (progn
   (defun romacs-agent--state-root ()
-    "Return the root directory for persisted agent session state."
-    (expand-file-name "romacs/agents/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+    "The root of agent session state; a relative XDG_STATE_HOME counts as unset."
+    (let ((state (or (getenv "XDG_STATE_HOME") "")))
+      (expand-file-name "romacs/agents/" (if (string-prefix-p "/" state) state "~/.local/state"))))
 
   (defun romacs-agent--runtime-root ()
     "Return the runtime directory for live agent sockets."
@@ -559,7 +560,6 @@ end, `romacs-agent-caught-up-functions', and is done once then."
       (when (file-exists-p file) (delete-file file)))))
 
 (defun romacs-agent--short (id) (substring id 0 (min 8 (length id))))
-
 (defun romacs-agent--key (id)
   "ID's name for its supervisor's socket directory and unit: its short
 form, readable, and a digest of all of it, since ids made close together
@@ -604,13 +604,13 @@ A `(:raw . STRING)' cell returns STRING as already-encoded JSON."
       (cdr object)
     (decode-coding-string (json-serialize object :false-object :false :null-object :null) 'utf-8)))
 
-(defun romacs-agent--write-json (file object &optional temporary)
+(defun romacs-agent--write-json (file object)
   "Write OBJECT as JSON to FILE in UTF-8, atomically, readable only by the user.
 Through a temporary file of this write's own, beside FILE: two processes
 writing FILE at once (a session's harness answering in each) never take
-each other's.  TEMPORARY is that file when the caller made it already."
+each other's."
   (let ((coding-system-for-write 'utf-8-unix))
-    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))) temporary)))
+    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))))))
 
 (defun romacs-agent--keep-json (file object)
   "Write OBJECT as JSON to FILE as `romacs-agent--write-json' does, unless

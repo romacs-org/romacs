@@ -1117,8 +1117,6 @@ To input symbols and punctuation, type `/' followed by one of `a' to
  Some infrequent characters are accessed by typing \\, followed by
  the Cantonese romanization of the respective radical (部首)."))
 
-(declare-function dos-8+3-filename "dos-fns.el" (filename))
-
 (define-obsolete-function-alias 'miscdic-convert #'tit-miscdic-convert "30.1")
 (defun tit-miscdic-convert (filename &optional dirname)
   "Convert a dictionary file FILENAME into a Quail package.
@@ -1135,14 +1133,7 @@ the generated Quail package is saved."
       (setq slot (car tail)
 	    dicfile (nth 2 slot)
 	    quailfile (nth 4 slot))
-      (when (and (or (string-match dicfile filename)
-		     ;; MS-DOS filesystem truncates file names to 8+3
-		     ;; limits, so "cangjie-table.cns" becomes
-		     ;; "cangjie-.cns", and the above string-match
-		     ;; fails.  Give DOS users a chance...
-		     (and (fboundp 'msdos-long-file-names)
-			  (not (msdos-long-file-names))
-			  (string-match (dos-8+3-filename dicfile) filename)))
+      (when (and (string-match dicfile filename)
 		 (if (file-newer-than-file-p
 		      filename (expand-file-name quailfile dirname))
 		     t

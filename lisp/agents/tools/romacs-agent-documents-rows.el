@@ -13,6 +13,8 @@
 ;;; Code:
 
 (require 'romacs-agent-rows)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defconst romacs-agent-documents-rows--answer-limit 65536 "The longest answer a row reads.")
 
@@ -34,15 +36,11 @@
 (defun romacs-agent-documents-rows--quoted (input key)
   "INPUT's KEY in quotes, cut short, or nil."
   (let ((text (romacs-agent-rows--get input key)))
-    (and (stringp text) (format "\"%s\"" (truncate-string-to-width (string-replace "\n" " " text) 48 nil nil "...")))))
-
-(defun romacs-agent-documents-rows--counted (n thing)
-  "N THINGs in words."
-  (format "%d %s%s" (or n 0) thing (if (eql n 1) "" "s")))
+    (and (stringp text) (format "\"%s\"" (romacs-one-line text 48)))))
 
 (defun romacs-agent-documents-rows--many (key thing)
   "A row's ending: how many items its answer's KEY lists, as THINGs."
-  (lambda (_in out) (romacs-agent-documents-rows--counted (length (romacs-agent-documents-rows--said out key)) thing)))
+  (lambda (_in out) (romacs-counted (length (romacs-agent-documents-rows--said out key)) thing)))
 
 (defun romacs-agent-documents-rows--read-row (input)
   "A document_read call's INPUT in words."
@@ -53,7 +51,7 @@
   "A document_page_image call's OUTPUT in words."
   (format "%sx%s picture%s" (romacs-agent-documents-rows--said output "width") (romacs-agent-documents-rows--said output "height")
           (let ((lines (romacs-agent-documents-rows--said output "lines")))
-            (if lines (concat ", " (romacs-agent-documents-rows--counted (length lines) "line")) ""))))
+            (if lines (concat ", " (romacs-counted (length lines) "line")) ""))))
 
 (defun romacs-agent-documents-rows--define-rows ()
   "Tell the chat how each document tool's call reads."

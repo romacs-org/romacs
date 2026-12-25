@@ -44,6 +44,7 @@ pub(super) fn render_frame_root_glyphs(
     // The cursor's light is the renderer's before any root is painted: a
     // child frame drawn after the root reads it too.
     renderer.cursor_focused = render.cursor.focused();
+    renderer.afterglow = render.compositor.afterglow.of(frame.frame_placement.frame().get(), renderer.frame_sample().frame_time());
     let atlas = render.compositor.glyph_atlas.as_mut().unwrap();
     let rows = render.compositor.root_picture.get_or_insert_with(romacs_renderer_wgpu::RowCache::default);
     let replays = call_count::of(romacs_renderer_wgpu::cost::ROOT_REPLAYS);
@@ -86,6 +87,7 @@ pub(super) fn render_frame_content_overlays(
             if let Some(atlas) = render.compositor.glyph_atlas.as_mut() {
                 atlas.set_current_frame_fonts(child_frame.font_bindings());
             }
+            renderer.afterglow = if ghost { vec![] } else { render.compositor.afterglow.of(child_id, sample.frame_time()) };
             draw_child(
                 renderer,
                 surface_view,
@@ -108,6 +110,7 @@ pub(super) fn render_frame_content_overlays(
     render.compositor.text_animations.finish_paint();
     let ids: HashSet<u64> = drawn.iter().map(|(item, _)| item.id()).collect();
     render.compositor.child_pictures.retain(|id, _| ids.contains(id));
+    render.compositor.afterglow.note_drawn(|id| id == frame.frame_placement.frame().get() || ids.contains(&id));
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
     if render.compositor.child_frames.animating() {
         render.mark_dirty();

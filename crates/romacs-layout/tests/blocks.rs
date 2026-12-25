@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2] }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -36,7 +36,7 @@ fn lay_out(engine: &mut LayoutEngine, snapshot: &WindowSnapshot) -> (FrameGlyphB
     (frame, ends.remove(0))
 }
 
-fn boxes(snapshot: &WindowSnapshot) -> Vec<TextBlock> {
+fn boxes(snapshot: &WindowSnapshot) -> std::sync::Arc<Vec<TextBlock>> {
     lay_out(&mut LayoutEngine::new().unwrap(), snapshot).0.blocks
 }
 
@@ -47,6 +47,24 @@ fn cells(rect: Rect) -> [Px; 4] {
 }
 
 fn at(cells: [f32; 4]) -> [Px; 4] { cells.map(Px) }
+
+/// A tile's text has a stretch on every line of tiles. It is one tile, so
+/// its selection is one box, and one that glows. Text that is no rectangle,
+/// wrapped or read both ways, keeps its runs: a box round them all would
+/// cover what is between them.
+#[test]
+fn the_pieces_of_a_selected_tile_are_one_box() {
+    let piece = |bytes| Block { selected: Some(2), ..block(bytes, Extent::Inline) };
+    let of = |text: &str, blocks| boxes(&window(text, 6, blocks));
+    let places = |made: &[TextBlock]| made.iter().map(|block| cells(block.bounds)).collect::<Vec<_>>();
+    let made = of("one two \nsix four\n", vec![piece(4..8), piece(13..17), block(9..12, Extent::Inline)]);
+    assert_eq!(places(&made), [at([4.0, 8.0, 0.0, 2.0]), at([0.0, 3.0, 1.0, 2.0])]);
+    assert_eq!(made[0].selected.map(|selected| selected.row), Some(2));
+    assert_eq!(places(&of("one two\nthree four\n", vec![piece(4..13)])), [at([4.0, 7.0, 0.0, 1.0]), at([0.0, 5.0, 1.0, 2.0])]);
+    let text = "ab \u{5d0}\u{5d1} \u{5d2}\u{5d3} cd\n";
+    let made = of(text, vec![piece(0..text.find('\u{5d0}').unwrap() + 4)]);
+    assert_eq!(made.len(), 2, "not over the word between: {made:?}");
+}
 
 #[test]
 fn a_full_box_spans_the_text_area_over_its_rows() {

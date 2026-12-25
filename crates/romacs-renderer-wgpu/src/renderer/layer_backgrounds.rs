@@ -5,7 +5,7 @@ use super::geometry::{add_rect, add_rounded_rect, fringe_bitmap};
 use rustc_hash::FxHashMap;
 
 use romacs_display_protocol::FrameFaceMap;
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, MaterializedFaceData, TextBlock};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
 use super::super::vertex::{RectInstance, RoundedRectVertex};
@@ -234,7 +234,7 @@ impl RowBgBandsBuilder {
                 extend_row_band(&mut entry, *y, bottom);
                 self.last_row = Some((key, entry.0, entry.1, entry.2, entry.3));
             }
-            FrameGlyph::Stretch { window_id, y, height, face_id, row_role, .. } if !row_role.is_chrome() => {
+            FrameGlyph::Stretch { window_id, y, height, face_id, row_role, ink: false, .. } if !row_role.is_chrome() => {
                 if let Some(bg) = self.banded_background(frame, faces, *face_id) {
                     self.stretches.push(((window_id.get(), bg), *y, *y + *height));
                 }
@@ -360,10 +360,11 @@ fn cached_face(
 
 impl WgpuRenderer {
     /// Add GLYPH's background, or its fringe bitmap, to OUT: a text row's
-    /// as tall as BANDS make its row.
-    pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
+    /// as tall as BANDS make its row, none where the frame's own background
+    /// or one of BOXES shows.
+    pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, (bands, boxes): (&RowBgBands, &[&TextBlock]), glyph: &FrameGlyph) {
         let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
-        let bare = |bg: Color| super::blocks::behind(frame, glyph, bg);
+        let bare = |bg: Color| super::blocks::bare(boxes, glyph, bg, frame.background);
         match glyph {
             FrameGlyph::Background { bounds, color } => {
                 add_rect(&mut out.window, bounds.x + dx, bounds.y + dy, bounds.width, bounds.height, color);
@@ -371,6 +372,10 @@ impl WgpuRenderer {
             FrameGlyph::Stretch { x, y, width, height, bg, face_id, row_role, clip_rect, .. } if row_role.is_chrome() => {
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
                 Self::add_paint_rect(&mut out.chrome_stretch, bg, paint, dx, dy);
+            }
+            FrameGlyph::Stretch { x, y, width, height, bg, face_id, clip_rect, ink: true, .. } => {
+                let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, *y, *width, *height), *clip_rect);
+                Self::add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
             }
             FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, clip_rect, .. } => {
                 if bare(*bg) { return; }
@@ -429,17 +434,6 @@ impl WgpuRenderer {
             ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
             ctx.pass.draw(0..crate::vertex::draw_count(&vertices), 0..1);
         }
-    }
-
-    /// Draw the frame's selection band (`romacs-layer-selection`), under the
-    /// text and over the row's own backgrounds, which share its colour.
-    pub(super) fn draw_selection_band(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
-        let frame = ctx.params.frame_glyphs;
-        let Some(band) = frame.layer.selection else { return };
-        let (dx, dy) = ctx.params.offset;
-        let mut vertices = Vec::new();
-        add_rounded_rect(&mut vertices, band.x + dx, band.y + dy, band.width, band.height, 0.0, band.radius, &band.color);
-        self.draw_background_rounded_rects(ctx, &vertices, frame.background_alpha);
     }
 
     /// FILL, a chrome row's rounded background, moved OFFSET: filled, and

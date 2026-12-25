@@ -230,11 +230,11 @@ decoded.  If `gui-get-selection' signals an error, return nil."
   (unless (and gui-last-cut-in-clipboard
                ;; `gui-backend-selection-owner-p' might be unreliable on
                ;; some other window systems.
-               (memq window-system '(x haiku))
+               (eq window-system 'x)
                (eq type 'CLIPBOARD)
                ;; Should we unify this with gui--clipboard-selection-unchanged-p?
                (gui-backend-selection-owner-p type))
-    (let ((request-type (if (memq window-system '(x pgtk haiku))
+    (let ((request-type (if (memq window-system '(x pgtk))
                             (or x-select-request-type
                                 '(UTF8_STRING COMPOUND_TEXT STRING text/plain\;charset=utf-8))
                           'STRING))
@@ -317,15 +317,7 @@ decoded.  If `gui-get-selection' signals an error, return nil."
 (defun gui-get-primary-selection ()
   "Return the PRIMARY selection, or the best emulation thereof."
   (or (gui--selection-value-internal 'PRIMARY)
-      (and (fboundp 'w32-get-selection-value)
-           (eq (framep (selected-frame)) 'w32)
-           ;; MS-Windows emulates PRIMARY in x-get-selection, but only
-           ;; within the Emacs session, so consult the clipboard if
-           ;; primary is not found.
-           (w32-get-selection-value))
       (error "No selection is available")))
-(define-obsolete-function-alias 'x-get-selection-value
-  'gui-get-primary-selection "25.1")
 
 ;;; Lower-level, backend dependent selection handling.
 
@@ -529,17 +521,13 @@ buffers."
         (cond ((featurep 'x) (add-hook 'x-lost-selection-functions
                                        #'lost-selection-function))
               ((featurep 'pgtk) (add-hook 'pgtk-lost-selection-functions
-                                          #'lost-selection-function))
-              ((featurep 'haiku) (add-hook 'haiku-lost-selection-functions
-                                           #'lost-selection-function)))
+                                          #'lost-selection-function)))
         (add-hook 'post-select-region-hook
                   #'lost-selection-post-select-region-function))
     (cond ((featurep 'x) (remove-hook 'x-lost-selection-functions
                                       #'lost-selection-function))
           ((featurep 'pgtk) (remove-hook 'pgtk-lost-selection-functions
-                                         #'lost-selection-function))
-          ((featurep 'haiku) (remove-hook 'haiku-lost-selection-functions
-                                          #'lost-selection-function)))
+                                         #'lost-selection-function)))
     (remove-hook 'post-select-region-hook
                  #'lost-selection-post-select-region-function)
     (setq lost-selection-last-region-buffer nil)))

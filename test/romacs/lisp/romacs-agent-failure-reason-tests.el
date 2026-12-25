@@ -45,6 +45,12 @@
          :key (romacs-agent-summary-state-key summary) :project "romacs" :age "1m")
    (or width 72)))
 
+(ert-deftest romacs-agent-failure-reason-is-stored-the-same-on-every-display ()
+  (let ((text (propertize (concat " refused\n\n" (make-string 250 ?a)) 'face 'bold)) (truncate-string-ellipsis "..."))
+    (should (equal-including-properties (romacs-agent--failure-reason text)
+                                        (concat "refused " (make-string 191 ?a) "…"))))
+  (should-not (romacs-agent--host-failure-reason " Interrupted\n")))
+
 (ert-deftest romacs-agent-failure-reason-codex-surfaces ()
   (romacs-agent-failure-reason-tests--with (:harness 'codex :driver-state '(:turn "t1"))
     (romacs-agent--record

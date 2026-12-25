@@ -25,6 +25,7 @@
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-commit)
+(require 'romacs-quantity)
 
 (declare-function vc-blame-revision "vc-blame" (root revision file &optional line))
 
@@ -88,15 +89,15 @@
          (status (cond
                   (error (propertize error 'face 'error))
                   ((not done)
-                   (propertize (format "%d %s (reading...)" count (if (= count 1) "commit" "commits"))
+                   (propertize (concat (romacs-counted count "commit") " (reading...)")
                                'face 'shadow))
                   ((zerop count)
                    (propertize (if filter "No matching commits" "No history for this selection")
                                'face 'shadow))
                   (filter
-                   (propertize (format "%d of %d commits" count total) 'face 'shadow))
+                   (propertize (format "%d of %s" count (romacs-counted total "commit")) 'face 'shadow))
                   (t
-                   (propertize (format "%d %s" count (if (= count 1) "commit" "commits"))
+                   (propertize (romacs-counted count "commit")
                                'face 'shadow)))))
     (concat (if icon (concat icon " ") "")
             (propertize (or file "") 'face 'vc-change-title)
@@ -111,7 +112,7 @@
          (short (propertize (or (plist-get commit :short) "") 'face 'vc-change-id))
          (subject (propertize (or (plist-get commit :subject) "") 'face 'vc-commit-subject))
          (author (propertize (or (plist-get commit :author) "") 'face 'vc-commit-author))
-         (age (propertize (vc-change-age (plist-get commit :time) now) 'face 'vc-commit-date))
+         (age (propertize (romacs-age (plist-get commit :time) now) 'face 'vc-commit-date))
          (added (or (plist-get commit :added) 0))
          (deleted (or (plist-get commit :deleted) 0))
          (counts (concat (propertize (format "+%d" added) 'face 'vc-change-added) " "

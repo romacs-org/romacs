@@ -128,7 +128,11 @@ pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f3
         Glyphs::Placed(placed) if placed.row.id.lasts() => placed_key(paints, placed, origin),
         _ => segment.with_glyphs(|glyphs| glyphs_key(paints, (glyphs, segment.films()), origin)),
     };
-    super::super::blocks::key(key, paints.frame, segment, origin)
+    // A cell of the frame's own background paints none.
+    let mut h = DefaultHasher::new();
+    key.hash(&mut h);
+    hash_color(&mut h, paints.frame.background);
+    super::super::blocks::key(h.finish(), paints.frame, segment, origin)
 }
 
 /// The key of a placed row: its id, where it is from ORIGIN, its clips'
@@ -204,10 +208,10 @@ fn hash_glyph(h: &mut DefaultHasher, paints: &mut Paints<'_>, glyph: &FrameGlyph
         FrameGlyph::Char { .. } | FrameGlyph::Shaped { .. } => hash_text(h, paints, glyph, origin),
         FrameGlyph::Stretch {
             window_id: _, slot_id: _,
-            tree, rule,
+            tree, rule, ink,
             row_role, clip_rect, x, y: top, width, height, bg, face_id, box_vertical_edges,
         } => {
-            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule).hash(h);
+            (1_u8, row_role, box_vertical_edges, x.to_bits(), y(*top), width.to_bits(), height.to_bits(), rule, ink).hash(h);
             hash_tree(h, tree.as_deref());
             hash_color(h, *bg);
             hash_columns(h, *clip_rect);

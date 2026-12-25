@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-test-socket)
@@ -688,6 +690,7 @@ the launched run's own `run' note ends it."
         (cl-letf (((symbol-function 'romacs-agent--session-host-tracking) (lambda (_) 'unit))
                   ((symbol-function 'romacs-agent--host-command) #'ignore)
                   ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("fake")))
+                  ((symbol-function 'romacs-agent--project-environment) #'identity)
                   ((symbol-function 'make-process) (lambda (&rest args) (push (plist-get args :sentinel) calls) client))
                   ((symbol-function 'run-at-time)
                    (lambda (delay repeat fn &rest args)
@@ -696,7 +699,7 @@ the launched run's own `run' note ends it."
                   ((symbol-function 'cancel-timer)
                    (lambda (tm) (if (eq tm timer) (setq cancelled t) (funcall cancel tm))))
                   ((symbol-function 'romacs-agent--launch-unit)
-                   (lambda (_unit _command)
+                   (lambda (_unit _command _environment)
                      (when retry (funcall retry))
                      (setq boundary (list (process-live-p client) (length calls) told (hash-table-count romacs-agent--unit-stops)))
                      (not (eq case 'refused)))))

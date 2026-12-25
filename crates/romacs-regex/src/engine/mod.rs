@@ -12,7 +12,7 @@
 //! | `class` | `[[:alpha:]]` classes | `re_wctype_parse`, `re_iswctype` |
 //! | `program` | instructions and what is known of each | `analyze_first` |
 //! | `one_char` | one-character tests | `execute_charset`, `skip_one_char` |
-//! | `subject` | the text, and tests of a position | `AT_WORD_BOUNDARY` |
+//! | `facts` | what the caller tells of the text: classes and marks | `SYNTAX`, `AT_WORD_BOUNDARY` |
 //! | `run` | the matcher | `re_match_2_internal` |
 //! | `run::loops` | loops over one character | `re_match_2_internal`'s `on_failure_jump_smart` |
 //! | `gap` | the work between looks for `C-g`, for tests | none |
@@ -20,7 +20,6 @@
 //! | `search` | one match, and the search loops | `re_match_2`, `re_search_2` |
 //! | `literals`, `required`, `syntax_lead` | what a match must begin with or hold | `re_compile_fastmap` |
 //! | `translate` | case folding | `RE_TRANSLATE`, `TRANSLATE` |
-//! | `syntax` | the host's syntax and category tables | `SYNTAX`, `CHAR_HAS_CATEGORY` |
 //! | `pattern` | the compiled pattern, match registers | `re_pattern_buffer`, `re_registers` |
 //!
 //! GNU's search.c (the pattern cache, `looking-at`, `string-match`) is the
@@ -28,6 +27,7 @@
 
 mod charset;
 pub(crate) mod class;
+pub(crate) mod facts;
 pub(crate) mod gap;
 mod literals;
 mod one_char;
@@ -37,8 +37,6 @@ mod program;
 mod required;
 pub(crate) mod run;
 pub(crate) mod search;
-pub(crate) mod subject;
-pub(crate) mod syntax;
 mod syntax_lead;
 pub(crate) mod translate;
 
@@ -67,6 +65,9 @@ mod host_boundary_tests;
 #[cfg(test)]
 #[path = "tests/interval_test.rs"]
 mod interval_tests;
+#[cfg(test)]
+#[path = "tests/look_ahead_test.rs"]
+mod look_ahead_tests;
 #[cfg(test)]
 #[path = "tests/loops_test.rs"]
 mod loops_tests;

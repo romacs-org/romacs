@@ -138,7 +138,8 @@ pub(crate) struct Context {
     pub writes: u64,
     /// Changing a descriptor through an alias leaves the table version unchanged.
     pub descriptor_writes: u64,
-    /// Independent `(char_table_writes, syntax_cons_writes)` when `properties` is true.
+    /// `(char_table_writes, syntax_cons_writes)` when `properties` is true,
+    /// the first 0 where no value names a table.
     pub prop_writes: (u64, u64),
     pub escaped_ends: bool,
     pub properties: bool,
@@ -342,12 +343,23 @@ pub(crate) struct SyntaxIndex {
     /// `TextBody::syntax_value_gen` last watched for mutable `syntax-table` cons properties.
     #[snapshot(fresh)]
     pub(crate) watched_prop_gen: u64,
+    /// Where values that generation does not count may be.
+    #[snapshot(fresh)]
+    pub(crate) unwatched: Unwatched,
+    /// Whether any value watched was an object, so may be a syntax table: only
+    /// then does a write to some char-table reach the text's syntax.
+    #[snapshot(fresh)]
+    pub(crate) names_tables: bool,
+    /// The last short parse, for one that goes further (`kept`).
+    #[snapshot(fresh)]
+    kept: Option<Box<kept::Kept>>,
     pub(crate) stats: Stats,
 }
 impl Default for SyntaxIndex {
     fn default() -> Self {
         Self { leaf: LEAF, root: None, contexts: Default::default(), tick: 0, current: None,
-               cut_whole: false, joining: None, has_bwd_top_level: false, watched_prop_gen: 0, stats: Stats::default() }
+               cut_whole: false, joining: None, has_bwd_top_level: false, watched_prop_gen: 0, unwatched: Unwatched::default(),
+               names_tables: false, kept: None, stats: Stats::default() }
     }
 }
 #[cfg(test)]
@@ -356,7 +368,8 @@ impl SyntaxIndex {
     pub(crate) fn clone_for_test(&self) -> Self {
         Self { leaf: self.leaf, root: self.root.clone(), contexts: self.contexts.clone(), tick: self.tick, current: self.current,
                cut_whole: self.cut_whole, joining: self.joining.clone(), has_bwd_top_level: self.has_bwd_top_level,
-               watched_prop_gen: self.watched_prop_gen, stats: self.stats }
+               watched_prop_gen: self.watched_prop_gen, unwatched: self.unwatched, names_tables: self.names_tables,
+               kept: self.kept.clone(), stats: self.stats }
     }
 }
 impl Clone for SyntaxIndex {
@@ -438,6 +451,8 @@ impl SyntaxIndex {
     /// characters.
     pub(crate) fn edit(&mut self, start: usize, end: usize, inserted: usize) {
         self.joining = None;
+        self.drop_kept(start);
+        self.unwatched.edit(start, end, inserted);
         let Some(root) = &mut self.root else { return };
         if end > root.chars || start > end {
             // A text the index does not describe: the next parse cuts it anew.
@@ -464,6 +479,8 @@ impl SyntaxIndex {
     /// The `syntax-table` property of the characters START..END changed:
     /// the leaves holding them lose their summaries.
     pub(crate) fn touch(&mut self, start: usize, end: usize) {
+        self.drop_kept(start);
+        self.unwatched.add(start, end);
         if self.joining.as_ref().is_some_and(|joining| joining.touched_by((start, end))) {
             self.joining = None;
         }
@@ -508,7 +525,7 @@ impl SyntaxIndex {
     }
 
     pub(crate) fn forget(&mut self) {
-        self.joining = None;
+        (self.joining, self.kept, self.unwatched) = (None, None, Unwatched::default());
         self.has_bwd_top_level = false;
         if let Some(root) = &mut self.root {
             forget(root);
@@ -759,8 +776,11 @@ fn forget(node: &mut Node) {
 mod backward;
 mod forward;
 pub(crate) use forward::Suspension;
+mod kept;
 mod parse;
 mod partition;
+mod unwatched;
+pub(crate) use unwatched::Unwatched;
 
 #[cfg(test)]
 mod parse_tests;

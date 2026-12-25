@@ -9,6 +9,8 @@
 
 ;;; Code:
 
+(require 'romacs-truncate)
+
 (declare-function romacs-agent--driver-sender-fields "romacs-agent-drivers" ())
 
 (defconst romacs-agent--legacy-sender-fields '((:claude-session . "claudeSession"))
@@ -22,25 +24,19 @@
   "Maximum display columns kept for a turn's failure reason.")
 
 (defun romacs-agent--failure-reason (text)
-  "Return TEXT collapsed to one short line for a turn failure, or nil."
+  "Return TEXT collapsed to one short line for a turn failure, or nil.
+It is stored and sent, so it is plain and ends one way on every display."
   (when (stringp text)
-    (let ((clean (string-trim (replace-regexp-in-string "[ \t\r\n]+" " " text))))
-      (unless (string-empty-p clean)
-        (if (<= (string-width clean) romacs-agent--failure-reason-limit)
-            clean
-          (let* ((cut (truncate-string-to-width clean (1- romacs-agent--failure-reason-limit)))
-                 (space (and (string-match " [^ ]*\\'" cut) (match-beginning 0))))
-            (concat (string-trim-right (if (and space (>= space (/ (length cut) 2)))
-                                           (substring cut 0 space)
-                                         cut)
-                                       "[ \t,;:-]+")
-                    "…")))))))
+    (let* ((truncate-string-ellipsis "…")
+           ;; Twice the limit is enough to cut at a word within it.
+           (line (substring-no-properties (romacs-one-line text (* 2 romacs-agent--failure-reason-limit)))))
+      (unless (string-empty-p line)
+        (romacs-truncate-words line romacs-agent--failure-reason-limit)))))
 
 (defun romacs-agent--host-failure-reason (value)
   "Provider failure reason from host status VALUE, ignoring interruptions."
-  (when (and (stringp value)
-             (not (member (downcase (string-trim value)) '("interrupted" "cancelled"))))
-    (romacs-agent--failure-reason value)))
+  (when-let* ((reason (romacs-agent--failure-reason value)))
+    (unless (member (downcase reason) '("interrupted" "cancelled")) reason)))
 
 (defun romacs-agent--message-sender-of (from)
   "Decode a journal message's FROM object into a plist.

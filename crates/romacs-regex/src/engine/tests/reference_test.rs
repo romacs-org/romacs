@@ -10,12 +10,15 @@ mod judge;
 mod takeover;
 
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile};
-use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{Rng, re_match, re_search, allowing};
+use crate::standard::Standard;
+use crate::test_utils::{Rng, re_match, re_search, as_good, by};
 use crate::syntax_class::SyntaxClass;
 use plain::{Boundary, Changed, Plain, Set, Tree};
 
-const WAYS: [Option<u64>; 7] = [None, Some(u64::MAX), Some(0), Some(3), Some(9), Some(25), Some(70)];
+/// The work an attempt may do, and the states a scan may hold.
+const WAYS: [(Option<u64>, Option<usize>); 8] = [
+    (None, None), (Some(u64::MAX), None), (Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(3), Some(0)), (Some(9), None), (Some(40), Some(6)),
+];
 
 type Answer = Option<(usize, MatchRegisters)>;
 
@@ -234,23 +237,26 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     };
     for how in WAYS {
         assert_eq!(
-            allowing(how, || found(pattern, &text, plain, place)), expected,
+            by(how, || found(pattern, &text, plain, place)), expected,
             "{:?} (fold {}, posix {}, {:?}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix, plain.table,
         );
     }
     // A window that ends early, where the text goes on.
     let [start, stop, back, point] = [place.start, place.stop, place.back, place.point].map(|at| plain.byte(at));
-    let early = |how| allowing(how, || {
-        let (bytes, syntax) = (text.as_bytes(), plain.table as &dyn crate::engine::syntax::SyntaxLookup);
+    let early = |how| by(how, || {
+        let (bytes, syntax) = (text.as_bytes(), plain.table as &dyn crate::engine::facts::Tables);
         [
             crate::test_utils::find_within(pattern, bytes, start, (stop - start).cast_signed(), (stop, true), syntax, point),
             crate::test_utils::find_within(pattern, bytes, start, -(start - back).cast_signed(), (stop, true), syntax, point),
             crate::test_utils::match_at(pattern, bytes, start, stop, syntax, point, true),
         ]
     });
-    let (one, other) = (early(None), early(Some(0)));
-    assert_eq!(one, early(Some(12)), "early after 12 {:?} (fold {}, posix {}) on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix);
-    assert_eq!(one, other, "early {:?} (fold {}, posix {}) on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix);
+    let one = early((None, None));
+    for how in [(Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(12), None)] {
+        let other = early(how);
+        assert!(as_good(&other[0], &one[0], start, (text.as_bytes(), true)) && other[1..] == one[1..], "early {how:?} {:?} (fold {}, posix {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
+            plain.tree.source(), plain.fold, plain.posix);
+    }
     tally.more += one.iter().filter(|answer| matches!(answer, Err(crate::engine::run::Stop::More(_)))).count();
     tally.compared += 1;
     tally.matched += usize::from(expected[0].is_some());
@@ -323,7 +329,7 @@ fn an_empty_iteration_bars_only_the_paths_that_made_it() {
     let source = r"\(\(?:\<\)\{2\}\(?:\|xx\|\)\(b[[:alpha:]]??\|\)*\)\{2\}\_>";
     let pattern = regex_compile(source, false, false).expect("compiles");
     for how in WAYS {
-        let regs = allowing(how, || re_search(&pattern, b"b\nK", 0, 3, &DefaultSyntaxLookup, 0)).expect("matches").1;
+        let regs = by(how, || re_search(&pattern, b"b\nK", 0, 3, &Standard, 0)).expect("matches").1;
         assert_eq!((&regs.start[..], &regs.end[..]), (&[0, 0, 1][..], &[1, 1, 1][..]), "{how:?}");
     }
 }
@@ -335,7 +341,7 @@ fn a_leading_run_entered_again_passes_over_no_start() {
     for source in [r"\(a+..b\)+c", r"\(a+..b\)+?c", r"\(a*..b\)+c"] {
         for posix in [false, true] {
             let pattern = regex_compile(source, posix, false).expect("compiles");
-            let regs = re_search(&pattern, b"axababc", 0, 7, &DefaultSyntaxLookup, 0).expect("matches").1;
+            let regs = re_search(&pattern, b"axababc", 0, 7, &Standard, 0).expect("matches").1;
             assert_eq!([regs.start[0], regs.end[0], regs.start[1], regs.end[1]], [2, 7, 2, 6], "{source} posix={posix}");
         }
     }

@@ -3121,6 +3121,11 @@ If optional arg GLOBAL is non-nil, completion is based on the keys in
     (completing-read "String key: " bibtex-strings
                      nil nil key 'bibtex-key-history)))
 
+(defun bibtex--first-p (key seen)
+  "Return non-nil the first time KEY is asked of the hash table SEEN."
+  (unless (gethash key seen)
+    (puthash key t seen)))
+
 (defun bibtex-parse-keys (&optional abortable verbose)
   "Set `bibtex-reference-keys' to the keys used in the whole buffer.
 Find both entry keys and crossref entries.  If ABORTABLE is non-nil abort
@@ -3129,7 +3134,9 @@ Return alist of keys if parsing was completed, `aborted' otherwise.
 If `bibtex-parse-keys-fast' is non-nil, use fast but simplified algorithm
 for parsing BibTeX keys.  If parsing fails, try to set this variable to nil."
   (if (eq major-mode 'bibtex-mode)
-      (let (ref-keys crossref-keys)
+      (let ((ref-seen (make-hash-table :test 'equal))
+            (crossref-seen (make-hash-table :test 'equal))
+            ref-keys crossref-keys)
         (save-excursion
           (save-match-data
             (if verbose
@@ -3150,7 +3157,7 @@ for parsing BibTeX keys.  If parsing fails, try to set this variable to nil."
                              ;; This is a crossref.
                              (let ((key (buffer-substring-no-properties
                                          (1+ (match-beginning 3)) (1- (match-end 3)))))
-                               (unless (assoc key crossref-keys)
+                               (when (bibtex--first-p key crossref-seen)
                                  (push (list key) crossref-keys))))
                             ;; We probably have a non-bibtex file.
                             ((not (match-beginning bibtex-type-in-head))
@@ -3160,7 +3167,7 @@ for parsing BibTeX keys.  If parsing fails, try to set this variable to nil."
                                            bibtex-entry-alist t)
                              ;; This is an entry.
                              (let ((key (bibtex-key-in-head)))
-                               (unless (assoc key ref-keys)
+                               (when (bibtex--first-p key ref-seen)
                                  (push (cons key t) ref-keys)))))))
 
                 (let (;; ignore @String entries because they are handled
@@ -3174,15 +3181,15 @@ for parsing BibTeX keys.  If parsing fails, try to set this variable to nil."
                          ;; user has aborted by typing a key: return `aborted'
                          (throw 'userkey 'aborted))
                      (if verbose (bibtex-progress-message))
-                     (unless (assoc key ref-keys)
+                     (when (bibtex--first-p key ref-seen)
                        (push (cons key t) ref-keys))
                      (if (and (setq bounds (bibtex-search-forward-field "crossref" end))
                               (setq key (bibtex-text-in-field-bounds bounds t))
-                              (not (assoc key crossref-keys)))
+                              (bibtex--first-p key crossref-seen))
                          (push (list key) crossref-keys))))))
 
               (dolist (key crossref-keys)
-                (unless (assoc (car key) ref-keys) (push key ref-keys)))
+                (when (bibtex--first-p (car key) ref-seen) (push key ref-keys)))
               (if verbose
                   (bibtex-progress-message 'done))
               ;; successful operation --> return `bibtex-reference-keys'

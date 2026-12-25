@@ -16,6 +16,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'vc-git-environment)
 
 (cl-defstruct (romacs-agent-changes (:constructor romacs-agent-changes--make) (:copier nil))
   "A worktree's changes at TIME.  COMMON is its repository's Git directory.
@@ -31,8 +32,8 @@ when Git failed."
   "The most seconds Git may take for one worktree.")
 
 (defconst romacs-agent-changes--script
-  "exec 2>/dev/null
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  (concat "exec 2>/dev/null
+" vc-git-environment-unset "
 export GIT_OPTIONAL_LOCKS=0
 cd \"$1\" && own=$(git rev-parse --path-format=absolute --git-dir) &&
 common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
@@ -44,7 +45,7 @@ base=$(git merge-base HEAD $trunk) || base=$(git rev-parse HEAD)
 merged=$(git merge-base \"$(git rev-parse -q --verify MERGE_HEAD)\" $trunk) &&
   git merge-base --is-ancestor \"$base\" \"$merged\" && base=$merged
 printf '%s\\n' \"$common\" \"$(git symbolic-ref -q --short HEAD)\"
-git diff --raw -z --abbrev=40 -M -l1000 --no-ext-diff --ignore-submodules=dirty \"$base\" --"
+git diff --raw -z --abbrev=40 -M -l1000 --no-ext-diff --ignore-submodules=dirty \"$base\" --")
   "Say worktree $1's repository and branch, a line each, then its changes.
 The main checkout's own branch is no trunk to itself.  What an unfinished
 merge brings of the trunk is not the worktree's either.")

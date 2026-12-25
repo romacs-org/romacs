@@ -97,7 +97,7 @@ impl Vm {
         self.reconcile_terminal_geometry()?;
         // Painted inside the internal border (frame.h:1796).
         let border = self.host_border(self.frame_of_id(frame)?);
-        let outcome = self.snapshot_leaves(ids, self.owner_turns.publish_busy).map(|mut leaves| {
+        let outcome = self.snapshot_leaves(ids).map(|mut leaves| {
             for placed in &mut leaves { placed.x += border; placed.y += border; }
             leaves
         });
@@ -128,7 +128,7 @@ impl Vm {
     pub(crate) fn set_window_fringes(&mut self, v: Value, widths: [Value; 2], outside: bool, persistent: Option<bool>) -> Result<bool> {
         if !self.fringes_shown() { return Ok(false); }
         let new = widths.map(|width| width.integer_value().and_then(|n| u32::try_from(n).ok()));
-        let sides = self.window_sides(v)?;
+        let sides = self.own_sides(v)?;
         let fringes = self.fringe_widths_of(v, new)?;
         let column = self.window_state.column;
         let w = self.window_mut(v)?;
@@ -148,12 +148,44 @@ impl Vm {
 
     /// What stands beside V's text: every question of where the text starts
     /// or how wide it is asks this.
-    pub(crate) fn window_sides(&self, v: Value) -> Result<Sides> {
+    pub(crate) fn window_sides(&mut self, v: Value) -> Result<Sides> {
+        let width = self.window(v)?.width;
+        self.window_sides_at(v, width)
+    }
+
+    /// `window_sides` were V WIDTH wide.
+    pub(crate) fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
+        let measure = self.window_measure(v)?;
+        Ok(self.own_sides(v)?.centred(width, measure))
+    }
+
+    /// The pixels V's buffer keeps its lines within (`romacs-measure`, in
+    /// canonical columns), where it asks for that.
+    fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
+        let w = self.window(v)?;
+        if !w.live() { return Ok(None); }
+        let buffer = w.buffer;
+        self.measure_showing(v, buffer)
+    }
+
+    /// `window_measure` were V showing BUFFER. A batch session has nobody
+    /// reading: its windows give their text all they have.
+    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value) -> Result<Option<u32>> {
+        if self.window(v)?.mini || !self.ui.window_system_open() { return Ok(None); }
+        let slot = self.known_slot(Known::RomacsMeasure);
+        let columns = self.value_in_buffer_or_nil(slot, buffer)?;
+        let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+        Ok(columns.map(|n| n.saturating_mul(self.window_state.column)))
+    }
+
+    /// V's sides as it was given them: its own margins and fringes, and its divider.
+    pub(crate) fn own_sides(&self, v: Value) -> Result<Sides> {
         let fringes = self.window_fringe_widths(v)?;
         let [divider, _] = self.window_dividers(v)?;
         let w = self.window(v)?;
         Ok(Sides {
             margins: Sides::margin_pixels([w.left_margin, w.right_margin], self.window_state.column),
+            room: [0; 2],
             fringes,
             fringes_outside_margins: w.fringes.outside_margins,
             divider,
@@ -189,17 +221,13 @@ impl Vm {
 
     /// The live windows IDS name, frozen and placed in their frame. Lisp
     /// run by one window's redisplay may delete a later one, or its own.
-    pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>, busy_badge: bool) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
+    pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
         let mut snapshots = vec![];
         for id in ids {
             let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else { continue };
-            let buffer_id = if busy_badge {
-                let window = self.window(v)?;
-                let (buffer, mini) = (window.buffer, window.mini);
-                if mini { None } else { self.assign_busy_buffer_id(buffer) }
-            } else {
-                None
-            };
+            let window = self.window(v)?;
+            let (buffer, mini) = (window.buffer, window.mini);
+            let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
             match self.snapshot_window(v, width, height) {
                 Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id }),
                 Err(_) if self.live_window(id).is_none() => {}
@@ -298,7 +326,7 @@ impl Vm {
             return Ok(None);
         }
         let Some((_, rect)) = geometry.into_iter().find(|(v, _)| *v == window) else { return Ok(None) };
-        let sides = self.window_sides(window)?;
+        let sides = self.window_sides_at(window, rect.width)?;
         let [_, below] = self.window_dividers(window)?;
         let height = rect.height.saturating_sub(self.window_tab_line_height(window)?);
         Ok(Some(window_geometry::stable_body_cells(rect.width, height, sides, below, !self.headers_own_mode_line(window), cell)))

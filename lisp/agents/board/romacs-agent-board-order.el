@@ -15,6 +15,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-status)
+(require 'romacs-agent-summary)
 (require 'romacs-list)
 
 (defcustom romacs-agent-board-still-seconds 4
@@ -93,10 +94,17 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--needs-you-p (row)
+  "Whether ROW waits for the user: it asks, failed, or ended unread.
+What a delegated thread ended with is its parent's to read."
+  (pcase (romacs-agent-board--row-priority row)
+    ((or 'approval 'question 'failed 'unstarted) t)
+    ('completed (let ((summary (plist-get row :summary)))
+                  (not (and summary (romacs-agent-summary-parent summary)))))))
+
 (defun romacs-agent-board--own-section (row)
   "The section ROW belongs in: what needs the user first, else its project's."
-  (if (memq (romacs-agent-board--row-priority row) '(approval question failed unstarted)) 'needs
-    (plist-get row :cwd)))
+  (if (romacs-agent-board--needs-you-p row) 'needs (plist-get row :cwd)))
 
 (defun romacs-agent-board--sections-of (rows held)
   "The sections of ROWS, those HELD in their order, a new one after the one

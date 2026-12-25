@@ -291,7 +291,6 @@ Used by `pages-directory-for-addresses' function."
 ;; FIXME: Merely loading a package shouldn't have this kind of side-effects!
 (global-unset-key "\C-x\C-p")
 (define-key ctl-x-map "\C-p" #'pages-ctl-x-ctl-p-prefix)
-(define-obsolete-function-alias 'ctl-x-ctl-p-prefix #'pages-ctl-x-ctl-p-prefix "27.1")
 (defalias 'pages-ctl-x-ctl-p-prefix pages--ctl-x-ctl-p-map)
 
 
@@ -406,7 +405,6 @@ Point is left in the body of page."
 
 ;;; Sorting pages
 
-(define-obsolete-function-alias 'sort-pages-in-region #'pages-sort-region "27.1")
 (defun pages-sort-region (reverse beg end)
   "Sort pages in region alphabetically.  Prefix arg means reverse order.
 
@@ -441,7 +439,6 @@ REVERSE (non-nil means reverse order), BEG and END (region to sort)."
                      (goto-char (match-beginning 0))
                    (goto-char (point-max)))))))
 
-(define-obsolete-function-alias 'sort-pages-buffer #'pages-sort-buffer "27.1")
 (defun pages-sort-buffer (&optional reverse)
   "Sort pages alphabetically in buffer.  Prefix arg means reverse order.
 \(Non-nil arg if not interactive.)"
@@ -741,8 +738,6 @@ to the same line in the pages buffer."
                  (marker-position pos)))
     (if narrowing-p (narrow-to-page))))
 
-(define-obsolete-function-alias 'pages-directory-goto-with-mouse
-  #'pages-directory-goto "26.1")
 
 ;;; The `pages-directory-for-addresses' function and ancillary code
 

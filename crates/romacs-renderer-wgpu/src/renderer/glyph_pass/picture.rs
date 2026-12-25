@@ -4,9 +4,12 @@
 //! text uploaded. The root pass keeps one beside its rows (`RowCache`);
 //! each child frame has one of its own.
 //!
-//! What is animated is not in it: cursors, a selection band and motion
-//! overlays are read from the frame at every draw, and of an image or a
-//! surface it holds only which one draws where (`Media`).
+//! What is animated is not in it: cursors and motion overlays are read
+//! from the frame at every draw, what a selection leaves is handed over
+//! beside it (`afterglow`), and of an image or a surface it holds only
+//! which one draws where (`Media`).
+
+use std::sync::Arc;
 
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
@@ -58,13 +61,13 @@ impl Place {
 
 /// What makes a frame draw as the last one did: one nonzero layout
 /// identity (the layout's promise of the same glyphs and tables), drawn
-/// under the same, at the same place, the same setting, the same character
+/// under the same, at the same place, the same setting, the same characters
 /// drawn inverse; and the pages it sampled.
 struct Shown {
     under: Under,
     place: Place,
     setting: FrameGlyphBuffer,
-    inverse: Option<InverseVideoCell>,
+    inverse: Vec<InverseVideoCell>,
     pages: Vec<AnyAtlasEntry>,
 }
 
@@ -89,7 +92,7 @@ impl GlyphPicture {
                 && shown.under == under
                 && shown.place == Place::of(params)
                 && shown.setting.sets_glyphs_like(frame)
-                && shown.inverse == params.cursor_inverse_video
+                && shown.inverse == params.inverse
                 && shown.pages.iter().all(|&entry| atlas.pin_live(entry))
         })
     }
@@ -112,7 +115,7 @@ impl GlyphPicture {
             under,
             place: Place::of(params),
             setting: setting_of(frame),
-            inverse: params.cursor_inverse_video,
+            inverse: params.inverse.clone(),
             pages: distinct_pages(layers.entries()),
         });
         self.layers = layers;
@@ -153,7 +156,7 @@ fn setting_of(frame: &FrameGlyphBuffer) -> FrameGlyphBuffer {
         background_alpha: frame.background_alpha,
         panes: frame.panes.clone(),
         rounded_fills: frame.rounded_fills.clone(),
-        blocks: frame.blocks.clone(),
+        blocks: Arc::clone(&frame.blocks),
         fringe_bitmaps: frame.fringe_bitmaps.clone(),
         font_catalog_generation: frame.font_catalog_generation,
         layout_identity: frame.layout_identity,
@@ -173,7 +176,7 @@ impl WgpuRenderer {
             picture.replay(epoch);
         } else {
             let refusals = atlas.refusals();
-            let layers = self.collect_glyph_layers(params, atlas);
+            let layers = self.whole_layers(params, atlas);
             picture.show(under, params, (layers, atlas.refusals() == refusals), (&self.device, &self.queue), epoch);
         }
         picture.drawn()

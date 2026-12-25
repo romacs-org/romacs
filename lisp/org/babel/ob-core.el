@@ -36,10 +36,7 @@
 (require 'org-compat)
 (require 'org-cycle)
 
-(defconst org-babel-exeext
-  (if (memq system-type '(windows-nt cygwin))
-      ".exe"
-    nil))
+(defconst org-babel-exeext nil)
 
 (defvar org-babel-library-of-babel)
 (defvar org-src-content-indentation)

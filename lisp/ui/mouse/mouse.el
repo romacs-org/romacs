@@ -848,9 +848,14 @@ This command must be bound to a mouse click."
   (mouse-minibuffer-check click)
   (let ((start (event-start click)))
     (select-window (posn-window start))
-    (let ((new-width (1+ (car (posn-col-row (event-end click)))))
-	  (first-col window-min-width)
-	  (last-col (- (window-width) window-min-width)))
+    (let* ((room (/ (window-measure-room) (frame-char-width)))
+	   (end (event-end click))
+	   ;; A column of a centred text starts after half of its room; one of
+	   ;; the mode line or a divider is the window's.
+	   (new-width (+ 1 (if (posn-area end) 0 (/ room 2))
+                         (car (posn-col-row end))))
+	   (first-col window-min-width)
+	   (last-col (- (+ (window-width) room) window-min-width)))
       (if (< last-col first-col)
 	  (user-error "Window too narrow to split")
         ;; Bind `window-combination-resize' to nil so we are sure to get
@@ -1795,6 +1800,17 @@ Example: mouse clicks in the fringe come with a position in
 don't look up that position's properties!  Likewise for
 the other event areas.")
 
+(defun mouse-beside-text-p (pos)
+  "Return non-nil if POS is in the room `romacs-measure' leaves beside text.
+POS is a click position, as `event-start' returns it.  It names the row
+it is beside, so a click there places point or selects, but it is on none
+of the row's characters: their links, buttons and keymaps leave it alone."
+  (let ((window (and (consp pos) (posn-window pos)))
+        (x (and (consp pos) (car (posn-x-y pos)))))
+    (and x (window-live-p window) (not (posn-area pos))
+         (> (window-measure-room window) 0)
+         (not (<= 0 x (1- (window-body-width window t)))))))
+
 (defun mouse-posn-property (pos property)
   "Look for a property at click position.
 POS may be either a buffer position or a click position like
@@ -1805,7 +1821,8 @@ the corresponding buffer position is searched for PROPERTY.
 If PROPERTY is encountered in one of those places,
 its value is returned.  Mouse events in areas listed in
 `mouse-event-areas-with-no-buffer-positions' always return nil
-because such events do not contain buffer positions."
+because such events do not contain buffer positions, and so do
+those beside a text (`mouse-beside-text-p')."
   (if (consp pos)
       (let ((w (posn-window pos)) (pt (posn-point pos))
 	    (str (posn-string pos)))
@@ -1817,6 +1834,7 @@ because such events do not contain buffer positions."
                  (< (cdr str) (length (car str)))
 		 (get-text-property (cdr str) property (car str)))
             (and pt
+                 (not (mouse-beside-text-p pos))
                  (not (memq (posn-area pos)
                             ;; Don't return position of these mouse
                             ;; events because they don't describe the
@@ -1863,7 +1881,8 @@ click is the local or global binding of that event.
 at the same position."
   (let* ((area (and (consp pos) (posn-area pos)))
          (action
-	  (and (or (not (consp pos))
+	  (and (not (mouse-beside-text-p pos))
+               (or (not (consp pos))
 		   mouse-1-click-in-non-selected-windows
 		   (eq (selected-window) (posn-window pos)))
 	       (or (mouse-posn-property pos 'follow-link)
@@ -2269,42 +2288,8 @@ This does not delete the region; it acts like \\[kill-ring-save]."
 ;; The position of the last invocation of `mouse-save-then-kill'.
 (defvar mouse-save-then-kill-posn nil)
 
-(defun mouse-save-then-kill-delete-region (beg end)
-  ;; We must make our own undo boundaries
-  ;; because they happen automatically only for the current buffer.
-  (undo-boundary)
-  (if (or (= beg end) (eq buffer-undo-list t))
-      ;; If we have no undo list in this buffer,
-      ;; just delete.
-      (delete-region beg end)
-    ;; Delete, but make the undo-list entry share with the kill ring.
-    ;; First, delete just one char, so in case buffer is being modified
-    ;; for the first time, the undo list records that fact.
-    (let ((inhibit-modification-hooks t))
-      (delete-region beg
-		     (+ beg (if (> end beg) 1 -1))))
-    (let ((buffer-undo-list buffer-undo-list))
-      ;; Undo that deletion--but don't change the undo list!
-      (let ((inhibit-modification-hooks t))
-	(primitive-undo 1 buffer-undo-list))
-      ;; Now delete the rest of the specified region,
-      ;; but don't record it.
-      (setq buffer-undo-list t)
-      (if (/= (length (car kill-ring)) (- (max end beg) (min end beg)))
-	  (error "Lossage in mouse-save-then-kill-delete-region"))
-      (delete-region beg end))
-    (let ((tail buffer-undo-list))
-      ;; Search back in buffer-undo-list for the string
-      ;; that came from deleting one character.
-      (while (and tail (not (stringp (car (car tail)))))
-	(setq tail (cdr tail)))
-      ;; Replace it with an entry for the entire deleted text.
-      (and tail
-	   (setcar tail (cons (car kill-ring) (min beg end))))))
-  (undo-boundary))
-
 (defun mouse-save-then-kill (click)
-  "Set the region according to CLICK; the second time, kill it.
+  "Set the region according to CLICK; the second time, copy it.
 CLICK should be a mouse click event.
 
 If the region is inactive, activate it temporarily.  Set mark at
@@ -2320,8 +2305,8 @@ new region to the kill ring (replacing the previous kill if the
 previous region was just saved to the kill ring).
 
 If this command is called a second consecutive time with the same
-CLICK position, kill the region (or delete it
-if `mouse-drag-copy-region' is non-nil)."
+CLICK position, save the region to the kill ring and leave it selected:
+no click deletes text."
   (interactive "e")
   (mouse-minibuffer-check click)
   (let* ((posn     (event-start click))
@@ -2338,17 +2323,14 @@ if `mouse-drag-copy-region' is non-nil)."
 	    0)))
     (cond
      ((not (numberp click-pt)) nil)
-     ;; If the user clicked without moving point, kill the region.
-     ;; This also resets `mouse-selection-click-count'.
+     ;; If the user clicked without moving point, copy the region, which
+     ;; `mouse-drag-copy-region' did in the previous click.
      ((and (eq last-command 'mouse-save-then-kill)
 	   (eq click-pt mouse-save-then-kill-posn)
 	   (eq window (selected-window)))
-      (if mouse-drag-copy-region
-          ;; Region already saved in the previous click;
-          ;; don't make a duplicate entry, just delete.
-          (funcall region-extract-function 'delete-only)
-        (kill-region (mark t) (point) 'region))
-      (setq mouse-selection-click-count 0)
+      (unless mouse-drag-copy-region
+        (copy-region-as-kill (mark t) (point) 'region)
+        (setq deactivate-mark nil))
       (setq mouse-save-then-kill-posn nil))
 
      ;; Otherwise, if there is a suitable region, adjust it by moving
@@ -2373,7 +2355,7 @@ if `mouse-drag-copy-region' is non-nil)."
         (when mouse-drag-copy-region
           ;; Region already copied to kill-ring once, so replace.
           (kill-new (funcall region-extract-function nil) t))
-	;; Arrange for a repeated mouse-3 to kill the region.
+	;; Arrange for a repeated mouse-3 to copy the region.
 	(setq mouse-save-then-kill-posn click-pt)))
 
      ;; Otherwise, set the mark where point is and move to CLICK-PT.
@@ -2564,7 +2546,7 @@ is to prevent accidents."
 
 (defun mouse-secondary-save-then-kill (click)
   "Set the secondary selection and save it to the kill ring.
-The second time, kill it.  CLICK should be a mouse click event.
+CLICK should be a mouse click event.
 
 If you have not called `mouse-start-secondary' in the clicked
 buffer, activate the secondary selection and set it between point
@@ -2573,10 +2555,7 @@ and the click position CLICK.
 Otherwise, adjust the bounds of the secondary selection.
 Normally, do this by moving its beginning or end, whichever is
 closer, to CLICK.  But if you have selected whole words or lines,
-adjust to the word or line boundary closest to CLICK instead.
-
-If this command is called a second consecutive time with the same
-CLICK position, kill the secondary selection."
+adjust to the word or line boundary closest to CLICK instead."
   (interactive "e")
   (mouse-minibuffer-check click)
   (let* ((posn     (event-start click))
@@ -2606,16 +2585,6 @@ CLICK position, kill the secondary selection."
       (move-overlay mouse-secondary-overlay (point) click-pt buf)
       (kill-ring-save (point) click-pt))
 
-     ;; If the user clicked without moving point, delete the secondary
-     ;; selection.  This also resets `mouse-secondary-click-count'.
-     ((and (eq last-command 'mouse-secondary-save-then-kill)
-	   (eq click-pt mouse-save-then-kill-posn)
-	   (eq window (selected-window)))
-      (mouse-save-then-kill-delete-region beg end)
-      (delete-overlay mouse-secondary-overlay)
-      (setq mouse-secondary-click-count 0)
-      (setq mouse-save-then-kill-posn nil))
-
      ;; Otherwise, if there is a suitable secondary selection overlay,
      ;; adjust it by moving one end (whichever is closer) to CLICK-PT.
      ((and beg (eq buf (overlay-buffer mouse-secondary-overlay)))
@@ -2634,8 +2603,7 @@ CLICK position, kill the secondary selection."
 	   t)
 	(let (deactivate-mark)
 	  (copy-region-as-kill (overlay-start mouse-secondary-overlay)
-			       (overlay-end mouse-secondary-overlay))))
-      (setq mouse-save-then-kill-posn click-pt))
+			       (overlay-end mouse-secondary-overlay)))))
 
      ;; Otherwise, set the secondary selection overlay.
      (t
@@ -2645,8 +2613,7 @@ CLICK position, kill the secondary selection."
 	  ;; end here.
 	  (let ((start (+ 0 mouse-secondary-start)))
 	    (kill-ring-save start click-pt)
-	    (move-overlay mouse-secondary-overlay start click-pt)))
-      (setq mouse-save-then-kill-posn click-pt))))
+	    (move-overlay mouse-secondary-overlay start click-pt))))))
 
   ;; Finally, set the window system's secondary selection.
   (let (str)
@@ -3817,8 +3784,6 @@ is copied instead of being cut."
 ;; (global-set-key [mode-line drag-mouse-1] 'mouse-select-window)
 (global-set-key [mode-line down-mouse-1] #'mouse-drag-mode-line)
 (global-set-key [mode-line mouse-1] #'mouse-select-window)
-(global-set-key [mode-line mouse-2] #'mouse-delete-other-windows)
-(global-set-key [mode-line mouse-3] #'mouse-delete-window)
 (global-set-key [mode-line C-mouse-2] #'mouse-split-window-horizontally)
 (global-set-key [vertical-scroll-bar C-mouse-2] #'mouse-split-window-vertically)
 (global-set-key [horizontal-scroll-bar C-mouse-2] #'mouse-split-window-horizontally)

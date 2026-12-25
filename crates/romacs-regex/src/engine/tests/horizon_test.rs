@@ -2,11 +2,13 @@
 //! fixed splits (1 B, 7 B, 32 KiB) and randomized split points over GNU's
 //! regex corpus and font-lock keywords must agree with whole-slice search
 //! however the search finds its starts and follows its paths.
+use crate::engine::facts::{Facts, Run, Tables};
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile, register_position};
 use crate::engine::run::Stop;
 use crate::engine::search::{Search, Window};
-use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{every_start, find, find_within, match_at, re_match, re_search, allowing};
+use crate::standard::Standard;
+use crate::syntax_class::SyntaxClass;
+use crate::test_utils::{allowing, every_start, find, find_in, find_within, match_in, re_match, re_search};
 
 const MARGIN: usize = 16;
 
@@ -31,16 +33,22 @@ fn chunk_of(bounds: &[usize], pos: usize) -> (usize, usize) {
     let i = match bounds.binary_search(&pos) { Ok(i) => i, Err(i) => i.saturating_sub(1) }.min(bounds.len() - 2);
     (bounds[i], bounds[i + 1])
 }
-fn rel_pt(point: usize, ws: usize, we: usize) -> usize {
-    if point >= ws && point <= we { point - ws } else { usize::MAX }
+
+/// Part of a text, and what holds in the whole of it.
+struct Whole<'a> { text: &'a [u8], facts: &'a Facts<'a>, point: usize }
+
+impl Whole<'_> {
+    fn window(&self, (start, end): (usize, usize), stop: usize, more: bool) -> Window<'_> {
+        Window { text: &self.text[start..end], stop, more, base: start, facts: Some(self.facts), mark: self.point, quit: &|| false }
+    }
 }
 
-fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize, limit: usize, point: usize) -> Option<(usize, MatchRegisters)> {
-    let (syn, mut cur) = (DefaultSyntaxLookup, origin);
+fn chunked_fwd(pat: &CompiledPattern, whole: &Whole<'_>, bounds: &[usize], origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
+    let (t, mut cur) = (whole.text, origin);
     while cur <= limit {
         if cur == limit {
             let (ws, we) = (floor_b(t, cur.saturating_sub(MARGIN)), ceil_b(t, limit + MARGIN));
-            return match find(pat, &t[ws..we], cur - ws, 0, &syn, rel_pt(point, ws, we), false) {
+            return match find_in(pat, whole.window((ws, we), cur - ws, false), cur - ws, cur - ws) {
                 Ok(Some((p, r))) => Some((ws + p, rebase(r, ws))),
                 _ => None,
             };
@@ -52,7 +60,7 @@ fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
         } else {
             (floor_b(t, cur.saturating_sub(MARGIN)), if horizon { reach } else { ceil_b(t, limit + MARGIN) })
         };
-        match find(pat, &t[ws..we], cur - ws, (reach - cur).cast_signed(), &syn, rel_pt(point, ws, we), horizon) {
+        match find_in(pat, whole.window((ws, we), reach - ws, horizon), cur - ws, reach - ws) {
             Ok(Some((p, r))) => return Some((ws + p, rebase(r, ws))),
             Ok(None) => if horizon { cur = reach; } else { return None; }
             Err(Stop::More(rel)) => {
@@ -62,7 +70,7 @@ fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
                     let target = (cand + span).min(limit);
                     let h = target < limit;
                     let we2 = ceil_b(t, if h { target } else { limit + MARGIN });
-                    match find(pat, &t[ws2..we2], cand - ws2, (target - cand).cast_signed(), &syn, rel_pt(point, ws2, we2), h) {
+                    match find_in(pat, whole.window((ws2, we2), target - ws2, h), cand - ws2, target - ws2) {
                         Ok(Some((p, r))) => return Some((ws2 + p, rebase(r, ws2))),
                         Ok(None) => if h { cur = target; break; } else { return None; }
                         Err(Stop::More(r2)) if ws2 + r2 > cand => { cur = ws2 + r2; break; }
@@ -77,8 +85,8 @@ fn chunked_fwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
     None
 }
 
-fn chunked_bwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize, limit: usize, point: usize) -> Option<(usize, MatchRegisters)> {
-    let (syn, mut cur) = (DefaultSyntaxLookup, origin);
+fn chunked_bwd(pat: &CompiledPattern, whole: &Whole<'_>, bounds: &[usize], origin: usize, limit: usize) -> Option<(usize, MatchRegisters)> {
+    let (t, mut cur) = (whole.text, origin);
     loop {
         let (cs, ce) = if cur == 0 { (bounds[0], bounds[1]) } else { chunk_of(bounds, cur - 1) };
         let (at_orig, lo) = (ce >= origin, cs.max(limit));
@@ -90,13 +98,13 @@ fn chunked_bwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
         } else {
             (floor_b(t, lo.saturating_sub(MARGIN)), if at_orig { ceil_b(t, origin + MARGIN) } else { ce }, !at_orig)
         };
-        match find(pat, &t[ws..we], cur - ws, -(cur - lo).cast_signed(), &syn, rel_pt(point, ws, we), h) {
+        match find_in(pat, whole.window((ws, we), if h { we - ws } else { cur - ws }, h), cur - ws, lo - ws) {
             Ok(Some((p, r))) => return Some((ws + p, rebase(r, ws))),
             Ok(None) => { if lo <= limit { return None; } cur = floor_b(t, lo - 1).max(limit); }
             Err(Stop::More(rel)) => {
                 let cand = ws + rel;
                 let (ws2, we2) = (floor_b(t, cand.saturating_sub(MARGIN)), ceil_b(t, origin + MARGIN));
-                if let Ok(Some((_, r))) = match_at(pat, &t[ws2..we2], cand - ws2, origin - ws2, &syn, rel_pt(point, ws2, we2), false) {
+                if let Ok(Some((_, r))) = match_in(pat, whole.window((ws2, we2), origin - ws2, false), cand - ws2) {
                     return Some((cand, rebase(r, ws2)));
                 }
                 if cand <= limit { return None; }
@@ -107,12 +115,12 @@ fn chunked_bwd(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize,
     }
 }
 
-fn chunked_look(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize, point: usize) -> Option<(usize, MatchRegisters)> {
-    let syn = DefaultSyntaxLookup;
+fn chunked_look(pat: &CompiledPattern, whole: &Whole<'_>, bounds: &[usize], origin: usize) -> Option<(usize, MatchRegisters)> {
+    let t = whole.text;
     let (cs, ce) = if origin < t.len() { chunk_of(bounds, origin) } else { (t.len(), t.len()) };
     if origin < t.len() && (origin == 0 || origin > cs) {
         let h = ce < t.len();
-        match match_at(pat, &t[cs..ce], origin - cs, ce - cs, &syn, rel_pt(point, cs, ce), h) {
+        match match_in(pat, whole.window((cs, ce), ce - cs, h), origin - cs) {
             Ok(Some((e, r))) => return Some((cs + e, rebase(r, cs))),
             Ok(None) => return None,
             Err(Stop::More(_)) => {}
@@ -123,7 +131,7 @@ fn chunked_look(pat: &CompiledPattern, t: &[u8], bounds: &[usize], origin: usize
     loop {
         let target = (origin + span).min(t.len());
         let (h, we) = (target < t.len(), ceil_b(t, target));
-        match match_at(pat, &t[ws..we], origin - ws, we - ws, &syn, rel_pt(point, ws, we), h) {
+        match match_in(pat, whole.window((ws, we), we - ws, h), origin - ws) {
             Ok(Some((e, r))) => return Some((ws + e, rebase(r, ws))),
             Ok(None) => return None,
             Err(Stop::More(_)) => { assert!(h); span = span.saturating_mul(2); }
@@ -149,18 +157,43 @@ fn lcg(seed: &mut u64) -> usize {
     (*seed >> 33) as usize
 }
 
-fn assert_all_ways((src, posix, fold): (&str, bool, bool), t: &[u8], bounds: &[usize], origin: usize, lim_f: usize, lim_b: usize, point: usize) {
+/// Every thirteenth byte and the one after it have a table of their own.
+struct Striped;
+
+impl Tables for Striped {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        if table == 0 { Standard.class(0, code) } else { SyntaxClass::Symbol }
+    }
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
+    }
+    fn varies(&self) -> bool {
+        true
+    }
+    fn run(&self, at: usize) -> Run {
+        let start = at / 13 * 13;
+        if at < start + 2 { Run { table: 1, start, end: start + 2 } } else { Run { table: 0, start: start + 2, end: start + 13 } }
+    }
+}
+
+fn assert_all_ways(pattern: (&str, bool, bool), t: &[u8], bounds: &[usize], origin: usize, limits: (usize, usize), point: usize) {
+    for tables in [&Standard as &dyn Tables, &Striped] { assert_under(tables, pattern, t, bounds, origin, limits, point); }
+}
+
+fn assert_under(tables: &dyn Tables, (src, posix, fold): (&str, bool, bool), t: &[u8], bounds: &[usize], origin: usize, (lim_f, lim_b): (usize, usize), point: usize) {
     let Ok(pat) = regex_compile(src, posix, fold) else { return; };
-    let syn = DefaultSyntaxLookup;
     let (ref_f, ref_b, ref_l) = every_start(|| (
-        re_search(&pat, t, origin, (lim_f - origin).cast_signed(), &syn, point),
-        re_search(&pat, t, origin, -(origin - lim_b).cast_signed(), &syn, point),
-        re_match(&pat, t, origin, t.len(), &syn, point),
+        re_search(&pat, t, origin, (lim_f - origin).cast_signed(), tables, point),
+        re_search(&pat, t, origin, -(origin - lim_b).cast_signed(), tables, point),
+        re_match(&pat, t, origin, t.len(), tables, point),
     ));
+    let what = || format!("{src:?} p={posix} f={fold} o={origin} l={lim_f},{lim_b} striped={}", tables.varies());
     let run = |way: &str| {
-        assert_eq!(chunked_fwd(&pat, t, bounds, origin, lim_f, point), ref_f, "FWD {way} {src:?} p={posix} f={fold} o={origin} l={lim_f}");
-        assert_eq!(chunked_bwd(&pat, t, bounds, origin, lim_b, point), ref_b, "BWD {way} {src:?} p={posix} f={fold} o={origin} l={lim_b}");
-        assert_eq!(chunked_look(&pat, t, bounds, origin, point), ref_l, "LOOK {way} {src:?} p={posix} f={fold} o={origin}");
+        // One for all windows, as a search over a buffer has.
+        let whole = Whole { text: t, facts: &Facts::new(tables), point };
+        assert_eq!(chunked_fwd(&pat, &whole, bounds, origin, lim_f), ref_f, "FWD {way} {}", what());
+        assert_eq!(chunked_bwd(&pat, &whole, bounds, origin, lim_b), ref_b, "BWD {way} {}", what());
+        assert_eq!(chunked_look(&pat, &whole, bounds, origin), ref_l, "LOOK {way} {}", what());
     };
     run("as used");
     every_start(|| run("every start"));
@@ -183,8 +216,8 @@ fn fixed_splits_1b_7b_32k_agree() {
                 for fold in [false, true] {
                     for &o in &[0, 4, 15, b.len() / 2, b.len()] {
                         let o = floor_b(b, o);
-                        assert_all_ways((pat, posix, fold), b, &bounds, o, b.len(), 0, o);
-                        assert_all_ways((pat, posix, fold), b, &bounds, o, ceil_b(b, o + 31), floor_b(b, o.saturating_sub(31)), 4);
+                        assert_all_ways((pat, posix, fold), b, &bounds, o, (b.len(), 0), o);
+                        assert_all_ways((pat, posix, fold), b, &bounds, o, (ceil_b(b, o + 31), floor_b(b, o.saturating_sub(31))), 4);
                     }
                 }
             }
@@ -194,9 +227,9 @@ fn fixed_splits_1b_7b_32k_agree() {
     let (bb, b32) = (big.as_bytes(), split_bounds(big.as_bytes(), || 32 * 1024));
     assert!(b32.len() >= 3);
     for &pat in &["foobar", "a+b\\|a", "foo\\b", "foo\\B", "foo\\'", "^foo", "a+b", "\\(a+\\)\\1"] {
-        assert_all_ways((pat, false, false), bb, &b32, 0, bb.len(), 0, 32_765);
-        assert_all_ways((pat, false, false), bb, &b32, bb.len(), bb.len(), 0, 32_765);
-        assert_all_ways((pat, true, false), bb, &b32, 32_760, bb.len(), 0, 32_765);
+        assert_all_ways((pat, false, false), bb, &b32, 0, (bb.len(), 0), 32_765);
+        assert_all_ways((pat, false, false), bb, &b32, bb.len(), (bb.len(), 0), 32_765);
+        assert_all_ways((pat, true, false), bb, &b32, 32_760, (bb.len(), 0), 32_765);
     }
     // REGEX-01: earlier longer alternative straddling the seam vs later shorter prefix hit
     // inside the chunk, ending exactly at the horizon, or surviving a longer near-miss.
@@ -205,8 +238,8 @@ fn fixed_splits_1b_7b_32k_agree() {
         let s = format!("{}{mid}{}", "z".repeat(pad), "z".repeat(32_768));
         let (sb, s32) = (s.as_bytes(), split_bounds(s.as_bytes(), || 32 * 1024));
         for fold in [false, true] {
-            assert_all_ways((pat, false, fold), sb, &s32, 0, sb.len(), 0, 0);
-            assert_all_ways((pat, true, fold), sb, &s32, 0, sb.len(), 0, 0);
+            assert_all_ways((pat, false, fold), sb, &s32, 0, (sb.len(), 0), 0);
+            assert_all_ways((pat, true, fold), sb, &s32, 0, (sb.len(), 0), 0);
         }
     }
 }
@@ -236,13 +269,13 @@ fn first_lisp_string(line: &str) -> Option<String> {
 fn load_corpus_patterns() -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(|p| p.parent()).unwrap();
     let mut pats = Vec::new();
-    if let Ok(src) = std::fs::read_to_string(root.join("test/gnu/test/src/regex-resources/TESTS")) {
+    if let Ok(src) = std::fs::read_to_string(root.join("crates/romacs-regex/tests/fixtures/TESTS")) {
         for line in src.lines() {
             let p: Vec<&str> = line.splitn(3, ':').collect();
             if p.len() == 3 && !p[1].is_empty() && !p[1].contains("(.*)*") { pats.push(p[1].into()); }
         }
     }
-    if let Ok(src) = std::fs::read_to_string(root.join("test/gnu/test/src/regex-emacs-tests.el")) {
+    if let Ok(src) = std::fs::read_to_string(root.join("crates/romacs-regex/tests/fixtures/regex-emacs-tests.el")) {
         for line in src.lines().filter(|l| l.contains("string-match") || l.contains("looking-at") || l.contains("re-search")) {
             if let Some(q) = first_lisp_string(line) && !q.is_empty() && q.len() <= 64 { pats.push(q); }
         }
@@ -273,8 +306,8 @@ fn randomized_split_points_over_gnu_corpus_and_font_lock_agree() {
         let bounds = split_bounds(t, || 1 + (lcg(&mut seed) % 19));
         let origin = floor_b(t, lcg(&mut seed) % (t.len() + 1));
         let point = floor_b(t, lcg(&mut seed) % (t.len() + 1));
-        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, t.len(), 0, point);
-        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, ceil_b(t, origin + 29), floor_b(t, origin.saturating_sub(29)), origin);
+        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, (t.len(), 0), point);
+        assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, (ceil_b(t, origin + 29), floor_b(t, origin.saturating_sub(29))), origin);
     }
 }
 
@@ -283,7 +316,7 @@ fn randomized_split_points_over_gnu_corpus_and_font_lock_agree() {
 #[test]
 fn what_failed_in_one_window_is_open_in_the_next() {
     let place = |found: Option<crate::Found>| found.map(|found| (found.start, found.end));
-    let window = |text| Window { text, stop: 4, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+    let window = |text| Window { text, stop: 4, more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     // One that goes on in lockstep, and one whose leading loop fails.
     for (source, how) in [(r"\(?:a\|a\)*[c;]", Some(0)), (r"[ab]*[c;]", Some(1))] {
         let pattern = regex_compile(source, false, false).expect("compiles");
@@ -304,7 +337,7 @@ fn what_failed_in_one_window_is_open_in_the_next() {
 fn an_anchored_run_leaves_where_a_later_start_failed() {
     for (source, text, at) in [(r"^[^b]+\_<a", "cc\nac", Some(0)), (r"^[^b]*\_<a", "cc\nxac", None), (r"\_<[^b]+-a", "x-a-c", Some(0))] {
         let pattern = regex_compile(source, false, false).expect("compiles");
-        let search = || find(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+        let search = || find(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0, false).expect("an answer");
         let found = search();
         assert_eq!(found, every_start(search), "{source}");
         assert_eq!(found.map(|(at, _)| at), at, "{source}");
@@ -317,7 +350,7 @@ fn an_anchored_run_leaves_where_a_later_start_failed() {
 fn a_later_turn_tells_nothing_of_the_starts_before_it() {
     let pattern = regex_compile(r"\(?:[ab]*\(?:xy\|y[ab]+\|bc\)\)+;", false, false).expect("compiles");
     let text = format!("xy{};", "b".repeat(600));
-    let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+    let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false).expect("an answer");
     assert_eq!(found.map(|(at, registers)| (at, registers.end[0])), Some((1, 603)));
 }
 
@@ -327,7 +360,7 @@ fn a_later_turn_tells_nothing_of_the_starts_before_it() {
 fn a_backward_filter_stops_at_the_limit() {
     for (source, text, start, stop) in [(r"abc", "xxabc", 2, 4), (r"b\{2,\}", "axk", 2, 2), (r"\sw+", " !!", 1, 1), (r"\(?:a\|b\)c", "xacx", 2, 2)] {
         let pattern = regex_compile(source, false, false).expect("compiles");
-        let search = || find_within(&pattern, text.as_bytes(), start, -start.cast_signed(), (stop, true), &DefaultSyntaxLookup, 0);
+        let search = || find_within(&pattern, text.as_bytes(), start, -start.cast_signed(), (stop, true), &Standard, 0);
         assert_eq!(search(), Err(Stop::More(start)), "{source}");
         assert_eq!(every_start(search), Err(Stop::More(start)), "{source}");
     }

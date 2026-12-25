@@ -381,7 +381,7 @@ Return the result of the last expression in BODY."
 	 (t (split-window (minibuffer-selected-window)))))
   (set-window-buffer window buffer)
   (select-window window)
-  (unless (memq (framep (selected-frame)) '(nil t pc))
+  (unless (memq (framep (selected-frame)) '(nil t))
     (x-focus-frame (selected-frame)))
   (set-window-hscroll window 0)) ;; should this be??
 
@@ -2348,7 +2348,7 @@ and run its entry function, and set up `edebug-before' and
                       edebug-next-execution-mode nil)
                 (edebug-default-enter function args body))
             (if (and (frame-live-p outside-frame)
-                     (not (memq (framep outside-frame) '(nil t pc))))
+                     (not (memq (framep outside-frame) '(nil t))))
                 (x-focus-frame outside-frame))))
 
       (let* ((edebug-data (get function 'edebug))
@@ -2706,7 +2706,7 @@ when edebug becomes active."
 	  (edebug-eval-display eval-result-list)
 	  ;; The evaluation list better not have deleted edebug-window-data.
 	  (select-window (car edebug-window-data))
-          (if (not (memq (framep (selected-frame)) '(nil t pc)))
+          (if (not (memq (framep (selected-frame)) '(nil t)))
               (x-focus-frame (selected-frame)))
 	  (set-buffer edebug-buffer)
 

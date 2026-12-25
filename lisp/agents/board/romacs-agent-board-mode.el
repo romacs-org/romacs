@@ -522,10 +522,10 @@ after it."
 
 (defun romacs-agent-board--footer-string (width row)
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
-it, and what the thread runs on."
+it, and how full the thread's context is."
   (let* ((specs (romacs-agent-board--footer-specs row))
          (right (pcase (plist-get row :kind)
-                  ('thread (romacs-truncate (propertize (romacs-agent-board-details row) 'face 'romacs-popup-also) (/ width 2)))
+                  ('thread (propertize (or (romacs-agent-board-context row) "") 'face 'romacs-popup-also))
                   ;; No row to walk on from: the way out.
                   ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
                   (_ "")))

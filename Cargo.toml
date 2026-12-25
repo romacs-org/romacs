@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/romacs-brand",
+    "crates/romacs-compile-fail",
     "crates/romacs-record",
     "crates/romacs-keeper",
     "crates/romacs-snapshot",
@@ -33,7 +34,6 @@ members = [
     "crates/romacs-scene",
     "crates/romacs-test-fonts",
     "crates/romacs-infra",
-    "crates/romacs-gnu-tests",
     "crates/romacs-documents",
     "crates/romacs-browser-proto",
     "crates/romacs-browser",
@@ -360,6 +360,8 @@ incremental = false
 romacs-attach = { opt-level = 0 }
 romacs-browser = { opt-level = 0 }
 romacs-mail = { opt-level = 0 }
+romacs-mcp = { opt-level = 0 }
+romacs-relay = { opt-level = 0 }
 
 # profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
 # stage` and the editor that runs ERT while editing. Its builds never decide a

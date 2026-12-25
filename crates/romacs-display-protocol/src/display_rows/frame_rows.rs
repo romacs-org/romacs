@@ -6,21 +6,24 @@
 //! A row is placed from a frozen one (`PlacedRow`), or a run of glyphs
 //! made one by one (`FrameRow::Loose`). A change to some glyphs copies
 //! only the rows they are in: a placed row changed becomes a run of its
-//! glyphs as they read, showing the films it showed.
+//! glyphs as they read, which stands where the row stood and shows the
+//! films it showed.
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::{PlacedRow, RowFilm, RowFlags};
+use super::{PlacedRow, RowFilm, RowFlags, RowPlace};
 use crate::frame_glyphs::FrameGlyph;
 
 /// One row of a frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrameRow {
     Placed(PlacedRow),
-    /// Glyphs made one by one, frame-absolute, the films they show (none but
-    /// where they were a placed row's) and the media among them.
-    Loose { glyphs: Arc<Vec<FrameGlyph>>, films: Vec<RowFilm>, flags: RowFlags },
+    /// Glyphs made one by one, frame-absolute, and the media among them. A
+    /// placed row's, changed, are one row still: they stand at its PLACE and
+    /// show the FILMS it showed, as a change repaints a row's glyphs or takes
+    /// some out, and moves none.
+    Loose { glyphs: Arc<Vec<FrameGlyph>>, films: Vec<RowFilm>, flags: RowFlags, place: Option<RowPlace> },
 }
 
 /// GLYPH's media, as a row's flags.
@@ -58,10 +61,10 @@ fn blanked(mut glyph: FrameGlyph) -> FrameGlyph {
     glyph
 }
 
-fn loose(glyphs: Vec<FrameGlyph>, films: Vec<RowFilm>) -> FrameRow {
+fn loose(glyphs: Vec<FrameGlyph>, films: Vec<RowFilm>, place: Option<RowPlace>) -> FrameRow {
     let mut flags = RowFlags::default();
     for glyph in &glyphs { add(&mut flags, flags_of(glyph)); }
-    FrameRow::Loose { glyphs: Arc::new(glyphs), films, flags }
+    FrameRow::Loose { glyphs: Arc::new(glyphs), films, flags, place }
 }
 
 impl FrameRow {
@@ -85,6 +88,14 @@ impl FrameRow {
         match self {
             Self::Placed(placed) => placed.row.flags,
             Self::Loose { flags, .. } => *flags,
+        }
+    }
+
+    /// Where it stands, when it is one row.
+    fn place(&self) -> Option<RowPlace> {
+        match self {
+            Self::Placed(placed) => Some(placed.place()),
+            Self::Loose { place, .. } => *place,
         }
     }
 
@@ -148,7 +159,7 @@ impl FrameRow {
                 changed |= *glyph != was;
                 if !same_char(&was, glyph) { others.push(at); }
             }
-            if changed { *self = loose(glyphs, without(self.films(), &others)); }
+            if changed { *self = loose(glyphs, without(self.films(), &others), self.place()); }
             return;
         };
         let mut kinds = false;
@@ -164,7 +175,8 @@ impl FrameRow {
         if !films.is_empty() { *films = without(films, &others); }
         if kinds {
             let glyphs = std::mem::take(Arc::make_mut(glyphs));
-            *self = loose(glyphs, std::mem::take(films));
+            let films = std::mem::take(films);
+            *self = loose(glyphs, films, self.place());
         }
     }
 
@@ -175,7 +187,7 @@ impl FrameRow {
             (if blank { blanked(glyph) } else { glyph }, blank)
         }).unzip();
         if !blank.contains(&true) { return; }
-        *self = loose(glyphs, RowFilm::moved(self.films(), |at| (!blank[at]).then_some(at)));
+        *self = loose(glyphs, RowFilm::moved(self.films(), |at| (!blank[at]).then_some(at)), self.place());
     }
 
     /// Keep its glyphs KEEP says, keeping every glyph before FROM unconditionally.
@@ -195,7 +207,7 @@ impl FrameRow {
         // Where each glyph from FROM on went, if it is kept.
         let mut next = from;
         let places: Vec<_> = kept.iter().map(|&kept| { let at = next; next += usize::from(kept); kept.then_some(at) }).collect();
-        *self = loose(glyphs, RowFilm::moved(self.films(), |at| if at < from { Some(at) } else { places[at - from] }));
+        *self = loose(glyphs, RowFilm::moved(self.films(), |at| if at < from { Some(at) } else { places[at - from] }), self.place());
         removed
     }
 
@@ -278,15 +290,15 @@ impl FrameRows {
         self.adding(len).push(FrameRow::Placed(placed));
     }
 
-    /// Add GLYPH to the run of glyphs last added, or a new one.
+    /// Add GLYPH to the run of glyphs last added one by one, or a new one.
     pub fn push(&mut self, glyph: FrameGlyph) {
         let added = flags_of(&glyph);
         let rows = self.adding(1);
-        if let Some(FrameRow::Loose { glyphs, flags, .. }) = rows.last_mut() {
+        if let Some(FrameRow::Loose { glyphs, flags, place: None, .. }) = rows.last_mut() {
             Arc::make_mut(glyphs).push(glyph);
             add(flags, added);
         } else {
-            rows.push(FrameRow::Loose { glyphs: Arc::new(vec![glyph]), films: vec![], flags: added });
+            rows.push(FrameRow::Loose { glyphs: Arc::new(vec![glyph]), films: vec![], flags: added, place: None });
         }
     }
 
@@ -535,7 +547,7 @@ impl PartialEq for FrameRows {
 impl From<Vec<FrameGlyph>> for FrameRows {
     fn from(glyphs: Vec<FrameGlyph>) -> Self {
         let counts = [glyphs.len(), 0];
-        let body = if glyphs.is_empty() { vec![] } else { vec![loose(glyphs, vec![])] };
+        let body = if glyphs.is_empty() { vec![] } else { vec![loose(glyphs, vec![], None)] };
         Self { body: Arc::new(body), counts, ..Self::default() }
     }
 }
@@ -580,7 +592,7 @@ mod frame_rows_tests {
                 window_id: DisplayWindowId::new(1), row_role: GlyphRowRole::ModeLine, clip_rect: None,
                 slot_id: DisplaySlotId { window_id: DisplayWindowId::new(1), row: 40, col: i },
                 x: f32::from(i) * 8.0, y: 640.0, width: 8.0, height: 16.0, bg: Color::BLACK,
-                face_id: FaceId::new(2), box_vertical_edges: BoxVerticalEdges::Both, tree: None, rule: None,
+                face_id: FaceId::new(2), box_vertical_edges: BoxVerticalEdges::Both, tree: None, rule: None, ink: false,
             });
         }
         assert_eq!(rows.len(), 415);

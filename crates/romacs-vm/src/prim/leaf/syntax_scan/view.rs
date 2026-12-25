@@ -70,7 +70,8 @@ pub(super) fn buffer_text(buffer: &data::Object) -> &crate::text::Text {
 
 /// A syntax property may be a cons Lisp can change without editing the text.
 /// Mark its table entry once per generation of the values in the text
-/// (`TextBody::syntax_value_gen`). A later store into any marked cell
+/// (`TextBody::syntax_value_gen`), reading only where they changed
+/// (`SyntaxIndex::unwatched`). A later store into any marked cell
 /// invalidates summaries that used syntax properties.
 pub(crate) fn watch_syntax_properties(
     text: &crate::text::TextBody,
@@ -82,20 +83,39 @@ pub(crate) fn watch_syntax_properties(
     let key = crate::store_val::store_key(crate::properties::Key::SYNTAX_TABLE);
     let (props, bit) = (text.store().props(), romacs_store::props::key_bit(key));
     let mut steps = crate::quit::Steps::default();
-    let mut at = 0;
+    let mut named = false;
+    let std::ops::Range { start: mut at, end } = unwatched_bytes(text);
     // Only the runs carrying the key are read, however many others there are.
-    while let Some((run, set)) = props.find_first_in(at..props.len(), bit, |_| true) {
+    while let Some((run, set)) = props.find_first_in(at..end, bit, |_| true) {
         at = run.end;
         #[cfg(test)]
         WATCHED.with(|runs| runs.set(runs.get() + 1));
         if steps.tick() && stop.due() { return Err(crate::quit::Stopped); }
         let Some(prop) = set.get(key) else { continue };
-        if let Some(i) = pool.resolve(&prop.value).index_if(3).filter(|&i| i < conses.len()) {
+        let value = pool.resolve(&prop.value);
+        if let Some(i) = value.index_if(3).filter(|&i| i < conses.len()) {
             conses.watch.watch(i, crate::list_index::Kind::Syntax as usize);
         }
+        named |= value.object_index_if().is_some();
     }
-    text.syntax.borrow_mut().watched_prop_gen = text.syntax_value_gen;
+    let mut index = text.syntax.borrow_mut();
+    index.names_tables |= named;
+    index.watched_prop_gen = text.syntax_value_gen;
+    index.unwatched.clear();
     Ok(())
+}
+
+/// The bytes that may hold values not watched: all of them where the index
+/// has yet to hear of a change.
+fn unwatched_bytes(text: &crate::text::TextBody) -> std::ops::Range<usize> {
+    let whole = 0..text.store().props().len();
+    if text.has_syntax_changes() { return whole; }
+    let chars = text.syntax.borrow().unwatched.within(text.len_chars());
+    let byte = |at: usize| text.byte_of_char(CharOffset(at)).map(|byte| byte.0);
+    match (byte(chars.start), byte(chars.end)) {
+        (Ok(start), Ok(end)) => start..end,
+        _ => whole,
+    }
 }
 
 /// What `View::ascii` holds for a character not read yet: no syntax code,

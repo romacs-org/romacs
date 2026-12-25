@@ -136,7 +136,7 @@ impl CommandLoop<'_> {
         let live = self.session.options.live;
         let root = native::event_root(&event).filter(|id| *id != 0).unwrap_or_else(|| vm.selected_root_id());
         if live && root != vm.selected_root_id() && vm.root_size(root).is_none()
-            && !native::releases(&event) { return Ok(None); }
+            && native::released(&event).is_none() { return Ok(None); }
         if prompt::closes(&event) {
             if live && root != 0 && roots::close(vm, root)? {
                 self.view.presentation.changed();
@@ -159,8 +159,8 @@ impl CommandLoop<'_> {
         }
         // A click on the tab bar runs its binding there and then; a
         // window's press, a pane header's among them, ends in its release.
-        let held = host.borrow().pressed;
-        let click = if live && !(held && native::releases(&event)) { tab_bar_click(host.borrow().roots.shown(root, &self.previous), &event) } else { None };
+        let held = host.borrow().held;
+        let click = if live && !held.released_by(&event) { tab_bar_click(host.borrow().roots.shown(root, &self.previous), &event) } else { None };
         if let Some(click) = click {
             if let Err(error) = vm.select_root(root).and_then(|()| vm.eval_source(&click)) { echo::show(vm, &error)?; }
             self.view.presentation.changed();

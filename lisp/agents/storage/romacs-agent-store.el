@@ -241,14 +241,13 @@ Lisp caller's string can hold) goes to no harness and no store."
                        :held (and (eq sending t) 'sending)
                        :id id :position position :kept t)))
 
-(defun romacs-agent-store--queued-write-file (file items &optional temporary)
-  "Atomically write ITEMS sorted by position to FILE (`DIR/queued.json').
-TEMPORARY is as for `romacs-mcp-write-private'."
+(defun romacs-agent-store--queued-write-file (file items)
+  "Atomically write ITEMS sorted by position to FILE (`DIR/queued.json')."
   (let ((sorted (sort (copy-sequence items)
                       (lambda (a b) (< (or (romacs-agent-item-position a) 0)
                                        (or (romacs-agent-item-position b) 0))))))
     (make-directory (file-name-directory file) t)
-    (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-store--item-object sorted)) temporary)))
+    (romacs-agent--write-json file (vconcat (mapcar #'romacs-agent-store--item-object sorted)))))
 
 (defun romacs-agent-store--queued-read-file (id file)
   "Read and decode session ID's queued items from FILE.
@@ -304,13 +303,10 @@ none to migrate: nothing more is asked, of SQLite or the lock."
   "Write legacy ITEMS of session ID to FILE unless another turn has made it
 meanwhile; return what FILE then holds."
   (make-directory (file-name-directory file) t)
-  (let ((temporary (romacs-mcp-private-temporary file)))
-    (unwind-protect
-        (if (file-exists-p file)
-            (romacs-agent-store--queued-read-file id file)
-          (romacs-agent-store--queued-write-file file items temporary)
-          items)
-      (when (file-exists-p temporary) (delete-file temporary)))))
+  (if (file-exists-p file)
+      (romacs-agent-store--queued-read-file id file)
+    (romacs-agent-store--queued-write-file file items)
+    items))
 
 (defun romacs-agent-store-queued (id)
   "The messages kept waiting for the session ID names, in order; none when
@@ -329,13 +325,10 @@ No other turn runs between the read and the write, so each change
 starts from the last one: what FN decides is so as it is written.
 COMMITTED, when given, is called at once after, before any quit."
   (make-directory (file-name-directory file) t)
-  (let ((temporary (romacs-mcp-private-temporary file)))
-    (unwind-protect
-        (let ((inhibit-quit t))
-          (romacs-agent-store--queued-write-file
-           file (funcall fn (and (file-exists-p file) (romacs-agent-store--queued-read-file id file))) temporary)
-          (when committed (funcall committed)))
-      (when (file-exists-p temporary) (delete-file temporary)))))
+  (let ((inhibit-quit t))
+    (romacs-agent-store--queued-write-file
+     file (funcall fn (and (file-exists-p file) (romacs-agent-store--queued-read-file id file))))
+    (when committed (funcall committed))))
 
 (defun romacs-agent-store--queued-mutate (id fn &optional done skip-when-missing committed)
   "Acquire `STATE-ROOT/owner.lock', load session ID's queued items under it,
@@ -412,7 +405,7 @@ back if that cannot be saved, and a user error says so."
 
 (defun romacs-agent-store-queued-delivery (id items)
   "Update delivery marks for ITEMS still saved for session ID.
-Read their live state after preparing the file: another attachment
+Read their live state as the rows are written: another attachment
 may already have written the item or retired its row on an echo."
   (let ((changes (make-hash-table :test #'equal)))
     (dolist (item items)

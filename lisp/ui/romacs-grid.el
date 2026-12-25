@@ -31,6 +31,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-truncate)
 
 (defconst romacs-grid-gap 3
   "Columns between two columns of blocks.")
@@ -55,24 +56,8 @@ when a layout is in progress."
   "COLUMN's width: its widest block's."
   (apply #'max 0 (mapcar #'romacs-grid--block-width column)))
 
-(defun romacs-grid-cut (line width)
-  "LINE in at most WIDTH columns: whole when it fits, else cut at the
-last word boundary that leaves room for `truncate-string-ellipsis' (at
-a column when no boundary is past half of WIDTH; no ellipsis in a room
-narrower than it), its properties kept."
-  (cond
-   ((<= (string-width line) width) line)
-   ((< width (string-width (truncate-string-ellipsis))) (truncate-string-to-width line width))
-   (t
-    (let* ((ellipsis (truncate-string-ellipsis))
-           (room (max 0 (- width (string-width ellipsis))))
-           (head (truncate-string-to-width line room))
-           (space (string-match-p "[[:space:]]+[^[:space:]]*\\'" head))
-           (head (if (and space (> (string-width (substring head 0 space)) (/ width 2)))
-                     (substring head 0 space)
-                   head)))
-      (concat (string-trim-right head)
-              (propertize ellipsis 'face (get-text-property (max 0 (1- (length head))) 'face line)))))))
+;; The name keymap-popup.el and the menus call.
+(defalias 'romacs-grid-cut #'romacs-truncate-words)
 
 (defun romacs-grid--fit-block (block columns)
   "BLOCK's lines cut to COLUMNS."

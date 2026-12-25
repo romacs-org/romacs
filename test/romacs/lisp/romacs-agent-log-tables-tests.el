@@ -57,6 +57,16 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (should (equal (car (get-text-property (1- (point)) 'romacs-agent-log-table))
                    romacs-agent-log-tables-tests--table))))
 
+(ert-deftest romacs-agent-log-tables-each-table-keeps-its-own-links ()
+  (romacs-agent-log-tables-tests--with 70
+    (reply (concat "[before](u:0)\n\n| A |\n|---|\n| [one](u:1) |\n\n[between](u:2)\n\n"
+                   "| B | C |\n|---|---|\n| [two](u:3) | [three](u:4) |\n\n[after](u:5)"))
+    (dolist (link '(("one" . "u:1") ("two" . "u:3") ("three" . "u:4")))
+      (goto-char (point-min))
+      (search-forward (car link))
+      (should (get-text-property (1- (point)) 'romacs-agent-log-table))
+      (should (equal (get-text-property (1- (point)) 'romacs-markdown-link-target) link)))))
+
 (ert-deftest romacs-agent-log-tables-a-table-is-drawn-while-the-reply-streams ()
   (romacs-agent-log-tables-tests--with 70
     (draw :type 'delta :text (concat "Here it is:\n\n" romacs-agent-log-tables-tests--table "\nMore"))

@@ -13,25 +13,27 @@ impl Machine<'_> {
         self.wants_more()
     }
 
-    /// Where LEFT more characters of CLASS from D end.
+    /// Where LEFT more characters of CLASS from FROM end, and how many bytes
+    /// of them are charged already.
     #[inline]
-    fn pass<const LEADS: bool>(&mut self, class: &Class, from: usize, mut left: usize) -> Flow<usize> {
+    fn pass<const LEADS: bool>(&mut self, class: &Class, from: usize, mut left: usize) -> Flow<(usize, usize)> {
         let (text, mut stop) = (self.subject.text, self.subject.stop);
         // Where the last start entered it, that one's end is known.
         let known = LEADS && from <= self.matcher.fails.0 && self.matcher.fails.0 < stop;
         if known { stop = self.matcher.fails.0; }
-        let mut d = from;
+        let (mut d, mut paid) = (from, 0);
         loop {
             for _ in 0..left.min(STRETCH) {
-                if d >= stop { return if self.more && !known { Err(self.read_to_end(from)) } else { Ok(d) }; }
+                if d >= stop { return if self.subject.more && !known { Err(self.read_to_end(from + paid)) } else { Ok((d, paid)) }; }
                 gap::step(1);
                 let len = class.step(&self.reader, text, d);
-                if len == 0 { return Ok(d); }
+                if len == 0 { return Ok((d, paid)); }
                 d += len;
             }
             left = left.saturating_sub(STRETCH);
-            if left == 0 { return Ok(d); }
-            self.subject.poll()?;
+            if left == 0 { return Ok((d, paid)); }
+            self.stretched(d - from - paid, d)?;
+            paid = d - from;
         }
     }
 
@@ -64,8 +66,8 @@ impl Machine<'_> {
             lo += len;
         }
         if mode == Mode::Lazy { return self.lazy_exit(pc, lo, lo, true); }
-        let hi = self.pass::<LEADS>(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
-        self.passed(hi - d);
+        let (hi, paid) = self.pass::<LEADS>(class, lo, if max == 0 { usize::MAX } else { usize::from(max - min) })?;
+        self.passed(hi - d - paid);
         if LEADS && d == self.matcher.at {
             let (from, to) = self.matcher.fails;
             self.matcher.passes = (d, if hi == from { to } else { hi });
@@ -80,7 +82,7 @@ impl Machine<'_> {
     /// needs more text.
     fn short(&mut self, d: usize, end: usize) -> Flow<Option<usize>> {
         self.passed(end - d);
-        if self.more && end >= self.subject.stop { Err(self.wants_more()) } else { Ok(None) }
+        if self.subject.more && end >= self.subject.stop { Err(self.wants_more()) } else { Ok(None) }
     }
 
     /// The last position in `lo..=hi` whose next byte can go on.
@@ -123,16 +125,19 @@ impl Machine<'_> {
         let class = &self.program.classes[class as usize];
         let (text, stop) = (self.subject.text, self.subject.stop);
         let first = self.program.first[pc + 1];
-        let from = d;
+        let mut paid = d;
         let mut try_here = entering;
         let mut seen = 0usize;
         let found = loop {
             seen += 1;
-            if seen.is_multiple_of(STRETCH) { self.subject.poll()?; }
+            if seen.is_multiple_of(STRETCH) {
+                self.stretched(d - paid, d)?;
+                paid = d;
+            }
             if try_here && (d >= stop || first.has(text[d])) { break Some(d); }
             try_here = true;
             if d >= stop {
-                if self.more { return Err(self.read_to_end(from)); }
+                if self.subject.more { return Err(self.read_to_end(paid)); }
                 break None;
             }
             gap::step(1);
@@ -140,7 +145,7 @@ impl Machine<'_> {
             if len == 0 { break None; }
             d += len;
         };
-        self.passed(d - from);
+        self.passed(d - paid);
         match found {
             Some(at) if entering => self.push(pc, at, lo)?,
             Some(at) => self.go_on(at),
@@ -156,9 +161,17 @@ impl Machine<'_> {
         frame.d = at;
     }
 
+    /// A loop has passed so many BYTES up to D and goes on: that may be all an
+    /// attempt can pay for.
+    #[cold]
+    fn stretched(&mut self, bytes: usize, d: usize) -> Flow<()> {
+        self.passed(bytes);
+        self.matcher.check(&self.subject, d)
+    }
+
     /// A loop passed so many BYTES.
     #[inline]
-    fn passed(&mut self, bytes: usize) {
+    pub(super) fn passed(&mut self, bytes: usize) {
         self.matcher.fuel -= bytes.cast_signed() as i64;
     }
 }

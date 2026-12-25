@@ -17,9 +17,7 @@
 ;;; Code:
 
 (require 'cl-lib)
-
-;; romacs-agent.el's, which loads this through romacs-agent-tools.el.
-(defvar romacs-agent-git-variables)
+(require 'vc-git-environment)
 
 (defcustom romacs-agent-worktree-directory "~/Worktrees/"
   "Where delegated tasks' worktrees go: DIRECTORY/REPO/agent-ID, REPO
@@ -54,7 +52,7 @@ Only a STATUS-ONLY command may lose its stdout buffer."
 Include available stderr on failure.  Report errors from THEN to FAIL.
 Lost stdout also calls FAIL unless STATUS-ONLY is non-nil."
   (let* ((default-directory (file-name-as-directory directory))
-         (process-environment (append romacs-agent-git-variables process-environment))
+         (process-environment (append vc-git-redirecting-variables process-environment))
          (output (generate-new-buffer " *romacs-agent-worktree*"))
          (errors (generate-new-buffer " *romacs-agent-worktree-stderr*"))
          pipe git finished

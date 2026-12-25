@@ -351,8 +351,8 @@ fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<
         frozen.push(match glyph {
             FrameGlyph::Char { char, x, y, width, height, ascent, box_vertical_edges, .. } =>
                 row_glyph(RowKind::Char, u32::from(*char), (*x, *y, *width, *height, *ascent), *box_vertical_edges),
-            FrameGlyph::Stretch { x, y, width, height, bg, box_vertical_edges, tree, rule, .. } => {
-                extras.push(RowExtra::Stretch { bg: *bg, tree: tree.clone(), rule: *rule });
+            FrameGlyph::Stretch { x, y, width, height, bg, box_vertical_edges, tree, rule, ink, .. } => {
+                extras.push(RowExtra::Stretch { bg: *bg, tree: tree.clone(), rule: *rule, ink: *ink });
                 let at = u32::try_from(extras.len() - 1).unwrap_or(u32::MAX);
                 row_glyph(RowKind::Stretch, at, (*x, *y, *width, *height, 0.0), *box_vertical_edges)
             }

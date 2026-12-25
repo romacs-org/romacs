@@ -36,11 +36,13 @@ runner, which is run by python3: git keeps it not executable)."
 (ert-deftest romacs-live-test-runs-each-module-and-reads-the-runner ()
   (let* ((tree (romacs-live-test-tests--tree
                 (concat "if module == 'alpha':\n"
+                        "    print('ERT module=alpha files=1 selector=(not (tag :x)) jobs=4 timeout=600s host=/h')\n"
                         "    print('PASS       test/romacs/lisp/alpha-tests.el  3/3 skipped=0 0.1s')\n"
                         "    print('ERT complete: files=1 passed=3')\n"
                         "else:\n"
                         "    print('FAIL       test/romacs/lisp/beta-tests.el  1/2 skipped=0 0.1s')\n"
                         "    print('   FAILED  2/2  beta-breaks (0.01 sec) at x')\n"
+                        "    print('1 unexpected results:')\n"
                         "    print('   FAILED  beta-breaks')\n"
                         "    print('ERT complete: files=1 failed=1')\n"
                         "    sys.exit(1)\n")))
@@ -53,10 +55,68 @@ runner, which is run by python3: git keeps it not executable)."
           (should (string-match-p "1 of 2 suite files failed.*beta-breaks" (romacs-live-test-summary result)))
           (should (equal romacs-live-test-last result))
           (with-current-buffer buffer
-            (should (string-match-p "── alpha" (buffer-string)))
-            (should (eq (get-text-property (1+ (string-match "FAIL " (buffer-string))) 'face) 'romacs-live-test-fail))))
+            (should (= (line-number-at-pos) 2)) ; Its first card's title.
+            (should (string-match-p "^alpha   ✓ passed  +1 file, 4 jobs\nPASS .*  3/3 0.1s\n" (buffer-string)))
+            (should (string-match-p "^beta   ✗ 1 failed \nFAIL       .*\n           ✗ beta-breaks (0.01 sec) at x\nERT complete"
+                                    (buffer-string)))
+            (goto-char (point-min))
+            (search-forward "FAIL ")
+            (should (eq (get-text-property (match-beginning 0) 'face) 'romacs-live-test-fail))
+            (should-not (get-text-property (search-forward "beta-tests.el") 'face))))
       (kill-buffer buffer)
       (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-counts-failures-by-module ()
+  "A test of the same name failing in two libraries counts in both."
+  (let ((tree (romacs-live-test-tests--tree
+               (concat "print('FAIL       test/' + module + '-tests.el  0/1 skipped=0 0.1s')\n"
+                       "print('   FAILED  1/1  shared-name (0.01 sec) at x')\n"
+                       "print('1 unexpected results:')\n"
+                       "print('   FAILED  shared-name')\n"
+                       "sys.exit(1)\n"))))
+    (unwind-protect
+        (progn
+          (romacs-live-test-tests--run tree '("alpha" "beta"))
+          (with-current-buffer "*romacs-live-tests*"
+            (should (string-match-p "^alpha   ✗ 1 failed" (buffer-string)))
+            (should (string-match-p "^beta   ✗ 1 failed" (buffer-string)))
+            (should (= (how-many "✗ shared-name" (point-min) (point-max)) 2))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-keeps-a-marker-only-for-the-head-in-use ()
+  (let ((tree (romacs-live-test-tests--tree "print('one')\nprint('two')\nprint('three')\n"))
+        (append (symbol-function 'romacs-live-test--append)) (run nil) (markers 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-live-test--append)
+                   (lambda (&rest args)
+                     (setq run (or run romacs-live-test--run))
+                     (let ((at (apply append args))) (when (markerp at) (cl-incf markers)) at))))
+          (romacs-live-test-tests--run tree '("alpha"))
+          (should (<= markers 1))
+          (should-not (marker-buffer (plist-get run :head))))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-a-run-over-at-once-may-lose-its-buffer ()
+  (let ((tree (romacs-live-test-tests--tree "")) (romacs-live-test--run nil) (result nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-live-test--launch) (lambda (&rest _) (error "No runner"))))
+          (romacs-live-test-start tree '("alpha")
+                                  (lambda (r) (setq result r) (kill-buffer "*romacs-live-tests*")))
+          (should result))
+      (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
+      (delete-directory tree t))))
+
+(ert-deftest romacs-live-test-only-counts-and-times-are-dim ()
+  (cl-flet ((dim (line) (let ((shown (romacs-live-test--styled line)))
+                          (apply #'concat (seq-map-indexed
+                                           (lambda (char i)
+                                             (if (eq (get-text-property i 'face shown) 'romacs-live-test-dim) (string char) ""))
+                                           shown)))))
+    (should (equal (dim "   FAILED  1/4  draws-3-surfaces (0.001 sec) at 3surfaces.el:4") " (0.001 sec)"))
+    (should (equal (dim "   FAILED  draws at 3surfaces.el:4") ""))
+    (should (equal (dim "FAIL       test/5 skipped-tests.el  1/4 skipped=2 2.5s") "  2 skipped  2.5s"))))
 
 (ert-deftest romacs-live-test-says-when-no-suite-ran ()
   (let ((tree (romacs-live-test-tests--tree "print('test-ert: error: No suites selected', file=sys.stderr)\nsys.exit(2)\n")))
