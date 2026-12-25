@@ -45,6 +45,8 @@ Its colour is the kit's warning, made to read on the selected row too.")
 ;; Once the kit has its colours.
 (add-hook 'romacs-chrome-faces-functions #'romacs-authenticator--derive 90)
 (romacs-authenticator--derive)
+;; The row's own comes with `hl-line', which the first list loads.
+(with-eval-after-load 'hl-line (romacs-authenticator--derive))
 
 (defvar romacs-authenticator--writing nil)
 (defvar-local romacs-authenticator--request nil)
@@ -174,17 +176,19 @@ One of eight has the two more it needs from what a list leaves free.")
 (defun romacs-authenticator--account-line (entry width)
   "The account ENTRY as a line WIDTH wide: its name, then dots.
 The code itself is only ever an overlay's `display' over them, for which
-the name leaves room."
+the name leaves room: a line too narrow for both has no dots."
   (let* ((name (substring entry 4))
-         (room (max 8 (min romacs-authenticator--name-width
-                           (- width romacs-authenticator--head 2 romacs-authenticator--code-width)))))
+         (beside (- width romacs-authenticator--head 2 romacs-authenticator--code-width))
+         (dots (>= beside 8))
+         (room (if dots (min romacs-authenticator--name-width beside) (max 0 (- width romacs-authenticator--head)))))
     (romacs-list-cells
-     (list (cons (lambda (_) (propertize (romacs-truncate name room) 'face 'romacs-authenticator-name 'help-echo name))
-                 (1+ room))
-           (cons (lambda (_) (propertize "••• •••" 'romacs-authenticator-dots t
-                                         ;; Dim there alone: a code over it is not.
-                                         'display (propertize "••• •••" 'face 'romacs-ui-muted)))
-                 7))
+     `((,(lambda (_) (propertize (romacs-truncate name room) 'face 'romacs-authenticator-name 'help-echo name))
+        . ,(if dots (1+ room) room))
+       ,@(and dots
+              (list (cons (lambda (_) (propertize "••• •••" 'romacs-authenticator-dots t
+                                                  ;; Dim there alone: a code over it is not.
+                                                  'display (propertize "••• •••" 'face 'romacs-ui-muted)))
+                          7))))
      nil width (make-string romacs-authenticator--head ?\s))))
 
 (defun romacs-authenticator--line (row width)
@@ -203,6 +207,12 @@ account or dots are gone."
         (move-overlay romacs-authenticator--overlay (car dots) (cdr dots))
       (romacs-authenticator--hide))))
 
+(defun romacs-authenticator--to-account ()
+  "Move off a line that is no account to the next one that is, else the last."
+  (unless (romacs-authenticator--entry)
+    (romacs-list-next)
+    (unless (romacs-authenticator--entry) (romacs-list-previous))))
+
 (defun romacs-authenticator--redraw (&optional refresh)
   "Draw the accounts, hiding a code shown when to REFRESH them.
 A draw for a new width keeps it, or a window resized by the passphrase
@@ -214,8 +224,13 @@ prompt would drop the code asked for."
     (romacs-list-render (current-buffer)
                         (and entries (cons (list :id 'heading :count (length entries))
                                            (mapcar (lambda (entry) (list :id entry :entry entry)) entries))))
-    ;; First drawn, point is on the heading.
-    (when (and entries (not (romacs-authenticator--entry))) (romacs-list-next)))
+    ;; First drawn, point is on the heading; the last account gone, past them.
+    (dolist (window (romacs-list-windows (current-buffer)))
+      (set-window-point window (save-excursion (goto-char (window-point window))
+                                               (romacs-authenticator--to-account)
+                                               (point))))
+    (romacs-authenticator--to-account)
+    (romacs-list-highlight))
   (romacs-authenticator--keep-shown))
 
 (defun romacs-authenticator--show-heading ()
