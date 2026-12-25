@@ -93,7 +93,9 @@ CASES = (
          "(list (lk-commands 'dired-next-line 'undefined) (append last-kbd-macro nil))", '((dired-next-line dired-next-line) (110))'),
     text('text with accents', '', 'gr a ; a S-; i S-a SPC q', '"αάϊΑ ;"'),
     text('text in isearch', 'αβγ δα', 'gr C-s a C-s RET', '7', probe='(point)'),
-    text('quoted text', '', 'gr C-q a', '((quoted-insert) "α")', probe="(list (lk-commands 'quoted-insert) (buffer-string))"),
+    text('quoted text', '', 'gr C-q a', '((quoted-insert) "α")', probe="(list (lk-commands 'quoted-insert 'romacs-mode-menu) (buffer-string))",
+         setup="(use-local-map (define-keymap \"C-;\" #'undefined))"),
+    text('a bound C-; wins over C-q', '', 'gr C-q', '(romacs-mode-menu)', probe="(lk-commands 'quoted-insert 'romacs-mode-menu)"),
     text('text through an input method', '', 'gr a n', '"αν"', setup='(set-input-method "cyrillic-translit")'),
     Case('text to a terminal\'s program', '(lk-terminal)', 'gr a ; a n RET ~',
          '(and (string-search "αάν\\nαάν" (buffer-string)) t)', 't'),
@@ -168,26 +170,35 @@ def type_keys(keyboard, layout, keys):
 
 
 def run_case(editor, keyboards, case, seconds):
-    setup = editor.evaluate(f'(progn {case.setup} nil)')
-    keyboard = keyboards(case.layout)
-    keyboard.set_group(0)
-    type_keys(keyboard, case.layout, case.keys)
+    """What CASE got, and whether the editor still answers after it."""
     try:
+        setup = editor.evaluate(f'(progn {case.setup} nil)')
+        keyboard = keyboards(case.layout)
+        keyboard.set_group(0)
+        type_keys(keyboard, case.layout, case.keys)
         got = editor.probe(case.probe, case.want, seconds) if setup == 'nil' else setup
     except (RuntimeError, AssertionError, TimeoutError) as problem:
         got = f'no answer: {problem}'
-    # Out of what the case left open, for the next one.
+    return got, leave_case(editor, keyboards)
+
+
+def leave_case(editor, keyboards):
+    """Out of what a case left open, for the next one: whether the editor answers."""
     latin = keyboards('us,gr')
     for _ in range(4):
         latin.set_group(0)
         latin.press('C-g')
         time.sleep(.1)
-        if editor.probe('(lk-idle-p)', 't', .3) == 't':
-            break
-    return got
+        try:
+            if editor.evaluate('(lk-idle-p)', 5) == 't':
+                return True
+        except (RuntimeError, AssertionError, TimeoutError):
+            pass
+    return False
 
 
-def run(args, cases):
+def run_session(args, cases, output):
+    """The results of CASES in one session, up to one that leaves it stuck."""
     results = []
     x11 = args.display == 'x11'
     compositor = {}
@@ -195,7 +206,7 @@ def run(args, cases):
         compositor['socket'] = session.env['WAYLAND_DISPLAY']
         if x11:
             layout_keyboard.x_server(session)
-    with live.session(args.binary, args.output, prefix='lk-', init=INIT.read_text(), tools=args.tools,
+    with live.session(args.binary, output, prefix='lk-', init=INIT.read_text(), tools=args.tools,
                       args=('--loadup', *(('--world-store', str(args.world_store)) if args.world_store else ())),
                       before_launch=before_launch) as session:
         editor = Editor(session, args.timeout)
@@ -209,10 +220,22 @@ def run(args, cases):
             return made[layout]
         editor.timeout = args.seconds + 10
         for case in cases:
-            got = run_case(editor, keyboards, case, args.seconds)
-            results.append({'case': case.name, 'ok': got == case.want, 'got': got, 'want': case.want})
-            print(f"{'ok  ' if got == case.want else 'FAIL'} {case.name}: {got}" + ('' if got == case.want else f'   wanted {case.want}'),
-                  flush=True)
+            got, answers = run_case(editor, keyboards, case, args.seconds)
+            results.append({'case': case.name, 'ok': got == case.want and answers, 'got': got, 'want': case.want, 'stuck': not answers})
+            print(f"{'ok  ' if results[-1]['ok'] else 'FAIL'} {case.name}: {got}" + ('' if got == case.want else f'   wanted {case.want}')
+                  + ('' if answers else '   and the session answers no more'), flush=True)
+            if not answers:
+                break
+    return results
+
+
+def run(args, cases):
+    """Every case's result: a stuck session costs its own case, and a new one goes on."""
+    results = []
+    while len(results) < len(cases):
+        output = args.output / f'session-{len(results)}'
+        output.mkdir()
+        results += run_session(args, cases[len(results):], output)
     return results
 
 
@@ -233,6 +256,7 @@ def main():
     args.output.mkdir(parents=True)
     results = run(args, cases)
     (args.output / 'report.json').write_text(json.dumps(results, indent=1, ensure_ascii=False) + '\n')
+    print(f"{sum(result['ok'] for result in results)} of {len(cases)} cases as wanted")
     return 0 if all(result['ok'] for result in results) else 1
 
 

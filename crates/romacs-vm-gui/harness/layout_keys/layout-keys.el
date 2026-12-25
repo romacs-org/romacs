@@ -106,9 +106,12 @@
 
 (defun lk-terminal ()
   "A terminal of its own, alone in the frame, that prints what it is sent."
-  (let ((kill-buffer-query-functions nil))
-    (dolist (buffer (buffer-list))
-      (when (eq (buffer-local-value 'major-mode buffer) 'romacs-term-mode) (kill-buffer buffer))))
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (derived-mode-p 'romacs-term-mode)
+        ;; Its own functions ask about the program running.
+        (setq-local kill-buffer-query-functions nil)
+        (kill-buffer buffer))))
   (delete-other-windows)
   (romacs-term (lk-echo))
   (sit-for 1))
