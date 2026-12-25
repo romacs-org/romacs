@@ -82,9 +82,8 @@ fn size(n: usize) -> f64 {
 }
 
 /// FIGURE to PLACES decimals, as the live harness rounds before it compares.
-fn rounded(figure: f64, places: i32) -> f64 {
-    let scale = 10_f64.powi(places);
-    (figure * scale).round() / scale
+fn rounded(figure: f64, places: usize) -> f64 {
+    format!("{figure:.places$}").parse().expect("formatted finite f64 parses")
 }
 
 /// The empirical exponent of SMALL work at N growing to LARGE at K*N.
@@ -214,6 +213,9 @@ pub fn assert_lisp_scales(
 fn lisp_world(offset: usize) -> romacs_vm::Vm {
     let mut vm = romacs_vm::Vm::new();
     vm.install_lisp_prelude().expect("the prelude loads");
+    vm.set_gc_stress(0);
+    vm.set_gc_minor(true);
+    vm.set_gc_verify(false);
     vm.set_gc_threads(1);
     run(&mut vm, &format!("(setq scaling--offset (make-list {offset} nil))"));
     vm

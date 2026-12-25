@@ -38,6 +38,9 @@ fn growth_is_judged_as_the_live_harness_judges_it() {
     let spec = Spec::new("rounding", 100);
     assert!(matches!(evaluate(&spec, [1_000_000_000, 5_659_991_000]), Verdict::Pass(_)));
     assert!(matches!(evaluate(&spec, [1_000_000_000, 5_661_561_000]), Verdict::OverBudget(_)));
+    // Exact decimal rounding matches Python round(): 48_330 / 6_000 = 8.054999... -> 8.05.
+    let slope_spec = Spec::new("slope-rounding", 40).budget(Budget::Slope { max_per_unit: 8.05, steps: 50 });
+    assert_eq!(evaluate(&slope_spec, [1_000_000, 1_048_330]), Verdict::Pass(Growth { work: [1_000_000, 1_048_330], figure: 8.05 }));
 }
 
 #[test]
@@ -210,7 +213,8 @@ fn gc_mark_and_free_lists_scale_linearly() {
 }
 
 /// A collection's record costs the same however many the log already keeps:
-/// 50 more at 40 and at 160 kept, under the 256 it stops at. Each is a minor
+/// 50 more at 41 and at 161 kept (after the helper's intervening collection),
+/// under the 256 it stops at. Each is a minor
 /// that dropped strings bring: a full's own work would hide the record's.
 /// The budget sees each kept record copied or formatted again, not a bare
 /// scan of them, which costs about an instruction each.
