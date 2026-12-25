@@ -6,6 +6,7 @@ use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
 use crate::db::index::{index_files, indexed_message_of, parse_files};
 use crate::db::tag::apply_tags_to;
+use crate::folder::{FolderRole, folder_role};
 use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename, sync_names};
 use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -153,6 +154,7 @@ fn index_commit_files(
     let named: Vec<_> = all_new.iter().map(|path| (local_folder.to_owned(), path.clone())).collect();
     // A file that cannot be read now is left to the next rescan.
     let (mut files, _) = parse_files(&named);
+    let is_inbox = folder_role(local_folder) == FolderRole::Inbox;
     let mut known = Vec::new();
     let mut rescued = Vec::new();
     for file in &mut files {
@@ -160,7 +162,7 @@ fn index_commit_files(
         if only_in_archive_export_folders(conn, msg.0)? {
             continue;
         }
-        if is_inbox_folder(local_folder) && only_in_spam_folders(conn, msg.0)? {
+        if is_inbox && only_in_spam_folders(conn, msg.0)? {
             rescued.push(msg);
         } else {
             known.push(msg);
@@ -171,7 +173,7 @@ fn index_commit_files(
     }
     let paths: Vec<PathBuf> = files.iter().map(|file| file.path().to_owned()).collect();
     out.changed_threads = index_files(conn, config, files, sync_tags)?.changed_threads;
-    if is_inbox_folder(local_folder) && (!known.is_empty() || !rescued.is_empty()) {
+    if is_inbox && (!known.is_empty() || !rescued.is_empty()) {
         let inbox = ["inbox".to_owned()];
         if !known.is_empty() {
             out.changed_threads
@@ -297,28 +299,18 @@ fn persist_sync_rows(
 /// Spam and Drafts folders tag `spam` and `draft` instead of `inbox`.
 fn sync_tags(folder: &str, from_own: bool, flag_tags: &[&'static str]) -> Vec<&'static str> {
     let mut tags = flag_tags.to_vec();
-    let lower = folder.to_ascii_lowercase();
-    let leaf = lower.rsplit('/').next().unwrap_or("");
     if from_own {
         tags.push("sent");
     }
-    if leaf == "spam" || leaf == "junk" {
-        tags.push("spam");
-    } else if leaf == "drafts" || leaf == "draft" {
-        tags.push("draft");
-    } else if !from_own || is_inbox_folder(folder) {
-        tags.push("inbox");
+    match folder_role(folder) {
+        FolderRole::Spam => tags.push("spam"),
+        FolderRole::Drafts => tags.push("draft"),
+        role if !from_own || role == FolderRole::Inbox => tags.push("inbox"),
+        _ => {}
     }
     tags.sort_unstable();
     tags.dedup();
     tags
-}
-
-fn is_inbox_folder(folder: &str) -> bool {
-    folder
-        .rsplit('/')
-        .next()
-        .is_some_and(|leaf| leaf.eq_ignore_ascii_case("inbox"))
 }
 
 /// A new file of a message the index already has takes the message's flags

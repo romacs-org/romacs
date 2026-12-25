@@ -1297,6 +1297,40 @@ fn message_tags(conn: &rusqlite::Connection, mid: &str) -> Vec<String> {
         .collect()
 }
 
+/// Only whole folder names have a role: mail of a list on spam is not spam,
+/// and an account whose name has a role's word in it keeps its inbox.
+#[test]
+fn a_folder_is_told_by_its_whole_name() {
+    let tmp = TempDir::new().expect("tempdir");
+    let mail_root = tmp.path().join("Mail");
+    let folders = [
+        ("Lists/antispam", ""),
+        ("JunkWork/Inbox", "inbox"),
+        ("Acct/Present", ""),
+        ("Acct/Junk E-mail", "spam"),
+        ("Acct/INBOX.Spam", "spam"),
+        ("Acct/Spam/2024", "spam"),
+        ("Acct/Drafts", "draft"),
+        ("Acct/Sent Mail", "sent"),
+    ];
+    for (i, (folder, _)) in folders.iter().enumerate() {
+        let text = format!("Message-ID: <{i}@example.org>\r\nFrom: a@example.org\r\nSubject: n{i}\r\n\r\nText.\r\n");
+        write_msg(&mail_root, &format!("{folder}/cur"), &format!("10{i}.1:2,S"), &text);
+    }
+    let cfg = MailConfig {
+        root: mail_root.to_string_lossy().into_owned(),
+        ignore: Vec::new(),
+        readonly: true,
+        accounts: Vec::new(),
+        extra: serde_json::Map::new(),
+    };
+    let mut conn = open_writer(&tmp.path().join("index.sqlite")).expect("open db");
+    index_maildir(&mut conn, &cfg, |_, _| {}).expect("index");
+
+    let got: Vec<_> = (0..folders.len()).map(|i| message_tags(&conn, &format!("{i}@example.org")).join(" ")).collect();
+    assert_eq!(got, folders.map(|(_, tag)| tag));
+}
+
 #[test]
 fn spam_filter_train_classify_on_arrival_and_tag_retrain_maildir() {
     let tmp = TempDir::new().expect("tempdir");
