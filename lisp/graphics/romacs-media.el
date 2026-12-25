@@ -37,7 +37,7 @@
   "Functions told of a file, in the player's buffer, once it plays past nine
 tenths of it.")
 (defvar romacs-media-leave-hook nil
-  "Run in the player's buffer before it goes from one item of a playlist to another.
+  "Run in the player's buffer before it leaves an item of a playlist.
 A bookmark made here still is of the item that is left.")
 (defvar-local romacs-media--played nil "Whether `romacs-media-played-functions' were told of what plays.")
 

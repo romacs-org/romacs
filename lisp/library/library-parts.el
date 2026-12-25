@@ -97,7 +97,7 @@ DONE is when it was, and TIME and DURATION are seconds, or nil."
                      id part (unless undo (float-time)))))))
 
 (defun library--write-part (id place saved)
-  "Save that the part PLACE, of the item ID, is in was left there at the time SAVED.
+  "Save PLACE, of the item ID, as its part's own, left at the time SAVED.
 Not one still loading or at its end, which have no duration to tell, nor
 over what was saved later."
   (let-alist place
