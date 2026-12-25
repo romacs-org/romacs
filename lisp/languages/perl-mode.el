@@ -32,10 +32,6 @@
 ;; #!/usr/bin/perl --	 # -*-Perl-*-
 ;; With arguments to perl:
 ;; #!/usr/bin/perl -P-	 # -*-Perl-*-
-;; To handle files included with do 'filename.pl';, add something like
-;; (setq auto-mode-alist (append (list (cons "\\.pl\\'" 'perl-mode))
-;;                               auto-mode-alist))
-;; to your init file; otherwise the .pl suffix defaults to prolog-mode.
 
 ;; This code is based on the 18.53 version c-mode.el, with extensive
 ;; rewriting.  Most of the features of c-mode survived intact.
@@ -390,6 +386,14 @@
       )
      (point) end)))
 
+(defun perl--extend-to-quote-operator (beg end)
+  "Extend BEG back over an operator like `q' whose delimiter follows it."
+  (goto-char beg)
+  (skip-chars-backward " \t\n")
+  (when (and (< (point) beg)
+             (looking-back "\\<\\(?:[msy]\\|q[qxrw]?\\|tr\\)" (- (point) 3)))
+    (cons (pos-bol) end)))
+
 (defvar perl-empty-syntax-table
   (let ((st (copy-syntax-table)))
     ;; Make all chars be of punctuation syntax.
@@ -472,29 +476,33 @@
 			  t)
                       ;; In case of error, make sure we don't move backward.
 		      (scan-error (goto-char startpos) nil))
-		  (not (or (nth 8 (parse-partial-sexp
-				   ;; Since we don't know if point is within
-				   ;; the first or the second arg, we have to
-				   ;; start from the beginning.
-				   (if twoargs (1+ (nth 8 state)) (point))
-				   limit nil nil state 'syntax-table))
-			   ;; If we have a self-paired opener and a twoargs
-			   ;; command, the form is s/../../ so we have to skip
-			   ;; a second time.
-			   ;; In the case of s{...}{...}, we only handle the
-			   ;; first part here and the next below.
-			   (when (and twoargs (not close))
-			     (setq middle (point))
-			     (nth 8 (parse-partial-sexp
-				     (point) limit
-				     nil nil state 'syntax-table)))))))
+		  ;; ST alone delimits, not what an earlier pass has put.
+		  (not (let ((parse-sexp-lookup-properties nil))
+			 (or (nth 8 (parse-partial-sexp
+				     ;; Since we don't know if point is within
+				     ;; the first or the second arg, we have to
+				     ;; start from the beginning.
+				     (if twoargs (1+ (nth 8 state)) (point))
+				     limit nil nil state 'syntax-table))
+			     ;; If we have a self-paired opener and a twoargs
+			     ;; command, the form is s/../../ so we have to skip
+			     ;; a second time.
+			     ;; In the case of s{...}{...}, we only handle the
+			     ;; first part here and the next below.
+			     (when (and twoargs (not close))
+			       (setq middle (point))
+			       ;; At once: past LIMIT it would seem the end.
+			       (when (memq char '(?\" ?\'))
+				 (put-text-property (1- middle) middle
+						    'syntax-table '(1)))
+			       (nth 8 (parse-partial-sexp
+				       (point) limit
+				       nil nil state 'syntax-table))))))))
 	  ;; Point is now right after the arg(s).
 	  (when (eq (char-before (1- (point))) ?$)
 	    (put-text-property (- (point) 2) (1- (point))
 			       'syntax-table '(1)))
-	  (if (and middle (memq char '(?\" ?\')))
-	      (put-text-property (1- middle) middle
-			     'syntax-table '(1))
+	  (unless (and middle (memq char '(?\" ?\')))
 	    (put-text-property (1- (point)) (point)
 			       'syntax-table
 			       (if close
@@ -790,6 +798,8 @@ Turning on Perl mode runs the normal hook `perl-mode-hook'."
   (setq-local syntax-propertize-function #'perl-syntax-propertize-function)
   (add-hook 'syntax-propertize-extend-region-functions
             #'syntax-propertize-multiline 'append 'local)
+  (add-hook 'syntax-propertize-extend-region-functions
+            #'perl--extend-to-quote-operator 'append 'local)
   ;; Electricity.
   ;; FIXME: setup electric-layout-rules.
   (setq-local electric-indent-chars
@@ -843,17 +853,6 @@ If at end-of-line, and not in a comment or a quote, correct the indentation."
   (self-insert-command (prefix-numeric-value arg)))
 (make-obsolete 'perl-electric-terminator 'electric-indent-mode "24.4")
 
-;; not used anymore, but may be useful someday:
-;;(defun perl-inside-parens-p ()
-;;  (condition-case ()
-;;      (save-excursion
-;;	(save-restriction
-;;	  (narrow-to-region (point)
-;;			    (perl-beginning-of-function))
-;;	  (goto-char (point-max))
-;;	  (= (char-after (or (scan-lists (point) -1 1) (point-min))) ?\()))
-;;    (error nil)))
-
 (defun perl-indent-command (&optional arg)
   "Indent Perl code in the active region or current line.
 In Transient Mark mode, when the region is active, reindent the region.

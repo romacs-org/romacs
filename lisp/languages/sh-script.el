@@ -1084,9 +1084,17 @@ subshells can nest."
       sh-st-punc
     nil))
 
+(defconst sh--to-subshell-in-string "\\(?:[^\\\"]\\|\\\\\\(?:.\\|\n\\)\\)*?\\(\\$(\\|`\\)"
+  "Regexp matching the text of a \"...\" string up to a subshell in it.")
+
 (defun sh-syntax-propertize-function (start end)
   (goto-char start)
   (sh-syntax-propertize-here-doc end)
+  (save-excursion
+    ;; A string open here had its opening quote read, but no subshell yet.
+    (when (and (eq ?\" (nth 3 (syntax-ppss)))
+               (re-search-forward (concat "\\=" sh--to-subshell-in-string) end t))
+      (sh-font-lock-quoted-subshell end)))
   (funcall
    (syntax-propertize-rules
     (sh-here-doc-open-re
@@ -1115,7 +1123,7 @@ subshells can nest."
     (")" (0 (sh-font-lock-paren (match-beginning 0))))
     ;; Highlight (possibly nested) subshells inside "" quoted
     ;; regions correctly.
-    ("\"\\(?:[^\\\"]\\|\\\\.\\)*?\\(\\$(\\|`\\)"
+    ((concat "\"" sh--to-subshell-in-string)
      (1 (ignore
          (if (nth 8 (save-excursion (syntax-ppss (match-beginning 0))))
              (goto-char (1+ (match-beginning 0)))
@@ -1164,11 +1172,6 @@ This value is used for the `+' and `-' symbols in an indentation variable."
   "Enable lots of debug messages - if function `sh-debug' is enabled.")
 
 
-;; Uncomment this defun and comment the defmacro for debugging.
-;; (defun sh-debug (&rest args)
-;;   "For debugging:  display message ARGS if variable SH-DEBUG is non-nil."
-;;   (if sh-debug
-;;       (apply 'message args)))
 (defmacro sh-debug (&rest _args))
 
 (defconst sh-symbol-list
@@ -1726,9 +1729,6 @@ This adds rules for comments and assignments."
       (while (re-search-backward "^[ \t]*\\([[:alnum:]_]+\\)=" nil t)
         (push (match-string 1) vars))
       vars)))
-
-;; (defun sh--var-completion-table (string pred action)
-;;   (complete-with-action action (sh--vars-before-point) string pred))
 
 (defun sh--cmd-completion-table-gen (string)
   (append (when (fboundp 'imenu--make-index-alist)
