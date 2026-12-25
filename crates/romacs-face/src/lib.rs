@@ -21,5 +21,5 @@ pub mod spec;
 pub use attr::{Attribute, Attrs, AttrsBuilder, Height, Slot, Value};
 pub use base::Base;
 pub use datum::{BoundedDatum, Datum, DatumError, LispGraph, NodeView};
-pub use remap::{FaceRef, FaceSource, LiveView, Remap};
+pub use remap::{FaceRef, LiveView, Remap};
 pub use spec::{FaceDef, FaceError};
