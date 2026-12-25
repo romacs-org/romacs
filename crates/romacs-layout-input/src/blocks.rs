@@ -47,6 +47,8 @@ pub struct Block {
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
+    /// Which row or tile it marks as selected (`TextBlock::selected`).
+    pub selected: Option<u64>,
 }
 
 /// Whether every block of BLOCKS lies on TEXT and names faces a table of

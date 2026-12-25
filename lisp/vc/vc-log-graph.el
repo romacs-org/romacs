@@ -635,6 +635,7 @@ without the rows between; any command meanwhile stays where it is."
               vc-ops-range-function #'vc-log-graph--range-at-point
               vc-ops-name-function #'vc-log-graph--name-at-point
               vc-ops-shows-function #'vc-log-graph--shows-p)
+  (romacs-list-inset 6)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
   (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))

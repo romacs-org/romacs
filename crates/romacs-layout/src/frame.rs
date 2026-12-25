@@ -4,13 +4,15 @@ use super::{LayoutEngine, Store, color, differ, face_at, ink, new_frame, px, win
 use crate::bars::paint_bars;
 use crate::catalog::stamp;
 use crate::placed::{hide_cursors_off, place_busy_logo, placed_windows};
+use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::font::{CharFontTable, ResolvedFontTable, ShapedClusterTable};
 use romacs_display_protocol::{
-    Color, DisplayFrameId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
-    PresentedFramePlacement, Rect,
+    Color, DisplayFrameId, DisplayWindowId, FaceId, FrameFaceMap, FrameGlyphBuffer, FrameGlyphBuilder, ParentFrameRect,
+    PresentedFramePlacement, Rect, TextBlock,
 };
 use romacs_layout_input::{ChildFrameSnapshot, FrameChrome, FrameSnapshot, OneColumn, WindowEnd};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A frame laid out with every cursor, as if none were turned off.
 pub(super) struct Laid {
@@ -70,7 +72,9 @@ impl LayoutEngine {
     /// window or bar cannot be laid out with the available fonts.
     pub fn layout_frame(&mut self, snapshot: &Rc<FrameSnapshot>, presentation: u64, cursor: Option<(u64, Color)>) -> Result<(FrameGlyphBuffer, Vec<WindowEnd>), String> {
         self.store.adopt_catalog();
-        layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)
+        let (mut frame, ends) = layout_retained(&mut self.last, snapshot, 0, presentation, cursor, &mut self.store)?;
+        frame.afterglow = snapshot.chrome.style.afterglow;
+        Ok((frame, ends))
     }
 
     /// SNAPSHOT's child frames laid out at PRESENTATION, each its own frame
@@ -207,6 +211,12 @@ fn next_layout_identity() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Say that the boxes of FRAME from FIRST on that select do so in BUFFER.
+fn own_selections(frame: &mut FrameGlyphBuffer, first: usize, buffer: Option<u64>) {
+    if frame.blocks[first..].iter().all(|block| block.selected.is_none()) { return; }
+    for selected in Arc::make_mut(&mut frame.blocks)[first..].iter_mut().filter_map(|block| block.selected.as_mut()) { selected.buffer = buffer; }
+}
+
 /// SNAPSHOT laid out with every cursor its windows own, on or off, its
 /// windows' ink reaching into the PADDING round them no window owns.
 fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64, Color)>, padding: u32, store: &mut Store) -> Result<(FrameGlyphBuffer, Bars, Vec<WindowEnd>), String> {
@@ -224,7 +234,9 @@ fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64,
             let placed = placed?;
             let cursor = window_cursor(placed, cursor);
             let echo_face = (placed.snapshot.id == chrome.minibuffer).then_some(next_face);
+            let boxes = frame.blocks.len();
             ends.push(store.window(&placed.snapshot, Some((&mut frame, &mut next_face)), ((px::of(placed.x), px::of(placed.y)), padding), cursor, &snapshot.no_font, &OneColumn)?);
+            own_selections(&mut frame, boxes, placed.buffer_id);
             if let (Some(ink), Some(face)) = (chrome.busy_caption, echo_face.map(FaceId::new))
                 && frame.faces.contains_key(&face)
             {
@@ -304,7 +316,11 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
         DisplayFrameId::new(child.id), frame.presentation_id, Some(DisplayFrameId::new(snapshot.id)),
         ParentFrameRect::new(px::signed(i64::from(child.x)), px::signed(i64::from(child.y)), frame.width, frame.height).map_err(|e| e.to_string())?, z,
     );
-    frame.layer = layer_look(child, &ends, &snapshot.chrome.style);
+    let style = &snapshot.chrome.style;
+    frame.layer = layer_look(child, style);
+    frame.afterglow = style.afterglow;
+    let selected = child.selection.and_then(|row| selection_box(child, ends.first()?, row, style));
+    if let Some(selected) = selected { Arc::make_mut(&mut frame.blocks).insert(0, selected); }
     // A rounded layer is light, not chrome: its border is padding, unpainted,
     // and a hairline parts its stacked windows (a picker's input from its list).
     if child.radius > 0 {
@@ -314,10 +330,9 @@ fn layout_child(last: &mut Option<Laid>, snapshot: &FrameSnapshot, child: &Child
     Ok((frame, ends))
 }
 
-/// How CHILD looks, with its selection band where ENDS laid its rows.
-fn layer_look(child: &ChildFrameSnapshot, ends: &[WindowEnd], style: &romacs_layout_input::Style) -> romacs_display_protocol::Layer {
+/// How CHILD looks in STYLE.
+fn layer_look(child: &ChildFrameSnapshot, style: &romacs_layout_input::Style) -> romacs_display_protocol::Layer {
     romacs_display_protocol::Layer {
-        selection: child.selection.and_then(|row| selection_band(child, ends.first()?, row, style)),
         radius: px::of(child.radius),
         glow: child.glow.map(color),
         glow_light: style.glow,
@@ -342,21 +357,25 @@ fn separate_windows(child: &ChildFrameSnapshot, frame: &mut FrameGlyphBuffer) {
     }
 }
 
-/// The band row ROW of CHILD's first window shows its selection in, laid
-/// out as END: a picker's selected row (Zed's inset `ListItem`, ideas and
-/// values only): the window's width and up to 4px of the padding either
-/// side, the row's height, STYLE's corners, in the background of the face
-/// at the row's start; none past the rows shown or under a header line.
-fn selection_band(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: &romacs_layout_input::Style) -> Option<romacs_display_protocol::SelectionBand> {
+/// The box of row ROW of CHILD's first window, laid out as END: a picker's
+/// selected row (Zed's inset `ListItem`, ideas and values only): the
+/// window's width and up to 4px of the padding either side, the row's
+/// height, STYLE's corners, in the background of the face at the
+/// row's start; none past the rows shown or under a header line. It lies
+/// under the text as any box does.
+fn selection_box(child: &ChildFrameSnapshot, end: &WindowEnd, row: u32, style: &romacs_layout_input::Style) -> Option<TextBlock> {
     let placed = child.windows.first()?;
     let window = &placed.snapshot;
-    let row = end.rows.get(row as usize).filter(|_| window.header_line.is_none())?;
-    let face = face_at(&window.text, row.start, 0) as usize;
-    let x = px::of(placed.x);
+    let shown = end.rows.get(row as usize).filter(|_| window.header_line.is_none())?;
+    let face = face_at(&window.text, shown.start, 0) as usize;
+    let (x, y) = (px::of(placed.x), px::of(placed.y));
     let inset = x.min(4.0);
-    Some(romacs_display_protocol::SelectionBand {
-        x: x - inset, y: px::of(placed.y) + row.y, width: px::of(window.width) + 2.0 * inset, height: row.height,
+    let (x, width) = (x - inset, px::of(window.width) + 2.0 * inset);
+    Some(TextBlock {
+        window: DisplayWindowId::new(window.id.cast_signed()), depth: 0,
+        bounds: Rect::new(x, y + shown.y, width, shown.height), clip: Rect::new(x, y, width, px::of(window.height)),
         radius: style.band_radius,
-        color: color(window.faces.get(face)?.background),
+        fill: Some(color(window.faces.get(face)?.background)), edge: None, rail: None,
+        base: color(window.faces.first()?.background), within: None, selected: Some(Selected { row: u64::from(row), buffer: placed.buffer_id }),
     })
 }
