@@ -15,7 +15,7 @@
 
 (require 'romacs-agent-complete)
 (require 'romacs-truncate)
-(declare-function romacs-agent-composer-refresh-header "romacs-agent-composer" (chat &optional width))
+(declare-function romacs-agent-composer-refresh-foot "romacs-agent-composer" (chat))
 
 (defvar-local romacs-agent-complete-ui--rows nil
   "Current candidates, enabling the completion keys while shown.")
@@ -38,8 +38,8 @@
      (lambda (row)
        (let* ((selected (= i index))
               (label (romacs-agent-complete-ui--cell (car row) width))
-              (detail (romacs-agent-complete-ui--cell (cadr row) (- columns width 4)))
-              (line (concat (if selected "› " "  ")
+              (detail (romacs-agent-complete-ui--cell (cadr row) (- columns width 3)))
+              (line (concat " "
                             (propertize label 'face (if selected 'romacs-popup-key 'romacs-popup-title))
                             "  " (propertize detail 'face (if selected 'romacs-popup-description 'romacs-popup-also)))))
          (setq i (1+ i))
@@ -59,23 +59,30 @@
   "Fit TOTAL candidates to COLUMNS frame cells and ROOM pixels above input.
 Frame dimensions CW and CH may predate a font change.  Format with the
 measured GLYPH width and ROW height, then request whole frame cells."
-  (let* ((body (- (/ (* columns cw) (max 1 glyph)) 2))
+  (let* ((body (- (floor (* columns cw) (max 1 glyph)) 1))
          (count (min 6 total (/ (* ch (/ room ch)) (max 1 row)))))
     (when (and (> count 0) (> body 12))
       (list body count (ceiling (* count row) ch)))))
 
+(defconst romacs-agent-complete-ui--overhang 2
+  "Pixels the menu is wider than the input on each side: a mark in the page
+below may start that much before its column.")
+
 (defun romacs-agent-complete-ui--draw ()
   "Show a passive card above the input, without taking its focus."
-  (let* ((left (car (frame-position (selected-frame))))
+  (let* ((left (- (car (frame-position (selected-frame))) romacs-agent-complete-ui--overhang))
          (root (romacs-chrome-root-frame))
          (height (frame-char-height root))
          (border (plist-get (alist-get 'card romacs-popup-look) :padding))
          (bottom (- (romacs-agent-composer-tray-top) (* 2 border) romacs-input-above-gap))
-         (columns (min 82 (window-body-width)))
+         (columns (/ (- (+ (frame-pixel-width) (* 2 romacs-agent-complete-ui--overhang)) (* 2 border))
+                     (float (frame-char-width root))))
          (size (romacs-agent-complete-ui--geometry
                 columns (- bottom (romacs-chrome-top root))
                 (length romacs-agent-complete-ui--rows)
-                (frame-char-width root) height (string-pixel-width "0") (line-pixel-height))))
+                (frame-char-width root) height (string-pixel-width "0")
+                ;; The draft's rows are spaced, the menu's are not.
+                (- (line-pixel-height) (romacs--line-height nil 'spacing)))))
     (when size
       (pcase-let* ((`(,body ,count ,cells) size)
                    (menu (romacs-agent-complete-ui--menu))
@@ -83,21 +90,23 @@ measured GLYPH width and ROW height, then request whole frame cells."
                                                             romacs-agent-complete-ui--index body count)))
         (with-current-buffer menu
           (erase-buffer)
-          (insert (string-join lines "\n"))
+          ;; The bar of the current row goes on to the card's edge.
+          (dolist (line lines)
+            (insert line (propertize "\n" 'face `(:inherit ,(get-text-property 0 'face line) :extend t))))
           (goto-char (point-min)))
-        (romacs-popup-show 'card menu :columns columns :lines cells
+        (romacs-popup-show 'card menu :columns columns :lines cells :face 'romacs-input-under :rim 'romacs-input-rim
                            :anchor (cons left (- bottom (* height cells))))))))
 
-(defun romacs-agent-complete-ui--header ()
+(defun romacs-agent-complete-ui--foot ()
   (when (and (boundp 'romacs-agent-composer--chat) (buffer-live-p romacs-agent-composer--chat))
-    (romacs-agent-composer-refresh-header romacs-agent-composer--chat)))
+    (romacs-agent-composer-refresh-foot romacs-agent-composer--chat)))
 
 (defun romacs-agent-complete-ui--hide ()
   (when romacs-agent-complete-ui--rows
     (setq romacs-agent-complete-ui--rows nil)
     (when (buffer-live-p romacs-agent-complete-ui--buffer)
       (romacs-popup-hide romacs-agent-complete-ui--buffer))
-    (romacs-agent-complete-ui--header)))
+    (romacs-agent-complete-ui--foot)))
 
 (defun romacs-agent-complete-ui-dismiss ()
   "Dismiss candidates until the draft or point changes."
@@ -142,7 +151,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
     (setq romacs-agent-complete-ui--rows rows
           romacs-agent-complete-ui--index (or (and old (not reset) (seq-position rows old #'equal)) 0))
     (if (romacs-agent-complete-ui--draw)
-        (unless old (romacs-agent-complete-ui--header))
+        (unless old (romacs-agent-complete-ui--foot))
       (romacs-agent-complete-ui--hide))))
 
 (defun romacs-agent-complete-ui--submitted-p (row)

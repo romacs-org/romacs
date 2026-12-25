@@ -47,6 +47,35 @@
   "Seamless 1-line header band inside a floating input."
   :group 'romacs-input)
 
+(defface romacs-input-under '((t :inherit romacs-input-surface))
+  "Surface of a card tucked behind a floating input: between it and the page."
+  :group 'romacs-input)
+
+(defface romacs-input-foot '((t :inherit romacs-input-hint))
+  "The quiet last line of a floating input."
+  :group 'romacs-input)
+
+(defface romacs-input-mark '((t :inherit romacs-input-key))
+  "What stands in a draft for something else, an image's link: a chip in the
+accent's tint."
+  :group 'romacs-input)
+
+(defface romacs-input-mark-lit '((t :inherit romacs-input-mark))
+  "The box of the `romacs-input-mark' that is selected, or at point."
+  :group 'romacs-input)
+
+(defface romacs-input-mark-ink '((t :weight semibold))
+  "The text of a `romacs-input-mark-lit', on the accent itself."
+  :group 'romacs-input)
+
+(defface romacs-input-chosen '((t :inherit romacs-attach-selected))
+  "The box of what is chosen on an input's card: a tint, edged in the accent."
+  :group 'romacs-input)
+
+(defface romacs-input-rim '((t :inherit romacs-input-hint))
+  "Edge of a floating input at rest: a hairline in its foreground."
+  :group 'romacs-input)
+
 (defface romacs-input-key '((t :inherit romacs-popup-key))
   "Key-hint face floored to >= 4.5:1 against `romacs-input-surface'."
   :group 'romacs-input)
@@ -79,8 +108,9 @@
         (setq s (if (equal next s) target next))))
     s))
 
-(defun romacs-input--apply-card-faces (surface fg badge key hint ph)
-  "Apply derived SURFACE and foreground colors to the `romacs-input-*' faces."
+(defun romacs-input--apply-card-faces (page surface fg badge key hint ph)
+  "Apply derived SURFACE, over a PAGE's color, and foreground colors to the
+`romacs-input-*' faces."
   (romacs-faces-derive 'romacs-input-surface (list :background surface :foreground fg))
   (romacs-faces-derive 'romacs-input-header
                        (list :inherit 'romacs-input-surface :weight 'bold :foreground fg))
@@ -88,7 +118,18 @@
                        (list :inherit 'romacs-input-surface :weight 'bold :foreground badge))
   (romacs-faces-derive 'romacs-input-key
                        (list :weight 'semibold :foreground key))
-  (romacs-faces-derive 'romacs-input-hint (list :inherit 'romacs-input-surface :foreground hint))
+  (romacs-faces-derive 'romacs-input-hint (list :foreground hint))
+  (romacs-faces-derive 'romacs-input-foot (list :inherit 'romacs-input-surface :foreground hint))
+  (romacs-faces-derive 'romacs-input-under
+                       (list :background (romacs-color-mix page surface 0.66) :foreground fg))
+  (romacs-faces-derive 'romacs-input-mark
+                       (list :background (romacs-color-mix surface key 0.14) :foreground key))
+  (romacs-faces-derive 'romacs-input-mark-lit
+                       (list :background key :foreground key))
+  (romacs-faces-derive 'romacs-input-mark-ink (list :weight 'semibold :foreground surface))
+  (romacs-faces-derive 'romacs-input-chosen
+                       (list :background (romacs-color-mix surface key 0.22) :foreground key))
+  (romacs-faces-derive 'romacs-input-rim (list :foreground (romacs-color-mix surface fg 0.24)))
   (romacs-faces-derive 'romacs-input-placeholder
                        (list :inherit '(italic romacs-input-surface) :foreground ph)))
 
@@ -118,7 +159,7 @@
            (ph-raw (and ph-src (romacs-color-hex ph-src)))
            (ph-hex (and ph-raw (romacs-color-chroma ph-raw 0.35)))
            (ph (and ph-hex (romacs-color-legible ph-hex surface 4.5))))
-      (romacs-input--apply-card-faces surface fg badge key hint ph))))
+      (romacs-input--apply-card-faces hex surface fg badge key hint ph))))
 
 (add-hook 'romacs-chrome-faces-functions #'romacs-input--derive-faces)
 (romacs-input--derive-faces)
@@ -201,9 +242,10 @@ before counting rows."
          (avail-w (- window-width (* 2 side-inset) (* 2 border)))
          (avail-h (- window-height top-inset bottom-inset (* 2 border)))
          (win-cols (/ avail-w cw))
-         (avail-rows (/ avail-h ch))
-         (hdr (if (>= avail-rows (+ header-lines 1)) header-lines 0))
-         (room-body (max 0 (floor (- avail-rows hdr))))
+         ;; In pixels: a header is not whole rows.
+         (header-h (round (* header-lines ch)))
+         (hdr (if (>= avail-h (+ header-h ch)) header-lines 0))
+         (room-body (max 0 (/ (- avail-h (if (eql hdr 0) 0 header-h)) ch)))
          (too-small (or (< room-body 1) (< avail-w (* 8 cw))))
          (cols (let ((base (if max-columns (min max-columns win-cols) win-cols)))
                  (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base))))
@@ -252,7 +294,7 @@ COMMANDS is a list of commands or (COMMAND . LABEL) pairs.  Keys render in
   (romacs-input--accent-keys (romacs-key-hint template 'romacs-input-hint)))
 
 (defun romacs-input--escape-percent (text)
-  "Escape literal `%' in TEXT for `header-line-format', preserving faces."
+  "Escape literal `%' in TEXT for a mode or header line, preserving faces."
   (replace-regexp-in-string "%" (lambda (match) (concat match match)) text t t))
 
 (defun romacs-input-format-header (left right width)
@@ -301,8 +343,7 @@ The page under it ends at its top edge: none shows in the BELOW pixels under it.
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
                                        (romacs-input--look :padding) (romacs-input--look :radius))
       ,@(when romacs-layer-glass
-          `((romacs-layer-outline-face . ,edge)
-            (romacs-layer-glow-face . ,edge)))
+          (romacs-layer-rim-parameters edge))
       ,@(when cursor `((cursor-color . ,cursor)))
       (romacs-layer-ground . ,below)
       (romacs-popup-kind . input)
@@ -317,8 +358,7 @@ The page under it ends at its top edge: none shows in the BELOW pixels under it.
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
                                        romacs-input--pill-padding (romacs-input--look :radius))
       ,@(when romacs-layer-glass
-          `((romacs-layer-outline-face . ,edge)
-            (romacs-layer-glow-face . ,edge)))
+          (romacs-layer-rim-parameters edge))
       (romacs-popup-kind . input)
       (romacs-layer-interaction . passive)
       (no-accept-focus . t)

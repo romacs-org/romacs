@@ -8,20 +8,20 @@
 (require 'romacs-agent-log-source)
 
 (ert-deftest romacs-agent-complete-ui-font-change ()
-  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 10 25) '(80 6 6)))
-  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 11 27) '(72 6 7)))
-  (should (equal (romacs-agent-complete-ui--geometry 82 160 10 10 25 11 27) '(72 5 6)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 10 25) '(81 6 6)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 500 10 10 25 11 27) '(73 6 7)))
+  (should (equal (romacs-agent-complete-ui--geometry 82 160 10 10 25 11 27) '(73 5 6)))
   (should-not (romacs-agent-complete-ui--geometry 82 30 10 10 25 11 27)))
 
 (ert-deftest romacs-agent-complete-ui-viewport ()
   (let* ((rows '(("one" "") ("two" "") ("three" "several\nlines\there") ("four" "abcdef")))
          (lines (romacs-agent-complete-ui--lines rows 2 16 2)))
     (should (= (length lines) 2))
-    (should (string-prefix-p "› three" (cadr lines)))
+    (should (string-prefix-p " three" (cadr lines)))
     (dolist (line lines)
       (should (<= (string-width line) 16))
       (should-not (string-match-p "[\n\t]" line)))
-    (should (string-prefix-p "› four" (cadr (romacs-agent-complete-ui--lines rows 3 16 2))))))
+    (should (string-prefix-p " four" (cadr (romacs-agent-complete-ui--lines rows 3 16 2))))))
 
 (ert-deftest romacs-agent-complete-ui-draft-keys ()
   (with-temp-buffer
