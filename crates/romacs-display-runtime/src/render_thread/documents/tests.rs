@@ -8,6 +8,7 @@ use crate::render_thread::RenderApp;
 use crate::thread_comm::{AssetCommand, RenderCommand, ThreadComms};
 
 const DOCUMENT: u32 = 40;
+const OTHER: u32 = 41;
 
 /// The two frames' ids still marked to draw again, the marks cleared.
 fn take_dirty(app: &mut RenderApp) -> Vec<u64> {
@@ -16,9 +17,9 @@ fn take_dirty(app: &mut RenderApp) -> Vec<u64> {
         .collect()
 }
 
-/// Two top-level windows, the first alone showing a document view: Lisp
-/// changing it and the wheel over it draw the first again, a click only
-/// what it changes, and the second keeps its picture throughout.
+/// Two top-level windows, each showing a document of its own: Lisp changing
+/// the first's and the wheel over it draw the first again, a click only what
+/// it changes, and the second keeps its picture throughout.
 #[test]
 fn a_document_change_redraws_only_the_window_showing_it() {
     let Ok(renderer) = test_gpu::renderer(64, 32) else {
@@ -30,10 +31,11 @@ fn a_document_change_redraws_only_the_window_showing_it() {
     app.renderer = Some(renderer);
     app.frame_windows.prepare_window(1, 800, 600, "first".into());
     app.frame_windows.prepare_window(2, 800, 600, "second".into());
-    for (frame, shown) in [(1, DOCUMENT), (2, DOCUMENT + 1)] {
+    for (frame, shown) in [(1, DOCUMENT), (2, OTHER)] {
         app.frame_windows.get_mut(frame).expect("the frame").render.compositor.note_shown_surfaces(HashSet::from([shown]));
     }
     app.documents.create(DOCUMENT, (64, 32));
+    app.documents.create(OTHER, (64, 32));
     app.redraw_updated_documents();
     take_dirty(&mut app);
 
@@ -42,7 +44,7 @@ fn a_document_change_redraws_only_the_window_showing_it() {
     app.process_commands();
     assert_eq!(take_dirty(&mut app), [1], "Lisp's change");
 
-    app.request_documents_redraw();
+    app.wheel_over_document(DOCUMENT, 40.0);
     assert_eq!(take_dirty(&mut app), [1], "the wheel");
 
     app.route_document_button(winit::event::ElementState::Pressed, None);
