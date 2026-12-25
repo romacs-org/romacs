@@ -91,12 +91,13 @@ renderer's :body for INPUT and OUTPUT, or nil."
       (and (stringp details) (not (string-empty-p details)) details))))
 
 (defun romacs-agent-rows-sent (name input)
-  "The words tool NAME's call with INPUT sent to another session, or nil."
+  "The words tool NAME's call with INPUT sent to another session, as they
+were written, or nil."
   (when-let* ((renderer (romacs-agent-rows-get (romacs-agent-rows-name name)))
               (sent (plist-get renderer :sent))
               (words (and (hash-table-p input) (funcall sent input)))
               ((stringp words)))
-    (unless (string-blank-p words) (string-trim words))))
+    (unless (string-blank-p words) words)))
 
 (defun romacs-agent-rows-texts (name input output)
   "What a call of tool NAME with INPUT (a table) shows on its row, as a

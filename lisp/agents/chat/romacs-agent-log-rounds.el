@@ -83,7 +83,7 @@ before it ended."
                              (if parent "" "\n"))))
     (let ((text (propertize (romacs-agent-log--shared-faces text)
                             'romacs-agent-log-full (cons nil (or (plist-get incoming :full)
-                                                                 (string-trim (or (plist-get incoming :text) "")))))))
+                                                                 (romacs-agent-log-quote-body (or (plist-get incoming :text) "")))))))
       (unless parent (put-text-property 0 1 'romacs-agent-log-round t text))
       ;; A journaled input's turn: diff and rollback read it.
       (when-let* ((request (plist-get event :request)))

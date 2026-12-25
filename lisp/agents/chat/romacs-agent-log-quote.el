@@ -62,11 +62,18 @@ across its lines.  With LINKS, what those in it lead to is known."
     (if links (romacs-markdown-plain-string-with-links start (romacs-agent-log-quote--definitions text start))
       (romacs-markdown-plain-string start))))
 
+(defun romacs-agent-log-quote-body (text)
+  "TEXT without the blank ends a quote could show: the last one of a long
+message is not read."
+  (if (<= (length text) romacs-agent-log-quote--defined) (string-trim text)
+    (let ((start (or (string-match-p "[^ \t\n\r]" text) 0)))
+      (if (zerop start) text (substring text start)))))
+
 (defun romacs-agent-log-quote (text &optional depth indent)
   "Quote the first nonempty lines of TEXT, a message, each after INDENT.
 A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) to draw it anew at."
-  (let* ((body (string-trim text))
+  (let* ((body (romacs-agent-log-quote-body text))
          (links (or (string-search "[" body) (string-search "<" body)))
          ;; A thematic break says nothing in a preview of a few lines.
          (lines (seq-remove (lambda (line) (string-match-p "\\`\\([-*_]\\)\\(?:[ \t]*\\1\\)\\{2,\\}\\'" line))
