@@ -64,6 +64,28 @@ two that say the same too."
    (should (string-match-p "six" (flymake-listing-tests--row)))
    (should (= (line-number-at-pos) 6))))
 
+(ert-deftest flymake-listing-stays-put-while-its-source-is-edited ()
+  "An update leaves a listing's windows on their diagnostics, where they
+were in the window; one that is gone leaves its line."
+  (flymake-listing-tests--with
+   (let ((window (selected-window)))
+     (cl-flet ((row () (with-current-buffer listing
+                         (save-excursion (goto-char (window-point window)) (flymake-listing-tests--row))))
+               (top () (with-current-buffer listing (line-number-at-pos (window-start window)))))
+       (goto-char (point-min))
+       (search-forward "four")
+       (set-window-point window (point))
+       (set-window-start window (save-excursion (goto-char (point-min)) (pos-bol 2)))
+       (select-window (get-buffer-window source))
+       (with-current-buffer listing (goto-char (point-min)))
+       (save-excursion (goto-char (point-min)) (insert "above\n"))
+       (flymake--update-diagnostics-listings source)
+       (should (string-match-p "four" (row)))
+       (should (= (top) 2))
+       (flymake-listing-tests--find source '((2 . "two") (3 . "same") (6 . "six")))
+       (flymake--update-diagnostics-listings source)
+       (should (string-match-p "six" (row)))))))
+
 (ert-deftest flymake-listing-sorts-and-visits ()
   "Sorting goes by line and by severity, and rows lead to their lines."
   (flymake-listing-tests--with
@@ -94,8 +116,10 @@ two that say the same too."
      (setf (flymake--diag-beg gone) nil)
      (cl-letf (((symbol-function 'flymake--diag-orig-beg) #'ignore))
        (flymake--tabulated-setup-1 diags nil))
-     (tabulated-list-print)
-     (should (= (count-lines (point-min) (point-max)) 5))
+     (dolist (key '(nil ("Line") ("Type")))
+       (setq tabulated-list-sort-key key)
+       (tabulated-list-print)
+       (should (= (count-lines (point-min) (point-max)) 5)))
      (goto-char (point-min))
      (search-forward "four")
      (should-error (flymake-show-diagnostic (point)) :type 'user-error))))

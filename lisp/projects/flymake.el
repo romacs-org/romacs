@@ -1755,12 +1755,19 @@ POS can be a buffer position or a button"
   (pop-to-buffer
    (flymake-show-diagnostic (if (button-type pos) (button-start pos) pos))))
 
+(defun flymake--listed-before (property)
+  "The order of a listing's entries by PROPERTY, a number.
+One whose place is not known has none, and comes last."
+  (lambda (a b)
+    (< (or (flymake--listed (car a) property) most-positive-fixnum)
+       (or (flymake--listed (car b) property) most-positive-fixnum))))
+
 (defvar flymake--tabulated-list-format-base
   `[("File" 15)
-    ("Line" 4 ,(lambda (a b) (< (flymake--listed (car a) :line) (flymake--listed (car b) :line)))
+    ("Line" 4 ,(flymake--listed-before :line)
      :right-align t)
     ("Col" 3 nil :right-align t)
-    ("Type" 4 ,(lambda (a b) (< (flymake--listed (car a) :severity) (flymake--listed (car b) :severity))))
+    ("Type" 4 ,(flymake--listed-before :severity))
     ("Origin" 6 t)
     ("Code" 4 t)
     ("Message" 0 t)])
