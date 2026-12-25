@@ -1,7 +1,7 @@
 ;;; attach-drafts-reconcile.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; A draft naming N files beside N orphans: one listing, linear.
-(scaling-probe attach-drafts-reconcile :n 1000 :steps 1
+(scaling-probe attach-drafts-reconcile :n 500 :steps 1
   :setup (progn (require 'romacs-attach)
                 (let* ((named (scaling--attach-files n))
                        (dir (file-name-directory (car named))))

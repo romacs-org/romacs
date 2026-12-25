@@ -93,47 +93,52 @@ fn fileio_gui_native_close_prompts_and_keeps_pending_redraw() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), "first\nsecond\nthird\n");
 }
 
-#[test]
-fn fileio_gui_native_close_rejects_stale_consent_after_other_input() {
-    for interleave in ["edit", "hidden", "switch", "save"] {
-        let (mut vm, file) = fileio_fixture(&format!("stale-{interleave}"));
-        printed(&mut vm, "(setq fileio-original (current-buffer)) (insert \"unsaved\")");
-        if interleave == "hidden" {
-            printed(&mut vm, "(set-buffer (get-buffer-create \"*scratch*\")) (set-window-buffer (selected-window) (current-buffer))");
-        }
-        let mut presentation = crate::presentation::Presentation::default();
-        let mut commands = crate::command::Commands::default();
-        assert!(!presentation.window_close(&mut vm).unwrap());
-        assert_ne!(printed(&mut vm, "romacs-gui-pending"), "nil");
-        if interleave == "switch" {
-            printed(&mut vm, "(set-buffer (get-buffer-create \"*scratch*\")) (set-window-buffer (selected-window) (current-buffer))");
-        }
-        let before_keys = printed(&mut vm, "(buffer-string)");
-        let keys: &[i64] = if interleave == "save" { &[24, 19, 121] }
-            else if interleave == "switch" { &[121] } else { &[97, 121] };
-        for code in keys {
-            presentation.command(&mut vm, &mut commands, CommandEvent::Character(*code)).unwrap();
-        }
-        assert_eq!(printed(&mut vm, "romacs-gui-quit-requested"), "nil", "late y consent: interleave={interleave}");
-        assert_eq!(printed(&mut vm, "romacs-gui-pending"), "nil");
-        let original = printed(&mut vm, "(with-current-buffer fileio-original (buffer-string))");
-        assert!(original.contains("unsaved"));
-        if interleave == "edit" {
-            assert_eq!(original, "\"unsavedayfirst\\nsecond\\nthird\\n\"");
-        } else if interleave == "hidden" {
-            assert_eq!(printed(&mut vm, "(buffer-string)"), format!("{}ay\"", before_keys.strip_suffix('"').unwrap()));
-            assert_eq!(original, "\"unsavedfirst\\nsecond\\nthird\\n\"");
-        }
-        if interleave == "save" {
-            assert!(std::fs::read_to_string(&file).unwrap().contains("unsaved"));
-        } else {
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\nsecond\nthird\n");
-        }
-        assert!(printed(&mut vm, "(buffer-string)").contains('y'), "late y must insert normally");
-        println!("stale consent rejected: interleave={interleave}");
+fn native_close_rejects_stale_consent(interleave: &str) {
+    let (mut vm, file) = fileio_fixture(&format!("stale-{interleave}"));
+    printed(&mut vm, "(setq fileio-original (current-buffer)) (insert \"unsaved\")");
+    if interleave == "hidden" {
+        printed(&mut vm, "(set-buffer (get-buffer-create \"*scratch*\")) (set-window-buffer (selected-window) (current-buffer))");
     }
+    let mut presentation = crate::presentation::Presentation::default();
+    let mut commands = crate::command::Commands::default();
+    assert!(!presentation.window_close(&mut vm).unwrap());
+    assert_ne!(printed(&mut vm, "romacs-gui-pending"), "nil");
+    if interleave == "switch" {
+        printed(&mut vm, "(set-buffer (get-buffer-create \"*scratch*\")) (set-window-buffer (selected-window) (current-buffer))");
+    }
+    let before_keys = printed(&mut vm, "(buffer-string)");
+    let keys: &[i64] = if interleave == "save" { &[24, 19, 121] }
+        else if interleave == "switch" { &[121] } else { &[97, 121] };
+    for code in keys {
+        presentation.command(&mut vm, &mut commands, CommandEvent::Character(*code)).unwrap();
+    }
+    assert_eq!(printed(&mut vm, "romacs-gui-quit-requested"), "nil", "late y consent: interleave={interleave}");
+    assert_eq!(printed(&mut vm, "romacs-gui-pending"), "nil");
+    let original = printed(&mut vm, "(with-current-buffer fileio-original (buffer-string))");
+    assert!(original.contains("unsaved"));
+    if interleave == "edit" {
+        assert_eq!(original, "\"unsavedayfirst\\nsecond\\nthird\\n\"");
+    } else if interleave == "hidden" {
+        assert_eq!(printed(&mut vm, "(buffer-string)"), format!("{}ay\"", before_keys.strip_suffix('"').unwrap()));
+        assert_eq!(original, "\"unsavedfirst\\nsecond\\nthird\\n\"");
+    }
+    if interleave == "save" {
+        assert!(std::fs::read_to_string(&file).unwrap().contains("unsaved"));
+    } else {
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first\nsecond\nthird\n");
+    }
+    assert!(printed(&mut vm, "(buffer-string)").contains('y'), "late y must insert normally");
+    println!("stale consent rejected: interleave={interleave}");
 }
 
+#[test]
+fn fileio_gui_native_close_rejects_stale_consent_after_an_edit() { native_close_rejects_stale_consent("edit"); }
+#[test]
+fn fileio_gui_native_close_rejects_stale_consent_with_the_file_hidden() { native_close_rejects_stale_consent("hidden"); }
+#[test]
+fn fileio_gui_native_close_rejects_stale_consent_after_a_switch() { native_close_rejects_stale_consent("switch"); }
+#[test]
+fn fileio_gui_native_close_rejects_stale_consent_after_a_save() { native_close_rejects_stale_consent("save"); }
 
 fn quit_by_keyboard(vm: &mut Vm, answers: &[i64]) -> romacs_vm::CommandOutcome {
     let events = answers.iter().map(i64::to_string).collect::<Vec<_>>().join(" ");

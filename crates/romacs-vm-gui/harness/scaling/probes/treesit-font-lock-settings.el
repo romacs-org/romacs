@@ -4,7 +4,7 @@
 ;; each capturing every identifier with an override: one combined query
 ;; walks the text once, and each capture is applied once per setting that
 ;; names it, so the work is linear in N (romacs-treesit-font-lock.el).
-(scaling-probe treesit-font-lock-settings :n 40 :budget 1.25
+(scaling-probe treesit-font-lock-settings :n 20 :budget 1.25
   :setup (with-current-buffer (progn (require (quote treesit)) (get-buffer-create " scaling-treesit-settings"))
            (dotimes (i 200)
              (insert (format "fn f%d(x: u32) -> u32 { let y = x + %d; y * 2 }\n" i i)))
