@@ -29,7 +29,7 @@
   "The idle timer that offers the region, while one may be active.")
 
 (defvar romacs-primary--offered nil
-  "What was offered since the region became active, or nil.
+  "What was offered since there last was no region for a while, or nil.
 \(TEXT BUFFER START END TICK), TICK being the buffer's when it was.")
 
 (defvar romacs-primary--size nil
@@ -56,12 +56,13 @@ the region only if the command had not moved point before its first change."
     (run-hook-with-args 'post-select-region-hook text)))
 
 (defun romacs-primary--idle ()
-  "Offer the selected window's region; without one, stop looking."
+  "Offer the selected window's region; without one, stop looking.
+The next region is then offered whatever it holds."
   (with-current-buffer (window-buffer)
     (cond (track-mouse nil)             ; still dragging
           ((region-active-p) (romacs-primary-offer))
           (t (cancel-timer romacs-primary--timer)
-             (setq romacs-primary--timer nil)))))
+             (setq romacs-primary--timer nil romacs-primary--offered nil)))))
 
 (defun romacs-primary--command ()
   "A command begins: what was saved before is not its region."
@@ -75,9 +76,9 @@ the region only if the command had not moved point before its first change."
     (setq romacs-primary--timer (run-with-idle-timer romacs-primary-delay t #'romacs-primary--idle))))
 
 (defun romacs-primary--ended ()
-  "The region is active no more: the next one is offered whatever it holds."
-  (remove-hook 'pre-command-hook #'romacs-primary--command)
-  (setq romacs-primary--offered nil))
+  "The region is active no more, or not until its command sets it again, as
+`mouse-set-region' does: what was offered of it still was."
+  (remove-hook 'pre-command-hook #'romacs-primary--command))
 
 (add-hook 'activate-mark-hook #'romacs-primary--watch)
 (add-hook 'deactivate-mark-hook #'romacs-primary--ended)

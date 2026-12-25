@@ -91,9 +91,14 @@
       (save-excursion (goto-char (point-max)) (let (deactivate-mark) (insert " four")))
       (romacs-primary--idle))
     (should saved-region-selection)
+    ;; `mouse-set-region' ends the region and sets it again.
     (deactivate-mark)
+    (select 1 4)
+    (romacs-primary--idle)
     (should (equal offered '("one")))
-    ;; Selected anew, the same text is this session's again.
+    ;; Selected anew after a while, the same text is this session's again.
+    (deactivate-mark)
+    (romacs-primary--idle)
     (select 1 4)
     (romacs-primary--idle)
     (goto-char 8)
@@ -108,6 +113,7 @@
     (select 5 8)
     (deactivate-mark)
     (should (equal offered '("two")))
+    (romacs-primary--idle)
     ;; A command that changed the region first: what it held.
     (select 5 8)
     (run-hooks 'pre-command-hook)
