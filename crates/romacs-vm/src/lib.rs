@@ -213,7 +213,6 @@ mod save_excursion;
 mod map_list;
 mod closure_key;
 mod numbers;
-mod metadata;
 mod variable_definitions;
 mod variable_runtime;
 mod char_widths;
