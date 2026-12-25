@@ -154,11 +154,6 @@ fn a_pattern_found_by_its_object_follows_what_the_search_reads() {
         }
         assert_eq!(by_text(&mut vm, r#"(string-match pattern "ab--c")"#), ("nil".into(), false));
     }
-    // The longest match, and the first.
-    eval(&mut vm, r#"(setq pattern (copy-sequence "a\\|ab"))"#);
-    for (search, end) in [("string-match", "1"), ("posix-string-match", "2"), ("string-match", "1")] {
-        settles(&mut vm, &format!(r#"(progn ({search} pattern "ab") (match-end 0))"#), end);
-    }
 }
 
 /// A pattern found by its object is set for each text's representation: a

@@ -13,6 +13,7 @@
 (require 'keymap-popup)
 (require 'romacs-key-hint)
 (require 'vc-change)
+(require 'vc-ops-core)
 
 (declare-function vc-status--root "vc-status" ())
 (declare-function vc-status--files "vc-status" (kind))
@@ -28,13 +29,6 @@
 (defvar-local vc-status--commit-view nil "The staged change shown beside a message buffer.")
 (defvar-local vc-status--commit-windows nil "The window layout before committing.")
 
-(defun vc-status--output (text)
-  "Show TEXT, a failed operation's output, in a buffer of its own."
-  (with-current-buffer (get-buffer-create "*vc-status output*")
-    (let ((inhibit-read-only t)) (erase-buffer) (insert text "\n"))
-    (special-mode)
-    (display-buffer (current-buffer))))
-
 (defun vc-status--drop-draft (message-buffer message)
   "Drop MESSAGE-BUFFER and its staged change unless its text changed."
   (when (and (buffer-live-p message-buffer)
@@ -48,10 +42,10 @@
         (when (buffer-live-p view) (quit-windows-on view t))
         (quit-windows-on message-buffer t)))))
 
-(defun vc-status--committed (status message-buffer message error)
-  "Finish a commit for STATUS of MESSAGE with ERROR or nil, then refresh."
+(defun vc-status--committed (root status message-buffer message error)
+  "Finish a commit in ROOT for STATUS of MESSAGE with ERROR or nil, then refresh."
   (if error
-      (progn (vc-status--output error)
+      (progn (vc-ops-show-output root "Commit" error)
              (message "Not committed: %s" (car (split-string error "\n")))
              (when (buffer-live-p message-buffer) (pop-to-buffer message-buffer)))
     (message "Committed")
@@ -64,14 +58,15 @@
 (defun vc-status--run-commit (status message keys &optional message-buffer)
   "Commit for STATUS with MESSAGE and KEYS asynchronously."
   (with-current-buffer status
-    (vc-change-write
-     "committed"
-     (lambda ()
-       (message "Committing...")
-       (apply #'vc-call-backend (vc-change-backend-name vc-change--change) 'commit (vc-status--root) message
-              (vc-change-write-callback
-               status (lambda (error) (vc-status--committed status message-buffer message error)))
-              keys)))))
+    (let ((root (vc-status--root)))
+      (vc-change-write
+       "committed"
+       (lambda ()
+         (message "Committing...")
+         (apply #'vc-call-backend (vc-change-backend-name vc-change--change) 'commit root message
+                (vc-change-write-callback
+                 status (lambda (error) (vc-status--committed root status message-buffer message error)))
+                keys))))))
 
 (defun vc-status--head-keys ()
   "The `commit' keys holding a commit to HEAD as shown."

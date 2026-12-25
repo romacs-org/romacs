@@ -535,8 +535,9 @@ end, `romacs-agent-caught-up-functions', and is done once then."
       (expand-file-name "romacs/agents/" (if (string-prefix-p "/" state) state "~/.local/state"))))
 
   (defun romacs-agent--runtime-root ()
-    "Return the runtime directory for live agent sockets."
-    (expand-file-name "romacs/agents/" (or (getenv "XDG_RUNTIME_DIR") (format "/tmp/romacs%d" (user-uid)))))
+    "The root of live agent sockets; a relative XDG_RUNTIME_DIR counts as unset."
+    (let ((login (or (getenv "XDG_RUNTIME_DIR") "")))
+      (expand-file-name "romacs/agents/" (if (string-prefix-p "/" login) login (format "/tmp/romacs%d" (user-uid))))))
 
   (defun romacs-agent--marks-dir ()
     "Return the directory holding agent obligation marks."
@@ -546,9 +547,8 @@ end, `romacs-agent-caught-up-functions', and is done once then."
     "List up to COUNT obligation mark names in DIR, or all if COUNT is nil."
     (directory-files dir nil "\\`[0-9a-f]" count count)))
 
-;; What waits on a session is marked in one directory, a file a mark, so
-;; a start knows which to load by listing it: never a session's own
-;; directory, however many sessions are recorded.
+;; What waits on a session is marked in one directory, a file a mark: a
+;; start lists that one, however many sessions are recorded.
 
 (defun romacs-agent-mark (id kind on)
   "Mark that KIND waits on the session ID names, ON, or no longer."

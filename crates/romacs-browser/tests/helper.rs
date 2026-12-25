@@ -653,8 +653,11 @@ fn a_popup_asks_and_blocks_as_any_page() {
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     session.send(&Request::Open { page: 1, url: base.clone(), viewport: viewport(), hidden: false, load: 1 });
     session.wait_for_load(1, 1);
-    let rules = serde_json::json!({ "enabled": true, "rulesText": "/ads/x.js" }).to_string();
-    session.send(&Request::Call { page: 1, request: 10, method: "Romacs.adblock.configure".into(), params: rules });
+    let list = dir.join("rules.txt");
+    std::fs::write(&list, "/ads/x.js").expect("fixture");
+    let rules = serde_json::json!({ "lists": [format!("file://{}", list.display())], "cacheDir": dir.join("adblock") });
+    session.send(&Request::Call { page: 1, request: 9, method: "Romacs.adblock.configure".into(), params: rules.to_string() });
+    session.send(&Request::Call { page: 1, request: 10, method: "Romacs.adblock.refresh".into(), params: "{\"wait\":true}".into() });
     let Push::Reply { ok, result, .. } = session.until("the rules", |push| matches!(push, Push::Reply { request: 10, .. })) else { unreachable!() };
     assert!(ok, "{result}");
     evaluate_call(&mut session, 11, "window.open('/popup', 'p', 'width=300,height=200') !== null");

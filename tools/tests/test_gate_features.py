@@ -16,7 +16,7 @@ GATE = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'gate'), run_nam
 
 class GraphicsGroup(unittest.TestCase):
     def test_only_audited_gui_modules_bypass_graphics(self):
-        config = tomllib.loads(GATE['display_group'](1))
+        config = tomllib.loads(GATE['test_groups'](1))
         group, = [rule for rule in config['profile']['default']['overrides']
                   if rule.get('test-group') == 'graphics']
         self.assertIn(f"& not ({GATE['BATCH']})", group['filter'])
@@ -63,6 +63,7 @@ class NonincrementalGate(unittest.TestCase):
         self.enterContext(mock.patch.dict(GATE['inner'].__globals__, {
             'CACHE': self.root / 'cache', 'SHORT': self.root / 'scratch', 'SCCACHE': '/usr/bin/env',
             'environment_identity': lambda *_: ('fixture', {}, {}),
+            'test_groups': lambda _: '',  # Nextest refuses groups whose packages the fixture lacks.
             'frozen_module': lambda _, name: GATE['frozen_module'](Path(__file__).resolve().parents[2], name),
         }))
         self.write('Cargo.toml', '[workspace]\nmembers=["vm", "helper"]\nresolver="2"\n'

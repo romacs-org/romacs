@@ -44,6 +44,11 @@ impl<'a, T: Summarized> Branch<'a, T> {
 
     pub(crate) fn item(&self) -> &'a T { &self.0.item }
 
+    /// The subtrees before and after the item.
+    pub(crate) fn sides(&self) -> [Option<Self>; 2] {
+        [&self.0.left, &self.0.right].map(|side| side.as_ref().map(Self))
+    }
+
     pub(crate) fn children(&self) -> impl Iterator<Item = Self> + use<'a, T> {
         self.0.left.iter().chain(&self.0.right).map(Self)
     }

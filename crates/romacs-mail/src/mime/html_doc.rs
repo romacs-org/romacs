@@ -153,25 +153,47 @@ fn url_end(bytes: &[u8], from: usize) -> usize {
         .map_or(bytes.len(), |p| from + p)
 }
 
-/// `html` stripped, until nothing more strips, of `<base>`, every
-/// `<meta>`, every `<link>` when remote media is blocked (prevents
-/// preconnect/dns-prefetch leaks outside CSP), and unless allowed,
+/// Mail strips clean in two passes.  Tags within tags take one a level, and
+/// the sender chooses how many.
+const STRIP_PASSES: usize = 8;
+
+/// The tags `policy` refuses, and whether what they enclose goes with them:
+/// `<base>`, every `<meta>`, every `<link>` when remote media is blocked
+/// (prevents preconnect/dns-prefetch leaks outside CSP), and unless allowed,
 /// `<script>` blocks.
+fn refused_tags(policy: HtmlPrivacyPolicy) -> impl Iterator<Item = (&'static str, bool)> + Clone {
+    [("base", false, true), ("meta", false, true), ("link", false, !policy.allow_remote_media), ("script", true, !policy.allow_scripts)]
+        .into_iter()
+        .filter_map(|(name, block, refused)| refused.then_some((name, block)))
+}
+
+/// `html` stripped of the tags `policy` refuses until nothing more strips;
+/// what is left of them after `STRIP_PASSES` becomes text.
 fn harden(html: &str, policy: HtmlPrivacyPolicy) -> String {
+    let refused = refused_tags(policy);
     let mut cur = html.to_owned();
-    loop {
-        let mut next = strip_tags(&strip_tags(&cur, "base", false), "meta", false);
-        if !policy.allow_remote_media {
-            next = strip_tags(&next, "link", false);
-        }
-        if !policy.allow_scripts {
-            next = strip_tags(&next, "script", true);
-        }
+    for _ in 0..STRIP_PASSES {
+        let next = refused.clone().fold(cur.clone(), |html, (name, block)| strip_tags(&html, name, block));
         if next == cur {
             return cur;
         }
         cur = next;
     }
+    refused.fold(cur, |html, (name, _)| escape_tags(&html, name))
+}
+
+/// `html` with each `<name ...>` tag made text.
+fn escape_tags(html: &str, name: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut last = 0;
+    while let Some(start) = find_tag(lower.as_bytes(), last, name) {
+        out.push_str(&html[last..start]);
+        out.push_str("&lt;");
+        last = start + 1;
+    }
+    out.push_str(&html[last..]);
+    out
 }
 
 /// `html` without each `<name ...>` tag, through its `</name ...>` (or
@@ -435,6 +457,18 @@ mod tests {
         let lower = out.to_ascii_lowercase();
         assert!(!lower.contains("refresh"), "{out}");
         assert!(!lower.contains("<script"), "{out}");
+    }
+
+    /// A pass for each level would take minutes.
+    #[test]
+    fn tags_nested_past_all_reason_become_text() {
+        for tag in ["meta", "link"] {
+            let (open, rest) = tag.split_at(2);
+            let nest = format!("{}{}", format!("<{open}").repeat(100_000), format!("{rest} >").repeat(100_000));
+            let out = harden(&format!("<p>before{nest}after"), HtmlPrivacyPolicy::default());
+            assert!(find_tag(out.as_bytes(), 0, tag).is_none(), "{tag}");
+            assert!(out.starts_with("<p>before"));
+        }
     }
 
     #[test]

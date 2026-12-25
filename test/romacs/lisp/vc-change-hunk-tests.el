@@ -30,21 +30,24 @@
   (should-not (vc-change--hunk-bounds 10 20 14 14)))
 
 (ert-deftest vc-change-hunk-patch-whole-or-selected ()
-  (let ((entry '(:file "a b" :status added))
-        (selection '("@@ -0,0 +1,2 @@ fn" "+a\r\n+b\r\n" 1 1)))
-    (should (equal (vc-change--hunk-patch entry)
-                   '("--- /dev/null\n+++ b/a b\t\n" . whole)))
-    (should (equal (vc-change--hunk-patch entry selection)
-                   '("--- a/a b\t\n+++ b/a b\t\n" . "@@ -0,0 +1,1 @@ fn\n+b\r\n")))
-    (should (equal (vc-change--hunk-patch entry selection t)
-                   '("--- a/a b\t\n+++ b/a b\t\n" . "@@ -1,1 +1,2 @@ fn\n a\r\n+b\r\n")))))
+  (let* ((entry '(:file "a b" :status added))
+         (hunk '(:header "@@ -0,0 +1,2 @@ fn" :body "+a\r\n+b\r\n"))
+         (second (append '(:lines (1 . 1)) hunk)))
+    (should (equal (vc-change--hunk-patch entry hunk)
+                   "--- /dev/null\n+++ b/a b\t\n@@ -0,0 +1,2 @@ fn\n+a\r\n+b\r\n"))
+    (should (equal (vc-change--hunk-patch entry second)
+                   "--- a/a b\t\n+++ b/a b\t\n@@ -0,0 +1,1 @@ fn\n+b\r\n"))
+    (should (equal (vc-change--hunk-patch entry second t)
+                   "--- a/a b\t\n+++ b/a b\t\n@@ -1,1 +1,2 @@ fn\n a\r\n+b\r\n"))))
 
 (ert-deftest vc-change-hunk-patch-refuses-empty-or-incomplete-cuts ()
   (let ((entry '(:file "x" :status modified)))
-    (should (equal (vc-change--hunk-patch entry '("@@ -1 +1,2 @@" " a\n+b\n" 0 0))
+    (should (equal (should-error (vc-change--hunk-patch entry '(:header "@@ -1 +1,2 @@" :body " a\n+b\n" :lines (0 . 0)))
+                                 :type 'user-error)
                    '(user-error "No change in the region")))
-    (should (equal (vc-change--hunk-patch
-                    entry '("@@ -1 +1 @@" "-a\n\\ No newline at end of file\n+b\n" 2 2))
+    (should (equal (should-error (vc-change--hunk-patch
+                                  entry '(:header "@@ -1 +1 @@" :body "-a\n\\ No newline at end of file\n+b\n" :lines (2 . 2)))
+                                 :type 'user-error)
                    (list 'user-error
                          (format-message "Select through the end of the file: its last line's newline changes"))))))
 

@@ -6,7 +6,7 @@ use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
 use crate::db::index::{index_files, indexed_message_of, parse_files};
 use crate::db::tag::apply_tags_to;
-use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename};
+use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename, sync_names};
 use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::FxHashSet;
@@ -212,6 +212,9 @@ pub fn apply_commit_with_partial(
     let mut out = CommitOutcome::default();
     let res = (|| -> Result<(), MailError> {
         let published = publish_staged(commit);
+        // Rows that outlive their files would name them as deleted here.  With
+        // none, the next pass finds the files there.
+        sync_names(published.all_new.iter().map(PathBuf::as_path))?;
         index_commit_files(conn, config, &commit.local_folder, &published.all_new, &mut out)?;
         // A file renamed since the pass listed it (the user retagged it) keeps
         // its old agreed flags, so the next pass merges both changes.
@@ -508,6 +511,33 @@ mod tests {
                 flags: Flags::from_letters("FS")
             }]
         );
+    }
+
+    #[test]
+    fn mail_whose_name_may_not_last_is_not_marked_as_fetched() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tmp");
+        let mut conn = open_writer(&dir.path().join("i.sqlite")).expect("open");
+        let inbox = dir.path().join("Acct/Inbox");
+        let staged = crate::maildir::stage_delivery(&inbox, "b7", "", b"Message-ID: <b7@example.org>\n\nbody\n").expect("stage");
+        let mut commit = SyncCommit {
+            account: "A".into(),
+            folder: "INBOX".into(),
+            local_folder: "Acct/Inbox".into(),
+            uidvalidity: 1,
+            highest: 7,
+            rows: vec![Pair { uid: 7, base: "b7".into(), flags: Flags::EMPTY }],
+            staged_files: vec![staged],
+            ..SyncCommit::default()
+        };
+        // Files can be renamed into it, but it cannot be opened to be synced.
+        let mode = |bits| std::fs::set_permissions(inbox.join("new"), std::fs::Permissions::from_mode(bits)).expect("chmod");
+        mode(0o300);
+        let done = apply_commit(&mut conn, &MailConfig::default(), &mut commit);
+        mode(0o755);
+        assert!(matches!(done, Err(MailError::Io(_))), "{done:?}");
+        assert!(inbox.join("new/b7:2,").is_file());
+        assert_eq!(load_folder(&conn, "A", "INBOX").expect("load"), None);
     }
 
     #[test]

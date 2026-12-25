@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'seq)
 (require 'subr-x)
 (require 'romacs-agent-agy-tools)
 (require 'romacs-agent-core)
@@ -84,8 +85,7 @@
         (enums (romacs-agent--value (gethash "enum" schema))))
     (cond
      ((vectorp alts)
-      (cl-loop for item across alts
-               when (hash-table-p item)
+      (cl-loop for item in (seq-filter #'hash-table-p alts)
                for val = (romacs-agent--value (gethash "const" item))
                for title = (or (romacs-agent--agy-non-blank (gethash "title" item))
                                (and (stringp val) val))

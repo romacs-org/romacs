@@ -366,5 +366,23 @@ dropped, the buffer left writable."
       (vc-blame-tests--idle 1)
       (should (seq-set-equal-p (buffer-list) buffers)))))
 
+(ert-deftest vc-blame-asked-twice-for-before-opens-it-once ()
+  "The first read, stopped by the second, neither fails aloud nor ends it."
+  (vc-blame-tests--with-file
+    (vc-blame)
+    (vc-blame-tests--wait)
+    (goto-char (point-min))
+    (forward-line 3)
+    (let ((opened 0) (said nil))
+      (cl-letf (((symbol-function 'pop-to-buffer) (lambda (&rest _) (cl-incf opened)))
+                ((symbol-function 'message) (lambda (&rest args) (push args said))))
+        (vc-blame-before)
+        (vc-blame-before)
+        (should vc-blame--reading)
+        (vc-blame-tests--idle 1))
+      (should-not said)
+      (should (= opened 1))
+      (should-not vc-blame--reading))))
+
 (provide 'vc-blame-tests)
 ;;; vc-blame-tests.el ends here

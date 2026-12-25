@@ -221,9 +221,8 @@ class Toolchain(unittest.TestCase):
         script.parent.mkdir(exist_ok=True)
         script.write_text(f'#!/bin/sh\n{agent_env}\n')
         script.chmod(0o755)
-        with patch.dict(os.environ, {'HOME': str(self.root / 'empty'), 'PATH': '/nowhere', **env}, clear=True), \
-             patch.object(check, 'gate', check.load_gate):
-            check.prepare_shell(self.root)
+        with patch.dict(os.environ, {'HOME': str(self.root / 'empty'), 'PATH': '/nowhere', **env}, clear=True):
+            check.tool_env.prepare_shell(self.root)
             path = check.toolchain_path(os.environ)
             return path and tuple(str(Path(shutil.which(tool, path=path)).resolve()) for tool in ('cargo', 'cargo-nextest')), dict(os.environ)
 
@@ -275,7 +274,7 @@ class Toolchain(unittest.TestCase):
                     self.assertEqual({name: env[name] for name in named}, named)
 
     def test_only_tools_that_run_are_named(self):
-        both, pins = str(self.root / 'both'), check.AGENT_PINS
+        both, pins = str(self.root / 'both'), check.tool_env.PINS
         # macOS's profile: no display tools.
         _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'sccache')
         _, env = self.stripped(ready)
@@ -288,7 +287,14 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(found, self.found('both', 'both'))
         self.assertEqual(pins.keys() & env.keys(), {'ROMACS_GATE_FONTCONFIG'})
 
-    def test_without_nix_the_tools_come_from_path_then_the_hosts_defaults(self):
+    def test_half_a_group_in_a_profile_already_on_path_hides_no_whole_one(self):
+        shutil.copy(self.root / 'both/cargo', self.root / 'both/weston')
+        tools, ready = self.profile('cargo', 'cargo-nextest', 'weston')  # No rustc, no Xvfb.
+        found, env = self.stripped(ready, PATH=os.pathsep.join([str(tools), str(self.root / 'both')]))
+        self.assertEqual(found, self.found('both', 'profile/bin'))
+        self.assertEqual(shutil.which('weston', path=env['PATH']), str(self.root / 'both/weston'))
+
+    def test_without_nix_the_tools_come_from_the_hosts_defaults_then_path(self):
         for failing in ('exit 1', f'echo {self.root}/absent/bin', 'true'):
             with self.subTest(agent_env=failing):
                 self.assertEqual(self.stripped(failing, PATH=str(self.root / 'both'))[0], self.found('both', 'both'))
@@ -296,7 +302,21 @@ class Toolchain(unittest.TestCase):
                 host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'nextest'))[0]
                 self.assertEqual(host, self.found('rust', 'nextest'))
                 host = self.stripped(failing, HOME=str(self.root), PATH=str(self.root / 'both'))[0]
-                self.assertEqual(host, self.found('both', 'both'), 'after PATH')
+                self.assertEqual(host, self.found('rust', 'both'), 'before PATH')
+
+    def test_a_setting_that_repeats_the_hosts_pin_yields_to_the_flake(self):
+        _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
+        fonts = f'{self.root}/pinned.conf'
+        with open(self.root / '.config/environment.d/40-romacs-pins.conf', 'a') as config:
+            config.write(f'ROMACS_GATE_FONTCONFIG={fonts}\n')
+        host = {'HOME': str(self.root), 'ROMACS_TOOLCHAIN_BIN': f'{self.root}/rust', 'ROMACS_GATE_FONTCONFIG': fonts}
+        found, env = self.stripped(ready, **host)
+        self.assertEqual(found, self.found('profile/bin', 'profile/bin'))
+        flake = str(self.root / 'profile/etc/fonts/fonts.conf')
+        self.assertEqual((env['ROMACS_GATE_FONTCONFIG'], env['FONTCONFIG_FILE']), (flake, flake))
+        found, env = self.stripped(ready, **host | {'ROMACS_TOOLCHAIN_BIN': f'{self.root}/both', 'ROMACS_GATE_FONTCONFIG': '/mine'})
+        self.assertEqual(found, self.found('both', 'profile/bin'))
+        self.assertEqual(env['ROMACS_GATE_FONTCONFIG'], '/mine')
 
     def test_cargos_home_comes_last_so_it_does_not_win(self):
         # Cargo puts its home's bin before PATH only when PATH lacks it.
@@ -949,7 +969,7 @@ class Threads(unittest.TestCase):
         names = ['crates/romacs-vm/src/gc.rs']
         stage = lambda *args, **kwargs: ('ok', 'stub', [])
         for argv, threads in (([], 8), (['--threads', '1'], 1), (['--threads', '3'], 3)):
-            with self.subTest(argv=argv), patch.object(check, 'prepare_shell'), patch('builtins.print'), \
+            with self.subTest(argv=argv), patch.object(check.tool_env, 'prepare_shell'), patch('builtins.print'), \
                  patch.object(check.git_changes, 'trunk', return_value='beta'), \
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \

@@ -84,6 +84,7 @@ impl BrowserLog {
 /// Resolve the log file path from environment components without touching global
 /// state: `ROMACS_BROWSER_LOG`, else `$XDG_STATE_HOME/romacs/browser.log`,
 /// else `$HOME/.local/state/romacs/browser.log`, else `fallback/romacs/browser.log`.
+/// A state directory that is not absolute counts as unset, as to `xdg-state-home` in Lisp.
 #[must_use]
 pub(crate) fn resolve_path(
     override_path: Option<&std::ffi::OsStr>,
@@ -94,7 +95,7 @@ pub(crate) fn resolve_path(
     if let Some(path) = override_path.filter(|value| !value.is_empty()) {
         return PathBuf::from(path);
     }
-    if let Some(state) = xdg_state_home.filter(|value| !value.is_empty()) {
+    if let Some(state) = xdg_state_home.filter(|value| Path::new(value).is_absolute()) {
         return PathBuf::from(state).join("romacs/browser.log");
     }
     if let Some(home) = home.filter(|value| !value.is_empty()) {
@@ -241,10 +242,12 @@ mod tests {
             resolve_path(Some(OsStr::new("")), Some(OsStr::new("/xdg")), Some(OsStr::new("/h")), fallback),
             PathBuf::from("/xdg/romacs/browser.log")
         );
-        assert_eq!(
-            resolve_path(None, Some(OsStr::new("")), Some(OsStr::new("/h")), fallback),
-            PathBuf::from("/h/.local/state/romacs/browser.log")
-        );
+        for invalid in ["", "state", "~/state"] {
+            assert_eq!(
+                resolve_path(None, Some(OsStr::new(invalid)), Some(OsStr::new("/h")), fallback),
+                PathBuf::from("/h/.local/state/romacs/browser.log")
+            );
+        }
         assert_eq!(
             resolve_path(None, None, None, fallback),
             PathBuf::from("/tmp/romacs/browser.log")
