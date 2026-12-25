@@ -598,7 +598,7 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-fit-chips=       | Chips fitted to a width, the overflow as =+N=                        |
 | =romacs-ui-hue-face=        | A stable hue of the 8-hue Oklch wheel for a key (authors, tags)      |
 | =romacs-ui-kv-block=        | Aligned key-value header lines (VC's header block)                   |
-| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
+| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count tag, meta, trailing hairline        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
 ** Reading width (=romacs-measure=)
@@ -648,8 +648,9 @@ the words alone.
   parts the first and last lines from the rows between them by some pixels.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
-- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
-  mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-tag= is a small one within a line of buffer text, as a section
+  heading's count.  Header and mode lines draw no boxes: a badge there is a
+  pill or a chip.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.
@@ -700,8 +701,8 @@ A box with =:motion selection= is a window's one selected thing.  On an
 overlay it does not hide the row's own card: it lies over that card's
 fill, under its edge, its rail and the chips in it.  Text in its =:face='s
 background, as =hl-line= gives it, shows the box and the tags on it.  Text on
-it is drawn lighter or darker than its face by what keeps the contrast it has
-on a row that is not selected, whichever face that is.
+it is drawn lighter or darker than its face, in its own hue, by what keeps the
+contrast it has on a row that is not selected, or as near that as the hue goes.
 
 When the box goes to another row it is there, whole, in the key's own
 frame.  The box it was stays on the row it left and fades in 90 ms, from

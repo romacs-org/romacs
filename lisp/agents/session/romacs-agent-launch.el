@@ -397,10 +397,7 @@ tasks keep a journal.  Keep the ring for one with earlier ring history."
   (unless (or (romacs-agent--per-turn-p session)
               (and (plist-get (romacs-agent-options session) :parent)
                    (or (zerop (romacs-agent-seq session))
-                       ;; A notes host above a ring starts past sequence one.
-                       (when-let* ((dir (romacs-agent-dir session))
-                                   (journal (expand-file-name "journal.jsonl" dir)))
-                         (eql 1 (ignore-error file-missing (romacs-agent-events--first-seq journal)))))))
+                       (romacs-agent-events-journal-whole-p session))))
     (let ((log-fn (romacs-agent--harness-get session :log-path)))
       (or (and log-fn (funcall log-fn session))
           (and (romacs-agent--harness-get session :ring) t)))))

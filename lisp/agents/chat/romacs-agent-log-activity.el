@@ -62,7 +62,9 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
 (defvar-local romacs-agent-log-activity--groups nil
   "The harness's own workers at their last change of order, by heading.")
 (defvar-local romacs-agent-log-activity--on nil
-  "The id of the thread point was on after the last command, or nil.")
+  "The id of the thread point was on when the command that runs began, or nil.")
+(defvar-local romacs-agent-log-activity--cursor nil
+  "The `cursor-type' to have again off a thread's row, in a list, or nil.")
 (defvar-local romacs-agent-log-activity--card nil
   "How many columns wide the threads' card is.")
 (defvar-local romacs-agent-log-activity--columns nil
@@ -249,15 +251,41 @@ MODEL comes last, and only where all of it fits in what these leave."
   (and (get-text-property start 'romacs-agent-log-delegated-thread)
        (next-single-property-change start 'romacs-agent-log-thread-title)))
 
+(defun romacs-agent-log-activity--before ()
+  "Note the thread at point, for `romacs-agent-log-activity--rest'."
+  (setq romacs-agent-log-activity--on (romacs-agent-log-activity--at-point)))
+
+(defun romacs-agent-log-activity--marking-p ()
+  "Whether point is the end of a selection or what a search found."
+  (or (and (region-active-p) (not deactivate-mark)) (bound-and-true-p isearch-mode)))
+
 (defun romacs-agent-log-activity--rest ()
   "Rest point on the title of a thread that a key brought it to, clear of
 its mark.  A click leaves it where it was made, a search on what it found,
 and a selection where it ends."
-  (let ((id (romacs-agent-log-activity--at-point)))
-    (unless (equal id romacs-agent-log-activity--on)
-      (setq romacs-agent-log-activity--on id)
-      (when (and id (not (or mark-active (bound-and-true-p isearch-mode) (mouse-event-p last-command-event))))
-        (goto-char (romacs-agent-log-activity--title-at (pos-bol)))))))
+  (let* ((id (romacs-agent-log-activity--at-point))
+         (shown (or (null id) (romacs-agent-log-activity--marking-p))))
+    (unless (or shown (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
+      (goto-char (romacs-agent-log-activity--title-at (pos-bol))))
+    (setq romacs-agent-log-activity--on nil)
+    (romacs-agent-log-activity--set-cursor shown)))
+
+(defun romacs-agent-log-activity--set-cursor (shown)
+  "Have this chat's cursor SHOWN, or none.  Another window's, drawn only
+over a mode line of its own, goes with the selected one's."
+  (if shown
+      (when romacs-agent-log-activity--cursor
+        (setq cursor-type (pop romacs-agent-log-activity--cursor)))
+    (unless romacs-agent-log-activity--cursor
+      (setq romacs-agent-log-activity--cursor (list cursor-type)
+            cursor-type nil))))
+
+(defun romacs-agent-log-activity--show-cursor (&rest _)
+  "Show the cursor of the selected window, but on a thread's row, whose box
+says where point is: what no command changed, the hook after each does not."
+  (when (eq (window-buffer) (current-buffer))
+    (romacs-agent-log-activity--set-cursor
+     (or (not (romacs-agent-log-activity--at-point)) (romacs-agent-log-activity--marking-p)))))
 
 (defun romacs-agent-log-activity--row-at-point (focused)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
@@ -280,6 +308,7 @@ only when FOCUSED."
      (set-marker start nil)
      (set-marker end nil)))
   (setq romacs-agent-log-activity--view nil)
+  (romacs-agent-log-activity--show-cursor)
   (romacs-agent-log-activity--untrack))
 
 (defun romacs-agent-log-activity--teardown ()
@@ -387,7 +416,9 @@ Dead or stale entries are pruned."
             romacs-agent-log-activity--nodes (make-hash-table :test #'equal))
       (romacs-agent-log-activity--track)
       (romacs-list-select-setup #'romacs-agent-log-activity--row-at-point)
+      (add-hook 'pre-command-hook #'romacs-agent-log-activity--before nil t)
       (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
+      (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t)
       ewoc)))
 
 (defun romacs-agent-log-activity--group (row)
@@ -646,6 +677,7 @@ buffer, or WIDTH while none does."
             (romacs-agent-log-activity--sync (romacs-agent-crew-all crew) since width at))
           (romacs-agent-log-activity--part))
         (when saved (romacs-agent-log-activity--restore saved)))
+      (romacs-agent-log-activity--show-cursor)
       (setq romacs-agent-log-activity--version version romacs-agent-log-activity--format style))))
 
 (defun romacs-agent-log-activity--stale-p (data)

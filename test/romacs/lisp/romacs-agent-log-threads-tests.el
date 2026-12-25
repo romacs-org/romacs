@@ -44,7 +44,7 @@
                                '("5 more: 4 working, 1 done"))))
         ;; One that waits for something is not at work; none is said to be.
         (should (equal (last (lines (append (mapcar (lambda (row) (plist-put (copy-sequence row) :key 'limited)) open) rest) 50))
-                       '("2 more: 1 waiting, 1 done")))
+                       '("2 more: 1 held up, 1 done")))
         ;; What has not ended can stand before what failed.
         (should (equal (lines (list asks (car failed) (car rest)) 50)
                        '("3 threads 1 waiting on you" "◆ last Asks you" "✗ late Failed" "1 more: 1 done")))
