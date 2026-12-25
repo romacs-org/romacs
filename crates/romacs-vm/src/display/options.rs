@@ -51,14 +51,11 @@ impl Vm {
             return Err(self.source_string(message)?.to_owned());
         }
         if p == Op::DisplayDefineFace { return self.display_define_face(start); }
-        let frame = matches!(p, Op::SelectedFrame | Op::FramePixelWidth | Op::FramePixelHeight);
-        let identity = if frame { self.selected_frame_value()? } else { self.selected_window_value()? };
-        let argument = if n > 0 && self.mutator.stack[start] != Value::NIL { self.mutator.stack[start] } else { identity };
-        if frame && !self.frame(argument).is_ok_and(|f| f.live) {
-            return Err("unknown frame/window".into());
-        }
         match p {
-            Op::SelectedFrame => Ok(identity),
+            Op::SelectedFrame => {
+                let frame = self.selected_frame_value()?;
+                if self.frame(frame).is_ok_and(|f| f.live) { Ok(frame) } else { Err("unknown frame/window".into()) }
+            }
             // window.c Fwindow_vscroll: pixels, else canonical lines, a float when not whole.
             Op::WindowVscroll => {
                 let window = self.decode_window(if n > 0 { self.mutator.stack[start] } else { Value::NIL }, crate::window::WindowReq::Live)?;
@@ -66,8 +63,6 @@ impl Vm {
                 self.window_vscroll(window, pixels)
             }
             Op::SetWindowVscroll => self.set_window_vscroll_primitive(start, n),
-            Op::FramePixelWidth => Value::integer(self.frame_native(argument)?.0),
-            Op::FramePixelHeight => Value::integer(self.frame_native(argument)?.1),
             _ => Err("unknown display primitive".into()),
         }
     }

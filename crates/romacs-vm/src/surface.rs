@@ -15,7 +15,6 @@ impl Vm {
             Primitive::Integerp => value.integer_value().is_some()
                 || matches!(self.object_if(value), Some(data::Object::Bignum(_))),
             Primitive::Fixnump => value.integer_value().is_some(),
-            Primitive::Bignump => matches!(self.object_if(value), Some(data::Object::Bignum(_))),
             Primitive::Consp => value.tag() == 3,
             Primitive::Symbolp => {
                 value == Value::NIL

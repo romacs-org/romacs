@@ -82,7 +82,7 @@ fn first_argument(p: Primitive) -> Option<&'static str> {
         Op::Require | Op::Provide | Op::Featurep | Op::SymbolValue | Op::Boundp | Op::Fboundp | Op::Set | Op::Makunbound
         | Op::MakeLocalVariable | Op::MakeVariableBufferLocal | Op::SpecialVariableP | Op::Defalias => "symbolp",
         Op::Setcar | Op::Setcdr => "consp",
-        Op::Car | Op::Cdr | Op::KillNew | Op::Macroexpand | Op::Kbd => "listp",
+        Op::Car | Op::Cdr | Op::Macroexpand | Op::Kbd => "listp",
         Op::Length | Op::Nreverse | Op::CopySequence => "sequencep",
         Op::ByteToChar => "fixnump",
         Op::CharToByte | Op::OverlaysAt | Op::NextOverlayChange | Op::CopyMarker => "integer-or-marker-p",
@@ -91,7 +91,7 @@ fn first_argument(p: Primitive) -> Option<&'static str> {
         Op::WindowBuffer | Op::WindowParameter | Op::SetWindowParameter | Op::DeleteWindowInternal => "windowp",
         Op::WindowStart | Op::WindowPoint | Op::WindowVscroll | Op::SetWindowVscroll | Op::WindowMargins => "window-live-p",
         Op::WindowTotalHeight | Op::WindowTotalWidth | Op::WindowPixelHeight | Op::WindowPixelWidth | Op::WindowNewPixel
-        | Op::WindowParent | Op::WindowChild | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
+        | Op::WindowParent | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
         _ => return None,
     })
 }

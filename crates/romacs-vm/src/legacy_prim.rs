@@ -25,14 +25,18 @@ impl Primitive {
             Op::Car | Op::Cdr | Op::Null | Op::Eq | Op::Memq | Op::Assq | Op::Nth | Op::Setcar | Op::Setcdr => Vm::traversal_primitive,
             Op::Cons => cons,
             Op::Length => length,
-            Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump | Op::Bignump => Vm::surface_primitive,
+            Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump => Vm::surface_primitive,
             Op::List | Op::Member | Op::Stringp | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
-            // Only the image ordinals remain. Each public name resolves to a generated primitive.
+            // Only the image ordinals remain. Each public name resolves to a generated primitive or to Lisp.
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
-            | Op::LookupKey | Op::InsertInherit | Op::Widen => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
+            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
+            | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
+            | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight | Op::RemoveOverlays
+            | Op::Bignump => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
-            Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal | Op::CustomVariableP
+            Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
             | Op::DefvarBoundp | Op::DefvarSetDefault | Op::DefvarFileLocal | Op::Fboundp | Op::Set
             | Op::Makunbound | Op::MakeLocalVariable => Vm::variable_primitive,
             Op::Provide | Op::Featurep => feature,
@@ -55,25 +59,23 @@ fn editor_kernel(p: Op) -> Kernel {
         Op::DefineKey | Op::MakeSparseKeymap | Op::Keymapp | Op::GlobalSetKey
         | Op::CurrentGlobalMap | Op::UseLocalMap | Op::Kbd => Vm::keymap_primitive,
         Op::Get | Op::Put | Op::RawPropertiesAt | Op::GetCharProperty | Op::BufferSubstring
-        | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize
-        | Op::YankPropertyRun | Op::YankFontLockFace | Op::YankCategory | Op::GetProperty
+        | Op::YankFontLockFace | Op::YankCategory | Op::GetProperty
         | Op::MakeMarker | Op::SetMarker | Op::CopyMarker | Op::MarkerPosition | Op::MarkerBuffer
         | Op::MarkerInsertionType | Op::SetMarkerInsertionType | Op::InsertBeforeMarkers
         | Op::MakeOverlay | Op::MoveOverlay | Op::DeleteOverlay | Op::OverlayStart | Op::OverlayEnd
-        | Op::OverlayGet | Op::OverlayPut | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange
-        | Op::RemoveOverlays => Vm::annotation_primitive,
+        | Op::OverlayGet | Op::OverlayPut | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange => Vm::annotation_primitive,
         Op::Insert | Op::DeleteRegion | Op::Substring | Op::Narrow | Op::CharToByte
         | Op::ByteToChar | Op::SetMultibyte | Op::BufferString | Op::ByteString | Op::DecodeUtf8
         | Op::StringToBytes | Op::IsMultibyte | Op::InsertFileBytes | Op::EncodeBufferUtf8
         | Op::DecodeBufferUtf8 => Vm::buffer_primitive,
         Op::DefineError | Op::ErrorMessage => |_, _, _, _| Err("wrong primitive arity".into()),
-        Op::DisplayDefineFace | Op::SelectedFrame | Op::FramePixelWidth | Op::FramePixelHeight
-        | Op::WindowVscroll | Op::SetWindowVscroll | Op::DisplayError => Vm::display_primitive,
+        Op::DisplayDefineFace | Op::SelectedFrame | Op::WindowVscroll
+        | Op::SetWindowVscroll | Op::DisplayError => Vm::display_primitive,
         Op::SelectedWindow | Op::WindowBuffer | Op::WindowStart | Op::WindowPoint | Op::DeleteWindowInternal
         | Op::FrameSelectedWindow | Op::MinibufferWindow | Op::SetWindowMargins | Op::SetWindowParameter
         | Op::SetWindowPoint | Op::SetWindowStart | Op::WindowTotalHeight | Op::SplitWindowInternal
         | Op::WindowResizeApply | Op::SetWindowNewPixel | Op::WindowNewPixel | Op::WindowParent
-        | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowChild | Op::FrameRootWindow
+        | Op::WindowNextSibling | Op::WindowPrevSibling | Op::FrameRootWindow
         | Op::Windowp | Op::WindowLiveP | Op::WindowParameter | Op::WindowParameters | Op::WindowMargins
         | Op::WindowPixelWidth | Op::WindowPixelHeight | Op::WindowTotalWidth => Vm::window_primitive,
         _ => unreachable!("not an editor primitive: {p:?}"),

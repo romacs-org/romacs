@@ -1,5 +1,4 @@
 //! Lisp annotation resolution. Raw per-key presence remains a storage concern.
-mod defaults;
 mod inherit;
 mod plist;
 mod text;
@@ -8,13 +7,30 @@ mod yank;
 #[cfg(test)]
 mod tests;
 
-use defaults::{YANK_EXCLUDED, annotation_definition};
 use crate::coordinates::ByteOffset;
 use crate::properties::{Key, Plist};
 use crate::text::Text;
-use crate::{Closure, Form, NameMap, Primitive, Result, Value, Vm};
+use crate::{Primitive, Result, Value, Vm};
 use std::ops::{Deref, DerefMut, Range};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+/// The initial `yank-excluded-properties`, which subr.el adds to before
+/// simple.el defines it.
+const YANK_EXCLUDED: &[&str] = &[
+    "category",
+    "field",
+    "follow-link",
+    "fontified",
+    "font-lock-face",
+    "help-echo",
+    "intangible",
+    "invisible",
+    "keymap",
+    "local-map",
+    "mouse-face",
+    "read-only",
+    "yank-handler",
+];
 
 impl Vm {
     fn set_annotation_list(&mut self, slot: usize, entries: &[Value]) {
@@ -51,29 +67,6 @@ impl Vm {
                 entries.push(entry);
             }
             self.set_annotation_list(slot, &entries);
-        }
-        if let Some(definition) = annotation_definition(name) {
-            let form = Form::from_json(definition).expect("valid built-in annotation definition");
-            let items = form.list().expect("annotation definition list");
-            // These definitions belong to the VM, not the user's macro world.
-            // In particular, interning from the reader must never execute a
-            // user macro (and thereby collect its partially constructed datum).
-            let inhibited = std::mem::replace(&mut self.macros_inhibited, true);
-            let compiled = self.function(
-                items[0].list().unwrap(),
-                &crate::node::form_nodes(&items[1..]),
-                &NameMap::default(),
-                &crate::LocalSpecials::default(),
-            );
-            self.macros_inhibited = inhibited;
-            let (function, _) = compiled.expect("valid built-in annotation function");
-            let value = self.alloc_closure(Closure {
-                function,
-                captures: vec![],
-                metadata: vec![], document: Value::NIL,
-            });
-            self.define_function(slot, value, crate::symbols::MacroCell::No)
-                .expect("built-in annotation function publication");
         }
     }
     /// The value of the plain variable NAME in the current buffer: its
@@ -178,11 +171,6 @@ impl Vm {
     pub(super) fn text_annotation_primitive(&mut self, op: Primitive, start: usize, n: usize) -> Result<Value> {
         use Primitive as Op;
         match op {
-            Op::KillNew => self.kill_new(start, n),
-            Op::CurrentKill => self.current_kill(start, n),
-            Op::YankPart => self.yank_part(start, n),
-            Op::YankFinalize => self.yank_finalize(start, n),
-            Op::YankPropertyRun => self.yank_property_run(start, n),
             Op::YankFontLockFace | Op::YankCategory => self.yank_properties(op, start, n),
             Op::BufferSubstring => self.annotation_substring(start, n),
             Op::Get | Op::Put => {

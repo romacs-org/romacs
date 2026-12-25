@@ -310,7 +310,12 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 
 #[test]
 fn retired_kernels_report_their_own_image_names() {
-    use crate::Primitive::{BareSymbol, ExpandFileName, FileDirectoryP, InsertInherit, LookupKey, Message, Nconc, Widen};
+    use crate::Primitive::{
+        BareSymbol, Bignump, CurrentKill, CustomVariableP, ExpandFileName, FileDirectoryP, FramePixelHeight,
+        FramePixelWidth, HashKeyAt, HashNext, HashTableContainsP, HashTableKeys, HashTableValues,
+        HashValueAt, InsertInherit, KillNew, LookupKey, Message, Nconc, RemoveOverlays, Widen, WindowChild,
+        YankFinalize, YankPart, YankPropertyRun,
+    };
     let mut vm = Vm::new();
     for (p, error) in [
         (BareSymbol, "retired primitive #:vm2-bare-symbol"),
@@ -321,6 +326,23 @@ fn retired_kernels_report_their_own_image_names() {
         (LookupKey, "retired primitive #:vm2-lookup-key"),
         (InsertInherit, "retired primitive #:vm2-insert-and-inherit"),
         (Widen, "retired primitive #:vm2-widen"),
+        (HashTableKeys, "retired primitive #:vm2-hash-table-keys"),
+        (HashTableValues, "retired primitive #:vm2-hash-table-values"),
+        (HashTableContainsP, "retired primitive #:vm2-hash-table-contains-p"),
+        (HashNext, "retired primitive #:vm2-hash-next"),
+        (HashKeyAt, "retired primitive #:vm2-hash-key"),
+        (HashValueAt, "retired primitive #:vm2-hash-value"),
+        (CustomVariableP, "retired primitive #:vm2-custom-variable-p"),
+        (KillNew, "retired primitive #:vm2-kill-new"),
+        (CurrentKill, "retired primitive #:vm2-current-kill"),
+        (YankPart, "retired primitive #:vm2-yank-part"),
+        (YankFinalize, "retired primitive #:vm2-yank-finalize"),
+        (YankPropertyRun, "retired primitive #:vm2-yank-property-run"),
+        (WindowChild, "retired primitive #:vm2-window-child"),
+        (FramePixelWidth, "retired primitive #:vm2-frame-pixel-width"),
+        (FramePixelHeight, "retired primitive #:vm2-frame-pixel-height"),
+        (RemoveOverlays, "retired primitive #:vm2-remove-overlays"),
+        (Bignump, "retired primitive #:vm2-bignump"),
     ] {
         for engine in [false, true] {
             let result = call_kernel(&mut vm, p, &[Value::NIL], engine);

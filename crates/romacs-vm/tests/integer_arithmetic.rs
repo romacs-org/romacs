@@ -82,8 +82,8 @@ fn bignum_arguments_normalize_after_every_basic_integer_operator() {
     );
     for expression in ["(+ b)", "(- (- b))", "(* b)", "(abs (- b))", "(1- (1+ b))"] {
         check(
-            &format!("(let ((b {big})) (list (= b {expression}) (bignump {expression})))"),
-            "(t t)",
+            &format!("(let ((b {big})) (list (= b {expression}) (integerp {expression}) (fixnump {expression})))"),
+            "(t t nil)",
             "BIGNUM_ARGUMENT",
         );
     }

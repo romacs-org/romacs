@@ -103,8 +103,8 @@ legacy! {
     BufferSubstring = "buffer-substring", (2, Some(2));
     // The storage kernel under `insert-and-inherit' (prims/insdel.rs), which runs no hooks.
     InsertInherit = "#:vm2-insert-and-inherit", (0, None);
-    KillNew = "kill-new", (1, Some(2));
-    CurrentKill = "current-kill", (1, Some(2));
+    KillNew = "#:vm2-kill-new", (1, Some(2));
+    CurrentKill = "#:vm2-current-kill", (1, Some(2));
     YankPart = "#:vm2-yank-part", (1, Some(1));
     YankFinalize = "#:vm2-yank-finalize", (4, Some(4));
     YankPropertyRun = "#:vm2-yank-property-run", (3, Some(3));
@@ -129,13 +129,13 @@ legacy! {
     OverlaysAt = "overlays-at", (1, Some(2));
     OverlaysIn = "overlays-in", (2, Some(2));
     NextOverlayChange = "next-overlay-change", (1, Some(1));
-    RemoveOverlays = "remove-overlays", (0, Some(4));
+    RemoveOverlays = "#:vm2-remove-overlays", (0, Some(4));
     Consp = "consp", (1, Some(1));
     CarSafe = "car-safe", (1, Some(1));
     Symbolp = "symbolp", (1, Some(1));
     DefineError = "define-error", (2, Some(3));
     ErrorMessage = "error-message-string", (1, Some(1));
-    // The hash primitives are a contiguous range (hash.rs).
+    // The live hash primitives are a contiguous range (hash.rs).
     MakeHashTable = "make-hash-table", (0, None);
     Gethash = "gethash", (2, Some(3));
     Puthash = "puthash", (3, Some(3));
@@ -150,16 +150,16 @@ legacy! {
     HashTableRehashThreshold = "hash-table-rehash-threshold", (1, Some(1));
     CopyHashTable = "copy-hash-table", (1, Some(1));
     DefineHashTableTest = "define-hash-table-test", (3, Some(3));
-    HashTableKeys = "hash-table-keys", (1, Some(1));
-    HashTableValues = "hash-table-values", (1, Some(1));
-    HashTableContainsP = "hash-table-contains-p", (2, Some(2));
+    HashTableKeys = "#:vm2-hash-table-keys", (1, Some(1));
+    HashTableValues = "#:vm2-hash-table-values", (1, Some(1));
+    HashTableContainsP = "#:vm2-hash-table-contains-p", (2, Some(2));
     // Retired inline maphash cursors. Keep their image ordinals.
     HashNext = "#:vm2-hash-next", (2, Some(2));
     HashKeyAt = "#:vm2-hash-key", (2, Some(2));
     HashValueAt = "#:vm2-hash-value", (2, Some(2));
     Integerp = "integerp", (1, Some(1));
     Fixnump = "fixnump", (1, Some(1));
-    Bignump = "bignump", (1, Some(1));
+    Bignump = "#:vm2-bignump", (1, Some(1));
     LookingAt = "looking-at", (1, Some(2));
     StringMatch = "string-match", (2, Some(4));
     MatchString = "match-string", (1, Some(2));
@@ -183,8 +183,8 @@ legacy! {
     WindowBuffer = "window-buffer", (0, Some(1));
     WindowStart = "window-start", (0, Some(1));
     WindowPoint = "window-point", (0, Some(1));
-    FramePixelWidth = "frame-pixel-width", (0, Some(1));
-    FramePixelHeight = "frame-pixel-height", (0, Some(1));
+    FramePixelWidth = "#:vm2-frame-pixel-width", (0, Some(1));
+    FramePixelHeight = "#:vm2-frame-pixel-height", (0, Some(1));
     Fset = "fset", (2, Some(2));
     WindowVscroll = "window-vscroll", (0, Some(2));
     SetWindowVscroll = "set-window-vscroll", (2, Some(4));
@@ -204,7 +204,7 @@ legacy! {
     WindowParent = "window-parent", (0, Some(1));
     WindowNextSibling = "window-next-sibling", (0, Some(1));
     WindowPrevSibling = "window-prev-sibling", (0, Some(1));
-    WindowChild = "window-child", (0, Some(1));
+    WindowChild = "#:vm2-window-child", (0, Some(1));
     FrameRootWindow = "frame-root-window", (0, Some(1));
     Windowp = "windowp", (1, Some(1));
     WindowLiveP = "window-live-p", (1, Some(1));
@@ -229,7 +229,7 @@ legacy! {
     SymbolValue = "symbol-value", (1, Some(1));
     SpecialVariableP = "special-variable-p", (1, Some(1));
     MakeVariableBufferLocal = "make-variable-buffer-local", (1, Some(1));
-    CustomVariableP = "custom-variable-p", (1, Some(1));
+    CustomVariableP = "#:vm2-custom-variable-p", (1, Some(1));
     DefvarBoundp = "#:vm2-defvar-boundp", (1, Some(1));
     DefvarSetDefault = "#:vm2-defvar-set-default", (2, Some(2));
     DefvarFileLocal = "#:vm2-defvar-file-local", (1, Some(1));

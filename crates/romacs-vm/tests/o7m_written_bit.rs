@@ -153,24 +153,6 @@ fn lazy_syntax_table_plist_sets_written() {
 }
 
 #[test]
-fn lazy_builtin_function_cell_sets_written() {
-    let mut vm = Vm::new();
-    assert_eq!(
-        observed(&mut vm, "(intern-soft \"kill-region\")").as_deref(),
-        Ok("nil")
-    );
-    assert_eq!(
-        observed(&mut vm, "(fboundp (intern \"kill-region\"))").as_deref(),
-        Ok("t")
-    );
-    assert_bit(
-        &written(&mut vm, "kill-region"),
-        "t",
-        "after lazy function install",
-    );
-}
-
-#[test]
 fn load_sets_written() {
     let mut vm = Vm::new();
     let initial = written(&mut vm, "o7m-bit-load");

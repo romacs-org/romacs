@@ -308,7 +308,7 @@ fn resize_root_sizes_the_frame_it_names() {
     let f = "(list (frame-native-width F) (frame-native-height F))";
     let before = eval(&mut vm, f);
     vm.resize_root(g, 500, 300).unwrap();
-    assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G) (frame-pixel-width G) (frame-pixel-height G) (eq (selected-frame) F))"), "(500 300 500 300 t)");
+    assert_eq!(eval(&mut vm, "(list (frame-native-width G) (frame-native-height G) (eq (selected-frame) F))"), "(500 300 t)");
     assert_eq!(eval(&mut vm, f), before);
     let root = vm.native_roots().into_iter().find(|r| r.id == g).unwrap();
     assert_eq!((root.width, root.height), (500, 300));
