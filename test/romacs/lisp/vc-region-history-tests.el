@@ -167,6 +167,28 @@
               (should (string-search "init notes" (buffer-string)))))
         (kill-buffer buf)))))
 
+(ert-deftest vc-region-history-reads-each-commit-once-as-it-comes ()
+  "A filter is matched against the commit that came, not all before it."
+  (let ((matched 0) (came nil) (ended nil) (matches (symbol-function 'vc-region-history-matches-p)))
+    (cl-letf (((symbol-function 'vc-git-region-history-stream)
+               (lambda (_root _file _spec on-commit on-end) (setq came on-commit ended on-end) nil))
+              ((symbol-function 'vc-region-history-matches-p)
+               (lambda (&rest args) (cl-incf matched) (apply matches args))))
+      (let ((view (save-window-excursion (vc-region-history-show temporary-file-directory 'Git "f.el" '(:lines 1 . 1)))))
+        (unwind-protect
+            (with-current-buffer view
+              (vc-region-history-filter "even")
+              (dotimes (i 200)
+                (funcall came (list :id (format "%040d" i) :short (format "%07d" i) :subject (if (cl-evenp i) "even" "odd"))))
+              (funcall ended nil)
+              (should (= matched 200))
+              (should (string-match-p "^100 of 200 commits$" (buffer-string)))
+              ;; Laid out again whole: the same counts.
+              (vc-region-history-filter "")
+              (should (string-match-p "^200 commits$" (buffer-string)))
+              (should (= (length (romacs-sections-roots)) 200)))
+          (kill-buffer view))))))
+
 (ert-deftest vc-region-history-visits-the-file-at-a-commit ()
   "Whatever its name, and leaving a blame of that same revision alone."
   (vc-region-history-tests--with-repo
