@@ -231,9 +231,8 @@ pub enum FrameGlyph {
 
 
 
-    /// Shader-surface glyph (inline in buffer): a texture the compositor
-    /// renders from a user-supplied WGSL shader or uploaded pixels
-    /// (`docs/display-engine/SHADER_SURFACES.md`).
+    /// Surface glyph (inline in buffer): a texture the compositor holds,
+    /// such as a video or browser stream, a model or a document page.
     Surface {
         window_id: DisplayWindowId,
         row_role: GlyphRowRole,

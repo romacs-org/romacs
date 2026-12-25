@@ -22,6 +22,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use romacs_record::record::MAX_PAYLOAD;
 use romacs_record::{channel, hello, Agreement, ClassRange, Decoder, Handle, Hello, Reader, Record, Writer};
 use rustix::event::{PollFd, PollFlags, Timespec};
 
@@ -318,12 +319,15 @@ impl Client {
     /// link ([`Self::heal`]).
     ///
     /// # Errors
-    /// Stopped; the keeper's refusal, in its words; its silence or death,
-    /// by pid; or the link broken before.
+    /// PAYLOAD over a record's limit; stopped; the keeper's refusal, in its
+    /// words; its silence or death, by pid; or the link broken before.
     pub fn request_with(&mut self, kind: u16, payload: &[u8], fds: &[BorrowedFd<'_>], stop: &mut dyn FnMut() -> bool)
                         -> Result<(Vec<u8>, Vec<OwnedFd>), WaitError> {
         if let Some(why) = &self.broken {
             return Err(WaitError::Failed(format!("the link to the keeper (pid {}) broke ({why}); heal it first", self.keeper.pid)));
+        }
+        if payload.len() > MAX_PAYLOAD as usize {
+            return Err(WaitError::Failed(format!("the request to the keeper is {} bytes, over the {MAX_PAYLOAD} byte limit", payload.len())));
         }
         self.seq += 1;
         let mut wire = Vec::new();

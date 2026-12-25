@@ -74,7 +74,7 @@ impl Claims {
     ///
     /// # Errors
     /// [`Busy`] with the holder, TURN queued once behind it.
-    pub fn claim(&mut self, key: ClaimKey, turn: TurnId) -> Result<(), Busy> {
+    pub(crate) fn claim(&mut self, key: ClaimKey, turn: TurnId) -> Result<(), Busy> {
         match self.held.entry(key) {
             Entry::Vacant(slot) => {
                 slot.insert(Claim {
@@ -169,7 +169,7 @@ impl Claims {
     /// a cycle: TURN first, then each holder it waits for in turn, each
     /// with the key it is queued for.
     #[must_use]
-    pub fn cycle(&self, turn: TurnId) -> Option<Vec<(TurnId, ClaimKey)>> {
+    pub(crate) fn cycle(&self, turn: TurnId) -> Option<Vec<(TurnId, ClaimKey)>> {
         let (first_key, first_holder) = self.waits_for(turn)?;
         if first_holder == turn {
             return Some(vec![(turn, first_key)]);

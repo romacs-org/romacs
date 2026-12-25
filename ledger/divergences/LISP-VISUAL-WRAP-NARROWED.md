@@ -1,5 +1,0 @@
-## Observable by a package
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| LISP-VISUAL-WRAP-NARROWED | `visual-wrap-prefix-function` when `visual-wrap-prefix-mode` runs in a narrowed buffer whose `point-max` falls inside an unsafe `display` property | Pinned GNU 32.0.50 (`45b0f7699df`, `lisp/visual-wrap.el`) loops while `(get-char-property (point) 'display)` is unsafe without stopping at `(eobp)`, so `next-single-char-property-change` returns `(point-max)` forever and the call hangs | `visual-wrap-prefix-function` (`lisp/ui/visual-wrap.el`) stops skipping unsafe `display` properties once `(eobp)` is non-nil, returning `(jit-lock-bounds BEG . END)` without adding `wrap-prefix` to the unsafe span. `test/romacs/lisp/visual-wrap-tests.el` | **Package-observable:** upstream, newer than the oracle (GNU Emacs commit `3e3f6544507`, bug#82120); prevents an infinite loop when `visual-wrap-prefix-mode` fontifies a narrowed buffer | <!-- symbols: visual-wrap-prefix-function, visual-wrap-prefix-mode -->

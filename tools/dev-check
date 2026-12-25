@@ -2,7 +2,7 @@
 """Check a branch before landing: what would fail, cheapest first.
 
   --quick     edit loop only: selected Python files, the source inventories
-              (gaps, agents, epoch) and layout suites the paths can leave
+              (agents, epoch) and layout suites the paths can leave
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
@@ -18,9 +18,6 @@
               one in twenty makes it a hot file.
   generated   no tracked file a tool of ours makes (tools/lib/generated_files.py).
   agents      every AGENTS.md names only what exists (tools/lib/agents_md.py).
-  gaps        every unguarded call under lisp/ to a GNU DEFUN Romacs lacks is
-              listed in that gap's ledger/defun-gaps fragment
-              (tools/lib/gap_callers.py).
   git-tests   Rust tests that query Git can find the checkout in the gate.
   functions   no function of Romacs's own Lisp over the long-function limit
               is added or grows, beside the merge-base's (tools/lib/smells.py
@@ -78,7 +75,6 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import agents_md  # noqa: E402
-import gap_callers  # noqa: E402
 from gate_loader import load_gate
 import git_changes  # noqa: E402
 import lisp_layout  # noqa: E402
@@ -214,19 +210,6 @@ def agents(root):
     if found:
         return 'FAIL', f'{len(found)} stale line(s) in the AGENTS.md files', found
     return 'ok', f'{count} AGENTS.md file(s) name nothing missing', []
-
-
-def gaps(root):
-    """(STATUS, SUMMARY, FINDINGS): every unguarded Lisp call to a missing DEFUN is listed in its gap."""
-    try:
-        known = gap_callers.gaps(root)
-    except gap_callers.MisnamedGap as exc:
-        return 'FAIL', f'{gap_callers.GAPS} has misnamed files', str(exc).splitlines()
-    found, errors = gap_callers.tree_calls(root, set(known))
-    wrong = errors + gap_callers.problems(found, known)
-    if wrong:
-        return 'FAIL', f'{len(wrong)} call(s) to missing DEFUNs disagree with {gap_callers.GAPS}', wrong
-    return 'ok', f'{len(found)} unguarded call(s) to missing DEFUNs, each listed in its gap', []
 
 
 def gate_git_roots(root):
@@ -690,7 +673,7 @@ def quick(root, names, trunk, binary, threads):
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
-    inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
+    inventories = {'agents': agents, 'epoch': epoch}
     stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names | deleted))
     ert = impact.quick_ert(names)
     if ert or hosted:
@@ -788,7 +771,7 @@ def main():
     if args.quick:
         return quick(ROOT, names, trunk, args.binary, args.threads)
     stages = [('forecast', *forecast(ROOT, trunk)), ('generated', *generated(ROOT)), ('agents', *agents(ROOT)),
-              ('gaps', *gaps(ROOT)), ('git-tests', *gate_git_roots(ROOT)),
+              ('git-tests', *gate_git_roots(ROOT)),
               ('functions', *functions(ROOT, trunk)), ('epoch', *epoch(ROOT)),
               ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
               ('macos', *macos(ROOT, names))]

@@ -3346,7 +3346,6 @@ dependencies = [
 name = "romacs-attach"
 version = "0.3.0"
 dependencies = [
- "base64 0.22.1",
  "data-encoding",
  "image",
  "romacs-display-protocol",
@@ -3521,17 +3520,6 @@ dependencies = [
  "unicode-segmentation",
  "wgpu",
  "yeslogic-fontconfig-sys",
-]
-
-[[package]]
-name = "romacs-gnu-tests"
-version = "0.3.0"
-dependencies = [
- "romacs-layout",
- "romacs-layout-input",
- "romacs-vm",
- "rustix",
- "serde_json",
 ]
 
 [[package]]

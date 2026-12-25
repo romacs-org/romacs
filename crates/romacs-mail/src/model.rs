@@ -152,14 +152,29 @@ pub struct MailConfig {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A configured account that does not parse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadAccount {
+    /// Its name, or its place among the accounts when it has none.
+    pub name: String,
+    /// What is wrong with it.
+    pub error: String,
+}
+
 impl MailConfig {
-    /// Parse configured account JSON objects using `net::config::AccountConfig`.
-    #[must_use]
-    pub fn parsed_accounts(&self) -> Vec<crate::net::AccountConfig> {
-        self.accounts
-            .iter()
-            .filter_map(|v| serde_json::from_value::<crate::net::AccountConfig>(v.clone()).ok())
-            .collect()
+    /// The configured accounts in order, each parsed or why it is not.
+    pub fn parsed_accounts(
+        &self,
+    ) -> impl Iterator<Item = Result<crate::net::AccountConfig, BadAccount>> {
+        self.accounts.iter().enumerate().map(|(i, raw)| {
+            serde_json::from_value(raw.clone()).map_err(|e| BadAccount {
+                name: raw
+                    .get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map_or_else(|| format!("account {}", i + 1), str::to_owned),
+                error: format!("bad account: {e}"),
+            })
+        })
     }
 
     /// Find the typed `net::AccountConfig` whose `address` matches `from`.
@@ -181,17 +196,19 @@ impl MailConfig {
         )))
     }
 
-    /// Account `"name"` strings from `accounts` for `status`.
+    /// The names of `accounts` for `status`, those that do not parse included.
     #[must_use]
     pub fn account_names(&self) -> Vec<String> {
-        self.parsed_accounts().into_iter().map(|a| a.name).collect()
+        self.parsed_accounts()
+            .map(|a| a.map_or_else(|bad| bad.name, |a| a.name))
+            .collect()
     }
 
     /// Account `"address"` strings from `accounts` for own-sender tagging.
     #[must_use]
     pub fn account_addresses(&self) -> Vec<String> {
         self.parsed_accounts()
-            .into_iter()
+            .filter_map(Result::ok)
             .map(|a| a.address)
             .filter(|a| !a.is_empty())
             .collect()

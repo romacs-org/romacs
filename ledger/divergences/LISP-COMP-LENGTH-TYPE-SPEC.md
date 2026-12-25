@@ -1,5 +1,0 @@
-## Observable by a package: upstream, newer than the oracle
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| LISP-COMP-LENGTH-TYPE-SPEC | Declared primitive type specifiers for `length<`, `length=`, and `length>` in `lisp/elisp/compiler/comp-common.el` | Pinned GNU 32.0.50 (45b0f7699df) declares `(function (sequence fixnum) boolean)` in `comp-primitive-type-specifiers`, so `comp-function-type-spec` and `help-fns` report `(sequence fixnum)` even though `length` takes t (for records and closures) and upstream GNU b063f1c8c0e widened the bound to integer. | Declares `(function (t integer) boolean)` for `length<`, `length=`, and `length>` in `comp-primitive-type-specifiers`, matching `length`'s first argument and GNU b063f1c8c0e's integer bound; `test/romacs/lisp/comp-common-length-type-tests.el`. | **Package-observable metadata (upstream, newer than the oracle):** `comp-primitive-type-specifiers`, `comp-function-type-spec`, and `help-fns` (`describe-function`) report `(function (t integer) boolean)` instead of `(function (sequence fixnum) boolean)`. |

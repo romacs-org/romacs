@@ -1,7 +1,7 @@
 # Bundled tree-sitter grammars
 
-The grammars Romacs links into its executable (`crates/romacs-grammars`,
-ledger/divergences VM2-TREESIT-BUNDLED). Each one matches its pin in
+The grammars Romacs links into its executable (`crates/romacs-grammars`).
+Each one matches its pin in
 `treesit-language-source-alist`, so a ts mode parses with the grammar it was
 written against. A grammar the user installs in
 `treesit-extra-load-path` or `user-emacs-directory`'s `tree-sitter/`

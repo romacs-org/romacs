@@ -41,7 +41,7 @@ import parity_live
 import perkey_live as perkey
 
 ROOT = Path(__file__).resolve().parents[3]
-FILES = [ROOT / 'test/gnu/test/manual/etags/c-src/emacs/src/keyboard.c', parity_live.lisp_layout.library(ROOT, 'subr')]
+FILES = [ROOT / 'crates/romacs-vm-gui/tests/fixtures/keyboard.c', parity_live.lisp_layout.library(ROOT, 'subr')]
 
 # F9 moves point 50 lines: redisplay scrolls to show it and fontifies what
 # comes into view.  (Romacs's `scroll-up-command' refuses text with form
