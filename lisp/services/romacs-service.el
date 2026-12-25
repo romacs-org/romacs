@@ -15,6 +15,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-service-core)
 (require 'romacs-service-socket)
 
@@ -104,9 +105,8 @@ the service leaves the mode, instead of :stop).  A mode's library adds it;
          (prog (romacs-service-spec-program spec))
          (opt-val (romacs-service--option-value (romacs-service-spec-program-option spec)))
          (path-match (and (stringp prog) (executable-find prog)))
-         (xdg-home (or (getenv "XDG_DATA_HOME") (expand-file-name "~/.local/share")))
-         (xdg-dirs (split-string (or (getenv "XDG_DATA_DIRS") "/usr/local/share:/usr/share") ":" t))
-         (candidates (romacs-service-core-program-candidates spec opt-val path-match (cons xdg-home xdg-dirs))))
+         (candidates (romacs-service-core-program-candidates
+                      spec opt-val path-match (cons (xdg-data-home) (xdg-data-dirs)))))
     (cl-find-if #'file-executable-p candidates)))
 
 ;;; Registry
