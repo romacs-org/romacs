@@ -122,8 +122,9 @@ Org does for source blocks, starts anew each time: cut short, it never ends."
 
 (defun jit-lock--catch-up-round (wait)
   "Read this buffer for one budget, up to what windows show of it `defer'.
-Then put WAIT back for the next round, or else let redisplay fontify its text:
-when it is read, when nobody shows it or Jit Lock is off, and when reading fails."
+Then put WAIT back for the next round, or else let redisplay fontify its
+text: when it is read, when nobody shows it or Jit Lock is off, and when
+reading fails."
   (let ((left nil))
     (unwind-protect
         (condition-case quit

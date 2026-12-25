@@ -71,7 +71,8 @@ from its opener again in each.  A call cut short keeps nearly half its way.")
 (defvar syntax-propertize-deadline nil
   "If non-nil, the `float-time' at which `syntax-propertize' gives up.
 It then throws to `syntax-propertize-late', which whoever binds this must
-catch, and binds it in the buffer it is meant for alone.  The slices finished stay, so the next call goes on from there.")
+catch, and binds it in the buffer it is meant for alone.  The slices finished
+stay, so the next call goes on from there.")
 
 (defvar-local syntax-propertize-extend-region-functions
   '(syntax-propertize-wholelines)
@@ -374,11 +375,9 @@ A quit or a throw on the way keeps the slices finished."
 	          #'syntax-ppss-flush-cache 99 t))
       (save-excursion
         (save-restriction
-          ;; Text before a narrowing is read as Font Lock would: passed over,
-          ;; it would count as read for good.
-          (when (and (< syntax-propertize--done (point-min))
-                     (not (bound-and-true-p font-lock-dont-widen)))
-            (widen))
+          ;; As Font Lock does.  Text a narrowing hides or cuts through would
+          ;; else be read in part or not at all, and count as read for good.
+          (unless (bound-and-true-p font-lock-dont-widen) (widen))
           (with-silent-modifications
             (with-syntax-table (or syntax-ppss-table (syntax-table))
               (make-local-variable 'syntax-propertize--done) ;Just in case!
