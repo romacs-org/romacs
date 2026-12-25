@@ -14,7 +14,7 @@ use super::plan::{
     adopt_from_mbsync, adopted_mark, check_uidvalidity, match_by_message_id, plan_folder,
 };
 use super::store::{FlagPull, SyncCommit, load_folder};
-use crate::maildir::stage_delivery;
+use crate::maildir::{stage_delivery, sync_names};
 use crate::net::imap::{FlagOp, ImapClient};
 use crate::net::imap_parse::SelectedMailbox;
 use crate::net::{ErrorKind, NetError, SyncMode};
@@ -143,6 +143,9 @@ pub fn sync_folder<S: Read + Write>(
     if let Run::Real(host) = run {
         let mut incoming = job.commit(uidvalidity, state.highest);
         if adopted.is_some() {
+            // A pass that died can have put files there and not synced their
+            // names; the mark is about to pass them.
+            sync_names(local.iter().map(|file| file.path.as_path())).map_err(folder_err)?;
             incoming.rows = state.pairs;
         }
         job.execute(client, *host, incoming, plan)?;
@@ -617,16 +620,59 @@ mod tests {
         fn status_changed(&self) {}
     }
 
+    fn pull_inbox(dir: &std::path::Path) -> FolderJob {
+        FolderJob {
+            account: "A".into(),
+            server: "INBOX".into(),
+            local_rel: "Inbox".into(),
+            dir: dir.to_owned(),
+            mode: SyncMode::Pull,
+            announce: true,
+        }
+    }
+
+    /// The pass before put UID 4 in place and died before it noted that.
+    #[test]
+    fn a_first_pass_adopts_only_mail_whose_name_lasts() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tmp");
+        let job = pull_inbox(tmp.path());
+        crate::maildir::deliver(&job.dir, &download_base(7, 4), "", b"Message-ID: <m@x.org>\n\none\n").expect("deliver");
+        let host = Recorder::default();
+        let pass = || {
+            let head = "Message-ID: <m@x.org>\r\n\r\n";
+            first_pass_of(&job, &Run::Real(&host), &format!(
+                "* OK Ready\r\n* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\nA0001 OK opened\r\n\
+                 * 1 FETCH (UID 4 FLAGS ())\r\nA0002 OK flags\r\n\
+                 * 1 FETCH (UID 4 BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{head})\r\nA0003 OK heads\r\n",
+                head.len()
+            ))
+        };
+        // Its files can be read, but the Maildir cannot be opened to be synced.
+        let mode = |bits| std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(bits)).expect("chmod");
+        mode(0o300);
+        let done = pass();
+        mode(0o700);
+        assert!(matches!(done, Err(FolderError::Folder(_))), "{done:?}");
+        assert!(host.0.lock().expect("log").is_empty(), "marked as fetched");
+        assert_eq!(pass().expect("synced").adopted.expect("adopting").by_message_id, 1);
+        assert_eq!(host.0.into_inner().expect("log")[0], Effect::Commit { highest: 4, rows: vec![4] });
+    }
+
     fn first_pass(job: &FolderJob, run: &Run<'_>, last: &str) -> Result<FolderReport, FolderError> {
-        let db = Connection::open_in_memory().expect("db");
-        db.execute_batch(SYNC_SCHEMA).expect("schema");
-        let (stream, mut peer) = std::os::unix::net::UnixStream::pair().expect("pair");
         let replies = format!(
             "* OK Ready\r\n* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\nA0001 OK opened\r\n\
              * 1 FETCH (UID 4 FLAGS ())\r\n* 2 FETCH (UID 5 FLAGS ())\r\n\
              * 3 FETCH (UID 10 FLAGS ())\r\nA0002 OK flags\r\n\
              * 1 FETCH (UID 4 BODY[] {{3}}\r\none)\r\nA0003 OK body\r\n{last}"
         );
+        first_pass_of(job, run, &replies)
+    }
+
+    fn first_pass_of(job: &FolderJob, run: &Run<'_>, replies: &str) -> Result<FolderReport, FolderError> {
+        let db = Connection::open_in_memory().expect("db");
+        db.execute_batch(SYNC_SCHEMA).expect("schema");
+        let (stream, mut peer) = std::os::unix::net::UnixStream::pair().expect("pair");
         peer.write_all(replies.as_bytes()).expect("replies");
         peer.shutdown(std::net::Shutdown::Write).expect("end");
         let (mut client, _) =
@@ -637,14 +683,7 @@ mod tests {
     #[test]
     fn only_a_complete_first_pass_advances_past_adopted_mail() {
         let tmp = tempfile::tempdir().expect("tmp");
-        let job = FolderJob {
-            account: "A".into(),
-            server: "INBOX".into(),
-            local_rel: "Inbox".into(),
-            dir: tmp.path().to_owned(),
-            mode: SyncMode::Pull,
-            announce: true,
-        };
+        let job = pull_inbox(tmp.path());
         std::fs::write(
             job.dir.join(".mbsyncstate"),
             "FarUidValidity 7\nMaxPulledUid 3\n\n10 1 S\n",
