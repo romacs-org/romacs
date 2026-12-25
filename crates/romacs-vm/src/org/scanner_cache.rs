@@ -13,7 +13,7 @@ use super::elements::{
 };
 use super::headline::headline_level;
 use super::handoff::has_colonless_end;
-use super::list_rows::ListRows;
+use super::list_rows::{ListRows, RowsBelow};
 use super::{OrgInterrupted, OrgPoll};
 
 /// Max lines scanned directly before building the O(N) whole-slice block-end index.
@@ -70,19 +70,25 @@ impl BlockEndIndex {
     }
 }
 
-/// The text a search last went through for a close without finding one.  Text
-/// is not always read forwards: a list's items are read once the list is.
+/// Whole lines a search went through without finding a close or a headline.
+/// The next search goes on where they end.  Text is not always read forwards
+/// or to the same end: a list's items are read once the list is.
 #[derive(Default)]
 struct Missing(Range<usize>);
 
 impl Missing {
-    fn covers(&self, start: usize) -> bool {
-        self.0.contains(&start)
+    /// Where a search from `start` has to begin.
+    fn resume(&self, start: usize) -> usize {
+        if self.0.contains(&start) { self.0.end } else { start }
     }
 
     fn note(&mut self, searched: Range<usize>) {
-        let start = if self.0.end == searched.end { self.0.start.min(searched.start) } else { searched.start };
-        self.0 = start..searched.end;
+        let touches = searched.start <= self.0.end && self.0.start <= searched.end;
+        self.0 = if touches {
+            self.0.start.min(searched.start)..self.0.end.max(searched.end)
+        } else {
+            searched
+        };
     }
 }
 
@@ -100,6 +106,7 @@ pub(crate) struct ScanCache {
     block_ends: Option<BlockEndIndex>,
     /// The rows of the list whose item is being read.
     pub(super) item_rows: Option<ListRows>,
+    pub(super) rows_below: Option<RowsBelow>,
     lisp_only: bool,
     colonless_end: Option<bool>,
 }
@@ -125,21 +132,13 @@ impl ScanCache {
         self.lisp_only
     }
 
-    /// Whether a drawer whose contents start at `start` is known to have no end.
-    pub(super) fn drawer_unclosed(&self, start: usize) -> bool {
-        self.missing_drawer_end.covers(start)
-    }
-
-    /// Note that no drawer ends in `searched`, down to the end of its section.
-    pub(super) fn mark_drawer_unclosed(&mut self, searched: Range<usize>) {
-        self.missing_drawer_end.note(searched);
-    }
-
-    fn block_unclosed(&self, kind: IndexedBlockKind, name: &[u8], start: usize) -> bool {
+    /// Where to look for a block's end from `start`, and whether text between
+    /// may hold the end of another.
+    fn resume_block(&self, kind: IndexedBlockKind, name: &[u8], start: usize) -> (usize, bool) {
         if kind == IndexedBlockKind::Dynamic {
-            return self.missing_dynamic_end.covers(start);
+            return (self.missing_dynamic_end.resume(start), false);
         }
-        self.missing_block_ends.covers(start) || named_unclosed(&self.missing_blocks, name, start)
+        resume_named(&self.missing_block_ends, &self.missing_blocks, name, start)
     }
 
     fn mark_block_unclosed(&mut self, kind: IndexedBlockKind, name: &[u8], saw_any: bool, searched: Range<usize>) {
@@ -151,10 +150,6 @@ impl ScanCache {
             &mut self.missing_block_ends
         };
         missing.note(searched);
-    }
-
-    fn latex_unclosed(&self, env: &[u8], start: usize) -> bool {
-        self.missing_latex_ends.covers(start) || named_unclosed(&self.missing_latex, env, start)
     }
 
     fn mark_latex_unclosed(&mut self, env: &[u8], saw_any: bool, searched: Range<usize>) {
@@ -182,8 +177,13 @@ impl ScanCache {
     }
 }
 
-fn named_unclosed(missing: &FxHashMap<Vec<u8>, Missing>, name: &[u8], start: usize) -> bool {
-    !missing.is_empty() && missing.get(&name.to_ascii_lowercase()).is_some_and(|missing| missing.covers(start))
+/// Where to look for the end of `name` from `start`: after the text without
+/// `any` end, then after that without its own.  The latter may hold others.
+fn resume_named(any: &Missing, named: &FxHashMap<Vec<u8>, Missing>, name: &[u8], start: usize) -> (usize, bool) {
+    let from = any.resume(start);
+    let own = if named.is_empty() { None } else { named.get(&name.to_ascii_lowercase()) };
+    let resumed = own.map_or(from, |missing| missing.resume(from));
+    (resumed, resumed != from)
 }
 
 pub(super) fn find_block_close(
@@ -199,20 +199,14 @@ pub(super) fn find_block_close(
         poll.tick()?;
         return Ok(idx.find_close(start, end_limit, kind, name));
     }
-    let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.block_unclosed(kind, name, start) {
-        return Ok(None);
-    }
     let slice = &root_bytes[..end_limit];
-    let (mut cur, mut saw_any_end, mut lines) = (start, false, 0usize);
+    let ((mut cur, mut saw_any_end), mut lines) = (cache.resume_block(kind, name, start), 0usize);
     while cur < slice.len() && lines < FAST_BLOCK_SCAN_LINES {
         poll.tick()?;
         let (lend, lnext) = line_bounds(slice, cur);
         let line = &slice[cur..lend];
         if headline_level(line).is_some() {
-            if whole_root {
-                cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
-            }
+            cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
             return Ok(None);
         }
         if is_block_close(line, kind, name) {
@@ -225,9 +219,7 @@ pub(super) fn find_block_close(
         lines += 1;
     }
     if cur >= slice.len() {
-        if whole_root {
-            cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
-        }
+        cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
         return Ok(None);
     }
     let idx = cache.ensure_block_ends(root_bytes, poll)?;
@@ -240,28 +232,22 @@ pub(super) fn find_drawer_close(
     end_limit: usize,
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
-) -> Result<Option<usize>, OrgInterrupted> {
-    let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.drawer_unclosed(start) {
-        return Ok(None);
-    }
+) -> Result<Option<(usize, usize)>, OrgInterrupted> {
     let slice = &root_bytes[..end_limit];
-    let mut cur = start;
+    let mut cur = cache.missing_drawer_end.resume(start);
     while cur < slice.len() {
         poll.tick()?;
         let (lend, lnext) = line_bounds(slice, cur);
         let line = &slice[cur..lend];
         if is_drawer_end(line) {
-            return Ok(Some(lnext));
+            return Ok(Some((cur, lnext)));
         }
         if headline_level(line).is_some() {
             break;
         }
         cur = lnext;
     }
-    if whole_root {
-        cache.mark_drawer_unclosed(start..cur);
-    }
+    cache.missing_drawer_end.note(start..cur);
     Ok(None)
 }
 
@@ -273,12 +259,8 @@ pub(super) fn find_latex_close(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<usize>, OrgInterrupted> {
-    let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.latex_unclosed(env, start) {
-        return Ok(None);
-    }
     let slice = &root_bytes[..end_limit];
-    let (mut cur, mut saw_any_end) = (start, false);
+    let (mut cur, mut saw_any_end) = resume_named(&cache.missing_latex_ends, &cache.missing_latex, env, start);
     while cur < slice.len() {
         poll.tick()?;
         let (lend, lnext) = line_bounds(slice, cur);
@@ -294,9 +276,7 @@ pub(super) fn find_latex_close(
         }
         cur = lnext;
     }
-    if whole_root {
-        cache.mark_latex_unclosed(env, saw_any_end, start..cur);
-    }
+    cache.mark_latex_unclosed(env, saw_any_end, start..cur);
     Ok(None)
 }
 
@@ -335,7 +315,7 @@ pub(super) fn skip_block_or_drawer(
         return Ok(find_block_close(root_bytes, lnext, end_limit, kind, name, cache, poll)?.map(|(_, a)| a));
     }
     if parse_drawer_open(line).is_some() {
-        return find_drawer_close(root_bytes, lnext, end_limit, cache, poll);
+        return Ok(find_drawer_close(root_bytes, lnext, end_limit, cache, poll)?.map(|(_, after)| after));
     }
     Ok(None)
 }

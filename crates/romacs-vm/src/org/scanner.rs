@@ -10,7 +10,7 @@ use std::ops::Range;
 use super::elements::{
     AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, IndexedBlockKind, Mode, PlanningData,
     SrcHeader, find_subslice, is_blank_line, is_clock_line, is_comment_line, is_diary_sexp_line,
-    is_drawer_end, is_fixed_width_line, is_horizontal_rule, is_latex_env_close, is_planning_line,
+    is_fixed_width_line, is_horizontal_rule, is_latex_env_close, is_planning_line,
     is_table_line, line_bounds, parse_affiliated_keyword, parse_block_open, parse_drawer_open,
     parse_footnote_def_start, parse_keyword_line, parse_latex_env_open, parse_list_item_start,
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
@@ -18,7 +18,7 @@ use super::elements::{
 use super::headline::{headline_level, parse_headline};
 use super::handoff::{has_returned_blank, needs_lisp};
 use super::list_rows::{descend_list, parse_plain_list};
-use super::scanner_cache::{ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
+use super::scanner_cache::{ScanCache, find_block_close, find_drawer_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -174,7 +174,7 @@ pub(crate) fn element_chain_at_in_polled(
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
-    if has_returned_blank(bytes) {
+    if has_returned_blank(bytes, poll)? {
         return Ok(Vec::new());
     }
     let mut cache = ScanCache::default();
@@ -569,39 +569,18 @@ fn parse_drawer(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<Element>, OrgInterrupted> {
-    let whole_root = ctx.bytes.len() == ctx.root_bytes.len();
-    if whole_root && cache.drawer_unclosed(ctx.next_pos) {
-        return Ok(None);
-    }
-    let mut cur = ctx.next_pos;
-    let (mut body_end, mut after_close) = (None, ctx.next_pos);
-    let mut props = Vec::new();
-    while cur < ctx.bytes.len() {
+    let close = find_drawer_close(ctx.root_bytes, ctx.next_pos, ctx.bytes.len(), cache, poll)?;
+    let Some((body_end, after_close)) = close else { return Ok(None) };
+    let (mut cur, mut props) = (ctx.next_pos, Vec::new());
+    while is_prop && cur < body_end {
         poll.tick()?;
         let (lend, lnext) = line_bounds(ctx.bytes, cur);
-        let line = &ctx.bytes[cur..lend];
-        if is_drawer_end(line) {
-            body_end = Some(cur);
-            after_close = lnext;
-            break;
-        }
-        if headline_level(line).is_some() {
-            break;
-        }
-        if is_prop {
-            match parse_node_property(line, ctx.base + cur, ctx.base + lnext) {
-                Some(prop) => props.push(prop),
-                None => is_prop = false,
-            }
+        match parse_node_property(&ctx.bytes[cur..lend], ctx.base + cur, ctx.base + lnext) {
+            Some(prop) => props.push(prop),
+            None => is_prop = false,
         }
         cur = lnext;
     }
-    let Some(body_end) = body_end else {
-        if whole_root {
-            cache.mark_drawer_unclosed(ctx.next_pos..cur);
-        }
-        return Ok(None);
-    };
     let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, after_close, poll)?;
     let kind = if is_prop {
         ElementKind::PropertyDrawer { properties: props }

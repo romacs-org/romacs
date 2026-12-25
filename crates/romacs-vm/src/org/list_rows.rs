@@ -2,7 +2,7 @@
 //! `org-element--list-struct` reads them, and what they say of each list and item.
 #![forbid(unsafe_code)]
 
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::sync::Arc;
 
 use super::elements::{
@@ -30,8 +30,43 @@ pub(crate) struct ListRow {
     body: usize,
 }
 
-/// Every item of a list and its sublists, by position.
-pub(crate) type ListRows = Arc<Vec<ListRow>>;
+/// Every item of a list, its sublists and the lists right below it, by position.
+/// Lists that follow each other are read once: each has the rows from its own on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ListRows {
+    all: Arc<Vec<ListRow>>,
+    start: usize,
+}
+
+impl ListRows {
+    fn new(rows: Vec<ListRow>) -> Self {
+        Self { all: Arc::new(rows), start: 0 }
+    }
+
+    /// The rows from `self[index]` on.
+    fn from(&self, index: usize) -> Self {
+        Self { all: self.all.clone(), start: self.start + index }
+    }
+
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.start == other.start && Arc::ptr_eq(&self.all, &other.all)
+    }
+}
+
+impl Deref for ListRows {
+    type Target = [ListRow];
+
+    fn deref(&self) -> &[ListRow] {
+        &self.all[self.start..]
+    }
+}
+
+/// The rows below a list that ends where they start, with nothing open there:
+/// what a scan from there to `limit` reads.
+pub(super) struct RowsBelow {
+    rows: ListRows,
+    limit: usize,
+}
 
 /// The `:checkbox` that `mark` shows.  A lower-case `[x]` shows none, as in Lisp.
 pub(crate) fn checkbox_state(mark: &[u8]) -> Option<&'static str> {
@@ -62,12 +97,21 @@ pub(super) fn parse_plain_list(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
-    let shared = cache.item_rows.as_ref().and_then(|rows| Some((rows.clone(), row_at(rows, ctx.base + ctx.pos)?)));
-    let (rows, first) = match shared {
-        Some(shared) => shared,
-        None => (Arc::new(scan_rows(ctx, cache, poll)?), 0),
+    let (begin, limit) = (ctx.base + ctx.pos, ctx.bytes.len());
+    let around = cache.item_rows.as_ref().and_then(|rows| Some((rows.clone(), row_at(rows, begin)?)));
+    let is_nested = around.is_some();
+    let (rows, first) = match around {
+        Some(around) => around,
+        None => match cache.rows_below.take().filter(|below| below.limit == limit && below.rows[0].begin == begin) {
+            Some(below) => (below.rows, 0),
+            None => (ListRows::new(scan_rows(ctx, cache, poll)?), 0),
+        },
     };
-    let last = siblings(&rows, first).last().map_or(ctx.pos, |i| rows[i].end - ctx.base).min(ctx.bytes.len());
+    let end = siblings(&rows, first).last().map_or(begin, |i| rows[i].end);
+    if !is_nested && let Some(next) = row_at(&rows, end) {
+        cache.rows_below = Some(RowsBelow { rows: rows.from(next), limit });
+    }
+    let last = (end - ctx.base).min(limit);
     let contents_end = text_end(ctx.root_bytes, ctx.pos..last);
     let (end, post_blank) = consume_blank_lines(ctx.bytes, contents_end, poll)?;
     let kind = match rows.get(first) {

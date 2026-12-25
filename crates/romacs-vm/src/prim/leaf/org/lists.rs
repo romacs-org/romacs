@@ -2,7 +2,6 @@
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
-use std::sync::Arc;
 
 use super::ast::elem_parray;
 use super::syms::{OrgSyms, SLOT_MODE, SLOT_SECONDARY, SLOT_STRUCTURE, SliceView};
@@ -35,7 +34,7 @@ impl Leaf<'_> {
             return Ok(None);
         }
         let structure = match shared {
-            Some((of, structure)) if Arc::ptr_eq(of, rows) => *structure,
+            Some((of, structure)) if of.is_same(rows) => *structure,
             _ => {
                 let structure = self.org_list_structure(view, mapper, rows)?;
                 *shared = Some((rows.clone(), structure));

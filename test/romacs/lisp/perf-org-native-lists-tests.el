@@ -73,6 +73,41 @@
     (let ((inhibit-message t)) (org-mode))
     (should (equal (perf-org-native--list-facts 5 t) (perf-org-native--list-facts 5 nil)))))
 
+;; A list was once read again for each that follows it, and an unclosed drawer
+;; or a line full of ^M was searched again for each line or character.
+(defun perf-org-native--costs (text)
+  "Return the instructions to colour TEXT and to find the element at its end."
+  (with-temp-buffer
+    (insert text)
+    (let ((inhibit-message t) (org-element-use-cache nil))
+      (org-mode)
+      (mapcar (lambda (work)
+                (let ((least most-positive-fixnum))
+                  (dotimes (_ 3 least)
+                    (font-lock-flush)
+                    (let ((start (romacs-instructions)))
+                      (funcall work)
+                      (setq least (min least (- (romacs-instructions) start)))))))
+              (list #'font-lock-ensure
+                    (lambda () (org-element-at-point (- (point-max) 3))))))))
+
+(ert-deftest perf-org-native-odd-lists-cost-what-they-hold ()
+  "Twice the text costs about twice as much to colour and to look things up in."
+  (dolist (shape
+           (list
+            ;; Each falling item starts a list of its own with all rows below it.
+            (lambda (n) (concat (mapconcat (lambda (i) (make-string (- n i) ?\s))
+                                           (number-sequence 1 n) "- fall\n")
+                                "- fall\n" (apply #'concat (make-list (* 8 n) "- flat\n"))))
+            (lambda (n) (concat "- a\n  x" (make-string (* 200 n) ?\r) "y\n- b\n"))
+            (lambda (n) (concat "- a\n" (apply #'concat (make-list (* 8 n) "  :NAME:\n"))
+                                "- b\n\ntext\n"))))
+    (cl-mapc (lambda (once twice)
+               (ert-info ((format "%S" (seq-take (funcall shape 3) 40)))
+                 (should (< twice (* 3 once)))))
+             (perf-org-native--costs (funcall shape 100))
+             (perf-org-native--costs (funcall shape 200)))))
+
 (ert-deftest perf-org-native-uneven-tabs-count-as-in-lisp ()
   "A blank before a tab puts an item one column below the tab alone."
   (with-temp-buffer
