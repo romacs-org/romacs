@@ -201,11 +201,14 @@ DISPLAY non-nil shows BUF."
 
 (defun romacs-remote--drain-watches ()
   "Dispatch queued remote `inotify' events to their Lisp callbacks.
-A callback's error is reported, and the other events still go out."
+A watch that stopped, as every one does with its connection, is gone
+before its callback runs.  A callback's error is reported, and the other
+events still go out."
   (dolist (ev (romacs--remote-drain-watches))
     (pcase-let* ((`(,key ,id ,local-path ,kind ,renamed-to) ev)
                  (desc (cons key id))
                  (entry (gethash desc romacs-remote--watches)))
+      (when (eq kind 'stopped) (romacs-remote--forget-watch desc))
       (when entry
         (let* ((prefix (car entry))
                (cb (cdr entry))
@@ -214,6 +217,14 @@ A callback's error is reported, and the other events still go out."
                             (list desc kind full (concat prefix renamed-to))
                           (list desc kind full))))
           (with-demoted-errors "Remote file watch: %S" (funcall cb payload)))))))
+
+(defun romacs-remote--forget-watch (descriptor)
+  "Forget DESCRIPTOR, and stop draining once no watch is left."
+  (remhash descriptor romacs-remote--watches)
+  (when (and (zerop (hash-table-count romacs-remote--watches))
+             (timerp romacs-remote--watch-timer))
+    (cancel-timer romacs-remote--watch-timer)
+    (setq romacs-remote--watch-timer nil)))
 
 (defun romacs-remote--ensure-watch-timer ()
   "Ensure the remote file-watch drain timer is running."
@@ -233,12 +244,8 @@ A callback's error is reported, and the other events still go out."
 (defun romacs-remote--watch-rm (descriptor)
   "Remove remote file watch DESCRIPTOR."
   (when (consp descriptor)
-    (remhash descriptor romacs-remote--watches)
-    (romacs--remote-watch-rm (car descriptor) (cdr descriptor))
-    (when (and (zerop (hash-table-count romacs-remote--watches))
-               (timerp romacs-remote--watch-timer))
-      (cancel-timer romacs-remote--watch-timer)
-      (setq romacs-remote--watch-timer nil))))
+    (romacs-remote--forget-watch descriptor)
+    (romacs--remote-watch-rm (car descriptor) (cdr descriptor))))
 
 (defun romacs-remote--watch-valid-p (descriptor)
   "Return non-nil while remote file watch DESCRIPTOR is active."

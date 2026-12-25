@@ -466,6 +466,29 @@ echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7
               (save-excursion (goto-char (point-max))
                               (search-backward "Remote file watch: (error \"Broken watcher\")" nil t))))))
 
+(ert-deftest romacs-remote-test-a-stopped-watch-is-gone ()
+  "A stopped watch is no longer valid when its callback hears of it, and
+the last one takes the timer along."
+  (let ((romacs-remote--watches (make-hash-table :test #'equal))
+        (romacs-remote--watch-timer nil)
+        (ids 0) (events nil) (got nil))
+    (cl-letf (((symbol-function 'romacs--remote-watch-add) (lambda (&rest _) (cons "c" (cl-incf ids))))
+              ((symbol-function 'romacs--remote-drain-watches) (lambda () (prog1 events (setq events nil)))))
+      (unwind-protect
+          (let* ((heard (lambda (event) (push (cons (romacs-remote--watch-valid-p (car event)) (cdr event)) got)))
+                 (one (romacs-remote--watch-add "/mock:c:/a" '(change) heard))
+                 (two (romacs-remote--watch-add "/mock:c:/b" '(change) heard)))
+            (setq events '(("c" 1 "/a" stopped nil)))
+            (romacs-remote--drain-watches)
+            (should (equal got '((nil stopped "/mock:c:/a"))))
+            (should-not (romacs-remote--watch-valid-p one))
+            (should (romacs-remote--watch-valid-p two))
+            (should (memq romacs-remote--watch-timer timer-list))
+            (setq events '(("c" 2 "/b" stopped nil)))
+            (romacs-remote--drain-watches)
+            (should-not romacs-remote--watch-timer))
+        (cancel-function-timers #'romacs-remote--drain-watches)))))
+
 (ert-deftest romacs-remote-test-a-host-that-cannot-answer ()
   "Completion takes only a missing directory for none, and signals a failure.
 VC says that it failed and takes the file for unregistered."
