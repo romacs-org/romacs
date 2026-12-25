@@ -1083,8 +1083,6 @@ Assuming we've just performed a `hif-token-regexp' lookup."
         (nreverse tokens))
     tokens))
 
-(define-obsolete-function-alias 'hif-flatten #'flatten-tree "27.1")
-
 (defun hif-keep-single (l e)
   "Prevent two or more consecutive E in list L."
   (if (memq e l)
@@ -1533,11 +1531,7 @@ and `+='...)."
   (prog1 hif-__COUNTER__ (incf hif-__COUNTER__)))
 
 (defun hif-__cplusplus ()
-  (and (string-match
-        "\\.c\\(c\\|xx\\|pp\\|\\+\\+\\)\\'"
-        (buffer-file-name))
-       (memq major-mode '(c++-mode cc-mode cpp-mode))
-       201710))
+  (and (derived-mode-p 'c++-mode) 201710))
 
 (defun hif-__DATE__ ()
   (format-time-string "%Y/%m/%d"))

@@ -539,7 +539,6 @@ will send colorized output when run under Comint."
 (defconst comint-max-line-length
   (pcase system-type
     ('gnu/linux 4096)
-    ('windows-nt 8196)
     (_ 1024))
   "Maximum line length, in bytes, accepted by the inferior process.
 This setting is only meaningful when communicating with subprocesses
@@ -823,8 +822,6 @@ contents are sent to the process as its initial input.
 If PROGRAM is a string, any more args are arguments to PROGRAM.
 
 Return the (possibly newly created) process buffer."
-  (or (fboundp 'make-process)
-      (error "Multi-processing is not supported for this system"))
   (setq buffer (get-buffer-create (or buffer (concat "*" name "*"))))
   ;; If no process, or nuked process, crank up a new one and put buffer in
   ;; comint mode.  Otherwise, leave buffer and existing process alone.
@@ -1837,22 +1834,15 @@ for a space or tab that immediately follows a backslash.  Also, a
 run of one or more of a single character in
 `comint-delimiter-argument-list' is a separate argument.
 Argument 0 is the command name."
-  ;; The first line handles ordinary characters and backslash-sequences
-  ;; (except with w32 msdos-like shells, where backslashes are valid).
+  ;; The first line handles ordinary characters and backslash-sequences.
   ;; The second matches "-quoted strings.
   ;; The third matches '-quoted strings.
   ;; The fourth matches `-quoted strings.
   ;; This seems to fit the syntax of BASH 2.0.
-  (let* ((backslash-escape (not (and (fboundp 'w32-shell-dos-semantics)
-				     (w32-shell-dos-semantics))))
-	 (first (if backslash-escape
-		    "[^ \n\t\"'`\\]\\|\\(\\\\.\\)\\|"
-		  "[^ \n\t\"'`]+\\|"))
-	 (argpart (concat first
-			  "\\(\"\\([^\"\\]\\|\\\\.\\)*\"\\|\
+  (let* ((argpart "[^ \n\t\"'`\\]\\|\\(\\\\.\\)\\|\
+\\(\"\\([^\"\\]\\|\\\\.\\)*\"\\|\
 '[^']*'\\|\
-`[^`]*`\\)"))
-	 (quote-subexpr (if backslash-escape 2 1))
+`[^`]*`\\)")
 	 (args ()) (pos 0)
 	 (count 0)
 	 beg str quotes)
@@ -1861,14 +1851,13 @@ Argument 0 is the command name."
 		(string-match argpart string pos))
       ;; Apply the `literal' text property to backslash-escaped
       ;; characters, so that `comint-delim-arg' won't break them up.
-      (and backslash-escape
-	   (match-beginning 1)
+      (and (match-beginning 1)
 	   (put-text-property (match-beginning 1) (match-end 1)
 			      'literal t string))
       (if (and beg (= pos (match-beginning 0)))
 	  ;; It's contiguous, part of the same arg.
 	  (setq pos (match-end 0)
-		quotes (or quotes (match-beginning quote-subexpr)))
+		quotes (or quotes (match-beginning 2)))
 	;; It's a new separate arg.
 	(if beg
 	    ;; Put the previous arg, if there was one, onto ARGS.
@@ -1876,7 +1865,7 @@ Argument 0 is the command name."
 		  args (if quotes (cons str args)
 			 (nconc (comint-delim-arg str) args))))
 	(setq count (length args))
-	(setq quotes (match-beginning quote-subexpr))
+	(setq quotes (match-beginning 2))
 	(setq beg (match-beginning 0))
 	(setq pos (match-end 0))))
     (if beg
@@ -2201,6 +2190,34 @@ Make backspaces delete the previous character."
 	(set-marker delete-end nil))
       (widen))))
 
+(defconst comint--prompt-faces '(comint-highlight-prompt)
+  "The `font-lock-face' of prompt text that has no other face.
+The same list everywhere, so that a search by `eq' knows it.")
+
+(defun comint--highlight-prompt (start end)
+  "Make START..END, the output since the last newline, the last prompt.
+Move `comint-highlight-prompt' there from the prompt before it."
+  (let ((from start))
+    (when comint-last-prompt
+      (pcase-let ((`(,old-start . ,old-end) comint-last-prompt))
+        (when (= start old-start)
+          ;; Output that lengthens an unfinished line leads here with most of
+          ;; the line highlighted: to take the face away and put it back
+          ;; would change nothing, at the cost of the line for every piece.
+          (let ((common (min end old-end)))
+            (setq from (or (text-property-not-all
+                            start common 'font-lock-face comint--prompt-faces)
+                           common))))
+        ;; There might be some keywords here waiting for
+        ;; fontification, so no `with-silent-modifications'.
+        (font-lock--remove-face-from-text-property
+         (if (= start old-start) from old-start) old-end
+         'font-lock-face 'comint-highlight-prompt)))
+    (font-lock-append-text-property from end
+                                    'font-lock-face comint--prompt-faces)
+    (setq comint-last-prompt
+          (cons (copy-marker start) (copy-marker end)))))
+
 ;; The purpose of using this filter for comint processes
 ;; is to keep comint-last-input-end from moving forward
 ;; when output is inserted.
@@ -2274,19 +2291,7 @@ Make backspaces delete the previous character."
 					 prompt-start 'read-only 'fence))
 		  (add-text-properties prompt-start (point)
 				       '(read-only t front-sticky (read-only)))))
-	      (when comint-last-prompt
-		;; There might be some keywords here waiting for
-		;; fontification, so no `with-silent-modifications'.
-		(font-lock--remove-face-from-text-property
-		 (car comint-last-prompt)
-		 (cdr comint-last-prompt)
-		 'font-lock-face
-		 'comint-highlight-prompt))
-	      (setq comint-last-prompt
-		    (cons (copy-marker prompt-start) (point-marker)))
-	      (font-lock-append-text-property prompt-start (point)
-					      'font-lock-face
-					      'comint-highlight-prompt)
+	      (comint--highlight-prompt prompt-start (point))
 	      (add-text-properties prompt-start (point)
 	                           `(rear-nonsticky
 	                             ,comint--prompt-rear-nonsticky)))
@@ -2505,8 +2510,6 @@ set the hook `comint-input-sender'."
   (let ((send-string
          (if comint-input-sender-no-newline
              string
-           ;; Sending as two separate strings does not work
-           ;; on Windows, so concat the \n before sending.
            (concat string "\n"))))
     (comint-send-string proc send-string))
   (if (and comint-input-sender-no-newline
@@ -2590,8 +2593,6 @@ Security bug: your string can still be temporarily recovered with
 		(funcall comint-input-sender proc str))
 	    (message "Warning: text will be echoed")))
       (error "Buffer %s has no process" (current-buffer)))))
-
-(define-obsolete-function-alias 'send-invisible #'comint-send-invisible "27.1")
 
 (defvar comint--prompt-recursion-depth 0)
 
@@ -3273,9 +3274,7 @@ This is used by Comint's and shell's completion functions, and by shell's
 directory tracking functions.")
 
 (defvar comint-file-name-chars
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      "~/A-Za-z0-9_^$!#%&{}@`'.,:()-"
-    "[]~/A-Za-z0-9+@:_.$#%,={}-")
+  "[]~/A-Za-z0-9+@:_.$#%,={}-"
   "String of characters valid in a file name.
 Note that all non-ASCII characters are considered valid in a file name
 regardless of what this variable says.
@@ -3338,18 +3337,8 @@ inside of a \"[...]\" (see `skip-chars-forward'), plus all non-ASCII characters.
 
 (defun comint-substitute-in-file-name (filename)
   "Return FILENAME with environment variables substituted.
-Supports additional environment variable syntax of the command
-interpreter (e.g., the percent notation of cmd.exe on Windows)."
-  (let ((name (substitute-in-file-name filename)))
-    (if (memq system-type '(ms-dos windows-nt))
-	(let (env-var-name
-	      env-var-val)
-	  (save-match-data
-	    (while (string-match "%\\([^\\/]*\\)%" name)
-	      (setq env-var-name (match-string 1 name))
-	      (setq env-var-val (or (getenv env-var-name) ""))
-	      (setq name (replace-match env-var-val t t name))))))
-    name))
+See `substitute-in-file-name'."
+  (substitute-in-file-name filename))
 
 (defun comint--match-partial-filename ()
   "Return the filename at point as-is, or nil if none is found.
@@ -3363,8 +3352,6 @@ See `comint-word'."
          (re (concat
               "\\$\\(?:\\([[:alpha:]][[:alnum:]]*\\)"
               "\\|{\\(?1:[^{}]+\\)}\\)"
-              (when (memq system-type '(ms-dos windows-nt))
-                "\\|%\\(?1:[^\\/]*\\)%")
               (when comint-file-name-quote-list
                 "\\|\\\\\\(.\\)")))
          (qupos nil)

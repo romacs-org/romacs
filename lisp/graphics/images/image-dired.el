@@ -1249,8 +1249,6 @@ Ask user how many thumbnails should be displayed per row."
 
 ;;; Display image from thumbnail buffer
 
-(declare-function w32-shell-execute "w32fns.c")
-
 (defun image-dired-thumbnail-display-external ()
   "Display original image for thumbnail at point using external viewer.
 The viewer command is specified by `image-dired-external-viewer'."
@@ -1265,8 +1263,6 @@ The viewer command is specified by `image-dired-external-viewer'."
           (apply #'start-process "image-dired-thumb-external" nil
                  (append (string-split image-dired-external-viewer " ")
                          (list file))))
-         ((eq system-type 'windows-nt)
-          (w32-shell-execute "open" file))
          (t
           (error "`image-dired-external-viewer' does not name an image viewer program")))))))
 
@@ -1526,13 +1522,6 @@ Track this in associated Dired buffer if
 
 
 ;;; Obsolete
-
-;;;###autoload
-(define-obsolete-function-alias 'tumme #'image-dired "24.4")
-
-;;;###autoload
-(define-obsolete-function-alias 'image-dired-setup-dired-keybindings
-  #'image-dired-minor-mode "26.1")
 
 (make-obsolete-variable 'image-dired-thumb-width
                         'image-dired-thumb-size "29.1")

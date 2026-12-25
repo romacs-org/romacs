@@ -189,8 +189,6 @@ Special commands:
       (delete-horizontal-space)
       (tab-to-tab-stop))))
 
-(define-obsolete-function-alias 'asm-newline #'newline-and-indent "27.1")
-
 (defun asm-comment ()
   "Convert an empty comment to a `larger' kind, or start a new one.
 These are the known comment classes:

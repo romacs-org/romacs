@@ -16,13 +16,9 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-shell)
 (require 'romacs-mcp)
+(require 'romacs-truncate)
 
 ;;; Tool names, inputs and output
-
-(defun romacs-agent--agy-first-line (text)
-  "First non-blank trimmed line of TEXT, or nil."
-  (when (and (stringp text) (string-match "\\`[ \t\n\r]*\\([^\n\r]+\\)" text))
-    (romacs-agent--agy-non-blank (match-string 1 text))))
 
 (defun romacs-agent--agy-tool-name (raw-name)
   "Normalize Antigravity tool RAW-NAME."
@@ -54,8 +50,9 @@
 (defun romacs-agent--agy-subagent-title (args)
   "Display title for an `invoke_subagent' call from ARGS."
   (or (romacs-agent--agy-non-blank (gethash "Role" args))
-      (when-let* ((line (romacs-agent--agy-first-line (gethash "Prompt" args))))
-        (truncate-string-to-width line 60 nil nil "…"))
+      (let* ((prompt (gethash "Prompt" args))
+             (line (if (stringp prompt) (romacs-first-line prompt 60) "")))
+        (unless (string-empty-p line) line))
       (romacs-agent--agy-non-blank (gethash "TypeName" args))
       "subagent"))
 

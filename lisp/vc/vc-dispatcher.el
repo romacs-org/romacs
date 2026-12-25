@@ -386,8 +386,6 @@ elements, the new values for these arguments.")
 Each function is called inside the buffer in which the command was run
 and is passed 3 arguments: the COMMAND, the FILES and the FLAGS.")
 
-(defvar w32-quote-process-args)
-
 (defun vc-delistify (filelist)
   "Smash a FILELIST into a file list string suitable for info messages."
   ;; FIXME what about file names with spaces?
@@ -516,8 +514,7 @@ that is inserted into the command line before the filename."
         (let (;; Since some functions need to parse the output
               ;; from external commands, set LC_MESSAGES to C.
               (process-environment
-               (cons "LC_MESSAGES=C" process-environment))
-              (w32-quote-process-args t))
+               (cons "LC_MESSAGES=C" process-environment)))
           (if (eq okstatus 'async)
               ;; Run asynchronously.
               (let* ((stderr-buf

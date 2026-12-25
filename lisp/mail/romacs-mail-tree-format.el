@@ -12,6 +12,7 @@
 (require 'romacs-mail)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
+(require 'romacs-quantity)
 
 (defconst romacs-mail-tree--state-width 5
   "Columns reserved for state marks in a wide tree (flag/attach/replied + match).")
@@ -227,17 +228,6 @@ SHOW-UNREAD puts the unread dot here when there is no room for the graph."
   "Return the tree's display columns for NARROW or wide layout."
   (if narrow romacs-mail-tree--narrow-columns romacs-mail-tree--columns))
 
-(defun romacs-mail-tree--truncate-faced (text width)
-  "Truncate propertized TEXT to WIDTH columns with `…', trimming trailing
-whitespace or punctuation before the ellipsis and keeping its face."
-  (if (<= (string-width text) width)
-      text
-    (let* ((face (get-text-property 0 'face text))
-           (cut (truncate-string-to-width text (max 0 (1- width))))
-           (trimmed (string-trim-right cut "[,;: \t-]+")))
-      (concat (if (string-empty-p trimmed) cut trimmed)
-              (propertize "…" 'face face)))))
-
 (defun romacs-mail-tree--thread-cell (lead hit snippet chips room &optional lead-w)
   "Format Thread cell with LEAD, HIT or SNIPPET, and right-aligned CHIPS.
 Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
@@ -248,7 +238,7 @@ Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
          (body-room (max 1 (- room lead-w (if show-chips (+ chips-w 2) 0))))
          (body (if hit
                    (romacs-mail-find-excerpt hit body-room)
-                 (romacs-mail-tree--truncate-faced snippet body-room))))
+                 (romacs-mail-truncate-width snippet body-room))))
     (if show-chips
         (concat lead body
                 (romacs-mail-find-chips-pad chips-w (max 2 (- room lead-w (string-width body) chips-w)))
@@ -260,7 +250,7 @@ Fits within ROOM columns, LEAD taking LEAD-W of them (else its text's)."
   (if hidden
       (concat (romacs-mail-glyph 'closed 'romacs-mail-count)
               (propertize (format " %d " hidden) 'face 'romacs-mail-count
-                          'help-echo (format "%d replies folded" hidden)))
+                          'help-echo (concat (romacs-counted hidden "reply" "replies") " folded")))
     ""))
 
 (defun romacs-mail-tree--snippet-face (searching context)
@@ -397,7 +387,7 @@ DETAILS the top authors and the date span.  SUMMARY is what
          (span (and first (let ((a (funcall day first)) (b (funcall day last)))
                             (if (equal a b) b (concat a " – " b))))))
     (cons
-     (concat (propertize (format "%d message%s" count (if (= count 1) "" "s")) 'face 'romacs-mail-count)
+     (concat (propertize (romacs-counted count "message") 'face 'romacs-mail-count)
              (if (> unread 0)
                  (concat sep (propertize (format "%d unread" unread) 'face '(bold romacs-mail-unread-mark)))
                ""))

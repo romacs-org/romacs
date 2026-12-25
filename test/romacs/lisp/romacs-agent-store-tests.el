@@ -205,5 +205,87 @@
       (delete-directory from t)
       (delete-directory to t))))
 
+(ert-deftest romacs-agent-store-quiet-tick-loads-what-moved ()
+  "A quiet session's status is read only when its file moved, and each
+change of its files or its supervisor's loads it at the next look."
+  (romacs-agent-store-tests--with
+    (let* ((romacs-agent--quiet (make-hash-table :test #'equal)) (romacs-agent--quiet-timer nil)
+           (id "aaaaaaaa-0000-4000-8000-000000000801") (dir (expand-file-name id root))
+           (status (expand-file-name "status.json" dir)) (journal (expand-file-name "journal.jsonl" dir))
+           (socket (romacs-agent--host-socket id)) (read-json (symbol-function 'romacs-agent--read-json))
+           (idle "{\"state\":\"idle\",\"seq\":120}") (reads 0) (loaded nil))
+      (cl-letf (((symbol-function 'romacs-agent-load-session) (lambda (id) (push id loaded)))
+                ((symbol-function 'romacs-agent--read-json)
+                 (lambda (file) (cl-incf reads) (funcall read-json file))))
+        (cl-labels ((put (text)
+                      ;; As its host writes it: whole, by a rename.
+                      (write-region text nil (concat status ".new") nil 'silent)
+                      (rename-file (concat status ".new") status t))
+                    (look () (setq loaded nil reads 0) (romacs-agent--quiet-tick) loaded)
+                    (leave (mark text)
+                      (clrhash romacs-agent--quiet)
+                      (write-region "" nil socket nil 'silent)
+                      (when (file-exists-p journal) (delete-file journal))
+                      (if text (put text) (when (file-exists-p status) (delete-file status)))
+                      (romacs-agent--quiet-watch dir mark)
+                      (should-not (look))))
+          (make-directory dir t)
+          (make-directory (file-name-directory socket) t)
+          (unwind-protect
+              (progn
+                (leave 120 idle)
+                (should-not (look))
+                (should (= reads 0))
+                ;; More written, of the same size and time: another file.
+                (let ((time (file-attribute-modification-time (file-attributes status))))
+                  (put "{\"state\":\"idle\",\"seq\":121}")
+                  (set-file-times status time)
+                  (should (equal time (file-attribute-modification-time (file-attributes status)))))
+                (should (equal (look) (list id)))
+                (should (zerop (hash-table-count romacs-agent--quiet)))
+                (should-not romacs-agent--quiet-timer)
+                ;; A turn begins, or asks, at the same place.
+                (dolist (text '("{\"state\":\"running\",\"seq\":120}" "{\"state\":\"idle\",\"seq\":120,\"attention\":1}"))
+                  (leave 120 idle)
+                  (put text)
+                  (should (equal (look) (list id))))
+                ;; Half written, then whole.
+                (leave 120 idle)
+                (write-region "{\"state\":\"idle\",\"se" nil status nil 'silent)
+                (should-not (look))
+                (write-region "{\"state\":\"idle\",\"seq\":121}" nil status nil 'silent)
+                (should (equal (look) (list id)))
+                ;; Its status gone, its journal tells.
+                (leave 120 idle)
+                (delete-file status)
+                (should-not (look))
+                (write-region (make-string 121 ?x) nil journal nil 'silent)
+                (should (equal (look) (list id)))
+                ;; A journal alone.
+                (leave 0 nil)
+                (write-region "{}\n" nil journal nil 'silent)
+                (should (equal (look) (list id)))
+                ;; Its supervisor gone, nothing written.
+                (leave 120 idle)
+                (delete-file socket)
+                (should (equal (look) (list id)))
+                ;; Loaded meanwhile: let go, not loaded again.
+                (leave 120 idle)
+                (puthash id t romacs-agent--sessions)
+                (put "{\"state\":\"idle\",\"seq\":121}")
+                (should-not (look))
+                (should (zerop (hash-table-count romacs-agent--quiet))))
+            (romacs-agent--quiet-stop)))))))
+
+(ert-deftest romacs-agent-store-an-unusable-state-variable-counts-as-unset ()
+  "Else sessions would be recorded beside the buffer that is current."
+  (let ((process-environment (cons "XDG_STATE_HOME" process-environment)) (default-directory "/usr/"))
+    (let ((unset (romacs-agent--state-root)))
+      (dolist (value '("" "state" "~/state"))
+        (setenv "XDG_STATE_HOME" value)
+        (should (equal (romacs-agent--state-root) unset))))
+    (setenv "XDG_STATE_HOME" "/var/state")
+    (should (equal (romacs-agent--state-root) "/var/state/romacs/agents/"))))
+
 (provide 'romacs-agent-store-tests)
 ;;; romacs-agent-store-tests.el ends here

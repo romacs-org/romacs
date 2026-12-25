@@ -318,11 +318,7 @@ initialized session."
           (let* ((cmd-split (split-string-and-unquote cmd))
                  (python-shell-interpreter (car cmd-split))
                  (python-shell-interpreter-args
-                  (combine-and-quote-strings
-                   (append (cdr cmd-split)
-                           (when (member system-type
-                                         '(cygwin windows-nt ms-dos))
-                             (list "-i"))))))
+                  (combine-and-quote-strings (cdr cmd-split))))
             (run-python))
         (run-python))
       (with-current-buffer py-buffer

@@ -265,7 +265,9 @@ It creates the Imenu index for the buffer, if necessary."
   "Update the Which-Function mode display in the current window."
   ;; (walk-windows 'which-func-update-1 nil 'visible))
   (let ((non-essential t))
-    (which-func-update-1 (selected-window))))
+    ;; Give way to arriving input and to C-g, and ask again on the next idle.
+    (while-no-input
+      (which-func-update-1 (selected-window)))))
 
 (defun which-func-update-1 (window)
   "Update the Which Function mode display for window WINDOW."

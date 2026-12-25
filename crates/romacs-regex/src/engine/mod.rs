@@ -66,6 +66,9 @@ mod host_boundary_tests;
 #[path = "tests/interval_test.rs"]
 mod interval_tests;
 #[cfg(test)]
+#[path = "tests/look_ahead_test.rs"]
+mod look_ahead_tests;
+#[cfg(test)]
 #[path = "tests/loops_test.rs"]
 mod loops_tests;
 #[cfg(test)]

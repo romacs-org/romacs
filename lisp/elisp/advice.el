@@ -1676,9 +1676,6 @@ On each iteration VAR will be bound to the name of an advised function
 (defsubst ad-get-advice-info (function)
   (get function 'ad-advice-info))
 
-(define-obsolete-function-alias 'ad-get-advice-info-macro
-  #'ad-get-advice-info "27.1")
-
 (defsubst ad-set-advice-info (function advice-info)
   (cond
    (advice-info

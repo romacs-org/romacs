@@ -16,6 +16,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-index)
+(require 'romacs-quantity)
 
 (defcustom romacs-agent-history-limit 50
   "How many of a directory's newest transcripts the home page lists."
@@ -56,6 +57,14 @@ one with nothing to resume.")
 (defun romacs-agent-history--get (harness key)
   "How HARNESS's history is read: its driver's :history KEY."
   (plist-get (plist-get (romacs-agent--driver-of harness) :history) key))
+
+(defun romacs-agent-history--find-from (harness dir id cwd)
+  "HARNESS's transcript of conversation ID under DIR, or nil, for a
+session run in CWD: its `:find-from', or its `:find' without one."
+  (let ((near (romacs-agent-history--get harness :find-from))
+        (find (romacs-agent-history--get harness :find)))
+    (cond (near (funcall near dir id cwd))
+          (find (funcall find dir id)))))
 
 (defun romacs-agent-history--places ()
   "The directories holding history, once per harness: (DIR HARNESS PROVIDER
@@ -306,15 +315,14 @@ by HARNESS's history, or nil."
 
 (declare-function romacs-agent--record-answer "romacs-agent-record" (note))
 
-(defun romacs-agent-history--resolve-segment (_session seg)
-  "Resolve manifest segment SEG into a `paged' or `missing' entry."
+(defun romacs-agent-history--resolve-segment (session seg)
+  "Resolve SESSION's manifest segment SEG into a `paged' or `missing' entry."
   (let* ((harness (plist-get seg :harness))
          (id (plist-get seg :id))
          (config-dir (plist-get seg :config-dir)))
     (or (when (romacs-agent-history-paged-p harness)
-          (let* ((finder (romacs-agent-history--get harness :find))
-                 (dir (romacs-agent--home harness config-dir))
-                 (path (and finder dir id (funcall finder dir id)))
+          (let* ((dir (romacs-agent--home harness config-dir))
+                 (path (and dir id (romacs-agent-history--find-from harness dir id (romacs-agent-cwd session))))
                  (size (and path (file-readable-p path) (file-attribute-size (file-attributes path)))))
             (when size (list :kind 'paged :harness harness :path path :size size))))
         (list :kind 'missing :harness harness :id id))))
@@ -378,9 +386,8 @@ when SESSION has recorded segments but no readable transcript."
                      (list :harness harness :config-dir (romacs-agent-config-dir session)
                            :id (romacs-agent-harness-session session))))))
     (when-let* ((seg seg)
-                (finder (romacs-agent-history--get harness :find))
                 (dir (romacs-agent--home harness (plist-get seg :config-dir)))
-                (path (funcall finder dir (plist-get seg :id)))
+                (path (romacs-agent-history--find-from harness dir (plist-get seg :id) (romacs-agent-cwd session)))
                 ((file-readable-p path))
                 (size (file-attribute-size (file-attributes path))))
       (> size 0))))
@@ -453,7 +460,7 @@ events are read already."
   (dolist (ans pending) (push ans result))
   (when (> omitted 0)
     (push (list :type 'status :journal t
-                :text (format "%d approval notes omitted (more in the journal view)" omitted))
+                :text (concat (romacs-counted omitted "approval note") " omitted (more in the journal view)"))
           result))
   result)
 

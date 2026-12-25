@@ -14,6 +14,7 @@
 ;;; Code:
 
 (require 'romacs-browser)
+(require 'romacs-quantity)
 
 (declare-function romacs-browser--focus "prims/browser.rs" (id flag))
 (declare-function romacs-browser--key "prims/browser.rs" (id event &optional editing))
@@ -154,7 +155,7 @@ Reports only the copied character count so secret text is never echoed."
     (if (and (stringp text) (not (string-empty-p text)))
         (progn
           (kill-new text)
-          (romacs-browser--kill-message "Copied %d chars" (length text)))
+          (romacs-browser--kill-message "Copied %s" (romacs-counted (length text) "char")))
       (romacs-browser--kill-message "No selection"))))
 
 (defun romacs-browser-kill-region ()
@@ -168,10 +169,10 @@ Reports only the character count so secret text is never echoed."
     (cond
      ((and (equal status "killed") (stringp text) (not (string-empty-p text)))
       (kill-new text)
-      (romacs-browser--kill-message "Killed %d chars" (length text)))
+      (romacs-browser--kill-message "Killed %s" (romacs-counted (length text) "char")))
      ((and (equal status "copied") (stringp text) (not (string-empty-p text)))
       (kill-new text)
-      (romacs-browser--kill-message "Copied %d chars" (length text)))
+      (romacs-browser--kill-message "Copied %s" (romacs-counted (length text) "char")))
      (t
       (romacs-browser--kill-message "No selection")))))
 
@@ -187,7 +188,7 @@ Reports only the character count so secret text is never echoed."
     (cond
      ((and (equal status "killed") (stringp text) (not (string-empty-p text)))
       (kill-new text)
-      (romacs-browser--kill-message "Killed %d chars" (length text)))
+      (romacs-browser--kill-message "Killed %s" (romacs-counted (length text) "char")))
      ((equal status "fallback")
       (romacs-browser--key page ?\C-k t)))))
 

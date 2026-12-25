@@ -6,7 +6,7 @@
 ;;; Commentary:
 
 ;; tools/lisp-loaddefs makes this file, which stays in the repository
-;; because loadup.el loads it before anything could make it.
+;; because the boot chain loads it before anything could make it.
 
 ;;; Code:
 
@@ -1692,24 +1692,6 @@ variable `browse-url-chromium-arguments' to that program.
 The optional argument NEW-WINDOW is not used.
 
 (fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-webpositive "browse-url"
-"Ask the WebPositive WWW browser to load URL.
-Default to the URL around or before point.
-The optional argument NEW-WINDOW is not used.
-
-(fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-default-haiku-browser "browse-url"
-"Browse URL with the system default browser.
-Default to the URL around or before point.
-
-(fn URL &optional NEW-WINDOW)" t)
-(autoload 'browse-url-default-android-browser "browse-url"
-"Browse URL with the system default browser.
-If `browse-url-android-share' is non-nil, try to share URL using
-an external program instead.  Default to the URL around or before
-point.
-
-(fn URL &optional NEW-WINDOW)" t)
 (autoload 'browse-url-default-gtk-browser "browse-url"
 "Browse URL with GTK's idea of the default browser.
 If the selected frame isn't a GTK frame, fall back to
@@ -1924,8 +1906,6 @@ The value is non-nil if there were no errors, nil if errors.
 If the file sets the file variable `no-byte-compile', it is not
 compiled, any existing output file is removed, and the return
 value is `no-byte-compile'.
-
-See also `emacs-lisp-byte-compile-and-load'.
 
 (fn FILENAME &optional LOAD)" t)
 (set-advertised-calling-convention 'byte-compile-file '(filename) '"28.1")
@@ -3446,162 +3426,17 @@ REGEXP-GROUP is the regular expression group in REGEXP to use.
 (register-definition-prefixes "comint" '("comint-"))
 
 
-;;; Generated autoloads from ../elisp/compiler/comp.el
-
-(put 'no-native-compile 'safe-local-variable 'booleanp)
-(autoload 'comp-c-func-name "comp"
-"Given NAME, return a name suitable for the native code.
-Add PREFIX in front of it.  If FIRST is not nil, pick the first
-available name ignoring compilation context and potential name
-clashes.
-
-(fn NAME PREFIX &optional FIRST)")
-(autoload 'comp-trampoline-compile "comp"
-"Synthesize compile and return a trampoline for SUBR-NAME.
-
-(fn SUBR-NAME)")
-(autoload 'comp-clean-up-stale-eln "comp"
-"Remove all FILE*.eln* files found in `native-comp-eln-load-path'.
-The files to be removed are those produced from the original source
-filename (including FILE).
-
-(fn FILE)")
-(autoload 'comp-lookup-eln "comp"
-"Given a Lisp source FILENAME return the corresponding .eln file if found.
-Search happens in `native-comp-eln-load-path'.
-
-(fn FILENAME)")
-(autoload 'native-compile "comp"
-"Compile FUNCTION-OR-FILE into native code.
-This is the synchronous entry-point for the Lisp native compiler.
-FUNCTION-OR-FILE is a function symbol, a form, an interpreted-function,
-or the filename of a Lisp source file.  If OUTPUT is non-nil, use
-it as the filename for the compiled object.  If FUNCTION-OR-FILE is a
-filename, if the compilation was successful return the filename of the
-compiled object.  If FUNCTION-OR-FILE is a function symbol or a form, if
-the compilation was successful return the compiled function.
-
-(fn FUNCTION-OR-FILE &optional OUTPUT)")
-(function-put 'native-compile 'function-type '(function ((or string symbol) &optional string) (or native-comp-function string)))
-(autoload 'native-compile-directory "comp"
-"Native compile if necessary all the .el files present in DIRECTORY.
-Each .el file is native-compiled if the corresponding .eln file is not
-found in any directory mentioned in `native-comp-eln-load-path'.
-The search within DIRECTORY is performed recursively.
-
-(fn DIRECTORY)")
-(autoload 'batch-native-compile "comp"
-"Perform batch native compilation of remaining command-line arguments.
-
-Native compilation equivalent of `batch-byte-compile'.
-Use this from the command line, with `-batch'; it won't work
-in an interactive session.
-Optional argument FOR-TARBALL non-nil means the file being compiled
-as part of building the source tarball, in which case the .eln file
-will be placed under the native-lisp/ directory (actually, in the
-last directory in `native-comp-eln-load-path').
-
-(fn &optional FOR-TARBALL)")
-(autoload 'batch-byte+native-compile "comp"
-"Like `batch-native-compile', but used for bootstrap.
-Generate .elc files in addition to the .eln files.
-Force the produced .eln to be outputted in the eln system
-directory (the last entry in `native-comp-eln-load-path') unless
-`native-compile-target-directory' is non-nil.  If the environment
-variable \"NATIVE_DISABLED\" is set, only byte compile.")
-(autoload 'native-compile-prune-cache "comp"
-"Remove *.eln files that aren't usable by the current Romacs build.
-
-This command removes all the *.eln files in `native-comp-eln-load-path'
-which are incompatible with the session in which you invoke this
-command.  This includes the *.eln files compiled by all the Romacs
-sessions where `comp-native-version-dir' had a value different from the
-current session.
-
-Note that this command does not prune the *.eln files in the last
-directory in `native-comp-eln-load-path', which holds *.eln files
-compiled during the Romacs build process." t)
-(register-definition-prefixes "comp" '("comp-" "native-comp" "no-native-compile"))
-
-
 ;;; Generated autoloads from ../elisp/compiler/comp-common.el
 
 (autoload 'comp-function-type-spec "comp-common"
-"Return the type specifier of FUNCTION.
+"Return the type specifier of FUNCTION, or nil when none is known.
 
 This function returns a cons cell whose car is the function specifier,
-and cdr is a symbol, either `inferred' or `declared'.  If the symbol is
-`inferred', the type specifier is automatically inferred from the code
-itself by the native compiler; if it is `declared', the type specifier
-comes from `comp-primitive-type-specifiers' or the function type declaration
-itself.
+from `comp-primitive-type-specifiers' or the function type declaration
+itself, and whose cdr is the symbol `declared'.
 
 (fn FUNCTION)")
-(register-definition-prefixes "comp-common" '("comp-" "native-comp-"))
-
-
-;;; Generated autoloads from ../elisp/compiler/comp-cstr.el
-
-(register-definition-prefixes "comp-cstr" '("comp-" "with-comp-cstr-accessors"))
-
-
-;;; Generated autoloads from ../elisp/compiler/comp-run.el
-
-(autoload 'comp-subr-trampoline-install "comp-run"
-"Make SUBR-NAME effectively advice-able when called from native code.
-
-(fn SUBR-NAME)")
-(autoload 'native--compile-async "comp-run"
-"Compile FILES asynchronously.
-FILES is one filename or a list of filenames or directories.
-
-If optional argument RECURSIVELY is non-nil, recurse into
-subdirectories of given directories.
-
-If optional argument LOAD is non-nil, request to load the file
-after compiling.
-
-The optional argument SELECTOR has the following valid values:
-
-nil -- Select all files.
-a string -- A regular expression selecting files with matching names.
-a function -- A function selecting files with matching names.
-
-The variable `native-comp-async-jobs-number' specifies the number
-of (commands) to run simultaneously.
-
-LOAD can also be the symbol `late'.  This is used internally if
-the byte code has already been loaded when this function is
-called.  It means that we request the special kind of load
-necessary in that situation, called \"late\" loading.
-
-During a \"late\" load, instead of executing all top-level forms
-of the original files, only function definitions are
-loaded (paying attention to have these effective only if the
-bytecode definition was not changed in the meantime).
-
-(fn FILES &optional RECURSIVELY LOAD SELECTOR)")
-(autoload 'native-compile-async "comp-run"
-"Compile FILES asynchronously.
-FILES is one file or a list of filenames or directories.
-
-If optional argument RECURSIVELY is non-nil, recurse into
-subdirectories of given directories.
-
-If optional argument LOAD is non-nil, request to load the file
-after compiling.
-
-The optional argument SELECTOR has the following valid values:
-
-nil -- Select all files.
-a string -- A regular expression selecting files with matching names.
-a function -- A function selecting files with matching names.
-
-The variable `native-comp-async-jobs-number' specifies the number
-of (commands) to run simultaneously.
-
-(fn FILES &optional RECURSIVELY LOAD SELECTOR)")
-(register-definition-prefixes "comp-run" '("comp-" "native-"))
+(register-definition-prefixes "comp-common" '("comp-primitive-type-specifiers"))
 
 
 ;;; Generated autoloads from ../vc/compare-w.el
@@ -4097,7 +3932,7 @@ If instead you start this mode with the generic `conf-mode'
 command, it will parse the buffer.  It will generally well
 identify the first four cases listed below.  If the buffer
 doesn't have enough contents to decide, this is identical to
-`conf-windows-mode' on Windows, elsewhere to `conf-unix-mode'.
+`conf-unix-mode'.
 See also `conf-space-mode', `conf-colon-mode', `conf-javaprop-mode',
 `conf-ppd-mode' and `conf-xdefaults-mode'.
 
@@ -5796,9 +5631,8 @@ like this: \"--option=value with spaces\"; you can use
 `combine-and-quote-strings' to produce the correct quoting of
 each option.
 
-On systems such as MS-DOS and MS-Windows, which use `ls' emulation in Lisp,
-some of the `ls' switches are not supported; see the doc string of
-`insert-directory' in `ls-lisp.el' for more details.
+The `ls' emulation in Lisp does not support some of the `ls' switches;
+see the doc string of `insert-directory' in `ls-lisp.el' for details.
 
 For remote Dired buffers, this option supports connection-local values.")
 (custom-autoload 'dired-listing-switches "dired" t)
@@ -5864,7 +5698,7 @@ In Dired, you are \"editing\" a list of the files in a directory and
   (optionally) its subdirectories, in the format of `ls -lR'.
   Each directory is a page: use \\[backward-page] and \\[forward-page] to move pagewise.
 \"Editing\" means that you can run shell commands on files, visit,
-  compress, load or byte-compile them, change their file attributes
+  compress or load them, change their file attributes
   and insert subdirectories into the same buffer.  You can \"mark\"
   files for later commands or \"flag\" them for deletion, either file
   by file or all files matching certain criteria.
@@ -7356,7 +7190,6 @@ If optional ROOT-CLASS, then start with that, otherwise start with
 variable `eieio-default-superclass'.
 
 (fn &optional ROOT-CLASS)" t)
-(define-obsolete-function-alias 'eieio-help-class 'cl--describe-class "25.1")
 (autoload 'eieio-help-constructor "eieio-opt"
 "Describe CTR if it is a class constructor.
 
@@ -7425,6 +7258,11 @@ disabled.
 
 (fn &optional ARG)" t)
 (register-definition-prefixes "elec-pair" '("electric-"))
+
+
+;;; Generated autoloads from ../editing/elec-pair-balance.el
+
+(register-definition-prefixes "elec-pair-balance" '("electric-pair-"))
 
 
 ;;; Generated autoloads from ../text/elide-head.el
@@ -8979,11 +8817,6 @@ fourth arg NOSEP non-nil inhibits this.
 
 ;;; Generated autoloads from ../projects/executable.el
 
-(autoload 'executable-command-find-posix-p "executable"
-"Check if PROGRAM handles arguments Posix-style.
-If PROGRAM is non-nil, use that instead of \"find\".
-
-(fn &optional PROGRAM)")
 (autoload 'executable-interpret "executable"
 "Run script with user-specified args, and collect output in a buffer.
 While script runs asynchronously, you can use the \\[next-error]
@@ -12147,7 +11980,6 @@ See `help-make-xrefs'.
 "Add xrefs for symbols in `pp's output between FROM and TO.
 
 (fn FROM TO)")
-(define-obsolete-function-alias 'help-xref-interned #'describe-symbol "25.1")
 (autoload 'help-bookmark-jump "help-mode"
 "Jump to `help-mode' bookmark BOOKMARK.
 Handler function for record returned by `help-bookmark-make-record'.
@@ -13701,8 +13533,6 @@ image file.
 "Default bookmark handler for Image-Dired buffers.
 
 (fn BOOKMARK)")
-(define-obsolete-function-alias 'tumme #'image-dired "24.4")
-(define-obsolete-function-alias 'image-dired-setup-dired-keybindings #'image-dired-minor-mode "26.1")
 (register-definition-prefixes "image-dired" '("image-dired-"))
 
 
@@ -15296,24 +15126,14 @@ penultimate step during initialization.
 
 ;;; Generated autoloads from ../system/lpr.el
 
-(defvar lpr-windows-system (memq system-type '(ms-dos windows-nt))
-"Non-nil if running on MS-DOS or MS Windows.")
 (defvar lpr-lp-system (memq system-type '(usg-unix-v hpux))
 "Non-nil if running on a system type that uses the \"lp\" command.")
-(defvar printer-name (and (eq system-type 'ms-dos) "PRN")
+(defvar printer-name nil
 "The name of a local printer to which data is sent for printing.
 (Note that PostScript files are sent to `ps-printer-name', which see.)
 
 On Unix-like systems, a string value should be a name understood by
-lpr's -P option; otherwise the value should be nil.
-
-On MS-DOS and MS-Windows systems, a string value is taken as the name of
-a printer device or port, provided `lpr-command' is set to \"\".
-Typical non-default settings would be \"LPT1\" to \"LPT3\" for parallel
-printers, or \"COM1\" to \"COM4\" or \"AUX\" for serial printers, or
-\"//hostname/printer\" for a shared network printer.  You can also set
-it to the name of a file, in which case the output gets appended to that
-file.  If you want to discard the printed output, set this to \"NUL\".")
+lpr's -P option; otherwise the value should be nil.")
 (custom-autoload 'printer-name "lpr" t)
 (defvar lpr-switches nil
 "List of strings to pass as extra options for the printer program.
@@ -15321,16 +15141,8 @@ It is recommended to set `printer-name' instead of including an explicit
 switch on this list.
 See `lpr-command'.")
 (custom-autoload 'lpr-switches "lpr" t)
-(defvar lpr-command (cond (lpr-windows-system "") (lpr-lp-system "lp") (t "lpr"))
-"Name of program for printing a file.
-
-On MS-DOS and MS-Windows systems, if the value is an empty string then
-the output is written directly to the printer port named by `printer-name'.
-The programs `print' and `nprint' (the standard print programs on
-Windows NT and Novell Netware respectively) are handled specially, using
-`printer-name' as the destination for output; any other program is
-treated like `lpr' except that an explicit filename is given as the last
-argument.")
+(defvar lpr-command (if lpr-lp-system "lp" "lpr")
+"Name of program for printing a file.")
 (custom-autoload 'lpr-command "lpr" t)
 (autoload 'lpr-buffer "lpr"
 "Print buffer contents without pagination or page headers.
@@ -16866,7 +16678,8 @@ the resulting string may be narrower than END-COLUMN.
 If ELLIPSIS is non-nil, it should be a string which will replace the
 end of STR (including any padding) if it extends beyond END-COLUMN,
 unless the display width of STR is equal to or less than the display
-width of ELLIPSIS.  If it is non-nil and not a string, then ELLIPSIS
+width of ELLIPSIS, or ELLIPSIS is wider than the columns asked for: STR
+is then cut without it.  If it is non-nil and not a string, then ELLIPSIS
 defaults to `truncate-string-ellipsis', or to three dots when it's nil.
 
 If ELLIPSIS-TEXT-PROPERTY is non-nil, a too-long string will not
@@ -24097,7 +23910,6 @@ If omitted, OBJECT defaults to the current buffer.
 
 ;;; Generated autoloads from ../editing/subword.el
 
-(define-obsolete-function-alias 'capitalized-words-mode 'subword-mode "25.1")
 (autoload 'subword-mode "subword"
 "Toggle subword movement and editing (Subword mode).
 
@@ -26060,10 +25872,6 @@ returned.
 See the documentation for `tmm-prompt'.
 X-POSITION, if non-nil, specifies a horizontal position within the menu bar;
 we make that menu bar item (the one at that position) the default choice.
-
-Note that \\[menu-bar-open] by default drops down TTY menus; if you want it
-to invoke `tmm-menubar' instead, customize the variable
-`tty-menu-open-use-tmm' to a non-nil value.
 
 (fn &optional X-POSITION)" t)
 (autoload 'tmm-menubar-mouse "tmm"
@@ -28719,6 +28527,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-change" '("vc-git-"))
 
 
+;;; Generated autoloads from ../vc/git/vc-git-environment.el
+
+(register-definition-prefixes "vc-git-environment" '("vc-git-"))
+
+
 ;;; Generated autoloads from ../vc/git/vc-git-history.el
 
 (register-definition-prefixes "vc-git-history" '("vc-git-"))
@@ -28880,6 +28693,11 @@ one read.
 
 (fn BASE &optional TARGET)" t)
 (register-definition-prefixes "vc-rebase" '("vc-rebase-"))
+
+
+;;; Generated autoloads from ../vc/vc-ref-tag.el
+
+(register-definition-prefixes "vc-ref-tag" '("vc-ref-tag"))
 
 
 ;;; Generated autoloads from ../vc/vc-reflog.el
@@ -29357,9 +29175,6 @@ On Linux and other Unix-like systems, this relies on an
 external command.  Which command to use is automatically detected
 in most cases, but can be manually customized with the user
 options `wallpaper-command' and `wallpaper-command-args'.
-
-On MS-Windows and Haiku systems, no external command is needed,
-so the value of `wallpaper-commands' is ignored.
 
 (fn FILE)" t)
 (register-definition-prefixes "wallpaper" '("wallpaper-"))

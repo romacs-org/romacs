@@ -114,7 +114,7 @@
   ;; make-temp-name is safe here because we use this name
   ;; to create a directory.
   (make-temp-name
-   (expand-file-name (if (eq system-type 'ms-dos) "ar" "archive.tmp")
+   (expand-file-name "archive.tmp"
 		     temporary-file-directory))
   "Directory for temporary files made by `arc-mode.el'."
   :type 'directory)
@@ -231,21 +231,7 @@ Archive and member name will be added."
   :group 'archive)
 
 (defcustom archive-zip-extract
-  (cond ((executable-find "unzip")
-         (if (and (eq system-type 'android)
-                  ;; Mind that the unzip provided by Android
-                  ;; does not understand -qq or -c, their
-                  ;; functions being assumed by -q and -p
-                  ;; respectively.  Furthermore, the user
-                  ;; might install an unzip executable
-                  ;; distinct from the system-provided unzip,
-                  ;; and such situations must be detected as
-                  ;; well.
-                  (member (executable-find "unzip")
-                          '("/bin/unzip"
-                            "/system/bin/unzip")))
-             '("unzip" "-q" "-p")
-           '("unzip" "-qq" "-c")))
+  (cond ((executable-find "unzip")   '("unzip" "-qq" "-c"))
 	(archive-7z-program          `(,archive-7z-program "x" "-so"))
 	((executable-find "pkunzip") '("pkunzip" "-e" "-o-"))
 	(t                           '("unzip" "-qq" "-c")))
@@ -300,9 +286,7 @@ Archive and member name will be added."
 		       :inline t
 		       (string :format "%v"))))
 
-(declare-function msdos-long-file-names "msdos.c")
-(defcustom archive-zip-case-fiddle (and (eq system-type 'ms-dos)
-                                        (not (msdos-long-file-names)))
+(defcustom archive-zip-case-fiddle nil
   "If non-nil, then all-caps names of zip file members will be down-cased.
 This case fiddling will only happen for members created by a system
 that uses caseless file names.
@@ -935,13 +919,7 @@ using `make-temp-file', and the generated name is returned."
       (setq fname (substring fname (1+ (string-search "/" fname)))))
   (let ((fullname (expand-file-name fname dir))
 	(alien (string-match file-name-invalid-regexp fname))
-	(tmpfile
-	 (expand-file-name
-	  (if (if (fboundp 'msdos-long-file-names)
-		  (not (msdos-long-file-names)))
-	      "am"
-	    "arc-mode.")
-	  dir)))
+	(tmpfile (expand-file-name "arc-mode." dir)))
     (if (or alien (file-exists-p fullname))
 	(progn
 	  ;; Make sure all the leading directories in
@@ -1054,8 +1032,7 @@ using `make-temp-file', and the generated name is returned."
 		      (funcall set-auto-coding-function
 			       filename (- (point-max) (point-min)))))
 	       ;; The following let-binding of file-name-handler-alist forces
-	       ;; find-file-not-found-set-buffer-file-coding-system to ignore
-	       ;; the file's name (see dos-w32.el).
+	       ;; the coding system lookup to ignore the file's name.
 	       (let ((file-name-handler-alist
 		      '(("" . archive-file-name-handler))))
 		 (car (find-operation-coding-system
@@ -2040,21 +2017,10 @@ This doesn't recover lost files, it just undoes changes in the buffer itself."
 ;; -------------------------------------------------------------------------
 ;;; Section: Zip Archives
 
-(declare-function w32-get-console-codepage "w32proc.c")
 (defun archive-zip-summarize ()
   (goto-char (- (point-max) (- 22 18)))
   (search-backward-regexp "[P]K\005\006")
   (let ((p (archive-l-e (+ (point) 16) 4))
-        (w32-fname-encoding
-         ;; On MS-Windows, both InfoZip's Zip and the system's
-         ;; built-in File Explorer use the console codepage for
-         ;; encoding file names.  Problem: the codepage of the system
-         ;; where the zip file was created cannot be known; we assume
-         ;; it is the same as the one of the current system.  Also,
-         ;; the zip file doesn't tell us the OS where the file was
-         ;; created, it only tells the filesystem.
-         (if (eq system-type 'windows-nt)
-             (intern (format "cp%d" (w32-get-console-codepage)))))
         files)
     (when (or (= p #xffffffff) (= p -1))
       ;; If the offset of end-of-central-directory is 0xFFFFFFFF, this
@@ -2091,13 +2057,6 @@ This doesn't recover lost files, it just undoes changes in the buffer itself."
                          ;; encoded file names.
                          (or (if (/= 0 (logand gpflags #x0800))
                                  'utf-8-unix)
-                             (if (and w32-fname-encoding
-                                      (memq creator
-                                            ;; This should be just 10 and
-                                            ;; 14, but InfoZip uses 0 and
-                                            ;; File Explorer uses 11(??).
-                                            '(0 10 11 14)))
-                                 w32-fname-encoding)
                              archive-file-name-coding-system))))
              (ucsize  (if (and (or (= ucsize #xffffffff) (= ucsize -1))
                                (> exlen 0))

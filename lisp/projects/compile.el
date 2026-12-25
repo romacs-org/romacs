@@ -2310,80 +2310,49 @@ Returns the compilation buffer created."
 	    (funcall compilation-process-setup-function))
 	(and outwin (compilation-set-window-height outwin))
 	;; Start the compilation.
-	(if (fboundp 'make-process)
-	    (let ((proc
-		   (if (eq mode t)
-                       ;; On remote hosts, the local `shell-file-name'
-                       ;; might be useless.
-                       (with-connection-local-variables
-		        ;; comint uses `start-file-process'.
-		        (get-buffer-process
-			 (with-no-warnings
-			   (comint-exec
-			    outbuf (compilation--downcase-mode-name mode-name)
-			    shell-file-name
-			    nil `(,shell-command-switch ,command)))))
-		     (start-file-process-shell-command
-                      (compilation--downcase-mode-name mode-name)
-		      outbuf command))))
-              ;; Make the buffer's mode line show process state.
-              (setq mode-line-process
-                    '((:propertize ":%s" face compilation-mode-line-run)
-                      compilation-mode-line-errors))
-
-              ;; Set the process as killable without query by default.
-              ;; This allows us to start a new compilation without
-              ;; getting prompted.
-              (when compilation-always-kill
-                (set-process-query-on-exit-flag proc nil))
-
-              (set-process-sentinel proc #'compilation-sentinel)
-              (unless (eq mode t)
-                ;; Keep the comint filter, since it's needed for proper
-		;; handling of the prompts.
-		(set-process-filter proc #'compilation-filter))
-	      ;; Use (point-max) here so that output comes in
-	      ;; after the initial text,
-	      ;; regardless of where the user sees point.
-	      (set-marker (process-mark proc) (point-max) outbuf)
-	      (when compilation-disable-input
-		(condition-case nil
-		    (process-send-eof proc)
-		  ;; The process may have exited already.
-		  (error nil)))
-	      (run-hook-with-args 'compilation-start-hook proc)
-              (compilation--update-in-progress-mode-line)
-	      (push proc compilation-in-progress))
-	  ;; No asynchronous processes available.
-	  (message "Executing `%s'..." command)
-	  ;; Fake mode line display as if `start-process' were run.
-	  (setq mode-line-process
-		'((:propertize ":run" face compilation-mode-line-run)
+	(let ((proc
+	       (if (eq mode t)
+                   ;; On remote hosts, the local `shell-file-name'
+                   ;; might be useless.
+                   (with-connection-local-variables
+		    ;; comint uses `start-file-process'.
+		    (get-buffer-process
+		     (with-no-warnings
+		       (comint-exec
+			outbuf (compilation--downcase-mode-name mode-name)
+			shell-file-name
+			nil `(,shell-command-switch ,command)))))
+		 (start-file-process-shell-command
+                  (compilation--downcase-mode-name mode-name)
+		  outbuf command))))
+          ;; Make the buffer's mode line show process state.
+          (setq mode-line-process
+                '((:propertize ":%s" face compilation-mode-line-run)
                   compilation-mode-line-errors))
-	  (force-mode-line-update)
-	  (sit-for 0)			; Force redisplay
-	  (save-excursion
-	    ;; Insert the output at the end, after the initial text,
-	    ;; regardless of where the user sees point.
-	    (goto-char (point-max))
-	    (let* ((inhibit-read-only t) ; call-process needs to modify outbuf
-		   (compilation-filter-start (point))
-		   (status (call-process shell-file-name nil outbuf nil "-c"
-					 command)))
-	      (run-hooks 'compilation-filter-hook)
-	      (cond ((numberp status)
-		     (compilation-handle-exit
-		      'exit status
-		      (if (zerop status)
-			  "finished\n"
-			(format "exited abnormally with code %d\n" status))))
-		    ((stringp status)
-		     (compilation-handle-exit 'signal status
-					      (concat status "\n")))
-		    (t
-		     (compilation-handle-exit 'bizarre status status)))))
-	  (set-buffer-modified-p nil)
-	  (message "Executing `%s'...done" command)))
+
+          ;; Set the process as killable without query by default.
+          ;; This allows us to start a new compilation without
+          ;; getting prompted.
+          (when compilation-always-kill
+            (set-process-query-on-exit-flag proc nil))
+
+          (set-process-sentinel proc #'compilation-sentinel)
+          (unless (eq mode t)
+            ;; Keep the comint filter, since it's needed for proper
+	    ;; handling of the prompts.
+	    (set-process-filter proc #'compilation-filter))
+	  ;; Use (point-max) here so that output comes in
+	  ;; after the initial text,
+	  ;; regardless of where the user sees point.
+	  (set-marker (process-mark proc) (point-max) outbuf)
+	  (when compilation-disable-input
+	    (condition-case nil
+		(process-send-eof proc)
+	      ;; The process may have exited already.
+	      (error nil)))
+	  (run-hook-with-args 'compilation-start-hook proc)
+          (compilation--update-in-progress-mode-line)
+	  (push proc compilation-in-progress)))
       ;; Now finally cd to where the shell started make/grep/...
       (setq default-directory thisdir)
       ;; The following form selected outwin ever since revision 1.183,

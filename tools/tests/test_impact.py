@@ -380,13 +380,19 @@ class Select(unittest.TestCase):
         self.assertTrue(self.select(*paths)['everything'])
 
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
-        self.assertEqual(impact.python_files(['tools/install.sh']),
-                         ['tools/tests/test_cef_packaging.py', 'tools/tests/test_install.py'])
+        installer = ['tools/tests/test_install.py', 'tools/tests/test_install_cef.py',
+                     'tools/tests/test_install_lifecycle.py']
+        self.assertEqual(impact.python_files(['tools/install.sh']), ['tools/tests/test_cef_packaging.py', *installer])
+        self.assertEqual(impact.python_files(['tools/tests/install_helpers.py']), installer)
         paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
         self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
         self.assertFalse(impact.python_files(paths, quick=True))
-        runner = {'test/gnu/ert_report.py', 'test/gnu/harness/romacs-real-ert-reporter.el'}
-        self.assertEqual(impact.quick_paths(runner), runner | {'crates/romacs-gnu-tests/tests/python_contract.rs'})
+
+    def test_the_ert_report_and_its_observer_have_quick_suites(self):
+        self.assertEqual(impact.python_files(['tools/lib/ert_report.py'], quick=True),
+                         ['tools/tests/test_ert_report.py', 'tools/tests/test_module_ert.py'])
+        self.assertEqual(impact.python_files(['tools/lib/romacs-real-ert-reporter.el'], quick=True),
+                         ['tools/tests/test_module_ert.py'])
 
     def test_every_mapped_suite_exists(self):
         named = {f'tools/tests/{name}.py' for names in impact.QUICK_TOOLS.values() for name in names}
@@ -549,7 +555,7 @@ class Select(unittest.TestCase):
         self.assertIsNone(impact.runs(self.select('Cargo.lock'), self.root))
 
     def test_a_package_without_folded_targets_runs_its_test_targets(self):
-        # --lib refuses a package that has no library (romacs-gnu-tests); --tests takes what it has.
+        # --lib refuses a package that has no library (romacs-relay); --tests takes what it has.
         runs = {package: flags for package, flags, _ in impact.runs(self.select('crates/romacs-display-runtime/src/lib.rs'), self.root)}
         self.assertEqual(runs['romacs-display-runtime'], ['--tests'])
 
@@ -601,13 +607,8 @@ class Select(unittest.TestCase):
     def test_dynamic_corpora_also_keep_direct_readers(self):
         metadata = impact.metadata_of(ROOT)
         self.enterContext(patch.object(impact, 'rust_sources', return_value={
-            'crates/romacs-regex/src/lib.rs': 'root.join("test/gnu/test/src/regex-emacs-tests.el")',
             'crates/romacs-logo/src/lib.rs': 'include_str!("../../../assets/wordmark.svg")'}))
-        for path, readers in (('test/gnu/run.py', {'romacs-gnu-tests'}),
-                              ('test/gnu/tests/test_run.py', {'romacs-gnu-tests'}),
-                              ('test/gnu/SUSPECT-DIVERGENCES.toml', {'romacs-gnu-tests'}),
-                              ('test/gnu/test/src/fns-tests.el', {'romacs-gnu-tests'}),
-                              ('test/gnu/test/src/regex-emacs-tests.el', {'romacs-gnu-tests', 'romacs-regex'}),
+        for path, readers in (('assets/other.svg', {'romacs-imaging'}),
                               ('assets/wordmark.svg', {'romacs-imaging', 'romacs-logo'})):
             with self.subTest(path):
                 self.assertEqual(set(impact.select([path], ROOT, metadata, landing=True)['packages']), readers)
@@ -618,13 +619,13 @@ class Select(unittest.TestCase):
                               ('join("etc").join("images")', 'etc/images/a.svg'),
                               ('"../../etc/charsets/x.map"', 'etc/charsets/x.map'),
                               ('"lisp/editing/simple.el"', 'lisp/editing/simple.el'),
-                              ('"test/gnu/data/a.png"', 'test/gnu/data/a.png'),
+                              ('"test/bench/data/a.png"', 'test/bench/data/a.png'),
                               ('"assets/fonts/font-{style}.ttf"', 'assets/fonts/a.ttf')):
             source = literal + ' "/etc/passwd" "/etc/hosts" "/etc/ssl/a" "/etc/group"'
             with self.subTest(literal), patch.object(impact, 'rust_sources', return_value={
                     'crates/romacs-vm/src/lib.rs': source}):
                 self.assertIn('romacs-vm', self.select(path, landing=True)['packages'])
-                for other in ('etc/romacs-runtime-epoch.d/x', 'etc/images2/a.svg', 'lisp/other.el', 'test/gnu/b.png'):
+                for other in ('etc/romacs-runtime-epoch.d/x', 'etc/images2/a.svg', 'lisp/other.el', 'test/bench/b.png'):
                     self.assertNotIn('romacs-vm', self.select(other, landing=True)['packages'])
 
     def test_mapped_inputs_only_reach_their_rust_tests(self):

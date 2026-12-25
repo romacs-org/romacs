@@ -194,8 +194,7 @@
 (defun profiler-running-p (&optional mode)
   "Return non-nil if the profiler is running.
 Optional argument MODE means only check for the specified mode (cpu or mem)."
-  (cond ((eq mode 'cpu) (and (fboundp 'profiler-cpu-running-p)
-                             (profiler-cpu-running-p)))
+  (cond ((eq mode 'cpu) (profiler-cpu-running-p))
         ((eq mode 'mem) (profiler-memory-running-p))
         (t (or (profiler-running-p 'cpu)
                (profiler-running-p 'mem)))))
@@ -814,10 +813,9 @@ If MODE is `mem' or `cpu+mem', start profiler that samples CPU
    if SIGPROF is not supported, or is unreliable, or is not sampling
    at a high enough frequency."
   (interactive
-   (list (if (not (fboundp 'profiler-cpu-start)) 'mem
-           (intern (completing-read (format-prompt "Mode" "cpu")
-                                    '("cpu" "mem" "cpu+mem")
-                                    nil t nil nil "cpu")))))
+   (list (intern (completing-read (format-prompt "Mode" "cpu")
+                                  '("cpu" "mem" "cpu+mem")
+                                  nil t nil nil "cpu"))))
   (cl-ecase mode
     (cpu
      (profiler-cpu-start profiler-sampling-interval)
@@ -833,12 +831,11 @@ If MODE is `mem' or `cpu+mem', start profiler that samples CPU
 (defun profiler-stop ()
   "Stop started profilers.  Profiler logs will be kept."
   (interactive)
-  (when (and (fboundp 'profiler-cpu-running-p)
-             (profiler-cpu-running-p))
+  (when (profiler-cpu-running-p)
     (setq profiler-cpu-log (profiler-cpu-log)))
   (when (profiler-memory-running-p)
     (setq profiler-memory-log (profiler-memory-log)))
-  (let ((cpu (when (fboundp 'profiler-cpu-stop) (profiler-cpu-stop)))
+  (let ((cpu (profiler-cpu-stop))
         (mem (profiler-memory-stop)))
     (message "%s profiler stopped"
              (cond ((and mem cpu) "CPU and memory")
@@ -849,7 +846,7 @@ If MODE is `mem' or `cpu+mem', start profiler that samples CPU
 (defun profiler-reset ()
   "Reset profiler logs."
   (interactive)
-  (when (and (fboundp 'profiler-cpu-running-p) (profiler-cpu-running-p))
+  (when (profiler-cpu-running-p)
     (profiler-cpu-stop))
   (when (profiler-memory-running-p)
     (profiler-memory-stop))
@@ -867,7 +864,7 @@ If MODE is `mem' or `cpu+mem', start profiler that samples CPU
 (defun profiler-report ()
   "Report profiling results."
   (interactive)
-  (when (and (fboundp 'profiler-cpu-running-p) (profiler-cpu-running-p))
+  (when (profiler-cpu-running-p)
     (setq profiler-cpu-log (profiler-cpu-log)))
   (when (profiler-memory-running-p)
     (setq profiler-memory-log (profiler-memory-log)))

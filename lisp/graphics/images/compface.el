@@ -33,8 +33,6 @@ or `faces-xface' and `netpbm' or `libgr-progs', for instance."
     (set-buffer-multibyte nil)
     (insert face)
     (let ((coding-system-for-read 'raw-text)
-	  ;; At least "icontopbm" doesn't work with Windows because
-	  ;; the line-break code is converted into CRLF by default.
 	  (coding-system-for-write 'binary))
       (and (eq 0 (call-process-region (point-min) (point-max)
                                       "uncompface" 'delete '(t nil)))

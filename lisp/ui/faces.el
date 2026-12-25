@@ -153,16 +153,10 @@ ALTERNATIVE2 etc."
 
 ;; This is defined originally in xfaces.c.
 (defcustom face-font-registry-alternatives
-  (if (featurep 'w32)
-      '(("iso8859-1" "ms-oemlatin")
-	("gb2312.1980" "gb2312" "gbk" "gb18030")
-	("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
-	("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
-	("muletibetan-2" "muletibetan-0"))
-    '(("gb2312.1980" "gb2312.80&gb8565.88" "gbk" "gb18030")
-      ("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
-      ("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
-      ("muletibetan-2" "muletibetan-0")))
+  '(("gb2312.1980" "gb2312.80&gb8565.88" "gbk" "gb18030")
+    ("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
+    ("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
+    ("muletibetan-2" "muletibetan-0"))
   "Alist of alternative font registry names.
 Each element has the form (REGISTRY ALTERNATIVE1 ALTERNATIVE2 ...).
 If fonts of registry REGISTRY can be loaded, font selection
@@ -412,7 +406,7 @@ specifies an invalid attribute."
 
 (defun set-face-attributes-from-resources (face frame)
   "Set attributes of FACE from X resources for FRAME."
-  (when (memq (framep frame) '(x w32))
+  (when (eq (framep frame) 'x)
     (dolist (definition face-x-resources)
       (let ((attribute (car definition)))
 	(dolist (entry (cdr definition))
@@ -1028,9 +1022,6 @@ Use `set-face-attribute' to \"unspecify\" the inverse video attribute."
      (list (car list) (if (cadr list) t))))
   (set-face-attribute face frame :inverse-video inverse-video-p))
 
-(define-obsolete-function-alias 'set-face-inverse-video-p
-                                'set-face-inverse-video "24.4")
-
 (defun set-face-bold (face bold-p &optional frame)
   "Specify whether face FACE is bold.
 BOLD-P non-nil means FACE should explicitly display bold.
@@ -1041,9 +1032,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
       (make-face-unbold face frame)
     (make-face-bold face frame)))
 
-(define-obsolete-function-alias 'set-face-bold-p 'set-face-bold "24.4")
-
-
 (defun set-face-italic (face italic-p &optional frame)
   "Specify whether face FACE is italic.
 ITALIC-P non-nil means FACE should explicitly display italic.
@@ -1053,8 +1041,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
   (if (null italic-p)
       (make-face-unitalic face frame)
     (make-face-italic face frame)))
-
-(define-obsolete-function-alias 'set-face-italic-p 'set-face-italic "24.4")
 
 (defun set-face-extend (face extend-p &optional frame)
   "Specify whether face FACE should be extended.
@@ -1223,7 +1209,7 @@ an integer value."
            (:height
             'integerp)
            (:stipple
-            (and (memq (window-system frame) '(x ns pgtk haiku)) ; No stipple on w32
+            (and (memq (window-system frame) '(x ns pgtk))
                  (mapcar (lambda (item)
                            (cons item item))
                          (apply #'nconc
@@ -1557,7 +1543,7 @@ If FRAME is nil, the current FRAME is used."
 	    match (cond ((eq req 'type)
 			 (or (memq (window-system frame) options)
 			     (and (memq 'graphic options)
-				  (memq (window-system frame) '(x w32 ns pgtk)))
+				  (memq (window-system frame) '(x ns pgtk)))
 			     ;; FIXME: This should be revisited to use
 			     ;; display-graphic-p, provided that the
 			     ;; color selection depends on the number
@@ -1834,13 +1820,8 @@ If there is neither a user setting nor a default for FACE, return nil."
 ;;; Frame-type independent color support.
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
-(defun defined-colors (&optional frame)
-  "Return a list of colors supported for a particular frame.
-The argument FRAME specifies which frame to try.
-The value may be different for frames on different display types.
-If FRAME doesn't support colors, the value is nil.
-If FRAME is nil, that stands for the selected frame."
-  (xw-defined-colors frame))
+;; The color queries themselves (`color-values', `display-color-p' and so
+;; on) are in romacs-frame.el.
 
 (defun defined-colors-with-face-attributes (&optional frame foreground)
   "Return a list of colors supported for a particular FRAME.
@@ -1907,64 +1888,6 @@ contrast color with RGB as background and as foreground."
          (b (expt sb 2.2))
          (y (+ (* r 0.2126) (* g 0.7152) (* b 0.0722))))
     (< y color-luminance-dark-limit)))
-
-(declare-function xw-color-defined-p "xfns.c" (color &optional frame))
-
-(defun color-defined-p (color &optional frame)
-  "Return non-nil if COLOR is supported on frame FRAME.
-COLOR should be a string naming a color (e.g. \"white\"), or a
-string specifying a color's RGB components (e.g. \"#ff12ec\"), or
-the symbol `unspecified'.
-
-This function returns nil if COLOR is the symbol `unspecified',
-or one of the strings \"unspecified-fg\" or \"unspecified-bg\".
-
-If FRAME is omitted or nil, use the selected frame."
-  (unless (member color '(unspecified "unspecified-bg" "unspecified-fg"))
-    (xw-color-defined-p color frame)))
-
-(declare-function xw-color-values "xfns.c" (color &optional frame))
-
-(defun color-values (color &optional frame)
-  "Return a description of the color named COLOR on frame FRAME.
-COLOR should be a string naming a color (e.g. \"white\"), or a
-string specifying a color's RGB components (e.g. \"#ff12ec\").
-
-Return a list of three integers, (RED GREEN BLUE), each between 0
-and 65535 inclusive.
-Use `color-name-to-rgb' if you want RGB floating-point values
-normalized to 1.0.
-
-If FRAME is omitted or nil, use the selected frame.
-If FRAME cannot display COLOR, the value is nil.
-
-COLOR can also be the symbol `unspecified' or one of the strings
-\"unspecified-fg\" or \"unspecified-bg\", in which case the
-return value is nil."
-  (cond
-   ((member color '(unspecified "unspecified-fg" "unspecified-bg"))
-    nil)
-   (t
-    (xw-color-values color frame))))
-
-(declare-function xw-display-color-p "xfns.c" (&optional terminal))
-
-(defun display-color-p (&optional display)
-  "Return t if DISPLAY supports color.
-The optional argument DISPLAY specifies which display to ask about.
-DISPLAY should be either a frame or a display name (a string).
-If omitted or nil, that stands for the selected frame's display."
-  (if (display-graphic-p display)
-      (xw-display-color-p display)
-    (tty-display-color-p display)))
-
-(declare-function x-display-grayscale-p "xfns.c" (&optional terminal))
-
-(defun display-grayscale-p (&optional display)
-  "Return non-nil if frames on DISPLAY can display shades of gray.
-DISPLAY should be either a frame or a display name (a string).
-If omitted or nil, that stands for the selected frame's display."
-  (x-display-grayscale-p display))
 
 (defun read-color (&optional prompt convert-to-RGB allow-empty-name msg
 			     foreground face)
@@ -2287,23 +2210,6 @@ frame parameters in PARAMETERS."
   	    (set-face-attribute (nth 1 param) frame
 				(nth 2 param) value))))))
 
-(defun tty-handle-reverse-video (frame parameters)
-  "Handle the reverse-video frame parameter for terminal frames."
-  (when (cdr (assq 'reverse parameters))
-    (let* ((params (frame-parameters frame))
-	   (bg (cdr (assq 'foreground-color params)))
-	   (fg (cdr (assq 'background-color params))))
-      (modify-frame-parameters frame
-			       (list (cons 'foreground-color fg)
-				     (cons 'background-color bg)))
-      (if (equal bg (cdr (assq 'mouse-color params)))
-	  (modify-frame-parameters frame
-				   (list (cons 'mouse-color fg))))
-      (if (equal bg (cdr (assq 'cursor-color params)))
-	  (modify-frame-parameters frame
-				   (list (cons 'cursor-color fg)))))))
-
-
 (defun tty-find-type (pred type)
   "Return the longest prefix of TYPE to which PRED returns non-nil.
 TYPE should be a tty type name such as \"xterm-16color\".
@@ -2367,13 +2273,6 @@ If you set `term-file-prefix' to nil, this function does nothing."
 	(set-terminal-parameter frame 'terminal-initted term-init-func)
 	(if run-hook (run-hooks 'tty-setup-hook))))))
 
-;; Called from C function init_display to initialize faces of the
-;; dumped terminal frame on startup.
-(defun tty-set-up-initial-frame-faces ()
-  (progn
-    (let ((frame (selected-frame)))
-      (frame-set-background-mode frame t)
-      (face-set-after-frame-default frame))))
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -2428,8 +2327,8 @@ If you set `term-file-prefix' to nil, this function does nothing."
 
 ;; Ideally, in Emacs's default look, we'd like the default and
 ;; fixed-pitch faces to use two different monospace typefaces so that
-;; they're visually distinct.  At present, that's achieved on MS-Windows
-;; and macOS, but not on platforms that use Fontconfig.  See bug#79083.
+;; they're visually distinct.  At present, that's achieved on macOS, but
+;; not on platforms that use Fontconfig.  See bug#79083.
 (defface fixed-pitch
   '((t :family "Monospace"))
   "The basic fixed-pitch face."
@@ -2441,14 +2340,7 @@ If you set `term-file-prefix' to nil, this function does nothing."
   :group 'basic-faces)
 
 (defface variable-pitch
-  '((((type w32))
-     ;; This is a workaround for an issue discussed in
-     ;; https://lists.gnu.org/r/emacs-devel/2016-04/msg00746.html.
-     ;; We need (a) the splash screen not to pick up bold-italics variant of
-     ;; the font, and (b) still be able to request bold/italic/larger size
-     ;; variants in the likes of EWW.
-     :family "Arial" :foundry "outline")
-  (t :family "Sans Serif"))
+  '((t :family "Sans Serif"))
   "The basic variable-pitch face."
   :group 'basic-faces)
 
@@ -2638,9 +2530,6 @@ non-nil."
 
 (defface escape-glyph
   '((((background dark)) :foreground "cyan")
-    ;; See the comment in minibuffer-prompt for
-    ;; the reason not to use blue on MS-DOS.
-    (((type pc)) :foreground "magenta")
     ;; red4 is too dark, but some say blue is too loud.
     ;; brown seems to work ok. -- rms.
     (t :foreground "brown"))
@@ -2650,7 +2539,6 @@ non-nil."
 
 (defface homoglyph
   '((((background dark)) :foreground "cyan")
-    (((type pc)) :foreground "magenta")
     (t :foreground "brown"))
   "Face for lookalike characters."
   :group 'basic-faces
@@ -2666,7 +2554,6 @@ non-nil."
 
 (defface nobreak-hyphen
   '((((background dark)) :foreground "cyan")
-    (((type pc)) :foreground "magenta")
     (t :foreground "brown"))
   "Face for displaying nobreak hyphens."
   :group 'basic-faces
@@ -2859,9 +2746,6 @@ For the internal border of non-child frames see `internal-border'."
 
 (defface minibuffer-prompt
   '((((background dark)) :foreground "cyan")
-    ;; Don't use blue because many users of the MS-DOS port customize
-    ;; their foreground color to be blue.
-    (((type pc)) :foreground "magenta")
     (t :foreground "medium blue"))
   "Face for minibuffer prompts.
 By default, Romacs automatically adds this face to the value of
@@ -2929,10 +2813,7 @@ Note: Other faces cannot inherit from the cursor face."
   '((default
      :box (:line-width 1 :style released-button)
      :foreground "black")
-    (((type haiku))
-     :foreground "B_MENU_ITEM_TEXT_COLOR"
-     :background "B_MENU_BACKGROUND_COLOR")
-    (((type x w32 ns pgtk android) (class color))
+    (((type x ns pgtk) (class color))
      :background "grey75")
     (((type x) (class mono))
      :background "grey"))
@@ -3041,7 +2922,6 @@ bindings.  See also the face `tooltip'."
 
 (defface glyphless-char
   '((((type tty)) :inherit escape-glyph :underline t)
-    (((type pc)) :inherit escape-glyph)
     (t :height 0.6))
   "Face for displaying non-graphic characters (e.g. U+202A (LRE)).
 It is used for characters of no fonts too."

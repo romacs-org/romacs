@@ -547,6 +547,7 @@ different window."
 	(regexp (concat "^\\(" (info-lookup->regexp topic mode)
 			"\\)\\([ \t].*\\)?$"))
 	Info-history-list Info-fontify-maximum-menu-size
+	(seen (make-hash-table :test #'equal))
 	node trans entry item prefix result doc-found
 	(buffer (get-buffer-create " temp-info-look")))
     (with-current-buffer buffer
@@ -588,9 +589,9 @@ different window."
 			      (setq item (downcase item)))
 			 (and (string-equal entry item)
 			      (setq entry nil))
-			 (and (or (assoc item result)
-				  (setq result (cons (cons item entry)
-						     result))))))))
+			 (unless (gethash item seen)
+			   (puthash item t seen)
+			   (push (cons item entry) result))))))
 	    (error nil))))
       (message "Processing Info node `%s'...done" node)
       (setq doc-spec (cdr doc-spec)))

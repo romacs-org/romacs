@@ -56,8 +56,7 @@
   (let ((romacs-agent-rows-read-limit 10))
     (should (equal (romacs-agent-rows-glimpse "1\n2\n3\n4\n5\n6\n7\n8\n9\n" 2) '(("1" "2"))))
     (should (string-match-p "characters" (romacs-agent-rows-extent "1\n2\n3\n4\n5\n6\n7\n8\n9\n"))))
-  (should (= (romacs-agent-rows--lines "one") 1))
-  (should (equal (romacs-agent-rows--line "\n\n  first  \nsecond") "first")))
+  (should (= (romacs-agent-rows--lines "one") 1)))
 
 (ert-deftest romacs-agent-big-output-one-huge-line-is-one-row ()
   ;; The owner's case: a 57K-character answer on one line.  Its row says

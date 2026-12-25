@@ -34,7 +34,6 @@
 
 (require 'ob)
 (require 'org-macs)
-(require 'cc-mode)
 (require 'cl-lib)
 
 (declare-function org-entry-get "org"

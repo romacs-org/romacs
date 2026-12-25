@@ -68,8 +68,8 @@ either way, unless the environment variable ROMACS_LAYER_ANIMATION is 1."
   "Most seconds of motion one frame advances, however long it was late.")
 
 (defun romacs-animate--slot (animation slot)
-  "ANIMATION's SLOT: one of :id, :key, :buffer, :fps, :fn, :element,
-:paused, :last, :hidden and :size."
+  "ANIMATION's SLOT (its car is its ID): one of :key, :buffer, :fps, :fn, :element,
+:paused, :last and :size."
   (plist-get (cdr animation) slot))
 
 (defun romacs-animate--set (animation slot value)
@@ -78,6 +78,14 @@ either way, unless the environment variable ROMACS_LAYER_ANIMATION is 1."
 
 (defvar romacs-animate--animations nil
   "The registered animations, newest first.")
+
+(defvar romacs-animate--awake nil
+  "The animations a wake looks at: those a window may show.
+One joins as it starts, as its buffer is shown (`romacs-animate--shown')
+or as the display is given its entry, and leaves at the first wake that
+finds its buffer in no window, so a command costs nothing for the others.
+A hidden layer's stays: its frame may be made visible with no window
+change.")
 
 (defvar romacs-animate--keys 0
   "The last key an animation was given on the display.")
@@ -137,9 +145,7 @@ animation (`romacs-animate--display-p')."
        (romacs-animate--display-p)))
 
 (defun romacs-animate--get (id)
-  (let ((found nil))
-    (dolist (animation romacs-animate--animations found)
-      (when (equal (romacs-animate--slot animation :id) id) (setq found animation)))))
+  (assoc id romacs-animate--animations))
 
 (defun romacs-animate--root-frame (frame)
   "FRAME's top-level frame: FRAME itself when it has no parent."
@@ -190,8 +196,10 @@ with no window change."
 
 (defun romacs-animate--focused-p ()
   "Whether the selected frame has focus, or no focus change reached it yet."
-  (let ((update (assq 'last-focus-update (frame-parameters))))
-    (or (null update) (cdr update))))
+  ;; `frame-parameters' lists them all, and only it tells no focus change
+  ;; from focus lost.
+  (or (frame-parameter nil 'last-focus-update)
+      (not (assq 'last-focus-update (frame-parameters)))))
 
 (defun romacs-animate--moving-p (animation motion)
   "Whether ANIMATION moves: MOTION allowed, not paused, shown in the
@@ -202,8 +210,8 @@ focused.  Which window is selected does not matter."
        (romacs-animate--windows animation) (romacs-animate--focused-p)))
 
 (defun romacs-animate--failed (animation err)
-  (romacs-animate-stop (romacs-animate--slot animation :id))
-  (message "Animation %S stopped: %s" (romacs-animate--slot animation :id) (error-message-string err)))
+  (romacs-animate-stop (car animation))
+  (message "Animation %S stopped: %s" (car animation) (error-message-string err)))
 
 (defun romacs-animate--draw (animation dt)
   "Run ANIMATION's frame function with DT, timed; a failing one is stopped."
@@ -247,7 +255,8 @@ it, else none."
          (moving (cond ((romacs-animate--moving-p animation motion) t)
                        ((not motion) 'still)))
          (entries nil))
-    (when (romacs-animate--hosted-p animation)
+    ;; One its failing frame function stopped has no entry to give.
+    (when (and (memq animation romacs-animate--animations) (romacs-animate--hosted-p animation))
       (dolist (window (romacs-animate--windows animation))
         (let ((element (with-current-buffer buffer
                          (funcall (romacs-animate--slot animation :element) window))))
@@ -257,7 +266,8 @@ it, else none."
                         (plist-get element :kind))
                   entries)))))
     ;; An entry given to the display goes when the animation next hides.
-    (when entries (romacs-animate--set animation :hidden nil))
+    (when (and entries (not (memq animation romacs-animate--awake)))
+      (push animation romacs-animate--awake))
     (setq romacs-animate--elements (nconc (nreverse entries) (romacs-animate--without key)))))
 
 (defun romacs-animate--without (key)
@@ -272,7 +282,7 @@ draw whose period has passed; stop the clock when none moves."
   (let ((now (float-time))
         (motion (romacs-animate-motion-p))
         (moving nil))
-    (dolist (animation romacs-animate--animations)
+    (dolist (animation romacs-animate--awake)
       (if (or (romacs-animate--hosted-p animation)
               (not (romacs-animate--moving-p animation motion)))
           (romacs-animate--set animation :last nil)
@@ -294,6 +304,14 @@ draw whose period has passed; stop the clock when none moves."
     (setq romacs-animate--timer (and interval (run-at-time interval interval #'romacs-animate--tick))
           romacs-animate--interval interval)))
 
+(defun romacs-animate--rest (animation)
+  "Draw nothing for ANIMATION, whose buffer is hidden; forget it until it
+is shown again unless a window, a hidden layer's, still has the buffer."
+  (unless (get-buffer-window (romacs-animate--slot animation :buffer) t)
+    (setq romacs-animate--awake (delq animation romacs-animate--awake)))
+  (romacs-animate--set animation :last nil)
+  (setq romacs-animate--elements (romacs-animate--without (romacs-animate--slot animation :key))))
+
 (defun romacs-animate--wake (&rest _)
   "Draw still frames that are due, bring the display's elements up to
 date, and run the Lisp clock if a Lisp-drawn animation moves.  On
@@ -303,49 +321,60 @@ date, and run the Lisp clock if a Lisp-drawn animation moves.  On
   (let ((motion (romacs-animate-motion-p))
         (shown (romacs-animate--shown-buffers))
         (fps nil))
-    (dolist (animation romacs-animate--animations)
+    (dolist (animation romacs-animate--awake)
       (cond
        ((not (memq (romacs-animate--slot animation :buffer) shown))
-        ;; Not shown: nothing more to do for it until it is.
-        (unless (romacs-animate--slot animation :hidden)
-          (romacs-animate--set animation :hidden t)
-          (romacs-animate--set animation :last nil)
-          (setq romacs-animate--elements (romacs-animate--without (romacs-animate--slot animation :key)))))
+        (romacs-animate--rest animation))
        ((and (romacs-animate--moving-p animation motion)
              (not (romacs-animate--hosted-p animation)))
-        (romacs-animate--set animation :hidden nil)
         (setq fps (max (or fps 0) (romacs-animate--slot animation :fps))))
        (t
-        (romacs-animate--set animation :hidden nil)
         ;; Stopped: its next motion starts from a still frame.
         (romacs-animate--set animation :last nil)
         (romacs-animate--still animation)
         (romacs-animate--sync animation motion))))
     (romacs-animate--clock (and fps (/ 1.0 fps)))
-    (romacs-animate--watch shown)
+    (romacs-animate--watch (romacs-animate--any-shown-p shown))
     ;; Until its first paint the window does not know its adapter.
     (when (and romacs-animate--animations (not romacs-animate--retry)
                (fboundp 'romacs--display-animates) (eq (romacs--display-animates) 'unknown))
       (setq romacs-animate--retry
             (run-at-time 0.25 nil (lambda () (setq romacs-animate--retry nil) (romacs-animate--wake)))))))
 
-(defun romacs-animate--watch (shown)
-  "Wake on commands, window sizes and focus while an animation's buffer
-is among SHOWN (`romacs-animate--shown-buffers'), else on none of them:
-one shown again wakes by its own `window-buffer-change-functions', or by
-`romacs-layer-show-functions' in a layer."
-  (let ((on nil))
-    (dolist (animation romacs-animate--animations)
-      (when (memq (romacs-animate--slot animation :buffer) shown) (setq on t)))
-    (cond ((eq on (and (memq #'romacs-animate--wake (default-value 'post-command-hook)) t)))
-          (on (add-hook 'post-command-hook #'romacs-animate--wake)
-              (add-hook 'window-size-change-functions #'romacs-animate--wake)
-              (add-function :after after-focus-change-function #'romacs-animate--wake))
-          (t (remove-hook 'post-command-hook #'romacs-animate--wake)
-             (remove-hook 'window-size-change-functions #'romacs-animate--wake)
-             (remove-function after-focus-change-function #'romacs-animate--wake)))))
+(defun romacs-animate--any-shown-p (shown)
+  "Whether an animation's buffer is among SHOWN, as t or nil."
+  (let ((any nil))
+    (dolist (animation romacs-animate--awake any)
+      (when (memq (romacs-animate--slot animation :buffer) shown) (setq any t)))))
 
-(add-hook 'romacs-layer-show-functions #'romacs-animate--wake)
+(defun romacs-animate--shown (&rest _)
+  "Wake every animation: a window or a layer shows another buffer, which
+may be a hidden one's."
+  (setq romacs-animate--awake (copy-sequence romacs-animate--animations))
+  (romacs-animate--wake))
+
+(defun romacs-animate--watch (on)
+  "Wake on commands, window sizes and focus when ON, an animation being
+shown, else on none of them: one shown again wakes by its buffer's own
+`window-buffer-change-functions', or by `romacs-layer-show-functions' in
+a layer."
+  (cond ((eq on (and (memq #'romacs-animate--wake (default-value 'post-command-hook)) t)))
+        (on (add-hook 'post-command-hook #'romacs-animate--wake)
+            (add-hook 'window-size-change-functions #'romacs-animate--wake)
+            (add-function :after after-focus-change-function #'romacs-animate--wake))
+        (t (remove-hook 'post-command-hook #'romacs-animate--wake)
+           (remove-hook 'window-size-change-functions #'romacs-animate--wake)
+           (remove-function after-focus-change-function #'romacs-animate--wake))))
+
+(add-hook 'romacs-layer-show-functions #'romacs-animate--shown)
+
+(defun romacs-animate--of (buffer)
+  "The animations of BUFFER."
+  (seq-filter (lambda (animation) (eq (romacs-animate--slot animation :buffer) buffer)) romacs-animate--animations))
+
+(defun romacs-animate--killed ()
+  "Stop the animations of the current buffer, which is being killed."
+  (dolist (animation (romacs-animate--of (current-buffer))) (romacs-animate-stop (car animation))))
 
 (defun romacs-animate-start (id buffer fps frame-fn &optional element-fn)
   "Animate BUFFER as ID at up to FPS frames a second with FRAME-FN.
@@ -357,32 +386,35 @@ the window showing it, it returns the display's element, a plist of
 or nil.  A running ID is replaced.  The first frame comes once BUFFER is
 shown; ID stops when BUFFER is killed."
   (romacs-animate-stop id)
-  (let ((animation (list 'romacs-animate :id id :key (setq romacs-animate--keys (1+ romacs-animate--keys))
+  (let ((animation (list id :key (setq romacs-animate--keys (1+ romacs-animate--keys))
                          :buffer buffer :fps fps :fn frame-fn :element element-fn)))
     (push animation romacs-animate--animations)
+    (push animation romacs-animate--awake)
+    ;; Shared by the buffer's animations: gone with the last of them.
     (with-current-buffer buffer
-      ;; Only this registration: a later one of ID may animate elsewhere.
-      (let ((hook (lambda () (when (eq (romacs-animate--get id) animation) (romacs-animate-stop id)))))
-        (romacs-animate--set animation :kill hook)
-        (add-hook 'kill-buffer-hook hook nil t))
-      ;; Shared by the buffer's animations: gone with the last of them.
-      (add-hook 'window-buffer-change-functions #'romacs-animate--wake nil t)))
-  (romacs-animate--watch (romacs-animate--shown-buffers))
+      (add-hook 'kill-buffer-hook #'romacs-animate--killed nil t)
+      (add-hook 'window-buffer-change-functions #'romacs-animate--shown nil t)))
+  (romacs-animate--watch t)
   (run-at-time 0 nil #'romacs-animate--wake)
   id)
+
+;; A buffer's animations outlast a change of its mode.
+(put 'romacs-animate--shown 'permanent-local-hook t)
+(put 'romacs-animate--killed 'permanent-local-hook t)
 
 (defun romacs-animate-stop (id)
   "Stop and forget animation ID."
   (let ((animation (romacs-animate--get id)))
     (when animation
       (setq romacs-animate--elements (romacs-animate--without (romacs-animate--slot animation :key)))
-      (setq romacs-animate--animations (delq animation romacs-animate--animations))
+      (setq romacs-animate--animations (delq animation romacs-animate--animations)
+            romacs-animate--awake (delq animation romacs-animate--awake))
       (let ((buffer (romacs-animate--slot animation :buffer)))
         (when (buffer-live-p buffer)
-          (with-current-buffer buffer
-            (remove-hook 'kill-buffer-hook (romacs-animate--slot animation :kill) t)
-            (unless (memq buffer (mapcar (lambda (other) (romacs-animate--slot other :buffer)) romacs-animate--animations))
-              (remove-hook 'window-buffer-change-functions #'romacs-animate--wake t)))))))
+          (unless (romacs-animate--of buffer)
+            (with-current-buffer buffer
+              (remove-hook 'kill-buffer-hook #'romacs-animate--killed t)
+              (remove-hook 'window-buffer-change-functions #'romacs-animate--shown t)))))))
   (romacs-animate--wake))
 
 (defun romacs-animate-buffer (id)
