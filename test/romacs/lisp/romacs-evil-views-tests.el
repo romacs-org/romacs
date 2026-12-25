@@ -34,6 +34,7 @@
 (require 'romacs-services-ui)
 (require 'romacs-remote-ui)
 (require 'romacs-authenticator)
+(require 'romacs-pass-menu)
 (require 'gnosis)
 (require 'gnosis-study)
 (require 'help-mode)
@@ -388,7 +389,7 @@
       (should (eq (key-binding "G") 'end-of-buffer)))
     (dolist (mode '(process-menu-mode proced-mode bookmark-bmenu-mode
                     package-menu-mode romacs-services-mode romacs-remote-mode
-                    romacs-authenticator-mode))
+                    romacs-authenticator-mode romacs-pass-menu-mode))
       (with-temp-buffer
         (funcall mode)
         (should romacs-evil-views--active)
