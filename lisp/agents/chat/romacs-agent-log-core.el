@@ -622,6 +622,15 @@ before what comes next is there already."
   "End the transcript in a blank line, unless it does."
   (unless (romacs-agent-log--blank-p) (romacs-agent-log--put "\n")))
 
+(defun romacs-agent-log--mark-end (kind event)
+  "Have the blank line that ends the transcript be EVENT's entry of KIND,
+which has nothing to say."
+  (when (> romacs-agent-log--end (point-min))
+    (romacs-agent-log--writing
+      (add-text-properties (1- romacs-agent-log--end) romacs-agent-log--end
+                           (text-properties-at 0 (romacs-agent-log--entry "" kind event))))
+    (setq romacs-agent-log--root-kind kind)))
+
 (defun romacs-agent-log--entry (text kind event)
   "TEXT as one entry of KIND for EVENT: a line or more, ending in a newline,
 known to n and p."

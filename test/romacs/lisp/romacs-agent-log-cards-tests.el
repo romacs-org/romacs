@@ -249,5 +249,16 @@
         (dolist (event events) (apply #'draw event))
         (should (string-match-p want (shown)))))))
 
+(ert-deftest romacs-agent-log-cards-an-end-with-nothing-to-say-draws-no-mark ()
+  ;; It is known to the rounds all the same: words before it are not the
+  ;; answer's.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'input :text "Go")
+    (draw :type 'delta :text "Done.")
+    (draw :type 'done)
+    (draw :type 'input :text "Next")
+    (should (string-suffix-p "Done.\n\n\n❯ Next\n\n" (shown)))
+    (should (text-property-any (point-min) (point-max) 'romacs-agent-log-entry 'turn))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here
