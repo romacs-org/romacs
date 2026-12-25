@@ -104,6 +104,11 @@ SIZE is that of the first slice of each call."
           (should (equal (cons edited (string-edges-tests--read))
                          (cons edited (string-edges-tests--syntax edited 'sh-mode 16000)))))))))
 
+(ert-deftest string-edges-open-sh-subshell ()
+  "One being typed at the end of the buffer is no error."
+  (dolist (text '("x=\"$(echo '" "x=\"$(echo \\" "x=\"`echo 'a"))
+    (should (string-edges-tests--syntax text 'sh-mode 16000))))
+
 (defun string-edges-tests--sh-read (size)
   "Characters of a string of SIZE behind a subshell read chunk by chunk."
   (with-temp-buffer

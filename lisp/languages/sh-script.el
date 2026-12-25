@@ -1000,7 +1000,8 @@ subshells can nest."
                  ('double-quote nil)
                  (_ (setq state (pop states)))))
           (_ (error "Internal error in sh-font-lock-quoted-subshell")))
-        (forward-char 1)
+        ;; An open '...' or a backslash may have led to LIMIT already.
+        (goto-char (min limit (1+ (point))))
         (cond ((null states)
                (when start (sh--mark-subshell start))
                (setq start nil))
