@@ -217,11 +217,12 @@ impl Scan {
 }
 
 impl Machine<'_> {
-    /// The earliest place where a match that starts from LOW to HIGH may start.
-    /// None if none does. `Spent` if a scan cannot tell.
+    /// Where the first match to end, of those that start from LOW to HIGH, may
+    /// start at the earliest, and up to where it is seen. None if none does.
+    /// `Spent` if a scan cannot tell.
     #[cold]
     #[inline(never)]
-    pub(super) fn scan(&mut self, low: usize, high: usize) -> Result<Option<usize>, End> {
+    pub(super) fn scan(&mut self, low: usize, high: usize) -> Result<Option<(usize, usize)>, End> {
         let base = self.subject.base;
         if !self.matcher.scan.begun {
             let few = self.begin_kinds()?;
@@ -241,7 +242,7 @@ impl Machine<'_> {
         loop {
             at = self.follow(at, high, &mut idle)?;
             if at.1 == DEAD { return Ok(None); }
-            if at.1 == MATCH { return Ok(Some(idle)); }
+            if at.1 == MATCH { return Ok(Some((idle, at.0))); }
             if self.subject.more && at.0 >= self.subject.stop {
                 // What starts later is for the next window to say.
                 if at.1 < LIVE && at.0 > high { return Ok(None); }

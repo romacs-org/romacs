@@ -249,44 +249,65 @@ impl Machine<'_> {
         Ok(match self.scan(pos, last) {
             // A start past the stop is out of its sight.
             Ok(None) => (pos..last.min(self.subject.stop.max(pos)) + 1, 0..0),
-            Ok(Some(first)) => (pos..first, first..usize::MAX),
+            Ok(Some((idle, d))) => {
+                let some = self.narrow(idle, d.min(last), true)?;
+                (pos..some.start, some)
+            }
             Err(End::Stopped(stop)) => return Err(stop),
             Err(_) => (0..0, pos..usize::MAX),
         })
     }
 
     /// The same backward, from POS down to LAST: more at a time while there
-    /// are none, and then ever nearer to the last that may have one. Each time
-    /// may read to the end of the text, but that is cheap, and they are few.
+    /// are none. Each time may read to the end of the text, but they are few.
     fn scan_back(&mut self, pos: usize, last: usize) -> Result<(Range<usize>, Range<usize>), Stop> {
-        let (mut low, mut high, mut span) = (pos, pos, SPAN);
-        let mut seen = Ok(false);
-        while let Ok(false) = seen {
-            if low < pos { high = self.char_before(low); }
-            low = self.char_from(if high - last <= span { last } else { high - span }, high);
-            seen = self.may_start(low, high);
-            if low == last && matches!(seen, Ok(false)) { return Ok((low..pos + 1, 0..0)); }
-            span *= 4;
+        let (mut high, mut span) = (pos, SPAN);
+        loop {
+            let low = self.char_from(if high - last <= span { last } else { high - span }, high);
+            match self.may_start(low, high) {
+                Ok(None) if low == last => return Ok((low..pos + 1, 0..0)),
+                Ok(None) => (high, span) = (self.char_before(low), 4 * span),
+                Err(End::Stopped(stop)) => return Err(stop),
+                seen => {
+                    let some = if seen.is_ok() { self.narrow(low, high, false)? } else { low..high + 1 };
+                    return Ok((some.end..pos + 1, some));
+                }
+            }
         }
-        while high - low > BACK && let Ok(_) = seen {
-            let there = self.char_from(low + (high - low) / 2, high);
-            seen = self.may_start(there, high);
-            // If none starts there, one does before.
-            match seen { Ok(true) => low = there, Ok(false) => high = self.char_before(there), Err(_) => {} }
-        }
-        if let Err(End::Stopped(stop)) = seen { return Err(stop); }
-        Ok((high + 1..pos + 1, low..high + 1))
     }
 
-    /// Whether a match may start from LOW to HIGH, or needs more text to tell:
-    /// which start does, only the paths themselves can say.
-    fn may_start(&mut self, low: usize, high: usize) -> Result<bool, End> {
+    /// Of the starts from LOW to HIGH, some of which may have a match, the few
+    /// to try, FORWARD or backward: those before them have none. Forward the
+    /// paths read a stretch once, backward again and again.
+    fn narrow(&mut self, mut low: usize, mut high: usize, forward: bool) -> Result<Range<usize>, Stop> {
+        while high - low > if forward { SPAN } else { BACK } {
+            let middle = self.char_from(low + (high - low) / 2, high);
+            let (from, to) = if forward { (low, self.char_before(middle)) } else { (middle, high) };
+            match self.may_start(from, to) {
+                Ok(Some(d)) => {
+                    (low, high) = (from, to);
+                    // To read so long a match takes more than to find its start.
+                    if forward && d - to > to - from { break; }
+                }
+                // Then one of the others does.
+                Ok(None) if forward => low = middle,
+                Ok(None) => high = self.char_before(middle),
+                Err(End::Stopped(stop)) => return Err(stop),
+                Err(_) => break,
+            }
+        }
+        Ok(low..high + 1)
+    }
+
+    /// Up to where a scan reads to see that a match may start from LOW to HIGH:
+    /// which start has one, only the paths themselves can say. None if none has.
+    fn may_start(&mut self, low: usize, high: usize) -> Result<Option<usize>, End> {
         let seen = self.scan(low, high);
         // The next is of other starts.
         self.matcher.scan.rest = None;
         match seen {
-            Ok(first) => Ok(first.is_some()),
-            Err(End::Stopped(Stop::More(_))) => Ok(true),
+            Ok(some) => Ok(some.map(|(_, d)| d.max(high))),
+            Err(End::Stopped(Stop::More(_))) => Ok(Some(self.subject.stop.max(high))),
             Err(end) => Err(end),
         }
     }

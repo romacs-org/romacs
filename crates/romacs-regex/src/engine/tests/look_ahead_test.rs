@@ -141,6 +141,17 @@ fn a_scan_that_sees_a_match_adds_little() {
     }
 }
 
+/// With a path under way from each start, a scan alone cannot tell where the
+/// match starts that it sees far on. It asks again of half the starts.
+#[test]
+fn the_way_to_a_start_far_on_is_scanned() {
+    let n = 1 << 18;
+    for (source, text) in [(r"\(^\|[^\\]\)\(\\\\\)*\(\\\)$", "ab c".repeat(n / 4) + "\\\n"), (r"\(?:a\|a\)*q\|[^x]b[^;]*;", "a".repeat(n) + "ba;")] {
+        let work = work(source, &text, true, None);
+        assert!(work <= 4 * n as u64, "{source}: {} a byte", work / n as u64);
+    }
+}
+
 /// Where no path is under way, the place to go on from is near the end of the
 /// window, not where the scan began.
 #[test]
