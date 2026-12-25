@@ -5,14 +5,14 @@
 ;;; Commentary:
 ;; A file goes to an agent as a Markdown link in the message's text,
 ;; [image](PATH): the agent reads it where it is, and nothing is copied.
-;; The chat (romacs-agent-log.el) shows each image link as its file's
-;; name, and its image under the text: a sent message's in the
-;; transcript, the composer's under the draft, by overlays there (the
-;; composer's text stays the user's alone, and is sent as typed).
+;; The chat (romacs-agent-log.el) shows a sent message's image link as its
+;; file's name, and its image under the text.  The composer shows a link as
+;; its chip's number, by an overlay (its text stays the user's alone, and
+;; is sent as typed).
 ;;
 ;; An image is drawn as rows of slices, a line tall each, so the chat
 ;; scrolls a line at a time past it; images go side by side while they
-;; fit, a thumbnail under the draft and larger in the transcript.  Its size comes from its header
+;; fit.  Its size comes from its header
 ;; (`romacs-image-header-size'); it is decoded when a row of it is
 ;; drawn, off the evaluator.
 
@@ -30,11 +30,6 @@
 (defcustom romacs-agent-log-image-lines 8
   "How many lines tall a sent message's image is shown at most in an
 agent chat; never enlarged, and narrower in a narrower window."
-  :type 'natnum
-  :group 'romacs-agent)
-
-(defcustom romacs-agent-log-image-composer-lines 5
-  "Maximum height in lines used to size images when checking draft links."
   :type 'natnum
   :group 'romacs-agent)
 
@@ -152,9 +147,11 @@ above its first and below its last."
                                     'display `((slice 0 ,(* row line) ,w ,line) ,spec)))
             (number-sequence 0 (1- rows)))))
 
-(defun romacs-agent-log-images--label (file)
-  "What an image link to FILE shows in place of its text."
-  (propertize (concat (romacs-agent-glyph 'image) " " (file-name-nondirectory file)) 'face 'romacs-agent-log-image-link))
+(defun romacs-agent-log-images--label (name)
+  "What an image link shows in place of its text: NAME after the image
+glyph, one word, so that a line never breaks between them.
+The chat and its composer show the no-break space plain."
+  (propertize (concat (romacs-agent-glyph 'image) "\u00a0" name) 'face 'romacs-agent-log-image-link))
 
 (defun romacs-agent-log-images--shown (links width lines)
   "Of LINKS, (BEG END FILE) each, those whose file can be shown within
@@ -221,7 +218,7 @@ the message's still, for a copy or a search."
                                (list 'romacs-markdown-link-target (cons (file-name-nondirectory file) file)
                                      'help-echo file) text)
           (when (or (assq beg shown) (romacs-media-preview-file-p file))
-            (put-text-property beg end 'display (romacs-agent-log-images--label file) text)))
+            (put-text-property beg end 'display (romacs-agent-log-images--label (file-name-nondirectory file)) text)))
         (cons text (and shown (romacs-agent-log-images--stack (mapcar (lambda (link) (nth 3 link)) shown) width)))))))
 
 ;;; The composer
@@ -229,48 +226,29 @@ the message's still, for a copy or a search."
 (defvar-local romacs-agent-log-images--composer nil
   "Overlays for the composer's image links, in order.")
 
-(defun romacs-agent-log-images--drawn-p (links)
-  "Whether the composer's overlays still stand for LINKS, (BEG END FILE) each."
-  (let ((drawn romacs-agent-log-images--composer))
-    (and (= (length drawn) (length links))
-         (cl-every (lambda (overlay link)
-                     (and (overlay-buffer overlay)
-                          (equal (list (overlay-start overlay) (overlay-end overlay)
-                                       (overlay-get overlay 'romacs-agent-log-image))
-                                 link)))
-                   drawn links))))
-
-(defun romacs-agent-log-images--clear ()
-  "Take the composer's image overlays away."
-  (mapc #'delete-overlay romacs-agent-log-images--composer)
-  (setq romacs-agent-log-images--composer nil))
-
-(defun romacs-agent-log-images--link-overlay (link image)
-  "An overlay over LINK, (BEG END FILE), shown as its file's name when
-IMAGE, its file's, is non-nil."
-  (let ((overlay (make-overlay (nth 0 link) (nth 1 link) nil t nil)))
+(defun romacs-agent-log-images--mark-overlay (mark)
+  "An overlay showing MARK's link, (BEG END FILE NUMBER), as its number."
+  (pcase-let* ((`(,beg ,end ,file ,number) mark)
+               (overlay (make-overlay beg end nil t nil)))
     (overlay-put overlay 'evaporate t)
-    (overlay-put overlay 'romacs-agent-log-image (nth 2 link))
-    (when (or image (romacs-media-preview-file-p (nth 2 link)))
-      (overlay-put overlay 'display (romacs-agent-log-images--label (nth 2 link)))
-      (overlay-put overlay 'help-echo (nth 2 link)))
+    (overlay-put overlay 'romacs-agent-log-image file)
+    (overlay-put overlay 'romacs-agent-log-number number)
+    (overlay-put overlay 'display (romacs-agent-log-images--label (number-to-string number)))
+    (overlay-put overlay 'help-echo file)
     overlay))
 
-(cl-defun romacs-agent-log-images-composer (start &optional (links nil supplied-p))
-  "Label showable image links in the composer from START to the buffer's end.
-Read headers and redraw only when the links change.  Use LINKS when supplied."
-  (let ((links (if supplied-p links
-                 (and (< start (point-max)) (romacs-agent-log-images-links nil start (point-max))))))
-    (unless (romacs-agent-log-images--drawn-p links)
-      (romacs-agent-log-images--clear)
-      (when links
-        (let ((width (or (romacs-agent-log-images--width) (* 80 (frame-char-width)))))
-          (setq romacs-agent-log-images--composer
-                (mapcar (lambda (link)
-                          (romacs-agent-log-images--link-overlay
-                           link (romacs-agent-log-images--image (nth 2 link) width
-                                                                romacs-agent-log-image-composer-lines)))
-                        links)))))))
+(defun romacs-agent-log-images--overlay-mark (overlay)
+  "The mark OVERLAY stands for, as `romacs-agent-log-images--mark-overlay' took it."
+  (list (overlay-start overlay) (overlay-end overlay)
+        (overlay-get overlay 'romacs-agent-log-image) (overlay-get overlay 'romacs-agent-log-number)))
+
+(defun romacs-agent-log-images-composer (marks)
+  "Show the composer's image links as MARKS, (BEG END FILE NUMBER) each:
+its number, the tray's chip of FILE having the same.  Overlays that say
+so already stay."
+  (unless (equal marks (mapcar #'romacs-agent-log-images--overlay-mark romacs-agent-log-images--composer))
+    (mapc #'delete-overlay romacs-agent-log-images--composer)
+    (setq romacs-agent-log-images--composer (mapcar #'romacs-agent-log-images--mark-overlay marks))))
 
 (provide 'romacs-agent-log-images)
 ;;; romacs-agent-log-images.el ends here

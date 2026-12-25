@@ -11,7 +11,8 @@
 ;; sizing, placeholder overlay, collapsed 1-line pill, focus return, and
 ;; window-tracking lifecycle live in `romacs-input'.  This file owns only
 ;; agent-domain policy: slash-command recognition/FX pills, permission-mode
-;; badges and rims, attachment tray height, and composer commands.
+;; badges and rims, and composer commands.  Attachments show in a card on
+;; top of it (romacs-agent-composer-tray.el).
 
 ;;; Code:
 
@@ -27,6 +28,7 @@
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer-slash)
+(require 'romacs-agent-composer-tray)
 (require 'romacs-quantity)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
 
@@ -516,7 +518,7 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   (romacs-agent-complete-ui-setup)
   (setq-local mode-line-format nil
               truncate-lines nil
-              word-wrap t
+              word-wrap t nobreak-char-display nil
               cursor-type '(bar . 2)
               left-margin-width 1
               right-margin-width 1
@@ -525,10 +527,13 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
   (face-remap-add-relative 'header-line 'romacs-agent-composer-header)
   (romacs-layer-wrap-words (current-buffer))
   (display-line-numbers-mode -1)
+  (romacs-agent-composer-tray-setup)
   (romacs-agent-log-attach-setup
+   ;; Fitted anew, the composer draws what floats on top of it.
    (lambda ()
+     (romacs-agent-composer-tray-reserve)
      (when (romacs-agent-composer--open-p)
-       (romacs-agent-composer-fit (current-buffer)))))
+       (romacs-agent-composer-fit (current-buffer) nil t))))
   (add-hook 'after-change-functions #'romacs-agent-composer--on-change nil t))
 
 (defun romacs-agent-composer--title ()

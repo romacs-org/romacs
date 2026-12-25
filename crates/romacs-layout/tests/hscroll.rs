@@ -2,8 +2,8 @@
 //! from the scrolled x, truncated on both sides with the `$` glyph or the
 //! fringes' arrows, and point's cursor stays inside the text area, on the
 //! truncation glyph past a row's last position (`set_cursor_from_row`).
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{FrameGlyph, Px, frame_glyphs::{FringeSide, GlyphRowRole}};
 use romacs_layout_input::{BitmapAlign, Face, FaceHandle, FrameSnapshot, FringeBitmap, Hscroll, Indicators, LineWrap,
     WindowChrome, WindowEnd, WindowSnapshot};

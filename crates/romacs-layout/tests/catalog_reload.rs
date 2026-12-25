@@ -6,13 +6,10 @@
 
 #![forbid(unsafe_code)]
 
-#[path = "../../romacs-vm/tests/support/own_test.rs"]
-mod own_test;
 #[path = "../../romacs-font/tests/support/fontconfig_child.rs"]
 mod fontconfig_child;
 
-pub mod support;
-
+use crate::{own_test, support};
 use romacs_display_protocol::FrameGlyphBuffer;
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, WindowSnapshot};
