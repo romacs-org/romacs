@@ -102,11 +102,18 @@ def _is_scanned(rel: PurePosixPath, v: View) -> bool:
 
 def is_own_lisp(data: dict, path: Path | PurePosixPath | str) -> bool:
     """Whether PATH (from ROOT) is Romacs's own Lisp by DATA (lisp/bundled.json)."""
-    p = PurePosixPath(path)
-    rel = _lisp_relative(p, PurePosixPath('lisp'))
-    if rel is None or p.suffix != '.el' or not rel.parts:
-        return False
-    return _is_own(rel, view(data))
+    return own_lisp(data)(path)
+
+
+def own_lisp(data: dict):
+    """The predicate `is_own_lisp' of DATA, which it reads once for many paths."""
+    v = view(data)
+
+    def own(path: Path | PurePosixPath | str) -> bool:
+        p = PurePosixPath(path)
+        rel = _lisp_relative(p, PurePosixPath('lisp'))
+        return rel is not None and p.suffix == '.el' and bool(rel.parts) and _is_own(rel, v)
+    return own
 
 
 def load_path(root: Path) -> list[Path]:

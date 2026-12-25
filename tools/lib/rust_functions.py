@@ -40,6 +40,7 @@ import unsafe_census  # noqa: E402
 
 LONG_FUNCTION_LINES = 50
 KIND = 'long_rust_functions'
+FLOORS = ('unwraps', 'unsafe_undocumented')
 SCOPE = 'crates/'
 TEST_DIRS = ('tests', 'benches', 'examples')
 FN = re.compile(r'\bfn\s+(r#)?([A-Za-z_][A-Za-z0-9_]*)')
@@ -165,6 +166,7 @@ def test_attribute(body):
     return bool(TEST_NAME.fullmatch(body) or (cfg and requires_test(cfg[1])))
 
 
+@functools.lru_cache(maxsize=4)
 def attributes(code):
     """[(start, end, body)] of CODE's attributes, `#[` to its `]`."""
     found = []
@@ -174,6 +176,7 @@ def attributes(code):
     return found
 
 
+@functools.lru_cache(maxsize=4)
 def test_spans(code):
     """The (start, end) spans of CODE's items and statements only tests
     compile: each one a test attribute is on, to its body's close or its `;`.
@@ -234,6 +237,7 @@ def opener(code, close, left, right):
     return -1
 
 
+@functools.lru_cache(maxsize=4)
 def containers(code):
     """[(start, end, name)] of CODE's impl, trait and inline mod blocks: an
     impl named by its type (`T`, or `T as Trait`), the others by their name."""
@@ -307,13 +311,7 @@ def code_lines(code, line_starts, start, end):
 
 def without(src, comments):
     """SRC with its COMMENTS, (start, end, text), blanked, its newlines kept."""
-    out, at = [], 0
-    for start, end, _ in comments:
-        out.append(src[at:start])
-        out.append(re.sub(r'[^\n]', ' ', src[start:end]))
-        at = end
-    out.append(src[at:])
-    return ''.join(out)
+    return unsafe_census.blanked(src, [(start, end) for start, end, _ in comments])
 
 
 def test_modules(path, src, code):
@@ -391,22 +389,19 @@ def census(sources):
     """({key: (path, Function)}, {'unwraps': n, 'unsafe_undocumented': n}) of
     the own files among SOURCES, (path, text) pairs; keys as
     lisp_functions.census makes them, `PATH NAME' then `#K'."""
-    found, floors = {}, {'unwraps': 0, 'unsafe_undocumented': 0}
     sources = [(path, text, unsafe_census.lex(text)) for path, text in sorted(sources) if own(path)]
     tests = set().union(*(test_modules(path, text, lex[0]) for path, text, lex in sources))
-    for path, text, lex in sources:
-        if path in tests:
-            continue
-        functions, unwraps, undocumented = file_census(text, lex, module_path(path))
-        floors['unwraps'] += unwraps
-        floors['unsafe_undocumented'] += undocumented
-        for name, line, lines, code, declared in functions:
-            key, k = f'{path} {name}', 1
-            while key in found:
-                k += 1
-                key = f'{path} {name}#{k}'
-            found[key] = (path, lisp_functions.Function(name, 'fn', line, lines, code, 0, declared))
-    return found, floors
+    counts = ('functions', *FLOORS)
+    return joined({path: dict(zip(counts, file_census(text, lex, module_path(path))))
+                   for path, text, lex in sources if path not in tests})
+
+
+def joined(files):
+    """census's result from FILES, {path: {'functions', and each of FLOORS: a file_census's}}."""
+    found = lisp_functions.joined({path: [(name, 'fn', line, lines, code, 0, declared)
+                                          for name, line, lines, code, declared in file['functions']]
+                                   for path, file in files.items()})
+    return found, {floor: sum(file[floor] for file in files.values()) for floor in FLOORS}
 
 
 def working_sources(root):
@@ -424,10 +419,6 @@ def commit_sources(root, commit):
 
 def tree_census(root):
     return census(working_sources(root))
-
-
-def commit_census(root, commit):
-    return census(commit_sources(root, commit))
 
 
 def long_functions(found, limit=LONG_FUNCTION_LINES):
