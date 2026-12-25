@@ -61,11 +61,40 @@
     (romacs-agent-log-cards-tests--with
       (draw :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)
             :questions `(("Which one?" :options ,options)))
-      (should (eq (and (string-search "Red · Blue" (shown)) t) (and options t)))
+      (should (eq (and (string-search " 1 Red   2 Blue   y other   d decline " (shown)) t) (and options t)))
       (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
             :answers #s(hash-table test equal data ("Which one?" "Blue")))
       (draw :type 'answered :request-id "q" :behavior "allow")
       (should (string-match-p "^The agent asked you:\nWhich one\\?\n✓ answered: Blue\n" (shown))))))
+
+(ert-deftest romacs-agent-log-cards-a-digit-answers-a-question ()
+  "The digit of an option answers a question of one choice; any other is typed."
+  (let ((ask (list :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)))
+        (sent nil))
+    (cl-letf (((symbol-function 'romacs-agent-log-source-approvals)
+               (lambda (&rest _) #s(hash-table test equal data ("q" t))))
+              ((symbol-function 'romacs-agent-log-source-respond)
+               (lambda (_source _session id allow reason) (setq sent (list id allow reason)))))
+      (romacs-agent-log-cards-tests--with
+        (apply #'draw (append ask '(:questions (("Which one?" :options ("Red" "Blue, dark") :notes (("Red" . "As now")))))))
+        (switch-to-buffer (current-buffer))
+        ;; Explained, each option has a row, and drawn again still does.
+        (let ((drawn (shown)))
+          (should (string-search "Which one? \n   1 Red  As now\n   2 Blue, dark \n   y other   d decline \n" drawn))
+          (romacs-agent-log-refresh-approval-keys)
+          (should (equal (shown) drawn)))
+        (goto-char (point-min))
+        (search-forward "Which")
+        (should (eq (key-binding "3") 'romacs-agent-log-type))
+        (execute-kbd-macro "2")
+        (should (equal sent '("q" (:answers (("Which one?" . "Blue, dark")) :chosen (("Which one?" "Blue, dark"))) nil))))
+      ;; Several choices are picked in the layer.
+      (romacs-agent-log-cards-tests--with
+        (apply #'draw (append ask '(:questions (("Which?" :options ("Red" "Blue") :multi t)))))
+        (switch-to-buffer (current-buffer))
+        (should (string-search "Which?\n  Red · Blue \n   y choose   d decline " (shown)))
+        (goto-char (point-min))
+        (should (eq (key-binding "1") 'romacs-agent-log-type))))))
 
 (ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
   ;; Who answered is its last line, whether or not words came after it.
