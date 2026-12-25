@@ -413,15 +413,6 @@ there (in decreasing order of priority)."
 		   (assq 'minibuffer default-frame-alist)
 		   '(minibuffer . t)))))
 
-    (when (and frame-notice-user-settings
-	       (null frame-initial-frame))
-      (let ((parms (frame-parameters)))
-	;; Don't change the frame names.
-	(setq parms (delq (assq 'name parms) parms))
-	;; Can't modify the minibuffer parameter, so don't try.
-	(setq parms (delq (assq 'minibuffer parms) parms))
-	(modify-frame-parameters nil parms)))
-
     ;; If the initial frame is still around, apply initial-frame-alist
     ;; and default-frame-alist to it.
     (when (frame-live-p frame-initial-frame)
@@ -2445,10 +2436,6 @@ frame's display)."
 (defalias 'display-blink-cursor-p #'display-graphic-p)
 (defalias 'display-multi-frame-p #'display-graphic-p)
 (defalias 'display-multi-font-p #'display-graphic-p)
-
-(declare-function x-display-pixel-height "xfns.c" (&optional terminal))
-
-(declare-function x-display-pixel-width "xfns.c" (&optional terminal))
 
 (defcustom display-mm-dimensions-alist nil
   "Alist for specifying screen dimensions in millimeters.
