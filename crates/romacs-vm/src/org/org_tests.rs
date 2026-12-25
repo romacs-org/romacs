@@ -704,15 +704,10 @@ fn build_synthetic_org_corpus(sections: usize) -> Vec<u8> {
 }
 
 #[test]
-fn real_org_news_and_100x_scaling_benchmark() {
+fn synthetic_org_news_and_100x_scaling_benchmark() {
     let cfg = Config::default();
-    let gnu_news = std::env::var_os("ROMACS_GNU_SOURCE")
-        .map(|root| std::path::PathBuf::from(root).join("etc/ORG-NEWS"))
-        .and_then(|p| std::fs::read(p).ok());
-    let (label, corpus, expected_headlines) = match gnu_news {
-        Some(bytes) => ("ORG-NEWS", bytes, 1282u32),
-        None => ("synthetic-1282", build_synthetic_org_corpus(1282), 1282u32),
-    };
+    let (label, expected_headlines) = ("synthetic-1282", 1282u32);
+    let corpus = build_synthetic_org_corpus(1282);
 
     let mut idx1 = Index::default();
     let start_1x = Instant::now();

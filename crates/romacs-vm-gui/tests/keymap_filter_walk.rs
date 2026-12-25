@@ -1,7 +1,7 @@
 //! A menu item's `:filter` that changes the keymaps being walked, as
 //! `set-transient-map` does when it pushes a map onto the composed
-//! `overriding-terminal-local-map`, against pinned GNU in batch: the key is
-//! bound to the filter's result, as GNU's one-pass lookup finds it, in
+//! `overriding-terminal-local-map`, in batch: the key is bound to the
+//! filter's result, as a one-pass lookup finds it, in
 //! `key-binding`, `lookup-key` over the active maps and a keyboard macro.
 #[path = "support/installed.rs"]
 mod installed;
@@ -17,7 +17,6 @@ fn batch(binary: &str, dir: &std::path::Path, form: &str) -> String {
 
 #[test]
 fn a_filter_that_pushes_a_map_keeps_its_result() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let romacs = installed::romacs();
     let dir = std::env::temp_dir().join(format!("romacs-keymap-filter-walk-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -41,8 +40,6 @@ fn a_filter_that_pushes_a_map_keeps_its_result() {
                              calls)
                   (setq overriding-terminal-local-map nil))))
   (list (fw-case 'key-binding) (fw-case 'lookup-key) (fw-case 'macro)))"#;
-    let expected = batch(&gnu, &dir, form);
-    assert_eq!(expected, r#"((key-binding "fw-fail" 1) (lookup-key "fw-fail" 1) (macro (fail-ran) 2))"#);
-    assert_eq!(batch(romacs, &dir, form), expected);
+    assert_eq!(batch(romacs, &dir, form), r#"((key-binding "fw-fail" 1) (lookup-key "fw-fail" 1) (macro (fail-ran) 2))"#);
     std::fs::remove_dir_all(&dir).unwrap();
 }

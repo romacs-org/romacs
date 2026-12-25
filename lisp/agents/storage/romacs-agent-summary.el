@@ -376,11 +376,9 @@ what they list."
       (mapcar (lambda (entry) (romacs-agent-summary--kept source entry)) entries))))
 
 (defun romacs-agent-summary--loaded (&optional parent)
-  "The loaded sessions, PARENT's children alone when given, as the
-registry holds them."
-  (let ((sessions (hash-table-values romacs-agent--sessions)))
-    (if (null parent) sessions
-      (seq-filter (lambda (session) (equal (plist-get (romacs-agent-options session) :parent) parent)) sessions))))
+  "The loaded sessions as the registry holds them, or when given PARENT's
+children alone (`romacs-agent--children', not to be changed), newest first."
+  (if parent (gethash parent romacs-agent--children) (hash-table-values romacs-agent--sessions)))
 
 (defun romacs-agent-summary--listed (sessions rows)
   "The summaries of the loaded SESSIONS, then of the ROWS of others."
