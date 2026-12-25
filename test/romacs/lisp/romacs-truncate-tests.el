@@ -128,6 +128,18 @@
            (shown (romacs-layer--toast-text (propertize word 'wrap-prefix "  ") 14)))
       (should (equal word (string-replace "\n  " "" shown))))))
 
+(ert-deftest romacs-truncate-a-toast-measures-only-the-rows-it-shows ()
+  (let* ((read 0) (width (symbol-function 'romacs-layer--toast-width))
+         (romacs-layer-toast-lines 2) (length 60000))
+    (cl-letf (((symbol-function 'romacs-layer--toast-width)
+               (lambda (string) (cl-incf read (length string)) (funcall width string))))
+      ;; One long word is broken row by row, and each break measures what is left.
+      (dolist (text (list (make-string length ?x) (mapconcat #'identity (make-list (/ length 6) "hello") " ")
+                          (mapconcat #'identity (make-list (/ length 6) "hello") "\n")))
+        (setq read 0)
+        (should (length= (split-string (romacs-layer--toast-text text 40) "\n") 2))
+        (should (< read (* 10 length)))))))
+
 (ert-deftest romacs-truncate-toast-shortens-the-first-widest-path ()
   (let ((truncate-string-ellipsis "..."))
     (dolist (pair '(("a /long/dir/a /long/dir/b" "a /.../a /long/dir/b")
