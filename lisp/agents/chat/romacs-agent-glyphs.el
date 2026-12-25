@@ -83,6 +83,7 @@
     (chip-you "◆" "A chip: needs the user")
     (chip-failed "✘" "A chip: failed")
     (chip-working "●" "A chip: working")
+    (chip-rests "○" "A thread not at work, that needs nothing of the user")
     ;; The board and the answering layer
     (board-mark "•" "Before a thread on the board that works or has news")
     (board-history "◇" "Before a session from history on the board")

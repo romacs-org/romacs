@@ -237,9 +237,10 @@ fn restore_state_needs_pcase_dolist_in_the_bare_prelude() {
 // three: 530/530 (586).  Yanks without boxes add two: 532/532 (588).
 // What finds where a trim starts adds one: 533/533 (589).
 // Keeping films out of typed and yanked text adds two: 535/535 (591).
+// GNU's native compiler, Android and Windows branches go: 523/523 (579), and
+// files stops at the same form, now its 46th.
 // The commands that refuse a key at a y-or-n or a one-character prompt say so
-// by a property each, for its Latin letter to be tried: 537/537 (593).
-// GNU's native compiler and the Android branches go: 525/525 (581), and files 45.
+// by a property each, for its Latin letter to be tried: 525/525 (581).
 // Sequential macroexp and pcase then complete; files needs custom's defgroup.
 fn subr_cold_frontier_is_pinned() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

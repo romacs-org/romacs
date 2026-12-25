@@ -826,7 +826,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (romacs-agent-ui--children-flush)))
 
 (defun romacs-agent-board-tests--activity (session)
-  (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 120))
+  (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 120 (romacs-agent-round-at session)))
 
 (defun romacs-agent-board-tests--activity-rows (text)
   "Return the rendered thread IDs and their lines in TEXT."
@@ -882,7 +882,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                             (romacs-agent-board-tests--activity lead)))
     (let ((line (cdr (assoc "writer" (romacs-agent-board-tests--activity-rows
                                      (romacs-agent-board-tests--activity lane))))))
-      (should (string-match-p "Writer.*waiting: a job" line))
+      (should (string-match-p "Writer.*Waits for a job" line))
       (should-not (string-search "build-check.service" line))
       (should (string-search "build-check.service" (get-text-property 0 'help-echo line))))
     (should (equal (romacs-agent-board-tests--ids (rows))
@@ -918,7 +918,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (romacs-agent-board-tests--flush-worker-rows)
       (should (string-match-p "Worker[^\n]*Working"
                               (romacs-agent-board-tests--activity writer)))
-      (should (string-match-p "Writer[^\n]*waiting: a job"
+      (should (string-match-p "Writer[^\n]*Waits for a job"
                               (romacs-agent-board-tests--activity lane))))))
 
 ;;; Delegated threads in chat
@@ -974,7 +974,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "busy" "Check" 'running 10 :options '(:parent "lead"))
       (romacs-agent-ui--summarize-children lead)
       (let ((text (romacs-agent-board-tests--activity lead)))
-        (should (equal (car (split-string text "\n" t)) "Threads (1)"))
+        (should (equal (string-trim (car (split-string text "\n" t))) "1 thread"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows text)) '("busy")))
         (should (= (length (split-string text "\n" t)) 2))
         (should-not (string-match-p "\\+[0-9]+ more\\_>" text))))))
@@ -987,8 +987,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "done" "Review" 'idle 2 :done-seq 2 :options '(:parent "lead"))
       (mk "failure" "Build" 'idle 3 :done-seq 2 :failed t :options '(:parent "lead"))
       (romacs-agent-ui--summarize-children lead)
-      (let* ((rows (romacs-agent-children-rows lead))
-             (summary (romacs-agent-ui--workers-summary rows)))
+      (let ((summary (romacs-agent-children-summary lead)))
         (should (equal (substring-no-properties summary) "1 failed · 1 thread live"))
         (should (equal (mapcar #'car (romacs-agent-board-tests--activity-rows
                                      (romacs-agent-board-tests--activity lead)))

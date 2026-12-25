@@ -41,6 +41,11 @@
   "How far, in pixels, a card's box grows past its first and last rows:
 half a blank line, so two cards one blank line apart do not touch.")
 
+(defun romacs-ui-card--air (ascent)
+  "A space a pixel wide and a line high, ASCENT percent of it over the text's
+baseline: more than text has makes its line taller above, less below."
+  (propertize " " 'display `(space :width (1) :height 1.0 :ascent ,ascent)))
+
 (defun romacs-ui-on-block (text block)
   "TEXT on BLOCK, the very `romacs-block' value of the box it joins.
 The boxes TEXT has already are drawn on it."
@@ -103,15 +108,18 @@ and META at the right."
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
                    :radius 8 :bleed ,(cons (if column 10 0) romacs-ui-card--bleed))))
 
-(cl-defun romacs-ui-card (body &key head footer look id outline column)
+(cl-defun romacs-ui-card (body &key head footer look id outline column airy)
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
 `romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
 line, FOOTER, muted, its last.  OUTLINE draws the edge alone, no surface
 nor rail: what goes out, beside what comes in.  COLUMN stands the box in
 from the left, its lines written from there by the caller.  ID names the
-box where its properties may be copied apart.  Ends in a newline; its
+box where its properties may be copied apart.  AIRY parts HEAD from the
+lines under it, and FOOTER, less, from those above it.  Ends in a newline; its
 caller leaves a blank line above and below."
+  (when airy
+    (setq head (and head (concat head (romacs-ui-card--air 50))) footer (and footer (concat (romacs-ui-card--air 95) footer))))
   (let ((text (concat (string-join (delq nil (list head (and body (string-trim-right body "\n"))
                                                    (and footer (romacs-ui--muted footer 'romacs-ui-card-note))))
                                    "\n")
@@ -156,15 +164,16 @@ RULED.  Each call is another row, so give one value to a whole row."
 in a card's box and between two of them."
   :group 'romacs-ui)
 
-(cl-defun romacs-ui-row-box (id face &key edge card spaced)
+(cl-defun romacs-ui-row-box (id face &key edge card on-card spaced)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
 A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
 the next row's; the box of a plain row takes the whole of its last line,
-for letters that go below it.  A row SPACED starts
-with a blank line, which its box leaves out."
+for letters that go below it.  ON-CARD it is a row of a card, and stands in
+from that one's sides.  A row SPACED starts with a blank line, which its box
+leaves out."
   (let ((above (- (if card 0 -1) (if spaced (default-line-height) 0)))
         (below (if card -8 0)))
-    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
+    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (,(if on-card (- romacs-ui-card--bleed) 0) . ,(cons above below)))))
 
 (defun romacs-ui-band (id face &optional round)
   "The `romacs-block' of the row ID as FACE's background across its lines

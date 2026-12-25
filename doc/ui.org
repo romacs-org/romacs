@@ -203,7 +203,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =panel=   | Modal key menu (=keymap-popup=, =which-key= pages)   | Centred above the minibuffer  | 8 / 10 px    | No (caller's active keymap)          |
 | =palette= | Centred prompt or picker (=romacs-complete=, ask)  | Centred or explicit pixel top | 8 / 10 px    | No (minibuffer or =take-keys=)         |
 | =cursor=  | Short inline chip after point (=romacs-eval-chip=) | =(at WINDOW POS)=               | 6 / 4 px     | No                                   |
-| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 6 / 4 px     | No                                   |
+| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 8 / 10 px    | No                                   |
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
 | =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
@@ -644,7 +644,8 @@ the words alone.
 - =romacs-ui-card= takes a body and =:look=, a tone of
   =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
   =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
-  =:footer= a muted last line.  =:outline= draws the edge alone.
+  =:footer= a muted last line.  =:outline= draws the edge alone, =:airy=
+  parts the first and last lines from the rows between them by some pixels.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
 - =romacs-ui-tag= is a small one within a line of buffer text, as a section

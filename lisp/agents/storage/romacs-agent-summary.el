@@ -93,11 +93,11 @@ inherited program options can change with no session event
              (romacs-agent-summary-selected-model summary))))))
 
 (defun romacs-agent-summary--worker (row settled)
-  "Worker ROW (`romacs-agent-ui--summarize-children') as data: a
+  "Worker ROW (`romacs-agent-crew-rows') as data: a
 delegated session's by its id, settled with its parent when that is
 SETTLED (`romacs-agent-ui--shown-key')."
   (if-let* ((child (plist-get row :session)))
-      (let ((data (plist-put (romacs-agent--without row '(:session)) :id (romacs-agent-id child))))
+      (let ((data (romacs-agent--without row '(:session))))
         (if (not (and settled (eq (romacs-agent-summary--known 'settled (romacs-agent-summary--owes-p child)) 'settled)))
             data
           (plist-put data :key (romacs-agent-ui--shown-key (plist-get row :key) 'settled (romacs-agent-done-seq child)
@@ -105,32 +105,35 @@ SETTLED (`romacs-agent-ui--shown-key')."
     row))
 
 (defvar romacs-agent-summary--worker-rows (make-hash-table :test #'eq :weakness 'key)
-  "Rows by source list.  A child refresh replaces that list.")
+  "Each worker's row as data, by the row, which never changes.")
 
 (defun romacs-agent-summary--workers (rows settled)
-  ;; Settled leads also consult the children's current delivery state.
-  (when rows
-    (or (and (not settled) (gethash rows romacs-agent-summary--worker-rows))
-        (let ((data (romacs-agent-summary--plain
-                     (mapcar (lambda (row) (romacs-agent-summary--worker row settled)) rows))))
-          (if settled data (puthash rows data romacs-agent-summary--worker-rows))))))
+  "Worker ROWS as plain data, their session SETTLED or not."
+  (mapcar (lambda (row)
+            ;; Settled leads also consult the children's current delivery state.
+            (if settled (romacs-agent-summary--plain (romacs-agent-summary--worker row t))
+              (with-memoization (gethash row romacs-agent-summary--worker-rows)
+                (romacs-agent-summary--plain (romacs-agent-summary--worker row nil)))))
+          rows))
 
-(defun romacs-agent-summary--insert-worker (rows at row)
-  "Insert ROW at AT in ROWS without changing the existing list."
-  (cond ((not row) rows)
-        ((zerop at) (cons row rows))
-        (t (let* ((copy (copy-sequence rows)) (before (nthcdr (1- at) copy)))
-             (push row (cdr before))
-             copy))))
+(defun romacs-agent-summary--crew (summary session)
+  "The workers of SESSION, SUMMARY's, counted, whose rows are read when asked."
+  (when-let* ((crew (romacs-agent-crew session)) (all (hash-table-count (romacs-agent-crew-rows crew))) ((> all 0)))
+    (puthash summary (list crew) romacs-agent-summary--crews)
+    (list :all all :live (romacs-agent-crew-count crew 'live) :threads (romacs-agent-crew-count crew 'threads))))
 
-(defun romacs-agent-summary--splice-workers (rows next old at row)
-  "Carry ROWS' cached plain data to NEXT, replacing OLD with ROW at AT.
-Only the changed row needs converting.  The old summary remains a snapshot."
-  (when-let* ((data (and next (gethash rows romacs-agent-summary--worker-rows))))
-    (let* ((prior (and old (nth (- (length rows) (length (memq old rows))) data)))
-           (plain (and row (romacs-agent-summary--plain (romacs-agent-summary--worker row nil)))))
-      (puthash next (romacs-agent-summary--insert-worker (if prior (remq prior data) data) at plain)
-               romacs-agent-summary--worker-rows))))
+(defun romacs-agent-summary-count (summary kind)
+  "How many workers SUMMARY counts of KIND, `:all', `:live', or `:threads'
+\(those live a session delegated)."
+  (or (plist-get (romacs-agent-summary-crew summary) kind) 0))
+
+(defun romacs-agent-summary-children-rows (summary)
+  "SUMMARY's workers as rows of plain data, ranked, a delegated session's by
+its :id: as they are now, read once for each version of them."
+  (when-let* ((kept (gethash summary romacs-agent-summary--crews)) (rows (romacs-agent-crew-list (car kept))))
+    (unless (eq rows (cadr kept))
+      (setcdr kept (cons rows (romacs-agent-summary--workers rows (eq (romacs-agent-summary-state-key summary) 'settled)))))
+    (cddr kept)))
 
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
@@ -301,8 +304,8 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-turns summary) (romacs-agent-turns session)
           (romacs-agent-summary-turns-uncounted summary) (and (gethash session romacs-agent--turns-partial) t)
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
-          (romacs-agent-summary-children-rows summary)
-          (romacs-agent-summary--workers (romacs-agent-children-rows session) (eq (romacs-agent-summary-state-key summary) 'settled))
+          (romacs-agent-summary-crew summary) (romacs-agent-summary--crew summary session)
+          (romacs-agent-summary-round-at summary) (romacs-agent-round-at session)
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-ask summary)
           (when-let* ((says (plist-get (romacs-agent-driver-state session) :ask-says))
@@ -464,17 +467,18 @@ task whose every end wakes it (rule end or all) counts: one that wakes
 it only on failure, or never, may end and leave it asleep.  A harness
 subagent counts while its own background task is still running, unless
 SESSIONS-ONLY (an older end with no such worker of its own)."
-  (cl-some (lambda (row)
-             (if (plist-get row :subagent)
-                 (and (not sessions-only)
-                      (> (or (romacs-agent--subagent-expiry row (romacs-agent-summary-last-time summary) t) 0)
-                         (float-time)))
-               (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
-                 (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
-                      (or (romacs-agent-tools--at-work-p child)
-                          ;; Ended, its end not yet in this session's harness.
-                          (romacs-agent-summary-undelivered child))))))
-           (romacs-agent-summary-children-rows summary)))
+  (romacs-agent-crew-held-p
+   (car (gethash summary romacs-agent-summary--crews))
+   (lambda (row)
+     (if (plist-get row :subagent)
+         (and (not sessions-only)
+              (> (or (romacs-agent--subagent-expiry row (romacs-agent-summary-last-time summary) t) 0)
+                 (float-time)))
+       (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
+         (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
+              (or (romacs-agent-tools--at-work-p child)
+                  ;; Ended, its end not yet in this session's harness.
+                  (romacs-agent-summary-undelivered child))))))))
 
 (defun romacs-agent-tools--waits (summary)
   "What the task SUMMARY says waits on besides its user, as (:units UNITS

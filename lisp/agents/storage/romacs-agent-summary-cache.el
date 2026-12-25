@@ -20,11 +20,13 @@
   last-time cost input-seq done-seq seen-seq settled-seq failed
   permission-mode context-used context-window
   ;; What goes on now: what it does (`romacs-agent-doing'); when its
-  ;; running turn began; its workers as the header's line and as rows, a
-  ;; delegated session's by its :id; the model or effort switch under
+  ;; running turn began; its workers as the header's line and counted, as
+  ;; (:all N :live N :threads N), those delegated that are live the last:
+  ;; their rows are read when asked, never kept
+  ;; (`romacs-agent-summary-children-rows'); the model or effort switch under
   ;; way; its live requests, as MCP's pendingApproval counts them; the
   ;; messages queued; whether its supervisor acknowledged the attachment.
-  activity turn-start children-summary children-rows pending-selection
+  activity turn-start children-summary crew pending-selection
   waiting-count queue-length attached
   ;; The plan it offers to proceed with, by its event's seq, in plan
   ;; mode only (`romacs-agent-plan-offered'); what waits on its user,
@@ -53,11 +55,12 @@
   ;; (`romacs-agent-sent-queued').  Whether its turns are its records'
   ;; tail's alone (`romacs-agent--turns-partial').  What it says it works
   ;; on now (`romacs-agent-set-objective').  What its last request still
-  ;; open asks, (ID TOOL . TEXT) (`romacs-agent--ask-says').  These last: a peer's
-  ;; older layout lacks them.
+  ;; open asks, (ID TOOL . TEXT) (`romacs-agent--ask-says').  When its round
+  ;; began (romacs-agent-round.el).  These last: a peer's older layout
+  ;; lacks them.
   plan-offer-waits turns reply cancelled role worktree branch conversation
   requested-model wake-rule limited undelivered messages watches queued
-  turns-uncounted objective ask)
+  turns-uncounted objective ask round-at)
 
 ;; Expanded where it is called, as `romacs-agent-summary--make' would look
 ;; for each of its keywords at every call.
@@ -73,6 +76,11 @@
 known of its parent.  Dropped when a fact of
 the session changes (`romacs-agent--summary-stale'), and made again when
 next read.")
+
+(defvar romacs-agent-summary--crews (make-hash-table :test #'eq :weakness 'key)
+  "What the workers of each summary with some are read from, by summary:
+\(CREW RANKED . ROWS), its session's crew, and ROWS last read of the list
+RANKED, or nil.")
 
 (defun romacs-agent--summary-stale (id)
   "Session ID's summary no longer says it: made again when next read."
@@ -103,6 +111,8 @@ replay's copy, a store row) is dropped instead, as any other event does."
           ((not (eql (romacs-agent-summary-last-time (cddr kept)) time))
            (let ((summary (copy-sequence (cddr kept))))
              (setf (romacs-agent-summary-last-time summary) time)
+             (when-let* ((crew (gethash (cddr kept) romacs-agent-summary--crews)))
+               (puthash summary crew romacs-agent-summary--crews))
              (puthash id (cl-list* session (cadr kept) summary) romacs-agent--summaries))))))
 
 (defun romacs-agent-summary-kept (id)
