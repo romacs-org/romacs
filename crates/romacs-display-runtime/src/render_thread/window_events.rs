@@ -1,5 +1,5 @@
 use super::RenderApp;
-use super::latin_letter::with_latin;
+use super::latin_letter::{latin_letter, with_latin};
 use super::frame_sched::{FramePlan, FrameTick, NativeWindowId, PacingAction, SubmissionResult, frame_interval};
 use super::frame_stats;
 use super::state::SceneDraw;
@@ -389,7 +389,7 @@ impl RenderApp {
             tracing::debug!("IME preedit active, suppressing KeyboardInput: {logical:?}");
             return;
         }
-        let latin = if pressed { self.layout_script.latin_letter(event) } else { None };
+        let latin = if pressed { latin_letter(event) } else { None };
         if pressed && Self::should_use_committed_text(logical)
             && let Some(text) = &event.text
             && self.send_committed_text(window, event, (text.as_str(), latin), ingress)

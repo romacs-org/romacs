@@ -1,44 +1,41 @@
 //! The Latin letter of a key typed under a layout of another script: what a
 //! shortcut falls back on, as `C-χ` on `C-x`. It is the key's US position.
 //! The user's own Latin layout needs the keymap, which winit keeps to
-//! itself: with a level-0 character of each layout group on its `KeyEvent`,
-//! `us_character` would become the first Latin one and nothing after this
-//! file would change.
+//! itself: with the key's character in the first Latin layout on its
+//! `KeyEvent`, that would replace `us_character` and nothing after this file
+//! would change.
 use super::input::physical_key_code;
 use crate::host_types::FrontendKey;
 use winit::event::KeyEvent;
 use winit::keyboard::{Key, PhysicalKey};
 
-/// Whether the layout in use writes another script, as the last letter
-/// typed told. An ASCII character on a letter's key means the letter only
-/// then: Greek has `;` on Q, but so has Dvorak on Z.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct LayoutScript { foreign: bool }
+/// The Latin letter of the key EVENT presses. Several characters at once
+/// are a composition, no key's own.
+pub(super) fn latin_letter(event: &KeyEvent) -> Option<char> {
+    let (Key::Character(typed), Key::Character(plain)) = (&event.logical_key, &event.key_without_modifiers) else { return None };
+    let mut typed = typed.chars();
+    let first = typed.next().filter(|_| typed.next().is_none())?;
+    latin(first, plain, event.physical_key)
+}
 
-impl LayoutScript {
-    /// The Latin letter of the key EVENT presses. Several characters at
-    /// once are a composition, no key's own.
-    pub(super) fn latin_letter(&mut self, event: &KeyEvent) -> Option<char> {
-        let (Key::Character(typed), Key::Character(plain)) = (&event.logical_key, &event.key_without_modifiers) else { return None };
-        let mut typed = typed.chars();
-        let first = typed.next().filter(|_| typed.next().is_none())?;
-        self.latin(first, plain, event.physical_key)
+/// The Latin letter of TYPED, on the key PHYSICAL whose own character is
+/// PLAIN. A composed or a third-level character, which is not the key's
+/// own, has none.
+///
+/// A letter tells its layout's script itself. Other characters do not, and
+/// what was typed before proves nothing, as the layout may have changed:
+/// of those only `;` and `:` on Q count, as the Greek Q. The Dvorak for
+/// programmers and the left-handed one write `;` there too, and they and
+/// the Spanish, French, Japanese and Latin American ones `:`. There the
+/// key acts as q, but only where nothing binds its own character.
+fn latin(typed: char, plain: &str, physical: PhysicalKey) -> Option<char> {
+    if !typed.is_alphabetic() {
+        let shifted = match typed { ';' => false, ':' => true, _ => return None };
+        return us_character(physical, shifted).filter(|c| matches!(c, 'q' | 'Q'));
     }
-
-    /// The Latin letter of TYPED, on the key PHYSICAL whose own character
-    /// is PLAIN. A composed or a third-level character, which is not the
-    /// key's own, has none.
-    fn latin(&mut self, typed: char, plain: &str, physical: PhysicalKey) -> Option<char> {
-        let own = typed.to_uppercase().eq(plain.chars().flat_map(char::to_uppercase));
-        if typed.is_alphabetic() {
-            if !own { return None; }
-            self.foreign = !latin_script(typed);
-            if !self.foreign { return None; }
-            return us_character(physical, !plain.chars().eq([typed]));
-        }
-        if !self.foreign || !typed.is_ascii_punctuation() { return None; }
-        us_character(physical, !own).filter(char::is_ascii_alphabetic)
-    }
+    let own = typed.to_uppercase().eq(plain.chars().flat_map(char::to_uppercase));
+    if !own || latin_script(typed) { return None; }
+    us_character(physical, !plain.chars().eq([typed]))
 }
 
 /// KEY, a character, with its LATIN letter if it has one.
@@ -85,14 +82,7 @@ mod tests {
     /// would run a command, and a Latin layout would change.
     #[test]
     fn only_a_foreign_layouts_own_letter_has_a_latin_one() {
-        let mut script = LayoutScript::default();
-        let mut latin = |typed, plain, code| script.latin(typed, plain, PhysicalKey::Code(code));
-        // Dvorak: I is on G and `;' on Z.
-        assert_eq!(latin('i', "i", KeyCode::KeyG), None);
-        assert_eq!(latin(';', ";", KeyCode::KeyZ), None);
-        // German ö, and the Greek π a Mac's Option+p types.
-        assert_eq!(latin('ö', "ö", KeyCode::Semicolon), None);
-        assert_eq!(latin('π', "p", KeyCode::KeyP), None);
+        let latin = |typed, plain, code| super::latin(typed, plain, PhysicalKey::Code(code));
         // Greek, its two sigmas on one key, then a composed ά.
         assert_eq!(latin('γ', "γ", KeyCode::KeyG), Some('g'));
         assert_eq!(latin('Γ', "γ", KeyCode::KeyG), Some('G'));
@@ -104,8 +94,13 @@ mod tests {
         assert_eq!(latin(',', ",", KeyCode::Comma), None);
         // Russian writes letters on the US punctuation keys.
         assert_eq!(latin('Б', "б", KeyCode::Comma), Some('<'));
-        // Back to Dvorak: one Latin letter tells.
-        assert_eq!(latin('a', "a", KeyCode::KeyA), None);
+        // Dvorak has I on G, `;' on Z and `'' on Q, AZERTY `,' on M.
+        assert_eq!(latin('i', "i", KeyCode::KeyG), None);
         assert_eq!(latin(';', ";", KeyCode::KeyZ), None);
+        assert_eq!(latin('\'', "'", KeyCode::KeyQ), None);
+        assert_eq!(latin(',', ",", KeyCode::KeyM), None);
+        // German ö, and the Greek π a Mac's Option+p types.
+        assert_eq!(latin('ö', "ö", KeyCode::Semicolon), None);
+        assert_eq!(latin('π', "p", KeyCode::KeyP), None);
     }
 }
