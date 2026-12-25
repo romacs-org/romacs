@@ -3392,6 +3392,7 @@ version = "0.3.0"
 name = "romacs-core"
 version = "0.3.0"
 dependencies = [
+ "icu_normalizer",
  "memchr",
  "rayon",
  "unicode-bidi",
@@ -3652,6 +3653,7 @@ dependencies = [
  "mail-parser",
  "memchr",
  "rayon",
+ "romacs-core",
  "rusqlite",
  "rustc-hash 2.1.3",
  "rustix",
@@ -3840,6 +3842,7 @@ dependencies = [
  "memchr",
  "rustc-hash 2.1.3",
  "simdutf8",
+ "unicode-bidi",
 ]
 
 [[package]]

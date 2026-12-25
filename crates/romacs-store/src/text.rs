@@ -5,6 +5,7 @@
 //! 127 have GNU width 2 (`#x3FFF00 + b`).
 
 mod ltr;
+mod opening;
 mod piece;
 mod remove;
 mod seam;

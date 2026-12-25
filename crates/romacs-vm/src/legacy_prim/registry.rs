@@ -168,10 +168,6 @@ legacy! {
     MatchData = "match-data", (0, Some(3));
     ReSearchForward = "re-search-forward", (1, Some(4));
     ReSearchBackward = "re-search-backward", (1, Some(4));
-    PosixLookingAt = "posix-looking-at", (1, Some(2));
-    PosixStringMatch = "posix-string-match", (2, Some(4));
-    PosixSearchForward = "posix-search-forward", (1, Some(4));
-    PosixSearchBackward = "posix-search-backward", (1, Some(4));
     SyntaxTable = "syntax-table", (0, Some(0));
     StandardSyntaxTable = "standard-syntax-table", (0, Some(0));
     CopySyntaxTable = "copy-syntax-table", (0, Some(1));

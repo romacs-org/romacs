@@ -22,8 +22,8 @@
 //! the same order, and follows all of them at once when a search has done
 //! more work than an ordinary one. Only a pattern with a back reference or one
 //! too large may end in [`Stop::GaveUp`]. Memory is limited, and a search can
-//! be interrupted throughout. The differences from GNU are in
-//! `ledger/divergences` (RX1 and RX2).
+//! be interrupted throughout. There is no search for the longest match
+//! (POSIX).
 //!
 //! ## The API is the seam
 //!
@@ -40,7 +40,7 @@
 The compiled-pattern layout is not reachable:
 
 ```compile_fail,E0616
-let pattern = romacs_regex::regex_compile("a", false, false).unwrap();
+let pattern = romacs_regex::regex_compile("a", false).unwrap();
 let _ = pattern.program;
 ```
 "#]
@@ -53,7 +53,7 @@ pub mod syntax_class;
 #[cfg(test)]
 mod test_utils;
 
-pub use case_table::{CaseTable, EmacsStr, EmacsText, emacs_downcase_compat};
+pub use case_table::{CaseTable, EmacsStr, EmacsText};
 pub use syntax_class::{
     SyntaxClass, standard_syntax_class_for_code,
 };

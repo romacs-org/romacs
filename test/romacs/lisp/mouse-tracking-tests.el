@@ -3,6 +3,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'cl-lib)
 (require 'evil)
 (require 'gnosis-image)
 
@@ -13,6 +14,24 @@
                     (setq track-mouse 'drag-source)
                     (error "Interrupted drag")))
     (should (eq track-mouse 'dragging))))
+
+(ert-deftest mouse-tracking-a-quit-hides-the-dragged-text ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "dragged text\n")
+      (goto-char 1) (push-mark 8 t t)
+      (let* ((posn (list (selected-window) 3 '(20 . 0) 0 nil 3 '(2 . 0) nil '(0 . 0) '(8 . 16)))
+             (last-input-event (list 'down-mouse-1 posn)) (moves 1) (tip nil) (hidden 0))
+        (cl-letf (((symbol-function 'display-multi-frame-p) #'always)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest _) (if (< (decf moves) 0) (signal 'quit nil) (list 'mouse-movement posn))))
+                  ((symbol-function 'mouse-drag-and-drop-region-display-tooltip) (lambda (text) (setq tip text)))
+                  ((symbol-function 'x-hide-tip) (lambda () (setq tip nil hidden (1+ hidden)))))
+          (should (eq 'quit (condition-case nil (mouse-drag-and-drop-region last-input-event) (quit 'quit))))
+          (should (= moves -1))
+          (should (> hidden 0))
+          (should-not tip))))))
 
 (ert-deftest mouse-tracking-outside-release-does-not-dispatch-a-drag ()
   (dolist (state '((nil nil) (t nil) (t t) (t drag-tracking)))

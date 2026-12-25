@@ -47,17 +47,17 @@ const PLAIN: &[&str] = &[
 const SUBJECTS: &[&str] = &["/tmp/ffc-none", "/: x", "a-b c", "file.gpg", "foo", "xx yy", "abc abc", "", "/ssh:host:"];
 
 fn first(pattern: &str, subject: &str, tables: &dyn Tables) -> Option<usize> {
-    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+    let compiled = regex_compile(pattern, false).expect("pattern compiles");
     re_search(&compiled, subject.as_bytes(), 0, subject.len().cast_signed(), tables, usize::MAX).map(|(at, _)| at)
 }
 
 #[test]
 fn each_construct_that_reads_the_table_says_so() {
     for pattern in READING {
-        assert!(regex_compile(pattern, false, false).unwrap().reads_lookup(), "{pattern}");
+        assert!(regex_compile(pattern, false).unwrap().reads_lookup(), "{pattern}");
     }
     for pattern in PLAIN {
-        assert!(!regex_compile(pattern, false, false).unwrap().reads_lookup(), "{pattern}");
+        assert!(!regex_compile(pattern, false).unwrap().reads_lookup(), "{pattern}");
     }
 }
 
@@ -87,7 +87,7 @@ fn the_reading_patterns_do_see_the_table() {
 }
 
 fn certified(source: &str, fold: bool) -> bool {
-    regex_compile(source, false, fold).unwrap().is_line_local()
+    regex_compile(source, fold).unwrap().is_line_local()
 }
 
 #[test]

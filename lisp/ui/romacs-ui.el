@@ -147,10 +147,6 @@ Return ASSIGNED, made when nil.  FACES is `romacs-ui-hue-faces' by default."
     (when new (romacs-ui--hue-assign-new new keys assigned (or faces romacs-ui-hue-faces)))
     assigned))
 
-(defun romacs-ui-hue-quiet (face)
-  "The quiet face of FACE, one of `romacs-ui-hue-faces'."
-  (intern (format "%s-quiet" face)))
-
 ;;;; Structure
 
 (cl-defun romacs-ui-kv-block (rows &key label-width)

@@ -383,21 +383,49 @@ size for the others.  None while the store is not read."
         (push (cons id (max end (1+ (or (romacs-agent-store--last-seq (gethash id in-sqlite)) 0)))) ends)))))
 
 (defun romacs-agent--quiet-due ()
-  "The ids of the quiet sessions to load: whose supervisor wrote more, or
-ended (it writes its exit, then lets its socket go), so what came, its
-exit too, is read."
-  (let ((due nil) (untold nil))
+  "The ids of the quiet sessions to load: whose supervisor wrote more, its
+exit too.  One whose supervisor ended with nothing more to tell is let go,
+its records read when it is asked for."
+  (let ((due nil) (untold nil)
+        ;; Whose socket is gone: id to t, or `untold' until its records are read.
+        (gone (make-hash-table :test #'equal)))
     (maphash (lambda (id look)
-               (let ((end (romacs-agent--quiet-status-end look)))
-                 (cond ((or (and end (> end (romacs-agent--quiet-look-mark look)))
-                            (not (file-exists-p (romacs-agent--quiet-look-socket look))))
-                        (push id due))
-                       ((not end) (push (cons id look) untold)))))
+               ;; The socket before the records: a supervisor writes its
+               ;; exit, then lets its socket go.
+               (let* ((there (file-exists-p (romacs-agent--quiet-look-socket look)))
+                      (end (romacs-agent--quiet-status-end look)))
+                 (cond ((not end) (push (cons id look) untold))
+                       ((> end (romacs-agent--quiet-look-mark look)) (setq there t) (push id due)))
+                 (unless there (puthash id (if end t 'untold) gone))))
              romacs-agent--quiet)
-    (pcase-dolist (`(,id . ,end) (romacs-agent--quiet-record-ends untold) due)
+    (pcase-dolist (`(,id . ,end) (romacs-agent--quiet-record-ends untold))
       ;; Gone when reading them let another turn settle it.
-      (when-let* ((look (gethash id romacs-agent--quiet)) ((> end (romacs-agent--quiet-look-mark look))))
-        (push id due)))))
+      (if-let* ((look (gethash id romacs-agent--quiet)) ((> end (romacs-agent--quiet-look-mark look))))
+          (progn (remhash id gone) (push id due))
+        (when (gethash id gone) (puthash id t gone))))
+    ;; One whose records could not be read is looked at again.
+    (maphash (lambda (id told)
+               (when (eq told t)
+                 (remhash id romacs-agent--quiet)
+                 (romacs-agent--summary-stale id)))
+             gone)
+    due))
+
+(defun romacs-agent--clear-dead-sockets ()
+  "Have the sockets killed supervisors left removed, of the sessions left
+unloaded as theirs is there, so no later start asks of them: a unit's stop
+ends a supervisor before it removes its socket.  The supervisor's program
+does it beside the editor, asking under each session's lock, so one
+starting or running keeps its own.  A quiet session whose socket goes is
+let go at the next look (`romacs-agent--quiet-due')."
+  (when-let* ((ids (delete-dups (append (hash-table-keys romacs-agent--quiet)
+                                        (hash-table-keys romacs-agent--settled-live)))))
+    (with-demoted-errors "romacs-agent: clearing dead sockets: %S"
+      (make-process :name "romacs-agent-clear" :noquery t :connection-type 'pipe :sentinel #'ignore
+                    :command (cl-list* (romacs-agent--program "romacs-agent-host") "--clear-sockets"
+                                       (mapcan (lambda (id) (list (expand-file-name id (romacs-agent--state-root))
+                                                                  (romacs-agent--host-socket id)))
+                                               ids))))))
 
 (defun romacs-agent--quiet-tick ()
   "Load each quiet session whose supervisor wrote more since it was left:
@@ -628,6 +656,7 @@ listening, serve their relays, sweep what ended processes left, and say so."
                      (hash-table-values romacs-agent--sessions)))
     (romacs-agent--endpoint))
   (romacs-agent--sweep)
+  (romacs-agent--clear-dead-sockets)
   (setq romacs-agent--restored romacs-agent--sessions)
   (run-hooks 'romacs-agent-restored-hook))
 

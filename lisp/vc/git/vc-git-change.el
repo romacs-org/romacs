@@ -328,15 +328,15 @@ recently committed first, and nil; or nil and an error."
                         "refs/heads" "refs/tags" "refs/remotes")
                  (vc-git--change-output callback (lambda (text) (cons "HEAD" (split-string text "\n" t))))))
 
-(cl-defun vc-git-apply-patch (root patch-buffer callback &key reverse cached index)
-  "Start applying the patch in PATCH-BUFFER to ROOT's working tree; return a
-stopper.  REVERSE takes it back out; CACHED applies it to the index
-instead, INDEX to both.  PATCH-BUFFER is read before this returns.
+(cl-defun vc-git-apply-patch (root patch callback &key reverse cached index)
+  "Start applying PATCH, a string or a buffer, to ROOT's working tree; return
+a stopper.  REVERSE takes it back out; CACHED applies it to the index
+instead, INDEX to both.  A buffer is read before this returns.
 CALLBACK gets nil, or git's error when the patch does not apply."
   (vc-git--async root (append '("apply" "--whitespace=nowarn")
                               (and reverse '("--reverse")) (and cached '("--cached")) (and index '("--index")))
                  (lambda (_out error) (funcall callback error))
-                 :input patch-buffer))
+                 :input patch))
 
 (defun vc-git-change-file-content (root endpoint file callback)
   "Start reading FILE as ENDPOINT, a revision or `:index', has it in ROOT.

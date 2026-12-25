@@ -631,67 +631,6 @@ fn dispatch_host_special<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, own: &RootFrame)
     Ok(true)
 }
 
-
-/// What one idle round did, for a host that waits for its keys itself.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IdleRound {
-    /// Background callbacks, events, process output, isolate messages, a
-    /// timer or an auto-save ran: check again before blocking, and
-    /// redisplay.
-    pub ran: bool,
-    /// The echo area holds a message the display has not shown
-    /// (`romacs--echo-shown`).
-    pub message: bool,
-    /// How long until the next thing is due; None when nothing is.
-    pub delay: Option<Duration>,
-    /// The host should collect now (`romacs-gc-idle-delay`).
-    pub collect: bool,
-}
-
-impl Vm {
-    /// The GUI's idle pass (`pass`), with the idle auto-save when
-    /// `AUTO_SAVE`, run from Rust as `romacs--idle-round` runs it from Lisp.
-    /// It is `read_char`'s wait (`Vm::eval_as_wait`): a quit that ends it is
-    /// the next key, and the answer None.
-    ///
-    /// # Errors
-    /// A signal the round's Lisp ends with.
-    pub fn idle_round(&mut self, auto_save: bool) -> crate::Result<Option<IdleRound>> {
-        let round = self.as_wait(|vm| {
-            let ran = crate::threaded::toplevel(vm, auto_save, |mut m, gc, auto_save| {
-                pass(&mut m, gc, auto_save).map(|p| (p.ran, p.message, p.delay, p.collect))
-            });
-            let ran = ran.map_err(|()| {
-                let (condition, data) = vm.fault(crate::prim::Fault::Escape);
-                format!("{}: {}", vm.display(condition).unwrap_or_default(), vm.display(data).unwrap_or_default())
-            });
-            // REENTRY(finish_request, collector): the round's outcome is plain
-            vm.finish_request(ran.as_ref().map(|_| Value::NIL).map_err(Clone::clone))?;
-            ran
-        })?;
-        Ok(round.map(|(ran, message, delay, collect)| IdleRound { ran, message, delay: delay.and_then(|d| Duration::try_from_secs_f64(d.max(0.0)).ok()), collect }))
-    }
-}
-
-/// `romacs--idle-round`: the GUI's idle pass (`pass`), with the idle
-/// auto-save when its first argument is non-nil. Value: (RAN MESSAGE
-/// MICROS COLLECT), MICROS the microseconds until the next thing is due
-/// or nil, COLLECT non-nil when the host should collect now.
-pub(crate) fn idle_round(call: crate::prim::ReadCall<'_, '_, '_, '_>) -> bool {
-    let place = super::place(&call);
-    let crate::prim::ReadCall { m, gc, out, .. } = call;
-    let auto_save = m.leaf(place, |vm, place| super::arg(vm, place, 0) != Value::NIL);
-    let outcome = pass(m, gc, auto_save).map(|p| (p.ran, p.message, p.delay, p.collect));
-    m.leaf((out, outcome), |vm, (out, outcome)| {
-        let value = outcome.map(|(ran, message, delay, collect)| {
-            #[expect(clippy::cast_possible_truncation, reason = "microseconds of a delay, saturated")]
-            let micros = delay.map_or(Value::NIL, |delay| Value::integer((delay * 1e6).ceil() as i64).unwrap_or(Value::NIL));
-            vm.list_value(&[Value::from_bool(ran), Value::from_bool(message), micros, Value::from_bool(collect)])
-        });
-        super::landed(vm, out, value)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use crate::Vm;

@@ -369,7 +369,6 @@ impl Machine<'_> {
         let stepped = self.step(d, true, if joins { d } else { 0 }, &mut found);
         let matcher = &mut *self.matcher;
         matcher.crowd.blind = false;
-        matcher.best = None;
         stepped?;
         if found.is_some() { return Ok((d, MATCH)); }
         if d >= self.subject.stop { return Ok((d, DEAD)); }

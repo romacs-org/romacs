@@ -81,6 +81,21 @@ impl Leaf<'_> {
         self.cons(Value::expect_fixnum(x), Value::expect_fixnum(y))
     }
 
+    /// (FRAME X . Y) of the pointer on the frame under it, else nil.
+    pub(crate) fn pointer_over(&mut self) -> Value {
+        let over = self.vm.ui.with_input(crate::host_input::HostInput::pointer_over).flatten();
+        self.frame_place(over)
+    }
+
+    /// (FRAME X . Y) of a place OVER a frame, by its id, else nil.
+    pub(crate) fn frame_place(&mut self, over: Option<(u64, (i32, i32))>) -> Value {
+        let Some((id, (x, y))) = over else { return Value::NIL };
+        // A frame deleted since the display last drew has nothing under it.
+        let Ok(frame) = self.vm.frame_of_id(id) else { return Value::NIL };
+        let at = self.cons(Value::expect_fixnum(x), Value::expect_fixnum(y));
+        self.cons(frame, at)
+    }
+
     /// `romacs--native-window`: query, show and hide report whether the
     /// host has accepted a window. Opening identifies an outstanding Show.
     pub(crate) fn native_window(&mut self, action: Value) -> Out {

@@ -12,6 +12,7 @@ pub mod file_encoding;
 pub mod fzf;
 pub mod markup;
 pub mod orderless;
+pub mod search_fold;
 pub mod timsort;
 pub mod turn;
 pub mod window_geometry;

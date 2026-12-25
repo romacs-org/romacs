@@ -120,7 +120,6 @@ Binds `e2e-toasts' and `e2e-changed-events'."
            '(("Work" :address "me@example.org" :name "Me"
               :maildir "Work"
               :smtp "nonexistent.invalid:587")))
-          (romacs-mail--status nil)
           (romacs-mail--conn nil)
           (e2e-toasts nil)
           (e2e-changed-events nil)
@@ -660,7 +659,7 @@ The daemon Lisp starts, and the next after a restart, are where Lisp looks."
                                         process-environment))
            (default-directory (file-name-as-directory tmp)) (temporary-file-directory default-directory)
            (romacs-mail-program prog) (romacs-mail-root (expand-file-name "Mail" tmp)) (romacs-mail-accounts nil)
-           (romacs-mail--status nil) (romacs-mail--conn nil) (romacs-mail--was-connected nil))
+           (romacs-mail--conn nil) (romacs-mail--was-connected nil))
       ;; What would be in /tmp is in TMP.
       (cl-letf (((symbol-function 'romacs-service-core-private-ancestors)
                  (lambda (runtime uid) (funcall ancestors (or runtime tmp) uid)))
