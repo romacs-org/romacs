@@ -260,7 +260,6 @@ impl Vm {
     fn scroll_window_in(&mut self, window: Value, buffer: Value, whole: bool, n: i64) -> Result<Option<Known>> {
         self.mirror_shown(buffer)?;
         let body_px = self.window_text_body_height(window)?;
-        let body_rows = i64::from(body_px / self.window_row_height(window)?).max(1);
         let context = self.buffer_known(buffer, Known::NextScreenContextLines)?.integer_value().unwrap_or(2).max(0);
         let margin = self.scroll_margin_rows(window, body_px)?;
         let preserve = self.buffer_known(buffer, Known::ScrollPreserveScreenPosition)?;
@@ -275,18 +274,15 @@ impl Vm {
             || self.point_on_visible_rows(window, start_byte, point_byte)?
             || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| !v.clear_vscroll));
         if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? { start_byte = b; }
-        let step = if whole { n * (body_rows - context).max(1) } else { n };
-        if step < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
-        let (new_start, moved) = if step < 0 {
-            self.rows_vertical_motion(window, start_byte, step, None)?.ok_or("no layout host")?
-        } else {
-            (self.window_start_for_rows(window, start_byte, step)?.ok_or("no layout host")?, step)
-        };
+        if n < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
+        let new_start = if whole { self.page_start(window, start_byte, body_px, context, n > 0)? }
+            else if n < 0 { self.rows_vertical_motion(window, start_byte, n, None)?.ok_or("no layout host")?.0 }
+            else { self.window_start_for_rows(window, start_byte, n)?.ok_or("no layout host")? };
         if new_start >= range.end.0 { return Ok(Some(Known::EndOfBuffer)); }
         let new_start_pos = self.pos_at(buffer, new_start)?;
         self.set_window_start(window, new_start_pos, false)?;
         self.set_window_vscroll_px(window, 0)?;
-        let new_point = self.scroll_place_point(window, (start_byte, new_start, point_byte), (step, (-moved).max(0), whole, body_rows, margin), (preserve, saved_pos))?;
+        let new_point = self.scroll_place_point(window, (new_start, point_byte), (n, whole, body_px, margin), (preserve, saved_pos))?;
         if new_point != point_byte {
             let pos = self.pos_at(buffer, new_point)?;
             self.set_window_point_position(window, pos)?;
@@ -294,33 +290,56 @@ impl Vm {
         Ok(None)
     }
 
+    /// The window start a page DOWN or up from START, CONTEXT rows of
+    /// `body_px` pixels shown again: by the rows' own heights, so a page
+    /// skips no tall one.
+    fn page_start(&mut self, window: Value, start: usize, body_px: u32, context: i64, down: bool) -> Result<usize> {
+        if down {
+            let rows = (self.rows_fitting(window, start, body_px)? - context).max(1);
+            return Ok(self.window_start_for_rows(window, start, rows)?.ok_or("no layout host")?);
+        }
+        let (last, _) = self.rows_vertical_motion(window, start, context - 1, None)?.ok_or("no layout host")?;
+        if let Some(top) = self.window_centre(window, last, Some(-1), body_px, 0.0)? && top < start { return Ok(top); }
+        Ok(self.rows_vertical_motion(window, start, -1, None)?.ok_or("no layout host")?.0)
+    }
+
+    /// How many whole rows WINDOW shows from START in `body_px` pixels, the
+    /// empty ones below the text as tall as a plain row.
+    fn rows_fitting(&mut self, window: Value, start: usize, body_px: u32) -> Result<i64> {
+        let (_, span) = self.window_rows_down(window, start, body_px)?.ok_or("no layout host")?;
+        let body = px::of(body_px);
+        let whole = span.rows.iter().filter(|row| row.y + row.height <= body).count();
+        let empty = px::truncate((body - span.height).max(0.0)) / i64::from(self.window_row_height(window)?);
+        Ok(i64::try_from(whole).unwrap_or(i64::MAX).saturating_add(empty))
+    }
+
     fn scroll_place_point(
-        &mut self, window: Value, (old_start, new_start, point_byte): (usize, usize, usize),
-        (step, moved_up, whole, body_rows, margin): (i64, i64, bool, i64, i64),
+        &mut self, window: Value, (new_start, point_byte): (usize, usize),
+        (step, whole, body_px, margin): (i64, bool, u32, i64),
         (preserve, saved_pos): (Value, Option<(i64, f32)>),
     ) -> Result<usize> {
         if let Some((vpos, gx)) = saved_pos && margin == 0 && (whole || preserve != Value::TRUE) {
-            return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, 0);
+            return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, 0);
         }
         if step > 0 {
             let top = if margin > 0 { self.window_start_for_rows(window, new_start, margin)?.unwrap_or(new_start) } else { new_start };
             if top <= point_byte { return Ok(point_byte); }
-            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, margin); }
+            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, margin); }
             return Ok(top);
         }
         if step < 0 {
-            let last_idx = (body_rows - margin - 1).max(0);
-            let (base, delta) = if moved_up <= last_idx { (old_start, last_idx - moved_up) } else { (new_start, last_idx) };
-            let (last, moved, next) = self.rows_vertical_motion_next(window, base, delta, None)?.ok_or("no layout host")?;
+            let delta = (self.rows_fitting(window, new_start, body_px)? - margin - 1).max(0);
+            let (last, moved, next) = self.rows_vertical_motion_next(window, new_start, delta, None)?.ok_or("no layout host")?;
             if moved < delta || point_byte < last || next.is_none_or(|end| point_byte < end) { return Ok(point_byte); }
-            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, margin); }
+            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, margin); }
             return Ok(last);
         }
         Ok(point_byte)
     }
 
-    fn scroll_to_preserved(&mut self, window: Value, new_start: usize, vpos: i64, gx: f32, body_rows: i64, margin: i64) -> Result<usize> {
-        let row = vpos.clamp(margin, (body_rows - margin - 1).max(margin));
+    fn scroll_to_preserved(&mut self, window: Value, new_start: usize, (vpos, gx): (i64, f32), body_px: u32, margin: i64) -> Result<usize> {
+        let last = self.rows_fitting(window, new_start, body_px)? - margin - 1;
+        let row = vpos.clamp(margin, last.max(margin));
         Ok(self.rows_vertical_motion(window, new_start, row, Some(gx))?.map_or(new_start, |(pos, _)| pos))
     }
 
@@ -413,17 +432,14 @@ impl Vm {
         Ok(moved)
     }
 
+    /// The rows `move-to-window-line` counts from START: the whole ones, or
+    /// where the text ends first its rows and the empty ones below, less one.
     fn displayed_window_lines(&mut self, window: Value, start: usize, body_px: u32) -> Result<i64> {
-        let (unit, height) = (i64::from(self.window_row_height(window)?), i64::from(body_px));
-        let rows = height / unit;
-        let moved = self.rows_vertical_motion(window, start, rows, None)?.ok_or("no layout host")?.1;
-        if moved >= rows { return Ok(rows); }
-        let bottom = (moved + 1) * unit;
-        Ok(match bottom.cmp(&height) {
-            std::cmp::Ordering::Less => moved + (height - bottom + unit - 1) / unit,
-            std::cmp::Ordering::Equal => moved + 1,
-            std::cmp::Ordering::Greater => moved,
-        })
+        let (_, span) = self.window_rows_down(window, start, body_px)?.ok_or("no layout host")?;
+        let left = px::truncate((px::of(body_px) - span.height).max(0.0));
+        if left == 0 { return self.rows_fitting(window, start, body_px); }
+        let unit = i64::from(self.window_row_height(window)?);
+        Ok(i64::try_from(span.rows.len()).unwrap_or(i64::MAX).saturating_add((left + unit - 1) / unit - 1))
     }
 
     /// WINDOW's vertical scroll to PX pixels, outside band building; one a

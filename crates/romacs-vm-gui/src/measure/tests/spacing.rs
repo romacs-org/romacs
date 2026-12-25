@@ -187,3 +187,45 @@ fn the_mini_window_has_no_room_between_rows() {
     assert_eq!(h.eval("(cdr (window-text-pixel-size (minibuffer-window)))"), (2 * line).to_string());
     assert_eq!(h.eval("(window-pixel-height (minibuffer-window))"), (2 * line).to_string());
 }
+
+/// A page down starts with the last two whole rows of the page before, and
+/// a page up ends with its first two, whatever the rows' heights: large
+/// text, headings and pictures as well as spacing. `(move-to-window-line -1)`
+/// is the last whole row.
+#[test]
+fn a_page_skips_no_row_however_tall() {
+    let mut h = windowed();
+    let picture = r#"(propertize " " 'display '(image :type svg :width 40 :height 90 :data "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='90'/>"))"#;
+    for (spacing, line) in [
+        ("nil", "(propertize text 'face '(:height 2.0))".to_owned()),
+        ("5", "(propertize text 'face '(:height 1.7))".to_owned()),
+        ("nil", "(propertize text 'face '(:height 0.6))".to_owned()),
+        ("0.5", "(if (= 0 (% i 5)) (propertize text 'face '(:height 2.5)) text)".to_owned()),
+        ("nil", format!("(if (= 0 (% i 5)) (concat {picture} text) text)")),
+    ] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq line-spacing {spacing})
+            (dotimes (i 200) (let ((text (format "%03d\n" i))) (insert {line}))) (goto-char 1) (set-window-start nil 1))"#));
+        // The first and the last whole row as painted.
+        let page = |h: &mut Hosted| {
+            let paint = h.paint();
+            let body = h.eval("(window-body-height nil t)").parse::<f32>().unwrap();
+            let first = h.eval("(1- (line-number-at-pos (window-start)))").parse::<usize>().unwrap();
+            let last = first + paint.rows.iter().filter(|row| row.y + row.height <= body).count() - 1;
+            assert_eq!(h.eval("(save-excursion (move-to-window-line -1) (1- (line-number-at-pos)))"), last.to_string(), "{spacing} {line}");
+            (first, last)
+        };
+        let mut before = page(&mut h);
+        for _ in 0..3 {
+            h.eval("(scroll-up)");
+            let now = page(&mut h);
+            assert_eq!(now.0, before.1 - 1, "down: {spacing} {line}");
+            before = now;
+        }
+        for _ in 0..2 {
+            h.eval("(scroll-down)");
+            let now = page(&mut h);
+            assert!(now.0 < before.0 && now.1 > before.0, "up: {spacing} {line}: {now:?} {before:?}");
+            before = now;
+        }
+    }
+}
