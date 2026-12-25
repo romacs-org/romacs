@@ -17,7 +17,7 @@ use crate::adblock_cef;
 use crate::client;
 use crate::watch;
 use romacs_browser::hold::Offer;
-use romacs_browser::loads::{Loads, Moved};
+use romacs_browser::loads::Loads;
 use crate::state::{self, Page};
 
 /// The longest a shown page's input waits for its document to paint
@@ -118,9 +118,10 @@ fn perform(request: Request) {
                 crate::prompts::cancel(page, crate::prompts::Which::Page);
             }
             let mut by_cef = true;
-            state::with(|helper| helper.step(page, |entry| match entry.loads.go(go, load) {
-                Moved::ByCef => None,
-                Moved::Here(end) => { by_cef = false; end }
+            state::with(|helper| helper.step(page, |entry| {
+                let end;
+                (by_cef, end) = entry.loads.go(go, load);
+                end
             }));
             if by_cef { go_to(page, go, load); }
         }

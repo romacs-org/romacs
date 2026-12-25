@@ -48,15 +48,6 @@ pub struct End {
     pub idle: bool,
 }
 
-/// What came of a request to move the page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Moved {
-    /// CEF is to carry it out.
-    ByCef,
-    /// It is done: CEF, still at the blank document, hears nothing of it.
-    Here(Option<End>),
-}
-
 /// The loads of one page.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Loads {
@@ -68,14 +59,11 @@ pub struct Loads {
     /// The serial of the load the main frame started last, and its URL.
     started: u32,
     started_url: Option<String>,
-    /// The last load that failed, until the next request: its serial and
-    /// URL. CEF shows an error page at that URL after it, which is that
-    /// load's.
-    failed: Option<(u32, String)>,
-    /// The URL of the error page CEF shows for the last failure, until its
-    /// end (status 0): CEF may report that end after a newer request's
-    /// load started at the same URL, where it ends nothing.
-    error_end: Option<String>,
+    /// The error page CEF shows for the last failure, until its end (status
+    /// 0): the URL that failed, and that load's serial until the next
+    /// request. CEF may report the end after a newer request's load started
+    /// at the same URL, where it ends nothing.
+    error_page: Option<(String, Option<u32>)>,
     start: Start,
 }
 
@@ -87,7 +75,7 @@ impl Loads {
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
         let target = if url.is_empty() { Target::Unnamed } else { Target::Address(url.to_owned()) };
-        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, failed: None, error_end: None, start: Start::Own }
+        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -171,8 +159,7 @@ impl Loads {
         let at = by_url.or(oldest.then_some(0))?;
         let (load, _) = self.requested.remove(at);
         if aborted && at < self.requested.len() { return None }
-        self.failed = Some((load, url.to_owned()));
-        self.error_end = Some(url.to_owned());
+        self.error_page = Some((url.to_owned(), Some(load)));
         Some(self.end(PageEvent::LoadFailed, code, load))
     }
 
@@ -185,15 +172,15 @@ impl Loads {
     /// load ended.
     pub fn finished(&mut self, url: &str, status: i64) -> Option<End> {
         if self.is_blank(url) { return None }
-        let error_end = status == 0 && self.error_end.as_deref() == Some(url);
-        let failed = self.failed.as_ref().filter(|(_, failed)| failed == url || is_error_page(url)).map(|&(load, _)| load);
-        if error_end || failed.is_some() { self.error_end = None; }
-        if let Some(load) = failed {
+        let of_error = |(failed, load): &mut (String, Option<u32>)| {
+            if load.is_some() { failed == url || is_error_page(url) } else { status == 0 && failed == url }
+        };
+        if let Some((_, load)) = self.error_page.take_if(of_error) {
             // Its failure said whether the page is done loading.
-            return Some(End { event: PageEvent::LoadFinished, status, load, idle: false });
+            return load.map(|load| End { event: PageEvent::LoadFinished, status, load, idle: false });
         }
-        if error_end || is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
-        self.error_end = None;
+        if is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
+        self.error_page = None;
         Some(self.end(PageEvent::LoadFinished, status, self.started))
     }
 
@@ -245,22 +232,24 @@ impl Loads {
     }
 
     /// The session asked to move the page as GO says, as serial LOAD: one
-    /// that starts no load (a stop) keeps the latest's. While the page's
-    /// URL waits, a reload is of it and a stop gives it up.
-    pub fn go(&mut self, go: Go, load: u32) -> Moved {
+    /// that starts no load (a stop) keeps the latest's. Whether CEF is to
+    /// carry it out, and the end it makes, if any: while the page's URL
+    /// waits, CEF, still at the blank document, hears of no reload, which is
+    /// of that URL, nor of a stop, which gives it up.
+    pub fn go(&mut self, go: Go, load: u32) -> (bool, Option<End>) {
         match (&self.start, go) {
             (Start::Waiting { url, .. }, Go::Reload) => {
                 let target = Target::Address(url.clone());
                 self.replace(load, target);
-                Moved::Here(None)
+                (false, None)
             }
             (Start::Waiting { .. }, Go::Stop) => {
                 self.start = Start::Blank;
-                Moved::Here(Some(self.give_up().unwrap_or_else(|| self.end(PageEvent::LoadFailed, ABORTED, self.latest))))
+                (false, Some(self.give_up().unwrap_or_else(|| self.end(PageEvent::LoadFailed, ABORTED, self.latest))))
             }
             _ => {
                 self.request(load, Target::Unnamed);
-                Moved::ByCef
+                (true, None)
             }
         }
     }
@@ -279,7 +268,7 @@ impl Loads {
     fn request(&mut self, load: u32, target: Target) -> bool {
         if self.latest == load { return false }
         self.latest = load;
-        self.failed = None;
+        if let Some((_, load)) = &mut self.error_page { *load = None; }
         self.requested.push((load, target));
         true
     }
@@ -355,7 +344,7 @@ mod tests {
     #[test]
     fn a_move_in_history_ends_with_its_document_or_once_loading_stops() {
         let mut loads = at_a();
-        assert_eq!(loads.go(Go::Back, 2), Moved::ByCef);
+        assert_eq!(loads.go(Go::Back, 2), (true, None));
         loads.destination(2, B.into());
         assert_eq!(loads.stopped(A), None, "not there yet");
         loads.started(B);
@@ -366,7 +355,7 @@ mod tests {
         loads.destination(3, A.into());
         assert_eq!(loads.stopped(A), Some(finished(0, 3, true)));
         // A stop asks for no load.
-        assert_eq!(loads.go(Go::Stop, 3), Moved::ByCef);
+        assert_eq!(loads.go(Go::Stop, 3), (true, None));
         assert_eq!(loads.stopped(A), None);
     }
 
@@ -422,8 +411,8 @@ mod tests {
     #[test]
     fn while_its_url_waits_a_page_reloads_stops_and_closes_by_itself() {
         let mut loads = Loads::behind_blank(A, 1);
-        assert_eq!(loads.go(Go::Reload, 2), Moved::Here(None));
-        assert_eq!(loads.go(Go::Stop, 2), Moved::Here(Some(failed(ABORTED, 2, true))));
+        assert_eq!(loads.go(Go::Reload, 2), (false, None));
+        assert_eq!(loads.go(Go::Stop, 2), (false, Some(failed(ABORTED, 2, true))));
         assert_eq!(loads.launch(), None);
         assert!(!loads.navigate(3, B), "CEF's to load");
         loads.started(B);
