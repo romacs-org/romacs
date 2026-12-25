@@ -59,10 +59,12 @@ that leaves nothing for a `y' to consent to."
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
     (romacs-gui-echo question))
   (let ((map (make-sparse-keymap)) (buffer (current-buffer)))
-    ;; Any other key cancels the question before its command (presentation.rs),
-    ;; so a letter still inserted here is an answer of another layout.
+    ;; Any other key cancels the question before it is looked up
+    ;; (presentation.rs), so one that still comes here is an answer typed
+    ;; under another layout: refused, whatever a search or a mode below makes
+    ;; of it, it is tried as its Latin letter.
     (pcase-dolist (`(,key . ,command) '(([121] . romacs-gui-answer-yes) ([110] . romacs-gui-answer-no)
-                                        ([7] . romacs-gui-answer-no) ([remap self-insert-command] . undefined)))
+                                        ([7] . romacs-gui-answer-no) ([t] . undefined)))
       (define-key map key (list 'menu-item "" command
                                 :filter (lambda (command) (and (eq (current-buffer) buffer) command)))))
     (setq romacs-gui-pending (cons buffer map))
