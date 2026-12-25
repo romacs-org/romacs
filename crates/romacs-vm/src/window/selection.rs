@@ -278,17 +278,10 @@ impl Windows<'_> {
             Some(Object::Window(x)) if x.live() => window,
             _ => return Err(Fault::Error("Not a live window".into())),
         };
-        let keep = |vm: &mut Vm, list: Value, alist: bool| -> std::result::Result<Value, Fault> {
-            let items = vm.list_values(list).map_err(internal)?;
-            let kept: Vec<Value> = items.into_iter()
-                .filter(|&item| (if alist { vm.cons_pair(item).map_or(item, |(car, _)| car) } else { item }) != buffer)
-                .collect();
-            Ok(vm.list_value(&kept))
-        };
+        // A circular list has no end to splice to.
         let (prev, next) = { let w = self.get(v)?; (w.prev_buffers, w.next_buffers) };
-        let prev = keep(self.vm, prev, true)?;
-        let next = keep(self.vm, next, false)?;
-        { let w = self.get_mut(v)?; w.prev_buffers = prev; w.next_buffers = next; }
+        for list in [prev, next] { self.vm.list_values(list).map_err(internal)?; }
+        self.vm.discard_buffer_from_window(buffer, v).map_err(internal)?;
         if !all { return Ok(Value::NIL); }
         self.discard_quit_restore_buffer(v, buffer)?;
         Ok(Value::NIL)

@@ -130,6 +130,23 @@ fn a_failed_rebuild_holds_the_next_a_second() {
     assert_eq!(detector.retry_wait(now), None, "a rebuild that works clears it");
 }
 
+/// A server's device can go with no window open: that rebuild cannot
+/// start, and the next client's window starts the GPU. The evaluator still
+/// hears of the loss, once, and the start counts as a recovery.
+#[test]
+fn a_device_after_a_windowless_loss_owes_one_reset() {
+    let mut detector = DeviceLossDetector::new();
+    let now = romacs_display_protocol::frame_time::observe_platform_now();
+    assert!(!detector.installed(), "the first device replaces none");
+    for _ in 0..MAX_FAILED_RECOVERIES {
+        detector.mark_lost_now();
+        assert!(detector.take());
+        assert!(!detector.record_recovery(false, now), "a loss without a window alone never ends the session");
+        assert!(detector.installed(), "the evaluator's images went with the lost device");
+        assert!(!detector.installed(), "it is told once");
+    }
+}
+
 #[test]
 fn validation_errors_past_the_bound_are_not_told() {
     let detector = DeviceLossDetector::new();

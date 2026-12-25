@@ -126,7 +126,7 @@ recompute display-dependent faces for the selected frame."
   (frame-set-background-mode (selected-frame)))
 ;; During a GUI world build (`romacs--dumping'), only install the definitions;
 ;; each restored session calls `romacs-gui-loadup-start' after opening its display.
-(unless (and (fboundp 'romacs--dumping) (romacs--dumping))
+(unless (romacs--dumping)
   (romacs-gui-loadup-start))
 
 (declare-function romacs-startup-progress "animate.rs" (stage &optional label state))

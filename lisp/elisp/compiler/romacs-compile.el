@@ -532,11 +532,9 @@ A `defvaralias' makes both the alias and its base special."
 (defun romacs-compile--declared-p (symbol)
   "Whether a declaration in the caller could make SYMBOL special.
 Macro expansion has already unwound its local `macroexp--dynvars'."
-  (unless romacs-compile--declarations
-    (setq romacs-compile--declarations
-          (romacs-compile--collect-declarations romacs-compile--forms)))
-  (or (eq romacs-compile--declarations t)
-      (gethash symbol romacs-compile--declarations)))
+  (let ((names (with-memoization romacs-compile--declarations
+                 (romacs-compile--collect-declarations romacs-compile--forms))))
+    (or (eq names t) (gethash symbol names))))
 
 (defun romacs-compile--dynamic-p (var)
   "Whether a `let' of VAR could bind dynamically in this caller."
