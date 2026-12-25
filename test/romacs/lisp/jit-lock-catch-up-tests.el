@@ -125,6 +125,22 @@
             (should (eq (get-text-property 30001 'face) 'bold)))
         (kill-buffer code)))))
 
+(ert-deftest jit-lock-catch-up-nothing-deferred-nothing-waits ()
+  "Not after a jump read in time, nor in a mode that reads no syntax ahead.
+The round behind each redisplay then has nothing to look for."
+  (dolist (mode (list (lambda () (setq-local jit-lock-jump-budget 0.05))
+                      (lambda () (setq-local syntax-propertize-function nil font-lock-keywords-only t))
+                      ;; A function that fontification never calls.
+                      (lambda () (setq-local font-lock-fontify-region-function #'ignore))))
+    (jit-lock-catch-up-tests--in 20000
+      (funcall mode)
+      (jit-lock-catch-up-tests--jump 18001)
+      (should (eq (get-text-property 18001 'fontified) t))
+      (should-not (jit-lock--waiting-p))
+      (cl-letf (((symbol-function 'jit-lock--undefer) (lambda (&rest _) (ert-fail "Looks for marks"))))
+        (jit-lock-catch-up-tests--rounds))
+      (jit-lock-catch-up-tests--none-left))))
+
 (ert-deftest jit-lock-catch-up-two-windows-share-a-frame ()
   "Each buffer has its text, but one frame has one budget and one timer."
   (jit-lock-catch-up-tests--in 100000
@@ -158,7 +174,7 @@
     (jit-lock-catch-up-tests--in 100000
       (jit-lock-catch-up-tests--jump 90001)
       (funcall change)
-      (put-text-property 95000 95010 'fontified 'defer)
+      (put-text-property 90100 90110 'fontified 'defer)
       (should (= (jit-lock-catch-up-tests--round) 0))
       (jit-lock-catch-up-tests--none-left)))
   (jit-lock-catch-up-tests--in 100000

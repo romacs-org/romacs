@@ -13,9 +13,10 @@
 ;; `jit-lock-budget' a round with keys served between.  When the text a window
 ;; shows is reached, redisplay fontifies it.
 ;;
-;; `jit-lock--waiting' is all there is to know of that wait.  A buffer is in it
-;; before any of its text is marked, one timer serves all that are, and each
-;; round takes its buffer out and either puts it back or removes all its marks.
+;; `jit-lock--waiting' is all there is to know of that wait.  A buffer enters it
+;; with the first text marked, not before, along with the range that is.  One
+;; timer serves all that wait, and each round takes its buffer out and either
+;; puts it back or removes the marks of its range.
 
 ;;; Code:
 
@@ -41,22 +42,24 @@ once, not a frame later.  More would hold every jump into cold text a mode
 reads slowly, which shows plain first anyway.")
 
 (defvar jit-lock--waiting nil
-  "The buffers with text marked `defer', the next to be read on first.")
+  "What has text marked `defer', the next to be read on first.
+Each is (BUFFER START . END), markers around all the text marked.")
 
 (defvar jit-lock--catch-up-timer nil
-  "The timer that reads on in the first of `jit-lock--waiting'.")
+  "The timer that reads on in the first of `jit-lock--waiting', if any.")
 
 (defvar jit-lock--frame-deadline nil
   "When redisplay gives up reading in this frame, or nil if it has read none.
 The timer clears it, set along with it.")
 
 (defun jit-lock--waiting-p ()
-  "Whether the timer reads on in this buffer."
-  (memq (current-buffer) jit-lock--waiting))
+  "This buffer's element of `jit-lock--waiting', if the timer reads on here."
+  (assq (current-buffer) jit-lock--waiting))
 
 (defun jit-lock--far-p (end)
   "Whether reading the text before END may take longer than a slice does."
   (and jit-lock-budget (not noninteractive)
+       (not (memq syntax-propertize-function '(nil ignore)))
        (> (- end syntax-propertize--done) syntax-propertize-slice-size)))
 
 (defun jit-lock--deadline (end)
@@ -70,7 +73,7 @@ While the timer reads on, that is at once."
   (and (jit-lock--far-p end)
        (cond (jit-lock--frame-deadline)
              ((jit-lock--waiting-p) 0)
-             (t (jit-lock--catch-up-later)
+             (t (jit-lock--catch-up-arm)
                 (setq jit-lock--frame-deadline (+ (float-time) jit-lock-jump-budget))))))
 
 (defmacro jit-lock--in-time (deadline late &rest body)
@@ -90,14 +93,17 @@ Org does for source blocks, starts anew each time: cut short, it never ends."
 
 (defun jit-lock--defer (start end)
   "Leave START to END as it is until the text before it is read."
-  (jit-lock--catch-up-later)
+  (pcase (jit-lock--waiting-p)
+    (`(,_ ,from . ,to)
+     (when (< start from) (set-marker from start))
+     (when (> end to) (set-marker to end)))
+    (_ (jit-lock--wait `(,(current-buffer) ,(copy-marker start) . ,(copy-marker end)))))
   (with-silent-modifications
     (put-text-property start end 'fontified 'defer)))
 
-(defun jit-lock--catch-up-later ()
-  "Read on in this buffer once keys, and other buffers waiting, had their turn."
-  (unless (jit-lock--waiting-p)
-    (setq jit-lock--waiting (append jit-lock--waiting (list (current-buffer)))))
+(defun jit-lock--wait (wait)
+  "Have the timer read on for WAIT, behind the others in `jit-lock--waiting'."
+  (setq jit-lock--waiting (append jit-lock--waiting (list wait)))
   (jit-lock--catch-up-arm))
 
 (defun jit-lock--catch-up-arm ()
@@ -108,22 +114,22 @@ Org does for source blocks, starts anew each time: cut short, it never ends."
 (defun jit-lock--catch-up ()
   "Do one round in the first of the buffers waiting, and see to the next."
   (setq jit-lock--catch-up-timer nil jit-lock--frame-deadline nil)
-  (let ((buffer (pop jit-lock--waiting)))
+  (let ((wait (pop jit-lock--waiting)))
     (unwind-protect
-        (when (buffer-live-p buffer)
-          (with-current-buffer buffer (jit-lock--catch-up-round)))
+        (when (buffer-live-p (car wait))
+          (with-current-buffer (car wait) (jit-lock--catch-up-round wait)))
       (when jit-lock--waiting (jit-lock--catch-up-arm)))))
 
-(defun jit-lock--catch-up-round ()
+(defun jit-lock--catch-up-round (wait)
   "Read this buffer for one budget, up to what windows show of it `defer'.
-Then wait for the next round, or else let redisplay fontify that: when it is
-read, when nobody shows it or Jit Lock is off, and when reading fails."
+Then put WAIT back for the next round, or else let redisplay fontify its text:
+when it is read, when nobody shows it or Jit Lock is off, and when reading fails."
   (let ((left nil))
     (unwind-protect
         (condition-case quit
             (setq left (jit-lock--read-on))
           (quit (setq left t) (signal (car quit) (cdr quit))))
-      (if left (jit-lock--catch-up-later) (jit-lock--undefer)))))
+      (if left (jit-lock--wait wait) (jit-lock--undefer (cdr wait))))))
 
 (defun jit-lock--read-on ()
   "Read for one budget; return non-nil if text marked `defer' is still ahead.
@@ -154,16 +160,19 @@ Otherwise the last round would parse it all."
         (when (text-property-any (min (window-start window) end) end 'fontified 'defer)
           (setq last (max end (or last 0))))))))
 
-(defun jit-lock--undefer ()
-  "Let redisplay fontify the text marked `defer', outside a narrowing too."
+(defun jit-lock--undefer (range)
+  "Let redisplay fontify the text marked `defer' in RANGE, a pair of markers.
+That may be outside a narrowing."
   (save-restriction
     (widen)
     (with-silent-modifications
-      (let ((pos (point-min)) end)
-        (while (setq pos (text-property-any pos (point-max) 'fontified 'defer))
-          (setq end (next-single-property-change pos 'fontified nil (point-max)))
+      (let ((pos (car range)) (last (cdr range)) end)
+        (while (setq pos (text-property-any pos last 'fontified 'defer))
+          (setq end (next-single-property-change pos 'fontified nil last))
           (put-text-property pos end 'fontified nil)
-          (setq pos end))))))
+          (setq pos end)))
+      (set-marker (car range) nil)
+      (set-marker (cdr range) nil))))
 
 (provide 'jit-lock-catch-up)
 
