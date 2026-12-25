@@ -179,6 +179,8 @@
                   (maphash #'(lambda (k _) (unless (member k seen) (push k seen))) table)
                   (seq-do (lambda (x) (setq text (concat text x))) xs)
                   (sort xs :key (lambda (x) (setq text (concat text x))))
+                  ;; The name of a function is no list of a known length.
+                  (seq-sort-by 'car (lambda (a _) (setq text (concat text a))) xs)
                   (seq-reduce (lambda (text x) (concat text x)) xs "")
                   (pcase-dolist (`(,x . ,_) xs) (unless (member x seen) (push x seen)))
                   (seq-doseq (x xs) (unless (member x seen) (push x seen)))

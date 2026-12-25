@@ -52,7 +52,9 @@ is (NAME . HELD) when calling NAME starts the next turn with new values."
 SCOPE is a table of the local names, each with a list of what is known of
 it, first `few' for such a list."
   (pcase source
-    ((or (pred stringp) (pred vectorp) `(,(or 'quote 'list 'vector 'window-list 'window-list-1 'frame-list) . ,_)) t)
+    ((or (pred stringp) (pred vectorp) `(quote ,(pred listp))
+         `(,(or 'list 'vector 'window-list 'window-list-1 'frame-list) . ,_))
+     t)
     ((and (pred symbolp) (pred identity)) (eq (car (gethash source scope)) 'few))
     (`(,'\` ,(and items (pred proper-list-p)))
      (not (cl-some (lambda (item) (eq (car-safe item) '\,@)) items)))
@@ -187,6 +189,10 @@ HELD marks a `with' clause, which runs once."
   (let ((code (pcase form (`(function ,code) code) (_ form))))
     (and (eq (car-safe code) 'lambda) (proper-list-p code) code)))
 
+(defun romacs-lint-loops--function-p (form)
+  "Is FORM a quoted function or the quoted name of one?"
+  (pcase form (`(function ,_) t) (`(quote ,name) (and name (symbolp name)))))
+
 (defun romacs-lint-loops--mapped (form scope)
   "Take apart mapping call FORM in SCOPE, or return nil without a literal lambda."
   (let (loop source bodies)
@@ -203,7 +209,7 @@ HELD marks a `with' clause, which runs once."
               (setq args (list (car args))))
             (cl-callf2 append args (romacs-lint-loop-items loop))
             (push body bodies))
-        (unless (or source (eq (car-safe arg) 'function)) (setq source (list arg)))))
+        (unless (or source (romacs-lint-loops--function-p arg)) (setq source (list arg)))))
     (when loop
       (setf (romacs-lint-loop-turns loop) (apply #'append (nreverse bodies))
             (romacs-lint-loop-once loop) (cl-remove-if #'romacs-lint-loops--lambda (cdr form))
