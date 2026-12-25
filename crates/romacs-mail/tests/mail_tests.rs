@@ -1308,6 +1308,17 @@ fn a_folder_is_told_by_its_whole_name() {
         ("Acct/Spam/2024", "spam"),
         ("Acct/Drafts", "draft"),
         ("Acct/Sent Mail", "sent"),
+        // A dot parts names only after `INBOX' or a dot of Maildir++.
+        ("alice.junk/Work", ""),
+        ("Lists/linux.spam", ""),
+        ("Work/old.inbox", ""),
+        ("me@junk.example/INBOX", "inbox"),
+        ("INBOX", "inbox"),
+        ("INBOX.", "inbox"),
+        ("INBOX.Sent", "sent"),
+        ("INBOX.Spam.2024", "spam"),
+        (".Spam.2024", "spam"),
+        (".Trash.Old", ""),
     ];
     for (i, (folder, _)) in folders.iter().enumerate() {
         let text = format!("Message-ID: <{i}@example.org>\r\nFrom: a@example.org\r\nSubject: n{i}\r\n\r\nText.\r\n");
@@ -1325,6 +1336,11 @@ fn a_folder_is_told_by_its_whole_name() {
 
     let got: Vec<_> = (0..folders.len()).map(|i| message_tags(&conn, &format!("{i}@example.org")).join(" ")).collect();
     assert_eq!(got, folders.map(|(_, tag)| tag));
+    // Neither the draft nor what is in the trash is an example of wanted mail.
+    let spam = folders.iter().filter(|(_, tag)| *tag == "spam").count();
+    let learnt = romacs_mail::spam::train_initial(&mut conn).expect("train");
+    let learnt = [learnt.spam, learnt.ham].map(|n| usize::try_from(n).unwrap());
+    assert_eq!(learnt, [spam, folders.len() - spam - 2]);
 }
 
 #[test]
