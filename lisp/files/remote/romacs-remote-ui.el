@@ -18,6 +18,7 @@
 (require 'romacs-list-whole)
 (require 'romacs-truncate)
 (require 'romacs-ui)
+(require 'romacs-icons-roles)
 (require 'romacs-remote)
 
 (declare-function romacs--remote-connections "remote.rs" ())
@@ -146,19 +147,27 @@ may share a name."
   "The row of HOST, an alias in `~/.ssh/config'."
   (romacs-remote--host (list 'ssh (concat "ssh:" host)) (format "/ssh:%s:~/" host) host ""))
 
+;; No `romacs-icon' role has a shape for these that is no disc, which
+;; beside the marks would read as one more of them.
+(defun romacs-remote--glyph (name)
+  "The glyph Nerd Fonts names NAME as a heading's icon, or nil without icons."
+  (when (romacs-icons-p)
+    (propertize (string (romacs-icons-glyph name)) 'face '(romacs-ui-section-heading romacs-icon))))
+
 (defun romacs-remote--section (section title icon hosts note)
   "SECTION's rows: its heading, and HOSTS or without any NOTE.
-The heading is TITLE with ICON, a `romacs-icon' role."
+The heading is TITLE with ICON, a `romacs-icon' role or a string."
   (cons (list :id (list section) :kind 'section :name title :icon icon :count (length hosts))
         (or hosts (list (list :id (list section 'note) :kind 'note :name note)))))
 
 (defun romacs-remote--rows (connections peers hosts note)
   "The dashboard's rows of CONNECTIONS, Tailscale PEERS and ssh HOSTS.
 NOTE says why there is no peer."
-  (append (romacs-remote--section 'connections "Active connections" 'remote
+  (append (romacs-remote--section 'connections "Active connections" (romacs-remote--glyph "nf-md-power_plug_outline")
                                   (mapcar #'romacs-remote--connection-row connections) "None")
           '((:id (tailscale gap) :kind gap))
-          (romacs-remote--section 'tailscale "Tailscale peers" 'web (mapcar #'romacs-remote--peer-row peers) note)
+          (romacs-remote--section 'tailscale "Tailscale peers" (romacs-remote--glyph "nf-md-share_variant_outline")
+                                  (mapcar #'romacs-remote--peer-row peers) note)
           '((:id (ssh gap) :kind gap))
           (romacs-remote--section 'ssh "SSH config hosts" 'term (mapcar #'romacs-remote--ssh-row hosts) "None")))
 
