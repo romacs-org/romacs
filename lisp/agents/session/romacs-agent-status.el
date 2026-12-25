@@ -3,7 +3,7 @@
 
 ;;; Commentary:
 ;; The board, chat header and task summaries all classify sessions here.
-;; Read worker rows as the last event batch left them.
+;; Read worker rows as the last event batch left them: a session's crew.
 
 ;;; Code:
 
@@ -62,16 +62,110 @@ place here.")
   (and (not (memq key '(queued watching)))
        (< (romacs-agent-ui--rank key) (romacs-agent-ui--rank 'idle))))
 
-(defun romacs-agent-ui--live-rows-p (rows)
-  "Whether a ranked worker row in ROWS is live."
-  (let ((last (romacs-agent-ui--rank 'watching)))
-    (cl-loop for row in rows
-             while (<= (romacs-agent-ui--row-rank row) last)
-             thereis (memq (plist-get row :key) romacs-agent-ui--live-keys))))
+;;; A session's workers
+;;
+;; What a worker does is one new row and a new count, however many others
+;; there are.  A list of them all, by rank, is made for who asks.
+
+(cl-defstruct (romacs-agent-crew (:constructor romacs-agent-crew--make) (:copier nil))
+  "The workers under a session: their ROWS (`romacs-agent-ui--child-row',
+or a harness's task's) by key (`romacs-agent-crew-key'), never changed once
+here, and how many there are of each kind (COUNTS,
+`romacs-agent-crew--kinds').  VERSION is another number each time they
+change, and no other crew's.  CHANGES is (VERSION . ((OLD . NEW) ...)),
+what changed since that version, or nil when all were read anew.  RANKED
+is (VERSION . ROWS), the list last made.  PENDING are the delegated
+sessions heard of since their rows were made."
+  (rows (make-hash-table :test #'equal)) (counts (make-hash-table :test #'eq))
+  (version 0) changes ranked (pending (make-hash-table :test #'eq)))
+
+(defvar romacs-agent-crew--versions 0
+  "How many versions of crews there were.")
+
+(defun romacs-agent-crew-key (row)
+  "The key of worker ROW: a delegated session's, or its tool's id."
+  (if-let* ((id (plist-get row :id))) (cons 'session id) (plist-get row :tool)))
+
+(defun romacs-agent-crew--kinds (row)
+  "The kinds worker ROW, or nil, counts as: what it wants of the user or
+that it `failed', whether it is one of the `threads' or `subagents' at
+work, and whether it is `live'."
+  (let* ((key (plist-get row :key)) (live (memq key romacs-agent-ui--live-keys)))
+    (delq nil (list (and (memq key '(approval question failed)) key)
+                    (cond ((plist-get row :id) (and live 'threads))
+                          ;; A command the harness runs is no subagent.
+                          ((and (eq key 'working) (plist-get row :subagent)) 'subagents))
+                    (and live 'live)))))
+
+(defun romacs-agent-crew--tally (counts old row)
+  "Count ROW in COUNTS where OLD was, or nil for none.
+Whether that changed any."
+  (let ((was (romacs-agent-crew--kinds old)) (is (romacs-agent-crew--kinds row)))
+    (unless (equal was is)
+      (dolist (kind was) (cl-decf (gethash kind counts)))
+      (dolist (kind is) (cl-incf (gethash kind counts 0)))
+      t)))
+
+(defun romacs-agent-crew-count (crew kind)
+  "How many of CREW, or nil, are of KIND."
+  (if crew (gethash kind (romacs-agent-crew-counts crew) 0) 0))
+
+(defun romacs-agent-crew--now (crew changes)
+  "Give CREW its next version, which has CHANGES, or nil for all."
+  (setf (romacs-agent-crew-version crew) (cl-incf romacs-agent-crew--versions)
+        (romacs-agent-crew-changes crew) changes
+        (romacs-agent-crew-ranked crew) nil)
+  (clrhash (romacs-agent-crew-pending crew))
+  crew)
+
+(defun romacs-agent-crew-fill (crew rows)
+  "Have CREW be ROWS alone, and return it."
+  (let ((table (romacs-agent-crew-rows crew)) (counts (romacs-agent-crew-counts crew)))
+    (clrhash table)
+    (clrhash counts)
+    (dolist (row rows)
+      (puthash (romacs-agent-crew-key row) row table)
+      (romacs-agent-crew--tally counts nil row))
+    (romacs-agent-crew--now crew nil)))
+
+(defun romacs-agent-crew-change (crew news)
+  "Say NEWS in CREW, each (KEY . ROW), ROW nil for one not shown yet.
+Whether that changed any count.  Only a full read finds a worker gone."
+  (let ((table (romacs-agent-crew-rows crew)) (changes nil) (counted nil))
+    (pcase-dolist (`(,key . ,row) news)
+      (when row
+        (let ((old (gethash key table)))
+          (when (romacs-agent-crew--tally (romacs-agent-crew-counts crew) old row) (setq counted t))
+          (puthash key row table)
+          (push (cons old row) changes))))
+    (when changes (romacs-agent-crew--now crew (cons (romacs-agent-crew-version crew) changes)))
+    counted))
+
+(defun romacs-agent-crew-all (crew)
+  "The rows of CREW, or nil, in no order."
+  (and crew (hash-table-values (romacs-agent-crew-rows crew))))
+
+(defun romacs-agent-crew--place (row)
+  "What ROW is ranked by: its state, the last heard of first, then a
+delegated session before a harness's task, and their ids."
+  (let ((id (plist-get row :id)))
+    (list (romacs-agent-ui--row-rank row) (- (or (plist-get row :time) 0)) (if id 0 1) (or id (plist-get row :tool)))))
+
+(defun romacs-agent-crew-list (crew)
+  "The rows of CREW as the header and menu rank them, not to be changed.
+Sorted when asked, once for each version of them."
+  (let ((version (romacs-agent-crew-version crew)))
+    (cdr (if (eql version (car (romacs-agent-crew-ranked crew))) (romacs-agent-crew-ranked crew)
+           (setf (romacs-agent-crew-ranked crew)
+                 (cons version (sort (romacs-agent-crew-all crew) :key #'romacs-agent-crew--place :lessp #'value<)))))))
+
+(defun romacs-agent-children-rows (session)
+  "The ranked rows of SESSION's workers (`romacs-agent-crew-list')."
+  (when-let* ((crew (romacs-agent-crew session))) (romacs-agent-crew-list crew)))
 
 (defun romacs-agent-ui--workers-live-p (session)
   "Whether one of SESSION's workers still goes on."
-  (or (romacs-agent-ui--live-rows-p (romacs-agent-children-rows session))
+  (or (> (romacs-agent-crew-count (romacs-agent-crew session) 'live) 0)
       (and (not (gethash (romacs-agent-id session) romacs-agent--sessions))
            (gethash (romacs-agent-id session) romacs-agent-ui--unloaded-waiting))))
 
@@ -148,7 +242,7 @@ task's row says it, as a state key."
 ;; the rows: drawing, ranking and its parent's state only read it.
 
 (defun romacs-agent-ui--child-row (child)
-  "Delegated session CHILD as a row: its state's :key, and the one it
+  "Delegated session CHILD as a row: its :id, its state's :key, and the one it
 shows once nothing goes on in it, :inactive.  Its :harness and :model
 are those it runs on now.  Settled while something goes on in it, :going is
 that state.  :started, :ended and :resets are times, if known."
@@ -156,7 +250,7 @@ that state.  :started, :ended and :resets are times, if known."
          (settled (romacs-agent-settled-p child))
          (key (if settled 'settled state))
          (unit (and (eq key 'watching) (romacs-agent-watch-unit child))))
-    (list :session child :key key :inactive (romacs-agent-ui--inactive-key child key)
+    (list :session child :id (romacs-agent-id child) :key key :inactive (romacs-agent-ui--inactive-key child key)
           :going (and settled (memq state romacs-agent-ui--live-keys) state)
           :started (romacs-agent-created child) :ended (romacs-agent-ended-at child)
           :resets (and (eq key 'limited) (plist-get (romacs-agent-limited child) :resets))

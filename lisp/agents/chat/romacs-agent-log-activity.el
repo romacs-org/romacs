@@ -53,8 +53,8 @@ Its colour is derived from the theme (`romacs-working-colour').")
   "Heading, `more', `gap', tool id or (session . ID) to EWOC node.
 Node data holds (KEY TEXT ORDER-ROW ROW).  ROW is what TEXT says.
 ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
-(defvar-local romacs-agent-log-activity--rows nil
-  "The ranked worker snapshot last drawn here.")
+(defvar-local romacs-agent-log-activity--version nil
+  "The version of the workers last drawn here (`romacs-agent-crew-version').")
 (defvar-local romacs-agent-log-activity--threads nil
   "The round's threads, a `romacs-agent-log-threads'.")
 (defvar-local romacs-agent-log-activity--groups nil
@@ -88,6 +88,19 @@ background: no subagent, no thread, shown (not :hidden), running."
   (let ((x (or (plist-get a :started) 0))
         (y (or (plist-get b :started) 0)))
     (if (= x y) (string< (plist-get a :tool) (plist-get b :tool)) (< x y))))
+
+(defun romacs-agent-log-activity--position (rows row)
+  "Where harness worker ROW goes among ROWS, in their order, nil for a tie."
+  (if (or (null rows) (romacs-agent-log-activity--before-p row (car rows))) 0
+    ;; Repeated nth on the list would walk a long prefix at every comparison.
+    (let ((lo 0) (hi (length rows)) (items (vconcat rows)))
+      (catch 'tie
+        (while (< lo hi)
+          (let* ((mid (/ (+ lo hi) 2)) (other (aref items mid)))
+            (cond ((romacs-agent-log-activity--before-p row other) (setq hi mid))
+                  ((romacs-agent-log-activity--before-p other row) (setq lo (1+ mid)))
+                  (t (throw 'tie nil)))))
+        lo))))
 
 (defun romacs-agent-log-activity--silent-p (row)
   "Whether nothing was heard lately of what worker ROW does."
@@ -237,7 +250,7 @@ MODEL comes last, and only where all of it fits in what these leave."
 
 (defun romacs-agent-log-activity--teardown ()
   "Release the live activity view and forget what it showed."
-  (setq romacs-agent-log-activity--rows nil romacs-agent-log-activity--format nil
+  (setq romacs-agent-log-activity--version nil romacs-agent-log-activity--format nil
         romacs-agent-log-activity--threads nil romacs-agent-log-activity--groups nil)
   (romacs-agent-log-activity--release))
 
@@ -445,7 +458,7 @@ It is the ATth of group TO, before what is there among REST, the others."
   (let* ((next (nth at rest)) (title (car to))
          (before (if next (gethash (romacs-agent-log-activity--id next) romacs-agent-log-activity--nodes)
                    (romacs-agent-log-activity--after title))))
-    (setcdr to (romacs-agent-summary--insert-worker rest at row))
+    (setcdr to (append (take at rest) (list row) (nthcdr at rest)))
     (unless (eq from to) (romacs-agent-log-activity--count ewoc to width))
     (pcase-let ((`(,key ,text ,row) (romacs-agent-log-activity--row-entry row width)))
       (romacs-agent-log-activity--put
@@ -458,7 +471,7 @@ The view opens at AT.  Nil when only a full read tells its place."
          (from (assq (romacs-agent-log-activity--group old) romacs-agent-log-activity--groups))
          (to (assq (romacs-agent-log-activity--group row) romacs-agent-log-activity--groups))
          (rest (if (eq from to) (remq old (cdr to)) (cdr to)))
-         (place (if to (romacs-agent-ui-worker-position rest row #'romacs-agent-log-activity--before-p) 0)))
+         (place (if to (romacs-agent-log-activity--position rest row) 0)))
     (when place
       (when (and to (not romacs-agent-log-activity--view)) (romacs-agent-log-activity--open at))
       (when-let* ((ewoc (car romacs-agent-log-activity--view)))
@@ -578,20 +591,21 @@ buffer, or WIDTH while none does."
 
 (defun romacs-agent-log-activity-set (session width at)
   "Show SESSION's active workers at AT within WIDTH, inside a chat write."
-  (let* ((rows (romacs-agent-children-rows session)) (since (romacs-agent-round-at session))
+  (let* ((crew (romacs-agent-crew session)) (version (if crew (romacs-agent-crew-version crew) 0))
+         (since (romacs-agent-round-at session))
          (card (romacs-agent-log-activity--card-width width))
          (style (list width card truncate-string-ellipsis (romacs--keymap-generation) since))
          (same (equal style romacs-agent-log-activity--format))
-         (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--rows))))
-    (unless (and same (eq rows romacs-agent-log-activity--rows))
+         (changes (and same (romacs-agent-ui-worker-change session romacs-agent-log-activity--version))))
+    (unless (and same (eql version romacs-agent-log-activity--version))
       (let ((saved (romacs-agent-log-activity--anchors)))
         (setq romacs-agent-log-activity--card card)
         (save-excursion
           (unless (and changes (romacs-agent-log-activity--update changes width at))
-            (romacs-agent-log-activity--sync rows since width at))
+            (romacs-agent-log-activity--sync (romacs-agent-crew-all crew) since width at))
           (romacs-agent-log-activity--part))
         (when saved (romacs-agent-log-activity--restore saved)))
-      (setq romacs-agent-log-activity--rows rows romacs-agent-log-activity--format style))))
+      (setq romacs-agent-log-activity--version version romacs-agent-log-activity--format style))))
 
 (defun romacs-agent-log-activity--stale-p (data)
   "Whether the mark in node DATA moves while its worker is silent, or stands."

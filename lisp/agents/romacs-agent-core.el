@@ -344,8 +344,8 @@ kept, not as the line is written.")
   ;; Whether the last line was a compaction's boundary: its summary is next.
   compacting
   ;; What runs under it, for its views: its harness's own subagents by tool
-  ;; id, then those and its delegated tasks as rows and as a line.
-  subagents children-rows children-summary
+  ;; id, then those and its delegated tasks (`romacs-agent-crew-rows') and as a line.
+  subagents crew children-summary
   ;; When its last turn ended at its instance's usage limit: the report,
   ;; a plist of :provider :text :window :resets.
   limited
