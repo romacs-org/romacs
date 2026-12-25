@@ -107,6 +107,22 @@ pub(crate) struct Element {
     pub(crate) contents_end: Option<usize>,
     pub(crate) post_blank: usize,
     pub(crate) affiliated: Vec<AffiliatedKeyword>,
+    pub(crate) mode: Mode,
+}
+
+/// What GNU expects of the next element (`org-element--next-mode`), which says
+/// whether a planning line or a `:PROPERTIES:` drawer may stand there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Body,
+    Planning,
+    /// Still `planning`, but below a blank line, where it admits neither.
+    PlanningApart,
+    PropertyDrawer,
+    TopComment,
+    FirstSection,
+    Section,
 }
 
 /// All 23 Org 9.x element kinds.
@@ -477,6 +493,15 @@ pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
         return None;
     }
     Some((name, name.eq_ignore_ascii_case(b"properties")))
+}
+
+/// Match `[ \t]*:\S-+:\([ \t].*\)?`, a line of `org-property-drawer-re`, and
+/// return where its key and its untrimmed value start and the key's length.
+pub(crate) fn parse_property_line(line: &[u8]) -> Option<(usize, usize, usize)> {
+    let indent = skip_indent(line);
+    let rest = &line[indent..];
+    let word = rest.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(rest.len());
+    (word >= 3 && rest[0] == b':' && rest[word - 1] == b':').then_some((indent + 1, word - 2, indent + word))
 }
 
 /// True when `line` is `^[ \t]*:END:[ \t]*$` (case-insensitive).

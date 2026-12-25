@@ -33,7 +33,7 @@ impl Leaf<'_> {
         let buffer = self.org_multibyte_buffer()?;
         let byte_pos = self.org_pos_to_byte(buffer, pos)?;
         let cfg = self.org_decode_config(config, false)?;
-        let syms = OrgSyms::resolve(self);
+        let syms = OrgSyms::resolve(self, buffer, Value::NIL);
         let elem = if element == Value::NIL {
             let e = self.org_element_at(pos, config)?;
             if e == Value::NIL || e == syms.fallback {

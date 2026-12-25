@@ -71,6 +71,22 @@
     (should (equal (car native)
                    (car (perf-org-native--parse "* A x\\\\\nb\n" 'object nil))))))
 
+(ert-deftest perf-org-native-entry-put-in-the-nodes-buffer ()
+  "A property set through a node goes to the entry it was read from."
+  (dolist (read (list #'org-element-at-point #'org-element-context
+                      (lambda () (org-element-map (org-element-parse-buffer) 'bold #'identity nil t))))
+    (with-temp-buffer
+      (insert "* Source\nsome *bold* text\n")
+      (org-mode)
+      (search-backward "bold")
+      (let ((node (let ((org-romacs-native-engine t)) (funcall read))))
+        (with-temp-buffer
+          (insert "* Other\ntext\n")
+          (org-mode)
+          (org-entry-put node "KEY" "value")
+          (should (equal (buffer-string) "* Other\ntext\n")))
+        (should (equal (org-entry-get (point-min) "KEY") "value"))))))
+
 (ert-deftest perf-org-native-refuses-other-syntax ()
   "The native engine leaves a buffer alone whose syntax settings are not the default."
   (with-temp-buffer

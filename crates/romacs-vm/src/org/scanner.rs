@@ -8,12 +8,12 @@
 use std::ops::Range;
 
 use super::elements::{
-    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, IndexedBlockKind, PlanningData,
+    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, IndexedBlockKind, Mode, PlanningData,
     SrcHeader, find_subslice, headline_level, is_blank_line, is_clock_line, is_comment_line,
     is_diary_sexp_line, is_drawer_end, is_fixed_width_line, is_horizontal_rule, is_latex_env_close,
     is_planning_line, is_table_line, line_bounds, parse_affiliated_keyword, parse_block_open,
     parse_drawer_open, parse_footnote_def_start, parse_headline, parse_keyword_line,
-    parse_latex_env_open, parse_list_item_start, parse_src_header, skip_indent, split_first_word,
+    parse_latex_env_open, parse_list_item_start, parse_property_line, parse_src_header, skip_indent, split_first_word,
     trim_end_ws, trimmed_range,
 };
 use super::handoff::needs_lisp;
@@ -47,16 +47,6 @@ pub(crate) enum RangeStart {
     Document,
 }
 
-/// GNU's parse mode for the next element: `planning`, `property-drawer`,
-/// `top-comment`, or none.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
-    Body,
-    Planning,
-    PropertyDrawer,
-    TopComment,
-}
-
 impl Mode {
     fn at(start: RangeStart) -> Self {
         match start {
@@ -68,7 +58,7 @@ impl Mode {
 
     /// GNU checks the line above for a headline, so a blank line ends `planning`.
     fn after_blank(self) -> Self {
-        if self == Mode::Planning { Mode::Body } else { self }
+        if self == Mode::Planning { Mode::PlanningApart } else { self }
     }
 
     fn after(self, elem: &Element) -> Self {
@@ -98,6 +88,7 @@ impl LineCtx<'_> {
             contents_end: contents.map(|(_, e)| self.base + e),
             post_blank,
             affiliated: self.affiliated.to_vec(),
+            mode: Mode::Body,
         }
     }
 }
@@ -133,12 +124,14 @@ pub(crate) fn parse_elements_in_range(
             mode = mode.after_blank();
             continue;
         }
+        let known = out.len();
         let next = parse_step(root_bytes, bytes, pos, root_base, mode, cfg, cache, poll, &mut out)?;
-        if let Some(last) = out.last() {
-            mode = mode.after(last);
-            if matches!(last.kind, ElementKind::Headline(_)) {
-                cache.reset_section();
-            }
+        for elem in &mut out[known..] {
+            elem.mode = mode;
+            mode = mode.after(elem);
+        }
+        if out.last().is_some_and(|last| matches!(last.kind, ElementKind::Headline(_))) {
+            cache.reset_section();
         }
         pos = next.max(next_pos);
     }
@@ -153,6 +146,7 @@ pub(crate) fn parse_section(bytes: &[u8], base: usize, cfg: &Config) -> (Option<
     let section = Element {
         kind: ElementKind::Section, begin: first.begin, end: last.end, post_affiliated: first.begin,
         contents_begin: Some(first.begin), contents_end: Some(last.end), post_blank: 0, affiliated: Vec::new(),
+        mode: Mode::FirstSection,
     };
     (Some(section), elements)
 }
@@ -314,7 +308,7 @@ fn parse_step(
     let ctx = LineCtx {
         root_bytes, bytes, base, aff_start, pos: post_aff,
         line_end: eff_end, next_pos: eff_next, line: eff_line, affiliated: &affiliated,
-        property_drawer_ok: mode != Mode::Body && post_aff == pos,
+        property_drawer_ok: !matches!(mode, Mode::Body | Mode::PlanningApart) && post_aff == pos,
     };
     let elem = match try_parse_structured(&ctx, cache, poll)? {
         Some(e) => e,
@@ -607,19 +601,12 @@ fn parse_drawer(
 /// Parse a property drawer line as `org-property-drawer-re` admits it,
 /// `[ \t]*:\S-+:\([ \t].*\)?`: the key runs to the colon ending the first word.
 fn parse_node_property(line: &[u8], line_start: usize, line_next: usize) -> Option<Element> {
-    let indent = skip_indent(line);
-    let rest = &line[indent..];
-    let word = rest.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(rest.len());
-    if word < 3 || rest[0] != b':' || rest[word - 1] != b':' {
-        return None;
-    }
-    let key_start = line_start + indent + 1;
-    let after = &rest[word..];
-    let val_lead = skip_indent(after);
-    let val_trim = trim_end_ws(&after[val_lead..]);
-    let val_start = line_start + indent + word + val_lead;
+    let (key, key_len, after) = parse_property_line(line)?;
+    let key_start = line_start + key;
+    let val = after + skip_indent(&line[after..]);
+    let val_start = line_start + val;
     Some(plain_elem(
-        ElementKind::NodeProperty { key: key_start..(key_start + word - 2), value: val_start..(val_start + val_trim.len()) },
+        ElementKind::NodeProperty { key: key_start..(key_start + key_len), value: val_start..(val_start + trim_end_ws(&line[val..]).len()) },
         line_start,
         line_next,
         0,
@@ -747,5 +734,5 @@ pub(super) fn consume_blank_lines(bytes: &[u8], mut pos: usize, poll: &mut OrgPo
 }
 
 pub(super) fn plain_elem(kind: ElementKind, begin: usize, end: usize, post_blank: usize) -> Element {
-    Element { kind, begin, end, post_affiliated: begin, contents_begin: None, contents_end: None, post_blank, affiliated: Vec::new() }
+    Element { kind, begin, end, post_affiliated: begin, contents_begin: None, contents_end: None, post_blank, affiliated: Vec::new(), mode: Mode::Body }
 }
