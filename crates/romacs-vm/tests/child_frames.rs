@@ -244,6 +244,11 @@ fn a_hosted_minibuffer_takes_no_line_of_the_frame() {
     vm.frame_snapshot(800, 600).unwrap();
     vm.eval_source("(set-frame-position c 100 50)").unwrap();
     assert_eq!(edges(&mut vm, "(minibuffer-window)"), "(101 51 798 20)");
+    // A pixel of the box is the minibuffer's or the root window's.
+    let mut at = |y: i64| vm.eval_source(&format!(
+        "(let ((p (posn-at-x-y 35 {y} c))) (list (eq (car p) (minibuffer-window)) (eq (car p) (frame-root-window c)) (nth 2 p)))"))
+        .unwrap().display().unwrap();
+    assert_eq!([at(5), at(30)], ["(t nil (34 . 4))", "(nil t (34 . 9))"]);
     assert_eq!(edges(&mut vm, "(frame-root-window c)"), "(1 21 798 80)");
     // Only the minibuffer: the root window keeps no line and is not drawn.
     vm.eval_source("(set-frame-size c 798 20 t)").unwrap();

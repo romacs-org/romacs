@@ -502,6 +502,12 @@ impl Vm {
     pub(crate) fn minibuffer_host(&self, root: Value) -> Option<Value> {
         self.frame_list().find(|&f| self.frame(f).is_ok_and(|x| x.live && x.hosts_minibuffer) && self.top_frame(f) == root)
     }
+    /// The minibuffer window FRAME shows for its top-level frame, with
+    /// FRAME's origin there.
+    pub(crate) fn minibuffer_hosted_by(&self, frame: Value) -> Result<Option<(Value, (i32, i32))>> {
+        if !self.frame(frame)?.hosts_minibuffer { return Ok(None); }
+        Ok(Some((self.frame(self.top_frame(frame))?.minibuffer, self.frame_origin(frame)?)))
+    }
     /// Let child frame HOST of top-level frame ROOT show ROOT's minibuffer
     /// window on its top edge, or with None give the window back its line
     /// at ROOT's bottom. Either way ROOT's windows are laid out again: a
