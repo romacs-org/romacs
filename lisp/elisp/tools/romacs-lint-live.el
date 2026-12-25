@@ -34,8 +34,9 @@
 
 (cl-defstruct romacs-lint-live--check
   "A check of BUFFER: where to REPORT, the TEXT a worker has, or nil when
-none does, whether to check AGAIN after it, and why the last one FAILED."
-  buffer report text again failed)
+none does, the buffer's TICK then, whether to check AGAIN after it, and
+why the last one FAILED."
+  buffer report text tick again failed)
 
 (defvar-local romacs-lint-live--check nil
   "This buffer's `romacs-lint-live--check', or nil before the first.
@@ -191,9 +192,12 @@ MOVE gives where a range of TEXT is now."
                              (romacs-lint-live--message
                               finding text (or (nth 2 range) (buffer-substring-no-properties (car range) (cadr range)))))))
 
-(defun romacs-lint-live--problems (findings text)
-  "This buffer's Flymake diagnostics for FINDINGS, a worker's on TEXT."
-  (let ((move (romacs-lint-live--mover text (romacs-lint-live--text)))
+(defun romacs-lint-live--problems (findings text tick)
+  "This buffer's Flymake diagnostics for FINDINGS, a worker's on TEXT.
+TICK is the buffer's `buffer-chars-modified-tick' when it held TEXT: an
+unchanged buffer is not read again."
+  (let ((move (if (eql tick (buffer-chars-modified-tick)) #'list
+                (romacs-lint-live--mover text (romacs-lint-live--text))))
         (undefined (romacs-lint-live--undefined text)))
     (cl-loop for finding in findings
              for problem = (and (romacs-lint-live--true-p finding undefined)
@@ -213,7 +217,8 @@ MOVE gives where a range of TEXT is now."
                                         buffer-file-name
                                       (buffer-name))
                                     text :name "lint" :require '(romacs-lint-snippet))))
-        (setf (romacs-lint-live--check-text check) text)
+        (setf (romacs-lint-live--check-text check) text
+              (romacs-lint-live--check-tick check) (buffer-chars-modified-tick))
         (isolate-on-done
          future
          (lambda (future)
@@ -242,7 +247,8 @@ the next request tries again."
       (condition-case err
           (save-restriction
             (widen)
-            (let ((problems (romacs-lint-live--problems (isolate-await future) text)))
+            (let ((problems (romacs-lint-live--problems (isolate-await future) text
+                                                        (romacs-lint-live--check-tick check))))
               ;; One run may report twice: the region has each replace the last.
               (funcall (romacs-lint-live--check-report check) problems
                        :region (cons (point-min) (point-max)))
