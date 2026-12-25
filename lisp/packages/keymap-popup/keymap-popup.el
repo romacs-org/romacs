@@ -2687,7 +2687,7 @@ here at keypress time."
                       keymap descriptions buf)
                      (keymap-popup--core-overrides exit-key))))
     (set-keymap-parent map keymap)
-    (unless (lookup-key keymap [remap self-insert-command])
+    (unless (command-remapping 'self-insert-command nil keymap)
       (define-key map [remap self-insert-command] keymap-popup--letter-binding))
     (pcase-dolist (`(,key . ,cmd) overrides)
       (keymap-set map key cmd))
