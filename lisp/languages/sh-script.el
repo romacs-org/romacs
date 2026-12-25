@@ -1084,17 +1084,31 @@ subshells can nest."
       sh-st-punc
     nil))
 
-(defconst sh--to-subshell-in-string "\\(?:[^\\\"]\\|\\\\\\(?:.\\|\n\\)\\)*?\\(\\$(\\|`\\)"
-  "Regexp matching the text of a \"...\" string up to a subshell in it.")
+(defun sh--to-subshell-in-string (escaped limit)
+  "Move from inside a \"...\" string to after the start of a subshell in it.
+ESCAPED means that point is behind a backslash.  Return nil if there is no
+subshell before LIMIT."
+  (when escaped (forward-char 1))
+  (let (next)
+    (while (progn
+             (skip-chars-forward "^\\\\\"`$" limit)
+             (setq next (and (< (point) limit) (char-after)))
+             (or (eq next ?\\)
+                 (and (eq next ?$) (not (eq (char-after (1+ (point))) ?\()))))
+      (goto-char (min limit (+ (point) (if (eq next ?$) 1 2)))))
+    (pcase next
+      (?` (forward-char 1) t)
+      (?$ (when (< (1+ (point)) limit) (forward-char 2) t)))))
 
 (defun sh-syntax-propertize-function (start end)
   (goto-char start)
   (sh-syntax-propertize-here-doc end)
   (save-excursion
     ;; A string open here had its opening quote read, but no subshell yet.
-    (when (and (eq ?\" (nth 3 (syntax-ppss)))
-               (re-search-forward (concat "\\=" sh--to-subshell-in-string) end t))
-      (sh-font-lock-quoted-subshell end)))
+    (let ((state (syntax-ppss)))
+      (when (and (eq ?\" (nth 3 state))
+                 (sh--to-subshell-in-string (nth 5 state) end))
+        (sh-font-lock-quoted-subshell end))))
   (funcall
    (syntax-propertize-rules
     (sh-here-doc-open-re
@@ -1123,7 +1137,7 @@ subshells can nest."
     (")" (0 (sh-font-lock-paren (match-beginning 0))))
     ;; Highlight (possibly nested) subshells inside "" quoted
     ;; regions correctly.
-    ((concat "\"" sh--to-subshell-in-string)
+    ("\"\\(?:[^\\\"]\\|\\\\\\(?:.\\|\n\\)\\)*?\\(\\$(\\|`\\)"
      (1 (ignore
          (if (nth 8 (save-excursion (syntax-ppss (match-beginning 0))))
              (goto-char (1+ (match-beginning 0)))
@@ -2130,39 +2144,6 @@ deeper than the initial line."
        `(column . ,(current-column))))
     ;; sh-indent-after-function: we don't handle it differently.
     ))
-
-;; (defconst sh-smie-csh-grammar
-;;   (smie-prec2->grammar
-;;    (smie-bnf->prec2
-;;     '((exp)              ;A constant, or a $var, or a sequence of them...
-;;       (elseifcmd (cmd)
-;;                  (cmd "else" "else-if" exp "then" elseifcmd))
-;;       (cmd ("switch" branches "endsw")
-;;            ("if" exp)
-;;            ("if" exp "then" cmd "endif")
-;;            ("if" exp "then" cmd "else" cmd "endif")
-;;            ("if" exp "then" elseifcmd "endif")
-;;            ;; ("if" exp "then" cmd "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" "if" exp "then" cmd "endif")
-;;            ("while" cmd "end")
-;;            ("foreach" cmd "end")
-;;            (cmd "|" cmd) (cmd "|&" cmd)
-;;            (cmd "&&" cmd) (cmd "||" cmd)
-;;            (cmd ";" cmd) (cmd "&" cmd))
-;;       ;; This is a lie, but (combined with the corresponding disambiguation
-;;       ;; rule) it makes it more clear that `case' and `default' are the key
-;;       ;; separators and the `:' is a secondary tokens.
-;;       (branches (branches "case" branches)
-;;                 (branches "default" branches)
-;;                 (exp ":" branches)))
-;;     '((assoc "else" "then" "endif"))
-;;     '((assoc "case" "default") (nonassoc ":"))
-;;     '((assoc ";;" ";&" ";;&"))
-;;     '((assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&")))))
 
 ;;;; SMIE support for `rc'.
 

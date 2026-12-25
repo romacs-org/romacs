@@ -56,26 +56,8 @@
 ;; Known problems (these are all caused by limitations in the Emacs Lisp
 ;; parsing routine (parse-partial-sexp), which was not designed for such
 ;; a rich language; writing a more suitable parser would be a big job):
-;; 2)  The globbing syntax <pattern> is not recognized, so special
+;; -  The globbing syntax <pattern> is not recognized, so special
 ;;       characters in the pattern string must be backslashed.
-;;
-;; Here are some ugly tricks to bypass some of these problems:  the perl
-;; expression /`/ (that's a back-tick) usually evaluates harmlessly,
-;; but will trick perl-mode into starting a quoted string, which
-;; can be ended with another /`/.  Assuming you have no embedded
-;; back-ticks, this can used to help solve problem 3:
-;;
-;;     /`/; $ugly = q?"'$?; /`/;
-;;
-;; The same trick can be used for problem 6 as in:
-;;     /{/; while (<${glob_me}>)
-;; but a simpler solution is to add a space between the $ and the {:
-;;     while (<$ {glob_me}>)
-;;
-;; Problem 7 is even worse, but this 'fix' does work :-(
-;;     $DB'stop#'
-;;         [$DB'line#'
-;;          ] =~ s/;9$//;
 
 ;;; Code:
 
@@ -219,12 +201,28 @@
             "\\|\\(^\\)\\)[ \t\n]*"))
 
   (defconst perl--format-regexp "^[ \t]*format.*=[ \t]*\\(\n\\)"
-  "Regexp to match the start of a format declaration."))
+  "Regexp to match the start of a format declaration.")
+
+  (defconst perl--quote-operator-regexp
+    "\\(^\\|[?:.,;=|&!~({[ \t]\\|=>\\)\\([msy]\\|q[qxrw]?\\|tr\\)\\>"
+    "Regexp matching what may be a quote-like operator and what it follows."))
+
+(defun perl--goto-operator-before ()
+  "Move back to a quote-like operator with only blanks between it and point.
+Its delimiter follows point, so text propertized to here has yet to read it."
+  (let ((start (point)))
+    (skip-chars-backward " \t\n")
+    (goto-char (if (and (< (point) start)
+                        (looking-back perl--quote-operator-regexp (- (point) 4)))
+                   (match-beginning 0)
+                 start))))
 
 (defun perl-syntax-propertize-function (start end)
   (let ((case-fold-search nil))
     (goto-char start)
     (perl-syntax-propertize-special-constructs end)
+    (when (= (point) start)
+      (perl--goto-operator-before))
     (funcall
      (syntax-propertize-rules
       ;; Turn POD into b-style comments.  Place the cut rule first since it's
@@ -299,7 +297,8 @@
              (put-text-property (match-beginning 2) (match-end 2)
                                 'syntax-table (string-to-syntax "\""))
              (perl-syntax-propertize-special-constructs end)))))
-      ("\\(^\\|[?:.,;=|&!~({[ \t]\\|=>\\)\\([msy]\\|q[qxrw]?\\|tr\\)\\>\\(?:\\s-\\|\n\\)*\\(?:\\([^])}>= \n\t]\\)\\|\\(?3:=\\)[^>]\\)"
+      ((concat perl--quote-operator-regexp
+               "\\(?:\\s-\\|\n\\)*\\(?:\\([^])}>= \n\t]\\)\\|\\(?3:=\\)[^>]\\)")
        ;; Nasty cases:
        ;; /foo/m  $a->m  $#m $m @m %m
        ;; \s (appears often in regexps).
@@ -312,7 +311,9 @@
                                (looking-at-p "sub[ \t\n]"))
                ;; This is defining a function.
                nil
-             (unless (nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
+             (if (nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
+                 ;; What follows the word is no delimiter, but may be a `=cut'.
+                 (goto-char (match-end 2))
                ;; Don't add this syntax-table property if
                ;; within a string, which would misbehave in cases such as
                ;; $a = "foo y \"toto\" bar" where we'd end up changing the
@@ -385,14 +386,6 @@
        (0 (ignore (perl-syntax-propertize-special-constructs end))))
       )
      (point) end)))
-
-(defun perl--extend-to-quote-operator (beg end)
-  "Extend BEG back over an operator like `q' whose delimiter follows it."
-  (goto-char beg)
-  (skip-chars-backward " \t\n")
-  (when (and (< (point) beg)
-             (looking-back "\\<\\(?:[msy]\\|q[qxrw]?\\|tr\\)" (- (point) 3)))
-    (cons (pos-bol) end)))
 
 (defvar perl-empty-syntax-table
   (let ((st (copy-syntax-table)))
@@ -798,8 +791,6 @@ Turning on Perl mode runs the normal hook `perl-mode-hook'."
   (setq-local syntax-propertize-function #'perl-syntax-propertize-function)
   (add-hook 'syntax-propertize-extend-region-functions
             #'syntax-propertize-multiline 'append 'local)
-  (add-hook 'syntax-propertize-extend-region-functions
-            #'perl--extend-to-quote-operator 'append 'local)
   ;; Electricity.
   ;; FIXME: setup electric-layout-rules.
   (setq-local electric-indent-chars
