@@ -327,18 +327,12 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
         (and (keymapp val) val))))))
 
 (defun romacs-mode-menu--open-target (target)
-  "Open mode menu TARGET (keymap symbol, command, function, or lazy pair)."
-  (let ((resolved (romacs-mode-menu--resolve-target target)))
-    (cond
-     ((keymapp resolved) (keymap-popup resolved) t)
-     ((and (symbolp resolved) (boundp resolved) (keymapp (symbol-value resolved)))
-      (keymap-popup (symbol-value resolved)) t)
-     ((commandp resolved) (call-interactively resolved) t)
-     ((functionp resolved)
-      (when-let* ((map (funcall resolved))
-                  ((keymapp map)))
-        (keymap-popup map)
-        t)))))
+  "Open mode menu TARGET (keymap symbol, command, function, or lazy pair).
+Return t if something opened."
+  (if-let* ((map (romacs-mode-menu--target-keymap target)))
+      (progn (keymap-popup map) t)
+    (let ((command (romacs-mode-menu--resolve-target target)))
+      (when (commandp command) (call-interactively command) t))))
 
 (defun romacs-mode-menu--local-annotated-p (map)
   "Return non-nil when keymap MAP carries `keymap-popup' descriptions."
