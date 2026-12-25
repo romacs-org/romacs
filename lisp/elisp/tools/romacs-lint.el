@@ -11,6 +11,8 @@
 ;; documentation, line pins and subsystem boundaries.  Hints suggest native
 ;; APIs, worker experiments for stateless traversals, struct repairs, match
 ;; groups read after a helper matched again and flags an early exit leaves set.
+;; They also name work a loop or a mapping call repeats (complexity), and tests
+;; of which Emacs runs the code, whose answer is settled (settled-guard).
 ;;
 ;; The owner of a faster path declares it beside its definition:
 ;;
