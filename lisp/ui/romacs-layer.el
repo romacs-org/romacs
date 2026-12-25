@@ -257,15 +257,27 @@ and clamp height inside WINDOW's text rectangle too."
             y)
           width height)))
 
-(defun romacs-layer--placement (position columns lines border &optional root)
+(defun romacs-layer--own-spacing (frame)
+  "The pixels a row of layer FRAME is taller than the frame's line.
+Only a `line-spacing' its buffer sets for itself counts: menus and cards
+divide the room there is into the frame's lines, so the default and the
+frame's value, meant for text one reads, would push their last rows out."
+  (let ((window (frame-root-window frame)))
+    (with-current-buffer (window-buffer window)
+      (unless (and line-spacing (local-variable-p 'line-spacing))
+        (setq-local line-spacing 0)))
+    (romacs--line-spacing window)))
+
+(defun romacs-layer--placement (position columns lines border &optional root spacing)
   "Where POSITION puts a layer of COLUMNS by LINES with BORDER pixels on ROOT:
-\(LEFT TOP WIDTH HEIGHT), outer position and text size in pixels."
+\(LEFT TOP WIDTH HEIGHT), outer position and text size in pixels.  Each of
+LINES is SPACING pixels taller than the frame's."
   (let* ((root (romacs-layer--position-root position root))
          (cw (frame-char-width root)) (ch (frame-char-height root))
          (inset (frame-internal-border-width root))
          (frame-width (- (frame-text-width root) (* 2 border)))
          (width (and columns (min (* columns cw) frame-width)))
-         (height (and lines (* lines ch)))
+         (height (and lines (* lines (+ ch (or spacing 0)))))
          (outer-height (and height (+ height (* 2 border)))))
     (pcase position
       ('bottom
@@ -335,7 +347,8 @@ window of a window-bearing POSITION is the frame's `romacs-layer-anchor'."
                    (romacs-layer--text-size buffer)))
            (rows (or lines (cdr text))) (border (or (frame-parameter frame 'child-frame-border-width) 0)))
       (pcase (romacs-layer--placement pos (or columns (car text))
-                                      (and rows (min rows (or max-lines romacs-layer-max-lines))) border root)
+                                      (and rows (min rows (or max-lines romacs-layer-max-lines))) border root
+                                      (and rows (romacs-layer--own-spacing frame)))
         ((and `(,_ ,_ ,_ ,_) placed)
          (pcase-let ((`(,left ,top ,width ,height) (apply #'romacs-layer--clamp (append placed (list border root)))))
            (set-frame-size frame width height t)
@@ -422,7 +435,7 @@ as `romacs-layer-toast' took it.")
       (setq n (1+ n)))
     (with-current-buffer buffer
       (setq-local mode-line-format nil header-line-format nil cursor-type nil
-                  tab-width romacs-layer--toast-tab-width)
+                  line-spacing 0 tab-width romacs-layer--toast-tab-width)
       (romacs-layer-wrap-words))
     buffer))
 

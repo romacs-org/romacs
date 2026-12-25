@@ -128,7 +128,7 @@ impl Vm {
 
     fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
         let rows = self.scroll_margin_rows(window, height)?;
-        Ok(px::signed(rows * i64::from(self.window_state.line.max(1))))
+        Ok(px::signed(rows * i64::from(self.window_row_height(window)?)))
     }
 
     fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
@@ -260,7 +260,7 @@ impl Vm {
     fn scroll_window_in(&mut self, window: Value, buffer: Value, whole: bool, n: i64) -> Result<Option<Known>> {
         self.mirror_shown(buffer)?;
         let body_px = self.window_text_body_height(window)?;
-        let body_rows = i64::from(body_px / self.window_state.line.max(1)).max(1);
+        let body_rows = i64::from(body_px / self.window_row_height(window)?).max(1);
         let context = self.buffer_known(buffer, Known::NextScreenContextLines)?.integer_value().unwrap_or(2).max(0);
         let margin = self.scroll_margin_rows(window, body_px)?;
         let preserve = self.buffer_known(buffer, Known::ScrollPreserveScreenPosition)?;
@@ -414,7 +414,7 @@ impl Vm {
     }
 
     fn displayed_window_lines(&mut self, window: Value, start: usize, body_px: u32) -> Result<i64> {
-        let (unit, height) = (i64::from(self.window_state.line.max(1)), i64::from(body_px));
+        let (unit, height) = (i64::from(self.window_row_height(window)?), i64::from(body_px));
         let rows = height / unit;
         let moved = self.rows_vertical_motion(window, start, rows, None)?.ok_or("no layout host")?.1;
         if moved >= rows { return Ok(rows); }

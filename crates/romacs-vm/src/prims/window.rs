@@ -233,6 +233,13 @@ fn window_body_left(cx; optional window: Value) {
     cx.windows().window_body_left(window)
 }}
 
+// The pixels `line-spacing' adds to a row of WINDOW, or of the current buffer
+// in the selected window.
+defsubr! { name = "romacs--line-spacing", gnu = "romacs:window", effect = Reads,
+fn line_spacing(cx; optional window: Value) {
+    cx.windows().line_spacing(window)
+}}
+
 defsubr! { name = "frame-live-p", gnu = "frame.c:326", effect = Reads,
 fn frame_live_p(cx, object: Value) -> Value {
     cx.windows().frame_live_p(object)

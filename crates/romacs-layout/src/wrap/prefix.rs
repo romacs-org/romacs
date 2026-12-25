@@ -15,14 +15,15 @@ impl Walk<'_> {
         let mut x = x0;
         // Leave one column for text so every row can make progress.
         let limit = self.context.last_x + self.context.shift - self.line.faces[0].metrics.2;
+        let spacing = self.context.spacing;
         let mut put = |ch, slot, glyph, shaped: Option<&ShapedCell>| {
             let (a, h, cell, space) = self.metrics(slot);
             let width = shaped.map_or_else(|| self.shown_advance(&glyph, slot, space, (x, x, x0)), |s| s.width);
             let width = if matches!(glyph, Shown::Stretch(_)) { width.min(limit - x).max(0.0) } else { width };
             if x + width > limit { return false; }
-            let (ascent, height) = shaped.map_or_else(|| self.rise(usize::MAX, ch, slot, &glyph, (a, h), (a, h)), |s| s.rise);
+            let (ascent, height) = shaped.map_or_else(|| self.rise(usize::MAX, ch, slot, &glyph, (a, h), (a, h)), |s| spacing.pad(s.rise));
             let item = Character { byte: usize::MAX, ch, slot, shown: glyph, ascent, height, cell, space,
-                step: BoxStep::NONE, opening: false, mixed: (a, h) != (ascent, height) };
+                step: BoxStep::NONE, opening: false, mixed: spacing.pad((a, h)) != (ascent, height) };
             let left = if self.line.rtl() { self.context.width - (x - x0) - width } else { x };
             emit(self, &item, left, width, shaped);
             x += width;

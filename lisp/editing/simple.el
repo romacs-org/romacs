@@ -8121,17 +8121,7 @@ The value includes `line-spacing', if any, defined for the buffer
 or the frame.
 This function uses the definition of the default face for the currently
 selected frame."
-  (let ((dfh (default-font-height))
-	(lsp (if (display-graphic-p)
-		 (total-line-spacing (or (if (local-variable-p 'line-spacing)
-                                             line-spacing
-		                           (default-value 'line-spacing))
-		                         (frame-parameter nil 'line-spacing)
-		                         0))
-	       0)))
-    (if (floatp lsp)
-	(setq lsp (truncate (* (frame-char-height) lsp))))
-    (+ dfh lsp)))
+  (+ (default-font-height) (romacs--line-spacing)))
 
 (defun window-screen-lines ()
   "Return the number of screen lines in the text area of the selected window.

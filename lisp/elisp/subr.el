@@ -2056,21 +2056,9 @@ and `event-end' functions."
       (if use-window
           (cons (/ (car pair) (window-font-width window))
                 (/ (cdr pair) (window-font-height window)))
-        ;; FIXME: This should take line-spacing properties on
-        ;; newlines into account.
-        (let* ((spacing (when (display-graphic-p frame)
-                          (or (with-current-buffer
-                                  (window-buffer (frame-selected-window frame))
-                                (total-line-spacing))
-                              (total-line-spacing
-                               (frame-parameter frame 'line-spacing))))))
-	  (cond ((floatp spacing)
-	         (setq spacing (truncate (* spacing
-					    (frame-char-height frame)))))
-	        ((null spacing)
-	         (setq spacing 0)))
-	  (cons (/ (car pair) (frame-char-width frame))
-	        (/ (cdr pair) (+ (frame-char-height frame) spacing)))))))))
+        (cons (/ (car pair) (frame-char-width frame))
+              (/ (cdr pair) (+ (frame-char-height frame)
+                               (romacs--line-spacing (frame-selected-window frame))))))))))
 
 (defun posn-actual-col-row (position)
   "Return the window row number in POSITION and character number in that row.

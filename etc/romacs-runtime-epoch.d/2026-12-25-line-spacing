@@ -1,0 +1,1 @@
+romacs--line-spacing answers the pixels line-spacing adds to a row, as the display adds them. default-line-height, window-default-line-height, posn-col-row and picture-mouse-set-point ask it.
