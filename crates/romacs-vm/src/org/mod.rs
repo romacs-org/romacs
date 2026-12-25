@@ -24,6 +24,8 @@ mod scanner_lists;
 mod org_tests;
 #[cfg(test)]
 mod presentation_tests;
+#[cfg(test)]
+mod scanner_cache_tests;
 
 pub(crate) use fontify::fontify_runs_in_polled;
 pub(crate) use fontify_runs::{FaceKind, LinkSpan, OrgRun, RunFlags, SrcBlockSpan};

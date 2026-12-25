@@ -17,7 +17,7 @@ use super::elements::{
 };
 use super::headline::{headline_level, parse_headline};
 use super::handoff::needs_lisp;
-use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
+use super::scanner_cache::{ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -129,9 +129,6 @@ pub(crate) fn parse_elements_in_range(
         for elem in &mut out[known..] {
             elem.mode = mode;
             mode = mode.after(elem);
-        }
-        if out.last().is_some_and(|last| matches!(last.kind, ElementKind::Headline(_))) {
-            cache.reset_section();
         }
         pos = next.max(next_pos);
     }
@@ -558,7 +555,7 @@ fn parse_drawer(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<Element>, OrgInterrupted> {
     let whole_root = ctx.bytes.len() == ctx.root_bytes.len();
-    if whole_root && cache.has(NO_DRAWER_END) {
+    if whole_root && cache.drawer_unclosed(ctx.next_pos) {
         return Ok(None);
     }
     let mut cur = ctx.next_pos;
@@ -586,7 +583,7 @@ fn parse_drawer(
     }
     let Some(body_end) = body_end else {
         if whole_root {
-            cache.flags |= NO_DRAWER_END;
+            cache.mark_drawer_unclosed(ctx.next_pos..cur);
         }
         return Ok(None);
     };

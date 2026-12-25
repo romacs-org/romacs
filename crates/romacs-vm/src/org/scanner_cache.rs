@@ -2,7 +2,9 @@
 //! [`super::scanner`].
 #![forbid(unsafe_code)]
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::ops::Range;
+
+use rustc_hash::FxHashMap;
 
 use super::elements::{
     IndexedBlockKind, holds_latex_end, is_block_close, is_drawer_end, is_latex_env_close, line_bounds,
@@ -12,11 +14,6 @@ use super::elements::{
 use super::headline::headline_level;
 use super::handoff::has_colonless_end;
 use super::{OrgInterrupted, OrgPoll};
-
-pub(super) const NO_DRAWER_END: u8 = 1 << 0;
-const NO_DYNAMIC_END: u8 = 1 << 1;
-const NO_ANY_BLOCK_END: u8 = 1 << 2;
-const NO_ANY_LATEX_END: u8 = 1 << 3;
 
 /// Max lines scanned directly before building the O(N) whole-slice block-end index.
 const FAST_BLOCK_SCAN_LINES: usize = 32;
@@ -72,27 +69,39 @@ impl BlockEndIndex {
     }
 }
 
+/// The text a search last went through for a close without finding one.  Text
+/// is not always read forwards: a list's items are read once the list is.
+#[derive(Default)]
+struct Missing(Range<usize>);
+
+impl Missing {
+    fn covers(&self, start: usize) -> bool {
+        self.0.contains(&start)
+    }
+
+    fn note(&mut self, searched: Range<usize>) {
+        let start = if self.0.end == searched.end { self.0.start.min(searched.start) } else { searched.start };
+        self.0 = start..searched.end;
+    }
+}
+
 /// Reusable scanner cache anchored to one root byte slice so deeply nested
 /// blocks find their closing lines in O(log N) after a single O(N) pass.
 #[derive(Default)]
 pub(crate) struct ScanCache {
-    pub(super) flags: u8,
-    missing_blocks: FxHashSet<Vec<u8>>,
-    missing_latex: FxHashSet<Vec<u8>>,
+    missing_drawer_end: Missing,
+    missing_dynamic_end: Missing,
+    /// No block ends here, whatever its name.
+    missing_block_ends: Missing,
+    missing_blocks: FxHashMap<Vec<u8>, Missing>,
+    missing_latex_ends: Missing,
+    missing_latex: FxHashMap<Vec<u8>, Missing>,
     block_ends: Option<BlockEndIndex>,
     lisp_only: bool,
     colonless_end: Option<bool>,
 }
 
 impl ScanCache {
-    /// Reset per-section negative caches when crossing a headline; keeps
-    /// `block_ends` intact because it indexes the whole root slice.
-    pub(super) fn reset_section(&mut self) {
-        self.flags = 0;
-        self.missing_blocks.clear();
-        self.missing_latex.clear();
-    }
-
     /// Give the text of this scan up to the Lisp parser.
     pub(super) fn hand_over(&mut self) {
         self.lisp_only = true;
@@ -113,39 +122,45 @@ impl ScanCache {
         self.lisp_only
     }
 
-    #[inline]
-    pub(super) fn has(&self, flag: u8) -> bool {
-        (self.flags & flag) != 0
+    /// Whether a drawer whose contents start at `start` is known to have no end.
+    pub(super) fn drawer_unclosed(&self, start: usize) -> bool {
+        self.missing_drawer_end.covers(start)
     }
 
-    fn block_unclosed(&self, kind: IndexedBlockKind, name: &[u8]) -> bool {
+    /// Note that no drawer ends in `searched`, down to the end of its section.
+    pub(super) fn mark_drawer_unclosed(&mut self, searched: Range<usize>) {
+        self.missing_drawer_end.note(searched);
+    }
+
+    fn block_unclosed(&self, kind: IndexedBlockKind, name: &[u8], start: usize) -> bool {
         if kind == IndexedBlockKind::Dynamic {
-            return self.has(NO_DYNAMIC_END);
+            return self.missing_dynamic_end.covers(start);
         }
-        self.has(NO_ANY_BLOCK_END)
-            || (!self.missing_blocks.is_empty() && self.missing_blocks.contains(&name.to_ascii_lowercase()))
+        self.missing_block_ends.covers(start) || named_unclosed(&self.missing_blocks, name, start)
     }
 
-    fn mark_block_unclosed(&mut self, kind: IndexedBlockKind, name: &[u8], saw_any: bool) {
-        if kind == IndexedBlockKind::Dynamic {
-            self.flags |= NO_DYNAMIC_END;
+    fn mark_block_unclosed(&mut self, kind: IndexedBlockKind, name: &[u8], saw_any: bool, searched: Range<usize>) {
+        let missing = if kind == IndexedBlockKind::Dynamic {
+            &mut self.missing_dynamic_end
         } else if saw_any {
-            self.missing_blocks.insert(name.to_ascii_lowercase());
+            self.missing_blocks.entry(name.to_ascii_lowercase()).or_default()
         } else {
-            self.flags |= NO_ANY_BLOCK_END;
-        }
+            &mut self.missing_block_ends
+        };
+        missing.note(searched);
     }
 
-    fn latex_unclosed(&self, env: &[u8]) -> bool {
-        self.has(NO_ANY_LATEX_END) || (!self.missing_latex.is_empty() && self.missing_latex.contains(&env.to_ascii_lowercase()))
+    fn latex_unclosed(&self, env: &[u8], start: usize) -> bool {
+        self.missing_latex_ends.covers(start) || named_unclosed(&self.missing_latex, env, start)
     }
 
-    fn mark_latex_unclosed(&mut self, env: &[u8], saw_any: bool) {
-        if saw_any {
-            self.missing_latex.insert(env.to_ascii_lowercase());
+    fn mark_latex_unclosed(&mut self, env: &[u8], saw_any: bool, searched: Range<usize>) {
+        let missing = if saw_any {
+            self.missing_latex.entry(env.to_ascii_lowercase()).or_default()
         } else {
-            self.flags |= NO_ANY_LATEX_END;
-        }
+            &mut self.missing_latex_ends
+        };
+        missing.note(searched);
     }
 
     fn ensure_block_ends(
@@ -164,6 +179,10 @@ impl ScanCache {
     }
 }
 
+fn named_unclosed(missing: &FxHashMap<Vec<u8>, Missing>, name: &[u8], start: usize) -> bool {
+    !missing.is_empty() && missing.get(&name.to_ascii_lowercase()).is_some_and(|missing| missing.covers(start))
+}
+
 pub(super) fn find_block_close(
     root_bytes: &[u8],
     start: usize,
@@ -178,7 +197,7 @@ pub(super) fn find_block_close(
         return Ok(idx.find_close(start, end_limit, kind, name));
     }
     let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.block_unclosed(kind, name) {
+    if whole_root && cache.block_unclosed(kind, name, start) {
         return Ok(None);
     }
     let slice = &root_bytes[..end_limit];
@@ -189,7 +208,7 @@ pub(super) fn find_block_close(
         let line = &slice[cur..lend];
         if headline_level(line).is_some() {
             if whole_root {
-                cache.mark_block_unclosed(kind, name, saw_any_end);
+                cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
             }
             return Ok(None);
         }
@@ -204,7 +223,7 @@ pub(super) fn find_block_close(
     }
     if cur >= slice.len() {
         if whole_root {
-            cache.mark_block_unclosed(kind, name, saw_any_end);
+            cache.mark_block_unclosed(kind, name, saw_any_end, start..cur);
         }
         return Ok(None);
     }
@@ -220,7 +239,7 @@ pub(super) fn find_drawer_close(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<usize>, OrgInterrupted> {
     let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.has(NO_DRAWER_END) {
+    if whole_root && cache.drawer_unclosed(start) {
         return Ok(None);
     }
     let slice = &root_bytes[..end_limit];
@@ -238,7 +257,7 @@ pub(super) fn find_drawer_close(
         cur = lnext;
     }
     if whole_root {
-        cache.flags |= NO_DRAWER_END;
+        cache.mark_drawer_unclosed(start..cur);
     }
     Ok(None)
 }
@@ -252,7 +271,7 @@ pub(super) fn find_latex_close(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<usize>, OrgInterrupted> {
     let whole_root = end_limit == root_bytes.len();
-    if whole_root && cache.latex_unclosed(env) {
+    if whole_root && cache.latex_unclosed(env, start) {
         return Ok(None);
     }
     let slice = &root_bytes[..end_limit];
@@ -273,7 +292,7 @@ pub(super) fn find_latex_close(
         cur = lnext;
     }
     if whole_root {
-        cache.mark_latex_unclosed(env, saw_any_end);
+        cache.mark_latex_unclosed(env, saw_any_end, start..cur);
     }
     Ok(None)
 }
