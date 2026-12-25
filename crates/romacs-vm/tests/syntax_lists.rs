@@ -124,7 +124,7 @@ const CASES: &[Case] = &[
                (progn (goto-char 50000) (insert "x") (funcall scans))
                (progn (goto-char 70000) (insert "(") (funcall scans))
                (progn (goto-char 70000) (delete-char 1) (goto-char 9000) (insert ")") (funcall scans))))"#, ([1, 1], 50000)),
-    // A COUNT 1 match many leaves on, as electric-pair and cc-mode ask:
+    // A COUNT 1 match many leaves on, as `C-M-f` and cc-mode ask:
     // from the outer opener, from an inner one, as sexp and as list.
     ("a far match", r#"(insert "(") (dotimes (i 3000) (insert (format "(f%d a \"b)\" 'c) ; d (\n" i))) (insert ")\n")
        (let ((scans (lambda () (mapcar (lambda (args) (try (lambda () (apply (car args) (cdr args)))))
