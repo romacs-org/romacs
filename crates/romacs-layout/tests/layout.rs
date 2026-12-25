@@ -1,5 +1,4 @@
-pub mod support;
-
+use crate::support;
 use romacs_display_protocol::{Color, FrameGlyph, Px};
 use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice, WindowSnapshot};
 

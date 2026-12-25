@@ -1,8 +1,8 @@
 //! A row's glyph ink reaches past its text area into the room beside it
 //! the window has to itself, its fringes and a glass layer's padding, all
 //! but the outermost pixel; never past a row's cut, a divider, or the layer.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer, Rect, frame_glyphs::GlyphRowRole};
 use romacs_layout_input::{BoxLine, ChildFrameSnapshot, Decor, Face, FaceHandle, FaceRun, FrameSnapshot, Hscroll,
     LineWrap, PlacedWindowSnapshot, Stretch, StretchWidth, WindowChrome, WindowSnapshot};
