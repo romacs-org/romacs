@@ -69,5 +69,13 @@ said, and owed still: written at its next catching up."
 
 (add-hook 'romacs-agent-dequeued-functions #'romacs-agent--round-written)
 
+(defun romacs-agent--undo-round (session round)
+  "Give SESSION the round it had before a message that never arrived.
+ROUND is (BEFORE . BEGAN): when that one began, and the message's own, or
+nil.  A round begun since stays."
+  (when (and (cdr round) (eql (cdr round) (romacs-agent-round-at session)))
+    (setf (romacs-agent-round-at session) (car round))
+    (romacs-agent--keep-round session)))
+
 (provide 'romacs-agent-manifest)
 ;;; romacs-agent-manifest.el ends here
