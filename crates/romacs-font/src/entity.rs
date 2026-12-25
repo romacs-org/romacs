@@ -44,8 +44,8 @@ fn entity(face: crate::fontconfig_catalog::ListedFace) -> Entity {
 /// face when FAMILY is None. A generic family lists its Fontconfig match.
 pub fn list(family: Option<&str>) -> Vec<Entity> {
     let faces = match family {
-        Some(family) => list_family(family, None),
-        None => crate::fontconfig_catalog::list_faces(None, None),
+        Some(family) => list_family(family),
+        None => crate::fontconfig_catalog::list_faces(None),
     };
     faces.into_iter().map(entity).collect()
 }

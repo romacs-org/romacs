@@ -334,7 +334,7 @@ fn thread_ids(msg: &Message<'_>) -> (Vec<String>, Vec<String>) {
         .filter_map(|a| a.address().map(str::to_owned))
         .collect();
     (
-        msgid::without_addresses(msgid::in_reply_to(&raw(HeaderName::InReplyTo)), &addresses),
+        msgid::without_addresses(msgid::references(&raw(HeaderName::InReplyTo)), &addresses),
         msgid::without_addresses(msgid::references(&raw(HeaderName::References)), &addresses),
     )
 }

@@ -224,14 +224,14 @@ impl<'a> Walk<'a> {
         match object {
             Object::String(_) | Object::RawString(_) | Object::Bytes(_) | Object::Vector(_) | Object::Record(_)
             | Object::Float(_) | Object::Bignum(_) | Object::BoolVector(_) => true,
-            // A syntax table is a char-table whose purpose says so (GNU's
-            // own) or the native one; both refuse, as the design states.
+            // A syntax table, a char-table whose purpose says so, refuses,
+            // as the design states.
             Object::CharTable(t) => t.purpose() != self.vm.syntax_table_symbol(),
             // A table on a test `define-hash-table-test' named stays with
             // its isolate, as the test's definition does.
             Object::HashTable(t) => t.weakness == hash::Weakness::None && !t.local_bindings
                 && !matches!(t.test, hash::Test::User(..)),
-            Object::SyntaxTable(_) | Object::Window(_) | Object::Frame(_) | Object::Terminal(_) | Object::WindowConfiguration(_)
+            Object::Window(_) | Object::Frame(_) | Object::Terminal(_) | Object::WindowConfiguration(_)
             | Object::Sqlite(_) | Object::Treesit(_) | Object::Process(_) | Object::Finalizer(_) | Object::SymbolWithPos(..) | Object::Backing(_) | Object::FileChunks(_) | Object::SubCharTable(_)
             | Object::Buffer(_) | Object::Marker(_) | Object::Overlay(_) | Object::ByteBuffer(_) | Object::Obarray(_)
             | Object::Free => false,

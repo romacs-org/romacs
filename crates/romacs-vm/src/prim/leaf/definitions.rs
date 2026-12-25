@@ -1,5 +1,5 @@
 //! Metadata for commands, documentation, loading and customization.
-use super::{Fault, Leaf, Value, annotations, hash};
+use super::{Fault, Leaf, Value, annotations};
 use crate::prim::Out;
 
 impl Leaf<'_> {
@@ -51,39 +51,6 @@ impl Leaf<'_> {
     /// GNU `LOADHIST_ATTACH` (lread.h), also outside an active load.
     pub fn attach_load_history(&mut self, entry: Value) -> std::result::Result<(), Fault> {
         self.vm.attach_load_history(entry).map_err(Fault::Error)
-    }
-    /// Declaration metadata only: GNU custom.el's custom-autoload/custom-add-load.
-    pub fn custom_autoload_metadata(&mut self, symbol: Value, load: Value, noset: Value) -> Out {
-        self.custom_load_metadata(symbol, load, Some(noset))
-    }
-    pub fn custom_load_metadata(&mut self, symbol: Value, load: Value, noset: Option<Value>) -> Out {
-        self.symbol_slot(symbol)?;
-        if let Some(noset) = noset {
-            let autoload = self.intern("custom-autoload");
-            let marker = if noset == Value::NIL { Value::TRUE } else { self.intern("noset") };
-            self.put_metadata(symbol, autoload, marker)?;
-        }
-        self.custom_list_metadata(symbol, load, "custom-loads")
-    }
-    pub fn custom_list_metadata(&mut self, symbol: Value, load: Value, property: &str) -> Out {
-        self.symbol_slot(symbol)?;
-        let key = self.intern(property);
-        let loads = self.vm.symbol_property(symbol, key).map_err(Fault::Error)?;
-        let mut tail = loads;
-        let mut seen = std::collections::HashSet::new();
-        while tail != Value::NIL {
-            if !seen.insert(tail.0) { return Err(Fault::Circular(tail)); }
-            let (item, next) = self.pair(tail).ok_or_else(|| Fault::Wrong("listp", tail))?;
-            if self.equal(item, load).map_err(|e| match e {
-                hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
-                hash::HashFault::Error("circular-list", Some(v)) => Fault::Circular(v),
-                hash::HashFault::Error(m, _) => Fault::Error(m.into()),
-                _ => Fault::Error("equal failed".into()),
-            })? { return Ok(Value::NIL); }
-            tail = next;
-        }
-        let loads = self.cons(load, loads);
-        self.put_metadata(symbol, key, loads)
     }
     /// `(put SYMBOL 'variable-documentation DOC)`, GNU eval.c:723.
     pub fn put_variable_documentation(&mut self, v: Value, doc: Value) -> std::result::Result<(), Fault> {

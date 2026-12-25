@@ -27,6 +27,7 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
+(require 'romacs-agent-log-steps)
 (require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
@@ -509,6 +510,7 @@ on RET."
 
 (defun romacs-agent-log-draw (session event)
   "Draw SESSION's EVENT in the current chat."
+  (romacs-agent-log-steps-turn event)
   (pcase (plist-get event :type)
     ('input (romacs-agent-log--prompt event))
     ('attachments (romacs-agent-log--attachments event))
@@ -529,6 +531,7 @@ on RET."
     ('attributed (romacs-agent-log--attributed event))
     ('answered (romacs-agent-log--answered event))
     ('plan (romacs-agent-log--plan session event))
+    ('steps (romacs-agent-log-steps-draw event))
     ('done (romacs-agent-log--done session event))
     ('error (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "error")) 'romacs-agent-log-denied))
     ('unstarted (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "never started"))
@@ -566,8 +569,9 @@ on RET."
   "Describe SESSION's current work beside the divider."
   (let ((state (romacs-agent-driver-state session)))
     (cond ((plist-get state :compaction) "Compacting context")
-          ((plist-get state :thinking) "Thinking")
-          (t (romacs-agent-log--quiet-context session)))))
+          ((plist-get state :thinking) (romacs-agent-log-steps-label "Thinking"))
+          ((romacs-agent-log--quiet-context session))
+          (t (romacs-agent-log-steps-label)))))
 
 (defun romacs-agent-log--doing (session)
   "What SESSION does now, as the separator says it: (STATE . WORDS).

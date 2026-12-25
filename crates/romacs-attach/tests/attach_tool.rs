@@ -1,11 +1,11 @@
 //! The attach helper's proofs (attachments.md §8, A0), on fixtures made
 //! here: sizes under `--max-edge`, conversions to PNG, EXIF orientation,
 //! metadata stripping that keeps the pixels, `max-image-size` refusal as
-//! the display words it, the store's atomic and deduplicating writes,
-//! `blobs` and `sweep`.
+//! the display words it, the store's atomic and deduplicating writes
+//! and `sweep`.
 use image::ImageEncoder;
 use romacs_attach::prepare::{Options, prepare};
-use romacs_attach::{blobs, store::sha256_hex, sweep};
+use romacs_attach::sweep;
 use std::path::{Path, PathBuf};
 
 /// A W×H picture with some structure, so a wrong decode shows.
@@ -309,37 +309,6 @@ fn a_non_image_goes_byte_for_byte() {
     assert!(out.stored.path.extension().is_some_and(|e| e == "txt"));
     let src = write(dir.path(), "blob.bin", &[0xff, 0xfe, 0x00]);
     assert_eq!(prepare(&src, &dir.path().join("store"), &Options { text: true, ..Default::default() }).unwrap().utf8, Some(false));
-}
-
-#[test]
-fn blobs_reduces_every_image_block_of_a_line() {
-    use base64::Engine;
-    let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("attachments");
-    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
-    let small = vec![7u8; 2048];
-    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
-    let line = serde_json::json!({"type": "user", "message": {"content": [
-        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": b64(&big)}},
-        {"type": "tool_result", "content": [{"type": "image", "mimeType": "image/jpeg", "data": b64(&small)}]},
-        {"type": "text", "text": "the data key alone is kept", "data": "not an image"}]}}).to_string();
-    let reduced = blobs::reduce_line(&line, &store).unwrap();
-    assert!(reduced.len() < 1024, "{} bytes", reduced.len());
-    let value: serde_json::Value = serde_json::from_str(&reduced).unwrap();
-    let content = &value["message"]["content"];
-    let reference = |v: &serde_json::Value| (v["romacs-file"].as_str().unwrap().to_owned(), v["bytes"].as_u64().unwrap());
-    let (big_ref, big_bytes) = reference(&content[0]["source"]["data"]);
-    let (small_ref, small_bytes) = reference(&content[1]["content"][0]["data"]);
-    assert_eq!((big_bytes, small_bytes), (3_000_000, 2048));
-    assert_eq!(big_ref, format!("attachments/{}.png", sha256_hex(&big)));
-    assert_eq!(small_ref, format!("attachments/{}.jpg", sha256_hex(&small)));
-    assert_eq!(std::fs::read(dir.path().join(&big_ref)).unwrap(), big);
-    assert_eq!(std::fs::read(dir.path().join(&small_ref)).unwrap(), small);
-    assert_eq!(content[2]["data"], "not an image");
-    // A line without the keys, or not JSON, comes back as it is.
-    for plain in [r#"{"type":"text","data":"x"}"#, "not json \"media_type\""] {
-        assert_eq!(blobs::reduce_line(plain, &store).unwrap(), plain);
-    }
 }
 
 #[test]

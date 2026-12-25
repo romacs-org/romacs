@@ -3,14 +3,11 @@
 //! buffers first (`romacs_core::fzf::Corpus`), so scoring may use other threads.
 //! QUERY is fzf's extended search syntax; CASE as `fzf_query` takes it;
 //! PARALLEL, an integer or nil, the candidate count from which scoring is
-//! split across threads.  A pass whose completion generation advances
-//! (`romacs_vm::advance_completion_generation`) stops and signals
-//! `romacs-completion-stale`.
+//! split across threads.
 use std::borrow::Cow;
 use crate::list_index::fzf::{Index, Source};
 use super::{Fault, Leaf, Value};
 use super::orderless::elements;
-use crate::completion_generation::watch_generation;
 use romacs_core::fzf::{self, Corpus, Mode, Scratch};
 
 // The CANDIDATES QUERY matches, best first: higher score, shorter, then
@@ -36,8 +33,7 @@ fn ranked_list(
     cx: &mut Leaf<'_>, candidates: Value, names: Value, query: Value,
     case: Value, parallel: Value, unmatched: Unmatched,
 ) -> std::result::Result<Value, Fault> {
-    let stale = watch_generation();
-    cx.quittable(|cx| filter(cx, [candidates, names], query, case, parallel, unmatched, &stale))
+    cx.quittable(|cx| filter(cx, [candidates, names], query, case, parallel, unmatched, &|| false))
 }
 
 type Stale<'a> = dyn Fn() -> bool + Sync + 'a;
@@ -170,7 +166,7 @@ fn romacs_fzf_highlight(cx, strings: Value, query: Value, case: Value, face: Val
     for (&string, &name) in strings.iter().zip(names.iter()) {
         let string = if copy == Value::NIL { string } else {
             let chars = cx.string_view(string)?.chars;
-            cx.string_slice(string, 0, chars)?
+            cx.string_prefix(string, chars)?
         };
         corpus.clear();
         cx.fzf_decode(&mut corpus, &mut fold, name)?;
@@ -229,26 +225,6 @@ fn runs(positions: &[usize]) -> Vec<(usize, usize)> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_stale_pass_stops() {
-        let mut vm = crate::Vm::new();
-        let mut cx = Leaf::new(&mut vm);
-        let query = cx.string("co");
-        let name = cx.string("core");
-        let names = cx.list(&[name]);
-        let signal = cx.intern("romacs-completion-stale");
-        let stale = watch_generation();
-        assert!(!stale());
-        crate::advance_completion_generation();
-        let fresh = watch_generation();
-        assert!(stale() && !fresh());
-        for parallel in [Value::NIL, Value::expect_fixnum(1)] {
-            let old = filter(&mut cx, [names, Value::NIL], query, Value::NIL, parallel, Unmatched::Drop, &stale);
-            assert!(matches!(old, Err(Fault::Signal(symbol, Value::NIL)) if symbol == signal));
-            let new = filter(&mut cx, [names, Value::NIL], query, Value::NIL, parallel, Unmatched::Drop, &fresh);
-            assert!(matches!(new, Ok(order) if cx.pair(order) == Some((name, Value::NIL))));
-        }
-    }
     #[test]
     fn cancellation_interrupts_both_the_spine_walk_and_decoding() {
         use std::sync::atomic::{AtomicUsize, Ordering};

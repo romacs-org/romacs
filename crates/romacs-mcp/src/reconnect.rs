@@ -94,7 +94,6 @@ pub struct Config {
 /// How long a withdrawal waits for the server's answer.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
 
-/// A call sent upstream and not answered.
 /// Lines waiting for the server; past it a call is refused.
 const QUEUE: usize = 64;
 /// How long a call is held for a server to listen, no restart under way:
@@ -197,7 +196,6 @@ fn response(id: &Id, field: &str, value: &Json) -> String {
     format!(r#"{{"jsonrpc":"2.0","id":{id},"{field}":{value}}}"#)
 }
 
-/// MESSAGE, of METHOD, under ID, takes or withdraws one of the relay's ids.
 /// LINE, MESSAGE parsed, is a `notifications/cancelled' the server reads
 /// as one: framed, and no id at all (`"id": null' is an invalid request).
 fn cancellation(line: &str, message: &Json) -> bool {
@@ -229,6 +227,7 @@ fn cancellation_for(line: &str, wire: &Id) -> String {
 
 const DUPLICATE: &str = "Duplicate in-flight request id";
 
+/// MESSAGE, of METHOD, under ID, takes or withdraws one of the relay's ids.
 fn trespasses(id: &Id, method: &str, message: Option<&Json>) -> bool {
     let withdrawn = message.and_then(|m| m.pointer("/params/id")).and_then(Json::as_str);
     reserved(id) || (method == "romacs/cancel" && withdrawn.is_some_and(|id| id.starts_with(RESERVED)))

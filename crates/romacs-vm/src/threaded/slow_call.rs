@@ -130,7 +130,7 @@ pub(super) fn lend_target<'x>(e: &mut Engine<'_>, pc: Pc<'x>, (function, target)
 #[cold]
 #[inline(never)]
 pub(super) fn raise_uncallable(e: &mut Engine<'_>, function: Value, target: Value) -> Value {
-    let condition = uncallable_condition(e, target);
+    let condition = uncallable_condition(target);
     raise(e, condition, &[function])
 }
 
