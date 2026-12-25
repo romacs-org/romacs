@@ -52,7 +52,7 @@ fn fold_fixnums<F: Fn(i64, i64) -> i64>(args: &[Value], identity: i64, op: F) ->
     Value::fixnum(result)
 }
 
-defsubr! { name = "logior", gnu = "data.c:3506", effect = Pure,
+defsubr! { name = "logior", gnu = "data.c:3506", effect = Reads,
     fn logior(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logior(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a | b) { return Ok(value); }
@@ -68,7 +68,7 @@ defsubr! { name = "logior", gnu = "data.c:3506", effect = Pure,
     }
 }
 
-defsubr! { name = "logand", gnu = "data.c:3494", effect = Pure,
+defsubr! { name = "logand", gnu = "data.c:3494", effect = Reads,
     fn logand(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logand(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, -1, |a, b| a & b) { return Ok(value); }
@@ -84,7 +84,7 @@ defsubr! { name = "logand", gnu = "data.c:3494", effect = Pure,
     }
 }
 
-defsubr! { name = "logxor", gnu = "data.c:3518", effect = Pure,
+defsubr! { name = "logxor", gnu = "data.c:3518", effect = Reads,
     fn logxor(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logxor(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a ^ b) { return Ok(value); }

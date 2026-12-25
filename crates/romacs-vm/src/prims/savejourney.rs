@@ -190,7 +190,7 @@ fn file_symlink_p(cx, filename: Value) -> Next {
     super::fileio::expanding(cx, filename, symlink_expanded, vec![])
 }}
 
-defsubr! { name = "file-name-nondirectory", gnu = "fileio.c:534", effect = Settings,
+defsubr! { name = "file-name-nondirectory", gnu = "fileio.c:534", effect = Global,
 fn file_name_nondirectory(cx, filename: Value) -> Next {
     if let Some(call) = handled(cx, "file-name-nondirectory", filename, directory_file_returned)? { return Ok(call); }
     let name = cx.string_view_from(filename, 0)?;
@@ -230,7 +230,7 @@ fn file_name_concat(cx, directory: Value; rest components) {
     Ok(cx.make_string(out, multibyte))
 }}
 
-defsubr! { name = "file-name-as-directory", gnu = "fileio.c:634", effect = Settings,
+defsubr! { name = "file-name-as-directory", gnu = "fileio.c:634", effect = Global,
 fn file_name_as_directory(cx, file: Value) -> Next {
     if let Some(call) = handled(cx, "file-name-as-directory", file, directory_file_returned)? { return Ok(call); }
     let crate::lstring::OwnedStr { mut bytes, multibyte, .. } = cx.string_view(file)?;
@@ -244,7 +244,7 @@ fn directory_file_returned(cx: &mut Leaf<'_>, value: Value, _: &[Value]) -> Next
     else { Err(Fault::Error("Invalid handler in ‘file-name-handler-alist’".into())) }
 }
 
-defsubr! { name = "directory-file-name", gnu = "fileio.c:727", effect = Settings,
+defsubr! { name = "directory-file-name", gnu = "fileio.c:727", effect = Global,
 fn directory_file_name(cx, directory: Value) -> Next {
     if let Some(call) = handled(cx, "directory-file-name", directory, directory_file_returned)? { return Ok(call); }
     let crate::lstring::OwnedStr { mut bytes, multibyte, .. } = cx.string_view(directory)?;
@@ -258,7 +258,7 @@ const DIRECTORY_RETURNED: super::Then = |cx, value, _| {
     Ok(Step::Done(if cx.is_readable_string(value) { value } else { Value::NIL }))
 };
 
-defsubr! { name = "file-name-directory", gnu = "fileio.c:509", effect = Settings,
+defsubr! { name = "file-name-directory", gnu = "fileio.c:509", effect = Global,
 fn file_name_directory(cx, filename: Value) -> Next {
     if let Some(call) = handled(cx, "file-name-directory", filename, DIRECTORY_RETURNED)? { return Ok(call); }
     let name = cx.string_view_from(filename, 0)?;

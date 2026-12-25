@@ -40,8 +40,7 @@ pub(crate) use leaf::{NO_RUNS, RUN_CHARS};
 pub(crate) enum Effect {
     /// Result depends only on arguments; no observable writes. Stageable.
     Pure,
-    /// As `Pure`, but for the options a session sets for text, printing and
-    /// file names.
+    /// As `Pure`, but for the options a session sets for text and printing.
     Settings,
     /// Writes nothing itself, but calls a function it is given.
     Calls,
@@ -49,6 +48,8 @@ pub(crate) enum Effect {
     Reads,
     /// Mutates its arguments (setcar-like). Write-barrier candidate.
     MutatesArgs,
+    /// Both `MutatesArgs` and `Calls`.
+    MutatesCalls,
     /// Writes hidden global state (match data, current buffer, ...).
     Global,
 }

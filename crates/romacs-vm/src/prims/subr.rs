@@ -46,10 +46,11 @@ fn subr_native_lambda_list(cx, subr: Value) {
 
 // The effect class of SUBR (`Effect' in prim.rs), what a tool may assume of a
 // call without running it.  `pure': the value depends on the arguments alone.
-// `settings': also on what a session sets for text, printing and file names.
-// `calls': it writes nothing, but calls a function it is given.  `reads': it
-// reads the machine's state.  `mutates-args': it changes its first argument
-// unless its documentation names another.  `global': any of these, and writes.
+// `settings': also on what a session sets for text and printing.  `calls':
+// it writes nothing, but calls a function it is given.  `reads': it reads the
+// machine's state, a marker's position too.  `mutates-args': it changes its
+// first argument unless its documentation names another.  `mutates-calls':
+// both that and `calls'.  `global': any of these, and writes.
 defsubr! { name = "romacs--subr-effect", gnu = "romacs:lint", effect = Pure,
 fn romacs_subr_effect(cx, subr: Value) {
     let effect = subr.index_if(6).and_then(crate::prim::descriptor).ok_or_else(|| Fault::Wrong("subrp", subr))?.effect();
@@ -59,6 +60,7 @@ fn romacs_subr_effect(cx, subr: Value) {
         Effect::Calls => "calls",
         Effect::Reads => "reads",
         Effect::MutatesArgs => "mutates-args",
+        Effect::MutatesCalls => "mutates-calls",
         Effect::Global => "global",
     }))
 }}

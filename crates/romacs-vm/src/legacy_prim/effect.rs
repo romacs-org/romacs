@@ -6,13 +6,12 @@ impl Primitive {
     pub(crate) const fn effect(self) -> Effect {
         use Primitive as Op;
         match self {
-            Op::Add | Op::Div | Op::Abs | Op::Sub | Op::Mul | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Max
-            | Op::Min | Op::Integerp | Op::Fixnump
+            Op::Abs | Op::Integerp | Op::Fixnump
             | Op::Cons | Op::Car | Op::Cdr | Op::CarSafe | Op::Length | Op::List | Op::Vector | Op::Aref
             | Op::CopySequence | Op::Append | Op::Assq | Op::Member | Op::Memq | Op::Nth
             | Op::Null | Op::Consp | Op::Symbolp | Op::Stringp | Op::Eq | Op::DeepEqual | Op::Windowp
             | Op::ByteString | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes | Op::IsMultibyte | Op::Kbd
-            | Op::MakeHashTable | Op::CopyHashTable | Op::Gethash | Op::HashTableCount | Op::HashTableP
+            | Op::CopyHashTable | Op::Gethash | Op::HashTableCount | Op::HashTableP
             | Op::HashTableTest | Op::HashTableSize | Op::HashTableWeakness | Op::HashTableRehashSize
             | Op::HashTableRehashThreshold
             | Op::MakeMarker | Op::MakeSparseKeymap | Op::MakeInterpretedClosure
@@ -21,11 +20,14 @@ impl Primitive {
             Op::Format | Op::DisplayError => Effect::Settings,
             Op::Apply => Effect::Calls,
             Op::Nreverse | Op::Aset | Op::Setcar | Op::Setcdr | Op::Puthash | Op::Remhash | Op::Clrhash => Effect::MutatesArgs,
-            Op::Substring | Op::BufferSubstring | Op::BufferString | Op::CharToByte | Op::ByteToChar
+            // A marker's position counts as a number, and the name of a hash table's test is a property of a symbol.
+            Op::Add | Op::Div | Op::Sub | Op::Mul | Op::Less | Op::Equal | Op::Inc | Op::Dec | Op::Max | Op::Min
+            | Op::MakeHashTable
+            | Op::Substring | Op::BufferSubstring | Op::BufferString | Op::CharToByte | Op::ByteToChar
             | Op::GetProperty | Op::RawPropertiesAt | Op::GetCharProperty | Op::GetBuffer
             | Op::MarkerPosition | Op::MarkerBuffer | Op::MarkerInsertionType | Op::OverlayStart | Op::OverlayEnd
             | Op::OverlayGet | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange
-            | Op::MatchString | Op::MatchBeginning | Op::MatchEnd | Op::MatchData | Op::SyntaxTable
+            | Op::MatchString | Op::MatchBeginning | Op::MatchEnd | Op::SyntaxTable
             | Op::StandardSyntaxTable | Op::CopySyntaxTable | Op::Keymapp | Op::CurrentGlobalMap
             | Op::Featurep | Op::Boundp | Op::Fboundp | Op::Get | Op::SymbolValue | Op::SpecialVariableP
             | Op::ErrorMessage | Op::LocateLibrary | Op::Daemonp | Op::CacheStats | Op::CacheEntries
@@ -34,7 +36,8 @@ impl Primitive {
             | Op::WindowParent | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowLiveP
             | Op::WindowParameter | Op::WindowParameters | Op::WindowMargins | Op::WindowPixelWidth
             | Op::WindowPixelHeight | Op::WindowTotalWidth | Op::WindowTotalHeight | Op::WindowNewPixel => Effect::Reads,
-            Op::SearchForward | Op::SearchBackward | Op::LookingAt | Op::StringMatch | Op::ReSearchForward
+            // `match-data' fills the list it is given to reuse, and moves markers.
+            Op::MatchData | Op::SearchForward | Op::SearchBackward | Op::LookingAt | Op::StringMatch | Op::ReSearchForward
             | Op::ReSearchBackward
             | Op::EncodeBufferUtf8 | Op::DecodeBufferUtf8 | Op::InsertFileBytes | Op::ProcessLines
             | Op::SwitchToBuffer | Op::YankFontLockFace | Op::YankCategory
