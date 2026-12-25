@@ -57,3 +57,31 @@ fn a_long_honest_parse_ends_by_itself_or_when_unwanted() {
     drop(wanted);
     assert_eq!(parse("json", dense(), &asked).0, Err(Halt::Stopped));
 }
+
+/// A window at the end of a megabyte whose last part is endless, as after
+/// `end-of-buffer`, while the thread still reads what comes before: every
+/// frame that lays it out, for a scroll or a property, asks for a view of
+/// its rows. They are parsed once until an edit, not a second a frame. No
+/// frame is drawn here and no parse has a thread: nothing but what the text
+/// remembers keeps the next one from them.
+#[test]
+fn a_view_given_up_is_not_tried_again() {
+    let kotlin = romacs_grammars::BUNDLED.iter().find(|g| g.name == "kotlin").expect("a bundled grammar");
+    crate::register_bundled_grammars(vec![crate::BundledGrammar {
+        name: kotlin.name, language: kotlin.language, url: kotlin.url, commit: kotlin.commit,
+    }]);
+    let mut vm = crate::Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source(&format!("(progn (insert {:?}) (treesit-parser-create 'kotlin))", endless())).unwrap();
+    let tries = |vm: &mut crate::Vm, start, end| {
+        let buffer = vm.eval_source_raw("(current-buffer)").unwrap();
+        let before = super::native::parses_on_this_thread();
+        assert!(vm.treesit_view_begin(buffer, start, end).unwrap().is_none(), "the view has no tree");
+        super::native::parses_on_this_thread() - before
+    };
+    assert_eq!(tries(&mut vm, 0, 60), 1);
+    assert_eq!(tries(&mut vm, 0, 60), 0, "the same rows");
+    assert_eq!(tries(&mut vm, 30, 90), 0, "scrolled");
+    vm.eval_source("(insert \" \")").unwrap();
+    assert_eq!(tries(&mut vm, 0, 60), 1, "edited");
+}

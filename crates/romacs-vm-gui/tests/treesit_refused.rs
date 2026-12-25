@@ -109,16 +109,11 @@ fn frames_go_on_without_a_tree() {
 
 /// A shown buffer named NAME of TEXT in MODE, its frames settled.
 fn shown(vm: &mut Vm, name: &str, text: &str, mode: &str) {
-    visited(vm, name, text, mode);
-    settled(vm);
-}
-
-/// The same before its first frame.
-fn visited(vm: &mut Vm, name: &str, text: &str, mode: &str) {
     vm.set_background_wake(std::sync::Arc::new(|| {}));
     vm.eval_source(&format!("(progn (require 'kotlin-ts-mode) (require 'js) (set-window-buffer nil (get-buffer-create {name:?})) (set-buffer {name:?}) \
         (insert {text:?}) ({mode}) (font-lock-mode 1) (jit-lock-register #'font-lock-fontify-region) \
         (setq-local fontification-functions '(jit-lock-function)) (goto-char (point-min)))")).unwrap();
+    settled(vm);
 }
 
 /// The frames a session shows until all of its text, which has a tree, is
@@ -156,27 +151,6 @@ fn another_parser_without_a_tree_costs_no_faces() {
         }
         vm.eval_source("(treesit-font-lock-fontify-region (point-min) (point-max))").unwrap();
         assert_eq!(face(&mut vm, "return"), "font-lock-keyword-face");
-    });
-}
-
-/// While the first parse of such a text runs, the evaluator tries the rows
-/// a window shows once, not again for each frame.
-#[test]
-fn a_view_given_up_is_not_tried_again() {
-    on_evaluator(|| {
-        let mut vm = bootstrapped();
-        let more = "fun f(a: Int): Int {\n    return a + 1\n}\n".repeat(25_000);
-        visited(&mut vm, "view", &(more + &kotlin("#")), "kotlin-ts-mode");
-        vm.eval_source("(goto-char (point-max))").unwrap();
-        let parses = romacs_vm::treesit_parses_on_this_thread();
-        for _ in 0..5 {
-            vm.eval_source("(put-text-property (- (point-max) 100) (point-max) 'line-prefix (number-to-string (random)))").unwrap();
-            frame(&mut vm);
-        }
-        let tried = romacs_vm::treesit_parses_on_this_thread() - parses;
-        assert!(!vm.land_treesit(), "the first parse ended before the frames did");
-        assert_eq!(tried, 1);
-        vm.eval_source("(kill-buffer \"view\")").unwrap();
     });
 }
 
