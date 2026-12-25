@@ -1,4 +1,4 @@
-;;; romacs-mail-resize-tests.el --- Compose divider resizing -*- lexical-binding: t; -*-
+;;; romacs-mail-resize-tests.el --- The divider of a draft -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
@@ -6,25 +6,17 @@
 (require 'cl-lib)
 (require 'romacs-mail-send)
 
-(declare-function romacs--run-window-change-functions "window-change")
-
-(ert-deftest romacs-mail-resize-only-refits-the-displayed-draft ()
-  (save-window-excursion
-    (with-temp-buffer
-      (let ((hidden (current-buffer)))
-        (with-temp-buffer
-          (dolist (draft (list hidden (current-buffer)))
-            (with-current-buffer draft
-              (insert mail-header-separator "\n")
-              (romacs-mail-compose-minor-mode 1)
-              (romacs-mail-send--decorate-separator)
-              (overlay-put romacs-mail-send--sep-overlay 'display "short")))
-          (set-window-buffer (selected-window) (current-buffer))
-          (romacs--run-window-change-functions)
-          (should (equal (overlay-get romacs-mail-send--sep-overlay 'display)
-                         (get-text-property 0 'display (romacs-ui-rule))))
-          (with-current-buffer hidden
-            (should (equal (overlay-get romacs-mail-send--sep-overlay 'display) "short"))))))))
+(ert-deftest romacs-mail-divider-is-a-rule-while-the-mode-is-on ()
+  "The rule fits any width as it is drawn: nothing runs when a window changes."
+  (with-temp-buffer
+    (insert "To: a@example.org\n" mail-header-separator "\nbody\n")
+    (let ((at (progn (goto-char (point-min)) (pos-bol 2))))
+      (romacs-mail-compose-minor-mode 1)
+      (should (equal (get-char-property at 'display) (get-text-property 0 'display (romacs-ui-rule))))
+      (should (equal (get-char-property at 'face) (get-text-property 0 'face (romacs-ui-rule))))
+      (should-not (local-variable-p 'window-size-change-functions))
+      (romacs-mail-compose-minor-mode -1)
+      (should-not (overlays-in (point-min) (point-max))))))
 
 (ert-deftest romacs-mail-divider-is-never-in-the-mail-sent ()
   "The file handed to the daemon has the words typed and no rule."
