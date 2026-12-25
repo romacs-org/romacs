@@ -612,29 +612,31 @@ so this asks before: a message it is sending could be cut short."
 ;;; What views ask
 
 (defvar-local romacs-mail-view--asked nil
-  "The newest request of each method whose reply this view takes, an alist.
-It is there until answered, and a change of mode forgets it.")
+  "The newest request of each key whose reply this view takes, an alist.
+It is there until answered, and a change of mode forgets it.  A key is the
+request's method, or says too which of several of one method it is.")
 
-(defun romacs-mail-view-forget (method)
-  "Take no reply to what this view last asked by METHOD."
-  (setf (alist-get method romacs-mail-view--asked nil t #'equal) nil))
+(defun romacs-mail-view-forget (key)
+  "Take no reply to what this view last asked by KEY."
+  (setf (alist-get key romacs-mail-view--asked nil t #'equal) nil))
 
 (defun romacs-mail-view-asked-p (method)
   "Whether this view waits for the answer to what it last asked by METHOD."
   (and (assoc method romacs-mail-view--asked) t))
 
-(defun romacs-mail-view-request (method params callback)
+(defun romacs-mail-view-request (method params callback &optional key)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
-A reply to a request before the last, or to a mode before this, is dropped."
-  (let ((view (current-buffer)) (request (list method)))
-    (setf (alist-get method romacs-mail-view--asked nil nil #'equal) request)
+A reply to a request before the last by KEY, METHOD unless given, or to a
+mode before this, is dropped."
+  (let* ((view (current-buffer)) (key (or key method)) (request (list key)))
+    (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
     (romacs-mail-request
      method params
      (lambda (result err)
        (when (and (buffer-live-p view)
-                  (eq request (alist-get method (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+                  (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
          (with-current-buffer view
-           (romacs-mail-view-forget method)
+           (romacs-mail-view-forget key)
            (funcall callback result err)
            (romacs-mail-point-drawn (and (not err) request))))))))
 

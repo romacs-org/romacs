@@ -52,5 +52,24 @@
       (ert-info ((format "%S to %S" was is))
         (should (eq step (romacs-mail-home--status-step was is)))))))
 
+(ert-deftest romacs-mail-home-counts-take-the-last-answer-of-each-search ()
+  "Two rounds are asked, and answered newest first."
+  (let ((held nil) (romacs-mail-saved-searches '((:name "A" :query "tag:a") (:name "B" :query "tag:b"))))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "count") (progn (push (cons id (gethash "query" params)) held) nil)
+            (romacs-mail-tests--default-handler method params id)))
+      (save-window-excursion
+        (romacs-mail)
+        (should (romacs-mail-tests--wait (lambda () (= (length held) 2))))
+        (romacs-mail-home-refresh)
+        (should (romacs-mail-tests--wait (lambda () (= (length held) 4))))
+        (let ((n 40))
+          (pcase-dolist (`(,id . ,_) held)
+            (romacs-agent-rpc-send fake-peer (romacs-agent-rpc-result id (romacs-agent-rpc-object "count" n)))
+            (cl-decf n 10)))
+        (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-awaiting-p "count")))))
+        (should (equal '(30 40) (mapcar (lambda (query) (gethash query romacs-mail-home--counts)) '("tag:a" "tag:b"))))))))
+
 (provide 'romacs-mail-home-tests)
 ;;; romacs-mail-home-tests.el ends here

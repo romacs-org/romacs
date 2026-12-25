@@ -41,9 +41,6 @@
 (defvar-local romacs-mail-home--counts nil
   "Hash table mapping saved-search query strings to integer counts or nil.")
 
-(defvar-local romacs-mail-home--generation 0
-  "Monotonic generation token guarding async replies for this buffer.")
-
 (defvar-local romacs-mail-home--filling nil
   "The newest fill of this restored view, whose tags alone settle it.")
 
@@ -435,20 +432,17 @@ Each window keeps its own search or tag, else goes where point does."
 (defun romacs-mail-home--fetch-counts ()
   "Request live thread counts asynchronously for every saved search."
   (unless (romacs-mail-indexing-p (romacs-mail-status))
-    (let ((buf (current-buffer))
-          (gen (cl-incf romacs-mail-home--generation)))
-      (dolist (entry romacs-mail-saved-searches)
-        (let ((query (plist-get entry :query)))
-          (romacs-mail-request
-           "count" (romacs-agent-rpc-object "query" query
-                                            "utc_offset" (or (car (current-time-zone)) 0))
-           (lambda (result err)
-             (when (and (not err) (hash-table-p result) (buffer-live-p buf))
-               (with-current-buffer buf
-                 (when (= romacs-mail-home--generation gen)
-                   (let ((n (gethash "count" result)))
-                     (puthash query n romacs-mail-home--counts)
-                     (romacs-mail-home--update-count query n))))))))))))
+    (dolist (entry romacs-mail-saved-searches)
+      (let ((query (plist-get entry :query)))
+        (romacs-mail-view-request
+         "count" (romacs-agent-rpc-object "query" query
+                                          "utc_offset" (or (car (current-time-zone)) 0))
+         (lambda (result err)
+           (when (and (not err) (hash-table-p result))
+             (let ((n (gethash "count" result)))
+               (puthash query n romacs-mail-home--counts)
+               (romacs-mail-home--update-count query n))))
+         (list "count" query))))))
 
 (defun romacs-mail-home--fetch-status ()
   "Request current daemon status asynchronously."
