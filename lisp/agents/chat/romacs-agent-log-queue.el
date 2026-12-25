@@ -170,8 +170,8 @@ anew when the messages are others, even ones that read the same."
                  (cl-every #'eq items romacs-agent-log-queue--drawn))
       (setq romacs-agent-log--rows nil romacs-agent-log-queue--drawn (copy-sequence items)))
     (concat (romacs-agent-log-queue-held-rows (romacs-agent--held-messages romacs-agent-log--session)
-                                              romacs-agent-log-row-width)
-            (romacs-agent-log-queue-rows items romacs-agent-log-row-width romacs-agent-log-queue--editing)
+                                              (romacs-agent-log--page-width))
+            (romacs-agent-log-queue-rows items (romacs-agent-log--page-width) romacs-agent-log-queue--editing)
             (romacs-agent-log-queue--resume-line
              (and items (romacs-agent-loaded (romacs-agent-id romacs-agent-log--session)))))))
 

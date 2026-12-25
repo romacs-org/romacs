@@ -19,6 +19,11 @@ impl crate::Shown {
     pub(crate) fn truncates(&self, leading: bool) -> bool {
         !matches!(self, crate::Shown::Inside) && !matches!(self, crate::Shown::Image(image) if leading || image.surface != 0)
     }
+
+    /// An image's height is its own, and so is a stretch's of a given one.
+    pub(crate) fn own_height(&self) -> bool {
+        matches!(self, crate::Shown::Image(_) | crate::Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. }))
+    }
 }
 
 /// A numbered row shares its clip with the gutter. Crop the image source

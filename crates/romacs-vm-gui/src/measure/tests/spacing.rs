@@ -389,3 +389,104 @@ fn a_zoomed_row_counts_before_it_is_painted() {
     h.paint();
     assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
 }
+
+/// A chat ends in a row as high as what its composer covers: at its end the
+/// last words stay clear of it as it grows, shrinks and goes, and a reader
+/// further up, who sees only the top of that row or none, stays where they
+/// are.
+#[test]
+fn a_chat_s_last_words_stay_clear_of_its_composer() {
+    let mut h = hosted_with(Some((900, 900)));
+    let (line, _) = h.vm.canonical_cell();
+    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert romacs-agent-log-foot-row) (romacs-agent-log-foot-show-end nil))"#);
+    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    for covered in [70, 260, 100, 0] {
+        h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+        h.paint();
+        // Half a line, or the empty row that is left, stands between them, and
+        // what is over of a window that scrolls by lines.
+        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
+        let line = i64::from(line);
+        let (free, own) = (body - covered - top - line, if covered == 0 { line } else { line / 2 });
+        assert!((own - 1..=own + line + 1).contains(&free), "{covered}: {free} free of a line of {line}");
+    }
+    h.eval("(romacs-agent-log-foot-cover (selected-window) 70)");
+    for up in [2, 40] {
+        h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
+        h.paint();
+        let place = h.eval("(list (window-start) (point))");
+        for covered in [260, 70] {
+            h.eval(&format!("(romacs-agent-log-foot-cover (and (> {covered} 0) (selected-window)) {covered})"));
+            h.paint();
+            assert_eq!(h.eval("(list (window-start) (point))"), place, "{up} lines up, {covered} covered");
+        }
+    }
+}
+
+/// The room is the window's the composer is in, not the chat's: a small
+/// window on the same chat ended in blank as high as the other's composer
+/// and paged by a line, and each was put at the end as the other's grew.
+#[test]
+fn a_composer_takes_room_in_its_own_window_alone() {
+    let mut h = hosted_with(Some((900, 900)));
+    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert romacs-agent-log-foot-row) (defvar tall (selected-window)) (defvar small (split-window nil -12))
+        (dolist (w (list tall small)) (romacs-agent-log-foot-show-end w)))"#);
+    // The rows of the text each window ends with, above what it leaves blank.
+    let state = "(mapcar (lambda (w) (list (window-start w) (window-point w))) (list small tall))";
+    h.paint();
+    let bare = h.eval(state);
+    h.eval("(romacs-agent-log-foot-cover tall 300)");
+    h.paint();
+    let small = "(list (window-start small) (window-point small))";
+    let at_rest = h.eval(small);
+    assert!(bare.starts_with(&format!("({at_rest}")), "{bare}: {at_rest}");
+    assert_ne!(h.eval(state), bare);
+    // The composer moves: the window it left is as it was before it came.
+    h.eval("(romacs-agent-log-foot-cover small 120)");
+    h.paint();
+    let tall = "(list (window-start tall) (window-point tall))";
+    assert!(bare.ends_with(&format!("{})", h.eval(tall))), "{bare}: {}", h.eval(tall));
+    assert_ne!(h.eval(small), at_rest);
+    h.eval("(romacs-agent-log-foot-cover nil 0)");
+    h.paint();
+    assert_eq!(h.eval(state), bare);
+}
+
+/// An input is as high as its header and the draft as drawn, whose rows are
+/// spaced by its buffer and start with air: counted in the frame's lines,
+/// the last of a draft was cut. The air moves no letter, and counting the
+/// rows of plain words lays out no text.
+#[test]
+fn an_input_is_as_high_as_its_spaced_draft() {
+    let mut h = windowed();
+    h.eval(r#"(progn (require 'romacs-input) (defvar draft (generate-new-buffer " *draft*"))
+        (with-current-buffer draft (setq-local line-spacing 0.2))
+        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :header-fn (lambda (_) "Model"))))"#);
+    let line = i64::from(h.vm.canonical_cell().0);
+    for lines in 1..=6_i64 {
+        h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n"))
+            (overlay-put (romacs-input-session-start-ov session) 'before-string romacs-input--header-air))"#));
+        let texts = |h: &mut Hosted| h.eval("(cdr (assq 'window-texts (romacs--display-stats)))");
+        let before = texts(&mut h);
+        let high: i64 = h.eval("(round (* (plist-get (cdr (romacs-input--session-geometry session (selected-window) (selected-frame))) :lines)
+            (with-current-buffer draft (romacs-input--row-height (selected-frame)))))").parse().unwrap();
+        assert_eq!(texts(&mut h), before, "{lines}: counted in a text of its own");
+        let widths = h.eval("(with-current-buffer draft (let ((ov (romacs-input-session-start-ov session)))
+            (cons (car (buffer-text-pixel-size)) (progn (overlay-put ov 'before-string nil) (prog1 (car (buffer-text-pixel-size)) (overlay-put ov 'before-string romacs-input--header-air))))))");
+        let (aired, bare) = widths.trim_matches(['(', ')']).split_once(" . ").unwrap();
+        assert_eq!(aired, bare, "{lines}: the first line starts apart from the others");
+        let drawn: i64 = h.eval("(progn (set-window-buffer nil draft) (prog1 (cdr (window-text-pixel-size)) (set-window-buffer nil (romacs-input-session-owner session))))").parse().unwrap();
+        let row: i64 = h.eval("(with-current-buffer draft (romacs-input--row-height (selected-frame)))").parse().unwrap();
+        assert!(row > line && drawn > lines * row, "{lines}: {drawn}, a row {row} of {line}");
+        assert!((line + drawn..=line + drawn + 4).contains(&high), "{lines}: {high} for {drawn} under a line of {line}");
+    }
+    // One that says none is not spaced, whatever text one reads is.
+    let row = h.eval(r#"(progn (setq-default line-spacing 0.5)
+        (defvar plain (romacs-input-create :owner (current-buffer) :buffer (generate-new-buffer " *plain*")))
+        (with-current-buffer (romacs-input-session-buffer plain) (romacs-input--row-height (selected-frame))))"#);
+    assert_eq!(row, line.to_string());
+}

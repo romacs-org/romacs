@@ -53,7 +53,7 @@ impl Source<'_, '_> {
     /// `get_next_display_element`: a display table entry precedes the
     /// composition, glyphless, escape and plain-character cases.
     pub(super) fn character(&mut self, c: u32, origin: Origin) -> R<()> {
-        if let Some(table) = self.look.display_table {
+        if let Some(table) = self.look.characters {
             let entry = self.leaf.vm.char_table_get(table, c as usize).map_err(Fault::Error)?;
             if let Ok(items) = self.leaf.vector_values(entry) {
                 self.leaf.vm.note_read(entry);
@@ -186,9 +186,10 @@ impl Leaf<'_> {
     /// sets the escape or control glyph.
     pub(crate) fn text_shows_glyphs(&mut self, from: usize, to: usize) -> R<bool> {
         let look = Look::new(self)?;
-        if let Some(table) = look.display_table
-            && let Some(Object::CharTable(t)) = self.vm.object_if(table)
-            && (t.parent() != Value::NIL || !t.all_nil() || t.extras().get(2..4).is_some_and(|s| s.iter().any(|&v| v != Value::NIL))) {
+        if look.characters.is_some() || look.display_table.is_some_and(|table| match self.vm.object_if(table) {
+            Some(Object::CharTable(t)) => t.extras().get(2..4).is_some_and(|s| s.iter().any(|&v| v != Value::NIL)),
+            _ => false,
+        }) {
             return Ok(true);
         }
         let glyphless = match self.vm.object_if(look.glyphless) { Some(Object::CharTable(t)) if !t.extras().is_empty() => Some(look.glyphless), _ => None };

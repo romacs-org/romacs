@@ -30,6 +30,9 @@
   (romacs-agent-log-cards-tests--with
     (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "ls")))
     (draw :type 'delta :text "Meanwhile.")
+    ;; The chat's marks are its own: one for all takes every window's plain
+    ;; text off the fast path.
+    (should-not standard-display-table)
     (let* ((at (text-property-not-all (point-min) (point-max) 'romacs-block nil))
            (card (get-text-property at 'romacs-block))
            (keys (text-property-any at (point-max) 'romacs-agent-log-keys t)))
@@ -39,31 +42,48 @@
       (should (eq (get-text-property keys 'romacs-block) card))
       (search-forward "allow")
       (should (eq (car (get-text-property (match-beginning 0) 'romacs-block)) card))
+      ;; The room under its keys is the card's: the row, and so its boxes, is
+      ;; as high as its words.
+      (should (> (cddr (plist-get (cdr card) :bleed)) (cadr (plist-get (cdr card) :bleed))))
+      (should-not (text-property-not-all (pos-bol) (pos-eol) 'display nil))
       ;; What follows stands a blank line off it.
       (should (string-match-p "deny *\n\nMeanwhile" (shown)))
-      ;; Settled, its keys leave no line behind and the card goes quiet.
+      ;; Settled, it is two lines of the page: no card, none of its input.
       (draw :type 'answered :request-id "r" :behavior "deny")
-      (should-not (string-search "allow" (shown)))
-      (let ((end (next-single-property-change at 'romacs-block)))
-        (should-not (string-suffix-p "\n\n" (buffer-substring at end)))
-        (should-not (plist-get (cdr (get-text-property at 'romacs-block)) :rail))))))
+      (should (string-match-p "asked to run: \\$ ls\n. denied (who: not recorded)\n\nMeanwhile" (shown)))
+      (dolist (key '(romacs-block line-prefix romacs-agent-log-keys romacs-agent-log-request))
+        (should-not (text-property-not-all (point-min) (point-max) key nil)))
+      ;; RET on it shows what was asked whole.
+      (should (hash-table-p (car (get-text-property at 'romacs-agent-log-full)))))))
+
+(ert-deftest romacs-agent-log-cards-an-answered-question-keeps-its-question ()
+  (dolist (options '(("Red" "Blue") nil))
+    (romacs-agent-log-cards-tests--with
+      (draw :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)
+            :questions `(("Which one?" :options ,options)))
+      (should (eq (and (string-search "Red · Blue" (shown)) t) (and options t)))
+      (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
+            :answers #s(hash-table test equal data ("Which one?" "Blue")))
+      (draw :type 'answered :request-id "q" :behavior "allow")
+      (should (string-match-p "^The agent asked you:\nWhich one\\?\n✓ answered: Blue\n" (shown))))))
 
 (ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
-  ;; Who answered is the card's last line, whether or not words came after it.
+  ;; Who answered is its last line, whether or not words came after it.
   (romacs-agent-log-cards-tests--with
     (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "make")))
     (draw :type 'delta :text "Meanwhile.")
     (draw :type 'attributed :request-id "r" :actor '(:kind "user") :decision "allow")
-    (draw :type 'answered :request-id "r" :behavior "allow")
     (goto-char (point-min))
     (search-forward "allowed by you")
     (let ((at (match-beginning 0)))
+      ;; The harness has not taken it yet: on its card still.
       (should (eq (get-text-property at 'romacs-block)
                   (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-block nil) 'romacs-block)))
       (should-not (memq 'romacs-agent-log-note (ensure-list (get-text-property at 'face)))))
+    (draw :type 'answered :request-id "r" :behavior "allow")
     (should (string-match-p "allowed by you\n\nMeanwhile" (shown)))
     ;; It asks nothing any more, nor warns.
-    (should (string-match-p "^· The agent asked to run Bash:$" (shown)))
+    (should (string-match-p "^The agent asked to run: \\$ make\n✓ allowed by you\n" (shown)))
     (should-not (string-search "wants to run" (shown)))
     (should-not (string-search "not recorded" (shown)))))
 
@@ -84,58 +104,250 @@
     (should-not romacs-agent-log--asks)
     (widen)
     (let ((shown (buffer-substring-no-properties (point-min) (point-max))))
-      (should (string-match-p "asked to run Bash" shown))
+      (should (string-match-p "asked to run: \\$ make" shown))
       (should-not (string-search "wants to run" shown))
       (should (= (how-many "allowed by you" (point-min) (point-max)) 1))
       (should (string-suffix-p "my draft" shown)))))
 
-(ert-deftest romacs-agent-log-cards-keep-code-boxed-when-links-change ()
-  ;; Showing links as written draws a card's words again: on the same card,
-  ;; the code in them alone on a box of its own.
+;; Defect: code and tables in the prose's family no longer line up.
+(ert-deftest romacs-agent-log-cards-prose-takes-a-family-and-code-does-not ()
+  (let ((frame-family (face-attribute 'default :family)))
+    (cl-flet ((families (face) (cl-loop for spec in (cdr (assq face face-remapping-alist))
+                                        when (plist-get (ensure-list spec) :family) collect it)))
+      (romacs-agent-log-cards-tests--with (should-not face-remapping-alist)
+        (should-not (get-text-property 0 'face (romacs-agent-log--separator-field "x"))))
+      (unwind-protect
+          (progn
+            (set-face-attribute 'romacs-agent-log-prose nil :family "Some Serif")
+            (romacs-agent-log-cards-tests--with
+              (should (memq 'romacs-agent-log-prose (assq 'default face-remapping-alist)))
+              (dolist (face '(romacs-markdown-code romacs-markdown-code-block romacs-markdown-table romacs-agent-log-tool))
+                (should (equal (families face) (list frame-family))))
+              ;; The cards, whose words have no face of their own.
+              (should (equal (plist-get (get-text-property 0 'face (romacs-agent-log--separator-field "x")) :family) frame-family))))
+        (set-face-attribute 'romacs-agent-log-prose nil :family 'unspecified)))))
+
+;; Defect: words drawn again took the box of the code they end with.
+(ert-deftest romacs-agent-log-cards-box-only-the-code-of-an-arrival ()
+  ;; Also once showing links as written draws its words again.
   (romacs-agent-log-cards-tests--with
     (draw :type 'input :text "x"
           :messages (list (list :from '(:name "peer") :kind "peer"
                                 :text "See [a](https://e.org).\n\n```sh\nls\n```\n")))
-    (cl-flet ((boxes (words)
+    (cl-flet ((boxed (words)
                 (goto-char (point-min))
                 (search-forward words)
-                (let ((block (get-text-property (match-beginning 0) 'romacs-block)))
-                  (if (eq (car block) 'romacs-block) 1 (length block)))))
-      (let ((before (list (boxes "See") (boxes "ls"))))
-        (romacs-markdown-toggle-link-display)
-        (unwind-protect
-            (progn (should (string-search "https://e.org" (shown)))
-                   (should (equal (list (boxes "See") (boxes "ls")) before))
-                   (should (equal before '(1 2))))
-          (romacs-markdown-toggle-link-display))
-        (should (equal (list (boxes "See") (boxes "ls")) before))))))
+                (and (get-text-property (match-beginning 0) 'romacs-block) t)))
+      (dolist (link '("a." "https://e.org" "a."))
+        (should (string-search link (shown)))
+        (should (equal (mapcar #'boxed '("peer" "See" "ls")) '(nil nil t)))
+        (romacs-markdown-toggle-link-display))
+      (romacs-markdown-toggle-link-display))))
 
 (ert-deftest romacs-agent-log-cards-say-who-and-what-went-wrong ()
   ;; A sender keeps its hue; only what needs seeing to takes a state's tone.
   (romacs-agent-log-cards-tests--with
-    (cl-flet ((face-of (words)
+    (cl-flet ((mark-over (words)
                 (goto-char (point-min))
                 (search-forward words)
-                (let ((block (get-text-property (match-beginning 0) 'romacs-block)))
-                  (plist-get (cdr (if (eq (car block) 'romacs-block) block (car block))) :face))))
+                (forward-line -1)
+                (get-text-property (point) 'face)))
       (draw :type 'input :text "m"
             :messages '((:kind "child" :from (:name "a") :text "one" :wake (:state "completed"))
                         (:kind "child" :from (:name "b") :text "two" :wake (:state "failed"))
                         (:kind "child" :from (:name "a") :text "three")))
-      (should (eq (face-of "one") (face-of "three")))
-      (should-not (eq (face-of "one") 'romacs-ui-surface-success))
-      (should (eq (face-of "two") 'romacs-ui-surface-error)))))
+      (should (equal (mark-over "one") (mark-over "three")))
+      (should (memq (gethash "a" romacs-agent-log-rounds--hues) (ensure-list (mark-over "one"))))
+      (should (memq 'romacs-ui-error (ensure-list (mark-over "two")))))))
 
 (ert-deftest romacs-agent-log-cards-show-what-was-sent ()
-  ;; The words another session got, whichever harness's tool sent them.
+  ;; The words another session got as they read, no box, under its name,
+  ;; whichever harness's tool sent them.
   (dolist (tool '("mcp__romacs__romacs_task_send" "SendMessage" "Message subagent"))
     (romacs-agent-log-cards-tests--with
-      (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are you on it?" "to" "b")))
+      (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are **you** on it?" "to" "b")))
       (should-not (string-search "Are you on it?" (shown)))
       (draw :type 'tool :state 'completed :id "t" :output "{}")
       (goto-char (point-min))
       (search-forward "Are you on it?")
-      (should (get-text-property (match-beginning 0) 'romacs-block)))))
+      (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
+      (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
+      (goto-char (match-beginning 0))
+      (let ((column (current-column)))
+        (forward-line -1)
+        (move-to-column column)
+        (should (memq 'romacs-agent-message (ensure-list (get-text-property (point) 'face))))
+        (should (= (char-before) ?\s))))))
+
+;; Defect: read past the narrowing, the end of the transcript signalled and
+;; the event was never drawn.
+(ert-deftest romacs-agent-log-cards-live-events-are-drawn-past-a-narrowing ()
+  (let ((bash #s(hash-table test equal data ("command" "ls"))) whole)
+    (dolist (narrowed '(nil t))
+      (romacs-agent-log-cards-tests--with
+        (draw :type 'input :text "Go on")
+        (draw :type 'delta :text "I look.")
+        (draw :type 'tool :state 'started :id "a" :name "Bash" :input bash)
+        (when narrowed (narrow-to-region (point-min) (+ (point-min) 3)))
+        (dolist (event `((:type tool :state completed :id "a" :output "one\ntwo")
+                         (:type tool :state started :id "b" :name "Agent")
+                         (:type thinking :text "First thought" :parent "b")
+                         (:type thinking :text " goes on.\nAnd more.\n" :parent "b")
+                         (:type delta :text "Found it.\n" :parent "b")
+                         (:type tool :state completed :id "b" :output "ok")
+                         (:type tool :state failed :id "gone" :name "Bash" :output "no such file")
+                         (:type thinking :text "So that is it.")
+                         (:type message-end)
+                         (:type delta :text "Done.")
+                         (:type done :duration 9)
+                         (:type arrival :from "peer" :text "See [a](https://e.org).")
+                         (:type error :text "lost")))
+          (apply #'draw event))
+        (when narrowed (should (= (- (point-max) (point-min)) 3)) (widen))
+        (if narrowed (should (equal (shown) whole)) (setq whole (shown)))))))
+
+;; Defect: an accepted draft goes in by no event; past a narrowing it
+;; signalled, and its text stayed in the composer.
+(ert-deftest romacs-agent-log-cards-an-accepted-draft-is-drawn-past-a-narrowing ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'input :text "Go on")
+    (draw :type 'delta :text "I look.")
+    (draw :type 'done :duration 9)
+    (narrow-to-region (point-min) (+ (point-min) 3))
+    (cl-letf (((symbol-function 'romacs-agent-log--commands-p) (lambda (&rest _) t))
+              ((symbol-function 'romacs-agent-log--draft) (lambda () "followup")))
+      (romacs-agent-log--draw-sent '(:draft-id "d1") nil nil))
+    (should (= (buffer-size) (- (progn (widen) (point-max)) (point-min))))
+    (should (string-match-p "9s\n\n\n?.*followup\n\n" (shown)))))
+
+;; Defect: a quote reads the start of a long message, and what a link there
+;; led to was looked up by name in the rest: in an example, or in half a URL.
+(ert-deftest romacs-agent-log-cards-a-quote-links-only-what-it-read ()
+  (cl-flet ((target (text words)
+              (let ((quote (romacs-agent-log-quote text)))
+                (cdr (get-text-property (string-search words quote) 'romacs-markdown-link-target quote))))
+            (up-to (end) (concat "See [plan][p] and [more][m].\n\n[m]: https://more.example\n\n"
+                                 (make-string (- romacs-agent-log-quote--read 57 (length end)) ?字) end)))
+    (let ((far (concat "See [plan][p].\n\n" (make-string 4600 ?字) "\n\n```\n[p]: https://wrong.example\n```\n\n[p]: https://right.example\n")))
+      (should-not (target far "plan"))
+      (should (string-prefix-p "See [plan][p].\n字" (substring-no-properties (romacs-agent-log-quote far)))))
+    (dolist (end '("\n\n[p]: https://example.org" "\n\n[p]: https://example.org/a "))
+      (let ((text (concat (up-to end) "/doc/plan.html")))
+        (should (= (string-search "/doc" text) romacs-agent-log-quote--read))
+        (should-not (target text "plan"))
+        (should (equal (target text "more") "https://more.example"))))
+    ;; Cut between its two halves, a link by another name is none by its own.
+    (let ((text (concat "[more][m]\n\n[m]: https://more.example\n\n" (make-string (- romacs-agent-log-quote--read 41) ?\n) "[m][p]\n\n[p]: https://plan.example")))
+      (should (= (string-search "[p]" text) romacs-agent-log-quote--read))
+      (should-not (member "m" (string-lines (romacs-agent-log-quote text)))))
+    ;; No space for longer than one is looked for.
+    (let ((text (concat (make-string 3600 ?字) "[plan](https://example.org/" (make-string 900 ?a) ")")))
+      (should-not (text-property-not-all 0 (length (romacs-agent-log-quote text)) 'romacs-markdown-link-target nil (romacs-agent-log-quote text))))))
+
+;; Defect: a message was cut inside a word wherever a line of it was long,
+;; so what followed read as damaged.
+(ert-deftest romacs-agent-log-cards-a-quote-is-cut-once-after-a-word ()
+  (let* ((long (mapconcat #'identity (make-list 60 "Ζωγραφίσατε") " "))
+         (lines (split-string (substring-no-properties (romacs-agent-log-quote (concat "First.\n\n" long "\n\nLast."))) "\n")))
+    (should (equal (car lines) "First."))
+    (should (string-suffix-p " Ζωγραφίσατε…" (nth 1 lines)))
+    (should (string-prefix-p "… more" (nth 2 lines)))
+    (should-not (nthcdr 3 lines))))
+
+;; Defect: a quote of what was sent kept links as they showed when it was
+;; drawn, and a click on one found nothing.
+(ert-deftest romacs-agent-log-cards-quotes-show-links-alike-both-ways ()
+  (let ((text "See [abc](https://one.example)."))
+    (romacs-agent-log-cards-tests--with
+      (draw :type 'arrival :from "peer" :text text)
+      (draw :type 'tool :state 'started :id "t" :name "SendMessage" :input (let ((h (make-hash-table :test 'equal))) (puthash "message" text h) (puthash "to" "b" h) h))
+      (draw :type 'tool :state 'completed :id "t" :output "{}")
+      (cl-flet ((both (words) (should (= (how-many (concat "^\\(?:  \\)?" (regexp-quote words) "$") (point-min) (point-max)) 2))))
+        (both "See abc.")
+        (goto-char (point-max))
+        (search-backward "abc")
+        (should (equal (nthcdr 2 (romacs-agent-log-links-at (point))) '("abc" "https://one.example")))
+        (romacs-markdown-toggle-link-display)
+        (unwind-protect
+            (progn (both text)
+                   ;; Earlier turns paged in now show them so too.
+                   (romacs-agent-log--draw-above
+                    session nil (lambda () (romacs-agent-log-draw session (list :type 'arrival :from "peer" :text (concat "Earlier: " text)))))
+                   (should (string-search (concat "Earlier: " text) (shown)))
+                   ;; It is in still, and RET on it shows the whole call.
+                   (goto-char (point-max))
+                   (search-backward "See")
+                   (should (equal (get-text-property (point) 'wrap-prefix) "  "))
+                   (should (equal (gethash "message" (car (get-text-property (point) 'romacs-agent-log-full))) text)))
+          (romacs-markdown-toggle-link-display))
+        (both "See abc.")))))
+
+;; Defect: the row its answer rewrote pushed its open call's start past it.
+(ert-deftest romacs-agent-log-cards-an-open-call-starts-at-its-row ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'delta :text "I ask.")
+    (draw :type 'tool :state 'started :id "a" :name "Agent" :input #s(hash-table test equal data ("description" "look" "run_in_background" t)))
+    (draw :type 'task :state 'started :id "a" :task "T" :subagent t)
+    (let* ((block (romacs-agent-log--block "a")) (start (marker-position (romacs-agent-log-call-start block))))
+      (draw :type 'tool :state 'completed :id "a" :output "started")
+      (should (romacs-agent-log--block "a"))
+      (should (= (romacs-agent-log-call-start block) start))
+      (should (eq (get-text-property start 'romacs-agent-log-entry) 'tool)))))
+
+(ert-deftest romacs-agent-log-cards-a-finished-row-opens-whole-from-its-end ()
+  ;; At its line's end too RET shows what the call answered.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
+    (draw :type 'tool :state 'completed :id "a" :output "one\ntwo")
+    (goto-char (point-min))
+    (dolist (at (list (point) (pos-eol)))
+      (should (equal (cdr (get-text-property at 'romacs-agent-log-full)) "one\ntwo")))))
+
+(ert-deftest romacs-agent-log-cards-going-back-reaches-the-first-entry ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'delta :text "First.")
+    (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
+    (goto-char (point-min))
+    (romacs-agent-log-next 1)
+    (should (looking-at-p ".* ls"))
+    (romacs-agent-log-previous 1)
+    (should (bobp))))
+
+(ert-deftest romacs-agent-log-cards-what-was-sent-stands-apart-from-what-follows ()
+  ;; Whether the next call was drawn before its answer came or after it.
+  (cl-flet ((sent (id) `(:type tool :state started :id ,id :name "SendMessage" :input ,(let ((h (make-hash-table :test 'equal))) (puthash "message" id h) h)))
+            (ran (id) `(:type tool :state started :id ,id :name "Bash" :input ,(let ((h (make-hash-table :test 'equal))) (puthash "command" id h) h)))
+            (ends (id) `(:type tool :state completed :id ,id :output "{}")))
+    (pcase-dolist (`(,events . ,want)
+                   `(((,(sent "one") ,(ends "one") ,(ran "ls")) . "one\n\n[^\n]+ ls\n")
+                     ((,(sent "one") ,(ran "ls") ,(ends "one")) . "one\n\n[^\n]+ ls\n")
+                     ((,(sent "one") ,(sent "two") ,(ends "one") ,(ends "two") (:type delta :text "Sent.")) . "  one\n\n[^\n]+\n  two\n\nSent\\.")
+                     ((,(sent "one") ,(ends "one") (:type done :duration 9) (:type input :text "Next")) . "  one\n\n[^\n]+ 9s\n\n\n[^\n]*Next")))
+      (romacs-agent-log-cards-tests--with
+        (dolist (event events) (apply #'draw event))
+        (should (string-match-p want (shown)))))))
+
+(ert-deftest romacs-agent-log-cards-an-end-with-nothing-to-say-draws-no-mark ()
+  ;; It is known to the rounds all the same: words before it are not the
+  ;; answer's.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'input :text "Go")
+    (draw :type 'delta :text "Done.")
+    (draw :type 'done)
+    (draw :type 'input :text "Next")
+    (should (string-suffix-p "Done.\n\n\n❯ Next\n\n" (shown)))
+    (should (text-property-any (point-min) (point-max) 'romacs-agent-log-entry 'turn))))
+
+;; Defect: a presented plan showed its Markdown as written, and what wrapped
+;; of a step went back under its number.
+(ert-deftest romacs-agent-log-cards-a-plan-reads-as-a-reply-does ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'plan :text "1. Keep `wall.rs`.\n2. Draw it.")
+    (goto-char (point-min))
+    (search-forward "wall.rs")
+    (should (equal (get-text-property (1- (point)) 'wrap-prefix) "   "))
+    (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
+    (should (invisible-p (point)))))
 
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here

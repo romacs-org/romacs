@@ -241,7 +241,7 @@ session, this editor's by default."
                             (buffer-local-value 'romacs-agent-log--composer buffer))
                         (romacs-agent-composer-visible-p buffer))))
     (romacs-agent-display buffer action)
-    (romacs-agent-log--show-end (selected-window))
+    (romacs-agent-log-foot-show-end (selected-window))
     (romacs-agent-log-source-seen romacs-agent-log--source session)
     (when-let* ((win (and was-comp (romacs-agent-composer--window-for buffer))))
       (romacs-agent-composer-open buffer win))
@@ -398,12 +398,12 @@ the session."
                                            (romacs-agent-log--entry-hidden-p next)))
                         (setq next (next-single-property-change next 'romacs-agent-log-entry)))
                       (or next pos))
-                  (let ((prev (previous-single-property-change pos 'romacs-agent-log-entry)))
-                    (while (and prev (> prev (point-min))
+                  (let ((prev (previous-single-property-change pos 'romacs-agent-log-entry nil (point-min))))
+                    (while (and (> prev (point-min))
                                 (or (not (get-text-property prev 'romacs-agent-log-entry))
                                     (romacs-agent-log--entry-hidden-p prev)))
-                      (setq prev (previous-single-property-change prev 'romacs-agent-log-entry)))
-                    (if (and prev (get-text-property prev 'romacs-agent-log-entry)
+                      (setq prev (previous-single-property-change prev 'romacs-agent-log-entry nil (point-min))))
+                    (if (and (get-text-property prev 'romacs-agent-log-entry)
                              (not (romacs-agent-log--entry-hidden-p prev)))
                         prev pos)))))
     (goto-char (min pos romacs-agent-log--end))))
@@ -454,25 +454,6 @@ the session."
   (if-let* ((unit (get-text-property (point) 'romacs-agent-log-job-unit)))
       (progn (kill-new unit) (message "%s" unit))
     (user-error "No watched job at point")))
-
-(defun romacs-agent-log--thinking-bounds (pos)
-  "Return (BEG . END) of the single reasoning block around POS, or nil."
-  (when (get-text-property pos 'romacs-agent-log-thinking)
-    (let* ((limit (marker-position romacs-agent-log--end))
-           (run-beg (if (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-agent-log-thinking))
-                        (previous-single-property-change pos 'romacs-agent-log-thinking nil (point-min))
-                      pos))
-           (run-end (next-single-property-change pos 'romacs-agent-log-thinking nil limit))
-           (beg pos))
-      (while (and (> beg run-beg) (not (eq (get-text-property beg 'romacs-agent-log-entry) 'thinking)))
-        (let ((prev (previous-single-property-change beg 'romacs-agent-log-entry nil run-beg)))
-          (setq beg (if (and (> prev run-beg) (eq (get-text-property (1- prev) 'romacs-agent-log-entry) 'thinking))
-                        (1- prev) prev))))
-      (let* ((next-entry (next-single-property-change (min (1+ beg) run-end) 'romacs-agent-log-entry nil run-end))
-             (end (if (and next-entry (< next-entry run-end)
-                           (eq (get-text-property next-entry 'romacs-agent-log-entry) 'thinking))
-                      next-entry run-end)))
-        (cons beg end)))))
 
 (defun romacs-agent-log--toggle-thinking-here ()
   "Expand or collapse the reasoning block at point inline."
@@ -675,7 +656,7 @@ mode, jumps to the composer end when point is on the transcript."
 interactively the plan at point, else the one offered now.  Its session
 leaves plan mode, back in the mode it had, and the next message carries
 it out."
-  (interactive (list (get-text-property (point) 'romacs-agent-log-proceed)) romacs-agent-log-mode)
+  (interactive (list (get-text-property (point) 'romacs-agent-log-offer)) romacs-agent-log-mode)
   (romacs-agent-proceed (romacs-agent-id (romacs-agent-menu--session))
                         (or seq (romacs-agent-log--proceed-offered) (user-error "No plan to proceed with")))
   (save-restriction (widen) (romacs-agent-log--separator))
@@ -763,7 +744,7 @@ it out."
 On the transcript's text:
 \\{romacs-agent-log-transcript-map}"
   :interactive nil
-  (setq-local truncate-lines nil word-wrap t nobreak-char-display nil
+  (setq-local truncate-lines nil word-wrap t nobreak-char-display nil romacs-measure romacs-agent-log-width line-spacing 0.12
               romacs-agent-log--floating (romacs-agent-composer-active-p))
   ;; Floating mode keeps the chat buffer a pure read-only transcript so
   ;; stray keys (C-j, S-RET, quoted-insert) never insert past `--input'.
@@ -772,22 +753,23 @@ On the transcript's text:
   (add-to-invisibility-spec 'romacs-markdown-markup)
   (setq-local romacs-markdown-link-at-point-function #'romacs-agent-log-links-at)
   (romacs-markdown-setup-link-display)
-  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-tables-refresh nil t)
-  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-rounds-refresh nil t)
+  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-fit-again nil t)
+  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-quote-refresh nil t)
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
-              romacs-agent-log--thinking-applied nil)
-  (setq-local scroll-conservatively 101)
-  (setq-local header-line-format "")
+              romacs-agent-log--thinking-applied nil
+              buffer-display-table romacs-agent-log--display-table)
+  (setq-local scroll-conservatively 101 header-line-format "")
+  (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
   (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
-  (add-hook 'window-size-change-functions #'romacs-agent-log-tables-refit nil t)
+  (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
-  (add-hook 'window-configuration-change-hook #'romacs-agent-log-tables-refit nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-log-tables--cancel nil t)
-  (add-hook 'change-major-mode-hook #'romacs-agent-log-tables--cancel nil t)
+  (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-log-fit--cancel nil t)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))

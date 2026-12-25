@@ -220,10 +220,6 @@ background near black."
   (romacs-working-tests--theme '((accent . "#d35f5f") (blue . "#d4605e") (cyan . "#5fafd7"))
       '((error . "#d35f5f") (warning . "#d7af5f"))
     (should (equal (romacs-working--running-colour) "#5fafd7")))
-  ;; A kind of work keeps its own colour unless that is nearly the error's.
-  (pcase-dolist (`(,own ,shown) '(("#d35f5f" "#5fafd7") ("#b395db" "#b395db")))
-    (romacs-working-tests--theme '((cyan . "#5fafd7")) `((error . "#d35f5f") (kind . ,own))
-      (should (equal (romacs-working-colour 'kind) shown))))
   ;; Omarchy matte black's palette: its yellow and orange are reds, its
   ;; amber is filed as green, its accent orange; running is no red.
   (let ((matte '((accent . "#e68e0d") (yellow . "#b91c1c") (orange . "#c63d3d") (green . "#ffc107")

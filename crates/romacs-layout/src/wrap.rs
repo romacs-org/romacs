@@ -18,7 +18,7 @@ use crate::window::spaced;
 use crate::{BoxStep, Px, Shown, px, shown};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, frame_glyphs::{RuleStyle, TreeConnector}};
 use romacs_font::cluster::representative_char_for_cluster;
-use romacs_layout_input::{PointPlace, Spacing, StretchWidth, cluster::cluster_end, stretch_advance, tab_advance};
+use romacs_layout_input::{PointPlace, Spacing, cluster::cluster_end, stretch_advance, tab_advance};
 use std::rc::Rc;
 
 /// How a line wider than its window shows: GNU's `it->line_wrap`, a
@@ -65,7 +65,7 @@ impl Context {
     /// The spacing of SHOWN: an image and a stretch of a height of its own
     /// have none.
     fn room(&self, shown: &Shown) -> Spacing {
-        if matches!(shown, Shown::Image(_) | Shown::Stretch(StretchWidth::Sized { .. })) { Spacing::default() } else { self.spacing }
+        if shown.own_height() { Spacing::default() } else { self.spacing }
     }
 }
 

@@ -127,5 +127,26 @@ when the chat does not show it."
       (string-trim (substring-no-properties
                     (romacs-agent-log--undecorated (buffer-substring (point) (line-end-position))))))))
 
+(defun romacs-agent-log--selection-label (selection)
+  "SELECTION, a model and effort, as a note says it."
+  (mapconcat #'identity (or (delq nil (list (plist-get selection :model) (plist-get selection :effort)))
+                            '("harness's own"))
+             " · "))
+
+(defun romacs-agent-log--selection-text (event)
+  "Describe model/effort selection change EVENT as a transcript note."
+  (format "%s → %s"
+          (romacs-agent-log--selection-label (plist-get event :from))
+          (romacs-agent-log--selection-label (plist-get event :to))))
+
+(defun romacs-agent-log--renewed-text (event)
+  "Describe conversation renewal EVENT as a transcript note."
+  (if-let* ((provider (plist-get event :provider)))
+      (format "switched to %s: a new conversation, briefed on this one" provider)
+    (if (equal (plist-get event :why) "clear")
+        "cleared: a new conversation"
+      (format "renewed: a new conversation%s"
+              (if-let* ((why (plist-get event :why))) (format " (%s)" why) "")))))
+
 (provide 'romacs-agent-log-turns)
 ;;; romacs-agent-log-turns.el ends here
