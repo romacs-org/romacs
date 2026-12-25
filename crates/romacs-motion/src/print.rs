@@ -1,6 +1,7 @@
 //! A film drawn for text cells of one size in pixels.
 
-use crate::{Cell, Film};
+use crate::film::{Art, picture};
+use crate::{Cell, Film, stroke};
 
 /// The most pixels a print is wide or high.
 const SIDE: u32 = 4096;
@@ -34,23 +35,24 @@ impl Film {
         (bytes <= BYTES).then_some((width, cell.height))
     }
 
-    /// The film for cells CELL pixels in size, each pixel the mean of the
-    /// samples it covers; no pixel mixes two columns. None for an empty
-    /// cell, or one so large that the pictures would take too much memory.
+    /// The film for cells CELL pixels in size. Strokes are drawn at that size.
+    /// Of samples each pixel is the mean of those it covers, and none mixes
+    /// two columns. None for an empty cell, or one so large that the
+    /// pictures would take too much memory.
     #[must_use]
     pub fn print(&self, cell: Cell) -> Option<Print> {
-        let (width, _) = self.print_size(cell)?;
-        let bytes = width as usize * cell.height as usize * self.pictures();
-        let row = self.columns() * self.cell().width;
-        let (across, down) = (spans(row, width), spans(self.cell().height, cell.height));
-        let mut pixels = Vec::with_capacity(bytes);
-        for picture in 0..self.pictures() {
-            let samples = self.picture(picture);
-            for down in &down {
-                pixels.extend(across.iter().map(|across| mean(samples, row as usize, across, down)));
+        let (width, height) = self.print_size(cell)?;
+        let pixels = match self.art() {
+            Art::Samples(of, samples) => {
+                let row = self.columns() * of.width;
+                let (across, down) = (spans(row, width), spans(of.height, height));
+                let pictures = (0..self.pictures()).map(|at| picture(samples, self.pictures(), at));
+                let rows = pictures.flat_map(|samples| down.iter().map(move |down| (samples, down)));
+                rows.flat_map(|(samples, down)| across.iter().map(move |across| mean(samples, row as usize, across, down))).collect()
             }
-        }
-        Some(Print { width, height: cell.height, pixels })
+            Art::Strokes(pictures) => pictures.iter().flat_map(|strokes| stroke::drawn(strokes, (width, height), cell.width)).collect(),
+        };
+        Some(Print { width, height, pixels })
     }
 }
 

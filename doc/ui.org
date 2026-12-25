@@ -900,6 +900,21 @@ the picture once and mark text with the property =romacs-film=:
 (insert (propertize "●" 'romacs-film 'my-blink 'face 'success))
 #+end_src
 
+Rows of digits are samples, and larger text shows them larger.  For lines,
+draw in strokes: curves through a few points, sharp in text of any size.
+
+#+begin_src emacs-lisp
+(define-film 'my-swing :columns 2
+  :frames (cl-loop for i below 20 for up = (* 0.4 (sin (/ (* i float-pi) 10)))
+                   collect `(66 (0 (0.2 0 0.17 1) (1 ,(- up) 0.17 1) (1.8 0 0.17 1)))))
+(insert (propertize "--" 'romacs-film 'my-swing 'face 'success))
+#+end_src
+
+A point is its place across and down from the middle of the line, how broad
+the line is there and how much of the colour it takes.  Places and breadths
+are in columns.  The number before a stroke's points is how far to its sides it
+clears what is behind it, for one thread to pass over another.
+
 - A mark is its text.  Nothing is registered, started or stopped, and it
   scrolls, folds, moves and goes with its line.
 - Each character one column wide shows one column of the film in its face's
