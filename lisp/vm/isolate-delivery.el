@@ -150,11 +150,12 @@ identity (`romacs--isolate-hello-check' held it to this process's)."
   (romacs--isolate-drain-waiting))
 
 (defun romacs--isolate-check-deadlines ()
-  "Kill a worker whose interrupted job has not stopped in time.  Signal a
-retired one that has not ended `isolate-kill-timeout' after its retiring
-\(a zygote's from when its last child was reaped; it has none while it
-lingers for them): SIGTERM, then SIGKILL as long after; its death arrives
-at a later wait point.  Never waits."
+  "End a worker whose interrupted job has not stopped in time, its calls
+settled with `isolate-killed' (`romacs--isolate-end').  Signal a retired
+one that has not ended `isolate-kill-timeout' after its retiring (a
+zygote's from when its last child was reaped; it has none while it lingers
+for them): SIGTERM, then SIGKILL as long after; its death arrives at a
+later wait point.  Never waits."
   (let ((now (float-time)))
     ;; The wake is set for the next deadline whatever a kill's callback signals.
     (unwind-protect
@@ -162,7 +163,7 @@ at a later wait point.  Never waits."
           (let ((deadline (aref isolate 7))
                 (end (romacs--isolate-end-due-at isolate)))
             (cond ((and deadline (< (cdr deadline) now) (assq (car deadline) (aref isolate 5)))
-                   (isolate-kill isolate))
+                   (romacs--isolate-end isolate))
                   ((and end (< end now))
                    (romacs--isolate-step isolate '(deadline))))))
       (let ((next nil))

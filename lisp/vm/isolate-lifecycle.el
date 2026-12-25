@@ -30,7 +30,7 @@ the order the edge (`romacs--isolate-run') carries them out."
   (let ((name (car event)))
     (cond ((eq name 'kill) (romacs--isolate-on-kill state))
           ((eq name 'end) (if (plist-get state :pending)
-                              (romacs--isolate-on-kill state)
+                              (romacs--isolate-on-end-busy state)
                             (romacs--isolate-on-retire state)))
           ((eq name 'retire) (romacs--isolate-on-retire state))
           ((eq name 'deadline) (romacs--isolate-on-deadline state))
@@ -54,13 +54,24 @@ its zygote has not reported (it has nothing to signal yet)."
   (and (eq (plist-get state :role) 'job) (not (plist-get state :forked))))
 
 (defun romacs--isolate-on-kill (state &optional cause)
-  "`kill': a live isolate that is killed later gets SIGTERM, SIGKILL at
-its deadline, and its calls settled now; any other is killed and waited
-for (`kill-wait'), its death carrying CAUSE (`shutdown', or nil)."
-  (cond ((not (eq (plist-get state :phase) 'live)) nil)
-        ((romacs--isolate-kills-later-p state)
-         '(retired (signal 15) (end 15) (settle isolate-killed nil) (hook isolate-killed nil nil)))
-        (t `(killed (kill-wait ,cause)))))
+  "`kill': a live isolate that is killed later ends as a busy one does
+\(`romacs--isolate-on-end-busy'); any other is killed and waited for
+\(`kill-wait'), its death carrying CAUSE (`shutdown', or nil)."
+  (cond ((romacs--isolate-kills-later-p state) (romacs--isolate-on-end-busy state))
+        ((eq (plist-get state :phase) 'live) `(killed (kill-wait ,cause)))))
+
+(defun romacs--isolate-on-end-busy (state)
+  "`end' of a live isolate that has calls: signalled and not waited for,
+its calls settled and the kill reported now, its death no more news.
+SIGTERM, then SIGKILL at its deadline; a zygote gets SIGKILL at once,
+since one that lingers for its children has no deadline.  The jobs of
+children a zygote never forked run elsewhere once its death is delivered:
+until then one may have been forked and not yet reported."
+  (when (eq (plist-get state :phase) 'live)
+    (let ((signal (if (eq (plist-get state :role) 'zygote) 9 15)))
+      `(retired (signal ,signal) (end ,signal)
+                ,@(and (plist-get state :child) '((zygote-gone)))
+                (settle isolate-killed nil) (hook isolate-killed nil nil)))))
 
 (defun romacs--isolate-on-retire (state)
   "`retire': a live isolate running nothing ends by itself after `bye';

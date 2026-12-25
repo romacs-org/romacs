@@ -407,7 +407,7 @@ ends after its one job."
   "A worker for a pooled job requiring REQUIRE: a child of their zygote
 when pooled jobs fork (`isolate-zygotes'), else a worker the pool made
 with them that has taken no job yet, else a new one while
-`isolate-pool-size' allows, making room by killing an idle such worker of
+`isolate-pool-size' allows, making room by ending an idle such worker of
 other features; else `queued', to wait for one to end.  A worker the
 pool makes runs one job and ends (`romacs--isolate-submit'), so no
 pooled job sees what another left.  FRESH asks for a new worker outside
@@ -429,19 +429,21 @@ the pool's bound."
 (defun romacs--isolate-acquire-pooled (require count)
   "Find or start a worker with REQUIRE's features, given COUNT pooled workers.
 At capacity, replace the oldest idle worker or return `queued'."
-  (let ((unspent (romacs--isolate-unspent)))
+  (let* ((unspent (romacs--isolate-unspent))
+         (full (>= count (isolate--pool-size)))
+         (idle nil))
+    (when full
+      (dolist (worker unspent)
+        (unless (aref worker 5) (setq idle worker))))
     (cond ((romacs--isolate-with-features unspent require))
-          ((< count (isolate--pool-size))
+          ((and full (null idle)) 'queued)
+          (t
+           ;; It counts as a process until it is reaped, so without one to
+           ;; spare the job waits for its end.
+           (when idle (romacs--isolate-end idle))
            (if (romacs--isolate-admit-p 'start require)
                (romacs--isolate-pool-create require 'start)
-             'queued))
-          (t
-           (let (idle)
-             (dolist (worker unspent)
-               (unless (aref worker 5) (setq idle worker)))
-             (if (null idle) 'queued
-               (isolate-kill idle)
-               (romacs--isolate-pool-create require 'start)))))))
+             'queued)))))
 
 (defun isolate-pending (isolate)
   "How many jobs ISOLATE has queued or running."

@@ -147,8 +147,9 @@ waiting."
   (romacs--isolate-end (aref zygote 1)))
 
 (defun romacs--isolate-end (isolate)
-  "End ISOLATE: retired when idle, else killed; nothing when it is gone,
-its death delivered or not (`romacs--isolate-transition')."
+  "End ISOLATE without waiting for it: retired when idle, else signalled,
+its calls settled with `isolate-killed'; nothing when it is gone, its
+death delivered or not (`romacs--isolate-transition')."
   (condition-case nil (romacs--isolate-step isolate '(end))
     (isolate-error nil)))
 
@@ -297,8 +298,7 @@ process limit with nothing on its way out, the room is made, or
       (setq zygote nil))
     (when (and zygote (memq (aref zygote 3) '(preparing ready)) (not (romacs--isolate-zygote-current-p zygote)))
       (romacs--isolate-zygote-retire zygote)
-      ;; Ending it may have resubmitted a queued child's job, which made
-      ;; its replacement.
+      ;; A callback of its preparation may have made its replacement.
       (setq zygote (gethash key romacs--isolate-zygotes)))
     (when (and zygote (eq (aref zygote 3) 'refused) (romacs--isolate-zygote-image zygote)
                (not (eql (romacs--isolate-zygote-image zygote) (romacs--live-image-generation))))
