@@ -19,29 +19,49 @@
   (require 'romacs-lint-loops (and file (file-exists-p file) file)))
 
 (defvar romacs-lint-complexity--scope nil
-  "What is known of each local name around the form walked, as (NAME . KNOWN).
-KNOWN is `few' for a list its own text limits, `text' for a string, else nil.")
+  "Table of the local names around the form walked.
+Each has a list of what is known of its bindings, the innermost first:
+`few' for a list its own text limits, `text' for a string, else nil.")
+
+(defvar romacs-lint-complexity--changed nil
+  "Table of the bindings of each `let' surveyed.
+The value says whether the body changes the list the binding holds.")
+
+(defvar romacs-lint-complexity--calls nil
+  "The `named-let' loops around the form walked, each (NAME . VARIABLES).")
 
 (defvar romacs-lint-complexity--caught nil
   "The quoted tags caught between the innermost loop and the form walked,
 with `error' for a handler of errors.")
 
+(defun romacs-lint-complexity--bind (name known)
+  "Enter a binding of NAME, of which KNOWN is known."
+  (push known (gethash name romacs-lint-complexity--scope)))
+
+(defun romacs-lint-complexity--unbind (names)
+  "Leave the innermost binding of each of NAMES."
+  (dolist (name names) (pop (gethash name romacs-lint-complexity--scope))))
+
+;; A record is (FUNCTION HIDDEN . TRAIL).  HIDDEN is a table of the names
+;; whose value here is one turn's own, TRAIL lists them, the last hidden first.
 (defun romacs-lint-complexity--note (record kind var op &optional seq)
   "Tell RECORD that OP does KIND to VAR, with SEQ, unless VAR is hidden.
-RECORD is (FUNCTION . HIDDEN), where HIDDEN is a table of the names whose
-value here is one turn's own.  A hidden SEQ is not told."
-  (unless (and var (gethash var (cdr record)))
-    (funcall (car record) kind var op (and seq (not (gethash seq (cdr record))) seq))))
+A hidden SEQ is not told."
+  (unless (and var (gethash var (cadr record)))
+    (funcall (car record) kind var op (and seq (not (gethash seq (cadr record))) seq))))
 
 (defun romacs-lint-complexity--hide (record names)
-  "Hide NAMES from RECORD, if any, and return those that were not hidden."
+  "Hide NAMES from RECORD, if any."
   (when record
-    (cl-loop for name in names
-             unless (gethash name (cdr record)) collect name and do (puthash name t (cdr record)))))
+    (dolist (name names)
+      (unless (gethash name (cadr record))
+        (puthash name t (cadr record))
+        (push name (cddr record))))))
 
-(defun romacs-lint-complexity--show (record names)
-  "Undo the `romacs-lint-complexity--hide' that returned NAMES for RECORD."
-  (dolist (name names) (remhash name (cdr record))))
+(defun romacs-lint-complexity--show (record trail)
+  "Show RECORD what it hid since its trail was TRAIL."
+  (while (not (eq (cddr record) trail))
+    (remhash (pop (cddr record)) (cadr record))))
 
 (defun romacs-lint-complexity--mentions-p (name form)
   "Does FORM name NAME anywhere?"
@@ -99,8 +119,8 @@ value here is one turn's own.  A hidden SEQ is not told."
 
 (defun romacs-lint-complexity--array (var op record)
   "Record that OP reads VAR as a string or a vector, whose length is at hand."
-  (when-let* ((local (and var (symbolp var) (assq var romacs-lint-complexity--scope))))
-    (unless (cdr local) (setcdr local 'text)))
+  (when-let* ((local (and var (symbolp var) (gethash var romacs-lint-complexity--scope))))
+    (unless (car local) (setcar local 'text)))
   (romacs-lint-complexity--note record 'array var op))
 
 (defun romacs-lint-complexity--sequence (op args test record)
@@ -131,8 +151,8 @@ value here is one turn's own.  A hidden SEQ is not told."
   "Record that OP calls Lisp for each item of SEQ, when SEQ is a name.
 An option or a constant stays short, so a global has to grow in the loop."
   (when (and seq (symbolp seq) (not (keywordp seq)))
-    (let ((local (assq seq romacs-lint-complexity--scope)))
-      (unless (eq (cdr local) 'few) (romacs-lint-complexity--note record (if local 'rescan 'collect) seq op)))))
+    (let ((local (gethash seq romacs-lint-complexity--scope)))
+      (unless (eq (car local) 'few) (romacs-lint-complexity--note record (if local 'rescan 'collect) seq op)))))
 
 (defun romacs-lint-complexity--observe (form own test record)
   "Record operations in FORM with OWN definitions.
@@ -245,70 +265,83 @@ An alias or a stored value may bring back what an earlier turn left."
                   (if holds (cdr form) (list (cadr form)))))
     ((or 'not 'null) (romacs-lint-complexity--renewed (cadr form)))))
 
-(defun romacs-lint-complexity--known (name value body)
-  "What `romacs-lint-complexity--scope' holds of NAME, bound to VALUE for BODY."
+(defun romacs-lint-complexity--known (value binding form)
+  "What is known of the name that BINDING of FORM, a `let', gives VALUE."
   (cond ((romacs-lint-complexity--text-p value) 'text)
-        ((and value (symbolp name) (romacs-lint-loops-fixed-p value romacs-lint-complexity--scope)
-              (not (romacs-lint-complexity--grown-p name body)))
+        ((and value (romacs-lint-loops-fixed-p value romacs-lint-complexity--scope)
+              (not (romacs-lint-complexity--changed-p binding form)))
          'few)))
 
-(defun romacs-lint-complexity--grown-p (name form)
-  "Does FORM change the list NAME holds?"
-  (and (consp form) (proper-list-p form)
-       (or (and (memq (car form) '(setq setf push cl-pushnew add-to-list nconc cl-callf cl-callf2))
-                (or (memq name (cdr form)) (member (list 'quote name) (cdr form))))
-           (cl-some (lambda (part) (romacs-lint-complexity--grown-p name part)) form))))
+(defun romacs-lint-complexity--changed-p (binding form)
+  "Does the body of FORM, a `let', change the list its BINDING holds?"
+  (when (eq (gethash binding romacs-lint-complexity--changed 'unknown) 'unknown)
+    (romacs-lint-complexity--survey form))
+  (gethash binding romacs-lint-complexity--changed))
+
+(defun romacs-lint-complexity--survey (form)
+  "Fill `romacs-lint-complexity--changed' for each `let' in FORM, in one walk."
+  (let ((last (make-hash-table :test #'eq)) (count 0))
+    (cl-labels
+        ((note (part)
+           (puthash (pcase part (`(quote ,name) name) (_ part)) count last))
+         (visit (form)
+           (when (and (consp form) (proper-list-p form) (not (eq (car form) 'quote)))
+             (when (memq (car form) '(setq setf push cl-pushnew add-to-list nconc cl-callf cl-callf2))
+               (cl-incf count)
+               (mapc #'note (cdr form)))
+             (if (or (eq (car form) 'while-let) (eq (gethash (car form) romacs-lint-complexity--roles) 'binder))
+                 (body (cadr form) (cddr form))
+               (mapc #'visit form))))
+         (body (bindings forms)
+           (visit bindings)
+           (let ((before count))
+             (mapc #'visit forms)
+             (dolist (binding (and (proper-list-p bindings) bindings))
+               (when (consp binding)
+                 (puthash binding (> (gethash (car binding) last 0) before)
+                          romacs-lint-complexity--changed))))))
+      (visit form))))
 
 ;;;; Walking
 
 (defun romacs-lint-complexity--in-order (forms own emit record test &optional lead)
   "Walk FORMS, which run in order.
-A name set anew is hidden from RECORD from there on.  OWN and EMIT are as
-for `romacs-lint-complexity--walk', and so is TEST, or it lists the FORMS
-that end the loop when nil.  LEAD follows the first form in place of the
-second."
-  (let (hidden)
-    (while forms
-      (let* ((form (pop forms)) (tested (if (consp test) (and (memq form test) t) test)))
-        (when (consp form)
-          (romacs-lint-complexity--walk form own emit record tested (or lead (car forms)))
-          (when (and record forms (memq (car form) '(setq and progn not null)))
-            (cl-callf2 nconc (romacs-lint-complexity--hide
-                              record (romacs-lint-complexity--renewed form (and (consp test) tested)))
-                       hidden)))
-        (setq lead nil)))
-    (romacs-lint-complexity--show record hidden)))
+OWN, EMIT and RECORD are as for `romacs-lint-complexity--walk', and so is
+TEST, or it lists in order the FORMS that end the loop when nil.  LEAD
+follows the first form in place of the second."
+  (while forms
+    (let* ((form (pop forms)) (ends (and (consp test) (eq form (car test)))))
+      (when ends (pop test))
+      (when (consp form)
+        (romacs-lint-complexity--walk form own emit record (or ends (eq test t)) (or lead (car forms)))
+        (when ends (romacs-lint-complexity--hide record (romacs-lint-complexity--renewed form t))))
+      (setq lead nil))))
 
 (defun romacs-lint-complexity--let (form own emit record test)
   "Visit bindings in evaluation order and hide iteration-local names."
-  (let ((romacs-lint-complexity--scope romacs-lint-complexity--scope)
-        (together (memq (car form) '(let pcase-let))) names hidden)
+  (let ((together (memq (car form) '(let pcase-let))) names)
     (dolist (binding (and (proper-list-p (cadr form)) (cadr form)))
       (let ((value (car (last (and (proper-list-p binding) binding)))))
         (romacs-lint-complexity--walk value own emit record test)
         (dolist (name (romacs-lint-loops-pattern-names (if (consp binding) (car binding) binding)))
           (push name names)
-          (push (cons name (and (consp binding) (eq name (car binding))
-                                (romacs-lint-complexity--known name value (cddr form))))
-                romacs-lint-complexity--scope))
-        (unless together
-          (cl-callf2 nconc (romacs-lint-complexity--hide record names) hidden)
-          (setq names nil))))
-    (cl-callf2 nconc (romacs-lint-complexity--hide record names) hidden)
+          (romacs-lint-complexity--bind
+           name (and (consp binding) (eq name (car binding))
+                     (romacs-lint-complexity--known value binding form)))
+          (unless together (romacs-lint-complexity--hide record (list name))))))
+    (when together (romacs-lint-complexity--hide record names))
     (if (memq (car form) '(if-let if-let*))
         (romacs-lint-complexity--branches nil (list (caddr form)) (cdddr form) own emit record test)
       (romacs-lint-complexity--in-order (cddr form) own emit record test))
-    (romacs-lint-complexity--show record hidden)))
+    (romacs-lint-complexity--unbind names)))
 
 (defun romacs-lint-complexity--branches (condition then else own emit record test)
   "Walk the forms THEN, run when CONDITION holds, apart from the forms ELSE."
-  (cl-flet ((walk (arm holds)
-              (let ((hidden (romacs-lint-complexity--hide
-                             record (romacs-lint-complexity--renewed condition holds))))
-                (romacs-lint-complexity--in-order arm own emit record test)
-                (romacs-lint-complexity--show record hidden))))
-    (walk then t)
-    (walk else nil)))
+  (let ((trail (cddr record)))
+    (romacs-lint-complexity--hide record (romacs-lint-complexity--renewed condition t))
+    (romacs-lint-complexity--in-order then own emit record test)
+    (romacs-lint-complexity--show record trail)
+    (romacs-lint-complexity--in-order else own emit record test)))
 
 (defun romacs-lint-complexity--leaves-p (form)
   "Does FORM end the innermost loop, so that its arguments run once?"
@@ -330,10 +363,11 @@ second."
 
 (defun romacs-lint-complexity--walk (form own emit &optional record test next)
   "Walk executable FORM with OWN definitions and EMIT.
-RECORD collects loop facts.  TEST marks a repeated condition.
-NEXT follows FORM."
+RECORD collects loop facts, without names FORM starts anew once it ran.
+TEST marks a repeated condition.  NEXT follows FORM."
   (when (and (consp form) (proper-list-p form))
-    (let* ((op (car form)) (role (gethash op romacs-lint-complexity--roles)) loop)
+    (when romacs-lint-complexity--calls (setq form (romacs-lint-complexity--next-turn form)))
+    (let* ((op (car form)) (role (gethash op romacs-lint-complexity--roles)) (trail (cddr record)) loop)
       (when (and role (gethash op own)) (setq role nil))
       (pcase role
         ('data nil)
@@ -352,21 +386,31 @@ NEXT follows FORM."
          (let ((romacs-lint-complexity--caught
                 (cons (romacs-lint-complexity--caught-by form) romacs-lint-complexity--caught)))
            (romacs-lint-complexity--call form own emit record test next)))
-        (_ (romacs-lint-complexity--call form own emit record test next))))))
+        (_ (romacs-lint-complexity--call form own emit record test next)))
+      ;; What any other form sets anew, it may not have reached.
+      (unless (or (null record) (memq op '(setq and progn not null)))
+        (romacs-lint-complexity--show record trail)))))
+
+(defun romacs-lint-complexity--next-turn (form)
+  "The `setq' that FORM amounts to when it calls a `named-let', or FORM."
+  (if-let* ((call (assq (car-safe form) romacs-lint-complexity--calls))
+            ((proper-list-p form)))
+      (cons 'setq (cl-loop for name in (cdr call) for value in (cdr form) nconc (list name value)))
+    form))
 
 (defun romacs-lint-complexity--function (form own emit)
   "Walk the body of FORM, a lambda or a definition, which no loop here repeats."
   (let* ((romacs-lint-complexity--caught nil)
          (tail (if (eq (car form) 'lambda) (cdr form) (cddr form)))
-         (romacs-lint-complexity--scope
-          (append (mapcar #'list (romacs-lint-loops-symbols (cl-find-if #'listp tail)))
-                  romacs-lint-complexity--scope)))
-    (dolist (child (cdr tail)) (romacs-lint-complexity--walk child own emit))))
+         (names (romacs-lint-loops-symbols (cl-find-if #'listp tail))))
+    (dolist (name names) (romacs-lint-complexity--bind name nil))
+    (dolist (child (cdr tail)) (romacs-lint-complexity--walk child own emit))
+    (romacs-lint-complexity--unbind names)))
 
 (defun romacs-lint-complexity--call (form own emit record test next)
   "Record what the call or special form FORM does, then walk its arguments."
   (let ((op (car form)) (args (cdr form)))
-    (when (and record (not (gethash op own)) (not (romacs-lint-complexity--advance-p form next)))
+    (when (and record (not (gethash op own)) (not (romacs-lint-complexity--advance-p form (romacs-lint-complexity--next-turn next))))
       (romacs-lint-complexity--observe form own test record))
     (when (consp op) (romacs-lint-complexity--walk op own emit record test))
     (cond
@@ -374,19 +418,32 @@ NEXT follows FORM."
       (romacs-lint-complexity--walk (car args) own emit record test)
       (pcase-let ((`(,then . ,else) (if (eq op 'if) (cons (take 1 (cdr args)) (cddr args)) (list (cdr args)))))
         (romacs-lint-complexity--branches (car args) then else own emit record test)))
-     (record (romacs-lint-complexity--in-order args own emit record test (and (eq op 'push) next)))
+     ((and record (eq op 'and))
+      (romacs-lint-complexity--walk (car args) own emit record test (cadr args))
+      ;; Only the first arm always runs.
+      (let ((trail (cddr record)))
+        (romacs-lint-complexity--in-order (cdr args) own emit record test)
+        (romacs-lint-complexity--show record trail)))
+     (record
+      (romacs-lint-complexity--in-order args own emit record test (and (eq op 'push) next))
+      (when (eq op 'setq) (romacs-lint-complexity--hide record (romacs-lint-complexity--renewed form))))
      ;; Outside a loop there is nothing to record, only loops to find.
      (t (dolist (arg args) (when (consp arg) (romacs-lint-complexity--walk arg own emit)))))))
 
 ;;;; Judging a loop
 
-(defun romacs-lint-complexity--tail-uses (tails reads indices changed)
-  "Report each indexed tail once, excluding CHANGED lists and matching READS.
-Only use INDICES from this loop, where we can check the list updates."
+(defun romacs-lint-complexity--fact-p (facts name &rest kinds)
+  "Do FACTS hold one of KINDS for NAME?"
+  (cl-some (lambda (kind) (memq kind kinds)) (gethash name facts)))
+
+(defun romacs-lint-complexity--tail-uses (tails reads facts)
+  "Report each of TAILS, indexed in a loop of FACTS, once, unless in READS.
+The index has to count in this loop, where we can check the list updates."
   (let ((seen (make-hash-table :test #'equal)) uses)
     (dolist (read reads) (puthash read t seen))
     (dolist (pair tails)
-      (when (and (memq (car pair) indices) (not (memq (cdr pair) changed))
+      (when (and (romacs-lint-complexity--fact-p facts (car pair) 'index)
+                 (not (romacs-lint-complexity--fact-p facts (cdr pair) 'bound 'shrink 'replace))
                  (not (gethash pair seen)))
         (puthash pair t seen)
         (push (list 'tail (cdr pair) 'nthcdr) uses)))
@@ -400,32 +457,32 @@ Only use INDICES from this loop, where we can check the list updates."
 
 (defun romacs-lint-complexity--cost (use facts)
   "The cost of USE in a loop where FACTS hold, or nil when it is none.
-USE is (KIND NAME OP SEQUENCE) and FACTS maps a kind of update to the names
-it touches."
+USE is (KIND NAME OP SEQUENCE) and FACTS maps a name to the kinds of update
+that touch it."
   (pcase-let ((`(,kind ,var ,_ ,seq) use))
-    (cl-flet ((is (&rest names) (cl-some (lambda (fact) (memq var (gethash fact facts))) names)))
+    (cl-flet ((is (&rest kinds) (apply #'romacs-lint-complexity--fact-p facts var kinds)))
       (pcase kind
         ((guard (and var (is 'bound))) nil)
-        ('search (and (is 'grow) (or (memq seq (gethash 'fresh facts)) (not (memq seq (gethash 'chain facts))))
+        ('search (and (is 'grow) (or (romacs-lint-complexity--fact-p facts seq 'fresh)
+                                       (not (romacs-lint-complexity--fact-p facts seq 'chain)))
                       kind))
         ((or 'collect 'rescan)
          (cond ((is 'grow) 'collect) ((and (eq kind 'rescan) (not (is 'assign 'shrink))) kind)))
         ('scan (and (or (null var) (not (is 'assign))) kind))
         ((or 'length 'body-length)
          (cond ((and (eq kind 'body-length) (is 'replace)) nil)
-               ((or (is 'array) (eq (cdr (assq var romacs-lint-complexity--scope)) 'text)) nil)
+               ((or (is 'array) (eq (car (gethash var romacs-lint-complexity--scope)) 'text)) nil)
                ((is 'shrink) 'shrink)
                ((is 'grow) 'grow)
-               ((and (eq kind 'length) (not (romacs-lint-complexity--of-turn-p var facts))) kind)))
+               ((and (eq kind 'length) (not (and (consp var) (romacs-lint-complexity--of-turn-p var facts)))) kind)))
         (_ kind)))))
 
 (defun romacs-lint-complexity--of-turn-p (form facts)
-  "Does FORM, more than a name, read something that FACTS say each turn changes?"
-  (and (consp form)
-       (cl-some (lambda (fact)
-                  (cl-some (lambda (name) (romacs-lint-complexity--mentions-p name form))
-                           (gethash fact facts)))
-                '(assign shrink bound index))))
+  "Does FORM read a name that FACTS say each turn changes?"
+  (let (found)
+    (while (and (consp form) (not found))
+      (setq found (romacs-lint-complexity--of-turn-p (pop form) facts)))
+    (or found (romacs-lint-complexity--fact-p facts form 'assign 'shrink 'bound 'index))))
 
 (defun romacs-lint-complexity--resolve (use facts fixed outer)
   "The cost of USE by FACTS in a loop, or nil.
@@ -437,10 +494,10 @@ lookup, and what the few turns of a FIXED loop add up to over its turns."
       (let ((cost (romacs-lint-complexity--cost use facts)))
         (cond ((not fixed) cost)
               ((and cost outer)
-               (when (memq var (gethash 'grow facts)) (romacs-lint-complexity--note outer 'grow var op))
+               (when (romacs-lint-complexity--fact-p facts var 'grow) (romacs-lint-complexity--note outer 'grow var op))
                (romacs-lint-complexity--note outer kind var op seq)
                nil))))
-     ((memq var (gethash 'index facts)) (unless fixed kind))
+     ((romacs-lint-complexity--fact-p facts var 'index) (unless fixed kind))
      (outer (romacs-lint-complexity--note outer kind var op) nil))))
 
 (defun romacs-lint-complexity--facts (loop own emit outer)
@@ -448,46 +505,50 @@ lookup, and what the few turns of a FIXED loop add up to over its turns."
 What it runs once is for OUTER."
   (let ((facts (make-hash-table :test #'eq)) uses tails reads)
     (dolist (form (romacs-lint-loop-once loop)) (romacs-lint-complexity--walk form own emit outer))
-    (puthash 'bound (romacs-lint-loop-items loop) facts)
-    (puthash 'index (romacs-lint-loop-indices loop) facts)
+    (dolist (name (romacs-lint-loop-items loop)) (push 'bound (gethash name facts)))
+    (dolist (name (romacs-lint-loop-indices loop)) (push 'index (gethash name facts)))
     (cl-flet ((record (kind var op &optional seq)
                 (pcase kind
                   ((or 'index 'grow 'shrink 'replace 'assign 'chain 'fresh 'array)
-                   (when (and var (symbolp var)) (push var (gethash kind facts))))
+                   (when (and var (symbolp var)) (cl-pushnew kind (gethash var facts))))
                   ('tail (when seq (push (cons var seq) tails)))
                   (_
                    (when (and seq (symbolp seq) (symbolp var)) (push (cons var seq) reads))
                    (push (list kind var op seq) uses)))))
       (let ((romacs-lint-complexity--caught nil)
-            (romacs-lint-complexity--scope
-             (append (mapcar #'list (romacs-lint-loop-names loop)) romacs-lint-complexity--scope)))
+            (romacs-lint-complexity--calls
+             (if (romacs-lint-loop-call loop) (cons (romacs-lint-loop-call loop) romacs-lint-complexity--calls)
+               romacs-lint-complexity--calls))
+            (names (romacs-lint-loop-names loop)))
+        (dolist (name names) (romacs-lint-complexity--bind name nil))
         (romacs-lint-complexity--in-order
-         (romacs-lint-loop-turns loop) own emit (cons #'record (make-hash-table :test #'eq))
-         (romacs-lint-loop-tests loop))))
+         (romacs-lint-loop-turns loop) own emit (list #'record (make-hash-table :test #'eq))
+         (romacs-lint-loop-tests loop))
+        (romacs-lint-complexity--unbind names)))
     (setq uses (nreverse uses))
     (when (and tails (not (romacs-lint-loop-fixed loop)))
-      (let ((changed (append (gethash 'bound facts) (gethash 'shrink facts) (gethash 'replace facts))))
-        (cl-callf append uses (romacs-lint-complexity--tail-uses tails reads (gethash 'index facts) changed))))
+      (cl-callf append uses (romacs-lint-complexity--tail-uses tails reads facts)))
     (cons facts uses)))
 
 (defun romacs-lint-complexity--loop (op loop own emit outer)
   "Report through EMIT what the turns of LOOP, an OP form, repeat.
 OWN is as for `romacs-lint-complexity--walk'.  OUTER records for the loop
 around this one, which knows nothing of the names LOOP binds."
-  (pcase-let* ((hidden (romacs-lint-complexity--hide outer (romacs-lint-loop-names loop)))
-               (`(,facts . ,uses) (romacs-lint-complexity--facts loop own emit outer))
-               (told (make-hash-table :test #'equal)))
+  (romacs-lint-complexity--hide outer (romacs-lint-loop-names loop))
+  (pcase-let ((`(,facts . ,uses) (romacs-lint-complexity--facts loop own emit outer))
+              (told (make-hash-table :test #'equal)))
     (dolist (use uses)
       (when-let* ((cost (romacs-lint-complexity--resolve use facts (romacs-lint-loop-fixed loop) outer))
                   (message (romacs-lint-complexity--message cost (nth 1 use) (nth 2 use) op)))
         (unless (gethash message told)
           (puthash message t told)
-          (funcall emit "complexity" "hint" (nth 2 use) message))))
-    (romacs-lint-complexity--show outer hidden)))
+          (funcall emit "complexity" "hint" (nth 2 use) message))))))
 
 (defun romacs-lint-complexity-check (form own emit)
   "Report potential quadratic loops in source FORM with OWN definitions via EMIT."
-  (romacs-lint-complexity--walk form own emit))
+  (let ((romacs-lint-complexity--scope (make-hash-table :test #'eq))
+        (romacs-lint-complexity--changed (make-hash-table :test #'eq)))
+    (romacs-lint-complexity--walk form own emit)))
 
 (provide 'romacs-lint-complexity)
 ;;; romacs-lint-complexity.el ends here

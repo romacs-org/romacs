@@ -17,8 +17,9 @@
 ONCE are the forms run before or after the turns, TURNS those of every turn
 in order and TESTS the ones among them that end the loop.  ITEMS are the
 names each turn binds anew, INDICES the ones that count and HELD the ones
-that last from turn to turn.  FIXED says the source limits the turns."
-  once turns tests items indices held fixed)
+that last from turn to turn.  FIXED says the source limits the turns.  CALL
+is (NAME . HELD) when calling NAME starts the next turn with new values."
+  once turns tests items indices held fixed call)
 
 (defun romacs-lint-loop-names (loop)
   "Every name LOOP binds."
@@ -26,31 +27,33 @@ that last from turn to turn.  FIXED says the source limits the turns."
 
 ;;;; Names and sources
 
-(defun romacs-lint-loops--inner-names (part)
-  "The names unquoted in PART of a pattern."
-  (and (consp part) (romacs-lint-loops-pattern-names part)))
+(defun romacs-lint-loops--pattern-names (pattern names)
+  "Push the names unquoted in PATTERN on NAMES."
+  (while (and (consp pattern) (not (pcase pattern (`(,'\, ,(pred symbolp)) t))))
+    (when (consp (car pattern)) (setq names (romacs-lint-loops--pattern-names (car pattern) names)))
+    (pop pattern))
+  (if (consp pattern) (cons (cadr pattern) names) names))
 
 (defun romacs-lint-loops-pattern-names (pattern)
   "The names `pcase' PATTERN binds, or a symbol PATTERN itself."
-  (pcase pattern
-    ((pred symbolp) (list pattern))
-    (`(,'\, ,(and name (pred symbolp))) (list name))
-    ((pred consp) (append (romacs-lint-loops--inner-names (car pattern))
-                          (romacs-lint-loops--inner-names (cdr pattern))))))
+  (if (symbolp pattern) (list pattern) (nreverse (romacs-lint-loops--pattern-names pattern nil))))
+
+(defun romacs-lint-loops--symbols (tree names)
+  "Push every symbol in TREE on NAMES."
+  (while (consp tree) (setq names (romacs-lint-loops--symbols (pop tree) names)))
+  (if (and tree (symbolp tree)) (cons tree names) names))
 
 (defun romacs-lint-loops-symbols (tree)
   "Every symbol in TREE, an argument list or a destructured variable."
-  (cond ((null tree) nil)
-        ((symbolp tree) (list tree))
-        ((consp tree) (append (romacs-lint-loops-symbols (car tree))
-                              (romacs-lint-loops-symbols (cdr tree))))))
+  (nreverse (romacs-lint-loops--symbols tree nil)))
 
 (defun romacs-lint-loops-fixed-p (source scope)
   "Does the text of SOURCE limit how many items it has?
-SCOPE maps local names to what is known of them, `few' for such a list."
+SCOPE is a table of the local names, each with a list of what is known of
+it, first `few' for such a list."
   (pcase source
     ((or (pred stringp) (pred vectorp) `(,(or 'quote 'list 'vector 'window-list 'window-list-1 'frame-list) . ,_)) t)
-    ((and (pred symbolp) (pred identity)) (eq (cdr (assq source scope)) 'few))
+    ((and (pred symbolp) (pred identity)) (eq (car (gethash source scope)) 'few))
     (`(,'\` ,(and items (pred proper-list-p)))
      (not (cl-some (lambda (item) (eq (car-safe item) '\,@)) items)))
     (`(number-sequence . ,(and ends (pred proper-list-p))) (cl-every #'integerp ends))
@@ -66,17 +69,24 @@ SCOPE maps local names to what is known of them, `few' for such a list."
 
 ;;;; Loop macros
 
-(defun romacs-lint-loops--counts-p (test body)
-  "Does TEST hold a name below a literal that every turn of BODY adds one to?"
+(defun romacs-lint-loops--limited (test)
+  "The names TEST holds below a literal."
   (pcase test
-    (`(and . ,(and parts (pred proper-list-p))) (cl-some (lambda (part) (romacs-lint-loops--counts-p part body)) parts))
+    (`(and . ,(and parts (pred proper-list-p))) (mapcan #'romacs-lint-loops--limited parts))
     ((or `(,(or '< '<=) ,(and name (pred symbolp)) ,(pred integerp))
          `(,(or '> '>=) ,(pred integerp) ,(and name (pred symbolp))))
-     (cl-some (lambda (form)
-                (pcase form
-                  (`(,(or 'cl-incf 'incf) ,(pred (eq name))) t)
-                  (`(setq . ,(and pairs (pred proper-list-p))) (member (list '1+ name) pairs))))
-              body))))
+     (list name))))
+
+(defun romacs-lint-loops--counts-p (test body)
+  "Does TEST hold a name below a literal that every turn of BODY adds one to?"
+  (when-let* ((names (romacs-lint-loops--limited test)) (limited (make-hash-table :test #'eq)))
+    (dolist (name names) (puthash name t limited))
+    (cl-flet ((next-p (value) (pcase value (`(1+ ,name) (gethash name limited)))))
+      (cl-some (lambda (form)
+                 (pcase form
+                   (`(,(or 'cl-incf 'incf) ,name) (gethash name limited))
+                   (`(setq . ,(and pairs (pred proper-list-p))) (cl-some #'next-p pairs))))
+               body))))
 
 (defun romacs-lint-loops--while (form _scope)
   "Take apart a `while' FORM."
@@ -101,22 +111,14 @@ SCOPE maps local names to what is known of them, `few' for such a list."
         :fixed (if counts (romacs-lint-loops--few-p source scope)
                  (romacs-lint-loops-fixed-p source scope)))))))
 
-(defun romacs-lint-loops--calls-to-setq (name vars form)
-  "FORM with each call of the loop NAME as the `setq' of VARS it amounts to."
-  (cond ((not (and (consp form) (proper-list-p form))) form)
-        ((memq (car form) '(quote \`)) form)
-        ((eq (car form) name)
-         (cons 'setq (cl-loop for var in vars for value in (cdr form) nconc (list var value))))
-        (t (mapcar (lambda (part) (romacs-lint-loops--calls-to-setq name vars part)) form))))
-
 (defun romacs-lint-loops--named-let (form _scope)
   "Take apart a `named-let' FORM, whose next turn is a call of its name."
   (pcase form
     (`(named-let ,(and name (pred symbolp)) ,(and bindings (pred proper-list-p)) . ,body)
      (let ((vars (mapcar (lambda (binding) (or (car-safe binding) binding)) bindings)))
        (romacs-lint-loop-make
-        :once (mapcar (lambda (binding) (car-safe (cdr-safe binding))) bindings) :held vars
-        :turns (mapcar (lambda (part) (romacs-lint-loops--calls-to-setq name vars part)) body))))))
+        :once (mapcar (lambda (binding) (car-safe (cdr-safe binding))) bindings)
+        :turns body :held vars :call (cons name vars))))))
 
 ;;;; `cl-loop'
 
@@ -175,6 +177,7 @@ HELD marks a `with' clause, which runs once."
           ((pred consp) (push word (romacs-lint-loop-turns loop)))
           ((or 'do 'collect 'append 'nconc 'if 'when 'unless) (setq clause nil)))))
     (cl-callf nreverse (romacs-lint-loop-turns loop))
+    (cl-callf nreverse (romacs-lint-loop-tests loop))
     loop))
 
 ;;;; Mapping functions
@@ -186,7 +189,7 @@ HELD marks a `with' clause, which runs once."
 
 (defun romacs-lint-loops--mapped (form scope)
   "Take apart mapping call FORM in SCOPE, or return nil without a literal lambda."
-  (let (loop source)
+  (let (loop source bodies)
     (dolist (arg (cdr form))
       (if-let* ((code (romacs-lint-loops--lambda arg)))
           (let ((args (romacs-lint-loops-symbols (cadr code))) (body (cddr code)))
@@ -199,10 +202,11 @@ HELD marks a `with' clause, which runs once."
               (push (cadr args) (romacs-lint-loop-indices loop))
               (setq args (list (car args))))
             (cl-callf2 append args (romacs-lint-loop-items loop))
-            (cl-callf append (romacs-lint-loop-turns loop) body))
+            (push body bodies))
         (unless (or source (eq (car-safe arg) 'function)) (setq source (list arg)))))
     (when loop
-      (setf (romacs-lint-loop-once loop) (cl-remove-if #'romacs-lint-loops--lambda (cdr form))
+      (setf (romacs-lint-loop-turns loop) (apply #'append (nreverse bodies))
+            (romacs-lint-loop-once loop) (cl-remove-if #'romacs-lint-loops--lambda (cdr form))
             (romacs-lint-loop-fixed loop) (romacs-lint-loops-fixed-p (car source) scope))
       loop)))
 
