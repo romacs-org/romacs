@@ -305,9 +305,10 @@ its rows have come, else what shows."
           (unless vc-status--goal (setq vc-status--goal goal))))))
     (vc-status--settle-restored)))
 
-(defun vc-status--fingerprint (data)
-  "DATA, a status, its files on disk fingerprinted (`vc-change-fingerprint')."
+(defun vc-status--facts (data)
+  "DATA, a status, its files fingerprinted and its :linked-main found."
   (let ((root (vc-status--root)))
+    (plist-put data :linked-main (vc-status-worktrees-linked-main (plist-get data :main-root) root))
     (plist-put data :files
                (mapcar (lambda (entry)
                          (if (eq (plist-get entry :section) 'staged) entry (vc-change-fingerprint entry root)))
@@ -319,9 +320,7 @@ its rows have come, else what shows."
   (vc-change-end-write)
   (vc-status--settled)
   (when data
-    (setq vc-status--data (vc-status--fingerprint
-                           (plist-put data :linked-main (vc-status-worktrees-linked-main
-                                                         (plist-get data :main-root) (vc-status--root)))))
+    (setq vc-status--data (vc-status--facts data))
     (vc-status--cache-tree-summary vc-status--data))
   (setq vc-status--error error)
   (vc-status--render)
@@ -537,15 +536,16 @@ argument), the Untracked section's too.  Conflicts are left alone."
     (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
     path))
 
-(defun vc-status--delete (status change root files &optional directory)
-  "Delete FILES, untracked paths under ROOT, then refresh STATUS.
-ROOT is a true name from before the question (`vc-status--unlinked-path')."
+(defun vc-status--delete (status change root entries &optional directory)
+  "Delete ENTRIES' files, untracked ones, unless one changed since it was
+listed, then refresh STATUS.  ROOT is a true name from before the question."
   (with-current-buffer status
     (vc-change-write
      "discarded"
      (lambda ()
-       (dolist (file files)
-         (let ((path (vc-status--unlinked-path file root)))
+       (mapc #'vc-change-check-disk entries)
+       (dolist (entry entries)
+         (let ((path (vc-status--unlinked-path (plist-get entry :file) root)))
            (when (or (file-symlink-p path) (file-regular-p path))
              (delete-file path delete-by-moving-to-trash))))
        (when directory (vc-status--remove-empty-directories (vc-status--unlinked-path directory root)))
@@ -556,9 +556,9 @@ ROOT is a true name from before the question (`vc-status--unlinked-path')."
   (cond (error (message "Not discarded: %s" error))
         ((not (vc-change--current-p status change)))
         ((null files) (message "No untracked file in %s" directory))
-        ((y-or-n-p (format "Delete the %d untracked %s in %s? " (length files)
-                           (if (cdr files) "files" "file") directory))
-         (vc-status--delete status change root files directory))))
+        (t (let ((entries (mapcar (lambda (file) (vc-change-fingerprint (list :file file :change change) root)) files)))
+             (when (y-or-n-p (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory))
+               (vc-status--delete status change root entries directory))))))
 
 (defun vc-status--discard-untracked (entry)
   "Delete ENTRY's untracked file or directory after asking."
@@ -567,7 +567,7 @@ ROOT is a true name from before the question (`vc-status--unlinked-path')."
         (root (file-truename (vc-status--root)))
         (change vc-change--change))
     (cond ((not (string-suffix-p "/" file))
-           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list file))))
+           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list entry))))
           (t (message "Listing the untracked files in %s..." file)
              (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)

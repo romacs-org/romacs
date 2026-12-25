@@ -736,6 +736,23 @@ that holds the git whose command line has the word `hold' names, until
     (should-not (file-exists-p (expand-file-name "scratch/note.txt" root)))
     (should-not (file-exists-p (expand-file-name "scratch/sub" root)))))
 
+;; What the user agreed to delete is what was there when asked.
+
+(ert-deftest vc-status-discard-keeps-an-untracked-file-saved-meanwhile ()
+  (vc-status-tests--with-repo
+    (make-directory (expand-file-name "d" root))
+    (dolist (file '("c.txt" "d/a" "d/b")) (vc-status-tests--write root file "old\n"))
+    (vc-status-tests--open root)
+    (pcase-dolist (`(,row . ,file) '(("c.txt" . "c.txt") ("d/" . "d/b")))
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked row)))
+      (should (string-search (concat file " changed")
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda () (vc-status-tests--write root file "newer work\n")))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root file) "newer work\n")))
+    ;; All of the directory, or none of it.
+    (should (file-exists-p (expand-file-name "d/a" root)))))
+
 (ert-deftest vc-status-discard-of-a-directory-named-tilde-spares-home ()
   (vc-status-tests--with-repo
     (let* ((home (file-name-as-directory (expand-file-name "home" scratch)))
@@ -915,7 +932,7 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" "elsewhere")
       (erase-buffer)
       (insert "reworded")
-      (cl-letf (((symbol-function 'vc-ops-show-output) #'ignore))
+      (cl-letf (((symbol-function 'vc-ops-show-output) (lambda (_root _doing _text))))
         (log-edit-done)
         (vc-status-tests--commit-done status))
       (should (equal (vc-status-tests--git root "log" "--format=%s") "elsewhere\none\n")))))
