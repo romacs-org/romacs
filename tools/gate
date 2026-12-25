@@ -12,9 +12,9 @@ Full covers all workspace tests but those of ON_DEMAND, crates that no other
 crate's change can break: `changed' runs them when a change reaches them.
 All gate targets build nonincrementally (`CARGO_INCREMENTAL=0`), so declared
 cost and codegen tests run directly in the default suites without a second build.
-VM and support tests run beside a disjoint display suite. Full runs with at
-least four VM workers lend two to batch work in the display suite, keeping
-the graphics limit and total worker count unchanged.
+One Nextest run holds every test in --threads plus --display-threads slots, at
+most --display-threads of them graphics tests. Receipts and SUITE.jsonl count
+the VM and support tests (vm) apart from the display crates' (display).
 Its tools are the caller's ROMACS_* settings, then the flake's (tools/agent-env
 --wait), then the host's environment.d/40-romacs-pins.conf, then those on PATH
 (tools/lib/tool_env.py). The job gets them resolved, in its environment.
@@ -651,22 +651,20 @@ BATCH = (
 )
 
 
-def full_workers(threads, expr, repeat):
-    """Lend VM slots to batch work, retaining at least two for VM tests."""
-    if expr not in ('all()', EVERY_CRATE) or repeat != 1 or threads.get('vm', 0) < 4:
-        return threads
-    return {'vm': threads['vm'] - 2, 'display': threads['display'] + 2}
-
-
 def test_groups(limit):
-    """At most LIMIT graphics tests at once, and two that start a browser."""
+    """At most LIMIT graphics tests at once, and two that start a browser. The
+    longest tests start first: one that needs several slots holds up those
+    after it until they are free."""
     packages = '|'.join(sorted(DISPLAY_PACKAGES))
     return (f'[test-groups.graphics]\nmax-threads = {limit}\n'
             '[[profile.default.overrides]]\n'
             f"filter = 'package(/^({packages})$/) & not ({BATCH})'\n"
             'test-group = "graphics"\n'
             '[[profile.default.overrides]]\n'
-            "filter = 'test(/^scaling::batch_probes_scale_within_their_budgets_[0-3]$/)'\n"
+            "filter = 'test(/(^|::)(batch_probes_scale_within_their_budgets_[0-3]"
+            '|every_file_of_the_lisp_tree_compiles_but_the_known_failures'
+            '|an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
+            "|the_module_ert_runner_passes_its_suite)$/)'\n"
             'priority = 50\n'
             '[test-groups.browser]\nmax-threads = 2\n'
             '[[profile.default.overrides]]\n'
@@ -704,17 +702,22 @@ def incomplete_run(run_dir, reason):
     return None
 
 
-def list_suite(src, run_dir, suite, command, environment):
-    path = run_dir / f'{suite}-tests.json'
+def list_tests(src, run_dir, name, command, environment):
+    path = run_dir / f'{name}-tests.json'
     with path.open('w') as inventory:
         rc = subprocess.call(command, stdout=inventory, env=environment, cwd=src)
     if rc:
-        raise SuiteFailure(f'{suite} test inventory failed (exit {rc})')
+        raise SuiteFailure(f'{name} test inventory failed (exit {rc})')
     return json.loads(path.read_text())['rust-suites']
 
 
-def start_suite(src, run_dir, suite, command, environment):
-    with open(run_dir / f'{suite}.jsonl', 'w') as o, open(run_dir / f'{suite}.log', 'w') as e:
+# The events of the whole run until they are split by suite. Not .jsonl, the
+# suites' records, all of which tools/slow-tests reads in a run directory.
+RUN_EVENTS = 'tests.events'
+
+
+def start_tests(src, run_dir, command, environment):
+    with open(run_dir / RUN_EVENTS, 'w') as o, open(run_dir / 'tests.log', 'w') as e:
         return subprocess.Popen(command, env=environment, cwd=src, stdout=o, stderr=e)
 
 
@@ -722,16 +725,42 @@ class SuiteFailure(ValueError):
     pass
 
 
-def suite_results(run_dir, suite, process, inventory, repeat, t0):
-    rc = process.wait()
-    log = (run_dir / f'{suite}.log').read_text(errors='replace')
-    summary = [line.strip() for line in log.splitlines() if line.strip().startswith('Summary [')]
-    print(f'gate: {suite} exit={rc} {summary[-1] if summary else "(no summary)"} '
-          f'({time.monotonic() - t0:.0f}s)', flush=True)
-    events = [json.loads(line) for line in (run_dir / f'{suite}.jsonl').read_text(errors='replace').splitlines()
-              if line.startswith('{')]
-    failed = [canonical_test_name(event['name']) for event in events
-              if event.get('type') == 'test' and event.get('event') in ('failed', 'timeout')]
+def event_package(line):
+    """The package the event LINE of a run is about."""
+    try:
+        event = json.loads(line)
+        return event['name'].partition('::')[0] if event['type'] == 'test' else event['nextest']['crate']
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise SuiteFailure(f'invalid test event: {line[:200]}') from None
+
+
+def split_events(text, suites):
+    """The event lines of a run's output TEXT by suite, in their order. One of a
+    package outside SUITES would be in no suite's counts, so it fails the run."""
+    suite_of = {package: suite for suite, packages in suites.items() for package in packages}
+    split = {suite: [] for suite in suites}
+    for line in text.splitlines():
+        if line.startswith('{'):
+            package = event_package(line)
+            if package not in suite_of:
+                raise SuiteFailure(f'test event of a package in no suite: {package}')
+            split[suite_of[package]].append(line)
+    return split
+
+
+def record_events(run_dir, suites):
+    """Split the run's events into SUITE.jsonl, one for each suite even when
+    empty, and return them parsed by suite."""
+    whole = run_dir / RUN_EVENTS
+    split = split_events(whole.read_text(errors='replace'), suites)
+    for suite, lines in split.items():
+        (run_dir / f'{suite}.jsonl').write_text(''.join(f'{line}\n' for line in lines))
+    whole.unlink()
+    return {suite: [json.loads(line) for line in lines] for suite, lines in split.items()}
+
+
+def inventory_tests(inventory):
+    """(ignored, selected): the identities of INVENTORY's tests."""
     ignored, selected = set(), set()
     for binary in inventory.values():
         for name, test in binary['testcases'].items():
@@ -740,11 +769,25 @@ def suite_results(run_dir, suite, process, inventory, repeat, t0):
                 ignored.add(identity)
             elif test['filter-match']['status'] == 'matches':
                 selected.add(identity)
-    errors = test_completion_errors(events, ignored, selected, repeat)
+    return ignored, selected
+
+
+def run_results(run_dir, process, suites, inventory, repeat, t0):
+    """The failed tests of the run PROCESS, or None if it is incomplete."""
+    rc = process.wait()
+    log = (run_dir / 'tests.log').read_text(errors='replace')
+    summary = [line.strip() for line in log.splitlines() if line.strip().startswith('Summary [')]
+    print(f'gate: tests exit={rc} {summary[-1] if summary else "(no summary)"} '
+          f'({time.monotonic() - t0:.0f}s)', flush=True)
+    split = record_events(run_dir, suites)
+    events = [event for part in split.values() for event in part]
+    failed = [canonical_test_name(event['name']) for event in events
+              if event.get('type') == 'test' and event.get('event') in ('failed', 'timeout')]
+    errors = test_completion_errors(events, *inventory_tests(inventory), repeat)
     for error in errors:
-        print(f'gate: incomplete {suite}: {error}', flush=True)
+        print(f'gate: incomplete: {error}', flush=True)
     if (errors or not summary or rc not in (0, 100) or (rc == 100 and not failed)
-            or not stress_complete(events, repeat)
+            or not all(stress_complete(part, repeat) for part in split.values())
             or re.search(r'^\s*Cancelling due to|^warning: .*not run', log, re.M)):
         return None
     return failed
@@ -777,7 +820,7 @@ def check_nonincremental_entries(src, run_dir, scratch, entries, binaries, nexte
     listing = [*nextest, 'list', '--cargo-metadata', str(run_dir / 'cargo-metadata.json'),
                '--binaries-metadata', str(run_dir / 'all-binaries.json'), '--message-format', 'json']
     environment = run_env(src, scratch / 'n0')
-    inventory = list_suite(src, run_dir, 'default-inventory', listing, environment)
+    inventory = list_tests(src, run_dir, 'default-inventory', listing, environment)
     validate_nonincremental(entries, binaries, inventory)
 
 
@@ -799,33 +842,28 @@ def build_default_suites(src, run_dir, scratch, suites, nextest, flags, metadata
     built = json.loads(path.read_text())
     binaries = {k: b for k, b in built['rust-binaries'].items()
                 if tuple(b['binary-id'].split('::', 1)) not in folded}
-    for suite, packages in suites.items():
-        selected = {k: b for k, b in binaries.items() if b['binary-id'].split('::', 1)[0] in packages}
-        if {b['binary-id'].split('::', 1)[0] for b in selected.values()} != set(packages):
+    packages = {b['binary-id'].split('::', 1)[0] for b in binaries.values()}
+    for suite, wanted in suites.items():
+        if not packages.issuperset(wanted):
             raise ValueError(f'gate: missing binaries for {suite}')
-        (run_dir / f'{suite}-binaries.json').write_text(json.dumps(dict(built, **{'rust-binaries': selected})))
-        print(f'gate: built {suite} ({time.monotonic() - t0:.0f}s)', flush=True)
+    (run_dir / 'run-binaries.json').write_text(json.dumps(dict(built, **{'rust-binaries': binaries})))
+    print(f'gate: built {len(binaries)} test binaries ({time.monotonic() - t0:.0f}s)', flush=True)
     return binaries.keys()
 
 
-def run_default_suites(src, run_dir, scratch, suites, nextest, expr, threads, repeat, t0):
-    procs, inventories = {}, {}
+def run_default_suites(src, run_dir, scratch, suites, nextest, expr, slots, repeat, t0):
+    """Run EXPR's tests of all SUITES in one Nextest run of SLOTS threads."""
+    environment = run_env(src, scratch / 'tests')
+    options = ['--cargo-metadata', str(run_dir / 'cargo-metadata.json'),
+               '--binaries-metadata', str(run_dir / 'run-binaries.json')]
+    listing = [*nextest, 'list', *options, '-E', expr, '--message-format', 'json']
+    inventory = list_tests(src, run_dir, 'selected', listing, environment)
+    process = start_tests(src, run_dir, nextest_run_command(nextest, options, expr, slots, repeat), environment)
     try:
-        for suite in suites:
-            environment = run_env(src, scratch / suite)
-            options = ['--cargo-metadata', str(run_dir / 'cargo-metadata.json'),
-                       '--binaries-metadata', str(run_dir / f'{suite}-binaries.json')]
-            listing = [*nextest, 'list', *options, '-E', expr, '--message-format', 'json']
-            inventories[suite] = list_suite(src, run_dir, suite, listing, environment)
-            command = nextest_run_command(nextest, options, expr, threads[suite], repeat)
-            procs[suite] = start_suite(src, run_dir, suite, command, environment)
-        results = [suite_results(run_dir, suite, process, inventories[suite], repeat, t0)
-                   for suite, process in procs.items()]
-        return None if None in results else [test for failed in results for test in failed]
+        return run_results(run_dir, process, suites, inventory, repeat, t0)
     finally:
-        for process in procs.values():
-            process.terminate()
-            process.wait()
+        process.terminate()
+        process.wait()
 
 
 def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
@@ -834,7 +872,6 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='
     scratch = pathlib.Path(tempfile.mkdtemp(dir=SHORT))  # short: Unix socket names are <= 108 bytes
     (run_dir / 'failure-reason.txt').unlink(missing_ok=True)
     try:
-        workers = full_workers(threads, expr, repeat) if run else threads
         nextest, flags = nextest_options(run_dir, threads.get('display')), cargo_flags(src)
         metadata_path = run_dir / 'cargo-metadata.json'
         with metadata_path.open('w') as f:
@@ -850,9 +887,9 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='
             return []
         with stages('tests'):
             check_nonincremental_entries(src, run_dir, scratch, entries, binaries, nextest)
-            failed = run_default_suites(src, run_dir, scratch, suites, nextest, expr, workers, repeat, t0)
+            failed = run_default_suites(src, run_dir, scratch, suites, nextest, expr, sum(threads.values()), repeat, t0)
         if failed is None:
-            return incomplete_run(run_dir, 'test execution incomplete (see suite logs)')
+            return incomplete_run(run_dir, 'test execution incomplete (see tests.log)')
         (run_dir / 'failures.txt').write_text(''.join(f'{name}\n' for name in sorted(failed)))
         return failed
     except SuiteFailure as error:
@@ -1112,9 +1149,10 @@ def arguments():
     ap.add_argument('--staged', action='store_true', help='verify the index snapshot; preserve unstaged and untracked work')
     ap.add_argument('--repeat', type=int, default=1)
     ap.add_argument('--threads', type=int, default=default_threads(),
-                    help='VM/support workers (default: scales with CPU count, up to 8)')
+                    help='test slots besides --display-threads (default: scales with CPU count, up to 8)')
     ap.add_argument('--display-threads', type=int, default=default_display_threads(),
-                    help='concurrent graphics tests (default: scales with CPU count, up to 4)')
+                    help='more test slots, and the most graphics tests at once '
+                         '(default: scales with CPU count, up to 4)')
     ap.add_argument('--mem', default='20G', help='the job\'s memory cap, without swap (default: 20G)')
     ap.add_argument('--require', action='append', default=[], metavar='TEST')
     for hidden in ('--worktree', '--run-dir', '--tree'):

@@ -90,6 +90,9 @@ class NonincrementalGate(unittest.TestCase):
         self.write('helper/src/lib.rs',
                    '#[test] fn cost() { assert_eq!(option_env!("CARGO_INCREMENTAL"), Some("0")); }\n')
         self.git('init', '-q')
+        self.lock()
+
+    def lock(self):
         subprocess.run(['cargo', 'generate-lockfile', '--offline'], cwd=self.src,
                        env=GATE['env'](self.src), check=True, capture_output=True)
 
@@ -105,7 +108,7 @@ class NonincrementalGate(unittest.TestCase):
 
     def run_gate(self, expr, mode='focused'):
         self.git('add', '.')
-        self.git('commit', '-qm', 'fixture')
+        self.git('commit', '-qm', 'fixture', '--allow-empty')
         args = Namespace(worktree=str(self.src), run_dir=str(self.run_dir), group='fixture',
                          tree=self.git('rev-parse', 'HEAD^{tree}'), mode=mode,
                          expr=expr, threads=1, display_threads=1, repeat=1, require=[])
@@ -169,6 +172,23 @@ class NonincrementalGate(unittest.TestCase):
         self.assertEqual(rc, 1, receipt)
         self.assertTrue(receipt['complete'], receipt)
         self.assertEqual(receipt['reason'], 'no tests matched the filter')
+
+    def test_one_run_of_both_suites_keeps_their_records_apart(self):
+        # Nextest's own events: a change of their names or order would misplace them.
+        self.write('Cargo.toml', (self.src / 'Cargo.toml').read_text().replace('"helper"]', '"helper", "face"]'))
+        self.write('face/Cargo.toml', '[package]\nname="romacs-face"\nversion="0.1.0"\nedition="2024"\n')
+        self.write('face/src/lib.rs', '#[test] fn draws() {}\n')
+        self.lock()
+        for expr, mode, selected in (('all()', 'full', {'vm': 3, 'display': 1}),
+                                     ('test(=draws)', 'focused', {'vm': 0, 'display': 1}),
+                                     ('test(=default_test)', 'focused', {'vm': 1, 'display': 0})):
+            with self.subTest(expr=expr):
+                rc, receipt = self.run_gate(expr, mode)
+                self.assertEqual(rc, 0, receipt)
+                self.assertEqual(receipt['selected'], selected)
+                for suite, count in selected.items():
+                    events = [json.loads(line) for line in (self.run_dir / f'{suite}.jsonl').read_text().splitlines()]
+                    self.assertEqual(sum(e['type'] == 'test' and e['event'] == 'ok' for e in events), count)
 
     def test_unfiltered_full_counts_cost_tests_in_their_original_suite(self):
         self.write('helper/src/lib.rs', '')

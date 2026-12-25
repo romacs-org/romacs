@@ -16,6 +16,9 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools/lib'))
+import gate_evidence  # noqa: E402
+
 loader = importlib.machinery.SourceFileLoader('gate', str(ROOT / 'tools/gate'))
 spec = importlib.util.spec_from_loader('gate', loader)
 assert spec is not None
@@ -150,15 +153,6 @@ class WorkspaceInventory(unittest.TestCase):
 
 
 class Scheduling(unittest.TestCase):
-    def test_only_full_runs_lend_vm_slots_to_batch_work(self):
-        budget = {'vm': 4, 'display': 1}
-        self.assertEqual(gate.full_workers(budget, 'all()', 1), {'vm': 2, 'display': 3})
-        self.assertEqual(gate.full_workers(budget, gate.EVERY_CRATE, 1), {'vm': 2, 'display': 3})
-        self.assertEqual(gate.full_workers(budget, 'test(scale)', 1), budget)
-        self.assertEqual(gate.full_workers(budget, 'all()', 2), budget)
-        serial = {'vm': 1, 'display': 1}
-        self.assertEqual(gate.full_workers(serial, 'all()', 1), serial)
-
     def test_graphics_limit_applies_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -225,6 +219,18 @@ class Scheduling(unittest.TestCase):
                     self.assertEqual((found['slow-timeout']['period'], found['threads-required']), ('3600s', 2))
                     self.assertEqual(found.get('priority'), 50)
 
+    def test_the_longest_tests_start_first(self):
+        # A rule that misses one starts it last, holding slots empty until enough are free.
+        sources = ROOT / 'crates/romacs-vm-gui/tests'
+        rules = gate.tomllib.loads(gate.test_groups(1))['profile']['default']['overrides']
+        first, = [rule['filter'] for rule in rules if rule.get('priority') == 50]
+        pattern = re.fullmatch(r'test\(/(.+)/\)', first)[1]
+        for module, name in (('lisp_tree_compiles', 'every_file_of_the_lisp_tree_compiles_but_the_known_failures'),
+                             ('compiled_lisp_install', 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'),
+                             ('module_ert', 'the_module_ert_runner_passes_its_suite')):
+            self.assertIn(f'fn {name}()', (sources / f'{module}.rs').read_text())
+            self.assertRegex(f'{module}::{name}', pattern)
+
     def test_headless_sessions_and_timers_bypass_graphics(self):
         rules = re.findall(r'binary_id\((?:/([^/]+)/|=([^)]+))\) & test\(/([^/]+)/\)', gate.BATCH)
 
@@ -268,6 +274,144 @@ class Completion(unittest.TestCase):
         events = [self.event(f'crate::binary@stress-{i}$test') for i in range(2)]
         self.assertEqual(gate.test_completion_errors(events, set(), {'crate::binary$test'}, 2), [])
         self.assertTrue(gate.test_completion_errors(events[:1], set(), {'crate::binary$test'}, 2))
+
+
+def happened(event, *names):
+    return [dict(type='test', event=event, name=name) for name in names]
+
+
+def binary_event(event, name, **stress):
+    package, _, binary = name.partition('$')[0].partition('::')
+    return dict(type='suite', event=event, nextest=dict(crate=package, test_binary=binary, kind='lib', **stress))
+
+
+class OnePool(unittest.TestCase):
+    """One Nextest run of both suites, from its events to the receipt; Cargo and Nextest are stubbed."""
+    VM, OTHER, DRAW = 'romacs-vm::romacs_vm$reads', 'romacs-json::romacs_json$parses', 'romacs-face::romacs_face$draws'
+    ALL = (VM, OTHER, DRAW)
+    SUITES = {'vm': ['romacs-json', 'romacs-vm'], 'display': ['romacs-face']}
+
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.dict(os.environ, {}))  # inner sets the captured Git root.
+        load = gate.frozen_module
+        self.enterContext(mock.patch.multiple(
+            gate, CACHE=self.root / 'cache', SHORT=self.root / 'ng', sh=self.metadata, sync=mock.DEFAULT,
+            out=mock.Mock(return_value=b''), cargo_flags=lambda src: [], digest=lambda path: 'identity',
+            environment_identity=lambda *a: ('fp', {'build': {'CARGO_INCREMENTAL': gate_evidence.NONINCREMENTAL}}, {}),
+            frozen_module=lambda src, name: load(ROOT, name)))
+        gate.mirror('pool').mkdir(parents=True)
+
+    def metadata(self, *cmd, **kw):
+        if cmd[:2] == ('cargo', 'metadata'):
+            names = sum(self.SUITES.values(), [])
+            json.dump({'workspace_members': names, 'packages': [dict(id=n, name=n) for n in names]}, kw['stdout'])
+
+    def run_gate(self, events, mode='full', listed=ALL, repeat=1, rc=0):
+        """(the receipt, Nextest's run command, the gate's output) of a run whose
+        Nextest lists the tests LISTED and says EVENTS."""
+        commands = []
+
+        def call(cmd, **kw):
+            suites = {name.partition('$')[0]: dict(
+                {'package-name': name.partition('::')[0], 'binary-name': name.partition('$')[0].partition('::')[2]},
+                testcases={name.partition('$')[2]: {'ignored': False, 'filter-match': {'status': 'matches'}}})
+                for name in listed}
+            binaries = {name: {'binary-id': name} for names in self.SUITES.values() for name in names}
+            json.dump({'rust-suites': suites} if '--binaries-metadata' in cmd else {'rust-binaries': binaries}, kw['stdout'])
+            return 0
+
+        def popen(cmd, **kw):
+            commands.append(cmd)
+            kw['stdout'].write(''.join(json.dumps(event) + '\n' for event in events))
+            kw['stderr'].write('Summary [fixture] complete\n')
+            return mock.Mock(wait=mock.Mock(return_value=rc))
+
+        self.run_dir = pathlib.Path(tempfile.mkdtemp(dir=self.root))
+        args = argparse.Namespace(worktree=str(self.root), run_dir=str(self.run_dir), tree='tree', group='pool', mode=mode,
+                                  expr='all()' if mode == 'full' else 'test(x)', threads=3, display_threads=1,
+                                  repeat=repeat, require=[])
+        with mock.patch.object(gate.subprocess, 'call', call), mock.patch.object(gate.subprocess, 'Popen', popen), \
+             contextlib.redirect_stdout(io.StringIO()) as output:
+            code = gate.inner(args)
+        receipt = json.loads((self.run_dir / 'receipt.json').read_text())
+        self.assertEqual(code, 0 if receipt['verdict'] == 'GREEN' else 1)
+        command, = commands
+        return receipt, command, output.getvalue()
+
+    def recorded(self):
+        """The names in each .jsonl record of the run directory."""
+        return {path.name: [json.loads(line)['name'] for line in path.read_text().splitlines()]
+                for path in self.run_dir.glob('*.jsonl')}
+
+    def test_each_suite_records_its_own_tests_of_the_one_run(self):
+        events = happened('started', *self.ALL) + happened('ok', self.DRAW, self.VM, self.OTHER)
+        receipt, _, output = self.run_gate(events)
+        self.assertEqual(receipt['verdict'], 'GREEN', output)
+        self.assertEqual(receipt['selected'], {'vm': 2, 'display': 1})
+        self.assertEqual({suite: (n['started'], n['ok']) for suite, n in receipt['outcomes'].items()},
+                         {'vm': (2, 2), 'display': (1, 1)})
+        # tools/slow-tests reads every .jsonl here: another would count its tests twice.
+        self.assertEqual(self.recorded(), {'vm.jsonl': [self.VM, self.OTHER] * 2, 'display.jsonl': [self.DRAW] * 2})
+        self.assertEqual(gate_evidence.full_run(receipt, self.SUITES), set(self.ALL))
+
+    def test_every_mode_runs_in_all_the_slots_with_graphics_bounded(self):
+        for mode in ('full', 'focused', 'changed'):
+            with self.subTest(mode=mode):
+                _, command, _ = self.run_gate(happened('ok', *self.ALL), mode)
+                self.assertEqual(command[command.index('--test-threads') + 1], '4')
+                config = gate.tomllib.loads(pathlib.Path(command[command.index('--config-file') + 1]).read_text())
+                self.assertEqual(config['test-groups'], {'graphics': {'max-threads': 1}, 'browser': {'max-threads': 2}})
+
+    def test_a_lost_result_of_either_suite_is_incomplete(self):
+        for lost in self.ALL:
+            with self.subTest(lost=lost):
+                events = happened('started', *self.ALL) + happened('ok', *(name for name in self.ALL if name != lost))
+                receipt, _, output = self.run_gate(events)
+                self.assertEqual((receipt['verdict'], receipt['complete']), ('RED', False))
+                self.assertIn(f'incomplete: {lost}: expected 1 results, received 0', output)
+
+    def test_an_event_of_a_package_in_no_suite_fails_the_run(self):
+        # Nextest lists the stray too, so only its suite is unknown.
+        stray = 'stray::stray$runs'
+        for event in (*happened('ok', stray), binary_event('ok', stray)):
+            with self.subTest(event=event):
+                receipt, _, _ = self.run_gate(happened('ok', *self.ALL) + [event],
+                                              listed=(*self.ALL, *([stray] if event['type'] == 'test' else [])))
+                self.assertEqual((receipt['verdict'], receipt['complete']), ('RED', False))
+                self.assertEqual(receipt['reason'], 'test event of a package in no suite: stray')
+
+    def test_a_failure_in_either_suite_is_counted_there(self):
+        for failed, suite in ((self.VM, 'vm'), (self.DRAW, 'display')):
+            with self.subTest(suite=suite):
+                events = happened('failed', failed) + happened('ok', *(name for name in self.ALL if name != failed))
+                receipt, _, output = self.run_gate(events, rc=100)
+                self.assertEqual((receipt['verdict'], receipt['complete']), ('RED', True))
+                self.assertEqual({s: n['failed'] for s, n in receipt['outcomes'].items()},
+                                 {s: int(s == suite) for s in self.SUITES})
+                self.assertIn(f'gate: FAIL {failed}\n', output)
+
+    def test_only_a_full_run_needs_tests_of_both_suites(self):
+        for ran, selected in (((self.VM, self.OTHER), {'vm': 2, 'display': 0}), ((self.DRAW,), {'vm': 0, 'display': 1})):
+            for mode, verdict in (('full', 'RED'), ('focused', 'GREEN')):
+                with self.subTest(ran=ran, mode=mode):
+                    receipt, _, _ = self.run_gate(happened('ok', *ran), mode, listed=ran)
+                    self.assertEqual((receipt['verdict'], receipt['complete']), (verdict, True))
+                    self.assertEqual(receipt['selected'], selected)
+                    self.assertEqual(receipt['reason'],
+                                     'a workspace suite selected no tests' if mode == 'full' else None)
+                    self.assertEqual({name: len(names) for name, names in self.recorded().items()},
+                                     {f'{suite}.jsonl': count for suite, count in selected.items()})
+
+    def test_each_suite_finishes_every_stress_iteration(self):
+        results = [event for name in self.ALL for i in range(2)
+                   for event in happened('ok', name.replace('$', f'@stress-{i}$'))]
+        finished = [binary_event('ok', name, stress_index=i, stress_total=2) for name in self.ALL for i in range(2)]
+        display = [event for event in finished if event['nextest']['crate'] == 'romacs-face']
+        for missing in ([], display, display[1:]):
+            with self.subTest(missing=missing):
+                receipt, _, _ = self.run_gate(results + [e for e in finished if e not in missing], 'focused', repeat=2)
+                self.assertEqual(receipt['complete'], not missing)
 
 
 class Projection(unittest.TestCase):
