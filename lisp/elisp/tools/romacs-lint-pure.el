@@ -36,7 +36,9 @@
 ;; - an error that a macro makes, as `pcase-exhaustive' does: it is an assertion;
 ;; - a time that is nil when the program runs, which is the clock's;
 ;; - `case-fold-search', which every match reads;
-;; - a marker lost as its file is renamed, moved or split.
+;; - a marker lost as its file is renamed, moved or split;
+;; - an object given to JSON as `:null-object' or `:false-object', in its value;
+;; - a value that `plist-put' stores in a local plist, changed through the plist.
 
 ;;; Code:
 
@@ -79,7 +81,8 @@
   "Functions a core may not call to refuse its arguments.  Nil allows them.")
 
 (defconst romacs-lint-pure--mutators
-  '((puthash 2) (remhash 1) (delq 1) (delete 1) (ntake 1) (nconc . butlast) (sort . in-place)
+  '((puthash 2) (remhash 1) (delq 1) (delete 1) (ntake 1) (nconc . butlast) (sort . in-place) (match-data 1)
+    (romacs--timer-delete 1) (romacs--timer-insert 1 2) (romacs--theme-setting-delete 1)
     (cl-delete 1) (cl-delete-if 1) (cl-delete-if-not 1) (cl-delete-duplicates 0) (cl-sort 0) (cl-stable-sort 0)
     (cl-merge 1 2) (cl-fill 0) (cl-replace 0) (cl-nsubst 2) (cl-nsubstitute 2) (cl-nunion 0 1)
     (cl-nintersection 0 1) (cl-nset-difference 0 1) (bool-vector-not 1) (bool-vector-union 2)
@@ -100,8 +103,10 @@ In a list, it is changed.")
   `((sort 1) (assoc 2) (plist-get 2) (plist-member 2) (plist-put 3) (mapcar 0) (mapc 0) (mapcan 0) (mapconcat 0)
     (cl-mapcar 0) (cl--mapcar-many 0) (cl-mapcan 0) (cl-mapc 0) (cl-map 1) (cl-some 0) (cl-every 0) (cl-notany 0)
     (cl-notevery 0) (cl-coerce) (remove) (copy-tree) (cl--assertion-failed) (with-no-warnings)
-    ;; Their arguments are taken to be numbers: a marker's position is the machine's.
-    ,@(mapcar #'list '(+ - * / % mod 1+ 1- < <= > >= = /= max min logand logior logxor car-less-than-car)))
+    ;; Their arguments are taken to be numbers, or to hold no marker, whose position
+    ;; is the machine's, and no symbol that was uninterned.
+    ,@(mapcar #'list '(+ - * / % mod 1+ 1- < <= > >= = /= max min logand logior logxor car-less-than-car
+                       equal equal-including-properties member rassoc gethash sxhash-equal keywordp)))
   "Functions that do no more than call these arguments, by position.
 Of a primitive whose class says that it calls, it is the first unless this
 says so.")
@@ -304,6 +309,7 @@ Give (KIND FILE LINE . FORM), KIND `own' in the file judged, else as in
   "Whether source FORM signals in words of its own, not as a handler's name."
   (when (proper-list-p form)
     (or (memq (car form) romacs-lint-pure--signals)
+        (memq (pcase form (`(function ,name) name) (`(,(or 'apply 'funcall) ',name . ,_) name)) romacs-lint-pure--signals)
         (cl-some #'romacs-lint-pure--signals-p
                  (if (eq (car form) 'condition-case) (cons (nth 2 form) (mapcar #'cdr-safe (nthcdr 3 form))) form)))))
 
@@ -457,16 +463,21 @@ that VALUE names."
            collect (list 'purity-unresolved "calls a function that was neither passed in nor named" name) into causes
            finally return (cons causes names)))
 
-(defun romacs-lint-pure--reach (name)
-  "The place in a value that NAME changes: a list's conses, or the object."
-  (if (or (memq name '(nreverse plist-put nconc delq delete ntake sort)) (not (romacs-lint-pure--class name))) 1 0))
+(defconst romacs-lint-pure--reach
+  '((setcar . 0) (setcdr . 0) (aset . 0.5) (fillarray . 0.5) (nreverse . 1) (plist-put . 1) (nconc . 1) (delq . 1)
+    (delete . 1) (ntake . 1) (sort . 1) (match-data . 1) (romacs--timer-delete . 1) (romacs--timer-insert . 1)
+    (romacs--theme-setting-delete . 1) (romacs--eieio-slot-set . 0.5) (romacs-records-reshape . 2.5) (romacs--nconc-list . 3))
+  "The place, as in `romacs-lint-fresh', that a primitive changes.
+Any other changes a string, a table or the like, and Lisp a list.")
 
 (defun romacs-lint-pure--change-causes (name names arguments scope function run)
   "The causes in what the call of NAME on ARGUMENTS in SCOPE changes.
 NAMES are the functions it is told to call.  FUNCTION, of RUN, calls it."
   (append
    (cl-loop for value in (romacs-lint-pure--changed name arguments run)
-            append (romacs-lint-pure--value-causes name value (romacs-lint-pure--reach name) scope function run))
+            append (romacs-lint-pure--value-causes
+                    name value (alist-get name romacs-lint-pure--reach (if (romacs-lint-pure--class name) 0.75 1))
+                    scope function run))
    (and (memq name '(mapcan cl-mapcan))
         (romacs-lint-pure--value-causes name (cons 'mapcar arguments) 3 scope function run))
    ;; (apply #'nconc lists) and (mapcar #'nreverse lists) change what LISTS holds.

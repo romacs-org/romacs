@@ -76,6 +76,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect float-time "(x) (- (float-time) x)")
             (effect time-less-p "(x) (time-less-p x nil)")
             (effect format-time-string "(x) (format-time-string \"%H:%M\" x)")
+            (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
             (match string-match "(x) (string-match \"a\" x)")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
@@ -92,7 +93,12 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument nreverse "(x) (nreverse (plist-get (plist-put nil 'a x) 'a))")
             (argument nreverse "(x) (let ((y (list 1 nil))) (setcar (cdr y) x) (nreverse (cadr y)))")
             (argument nreverse "(x) (let* ((y (list nil)) (z y)) (setcar z x) (nreverse (car y)))")
-            (shared aset "(x) (let ((y (copy-tree x))) (setf (trial-item-width y) 3) y)")
+            (argument aset "(x) (let ((y (copy-tree x nil))) (setf (trial-item-width y) 3) y)")
+            (argument puthash "(x) (let ((y (copy-tree x t))) (puthash 1 2 (car y)) y)")
+            (argument match-data "(x) (save-match-data (match-data t x))")
+            (argument romacs--timer-delete "(x) (romacs--timer-delete 1 x nil)")
+            (argument romacs--timer-insert "(x) (romacs--timer-insert 1 nil x nil)")
+            (argument romacs--nconc-list "(x) (romacs--nconc-list (list x (list 1)))")
             (shared setcar "(x) (let ((y '(1 2))) (setcar y x) y)")
             (effect nreverse "() (nreverse trial-words)")
             (effect puthash "(x) (with-memoization (gethash x trial--table) (1+ x))")
@@ -105,6 +111,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect get-buffer "(x) (funcall (car (list #'get-buffer)) x)")
             (signal error "(x) (or x (error \"No x\"))")
             (signal user-error "(x) (or x (user-error \"No x\"))")
+            (signal error "(x) (or x (apply #'error x))")
+            (signal signal "(x) (or x (funcall 'signal 'error x))")
             (unresolved funcall "(x) (funcall (alist-get 'a trial-kinds) x)")
             (unresolved trial-kind "(x) (trial-kind x)")))
          (found (apply #'romacs-lint-pure-tests--core
@@ -156,6 +164,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-kept (x) (list x #'point))"
     "(defun trial-copied (x) (let ((new (copy-tree x t))) (setf (trial-item-width new) 3) new))"
     "(defun trial-marked (x) (let ((new (cons 1 x))) (setcar new 2) new))"
+    "(defun trial-spliced (x) (let ((new (copy-tree x))) (setcar (car new) 3) (nreverse new)))"
+    "(defun trial-chosen (x) (pcase-exhaustive x ((pred keywordp) (condition-case nil (car (member x '(:a))) (error 'error)))))"
     "(defun trial-counted (x) (let ((n (make-hash-table :test 'equal))) (puthash x (mod (logand x 3) 2) n) n))"
     "(defun trial-shown (x) (format \"%s %d\" (upcase x) (string-width x)))"
     "(defconst trial--table (make-hash-table))"
