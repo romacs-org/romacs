@@ -11,6 +11,8 @@
                (push (vector (number-to-string i) i "a" "b" (if (< i 11) "external" "parent") 0 nil "hello" "queued") batch))
              (romacs-agent-messages-store--write db batch 0)
              db))
-  :body (unless (= 11 (length (romacs-agent-messages-store--read it 0 '("external" nil 0 nil nil nil 0 10))))
-          (error "Short message page"))
+  ;; Two reads clear the instruction floor on the optimized host.
+  :body (dotimes (_ 2)
+          (unless (= 11 (length (romacs-agent-messages-store--read it 0 '("external" nil 0 nil nil nil 0 10))))
+            (error "Short message page")))
   :cleanup (sqlite-close it))
