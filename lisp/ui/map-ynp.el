@@ -51,15 +51,26 @@ letter of the same key before a command with the property
     command))
 
 (defvar romacs--kbd-macro-events)
-(defun romacs-key-or-latin (key takes-p)
+(defun romacs-latin-if-taken (key takes-p)
   "KEY, just read, or the Latin letter of the same key where only that is taken.
-TAKES-P is called with a key and says whether the reader takes it.  A
-keyboard macro being defined records the key returned."
+TAKES-P is called with a key and says whether the reader takes it."
   (let ((latin (and (not (funcall takes-p key)) (romacs-latin-key key))))
-    (cond ((not (and latin (funcall takes-p latin))) key)
-          (t (when (and defining-kbd-macro (eql (car romacs--kbd-macro-events) key))
-               (setq romacs--kbd-macro-events (cons latin (cdr romacs--kbd-macro-events))))
-             latin))))
+    (if (and latin (funcall takes-p latin)) latin key)))
+
+(defun romacs-record-keys-as (typed taken)
+  "In a keyboard macro being defined, let the keys TAKEN replace TYPED.
+Both are lists as long, and TYPED the last keys read."
+  (let ((count (length typed)))
+    (when (and defining-kbd-macro (not (equal typed taken))
+               (equal (take count romacs--kbd-macro-events) (reverse typed)))
+      (setq romacs--kbd-macro-events
+            (append (reverse taken) (nthcdr count romacs--kbd-macro-events))))))
+
+(defun romacs-key-or-latin (key takes-p)
+  "`romacs-latin-if-taken' of KEY and TAKES-P, for a keyboard macro too."
+  (let ((taken (romacs-latin-if-taken key takes-p)))
+    (romacs-record-keys-as (list key) (list taken))
+    taken))
 
 (defun map-y-or-n-p (prompter actor list &optional help action-alist
 			      no-cursor-in-echo-area)
