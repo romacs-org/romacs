@@ -10,7 +10,8 @@ test/romacs/lisp (Romacs's own Lisp's) that defines a test; the rest are
 support files its suites require.  Tests imported from another selected
 suite run in their defining file.  The run first prepares a batch world with
 ERT loaded in a store, which every file then restores rather than booting GNU's
-Lisp from source and loading ERT; a host that builds none runs each file from
+Lisp from source and loading ERT.  A store the host refuses is left alone, with a
+warning, for one of the run's own; a host that builds none runs each file from
 source.  With --compiled ERT itself loads compiled, in each file.  A Romacs a test starts restores the ordinary batch world, prepared too
 when a selected file starts one.
 
@@ -50,6 +51,7 @@ NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
 NOT_STARTED = object()
+TIMED_OUT = 'no result within the timeout'
 # The library each file's world holds beside the batch chain (`--world-preload').
 PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
@@ -188,6 +190,17 @@ def starts_romacs(path):
     return b'invocation-' in path.read_bytes()
 
 
+def build_world(command, env, home, log, timeout, interrupted):
+    """Build the world the host's COMMAND names. None, or why there is none."""
+    status = run_host([*command, '--world-build', '--batch'], env, home, log, timeout, interrupted)
+    if interrupted() or status == 0 and any(Path(env['ROMACS_WORLD_STORE']).glob('**/*.rwi')):
+        return None
+    if status is None:
+        return TIMED_OUT
+    said = log.read_text(encoding='utf-8', errors='replace').strip()
+    return f'exit {status}: {said[-300:] or "no world built"}'
+
+
 def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, compiled, interrupted):
     """The batch world store in PERSISTENT and the switches with which each of FILES
     restores its world there, and None; or None, no switches and why: a host that cannot
@@ -196,27 +209,38 @@ def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, c
     at the chain's end, with ERT loaded from source unless the host has no such world or
     the run is COMPILED, whose ERT each file loads as its other libraries, the same in
     every process; each file still takes its startup steps and runs its tests in its own
-    process and HOME.  DIRECTORY holds this run's own files."""
-    store, home = persistent / 'worlds', directory / 'home'
-    store.mkdir(parents=True, exist_ok=True)
+    process and HOME.  DIRECTORY holds this run's own files.  When the host refuses what is
+    in PERSISTENT, which every checkout shares, the run has a store of its own there."""
+    home, log = directory / 'home', directory / 'prepare.log'
     home.mkdir()
-    env, log = host_environment(home, runtime_dir, binary, store), directory / 'prepare.log'
+    env = host_environment(home, runtime_dir, binary, persistent / 'worlds')
 
-    def built(*preload):
-        """Whether the host has the world PRELOAD names, None, or why not."""
-        status = run_host([str(binary), '--world-store', str(store), *preload, '--world-build', '--batch'],
-                          env, home, log, timeout, interrupted)
-        if interrupted() or status == 0 and any(store.glob('**/*.rwi')):
-            return None
-        said = log.read_text(encoding='utf-8', errors='replace').strip()
-        return 'no result within the timeout' if status is None else f'exit {status}: {said[-300:] or "no world built"}'
+    def prepared(store):
+        """The switches that restore a world from STORE and None, or None and why not."""
+        store.mkdir(parents=True, exist_ok=True)
 
-    preload = PRELOADED if not compiled and built(*PRELOADED) is None else ()
-    if not preload or any(map(starts_romacs, files)):
-        why = built()
-        if why and not preload:
-            return None, [], why
-    return store, ['--world-store', str(store), *preload], None
+        def built(*preload):
+            return build_world([str(binary), '--world-store', str(store), *preload],
+                               env | {'ROMACS_WORLD_STORE': str(store)}, home, log, timeout, interrupted)
+
+        preload = PRELOADED if not compiled and built(*PRELOADED) is None else ()
+        if not preload or any(map(starts_romacs, files)):
+            why = built()
+            if why and not preload:
+                return None, why
+        return ['--world-store', str(store), *preload], None
+
+    shared, own = persistent / 'worlds', directory / 'store/worlds'
+    used = shared.is_dir() and any(shared.iterdir())  # A host refuses no empty directory.
+    world, why = prepared(shared)
+    if world:
+        return shared, world, None
+    if used and why != TIMED_OUT and (world := prepared(own)[0]):
+        print(f'ERT WARNING: this run has a world store of its own, built for it alone, as the host refused '
+              f'{shared}: {why}; fix: with no test running, move that directory away once, and the next run makes a new one',
+              file=sys.stderr, flush=True)
+        return own, world, None
+    return None, [], why
 
 
 def wait_host(process, timeout, interrupted):
@@ -396,6 +420,9 @@ def run_files(args, files, binary, load_paths, interrupted):
                 if result is not None:
                     results.append(result)
                     report(result, args.logs)
+    if not store and any(r['status'] not in ('pass', 'skip', 'empty') for r in results):
+        print(f'ERT WARNING: every file booted from source ({why}); a test that needs a restored world fails there',
+              file=sys.stderr, flush=True)
     return results
 
 

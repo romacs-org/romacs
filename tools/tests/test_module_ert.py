@@ -593,11 +593,12 @@ signal.pause()
 
         with patch.object(executor, 'submit', record), patch.dict(
                 run.__globals__, prepared_store=lambda *a: (None, [], 'fixture'),
-                run_suite=lambda path, *a: path, report=lambda path, logs: reported.append(path)):
+                run_suite=lambda path, *a: dict(path=path, status='pass'),
+                report=lambda result, logs: reported.append(result['path'])):
             results = run(args, files, self.binary, [], lambda: False)
         self.assertEqual(submitted, [files[1], files[2], files[0]])
         self.assertEqual(reported, files)
-        self.assertEqual(results, files)
+        self.assertEqual([result['path'] for result in results], files)
 
     def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
         first, ready, logs = self.home / 'first.el', self.home / 'ready', self.home / 'logs'
@@ -782,10 +783,23 @@ if {builds!r} and '--world-build' in sys.argv:
         with patch.dict(os.environ, ROMACS_WORLD_STORE=str(self.home / 'outer')):
             result = self.invoke(binary=fake)
         self.assertIn('ERT batch world: none', result.stdout)
+        self.assertIn('ERT WARNING: every file booted from source (exit 0: no world built)', result.stderr)
         *_, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(run[:2], ['-Q', '--batch'])
         self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
                          'no store, none inherited from the runner')
+
+    def test_a_refused_store_is_replaced_for_the_run_and_left_alone(self):
+        # A cleanup took the marker of the store every checkout shares and left its
+        # images: the host refuses it, and each file booted from source.
+        refused = self.home / 'swept' / 'worlds'
+        refused.mkdir(parents=True, mode=0o700)
+        (refused / ('a' * 64 + '.rwi')).write_text('image')
+        result = self.invoke('--selector', 'fixture-pass', '--store', str(refused.parent))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ERT batch world: prepared', result.stdout)
+        self.assertRegex(result.stderr, rf'(?s)WARNING: .*{refused}.*is no world store.*; fix: ')
+        self.assertEqual([p.name for p in refused.iterdir()], ['a' * 64 + '.rwi'])
 
     def test_timeout_kills_the_process_group(self):
         fake = self.home / 'hanging-host'
