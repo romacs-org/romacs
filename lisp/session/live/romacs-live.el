@@ -38,6 +38,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-live-forms)
 (require 'romacs-live-plan)
 (require 'romacs-live-source)
@@ -94,7 +95,7 @@ FILES; or with nil when that cannot be known.  nil: never known.")
 (defun romacs-live--store ()
   (file-name-as-directory
    (expand-file-name (or romacs-live-directory
-                         (expand-file-name "romacs/live-lisp/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))))
+                         (expand-file-name "romacs/live-lisp/" (xdg-state-home))))))
 
 (defun romacs-live--store-put (blob name bytes)
   "Keep BYTES, content BLOB, in the store once, as NAME (its file name

@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-build)
 (require 'warm-restart-image)
 (require 'warm-restart-paths)
@@ -151,7 +152,7 @@ deadline rolls the restart back."
 (defun romacs-restart--directory ()
   "Where restarts' plans, records and kept images go."
   (warm-restart-locally
-    (expand-file-name "romacs/restarts/" (or (getenv "XDG_STATE_HOME") "~/.local/state"))))
+    (expand-file-name "romacs/restarts/" (xdg-state-home))))
 
 (defun romacs-restart--plan-files (image)
   "The plan of a supervised restart restoring IMAGE, and the copy of IMAGE
