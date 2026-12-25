@@ -837,7 +837,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
           (should (equal (plist-get r2 :state) "running"))
           (should (equal (plist-get r2 :title) "Fix impact precision")))
         (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
-          (should (string-match-p "Subagents (2)" lines))
+          (should (string-match-p "2 subagents" lines))
           (should (string-match-p "Log Auditor" lines))
           (should (string-match-p "Fix impact precision" lines)))
         ;; Ending the prompt cleanly completes all subagents launched in that prompt.
@@ -1192,7 +1192,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
               (should (equal (mapcar #'car (plist-get (romacs-agent-driver-state session) :subagents)) '("sa-2")))
               (should (romacs-agent--background-waiting-p session))
               (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
-                (should (string-match-p "Subagents (1)" lines))
+                (should (string-match-p "1 subagent" lines))
                 (should (string-match-p "Fixer" lines))
                 (should-not (string-match-p "Auditor" lines)))
               ;; Second child finishes: :subagents empties and :waiting-bg clears cleanly.
@@ -2374,7 +2374,7 @@ reports not signed in, run without a display and with a failing browser."
           (romacs-agent-ui--summarize-children session)
           (should (romacs-agent-ui--workers-live-p session))
           (let ((lines (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
-            (should (string-match-p "Commands (1)" lines))
+            (should (string-match-p "1 command" lines))
             (should (string-match-p "sleep 30" lines)))
           (with-temp-buffer
             (romacs-agent-log-mode)
@@ -2432,7 +2432,7 @@ reports not signed in, run without a display and with a failing browser."
         (should (romacs-agent--background-waiting-p session))
         ;; The build runs: a worker of the session, a line of its chat.
         (romacs-agent-ui--summarize-children session)
-        (should (string-match-p "Commands (1)[^z-a]*Build the release binary"
+        (should (string-match-p "1 command[^z-a]*Build the release binary"
                                 (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
         ;; Parked, the turn takes both results, in one prompt.
         (romacs-agent--dispatch session)
@@ -2457,7 +2457,7 @@ reports not signed in, run without a display and with a failing browser."
         (should (cl-find-if (lambda (e) (and (eq (plist-get e :type) 'task-end) (equal (plist-get e :id) "build"))) seen))
         (should-not (cl-find-if (lambda (e) (eq (plist-get e :type) 'task)) seen))
         (romacs-agent-ui--summarize-children session)
-        (should-not (string-match-p "Commands"
+        (should-not (string-match-p "command"
                                     (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))))))
 
 (ert-deftest romacs-agent-agy-background-command-uses-the-chat-title ()

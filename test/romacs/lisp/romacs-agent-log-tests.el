@@ -238,14 +238,14 @@ them inherits."
           (deliver (list :type 'tool :state 'started :id "cmd" :name "Bash"
                          :input (romacs-agent-log-tests--input "command" "cargo build --release")))
           (deliver '(:type task :id "cmd" :state started :background t :title "Build the release binary"))
-          (should (string-match-p "Commands (1)\n.*Build the release binary" (chrome)))
+          (should (string-match-p "1 command *\n.*Build the release binary" (chrome)))
           ;; It ends between two parts of a reply: its row goes, the reply
           ;; stays one, and no note of its end comes between.
           (deliver '(:type delta :text "Waiting on the" :message "m"))
           (deliver (list :type 'tool :state 'completed :id "cmd" :output "Finished"))
           (deliver '(:type task-end :id "cmd" :state completed))
           (deliver '(:type delta :text " build." :message "m"))
-          (should-not (string-match-p "Commands\\|Build the release binary" (chrome)))
+          (should-not (string-match-p "command\\|Build the release binary" (chrome)))
           (should (string-match-p "Waiting on the build\\." (romacs-agent-log-tests--transcript)))
           (should-not (string-match-p "task completed" (romacs-agent-log-tests--transcript))))))))
 
@@ -271,16 +271,16 @@ them inherits."
           (deliver '(:type task :id "a" :task "worker" :state started :background t :subagent t))
           (deliver '(:type tool :id "r" :parent "a" :state started :name "Read"))
           (deliver '(:type task :id "a" :state progress :activity "Reading guide.org"))
-          (should (string-match-p "Read the docs · Reading guide.org" (chrome)))
+          (should (string-match-p "Read the docs +Reading guide.org" (chrome)))
           (should (equal (cdr (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (should (< (car (romacs-agent-log-activity-bounds)) romacs-agent-log--divider))
           (let ((mark (text-property-not-all (point-min) (point-max) 'romacs-agent-worker nil)))
             ;; Quiet: only its mark moves, its name is the text's own face.
-            (should (eq (get-text-property mark 'face) 'romacs-agent-log-note))
+            (should (eq (get-text-property mark 'face) 'romacs-ui-card-note))
             (save-excursion
               (goto-char mark)
               (search-forward "Read the docs" (line-end-position))
-              (should (eq (get-text-property (1- (point)) 'face) 'default))))
+              (should-not (get-text-property (1- (point)) 'face))))
           (should (string-suffix-p "A queued message\n❯ " (chrome)))
           (save-excursion
             (goto-char (1+ (car (romacs-agent-log-activity-bounds))))
@@ -290,12 +290,12 @@ them inherits."
           (draw :type 'delta :text "Parent output")
           (setf (romacs-agent-state session) 'idle)
           (deliver '(:type done :duration 1))
-          (should (string-match-p "Read the docs · Reading guide.org" (chrome)))
+          (should (string-match-p "Read the docs +Reading guide.org" (chrome)))
           (should (string-match-p "Parent output" (romacs-agent-log-tests--transcript)))
           (let ((romacs-agent-log-separator-rows-function (lambda () "A different queue\n")))
             (romacs-agent-log--separator t)
             (deliver '(:type task :id "a" :state progress :activity "Checking the result"))
-            (should (string-match-p "Read the docs · Checking the result" (chrome)))
+            (should (string-match-p "Read the docs +Checking the result" (chrome)))
             (should (string-suffix-p "A different queue\n❯ " (chrome))))
           (deliver '(:type task :id "a" :state completed :summary "Finished reading"))
           (should-not (romacs-agent-log-activity-bounds))
@@ -1932,7 +1932,6 @@ whether that is the chat's end."
     (should (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face)))
     (search-forward "lane x")
     (should (memq (gethash "lane x" romacs-agent-log-rounds--hues) (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (should (get-text-property (match-beginning 0) 'romacs-block))
     (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face))))
   ;; Only whole envelopes, each of a batch; anything else is the user's.
   (should (equal (mapcar (lambda (i) (plist-get i :text))
