@@ -754,7 +754,7 @@ fn scratch(name: &str) -> String {
 }
 fn a_flushed_image_shows(test: &str, point: &str) {
     beside_twin(test, imaged, |s, twin| {
-        let file = scratch("rewritten");
+        let file = scratch(test);
         std::fs::write(&file, [b'x'; 12]).unwrap();
         s.eval("(setq-default mode-line-format \"band\")");
         shows_image(s, &file);

@@ -491,6 +491,7 @@ signal.pause()
         env = os.environ.copy()
         env.pop('XDG_RUNTIME_DIR', None)
         env.pop('ROMACS_TEST_RUNTIME_ROOT', None)
+        env.pop('ROMACS_WORLD', None)
         owned = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='rte-', dir='/tmp')))
         form = '''(let ((directory (romacs-test-socket-directory "rte-direct-")))
                      (unwind-protect

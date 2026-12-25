@@ -558,6 +558,14 @@ class Select(unittest.TestCase):
     def test_a_support_file_no_test_names_reaches_its_whole_package(self):
         self.assertIn('romacs-vm', self.select('crates/romacs-vm/tests/support/orphan.rs')['packages'])
 
+    def test_a_support_file_included_across_crates_reaches_its_consumer(self):
+        consumer = self.root / 'crates/romacs-vm-gui/src/measure_twin.rs'
+        consumer.write_text('#[path = "../../../romacs-vm/tests/support/twin.rs"]\nmod twin;\n')
+        self.addCleanup(consumer.unlink)
+        for kwargs in ({}, {'direct': True}, {'landing': True}):
+            found = self.select('crates/romacs-vm/tests/support/twin.rs', **kwargs)
+            self.assertIn('romacs-vm-gui', found['packages'], kwargs)
+
     def test_runs_give_one_run_a_package_with_its_own_terms(self):
         runs = impact.runs(self.select('crates/romacs-vm-gui/src/main.rs', 'crates/romacs-vm/tests/quit_async.rs'), self.root)
         found = {package: (flags, terms) for package, flags, terms in runs}

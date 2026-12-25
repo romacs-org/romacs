@@ -31,9 +31,14 @@ fn beside_control(test: &str, new: impl FnOnce() -> (Hosted, Rc<std::cell::Cell<
     });
 }
 
-/// Handles belong to a frame. Compare the faces they name.
+/// Handles belong to a frame. Compare the faces they name, rejecting non-finite sizes
+/// because `Debug` string equality would treat matching `NaN`s as equal.
 fn colors(snapshot: &WindowSnapshot) -> Vec<(usize, usize, String)> {
-    snapshot.text.face_runs.iter().map(|run| (run.bytes.start, run.bytes.end, format!("{:?}", snapshot.faces[run.face.0 as usize]))).collect()
+    snapshot.text.face_runs.iter().map(|run| {
+        let face = &snapshot.faces[run.face.0 as usize];
+        assert!(face.pixel_size.is_finite(), "non-finite face metric: {face:?}");
+        (run.bytes.start, run.bytes.end, format!("{face:?}"))
+    }).collect()
 }
 
 /// COLORS clipped to SPAN, the same bytes in both publications.
@@ -78,8 +83,22 @@ fn same_line(view: &WindowSnapshot, positions: &str, full: &Value, edit: &str) -
     base
 }
 
+/// Reject non-finite geometry before comparing by `Debug` text.
+fn assert_finite_paint(paint: &Paint) {
+    for row in &paint.rows {
+        assert!(row.y.is_finite() && row.height.is_finite(), "non-finite row: {row:?}");
+    }
+    if let Some((x, y, w, h)) = paint.cursor {
+        assert!(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite(), "non-finite cursor: {:?}", paint.cursor);
+    }
+    for g in &paint.glyphs {
+        assert!(g.1.is_finite() && g.2.is_finite() && g.3.is_finite() && g.4.is_finite(), "non-finite glyph: {g:?}");
+    }
+}
+
 /// PAINT's rows, their bytes counted from BASE, its cursor and its glyphs.
 fn painted(paint: &Paint, base: usize) -> String {
+    assert_finite_paint(paint);
     let rows: Vec<_> = paint.rows.iter().map(|row| romacs_layout_input::Row { start: row.start + base, ..*row }).collect();
     format!("{rows:?}\n{:?}\n{:?}", paint.cursor, paint.glyphs)
 }
@@ -506,6 +525,11 @@ fn truncated_view(h: &mut Hosted, edit: &str) -> (Paint, usize, (String, Option<
 /// the bytes the test and its control published, in the test.
 fn compare_truncated(h: &mut Hosted, twin: &mut Twin, edit: &str) -> Option<(usize, usize)> {
     let (paint, bytes, positions) = truncated_view(h, edit);
+    assert_finite_paint(&paint);
+    if let Some(place) = &positions.1 {
+        assert!(place.x.is_finite() && place.line_x.is_finite() && place.gutter.is_finite()
+                && place.rtl_width.is_none_or(f32::is_finite), "non-finite placement: {place:?}");
+    }
     twin.agrees(&format!("{positions:?}\n{:?}\n{:?}", paint.cursor, paint.glyphs), edit);
     twin.said(&bytes.to_string()).map(|full| (bytes, full.parse().unwrap()))
 }
