@@ -477,7 +477,7 @@ impl GuiHost {
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
             id: romacs_display_runtime::paint_host::INITIAL_FRAME, width: frame.frame.width, height: frame.frame.height,
-            focused: false, visible: true, iconified: false,
+            visible: true, iconified: false,
         };
         let roots = frame.roots.as_deref().unwrap_or(std::slice::from_ref(&first));
         shared.roots.reconcile(roots, &self.sender, &self.images)?;
