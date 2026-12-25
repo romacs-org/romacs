@@ -104,7 +104,11 @@ class EnvironmentTest(unittest.TestCase):
             (Path(tmp) / 'nodes').write_text('nodes')
             own = [lint.ROOT / 'lisp/ui/romacs-popup.el']
             self.assertTrue(lint.prepared_nodes(None, own, Path(tmp) / 'absent/kept', Path(tmp) / 'nodes', 10))
-        self.assertIn('is not kept', said.getvalue())
+            # A directory in its place: the copy is made, and must not stay.
+            (Path(tmp) / 'kept/old').mkdir(parents=True)
+            self.assertTrue(lint.prepared_nodes(None, own, Path(tmp) / 'kept', Path(tmp) / 'nodes', 10))
+            self.assertEqual(sorted(path.name for path in Path(tmp).iterdir()), ['kept', 'nodes'])
+        self.assertEqual(said.getvalue().count('is not kept'), 2)
 
 
 class BoundaryReportingTest(unittest.TestCase):

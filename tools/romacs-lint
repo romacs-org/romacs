@@ -42,6 +42,7 @@ reads the tree itself.
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import os
 from pathlib import Path
 import re
@@ -157,6 +158,9 @@ def prepared_nodes(binary, files, kept, into, timeout, worlds=None):
         os.replace(copy, kept)
     except OSError as error:
         print(f'the index of the tree is not kept ({error}); the next run reads the tree again', file=sys.stderr)
+    finally:
+        with suppress(OSError):
+            copy.unlink()
     return True
 
 

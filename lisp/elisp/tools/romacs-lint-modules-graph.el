@@ -175,15 +175,25 @@ is one when it requires a feature it provides, a cycle of one."
     (insert-file-contents-literally file)
     (secure-hash 'sha256 (current-buffer))))
 
+(defun romacs-lint-modules--host ()
+  "What tells this machine's executable, whose reader the forms come from, from
+one built since: what the world store knows an executable it has hashed by."
+  (let ((file (file-attributes (file-truename (expand-file-name invocation-name invocation-directory)))))
+    (list (file-attribute-device-number file) (file-attribute-inode-number file) (file-attribute-size file)
+          (file-attribute-modification-time file) (file-attribute-status-change-time file))))
+
 (defun romacs-lint-modules--nodes-key (root)
-  "What a node depends on but its file: the slots it has here, the code that
-made it and the layout of the tree at ROOT.  A machine that judges this file
-may run another version of it, with other slots."
-  (cons (mapcar #'car (cl-struct-slot-info 'romacs-lint-modules--node))
+  "What a node depends on but its file: the machine that made it, the code it
+ran and the layout of the tree at ROOT."
+  (cons (romacs-lint-modules--host)
         (mapcar #'romacs-lint-modules--hash
                 (cons (expand-file-name "lisp/bundled.json" root)
                       (mapcar (lambda (name) (expand-file-name name romacs-lint-modules--directory))
                               '("romacs-lint-read.el" "romacs-lint-modules.el" "romacs-lint-modules-graph.el"))))))
+
+(defun romacs-lint-modules--true-root (root)
+  "ROOT under the one name every run gives it."
+  (file-name-as-directory (file-truename root)))
 
 (defun romacs-lint-modules--read-nodes (file key &optional root)
   "The nodes in FILE, or nil when it has none made under KEY.
@@ -191,7 +201,10 @@ With ROOT, only those of the tree there."
   (condition-case err
       (pcase-let ((`(,made ,tree . ,nodes)
                    (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))
-        (and (equal made key) (or (null root) (equal tree (file-truename root))) nodes))
+        (and (equal made key) (or (null root) (equal tree (romacs-lint-modules--true-root root)))
+             (or (and (proper-list-p nodes) (cl-every #'romacs-lint-modules--node-p nodes))
+                 (error "Something else is in its place"))
+             nodes))
     (error (message "No nodes in %s: %s" file (error-message-string err)) nil)))
 
 (defun romacs-lint-modules-write-nodes (root file &optional earlier)
@@ -214,7 +227,7 @@ a file written so before."
                                         (setf (romacs-lint-modules--node-hash node) hash)
                                         node)))))
       (with-temp-file file
-        (prin1 (cons key (cons (file-truename root) nodes)) (current-buffer))))))
+        (prin1 (cons key (cons (romacs-lint-modules--true-root root) nodes)) (current-buffer))))))
 
 (defun romacs-lint-modules-nodes-batch ()
   "Write the nodes of a tree: the command line has its root, the file to

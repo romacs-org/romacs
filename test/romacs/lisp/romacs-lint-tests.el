@@ -624,7 +624,18 @@ as ((PATH \"LINE LEVEL: WHAT\"...)...)."
                     (setf (nth part all) "other")
                     (erase-buffer)
                     (prin1 all (current-buffer))))
-                (should (equal (judge nil) (judge two))))))
+                (should (equal (judge nil) (judge two))))
+              ;; Nor what another host read.
+              (let ((invocation-directory root) (invocation-name "one.eld"))
+                (should (equal (judge nil) (judge one))))
+              ;; What is no list of nodes is written again.
+              (dolist (nodes '("text" (1 2) (1 . 2)))
+                (with-temp-file two
+                  (prin1 `(,(romacs-lint-modules--nodes-key root) ,root . ,nodes) (current-buffer)))
+                (should (equal (judge nil) (judge two)))
+                (romacs-lint-modules-write-nodes (directory-file-name root) one two)
+                (should (equal (judge nil) (judge one)))
+                (should (romacs-lint-modules--read-nodes one (romacs-lint-modules--nodes-key root) root)))))
         (delete-directory root t)))))
 
 (ert-deftest romacs-lint-tests-modules-explicit-owner ()
