@@ -382,7 +382,7 @@
             (sleep-for 0.05)))
         (should-not (romacs-keeper-test--row handle))))))
 
-(ert-deftest keeper-old-protocol-blocks-reattach-claim-and-failed-release-retains-handle ()
+(ert-deftest keeper-old-protocol-blocks-reattach-claim ()
   (require 'romacs-term)
   (require 'romacs-term-keep)
   (let ((romacs-keeper-enabled t))
@@ -448,22 +448,9 @@
                           (romacs-term--claim-and-adopt kept-handle (list :session 0)))
                         (should (plist-get (romacs-keeper-test--row kept-handle) :kept))
                         (setq romacs-term-handle nil romacs-term-session nil)))
-                  (ignore-errors (romacs-keeper-close kept-handle 9))))
-              ;; Case 4: if keeper release errors during attach failure, retain handle
-              ;; and desktop-save-buffer and report the cleanup failure.
-              (romacs-keeper-claim handle)
-              (with-temp-buffer
-                (setq romacs-term-handle handle
-                      romacs-term-keep--spawned nil
-                      desktop-save-buffer #'romacs-term--desktop-save)
-                (cl-letf (((symbol-function 'romacs-keeper-release)
-                           (lambda (_h) (error "keeper refused release"))))
-                  (romacs-term-keep--on-attach-failed "handshake timed out"))
-                (should (eql romacs-term-handle handle))
-                (should (eq desktop-save-buffer #'romacs-term--desktop-save))
-                (should (string-match-p "keeper refused release" (buffer-string)))))
+                  (ignore-errors (romacs-keeper-close kept-handle 9)))))
           (ignore-errors (romacs-keeper-close handle 9)))))
-    ;; Case 5: protection recorded for handle 1 in keeper A must NOT clear :kept
+    ;; Case 4: protection recorded for handle 1 in keeper A must NOT clear :kept
     ;; on an explicitly kept handle 1 in a different keeper B.
     (let ((romacs-term-keep--protected nil))
       (romacs-keeper-test--with
@@ -494,6 +481,30 @@
                   (should (plist-get (romacs-keeper-test--row handle) :kept))
                   (setq romacs-term-handle nil romacs-term-session nil)))
             (ignore-errors (romacs-keeper-close handle 9))))))))
+
+;; A keeper that refuses the release leaves the shell to nobody: neither
+;; killing the buffer that failed nor the sweep after a restart closes it.
+(ert-deftest keeper-a-refused-release-leaves-the-shell-running ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-term-keep--protected nil)
+           (handle (plist-get (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
+                                                   :environment '("PATH=/usr/bin:/bin"))
+                              :handle))
+           (buffer (generate-new-buffer "*refused*")))
+      (with-current-buffer buffer
+        (romacs-term--prepare default-directory)
+        (romacs-term-keep--hold handle)
+        (cl-letf (((symbol-function 'romacs-keeper-release)
+                   (lambda (_h) (error "keeper refused release"))))
+          (romacs-term-keep--on-attach-failed "handshake timed out"))
+        (should (string-match-p "keeper refused release" (buffer-string))))
+      (kill-buffer buffer)
+      (should (equal (plist-get (romacs-keeper-test--row handle) :status) '(running)))
+      (romacs-keeper-release handle)
+      (should (eql (romacs-keeper-close-orphans) 0))
+      (romacs-keeper-close handle 9))))
 
 ;; After a crash every shell left running comes back in a buffer of its
 ;; own: two of one name, one whose helper was stopped and continued, and

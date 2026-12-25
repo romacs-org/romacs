@@ -99,6 +99,10 @@ holds none."
     (romacs-term-keep--hold nil))
   (romacs-term-keep--maybe-stop-watch))
 
+(defun romacs-term-keep--row (handle)
+  "Return the attached keeper's row for HANDLE, or nil."
+  (seq-find (lambda (row) (eql (plist-get row :handle) handle)) (romacs-keeper-handles)))
+
 (defun romacs-term-keep--dead-p (row)
   "Return non-nil when the helper in the keeper's ROW has ended.
 One stopped, or continued since, still runs its shell."
@@ -144,17 +148,21 @@ Attempts an in-place keeper upgrade when attached to an older keeper."
     (>= ver 2)))
 
 (defun romacs-term-keep--on-attach-failed (error-message)
-  "Clean up keeper state in the current buffer after a failed async handshake."
-  (let ((cleanup-err nil))
-    (when romacs-term-handle
+  "Clean up keeper state in the current buffer after a failed async handshake.
+The buffer lets go of its handle even when the keeper refuses: killing it
+must not close a shell that still runs."
+  (let ((handle romacs-term-handle)
+        (spawned romacs-term-keep--spawned)
+        (cleanup-err nil))
+    (when handle
+      (romacs-term-keep--hold nil)
       (condition-case err
-          (progn
-            (if romacs-term-keep--spawned
-                (romacs-keeper-close romacs-term-handle)
-              (romacs-keeper-release romacs-term-handle))
-            (romacs-term-keep--hold nil))
+          (if spawned (romacs-keeper-close handle) (romacs-keeper-release handle))
         (error
-         (setq cleanup-err (error-message-string err)))))
+         (setq cleanup-err (error-message-string err))
+         (unless spawned
+           (when-let* ((row (ignore-errors (romacs-term-keep--row handle))))
+             (romacs-term-keep--protect row))))))
     (when romacs-term-session
       (ignore-errors (romacs--term-close romacs-term-session))
       (setq romacs-term-session nil))
@@ -253,8 +261,7 @@ or tell the user the keeper is `unreachable'."
          (same-keeper (and (condition-case err (romacs-term--keeper)
                              (romacs-keeper-error (setq unreachable (error-message-string err)) nil))
                            (equal (plist-get romacs-keeper-attachment :incarnation) (plist-get misc :incarnation))))
-         (row (and same-keeper
-                   (seq-find (lambda (row) (eql (plist-get row :handle) handle)) (romacs-keeper-handles)))))
+         (row (and same-keeper (romacs-term-keep--row handle))))
     (pcase-let ((`(,action . ,why) (romacs-term-keep--verdict row same-keeper unreachable)))
       (cond
        ((not (eq action 'adopt))
