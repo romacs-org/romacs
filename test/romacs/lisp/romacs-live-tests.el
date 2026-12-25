@@ -123,7 +123,10 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
                                  (romacs-live-tests--file "rlt-km"
                                      "(defvar rlt-km-map (let ((m (make-sparse-keymap))) (define-key m \"b\" #'forward-char) m))"
                                      "(defvar rlt-km-child-map (let ((m (make-sparse-keymap))) (set-keymap-parent m rlt-km-map) m))"))
-        (let ((report (romacs-live-tests--update fx)))
+        (let* ((romacs-live-keymap-defaults-function
+                (lambda (_files _library variables callback)
+                  (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))
+               (report (romacs-live-tests--update fx)))
           (should-not (plist-get report :refusals))
           (should (eq rlt-km-map old))
           (should (eq rlt-km-child-map child))
@@ -208,6 +211,29 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (eq (lookup-key rlt-uk-map "u") #'undo))
       (should (eq (lookup-key rlt-uk-map "b") #'forward-char))
       (should (equal (plist-get row :user) (list [?u]))))))
+
+;; Edited where the session loaded it from, its old keys are not on disk.
+(ert-deftest romacs-live-a-file-edited-in-place-keeps-keys-it-cannot-tell ()
+  (romacs-live-tests--with fx nil
+    (let* ((file (expand-file-name "rlt-ik.el" (plist-get fx :top)))
+           (write (lambda (keys) (romacs-live-tests--write
+                                  file (romacs-live-tests--file "rlt-ik" (format "(defvar rlt-ik-map (let ((m (make-sparse-keymap)))
+  (define-key m \"f\" '(menu-item \"F\" undo :filter ignore)) %s m))" keys)))))
+           (romacs-live-keymap-defaults-function
+            (lambda (_files library variables callback)
+              (let ((load-history load-history)) (cl-progv variables nil (load library nil t)
+                (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))))
+           report row)
+      (funcall write "(define-key m \"a\" #'ignore) (define-key m \"r\" #'ignore)")
+      (load file nil t)
+      (define-key (symbol-value 'rlt-ik-map) "u" #'undo)
+      (funcall write "(define-key m \"b\" #'forward-char) (define-key m \"r\" #'forward-char)")
+      (romacs-live-start (list :kind 'files :files (list file)) (lambda (r) (setq report r)))
+      (setq row (car (plist-get (car (plist-get report :rows)) :keymaps)))
+      (should (equal (mapcar (lambda (key) (lookup-key (symbol-value 'rlt-ik-map) key)) '("a" "b" "r" "u"))
+                     '(ignore forward-char forward-char undo)))
+      (should (equal (sort (mapcar #'key-description (plist-get row :user)) #'string<) '("a" "u")))
+      (should (equal (plist-get row :conflicts) '([?r]))))))
 
 (ert-deftest romacs-live-a-worker-that-refused-the-world-is-asked-again ()
   ;; The refusal makes the session forget the world: the next has its source.

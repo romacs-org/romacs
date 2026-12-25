@@ -207,12 +207,15 @@ as the build alone would have them."
   (cond
    ((plist-get effect :kept) (format "%s kept: %s" name (plist-get effect :kept)))
    ((eq kind 'keymap)
-    (cond ((plist-get effect :conflicts)
+    (cond ((plist-get effect :unchecked)
+           (cl-flet ((keys (label keys) (and keys (format "; %s: %s" label (mapconcat #'key-description keys " ")))))
+             (propertize (concat (format "%s replaced; which keys were yours is not known" name)
+                                 (keys "kept" (plist-get effect :user)) (keys "now the file's" (plist-get effect :conflicts)))
+                         'face 'romacs-live-warning)))
+          ((plist-get effect :conflicts)
            (propertize (format "%s replaced; your keys it now takes: %s" name
                                (mapconcat #'key-description (plist-get effect :conflicts) " "))
                        'face 'romacs-live-warning))
-          ((plist-get effect :unchecked)
-           (propertize (format "%s replaced; your own keys not checked" name) 'face 'romacs-live-warning))
           ((plist-get effect :user)
            (format "%s replaced; yours kept: %s" name
                    (mapconcat #'key-description (plist-get effect :user) " ")))

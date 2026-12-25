@@ -441,11 +441,14 @@ then: from a local directory."
      (t (funcall answer (lambda () (romacs-live-survey request)))))))
 
 (defun romacs-live--keymaps (plan)
-  "The keymaps PLAN's files make anew, each file's as (PATH FILE VARIABLES)."
+  "The keymaps PLAN's files make anew, each file's as (PATH FILE VARIABLES).
+Not those of a file edited where the session loaded it from: its old text,
+which had the library's keys, is gone."
   (let ((loaded (romacs-live--loaded (romacs-live--roots))))
     (cl-loop for r in (plist-get plan :records)
              for file = (gethash (plist-get r :path) loaded)
              for vars = (and (memq (plist-get r :action) '(load revert dependent))
+                             (or (plist-get r :old) (not (eq (plist-get r :action) 'load)))
                              (romacs-live--keymap-variables (assoc file load-history)))
              when vars collect (list (plist-get r :path) file vars))))
 

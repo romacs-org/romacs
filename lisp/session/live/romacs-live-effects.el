@@ -60,13 +60,36 @@ minor modes' map lists and the function cells of the file's prefix commands."
 (defun romacs-live--before-keymaps (entry defaults)
   "The keymap variables ENTRY's file defines, each (VARIABLE OLD USER KNOWN):
 its map, the user's bindings in it (from DEFAULTS, an alist of variable to
-its library's bindings, or :unknown) and whether those are known."
+its library's bindings, or :unknown: then all it has) and whether those are
+known."
   (cl-loop for var in (romacs-live--keymap-variables entry)
            collect (let* ((old (default-value var))
                           (default (and (listp defaults) (assq var defaults))))
-                     (list var old (and default (romacs-live-forms-user-bindings
-                                                 (romacs-live-forms-keymap-flat old t) (cdr default)))
+                     (list var old (romacs-live-forms-user-bindings (romacs-live-forms-keymap-flat old t) (cdr default))
                            (and default t)))))
+
+(defun romacs-live--taken (map)
+  "A table of the keys MAP itself binds, each to its binding as
+`romacs-live-forms--binding' makes it, and of their prefixes, to `prefix'."
+  (let ((taken (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,key . ,binding) (romacs-live-forms-keymap-flat map))
+      (dotimes (n (1- (length key))) (puthash (substring key 0 (1+ n)) 'prefix taken))
+      (puthash key binding taken))
+    taken))
+
+(defun romacs-live--bind-again (map user known)
+  "Bind USER's keys again in MAP, its file's own map as the load made it,
+and return them, (BOUND . CONFLICTS).  A key whose prefix MAP now binds to a
+command is a conflict.  Unless KNOWN, USER has the old file's keys too: a
+key MAP binds stays its, a conflict when it was bound to something else."
+  (let ((taken (if known (make-hash-table) (romacs-live--taken map))) (bound nil) (conflicts nil))
+    (pcase-dolist (`(,key . ,binding) user)
+      (let ((now (gethash key taken 'free)))
+        (cond ((not (eq now 'free)) (unless (equal now (romacs-live-forms--binding binding)) (push key conflicts)))
+              ((not (or known binding)))
+              ((condition-case nil (progn (define-key map key binding) t) (error nil)) (push key bound))
+              (t (push key conflicts)))))
+    (cons (nreverse bound) (nreverse conflicts))))
 
 (defun romacs-live--after-keymaps (saved entry)
   "Give each old keymap in SAVED the contents its variable now has, set the
@@ -85,16 +108,8 @@ variable back to it and bind the user's keys again; the report rows."
                  (when (and parent (not (keymap-parent old))) (set-keymap-parent old parent)))
                (set-default var old)
                (push (cons new old) pairs)
-               ;; The user's keys, bound again; one whose prefix the map
-               ;; now binds to a command is said instead.
-               (let ((bound nil) (conflicts nil))
-                 (pcase-dolist (`(,key . ,binding) user)
-                   (if (condition-case nil (progn (define-key old key binding) t) (error nil))
-                       (push key bound)
-                     (push key conflicts)))
-                 (push (list :variable var :replaced t :unchecked (not known)
-                             :user (nreverse bound) :conflicts (nreverse conflicts))
-                       rows))))))
+               (pcase-let ((`(,bound . ,conflicts) (romacs-live--bind-again old user known)))
+                 (push (list :variable var :replaced t :unchecked (not known) :user bound :conflicts conflicts) rows))))))
     (romacs-live--substitute pairs)
     (dolist (item (cdr entry))
       (when-let* ((function (and (eq (car-safe item) 'defun) (cdr item)))
