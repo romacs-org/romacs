@@ -37,8 +37,6 @@
 (declare-function romacs-gui-control-key-events "romacs-editing" ())
 (declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 (declare-function current-kill "simple" (n &optional do-not-move))
-(declare-function read-from-kill-ring "simple" (prompt))
-(declare-function event-modifiers "subr" (event))
 (declare-function posn-col-row "subr" (position &optional use-window))
 
 (defface romacs-term-dim '((t :inherit shadow))
@@ -58,8 +56,6 @@
 (defvar romacs-term-exit-hook nil "Normal hook run in a terminal buffer when its program exits.")
 (defvar romacs-term-close-hook nil "Normal hook run in a terminal buffer when its native session closes.")
 (defvar romacs-term-title-functions nil "Abnormal hook run with (TITLE) when a terminal's window title changes.")
-(defvar romacs-term-track-directory t "Non-nil updates `default-directory' when the terminal directory changes.")
-(defvar romacs-term-osc52-clipboard t "Non-nil stores OSC 52 clipboard writes in Romacs's kill ring.")
 (defvar romacs-term-bell-function nil "Optional function of zero arguments called when a terminal rings the bell.")
 (defvar romacs-term-attach-failed-functions nil "Abnormal hook run with (ERROR) when a terminal helper handshake fails.")
 
@@ -68,28 +64,37 @@
   "The terminal session owned by the current buffer, or nil.")
 (defvar romacs-term-title nil
   "Latest window title reported by the terminal program, local to the buffer.")
-(defvar kill-ring nil)
 
-(defvar romacs-term-keymap-exceptions
-  '("C-c" "C-x" "C-u" "C-g" "C-h" "C-l" "M-x" "M-o" "C-y" "M-y" "C-v" "M-v")
-  "Keys that keep their Emacs bindings on the normal terminal screen.
-Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
-changing this outside Customize.")
+(defcustom romacs-term-track-directory t
+  "Non-nil updates `default-directory' when the terminal directory changes."
+  :type 'boolean :group 'terminals)
 
-(defvar romacs-term-alternate-exceptions '("C-c" "C-x" "M-x" "C-g")
-  "Keys that keep their Emacs bindings on the alternate terminal screen.
-Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
-changing this outside Customize.")
+(defcustom romacs-term-osc52-clipboard t
+  "Non-nil stores OSC 52 clipboard writes in Romacs's kill ring."
+  :type 'boolean :group 'terminals)
+
+(defvar romacs-term--passthrough-base nil
+  "Generated passthrough bindings from `romacs-term-keymap-exceptions'.")
+(defvar romacs-term--alternate-base nil
+  "Generated alternate-screen bindings from `romacs-term-alternate-exceptions'.")
 
 (defun romacs-term--set-exceptions (symbol value)
   "Customize setter for exception lists: set SYMBOL to VALUE and rebuild maps."
   (set-default symbol value)
   (when romacs-term--passthrough-base (romacs-term-update-keymaps)))
 
-(defvar romacs-term--passthrough-base nil
-  "Generated passthrough bindings from `romacs-term-keymap-exceptions'.")
-(defvar romacs-term--alternate-base nil
-  "Generated alternate-screen bindings from `romacs-term-alternate-exceptions'.")
+(defcustom romacs-term-keymap-exceptions
+  '("C-c" "C-x" "C-u" "C-g" "C-h" "C-l" "M-x" "M-o" "C-y" "M-y" "C-v" "M-v")
+  "Keys that keep their Emacs bindings on the normal terminal screen.
+Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
+changing this outside Customize."
+  :type '(repeat string) :set #'romacs-term--set-exceptions :group 'terminals)
+
+(defcustom romacs-term-alternate-exceptions '("C-c" "C-x" "M-x" "C-g")
+  "Keys that keep their Emacs bindings on the alternate terminal screen.
+Each entry is a `kbd' string.  Run `romacs-term-update-keymaps' after
+changing this outside Customize."
+  :type '(repeat string) :set #'romacs-term--set-exceptions :group 'terminals)
 
 (defvar-keymap romacs-term-mode-map
   :doc "Keys that take precedence over terminal input and survive keymap updates."
@@ -157,16 +162,6 @@ changing this outside Customize.")
 (defvar romacs-term--latches nil
   "Active key sequence route latches, innermost first: (BUFFER . ROUTE).")
 
-(defun romacs-term--add-hook (hook function)
-  "Add FUNCTION to HOOK's global value, falling back before `add-hook' loads."
-  (if (fboundp 'add-hook)
-      (add-hook hook function)
-    (let ((value (and (boundp hook) (symbol-value hook))))
-      (when (or (functionp value) (and (consp value) (eq (car value) 'lambda)))
-        (setq value (list value)))
-      (unless (memq function value)
-        (set-default hook (cons function value))))))
-
 (defun romacs-term-running-p ()
   "Return non-nil when the current buffer owns a running terminal."
   (and romacs-term-session (romacs--term-running-p romacs-term-session)))
@@ -176,9 +171,7 @@ changing this outside Customize.")
   (let ((buffers (buffer-list)) (running nil))
     (while (and buffers (not running))
       (with-current-buffer (car buffers)
-        (when (and (boundp 'romacs-term-session) romacs-term-session
-                   (romacs--term-running-p romacs-term-session))
-          (setq running t)))
+        (setq running (romacs-term-running-p)))
       (setq buffers (cdr buffers)))
     running))
 
@@ -200,7 +193,7 @@ changing this outside Customize.")
 
 (defun romacs-term--excepted-p (key skip)
   "Return non-nil when KEY or its `function-key-map' translation is in SKIP."
-  (let ((as (lookup-key (if (boundp 'local-function-key-map) local-function-key-map function-key-map) key)))
+  (let ((as (lookup-key local-function-key-map key)))
     (or (member (key-description key) skip)
         (and (arrayp as) (member (key-description as) skip)))))
 
@@ -253,20 +246,19 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
 
 (defun romacs-term--configure-passthrough ()
   "Register `romacs-term' keymap symbols with the native fast-path router."
-  (when (fboundp 'romacs--term-configure-passthrough)
-    (romacs--term-configure-passthrough
-     'romacs-term-mode-map 'romacs-term--passthrough 'romacs-term--alternate
-     'romacs-term-send-key 'romacs-term--track)))
+  (romacs--term-configure-passthrough
+   'romacs-term-mode-map 'romacs-term--passthrough 'romacs-term--alternate
+   'romacs-term-send-key 'romacs-term--track))
 
 (defun romacs-term--ensure-keymaps ()
   "Build generated keymaps once and install routing, tracking, and focus hooks."
   (unless (and romacs-term--passthrough-base (keymap-parent romacs-term-passthrough-map)) (romacs-term-update-keymaps))
   (romacs-term--configure-passthrough)
-  (romacs-term--add-hook 'romacs--sequence-start-functions 'romacs-term--sequence-start)
-  (romacs-term--add-hook 'romacs--sequence-end-functions 'romacs-term--sequence-end)
-  (romacs-term--add-hook 'post-command-hook 'romacs-term--track)
-  (romacs-term--add-hook 'focus-in-hook 'romacs-term--focus-in)
-  (romacs-term--add-hook 'focus-out-hook 'romacs-term--focus-out))
+  (add-hook 'romacs--sequence-start-functions 'romacs-term--sequence-start)
+  (add-hook 'romacs--sequence-end-functions 'romacs-term--sequence-end)
+  (add-hook 'post-command-hook 'romacs-term--track)
+  (add-hook 'focus-in-hook 'romacs-term--focus-in)
+  (add-hook 'focus-out-hook 'romacs-term--focus-out))
 
 ;;;; Focus forwarding
 
@@ -364,8 +356,7 @@ When EXITED is non-nil, treat the session as exited without re-querying."
     (let ((mode (romacs-term-input-mode)))
       (unless (eq mode romacs-term--last-input-mode)
         (setq romacs-term--last-input-mode mode)
-        (when (fboundp 'force-mode-line-update)
-          (force-mode-line-update))))))
+        (force-mode-line-update)))))
 
 (defun romacs-term--track ()
   "Mark terminal windows moved off the cursor as free and show the one-time hint."
@@ -391,13 +382,8 @@ When EXITED is non-nil, treat the session as exited without re-querying."
 
 (defun romacs-term--mouse-mods (event)
   "Return VT mouse modifier bits for pointer EVENT."
-  (if (fboundp 'event-modifiers)
-      (let ((mods (event-modifiers event)) (bits 0))
-        (when (memq 'shift mods) (setq bits (logior bits 4)))
-        (when (memq 'meta mods) (setq bits (logior bits 8)))
-        (when (memq 'control mods) (setq bits (logior bits 16)))
-        bits)
-    0))
+  (let ((mods (event-modifiers event)))
+    (logior (if (memq 'shift mods) 4 0) (if (memq 'meta mods) 8 0) (if (memq 'control mods) 16 0))))
 
 (defun romacs-term--mouse-button (event)
   "Return VT base button code (0/1/2) for pointer EVENT, or nil."
@@ -577,11 +563,9 @@ or nil outside the press's window, which reports the press's own cell."
 
 (defun romacs-term--paste (text origin)
   "Send TEXT to ORIGIN's view after running `yank-transform-functions'."
-  (let ((functions (and (boundp 'yank-transform-functions) yank-transform-functions)))
-    (while functions
-      (setq text (funcall (car functions) text)
-            functions (cdr functions)))
-    (romacs--term-paste (romacs-term--snap origin) text)))
+  (dolist (function yank-transform-functions)
+    (setq text (funcall function text)))
+  (romacs--term-paste (romacs-term--snap origin) text))
 
 (defun romacs-term-yank (&optional arg)
   "Send the most recent kill (or ARGth kill) to the terminal."
@@ -600,11 +584,7 @@ or nil outside the press's window, which reports the press's own cell."
   "Choose a kill from the kill ring and send it to the terminal."
   (interactive nil romacs-term-mode)
   (let ((origin (romacs-term--input-origin)))
-    (romacs-term--paste
-     (if (fboundp 'read-from-kill-ring)
-         (read-from-kill-ring "Send from kill-ring: ")
-       (completing-read "Send from kill-ring: " kill-ring nil t))
-     origin)))
+    (romacs-term--paste (read-from-kill-ring "Send from kill-ring: ") origin)))
 
 (defun romacs-term-interrupt ()
   "Send Ctrl-C (ETX) to the terminal."
@@ -695,9 +675,8 @@ With numeric prefix ARG N, use *romacs-term*<N>; with \\[universal-argument],
 create a new terminal buffer.  An exited terminal starts afresh."
   (interactive (list nil current-prefix-arg))
   (romacs-term--ensure-keymaps)
-  (let* ((directory (or (and (boundp 'default-directory) default-directory) "/"))
-         (remote (and (stringp directory) (fboundp 'file-remote-p) (file-remote-p directory))))
-    (if (and remote (functionp romacs-term-remote-handler))
+  (let ((directory (or default-directory "/")))
+    (if (and (file-remote-p directory) (functionp romacs-term-remote-handler))
         (funcall romacs-term-remote-handler shell directory arg)
       (let* ((name (romacs-term--buffer-name arg))
              (running (romacs-term--running-buffer name)))
@@ -774,24 +753,6 @@ Display and select the buffer only when FOCUS is non-nil; return the buffer."
           (setq completed t)
           buffer)
       (unless completed (romacs-term--discard buffer)))))
-
-(when (fboundp 'custom-declare-variable)
-  (custom-declare-variable
-   'romacs-term-keymap-exceptions (list 'quote romacs-term-keymap-exceptions)
-   (get 'romacs-term-keymap-exceptions 'variable-documentation)
-   :type '(repeat string) :set 'romacs-term--set-exceptions :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-alternate-exceptions (list 'quote romacs-term-alternate-exceptions)
-   (get 'romacs-term-alternate-exceptions 'variable-documentation)
-   :type '(repeat string) :set 'romacs-term--set-exceptions :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-track-directory t
-   (get 'romacs-term-track-directory 'variable-documentation)
-   :type 'boolean :group 'terminals)
-  (custom-declare-variable
-   'romacs-term-osc52-clipboard t
-   (get 'romacs-term-osc52-clipboard 'variable-documentation)
-   :type 'boolean :group 'terminals))
 
 (provide 'romacs-term)
 ;;; romacs-term.el ends here

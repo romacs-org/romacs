@@ -233,7 +233,7 @@ fn loadup_runs_the_romacs_lisp_its_tree_holds_now() {
     let paths = ["romacs-startup", "romacs-key-hint", "romacs-editing"].map(super::tree_file);
     let files: Vec<(&str, String)> = paths.iter().map(|path| (path.as_str(), edited(path))).collect();
     for (path, text) in files {
-        let dir = scratch_runtime("tree-edit", "", &[(path, &text)]);
+        let dir = scratch_runtime("tree-edit", &[(path, &text)]);
         let ran = on_evaluator(move || {
             let mut vm = Vm::new();
             vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
@@ -254,7 +254,7 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lisp");
     let editing = super::tree_file("romacs-editing");
     let edited = std::fs::read_to_string(source.join(&editing)).unwrap() + "\n(defvar romacs-test-runtime-tree t)\n";
-    let lisp = scratch_runtime("gnu-apart", "", &[(&editing, &edited)]);
+    let lisp = scratch_runtime("gnu-apart", &[(&editing, &edited)]);
     let root = lisp.parent().unwrap().to_path_buf();
     let gnu = root.join("gnu");
     std::fs::create_dir_all(&gnu).unwrap();
@@ -297,9 +297,9 @@ fn a_romacs_file_that_signals_is_reported_not_fatal() {
     let files = [(switch.as_str(), broken(&switch)), (process.as_str(), broken(&process))];
     let files: Vec<(&str, &str)> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
     // Shown with nothing but `message': no usage log, no warnings.
-    let bare = scratch_runtime("broken-bare", "", &files);
+    let bare = scratch_runtime("broken-bare", &files);
     // Shown where a warning signals and the usage log records.
-    let warned = scratch_runtime("broken-warned", "", &files);
+    let warned = scratch_runtime("broken-warned", &files);
     let report = |dir: std::path::PathBuf, setup: &'static str| on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();

@@ -27,7 +27,6 @@
 (declare-function browse-url "browse-url" (url &rest args))
 (declare-function keymap-popup-attach "keymap-popup" (keymap bindings &rest opts))
 (declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
-(declare-function shell-quote-argument "subr" (argument &optional posix))
 
 ;;;; Status faces
 
@@ -121,7 +120,7 @@ already a remote directory on HOST.  A local directory is checked with no
 file name handlers, so a report that reads as a remote name stays inert."
   (setq romacs-term-directory-host host)
   (condition-case nil
-      (let ((prefix (and (stringp default-directory) (fboundp 'file-remote-p) (file-remote-p default-directory))))
+      (let ((prefix (and (stringp default-directory) (file-remote-p default-directory))))
         (cond ((not (stringp raw)))
               (prefix
                (when (and (not (file-remote-p raw))
@@ -144,7 +143,7 @@ file name handlers, so a report that reads as a remote name stays inert."
     (condition-case err (funcall romacs-term-bell-function)
       (error (message "Terminal bell error: %s" (error-message-string err)))))
   (let ((clip (plist-get props :clipboard)))
-    (when (and romacs-term-osc52-clipboard (stringp clip) (fboundp 'kill-new)
+    (when (and romacs-term-osc52-clipboard (stringp clip)
                (romacs-term--live-session-p buffer))
       (condition-case err (kill-new clip)
         (error (message "Terminal clipboard error: %s" (error-message-string err))))))
@@ -159,7 +158,7 @@ file name handlers, so a report that reads as a remote name stays inert."
   (let ((old romacs-term-program-status))
     (setq romacs-term-program-status
           (and status (append status (list :updated (float-time)))))
-    (when (fboundp 'force-mode-line-update) (force-mode-line-update))
+    (force-mode-line-update)
     (romacs-term--run-hook buffer "status" 'romacs-term-status-change-functions
                            old romacs-term-program-status)))
 
@@ -167,7 +166,7 @@ file name handlers, so a report that reads as a remote name stays inert."
   "Make PROGRESS BUFFER's progress and run the progress hook."
   (let ((old romacs-term-progress))
     (setq romacs-term-progress progress)
-    (when (fboundp 'force-mode-line-update) (force-mode-line-update))
+    (force-mode-line-update)
     (romacs-term--run-hook buffer "progress" 'romacs-term-progress-change-functions
                            old romacs-term-progress)))
 
@@ -183,8 +182,7 @@ An error it reported stays, and so does that it was done."
   "Return the command line RESUME, an OSC 7577 plist, asks for, or nil."
   (or (plist-get resume :command)
       (and (plist-get resume :argv)
-           (mapconcat (if (fboundp 'shell-quote-argument) #'shell-quote-argument #'identity)
-                      (plist-get resume :argv) " "))))
+           (mapconcat #'shell-quote-argument (plist-get resume :argv) " "))))
 
 (defun romacs-term--apply-sideband (buffer props)
   "Apply PROPS' status, progress, resume, command and output news to BUFFER."
@@ -218,9 +216,8 @@ An error it reported stays, and so does that it was done."
 
 (defun romacs-term--on-events ()
   "Drain and dispatch pending native metadata events for all terminals."
-  (when (fboundp 'romacs--term-drain-events)
-    (dolist (entry (romacs--term-drain-events))
-      (romacs-term--apply-event (car entry) (cdr entry)))))
+  (dolist (entry (romacs--term-drain-events))
+    (romacs-term--apply-event (car entry) (cdr entry))))
 
 ;;;; Mode-line cue
 
@@ -244,7 +241,7 @@ It names an active state (not `idle') and a percent, in the state's face."
 
 (defun romacs-term--marks ()
   "Return this terminal's command marks (`romacs--term-marks'), or nil."
-  (and romacs-term-session (fboundp 'romacs--term-marks) (romacs--term-marks romacs-term-session)))
+  (and romacs-term-session (romacs--term-marks romacs-term-session)))
 
 (defun romacs-term--prompt-positions ()
   "Return where each command's input starts (else its prompt), in order."
@@ -322,7 +319,7 @@ screen, when none of it is accessible, or when its end precedes its start."
          (buffer (if (and (consp posn) (windowp (car posn))) (window-buffer (car posn)) (current-buffer)))
          (uri (get-text-property pos 'romacs-term-hyperlink buffer)))
     (unless uri (signal 'user-error '("No terminal hyperlink here")))
-    (if (fboundp 'browse-url) (browse-url uri) (message "%s" uri))))
+    (browse-url uri)))
 
 (defvar romacs-term-hyperlink-map
   (let ((map (make-sparse-keymap)))
@@ -357,23 +354,21 @@ terminal that has exited, first start a new one in
 
 ;;;; Keys, popup and mode line
 
-;; Vectors and `define-key': a chain that stopped short has no `keymap-set'.
-(define-key romacs-term-mode-map [3 16] 'romacs-term-previous-prompt) ; C-c C-p
-(define-key romacs-term-mode-map [3 14] 'romacs-term-next-prompt)     ; C-c C-n
-(define-key romacs-term-mode-map [3 15] 'romacs-term-copy-last-output) ; C-c C-o
+(keymap-set romacs-term-mode-map "C-c C-p" #'romacs-term-previous-prompt)
+(keymap-set romacs-term-mode-map "C-c C-n" #'romacs-term-next-prompt)
+(keymap-set romacs-term-mode-map "C-c C-o" #'romacs-term-copy-last-output)
 (setq romacs-term--mode-line-cue-function #'romacs-term--status-cue)
-(when (fboundp 'with-eval-after-load) ; Not where subr.el did not load.
-  (with-eval-after-load 'romacs-mode-menu
-    (keymap-popup-attach romacs-term-mode-map
-                         '(:group "Program" romacs-term-interrupt "Interrupt"
-                                  romacs-term-send-next-key "Send next key"
-                           :group "Shell" romacs-term-previous-prompt "Previous prompt"
-                                  romacs-term-next-prompt "Next prompt"
-                                  romacs-term-copy-last-output "Copy last output"
-                                  romacs-term-resume "Type resume command"
-                           :group "Buffer" romacs-term-leave "Toggle input mode")
-                         :description "Terminal" :exit-key "C-g")
-    (romacs-mode-menu-register 'romacs-term-mode 'romacs-term-mode-map)))
+(with-eval-after-load 'romacs-mode-menu
+  (keymap-popup-attach romacs-term-mode-map
+                       '(:group "Program" romacs-term-interrupt "Interrupt"
+                                romacs-term-send-next-key "Send next key"
+                         :group "Shell" romacs-term-previous-prompt "Previous prompt"
+                                romacs-term-next-prompt "Next prompt"
+                                romacs-term-copy-last-output "Copy last output"
+                                romacs-term-resume "Type resume command"
+                         :group "Buffer" romacs-term-leave "Toggle input mode")
+                       :description "Terminal" :exit-key "C-g")
+  (romacs-mode-menu-register 'romacs-term-mode 'romacs-term-mode-map))
 
 (provide 'romacs-term-events)
 ;;; romacs-term-events.el ends here
