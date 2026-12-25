@@ -703,7 +703,7 @@ pub(crate) fn is_diary_sexp_line(line: &[u8]) -> bool {
 #[inline]
 pub(crate) fn is_planning_line(line: &[u8]) -> bool {
     let rest = &line[skip_indent(line)..];
-    rest.starts_with(b"SCHEDULED:") || rest.starts_with(b"DEADLINE:") || rest.starts_with(b"CLOSED:")
+    [&b"SCHEDULED:"[..], b"DEADLINE:", b"CLOSED:"].iter().any(|kw| starts_with_ignore_ascii_case(rest, kw))
 }
 
 #[inline]

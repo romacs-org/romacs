@@ -451,13 +451,14 @@ fn parse_planning(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
     let line = &bytes[pos..line_end];
+    let folded = line.to_ascii_uppercase();
     let mut data = PlanningData::default();
     for (kw, slot) in [
         (&b"SCHEDULED:"[..], &mut data.scheduled),
         (&b"DEADLINE:"[..], &mut data.deadline),
         (&b"CLOSED:"[..], &mut data.closed),
     ] {
-        if let Some(rel) = find_subslice(line, kw) {
+        if let Some(rel) = find_subslice(&folded, kw) {
             let kw_range = (base + pos + rel)..(base + pos + rel + kw.len());
             let after = rel + kw.len() + skip_indent(&line[rel + kw.len()..]);
             if let Some(ts_end) = scan_planning_timestamp(line, after) {
