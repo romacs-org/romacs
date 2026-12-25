@@ -10,12 +10,11 @@ pub fn lisp_dir() -> std::path::PathBuf {
     dir
 }
 
-/// Whether DIR is a Lisp tree: GNU's original lisp/ (loadup.el at its top,
-/// [`lisp_layout::gnu_original`]) or a runtime tree's (its `bundled.json`),
-/// whose true name is `lisp`: [`own_lisp`] and the layout's paths look for
-/// it by that name in the directory around it.
+/// Whether DIR is a runtime tree's Lisp directory: it holds the layout
+/// (`bundled.json`) and its true name is `lisp`, by which the layout's paths
+/// name it from the directory around it ([`runtime_of`]).
 pub(super) fn is_lisp_tree(dir: &std::path::Path) -> bool {
-    lisp_layout::gnu_original(dir) || dir.join("bundled.json").is_file()
+    dir.join("bundled.json").is_file()
         && dir.canonicalize().is_ok_and(|dir| dir.file_name().is_some_and(|name| name == "lisp"))
 }
 
@@ -42,15 +41,6 @@ pub fn cache_dir(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<std
     Some(cache.join("romacs"))
 }
 
-/// Romacs's Lisp tree for GNU's Lisp in DIR: the runtime tree's lisp/,
-/// DIR's parent's, where Romacs's own files, its layout (`bundled.json`)
-/// and the chain's bootstrap are.  In every runtime the two are one tree,
-/// but `ROMACS_LISP_DIR` may name GNU's original tree apart.
-#[must_use]
-pub fn own_lisp(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.parent().unwrap_or(dir).join("lisp")
-}
-
 /// The runtime tree around the Lisp directory `dir` (`<root>/lisp`): the
 /// checkout or an installed `share/romacs`, which lisp/bundled.json's paths
 /// are relative to.
@@ -70,46 +60,28 @@ pub const LOADUP_BOOTSTRAP: &str = "romacs-loadup-bootstrap";
 /// When `own` has no such library.
 pub fn loadup_bootstrap(dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
     lisp_layout::locate(own, LOADUP_BOOTSTRAP)
-        .ok_or_else(|| format!("{}: no {LOADUP_BOOTSTRAP} on its load path", own_lisp(dir).display()))
-}
-
-/// The runtime tree's load path for the Lisp directory `dir`
-/// ([`lisp_layout::own_load_path`] of [`own_lisp`]): its lisp/, the
-/// directories its layout declares, then each package. It follows GNU's
-/// original tree when `dir` is one, without shadowing it.
-///
-/// # Errors
-/// Returns an error if the layout or the package directory cannot be read.
-pub fn bundled_load_path(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
-    lisp_layout::own_load_path(&own_lisp(dir))
+        .ok_or_else(|| format!("{}: no {LOADUP_BOOTSTRAP} on its load path", dir.display()))
 }
 
 /// The library that defines the bundled packages' autoloads as it loads, by
-/// scanning their directories, beside the GNU Lisp directory `dir`, when present.
+/// scanning their directories, in the runtime tree of `dir`, when present.
 ///
 /// # Errors
 /// Returns an error if the layout cannot be read or lacks an autoloads path.
 pub fn bundled_autoloads(dir: &std::path::Path) -> Result<Option<std::path::PathBuf>, String> {
-    let file = lisp_layout::bundled_layout(&own_lisp(dir))?["autoloads"].as_str().ok_or("lisp/bundled.json: no autoloads path")?.to_owned();
+    let file = lisp_layout::bundled_layout(dir)?["autoloads"].as_str().ok_or("lisp/bundled.json: no autoloads path")?.to_owned();
     Ok(runtime_of(dir).map(|runtime| runtime.join(file)).filter(|path| path.is_file()))
 }
 
-/// The session's load-path for the Lisp directory `dir`: GNU's installed
-/// one when `dir` is GNU's original tree (`loadup::installed_load_path`),
-/// then [`bundled_load_path`]. The VM's own Lisp (lisp/vm/), which the VM
+/// The session's load-path for the Lisp directory `dir`
+/// ([`lisp_layout::own_load_path`]): `dir`, the directories its layout
+/// declares, then each package. The VM's own Lisp (lisp/vm/), which the VM
 /// reads itself, is in no directory of it.
 ///
 /// # Errors
-/// Returns an error if the runtime layout or a directory listing is unavailable.
-pub fn runtime_load_path(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
-    load_path_after_gnu(dir, &bundled_load_path(dir)?)
-}
-
-/// [`runtime_load_path`] of `dir`, whose [`bundled_load_path`] is `own`.
-pub(super) fn load_path_after_gnu(dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<Vec<std::path::PathBuf>, String> {
-    let mut path = crate::loadup::installed_load_path(dir)?;
-    path.extend_from_slice(own);
-    Ok(path)
+/// Returns an error if the layout or the package directory cannot be read.
+pub fn bundled_load_path(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+    lisp_layout::own_load_path(dir)
 }
 
 /// Recipe line naming the Lisp tree's subdirectory set, so deleting or
@@ -126,7 +98,7 @@ pub fn lisp_subdirs_recipe(dir: &std::path::Path) -> String {
             }
         }
     }
-    for path in runtime_load_path(&root).unwrap_or_default() {
+    for path in bundled_load_path(&root).unwrap_or_default() {
         if let Ok(rel) = path.strip_prefix(&root) && !rel.as_os_str().is_empty() {
             names.push(rel.to_string_lossy().into_owned());
         }
