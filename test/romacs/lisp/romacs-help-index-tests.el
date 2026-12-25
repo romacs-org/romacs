@@ -292,7 +292,9 @@ shorthands do not rename what the pieces hold."
   "The first help listing asks a worker for the index and returns at once;
 the index arrives when the job does."
   (skip-unless (and (fboundp 'isolate-spawn) (isolate-main-p)))
-  (let ((noninteractive nil) (romacs-help-index nil) (romacs-help-index--asked nil)
+  ;; A worker repeats its spawner's boot: a bare batch VM's has no GNU Lisp.
+  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
+        (noninteractive nil) (romacs-help-index nil) (romacs-help-index--asked nil)
         (romacs-help-index--future nil) (romacs-help-index--taking nil)
         (romacs-help-index-last-error nil) (romacs-help-index--step 0.0)
         (definition-prefixes (make-hash-table :test 'equal))

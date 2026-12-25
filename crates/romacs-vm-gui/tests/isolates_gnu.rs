@@ -67,7 +67,7 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-const PREAMBLE: &str = "(setq isolate-pool-size 1)";
+const PREAMBLE: &str = "(setq isolate-boot 'source isolate-pool-size 1)";
 
 /// The key of the world `--world-build` with LAUNCH prepares in STORE, run
 /// by EXE from HOME: the batch world's when BATCH, else the GUI's.
@@ -89,19 +89,6 @@ fn prepared_world(exe: &Path, store: &Path, home: &Path, launch: &str, batch: bo
 #[cfg(target_os = "linux")]
 fn process_exists(pid: i64) -> bool {
     std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "))
-}
-
-/// A session that says nothing of `isolate-boot` gets workers with the GNU
-/// Lisp their jobs are written in: subr.el's functions and the macros a
-/// required library expands.
-#[test]
-fn a_batch_sessions_workers_have_its_lisp() {
-    let (ok, out, err) = batch("(prin1 (mapcar (lambda (job) (condition-case e (isolate-await (apply #'isolate-spawn job)) (error e)))
-        '((bignump 1 :fresh t)
-          ((lambda () (let ((table (make-hash-table))) (puthash 1 2 table) (hash-table-keys table))) :fresh t)
-          ((lambda () (featurep 'romacs-manuals-read)) :fresh t :require (romacs-manuals-read)))))", Path::new("/"));
-    assert!(ok, "batch failed: {err}");
-    assert_eq!(out.trim(), "(nil (1) t)", "{err}");
 }
 
 // Linux's pidfd group signaling and /proc child checks.

@@ -29,8 +29,7 @@
 
 (defvar isolate-boot 'bare
   "How this VM booted, which its workers repeat: `world', `source' or `bare'.
-The launcher sets it: `world' or `source' in a session, `source' under
---batch.  A VM made by `Vm::new' is bare, and so are its workers.")
+The launcher sets it; a VM made by `Vm::new' is bare.")
 
 (defvar isolate-world nil
   "The world this VM restored from, as (STORE . KEY), or nil.

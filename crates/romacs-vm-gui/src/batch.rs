@@ -60,9 +60,6 @@ pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>, preload
     let store = store.or_else(environment_store);
     super::spawn_evaluator(move || -> Result<(), String> {
         let mut vm = boot(store, false, preload.as_deref())?;
-        // Its workers boot the chain too: a bare one has no `defsubst` or
-        // subr.el, and no worker adopts a batch world (`world::adopt`).
-        vm.eval_source("(setq isolate-boot 'source)")?;
         attach_cells(&mut vm);
         // The minibuffer reads piped stdin as GNU's batch does; a terminal
         // stays unread, so a launch with nothing piped in never waits on it.
