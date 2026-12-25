@@ -213,12 +213,27 @@ its function with the macro as it loaded, and rll-c, all loaded."
   "Give FIXTURE's rll-c a text that fails, which stops an update there."
   (romacs-live-tests--edit fixture "lisp/rll-c.el" (romacs-live-tests--file "rll-c" "(error \"broken\")")))
 
-(ert-deftest romacs-live-ledger-a-required-file-gone-asks-for-a-restart ()
+(ert-deftest romacs-live-ledger-a-file-renamed-and-changed-asks-for-a-restart ()
+  ;; The session has its feature: no `require' would load the new text.
   (romacs-live-ledger-tests--with-user fx
-    (let ((file (expand-file-name "lisp/rll-a.el" (plist-get fx :src))))
-      (rename-file file (expand-file-name "lisp/rll-n.el" (plist-get fx :src)))
-      (should (string-match-p "rll-a\\.el is gone.*restart to finish" (romacs-live-summary (romacs-live-tests--update fx))))
-      (should (= (funcall 'rll-b-f) 1)))))
+    (delete-file (expand-file-name "lisp/rll-a.el" (plist-get fx :src)))
+    (romacs-live-tests--edit fx "lisp/rll-n.el" (romacs-live-ledger-tests--macro 2))
+    (should (string-match-p "rll-a\\.el is gone.*restart to finish" (romacs-live-summary (romacs-live-tests--update fx))))
+    (should (= (funcall 'rll-b-f) 1))))
+
+(ert-deftest romacs-live-ledger-a-file-moved-as-it-is-refuses-nothing ()
+  (romacs-live-ledger-tests--with-user fx
+    (rename-file (expand-file-name "lisp/rll-a.el" (plist-get fx :src)) (expand-file-name "lisp/rll-n.el" (plist-get fx :src)))
+    (romacs-live-tests--edit fx "lisp/rll-c.el" (romacs-live-ledger-tests--lib "rll-c" 2))
+    (should-not (plist-get (romacs-live-tests--update fx) :refusals))
+    (should (= (funcall 'rll-c-f) 2))))
+
+(ert-deftest romacs-live-ledger-a-file-gone-with-its-requires-refuses-nothing ()
+  (romacs-live-ledger-tests--with-user fx
+    (delete-file (expand-file-name "lisp/rll-a.el" (plist-get fx :src)))
+    (romacs-live-tests--edit fx "lisp/rll-b.el" (romacs-live-tests--file "rll-b" "(defun rll-b-f () 2)"))
+    (should-not (plist-get (romacs-live-tests--update fx) :refusals))
+    (should (= (funcall 'rll-b-f) 2))))
 
 (ert-deftest romacs-live-ledger-a-stopped-update-owes-the-macros-users ()
   (romacs-live-ledger-tests--with-user fx

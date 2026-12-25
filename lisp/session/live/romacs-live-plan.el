@@ -141,14 +141,21 @@ requires a file which stays partial, is left owed."
                        (not (cl-intersection broken (plist-get file :requires) :test #'eq)))
              collect (append (list :action 'dependent) file))))
 
-(defun romacs-live--orphan-refusals (records session)
-  "Refusals for those of RECORDS that delete, or rename, a file SESSION's
-files require."
-  (let ((wanted (cl-loop for file in (plist-get session :files) append (plist-get file :requires))))
-    (cl-loop for record in records
-             when (and (eq (plist-get record :action) 'deleted) (cl-intersection wanted (plist-get record :provides) :test #'eq))
-             collect (format "%s is gone, and files the session loaded require it: restart to finish"
-                             (plist-get record :path)))))
+(defun romacs-live--orphan-refusals (records owed session)
+  "Refusals for those of RECORDS that delete, or rename, a file which one of
+SESSION's OWED a load requires, or whose changed text another would stage:
+a `require' of a feature the session has never loads it."
+  (cl-loop with wanted = (cl-loop for file in (plist-get session :files)
+                                  when (member (plist-get file :path) owed) append (plist-get file :requires))
+           for record in records for features = (plist-get record :provides)
+           when (and (eq (plist-get record :action) 'deleted)
+                     (or (cl-intersection wanted features :test #'eq)
+                         (cl-loop for other in records
+                                  thereis (and (eq (plist-get other :action) 'stage)
+                                               (cl-intersection features (plist-get other :provides) :test #'eq)
+                                               (not (equal (plist-get other :forms) (plist-get record :old-forms)))))))
+           collect (format "%s is gone, and what the session needs in its place would not load: restart to finish"
+                           (plist-get record :path))))
 
 (defun romacs-live--order (records)
   "RECORDS in the order their files' `require's give, ties by path."
@@ -187,7 +194,7 @@ loaded before, which a changed macro makes load again."
                                    :key (lambda (record) (plist-get record :path)))
           :owed owed
           :refusals (append (plist-get survey :refusals)
-                            (romacs-live--orphan-refusals records session)
+                            (romacs-live--orphan-refusals records owed session)
                             (mapcan (lambda (record) (romacs-live--refusals record layouts)) records))
           :warnings (append (plist-get survey :warnings) (romacs-live--relocation-warnings records)))))
 
