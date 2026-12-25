@@ -9,7 +9,7 @@ use super::syms::OrgSyms;
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::{ByteCharMapper, ChunkControl, ChunkVisitError, for_each_text_chunk};
 use crate::org::HeadingInfo;
-use crate::org::elements::parse_headline;
+use crate::org::headline::parse_headline;
 use crate::prim::{Fault, Leaf};
 use crate::regexp::{StringMatcher, Translation};
 use crate::{HashMap, Value, data};

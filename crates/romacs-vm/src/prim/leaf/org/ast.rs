@@ -16,9 +16,10 @@ use super::window::{
 use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, HeadlineData, Mode, is_blank_line, is_comment_line, is_drawer_end,
-    is_planning_line, line_bounds, parse_drawer_open, parse_headline, parse_property_line, skip_indent,
+    Element, ElementKind, GreaterBlockKind, Mode, is_blank_line, is_comment_line, is_drawer_end,
+    is_planning_line, line_bounds, parse_drawer_open, parse_property_line, skip_indent,
 };
+use crate::org::headline::{HeadlineData, parse_headline};
 use crate::org::scanner::{RangeStart, element_chain_at_in_polled};
 use crate::org::{HeadingInfo, OrgPoll};
 use crate::prim::{Fault, Leaf};

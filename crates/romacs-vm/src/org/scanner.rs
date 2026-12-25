@@ -9,13 +9,13 @@ use std::ops::Range;
 
 use super::elements::{
     AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, IndexedBlockKind, Mode, PlanningData,
-    SrcHeader, find_subslice, headline_level, is_blank_line, is_clock_line, is_comment_line,
-    is_diary_sexp_line, is_drawer_end, is_fixed_width_line, is_horizontal_rule, is_latex_env_close,
-    is_planning_line, is_table_line, line_bounds, parse_affiliated_keyword, parse_block_open,
-    parse_drawer_open, parse_footnote_def_start, parse_headline, parse_keyword_line,
-    parse_latex_env_open, parse_list_item_start, parse_property_line, parse_src_header, skip_indent, split_first_word,
-    trim_end_ws, trimmed_range,
+    SrcHeader, find_subslice, is_blank_line, is_clock_line, is_comment_line, is_diary_sexp_line,
+    is_drawer_end, is_fixed_width_line, is_horizontal_rule, is_latex_env_close, is_planning_line,
+    is_table_line, line_bounds, parse_affiliated_keyword, parse_block_open, parse_drawer_open,
+    parse_footnote_def_start, parse_keyword_line, parse_latex_env_open, parse_list_item_start,
+    parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
+use super::headline::{headline_level, parse_headline};
 use super::handoff::needs_lisp;
 use super::scanner_cache::{NO_DRAWER_END, ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
