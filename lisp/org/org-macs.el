@@ -1067,9 +1067,10 @@ ignore case."
   "Remove whitespace at the beginning and the end of string S.
 When optional argument KEEP-LEAD is non-nil, removing blank lines
 at the beginning of the string does not affect leading indentation."
-  (replace-regexp-in-string
-   (if keep-lead "\\`\\([ \t]*\n\\)+" "\\`[ \t\n\r]+") ""
-   (replace-regexp-in-string "[ \t\n\r]+\\'" "" s)))
+  (save-match-data
+    (let ((end (or (string-match "[ \t\n\r]+\\'" s) (length s)))
+          (lead (if keep-lead "\\`\\([ \t]*\n\\)+" "\\`[ \t\n\r]+")))
+      (substring s (if (string-match lead s) (min end (match-end 0)) 0) end))))
 
 (defun org-string-nw-p (s)
   "Return S if S is a string containing a non-blank character.
