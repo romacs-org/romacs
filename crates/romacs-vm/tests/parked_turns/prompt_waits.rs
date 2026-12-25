@@ -218,7 +218,8 @@ mod blocked_prompt {
 
     /// SIGUSR2 while a prompt's setup waits enters the debugger there. One
     /// that breaks a runaway timer meanwhile, whose debugger could not read,
-    /// goes on to the prompt too.
+    /// goes on to the prompt too, with `debug-on-quit` on as an earlier
+    /// signal leaves it.
     #[test]
     fn a_debug_event_enters_the_debugger_in_the_blocked_prompt() {
         const NAME: &str = "a_debug_event_enters_the_debugger_in_the_blocked_prompt";
@@ -226,7 +227,7 @@ mod blocked_prompt {
         romacs_vm::host::catch_user_signals().unwrap();
         for runaway in [false, true] {
             let (mut vm, keys, _) = prompt_host("minibuffer-setup-hook", "30", "");
-            text(&mut vm, "(progn (setq t-debug nil timer-list nil timer-idle-list nil debug-on-event 'sigusr2 top-level '(push 'top t-debug)
+            text(&mut vm, "(progn (setq t-debug nil timer-list nil timer-idle-list nil debug-on-event 'sigusr2 debug-on-quit t top-level '(push 'top t-debug)
                 debugger (lambda (&rest _) (setq debug-on-quit nil)
                            (push (condition-case err (list (minibuffer-depth) (read-event)) (error (cadr err))) t-debug)
                            (top-level))))");
