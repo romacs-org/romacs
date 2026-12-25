@@ -25,6 +25,7 @@
   (should (equal (truncate-string-to-width "abcdefgh" 0 nil nil "...") ""))
   (should (equal (truncate-string-to-width "abcdefgh" 2 nil nil "...") "ab"))
   (should (equal (truncate-string-to-width "ab中文cd" 5 2 ?. "日本") "中."))
+  (should (equal (truncate-string-to-width "中文" 1 1 nil "...") ""))
   (should (equal (truncate-string-to-width "abcdefgh" 3 nil nil "...") "...")))
 
 (ert-deftest romacs-truncate-a-chip-s-name-fits-its-width ()
