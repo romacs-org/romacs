@@ -39,9 +39,9 @@ links name: definitions stand there, whatever is between.")
   "What the links in START, a message's, may name, written [so]."
   (let ((labels nil) (at 0))
     (while (string-match "\\[\\([^][\n]+\\)\\]\\(?:[^(:]\\|\\'\\)" start at)
-      (cl-pushnew (match-string 1 start) labels :test #'equal)
+      (push (match-string 1 start) labels)
       (setq at (match-end 1)))
-    labels))
+    (delete-dups labels)))
 
 (defun romacs-agent-log-quote--definitions (text start)
   "The definitions at TEXT's end of what the links in START, its first
