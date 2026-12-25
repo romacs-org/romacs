@@ -6,7 +6,7 @@ use super::layout::{local_name, selectable};
 use super::{Statuses, StopSignal, SyncHost, Wake, account_status};
 use crate::db::schema::open_reader;
 use crate::lock::hold;
-use crate::model::AccountStatus;
+use crate::model::{AccountStatus, SyncState};
 use crate::net::imap::ImapClient;
 use crate::net::imap_parse::IdleEvent;
 use crate::net::{AccountConfig, ImapConfig, NetError, NetTimeouts};
@@ -207,7 +207,7 @@ fn account_loop(
         host.status_changed();
     };
     while wake != Wake::Stop && !stop.is_set() {
-        set_status(account_status(&ctx.name, "syncing", None, last));
+        set_status(account_status(&ctx.name, SyncState::Syncing, None, last));
         let error = match pass(&mut client, &mut reader, ctx, &wake, host, stop) {
             Ok(errors) => {
                 failures = 0;
@@ -220,7 +220,7 @@ fn account_loop(
                 Some(e)
             }
         };
-        let state = if error.is_some() { "failed" } else { "idle" };
+        let state = if error.is_some() { SyncState::Failed } else { SyncState::Idle };
         set_status(account_status(&ctx.name, state, error, last));
         if idle.is_none() && client.as_ref().is_some_and(|c| c.has_capability("IDLE")) {
             idle = ctx.start_idle(tx, stop);

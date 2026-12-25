@@ -27,7 +27,7 @@ pub struct TagCount {
 /// Returns `MailError::Db` on `SQLite` failure.
 pub fn tag_counts(
     conn: &Connection,
-    fast: Option<&FastIndex>,
+    fast: &FastIndex,
     now_unix: i64,
     utc_offset: i64,
 ) -> Result<Vec<TagCount>, MailError> {

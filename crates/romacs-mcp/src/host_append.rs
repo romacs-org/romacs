@@ -1,7 +1,7 @@
 //! Keep a batch before sending it. Storage failures stall the harness
 //! until the write succeeds or the session itself is gone.
 
-use super::{Json, Record, Shared, Store, record_lines, session_removed};
+use super::{Json, Record, Shared, Store, host_ring, record_lines, session_removed};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -68,14 +68,27 @@ fn open_journal(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// The last seq of the journal at PATH and its prompts' last request id,
-/// 0 for none, in one read: a resumed host numbers on above both.
-pub(super) fn journal_tip(path: &Path) -> Result<(u64, u64), String> {
-    let file = match File::open(path) {
+/// The seq and request id that DIR's journal is known to go up to: what the
+/// host that last ran there says, if it kept this journal and so counted all
+/// of it.  0 when none did.
+pub(super) fn counted(dir: &Path) -> (u64, u64) {
+    let (host, status) = (host_ring::read_json(dir, "host.json"), host_ring::read_json(dir, "status.json"));
+    let its = host["coldAttach"] == true && host["hostRun"].is_string() && host["hostRun"] == status["hostRun"];
+    match (status["seq"].as_u64(), status["lastRequest"].as_u64()) {
+        (Some(seq), Some(request)) if its => (seq, request),
+        _ => (0, 0),
+    }
+}
+
+/// The last seq of the journal at PATH, from its record FROM on, and the last
+/// request id of the prompts there, 0 for none.
+pub(super) fn journal_tip(path: &Path, from: u64) -> Result<(u64, u64), String> {
+    let mut file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
+    super::seek_record(&mut file, from).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut tip = (0, 0);
     for line in BufReader::new(file).split(b'\n') {
         let line = line.map_err(|e| format!("{}: {e}", path.display()))?;

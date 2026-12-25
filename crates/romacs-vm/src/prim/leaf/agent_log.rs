@@ -293,7 +293,7 @@ impl Leaf<'_> {
             self.opt_str(row.title.as_deref()),
             self.opt_str(row.cwd.as_deref()),
             self.opt_str(row.parent.as_deref()),
-            self.string(&row.state),
+            self.string(row.state.as_str()),
             opt_f(row.last_time, self),
             opt_f(row.cost, self),
             opt_i(row.input_seq)?,

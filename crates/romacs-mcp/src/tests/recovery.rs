@@ -108,3 +108,24 @@ fn a_successful_write_with_a_failed_sync_is_not_kept() {
     drop(store);
     assert_eq!(receive(&mut BufReader::new(reader))["seq"], 1);
 }
+
+/// What a host adds is numbered above all there is, though it reads only what
+/// the last one had not counted.  A host with no journal counted none of it.
+#[test]
+fn a_new_host_numbers_on_from_what_the_last_one_counted() {
+    let dir = test_session("counted");
+    let request = |seq: u64, id: u64, pad: usize| {
+        record(seq, "in", &json!({"romacsRequest": id, "pad": "x".repeat(pad)}).to_string()).text + "\n"
+    };
+    std::fs::write(dir.join("journal.jsonl"), request(1, 12, 1 << 18) + &request(2, 7, 0) + &request(3, 9, 0)).unwrap();
+    // It ended after record 3 and before it could say so.
+    std::fs::write(dir.join("status.json"), r#"{"hostRun":"1-2","seq":2,"lastRequest":8}"#).unwrap();
+    let tip = |host: &str| {
+        std::fs::write(dir.join("host.json"), host).unwrap();
+        Store::open(&dir).unwrap().tip(0).unwrap()
+    };
+    assert_eq!(tip(r#"{"hostRun":"1-2","coldAttach":true}"#), (3, 9), "the first record is not read again");
+    assert_eq!(tip(r#"{"hostRun":"1-2","ring":true}"#), (3, 12));
+    assert_eq!(tip(r#"{"hostRun":"3-4","coldAttach":true}"#), (3, 12), "another host's status");
+    std::fs::remove_dir_all(dir).unwrap();
+}
