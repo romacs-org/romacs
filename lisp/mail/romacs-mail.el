@@ -321,11 +321,12 @@ thread's snippets by message id, read after its `tree' reply.")
 (cl-defstruct (romacs-mail--conn (:constructor romacs-mail--conn-make) (:copier nil))
   "State of the single connection to the `romacs-mail' daemon.
 REFUSED is the error every request gets of a daemon that cannot be asked.
-RETIRING is t for one that ends: what is queued goes to the next."
+RETIRING is t for one that ends: what is queued goes to the next.
+PENDING has (METHOD . CALLBACK) of each request not answered, by its id."
   rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  sends queued retry-timer (attempts 0) spawned connecting)
+  queued retry-timer (attempts 0) spawned connecting)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -398,6 +399,12 @@ It is beside the index and, unlike the outbox, outlasts the login."
                (cl-some (lambda (acc) (equal (gethash "state" acc) "syncing"))
                         accounts))))))
 
+(defun romacs-mail-awaiting-p (method)
+  "Whether a METHOD request is queued, or sent and not yet answered."
+  (when-let* ((conn romacs-mail--conn))
+    (or (assoc method (romacs-mail--conn-queued conn))
+        (assoc method (hash-table-values (romacs-mail--conn-pending conn))))))
+
 (defun romacs-mail-index-db ()
   "Return the read-only SQLite handle for the daemon's index, or nil."
   (when-let* ((conn romacs-mail--conn)
@@ -441,9 +448,8 @@ It is beside the index and, unlike the outbox, outlasts the login."
     (when (and close-db (not (romacs-mail--index-in-use-p)))
       (ignore-errors (sqlite-close db))))
   (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn)))
-        (pending (hash-table-values (romacs-mail--conn-pending conn))))
+        (pending (mapcar #'cdr (hash-table-values (romacs-mail--conn-pending conn)))))
     (clrhash (romacs-mail--conn-pending conn))
-    (setf (romacs-mail--conn-sends conn) nil)
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
       (romacs-agent-rpc-close rpc))
     ;; What was pending may be done; what was queued never went out.
@@ -559,9 +565,7 @@ ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
                           (romacs-mail--error "withdrawn" "The request was withdrawn before it was sent"))
              nil)
     (let ((id (cl-incf (romacs-mail--conn-next conn))))
-      (when (equal method "send") (push id (romacs-mail--conn-sends conn)))
-      (when callback
-        (puthash id callback (romacs-mail--conn-pending conn)))
+      (puthash id (cons method callback) (romacs-mail--conn-pending conn))
       (romacs-agent-rpc-send
        (romacs-mail--conn-rpc conn)
        (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
@@ -724,12 +728,11 @@ It upgrades the index, or cannot: each request is then answered with that."
      ((gethash "hello" msg)
       (romacs-mail--handle-hello conn msg))
      ((integerp id)
-      (setf (romacs-mail--conn-sends conn) (delq id (romacs-mail--conn-sends conn)))
-      (when-let* ((cb (gethash id (romacs-mail--conn-pending conn))))
+      (let ((callback (cdr (gethash id (romacs-mail--conn-pending conn)))))
         (remhash id (romacs-mail--conn-pending conn))
         ;; The next message is not lost with this one.
         (condition-case-unless-debug err
-            (funcall cb (gethash "result" msg) (gethash "error" msg))
+            (when callback (funcall callback (gethash "result" msg) (gethash "error" msg)))
           (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
       (let ((params (or (gethash "params" msg) (romacs-agent-rpc-object))))

@@ -36,9 +36,7 @@ Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
 
 (defun romacs-mail-sending-p ()
   "Return non-nil while a send is queued or awaiting the daemon's answer."
-  (and romacs-mail--conn
-       (or (romacs-mail--conn-sends romacs-mail--conn)
-           (assoc "send" (romacs-mail--conn-queued romacs-mail--conn)))))
+  (and (romacs-mail-awaiting-p "send") t))
 
 (defun romacs-mail-send--query-exit ()
   "Ask once before leaving queued mail or losing a send's reply."

@@ -878,7 +878,7 @@ BODY sees `written', the methods of the requests written, newest first,
                   (text nil))
               (when (eq how 'timeout) (setq late 3600))
               (when how (setq text (romacs-agent-mail-tests--retire deferred how)))
-              (funcall (gethash 1 (romacs-mail--conn-pending romacs-mail--conn))
+              (funcall (cdr (gethash 1 (romacs-mail--conn-pending romacs-mail--conn)))
                        (romacs-mcp--object "messages" (vector (romacs-mcp--object "name" "five@example.org"))) nil)
               (if (null how) (should (equal written '("send" "show")))
                 (should (equal written '("show")))
