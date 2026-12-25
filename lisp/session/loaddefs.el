@@ -4097,7 +4097,7 @@ If instead you start this mode with the generic `conf-mode'
 command, it will parse the buffer.  It will generally well
 identify the first four cases listed below.  If the buffer
 doesn't have enough contents to decide, this is identical to
-`conf-windows-mode' on Windows, elsewhere to `conf-unix-mode'.
+`conf-unix-mode'.
 See also `conf-space-mode', `conf-colon-mode', `conf-javaprop-mode',
 `conf-ppd-mode' and `conf-xdefaults-mode'.
 
@@ -5796,9 +5796,8 @@ like this: \"--option=value with spaces\"; you can use
 `combine-and-quote-strings' to produce the correct quoting of
 each option.
 
-On systems such as MS-DOS and MS-Windows, which use `ls' emulation in Lisp,
-some of the `ls' switches are not supported; see the doc string of
-`insert-directory' in `ls-lisp.el' for more details.
+The `ls' emulation in Lisp does not support some of the `ls' switches;
+see the doc string of `insert-directory' in `ls-lisp.el' for details.
 
 For remote Dired buffers, this option supports connection-local values.")
 (custom-autoload 'dired-listing-switches "dired" t)
@@ -29357,9 +29356,6 @@ On Linux and other Unix-like systems, this relies on an
 external command.  Which command to use is automatically detected
 in most cases, but can be manually customized with the user
 options `wallpaper-command' and `wallpaper-command-args'.
-
-On MS-Windows and Haiku systems, no external command is needed,
-so the value of `wallpaper-commands' is ignored.
 
 (fn FILE)" t)
 (register-definition-prefixes "wallpaper" '("wallpaper-"))
