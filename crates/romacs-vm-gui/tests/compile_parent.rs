@@ -4,11 +4,7 @@
 mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
-#[path = "support/pinned.rs"]
-mod pinned;
 use disk_tempdir::disk_tempdir;
-use pinned::{end, exits};
-use romacs_keeper::spawn::Pidfd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -32,21 +28,11 @@ fn process(path: &Path) -> Option<(u32, u64)> {
     Some((pid, romacs_keeper::process::start(pid)?))
 }
 
-/// The process PID that started at START, held while it still runs.
-fn pinned(&(pid, start): &(u32, u64)) -> Option<Pidfd> {
-    let process = Pidfd::open(pid.cast_signed()).ok()?;
-    // The same start now: PID was this process's when it was opened.
-    alive(&(pid, start)).then_some(process)
-}
-
 /// Let COMPILES, which work in ROOT, end, and wait until they have: ROOT is
-/// about to go, and the inner one waits for a file in it. One that goes on is
-/// killed.
-fn release(root: &Path, compiles: &[Pidfd]) {
+/// about to go, and the inner one waits for a file in it. None is signalled.
+fn release(root: &Path, compiles: &[Option<(u32, u64)>]) {
     std::fs::write(root.join("release"), "").unwrap();
-    for compile in compiles {
-        if !exits(compile, 30) { end(compile); }
-    }
+    until(30, || !compiles.iter().flatten().any(alive));
 }
 
 #[test]
@@ -83,11 +69,10 @@ fn a_nested_compile_ends_with_the_killed_session() {
         .stdout(Stdio::null()).spawn().unwrap();
     until(240, || process(&root.join("inner")).is_some());
     let compiles = [process(&root.join("outer")), process(&root.join("inner"))];
-    let running: Vec<Pidfd> = compiles.iter().flatten().filter_map(pinned).collect();
     session.kill().unwrap();
     session.wait().unwrap();
     let ended = until(10, || !compiles.iter().flatten().any(alive));
-    release(&root, &running);
+    release(&root, &compiles);
     let [Some(outer), Some(inner)] = compiles else { panic!("both compiles run: {compiles:?}") };
     assert_ne!(outer, inner, "a compile of its own");
     assert!(ended, "the compiles outlived the session: {compiles:?}");
