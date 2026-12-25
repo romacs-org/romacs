@@ -56,7 +56,7 @@
   "Search for RE from several places: value and match data of each."
   (cl-loop for (search from bound) in '((re-search-forward 4000) (re-search-backward 4000)
                                         (re-search-forward 4000 5003) (re-search-backward 5700 4990)
-                                        (posix-search-forward 5001))
+                                        (re-search-forward 5001))
            do (goto-char from) (set-match-data nil)
            collect (cons (funcall search re bound t) (seq-filter #'integerp (match-data t)))))
 

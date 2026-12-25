@@ -89,7 +89,7 @@ fn random_tree(rng: &mut Rng, case: usize, letters: &'static [char]) -> (Tree, u
 /// The search did not try all the ways to pass nothing.
 #[test]
 fn the_burning_part_uses_up_an_attempt() {
-    let pattern = regex_compile(&burn().source(), false, false).expect("compiles");
+    let pattern = regex_compile(&burn().source(), false).expect("compiles");
     let mut search = Search::default();
     let window = Window { text: b"a", stop: 1, more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     assert_eq!(search.match_at(&pattern, window, 0), Ok(None));
@@ -108,7 +108,7 @@ fn compare_early(pattern: &CompiledPattern, plain: &Plain<'_>, text: &str, rng: 
     let mut search = Search::default();
     let window = Window { text: text.as_bytes(), stop: plain.byte(stop), more: true, base: 0, facts: Some(&Facts::new(plain.table)), mark: plain.byte(plain.point), quit: &|| false };
     let answer = search.find(pattern, window, plain.byte(start), plain.byte(stop));
-    let what = || format!("{:?} (fold {}, posix {}) on {text:?} from {start} to {stop}, more after", plain.tree.source(), plain.fold, plain.posix);
+    let what = || format!("{:?} (fold {}) on {text:?} from {start} to {stop}, more after", plain.tree.source(), plain.fold);
     match answer {
         Err(Stop::More(from)) => assert!(whole.is_none_or(|(at, _)| at >= from), "{}: More({from})", what()),
         Err(stop) => panic!("{}: {stop:?}", what()),
@@ -126,18 +126,18 @@ fn what_takes_over_answers_as_the_plain_matcher() {
     for case in 0..1500 {
         let letters = if case % 4 == 0 { MANY } else { FEW };
         let (tree, groups, loops) = random_tree(&mut rng, case, letters);
-        let (fold, posix) = (rng.below(3) == 0, rng.below(4) == 0);
+        let fold = rng.below(3) == 0;
         let source = burning(&tree, &mut rng).source();
-        let pattern = regex_compile(&source, posix, fold).unwrap_or_else(|_| panic!("{source:?} compiles"));
+        let pattern = regex_compile(&source, fold).unwrap_or_else(|_| panic!("{source:?} compiles"));
         for _ in 0..4 {
             let text: Vec<char> = (0..rng.below(13)).map(|_| letters[rng.below(letters.len())]).collect();
             let place = place(&mut rng, text.len());
             let table = table(&mut rng, letters);
-            let plain = Plain { tree: &tree, groups, loops, fold, posix, table: &table, text: &text, stop: text.len(), point: place.point };
+            let plain = Plain { tree: &tree, groups, loops, fold, table: &table, text: &text, stop: text.len(), point: place.point };
             let Ok(expected) = expected(&plain, place) else { continue };
             let text: String = text.iter().collect();
             assert_eq!(found(&pattern, &text, &plain, place), expected,
-                "{:?} as {source:?} (fold {fold}, posix {posix}, {table:?}) on {text:?}, {place:?}", tree.source());
+                "{:?} as {source:?} (fold {fold}, {table:?}) on {text:?}, {place:?}", tree.source());
             tally.compared += 1;
             tally.matched += usize::from(expected[0].is_some());
             compare_early(&pattern, &plain, &text, &mut rng, &mut tally);
@@ -179,9 +179,9 @@ fn long_searches_agree_with_every_start_alone() {
         let rare = Tree::Seq(vec![tree, Tree::Set(Set::AnyOf(";,"))]);
         let apart = [150, 1500][patterns % 2];
         let text: String = (0..5000 + rng.below(1000)).map(|_| if rng.below(apart) == 0 { ';' } else { [' ', '\n', 'a', 'a', 'b', 'x', 'c'][rng.below(7)] }).collect();
-        let pattern = regex_compile(&rare.source(), false, false).expect("compiles");
+        let pattern = regex_compile(&rare.source(), false).expect("compiles");
         let alone: Vec<Answer> = (0..=text.len()).map(|at| match_at(&pattern, text.as_bytes(), at, text.len(), &Standard, 0, false).expect("an answer")).collect();
-        let burning = regex_compile(&burning(&rare, &mut rng).source(), false, false).expect("compiles");
+        let burning = regex_compile(&burning(&rare, &mut rng).source(), false).expect("compiles");
         println!("{:?}", rare.source());
         matches += walk(&burning, &text, &alone, false) + walk(&burning, &text, &alone, true);
         patterns += 1;

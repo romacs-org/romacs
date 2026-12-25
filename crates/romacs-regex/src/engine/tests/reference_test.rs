@@ -238,7 +238,7 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     for how in WAYS {
         assert_eq!(
             by(how, || found(pattern, &text, plain, place)), expected,
-            "{:?} (fold {}, posix {}, {:?}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix, plain.table,
+            "{:?} (fold {}, {:?}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.table,
         );
     }
     // A window that ends early, where the text goes on.
@@ -254,8 +254,8 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     let one = early((None, None));
     for how in [(Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(12), None)] {
         let other = early(how);
-        assert!(as_good(&other[0], &one[0], start, (text.as_bytes(), true)) && other[1..] == one[1..], "early {how:?} {:?} (fold {}, posix {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
-            plain.tree.source(), plain.fold, plain.posix);
+        assert!(as_good(&other[0], &one[0], start, (text.as_bytes(), true)) && other[1..] == one[1..], "early {how:?} {:?} (fold {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
+            plain.tree.source(), plain.fold);
     }
     tally.more += one.iter().filter(|answer| matches!(answer, Err(crate::engine::run::Stop::More(_)))).count();
     tally.compared += 1;
@@ -283,13 +283,13 @@ fn compare_random(seed: u64, patterns: usize, shape: Shape) -> Tally {
             Shape::Classes => maker.classes(),
         };
         let (groups, loops) = (maker.groups, maker.loops);
-        let (fold, posix) = ((rng.below(3) == 0) != (shape == Shape::Classes), rng.below(6) == 0);
-        let pattern = regex_compile(&tree.source(), posix, fold).unwrap_or_else(|_| panic!("{:?} compiles", tree.source()));
+        let fold = (rng.below(3) == 0) != (shape == Shape::Classes);
+        let pattern = regex_compile(&tree.source(), fold).unwrap_or_else(|_| panic!("{:?} compiles", tree.source()));
         for _ in 0..8 {
             let text: Vec<char> = (0..rng.below(13)).map(|_| letters[rng.below(letters.len())]).collect();
             let place = place(&mut rng, text.len());
             let table = table(&mut rng, letters);
-            let plain = Plain { tree: &tree, groups, loops, fold, posix, table: &table, text: &text, stop: text.len(), point: place.point };
+            let plain = Plain { tree: &tree, groups, loops, fold, table: &table, text: &text, stop: text.len(), point: place.point };
             compare(&pattern, &plain, place, &mut tally);
         }
     }
@@ -327,7 +327,7 @@ fn many_random_trees() {
 #[test]
 fn an_empty_iteration_bars_only_the_paths_that_made_it() {
     let source = r"\(\(?:\<\)\{2\}\(?:\|xx\|\)\(b[[:alpha:]]??\|\)*\)\{2\}\_>";
-    let pattern = regex_compile(source, false, false).expect("compiles");
+    let pattern = regex_compile(source, false).expect("compiles");
     for how in WAYS {
         let regs = by(how, || re_search(&pattern, b"b\nK", 0, 3, &Standard, 0)).expect("matches").1;
         assert_eq!((&regs.start[..], &regs.end[..]), (&[0, 0, 1][..], &[1, 1, 1][..]), "{how:?}");
@@ -339,10 +339,8 @@ fn an_empty_iteration_bars_only_the_paths_that_made_it() {
 #[test]
 fn a_leading_run_entered_again_passes_over_no_start() {
     for source in [r"\(a+..b\)+c", r"\(a+..b\)+?c", r"\(a*..b\)+c"] {
-        for posix in [false, true] {
-            let pattern = regex_compile(source, posix, false).expect("compiles");
-            let regs = re_search(&pattern, b"axababc", 0, 7, &Standard, 0).expect("matches").1;
-            assert_eq!([regs.start[0], regs.end[0], regs.start[1], regs.end[1]], [2, 7, 2, 6], "{source} posix={posix}");
-        }
+        let pattern = regex_compile(source, false).expect("compiles");
+        let regs = re_search(&pattern, b"axababc", 0, 7, &Standard, 0).expect("matches").1;
+        assert_eq!([regs.start[0], regs.end[0], regs.start[1], regs.end[1]], [2, 7, 2, 6], "{source}");
     }
 }

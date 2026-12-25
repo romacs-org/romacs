@@ -154,7 +154,6 @@ pub(super) struct Plain<'a> {
     pub(super) groups: usize,
     pub(super) loops: usize,
     pub(super) fold: bool,
-    pub(super) posix: bool,
     pub(super) table: &'a Changed,
     pub(super) text: &'a [char],
     /// Where a match must end by; what is past it can still be seen.
@@ -298,13 +297,13 @@ impl Plain<'_> {
     pub(super) fn match_at(&self, at: usize) -> Result<Option<(usize, MatchRegisters)>, ()> {
         let path = Path { groups: vec![None; self.groups + 1], began: vec![None; self.loops] };
         let left = Cell::new(STEPS);
-        let mut best: Option<(usize, Path)> = None;
+        let mut found: Option<(usize, Path)> = None;
         self.tries(self.tree, &path, at, &left, &mut |path, end| {
-            if best.as_ref().is_none_or(|(longest, _)| end > *longest) { best = Some((end, path.clone())); }
-            !self.posix
+            found = Some((end, path.clone()));
+            true
         });
         if left.get() == 0 { return Err(()); }
-        Ok(best.map(|(end, path)| (self.byte(end), self.registers((at, end), &path))))
+        Ok(found.map(|(end, path)| (self.byte(end), self.registers((at, end), &path))))
     }
 
     /// The first match from one of STARTS.

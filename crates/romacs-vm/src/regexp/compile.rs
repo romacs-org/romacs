@@ -21,14 +21,14 @@ impl Vm {
     /// What a search of SUBJECT for PATTERN starts with. A pattern that reads
     /// no syntax or category table needs none prepared.
     #[inline]
-    pub(super) fn prepare_search(&mut self, pattern: Value, subject: Subject, posix: bool, multibyte: bool) -> SearchResult<Prepared> {
+    pub(super) fn prepare_search(&mut self, pattern: Value, subject: Subject, multibyte: bool) -> SearchResult<Prepared> {
         let [folded, preserve] = self.regexp_obeys()?;
         if let Subject::Literal(_) = subject {
-            return Ok(Prepared { id: self.regexp_compiled_literal(pattern, multibyte, posix, folded)?, source: None, preserve });
+            return Ok(Prepared { id: self.regexp_compiled_literal(pattern, multibyte, folded)?, source: None, preserve });
         }
-        let (id, reads_lookup) = match self.regexp_hit(pattern, posix, translation_key(folded), Some(multibyte)) {
+        let (id, reads_lookup) = match self.regexp_hit(pattern, translation_key(folded), Some(multibyte)) {
             Some(hit) => hit,
-            None => self.regexp_missed(pattern, multibyte, posix, folded)?,
+            None => self.regexp_missed(pattern, multibyte, folded)?,
         };
         let source = if reads_lookup { Some(self.subject_syntax(subject)?) } else { None };
         Ok(Prepared { id, source, preserve })
@@ -39,38 +39,37 @@ impl Vm {
             Subject::Buffer(index) | Subject::Literal(index) => self.regexp_syntax_of(index, None),
         }
     }
-    /// PATTERN compiled, for the longest match when POSIX, with the
-    /// TRANSLATION KEY names (built as TRANSLATION), its spaces read as
-    /// `search-spaces-regexp` says: the cached one, or a new one cached in
-    /// place of the least recently used.
-    pub(super) fn regexp_pattern(&mut self, pattern: &OwnedStr, posix: bool, key: Translation,
+    /// PATTERN compiled with the translation KEY names (built as TRANSLATION),
+    /// its spaces read as `search-spaces-regexp` says: the cached one, or a new
+    /// one cached in place of the least recently used.
+    pub(super) fn regexp_pattern(&mut self, pattern: &OwnedStr, key: Translation,
                                  translation: impl FnOnce() -> Option<regex::CaseTranslation>)
         -> SearchResult<PatternId> {
         let spaces = self.regexp_spaces(&pattern.bytes)?;
         let expanded = spaces.map(|spaces| expand_spaces(&pattern.bytes, spaces)).transpose()
             .map_err(|message| Fault::Text("invalid-regexp", message.to_string()))?.flatten();
         let text = EmacsStr::new(expanded.as_deref().unwrap_or(&pattern.bytes), pattern.multibyte);
-        self.regexp_pattern_text(text, posix, key, translation)
+        self.regexp_pattern_text(text, key, translation)
     }
 
     /// `regexp_pattern` of PATTERN's text as it is, which the cache keys.
-    fn regexp_pattern_text(&mut self, pattern: EmacsStr<'_>, posix: bool, key: Translation,
+    fn regexp_pattern_text(&mut self, pattern: EmacsStr<'_>, key: Translation,
                            translation: impl FnOnce() -> Option<regex::CaseTranslation>)
         -> SearchResult<PatternId> {
         let cache = &mut self.mutator_rest.regexp_cache;
-        if let Some(slot) = cache.find(pattern, posix, key)
+        if let Some(slot) = cache.find(pattern, key)
             && let Some((id, _)) = cache.touch(slot, None) {
             return Ok(id);
         }
         let armed = self.arm_regexp_quit();
-        let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
+        let compiled = regex::regex_compile_lisp_with_translation(&pattern, translation(), &|| armed.due());
         // One that ended leaves a press to the next poll.
         if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); self.regexp_quit(due)?; }
         let compiled = compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })?;
         // Not the spaces of `[ \t]*`, which no value of the variable replaces.
         let spaced = pattern.emacs_bytes().contains(&b' ') && expand_spaces(pattern.emacs_bytes(), b" ") != Ok(None);
         let entry = CachedPattern { source: pattern.emacs_bytes().into(), spaced,
-            multibyte: pattern.is_multibyte(), posix, translation: key,
+            multibyte: pattern.is_multibyte(), translation: key,
             compiled: Box::new(compiled), used: 0, serial: 0 };
         Ok(self.mutator_rest.regexp_cache.insert(entry))
     }
@@ -102,25 +101,25 @@ impl Vm {
     /// The slot of the string PATTERN's compilation: first the one the same
     /// object had last, if its text is still that one's, else by its text.
     #[inline]
-    fn regexp_slot(&mut self, pattern: Value, posix: bool, key: Translation) -> Option<usize> {
+    fn regexp_slot(&mut self, pattern: Value, key: Translation) -> Option<usize> {
         let view = self.str_view(pattern)?;
         if let Some((slot, entry)) = self.mutator_rest.regexp_cache.recent(pattern)
-            && entry.is(EmacsStr::new(view.bytes, view.multibyte), posix, key)
+            && entry.is(EmacsStr::new(view.bytes, view.multibyte), key)
             && (!entry.spaced || self.spaces_stay())
         {
             return Some(slot);
         }
         #[cfg(test)]
         super::note(&super::BY_TEXT, 1);
-        let slot = self.mutator_rest.regexp_cache.find(self.unexpanded_pattern(pattern)?, posix, key)?;
+        let slot = self.mutator_rest.regexp_cache.find(self.unexpanded_pattern(pattern)?, key)?;
         self.mutator_rest.regexp_cache.keep_recent(pattern, slot);
         Some(slot)
     }
 
     /// PATTERN's compilation if the cache has it (`PatternCache::touch`).
     #[inline]
-    pub(super) fn regexp_hit(&mut self, pattern: Value, posix: bool, key: Translation, target: Option<bool>) -> Option<(PatternId, bool)> {
-        let slot = self.regexp_slot(pattern, posix, key)?;
+    pub(super) fn regexp_hit(&mut self, pattern: Value, key: Translation, target: Option<bool>) -> Option<(PatternId, bool)> {
+        let slot = self.regexp_slot(pattern, key)?;
         self.mutator_rest.regexp_cache.touch(slot, target)
     }
 
@@ -131,13 +130,12 @@ impl Vm {
         &mut self,
         pattern: &OwnedStr,
         multibyte: bool,
-        posix: bool,
         folded: bool,
     ) -> SearchResult<PatternId> {
         // The translation is built only for a pattern the cache lacks: the
         // standard one is a 256-entry table.
         let key = translation_key(folded);
-        let id = self.regexp_pattern(pattern, posix, key, || folded.then(regex::CaseTranslation::standard))?;
+        let id = self.regexp_pattern(pattern, key, || folded.then(regex::CaseTranslation::standard))?;
         self.mutator_rest.regexp_cache.aim(id, multibyte)?;
         Ok(id)
     }
@@ -147,17 +145,16 @@ impl Vm {
         &mut self,
         pattern: Value,
         multibyte: bool,
-        posix: bool,
         folded: bool,
     ) -> SearchResult<PatternId> {
-        if let Some((id, _)) = self.regexp_hit(pattern, posix, translation_key(folded), Some(multibyte)) { return Ok(id); }
-        self.regexp_missed(pattern, multibyte, posix, folded).map(|(id, _)| id)
+        if let Some((id, _)) = self.regexp_hit(pattern, translation_key(folded), Some(multibyte)) { return Ok(id); }
+        self.regexp_missed(pattern, multibyte, folded).map(|(id, _)| id)
     }
     /// PATTERN, which `regexp_hit` lacks, compiled.
     #[cold]
-    fn regexp_missed(&mut self, pattern: Value, multibyte: bool, posix: bool, folded: bool) -> SearchResult<(PatternId, bool)> {
+    fn regexp_missed(&mut self, pattern: Value, multibyte: bool, folded: bool) -> SearchResult<(PatternId, bool)> {
         let pattern = self.regexp_input(pattern)?;
-        let id = self.regexp_compiled(&pattern, multibyte, posix, folded)?;
+        let id = self.regexp_compiled(&pattern, multibyte, folded)?;
         Ok((id, self.mutator_rest.regexp_cache.pattern(id)?.reads_lookup()))
     }
 
@@ -165,7 +162,7 @@ impl Vm {
     /// with RE false is the same search over STRING quoted, which matches
     /// where the literal does, with the same folding, and reads no
     /// `search-spaces-regexp` (GNU's `search_buffer_non_re`).
-    pub(super) fn regexp_compiled_literal(&mut self, string: Value, multibyte: bool, posix: bool, folded: bool)
+    pub(super) fn regexp_compiled_literal(&mut self, string: Value, multibyte: bool, folded: bool)
         -> SearchResult<PatternId> {
         let mut quoted = std::mem::take(&mut self.mutator_rest.regexp_cache.quoted);
         quoted.clear();
@@ -179,7 +176,7 @@ impl Vm {
         let pattern_multibyte = view.is_multibyte();
         let key = translation_key(folded);
         let quoted_input = EmacsStr::new(&quoted, pattern_multibyte);
-        let compiled = self.regexp_pattern_text(quoted_input, posix, key, || folded.then(regex::CaseTranslation::standard))
+        let compiled = self.regexp_pattern_text(quoted_input, key, || folded.then(regex::CaseTranslation::standard))
             .and_then(|id| self.mutator_rest.regexp_cache.aim(id, multibyte).map(|()| id));
         self.mutator_rest.regexp_cache.quoted = quoted;
         compiled

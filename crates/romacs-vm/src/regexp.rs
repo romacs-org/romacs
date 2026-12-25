@@ -69,10 +69,6 @@ pub(super) fn is_regexp_primitive(p: Primitive) -> bool {
             | Primitive::MatchData
             | Primitive::ReSearchForward
             | Primitive::ReSearchBackward
-            | Primitive::PosixLookingAt
-            | Primitive::PosixStringMatch
-            | Primitive::PosixSearchForward
-            | Primitive::PosixSearchBackward
             | Primitive::SearchForward
             | Primitive::SearchBackward
             | Primitive::SyntaxTable
@@ -212,9 +208,9 @@ impl PatternCache {
     }
     /// The slot of PATTERN's compilation.
     #[inline]
-    fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
+    fn find(&self, pattern: EmacsStr<'_>, key: Translation) -> Option<usize> {
         self.index.get(pattern.emacs_bytes())?.iter().copied().find(|&slot| {
-            self.entries[slot].as_ref().is_some_and(|e| e.reads(pattern.is_multibyte(), posix, key))
+            self.entries[slot].as_ref().is_some_and(|e| e.reads(pattern.is_multibyte(), key))
         })
     }
     /// The slot kept for the string object PATTERN, whatever it holds now.
@@ -229,8 +225,8 @@ impl PatternCache {
     }
     /// `find`, if the pattern reads no syntax or category table.
     #[inline]
-    fn find_plain(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
-        self.find(pattern, posix, key).filter(|&slot| self.entries[slot].as_ref().is_some_and(|e| !e.compiled.reads_lookup()))
+    fn find_plain(&self, pattern: EmacsStr<'_>, key: Translation) -> Option<usize> {
+        self.find(pattern, key).filter(|&slot| self.entries[slot].as_ref().is_some_and(|e| !e.compiled.reads_lookup()))
     }
     /// The pattern in SLOT (`find`), its use counted, and set for a search
     /// of MULTIBYTE text when given; and whether it reads a syntax or
@@ -292,8 +288,6 @@ struct CachedPattern {
     /// Whether it has a space that `search-spaces-regexp` may replace.
     spaced: bool,
     multibyte: bool,
-    /// Compiled for the longest match (search.c `posix`).
-    posix: bool,
     translation: Translation,
     compiled: Box<regex::CompiledPattern>,
     /// The cache's clock at the last use.
@@ -305,13 +299,13 @@ struct CachedPattern {
 impl CachedPattern {
     /// Whether it is PATTERN's compilation.
     #[inline]
-    fn is(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> bool {
-        self.reads(pattern.is_multibyte(), posix, key) && *self.source == *pattern.emacs_bytes()
+    fn is(&self, pattern: EmacsStr<'_>, key: Translation) -> bool {
+        self.reads(pattern.is_multibyte(), key) && *self.source == *pattern.emacs_bytes()
     }
     /// Whether its source was read so.
     #[inline]
-    fn reads(&self, multibyte: bool, posix: bool, key: Translation) -> bool {
-        self.multibyte == multibyte && self.posix == posix && self.translation == key
+    fn reads(&self, multibyte: bool, key: Translation) -> bool {
+        self.multibyte == multibyte && self.translation == key
     }
 }
 
@@ -437,10 +431,10 @@ impl Vm {
         if subject.is_err() { self.regexp_subject(pattern)?; }
         subject
     }
-    fn regexp_string_match(&mut self, [pattern, string, start, inhibit]: [Value; 4], posix: bool) -> SearchResult<Value> {
+    fn regexp_string_match(&mut self, [pattern, string, start, inhibit]: [Value; 4]) -> SearchResult<Value> {
         let (view, from) = self.string_subject(pattern, string, start)?;
         let subject = Subject::String(string);
-        let prepared = self.prepare_search(pattern, subject, posix, view.multibyte)?;
+        let prepared = self.prepare_search(pattern, subject, view.multibyte)?;
         let view = self.regexp_subject(string)?;
         // Use the string's cursor so increasing starts never reread a prefix.
         let byte = if from == 0 || search::bytes_are_chars(view) { from } else {
@@ -464,10 +458,10 @@ impl Vm {
 
     /// `looking-at`: one match, at point. Most fail at their first byte, and
     /// the others end in the chunk that byte is in.
-    fn regexp_looking_at(&mut self, pattern: Value, inhibit: Value, posix: bool) -> SearchResult<Value> {
+    fn regexp_looking_at(&mut self, pattern: Value, inhibit: Value) -> SearchResult<Value> {
         let index = self.buffer_index()?;
         let subject = Subject::Buffer(index);
-        let prepared = self.prepare_search(pattern, subject, posix, self.text_at(index)?.multibyte())?;
+        let prepared = self.prepare_search(pattern, subject, self.text_at(index)?.multibyte())?;
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let text = self.text_at(index)?;
         let Some(here) = chunked::Here::new(text, compiled) else { return Ok(Value::NIL) };
@@ -486,7 +480,7 @@ impl Vm {
     }
 
     /// The searches of the current buffer, which move point as NOERROR says.
-    fn regexp_buffer_search(&mut self, p: Primitive, posix: bool, [pattern, bound, noerror, repeat]: [Value; 4]) -> SearchResult<Value> {
+    fn regexp_buffer_search(&mut self, p: Primitive, [pattern, bound, noerror, repeat]: [Value; 4]) -> SearchResult<Value> {
         let count = search::repeat_count(p, repeat)?;
         self.regexp_subject(pattern)?;
         let index = self.buffer_index()?;
@@ -503,7 +497,7 @@ impl Vm {
         let subject = if matches!(p, Primitive::SearchForward | Primitive::SearchBackward) {
             Subject::Literal(index)
         } else { Subject::Buffer(index) };
-        let prepared = self.prepare_search(pattern, subject, posix, text.multibyte())?;
+        let prepared = self.prepare_search(pattern, subject, text.multibyte())?;
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let text = self.text_at(index)?;
         let mut search = chunked::ChunkSearch::new(text);
@@ -539,22 +533,13 @@ impl Vm {
         self.put_point(index, ByteOffset(byte)).map_err(|_| Fault::Internal("point".into()))
     }
 
-    fn regexp_primitive(&mut self, primitive: Primitive, start: usize, n: usize) -> SearchResult<Value> {
+    fn regexp_primitive(&mut self, p: Primitive, start: usize, n: usize) -> SearchResult<Value> {
         use Primitive as Op;
-        // search.c: each posix- primitive is its plain search compiled for
-        // the longest match.
-        let (p, posix) = match primitive {
-            Op::PosixLookingAt => (Op::LookingAt, true),
-            Op::PosixStringMatch => (Op::StringMatch, true),
-            Op::PosixSearchForward => (Op::ReSearchForward, true),
-            Op::PosixSearchBackward => (Op::ReSearchBackward, true),
-            p => (p, false),
-        };
-        let (min, max) = primitive.arity();
+        let (min, max) = p.arity();
         if n < min || max.is_some_and(|max| n > max) {
             return Err(Fault::Signal(
                 "wrong-number-of-arguments",
-                vec![primitive.value(), Value::integer(n)?],
+                vec![p.value(), Value::integer(n)?],
             ));
         }
         let arg = |i| {
@@ -574,9 +559,9 @@ impl Vm {
                 .map_err(Into::into),
             Op::MatchString => self.regexp_match_string(args[0], args[1]),
             Op::MatchData => self.regexp_match_data(args[0], args[1], args[2]),
-            Op::StringMatch => self.regexp_string_match(args, posix),
-            Op::LookingAt => self.regexp_looking_at(args[0], args[1], posix),
-            _ => self.regexp_buffer_search(p, posix, args),
+            Op::StringMatch => self.regexp_string_match(args),
+            Op::LookingAt => self.regexp_looking_at(args[0], args[1]),
+            _ => self.regexp_buffer_search(p, args),
         }
     }
     pub(super) fn regexp_call(
