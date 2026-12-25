@@ -12,12 +12,14 @@ Checks and runners for branches and builds.
   Run `python3 -B tools/lib/impact.py plan` to see the selection.
   Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
-  `all`, or `gnu` for VM tests that boot GNU Lisp. Use `targets PACKAGE` to
-  list the build targets.
+  `all`, or `gnu` for VM tests that boot GNU Lisp. Other packages list theirs by
+  hand, as `crates/romacs-layout/tests/all.rs`. `targets PACKAGE` lists targets.
 - `tools/gate` runs its frozen inner script outside the tree. That script
-  imports nothing from `tools/lib/`. The gate, dev-loop and check-derived read
-  missing tool paths from environment.d/40-romacs-pins.conf. `tools/dev-check`
-  asks `tools/agent-env --wait` first. Explicit settings win.
+  imports nothing from `tools/lib/`: the gate passes it the resolved tools.
+- `tools/lib/tool_env.py` finds the tools for the gate, dev-check, dev-loop and
+  check-derived: explicit settings, `tools/agent-env --wait`, the fallback
+  environment.d/40-romacs-pins.conf, PATH. A setting equal to that file's is
+  the host default, not explicit. Importing the gate never asks Nix.
 
 ## Contracts
 - A finding gives where, what and after `; fix:` how, on one line.

@@ -45,14 +45,6 @@ pub fn layout(lisp: &std::path::Path) -> Result<Layout, String> {
     })
 }
 
-/// Whether DIR is GNU's original `lisp/`, as GNU's build lays it out, with
-/// loadup.el at its top (`ROMACS_LISP_DIR` naming a GNU tree). A runtime
-/// tree's lisp/ holds every file in a directory its layout declares.
-#[must_use]
-pub fn gnu_original(dir: &std::path::Path) -> bool {
-    dir.join("loadup.el").is_file()
-}
-
 /// The directories `load` searches in the runtime tree LISP, in order: LISP
 /// itself (where `vm/` names resolve), the layout's directories, then
 /// PACKAGES (each bundled package's directory).
@@ -132,9 +124,6 @@ mod tests {
         assert_eq!(locate(&search, "y"), Some(dir.join("b/y")));
         assert_eq!(locate(&search, "vm/process"), Some(dir.join("vm/process.el")));
         assert_eq!(locate(&search, "absent"), None);
-        assert!(!gnu_original(&dir));
-        std::fs::write(dir.join("loadup.el"), "").unwrap();
-        assert!(gnu_original(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

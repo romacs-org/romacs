@@ -1,6 +1,9 @@
 //! Keep the authored source-only frontier distinct from generated-support loading.
 #[path = "support/source_only_bootstrap.rs"]
 mod source_only_bootstrap;
+#[path = "support/load_steps.rs"]
+mod load_steps;
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 use romacs_vm::Vm;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
 use source_only_bootstrap::lisp_path::{library, load_path};
@@ -85,16 +88,7 @@ fn ordinary_search_path_still_loads_production_generated_support() {
     );
     let report = vm.load_report();
     let steps = report["steps"].as_array().unwrap();
-    let generated: Vec<_> = steps
-        .iter()
-        .filter(|step| step["file"].as_str().unwrap().ends_with("/cl-loaddefs.el"))
-        .collect();
-    assert_eq!(
-        generated.len(),
-        278,
-        "production generated support is actually consumed"
-    );
-    assert!(generated.iter().all(|step| step["status"] == "ok"));
+    let generated = assert_file_completed(&report, "/cl-loaddefs.el");
     assert!(generated.iter().all(|step| {
         std::path::Path::new(step["file"].as_str().unwrap())
             .canonicalize()
@@ -107,13 +101,8 @@ fn ordinary_search_path_still_loads_production_generated_support() {
             .any(|step| step["file"].as_str().unwrap().ends_with("/cl-macs.el")),
         "generated support bypasses GNU's source-only fallback"
     );
-    let own: Vec<_> = steps
-        .iter()
-        .filter(|step| step["file"].as_str().unwrap().ends_with("/cl-lib.el"))
-        .collect();
-    assert_eq!(own.iter().filter(|step| step["status"] == "ok").count(), 93);
-    assert_eq!(own.len(), 94);
-    assert_eq!(own[93]["ordinal"], 94);
-    assert!(own[93]["source"].as_str().unwrap().starts_with("(define-minor-mode cl-old-struct-compat-mode"), "{}", own[93]);
-    assert_eq!(own[93]["error"], "(void-function define-minor-mode)");
+    assert_eq!(vm.eval_source("(eq (car-safe (symbol-function 'cl-defun)) 'autoload)").unwrap().display().unwrap(), "t",
+        "production generated support is actually consumed");
+    let failed = assert_file_stopped_at(&report, "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function define-minor-mode)");
+    assert_eq!(failed["error"], "(void-function define-minor-mode)");
 }

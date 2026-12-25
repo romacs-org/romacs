@@ -11,7 +11,6 @@ use crate::{Form, Let, NameSet, Value, backtrace, gap_probe, quit, regexp, regis
 /// (`vm.mutator.FIELD`), never through an accessor, so a borrow of one
 /// field leaves the rest of `Vm` free.
 #[derive(romacs_snapshot::Snapshot)]
-#[expect(clippy::struct_excessive_bools, reason = "the thread snapshot stores independent load, compile, unwind and quit flags, each borrowed separately")]
 pub(crate) struct Mutator {
     /// How many entries from Rust run (`execute_args_on`): a capture's check
     /// (`world_quiescent`), put back after a caught panic (`Vm::catching`).

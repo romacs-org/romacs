@@ -56,10 +56,6 @@ pub(super) struct Alternative {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "a step carries independent query and analysis flags"
-)]
 pub(super) struct Step {
     pub operation: Operation,
     pub offset: usize,

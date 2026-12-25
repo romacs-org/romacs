@@ -99,7 +99,7 @@ def covered(root, passed, metadata, answer):
                for entry in impact.selected_nonincremental(impact.nonincremental_tests(root), answer)}
     @functools.cache
     def modules(package):
-        return test_modules.package(root, package)[0]
+        return test_modules.package(root, package)[0] if package in test_modules.folding(root) else {}
 
     outside = tuple(location(modules, f) for f in left)
     normal = {n for n in passed - entries if not n.startswith(outside)}
@@ -142,5 +142,5 @@ def location(modules, binary):
     `PACKAGE::FILE`: its own target's, or its module's in the folded target
     that holds it (MODULES, test_modules.package's)."""
     package, file = binary.split('::')
-    folded = modules(package) if package in test_modules.PACKAGES else {}
+    folded = modules(package)
     return f'{package}::{folded[file]}${file}::' if file in folded else f'{binary}$'

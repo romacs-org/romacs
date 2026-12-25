@@ -399,7 +399,6 @@ fn validate_scene_file(
     Ok((validated, revision))
 }
 
-#[expect(clippy::cast_precision_loss, reason = "only for JSON integers outside fixnum range")]
 fn json_to_lisp(cx: &mut Leaf<'_>, value: &OrderedJson) -> Value {
     match value {
         OrderedJson::Null => cx.intern(":null"),
