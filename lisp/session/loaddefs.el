@@ -7260,6 +7260,11 @@ disabled.
 (register-definition-prefixes "elec-pair" '("electric-"))
 
 
+;;; Generated autoloads from ../editing/elec-pair-balance.el
+
+(register-definition-prefixes "elec-pair-balance" '("electric-pair-"))
+
+
 ;;; Generated autoloads from ../text/elide-head.el
 
 (autoload 'elide-head-mode "elide-head"
