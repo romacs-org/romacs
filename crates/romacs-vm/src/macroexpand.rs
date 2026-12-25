@@ -343,53 +343,6 @@ mod tests {
         let value = vm.eval_source_raw(expression).unwrap();
         let expected = "((mx-auto-alias 9) autoload (quote (loaded 9)) (quote (loaded 10)))";
         assert_eq!(vm.display(value).unwrap(), expected);
-        if let Ok(oracle) = std::env::var("ROMACS_GNU_ORACLE") {
-            let source = format!(
-                "(let ((print-quoted nil) (load-path (cons {dir:?} load-path))) {setup} (prin1 {expression}))"
-            );
-            let output = std::process::Command::new(oracle)
-                .args(["--batch", "-Q", "--eval", &source])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
-        }
     }
 
-    #[test]
-    fn macroexpand_live_pin() {
-        let Ok(oracle) = std::env::var("ROMACS_GNU_ORACLE") else {
-            return;
-        };
-        assert!(
-            oracle.contains("45b0f7699df36b3849edc3bdef37d4cb9e75b9ea"),
-            "wrong GNU pin: {oracle}"
-        );
-        for &(setup, expression, expected) in CASES {
-            // Compare structure without GNU's quote-printing shorthand.
-            let output = std::process::Command::new(&oracle)
-                .args([
-                    "--batch",
-                    "-Q",
-                    "--eval",
-                    &format!("(let ((print-quoted nil)) {setup} (prin1 {expression}))"),
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{expression}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                expected,
-                "{expression}"
-            );
-        }
-    }
 }

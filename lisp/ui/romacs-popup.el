@@ -421,7 +421,7 @@ Return (KEY . LABEL) for BINDING, with MAP its prefix map, or nil to hide it."
 (defun romacs-popup--card-entry (prefix winner)
   "Return WINNER of PREFIX as (KEY LABEL PREFIX-P SOURCE ORDER BINDING ALSO SORT).
 ALSO starts empty for `romacs-popup--card-merge'.  SORT is which-key's
-(FULL-KEY . NAME), with the first event of a range on FULL-KEY.
+(FULL-KEY . NAME), with the rank of its event, a range's first, on FULL-KEY.
 Return nil for `ignore', `undefined' or a hidden replacement."
   (pcase-let* ((`(,key ,binding ,source ,order) winner)
                (item (and (eq (car-safe binding) 'menu-item) binding))
@@ -435,7 +435,7 @@ Return nil for `ignore', `undefined' or a hidden replacement."
                            (t (or (romacs-popup--hint-label binding) "function"))))
                (map (and prefix-p (if (symbolp binding) (indirect-function binding) binding)))
                (full-key (key-description (vconcat prefix (if range (vector range) key))))
-               (sort-key (cons (propertize full-key 'romacs-popup-event event)
+               (sort-key (cons (propertize full-key 'romacs-popup-rank (romacs-popup--event-rank event))
                                (if (and binding (symbolp binding) (fboundp 'which-key--compute-binding))
                                    (which-key--compute-binding binding)
                                  name))))

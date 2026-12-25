@@ -134,7 +134,7 @@ fn source_coding_is_explicit_and_invalid_utf8_is_not_replaced() {
     assert_eq!(v.display().unwrap(), "\"é\"");
     // Without a cookie the coding priority decides; the bare registry gives
     // no category a system, so the walk decides raw-text, which only
-    // mule-conf.el defines (tests/source_detection.rs has the loadup cases).
+    // mule-conf.el defines.
     let error = vm.load_file(&dir.join("bad.el")).unwrap_err();
     assert!(error.contains("coding-system-error"), "{error}");
     assert!(

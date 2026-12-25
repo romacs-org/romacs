@@ -5158,6 +5158,7 @@ The following commands are available:
     (org-install-agenda-files-menu))
   (setq-local outline-regexp org-outline-regexp)
   (setq-local outline-level 'org-outline-level)
+  (setq-local outline-flag-region-function #'org--outline-flag-region)
   ;; Initialize cache.
   (org-element-cache-reset)
   (when (and org-element-cache-persistent

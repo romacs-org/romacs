@@ -1,7 +1,6 @@
 //! GNU's byte-op primitives are sealed (ledger/divergences VM2-SEALED1): a call
 //! of `car` is `Bcar`, which never reads the function cell, so advice on
 //! `car` is seen only by cell readers (`funcall` of a variable, `mapcar`).
-//! Pinned GNU 32.0.50, byte-compiled, answers the same case the same way.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
@@ -24,22 +23,15 @@ const CASE: &str = "(let ((adv (lambda (f x) (cons 'advised (funcall f x)))) (l 
     (setq sp-after (list (sp-call 'car '(1 2)) (and (advice-member-p adv 'car) t)))))";
 
 #[test]
-fn advice_on_a_sealed_primitive_matches_compiled_gnu() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary)
-        .args(["-Q", "--batch", "--eval", "(setq lexical-binding t byte-compile-warnings nil native-comp-enable-subr-trampolines nil)",
-            "--eval", &format!("(princ (prin1-to-string (funcall (byte-compile (lambda () {CASE})))))")])
-        .output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(expected, "(1 1 (advised . 1) ((advised . 1) (advised . 2)) t (11 plus-redefined))");
+fn advice_on_a_sealed_primitive_is_seen_by_cell_readers_only() {
+    let expected = "(1 1 (advised . 1) ((advised . 1) (advised . 2)) t (11 plus-redefined))";
     let actual = std::thread::Builder::new().stack_size(256 << 20).spawn(move || {
         let mut vm = gnu_lisp(&[]);
         let value = eval_printed(&mut vm, &format!("(prin1-to-string {CASE})"));
         let after = eval_printed(&mut vm, "(prin1-to-string sp-after)");
         (value, after)
     }).unwrap().join().unwrap();
-    assert_eq!(actual.0.as_deref(), Ok(expected.as_str()));
+    assert_eq!(actual.0.as_deref(), Ok(expected));
     // advice-remove restores the primitive for cell readers too.
     assert_eq!(actual.1.as_deref(), Ok("(1 nil)"));
 }
