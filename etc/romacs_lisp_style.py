@@ -193,11 +193,11 @@ def line_index(text):
     return lambda offset: bisect.bisect_right(starts, offset)
 
 
-def declared(lines, first):
-    """Whether the comment lines directly above line FIRST declare the function long."""
+def declared(lines, first, mark=MARK):
+    """Whether the comment lines directly above line FIRST hold MARK, by default that of a long function."""
     j = first - 2
     while j >= 0 and lines[j].lstrip().startswith(';'):
-        if MARK.search(lines[j]):
+        if mark.search(lines[j]):
             return True
         j -= 1
     return False
@@ -237,22 +237,22 @@ def written(node):
     return node.prefix + node.text + ' '.join(written(k) for k in node.kids) + CLOSER[node.text]
 
 
-def definitions(nodes):
-    """The outermost definition forms among NODES and their descendants."""
+def definitions(nodes, definers=DEFINERS):
+    """The outermost forms among NODES and their descendants that one of DEFINERS starts."""
     found, pending = [], list(reversed(nodes))
     while pending:
         node = pending.pop()
         if node.kind == 'list' and not literal(node):
-            if head(node) in DEFINERS:
+            if head(node) in definers:
                 found.append(node)
             else:
                 pending.extend(reversed(node.kids))
     return found
 
 
-def functions(text):
-    """TEXT's functions, each a Function; ReadError when TEXT does not read."""
-    nodes = read(text)
+def functions(text, nodes=None):
+    """TEXT's functions, each a Function, NODES what `read' gives of it; ReadError when TEXT does not read."""
+    nodes = read(text) if nodes is None else nodes
     line_of = line_index(text)
     lines = text.splitlines()
     out = []

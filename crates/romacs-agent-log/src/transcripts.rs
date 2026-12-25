@@ -77,7 +77,6 @@ struct UncachedFile {
     config_dir: Option<String>,
 }
 
-#[expect(clippy::cast_precision_loss, reason = "Unix epoch timestamps fit in f64 with sub-microsecond precision")]
 fn statx_size_mtime(path: &Path) -> Option<(u64, f64)> {
     let st = super::stat::at(rustix::fs::CWD, path, super::stat::Want::SizeMtime)?;
     Some((st.size, st.mtime.0 as f64 + st.mtime.1 as f64 * 1e-9))

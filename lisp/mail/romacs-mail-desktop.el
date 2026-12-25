@@ -45,7 +45,7 @@ One saved before 2026-12-22 has their Message-IDs."
 Return non-nil when that took the place of the view's text: its mail is
 gone, or it has none SHOWN."
   (let ((gone (equal (gethash "kind" (gethash "data" err)) "not_found"))
-        (why (or (gethash "message" err) "unknown error")))
+        (why (romacs-mail-error-text err)))
     (if (and shown (not gone))
         (progn (romacs-mail--notify (format "Mail could not be read: %s" why) 'error) nil)
       (romacs-desktop-view-explain
@@ -63,7 +63,7 @@ gone, or it has none SHOWN."
   "Explain why this restored or NEW list has no rows, if so.
 That is ERR, or that there is no INDEX to read."
   (when-let* (((or new (romacs-desktop-view-recipe)))
-              (why (cond (err (format "Mail could not be searched: %s" (or (gethash "message" err) "unknown error")))
+              (why (cond (err (format "Mail could not be searched: %s" (romacs-mail-error-text err)))
                          ((not index) "The mail index cannot be opened: it is missing or unreadable."))))
     (romacs-desktop-view-explain why)
     t))

@@ -121,10 +121,6 @@ pub enum PropError {
     OutOfRange,
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "numeric properties use f32, exact for every valid z index and mesh handle"
-)]
 fn integer(value: i64) -> Value {
     Value::Num(value as f32)
 }

@@ -249,7 +249,6 @@ const RETRY: prim::Protect = prim::Protect {
 };
 const AUTOLOAD: prim::Protect = prim::Protect { then: retry_loaded, frame: crate::step_call::CallFrame::Internal, ..RETRY };
 
-#[expect(clippy::unnecessary_wraps, reason = "a protected call's continuation returns Next")]
 fn retry_loaded(cx: &mut prim::Leaf<'_>, _: Value, saved: &[Value]) -> prim::Next {
     let function = saved[0];
     cx.vm_mut().refresh_macro_captures(function);

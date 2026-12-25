@@ -72,6 +72,12 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
         (unless (eql status 0)
           (ert-fail (format "child exited with %S:\n%s" status (buffer-string))))))))
 
+(ert-deftest romacs-browser-log-unusable-state-directory-is-the-default ()
+  "The service (browser_log.rs) writes there too when the value is no absolute path."
+  (dolist (state '("" "state" "~/state"))
+    (with-environment-variables (("ROMACS_BROWSER_LOG" nil) ("XDG_STATE_HOME" state))
+      (should (equal (romacs-browser-log-file) (expand-file-name "~/.local/state/romacs/browser.log"))))))
+
 (ert-deftest romacs-browser-log-events-record-errors-only ()
   "Page error/death events log 0600 timestamped lines via XDG fallback; normal events do not."
   (romacs-browser-log-tests--with-temp-log xdg
@@ -198,7 +204,8 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
          `(progn
             (require 'romacs-browser)
             (setq romacs-browser-cef-path (list ,(romacs-test-cef-directory))
-                  romacs-browser-helper-program ,helper)
+                  romacs-browser-helper-program ,helper
+                  romacs-browser-adblock-lists nil)
             (let ((page (romacs-browser-open-page ,(concat "file://" page-file))))
               (romacs-browser-wait-load page 30)
               (romacs-browser-shutdown)

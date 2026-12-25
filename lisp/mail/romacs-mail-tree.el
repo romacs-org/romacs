@@ -67,8 +67,8 @@
   (and romacs-mail-tree--filter (not romacs-mail-tree--filter-failed)
        romacs-mail-tree--rows (hash-table-p romacs-mail-tree--context)
        (or romacs-mail-tree--found
-           (not (and (romacs-mail-tree--text-terms romacs-mail-tree--filter)
-                     (romacs-mail-find-capable-p "filter"))))))
+           (not (and (romacs-mail-connected-p)
+                     (romacs-mail-tree--text-terms romacs-mail-tree--filter))))))
 
 (defun romacs-mail-tree--header-filter (&optional budget)
   "What narrows this tree, for its header line, fitting within BUDGET columns."
@@ -159,7 +159,7 @@ tree has not read it, or found it gone."
     (romacs-mail-view-request
      "tree" (apply #'romacs-agent-rpc-object
                    "thread" (romacs-mail-tree--names)
-                   (and query (list "query" query "utc_offset" (or (car (current-time-zone)) 0))))
+                   (and query (list "query" query "utc_offset" (romacs-mail-utc-offset))))
      (lambda (result err) (romacs-mail-tree--take result err first query)))))
 
 (defun romacs-mail-tree--take (result err first query)
@@ -485,7 +485,7 @@ Its words go to the daemon, the tree following its answer."
                  (not romacs-mail-tree--filter-failed))
       (setq romacs-mail-tree--filter text romacs-mail-tree--found nil romacs-mail-tree--filter-failed nil)
       (let ((words (romacs-mail-tree--text-terms text)))
-        (if (and words (romacs-mail-find-capable-p "filter"))
+        (if (and words (romacs-mail-connected-p))
             (romacs-mail-tree--ask-filter words)
           (romacs-mail-view-forget "filter")
           (romacs-mail-tree--refilter)
@@ -499,7 +499,7 @@ Its words go to the daemon, the tree following its answer."
    "filter" (romacs-agent-rpc-object "thread" (romacs-mail-tree--names) "words" (vconcat words))
    (lambda (result err)
      (setq romacs-mail-tree--filter-failed (and err t))
-     (if err (romacs-mail--notify (format "Filter failed: %s" (or (gethash "message" err) "error")) 'error)
+     (if err (romacs-mail--notify (format "Filter failed: %s" (romacs-mail-error-text err)) 'error)
        (let ((found (make-hash-table :test #'equal)))
          (seq-doseq (m (gethash "matches" result)) (puthash (romacs-mail-name m) m found))
          (setq romacs-mail-tree--found found)))
@@ -516,9 +516,9 @@ Its words go to the daemon, the tree following its answer."
      (cond ((and (not asking) romacs-mail-tree--filter-failed) "failed")
            ((or asking (and romacs-mail-tree--filter (not (romacs-mail-tree--filter-ready-p)))) "...")
            ((not romacs-mail-tree--filter) "")
-           (t (romacs-mail-find-count (- (length romacs-mail-tree--visible)
-                                         (hash-table-count romacs-mail-tree--context))
-                                      "match" "matches")))
+           (t (romacs-counted (- (length romacs-mail-tree--visible)
+                                 (hash-table-count romacs-mail-tree--context))
+                              "match" "matches")))
      romacs-mail-tree--reader)))
 
 (defun romacs-mail-tree--filter-candidates (rows)

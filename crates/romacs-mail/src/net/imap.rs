@@ -307,7 +307,8 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// # Errors
     ///
-    /// Returns `Network` or `Imap` errors if the body is absent or the request fails.
+    /// Returns `ImapRefused` if the server refuses or answers without the body,
+    /// `Network` or `Imap` errors if the request fails.
     pub fn uid_fetch_body(&mut self, uid: u32) -> Result<Vec<u8>, NetError> {
         let cmd = format!("UID FETCH {uid} (BODY.PEEK[])");
         let (untagged, _) = self.run_simple(&cmd)?;
@@ -320,7 +321,7 @@ impl<S: Read + Write> ImapClient<S> {
             }
         }
         Err(NetError::new(
-            ErrorKind::Imap,
+            ErrorKind::ImapRefused,
             format!("server returned no BODY[] for UID {uid}"),
         ))
     }

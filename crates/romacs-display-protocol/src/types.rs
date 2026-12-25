@@ -472,7 +472,7 @@ mod tests;
 mod round_cells_tests {
     /// The rounding a slot id takes, against `round`, on every kind of value.
     #[test]
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, reason = "the reference is the cast")]
+    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "the reference is the cast")]
     fn round_cells_is_round_clamped() {
         let reference = |v: f32| v.round().max(0.0) as u32;
         let mut values = vec![0.0, -0.0, 0.5, 0.499_999_97, 1.5, 2.5, -0.4, -0.6, -1.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY,
