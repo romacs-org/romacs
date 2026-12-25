@@ -589,10 +589,15 @@ fn rpc_configure(page: u64, request: u64, params: &str) {
     let config: BlockerConfig = match serde_json::from_str(params) {
         Ok(config) => config,
         Err(err) => {
-            reply_err(request, format!("Romacs.adblock.configure: {err}"));
+            // A session opening a page does not wait for the reply: the
+            // status says it too.
+            let refused = format!("Romacs.adblock.configure: {err}");
+            state::with(|helper| helper.config_error = Some(refused.clone()));
+            reply_err(request, refused);
             return;
         }
     };
+    state::with(|helper| helper.config_error = None);
     let Some(blocker) = state::with(|helper| Arc::clone(&helper.blocker)) else { return };
     blocker.configure(&config);
     reprepare_all_pages();
@@ -658,7 +663,7 @@ fn status_json(helper: &state::Helper, page: u64) -> String {
         "resources": st.meta.resources,
         "lastUpdated": st.meta.last_updated,
         "lists": st.meta.lists,
-        "error": st.meta.error,
+        "error": helper.config_error.as_ref().or(st.meta.error.as_ref()),
         "disabledSites": disabled_sites,
     })
     .to_string()

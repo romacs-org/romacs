@@ -124,6 +124,8 @@ pub struct Helper {
     pub internal_calls: HashMap<i32, InternalCall>,
     /// Shared lock-free ad-blocker and its background refresh worker.
     pub blocker: Arc<Blocker>,
+    /// Why the last configuration the session sent it was refused.
+    pub config_error: Option<String>,
     next_call: i32,
     /// The last prompt id given: ids are the helper's, never reused.
     pub next_prompt: u64,
@@ -153,6 +155,7 @@ pub fn install(control: Sender, frames: Option<Frames>) {
         calls: HashMap::new(),
         internal_calls: HashMap::new(),
         blocker: Arc::new(Blocker::new(Arc::new(crate::adblock_cef::post_reprepare_all))),
+        config_error: None,
         next_call: 0,
         next_prompt: 0,
         downloads: romacs_browser::downloads::Downloads::default(),

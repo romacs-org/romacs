@@ -14,6 +14,7 @@
 (require 'romacs-browser)
 (require 'romacs-quantity)
 
+(declare-function romacs-browser--call "prims/browser.rs" (id method params &optional timeout))
 (declare-function romacs-browser--go "prims/browser.rs" (id how))
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
 (declare-function romacs-browser-status "prims/browser.rs" ())
@@ -34,23 +35,18 @@
   "Face of the mode line's adblock indicator when blocking is off."
   :group 'romacs-browser-adblock)
 
-(defvar romacs-browser-adblock--synced nil
-  "The helper that has the current configuration, as `romacs-browser-status'
-gives its :generation, or nil when none does.")
-
-(defvar romacs-browser-adblock--pushes 0
-  "How many times the configuration was to be pushed.")
+(defvar romacs-browser-adblock--sent nil
+  "The configuration the browser helper has, as
+`romacs-browser-adblock--config' gives it, or nil.")
 
 (defvar-local romacs-browser-adblock--page-status nil
   "Last `Romacs.adblock.status' plist observed for this buffer's page.")
 
 (defun romacs-browser-adblock--set-option (symbol value)
-  "Set adblock option SYMBOL to VALUE and sync with the live helper if running."
+  "Set adblock option SYMBOL to VALUE and sync with the live helper if any."
   (set-default symbol value)
-  (when (and (fboundp 'romacs-browser-adblock--sync)
-             (fboundp 'romacs-browser-status)
-             (plist-get (romacs-browser-status) :running))
-    (ignore-errors (romacs-browser-adblock--sync))))
+  (when (fboundp 'romacs-browser-adblock--sync)
+    (with-demoted-errors "Ad blocking not configured: %S" (romacs-browser-adblock--sync))))
 
 (defcustom romacs-browser-adblock-enabled t
   "Non-nil to enable network and cosmetic ad blocking in browser pages."
@@ -138,26 +134,37 @@ parsed with trusted scriptlet permissions."
       (setq params (plist-put params :resourcesPath resources)))
     params))
 
-(defun romacs-browser-adblock--sync (&optional page)
-  "Push the current adblock configuration to the helper through PAGE.
-With no live page, or when the call fails, the next page's state pushes it.
-The call waits: only the last push begun says the helper is current."
-  (setq romacs-browser-adblock--synced nil)
-  (setq romacs-browser-adblock--pushes (1+ romacs-browser-adblock--pushes))
-  (when-let* ((target (or page (romacs-browser-adblock--any-live-page))))
-    (let ((generation (plist-get (romacs-browser-status) :generation))
-          (this romacs-browser-adblock--pushes))
-      (prog1 (romacs-browser-call target "Romacs.adblock.configure"
-                                  (romacs-browser-adblock--config-params) 5)
-        (when (= this romacs-browser-adblock--pushes)
-          (setq romacs-browser-adblock--synced generation))))))
+(defun romacs-browser-adblock--config ()
+  "What the browser helper is to have: (GENERATION . JSON), GENERATION
+naming the helper as `romacs-browser-status' does."
+  (cons (plist-get (romacs-browser-status) :generation)
+        (romacs-browser-json (romacs-browser-adblock--config-params))))
 
-(defun romacs-browser-adblock--ensure-synced (page)
-  "Push the adblock configuration to PAGE's helper unless it has it."
-  (let ((status (romacs-browser-status)))
-    (when (and (plist-get status :running)
-               (not (eql romacs-browser-adblock--synced (plist-get status :generation))))
-      (ignore-errors (romacs-browser-adblock--sync page)))))
+;;;###autoload
+(defun romacs-browser-adblock-configure (page)
+  "Give the helper of PAGE, just opened, the options unless it has them.
+The call waits for nothing: it goes right behind PAGE's open, so a new
+helper has them before the page starts to load."
+  (let ((config (romacs-browser-adblock--config)))
+    (unless (equal config romacs-browser-adblock--sent)
+      ;; Out of time at once is an error, the call being on its way.
+      (ignore-errors (romacs-browser--call page "Romacs.adblock.configure" (cdr config) 0))
+      (setq romacs-browser-adblock--sent config))))
+
+;; A launch runs this: a session need not have loaded this file.
+;;;###autoload
+(add-hook 'romacs-browser-opened-functions #'romacs-browser-adblock-configure)
+
+(defun romacs-browser-adblock--sync (&optional page)
+  "Give the helper the current options through PAGE, or any live page.
+Wait until it took them, unless it still starts.  With no live page the
+next one opened brings them, as it does after a call that failed."
+  (when-let* ((target (or page (romacs-browser-adblock--any-live-page))))
+    (if (plist-get (romacs-browser-status) :starting)
+        (romacs-browser-adblock-configure target)
+      (let ((config (romacs-browser-adblock--config)))
+        (romacs-browser--call target "Romacs.adblock.configure" (cdr config) 5)
+        (setq romacs-browser-adblock--sent config)))))
 
 (defun romacs-browser-adblock--refresh-badge (_)
   "Ask for this buffer's page's adblock status and show it in the mode line."
@@ -169,13 +176,11 @@ The call waits: only the last push begun says the helper is current."
     (setq romacs-browser-adblock--page-status status)
     (force-mode-line-update)))
 
-(defun romacs-browser-adblock--on-event (page type _plist)
-  "React to PAGE's event TYPE for adblock sync and mode-line updates."
+(defun romacs-browser-adblock--on-event (_page type _plist)
+  "Keep the mode line's badge up to date with this buffer's page's event TYPE."
   (pcase type
     ((or 'dead 'start-failed)
      (setq romacs-browser-adblock--page-status nil))
-    ('state
-     (romacs-browser-adblock--ensure-synced page))
     ('load-finished
      (romacs-browser--after-batch #'romacs-browser-adblock--refresh-badge))))
 

@@ -85,6 +85,11 @@ TEXT), TEXT saying why no browser could start and what to do), or one of
 the buffer that owns PAGE current when it has one.")
 (put 'romacs-browser-page-functions 'romacs-lint-hot "on every page event")
 
+(defvar romacs-browser-opened-functions nil
+  "Functions called with each page `romacs-browser-open-page' opens,
+right behind its open: what they send reaches the helper before the page
+starts to load.")
+
 ;; A session that opened pages with no browser buffer has not loaded these.
 (autoload 'romacs-browser-dialogs-handle "romacs-browser-dialogs")
 (autoload 'romacs-browser-dialogs-forget "romacs-browser-dialogs")
@@ -139,6 +144,7 @@ page is dead and its `start-failed' event says what to do."
   (let ((page (romacs-browser--open url (or width 1280) (or height 800) (or scale 1.0) nil
                                     (romacs-browser--open-plist))))
     (when buffer (romacs-browser-own-page page buffer))
+    (with-demoted-errors "Page not set up: %S" (run-hook-with-args 'romacs-browser-opened-functions page))
     page))
 
 (defun romacs-browser-own-page (page buffer)

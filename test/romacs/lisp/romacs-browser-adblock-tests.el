@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-bundled-autoloads)
 (require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
@@ -159,7 +160,7 @@ Binds `dir', `port', and `log-file' for BODY."
           (romacs-browser-adblock-lists nil)
           (romacs-browser-adblock-disabled-sites nil)
           (romacs-browser-adblock-cache-directory (expand-file-name "cache" dir))
-          (romacs-browser-adblock--synced nil))
+          (romacs-browser-adblock--sent nil))
      (romacs-test-cef-required)
      (romacs-browser-shutdown)
      (let* ((srv (romacs-browser-adblock-tests--start-server log-file))
@@ -216,48 +217,58 @@ Binds `dir', `port', and `log-file' for BODY."
       (should (eq (get-text-property 1 'face badge) 'romacs-browser-adblock-off)))))
 
 (ert-deftest romacs-browser-adblock-configures-each-helper-once-and-after-edits ()
-  "A page's state configures its helper unless that helper has the
-current options: not twice, but again in a new helper, after an option
-changed with no page open, and after a call that failed."
-  (let ((romacs-browser--buffers (make-hash-table)) (romacs-browser-page nil)
-        (romacs-browser-adblock--synced nil) (romacs-browser-adblock-enabled t)
-        (generation 1) (fails nil) (sent nil))
-    (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation generation)))
-              ((symbol-function 'romacs-browser-call)
-               (lambda (_page _method params _timeout)
-                 (push (plist-get params :enabled) sent)
-                 (when fails (error "Page asks"))
-                 nil)))
-      (cl-flet ((state () (setq sent nil) (romacs-browser-adblock--on-event 1 'state nil) sent))
-        (should (equal (state) '(t)))
-        (should-not (state))
-        ;; No page heard this helper end.
-        (setq generation 3)
-        (should (equal (state) '(t)))
-        (should-not (state))
-        (setopt romacs-browser-adblock-enabled nil)
-        (setq fails t)
-        (should (equal (state) '(:false)))
-        (setq fails nil)
-        (should (equal (state) '(:false)))
-        (should-not (state))))))
-
-(ert-deftest romacs-browser-adblock-an-older-push-hides-no-newer-change ()
-  "An option changed while a push is waited on, whose own push fails, is
-pushed again at the next state, though the older push succeeded."
+  "Opening a page configures its helper unless that has the current
+options: not twice, but again in a new helper, and after an option
+changed whose own push failed, though an older push ended after it."
   (let ((romacs-browser--buffers (make-hash-table)) (romacs-browser-page 1)
-        (romacs-browser-adblock--synced nil) (romacs-browser-adblock-enabled t) (sent nil))
-    (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation 3)))
+        (romacs-browser-adblock--sent nil) (romacs-browser-adblock-enabled t)
+        (generation 1) (during nil) (sent nil))
+    (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation generation)))
               ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
-              ((symbol-function 'romacs-browser-call)
-               (lambda (_page _method params _timeout)
-                 (push (plist-get params :enabled) sent)
-                 (pcase (length sent)
-                   (1 (setopt romacs-browser-adblock-enabled nil))
-                   (2 (error "Page asks")))
-                 nil)))
-      (dotimes (_ 3) (romacs-browser-adblock--on-event 1 'state nil))
-      (should (equal sent '(:false :false t))))))
+              ((symbol-function 'romacs-browser--open) (lambda (&rest _) 1))
+              ((symbol-function 'romacs-browser--call)
+               (lambda (_page _method json timeout)
+                 (push (plist-get (json-parse-string json :object-type 'plist) :enabled) sent)
+                 (when (eql timeout 0) (error "Timed out"))
+                 (when during (funcall (prog1 during (setq during nil))))
+                 "{}")))
+      (cl-flet ((opened () (setq sent nil) (romacs-browser-open-page "about:blank") sent))
+        (should (equal (opened) '(t)))
+        (should-not (opened))
+        (setq generation 3)
+        (should (equal (opened) '(t)))
+        (should-not (opened))
+        ;; The option changes while a push waits, and the page asks.
+        (setq during (lambda ()
+                       (setq during (lambda () (error "Page asks")))
+                       (setopt romacs-browser-adblock-enabled nil)))
+        (romacs-browser-adblock--sync)
+        (should (equal (opened) '(:false)))
+        (should-not (opened))))))
+
+(ert-deftest romacs-browser-adblock-first-page-of-a-helper-is-configured-cef ()
+  "The first page of a new helper loads under the options, in a session
+with no browser buffer: blocked by the lists the last helper cached, and
+not at all once blocking is off."
+  (romacs-browser-adblock-tests--with-cef
+    (let* ((list (expand-file-name "rules.txt" dir))
+           (library (locate-library "romacs-browser-adblock.el" t))
+           (romacs-browser-opened-functions nil)
+           (romacs-browser-adblock-lists (list (concat "file://" list)))
+           (loads-ad (lambda ()
+                       (romacs-browser-shutdown)
+                       (let ((page (romacs-browser-open-page (format "http://127.0.0.1:%d/page" port))))
+                         (romacs-browser-wait-load page 30)
+                         (romacs-browser-adblock-tests--eval page "Boolean(window.__adLoaded)")))))
+      ;; What a launch runs of a file it does not load.
+      (dolist (form (romacs-bundled-autoloads--forms (file-name-directory library) (list library)))
+        (when (eq (car-safe form) 'add-hook) (eval form t)))
+      (write-region "||127.0.0.1^*/ad.js$script\n" nil list nil 'silent)
+      (let ((page (romacs-browser-open-page "about:blank")))
+        (romacs-browser-call page "Romacs.adblock.refresh" '(:wait t) 30))
+      (should-not (funcall loads-ad))
+      (setq romacs-browser-adblock-enabled nil)
+      (should (funcall loads-ad)))))
 
 (ert-deftest romacs-browser-adblock-network-scriptlet-csp-and-trust-cef ()
   "Network blocking, main-world scriptlets, trusted permissions, and CSP-safe CSS work."
