@@ -601,6 +601,21 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
+** Reading width (=romacs-measure=)
+
+A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
+with more room keeps its lines within that many columns and centres them, to
+the pixel.  A click in the room left over at either side places point or
+selects on the row beside it and does nothing else: the row's links, buttons
+and keymaps do not reach there.  =window-margins= still answers the widths the
+window was given.
+=window-width= counts the text's columns, =window-total-width= the whole
+window's.  Code that divides or resizes windows adds =window-measure-room=,
+the pixels left over, to the text's width.  Mode line and pane header span
+the window.  Splits and resizes need no code: each window works its place out
+from its own width.  Batch has no reader and no measure.
+=romacs-markdown-view-mode= reads in 80 columns.
+
 ** Rules
 
 A rule is a =(space ... :rule STYLE)= stretch: the GPU draws a

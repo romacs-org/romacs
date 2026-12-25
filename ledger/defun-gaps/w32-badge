@@ -1,2 +1,0 @@
-platform: MS-Windows build only
-called: lisp/system-taskbar.el system-taskbar--badge

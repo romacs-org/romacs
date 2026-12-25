@@ -281,7 +281,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
     def test_changed_uses_the_same_ert_roots_as_quick(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         suite = 'test/romacs/lisp/line-move-tests.el'
-        paths = [suite, 'test/romacs/other.el', 'test/gnu/helper.el']
+        paths = [suite, 'test/romacs/other.el', 'test/packages.el']
         args = unittest.mock.Mock(changed=True, base='beta', transitive=False)
         with patch.object(runner['impact'], 'changed', return_value=paths):
             files, coverage = runner['focused'](args)

@@ -230,6 +230,14 @@ colours, not near-black.  Nil when the theme has no colours."
   "COLOUR floored at MINIMUM on every one of BACKGROUNDS, or nil."
   (and colour (romacs-color-floor-on colour (delq nil backgrounds) minimum)))
 
+(defun romacs-ui-faces--quiet (colour colours backgrounds)
+  "COLOUR, of text quieter than COLOURS' own, floored on BACKGROUNDS: at
+4.5:1, or where the theme's own text hardly has that, at 85% of what the
+text has, so that it never stands out over the text."
+  (let* ((backgrounds (delq nil backgrounds))
+         (text (mapcar (lambda (back) (romacs-color-contrast (plist-get colours :fg) back)) backgrounds)))
+    (romacs-ui-faces--on colour backgrounds (min 4.5 (* 0.85 (apply #'min text))))))
+
 (defconst romacs-ui-faces--tint-step '(0.045 . -0.035)
   "How far, in Oklch lightness, a card's tint stands off the
 background: (DARK . LIGHT), lighter on a dark theme, darker on a light one.")
@@ -385,6 +393,12 @@ a warning amber on every theme, never an error's red nor a grey."
     ('muted (or (plist-get colours :muted) (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.45)))
     (_ (or (plist-get colours (intern (format ":%s" tone))) (plist-get colours :accent)))))
 
+(defun romacs-ui-faces--tone-on (colours tone backgrounds)
+  "TONE's colour from COLOURS as text that reads on BACKGROUNDS."
+  (let ((ink (romacs-ui-faces--tone colours tone)))
+    (if (eq tone 'muted) (romacs-ui-faces--quiet ink colours backgrounds)
+      (romacs-ui-faces--on ink backgrounds 4.5))))
+
 (defun romacs-ui-faces--problems (colours)
   "The faces of an error, a warning and a note in the buffer from COLOURS:
 the wave under each, and the glyph beside its text."
@@ -401,7 +415,7 @@ the wave under each, and the glyph beside its text."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg glass) 1.6))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
-      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5)))))
+      (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet (romacs-color-mix fg bg 0.4) colours (list bg glass))))))
 
 (defun romacs-ui-faces--pills (colours)
   "The pill faces' attributes from COLOURS: tone text on a lifted surface,
@@ -413,15 +427,15 @@ another stand apart instead of fusing into one column."
                            :box (:line-width (-1 . -1) :color ,bg))
           (mapcar (lambda (tone)
                     (list (romacs-ui-faces--tone-face 'pill tone) :inherit 'romacs-ui-pill
-                          :foreground (romacs-ui-faces--on (romacs-ui-faces--tone colours tone) (list surface) 4.5)
+                          :foreground (romacs-ui-faces--tone-on colours tone (list surface))
                           :weight (if (eq tone 'muted) 'normal 'semibold)))
                   romacs-ui-tones))))
 
 (defun romacs-ui-faces--chip (colours tone)
   "TONE's chip attributes from COLOURS: tone text, a hairline box of it."
   (let* ((bg (plist-get colours :bg)) (glass (plist-get colours :glass))
-         (ink (romacs-ui-faces--on (if tone (romacs-ui-faces--tone colours tone) (plist-get colours :fg))
-                                   (list bg glass) 4.5)))
+         (ink (if tone (romacs-ui-faces--tone-on colours tone (list bg glass))
+                (romacs-ui-faces--on (plist-get colours :fg) (list bg glass) 4.5))))
     (list :foreground ink
           :box (list :line-width '(-1 . -1)
                      :color (romacs-ui-faces--on (romacs-color-mix bg ink 0.5) (list bg glass) 2.0)))))
@@ -468,11 +482,11 @@ its fill, and a hairline a third of the way to INK."
 
 (defun romacs-ui-faces--with-note (colours surfaces)
   "SURFACES, faces and their attributes, and COLOURS' `romacs-ui-card-note':
-the text a step toward the background, at 4.5:1 on each of them."
+the text a step toward the background, quiet on each of them."
   (cons `(romacs-ui-card-note
-          :foreground ,(romacs-ui-faces--on (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35)
-                                            (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)
-                                            4.5))
+          :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35)
+                                               colours
+                                               (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
         surfaces))
 
 (defun romacs-ui-faces--selected-fill (colours tone)
@@ -521,12 +535,12 @@ of `romacs-ui-selected-tones': outlined near the text's own colour."
          (on (list bg glass)))
     `(,@(mapcar (lambda (tone)
                   ;; On the background, on glass, and on a card of its own tone.
-                  (let ((ink (romacs-ui-faces--tone colours tone)))
+                  (let ((card (romacs-ui-faces--card colours (romacs-ui-faces--tone colours tone))))
                     (list (intern (format "romacs-ui-%s" tone)) :foreground
-                          (romacs-ui-faces--on ink (cons (romacs-ui-faces--card colours ink) on) 4.5))))
+                          (romacs-ui-faces--tone-on colours tone (cons card on)))))
                 romacs-ui-surface-tones)
       (romacs-ui-band :background ,(romacs-ui-faces--tint bg (romacs-ui-faces--tone colours 'info) fg) :extend t)
-      (romacs-ui-kv-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.42) on 4.5))
+      (romacs-ui-kv-label :foreground ,(romacs-ui-faces--quiet (romacs-color-mix fg bg 0.42) colours on))
       (romacs-ui-section-heading :weight bold :foreground ,(romacs-ui-faces--on fg on 7.0))
       (romacs-ui-mark :weight bold :foreground ,(romacs-ui-faces--on (plist-get colours :mark) on 3.0))
       (romacs-ui-mark-accent :foreground ,(romacs-ui-faces--on (romacs-color-mix (plist-get colours :mark) fg 0.35) on 3.0))
