@@ -14,8 +14,10 @@
 (require 'subr-x)
 (require 'romacs-list)
 (require 'vc-change)
+(require 'vc-icon)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
+(require 'vc-worktree-rows)
 
 (defgroup vc-review nil
   "The work in flight in a repository, for review."
@@ -51,30 +53,15 @@ colour on the glass background.")
 
 ;;; Rows: pure
 
-(defun vc-review--newest-first (entries)
-  "ENTRIES sorted by :time, newest first, those without one last."
-  (sort (copy-sequence entries)
-        (lambda (a b) (> (or (plist-get a :time) -1) (or (plist-get b :time) -1)))))
-
-(defun vc-review--settled-p (row)
-  "Whether ROW is settled work: no commit known that the trunk lacks and,
-for a worktree, no uncommitted change known.  A detached head is settled
-until its counts, asked as it shows, say otherwise."
-  (not (or (> (or (plist-get row :ahead) 0) 0) (memq (plist-get row :dirty) '(modified untracked)))))
-
 (defun vc-review--worktree-row (worktree probes)
-  "WORKTREE as a row, with what PROBES learnt of it: its uncommitted state
-and, detached, its counts."
-  (let ((row (append (list :id (list 'worktree (plist-get worktree :path)) :kind 'worktree
-                           :target (or (plist-get worktree :branch) (plist-get worktree :head)))
-                     (gethash (plist-get worktree :path) probes)
-                     worktree)))
-    (append (list :settled (vc-review--settled-p row)) row)))
+  "WORKTREE as a row, with what PROBES learnt of it."
+  (append (list :id (list 'worktree (plist-get worktree :path)) :kind 'worktree)
+          (vc-worktree-row worktree (gethash (plist-get worktree :path) probes))))
 
 (defun vc-review--branch-row (branch)
   "BRANCH as a row."
   (append (list :id (list 'branch (plist-get branch :name)) :kind 'branch
-                :target (plist-get branch :name) :settled (vc-review--settled-p branch))
+                :target (plist-get branch :name) :settled (vc-worktree-settled-p branch))
           branch))
 
 (defun vc-review-rows (work trunk show-settled probes)
@@ -89,24 +76,24 @@ no WORK."
   (when (and work (not (plist-get work :error)))
     (let* ((held (cons trunk (mapcar (lambda (w) (plist-get w :branch)) (plist-get work :worktrees))))
            (worktrees (mapcar (lambda (w) (vc-review--worktree-row w probes))
-                              (vc-review--newest-first
+                              (vc-worktree-newest
                                (seq-remove (lambda (w) (plist-get w :main)) (plist-get work :worktrees)))))
            (branches (mapcar #'vc-review--branch-row
-                             (vc-review--newest-first
+                             (vc-worktree-newest
                               (seq-remove (lambda (b) (member (plist-get b :name) held))
                                           (plist-get work :branches)))))
-           (settled (append (seq-filter #'vc-review--settled-p worktrees)
-                            (seq-filter #'vc-review--settled-p branches))))
+           (settled (append (seq-filter #'vc-worktree-settled-p worktrees)
+                            (seq-filter #'vc-worktree-settled-p branches))))
       (cl-flet ((group (id title icon rows &rest props)
                   (append (list :id (list 'group id) :kind 'group :title title :icon icon
                                 :count (length rows))
                           props)))
         (append
          (when worktrees
-           (let ((rows (seq-remove #'vc-review--settled-p worktrees)))
+           (let ((rows (seq-remove #'vc-worktree-settled-p worktrees)))
              (cons (group 'worktrees "Worktrees to review" 'worktree rows) rows)))
          (when branches
-           (let ((rows (seq-remove #'vc-review--settled-p branches)))
+           (let ((rows (seq-remove #'vc-worktree-settled-p branches)))
              (cons (group 'branches "Branches to review" 'vc-branch rows) rows)))
          (when settled
            (cons (group 'settled "Settled" 'vc-settled settled :folded (not show-settled))
@@ -119,7 +106,7 @@ to have uncommitted changes, nil while none was asked."
     (list (length worktrees)
           (cl-count 'branch rows :key (lambda (r) (plist-get r :kind)))
           (and (seq-some (lambda (r) (memq (plist-get r :dirty) '(modified untracked clean))) worktrees)
-               (cl-count-if (lambda (r) (memq (plist-get r :dirty) '(modified untracked))) worktrees)))))
+               (cl-count-if #'vc-worktree-changed-p worktrees)))))
 
 (defun vc-review-next-row (rows id)
   "The row of ROWS to review after the one ID names, wrapping round: not
@@ -210,17 +197,6 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 
 ;;; Cell formatting
 
-(defun vc-review--icon (role &optional face)
-  "ROLE's icon for the vc surface, or nil while icons do not show there."
-  (and (bound-and-true-p romacs-icons-mode)
-       (memq 'vc (bound-and-true-p romacs-icons-surfaces))
-       (fboundp 'romacs-icon)
-       (romacs-icon role face)))
-
-(defun vc-review--icon-space (role &optional face)
-  "ROLE's icon in FACE and a space, or the empty string without icons."
-  (if-let* ((icon (vc-review--icon role face))) (concat icon " ") ""))
-
 (defun vc-review--face (row face)
   "FACE for a cell of ROW, the merged face for a merged ROW."
   (if (plist-get row :settled) 'vc-review-merged face))
@@ -230,7 +206,7 @@ PROGRESS is zero when absent and OWNER is nil when absent."
 aligned in WIDTH columns; blank when COUNT is zero."
   (let* ((face (vc-review--face row face))
          (text (if (> count 0)
-                   (concat (or (vc-review--icon role face) (propertize mark 'face face))
+                   (concat (or (vc-icon role face) (propertize mark 'face face))
                            (propertize (number-to-string count) 'face face))
                  "")))
     (concat (make-string (max 0 (- width (string-width text))) ?\s) text)))
@@ -252,8 +228,8 @@ its width of WIDTHS, so the columns after stay put; ≡ when even."
   "ROW's mark of uncommitted changes: one for changed files, another for
 new files alone, a question when that could not be told."
   (pcase (plist-get row :dirty)
-    ('modified (or (vc-review--icon 'vc-modified 'vc-review-dirty) (propertize "*" 'face 'vc-review-dirty)))
-    ('untracked (or (vc-review--icon 'vc-untracked 'vc-review-untracked)
+    ('modified (or (vc-icon 'vc-modified 'vc-review-dirty) (propertize "*" 'face 'vc-review-dirty)))
+    ('untracked (or (vc-icon 'vc-untracked 'vc-review-untracked)
                     (propertize "+" 'face 'vc-review-untracked)))
     ('unknown (propertize "?" 'face 'vc-review-age))
     (_ "")))
@@ -275,7 +251,7 @@ new files alone, a question when that could not be told."
 listed (:progress), as `3/12' after a check icon; nil when unknown."
   (when-let* ((progress (plist-get row :progress)))
     (let ((face (if (= (car progress) (cdr progress)) 'vc-review-ahead 'vc-review-age)))
-      (propertize (concat (vc-review--icon-space 'check face) (format "%d/%d" (car progress) (cdr progress)))
+      (propertize (concat (vc-icon-space 'check face) (format "%d/%d" (car progress) (cdr progress)))
                   'face face
                   'help-echo (format "%d of %s reviewed" (car progress) (romacs-counted (cdr progress) "file"))))))
 
@@ -290,7 +266,7 @@ listed (:progress), as `3/12' after a check icon; nil when unknown."
 (defun vc-review--head (row role)
   "The start of ROW's line: its ROLE icon, two columns, or indent alone.
 A worktree an agent works in shows the agent's icon instead."
-  (concat "  " (romacs-list-cell (vc-review--icon-space (if (plist-get row :owner) 'vc-agent role)
+  (concat "  " (romacs-list-cell (vc-icon-space (if (plist-get row :owner) 'vc-agent role)
                                                          (if (plist-get row :owner) 'vc-review-owner
                                                            (vc-review--face row nil)))
                                  2)))
@@ -306,7 +282,7 @@ first; the whole path as its help."
 (defun vc-review--group-line (row width)
   "ROW, a group's title and count, WIDTH wide."
   (romacs-list-cell
-   (concat (vc-review--icon-space (plist-get row :icon) 'vc-review-group)
+   (concat (vc-icon-space (plist-get row :icon) 'vc-review-group)
            (propertize (plist-get row :title) 'face 'vc-review-group)
            (propertize (format "  %d" (plist-get row :count)) 'face 'vc-review-hint)
            (when (plist-get row :folded) (propertize " · hidden" 'face 'vc-review-hint)))

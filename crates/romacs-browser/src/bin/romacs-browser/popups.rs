@@ -17,6 +17,7 @@ use std::sync::atomic::AtomicU64;
 use arc_swap::ArcSwap;
 use cef::{Browser, BrowserSettings, Client, ImplBrowser, ImplBrowserHost, Registration, WindowInfo, WindowOpenDisposition};
 use romacs_browser::adblock::{BlockerState, host_of_url};
+use romacs_browser::loads::Loads;
 use romacs_browser_proto::{POPUP_BASE, POPUP_LIMIT, PopupDisposition, Push};
 
 use crate::state::{self, Helper, Page};
@@ -96,7 +97,7 @@ impl Helper {
         let opener = self.pages.get(&opening.opener).filter(|entry| !entry.closing && entry.opening.is_none())?;
         // The ids of one base run out before the next base's.
         if self.ending || self.last_popup + 1 >= POPUP_BASE { return None }
-        let mut entry = Page::new(&opening.url, 1, opener.viewport, true, Arc::clone(host), Arc::clone(blocked));
+        let mut entry = Page::new(&opening.url, Loads::new(&opening.url, 1), opener.viewport, true, Arc::clone(host), Arc::clone(blocked));
         entry.opening = Some(opening);
         self.last_popup += 1;
         let page = self.popup_base + self.last_popup;

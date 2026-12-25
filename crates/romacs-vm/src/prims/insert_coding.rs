@@ -741,7 +741,7 @@ fn signalled(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     visited(cx, saved.to_vec())
 }
 
-#[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation,
+#[expect(clippy::cast_possible_truncation,
     reason = "GNU restore_window_points computes in double and truncates after adding the prefix")]
 fn relative_point(from: i64, oldend: i64, oldpos: i64, inserted: usize) -> i64 {
     let growth = inserted as f64 / (oldend - from) as f64;

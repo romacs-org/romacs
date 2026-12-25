@@ -20,8 +20,5 @@ serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 romacs-keeper = { path = "../romacs-keeper" }
 rustix = { workspace = true, features = ["process"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-pedantic = { level = "warn", priority = -1 }
+[lints]
+workspace = true

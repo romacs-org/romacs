@@ -63,7 +63,7 @@ pub fn thread_hits(fi: &RwLock<FastIndex>, conn: &Connection, expr: &Expr, clock
         return Ok(Vec::new());
     }
     let found = {
-        let fi = fi.read().map_err(|_| MailError::Internal("index lock poisoned".into()))?;
+        let fi = crate::lock::read(fi)?;
         newest_matching(&fi, conn, expr, clock, threads)?
     };
     let hits = par_map(&found, |(_, _, _, _, paths)| {

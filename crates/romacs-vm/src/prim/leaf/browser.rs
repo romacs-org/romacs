@@ -30,7 +30,7 @@ fn button(number: Value) -> R<BrowserButton> {
 
 impl Leaf<'_> {
     fn browser_scale(&self, value: Value) -> R<f32> {
-        #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "a window's scale is small")]
+        #[expect(clippy::cast_possible_truncation, reason = "a window's scale is small")]
         let scale = value.integer_value().map(|n| n as f32).map_or_else(|| self.float_value(value).map(|x| x as f32), Ok);
         scale.ok().filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| Fault::Wrong("numberp", value))
     }

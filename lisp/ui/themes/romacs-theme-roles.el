@@ -141,8 +141,11 @@ over the light mappings when MODE is `light', over the core's mappings."
       (dolist (rule rules) (puthash (car rule) (cdr rule) index)))
     index))
 
-(defvar romacs-theme-roles--indexes nil
-  "`romacs-theme-roles--index''s value per mode, (MODE . INDEX).")
+(defconst romacs-theme-roles--dark-index (romacs-theme-roles--index 'dark)
+  "Every rule for a dark theme, by name.")
+
+(defconst romacs-theme-roles--light-index (romacs-theme-roles--index 'light)
+  "Every rule for a light theme, by name.")
 
 (defun romacs-theme-roles--hex (value)
   "VALUE if it is a colour the floors can read."
@@ -202,10 +205,7 @@ When READER is non-nil, reuse it rather than making a fresh reader."
 effective palette a theme's faces and readers share, its text slots at
 their floors.  Common overrides are PALETTE's rows too, ahead of its own."
   (let* ((mode (romacs-theme--second (assq 'mode palette)))
-         (index (or (cdr (assq mode romacs-theme-roles--indexes))
-                    (let ((built (romacs-theme-roles--index mode)))
-                      (push (cons mode built) romacs-theme-roles--indexes)
-                      built)))
+         (index (if (eq mode 'light) romacs-theme-roles--light-index romacs-theme-roles--dark-index))
          (rows (if (or romacs-theme-common-palette-overrides romacs-theme-common-palette-user)
                    (append romacs-theme-common-palette-overrides romacs-theme-common-palette-user palette)
                  palette))

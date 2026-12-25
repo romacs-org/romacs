@@ -118,22 +118,13 @@ a bad-signature warning gets priority."
   (let ((win (get-buffer-window (current-buffer))))
     (max 20 (- (if win (window-body-width win) (frame-width)) 4))))
 
-(defun romacs-mail-show--split-from (from)
-  "Split FROM into (NAME . ADDR); either may be nil."
-  (let ((from (string-trim (or from ""))))
-    (if (string-match "\\`\"?\\([^\"<]*?\\)\"?[ \t]*<\\([^>]+\\)>" from)
-        (let ((name (string-trim (match-string 1 from)))
-              (addr (string-trim (match-string 2 from))))
-          (cons (unless (string-empty-p name) name) addr))
-      (cons from nil))))
-
 (defun romacs-mail-show--build-header-line (msg expanded sig-status sig-info max-w)
   "Build a single-line header strip for MSG fitting inside MAX-W columns.
 Shows bold sender name with muted address, date, crypto/attachment badges,
 and tag chips when collapsed."
   (pcase-let* ((one romacs-mail-show--message-id)
                (from (or (gethash "from" msg) ""))
-               (`(,name . ,addr) (romacs-mail-show--split-from from))
+               (`(,name . ,addr) (romacs-mail-split-from from))
                (date (cond ((and (or one expanded) (>= max-w 44))
                             (romacs-mail-full-date (gethash "date" msg)))
                            ((< max-w 44) (romacs-mail-compact-date (gethash "date" msg)))
@@ -546,7 +537,7 @@ With a prefix argument PLAY, play the attachment as audio or video."
        (plist-get att :message) (plist-get att :part)
        (lambda (result err)
          (if err
-             (romacs-mail--notify (format "Attachment failed: %s" (or (gethash "message" err) "error")) 'error)
+             (romacs-mail--notify (format "Attachment failed: %s" (romacs-mail-error-text err)) 'error)
            (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
              (if play (romacs-media-play path) (find-file path)))))))
      (t (romacs-mail-show-toggle)))))

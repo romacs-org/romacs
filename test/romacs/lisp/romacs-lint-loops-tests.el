@@ -26,6 +26,31 @@
                        (lambda (event) (when (eq (car event) 'free) (push (cadr event) names))))
     (nreverse names)))
 
+;; The first two dropped every earlier log of a live agent, or cut them all.
+(ert-deftest romacs-lint-loops-condition ()
+  "A condition says what it covers, or the lint does."
+  (cl-flet ((said (loop)
+              (cl-loop for item across (plist-get (romacs-lint-code (format "(defun trial (xs) (ignore (pcase xs (_ %s))))" loop)) :findings)
+                       when (equal (plist-get item :rule) "loop-condition")
+                       collect (if (string-prefix-p "This `else'" (plist-get item :message)) 'else 'clause))))
+    (dolist (loop '("(cl-loop for p in xs if (car p) when (> (cdr p) 0) collect (cons p 1) else collect p)"
+                    "(cl-loop for p in xs when (car p) collect 1 and if (cdr p) collect p else collect 2)"
+                    "(cl-loop for p in xs unless (car p) if (cdr p) do (ignore p) (ignore xs) else return p)"))
+      (ert-info (loop) (should (equal (said loop) '(else)))))
+    (dolist (loop '("(cl-loop for p in xs if (car p) for q = (cdr p) when q collect q else collect p)"
+                    "(cl-loop for p in xs when (consp p) for q = (car p) for r = (cdr p) collect (list q r))"
+                    "(cl-loop for p in xs unless p with q = 3 collect q)"))
+      (ert-info (loop) (should (equal (said loop) '(clause)))))
+    (dolist (loop '("(cl-loop for p in xs if (car p) when (cdr p) collect 1 end else collect p)"
+                    "(cl-loop for p in xs if (car p) when (cdr p) collect 1 else collect 2 end)"
+                    "(cl-loop for p in xs if (car p) if (cdr p) collect 1 else collect 2 else collect 3)"
+                    "(cl-loop for p in xs if (car p) collect 1 else if (cdr p) collect 2 else collect 3)"
+                    "(cl-loop for p in xs if (car p) collect p into a else collect p into b finally return (cons a b))"
+                    "(cl-loop for p in xs for q = (cdr p) when q collect q)"
+                    "(cl-loop for p in xs when (car p) while (cdr p) collect p)"
+                    "(cl-loop for p in xs when (car p) collect p and do (ignore '(if a if b c else d)))"))
+      (ert-info (loop) (should-not (said loop))))))
+
 (ert-deftest romacs-lint-loops-surplus-argument ()
   "A surplus argument is an error in the input, body and result."
   (dolist (head '("dolist" "dotimes"))

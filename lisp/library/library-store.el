@@ -75,6 +75,7 @@ source of its own, nor while `library-sources' is empty."
         year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT,
         place TEXT, opened REAL, done REAL)"
      "CREATE TABLE IF NOT EXISTS tags (tag TEXT, path TEXT, found INTEGER NOT NULL, mine INTEGER NOT NULL, PRIMARY KEY (tag, path)) WITHOUT ROWID"
+     "CREATE TABLE IF NOT EXISTS parts (id TEXT, part TEXT, done REAL, time REAL, duration REAL, saved REAL, PRIMARY KEY (id, part)) WITHOUT ROWID"
      "CREATE TABLE IF NOT EXISTS counts (field TEXT, value TEXT, n INTEGER NOT NULL, PRIMARY KEY (field, value)) WITHOUT ROWID"
      "CREATE INDEX IF NOT EXISTS counts_tags ON counts (n DESC, value) WHERE field = 'tag' AND n > 0"
      ;; A search reads this one from end to end, so it has all a row is told by.
@@ -99,7 +100,8 @@ source of its own, nor while `library-sources' is empty."
   "What makes the database.
 A tag is `found' if a scan gave it, `mine' if the user or an agent did, or both.
 Of an item that is kept `digest' says what it is, empty until that is read.
-`counts' says how many items have each type, source and tag.")
+`counts' says how many items have each type, source and tag.
+Of an item with files to play `parts' keeps each: library-parts.el.")
 
 (defun library--database ()
   "The open database."

@@ -15,9 +15,9 @@
 (require 'vc-git)
 
 (defun vc-git--review-run (root args callback)
-  "Run git ARGS in ROOT asynchronously, return the process.
+  "Run git ARGS in ROOT asynchronously; return a function that stops it.
 CALLBACK gets the output as a string and nil, or nil and git's error."
-  (vc-git--async-process root args (vc-git--change-output callback #'identity)))
+  (vc-git--async root args (vc-git--change-output callback #'identity)))
 
 (defun vc-git--review-split (text)
   "TEXT's NUL-separated fields, the empty ones kept."
@@ -102,10 +102,10 @@ tips: :ahead :behind :time :subject."
                               :time (plist-get tip :time) :subject (plist-get tip :subject)))))
             worktrees)))
 
-(defun vc-git--review-detached (root worktrees branches handle callback)
+(defun vc-git--review-detached (run root worktrees branches callback)
   "Call CALLBACK with (:worktrees :branches): WORKTREES joined with
-BRANCHES and, in one more process when any is detached, their heads'
-commits.  That process is added to HANDLE, the call's list of processes."
+BRANCHES and, when any is detached, their heads' commits, which one more
+git in ROOT reads, a step of RUN (`vc-git--steps')."
   (let ((heads (delq nil (mapcar (lambda (w) (and (not (plist-get w :branch)) (plist-get w :head)))
                                  worktrees)))
         (done (lambda (commits)
@@ -115,37 +115,40 @@ commits.  That process is added to HANDLE, the call's list of processes."
         (funcall done nil)
       ;; In a sentinel: only CALLBACK hears of a process that cannot start.
       (condition-case nil
-          (nconc handle
-                 (list (vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
-                                           (lambda (text _error)
-                                             (funcall done (and text (vc-git-review-parse-commits text)))))))
+          (funcall run #'vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
+                   (lambda (text _error) (funcall done (and text (vc-git-review-parse-commits text)))))
         (error (funcall done nil))
         (quit (funcall done nil) (signal 'quit nil))))))
 
+(defun vc-git--review-listings (root trunk callback)
+  "List ROOT's worktrees and its branches against TRUNK, two gits at once;
+return a function that stops both.  CALLBACK gets (WORKTREES BRANCHES)
+and nil, or nil and git's error."
+  (let* ((join (vc-git--change-join 2 callback))
+         (stops (list (vc-git--review-run root '("worktree" "list" "--porcelain" "-z")
+                                          (lambda (text error)
+                                            (funcall join 0 (and text (vc-git-review-parse-worktrees text)) error))))))
+    (push (vc-git--review-run root (list "for-each-ref" (vc-git--review-ref-format trunk) "refs/heads/")
+                              ;; A trunk git cannot find fails the whole query.
+                              (lambda (text error)
+                                (funcall join 1 (and text (vc-git-review-parse-branches text)) error)))
+          stops)
+    (lambda () (mapc #'funcall stops))))
+
 (defun vc-git-review-work (root trunk callback)
-  "Collect ROOT's work in flight against TRUNK, call CALLBACK with it.
-Its argument is (:worktrees WORKTREES :branches BRANCHES), each worktree
-from `vc-git-review-parse-worktrees' with its tip's :ahead :behind :time
+  "Collect ROOT's work in flight against TRUNK, call CALLBACK with it;
+return a function that stops it.  CALLBACK's argument is (:worktrees
+WORKTREES :branches BRANCHES), each worktree from
+`vc-git-review-parse-worktrees' with its tip's :ahead :behind :time
 :subject, each branch from `vc-git-review-parse-branches'; or (:error
-MESSAGE).  Two processes run at once, returned as a list; a third for
-detached heads runs once both are done, added to that list."
-  (let (worktrees branches (left 2) failed handle)
-    (cl-flet ((landed ()
-                (when (zerop (cl-decf left))
-                  (if failed
-                      (funcall callback (list :error failed))
-                    (vc-git--review-detached root worktrees branches handle callback)))))
-      (setq handle
-        (list
-         (vc-git--review-run root '("worktree" "list" "--porcelain" "-z")
-                             (lambda (text error)
-                               (if error (setq failed error) (setq worktrees (vc-git-review-parse-worktrees text)))
-                               (landed)))
-         (vc-git--review-run root (list "for-each-ref" (vc-git--review-ref-format trunk) "refs/heads/")
-                             (lambda (text error)
-                               ;; A trunk git cannot find fails the whole query.
-                               (if error (setq failed error) (setq branches (vc-git-review-parse-branches text)))
-                               (landed))))))))
+MESSAGE)."
+  (let ((fail (lambda (error) (funcall callback (list :error error)))))
+    (vc-git--steps fail
+                   (lambda (run)
+                     (funcall run #'vc-git--review-listings root trunk
+                              (lambda (listings error)
+                                (if error (funcall fail error)
+                                  (vc-git--review-detached run root (car listings) (cadr listings) callback))))))))
 
 (defun vc-git--review-file (file)
   "FILE's text, trimmed, or nil when it cannot be read."

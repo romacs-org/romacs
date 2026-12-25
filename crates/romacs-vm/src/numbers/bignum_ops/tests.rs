@@ -56,10 +56,6 @@ fn bignum_to_f64_matches_decimal_roundtrip() {
 }
 
 #[test]
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "testing exact boundary comparisons at 2^53"
-)]
 fn int_float_cmp_matches_reference() {
     use num_bigint::ToBigInt;
     let floats = [

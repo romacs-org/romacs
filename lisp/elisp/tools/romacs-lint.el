@@ -53,6 +53,8 @@
   (require 'romacs-lint-match (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-restore.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-restore (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-own.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-own (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -685,7 +687,8 @@ revision its struct layouts are held to."
                    when untrue collect (list line 'error untrue))
           (and base (romacs-lint--layout-changes (car (romacs-lint-read base)) forms))
           (and (romacs-lint-modules-own-file-p file root)
-               (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)))
+               (append (romacs-lint--undocumented-findings forms text) (romacs-lint-modules-findings file forms root)
+                       (romacs-lint-own-findings forms text root)))
           (unless (equal cookie "nil")
             (cl-loop for (line . form) in forms
                      append (romacs-lint--form-findings line form special declared own))))

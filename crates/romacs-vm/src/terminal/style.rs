@@ -114,7 +114,6 @@ impl TerminalCursorShape {
 }
 
 /// An immutable cell style projected without creating global Lisp faces.
-#[expect(clippy::struct_excessive_bools, reason = "cell typography flags match VT SGR attributes")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
 pub struct TerminalStyle {
     pub foreground: TerminalColor,

@@ -164,7 +164,7 @@ class RunnerTests(unittest.TestCase):
         cargo.parent.mkdir()
         metadata = json.dumps({"packages": [package()], "workspace_members": ["small"]})
         cargo.write_text('#!/bin/sh\n[ "$1" = metadata ] || exit 1\n'
-                         '[ "$PATH" = "$HOME/bin:$HOME/rust:$HOME/nextest" ] || exit 1\n'
+                         '[ "$PATH" = "$HOME/rust:$HOME/nextest:$HOME/bin:$HOME/.cargo/bin" ] || exit 1\n'
                          f"echo '{metadata}'\n")
         cargo.chmod(0o755)
         command = [sys.executable, "-IB", loop.__file__, "small", "--test", "regression", "--list"]

@@ -50,7 +50,6 @@ pub(crate) struct DormantScreen {
 }
 
 /// Pending host-originated metadata notifications drained by Lisp.
-#[expect(clippy::struct_excessive_bools, reason = "distinct pending terminal event flags")]
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(crate) struct PendingEvents {
     pub(crate) title_changed: bool,
