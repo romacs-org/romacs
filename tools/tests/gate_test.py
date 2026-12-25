@@ -60,6 +60,13 @@ class GraphicalEnvironment(unittest.TestCase):
         self.assertEqual(environment.get('ROMACS_TEST_LABWC'), gate.LABWC)
         self.assertEqual(environment.get('ROMACS_TEST_WTYPE'), gate.WTYPE)
 
+    def test_a_dev_shells_library_path_reaches_no_build_or_test(self):
+        # Its libraries in place of the system's break /usr/lib/cef/libcef.so.
+        with mock.patch.dict(os.environ, LD_LIBRARY_PATH='/nix/store/shell/lib', LIBRARY_PATH='/kept'):
+            for environment in (gate.env(REPO), gate.test_env(REPO, pathlib.Path('/private'))):
+                self.assertNotIn('LD_LIBRARY_PATH', environment)
+                self.assertEqual(environment['LIBRARY_PATH'], '/kept')
+
     def test_mailbox_is_private_even_if_source_declares_mail(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp) / 'source'
@@ -603,9 +610,11 @@ class GateArguments(unittest.TestCase):
         self.assertEqual(list(gate.SHORT.iterdir()), [])
 
     def test_default_jobs_scale_with_cpus(self):
-        self.slot_command([])
-        cpu = os.cpu_count() or 4
-        self.assertEqual(self.environment['CARGO_BUILD_JOBS'], str(min(cpu, max(8, cpu * 3 // 4))))
+        for cpus, jobs in ((2, 2), (8, 6), (64, 20)):  # the default --mem, 20G, has room for 20
+            with self.subTest(cpus=cpus), mock.patch.object(gate.os, 'cpu_count', return_value=cpus), \
+                 mock.patch.object(gate, 'host_ram_gib', return_value=128):
+                self.slot_command([])
+                self.assertEqual(self.environment['CARGO_BUILD_JOBS'], str(jobs))
 
     def test_default_threads_reach_inner_nextest(self):
         self.assert_nextest_threads(self.slot_command([]), gate.default_threads(), gate.default_display_threads())

@@ -265,6 +265,7 @@ def private_env(home, extra=None):
     """A private HOME/XDG/TMPDIR environment with no display. The collector marks
     on the evaluating thread alone, so that thread's instructions are all the work."""
     env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(home), 'LANG': 'C.UTF-8', 'ROMACS_GC_WORKERS': '1',
+           'ROMACS_NO_OWN_PAGES': '1',
            'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_CACHE_HOME': str(home / 'cache'),
            'XDG_DATA_HOME': str(home / 'data'), 'XDG_STATE_HOME': str(home / 'state'), 'TMPDIR': str(home / 'tmp'),
            # Its own, never the user's: no socket or lock of a live session.

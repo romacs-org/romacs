@@ -170,6 +170,35 @@ class Scheduling(unittest.TestCase):
             self.assertIn(name, group['filter'])
         self.assertIn(f'& not ({gate.BATCH})', group['filter'])
 
+    def test_the_checkout_and_the_gate_share_threads_and_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gate.nextest_options(pathlib.Path(tmp))
+            written = gate.tomllib.loads((pathlib.Path(tmp) / 'nextest.toml').read_text())
+        checkout = gate.tomllib.loads((ROOT / '.config/nextest.toml').read_text())
+        for config in (written, checkout):
+            self.assertEqual(config['profile']['default']['test-threads'], 8)
+            self.assertEqual(config['test-groups'], {'graphics': {'max-threads': 4}, 'browser': {'max-threads': 2}})
+            self.assertIn({'filter': 'binary_id(/^romacs-browser::helper$/)', 'test-group': 'browser'},
+                          config['profile']['default']['overrides'])
+        self.assertEqual(written['profile']['default']['overrides'], checkout['profile']['default']['overrides'])
+
+    def test_default_jobs_fit_the_memory_of_host_and_job(self):
+        for cpus, host, cap, jobs in ((32, 8, 20, 8), (32, 16, 20, 16), (32, 46, 20, 20), (32, 128, 20, 20),
+                                      (32, 128, 64, 24), (32, 46, 4, 4), (32, 46, 1, 2), (32, None, 20, 20),
+                                      (32, None, None, 24), (16, 16, 20, 12), (8, 8, 20, 6), (2, 8, 20, 2)):
+            with self.subTest(cpus=cpus, host=host, cap=cap), \
+                 mock.patch.object(gate, 'host_ram_gib', return_value=host), \
+                 mock.patch.object(gate.os, 'cpu_count', return_value=cpus):
+                self.assertEqual(gate.default_jobs(cap), jobs)
+
+    def test_host_memory_falls_back_to_meminfo_then_to_unknown(self):
+        self.assertGreater(gate.host_ram_gib(), 0)
+        with mock.patch.object(gate.os, 'sysconf', side_effect=ValueError):
+            with mock.patch.object(gate.pathlib.Path, 'read_text', return_value='MemTotal:       16777216 kB\n'):
+                self.assertEqual(gate.host_ram_gib(), 16)
+            with mock.patch.object(gate.pathlib.Path, 'read_text', side_effect=FileNotFoundError):
+                self.assertIsNone(gate.host_ram_gib())
+
     def test_every_scaling_shard_has_its_time_threads_and_priority(self):
         # The names scaling.rs defines, against every rule that names them: a
         # rule that misses one leaves it 300 s, one thread or the graphics limit.
@@ -194,7 +223,7 @@ class Scheduling(unittest.TestCase):
                         if alone and re.search(alone[1], name):
                             found = {**rule, **found}
                     self.assertEqual((found['slow-timeout']['period'], found['threads-required']), ('3600s', 2))
-                    self.assertEqual(found.get('priority'), 50 if where == 'gate' else None)
+                    self.assertEqual(found.get('priority'), 50)
 
     def test_headless_sessions_and_timers_bypass_graphics(self):
         rules = re.findall(r'binary_id\((?:/([^/]+)/|=([^)]+))\) & test\(/([^/]+)/\)', gate.BATCH)
