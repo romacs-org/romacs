@@ -160,11 +160,11 @@
                                                  "{\"title\":\"lane x\",\"status\":\"waiting\"}")
                   "◈ ◷ lane x · waiting"))
    (let ((input (romacs-agent-rows-tests--table "unit" "check-1")))
-     (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row input) "◈ ⧖ watch check-1"))
+     (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row input) "◈ ⊙ watch check-1"))
      (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :ended input "{\"watching\":[\"check-1\",\"q.md\",\"x\"]}")
-                    "◈ ⧖ watching check-1 · 3 watches"))
+                    "◈ ⊙ watching check-1 · 3 watches"))
      (should (equal (romacs-agent-rows-tests--draw "romacs_task_watch" :row (romacs-agent-rows-tests--table "interval" "o"))
-                    "◈ ⧖ watch interval:o")))))
+                    "◈ ⊙ watch interval:o")))))
 
 (ert-deftest romacs-agent-rows-task-list-obeys-the-output-bound ()
   (romacs-agent-rows-tests--plain

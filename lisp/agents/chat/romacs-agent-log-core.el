@@ -127,7 +127,7 @@ each window's right edge.  What a window extends is drawn in the faces
 that extend alone: the rule's colour is inherited, not merged.")
 ;; Its faces derived once its dim faces are defined.
 (romacs-agent-log--derive)
-(defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t :weight bold))
+(defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t))
   "An approval or a question that waits on the user.")
 (defface romacs-agent-log-allowed '((t :inherit romacs-ui-success))
   "An answer that allowed.")

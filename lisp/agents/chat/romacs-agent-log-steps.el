@@ -67,13 +67,15 @@ dim unless it is under way."
   "What SHOWN, (STEPS NOTE OPEN), reads as in WIDTH columns: a line that
 counts the steps done, a tick when all are, and, OPEN, its note and a row for each step."
   (pcase-let* ((`(,steps ,note ,open) shown)
-               (done (cl-count-if #'romacs-agent-log-steps--done-p steps)))
+               (done (cl-count-if #'romacs-agent-log-steps--done-p steps))
+               (all (= done (length steps)))
+               (face (if (and open (not all)) 'romacs-agent-log-other 'romacs-agent-log-note)))
     (string-join
-     (cons (concat (if (= done (length steps)) (romacs-agent-glyph-styled 'ok)
-                     (propertize (romacs-agent-glyph 'plan) 'face 'romacs-agent-log-note))
-                   (propertize (format " Plan · %d/%d%s" done (length steps)
-                                       (if open "" (concat " " (romacs-agent-glyph 'board-closed))))
-                               'face 'romacs-agent-log-note))
+     (cons (concat (if all (romacs-agent-glyph-styled 'ok)
+                     (propertize (romacs-agent-glyph 'plan) 'face face))
+                   (propertize (format " Plan · %d/%d %s" done (length steps)
+                                       (romacs-agent-glyph (if open 'board-open 'board-closed)))
+                               'face face))
            (when open
              (append (when note
                        (list (propertize (concat romacs-agent-log-steps--indent (romacs-one-line note (- width 2)))

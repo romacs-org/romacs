@@ -74,7 +74,7 @@
     (question agent-you "A session that asks the user, as on the board")
     (failure agent-failed "A session failed, or never started")
     (speed "»" "A faster service tier")
-    (working agent-working "A session working")
+    (working agent-now "A session working")
     (threads agent-threads "Threads live under a session")
     (queued agent-queued "A session waiting on its queued messages")
     (watching agent-watching "A session waiting on a watched job, or a watch")
@@ -87,7 +87,7 @@
     (resume agent-resume "Before when a session resumes")
     (chip-you agent-you "A chip: needs the user")
     (chip-failed agent-failed "A chip: failed")
-    (chip-working agent-working "A chip: working")
+    (chip-working agent-now "A chip: working")
     (chip-rests agent-todo "A thread not at work, that needs nothing of the user")
     ;; The board and the answering layer
     (board-mark "•" "Before a thread on the board that works or has news")
@@ -126,12 +126,13 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
   "Face for skill load glyphs, and in bold for their names."
   :group 'romacs-agent)
 
-;; Warning is for what waits on the user, and a link is red in some themes.
+;; Warning is for what waits on the user; keywords, functions and links are
+;; red in some themes, as a failure is.
 (defface romacs-agent-glyph-mutate '((t :inherit font-lock-property-name-face))
-  "Face for edit, write and restart glyphs."
+  "Face for edit and write glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-exec '((t :inherit (font-lock-keyword-face bold)))
+(defface romacs-agent-glyph-exec '((t :inherit (romacs-agent-glyph-inspect bold)))
   "Face for shell and Lisp evaluation glyphs."
   :group 'romacs-agent)
 
@@ -155,7 +156,7 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
   "Face for warning and cancellation glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-turn-end '((t :inherit font-lock-function-name-face))
+(defface romacs-agent-glyph-turn-end '((t :inherit romacs-agent-glyph-inspect))
   "Face for the turn-end footer sparkle."
   :group 'romacs-agent)
 
@@ -180,7 +181,7 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
     (tasks . romacs-agent-glyph-inspect)
     (todos . romacs-agent-glyph-inspect)
     (edit . romacs-agent-glyph-mutate)
-    (restart . romacs-agent-glyph-mutate)
+    (restart . romacs-agent-glyph-inspect)
     (dev-check . romacs-agent-glyph-inspect)
     (shell . romacs-agent-glyph-exec)
     (eval . romacs-agent-glyph-exec)

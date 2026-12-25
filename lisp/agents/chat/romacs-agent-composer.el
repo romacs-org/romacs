@@ -139,7 +139,7 @@ so the card and its collapsed pill keep one consistent rim color."
 (defun romacs-agent-composer--status-label (running editing sending &optional fx)
   "Left-hand status label for RUNNING, EDITING, SENDING, FX, or nil when idle."
   (cond (sending
-         (propertize (concat (romacs-agent-glyph 'watching) " sending...")
+         (propertize (concat (romacs-agent-glyph 'waiting) " sending...")
                      'face 'romacs-agent-composer-hint))
         (editing
          (propertize (concat (romacs-agent-glyph 'queue-held) " editing queued")

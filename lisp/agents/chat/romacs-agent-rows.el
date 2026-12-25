@@ -112,9 +112,9 @@ call's whole input or output."
 
 ;;; Pieces
 
-(defface romacs-agent-romacs-tool '((t :inherit romacs-working-running))
+(defface romacs-agent-romacs-tool '((t :inherit romacs-agent-log-note))
   "The mark of a call of Romacs's own tools, which tells them from a
-harness's: it keeps its colour as the row settles and dims.")
+harness's: quiet, so the icon of what it does leads.")
 
 (defun romacs-agent-rows--romacs (text)
   "TEXT behind Romacs's mark: its icon where it can be drawn, else its glyph."
@@ -346,7 +346,7 @@ and its usage after it).  RET still shows all of it."
 ;;; Tasks: one line each
 
 (defconst romacs-agent-rows--status-glyphs
-  '(("running" . chip-working) ("you" . chip-you) ("waiting" . watching) ("completed" . ok) ("failed" . task-failed)
+  '(("running" . chip-working) ("you" . chip-you) ("waiting" . waiting) ("completed" . ok) ("failed" . task-failed)
     ("cancelled" . task-cancelled) ("idle" . task-idle) ("limited" . limited))
   "Each task status's mark in a list of tasks, by its role
 \(`romacs-agent-glyph-alist'): \"you\" for one waiting on its user.")

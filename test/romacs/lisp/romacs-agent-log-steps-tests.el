@@ -83,7 +83,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       (out (romacs-agent-log-steps-tests--agy "agent_message_chunk" "\"content\":{\"type\":\"text\",\"text\":\"Before.\"}"))
       ;; Both of its sources, the call's and the plan's, are one list.
       (mapc #'out (romacs-agent-log-steps-tests--call "c1" "completed" '(("Look" . "in_progress") ("Patch" . "pending"))))
-      (should (string-match-p "Before\\.\n\n. Plan · 0/2\n  . Look\n  . Patch\n\n\\'" (text)))
+      (should (string-match-p "Before\\.\n\n. Plan · 0/2 ▾\n  . Look\n  . Patch\n\n\\'" (text)))
       (out (romacs-agent-log-steps-tests--agy "agent_message_chunk" "\"content\":{\"type\":\"text\",\"text\":\"Between.\"}"))
       (goto-char (- (point-max) 3))
       (let ((undo buffer-undo-list))
@@ -97,7 +97,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
               "plan" "\"entries\":[{\"content\":\"Look\",\"status\":\"completed\"},{\"content\":\"Patch\\nall of it\",\"status\":\"in_progress\"}]"))
         (should (= tick (buffer-modified-tick))))
       (out (romacs-agent-log-steps-tests--agy "agent_message_chunk" "\"content\":{\"type\":\"text\",\"text\":\"After.\"}"))
-      (should (string-match-p "\n. Plan · 1/2\n  . Look\n  . Patch all of it\n\nBetween\\.\n\nAfter\\." (text)))
+      (should (string-match-p "\n. Plan · 1/2 ▾\n  . Look\n  . Patch all of it\n\nBetween\\.\n\nAfter\\." (text)))
       (should-not (string-match-p "update_steps\\|Plan: " (text)))
       (should (= 1 (romacs-agent-log-steps-tests--count "Plan" (text)))))))
 
@@ -125,7 +125,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       (setf (alist-get 'plan romacs-agent-glyph-alist) "[Q]")
       (out (romacs-agent-log-steps-tests--codex nil '("one" . "inProgress") '("two" . "pending")))
       (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress")))
-      (should (string-match-p "^\\[Q\\] Plan · 1/2\n" (text)))
+      (should (string-match-p "^\\[Q\\] Plan · 1/2 ▾\n" (text)))
       (should (= 1 (romacs-agent-log-steps-tests--count "Plan" (text)))))))
 
 (ert-deftest romacs-agent-log-steps-keeps-point-and-window ()
@@ -146,12 +146,12 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
   (romacs-agent-log-steps-tests--with 'codex
     (let ((long (concat "write " (make-string 300 ?w))))
       (out (romacs-agent-log-steps-tests--codex "Tests first" '("read" . "completed") (cons long "inProgress")))
-      (should (string-match-p "Plan · 1/2\n  Tests first\n  . read\n  . write w+…\n\n\\'" (text)))
+      (should (string-match-p "Plan · 1/2 ▾\n  Tests first\n  . read\n  . write w+…\n\n\\'" (text)))
       ;; Done, it is ticked, open while the turn goes on: what is under it is read.
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "completed")))
-      (should (string-match-p "✓ Plan · 2/2\n  . read\n  . write" (text)))
+      (should (string-match-p "✓ Plan · 2/2 ▾\n  . read\n  . write" (text)))
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "inProgress")))
-      (should (string-match-p "☐ Plan · 1/2\n  . read\n  . write" (text)))
+      (should (string-match-p "☐ Plan · 1/2 ▾\n  . read\n  . write" (text)))
       (out romacs-agent-log-steps-tests--codex-end)
       (should (string-match-p "Plan · 1/2 ▸\n\n.* 2s" (text)))
       (should-not (string-match-p "read" (text)))
@@ -168,7 +168,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
       ;; The next turn's is its own.
       (draw '(:type input :text "go on"))
       (out (romacs-agent-log-steps-tests--codex nil '("ship" . "inProgress")))
-      (should (string-match-p "Plan · 1/2 ▸\n\n\\(?:.*\n\\)*Plan · 0/1\n  . ship\n\n\\'"
+      (should (string-match-p "Plan · 1/2 ▸\n\n\\(?:.*\n\\)*Plan · 0/1 ▾\n  . ship\n\n\\'"
                               (replace-regexp-in-string "^. Plan" "Plan" (text)))))))
 
 (ert-deftest romacs-agent-log-steps-the-divider-says-the-step ()
@@ -192,16 +192,16 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
     ;; Its text gone, however it went.
     (romacs-agent-log--writing (delete-region (point-min) romacs-agent-log--end))
     (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("two" . "inProgress")))
-    (should (string-match-p "\\`\n?. Plan · 1/2\n  . one\n  . two\n\n\\'" (text)))
+    (should (string-match-p "\\`\n?. Plan · 1/2 ▾\n  . one\n  . two\n\n\\'" (text)))
     ;; The chat drawn afresh from midway in the turn.
     (romacs-agent-log--clear)
     (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("three" . "inProgress")))
-    (should (string-match-p "\\`\n?. Plan · 1/2\n  . one\n  . three\n\n\\'" (text)))
+    (should (string-match-p "\\`\n?. Plan · 1/2 ▾\n  . one\n  . three\n\n\\'" (text)))
     ;; Earlier turns above end theirs, the live one goes on.
     (romacs-agent-log--draw-above session nil
                                   (lambda () (draw '(:type steps :steps ((:text "old" :status "doing"))))))
     (out (romacs-agent-log-steps-tests--codex nil '("one" . "completed") '("four" . "inProgress")))
-    (should (string-match-p "\\`\n?. Plan · 0/1 ▸\n\n\n?. Plan · 1/2\n  . one\n  . four\n\n\\'" (text)))
+    (should (string-match-p "\\`\n?. Plan · 0/1 ▸\n\n\n?. Plan · 1/2 ▾\n  . one\n  . four\n\n\\'" (text)))
     (should (string-suffix-p "my draft" (buffer-string)))))
 
 (ert-deftest romacs-agent-log-steps-a-failed-call-shows ()
@@ -224,7 +224,7 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
     (draw '(:type steps :parent "a" :steps ((:text "its" :status "doing"))))
     (draw '(:type steps :parent "a" :steps ((:text "its" :status "doing") (:text "more" :status "todo"))))
     (draw '(:type steps :steps ((:text "mine" :status "doing") (:text "next" :status "todo"))))
-    (should (string-match-p "\\`\n?. Plan · 0/2\n  . mine\n  . next\n\n.*dig.*\n│ . Plan · 0/2\n│   . its\n│   . more\n\\'" (text)))
+    (should (string-match-p "\\`\n?. Plan · 0/2 ▾\n  . mine\n  . next\n\n.*dig.*\n│ . Plan · 0/2 ▾\n│   . its\n│   . more\n\\'" (text)))
     ;; What an older service or journal said of a plan stays a note.
     (draw '(:type status :text "Plan: ✓ a  → b"))
     (should (string-match-p "^· Plan: ✓ a  → b$" (text)))
