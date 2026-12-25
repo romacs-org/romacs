@@ -16673,7 +16673,8 @@ the resulting string may be narrower than END-COLUMN.
 If ELLIPSIS is non-nil, it should be a string which will replace the
 end of STR (including any padding) if it extends beyond END-COLUMN,
 unless the display width of STR is equal to or less than the display
-width of ELLIPSIS.  If it is non-nil and not a string, then ELLIPSIS
+width of ELLIPSIS, or ELLIPSIS is wider than the columns asked for: STR
+is then cut without it.  If it is non-nil and not a string, then ELLIPSIS
 defaults to `truncate-string-ellipsis', or to three dots when it's nil.
 
 If ELLIPSIS-TEXT-PROPERTY is non-nil, a too-long string will not
