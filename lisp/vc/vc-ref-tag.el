@@ -52,8 +52,8 @@ drawn: in a header line."
 (defun vc-ref-tag-order (refs)
   "REFS, each (KIND . NAME), in the order their tags show, kind by kind."
   (and refs ; Most commits have none.
-       (mapcan (lambda (look) (seq-filter (lambda (ref) (eq (car ref) (car look))) refs))
-               vc-ref-tag--looks)))
+       (let ((kinds (seq-group-by #'car refs)))
+         (mapcan (lambda (look) (alist-get (car look) kinds)) vc-ref-tag--looks))))
 
 (defun vc-ref-tag-fit (refs room)
   "REFS as tags, a space after each, in ROOM columns (nil: any): the first
