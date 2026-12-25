@@ -24,7 +24,9 @@
 \(lisp/... in a Romacs tree, else absolute), `:file' (its copy in the
 content store), `:base' and `:new' (git blobs: what the session had, what
 it has), `:source', `:time' and `:state' (`loaded', `staged' or
-`partial').  Nil when no files are staged or kept for replay.")
+`partial').  A partial one, which did not load whole, has `:applied': the
+store copy the session loaded before it, or nil for the build's own.  Nil
+when no files are staged or kept for replay.")
 
 (defvar romacs-live--retired nil
   "Deleted live paths and their load-history filenames, for re-addition.
@@ -77,6 +79,11 @@ it cannot be told, as on Linux once it was replaced."
   "The ledger's entry for PATH, or nil."
   (cl-find path (plist-get romacs-live-ledger :entries) :key (lambda (e) (plist-get e :path)) :test #'equal))
 
+(defun romacs-live--whole-copy (entry)
+  "The store copy of ledger ENTRY's file that last loaded whole or waits
+for a `require'; nil when that is the build's own copy."
+  (plist-get entry (if (eq (plist-get entry :state) 'partial) :applied :file)))
+
 (defun romacs-live--loaded (roots)
   "A table of the files the session loaded, each path (lisp/... or
 absolute) to the name load-history has it by: the build's copy, a store
@@ -85,7 +92,8 @@ copy of the ledger's, or a file by its own name."
         (stored (make-hash-table :test #'equal)))
     (pcase-dolist (`(,path . ,file) romacs-live--retired) (puthash file path stored))
     (dolist (entry (plist-get romacs-live-ledger :entries))
-      (puthash (file-truename (plist-get entry :file)) (plist-get entry :path) stored))
+      (dolist (file (delq nil (list (plist-get entry :applied) (plist-get entry :file))))
+        (puthash (file-truename file) (plist-get entry :path) stored)))
     (dolist (entry (reverse load-history))
       (when-let* ((file (and (stringp (car entry)) (car entry))))
         (puthash (or (gethash file stored) (gethash (ignore-errors (file-truename file)) stored)
@@ -98,7 +106,7 @@ copy of the ledger's, or a file by its own name."
          (roots (romacs-live--lisp-roots (plist-get build :root))))
     (list :source source :build build
           ;; A partial entry's file loads again: it has no blob to compare.
-          :ledger (mapcar (lambda (e) (list (plist-get e :path) (plist-get e :new) (plist-get e :file)
+          :ledger (mapcar (lambda (e) (list (plist-get e :path) (plist-get e :new) (romacs-live--whole-copy e)
                                             (eq (plist-get e :state) 'partial)))
                           (plist-get romacs-live-ledger :entries))
           :retired romacs-live--retired
@@ -272,13 +280,12 @@ even when its text matches the build."
          (got (funcall read path)))
     (unless (if previous (null got)
               (and base (not (nth 2 stored)) (equal (car got) base)))
-      (let ((file (or previous (nth 1 stored))))
-        (list :path path :base base :new (car got) :build-blob (car installed)
-              :bytes (cdr got) :text (romacs-live--text (cdr got))
-              :old (romacs-live--text
-                    (cond ((and file (file-regular-p file)) (romacs-live--bytes file))
-                          (previous (error "%s: retired copy missing. Run romacs-restart before reloading" path))
-                          (t (cdr installed))))
+      (let* ((file (or previous (nth 1 stored)))
+             (had (cond ((and file (romacs-live--read-file file)))
+                        (previous (error "%s: retired copy missing. Run romacs-restart before reloading" path))
+                        (t installed))))
+        (list :path path :base (if (nth 2 stored) (car had) base) :new (car got) :build-blob (car installed)
+              :bytes (cdr got) :text (romacs-live--text (cdr got)) :old (romacs-live--text (cdr had))
               :loaded (nth 2 session))))))
 
 (defun romacs-live--survey-paths (names epochs request explicit)
@@ -311,7 +318,8 @@ They may have returned to the build's contents, absent from the diff."
   "What REQUEST's source has that this session lacks, as data.
 REQUEST is a plist: `:source' (`:kind' `rev' with `:repository' and
 `:rev', `worktree' with `:directory', `files' with `:files'), `:build'
-\(`romacs-live-build'), `:ledger' (an alist of path to (BLOB FILE PARTIAL)),
+\(`romacs-live-build'), `:ledger' (an alist of path to (BLOB FILE PARTIAL),
+FILE the copy that last loaded whole, nil for the build's),
 `:retired' (paths to previous filenames) and `:loaded' (the paths the
 session loaded).  The value is a plist:
 `:label', `:files' (one plist a path that differs: `:path', `:base',

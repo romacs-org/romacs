@@ -110,6 +110,18 @@ relative to its `load-path' directory); return its file."
     (ignore-errors (set-file-times (expand-file-name blob (romacs-live--store))))
     file))
 
+(defun romacs-live--store-dir (file)
+  "The directory of the blob FILE is a copy of, or nil when FILE is nil or
+no store copy."
+  (let ((store (romacs-live--store)))
+    (and file (string-prefix-p store file)
+         (expand-file-name (car (split-string (substring file (length store)) "/")) store))))
+
+(defun romacs-live--entry-dirs (entry)
+  "The store directories ledger ENTRY needs: its copy's, and that of the
+copy the session loaded before one that failed."
+  (delq nil (list (plist-get entry :dir) (romacs-live--store-dir (plist-get entry :applied)))))
+
 ;;;; Pruning the store
 
 (declare-function warm-restart--directory "warm-restart-paths" ())
@@ -122,9 +134,8 @@ relative to its `load-path' directory); return its file."
 (defun romacs-live--touch-ledger ()
   "Mark the store directories the ledger names used now."
   (warm-restart-locally
-    (dolist (entry (plist-get romacs-live-ledger :entries))
-      (when-let* ((dir (plist-get entry :dir)) ((file-directory-p dir)))
-        (ignore-errors (set-file-times dir))))))
+    (dolist (dir (mapcan #'romacs-live--entry-dirs (plist-get romacs-live-ledger :entries)))
+      (when (file-directory-p dir) (ignore-errors (set-file-times dir))))))
 
 (defun romacs-live--keep-touching ()
   "Mark the ledger's directories used now, and hourly while it has entries."
@@ -172,7 +183,8 @@ when a session image cannot be read.  The deleted directories."
   (let* ((store (romacs-live--store))
          (imaged (romacs-live--imaged-blobs))
          (named (append (and (listp imaged) imaged)
-                        (mapcar (lambda (e) (plist-get e :new)) (plist-get romacs-live-ledger :entries))))
+                        (mapcar #'file-name-nondirectory
+                                (mapcan #'romacs-live--entry-dirs (plist-get romacs-live-ledger :entries)))))
          (old (time-subtract nil (days-to-time days)))
          (removed nil))
     (when (and (file-directory-p store) (listp imaged))
@@ -422,13 +434,21 @@ old one's."
 
 (defun romacs-live--entry-fields (record store label)
   "The ledger entry RECORD's file makes, its copy STORE, from LABEL's source
-unless RECORD names its own; its `:state' still to add."
+unless RECORD names its own; its `:state' still to add
+\(`romacs-live--partial' while it loads)."
   (let ((path (plist-get record :path)))
     (list :path path :file store :dir (directory-file-name (expand-file-name (plist-get record :new) (romacs-live--store)))
           :base (plist-get record :base) :new (plist-get record :new)
           ;; The build's own copy, whatever patches came between.
           :origin (or (plist-get (romacs-live--entry path) :origin) (plist-get record :build-blob))
           :source (or (plist-get record :source) label) :time (float-time))))
+
+(defun romacs-live--partial (entry loaded-as)
+  "Ledger ENTRY while its file has not loaded whole, over the copy the
+session has: LOADED-AS, by its load-history name, or nil."
+  (thread-first (copy-sequence entry)
+                (plist-put :state 'partial)
+                (plist-put :applied (and (romacs-live--store-dir loaded-as) loaded-as))))
 
 (defun romacs-live--reload (record name loaded-p defaults roots)
   "Load RECORD by NAME, updating keymaps, values and load history.
@@ -482,12 +502,11 @@ from the build's tree, once its copy's directory is gone."
        (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
        row)
       (_
-       (let ((previous (romacs-live--entry path)))
-         (unless (eq action 'dependent) (romacs-live--set-entry (or fields (list :path path))))
+       (let ((partial (and-let* ((entry (or fields (romacs-live--entry path)))) (romacs-live--partial entry loaded-p))))
+         (unless (eq action 'dependent) (romacs-live--set-entry (if fields partial (list :path path))))
          (let ((result (romacs-live--reload record name loaded-p defaults roots)))
            (if (plist-get result :error)
-               (when-let* ((partial (or fields previous)))
-                 (romacs-live--set-entry (plist-put (copy-sequence partial) :state 'partial)))
+               (when partial (romacs-live--set-entry partial))
              (setq romacs-live--retired (assoc-delete-all path romacs-live--retired))
              (when fields (romacs-live--set-entry (append fields (list :state 'loaded)))))
            (append row result)))))))
