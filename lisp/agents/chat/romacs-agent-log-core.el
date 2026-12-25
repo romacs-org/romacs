@@ -71,6 +71,8 @@ all reasoning; `hide' hides reasoning blocks completely."
   "The mark before a message the user sent.")
 (defface romacs-agent-log-thinking '((t :inherit (shadow italic)))
   "What the agent thinks.")
+(defface romacs-agent-log-thinking-mark '((t :inherit romacs-agent-log-thinking :slant normal))
+  "The mark before what the agent thinks: upright, as every icon is.")
 (defface romacs-agent-log-tool '((t :inherit shadow))
   "A tool call's row within a turn.")
 (defface romacs-agent-log-tool-failed '((t :inherit error))

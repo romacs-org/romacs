@@ -147,11 +147,11 @@ STEPS are (TITLE . STATUS).  OUTPUT is what the call answered."
     (let ((long (concat "write " (make-string 300 ?w))))
       (out (romacs-agent-log-steps-tests--codex "Tests first" '("read" . "completed") (cons long "inProgress")))
       (should (string-match-p "Plan · 1/2\n  Tests first\n  . read\n  . write w+…\n\n\\'" (text)))
-      ;; Done, it stays open while the turn goes on: what is under it is read.
+      ;; Done, it is ticked, open while the turn goes on: what is under it is read.
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "completed")))
-      (should (string-match-p "☐ Plan · 2/2\n  . read\n  . write" (text)))
+      (should (string-match-p "✓ Plan · 2/2\n  . read\n  . write" (text)))
       (out (romacs-agent-log-steps-tests--codex nil '("read" . "completed") (cons long "inProgress")))
-      (should (string-match-p "Plan · 1/2\n  . read\n  . write" (text)))
+      (should (string-match-p "☐ Plan · 1/2\n  . read\n  . write" (text)))
       (out romacs-agent-log-steps-tests--codex-end)
       (should (string-match-p "Plan · 1/2 ▸\n\n.* 2s" (text)))
       (should-not (string-match-p "read" (text)))

@@ -64,14 +64,14 @@
     (task-cancelled "×" "A task cancelled, in a list of tasks")
     (task-idle "·" "A task idle, in a list of tasks")
     (step-doing agent-now "A plan's step under way")
-    (step-todo agent-todo "A plan's step to do")
+    (step-todo agent-next "A plan's step to do")
     ;; A harness, where views name it
     (claude "✳" "Claude Code")
     (codex "◎" "Codex")
     (agy "✦" "Antigravity")
     ;; A session's state, where views show it
     (approval agent-you "A session that needs an approval, as on the board")
-    (question agent-question "A session that asks the user")
+    (question agent-you "A session that asks the user, as on the board")
     (failure agent-failed "A session failed, or never started")
     (speed "»" "A faster service tier")
     (working agent-working "A session working")
@@ -126,7 +126,8 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
   "Face for skill load glyphs, and in bold for their names."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-mutate '((t :inherit warning))
+;; Warning is for what waits on the user, and a link is red in some themes.
+(defface romacs-agent-glyph-mutate '((t :inherit font-lock-property-name-face))
   "Face for edit, write and restart glyphs."
   :group 'romacs-agent)
 
@@ -134,7 +135,7 @@ DEFAULT its text or the name of its icon (`romacs-icons-roles').")
   "Face for shell and Lisp evaluation glyphs."
   :group 'romacs-agent)
 
-(defface romacs-agent-glyph-net '((t :inherit link))
+(defface romacs-agent-glyph-net '((t :inherit romacs-agent-glyph-inspect))
   "Face for web fetch and web search glyphs."
   :group 'romacs-agent)
 

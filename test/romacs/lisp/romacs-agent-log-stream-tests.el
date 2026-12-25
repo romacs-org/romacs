@@ -56,7 +56,10 @@
 (ert-deftest romacs-agent-log-stream-marks-thinking-paragraphs ()
   (let ((marked (romacs-agent-log--thinking-marks "one\n\ntwo\nmore" t)))
     (should (equal marked "∴ one\n\n∴ two\n  more"))
-    (should (eq (get-text-property 0 'face marked) 'romacs-agent-log-thinking))
+    ;; Each mark is upright, the words after it are not.
+    (dolist (at (list 0 (string-search "∴ two" marked)))
+      (should (eq (get-text-property at 'face marked) 'romacs-agent-log-thinking-mark))
+      (should (eq (get-text-property (1+ at) 'face marked) 'romacs-agent-log-thinking)))
     (should (eq (get-text-property (1- (length marked)) 'face marked) 'romacs-agent-log-thinking)))
   (should (equal (romacs-agent-log--thinking-marks "on" nil) "on")))
 
