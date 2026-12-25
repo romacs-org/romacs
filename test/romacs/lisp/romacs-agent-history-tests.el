@@ -1511,6 +1511,25 @@ harness, else nil."
           (should-not (file-exists-p (romacs-agent--state-root))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-history-an-import-that-fails-leaves-no-child ()
+  ;; Its parent's list would keep a task that no session is.
+  (let* ((root (make-temp-file "romacs-import-" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root) process-environment))
+         (transcript (expand-file-name "t.jsonl" root))
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--children (make-hash-table :test #'equal))
+         (romacs-agent--requests (make-hash-table :test #'equal)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--argv) (lambda (&rest _) (error "No harness"))))
+          (write-region "{}\n" nil transcript nil 'silent)
+          (should-error (romacs-agent--import-create "a1" 'claude "t1" transcript root "t" "claude" nil
+                                                     '(:parent "p" :request "r")))
+          (should-not (gethash "a1" romacs-agent--sessions))
+          (should-not (gethash "p" romacs-agent--children))
+          (should-not (gethash '("p" . "r") romacs-agent--requests))
+          (should-not (file-exists-p (expand-file-name "a1" (romacs-agent--state-root)))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-history-a-harness-defined-in-a-file-is-scanned-from-it ()
   ;; A harness an init or a package defines: its file is kept, and the
   ;; process that writes the transcripts' rows loads it, so its

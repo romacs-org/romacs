@@ -276,7 +276,7 @@ each; TITLE-COLUMN names the title's column (another schema's)."
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () "parent"))
                   ((symbol-function 'romacs-mcp-check-instance) #'ignore)
-                  ((symbol-function 'romacs-agent-tools--task) (lambda (s) s))
+                  ((symbol-function 'romacs-agent-tools--task) (lambda (s &optional _brief) s))
                   ((symbol-function 'romacs-agent--create)
                    (lambda (&rest fields) (push fields started) (apply create fields)))
                   ((symbol-function 'romacs-agent--launch) #'ignore)

@@ -60,14 +60,15 @@ does; fields it has none of are left out."
       (when value (puthash key (romacs-agent-task-read--name value) object)))
     object))
 
-(defun romacs-agent-task-read-progress (summary)
+(defun romacs-agent-task-read-progress (summary &optional brief)
   "What the session SUMMARY says (`romacs-agent-summary') does now, as an
 object: its state key as its views show it, what it does, the tool its
 turn runs, when that turn began and when it was last active, the unit it
-watches, its context used of its window, and its workers
-\(`romacs-agent-task-read--worker'), each :null when it has none."
+watches, its context used of its window, each :null when it has none,
+and, unless BRIEF, its workers (`romacs-agent-task-read--worker')."
   (let ((null (lambda (v) (or v :null))))
-    (romacs-mcp--object
+    (apply
+     #'romacs-mcp--object
      "stateKey" (romacs-agent-task-read--name (romacs-agent-summary-state-key summary))
      "activity" (romacs-agent-task-read--name (romacs-agent-summary-activity summary))
      "activeTool" (romacs-agent-task-read--name (romacs-agent-summary-active-tool summary))
@@ -76,7 +77,8 @@ watches, its context used of its window, and its workers
      "watchUnit" (romacs-agent-task-read--name (romacs-agent-summary-watch-unit summary))
      "contextUsed" (funcall null (romacs-agent-summary-context-used summary))
      "contextWindow" (funcall null (romacs-agent-summary-context-window summary))
-     "workers" (vconcat (mapcar #'romacs-agent-task-read--worker (romacs-agent-summary-children-rows summary))))))
+     (unless brief
+       (list "workers" (vconcat (mapcar #'romacs-agent-task-read--worker (romacs-agent-summary-children-rows summary))))))))
 
 (defun romacs-agent-task-read-messages (summary)
   "What the session SUMMARY says of the messages sent it, as an object:

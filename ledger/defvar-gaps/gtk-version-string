@@ -1,1 +1,0 @@
-GTK builds only; version.el reads it under (featurep 'gtk), which Romacs does not provide

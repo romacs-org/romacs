@@ -49,8 +49,14 @@ impl Leaf<'_> {
     /// `Fbuffer_text_pixel_size` (xdisp.c:12158): BUFFER-OR-NAME's text as
     /// WINDOW would show it, without the mode lines.
     pub(crate) fn buffer_text_pixel_size(&mut self, buffer_or_name: Value, window: Value, x_limit: Value, y_limit: Value, from: Value, to: Value) -> super::super::Out {
-        let area = self.windows().text_area(window, "buffer-text-pixel-size")?;
+        let caller = "buffer-text-pixel-size";
+        let mut area = self.windows().text_area(window, caller)?;
         let buffer = if buffer_or_name == Value::NIL { self.current_buffer()? } else { self.live_buffer_named(buffer_or_name)? };
+        // With no limit, the text is as wide as WINDOW would give BUFFER's.
+        if x_limit == Value::NIL && buffer != area.buffer {
+            let window = area.window;
+            area = self.vm.showing(window, buffer, |vm| Ok(crate::window::Windows::new(vm).text_area(window, caller))).map_err(Fault::Error)??;
+        }
         let args = TextSizeArgs { from, to, x_limit, y_limit, mode_lines: Value::NIL, ignore_line_at_end: Value::NIL };
         self.with_buffer(buffer, |leaf| leaf.text_pixel_size(&area, buffer, &args))
     }
@@ -128,7 +134,8 @@ impl Leaf<'_> {
 
     /// `window_text_pixel_size` (xdisp.c:11742) over the rows painting lays
     /// BUFFER's text out in from FROM to TO, in AREA's window as wide as
-    /// X-LIMIT when given: the widest row, capped there or at the text
+    /// X-LIMIT when given, or as BUFFER's `romacs-measure` lets it be: the
+    /// widest row, capped there or at the text
     /// area's width, and the rows' height, less the row holding TO's with
     /// IGNORE-LINE-AT-END. FROM's vertical offset is not applied
     /// (VM2-WTPS1). With no layout host, its lines (`line_text_size`).
@@ -139,9 +146,11 @@ impl Leaf<'_> {
         // TO t may end before FROM: nothing between.
         let end = self.measure_to(args.to, start, zv)?.max(start);
         let (max_x, max_y) = limits(args);
+        let measure = self.vm.measure_showing(area.window, buffer).map_err(Fault::Error)?.map_or(INT_MAX, i64::from);
+        let max_x = max_x.map(|x| x.min(measure));
         let (begv_byte, from, to) = (self.byte_of(buffer, begv)?, self.byte_of(buffer, start)?, self.byte_of(buffer, end)?);
         let glyph = if area.sides.fringes[1] == 0 { area.column } else { 0 };
-        let width = max_x.map(|x| u32::try_from(x + glyph).unwrap_or(u32::MAX).max(1));
+        let width = max_x.map(|x| u32::try_from((x + glyph).min(measure)).unwrap_or(u32::MAX).max(1));
         let y_limit = (max_y < 1 << 24).then_some(px::of(u32::try_from(max_y.max(0)).unwrap_or(0)));
         let Some((rows, widest, end_prefix)) = self.measure_span_rows(area.window, buffer, from, to, width, y_limit)? else {
             return self.line_text_size(area, buffer, args);
@@ -465,8 +474,9 @@ impl Leaf<'_> {
         let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { this_line + nrows - 1 }.max(1);
         let mut width = max_lnum.ilog10() + 1;
         if let Some(least) = var(self, "display-line-numbers-width")?.integer_value().filter(|&n| n >= 0) {
-            let margins: i64 = area.sides.margins.map(i64::from).iter().sum();
-            let limit = area.columns - margins / area.column.max(1) - 5 - 2;
+            // The columns between the margins: the text's, its fringes' and its divider's.
+            let beside: i64 = [area.sides.fringes[0], area.sides.fringes[1], area.sides.divider].map(i64::from).iter().sum();
+            let limit = (area.body_width + beside) / area.column.max(1) - 5 - 2;
             width = width.max(u32::try_from(least.clamp(1, limit.max(1))).unwrap_or(u32::MAX - 2));
         }
         let glyphs = i64::from(width + 2);

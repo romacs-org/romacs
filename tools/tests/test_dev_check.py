@@ -377,12 +377,12 @@ class Tests(unittest.TestCase):
             '    it did not stop',
             '',
             'error[E0433]: cannot find type `Path` in this scope',
-            '   --> crates/romacs-gnu-tests/tests/x.rs:3:16',
+            '   --> crates/romacs-face/tests/x.rs:3:16',
             'error: test run failed',
         ])
         self.assertEqual(check.failed_runs(log, '9 s'), ('FAIL', '1 test(s) failed of what the change reaches; and a package did not build (9 s)', [
             'romacs-vm::all quit_async::c_g_stops: it did not stop',
-            'crates/romacs-gnu-tests/tests/x.rs:3:16: error[E0433]: cannot find type `Path` in this scope; fix: make it compile']))
+            'crates/romacs-face/tests/x.rs:3:16: error[E0433]: cannot find type `Path` in this scope; fix: make it compile']))
         self.assertEqual(check.failed_runs('nothing useful', '9 s'), ('FAIL', 'the tests did not build or run (9 s)', ['fix: read the log']))
 
     def test_a_failing_rule_is_named_with_what_it_printed(self):
@@ -425,15 +425,6 @@ class Report(unittest.TestCase):
 
     def test_all_stages_passing_is_ok(self):
         self.assertEqual(check.report([('forecast', 'ok', 'clean', [])]), (['forecast: ok clean', 'dev-check: ok'], 0))
-
-
-class Gaps(unittest.TestCase):
-    def test_a_misnamed_gap_fails_the_stage(self):
-        with tempfile.TemporaryDirectory() as root:
-            (Path(root) / check.gap_callers.GAPS).mkdir(parents=True)
-            (Path(root) / check.gap_callers.GAPS / 'hell%6F').write_text('pending\n')
-            status, _, findings = check.gaps(root)
-        self.assertEqual((status, findings), ('FAIL', [check.gap_callers.misnamed('hell%6F')]))
 
 
 class Epoch(unittest.TestCase):
@@ -508,7 +499,7 @@ class Quick(unittest.TestCase):
 
     def setUp(self):
         # The inventories read the whole tree: each has its own tests.
-        for stage, answer in (('python_stage', ('ok', '', [])), ('gaps', ('ok', '', [])), ('quick_host', ('BUILT', []))):
+        for stage, answer in (('python_stage', ('ok', '', [])), ('quick_host', ('BUILT', []))):
             patcher = patch.object(check, stage, return_value=answer)
             setattr(self, stage, patcher.start())
             self.addCleanup(patcher.stop)
@@ -562,7 +553,6 @@ class Quick(unittest.TestCase):
     def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
         self.python_stage.assert_not_called()
-        self.gaps.assert_not_called()
 
     def test_a_deletion_nothing_uses_completes(self):
         with patch.object(check, 'tests', side_effect=AssertionError), \
@@ -586,11 +576,9 @@ class Quick(unittest.TestCase):
                 tests.assert_called_with(ROOT, {path}, 1, focused=True)
 
     def test_a_stale_inventory_fails_the_edit_loop(self):
-        with patch.object(check, 'lint', return_value=('ok', '', [])), \
-             patch.object(check, 'quick_ert', return_value=('ok', '', [])):
-            self.gaps.return_value = ('FAIL', '1 call', ['x'])
-            self.assertEqual(self.quick('lisp/editing/simple.el'), 1)
-            self.gaps.assert_called_once_with(ROOT)
+        with patch.object(check, 'agents', return_value=('FAIL', '1 line', ['x'])) as agents:
+            self.assertEqual(self.quick('AGENTS.md'), 1)
+            agents.assert_called_once_with(ROOT)
 
     def test_suite_edit_runs_ert_without_rust(self):
         path = 'test/romacs/lisp/line-move-tests.el'
@@ -888,7 +876,7 @@ class Threads(unittest.TestCase):
                  patch.object(check.git_changes, 'trunk', return_value='beta'), \
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \
-                 patch.multiple(check, forecast=stage, generated=stage, agents=stage, gaps=stage, gate_git_roots=stage,
+                 patch.multiple(check, forecast=stage, generated=stage, agents=stage, gate_git_roots=stage,
                                 functions=stage, epoch=stage, lint=stage, loaddefs=stage, macos=stage), \
                  patch.object(check.impact, 'python_files', return_value=[]), \
                  patch.object(check, 'tests', return_value=('ok', 'stub', [])) as tests:
