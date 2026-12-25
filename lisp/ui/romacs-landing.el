@@ -343,7 +343,9 @@ An externally changed margin becomes the new baseline."
 
 (defun romacs-landing--refresh-style (&rest _)
   "Refresh the launcher when its visible panes, style or shortcuts change."
-  (when-let* ((owner (romacs-animate-buffer 'romacs-landing)))
+  (when-let* ((owner (romacs-animate-buffer 'romacs-landing))
+              ;; After every command, the launcher shown or not.
+              ((get-buffer-window owner 'visible)))
     (with-current-buffer owner
       (when-let* ((drawn romacs-landing--drawn)
                   (panes (romacs-landing--panes)))
