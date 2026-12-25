@@ -73,6 +73,16 @@ Words match titles and authors, in any order. Case and accents don't matter.
 
 A name nothing has is shown as unknown and hides nothing.
 
+* Episodes, lessons and chapters
+
+A show, a course or an audiobook in a folder opens at the part you left. Press
+=e= on it to list all its parts, by season or by folder. =RET= plays the one at
+point from where it was left itself, and those after it.
+
+A part is done once nine tenths of it have played. =d= says that it is or is not,
+and =D= that all up to it are, or with a prefix argument that none of them is. This
+stays when the folder moves, as long as the files in it keep their names.
+
 * What is yours
 
 Tags you add stay with an item when its file moves, as do its place, its

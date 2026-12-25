@@ -4,6 +4,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'library)
+(require 'romacs-media)
 
 ;;;; A library of our own
 
@@ -935,7 +936,7 @@ Each is a function that has it arrive."
           (kill-buffer live)
           ;; One saved elsewhere in between stays, though that is seen by none before.
           (setq other (sqlite-open library-database)
-                library--left (list (list '((position . 45)) (float-time) (plist-get (library-tests--at "a.txt") :id))))
+                library--left (list (list #'library--write-place '((position . 45)) (float-time) (plist-get (library-tests--at "a.txt") :id) 'late)))
           (let ((write (symbol-function 'library--do)))
             (cl-letf (((symbol-function 'library--do)
                        (lambda (&rest arguments)
@@ -1023,6 +1024,69 @@ Each is a function that has it arrive."
     (should (equal (left '(location . "https://a.org") '(time . 870) '(duration . 3120) '(part . 2) '(parts-count . 9)) "part 3 · 14:30"))
     (should (equal (left '(filename . "/x/a.mp4") '(time . 0) '(part . 2) '(parts-count . 9)) "part 3"))
     (should-not (left '(time . 0) '(duration . 3120)))))
+
+(ert-deftest library-parts-say-season-number-and-title ()
+  (pcase-dolist (`(,part . ,said)
+                 '(("The.Show.S02.1080p-X/The.Show.S02E05.The.Long.Way.1080p.WEB-X.mkv" "Season 2" "5" "The Long Way")
+                   ("Show (2021) S01E03 A Tale of Two (1080p NF Webrip x265 - X)[Y].mkv" "Season 1" "3" "A Tale of Two")
+                   ("S/The Show - S01.E05 - Some Street 1080p WebRip [X].mkv" "Season 1" "5" "Some Street")
+                   ("The.Show.S01E07.1080p.BluRay-X.mkv" "Season 1" "7" "")
+                   ("The.Show.S01E01-E02.Pilot.720p.mkv" "Season 1" "1-2" "Pilot")
+                   ("Extras/The.Show.S00E01.Making.Of.mkv" "Specials" "1" "Making Of")
+                   ("The.Planet.E06.Ice.Worlds.1080p.WEB.mkv" nil "6" "Ice Worlds")
+                   ("[Group] The Show - 18v2 (720p) [DA60822B].mkv" nil "18" "")
+                   ("02. More/[Group]_The_Show_-_13_[BDFD3AB0].mkv" "02. More" "13" "")
+                   ("01 - Start/001 Welcome.mp4" "01 - Start" "1" "Welcome")
+                   ("12_of_15_-_A_Lecture.mp3" nil "12" "A Lecture")
+                   ("01 - E10 Fuel.mp4" nil "1" "E10 Fuel")
+                   (" 30.A Lesson – More.mp4" nil "30" "A Lesson – More")
+                   ("The Book - Part 07.mp3" nil nil "The Book - Part 07")
+                   ("Side 9/013.mp3" "Side 9" nil "013")))
+    (should (equal (cons part said) (cons part (library-parts-named part)))))
+  ;; Two that would read the same say what they are.
+  (should (equal (mapcar #'cadddr (library-parts-all-named '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "2 - End.mp4" "A/S01E01.mkv" "B/S01E01.mkv")))
+                 '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "End" "A/S01E01.mkv" "B/S01E01.mkv"))))
+
+(ert-deftest library-parts-are-kept-each ()
+  "Each keeps where it was left and is done once most of it played.
+The player goes on by itself, and nothing is saved between."
+  (library-tests--here
+   (library-tests--with '("S/Show/1.mp4" "S/Show/2.mp4") (list (library-tests--source "S" :depth 1))
+    (let* ((path (expand-file-name "S/Show/" library-tests--root)) (id (library-id path)) (read nil) (library--left nil))
+      (cl-flet ((kept (part) (gethash part (library-parts-kept (library-item id))))
+                (plays (index time) (romacs-media--status `((index . ,index) ,@(and time `((time . ,time) (duration . 100)))))))
+        (library-parts-read id (lambda (&rest what) (setq read what)))
+        (library-tests--await (lambda () read))
+        (should (equal read '(("1.mp4" "2.mp4") nil)))
+        ;; Left there by a Romacs that kept no parts.
+        (library--do "UPDATE items SET place = ? WHERE id = ?"
+                     (prin1-to-string `((filename . ,(concat library-scan-mark "2.mp4")) (time . 66) (duration . 100))) id)
+        (should (equal (kept "2.mp4") '(nil 66 100)))
+        (with-temp-buffer
+          (setq major-mode 'romacs-media-mode romacs-media--playlist (vector (concat path "1.mp4") (concat path "2.mp4"))
+                romacs-media--source (concat path "1.mp4"))
+          (setq-local bookmark-make-record-function #'romacs-media-bookmark-record)
+          (library--track id path)
+          (plays 0 47) (plays 0 48) (plays 1 nil)
+          (should (equal (kept "1.mp4") '(nil 48.0 100.0)))
+          (plays 1 70) (plays 0 nil)
+          ;; It is still loading.
+          (library-save)
+          (should (equal (kept "1.mp4") '(nil 48.0 100.0)))
+          (should (equal (let-alist (plist-get (library-item id) :place) (list .filename .time)) (list (concat path "1.mp4") 48.0)))
+          ;; Going there is not playing it.
+          (plays 0 48) (plays 0 94) (plays 0 94)
+          (romacs-media--status '((index . 0) (time . 99) (duration . 100) (pause . t)))
+          (plays 0 94)
+          (should-not (car (kept "1.mp4")))
+          (plays 0 94.5) (plays 1 nil)
+          (should (car (kept "1.mp4")))
+          (set-buffer-modified-p nil))
+        ;; What was left before is saved after, once a lock is gone.
+        (library--write-place `((filename . ,(concat library-scan-mark "2.mp4")) (time . 11) (duration . 100)) 1.0 id 'late)
+        (should (equal (kept "2.mp4") '(nil 70.0 100.0)))
+        (library-part-done id '("1.mp4") t)
+        (should-not (car (kept "1.mp4"))))))))
 
 (ert-deftest library-progress-is-told-only-when-known ()
   (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))

@@ -125,6 +125,10 @@ class RoundTwoTest(unittest.TestCase):
         tree = rf.summary(rf.census([('crates/a/src/inner.rs', f'fn kept() {{\n{body}}}\n')]))
         self.assertEqual(rf.rises(base, tree), [])
 
+    def test_an_impl_argument_holds_no_function(self):
+        src = 'fn a(f: impl FnOnce() -> u8) {\n}\nimpl S {\n    fn b(&self) {\n    }\n}\n'
+        self.assertEqual(list(functions(src)), ['a', 'S::b'])
+
     def test_nested_generics_name_the_impl_whole(self):
         src = "impl<'a, T: Into<Vec<u8>>> Scope<'a, T> {\n    fn enter(&self) {\n    }\n}\n"
         self.assertEqual(list(functions(src)), ["Scope<'a, T>::enter"])

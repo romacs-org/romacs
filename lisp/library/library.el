@@ -20,6 +20,7 @@
 (require 'cl-lib)
 (require 'bookmark)
 (require 'isolate)
+(require 'library-parts)
 (require 'library-scan)
 (require 'library-store)
 (require 'url-util)
@@ -41,8 +42,8 @@ It is then listed and goes on where it was left.  Batch runs keep none."
 (defvar-local library--item nil "(ID . PATH) of the item this buffer shows.")
 (defvar-local library--saved nil "The place last saved from this buffer.")
 (defvar library--left nil
-  "Places a lock kept from being saved as their buffers went, the newest first.
-Each is as `library--write-place' takes it.")
+  "What a lock kept from being saved, the newest first: each a function that
+writes it and its arguments.")
 (defvar library--timer nil)
 
 (defun library--told (record)
@@ -66,9 +67,11 @@ When it was asked is no part of that, and a file's name is a whole one."
 (defun library--write-place (place opened id &optional late)
   "Save that the item ID, now kept, was left at PLACE at the time OPENED.
 If that is LATE, not when it was opened again since."
-  (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
-                       (if late " AND (opened IS NULL OR opened < ?2)" ""))
-               (prin1-to-string place) opened id))
+  (with-sqlite-transaction (library--database)
+    (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
+                         (if late " AND (opened IS NULL OR opened < ?2)" ""))
+                 (prin1-to-string (library--part-again id place)) opened id)
+    (library--write-part id place opened)))
 
 (defun library-save ()
   "Save the place of the item the current buffer shows, if it moved."
@@ -84,13 +87,13 @@ If another Romacs has the database locked it is saved later."
   (with-demoted-errors "Library: %S"
     (condition-case nil (library-save)
       (sqlite-locked-error
-       (push (list (library--place (cdr library--item)) (float-time) (car library--item)) library--left)))))
+       (push (list #'library--write-place (library--place (cdr library--item)) (float-time) (car library--item) 'late) library--left)))))
 
 (defun library--save-left ()
-  "Save the places in `library--left', unless the database is still locked."
+  "Save what is in `library--left', unless the database is still locked."
   (with-demoted-errors "Library: %S"
     (while library--left
-      (condition-case err (apply #'library--write-place (append (car library--left) '(late)))
+      (condition-case err (apply (car library--left))
         ((sqlite-locked-error quit) (signal (car err) (cdr err)))
         (error (message "Library: %s" (error-message-string err))))
       (pop library--left))))
@@ -112,9 +115,18 @@ If another Romacs has the database locked it is saved later."
   (with-demoted-errors "Library: %S"
     (library--do "UPDATE items SET opened = ?, digest = ifnull(digest, '') WHERE id = ?" (float-time) id))
   (add-hook 'kill-buffer-hook #'library--leave -90 t)
+  (add-hook 'romacs-media-played-functions #'library--played nil t)
+  (add-hook 'romacs-media-leave-hook #'library--leave nil t)
   (add-hook 'kill-emacs-hook #'library-save-all)
   (unless library--timer
     (setq library--timer (run-with-timer library-save-interval library-save-interval #'library-save-all))))
+
+(defun library--played (file)
+  "Note that the part FILE of the item this buffer plays is done."
+  (pcase-let ((`(,id . ,path) library--item))
+    (when (and (directory-name-p path) (string-prefix-p path file))
+      (push (list #'library-part-done id (list (substring file (length path)))) library--left)
+      (library--save-left))))
 
 (defun library--clock (seconds)
   "SECONDS as 14:30 or 1:02:03."
