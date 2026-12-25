@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; `romacs-agent-log-draw' routes each event to the part of the chat it
-;; changes. Draw approvals, prompts, plans, endings and the separator.
+;; changes. Draw approvals, prompts, endings and the separator.
 ;; Keep the elapsed time in the header current.
 
 ;;; Code:
@@ -25,6 +25,7 @@
 (require 'romacs-agent-watch-state)
 (require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
+(require 'romacs-agent-log-plan)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
 (require 'romacs-agent-log-steps)
@@ -392,32 +393,6 @@ RET on the rule shows the cost."
       (romacs-agent-log--mark-end 'turn event)))
   (romacs-agent-log-rounds-end))
 
-(defun romacs-agent-log--retire-offer ()
-  "The plan row drawn taking y offers nothing more: its keys are the
-transcript's again, as any other row's."
-  (save-restriction
-    (widen)
-    (let ((at (point-min)))
-      (while (setq at (text-property-not-all at (point-max) 'romacs-agent-log-proceed nil))
-        (let ((end (next-single-property-change at 'romacs-agent-log-proceed nil (point-max))))
-          (romacs-agent-log--writing
-            (remove-text-properties at end '(romacs-agent-log-proceed nil))
-            (put-text-property at end 'keymap (or romacs-agent-log--text-map romacs-agent-log-transcript-map)))
-          (setq at end)))))
-  (setq romacs-agent-log--offered nil))
-
-(defun romacs-agent-log--offer-moved ()
-  "Retire the plan row drawn taking y once its session no longer offers
-that plan: replaced, proceeded with or taken back."
-  (when (and romacs-agent-log--offered (not (eql romacs-agent-log--offered (romacs-agent-log--proceed-offered))))
-    (romacs-agent-log--retire-offer)))
-
-(defun romacs-agent-log--proceed-offered ()
-  "The plan the chat's session offers to proceed with by leaving plan
-mode, its event's seq, or nil: the session's own fact
-\=(`romacs-agent-proceed')."
-  (and romacs-agent-log--session (romacs-agent-plan-offered romacs-agent-log--session)))
-
 (defun romacs-agent-log--attributed (event)
   "Draw EVENT, who answered a request: said, its block settled once its
 answer is written."
@@ -428,20 +403,6 @@ answer is written."
    (romacs-agent-log--answer-text (or (plist-get event :actor) (list :kind (or (plist-get event :by) "unknown")))
                                   (plist-get event :decision) (plist-get event :scope) (plist-get event :reason)
                                   (plist-get event :answers))))
-
-(defun romacs-agent-log--plan (session event)
-  "Draw EVENT, SESSION's plan; the one it offers to proceed with, its text
-alone takes y, for that plan (`romacs-agent-proceed'), until it offers
-another or none (`romacs-agent-log--offer-moved')."
-  (let ((text (concat (if (romacs-agent-log--blank-p) "" "\n")
-                      (romacs-ui-card-head "Plan" :icon (romacs-agent-glyph 'plan))
-                      "\n" (string-trim-right (plist-get event :text) "\n") "\n\n"))
-        (seq (plist-get event :seq)))
-    (when (and seq (eql seq (romacs-agent-plan-offered session)))
-      (when romacs-agent-log--offered (romacs-agent-log--retire-offer))
-      (setq text (propertize text 'romacs-agent-log-proceed seq 'keymap romacs-agent-log-plan-map)
-            romacs-agent-log--offered seq))
-    (romacs-agent-log--line event 'plan text)))
 
 (defun romacs-agent-log--excerpt (event shown more full)
   "Draw EVENT as a note of SHOWN, what MORE says it leaves out under it, if

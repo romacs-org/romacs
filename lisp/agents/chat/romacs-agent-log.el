@@ -656,7 +656,7 @@ mode, jumps to the composer end when point is on the transcript."
 interactively the plan at point, else the one offered now.  Its session
 leaves plan mode, back in the mode it had, and the next message carries
 it out."
-  (interactive (list (get-text-property (point) 'romacs-agent-log-proceed)) romacs-agent-log-mode)
+  (interactive (list (get-text-property (point) 'romacs-agent-log-offer)) romacs-agent-log-mode)
   (romacs-agent-proceed (romacs-agent-id (romacs-agent-menu--session))
                         (or seq (romacs-agent-log--proceed-offered) (user-error "No plan to proceed with")))
   (save-restriction (widen) (romacs-agent-log--separator))

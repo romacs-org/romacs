@@ -272,5 +272,16 @@
     (should (string-suffix-p "Done.\n\n\n❯ Next\n\n" (shown)))
     (should (text-property-any (point-min) (point-max) 'romacs-agent-log-entry 'turn))))
 
+;; Defect: a presented plan showed its Markdown as written, and what wrapped
+;; of a step went back under its number.
+(ert-deftest romacs-agent-log-cards-a-plan-reads-as-a-reply-does ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'plan :text "1. Keep `wall.rs`.\n2. Draw it.")
+    (goto-char (point-min))
+    (search-forward "wall.rs")
+    (should (equal (get-text-property (1- (point)) 'wrap-prefix) "   "))
+    (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
+    (should (invisible-p (point)))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here
