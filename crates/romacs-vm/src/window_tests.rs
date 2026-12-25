@@ -418,7 +418,7 @@ fn an_overlay_change_redisplays_only_its_own_buffers_windows() {
     // In a buffer no window shows, and in one sharing a shown buffer's text.
     for buffer in ["hidden", "indirect"] {
         for change in ["(setq o (make-overlay 1 3 BUFFER))", "(overlay-put o 'face 'bold)", "(move-overlay o 2 4)", "(move-overlay o 4 2)",
-                       "(with-current-buffer BUFFER (remove-overlays 3 4))", "(delete-overlay o)",
+                       "(delete-overlay o)",
                        "(progn (overlay-put (make-overlay 1 3 BUFFER) 'face 'bold) (with-current-buffer BUFFER (delete-all-overlays)))"] {
             let change = change.replace("BUFFER", buffer);
             assert_eq!(rebuilt(&change), 0, "{change} is shown in no window");
@@ -431,7 +431,6 @@ fn an_overlay_change_redisplays_only_its_own_buffers_windows() {
                               ("(move-overlay o 1 3 other)", 1),
                               // GNU marks a decorated overlay's buffer even when its range stays put.
                               ("(move-overlay o 1 3)", 1), ("(move-overlay o 3 1 other)", 1), ("(overlay-put o 'face 'bold)", 0),
-                              ("(with-current-buffer other (remove-overlays 2 3))", 1),
                               ("(delete-overlay o)", 1), ("(delete-overlay o)", 0),
                               ("(overlay-put (make-overlay 1 3 other) 'face 'bold)", 1),
                               ("(with-current-buffer other (delete-all-overlays))", 1), ("(with-current-buffer other (delete-all-overlays))", 0),

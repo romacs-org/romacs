@@ -443,158 +443,42 @@ fn identical_overlay_property_ties_keep_the_newest_identity_after_compaction() {
 }
 #[test]
 fn whole_buffer_overlay_clear_discards_the_index_and_keeps_other_anchors() {
-    for clear in ["(delete-all-overlays)", "(remove-overlays)"] {
-        let mut vm = Vm::new();
-        vm.install_lisp_prelude().unwrap();
-        vm.eval_source_raw(
-            r#"(progn (set-buffer (get-buffer-create "clear overlay base"))
-                      (insert "abcd")
-                      (setq keep-marker (copy-marker 3)
-                            keep-overlay (make-overlay 2 4)
-                            empty-overlay (make-overlay 5 5))
-                      (overlay-put keep-overlay 'face 'bold)
-                      (setq sibling (make-indirect-buffer (current-buffer) "clear overlay sibling"))
-                      (with-current-buffer sibling
-                        (setq sibling-overlay (make-overlay 1 4)
-                              sibling-empty (make-overlay 2 2 nil t nil))))"#,
-        ).unwrap();
-        let buffer = vm.buffer_cell();
-        vm.eval_source_raw(clear).unwrap();
-        let b = vm.annotated(buffer).unwrap();
-        assert!(b.overlay_values.is_empty());
-        assert_eq!(b.store().overlays().owner_len(b.overlay_owner), 0);
-        assert_eq!(vm.eval_source_raw(
-            r"(and (not (overlay-buffer keep-overlay))
-                     (not (overlay-buffer empty-overlay))
-                     (eq (overlay-get keep-overlay 'face) 'bold)
-                     (= (marker-position keep-marker) 3)
-                     (eq (overlay-buffer sibling-overlay) sibling)
-                     (= (overlay-start sibling-overlay) 1))",
-        ).unwrap(), Value::TRUE, "{clear}");
-        assert_eq!(vm.eval_source_raw(
-            r#"(progn (goto-char 2)
-                      (insert "x")
-                      (and (= (overlay-start sibling-empty) 2)
-                           (= (overlay-end sibling-empty) 2)
-                           (= (marker-position keep-marker) 4)))"#,
-        ).unwrap(), Value::TRUE, "{clear}");
-    }
-}
-
-#[test]
-fn full_span_remove_can_keep_an_overlay_with_a_nil_key() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    let result = vm.eval_source_raw(
-        r#"(with-temp-buffer
-               (insert "abcdef")
-               (let ((removed (make-overlay 1 7))
-                     (kept (make-overlay 3 4)))
-                 (overlay-put kept nil 'keep)
-                 (remove-overlays)
-                 (and (not (overlay-buffer removed))
-                      (eq (overlay-buffer kept) (current-buffer))
-                      (= (overlay-start kept) 3)
-                      (= (overlay-end kept) 4))))"#,
+    vm.eval_source_raw(
+        r#"(progn (set-buffer (get-buffer-create "clear overlay base"))
+                  (insert "abcd")
+                  (setq keep-marker (copy-marker 3)
+                        keep-overlay (make-overlay 2 4)
+                        empty-overlay (make-overlay 5 5))
+                  (overlay-put keep-overlay 'face 'bold)
+                  (setq sibling (make-indirect-buffer (current-buffer) "clear overlay sibling"))
+                  (with-current-buffer sibling
+                    (setq sibling-overlay (make-overlay 1 4)
+                          sibling-empty (make-overlay 2 2 nil t nil))))"#,
     ).unwrap();
-    assert_eq!(result, Value::TRUE);
+    let buffer = vm.buffer_cell();
+    vm.eval_source_raw("(delete-all-overlays)").unwrap();
+    let b = vm.annotated(buffer).unwrap();
+    assert!(b.overlay_values.is_empty());
+    assert_eq!(b.store().overlays().owner_len(b.overlay_owner), 0);
+    assert_eq!(vm.eval_source_raw(
+        r"(and (not (overlay-buffer keep-overlay))
+                 (not (overlay-buffer empty-overlay))
+                 (eq (overlay-get keep-overlay 'face) 'bold)
+                 (= (marker-position keep-marker) 3)
+                 (eq (overlay-buffer sibling-overlay) sibling)
+                 (= (overlay-start sibling-overlay) 1))",
+    ).unwrap(), Value::TRUE);
+    assert_eq!(vm.eval_source_raw(
+        r#"(progn (goto-char 2)
+                  (insert "x")
+                  (and (= (overlay-start sibling-empty) 2)
+                       (= (overlay-end sibling-empty) 2)
+                       (= (marker-position keep-marker) 4)))"#,
+    ).unwrap(), Value::TRUE);
 }
 
-#[test]
-fn full_span_remove_checks_effective_overlay_properties() {
-    let mut vm = Vm::new();
-    vm.install_lisp_prelude().unwrap();
-    let result = vm.eval_source_raw(
-        r#"(with-temp-buffer
-               (insert "abc")
-               (let ((o (make-overlay 1 4))
-                     (category (make-symbol "keep")))
-                 (put category 'keep t)
-                 (overlay-put o 'category category)
-                 (remove-overlays nil nil 'keep nil)
-                 (eq (overlay-buffer o) (current-buffer))))"#,
-    ).unwrap();
-    assert_eq!(result, Value::TRUE);
-}
-
-// Linux's: it reads the thread's CPU time from /proc.
-#[cfg(target_os = "linux")]
-#[test]
-fn bulk_overlay_removal_scaling_and_evaporation_roots() {
-    for evaporating in [false, true] {
-        for population in [6673, 13346, 26692] {
-            let cpu_ns = || {
-                std::fs::read_to_string("/proc/thread-self/schedstat")
-                    .unwrap()
-                    .split_whitespace()
-                    .next()
-                    .unwrap()
-                    .parse::<u64>()
-                    .unwrap()
-            };
-            let mut samples = Vec::new();
-            let mut cpu_samples = Vec::new();
-            for _ in 0..3 {
-                let mut vm = Vm::new();
-                vm.allocate_object(Object::String(Box::new(data::LispString::new("dead"))));
-                let buffer = vm.allocate_object(Object::Buffer(Box::new(
-                    text::Text::new(&vec![b'x'; population * 2]).unwrap().into(),
-                )));
-                vm.set_buffer_cell(buffer);
-                for i in 0..population {
-                    let overlay = vm.allocate_object(Object::Overlay(Box::new(Overlay {
-                        buffer: Value::NIL,
-                        id: None,
-                        front: Bias::Left,
-                        rear: Bias::Left,
-                        properties: Vec::new(),
-                        inserted: 0,
-                    })));
-                    vm.move_overlay_object(
-                        overlay,
-                        Value::integer(i * 2 + 1).unwrap(),
-                        Value::integer(i * 2 + 2).unwrap(),
-                        buffer,
-                    )
-                    .unwrap();
-                    if evaporating {
-                        let evap = vm.intern("evaporate");
-                        vm.overlay_put_primitive(overlay, &[overlay, evap, Value::TRUE]).unwrap();
-                    }
-                }
-                vm.collect(&mut []);
-                let buffer = vm.buffer_cell();
-                let evap = vm.intern("evaporate");
-                let b = vm.annotated(buffer).unwrap();
-                assert_eq!(b.overlay_values.len(), population);
-                assert_eq!(b.store().overlays().owner_len(b.overlay_owner), population);
-                for (&id, &overlay) in &b.overlay_values {
-                    assert_eq!(vm.overlay(overlay).unwrap().id, Some(id));
-                    assert_eq!(vm.overlay(overlay).unwrap().buffer, buffer);
-                    assert_eq!(vm.overlay_get(overlay, evap).unwrap() != Value::NIL, evaporating);
-                }
-                let cpu_start = cpu_ns();
-                let start = std::time::Instant::now();
-                vm.annotation_primitive(Primitive::RemoveOverlays, 0, 0)
-                    .unwrap();
-                samples.push(start.elapsed().as_nanos());
-                cpu_samples.push(cpu_ns() - cpu_start);
-                let b = vm.annotated(buffer).unwrap();
-                assert!(b.overlay_values.is_empty());
-                assert_eq!(b.store().overlays().owner_len(b.overlay_owner), 0);
-                assert!(b.store().markers().is_empty());
-                vm.collect(&mut []);
-                assert_eq!(vm.heap_objects(), 1);
-            }
-            samples.sort_unstable();
-            cpu_samples.sort_unstable();
-            eprintln!(
-                "bulk-remove population={population} evaporating={evaporating} median_ns={} median_cpu_ns={} samples_ns={samples:?} cpu_samples_ns={cpu_samples:?}",
-                samples[1], cpu_samples[1]
-            );
-        }
-    }
-}
 #[test]
 fn overlay_identity_is_not_a_copyable_sequence() {
     let mut vm = Vm::new();

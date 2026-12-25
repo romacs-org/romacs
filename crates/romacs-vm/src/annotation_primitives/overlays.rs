@@ -45,10 +45,6 @@ impl AnnotatedBuffer {
         result
     }
 
-    pub(super) fn matching_overlays(&self, query: Query) -> Result<Vec<Value>> {
-        self.matching_overlays_masked(query, u64::MAX)
-    }
-
     pub(super) fn matching_overlays_masked(&self, query: Query, mask: u64) -> Result<Vec<Value>> {
         let mut found = Vec::new();
         self.visit_owned_masked(query, mask, |v, _| { found.push(v); Ok(()) })?;
@@ -353,19 +349,6 @@ impl Vm {
             self.detach_overlay_handle(v)?;
         }
         Ok(())
-    }
-
-    pub(super) fn remove_covers_index(&self, buffer: Value, start: usize, end: usize, key: Value, value: Value) -> Result<bool> {
-        let target = self.annotated(buffer)?;
-        if start != 0 || end != target.len_bytes() {
-            return Ok(false);
-        }
-        for &overlay in target.overlay_values.values() {
-            if self.overlay_get(overlay, key)? != value {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 
     pub(super) fn move_overlay_object(

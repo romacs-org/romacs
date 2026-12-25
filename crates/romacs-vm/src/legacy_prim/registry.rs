@@ -129,7 +129,7 @@ legacy! {
     OverlaysAt = "overlays-at", (1, Some(2));
     OverlaysIn = "overlays-in", (2, Some(2));
     NextOverlayChange = "next-overlay-change", (1, Some(1));
-    RemoveOverlays = "remove-overlays", (0, Some(4));
+    RemoveOverlays = "#:vm2-remove-overlays", (0, Some(4));
     Consp = "consp", (1, Some(1));
     CarSafe = "car-safe", (1, Some(1));
     Symbolp = "symbolp", (1, Some(1));

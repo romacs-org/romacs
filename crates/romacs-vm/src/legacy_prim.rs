@@ -32,7 +32,7 @@ impl Primitive {
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
             | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
-            | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight | Op::RemoveOverlays => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
@@ -62,8 +62,7 @@ fn editor_kernel(p: Op) -> Kernel {
         | Op::MakeMarker | Op::SetMarker | Op::CopyMarker | Op::MarkerPosition | Op::MarkerBuffer
         | Op::MarkerInsertionType | Op::SetMarkerInsertionType | Op::InsertBeforeMarkers
         | Op::MakeOverlay | Op::MoveOverlay | Op::DeleteOverlay | Op::OverlayStart | Op::OverlayEnd
-        | Op::OverlayGet | Op::OverlayPut | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange
-        | Op::RemoveOverlays => Vm::annotation_primitive,
+        | Op::OverlayGet | Op::OverlayPut | Op::OverlaysAt | Op::OverlaysIn | Op::NextOverlayChange => Vm::annotation_primitive,
         Op::Insert | Op::DeleteRegion | Op::Substring | Op::Narrow | Op::CharToByte
         | Op::ByteToChar | Op::SetMultibyte | Op::BufferString | Op::ByteString | Op::DecodeUtf8
         | Op::StringToBytes | Op::IsMultibyte | Op::InsertFileBytes | Op::EncodeBufferUtf8
