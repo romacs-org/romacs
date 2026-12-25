@@ -478,10 +478,7 @@ while the list shows one; else stop."
 (defun romacs-list--stop ()
   "Stop the list's clock and banner: its buffer goes, or leaves the mode."
   (romacs-list--stop-ticker)
-  (romacs-list--stop-banner)
-  (romacs-list--clear-selection)
-  (mapc (lambda (pair) (delete-overlay (cdr pair))) romacs-list--inactive-ovs)
-  (setq romacs-list--inactive-ovs nil))
+  (romacs-list--stop-banner))
 
 ;;; Windows
 
@@ -577,7 +574,7 @@ up, on the row of the level it came from."
   ;; Loaded now, its directory on `load-path': its cells cut through it.
   (require 'romacs-truncate)
   ;; The row at point is highlighted in the selected window alone; each
-  ;; other window showing the list gets its own (`romacs-list--focus').
+  ;; other window showing the list gets its own (`romacs-list--selected-row').
   ;; Hide the text cursor so row focus reads cleanly without slicing
   ;; through column-0 gutter marks (`romacs-cursor-shape-mode' respects nil).
   (setq-local truncate-lines t
@@ -590,11 +587,6 @@ up, on the row of the level it came from."
   (add-hook 'change-major-mode-after-body-hook #'romacs-list--highlight nil t)
   (add-hook 'window-buffer-change-functions #'romacs-list--shown-in nil t)
   (add-hook 'window-size-change-functions #'romacs-list--resized nil t)
-  ;; The row at point calms out of focus: as the selection moves, and as
-  ;; the list is shown in or taken from the selected window.
-  (add-hook 'window-selection-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-buffer-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-scroll-functions #'romacs-list--scrolled nil t)
   (add-hook 'kill-buffer-hook #'romacs-list--stop nil t)
   (add-hook 'change-major-mode-hook #'romacs-list--stop nil t))
 

@@ -715,11 +715,14 @@ digits, in the first eight columns.  On a card with a fill of its own, which
 says its state, the outline alone glows.
 
 =romacs-list= gives every list's row at point such a box, and a picker's
-layer the row its =romacs-layer-selection= parameter names.  Any other view asks
-=romacs-ui-selection= for one, on an overlay of the selected row or tile
-(=:extent inline=), with an =:id= of its own for each.  =:motion-selection= in
-the theme's style is =glow=, the default, or nil, and =romacs-style-overrides=
-wins over it.
+layer the row its =romacs-layer-selection= parameter names.  Any other view of
+rows calls =romacs-list-select-setup= once in its buffer, with a function that
+gives the bounds and the box of the row at point, or nil where there is none.
+The box then follows point in each window showing the view, and costs next to
+nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
+the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
+each.  =:motion-selection= in the theme's style is =glow=, the default, or nil,
+and =romacs-style-overrides= wins over it.
 
 ** Faces
 
