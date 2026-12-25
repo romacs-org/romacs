@@ -152,6 +152,10 @@ answers at once, from inside its stopper."
   "Return non-nil when A and B name the same directory."
   (and a b (equal (vc-status-worktrees--true-directory a) (vc-status-worktrees--true-directory b))))
 
+(defun vc-status-worktrees-linked-main (main root)
+  "MAIN, the main worktree, when ROOT is another one, else nil."
+  (and main (not (vc-status-worktrees--same-dir-p main root)) main))
+
 (defun vc-status-worktrees--candidates (worktrees root)
   "Those of WORKTREES that may show in ROOT's status, each with its :owner,
 the live agent there: neither the main one, nor ROOT, nor one gone.

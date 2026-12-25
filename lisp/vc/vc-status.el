@@ -127,7 +127,7 @@ Recent commits exclude commits already listed in Unpushed."
 
 (defun vc-status--header ()
   "Render the header block above the sections."
-  (vc-status-render-header (vc-status--root) vc-status--data vc-status--error
+  (vc-status-render-header vc-status--data vc-status--error
                            vc-status--slow vc-status--waiting (vc-status--owner)
                            (float-time) (vc-status--window-width)))
 
@@ -319,7 +319,9 @@ its rows have come, else what shows."
   (vc-change-end-write)
   (vc-status--settled)
   (when data
-    (setq vc-status--data (vc-status--fingerprint data))
+    (setq vc-status--data (vc-status--fingerprint
+                           (plist-put data :linked-main (vc-status-worktrees-linked-main
+                                                         (plist-get data :main-root) (vc-status--root)))))
     (vc-status--cache-tree-summary vc-status--data))
   (setq vc-status--error error)
   (vc-status--render)

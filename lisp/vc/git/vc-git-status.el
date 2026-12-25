@@ -232,8 +232,9 @@ once with (UNSTAGED . STAGED) hash tables."
           (t (mapc #'funcall local-stops)
              (funcall finish (cons nil nil))))))))
 
-(defun vc-git--status-assemble (root operation results)
-  "Combine RESULTS of a status read in ROOT with OPERATION into one plist."
+(defun vc-git--status-assemble (operation bisect main-root results)
+  "Combine RESULTS of a status read with OPERATION, BISECT and MAIN-ROOT
+into one plist."
   (pcase-let* ((`(,status ,recent ,stashes ,unpushed ,unpulled ,tag ,upstream ,stats) results)
                (head (car recent))
                (files (vc-git--status-attach-stats (plist-get status :files) (car stats) (cdr stats)))
@@ -241,8 +242,7 @@ once with (UNSTAGED . STAGED) hash tables."
     (append base (list :head head :subject (plist-get head :subject) :recent recent
                        :stashes stashes :unpushed unpushed :unpulled unpulled
                        :tag tag :upstream-commit (car upstream)
-                       :operation operation :bisect (vc-git-ops-bisect-state root)
-                       :main-root (vc-git-review-main-root root)))))
+                       :operation operation :bisect bisect :main-root main-root))))
 
 (defun vc-git--status-starters (root part on-status)
   "Return Phase 1 query starter thunks for ROOT, reporting to PART and ON-STATUS."
@@ -280,7 +280,11 @@ the gits still running (`vc-git--status-queries')."
                    (funcall waiting (mapcar (lambda (i) (aref vc-git--status-queries i)) left)))))
          (join (vc-git--change-join
                 8 (lambda (results error)
-                    (funcall callback (and results (vc-git--status-assemble root operation results)) error))))
+                    (funcall callback
+                             (and results
+                                  (vc-git--status-assemble operation (vc-git-ops-bisect-state root)
+                                                           (vc-git-review-main-root root) results))
+                             error))))
          (part (lambda (index value error)
                  (setq left (delq index left))
                  (when left (funcall said))
