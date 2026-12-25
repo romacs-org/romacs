@@ -570,21 +570,17 @@ is the one that ends before END."
     ;; it is probably not the case that the line should be included in the
     ;; reversal; it isn't difficult to add it afterward.
     (or (and (eolp) (not (bolp))) (progn (forward-line -1) (end-of-line)))
-    (setq end (point-marker))
+    (setq end (point))
     (when (<= end beg)
       (user-error "There are no full lines in the region"))
-    ;; The real work.  This thing cranks through memory on large regions.
-    (let (ll (do t))
-      (while do
-	(goto-char beg)
-	(setq ll (cons (buffer-substring (point) (progn (end-of-line) (point)))
-		       ll))
-	(setq do (/= (point) end))
-	(delete-region beg (if do (1+ (point)) (point))))
-      (while (cdr ll)
-	(insert (car ll) "\n")
-	(setq ll (cdr ll)))
-      (insert (car ll)))))
+    ;; One deletion and one insertion: a tree-sitter mode's tree keeps what
+    ;; is deleted until the next parse, and each further edit walks it.
+    ;; The text is ready before the deletion, so a quit leaves the region whole.
+    (let* ((lines (save-match-data
+                    (split-string (buffer-substring beg end) "\n")))
+           (text (string-join (nreverse lines) "\n")))
+      (delete-region beg end)
+      (insert text))))
 
 ;;;###autoload
 (defun delete-duplicate-lines (beg end &optional reverse adjacent keep-blanks

@@ -1,3 +1,0 @@
-platform: MS-Windows build only
-called: lisp/arc-mode.el archive-zip-summarize
-called: lisp/international/mule-cmds.el set-locale-environment

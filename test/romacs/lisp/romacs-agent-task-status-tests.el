@@ -246,5 +246,67 @@ completes it (`romacs-agent--completed-turn'), its parent not told."
       (should-not (equal status "limited"))
       (should-not (eq key 'limited)))))
 
+(defmacro romacs-agent-task-status-tests--waiting (&rest body)
+  "BODY with `child' running and a wait on it admitted.  (answer) runs the
+pass a wake asked for, if any, and returns the status the wait answered."
+  (declare (indent 0))
+  `(romacs-agent-task-status-tests--with
+     (let* ((romacs-mcp--deferred nil) (romacs-mcp--deferred-timer nil) (romacs-mcp--deferred-alarm nil)
+            (romacs-mcp--deferred-woken nil) (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+            (sent nil))
+       (ignore surfaces)
+       (setf (romacs-agent-state child) 'running (romacs-agent-input-seq child) 3 (romacs-agent-turns child) 0)
+       (cl-letf (((symbol-function 'romacs-mcp--live-p) (lambda (&rest _) t))
+                 ((symbol-function 'run-at-time) (lambda (&rest _) 'timer))
+                 ((symbol-function 'cancel-timer) #'ignore)
+                 ((symbol-function 'romacs-agent-stop) #'ignore)
+                 ((symbol-function 'romacs-mcp--send)
+                  (lambda (_ response)
+                    (setq sent (gethash "status" (json-parse-string
+                                                  (gethash "text" (aref (gethash "content" (gethash "result" response)) 0)))))
+                    nil)))
+         (cl-flet ((answer () (when romacs-mcp--deferred-woken (romacs-mcp--poll-woken)) sent))
+           (pcase-let ((`(,_ ,poll ,deadline ,_) (romacs-agent-tools--wait child 600000 (float-time))))
+             (romacs-mcp--defer-request (list :peer 'relay :generation 1 :message (romacs-mcp--object)) 1 poll nil deadline))
+           ,@body)))))
+
+(ert-deftest romacs-agent-task-status-every-end-wakes-its-wait ()
+  "What ends a wait wakes it; the text streamed before wakes none."
+  (dolist (case '(("completed" :type done :text "ok") ("failed" :type done :error t :text "no")
+                  ("limited" :type done :error t :limit t :text "limit") ("failed" :type exit :status 1)
+                  ("waiting" :type approval :request-id "r" :tool "Bash")
+                  ("waiting" :type approval :request-id "q" :tool "Question" :question t)
+                  ("cancelled" . cancel)))
+    (ert-info ((format "%S" case))
+      (romacs-agent-task-status-tests--waiting
+        (let ((romacs-agent-approval-policy 'ask) (time (float-time)))
+          (dolist (type romacs-agent--increments)
+            (romacs-agent--raise child (list :type type :text "x" :time time)))
+          (should-not romacs-mcp--deferred-woken)
+          (if (eq (cdr case) 'cancel)
+              (progn (setf (romacs-agent-cancelled child) t)
+                     (romacs-agent--raise child '(:type status :text "cancelled")))
+            (romacs-agent--raise child (append (cdr case) (list :seq 4 :last t :time time))))
+          (should (equal (answer) (car case))))))))
+
+(ert-deftest romacs-agent-task-status-the-last-record-drained-wakes-a-wait ()
+  "A subagent's end waits for the records after it; the last of them read,
+no event says so."
+  (romacs-agent-task-status-tests--waiting
+    (let ((process (make-pipe-process :name "drained" :noquery t)))
+      (unwind-protect
+          (progn
+            (process-put process 'romacs-agent child)
+            (process-put process 'frames '("more"))
+            (setf (romacs-agent-connection child) process)
+            (romacs-agent--raise child '(:type done :seq 4 :text "working" :last t))
+            (setf (nthcdr 4 (car (romacs-agent-ends child))) '(t))
+            (should-not (answer))
+            (cl-letf (((symbol-function 'romacs-agent--filter-lines)
+                       (lambda (process _) (process-put process 'frames nil))))
+              (romacs-agent--drain process))
+            (should (equal (answer) "completed")))
+        (delete-process process)))))
+
 (provide 'romacs-agent-task-status-tests)
 ;;; romacs-agent-task-status-tests.el ends here

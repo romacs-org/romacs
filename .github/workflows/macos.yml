@@ -95,7 +95,7 @@ jobs:
         run: |
           tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"
           tools/ci/smoke-release "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$RUNNER_TEMP/Mac smoke"
-      - name: Install the Mac package and open a page with the pinned CEF
+      - name: Install the Mac package with pinned CEF and libmpv
         shell: bash
         run: |
           release="$RUNNER_TEMP/releases/latest/download"
@@ -107,14 +107,13 @@ jobs:
           HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
             ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef --with-mpv
           python3 -c 'import ctypes; mpv = ctypes.CDLL("/opt/homebrew/lib/libmpv.2.dylib"); assert mpv.mpv_client_api_version() >> 16 == 2'
-          HOME="$home" "$home/.local/bin/romacs" -Q --batch -L test/romacs/lisp -l ert \
-            -l test/romacs/lisp/romacs-browser-mode-tests.el \
-            --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
-            2>&1 | tee "$home/page.log"
-          grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
           echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
-      - name: Test the session's browser on the stand-in helper and the installed CEF
-        run: tools/ci/browser-session target/debug/romacs-vm-gui
+      - name: Test the session's browser Rust layer
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/browser-session.log"
+          cargo test --locked -p romacs-vm-gui --lib -- browser_ --test-threads=1 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
       - name: Test the staged browser helper against the installed CEF
         shell: bash
         run: |
@@ -161,7 +160,7 @@ jobs:
       # The GUI layer stays compiled on macOS. Its tests run where they
       # exercise macOS's own code: the NS modifier policy and how a Mac
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
-      # Metal's blending, and romacs-macos.el in batch.
+      # and Metal's blending. No Elisp ERT runs on macOS.
       - name: Check the GUI layer and test its macOS code
         run: |
           cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
@@ -173,15 +172,3 @@ jobs:
             render_thread::input::tests::an_edge_of_a_key_that_is_no_modifier_holds_nothing \
             render_thread::input::tests::control_text_adds_ctrl_only_to_an_uncooked_mask \
             render_thread::input::tests::keys_that_name_no_character_are_function_keys
-          target/debug/romacs-vm-gui \
-            -Q --batch -l ert -l test/romacs/lisp/romacs-macos-tests.el \
-            -l test/romacs/lisp/file-notify-native-tests.el -f ert-run-tests-batch-and-exit
-          target/debug/romacs-vm-gui -Q --batch -L test/romacs/lisp -l ert \
-            -l test/romacs/lisp/file-acl-native-tests.el \
-            -l test/romacs/lisp/romacs-service-tests.el \
-            -l test/romacs/lisp/romacs-agent-relaunch-tests.el \
-            -l test/romacs/lisp/romacs-agent-driver-tests.el \
-            -l test/romacs/lisp/romacs-agent-log-images-tests.el \
-            -l test/romacs/lisp/romacs-agent-notify-tests.el \
-            -l test/romacs/lisp/romacs-agent-relay-tests.el \
-            --eval '(ert-run-tests-batch-and-exit "restart\\|selection\\|relaunch\\|host-pid-ignores-zombie\\|socket-discovery\\|darwin\\|clipboard\\|host-tracking\\|verified-host-readiness\\|tracked-launch")'

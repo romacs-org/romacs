@@ -2,8 +2,7 @@
 """The tree-sitter grammars Romacs ships (crates/romacs-grammars).
 
 Each grammar is the commit its GNU ts mode pins in
-`treesit-language-source-alist', linked into the executable
-(ledger/divergences VM2-TREESIT-BUNDLED).
+`treesit-language-source-alist', linked into the executable.
 
   check [--root ROOT]   Every source file Cargo compiles for a grammar is the
                         one crates/romacs-grammars/sources.json records for
