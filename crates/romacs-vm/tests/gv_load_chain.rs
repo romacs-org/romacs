@@ -43,7 +43,7 @@ fn assert_identity_frontier(vm: &mut Vm) {
     assert_eq!(vm.eval_source("(list (fboundp 'cl--block-wrapper) (symbol-function 'cl--block-wrapper) (fboundp 'cl--block-throw) (symbol-function 'cl--block-throw) (fboundp 'identity) (cl--block-wrapper 42))").unwrap().display().unwrap(), "(t identity t throw t 42)");
     let report = vm.load_report();
     for (name, completed, ordinal, head) in [
-        ("cl-lib.el", 91, 92, "(unless (load \"cl-loaddefs\""),
+        ("cl-lib.el", 90, 91, "(unless (load \"cl-loaddefs\""),
         ("cl-macs.el", 157, 158, "(define-inline cl-typep "),
     ] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()

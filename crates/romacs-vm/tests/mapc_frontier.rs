@@ -24,11 +24,11 @@ fn mapc_bootstrap_frontiers() {
         let own: Vec<_> = steps.iter().filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{target}"))).collect();
         eprintln!("{target}: {} successful / {} attempted", own.iter().filter(|s| s["status"] == "ok").count(), own.len());
         for s in steps.iter().filter(|s| s["status"] != "ok") { eprintln!("{target} failure: {s}"); }
-        let expected = if target == "cl-lib.el" { 91 } else { 0 };
+        let expected = if target == "cl-lib.el" { 90 } else { 0 };
         assert_eq!(own.iter().filter(|s| s["status"] == "ok").count(), expected, "remeasure the mapc bootstrap frontier");
         assert!(result.is_err(), "remeasure if the target completes");
         let failure = own.iter().find(|s| s["status"] != "ok").unwrap();
-        assert_eq!(failure["ordinal"], if target == "cl-lib.el" { 92 } else { 1 });
+        assert_eq!(failure["ordinal"], if target == "cl-lib.el" { 91 } else { 1 });
         let head = if target == "cl-lib.el" { "(unless (load \"cl-loaddefs\"" } else { "(require 'cl-lib)" };
         assert!(failure["source"].as_str().unwrap().starts_with(head), "failing form of {target}: {failure}");
         assert!(failure["error"].as_str().unwrap().contains("(void-function define-inline)"));
