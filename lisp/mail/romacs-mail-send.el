@@ -148,27 +148,6 @@ The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
      (own own)
      (t message-dont-reply-to-names))))
 
-(defun romacs-mail-send--pick-from (&optional prompt-p)
-  "Pick a `From' header string from `romacs-mail-accounts', or nil.
-Prompts when PROMPT-P is non-nil and more than one account is configured."
-  (when romacs-mail-accounts
-    (let ((choices (mapcar #'romacs-mail-account-from romacs-mail-accounts)))
-      (if (and prompt-p (> (length choices) 1))
-          (completing-read "From: " choices nil nil nil nil (car choices))
-        (car choices)))))
-
-(defun romacs-mail-send--buffer-account (orig-buf)
-  "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."
-  (with-current-buffer orig-buf
-    (save-restriction
-      (mail-narrow-to-head)
-      (romacs-mail-send--match-account
-       (list (mail-fetch-field "delivered-to" nil t)
-             (mail-fetch-field "to" nil t)
-             (mail-fetch-field "cc" nil t))
-       romacs-mail-accounts
-       (list (mail-fetch-field "from"))))))
-
 ;;; Compose UI coherence
 
 (defun romacs-mail-send--kind-info (kind)
@@ -419,6 +398,27 @@ in place of text a stretch is not drawn, but its characters, with gaps."
         (goto-char reply-pt)))))
 
 ;;; Compose buffer setup and commands
+
+(defun romacs-mail-send--pick-from (&optional prompt-p)
+  "Pick a `From' header string from `romacs-mail-accounts', or nil.
+Prompts when PROMPT-P is non-nil and more than one account is configured."
+  (when romacs-mail-accounts
+    (let ((choices (mapcar #'romacs-mail-account-from romacs-mail-accounts)))
+      (if (and prompt-p (> (length choices) 1))
+          (completing-read "From: " choices nil nil nil nil (car choices))
+        (car choices)))))
+
+(defun romacs-mail-send--buffer-account (orig-buf)
+  "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."
+  (with-current-buffer orig-buf
+    (save-restriction
+      (mail-narrow-to-head)
+      (romacs-mail-send--match-account
+       (list (mail-fetch-field "delivered-to" nil t)
+             (mail-fetch-field "to" nil t)
+             (mail-fetch-field "cc" nil t))
+       romacs-mail-accounts
+       (list (mail-fetch-field "from"))))))
 
 (defun romacs-mail-send--capture-draft ()
   "Record the editable pre-encoding draft text before `message-send-hook' runs."

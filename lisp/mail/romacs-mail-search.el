@@ -186,6 +186,8 @@ HITS maps a thread id to why it matched."
           :more (plist-get page :more)
           :stamp (plist-get page :stamp))))
 
+;;; Rows read, and why they matched
+
 (defconst romacs-mail-search--ages-last 300
   "The seconds the ages in a list's rows (`12m', `3h') stand as they were
 read when the list is shown again.")
@@ -213,8 +215,6 @@ HITS keeps why each row matched the TERMS of QUERY."
                 (and (< (- (float-time) read) romacs-mail-search--ages-last)
                      (romacs-rows-current-p sql-source stamp read)))
      :cancel (lambda (ticket) (romacs-rows-cancel sql-source ticket)))))
-
-;;; Why rows matched
 
 (defun romacs-mail-search--want-hits (buf query hits rows)
   "Ask the daemon why the threads of ROWS (formatted rows) in BUF matched QUERY,

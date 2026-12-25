@@ -2807,12 +2807,12 @@ refresh, and legacy row-view clearing."
   (should (equal (romacs-mail-find--people-text "from:stef") "stef"))
   (should-not (romacs-mail-find--people-text "from:"))
   (let ((people (list (romacs-agent-rpc-object "name" "Ann Example" "address" "ann@example.org"))))
-    (should (equal (romacs-mail-find--candidates "-to:ann" people) '("-to:ann@example.org"))))
-  (cl-letf (((symbol-function 'romacs-mail-known-tags) (lambda () '("inbox" "emacs-bugs" "unread"))))
-    (should (equal (romacs-mail-find--candidates "tag:bug" nil) '("tag:emacs-bugs"))))
-  (should (equal (romacs-mail-find--candidates "date:1" nil) '("date:1y..")))
-  (should (equal (romacs-mail-find--candidates "fr" nil) '("from:")))
-  (should-not (romacs-mail-find--candidates "subject:x" nil))
+    (should (equal (romacs-mail-find--candidates "-to:ann" people nil nil) '("-to:ann@example.org"))))
+  (should (equal (romacs-mail-find--candidates "tag:bug" nil '("inbox" "emacs-bugs" "unread") nil)
+                 '("tag:emacs-bugs")))
+  (should (equal (romacs-mail-find--candidates "date:1" nil nil nil) '("date:1y..")))
+  (should (equal (romacs-mail-find--candidates "fr" nil nil nil) '("from:")))
+  (should-not (romacs-mail-find--candidates "subject:x" nil nil nil))
   ;; The table's own style shows people found by name, not by the typed text.
   (with-temp-buffer
     (let ((table (romacs-mail-find--table)))

@@ -45,6 +45,9 @@
   '("today" "yesterday" "7d.." "30d.." "1y.." "2y..1y")
   "`date:' values offered.")
 
+(defconst romacs-mail-find--tag-field "\\`\\(-?\\(?:tag\\|is\\):\\)\\(.*\\)"
+  "A query term that takes a tag: its key, then the text typed for one.")
+
 ;;; Daemon capabilities
 
 (defun romacs-mail-find-capable-p (method)
@@ -83,8 +86,9 @@ at the first blank outside double quotes."
   (let ((case-fold-search t) (re (regexp-quote text)))
     (seq-filter (lambda (c) (string-match-p re c)) candidates)))
 
-(defun romacs-mail-find--candidates (field people)
+(defun romacs-mail-find--candidates (field people tags folders)
   "Completions of query term FIELD, PEOPLE the daemon's for its text.
+TAGS and FOLDERS are all those of the index.
 A `from:'/`to:' term completes to an address of PEOPLE (hash tables
 with \"name\" and \"address\"); `tag:', `folder:' and `date:' to their
 values; anything else to the prefixes it is part of."
@@ -92,14 +96,14 @@ values; anything else to the prefixes it is part of."
    ((string-match "\\`\\(-?\\(?:from\\|to\\):\\)" field)
     (let ((key (match-string 1 field)))
       (mapcar (lambda (p) (concat key (gethash "address" p))) people)))
-   ((string-match "\\`\\(-?\\(?:tag\\|is\\):\\)\\(.*\\)" field)
+   ((string-match romacs-mail-find--tag-field field)
     (let ((key (match-string 1 field)))
       (mapcar (lambda (tag) (concat key tag))
-              (romacs-mail-find--matching (match-string 2 field) (romacs-mail-known-tags)))))
+              (romacs-mail-find--matching (match-string 2 field) tags))))
    ((string-match "\\`\\(-?folder:\\)\\(.*\\)" field)
     (let ((key (match-string 1 field)))
       (mapcar (lambda (f) (concat key (if (string-match-p "[[:space:]\"]" f) (format "%S" f) f)))
-              (romacs-mail-find--matching (match-string 2 field) romacs-mail--folders))))
+              (romacs-mail-find--matching (match-string 2 field) folders))))
    ((string-match "\\`\\(-?date:\\)\\(.*\\)" field)
     (let ((key (match-string 1 field)))
       (mapcar (lambda (d) (concat key d))
@@ -186,7 +190,8 @@ that asks it."
           (_
            (let* ((text (romacs-mail-find--people-text field))
                   (people (and text (romacs-mail-find--people text minibuffer)))
-                  (all (romacs-mail-find--candidates field people)))
+                  (tags (and (string-match-p romacs-mail-find--tag-field field) (romacs-mail-known-tags)))
+                  (all (romacs-mail-find--candidates field people tags romacs-mail--folders)))
              (setq typed (or text ""))
              (dolist (p people)
                (puthash (concat (substring field 0 (1+ (string-search ":" field))) (gethash "address" p))
