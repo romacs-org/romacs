@@ -27,7 +27,7 @@
              romacs-agent-log--end (point-min-marker)
              romacs-agent-log--input (point-min-marker))
        (set-marker-insertion-type romacs-agent-log--end t)
-       (cl-letf (((symbol-function 'romacs-agent-log-tables--window-width) (lambda () width)))
+       (cl-letf (((symbol-function 'romacs-agent-log-fit--window-width) (lambda () width)))
          (save-window-excursion
            (set-window-buffer (selected-window) (current-buffer))
            (cl-flet* ((draw (&rest event) (romacs-agent-log-draw session event))

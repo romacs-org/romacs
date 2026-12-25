@@ -772,7 +772,7 @@ On the transcript's text:
   (add-to-invisibility-spec 'romacs-markdown-markup)
   (setq-local romacs-markdown-link-at-point-function #'romacs-agent-log-links-at)
   (romacs-markdown-setup-link-display)
-  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-tables-refresh nil t)
+  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-fit-again nil t)
   (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-quote-refresh nil t)
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil)
@@ -783,11 +783,11 @@ On the transcript's text:
   (setq-local pending-undo-list nil undo-in-region nil)
   ;; A quote's bar is decoration: never in what one copies.
   (add-function :filter-return (local 'filter-buffer-substring-function) #'romacs-agent-log--undecorated)
-  (add-hook 'window-size-change-functions #'romacs-agent-log-tables-refit nil t)
+  (add-hook 'window-size-change-functions #'romacs-agent-log-fit nil t)
   ;; A narrower pane can leave the chat without resizing any pane still in it.
-  (add-hook 'window-configuration-change-hook #'romacs-agent-log-tables-refit nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-log-tables--cancel nil t)
-  (add-hook 'change-major-mode-hook #'romacs-agent-log-tables--cancel nil t)
+  (add-hook 'window-configuration-change-hook #'romacs-agent-log-fit nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-log-fit--cancel nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-log-fit--cancel nil t)
   (romacs-agent-log-attach-setup)
   (add-hook 'after-change-functions #'romacs-agent-log--composer-plain nil t)
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))

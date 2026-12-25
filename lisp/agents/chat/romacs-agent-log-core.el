@@ -38,6 +38,10 @@ the chat's column (`romacs-measure').  RET on it shows all of it."
 A narrower window may wrap or truncate a row."
   :type 'natnum :group 'romacs-agent)
 
+(defun romacs-agent-log--page-width ()
+  "The columns of the current chat's page."
+  (or romacs-measure 80))
+
 (defcustom romacs-agent-log-thinking-display 'summary
   "How agent reasoning is shown in a chat transcript.
 `summary' shows a short preview of each reasoning block (up to
