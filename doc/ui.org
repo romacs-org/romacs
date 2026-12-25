@@ -742,9 +742,9 @@ a plan under an accent head.
 ** Blocks
 
 The =romacs-block= property, on text or an overlay, draws a rounded box
-behind the text it covers: a card, a chat bubble, a chip.  It paints only;
-widths, wrapping, motion, clicks and copying are as without it, and
-=--batch= ignores it.  Its value is =(romacs-block . PLIST)=, or a list of
+behind the text it covers: a card, a chat bubble, a chip.  Without a =:pad=
+it paints only: widths, wrapping, motion and clicks are as without it.
+Copying never sees it, and =--batch= ignores it.  Its value is =(romacs-block . PLIST)=, or a list of
 these, the outermost first and at most four, for a box inside a box.
 
 | Key            | Meaning                                                                      |
@@ -757,6 +757,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
+| =:pad=         | Pixels the box keeps free around its lines: =N=, =(H . V)= or =(LEFT TOP RIGHT BOTTOM)= (below) |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
 | =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
@@ -765,6 +766,19 @@ these, the outermost first and at most four, for a box inside a box.
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
 switch recolours the boxes.  A malformed value draws nothing.
+
+*** The room in a box
+
+=:pad= moves the text: its lines are laid out as in a narrower window, and
+the first and the last are higher by the room over and under them.  The pads
+of nested boxes add up.  A box that draws nothing and has a =:pad= is a
+margin.  Clicks, motion, wrapping and =window-text-pixel-size= count the room,
+and =:align-to= counts from the inside of it.  An =inline= box, a selection's,
+and one in a terminal, the minibuffer or a batch session keep none.  An
+overlay's box is drawn in place of the text's boxes under it, as ever, but
+their room stays, so a flash or a hover over a card moves nothing.  Only an
+overlay's box with a =:pad= of its own changes the room: it counts in place of
+the text's.
 
 *** The afterglow of a selection
 

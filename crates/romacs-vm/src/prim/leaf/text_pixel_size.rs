@@ -181,9 +181,8 @@ impl Leaf<'_> {
         self.vm.showing(window, buffer, |vm| {
             if !vm.ui.has_layout() { return Ok(None); }
             let opts = QueryOpts { width, body_height: Some(y_limit.unwrap_or(16_777_216.0)), vscroll_px: Some(0), point_byte: None };
-            if vm.plain_measurement(window, buffer, from..to)? {
-                return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
-            }
+            if vm.plain_measurement(window, buffer, from..to)?
+                && let Some(measure) = measure_plain_span(vm, window, buffer, from, to, opts, y_limit)? { return Ok(Some(measure)); }
             let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
             let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
             let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };

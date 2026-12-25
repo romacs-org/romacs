@@ -297,7 +297,7 @@ impl Vm {
             let opts = QueryOpts { body_height: Some(limit), ..ZERO_VSCROLL };
             if vm.is_plain_for_query(window, buffer)? {
                 let q = Query::RowsBetween { row_start: true, from: top, to: zv, y_limit: Some(limit) };
-                return Ok(match vm.query_plain(window, buffer, opts, q)? { Some(Reply::RowsBetween(s)) => Some((s.end, s)), _ => None });
+                if let Some(Reply::RowsBetween(s)) = vm.query_plain(window, buffer, opts, q)? { return Ok(Some((s.end, s))); }
             }
             let from = vm.visible_line_start(window, buffer, top)?;
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
@@ -332,12 +332,8 @@ impl Vm {
     pub(crate) fn window_start_for_rows(&mut self, window: Value, from: usize, n: i64) -> Result<Option<usize>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
-            if vm.is_plain_for_query(window, buffer)? {
-                return Ok(match vm.query_plain(window, buffer, ZERO_VSCROLL, Query::Rows { from, n, anchor: None, row_start: false })? {
-                    Some(Reply::Rows(row)) => Some(row.pos),
-                    _ => None,
-                });
-            }
+            if vm.is_plain_for_query(window, buffer)?
+                && let Some(Reply::Rows(row)) = vm.query_plain(window, buffer, ZERO_VSCROLL, Query::Rows { from, n, anchor: None, row_start: false })? { return Ok(Some(row.pos)); }
             Ok(vm.shown_vertical_motion(window, buffer, from, n, None, Origin::Point)?.map(|(b, _, _)| b))
         })
     }
@@ -347,12 +343,8 @@ impl Vm {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
             let opts = QueryOpts { body_height: Some(px::of(body)), ..ZERO_VSCROLL };
-            if vm.is_plain_for_query(window, buffer)? {
-                return Ok(match vm.query_plain(window, buffer, opts, Query::Centre { pos, row, margin })? {
-                    Some(Reply::Centre(opt)) => opt,
-                    _ => None,
-                });
-            }
+            if vm.is_plain_for_query(window, buffer)?
+                && let Some(Reply::Centre(start)) = vm.query_plain(window, buffer, opts, Query::Centre { pos, row, margin })? { return Ok(start); }
             vm.shown_centre(window, buffer, pos, row, body, margin)
         })
     }
@@ -659,14 +651,14 @@ impl Vm {
 
     /// Ask about the painted caret's row in WINDOW, mapping a returned
     /// position back through display substitutions before releasing the view.
-    fn query_point_row(&mut self, window: Value, query: impl FnOnce(usize, usize) -> Query) -> Result<Option<Reply>> {
+    fn query_point_row(&mut self, window: Value, query: impl Fn(usize, usize) -> Query) -> Result<Option<Reply>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
             let Ok(pt) = vm.shown_text(buffer).map(|b| b.point.0) else { return Ok(None) };
             let pt = vm.caret_byte(window, buffer, pt)?;
             let start = vm.motion_bounds(window, buffer)?.1;
-            if vm.is_plain_for_query(window, buffer)? {
-                return vm.query_plain(window, buffer, ZERO_VSCROLL, query(pt, start));
+            if vm.is_plain_for_query(window, buffer)? && let Some(reply) = vm.query_plain(window, buffer, ZERO_VSCROLL, query(pt, start))? {
+                return Ok(Some(reply));
             }
             let line = vm.visible_line_start(window, buffer, pt)?;
             let from = if line < start && start <= pt { start } else { line };

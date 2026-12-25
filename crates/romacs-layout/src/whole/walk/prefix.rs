@@ -12,7 +12,7 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
     let first = runs.partition_point(|r| r.bytes.end <= at);
     let Some(run) = runs.get(first).filter(|r| r.bytes.contains(&at)) else { return vec![] };
     let mut result = vec![];
-    let x0 = chrome.gutter(at).0;
+    let x0 = chrome.text_left(at);
     let mut x = x0;
     let limit = last - chrome.metrics[0].2;
     let bound = (chrome.snapshot.hscroll.is_zero() && chrome.snapshot.wrap != romacs_layout_input::LineWrap::Truncate).then_some(last);
@@ -38,7 +38,7 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
     match if wrap { run.wrap.as_deref() } else { run.line.as_deref() } {
         Some(Prefix::Text(chars)) => PrefixScript::cells(scripts[first][usize::from(wrap)].as_deref(), chars, rtl,
             |(ch, face), shape| append(ch, face.0, crate::shown(ch, false), shape)),
-        Some(Prefix::Space(width)) => { append(' ', 0, Shown::Stretch(*width), None); }
+        Some(Prefix::Space(width)) => { append(' ', 0, Shown::Stretch(width.inside(chrome.rooms.at(at))), None); }
         None => {}
     }
     result
@@ -47,14 +47,14 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
 impl Walk<'_> {
     pub(super) fn prefix(&mut self, frame: &mut FrameGlyphBuilder<'_>, at: usize, wrap: bool) {
         if self.chrome.snapshot.prefixes.is_empty() { return; }
-        let cells = items(&self.prefixes, self.chrome, frame, at, wrap, self.last_x + self.pen.shift, self.direction == Some(true));
+        let cells = items(&self.prefixes, self.chrome, frame, at, wrap, self.ends.last_x + self.pen.shift, self.direction == Some(true));
         for (item, width) in cells {
             let (a, h, ..) = self.metrics[item.index];
             self.ink.baseline.meet(Some(item.ascent), (a, h) != (item.ascent, item.height));
             self.pen.height = self.pen.height.max(item.height);
             let x = self.pen.x;
             let visible = if self.direction == Some(true) {
-                let screen = self.screen(self.chrome.area.width - (x - self.pen.x0) - width);
+                let screen = self.screen(self.ends.inner - (x - self.pen.x0) - width);
                 self.pen.x = screen + self.pen.shift;
                 self.in_view(screen, width)
             } else { self.in_from_left(x, width) };

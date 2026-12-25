@@ -97,7 +97,7 @@ impl Pass<'_, '_> {
             while let Some(row) = handle.row(i, kept)? {
                 let width = if head < from && span.rows.is_empty() && !row.continued && handle.end == to {
                     (row.pen - handle.pen_at(&row.restart, from - head, kept)?).max(0.0)
-                } else { row.pen };
+                } else { row.pen + f32::from(handle.context.room.sides.right) };
                 span.widest = span.widest.max(width);
                 span.rows.push(Row { start: handle.start + row.restart.at, y: span.height, height: row.height });
                 span.height += row.height;
@@ -113,8 +113,8 @@ impl Pass<'_, '_> {
                 if next.is_some() && y_limit.is_none_or(|limit| span.height < limit) {
                     let runs = self.view.prefixes();
                     let index = runs.partition_point(|p| p.bytes.end <= span.end);
-                    if runs.get(index).is_some_and(|p| p.bytes.contains(&span.end) && p.line.is_some()) {
-                        // A prefix gives the final empty row real geometry.
+                    if runs.get(index).is_some_and(|p| p.bytes.contains(&span.end) && p.line.is_some()) || !self.view.rooms().at(span.end).is_none() {
+                        // A prefix, or a box's room, gives the final empty row real geometry.
                         continue;
                     }
                     span.widest = span.widest.max(window::gutter(self.ctx.line_numbers, self.geom.numbers_cell, span.end).0);

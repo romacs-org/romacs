@@ -1,7 +1,7 @@
 //! The boxes text asks for with `romacs-block`, as the display receives
 //! them: which pieces make one box, in what order and faces, and that an
 //! edit leaves no box where its text was.
-use romacs_layout_input::{Block, Extent, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, WindowSnapshot};
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 #[path = "support/gui_probe.rs"]
@@ -44,7 +44,7 @@ fn a_block_carries_its_plist() {
     let card = plain.blocks[0].face.expect("a face");
     assert_eq!(plain.faces[card.0 as usize].background, [0x10, 0x20, 0x30]);
     assert_eq!(plain.blocks, [Block { bytes: 0..4, depth: 0, face: Some(card), edge: false, rail: None, extent: Extent::Full, radius: 8.0, left: 0.0,
-                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }]);
+                                      inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], selected: None }]);
     // Columns of ten pixels, or pixels in a list, as a `space' display's.
     eval(&mut vm, r#"(progn (erase-buffer) (insert (blk "one\n" :face '(:inherit blk-card :weight bold) :edge t :rail 'blk-rail :radius 3.5 :extent 'fit
                                                        :left 1.5 :inset-right '(7) :bleed '(14 . 6) :columns '(2 (35)) :rule 'blk-rail)))"#);

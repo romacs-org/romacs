@@ -3,9 +3,9 @@
 //! a row or a glyph.
 
 use crate::support;
-use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
+use romacs_display_protocol::{Color, FrameGlyph, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::{Block, Extent, Face, FaceHandle, Hscroll, LineWrap, Prefix, PrefixRun, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Block, BoxRoom, Extent, Face, FaceHandle, Hscroll, LineNumbers, LineWrap, Prefix, PrefixRun, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2], selected: None }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), room: BoxRoom::default(), columns: vec![], rule: None, open: [false; 2], selected: None }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -90,6 +90,37 @@ fn a_box_stands_inside_its_rows_and_its_corners_stay_out_of_sight() {
     let inside = Block { bleed: (0.0, [-9.0; 2]), ..block(3..9, Extent::Full) };
     let made = boxes(&window("ab\ncd\nef\ngh\n", 2, vec![inside]));
     assert!(made[0].bounds.bottom() >= 2.0 * cell().0 + made[0].radius);
+}
+
+/// The box of a pad is around the room, and one within it inside that.
+#[test]
+fn a_padded_box_holds_its_room_and_the_box_in_it_stands_in_that() {
+    let (line, column) = cell();
+    let padded = |bytes, [left, top, right, bottom]: [u16; 4], extent| Block { room: BoxRoom { pad: Sides { left, top, right, bottom }, ..BoxRoom::default() }, ..block(bytes, extent) };
+    let inner = |extent| Block { depth: 1, ..padded(6..9, [3, 2, 1, 5], extent) };
+    let of = |extent| {
+        let made = boxes(&window("ab\ncd\nef\ngh\n", 9, vec![padded(3..9, [10, 4, 20, 6], Extent::Full), inner(extent)]));
+        [made[0].bounds, made[1].bounds]
+    };
+    let width = 20.0 * column;
+    let rect = |left, right, top, bottom| Rect::new(left, top, right - left, bottom - top);
+    // Rows: ab, 4 and cd, 2 and ef and 5 and 6, gh.
+    let ef = 2.0 * line + 4.0;
+    assert_eq!(of(Extent::Full), [rect(0.0, width, line, ef + line + 13.0), rect(10.0, width - 20.0, ef, ef + line + 7.0)]);
+    assert_eq!(of(Extent::Fit)[1], rect(10.0, 13.0 + 2.0 * column + 1.0, ef, ef + line + 7.0));
+}
+
+/// The number is beside its line's text, not at the top of the room over it.
+#[test]
+fn a_line_s_number_stands_beside_its_first_row_of_text() {
+    let numbers = LineNumbers { columns: 1, face: FaceHandle(0), current: FaceHandle(0), labels: vec![(0, "7".into(), false), (3, "8".into(), false)] };
+    let pad = Sides { left: 5, top: 9, right: 0, bottom: 4 };
+    let padded = Block { room: BoxRoom { pad, ..BoxRoom::default() }, ..block(0..3, Extent::Full) };
+    let shown = WindowSnapshot { line_numbers: Some(numbers), ..window("ab\ncd\n", 4, vec![padded]) };
+    let (frame, _) = lay_out(&mut LayoutEngine::new().unwrap(), &shown);
+    let top = |wanted: char| frame.glyphs().find_map(|glyph| match glyph { FrameGlyph::Char { char, y, .. } if char == wanted => Some(Px(y)), _ => None });
+    let line = cell().0;
+    assert_eq!([top('7'), top('a'), top('8'), top('c')], [9.0, 9.0, line + 13.0, line + 13.0].map(|y| Some(Px(y))));
 }
 
 #[test]

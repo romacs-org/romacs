@@ -112,7 +112,7 @@ fn a_band_shows_control_characters_as_gnu_display_does() {
     assert_eq!((plain.as_str(), same), ("plain", vec![(0..5, 'x')]));
     // A `(space ...)' run shows as one placeholder at its stretch, the
     // runs after it moved back.
-    let align = romacs_layout_input::StretchWidth::AlignTo(40);
+    let align = romacs_layout_input::StretchWidth::AlignTo(40, romacs_layout_input::AlignEdge::Left);
     let (spaced, runs, stretches) = super::shown_band("ab   cd", vec![(0..2, 'x'), (2..5, 'y'), (5..7, 'z')], &[(2..5, align)]);
     assert_eq!(spaced, "ab cd");
     assert_eq!(runs, vec![(0..2, 'x'), (2..3, 'y'), (3..5, 'z')]);

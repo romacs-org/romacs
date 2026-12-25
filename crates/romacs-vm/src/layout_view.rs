@@ -14,7 +14,7 @@ use crate::store_val::store_key;
 use crate::text::{Text, TextBody};
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::px;
-use romacs_layout_input::{Face, FaceHandle, FaceRun, Query, Reply, Slice, SliceView, TextView, WindowCtx, WindowSnapshot};
+use romacs_layout_input::{Face, FaceHandle, FaceRun, Query, Reply, Rooms, Slice, SliceView, TextView, WindowCtx, WindowSnapshot};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -96,6 +96,18 @@ struct ViewFaces<'a> {
 
 /// Face handles by layers, bucketed by the layers' hash.
 type Seen = rustc_hash::FxHashMap<u64, Vec<(Vec<Value>, FaceHandle)>>;
+
+/// A view's answer, with what must be looked at before it is believed.
+#[derive(Default)]
+struct Answer {
+    reply: Option<Reply>,
+    /// The spans whose prefixes could show an image.
+    prefixes: Option<RefCell<Vec<Range<usize>>>>,
+    /// The faces it lacked, and those it met.
+    faces: Option<(Vec<Vec<Value>>, Seen)>,
+    /// The lines it read, where a box may keep room.
+    lines: Option<Range<usize>>,
+}
 
 /// LAYERS' hash, by the values themselves (`ViewFaces::seen`'s key).
 fn layers_hash(layers: &[Value]) -> u64 {
@@ -468,6 +480,8 @@ impl Vm {
         self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
         let spacing = self.window_spacing(window, buffer)?;
+        let boxes = shown.is_none() && self.holds_boxes(buffer);
+        let rooms = shown.map(|s| Rooms::of(&s.blocks, &s.text.utf8)).unwrap_or_default();
         let result = self.with_layout_bidi(window, buffer, |vm, policy, base| {
             let borrowed_faces = direct.map(|(t, _)| vm.face_table(t).faces_borrow());
             let owned_faces = shown.map(|s| s.published_faces(vm));
@@ -488,28 +502,35 @@ impl Vm {
                 // A query over copied text, and its bytes: copies per query.
                 crate::host_calls::count("layout.shown-query");
                 crate::host_calls::add("layout.shown-bytes", s.text.utf8.len() as u64);
-                return Ok((vm.layout_call(|host| host.query(&s.view(), &ctx, &columns, q))?, None, None));
+                let reply = vm.layout_call(|host| host.query(&SliceView { rooms: &rooms, ..s.view() }, &ctx, &columns, q))?;
+                return Ok(Answer { reply, ..Answer::default() });
             }
-            let Ok(text) = vm.shown_text(buffer) else { return Ok((None, None, None)) };
+            let Ok(text) = vm.shown_text(buffer) else { return Ok(Answer::default()) };
             let mut view = BufferView::new(text).with_paragraph(base);
             let (table, prefixes) = direct.ok_or("missing query face table")?;
-            if let Some(truncated) = prefixes {
-                if truncated { view.prefixes = Some(RefCell::default()); }
-                view.decorations = prefixes::Reads::new(text, wrap);
-            }
+            if prefixes == Some(true) { view.prefixes = Some(RefCell::default()); }
+            view.decorations = prefixes::Reads::new(text, wrap, prefixes.is_some(), boxes);
             if let Some((keys, spell)) = inputs {
                 view.faces = Some(ViewFaces::new(vm, text, vm.face_table(table), window, buffer, keys, spell)?);
             }
             let reply = vm.layout_call(|host| host.query(&view, &ctx, &columns, q))?;
-            // Clipped rows still publish each hard-line head and resolve its
-            // prefix. The undecorated width is an upper bound on text needed.
-            if !matches!(reply, Some(Reply::Clipped(_))) && view.decorations.take().is_some_and(|reads| reads.intersects(vm, text)) {
-                return Ok((None, None, None));
-            }
-            Ok((reply, view.prefixes.take(), view.face_queries()))
+            Ok(vm.plain_answer(view, text, reply))
         });
-        let (reply, prefixes, faces) = self.layout_result(result)?;
+        let Answer { reply, prefixes, faces, lines } = self.layout_result(result)?;
+        if let Some(lines) = lines && self.keeps_room(window, buffer, &[lines])? { return Ok((None, vec![])); }
         Ok(self.checked_reply(window, reply, prefixes, faces))
+    }
+
+    /// REPLY of VIEW, a plain one of TEXT; none where a line it read has a
+    /// prefix, which it did not see.
+    fn plain_answer(&self, mut view: BufferView, text: &Text, reply: Option<Reply>) -> Answer {
+        let reads = view.decorations.take();
+        // Clipped rows still publish each hard-line head and resolve its
+        // prefix. The undecorated width is an upper bound on text needed.
+        if !matches!(reply, Some(Reply::Clipped(_))) && reads.as_ref().is_some_and(|reads| reads.prefixed(self, text)) {
+            return Answer::default();
+        }
+        Answer { reply, prefixes: view.prefixes.take(), faces: view.face_queries(), lines: reads.and_then(|reads| reads.boxed(text)) }
     }
 
     fn checked_reply(&mut self, window: Value, reply: Option<Reply>, prefixes: Option<RefCell<Vec<Range<usize>>>>,
@@ -534,6 +555,8 @@ impl Vm {
 
     /// Run QUERY over a plain buffer's `TextBody` with zero text/face copies,
     /// again after making the faces it met that WINDOW's table lacked.
+    /// None when that cannot answer it, as where a line it read has a box with
+    /// room: then the shown text does.
     pub(crate) fn query_plain(&mut self, window: Value, buffer: Value, opts: QueryOpts, q: Query) -> Result<Option<Reply>> {
         self.query_buffer(window, buffer, opts, q, None)
     }
@@ -566,7 +589,8 @@ impl Vm {
         let columns = self.buffer_width_rule(buffer)?;
         self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
-        let view = SliceView { prefixes: &snapshot.prefixes, ..SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips) };
+        let rooms = Rooms::of(&snapshot.blocks, &snapshot.text.utf8);
+        let view = SliceView { prefixes: &snapshot.prefixes, rooms: &rooms, ..SliceView::with_elements(&snapshot.text, &snapshot.stretches, &snapshot.images, &snapshot.wrap_flips) };
         let ctx = WindowCtx {
             bidi: snapshot.bidi.clone(),
             window_id: snapshot.id, width: snapshot.width, body_height: px::of(snapshot.height),

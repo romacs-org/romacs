@@ -5,7 +5,7 @@ use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::frame_glyphs::Selected;
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
-use romacs_layout_input::{Block, Extent, FaceHandle, WindowSnapshot};
+use romacs_layout_input::{Block, Extent, FaceHandle, Sides, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -17,6 +17,8 @@ pub(crate) struct Line {
     pub(crate) text_end: usize,
     pub(crate) top: f32,
     pub(crate) bottom: f32,
+    /// What of the row its boxes keep free around its glyphs.
+    pub(crate) room: Around,
     /// Its pixel zero, its text's left edge unless a prefix comes first,
     /// and where its last character ends, each scrolled as it is.
     pub(crate) origin: f32,
@@ -27,6 +29,10 @@ pub(crate) struct Line {
     pub(crate) row: Option<Arc<DisplayRow>>,
     pub(crate) reordered: bool,
 }
+
+/// Pixels free beside a row's glyphs, over them and under them.
+#[derive(Clone, Copy)]
+pub(crate) struct Around { pub(crate) left: f32, pub(crate) over: f32, pub(crate) right: f32, pub(crate) under: f32 }
 
 impl Line {
     /// Where the glyph that starts at BYTE is; none when no glyph does.
@@ -45,11 +51,12 @@ const COLUMN_DEPTH: u8 = 8;
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 
 /// The boxes SNAPSHOT's blocks make in WINDOW, whose LINES show in AREA
-/// after a line number GUTTER wide. EDGE says where a byte inside a line is.
-pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
+/// after a line number GUTTER wide, each inside its rows by its OUTSIDE.
+/// EDGE says where a byte inside a line is.
+pub(crate) fn boxes(snapshot: &WindowSnapshot, outside: &[Sides], (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
     let mut out = vec![];
     let mut round: Vec<(&Block, RoundBox)> = vec![];
-    for block in &snapshot.blocks {
+    for (block, &outside) in snapshot.blocks.iter().zip(outside) {
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
         if first >= end { continue; }
@@ -60,15 +67,15 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block.bleed, (left, right), (line.top, line.bottom)));
+                    add(grown(block.bleed, (left, right), (line.top + line.room.over, line.bottom - line.room.under)));
                 }
             }
             continue;
         }
-        let rows = tall(block, lines, first..end);
+        let rows = tall((block, outside), lines, first..end);
         let width = match block.extent {
-            Extent::Fit => fitted(block, area, (gutter, first..end), lines, edge)?,
-            Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
+            Extent::Fit => fitted((block, outside), area, (gutter, first..end), lines, edge)?,
+            Extent::Full | Extent::Inline => (area.x + gutter + f32::from(outside.left) + block.left, area.right() - f32::from(outside.right) - block.inset_right),
         };
         if width.0 >= width.1 { continue; }
         let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
@@ -78,7 +85,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
         // A row's line alone paints no box.
         if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
-        out.extend(columns(snapshot, block, start + gutter, &whole));
+        out.extend(columns(snapshot, block, start + gutter + lines[first].room.left, &whole));
     }
     join_tiles(&mut out);
     Ok(out)
@@ -129,34 +136,39 @@ fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBloc
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
 /// where it goes on beyond what the window shows, by more than its corners
-/// and what it stands inside them.
-fn tall(block: &Block, lines: &[Line], covered: Range<usize>) -> (f32, f32) {
+/// and what it stands inside them; else inside them by its OUTSIDE.
+fn tall((block, outside): (&Block, Sides), lines: &[Line], covered: Range<usize>) -> (f32, f32) {
     let (first, last) = (&lines[covered.start], &lines[covered.end - 1]);
     let [above_by, below_by] = block.bleed.1.map(|reach| block.radius + 2.0 + (-reach).max(0.0));
     let above = block.bytes.start < first.bytes.start || (block.open[0] && covered.start == 0);
     let below = block.bytes.end > last.bytes.end || (block.open[1] && covered.end == lines.len());
-    (first.top - if above { above_by } else { 0.0 }, last.bottom + if below { below_by } else { 0.0 })
+    (first.top + if above { -above_by } else { outside.top.into() }, last.bottom + if below { below_by } else { -f32::from(outside.bottom) })
 }
 
 /// The width of BLOCK as its widest line of COVERED has it: from its left,
-/// or from its right where its text reads from there.
-fn fitted(block: &Block, area: Rect, (gutter, covered): (f32, Range<usize>), lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
+/// or from its right where its text reads from there. The room beside a
+/// line's text is in the box, but for what is OUTSIDE it.
+fn fitted((block, outside): (&Block, Sides), area: Rect, (gutter, covered): (f32, Range<usize>), lines: &[Line], edge: &mut Edge<'_>) -> Result<(f32, f32), String> {
     let mut reach: Option<(f32, f32)> = None;
+    let (left_of, right_of) = (f32::from(outside.left), f32::from(outside.right));
     for at in covered.clone() {
+        let room = lines[at].room;
         // Where its text starts is no matter to a line read from the left.
         if let Some(right) = reading_end(&lines[at], at, &block.bytes, edge)? {
+            let right = right + room.right - right_of;
             reach = Some(reach.map_or((right, right), |(l, r)| (l.min(right), r.max(right))));
             continue;
         }
         for (left, right) in runs(&lines[at], at, &block.bytes, edge)? {
+            let (left, right) = (left - room.left + left_of, right + room.right - right_of);
             reach = Some(reach.map_or((left, right), |(l, r)| (l.min(left), r.max(right))));
         }
     }
     let line = &lines[covered.start];
     let Some((left, right)) = reach else { return Ok((0.0, 0.0)) };
     Ok(if line.rtl {
-        (left, area.right() + (line.origin - area.x) - block.left)
-    } else { (line.origin + gutter + block.left, right) })
+        (left, area.right() + (line.origin - area.x) - right_of - block.left)
+    } else { (line.origin + gutter + left_of + block.left, right) })
 }
 
 /// Where the text of BYTES ends on LINE, number AT, which is read from the

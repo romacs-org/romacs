@@ -2,7 +2,7 @@
 //! which leaves the row it was on glowing. An overlay's is read apart from the
 //! text's other blocks and lies over the card of its row, where any other
 //! overlay's hides that.
-use super::{Members, Open, Reader, Result, ShownText, Value, Vm};
+use super::{Members, Open, Part, Reader, Result, ShownText, Value, Vm};
 use crate::properties::Key;
 use romacs_layout_input::Block;
 use std::ops::Range;
@@ -29,14 +29,14 @@ impl Vm {
     /// Put the boxes of the selections on SHOWN's text among FOUND, its
     /// other blocks: each as deep as the innermost that holds its rows, over
     /// that one's fill and under its edge and rail, and under the chips in
-    /// them.
+    /// them. None keeps room: a selection that moves would move the text.
     pub(super) fn selections(&mut self, reader: &mut Reader, found: &mut Vec<Open>, shown: &mut ShownText) -> Result<()> {
         let range = shown.range.clone();
         let mut asked = self.overlay_values_in(reader.buffer, range.clone(), Key::ROMACS_BLOCK.symbol(), reader.window, reader.mask)?;
         asked.retain(|(value, _)| self.selects(*value));
         for (value, span) in asked {
             self.note_read(value);
-            let Some(mut look) = self.block_level(value, shown).look else { continue };
+            let Some(mut look) = self.block_level(value, shown).look.and_then(|look| Part::Paint.of(&look)) else { continue };
             look.open = [
                 span.start < range.start && self.seen_before(reader, range.start)?.is_some_and(|at| at >= span.start),
                 range.end < span.end && self.seen_from(reader, range.end)?.is_some_and(|at| at < span.end),

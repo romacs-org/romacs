@@ -1,5 +1,5 @@
 //! GNU's spacing rules for tabs and display stretches.
-use crate::StretchWidth;
+use crate::{AlignEdge, Sides, StretchWidth};
 use romacs_display_protocol::px;
 
 /// The stretch a TAB at X takes on a window-system frame (GNU xdisp.c
@@ -31,6 +31,16 @@ impl StretchWidth {
         };
         (rise.trunc(), height)
     }
+
+    /// The stretch in a line with SIDES free beside it: where it aligns to is
+    /// measured in what they leave of the text area.
+    #[must_use]
+    pub fn inside(self, sides: Sides) -> Self {
+        let Self::AlignTo(target, edge) = self else { return self };
+        let (left, right) = (i64::from(sides.left), i64::from(sides.right));
+        let moved = match edge { AlignEdge::Left => left, AlignEdge::Center => (left - right) / 2, AlignEdge::Right => -right };
+        Self::AlignTo(target.saturating_add(moved), edge)
+    }
 }
 
 /// The pixels a stretch of WIDTH at X on its row takes (GNU xdisp.c
@@ -50,7 +60,7 @@ pub fn stretch_advance(
     let (mut width, zero_ok) = match width {
         StretchWidth::Width { width, zero_ok } => (px::signed64(width), zero_ok),
         StretchWidth::Sized { width, .. } => (px::signed64(width), true),
-        StretchWidth::AlignTo(target) => ((px::signed64(target) - line_x).max(0.0), true),
+        StretchWidth::AlignTo(target, _) => ((px::signed64(target) - line_x).max(0.0), true),
     };
     if width <= 0.0 && (width < 0.0 || !zero_ok) {
         width = 1.0;
@@ -66,7 +76,7 @@ pub fn stretch_advance(
 
 #[cfg(test)]
 mod tests {
-    use super::{StretchWidth, stretch_advance, tab_advance};
+    use super::{AlignEdge, StretchWidth, stretch_advance, tab_advance};
 
     /// GNU's stops: the next multiple of `TAB_WIDTH` spaces, or the one
     /// after when that is less than a space away.
@@ -99,7 +109,7 @@ mod tests {
         for (stretch, x, line_x, last, expected) in [
             (width(20, true), 10.0, 10.0, None, 20.0_f64),
             (
-                StretchWidth::AlignTo(16_777_217),
+                StretchWidth::AlignTo(16_777_217, AlignEdge::Left),
                 0.0,
                 16_777_216.0,
                 None,
@@ -108,11 +118,11 @@ mod tests {
             (width(0, true), 10.0, 10.0, None, 0.0),
             (width(0, false), 10.0, 10.0, None, 1.0),
             (width(-3, true), 10.0, 10.0, None, 1.0),
-            (StretchWidth::AlignTo(50), 10.0, 30.0, None, 20.0),
-            (StretchWidth::AlignTo(20), 10.0, 30.0, None, 0.0),
+            (StretchWidth::AlignTo(50, AlignEdge::Left), 10.0, 30.0, None, 20.0),
+            (StretchWidth::AlignTo(20, AlignEdge::Left), 10.0, 30.0, None, 0.0),
             (width(500, true), 10.0, 10.0, Some(100.0), 89.0),
             (width(500, true), 10.0, 10.0, None, 500.0),
-            (StretchWidth::AlignTo(500), 0.0, 0.0, Some(100.0), 99.0),
+            (StretchWidth::AlignTo(500, AlignEdge::Left), 0.0, 0.0, Some(100.0), 99.0),
         ] {
             let actual = stretch_advance(stretch, x, line_x, last);
             assert_eq!(

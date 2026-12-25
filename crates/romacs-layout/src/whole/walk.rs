@@ -19,7 +19,7 @@ use crate::{BoxStep, CursorRect, Glyphs, Metrics, Shown, advance, box_step, colo
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, Color, FaceId, FrameGlyphBuffer,
                               FrameGlyphBuilder, ImageId, ImageSourceRect, Px, Rect, StretchLook, SurfaceId};
 use romacs_font::FontResolver;
-use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{Face, InlineImage, LineWrap, PointPlace, Row, Sides, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 
 /// Position on the row under construction. X includes the gutter X0 and
 /// excludes CONTINUED, the width of earlier rows of this line. CUT is
@@ -87,6 +87,17 @@ struct Cursor {
     own: bool,
 }
 
+/// Where a line's rows end on the right.
+#[derive(Clone, Copy)]
+struct LineEnds {
+    /// The right edge, inside the line's room.
+    inner: f32,
+    /// The last place for text, left of the mark of a row that goes on.
+    last_x: f32,
+    /// The width of the mark of a row scrolled off its start.
+    dollar: f32,
+}
+
 struct Walk<'a> {
     chrome: &'a Chrome<'a>,
     /// The faces' metrics with the window's spacing; CHROME's are without.
@@ -98,8 +109,9 @@ struct Walk<'a> {
     point_line: usize,
     special: char,
     left_glyph: char,
-    dollar: f32,
-    last_x: f32,
+    /// The room beside and around the line, and what it leaves.
+    sides: Sides,
+    ends: LineEnds,
     breaks: WordBreaks,
     pen: Pen,
     ink: Ink,
@@ -121,9 +133,9 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
     let mut scripts = Scripts::new(&snapshot.faces, no_font);
     walk.prefixes = scripts.prefixes(snapshot, resolver)?;
     for line in text[start..].split('\n') {
-        if walk.pen.drawing && walk.pen.y >= chrome.area.height && start < text.len() { break; }
+        if walk.pen.drawing && walk.top() >= chrome.area.height && start < text.len() { break; }
         let script = scripts.window(snapshot, start, line, resolver)?;
-        walk.direct(frame, script.as_ref().map(|s| s.levels.rtl()));
+        walk.direct(frame, start, script.as_ref().map(|s| s.levels.rtl()));
         walk.prefix(frame, start, false);
         if let Some(script) = script {
             if !walk.visual(frame, resolver, line, &script)? { break; }
@@ -131,7 +143,7 @@ pub(super) fn layout(chrome: &Chrome<'_>, frame: &mut FrameGlyphBuilder<'_>, res
         let end = start + line.len();
         if end == text.len() { break; }
         walk.starting(end, '\n');
-        if walk.pen.y >= chrome.area.height { break; }
+        if walk.top() >= chrome.area.height { break; }
         walk.end.end = end + 1;
         if snapshot.point_byte == end && walk.direction.is_none() { walk.end_of_line(false); }
         walk.newline(frame, end);
@@ -157,7 +169,7 @@ impl Walk<'_> {
         for (offset, ch) in line.char_indices() {
             let byte = start + offset;
             let starting = self.starting(byte, ch);
-            if self.pen.drawing && self.pen.y >= self.chrome.area.height { return false; }
+            if self.pen.drawing && self.top() >= self.chrome.area.height { return false; }
             if self.pen.drawing || starting { self.end.end = byte + ch.len_utf8(); }
             let at_point = (self.pen.drawing || starting) && byte == snapshot.point_byte;
             let stretch = stretches.next_if(|s| s.byte == byte);
@@ -211,15 +223,16 @@ impl<'a> Walk<'a> {
         }).collect();
         let (ascent, height, cell, _) = metrics[0];
         let width = |ch| advance(frame, FaceId::new(chrome.face_base), ch, cell);
-        let last_x = area.width - if snapshot.chrome.right_fringe == 0 { width(special) } else { 0.0 };
         let dollar = if snapshot.chrome.left_fringe == 0 { width(left_glyph) } else { 0.0 };
         let boxes = shows_box(&snapshot.faces, &snapshot.text);
-        let x0 = chrome.gutter(start).0;
+        let x0 = chrome.text_left(start);
+        let sides = chrome.rooms.at(start);
         let drawing = start == snapshot.start_byte;
         Self {
-            prefixes: vec![], chrome, metrics, room: ink::Room::of(&snapshot.chrome, padding), mode, direction: None, point_line, special, left_glyph, dollar, last_x,
+            prefixes: vec![], chrome, metrics, room: ink::Room::of(&snapshot.chrome, padding), mode, direction: None, point_line, special, left_glyph,
+            sides, ends: LineEnds { inner: 0.0, last_x: 0.0, dollar },
             breaks: WordBreaks { row: start, continued: None, next: None, done: mode != LineWrap::Word, boxes, box_open: false },
-            pen: Pen { start: snapshot.start_byte, x0, x: x0, y: -px::of(snapshot.vscroll_px), height, hpos: 0,
+            pen: Pen { start: snapshot.start_byte, x0, x: x0, y: f32::from(sides.top) - px::of(snapshot.vscroll_px), height, hpos: 0,
                        shift: shift(snapshot, point_line, start), continued: 0.0, cut: None, continuation: !drawing, drawing },
             ink: Ink { first: frame.rows.len(), settle: false, baseline: Baseline::default(), images: vec![], box_open: false, inside: 0, cluster_rise: (ascent, height) },
             cursor: Cursor::default(),
@@ -229,17 +242,24 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The reading end reserves its mark on the left in RTL paragraphs.
-    fn direct(&mut self, frame: &FrameGlyphBuffer, direction: Option<bool>) {
+    /// The line that starts at START. The reading end reserves its mark on
+    /// the left in RTL paragraphs.
+    fn direct(&mut self, frame: &FrameGlyphBuffer, start: usize, direction: Option<bool>) {
         let rtl = direction == Some(true);
-        let changed = rtl != (self.direction == Some(true));
         self.direction = direction;
-        if !changed { return; }
+        let area = self.chrome.area.width;
+        // A cell is left of a window its boxes take whole.
+        let inner = if self.sides.is_none() { area } else {
+            (area - f32::from(self.sides.right)).max(self.chrome.text_left(start) + self.metrics[0].2)
+        };
         let chrome = &self.chrome.snapshot.chrome;
         let width = |ch| advance(frame, FaceId::new(self.chrome.face_base), ch, self.metrics[0].2);
         let (start, end) = if rtl { (chrome.right_fringe, chrome.left_fringe) } else { (chrome.left_fringe, chrome.right_fringe) };
-        self.last_x = self.chrome.area.width - if end == 0 { width(self.special) } else { 0.0 };
-        self.dollar = if start == 0 { width(self.left_glyph) } else { 0.0 };
+        self.ends = LineEnds {
+            inner,
+            last_x: inner - if end == 0 { width(self.special) } else { 0.0 },
+            dollar: if start == 0 { width(self.left_glyph) } else { 0.0 },
+        };
     }
 
     /// A window start inside a nonempty row waits for its first character
@@ -249,7 +269,7 @@ impl<'a> Walk<'a> {
         if self.pen.drawing || byte < snapshot.start_byte { return false; }
         if Px(self.pen.x) != Px(self.pen.x0) && ch != '\n' { return true; }
         self.pen.drawing = true;
-        self.pen.reset(self.chrome.gutter(byte).0, -px::of(snapshot.vscroll_px), self.metrics[0].1);
+        self.pen.reset(self.chrome.text_left(byte), -px::of(snapshot.vscroll_px), self.metrics[0].1);
         false
     }
 
@@ -269,7 +289,9 @@ impl<'a> Walk<'a> {
         self.ink.box_open = false;
         let pen = &mut self.pen;
         pen.continuation = false;
-        pen.reset(self.chrome.gutter(byte + 1).0, pen.y + pen.height, self.metrics[0].1);
+        let above = std::mem::replace(&mut self.sides, self.chrome.rooms.at(byte + 1));
+        let between = f32::from(above.bottom) + f32::from(self.sides.top);
+        pen.reset(self.chrome.text_left(byte + 1), pen.y + pen.height + between, self.metrics[0].1);
         pen.shift = shift(snapshot, self.point_line, byte + 1);
         pen.continued = 0.0;
         pen.cut = None;
@@ -296,8 +318,8 @@ impl<'a> Walk<'a> {
         let pen = &self.pen;
         let area = self.chrome.area;
         let (from, to) = if self.direction == Some(true) {
-            (pen.x0, (area.width - (pen.x - pen.x0) + pen.shift).min(area.width))
-        } else { ((pen.x - pen.shift).max(pen.x0), area.width) };
+            (pen.x0, (self.ends.inner - (pen.x - pen.x0) + pen.shift).min(self.ends.inner))
+        } else { ((pen.x - pen.shift).max(pen.x0), self.ends.inner) };
         if pen.cut.is_none() && pen.y < area.height && pen.y + pen.height > 0.0 && to > from {
             let fill = color(self.chrome.snapshot.faces[face as usize].background);
             let top = area.y + pen.y;
@@ -309,26 +331,28 @@ impl<'a> Walk<'a> {
     /// Full visibility is measured before settling a row's baselines.
     /// The left truncation glyph is added after settling, on this row.
     fn finish_row(&mut self, frame: &mut FrameGlyphBuilder<'_>, next: usize, kind: Break) {
+        let top = self.top();
         let (pen, ink, chrome) = (&mut self.pen, &mut self.ink, self.chrome);
         let area = chrome.area;
-        if self.end.visible_end == pen.start && pen.y >= 0.0 && pen.y + pen.height <= area.height {
+        let under = if kind == Break::Wrap { 0.0 } else { f32::from(self.sides.bottom) };
+        if self.end.visible_end == pen.start && top >= 0.0 && pen.y + pen.height + under <= area.height {
             self.end.visible_end = next;
         }
-        if kind == Break::End && pen.y >= area.height { return; }
+        if kind == Break::End && top >= area.height { return; }
         pen.height = settle_row(frame, ink.first, (area.y + pen.y, pen.height), ink.settle || ink.baseline.mixed, &ink.images,
                                 (&self.metrics, chrome.face_base), (&mut self.cursor.rect, pen.y));
         let truncated = kind != Break::Wrap && pen.cut.is_some();
         let rtl = self.direction == Some(true);
         let (left, right) = if rtl { (truncated, pen.shift > 0.0) } else { (pen.shift > 0.0, truncated) };
         ink::clip_row(frame, ink.first, area, self.room, left, right);
-        self.end.rows.push(Row { start: pen.start, y: pen.y, height: pen.height });
+        self.end.rows.push(Row { start: pen.start, y: top, height: pen.y - top + pen.height + under });
         let scrolled = pen.shift > 0.0 && (kind != Break::End || pen.start < chrome.snapshot.text.utf8.len());
         if kind == Break::Wrap {
             self.marks.push(RowMarks::wrapped(pen.continuation).directed(rtl));
         } else {
             self.marks.push(RowMarks::last(pen.continuation, scrolled, truncated).directed(rtl));
-            if scrolled && self.dollar > 0.0 && pen.y + self.metrics[0].1 > 0.0 {
-                let x = if rtl { area.width - self.dollar } else { pen.x0 };
+            if scrolled && self.ends.dollar > 0.0 && pen.y + self.metrics[0].1 > 0.0 {
+                let x = if rtl { self.ends.inner - self.ends.dollar } else { pen.x0 };
                 glyph(frame, self.left_glyph, area.x + x, area.y + pen.y, self.metrics[0], FaceId::new(chrome.face_base));
             }
         }
@@ -373,7 +397,7 @@ impl Walk<'_> {
         let (ascent, height, cell, _) = self.chrome.metrics[index];
         let shown = match image {
             Some(image) => Shown::Image(*image),
-            None => shown_at(&snapshot.text, (byte, ch), stretch.map(|s| s.width), &mut self.ink.inside, frame, id, cell),
+            None => shown_at(&snapshot.text, (byte, ch), stretch.map(|s| s.width.inside(self.sides)), &mut self.ink.inside, frame, id, cell),
         };
         let (ascent, height) = match &shown {
             Shown::Image(i) => (px::signed(i.ascent), px::signed(i.ascent + i.descent)),
@@ -393,7 +417,7 @@ impl Walk<'_> {
     /// of the line, even on a continuation.
     fn width(&self, frame: &FrameGlyphBuffer, item: &Character<'_>) -> f32 {
         let pen = &self.pen;
-        let limit = (self.mode != LineWrap::Truncate).then_some(self.last_x);
+        let limit = (self.mode != LineWrap::Truncate).then_some(self.ends.last_x);
         shown_advance(frame, &item.shown, item.id, self.metrics[item.index], self.chrome.snapshot.tab_width,
                       (pen.x, pen.x + pen.continued, pen.x0), limit) + item.step.lead + item.step.trail
     }
@@ -401,13 +425,13 @@ impl Walk<'_> {
     fn place(&mut self, frame: &mut FrameGlyphBuilder<'_>, resolver: &mut FontResolver, item: &Character<'_>, starting: bool, at_point: bool) {
         let truncate = self.mode == LineWrap::Truncate;
         let ruled = item.stretch.is_some_and(|s| s.rule.is_some());
-        let edge = (truncate && ruled).then_some(self.last_x + self.pen.shift);
+        let edge = (truncate && ruled).then_some(self.ends.last_x + self.pen.shift);
         let mut width = tree::rule_fit(self.width(frame, item), self.pen.x, edge);
         if self.pen.cut.is_some() { self.pen.x += width; return; }
         let chrome = self.chrome;
         let breaking = match self.mode {
-            LineWrap::Word => self.breaks.at(item.byte, chrome, frame, self.last_x, &self.prefixes),
-            LineWrap::Window => self.pen.hpos > 0 && self.pen.x + width > self.last_x && !matches!(item.shown, Shown::Inside),
+            LineWrap::Word => self.breaks.at(item.byte, chrome, frame, self.ends.last_x, &self.prefixes),
+            LineWrap::Window => self.pen.hpos > 0 && self.pen.x + width > self.ends.last_x && !matches!(item.shown, Shown::Inside),
             LineWrap::Truncate => false,
         };
         if breaking || starting {
@@ -420,8 +444,8 @@ impl Walk<'_> {
         let (ascent, height, ..) = self.metrics[item.index];
         self.ink.baseline.meet(item.baseline(), (item.ascent, item.height) != (ascent, height));
         let visible = pen.drawing && chrome.area.height > 0.0 && pen.y < chrome.area.height
-            && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < chrome.area.width;
-        if truncate && pen.x + width > self.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
+            && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < self.ends.inner;
+        if truncate && pen.x + width > self.ends.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
             if visible && chrome.snapshot.chrome.right_fringe == 0 {
                 glyph(frame, self.special, chrome.area.x + pen.x - pen.shift, chrome.area.y + pen.y, self.metrics[0], FaceId::new(chrome.face_base));
             }
@@ -452,22 +476,28 @@ impl Walk<'_> {
         self.ink.baseline.begin_row();
         let pen = &mut self.pen;
         pen.continuation = true;
-        pen.continued += if breaking && matches!(item.shown, Shown::Tab) { self.last_x } else { pen.x };
+        pen.continued += if breaking && matches!(item.shown, Shown::Tab) { self.ends.last_x } else { pen.x };
         let top = if starting { -px::of(chrome.snapshot.vscroll_px) } else { pen.y + pen.height };
-        pen.reset(chrome.gutter(item.byte).0, top, self.metrics[0].1);
+        pen.reset(chrome.text_left(item.byte), top, self.metrics[0].1);
         pen.drawing |= starting;
         if breaking && pen.drawing && top >= chrome.area.height { self.end.end = item.byte; }
     }
 
+    /// The top of the row, whose first has the line's room over it.
+    fn top(&self) -> f32 { self.pen.y - if self.pen.continuation { 0.0 } else { f32::from(self.sides.top) } }
+
+    /// Whether a line number or a box's edge stands before the text.
+    fn guarded(&self) -> bool { self.chrome.snapshot.line_numbers.is_some() || self.sides.left > 0 }
+
     fn left_mark(&self) -> f32 {
-        if self.pen.shift > 0.0 { self.dollar } else { 0.0 }
+        if self.pen.shift > 0.0 { self.ends.dollar } else { 0.0 }
     }
 
     /// Clipped glyphs may show their right half, but cannot overlap a
     /// line number or the left truncation glyph.
     fn in_from_left(&self, x: f32, advance: f32) -> bool {
         let left = self.pen.x0 + self.pen.shift;
-        x + advance > left && (x >= left + self.left_mark() || (self.chrome.snapshot.line_numbers.is_none() && self.left_mark() == 0.0))
+        x + advance > left && (x >= left + self.left_mark() || (!self.guarded() && self.left_mark() == 0.0))
     }
 
     fn end_of_line(&mut self, empty: bool) {
@@ -484,7 +514,9 @@ impl Walk<'_> {
         let place = pen.place(pen.x, pen.shift > 0.0, false);
         let cell = CharCell { x: place.x, width: self.metrics[0].2, byte: None };
         self.cursor.own = false;
-        self.cursor.rect = Some((place.x, pen.y, cell.width, pen.height, ascent, Some(cell), false));
+        // The row of a window that starts past the cut begins at its top.
+        let y = if pen.drawing { pen.y } else { -px::of(self.chrome.snapshot.vscroll_px) };
+        self.cursor.rect = Some((place.x, y, cell.width, pen.height, ascent, Some(cell), false));
         self.end.point = Some(place);
     }
 
@@ -535,7 +567,7 @@ impl Walk<'_> {
             }
             Shown::Image(image) => {
                 if visible {
-                    let cut = if self.chrome.snapshot.line_numbers.is_some() { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
+                    let cut = if self.guarded() { (pen.x0 + pen.shift - pen.x).max(0.0) } else { 0.0 };
                     let slot = Rect::new(self.chrome.area.x - pen.shift + pen.x + cut, self.chrome.area.y + pen.y, width - cut, item.height);
                     paint_image(frame, &ink::crop_image(*image, cut), slot, &self.chrome.snapshot.faces[item.index], item.id);
                     // The slot and every component of the image move together.
@@ -592,7 +624,7 @@ impl Walk<'_> {
         for (n, ch) in glyphs.chars().enumerate() {
             let last = n + 1 == glyphs.len;
             let width = advance(frame, item.id, ch, cell) + if last { step.trail } else { 0.0 };
-            if visible && at - self.pen.shift < area.width {
+            if visible && at - self.pen.shift < self.ends.inner {
                 let sides = if step.boxed { edges(step.side == 0.0 && n == 0 && item.opening, last && step.ends) } else { Edges::Both };
                 if let Some(shown) = self.chrome.glyphless.get(item.index, ch) {
                     let trail = if step.boxed { width - px::signed(i64::from(shown.width)) } else { 0.0 };

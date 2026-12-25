@@ -296,7 +296,7 @@ fn every_row_is_in_the_middle_to_the_pixel() {
         rows[1] = bar(&screen).iter().sum::<i64>() / 10;
         let starts = window.stretches.iter().rev().filter(|stretch| stretch.rule.is_none()).map(|stretch| stretch.width).collect::<Vec<_>>();
         assert_eq!(rows[1], i64::from(BAR), "the bar");
-        assert_eq!(starts, rows.iter().map(|row| StretchWidth::AlignTo((cols - row) * 10 / 2)).collect::<Vec<_>>(), "{width}");
+        assert_eq!(starts, rows.iter().map(|row| StretchWidth::AlignTo((cols - row) * 10 / 2, romacs_layout_input::AlignEdge::Left)).collect::<Vec<_>>(), "{width}");
         assert!(window.stretches.iter().all(|stretch| window.text.utf8.as_bytes()[stretch.byte] == b' '));
     }
 }

@@ -65,6 +65,8 @@ pub trait TextView {
     /// Append inline images inside `range`.
     fn images(&self, _range: Range<usize>, _out: &mut Vec<InlineImage>) {}
     fn prefixes(&self) -> &[crate::PrefixRun] { &[] }
+    /// The room boxes keep free in the lines.
+    fn rooms(&self) -> &crate::Rooms { &crate::NO_ROOMS }
     /// Append wrap-flip byte offsets inside `range`.
     fn wrap_flips(&self, _range: Range<usize>, _out: &mut Vec<usize>) {}
 }
@@ -89,13 +91,14 @@ pub struct SliceView<'a> {
     pub images: &'a [InlineImage],
     pub prefixes: &'a [crate::PrefixRun],
     pub wrap_flips: &'a [usize],
+    pub rooms: &'a crate::Rooms,
 }
 
 impl<'a> SliceView<'a> {
     /// A view over `text` with no stretches, images or wrap flips.
     #[must_use]
     pub const fn new(text: &'a TextSlice) -> Self {
-        Self { prefixes: &[], text, stretches: &[], images: &[], wrap_flips: &[] }
+        Self { prefixes: &[], text, stretches: &[], images: &[], wrap_flips: &[], rooms: &crate::NO_ROOMS }
     }
 
     /// A view over `text` with display elements from a snapshot or `ShownText`.
@@ -106,12 +109,13 @@ impl<'a> SliceView<'a> {
         images: &'a [InlineImage],
         wrap_flips: &'a [usize],
     ) -> Self {
-        Self { prefixes: &[], text, stretches, images, wrap_flips }
+        Self { prefixes: &[], text, stretches, images, wrap_flips, rooms: &crate::NO_ROOMS }
     }
 }
 
 impl TextView for SliceView<'_> {
     fn prefixes(&self) -> &[crate::PrefixRun] { self.prefixes }
+    fn rooms(&self) -> &crate::Rooms { self.rooms }
     fn bounds(&self) -> Range<usize> { 0..self.text.utf8.len() }
 
     fn slices<'a>(&'a self, range: Range<usize>, out: &mut Vec<Slice<'a>>) {

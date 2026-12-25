@@ -34,14 +34,14 @@ impl Walk<'_> {
                 if let Some(ops) = ops { draw_shaped(ops, shaped, &item, x, byte); }
                 shaped.width + item.step.lead
             } else {
-                let cut = if self.context.numbered { (row.pen.x0 + visual.shift - x).max(0.0) } else { 0.0 };
+                let cut = if self.context.guarded() { (row.pen.x0 + visual.shift - x).max(0.0) } else { 0.0 };
                 self.draw(&item, (x, cut), cell.width, byte, ops, &mut row.images)
             };
             if at_point {
                 let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: x - visual.shift, width: cursor, byte });
                 let mut point = visual.point(row, self.context, x, (cursor, item.ascent, nominal), glyph, false);
                 point.rtl = cell_rtl;
-                point.room = self.context.room(&item.shown);
+                point.room = self.context.spacing(&item.shown);
                 row.point = Some(point);
             }
         }
@@ -87,7 +87,7 @@ impl Visual {
         let x = x - self.shift;
         let end = x + width;
         end > row.pen.x0 && x < context.width
-            && (x >= row.pen.x0 + left || (left <= 0.0 && !context.numbered))
+            && (x >= row.pen.x0 + left || (left <= 0.0 && !context.guarded()))
             && (right <= 0.0 || end <= context.width - right)
     }
 
@@ -115,9 +115,9 @@ impl Visual {
             x: at, line_x: x + pen.state.continued, gutter: pen.x0, at_eol,
             truncated_left: if self.rtl { cut } else { scrolled },
             truncated_right: if self.rtl { scrolled } else { cut },
-            coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width),
+            coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width + f32::from(context.room.sides.right)),
         };
-        Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.spacing }
+        Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.room.spacing }
     }
 
     fn mark_x(&self, context: &Context, row: &Progress, continued: bool) -> f32 {

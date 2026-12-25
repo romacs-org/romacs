@@ -55,7 +55,8 @@ pub enum RowCoverage {
 #[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
 pub struct PointPlace {
     pub coverage: RowCoverage,
-    /// Cursor cell width when horizontal scrolling starts at the right edge.
+    /// Cursor cell width, and the room a box keeps right of the line, when
+    /// horizontal scrolling starts at the right edge.
     pub rtl_width: Option<f32>,
     pub x: f32,
     pub line_x: f32,

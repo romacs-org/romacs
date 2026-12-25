@@ -7,12 +7,13 @@
 //! cache then holds what the edits before left.
 mod prefixes;
 mod retained;
+mod rooms;
 mod scroll;
 
 use crate::{LayoutEngine, test_fonts::face};
 use romacs_display_protocol::Color;
-use romacs_layout_input::{BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, Spacing, Stretch, StretchWidth, TextSlice,
+use romacs_layout_input::{AlignEdge, BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
+    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, RuleStyle, Spacing, Stretch, StretchWidth, TextSlice,
     TreeConnector, TreeNodeKind, UnderlineRules, WindowChrome, WindowSnapshot};
 
 /// N, a test's small count or byte, as `u32`.
@@ -133,7 +134,7 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     for &byte in &spaces {
         match rng.below(12) {
             0 => stretches.push(Stretch { byte, width: *rng.pick(&[StretchWidth::Width { width: 30, zero_ok: false }, StretchWidth::Width { width: 0, zero_ok: true },
-                StretchWidth::AlignTo(200), StretchWidth::AlignTo(10), StretchWidth::Width { width: 900, zero_ok: true },
+                StretchWidth::AlignTo(200, AlignEdge::Left), StretchWidth::AlignTo(250, AlignEdge::Right), StretchWidth::Width { width: 900, zero_ok: true },
                 StretchWidth::Sized { width: 30, height: 6, ascent: Some(0) }]), tree: rng.chance(50).then(|| tree(rng)), rule: None }),
             1 => images.push(InlineImage { byte, image: 1 + small(rng.below(2)), surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 40, ascent: *rng.pick(&[10, 30, 50]), descent: 4, body_x: 1, body_y: 1,
                 source: (0, 0, 38, 30), full: (38, 30), relief: *rng.pick(&[0, 0, 2, -1]), relief_background: None }),
@@ -767,13 +768,12 @@ fn a_tree_connector_survives_vscroll_on_a_tall_row() {
 /// truncated whole: both layouts keep the rule, and no `$` shows for it.
 #[test]
 fn an_edge_aligned_rule_survives_a_truncating_window_without_a_fringe() {
-    use romacs_layout_input::RuleStyle;
     let mut engine = crate::test_fonts::engine();
     let mut window = snapshot(&mut Rng(13), 1);
     (window.faces, window.width, window.wrap, window.chrome) = (vec![face("Liberation Mono", 20.0)].into(), 120, LineWrap::Truncate, WindowChrome::default());
     (window.text, window.start_byte, window.point_byte) = (TextSlice { utf8: "ab \ncd".into(), face_runs: vec![], raw: vec![], extends: vec![] }, 0, 0);
     (window.images, window.wrap_flips, window.line_numbers, window.mode_line, window.header_line) = (vec![], vec![], None, None, None);
-    window.stretches = vec![Stretch { byte: 2, width: StretchWidth::AlignTo(120), tree: None, rule: Some(RuleStyle::Hairline) }];
+    window.stretches = vec![Stretch { byte: 2, width: StretchWidth::AlignTo(120, AlignEdge::Left), tree: None, rule: Some(RuleStyle::Hairline) }];
     both(&mut engine, &frame(vec![window.clone()]), 1);
     let (painted, _) = engine.layout_frame(&std::rc::Rc::new(frame(vec![window])), 1, None).unwrap();
     let rule = painted.glyph_list().iter().find_map(|g| match g {

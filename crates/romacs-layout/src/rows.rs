@@ -577,7 +577,7 @@ mod tests {
         let ctx = Context {
             width: 800.0, mode: Mode::Window, last_x: 800.0, glyphs_mark: false,
             special: '\\', left_glyph: '$', dollar: 0.0, tab_width: 8,
-            x0: 0.0, number_cell: 0.0, numbered: false, shift: 0.0, spacing: romacs_layout_input::Spacing::default(), ghosts: None,
+            x0: 0.0, number_cell: 0.0, numbered: false, shift: 0.0, room: romacs_layout_input::Room::default(), ghosts: None,
         };
         let mut layout = super::Layout::empty(ctx, None);
         let heights = [16.0f32, 20.0, 16.0, 24.0, 18.0, 16.0];
