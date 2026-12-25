@@ -1,0 +1,173 @@
+;;; romacs-live-effects.el --- What a load leaves wrong in the session  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; A plain `load' over a session leaves a keymap's holders on the old map,
+;; and an option, a face or a variable on its old default.  For each kind,
+;; one function notes what is there before the load, and one puts it right
+;; after.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'romacs-live-forms)
+
+;;;; Keymaps, in place
+
+(defun romacs-live--keymap-variables (entry)
+  "The variables a load-history ENTRY defines whose value is a keymap list."
+  (delete-dups
+   (cl-loop for item in (cdr entry)
+            when (and (symbolp item) (boundp item) (keymapp (default-value item)) (consp (default-value item)))
+            collect item)))
+
+(defun romacs-live--substitute-in (map pairs seen)
+  "Make every NEW of PAIRS ((NEW . OLD) ...) held in MAP's cells OLD."
+  (unless (memq map seen)
+    (push map seen)
+    (let ((tail map))
+      (while (consp tail)
+        (let ((item (car tail)))
+          (cond ((char-table-p item)
+                 (map-char-table (lambda (key value)
+                                   (if-let* ((old (cdr (assq value pairs)))) (set-char-table-range item key old)
+                                     (when (and (consp value) (keymapp value)) (setq seen (romacs-live--substitute-in value pairs seen)))))
+                                 item))
+                ((assq item pairs) (setcar tail (cdr (assq item pairs))))
+                ((and (consp item) (keymapp item)) (setq seen (romacs-live--substitute-in item pairs seen)))
+                ((consp item)
+                 (let ((binding (cdr item)))
+                   (cond ((assq binding pairs) (setcdr item (cdr (assq binding pairs))))
+                         ((and (eq (car-safe binding) 'menu-item) (assq (nth 2 binding) pairs)) (setcar (nthcdr 2 binding) (cdr (assq (nth 2 binding) pairs))))
+                         ((and (consp binding) (keymapp binding)) (setq seen (romacs-live--substitute-in binding pairs seen))))))))
+        (when (assq (cdr-safe tail) pairs) (setcdr tail (cdr (assq (cdr tail) pairs))))
+        (setq tail (cdr-safe tail)))))
+  seen)
+
+(defun romacs-live--substitute (pairs)
+  "Put back each OLD keymap of PAIRS ((NEW . OLD) ...) wherever the load
+left its NEW: inside the swapped maps (their parents and prefix maps), the
+minor modes' map lists and the function cells of the file's prefix commands."
+  (let ((seen nil))
+    (dolist (pair pairs) (setq seen (romacs-live--substitute-in (cdr pair) pairs seen))))
+  (dolist (alist (append (list minor-mode-map-alist minor-mode-overriding-map-alist)
+                         (mapcar (lambda (e) (if (symbolp e) (and (boundp e) (symbol-value e)) e))
+                                 emulation-mode-map-alists)))
+    (dolist (cell alist)
+      (when-let* ((old (and (consp cell) (cdr (assq (cdr cell) pairs))))) (setcdr cell old)))))
+
+(defun romacs-live--before-keymaps (entry defaults)
+  "The keymap variables ENTRY's file defines, each (VARIABLE OLD USER KNOWN):
+its map, the user's bindings in it (from DEFAULTS, an alist of variable to
+its library's bindings, or :unknown) and whether those are known."
+  (cl-loop for var in (romacs-live--keymap-variables entry)
+           collect (let* ((old (default-value var))
+                          (default (and (listp defaults) (assq var defaults))))
+                     (list var old (and default (romacs-live-forms-user-bindings
+                                                 (romacs-live-forms-keymap-flat old t) (cdr default)))
+                           (and default t)))))
+
+(defun romacs-live--after-keymaps (saved entry)
+  "Give each old keymap in SAVED the contents its variable now has, set the
+variable back to it and bind the user's keys again; the report rows."
+  (let ((pairs nil) (rows nil))
+    (pcase-dolist (`(,var ,old ,user ,known) saved)
+      (let ((new (and (boundp var) (default-value var))))
+        (cond ((not (and (consp new) (keymapp new)))
+               (set-default var old)
+               (push (list :variable var :kept "the file no longer makes it") rows))
+              (t
+               ;; A map the file gives no parent keeps the one it had: a
+               ;; derived mode's map gets its parent when the mode runs.
+               (let ((parent (keymap-parent old)))
+                 (setcdr old (cdr new))
+                 (when (and parent (not (keymap-parent old))) (set-keymap-parent old parent)))
+               (set-default var old)
+               (push (cons new old) pairs)
+               ;; The user's keys, bound again; one whose prefix the map
+               ;; now binds to a command is said instead.
+               (let ((bound nil) (conflicts nil))
+                 (pcase-dolist (`(,key . ,binding) user)
+                   (if (condition-case nil (progn (define-key old key binding) t) (error nil))
+                       (push key bound)
+                     (push key conflicts)))
+                 (push (list :variable var :replaced t :unchecked (not known)
+                             :user (nreverse bound) :conflicts (nreverse conflicts))
+                       rows))))))
+    (romacs-live--substitute pairs)
+    (dolist (item (cdr entry))
+      (when-let* ((function (and (eq (car-safe item) 'defun) (cdr item)))
+                  (old (and (fboundp function) (cdr (assq (symbol-function function) pairs)))))
+        (fset function old)))
+    (nreverse rows)))
+
+;;;; Options, variables, faces
+
+(defun romacs-live--untouched-option-p (var standard)
+  "Whether option VAR has the value its STANDARD gives and nobody set it."
+  (and (not (or (get var 'saved-value) (get var 'customized-value) (get var 'theme-value)))
+       (default-boundp var)
+       (condition-case nil (equal (default-value var) (eval (car standard) t)) (error nil))))
+
+(defun romacs-live--before-values (entry record)
+  "What ENTRY's file holds now that its load could leave wrong: options
+with the standard before a failed load (`romacs-live-standard'), faces
+with their spec, and literal `defvar's whose literal RECORD's diff changes."
+  (let* ((old-defs (car (romacs-live-forms-definitions (plist-get record :old-forms))))
+         (new-defs (car (romacs-live-forms-definitions (plist-get record :forms)))))
+    (list :options (cl-loop for item in (cdr entry)
+                            for standard = (and (symbolp item) (or (get item 'romacs-live-standard) (get item 'standard-value)))
+                            when standard collect (list item (put item 'romacs-live-standard standard) (romacs-live--untouched-option-p item standard)))
+          ;; `defface' names a face in load-history only when it first
+          ;; defines it: the old text names it on every later update.
+          :faces (cl-loop for face in (delete-dups
+                                       (append (cl-loop for item in (cdr entry)
+                                                        when (eq (car-safe item) 'defface) collect (cdr item))
+                                               (cl-loop for (key) in old-defs
+                                                        when (and (eq (car key) 'face) (facep (cadr key))) collect (cadr key))))
+                          collect (progn
+                                    (list face (get face 'face-defface-spec)
+                                          (not (or (get face 'face-modified) (get face 'saved-face)
+                                                   (get face 'customized-face) (get face 'theme-face))))))
+          :literals (cl-loop for key in (plist-get (plist-get record :diff) :changed)
+                             for var = (cadr key)
+                             for old = (romacs-live-forms-initial (cdr (assoc key old-defs)))
+                             for new = (romacs-live-forms-initial (cdr (assoc key new-defs)))
+                             when (and (eq (car key) 'variable) old new
+                                       (romacs-live-forms-literal-p (car old)) (romacs-live-forms-literal-p (car new))
+                                       (not (get var 'romacs-live-keep)) (default-boundp var)
+                                       (not (and (consp (default-value var)) (keymapp (default-value var)))))
+                             collect (list var (equal (default-value var) (romacs-live-forms-literal-value (car old)))
+                                           (romacs-live-forms-literal-value (car new))))
+          :specs (cl-loop for (key . form) in new-defs when (eq (car key) 'face)
+                          collect (cons (cadr key) (romacs-live-forms-face-spec form))))))
+
+(defun romacs-live--after-values (saved)
+  "Give what SAVED holds its new defaults where nobody changed it; the
+report rows."
+  (append
+   (cl-loop for (var old untouched) in (plist-get saved :options)
+            for new = (get var 'standard-value) do (put var 'romacs-live-standard nil)
+            unless (equal old new)
+            collect (if untouched
+                        (condition-case err
+                            (progn (funcall (or (get var 'custom-set) #'set-default) var (eval (car new) t))
+                                   (list :option var :defaulted t))
+                          (error (list :option var :error (error-message-string err))))
+                      (list :option var :kept "you set it")))
+   (cl-loop for (face old untouched) in (plist-get saved :faces)
+            for form = (assq face (plist-get saved :specs))
+            ;; A nil spec is a spec: only a missing or failing one is none.
+            for new = (and form (condition-case nil (list (eval (cdr form) t)) (error nil)))
+            when (and new (not (equal old (car new))))
+            collect (if untouched
+                        (progn (face-spec-set face (car new) 'face-defface-spec) (list :face face :respecified t))
+                      (list :face face :kept "you set it")))
+   (cl-loop for (var untouched new) in (plist-get saved :literals)
+            collect (if untouched
+                        (progn (set-default var new) (list :variable var :defaulted t))
+                      (list :variable var :kept "its value changed since it was defined")))))
+
+(provide 'romacs-live-effects)
+;;; romacs-live-effects.el ends here
