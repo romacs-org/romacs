@@ -4,7 +4,8 @@
 
 use std::ops::Range;
 
-use super::ast::{AncestorHeading, HeadlineSpec, collect_ancestors};
+use super::ast::{AncestorHeading, collect_ancestors};
+use super::headline::HeadlineSpec;
 use super::syms::OrgSyms;
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::{ByteCharMapper, ChunkControl, ChunkVisitError, for_each_text_chunk};

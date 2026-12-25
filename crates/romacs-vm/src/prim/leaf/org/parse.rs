@@ -7,7 +7,8 @@
 
 use std::ops::Range;
 
-use super::ast::{HeadlineSpec, defers_title, section_element};
+use super::ast::section_element;
+use super::headline::{HeadlineSpec, defers_title};
 use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_END, SLOT_PARENT,
     SLOT_POST_BLANK, SliceView, first_non_blank_in,
