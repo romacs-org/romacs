@@ -673,9 +673,9 @@ Offer to open the full text only when this view has that command."
   (let ((key (romacs-agent-log--open-key))
         (amount (cond ((and lines (> lines 0))
                        (concat " " (romacs-counted lines "more line")))
-                      (size (format " %s in all" size)))))
-    (propertize (concat "..." amount
-                        (when key (concat (if amount " · " " ") key " shows all")))
+                      (size (format " %s in all" size))
+                      (t " more"))))
+    (propertize (concat "..." amount (when key (concat " · " key " shows all")))
                 'face 'romacs-agent-log-note)))
 
 (defvar-local romacs-agent-log-navigation-predicate nil

@@ -7,16 +7,19 @@
 ;; Every mark a view of agents draws (the chat, its rows, the board and
 ;; the menus) by the role it plays, in one table a user may
 ;; change: `romacs-agent-glyph-alist' (`romacs-agent-glyphs' says whether
-;; a state is said by its glyph or its word).  The views read a mark as they draw,
-;; so a change shows in what is drawn next, no reload.  A row hung
-;; under a mark is indented by the mark's width, an emoji's two columns
-;; as a symbol's one.
+;; a state is said by its glyph or its word).  A mark is text, or the name
+;; of an icon (`romacs-icons-roles'): a picture comes from Romacs Icons, in
+;; one column and the theme's colours, with a symbol where the font is not.
+;; The views read a mark as they draw, so a change shows in what is drawn
+;; next, no reload.  A row hung under a mark is indented by its width.
 
 ;;; Code:
 
+(require 'romacs-icons-roles)
+
 (defconst romacs-agent-glyphs--roles
   '(;; The chat's transcript
-    (thinking "💭" "Before each paragraph of an agent's thinking")
+    (thinking agent-thinking "Before each paragraph of an agent's thinking")
     (prompt "❯" "Before the user's message")
     (steer "↪" "Before a message sent while the agent works")
     (composer "❯" "Before the composer's line")
@@ -27,33 +30,33 @@
     (running "⋮" "Before a running call's last lines")
     (subagent "│" "The rule a subagent's work hangs on")
     (turn-end "✻" "Before a turn's footer")
-    (asks "⚠" "Before what waits on the user")
-    (warning "⚠" "Before what went wrong in a view")
+    (asks agent-warning "Before what waits on the user")
+    (warning agent-warning "Before what went wrong in a view")
     (allowed "✓" "Before an approval allowed")
     (denied "✗" "Before an approval denied, or an error")
-    (plan "☰" "Before a plan")
+    (plan agent-plan "Before a plan")
     (earlier "↑" "Before the line that shows earlier turns")
     (rolled-back "↶" "Before a rollback's note")
-    (image "▣" "Before an image's link")
+    (image agent-image "Before an image's link")
     (from "←" "Before whom a message from elsewhere is from")
     ;; A call's row
-    (message "✉︎" "A message sent to a session")
-    (delegate "⑂" "A task delegated")
+    (message agent-message "A message sent to a session")
+    (delegate agent-delegate "A task delegated")
     (romacs "◈" "Romacs's own tools, where its icon cannot be drawn")
-    (tasks "◷" "Tasks listed or watched")
+    (tasks agent-tasks "Tasks listed or watched")
     (result "⇒" "Before what an evaluation returned")
-    (listing "▤" "Instances or limits listed")
-    (restart "↻" "A restart asked for")
-    (dev-check "⚑" "A dev-check")
+    (listing agent-listing "Instances or limits listed")
+    (restart agent-restart "A restart asked for")
+    (dev-check agent-check "A dev-check")
     (ok "✓" "Done well: committed, merged, enabled")
     (failed "✗" "A task's failure")
-    (read "◧" "A file read")
-    (skill "📜" "A skill loaded")
-    (edit "✎" "A file written or edited")
-    (search "⌕" "A search of files")
-    (fetch "↗" "A page fetched")
-    (web-search "◍" "A search of the web")
-    (todos "☐" "A todo list")
+    (read agent-read "A file read")
+    (skill agent-skill "A skill loaded")
+    (edit agent-edit "A file written or edited")
+    (search agent-search "A search of files")
+    (fetch agent-fetch "A page fetched")
+    (web-search agent-web "A search of the web")
+    (todos agent-plan "A todo list")
     (eval "λ" "Lisp evaluated")
     (shell "$" "A shell command")
     (task-failed "!" "A task failed, in a list of tasks")
@@ -66,20 +69,20 @@
     (codex "◎" "Codex")
     (agy "✦" "Antigravity")
     ;; A session's state, where views show it
-    (approval "✋" "A session that needs an approval")
-    (question "❓" "A session that asks the user")
+    (approval agent-approval "A session that needs an approval")
+    (question agent-question "A session that asks the user")
     (failure "✗" "A session failed, or never started")
     (speed "»" "A faster service tier")
-    (working "🛠️" "A session working")
-    (threads "🧵" "Threads live under a session")
-    (watching "⏳" "A session waiting on a watched job")
-    (waiting "👥" "A session waiting on its workers")
+    (working "●" "A session working")
+    (threads agent-threads "Threads live under a session")
+    (watching agent-watching "A session waiting on a watched job")
+    (waiting agent-waiting "A session waiting on its workers")
     (completed "✓" "A session that completed")
-    (detached "🔌" "A session detached")
+    (detached agent-detached "A session detached")
     (ended "■" "A session ended")
-    (history "📜" "A session from history")
-    (limited "🪫" "A session stopped at its usage limit")
-    (resume "⏰" "Before when a session resumes")
+    (history agent-history "A session from history")
+    (limited agent-limited "A session stopped at its usage limit")
+    (resume agent-resume "Before when a session resumes")
     (chip-you "◆" "A chip: needs the user")
     (chip-failed "✘" "A chip: failed")
     (chip-working "●" "A chip: working")
@@ -94,9 +97,9 @@
     (unpicked "○" "A choice not picked, one of several")
     (checked "☑" "A choice picked, any of several")
     (unchecked "☐" "A choice not picked, any of several")
-    (own "✎" "Before the user's own answer")
+    (own agent-edit "Before the user's own answer")
     (send "↵" "Before the key that sends the answers")
-    (attachment "▫" "An attachment, where its icon cannot be drawn")
+    (attachment agent-attachment "An attachment, where its icon cannot be drawn")
     ;; The *Limits* view
     (limits-bar "▅" "A usage bar's fill, a cell of it: short of the row's top")
     (limits-slack "╌" "The unused rest of a usage bar: a light track")
@@ -106,7 +109,8 @@
     (limits-on "⠤" "A window used as fast as its time runs: a dot level")
     (limits-under "⣀" "A window used slower than its time runs: a dot low")
     (limits-paused "⏸" "Before an account whose limits cannot be asked now"))
-  "Each mark's role, its default and what it marks: (ROLE DEFAULT DOC).")
+  "Each mark's role, its default and what it marks: (ROLE DEFAULT DOC),
+DEFAULT its text or the name of its icon (`romacs-icons-roles').")
 
 ;;; Semantic faces for monochrome marks (Tier 2 HUD accents)
 
@@ -206,29 +210,37 @@
   (run-hooks 'romacs-agent-glyph-alist-changed-hook))
 
 (defcustom romacs-agent-glyphs t
-  "Whether chats say a state by a glyph (🛠️ working, ✋ waiting for you, ❗
-failed...) where the frame can draw it: the word shows on hover."
+  "Whether chats say a state by a glyph (● working, ✗ failed...) where the
+frame can draw it: the word shows on hover."
   :type 'boolean :group 'romacs-agent
   :initialize #'custom-initialize-default
   :set #'romacs-agent-glyphs--set)
 
 (defcustom romacs-agent-glyph-alist
   (mapcar (pcase-lambda (`(,role ,default ,_)) (cons role default)) romacs-agent-glyphs--roles)
-  "The marks the views of agents draw, by role.  Change one and what is
-drawn next shows it; a role left out draws its default."
-  :type `(alist :key-type symbol :value-type string
-                :options ,(mapcar (pcase-lambda (`(,role ,_ ,doc)) `(,role (string :tag ,doc)))
+  "The marks the views of agents draw, by role: text, or a symbol naming
+an icon of `romacs-icons-roles'.  Change one and what is drawn next shows
+it; a role left out draws its default."
+  :type `(alist :key-type symbol :value-type (choice string symbol)
+                :options ,(mapcar (pcase-lambda (`(,role ,_ ,doc)) `(,role (choice :tag ,doc string symbol)))
                                   romacs-agent-glyphs--roles))
   :group 'romacs-agent
   :initialize #'custom-initialize-default
   :set #'romacs-agent-glyphs--set)
 
+(add-hook 'romacs-icons-refresh-hook
+          (defun romacs-agent-glyphs--icons-changed ()
+            "Have the views draw their marks again, icons shown or not."
+            (run-hooks 'romacs-agent-glyph-alist-changed-hook)))
+
 (defun romacs-agent-glyph (role)
-  "The mark for ROLE, as `romacs-agent-glyph-alist' says, else its default."
-  (or (alist-get role romacs-agent-glyph-alist)
-      (pcase (assq role romacs-agent-glyphs--roles)
-        (`(,_ ,default ,_) default)
-        (_ (error "No mark has the role %S" role)))))
+  "The text of ROLE's mark, as `romacs-agent-glyph-alist' says, else its
+default.  It has no face: whoever draws it gives one."
+  (let ((mark (or (alist-get role romacs-agent-glyph-alist)
+                  (nth 1 (assq role romacs-agent-glyphs--roles))
+                  (error "No mark has the role %S" role))))
+    (if (stringp mark) mark
+      (or (romacs-icon-text mark) (error "No icon has the role %S" mark)))))
 
 (defun romacs-agent-glyph-face (role)
   "Semantic face for glyph ROLE, or nil when its context styles it."

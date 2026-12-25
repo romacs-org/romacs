@@ -179,7 +179,7 @@ its word, ONE for a single one if given."
                (shown (romacs-agent-ui--glyph glyph word face))
                (word (downcase (or (and (= count 1) one) word))))
     (propertize (if (equal (substring-no-properties shown) (nth 2 state)) (format "%d %s" count word)
-                  (format "%s%d" (romacs-agent-glyph glyph) count))
+                  (format "%s %d" (romacs-agent-glyph glyph) count))
                 'face face 'help-echo (format "%d %s" count word))))
 
 (provide 'romacs-agent-ui-marks)

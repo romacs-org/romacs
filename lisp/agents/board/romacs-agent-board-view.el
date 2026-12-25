@@ -472,6 +472,7 @@ another machine's, listed for every view at once, always do."
     (with-current-buffer buffer (setq romacs-agent-board--drawn-look nil))))
 
 (add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
+(add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-board--font-changed)
 
 (defun romacs-agent-board--look ()
   "What a line shows that its row does not hold: a change draws all anew."
@@ -479,7 +480,10 @@ another machine's, listed for every view at once, always do."
 
 (defun romacs-agent-board--look-snapshot ()
   "Copy `romacs-agent-board--look', whose glyphs may be edited in place."
-  (mapcar (lambda (part) (if (consp part) (cons (car part) (copy-sequence (cdr part))) part))
+  (mapcar (lambda (part)
+            (if (consp part)
+                (cons (car part) (if (stringp (cdr part)) (copy-sequence (cdr part)) (cdr part)))
+              part))
           (romacs-agent-board--look)))
 
 (defvar-local romacs-agent-board--wanted nil

@@ -124,6 +124,20 @@ for a name Romacs Icons lacks."
     (mail-draft "nf-md-file_edit_outline" "✎" "D") (mail-today "nf-md-calendar_today" "◷" "T")
     (mail-all "nf-md-tray_full" "▤" "*") (mail-encrypted "nf-md-lock_outline" "⊘" "E")
     (mail-signed "nf-md-shield_check_outline" "✔" "S")
+    ;; What agents do and wait for; the symbols are one column, as icons are.
+    (agent-thinking "nf-oct-light_bulb" "∴" "~") (agent-message "nf-oct-paper_airplane" "✉︎" ">")
+    (agent-delegate "nf-oct-git_branch" "⑂" "Y") (agent-tasks "nf-oct-tasklist" "◷" "T")
+    (agent-listing "nf-oct-list_unordered" "▤" "=") (agent-restart "nf-oct-sync" "↻" "R")
+    (agent-check "nf-oct-beaker" "⚑" "C") (agent-read "nf-oct-file" "◧" "r")
+    (agent-skill "nf-oct-book" "§" "S") (agent-edit "nf-oct-pencil" "✎" "e")
+    (agent-search "nf-oct-search" "⌕" "/") (agent-fetch "nf-oct-link_external" "↗" "^")
+    (agent-web "nf-oct-globe" "◍" "w") (agent-plan "nf-oct-checklist" "☐" "P")
+    (agent-image "nf-oct-image" "▣" "i") (agent-attachment "nf-oct-paperclip" "▫" "@")
+    (agent-warning "nf-oct-alert" "⚠" "!") (agent-approval "nf-md-hand_back_right_outline" "◆" "!")
+    (agent-question "nf-oct-question" "?" "?") (agent-watching "nf-oct-hourglass" "⧖" "z")
+    (agent-waiting "nf-oct-people" "⁂" "&") (agent-threads "nf-oct-comment_discussion" "≡" "t")
+    (agent-detached "nf-md-power_plug_off_outline" "⌁" "d") (agent-history "nf-oct-history" "◇" "h")
+    (agent-limited "nf-md-battery_alert_variant_outline" "⊘" "_") (agent-resume "nf-oct-clock" "◷" "@")
     ;; Modes', which show nothing without the font.
     (lisp "nf-custom-emacs" nil nil) (rust "nf-dev-rust" nil nil) (c "nf-custom-c" nil nil)
     (python "nf-dev-python" nil nil) (shell "nf-dev-terminal" nil nil)
@@ -160,13 +174,17 @@ nothing without the font.  Set it with `setopt'."
                (mapcar (lambda (role) (cons (car role) (cons (romacs-icons--codepoint (nth 1 role)) (nthcdr 2 role))))
                        roles))))
 
+(defun romacs-icon-text (name)
+  "The icon of role NAME (`romacs-icons-roles') as a string without a face,
+or nil where it has none here."
+  (when-let* ((entry (assq name romacs-icons-alist)))
+    (cond (romacs-icons-ascii (nth 3 entry))
+          ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
+          (t (nth 2 entry)))))
+
 (defun romacs-icon (name &optional face)
-  "The icon of role NAME (`romacs-icons-roles') as a string in FACE, or nil
-where it has none here."
-  (when-let* ((entry (assq name romacs-icons-alist))
-              (text (cond (romacs-icons-ascii (nth 3 entry))
-                          ((and (nth 1 entry) (romacs-icons-p)) (string (nth 1 entry)))
-                          (t (nth 2 entry)))))
+  "The icon of role NAME (`romacs-icon-text') in FACE, or nil for none."
+  (when-let* ((text (romacs-icon-text name)))
     (propertize text 'face (if face (list face 'romacs-icon) 'romacs-icon))))
 
 ;;;; Glyphs by name

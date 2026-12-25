@@ -609,14 +609,14 @@
     (child 'running) (child 'waiting-approval)
     (let ((romacs-agent-glyphs t))
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
-        (should (equal (romacs-agent-children-tests--summary parent) "✋1 🧵2"))
+        (should (equal (romacs-agent-children-tests--summary parent) "◆ 1 ≡ 2"))
         ;; Hovering lists them, what wants the user first.
         (with-temp-buffer
           (setq-local romacs-agent-log--session parent)
           (set-window-buffer nil (current-buffer))
           (should (equal (funcall (get-text-property 0 'help-echo (romacs-agent-children-summary parent)) (selected-window) nil 0)
                          "task 2: needs approval\ntask 1: working")))
-        (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "🛠️")))
+        (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "●")))
       ;; Turned off, a summary made before says words at once.
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t))
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list parent))))
