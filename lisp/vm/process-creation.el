@@ -200,20 +200,22 @@ that is not given: a pair as it stands, else CODING for both, else
   (if (consp coding) coding
     (cons (or coding coding-system-for-read) (or coding coding-system-for-write))))
 
-(defun romacs--fill-coding (decode encode lookup)
-  "(DECODE . ENCODE), a half that is `unset' taken from the pair the
-function LOOKUP returns, called at most once and only for such a half, or
-from `default-process-coding-system' when it returns none."
-  (let ((systems (and (or (eq decode 'unset) (eq encode 'unset)) (funcall lookup))))
+(defun romacs--fill-coding (asked decode-due encode-due lookup)
+  "ASKED, (DECODE . ENCODE), each missing half that is due (DECODE-DUE,
+ENCODE-DUE) taken from the pair the function LOOKUP returns, called at
+most once and only for such a half, or from
+`default-process-coding-system' when it returns none."
+  (let* ((decode-due (and decode-due (null (car asked))))
+         (encode-due (and encode-due (null (cdr asked))))
+         (systems (and (or decode-due encode-due) (funcall lookup))))
     (unless (consp systems) (setq systems default-process-coding-system))
-    (cons (if (eq decode 'unset) (car-safe systems) decode)
-          (if (eq encode 'unset) (cdr-safe systems) encode))))
+    (cons (if decode-due (car-safe systems) (car asked))
+          (if encode-due (cdr-safe systems) (cdr asked)))))
 
 (defun romacs--child-coding (coding lookup)
   "(DECODE . ENCODE) for a child asked for with CODING: each missing half,
 a pair's nil included, from LOOKUP (`romacs--fill-coding')."
-  (let ((asked (romacs--asked-coding coding)))
-    (romacs--fill-coding (or (car asked) 'unset) (or (cdr asked) 'unset) lookup)))
+  (romacs--fill-coding (romacs--asked-coding coding) t t lookup))
 
 (defun romacs--stream-coding (coding decode-multibyte encode-multibyte lookup)
   "(DECODE . ENCODE) for a pipe or socket asked for with CODING: an explicit
@@ -221,10 +223,7 @@ pair keeps its nil halves, any other missing half is nil unless its side
 is multibyte (DECODE-MULTIBYTE, ENCODE-MULTIBYTE), and then from LOOKUP
 \(`romacs--fill-coding')."
   (if (consp coding) coding
-    (let ((asked (romacs--asked-coding coding)))
-      (romacs--fill-coding (or (car asked) (and decode-multibyte 'unset))
-                           (or (cdr asked) (and encode-multibyte 'unset))
-                           lookup))))
+    (romacs--fill-coding (romacs--asked-coding coding) decode-multibyte encode-multibyte lookup)))
 
 (defun romacs--proc-set-coding (proc coding)
   "Set PROC's coding systems to CODING, (DECODE . ENCODE)."

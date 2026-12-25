@@ -46,6 +46,11 @@
     (let ((coding-system-for-read nil) (coding-system-for-write nil))
       (should (equal (romacs--child-coding nil #'ignore) '(utf-8 . utf-8))))))
 
+(ert-deftest subprocess-refuses-an-unknown-coding-whatever-its-name ()
+  (dolist (coding '(unset missing-coding (unset . utf-8)))
+    (should-error (make-process :name "unknown" :command '("true") :coding coding)
+                  :type 'coding-system-error)))
+
 (ert-deftest subprocess-call-shares-the-argument-lookup-with-the-output-buffer ()
   (with-temp-buffer
     (let ((subprocess-tests--lookups nil)
