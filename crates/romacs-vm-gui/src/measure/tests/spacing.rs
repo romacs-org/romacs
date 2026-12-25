@@ -314,10 +314,12 @@ fn a_chat_s_last_words_stay_clear_of_its_composer() {
     for covered in [70, 260, 100, 0] {
         h.eval(&format!("(romacs-agent-log-foot-cover {covered})"));
         h.paint();
-        // Half a line, or the empty row that is left, stands between them.
+        // Half a line, or the empty row that is left, stands between them, and
+        // what is over of a window that scrolls by lines.
         let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
-        let free = body - covered - top - i64::from(line);
-        assert!((0..=i64::from(line) + 2).contains(&free), "{covered}: {free} free of a line of {line}");
+        let line = i64::from(line);
+        let (free, own) = (body - covered - top - line, if covered == 0 { line } else { line / 2 });
+        assert!((own - 1..=own + line + 1).contains(&free), "{covered}: {free} free of a line of {line}");
     }
     h.eval("(romacs-agent-log-foot-cover 70)");
     for up in [2, 40] {
