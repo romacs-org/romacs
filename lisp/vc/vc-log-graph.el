@@ -38,7 +38,7 @@
 (require 'romacs-rows)
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
-(require 'romacs-icons-roles)
+(require 'vc-icon)
 (require 'romacs-quantity)
 (require 'vc-change)
 (require 'vc-commit)
@@ -93,10 +93,6 @@ them the lanes are cut, so a merge of many leaves its subject room."
   "The faces of a graph's lanes, by lane, round again past the last.")
 
 ;;; Rows: pure but for the icons' and glyphs' options
-
-(defun vc-log-graph--icon (role)
-  "ROLE's icon for the vc surface, or nil while icons do not show there."
-  (and role (romacs-icons-p 'vc) (romacs-icon role)))
 
 (defconst vc-log-graph--subject-room 24
   "The columns a subject keeps before tags are cut, when it is that long.")
@@ -335,7 +331,7 @@ A filter matches the cells a view shows and every ref's name besides."
 (defun vc-log-graph--header ()
   "The header line: the icon, title, root, active filters, then hints."
   (let* ((badges (vc-log-filter-badges vc-log-graph--scope))
-         (title (concat " " (if-let* ((icon (vc-log-graph--icon 'commit))) (concat icon " ") "")
+         (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" (or vc-log-graph--title "")) 'face 'vc-change-title)
                         (propertize (concat "  " (string-replace "%" "%%" (abbreviate-file-name (or vc-log-graph--root ""))))
                                     'face 'vc-log-graph-hint)

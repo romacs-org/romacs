@@ -7,6 +7,9 @@
 ;; and whether its turns are few.  A mapping function given a literal lambda
 ;; is a loop over the lambda's body.  Any other lambda is none, nothing says
 ;; how often it runs.
+;;
+;; A condition in `cl-loop' covers one clause, which its text can hide:
+;; `romacs-lint-loops-check' reports where.
 
 ;;; Code:
 (require 'cl-lib)
@@ -181,6 +184,64 @@ HELD marks a `with' clause, which runs once."
     (cl-callf nreverse (romacs-lint-loop-turns loop))
     (cl-callf nreverse (romacs-lint-loop-tests loop))
     loop))
+
+;;;; Conditions in `cl-loop'
+
+(defun romacs-lint-loops--skip-clause (tokens nested report)
+  "The rest of `cl-loop' TOKENS after their first clause.
+NESTED and REPORT are as for `romacs-lint-loops--skip-condition'."
+  (pcase (car tokens)
+    ((or 'if 'when 'unless) (romacs-lint-loops--skip-condition tokens nested report))
+    ((or 'do 'doing) (cl-member-if-not #'consp (cdr tokens)))
+    ((or 'collect 'collecting 'append 'appending 'nconc 'nconcing 'concat 'vconcat 'count 'counting
+         'sum 'summing 'maximize 'maximizing 'minimize 'minimizing 'return)
+     (if (eq (nth 2 tokens) 'into) (nthcdr 4 tokens) (cddr tokens)))
+    (_ (cdr tokens))))
+
+(defun romacs-lint-loops--skip-arm (tokens nested report)
+  "The rest of `cl-loop' TOKENS after the clauses a condition covers.
+NESTED and REPORT are as for `romacs-lint-loops--skip-condition'."
+  (when (memq (car tokens) '(for as with repeat)) (funcall report 'clause (car tokens)))
+  (let ((rest (romacs-lint-loops--skip-clause tokens nested report)))
+    (while (eq (car rest) 'and)
+      (setq rest (romacs-lint-loops--skip-clause (cdr rest) nested report)))
+    rest))
+
+(defun romacs-lint-loops--skip-condition (tokens nested report)
+  "The rest of `cl-loop' TOKENS after the condition they start with.
+NESTED says it is in what another condition covers.  Call REPORT with a
+problem and the word it is about: `clause' for one no condition holds back,
+`else' for one a reader may give to the outer condition."
+  (let ((rest (romacs-lint-loops--skip-arm (cddr tokens) t report)))
+    (when (eq (car rest) 'else)
+      (let ((arm (cdr rest)))
+        (setq rest (romacs-lint-loops--skip-arm arm nested report))
+        ;; With an `else' of its own next, the outer condition leaves no doubt.
+        (when (and nested (not (memq (car rest) '(else end)))
+                   (not (eq (car (last (butlast arm (length rest)))) 'end)))
+          (funcall report 'else (car tokens)))))
+    (if (eq (car rest) 'end) (cdr rest) rest)))
+
+(defun romacs-lint-loops-conditions (tokens)
+  "What the conditions in `cl-loop' TOKENS cover other than they seem to.
+Each is (PROBLEM . WORD) as `romacs-lint-loops--skip-condition' reports it."
+  (let (problems)
+    (while tokens
+      (setq tokens (if (memq (car tokens) '(if when unless))
+                       (romacs-lint-loops--skip-condition
+                        tokens nil (lambda (problem word) (cl-pushnew (cons problem word) problems :test #'equal)))
+                     (cdr tokens))))
+    (nreverse problems)))
+
+(defun romacs-lint-loops-check (form own emit)
+  "Report through EMIT each condition of a `cl-loop' FORM that misleads.
+A `cl-loop' that OWN defines is another macro."
+  (when (and (eq (car form) 'cl-loop) (not (gethash 'cl-loop own)))
+    (pcase-dolist (`(,problem . ,word) (romacs-lint-loops-conditions (cdr form)))
+      (funcall emit "loop-condition" "warning" 'cl-loop
+               (if (eq problem 'else)
+                   (format "This `else' belongs to the inner `%s', not to the condition around it; fix: write `end' after the inner condition's clauses, before the `else' if the outer one is meant" word)
+                 (format "A condition before `%s' does not guard the loop: the clauses after it run for every element, and a `for' it skips keeps its old value; fix: put the test in the value, (and TEST VALUE), or the condition after the last `for'" word))))))
 
 ;;;; Mapping functions
 

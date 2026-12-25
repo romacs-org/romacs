@@ -69,9 +69,11 @@ HEAD.  CALLBACK gets (:head ID :branch NAME :base ID :commits COMMITS)
 and nil, BASE named by its id, NAME HEAD's branch or nil, COMMITS as
 `vc-git-rebase-parse-commits' reads them; or nil and an error.  Return a
 stopper."
-  (let* ((stop nil)
-         (fail (lambda (error) (funcall callback nil error))))
-    (setq stop (vc-git--async
+  (let ((fail (lambda (error) (funcall callback nil error))))
+    (vc-git--steps
+     fail
+     (lambda (run)
+       (funcall run #'vc-git--async
                 root (list "rev-parse" (concat base "^{commit}") (concat (or target "HEAD") "^{commit}")
                            "HEAD" "--symbolic-full-name" "HEAD")
                 (vc-git--ops-then
@@ -80,12 +82,11 @@ stopper."
                    (let ((ends (vc-git-rebase-parse-ends (vc-git--ops-text out))))
                      (if (and target (not (equal (plist-get ends :target) (plist-get ends :head))))
                          (funcall fail (format "%s is not HEAD: only HEAD's commits are rewritten here" target))
-                       (setq stop (vc-git--async
-                                   root (list "merge-base" "--is-ancestor" (plist-get ends :base) (plist-get ends :head))
-                                   (lambda (_out error)
-                                     (if error (funcall fail (format "%s is not in HEAD's history" base))
-                                       (setq stop (vc-git--rebase-list root ends callback))))))))))))
-    (lambda () (funcall stop))))
+                       (funcall run #'vc-git--async
+                                root (list "merge-base" "--is-ancestor" (plist-get ends :base) (plist-get ends :head))
+                                (lambda (_out error)
+                                  (if error (funcall fail (format "%s is not in HEAD's history" base))
+                                    (funcall run #'vc-git--rebase-list root ends callback)))))))))))))
 
 (defconst vc-git--rebase-ident-format "--format=%an%n%ae%n%ad%n%B"
   "What tells a commit's rewrite: its author, author date and message.")
@@ -167,20 +168,22 @@ The plan is copied over git's own, never edited; each new message is the
 one TODO holds, given only to its commit's rewrite.  CALLBACK gets nil,
 git stopped at an edit too, or git's output: conflicts too.  Return a
 stopper."
-  (let ((stop nil))
-    (setq stop (vc-git--commit-head-check
-                root head branch
-                (lambda (error)
-                  (cond (error (funcall callback (concat error "; plan again")))
-                        ((vc-git-ops-operation root)
-                         (funcall callback (format "A %s is in progress here" (vc-git-ops-operation root))))
-                        (t (setq stop (vc-git--rebase-expected
-                                       root (mapcar #'caddr (seq-filter (lambda (i) (eq (car i) 'message)) todo))
-                                       (lambda (expected error)
-                                         (if error (funcall callback error)
-                                           (setq stop (condition-case err (vc-git--rebase-run root base todo expected callback)
-                                                        (error (funcall callback (error-message-string err)) #'ignore))))))))))))
-    (lambda () (funcall stop))))
+  (vc-git--steps
+   callback
+   (lambda (run)
+     (funcall run #'vc-git--commit-head-check
+              root head branch
+              (lambda (error)
+                (cond (error (funcall callback (concat error "; plan again")))
+                      ((vc-git-ops-operation root)
+                       (funcall callback (format "A %s is in progress here" (vc-git-ops-operation root))))
+                      (t (funcall run #'vc-git--rebase-expected
+                                  root (mapcar #'caddr (seq-filter (lambda (i) (eq (car i) 'message)) todo))
+                                  (lambda (expected error)
+                                    (if error (funcall callback error)
+                                      (condition-case err
+                                          (funcall run #'vc-git--rebase-run root base todo expected callback)
+                                        (error (funcall callback (error-message-string err))))))))))))))
 
 (provide 'vc-git-rebase)
 ;;; vc-git-rebase.el ends here

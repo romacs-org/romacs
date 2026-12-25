@@ -37,8 +37,10 @@ keep any of them."
              (vc-git--async-discard (cdr processes) buffers)))))
 
 (defun vc-git--async-answer (process out err callback okstatus)
-  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
-  (if (and (eq (process-status process) 'exit)
+  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR.
+An output killed meanwhile, as with every other buffer, is an error too."
+  (if (and (buffer-live-p out)
+           (eq (process-status process) 'exit)
            (memq (process-exit-status process) (or okstatus '(0))))
       (funcall callback out nil)
     ;; Git says some failures, as "nothing to commit", on its output.
@@ -190,6 +192,23 @@ CALLBACK gets the values in INDEX order and nil, or nil and the first error."
       (setq failed (or failed error) left (1- left))
       (when (= left 0)
         (if failed (funcall callback nil failed) (funcall callback results nil))))))
+
+(defun vc-git--steps (fail body)
+  "Call BODY with RUN, for a call of several gits one after another; return a
+function that stops the one under way.  (RUN FUNCTION ARGS...) starts a
+step: it calls FUNCTION, which returns the step's stopper, and may answer
+before it does, starting the next step.  Once stopped, RUN starts nothing
+and gives FAIL an error instead."
+  (let ((stop nil) (newest 0) (stopped nil))
+    (funcall body (lambda (function &rest args)
+                    (if stopped (funcall fail "Stopped")
+                      (let* ((step (cl-incf newest)) (this (apply function args)))
+                        (cond ((not stopped) (when (= step newest) (setq stop this)))
+                              ;; Stopped as it started, with nothing to stop yet.
+                              (this (funcall this)))))))
+    (lambda ()
+      (setq stopped t)
+      (when stop (funcall (prog1 stop (setq stop nil)))))))
 
 (defun vc-git--change-output (callback parse)
   "A git callback giving CALLBACK its output read by PARSE, or the error."

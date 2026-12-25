@@ -60,26 +60,26 @@ const POLL: Duration = Duration::from_millis(25);
 /// connection is given up.
 const DEADLINE: Duration = Duration::from_secs(10);
 
-/// The runtime directory, as its components spell it: a trailing `/` would
-/// have its symlink followed where it is checked.
-fn runtime_dir() -> Result<PathBuf, String> {
-    runtime_dir_of(std::env::var_os("XDG_RUNTIME_DIR"))
+/// The login's runtime directory in VALUE, `$XDG_RUNTIME_DIR`, as its
+/// components spell it: a trailing `/` would have its symlink followed where
+/// it is checked. An empty or relative value is none, as to
+/// `romacs-agent--runtime-root` in Lisp.
+fn login_dir(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.map(PathBuf::from).filter(|dir| dir.is_absolute()).map(|dir| dir.components().collect())
 }
 
-fn runtime_dir_of(value: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
-    let dir = value.map_or_else(|| PathBuf::from(format!("/tmp/romacs{}", own_uid())), PathBuf::from);
-    if !dir.is_absolute() { return Err(format!("{}: XDG_RUNTIME_DIR is not absolute", dir.display())) }
-    Ok(dir.components().collect())
+fn runtime_dir() -> PathBuf {
+    login_dir(std::env::var_os("XDG_RUNTIME_DIR")).unwrap_or_else(|| PathBuf::from(format!("/tmp/romacs{}", own_uid())))
 }
 
-fn default_socket() -> Result<PathBuf, String> {
-    Ok(runtime_dir()?.join("romacs/relay/http.sock"))
+fn default_socket() -> PathBuf {
+    runtime_dir().join("romacs/relay/http.sock")
 }
 
 fn default_service() -> Result<PathBuf, String> {
-    let runtime = runtime_dir()?;
+    let runtime = runtime_dir();
     let socket = runtime.join("romacs/agents/service/service-relay.sock");
-    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+    if login_dir(std::env::var_os("XDG_RUNTIME_DIR")).is_none() {
         private_dir_in(runtime, &socket, own_uid())?;
     }
     Ok(socket)
@@ -227,7 +227,7 @@ fn listen(socket: &Path) -> Result<(UnixListener, std::fs::File), String> {
     if len > PATH_MAX {
         return Err(format!("{}: Unix socket path is {len} bytes (maximum {PATH_MAX})", socket.display()));
     }
-    let runtime = runtime_dir()?;
+    let runtime = runtime_dir();
     let uid = own_uid();
     private_dir_in(runtime, socket, uid)?;
     let lock_path = { let mut path = socket.as_os_str().to_owned(); path.push(".lock"); PathBuf::from(path) };
@@ -281,7 +281,7 @@ fn run() -> Result<(), String> {
     let socket = option("--socket");
     match command.as_str() {
         "serve" => websocket::serve(
-            &socket.map_or_else(default_socket, Ok)?,
+            &socket.unwrap_or_else(default_socket),
             &option("--service").map_or_else(default_service, Ok)?,
             option("--page").as_deref(),
         ),
@@ -295,7 +295,7 @@ fn run() -> Result<(), String> {
             std::process::exit(0)
         }
         "connect" => websocket::connect(rest.first().ok_or(USAGE)?, &socket.ok_or(USAGE)?),
-        "check" => check(&socket.map_or_else(default_socket, Ok)?),
+        "check" => check(&socket.unwrap_or_else(default_socket)),
         _ => Err(USAGE.into()),
     }
 }
@@ -314,9 +314,8 @@ mod tests {
 
     #[test]
     fn the_runtime_directory_is_read_as_its_components_spell_it() {
-        assert_eq!(runtime_dir_of(Some("/run/user/1000/".into())).unwrap().as_os_str(), "/run/user/1000");
-        assert!(runtime_dir_of(Some("relative".into())).is_err());
-        assert_eq!(runtime_dir_of(None).unwrap(), PathBuf::from(format!("/tmp/romacs{}", own_uid())));
+        assert_eq!(login_dir(Some("/run/user/1000/".into())).unwrap().as_os_str(), "/run/user/1000");
+        for none in [None, Some("".into()), Some("relative".into())] { assert_eq!(login_dir(none), None); }
     }
 
     #[test]
