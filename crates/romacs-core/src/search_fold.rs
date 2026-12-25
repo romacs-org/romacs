@@ -33,14 +33,19 @@ pub fn fold_char(c: char, emit: &mut impl FnMut(char)) {
 }
 
 /// Whether `c` folds to itself, told without a table: the small letters
-/// most text is made of.
+/// most text is made of, and the letters of today's Hangul syllables.
 fn stays(c: char) -> bool {
-    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я')
+    matches!(c, 'a'..='z' | 'α'..='ρ' | 'σ'..='ω' | 'а'..='и' | 'к'..='я'
+        | '\u{1100}'..='\u{1112}' | '\u{1161}'..='\u{1175}' | '\u{11a8}'..='\u{11c2}')
 }
 
 fn decompose(c: char, emit: &mut impl FnMut(char)) {
     if stays(c) {
         return emit(c);
+    }
+    // The accents of those letters, all of class 202 to 240.
+    if matches!(c, '\u{300}'..='\u{333}') {
+        return;
     }
     match DECOMPOSITIONS.decompose(c) {
         Decomposed::Default => undecomposed(c, emit),
