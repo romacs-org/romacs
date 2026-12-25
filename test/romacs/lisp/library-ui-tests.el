@@ -776,12 +776,14 @@ esac
           (should (string-match-p "Season 2 +0 of 1 done" (buffer-string)))
           ;; Played on meanwhile, it is at the part that is now left.
           (library-ui-tests--keys "p")
-          (save-window-excursion
-            (switch-to-buffer "*scratch*")
-            (library--write-place `((filename . ,(concat library-scan-mark "S02E01.Three.mkv")) (time . 9) (duration . 100) (part . 2) (parts-count . 3)) 2.0 id)
-            (switch-to-buffer "*Library: Show*")
+          (let ((player (generate-new-buffer "player")))
+            (switch-to-buffer player)
             (romacs--run-window-change-functions)
-            (should (string-match-p "Three +0:09 of 1:40" (thing-at-point 'line))))
+            (library--write-place `((filename . ,(concat library-scan-mark "S02E01.Three.mkv")) (time . 9) (duration . 100) (part . 2) (parts-count . 3)) 2.0 id)
+            (kill-buffer player))
+          (romacs--run-window-change-functions)
+          (set-buffer (window-buffer))
+          (should (string-match-p "Three +0:09 of 1:40" (thing-at-point 'line)))
           (library-ui-tests--keys "q")
           (should (derived-mode-p 'library-ui-mode)))))))
 
