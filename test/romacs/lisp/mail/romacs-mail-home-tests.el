@@ -35,5 +35,22 @@
         (should-not (romacs-working--element work))
         (should (string-search "connecting" (buffer-string)))))))
 
+(ert-deftest romacs-mail-home-status-step ()
+  (let ((idle '(("Work" . "idle"))) (syncing '(("Work" . "syncing"))) (two '(("Work" . "idle") ("Home" . "idle"))))
+    (pcase-dolist (`(,was ,is ,step)
+                   `(((built . ,idle) (built . ,idle) nil)
+                     ((built . ,idle) (built . ,syncing) rebuild)
+                     ((built . ,idle) (built . ,two) rebuild)
+                     ((nil . ,idle) (built . ,idle) nil)
+                     ((built . ,idle) (0 . ,idle) rebuild)
+                     ((50 . ,idle) (50 . ,idle) nil)
+                     ((50 . ,idle) (60 . ,idle) advance)
+                     ((50 . ,idle) (60 . ,syncing) rebuild)
+                     ((60 . ,idle) (built . ,idle) recount)
+                     ;; The daemon left: to count would start another at once.
+                     ((60 . ,idle) (nil . ,idle) rebuild)))
+      (ert-info ((format "%S to %S" was is))
+        (should (eq step (romacs-mail-home--status-step was is)))))))
+
 (provide 'romacs-mail-home-tests)
 ;;; romacs-mail-home-tests.el ends here

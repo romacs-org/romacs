@@ -1267,7 +1267,7 @@ the one that took its number has its own.")
              "accounts" (vector (romacs-agent-rpc-object "name" "Work" "state" "idle" "error" :null "last" 1764900000))
              "index" (romacs-agent-rpc-object "messages" 10 "threads" 5 "indexing" :null)))
       (cl-letf (((symbol-function 'romacs-mail-home--fetch-counts) #'ignore))
-        (romacs-mail-home--update-status (romacs-mail-status)))
+        (romacs-mail-home--update-status))
       (should (bound-and-true-p hl-line-overlay))
       (should (= (overlay-start hl-line-overlay) (pos-bol)))
       (should (> (overlay-end hl-line-overlay) (overlay-start hl-line-overlay)))
@@ -3039,11 +3039,13 @@ search again, as for changed mail, keeps the row at point."
   (should (eq (get-text-property 0 'face (romacs-mail-home--format-count 3 t)) 'romacs-ui-muted))
   ;; No tag with a thread: `No tags', or `...' while the index is built.
   (with-temp-buffer
-    (let ((romacs-mail--tag-counts '(("inbox" . 0))))
+    (let ((romacs-mail--tag-counts '(("inbox" . 0))) (romacs-mail--conn nil))
       (romacs-mail-home--insert-tags)
       (should (string-search "  No tags\n" (buffer-string)))
       (erase-buffer)
-      (setq-local romacs-mail-home--indexing t)
+      (setq romacs-mail--conn
+            (romacs-mail--conn-make
+             :status (romacs-agent-rpc-object "index" (romacs-agent-rpc-object "indexing" (romacs-agent-rpc-object "done" 1)))))
       (romacs-mail-home--insert-tags)
       (should (string-search "  ...\n" (buffer-string))))))
 

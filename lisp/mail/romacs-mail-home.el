@@ -50,14 +50,8 @@
 (defvar-local romacs-mail-home--working-ids nil
   "List of `romacs-working' ids owned by this home buffer.")
 
-(defvar-local romacs-mail-home--account-states nil
-  "Ordered alist of (NAME . STATE) currently rendered in this home buffer.")
-
-(defvar-local romacs-mail-home--indexing nil
-  "Non-nil when the rendered home buffer is showing active indexing.")
-
-(defvar-local romacs-mail-home--index-done nil
-  "Last `indexing.done' value observed, for advancing the header bead.")
+(defvar-local romacs-mail-home--drawn nil
+  "What this home buffer's layout was drawn for, by `romacs-mail-home--follows'.")
 
 (defun romacs-mail-home--live ()
   "The home buffer, or nil: none, or one restored and not yet shown."
@@ -94,6 +88,26 @@
                 (romacs-agent-rpc-object "name" (car entry) "state" "idle"
                                          "error" :null "last" :null))
               romacs-mail-accounts))))
+
+(defun romacs-mail-home--follows (status accounts)
+  "What the layout of a view of STATUS with ACCOUNTS follows: (INDEX . STATES).
+INDEX is how many files are indexed while that goes on, else `built', or
+nil when it is unknown.  STATES has (NAME . STATE) of each account."
+  (let ((index (and status (gethash "index" status))))
+    (cons (cond ((romacs-mail-indexing-p status) (or (gethash "done" (gethash "indexing" index)) 0))
+                (index 'built))
+          (mapcar (lambda (account)
+                    (cons (or (gethash "name" account) "") (or (gethash "state" account) "idle")))
+                  accounts))))
+
+(defun romacs-mail-home--status-step (drawn now)
+  "What takes a layout that follows DRAWN to NOW (`romacs-mail-home--follows').
+`rebuild'; `recount', that and new counts, as the index is built; `advance'
+when only more files are indexed; or nil."
+  (pcase-let ((`(,was . ,states) drawn) (`(,is . ,new-states) now))
+    (cond ((and (integerp was) (eq is 'built)) 'recount)
+          ((not (and (equal states new-states) (eq (integerp was) (integerp is)))) 'rebuild)
+          ((and (integerp is) (/= was is)) 'advance))))
 
 (defun romacs-mail-home--format-account-state (acc)
   "Format state, relative last sync time, or error for account hash table ACC."
@@ -196,7 +210,7 @@ the index is built, a quiet `No tags' when none has a thread."
                                                (- (if win (window-body-width win) (frame-width)) 2))))
     (insert (romacs-mail-home--section "Tags")
             (if (string-empty-p tags)
-                (concat "  " (propertize (if romacs-mail-home--indexing "..." "No tags") 'face 'romacs-ui-muted) "\n")
+                (concat "  " (propertize (if (romacs-mail-indexing-p (romacs-mail-status)) "..." "No tags") 'face 'romacs-ui-muted) "\n")
               tags))
     (put-text-property start (point) 'romacs-mail-home-tags t)))
 
@@ -321,11 +335,7 @@ Each window keeps its own search or tag, else goes where point does."
          (indexing-p (romacs-mail-indexing-p (romacs-mail-status)))
          (accounts (romacs-mail-home--account-entries (romacs-mail-status))))
     (romacs-mail-home--stop-working)
-    (setq romacs-mail-home--indexing indexing-p
-          romacs-mail-home--account-states
-          (mapcar (lambda (a) (cons (or (gethash "name" a) "")
-                                    (or (gethash "state" a) "idle")))
-                  accounts))
+    (setq romacs-mail-home--drawn (romacs-mail-home--follows (romacs-mail-status) accounts))
     (with-silent-modifications
       (erase-buffer)
       (romacs-mail-home--insert-header indexing-p)
@@ -382,7 +392,7 @@ Each window keeps its own search or tag, else goes where point does."
 
 (defun romacs-mail-home--update-count (query count)
   "Update saved-search QUERY's displayed COUNT and name weight in place."
-  (let ((indexing-p romacs-mail-home--indexing))
+  (let ((indexing-p (romacs-mail-indexing-p (romacs-mail-status))))
     (romacs-mail-home--replace-span
      'romacs-mail-home-count query
      (romacs-mail-home--format-count count indexing-p))
@@ -394,38 +404,31 @@ Each window keeps its own search or tag, else goes where point does."
                                  'romacs-mail-subject-unread
                                'romacs-mail-subject)))))))
 
-(defun romacs-mail-home--update-status (status)
-  "Update header and account indicators in place from STATUS."
-  (let* ((accounts (romacs-mail-home--account-entries status))
-         (states (mapcar (lambda (a) (cons (or (gethash "name" a) "")
-                                           (or (gethash "state" a) "idle")))
-                         accounts))
-         (now-indexing (romacs-mail-indexing-p status))
-         (was-indexing romacs-mail-home--indexing))
-    (if (or (not (equal states romacs-mail-home--account-states))
-            (not (eq (not (null now-indexing)) (not (null was-indexing)))))
-        (progn
-          (romacs-mail-home--build (get-text-property (pos-bol) 'romacs-mail-search-query))
-          (when (and was-indexing (not now-indexing))
-            (romacs-mail-home--fetch-counts)))
-      (when now-indexing
-        (let* ((hdr-wid (list 'romacs-mail-home-header (current-buffer)))
-               (index (gethash "index" status))
-               (done (gethash "done" (gethash "indexing" index))))
-          (when (and (integerp done) (not (eql done romacs-mail-home--index-done)))
-            (setq romacs-mail-home--index-done done)
-            (romacs-working-advance hdr-wid))))
+(defun romacs-mail-home--show-status (status accounts)
+  "Put STATUS's summary and the states of its ACCOUNTS in their places."
+  (romacs-mail-home--replace-span
+   'romacs-mail-home-summary t
+   (propertize (romacs-mail-home--format-summary status) 'face 'romacs-mail-muted))
+  (dolist (acc accounts)
+    (let ((name (or (gethash "name" acc) "")))
+      (when (equal (gethash "state" acc) "syncing")
+        (romacs-working-advance (list 'romacs-mail-home (current-buffer) name)))
       (romacs-mail-home--replace-span
-       'romacs-mail-home-summary t
-       (propertize (romacs-mail-home--format-summary status) 'face 'romacs-mail-muted))
-      (dolist (acc accounts)
-        (let ((name (or (gethash "name" acc) ""))
-              (state (or (gethash "state" acc) "idle")))
-          (when (equal state "syncing")
-            (romacs-working-advance (list 'romacs-mail-home (current-buffer) name)))
-          (romacs-mail-home--replace-span
-           'romacs-mail-home-account-state name
-           (romacs-mail-home--format-account-state acc)))))))
+       'romacs-mail-home-account-state name (romacs-mail-home--format-account-state acc)))))
+
+(defun romacs-mail-home--update-status ()
+  "Show the daemon's status, in place while the layout stays."
+  (let* ((status (romacs-mail-status))
+         (accounts (romacs-mail-home--account-entries status))
+         (now (romacs-mail-home--follows status accounts))
+         (step (romacs-mail-home--status-step romacs-mail-home--drawn now)))
+    (if (memq step '(rebuild recount))
+        (romacs-mail-home--build (get-text-property (pos-bol) 'romacs-mail-search-query))
+      (setq romacs-mail-home--drawn now)
+      (when (eq step 'advance)
+        (romacs-working-advance (list 'romacs-mail-home-header (current-buffer))))
+      (romacs-mail-home--show-status status accounts))
+    (when (eq step 'recount) (romacs-mail-home--fetch-counts))))
 
 ;;; Async requests and hooks
 
@@ -458,10 +461,10 @@ Each window keeps its own search or tag, else goes where point does."
            ((hash-table-p result)
             (romacs-mail--take-status result))))))
 
-(defun romacs-mail-home--on-status (params)
-  "Update the live home buffer in place when a `status' event arrives."
+(defun romacs-mail-home--on-status (_status)
+  "Have the live home buffer show the daemon's status."
   (when-let* ((buf (romacs-mail-home--live)))
-    (with-current-buffer buf (romacs-mail-home--update-status params))))
+    (with-current-buffer buf (romacs-mail-home--update-status))))
 
 (defun romacs-mail-home--on-changed (_params)
   "Refresh saved-search counts when the home buffer is visible."
