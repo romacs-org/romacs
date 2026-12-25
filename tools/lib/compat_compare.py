@@ -97,26 +97,20 @@ def journey_keys(run, unit):
 
 
 def compare(base, cand):
-    """The verdicts: packages, interface journeys and interface suites.
+    """The verdicts: packages and interface journeys.
     A run of the journeys alone has no ERT part: it reads as empty."""
     empty = dict(units={}, files={}, loads={})
     base, cand = dict(base, ert=base.get('ert') or empty), dict(cand, ert=cand.get('ert') or empty)
     packages, interface = [], []
     for name, unit in sorted(base['ert']['units'].items()):
-        if unit['part'] == 'packages':
-            passed, reasons, vacuous = unit_verdict(base, cand, name, unit)
-            packages.append(dict(unit=name, passed=passed, reasons=reasons, vacuous=vacuous))
-    suite_tests = [m for name, unit in sorted(base['ert']['units'].items()) if unit['part'] == 'interface'
-                   for m in [base_passed(base, unit['files'])]]
-    tests = [t for group in suite_tests for t in group]
-    suite_misses = [f'{f}: {t}: {cand_outcome(cand, f, t)}' for f, t in tests
-                    if cand_outcome(cand, f, t) != 'passed']
+        passed, reasons, vacuous = unit_verdict(base, cand, name, unit)
+        packages.append(dict(unit=name, passed=passed, reasons=reasons, vacuous=vacuous))
     for key, entry in sorted(base.get('journeys', {}).items()):
         if entry.get('package'):
             continue
         verdict, why = journey_verdict(base, cand, key)
         interface.append(dict(journey=key, verdict=verdict, reason=why))
-    return dict(packages=packages, journeys=interface, suite_tests=len(tests), suite_misses=suite_misses)
+    return dict(packages=packages, journeys=interface)
 
 
 def percent(part, whole):
@@ -132,9 +126,6 @@ def render(result):
     journeys = [j for j in result['journeys'] if j['verdict'] != 'base-flaky']
     good = sum(j['verdict'] == 'pass' for j in journeys)
     lines.append(f'interface journeys: {good}/{len(journeys)} pass ({percent(good, len(journeys)):.1f}%)')
-    total, missed = result['suite_tests'], len(result['suite_misses'])
-    lines.append(f'interface suites: {total - missed}/{total} baseline-passing tests pass '
-                 f'({percent(total - missed, total):.1f}%)')
     lines.append('')
     for unit in packages:
         if not unit['passed']:
@@ -143,8 +134,6 @@ def render(result):
     for journey in result['journeys']:
         if journey['verdict'] == 'miss':
             lines.append(f"MISS journey {journey['journey']}: {journey['reason']}")
-    for miss in result['suite_misses']:
-        lines.append(f'MISS suite test {miss}')
     flaky = [j for j in result['journeys'] if j['verdict'] == 'base-flaky']
     flaky += [dict(journey=r) for u in packages for r in u['reasons'] if 'base-flaky' in r]
     if flaky:
@@ -165,17 +154,16 @@ def run_summary(run):
     ert = run.get('ert') or dict(units={}, files={}, loads={})
     units = ert['units']
     lines = []
-    for part in ('packages', 'interface'):
-        files = sorted({f for u in units.values() if u['part'] == part for f in u['files']})
-        entries = [ert['files'][f] for f in files if f in ert['files']]
-        outcomes = [o for e in entries for o in e['tests'].values()]
-        count = {o: outcomes.count(o) for o in ('passed', 'failed', 'skipped', 'quit', 'missing')}
-        classes = {c: sum(e['status'] == c for e in entries) for c in ('pass', 'fail', 'skip', 'timeout', 'incomplete', 'empty')}
-        lines.append(f"{part} ERT: units={sum(u['part'] == part for u in units.values())} files={len(files)} "
-                     f"run={len(entries)} tests selected={len(outcomes)} "
-                     f"started={len(outcomes) - count['missing']} passed={count['passed']} "
-                     f"failed={count['failed'] + count['quit']} skipped={count['skipped']} "
-                     f"files: {' '.join(f'{k}={v}' for k, v in classes.items() if v)}")
+    files = sorted({f for u in units.values() for f in u['files']})
+    entries = [ert['files'][f] for f in files if f in ert['files']]
+    outcomes = [o for e in entries for o in e['tests'].values()]
+    count = {o: outcomes.count(o) for o in ('passed', 'failed', 'skipped', 'quit', 'missing')}
+    classes = {c: sum(e['status'] == c for e in entries) for c in ('pass', 'fail', 'skip', 'timeout', 'incomplete', 'empty')}
+    lines.append(f"packages ERT: units={len(units)} files={len(files)} "
+                 f"run={len(entries)} tests selected={len(outcomes)} "
+                 f"started={len(outcomes) - count['missing']} passed={count['passed']} "
+                 f"failed={count['failed'] + count['quit']} skipped={count['skipped']} "
+                 f"files: {' '.join(f'{k}={v}' for k, v in classes.items() if v)}")
     loads = ert.get('loads', {})
     lines.append(f"load checks: {len(loads)}, loaded {sum(v['loaded'] for v in loads.values())}")
     journeys = run.get('journeys', {})
