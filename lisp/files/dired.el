@@ -2892,7 +2892,7 @@ In Dired, you are \"editing\" a list of the files in a directory and
   (optionally) its subdirectories, in the format of `ls -lR'.
   Each directory is a page: use \\[backward-page] and \\[forward-page] to move pagewise.
 \"Editing\" means that you can run shell commands on files, visit,
-  compress, load or byte-compile them, change their file attributes
+  compress or load them, change their file attributes
   and insert subdirectories into the same buffer.  You can \"mark\"
   files for later commands or \"flag\" them for deletion, either file
   by file or all files matching certain criteria.

@@ -54,7 +54,7 @@ fi
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
-# GNU's Lisp from this checkout; the GUI loads loadup.el's preload chain.
+# The Lisp of this checkout; the GUI loads romacs-loadup-bootstrap.el's chain.
 export ROMACS_LISP_DIR="$root/lisp"
 # A lane's RUST_MIN_STACK must not hide the evaluator's own 64 MiB reservation.
 unset RUST_MIN_STACK
