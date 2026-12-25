@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::elements::{find_subslice, is_word_ident};
+use super::elements::{find_subslice, is_word_ident, line_bounds};
 use super::objects_scan::{
     emphasis_slot, is_emphasis_border, is_emphasis_post, is_emphasis_pre, match_pair_cached,
     try_entity, try_plain_link, try_statistics_cookie,
@@ -97,14 +97,18 @@ pub(crate) fn parse_objects(bytes: &[u8], base: usize, cfg: &Config) -> Vec<Obje
     parse_objects_polled(bytes, base, cfg, &mut poll).expect("unstopped poll cannot interrupt")
 }
 
-/// Parse all top-level Org inline objects in `bytes` with periodic `C-g` polling.
+/// Parse all top-level Org inline objects in `bytes` with periodic `C-g`
+/// polling, as Font Lock reads them: emphasis spans two lines at most and
+/// starts with one marker.
 pub(crate) fn parse_objects_polled(
     bytes: &[u8],
     base: usize,
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Object>, OrgInterrupted> {
-    parse_objects_in_polled(bytes, base, cfg, false, poll)
+    let mut st = ObjState::new(bytes, base, cfg, false, poll);
+    st.for_font_lock = true;
+    st.parse()
 }
 
 /// Parse Org inline objects in `bytes`; when `in_link` is true, exclude links,
@@ -116,25 +120,7 @@ pub(crate) fn parse_objects_in_polled(
     in_link: bool,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Object>, OrgInterrupted> {
-    let mut st = ObjState::new(bytes, base, cfg, in_link, poll);
-    let mut out = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        st.poll.tick()?;
-        if !IS_TRIGGER[usize::from(bytes[i])] {
-            i += 1;
-            continue;
-        }
-        if let Some((obj, next_i)) = st.try_parse_at(i)?
-            && out.last().is_none_or(|prev: &Object| obj.begin >= prev.end)
-        {
-            out.push(obj);
-            i = next_i.max(i + 1);
-        } else {
-            i += 1;
-        }
-    }
-    Ok(out)
+    ObjState::new(bytes, base, cfg, in_link, poll).parse()
 }
 
 /// Return the innermost object containing `target_byte` in `bytes` (starting at `base`).
@@ -176,6 +162,7 @@ struct ObjState<'a, 'p, 's> {
     base: usize,
     cfg: &'a Config,
     in_link: bool,
+    for_font_lock: bool,
     poll: &'p mut OrgPoll<'s>,
     /// Per-closer failed search watermarks: once searching from `p` fails, any `>= p` fails in O(1).
     fail_marks: [usize; 7],
@@ -198,6 +185,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             base,
             cfg,
             in_link,
+            for_font_lock: false,
             poll,
             fail_marks: [usize::MAX; 7],
             emph_dead: [(usize::MAX, usize::MAX, 0); 6],
@@ -208,6 +196,27 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             braces: None,
             parens: None,
         }
+    }
+
+    fn parse(mut self) -> Result<Vec<Object>, OrgInterrupted> {
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i < self.bytes.len() {
+            self.poll.tick()?;
+            if !IS_TRIGGER[usize::from(self.bytes[i])] {
+                i += 1;
+                continue;
+            }
+            if let Some((obj, next_i)) = self.try_parse_at(i)?
+                && out.last().is_none_or(|prev: &Object| obj.begin >= prev.end)
+            {
+                out.push(obj);
+                i = next_i.max(i + 1);
+            } else {
+                i += 1;
+            }
+        }
+        Ok(out)
     }
 
     fn find_subslice_cached(
@@ -283,7 +292,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         let Some(&first) = self.bytes.get(i + 1) else {
             return Ok(None);
         };
-        if !is_emphasis_border(first) || first == marker {
+        if !is_emphasis_border(first) || (self.for_font_lock && first == marker) {
             return Ok(None);
         }
         let Some((slot, kind)) = emphasis_slot(marker) else {
@@ -294,9 +303,9 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             if dead_to == self.bytes.len() || i < dead_nl {
                 return Ok(None);
             }
-            (dead_to, 0u8, usize::MAX)
+            (dead_to, 0usize, usize::MAX)
         } else {
-            (i + 1, 0u8, usize::MAX)
+            (i + 1, 0usize, usize::MAX)
         };
         while j < self.bytes.len() {
             self.poll.tick()?;
@@ -306,7 +315,7 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
                 if first_nl == usize::MAX {
                     first_nl = j;
                 }
-                if newlines > 1 || self.bytes.get(j + 1) == Some(&b'\n') {
+                if (self.for_font_lock && newlines > 1) || self.bytes.get(j + 1) == Some(&b'\n') {
                     self.emph_dead[slot] = (i, first_nl, j);
                     return Ok(None);
                 }
@@ -537,14 +546,16 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             return Ok(None);
         };
         match next {
-            b'\\' if !self.in_link => {
+            b'\\' if !self.in_link && (i == 0 || self.bytes[i - 1] != b'\\') => {
                 let mut j = i + 2;
                 while j < self.bytes.len() && matches!(self.bytes[j], b' ' | b'\t') {
                     self.poll.tick()?;
                     j += 1;
                 }
-                Ok((j == self.bytes.len() || matches!(self.bytes[j], b'\n' | b'\r'))
-                    .then(|| (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + j }, j)))
+                let at_eol = j == self.bytes.len() || self.bytes[j] == b'\n' || self.bytes[j..].starts_with(b"\r\n");
+                // The newline belongs to the line break.
+                let end = line_bounds(self.bytes, j).1;
+                Ok(at_eol.then(|| (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + end }, end)))
             }
             b'(' => Ok(self.find_subslice_cached(i + 2, b"\\)", FAIL_PAREN_LATEX)?.map(|rel| {
                 let end = i + 4 + rel;
@@ -745,11 +756,14 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         let (braced, contents, end) = if next == b'{' {
             let Some(close) = self.match_brace(i + 1)? else { return Ok(None); };
             (true, (self.base + i + 2)..(self.base + close), close + 1)
+        } else if next == b'(' && !self.for_font_lock {
+            let Some(close) = self.match_paren(i + 1)? else { return Ok(None); };
+            (false, (self.base + i + 1)..(self.base + close + 1), close + 1)
         } else if next == b'*' {
             (false, (self.base + i + 1)..(self.base + i + 2), i + 2)
-        } else if next.is_ascii_alphanumeric() || matches!(next, b'+' | b'-') {
+        } else if next.is_ascii_alphanumeric() || !next.is_ascii() || matches!(next, b'+' | b'-') {
             let mut j = i + 2;
-            while j < self.bytes.len() && (self.bytes[j].is_ascii_alphanumeric() || matches!(self.bytes[j], b',' | b'.' | b'\\')) {
+            while j < self.bytes.len() && (self.bytes[j].is_ascii_alphanumeric() || !self.bytes[j].is_ascii() || matches!(self.bytes[j], b',' | b'.' | b'\\')) {
                 self.poll.tick()?;
                 j += 1;
             }

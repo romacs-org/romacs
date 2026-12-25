@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use super::elements::{
     AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, HeadlineData, ListItem, PlanningData,
-    is_blank_line, line_bounds, skip_indent,
+    line_bounds, skip_indent,
 };
 use super::fontify_runs::{
     FaceKind, FontifyResult, LinkSpan, NO_LINK, RawSpan, RunFlags, SrcBlockSpan, coalesce_ordered,
@@ -15,7 +15,7 @@ use super::fontify_runs::{
 };
 use super::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_polled};
 use super::presentation::{PresentationSpan, block_span, properties_span};
-use super::scanner::{RangeStart, parse_elements_in_range, starts_new_element};
+use super::scanner::{RangeStart, ends_paragraph, parse_elements_in_range};
 use super::scanner_cache::ScanCache;
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -397,6 +397,12 @@ impl EmitCtx<'_, '_, '_> {
     }
 
     fn emit_keyword(&mut self, post_aff: usize, elem_end: usize, key: Range<usize>, value: Range<usize>, depth: u16) {
+        // `#+title:a:b` shows a title, though its key is `title:a`.
+        let word = &self.bytes[(key.start - self.base)..(key.end - self.base)];
+        let (key, value) = match memchr::memchr(b':', word) {
+            Some(colon) => (key.start..(key.start + colon), (key.start + colon + 1)..value.end),
+            None => (key, value),
+        };
         let key_bytes = &self.bytes[(key.start - self.base)..(key.end - self.base)];
         let kw_prefix = post_aff..(key.end + 1).min(elem_end);
         let val_end = if value.end >= self.base && self.bytes.get(value.end - self.base) == Some(&b'\n') {
@@ -515,7 +521,7 @@ impl EmitCtx<'_, '_, '_> {
             self.poll.tick()?;
             let (lend, lnext) = line_bounds(&self.bytes[..rel_end], cur);
             let line = &self.bytes[cur..lend];
-            if is_blank_line(line) || starts_new_element(line) { break; }
+            if ends_paragraph(self.bytes, line, lnext, rel_end, &mut self.cache, self.poll)? { break; }
             cur = lnext;
         }
         let first_para_end = self.base + cur;

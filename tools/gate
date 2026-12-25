@@ -494,8 +494,8 @@ def test_completion_errors(events, ignored, selected, repeat):
 
 def folded_tests(src):
     """{(package, file)}: the test files of SRC that are modules of their
-    package's `all` target, which runs their tests (tools/lib/test_modules.py).
-    Each is a test target of its own too, which a run then leaves out."""
+    package's folded targets, which run their tests (tools/lib/test_modules.py).
+    One that is a test target of its own too is then left out of a run."""
     listed = out(sys.executable, '-B', 'tools/lib/test_modules.py', 'modules', cwd=src).decode()
     return {tuple(line.split()) for line in listed.splitlines()}
 

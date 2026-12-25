@@ -13,6 +13,8 @@
 ;;; Code:
 
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 (let ((romacs-mcp-call-function romacs-mcp-call-function)

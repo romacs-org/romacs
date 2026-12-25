@@ -97,6 +97,55 @@
       (should (equal (seq-take (funcall (outline--headings-function)) 3)
                      '(1 9 21))))))
 
+;; A mode that names no outline predicate gets one made of its Imenu settings.
+;; Asking for each heading, still there for what a listing cannot say, is the
+;; reference.
+
+(defconst treesit-imenu-tests--outlines
+  '((go-ts-mode "package p\n\ntype A struct {\n\tx int\n}\n\ntype I interface {\n\tM()\n}\ntype N = int\ntype D int; type B struct {\n\tz int\n}\n\nfunc f() {\n\ttype L struct {\n\t\ty int\n\t}\n}\n\nfunc (a A) M() {\n}\nvar v = 1\n" 7)
+    (lua-ts-mode "local m = require \"m\"\nprint(\"x\")\nlocal v = 1\nfunction f()\n  print(1)\n  local w = 2\nend\n" 4)
+    (kotlin-ts-mode "class A {\n  val x = 1\n  fun f() {\n    g()\n  }\n}\ninterface I {\n  fun h()\n}\nobject O {\n}\n" 6)
+    (toml-ts-mode "a = 1\n[t]\nb = 2\n\n[[r]]\nc = 3\n" 2)
+    (bash-ts-mode "x=1\nf() {\n  g() {\n    :\n  }\n}\necho\n" 2))
+  "Modes, a source for each, and the number of lines with headings.
+Of Lua's calls only the one of `require' is a heading, the second on its
+line.  So is Go's type B.")
+
+(defun treesit-imenu-tests--outline (mode source)
+  "Headings with levels in SOURCE in MODE, then the folds each command leaves."
+  (with-temp-buffer
+    (insert source)
+    (funcall mode)
+    (outline-minor-mode 1)
+    (let (levels steps)
+      (push (treesit-imenu-tests--folds) steps)
+      (outline-show-all)
+      (outline-map-region (lambda () (push (cons (point) (funcall outline-level)) levels))
+                          (point-min) (point-max))
+      (dolist (heading (cons nil levels))
+        (when heading (goto-char (car heading)))
+        (dotimes (_ 3)
+          (if heading (outline-cycle) (outline-cycle-buffer))
+          (push (mapcar (lambda (o) (cons (overlay-start o) (overlay-end o)))
+                        (seq-filter (lambda (o) (eq (overlay-get o 'invisible) 'outline))
+                                    (overlays-in (point-min) (point-max))))
+                steps)))
+      (list levels steps))))
+
+(ert-deftest treesit-imenu-settings-outline-by-one-listing ()
+  "One listing finds the headings and folds that a search for each does."
+  (pcase-dolist (`(,mode ,source ,count) treesit-imenu-tests--outlines)
+    (ert-info ((symbol-name mode))
+      (let ((listed (treesit-imenu-tests--outline mode source)))
+        (should (= count (length (car listed))))
+        (cl-letf (((symbol-function 'treesit--outline-headings) (lambda () t)))
+          (should (equal listed (treesit-imenu-tests--outline mode source))))
+        (with-temp-buffer
+          (insert source)
+          (funcall mode)
+          (should (equal (funcall (outline--headings-function))
+                         (reverse (mapcar #'car (car listed))))))))))
+
 (ert-deftest treesit-imenu-takes-every-kind-of-predicate ()
   "A setting's predicate may be anything `treesit-induce-sparse-tree' takes."
   (with-temp-buffer
