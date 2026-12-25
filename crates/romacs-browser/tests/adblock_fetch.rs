@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use romacs_browser::adblock::BlockerConfig;
@@ -16,6 +16,7 @@ const RULE: &str = "||ad.example^$script\n";
 /// A filter list served over HTTP, and a cache directory for it.
 struct Served {
     url: String,
+    body: Arc<Mutex<&'static str>>,
     fetches: Arc<AtomicUsize>,
     dir: PathBuf,
 }
@@ -26,17 +27,18 @@ impl Served {
         let _ = std::fs::remove_dir_all(&dir);
         let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
         let url = format!("http://{}/list.txt", listener.local_addr().expect("its address"));
-        let fetches = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&fetches);
+        let (body, fetches) = (Arc::new(Mutex::new(RULE)), Arc::new(AtomicUsize::new(0)));
+        let (served, count) = (Arc::clone(&body), Arc::clone(&fetches));
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let request = BufReader::new(stream.try_clone().expect("a reader"));
                 request.lines().map_while(Result::ok).take_while(|line| !line.is_empty()).for_each(drop);
                 count.fetch_add(1, Ordering::SeqCst);
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{RULE}", RULE.len());
+                let body = *served.lock().expect("the body");
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
-        Self { url, fetches, dir }
+        Self { url, body, fetches, dir }
     }
 
     /// The configuration of this list alone, MORE changed in it.
@@ -68,6 +70,10 @@ fn refreshed(blocker: &Blocker) -> Result<(), String> {
     wait.recv_timeout(Duration::from_secs(30)).expect("an answer")
 }
 
+fn blocks(blocker: &Blocker) -> bool {
+    blocker.state().load().check_network("https://ad.example/a.js", "https://site.test/", "script", "GET", "site.test")
+}
+
 /// A helper starts with every session that opens a page.
 #[test]
 fn a_start_fetches_lists_only_when_enabled_and_not_cached() {
@@ -81,6 +87,18 @@ fn a_start_fetches_lists_only_when_enabled_and_not_cached() {
     assert_eq!(served.fetches_of_a_start(&never), 0, "cached, refreshes off");
     let trusted = json(serde_json::json!({ "lists": [{ "url": served.url, "trusted": true }] }));
     assert_eq!(served.fetches_of_a_start(&trusted), 1, "the list is trusted now");
+}
+
+#[test]
+fn an_empty_answer_leaves_the_list_as_it_was() {
+    let served = Served::new("empty");
+    let blocker = Blocker::new(Arc::new(|| {}));
+    blocker.configure(&served.config(&serde_json::json!({})));
+    refreshed(&blocker).expect("the list");
+    assert!(blocks(&blocker));
+    *served.body.lock().expect("the body") = "\n";
+    refreshed(&blocker).expect_err("no list came");
+    assert!(blocks(&blocker));
 }
 
 /// An upgrade brings a new scriptlet catalogue, the cache fresh.

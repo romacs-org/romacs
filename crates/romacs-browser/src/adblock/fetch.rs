@@ -648,6 +648,7 @@ fn finish_http(
     }
     let text = fs::read_to_string(body_path)
         .map_err(|err| format!("read response for {url}: {err}"))?;
+    if text.trim().is_empty() { return Err(format!("fetch {url}: an empty list")); }
     let _ = atomic_write(&cache_dir.join("lists").join(filename), text.as_bytes());
     Ok((text, etag, last_modified, trusted))
 }
