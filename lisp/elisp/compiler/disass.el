@@ -43,8 +43,6 @@
 ;; Since we don't use byte-decompile-lapcode, let's try not loading byte-opt.
 (require 'byte-compile "bytecomp")
 
-(declare-function comp-c-func-name "comp.el")
-
 (defvar disassemble-column-1-indent 8 "*")
 (defvar disassemble-column-2-indent 10 "*")
 
@@ -81,8 +79,6 @@ redefine OBJECT if it is a symbol."
           (disassemble-internal object indent nil)))))
   nil)
 
-(declare-function native-comp-unit-file "data.c")
-(declare-function subr-native-comp-unit "data.c")
 (cl-defun disassemble-internal (obj indent interactive-p)
   (let ((macro 'nil)
 	(name (when (symbolp obj)
@@ -91,28 +87,7 @@ redefine OBJECT if it is a symbol."
 	args)
     (setq obj (autoload-do-load obj name))
     (if (subrp obj)
-        (if (and (fboundp 'native-comp-function-p)
-                 (native-comp-function-p obj))
-            (progn
-              (require 'comp)
-              (let ((eln (native-comp-unit-file (subr-native-comp-unit obj))))
-                (if (file-exists-p eln)
-                    (call-process "objdump" nil (current-buffer) t "-S" eln)
-                  (error "Missing eln file for #<subr %s>" name)))
-              (goto-char (point-min))
-              (re-search-forward (concat "^.*<_?"
-                                         (regexp-quote
-                                          (comp-c-func-name
-                                           (subr-name obj) "F" t))
-                                         ">:"))
-              (beginning-of-line)
-              (delete-region (point-min) (point))
-              (when (re-search-forward "^.*<.*>:" nil t 2)
-                (delete-region (match-beginning 0) (point-max)))
-              (asm-mode)
-              (setq buffer-read-only t)
-              (cl-return-from disassemble-internal))
-	  (error "Can't disassemble #<subr %s>" name)))
+        (error "Can't disassemble #<subr %s>" name))
     (if (eq (car-safe obj) 'macro)	;Handle macros.
 	(setq macro t
 	      obj (cdr obj)))
@@ -174,16 +149,13 @@ redefine OBJECT if it is a symbol."
 	   (disassemble-1 obj indent))
           ;; Compiled Romacs closures have no byte code to disassemble
           ;; (ledger/divergences VM2-BYTECODE1).
-          ((compiled-function-p obj)
+          ((closurep obj)
            (indent-to indent)
            (insert "  compiled Lisp: no byte code to show\n"))
 	  (t
 	   (insert "Uncompiled body:  ")
 	   (let ((print-escape-newlines t))
-	     (prin1 (macroexp-progn (if (interpreted-function-p obj)
-		                        (aref obj 1)
-		                      obj))
-		    (current-buffer))))))
+	     (prin1 (macroexp-progn obj) (current-buffer))))))
   (if interactive-p
       (message "")))
 

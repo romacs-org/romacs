@@ -217,18 +217,13 @@ for completion."
             (setq name rel))))
     (unless (equal name library) name)))
 
-(defvar comp-eln-to-el-h)
-
 (defun find-library-name (library)
   "Return the absolute file name of the Lisp source of LIBRARY.
 LIBRARY should be a string (the name of the library)."
   ;; If the library is byte-compiled, try to find a source library by
   ;; the same name.
-  (cond
-   ((string-match "\\.el\\(c\\(\\..*\\)?\\)\\'" library)
+  (when (string-match "\\.el\\(c\\(\\..*\\)?\\)\\'" library)
     (setq library (replace-match "" t t library)))
-   ((string-match "\\.eln\\'" library)
-    (setq library (gethash (file-name-nondirectory library) comp-eln-to-el-h))))
   (or
    (locate-file library
                 (or find-library-source-path load-path)

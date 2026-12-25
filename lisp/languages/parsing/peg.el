@@ -401,11 +401,7 @@ sequencing `and' operator of PEG grammars."
            (put ',id 'peg--rule-definition ',exp)
            ,@(when inline
                ;; FIXME: Copied from `defsubst'.
-               `(;; Never native-compile defsubsts as we need the byte
-                 ;; definition in `byte-compile-unfold-bcf' to perform the
-                 ;; inlining (Bug#42664, Bug#43280, Bug#44209).
-                 ,(byte-run--set-speed id nil -1)
-                 (put ',id 'byte-optimizer #'byte-compile-inline-expand))))))))
+               `((put ',id 'byte-optimizer #'byte-compile-inline-expand))))))))
 
 (defmacro define-peg-ruleset (name &rest rules)
   "Define a set of PEG rules for later use, e.g., in `with-peg-rules'."
