@@ -377,12 +377,12 @@ class Tests(unittest.TestCase):
             '    it did not stop',
             '',
             'error[E0433]: cannot find type `Path` in this scope',
-            '   --> crates/romacs-gnu-tests/tests/x.rs:3:16',
+            '   --> crates/romacs-face/tests/x.rs:3:16',
             'error: test run failed',
         ])
         self.assertEqual(check.failed_runs(log, '9 s'), ('FAIL', '1 test(s) failed of what the change reaches; and a package did not build (9 s)', [
             'romacs-vm::all quit_async::c_g_stops: it did not stop',
-            'crates/romacs-gnu-tests/tests/x.rs:3:16: error[E0433]: cannot find type `Path` in this scope; fix: make it compile']))
+            'crates/romacs-face/tests/x.rs:3:16: error[E0433]: cannot find type `Path` in this scope; fix: make it compile']))
         self.assertEqual(check.failed_runs('nothing useful', '9 s'), ('FAIL', 'the tests did not build or run (9 s)', ['fix: read the log']))
 
     def test_a_failing_rule_is_named_with_what_it_printed(self):

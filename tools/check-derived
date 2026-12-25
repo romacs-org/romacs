@@ -20,7 +20,6 @@ def main():
     load_gate().prepare_shell()
     checks = [('generated', ['tools/lib/generated_files.py', 'check', '--root', str(root)]),
               ('tests', ['tools/lib/python_tests.py', '--root', str(root)]),
-              ('gnu-pin', ['test/gnu/run.py', 'verify-pin']),
               ('gap-calls', ['tools/lib/gap_callers.py', 'check', '--root', str(root)]),
               ('fonts', ['tools/lib/bundled_fonts.py', 'check', '--root', str(root)]),
               ('grammars', ['tools/lib/treesit_grammars.py', 'check', '--root', str(root)]),

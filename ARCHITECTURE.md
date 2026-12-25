@@ -105,8 +105,7 @@ Follow a row from left to right. Links to tests open the examples.
 ### Tests and tools
 
 - [Test commands](doc/testing.md) cover [Romacs ERT](test/romacs/lisp/),
-  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
-  [`romacs-gnu-tests`](crates/romacs-gnu-tests/src/main.rs).
+  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/).
 - [`romacs-infra`](crates/romacs-infra/src/lib.rs) isolates display tests.
   [`romacs-gui-oracle`](crates/romacs-gui-oracle/src/lib.rs) checks captures
   with [`romacs-test-fonts`](crates/romacs-test-fonts/src/lib.rs) fixtures.
@@ -156,8 +155,6 @@ not.
   `romacs-face`, `romacs-font`, `romacs-model` and `romacs-regex` depend on
   no evaluator. Only `romacs-layout` has one among its dev-dependencies, for
   tests that lay out what a real VM publishes.
-- `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
-  its declared exclusions; `tools/check-derived` verifies it.
 
 ## Cross-cutting concerns
 
