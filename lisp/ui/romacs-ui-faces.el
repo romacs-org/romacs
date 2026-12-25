@@ -461,12 +461,15 @@ its fill, and a hairline a third of the way to INK."
 
 (defun romacs-ui-faces--with-note (colours surfaces)
   "SURFACES, faces and their attributes, and COLOURS' `romacs-ui-card-note':
-the text a step toward the background, at 4.5:1 on each of them."
-  (cons `(romacs-ui-card-note
-          :foreground ,(romacs-ui-faces--on (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35)
-                                            (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)
-                                            4.5))
-        surfaces))
+the text a step toward the background, at 4.5:1 on each of them, or where
+the theme's own text hardly has that, at 85% of what the text has."
+  (let* ((fg (plist-get colours :fg))
+         (fills (delq nil (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
+         (text (apply #'min (mapcar (lambda (fill) (romacs-color-contrast fg fill)) fills))))
+    (cons `(romacs-ui-card-note
+            :foreground ,(romacs-ui-faces--on (romacs-color-mix fg (plist-get colours :bg) 0.35)
+                                              fills (min 4.5 (* 0.85 text))))
+          surfaces)))
 
 (defun romacs-ui-faces--selected-fill (colours tone)
   "The fill of the box at point from COLOURS.

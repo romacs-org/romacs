@@ -1,5 +1,5 @@
-//! fixtures/definition-files-test.el in Romacs's `--batch` session and in
-//! pinned GNU's: both run every test and pass it.  Then Romacs's own
+//! fixtures/definition-files-test.el in Romacs's `--batch` session:
+//! every test runs and passes.  Then Romacs's own
 //! answers: a primitive's and a forwarded variable's Rust file, visited in
 //! the tree `ROMACS_SOURCE_DIRECTORY` names, and none when it names none.
 #[path = "support/installed.rs"]
@@ -29,14 +29,11 @@ fn scratch(name: &str) -> std::path::PathBuf {
 }
 
 #[test]
-fn definition_files_tests_pass_in_romacs_and_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn definition_files_tests_pass() {
     let dir = scratch("ert");
-    let expected = ert(&gnu, &dir);
     let actual = ert(installed::romacs(), &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(expected, (Some(0), "Ran 3 tests, 3 results as expected, 0 unexpected".to_owned()));
-    assert_eq!(actual, expected);
+    assert_eq!(actual, (Some(0), "Ran 3 tests, 3 results as expected, 0 unexpected".to_owned()));
 }
 
 #[test]

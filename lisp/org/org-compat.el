@@ -1950,13 +1950,9 @@ key."
 ;; Folding in outline-mode is not compatible with org-mode folding
 ;; anymore. Working around to avoid breakage of external packages
 ;; assuming the compatibility.
-(define-advice outline-flag-region (:around (oldfun from to flag &rest extra) fix-for-org-fold)
-  "Run `org-fold-region' when in org-mode."
-  (if (derived-mode-p 'org-mode)
-      (org-fold-region (max from (point-min)) (min to (point-max)) flag 'headline)
-    ;; Apply EXTRA to avoid breakages if advised function definition
-    ;; changes.
-    (apply oldfun from to flag extra)))
+(defun org--outline-flag-region (from to flag)
+  "Fold FROM to TO as FLAG says, for `outline-flag-region' in Org buffers."
+  (org-fold-region (max from (point-min)) (min to (point-max)) flag 'headline))
 
 (define-advice outline-next-visible-heading (:around (oldfun arg &rest extra) fix-for-org-fold)
   "Run `org-next-visible-heading' when in org-mode."

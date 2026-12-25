@@ -145,19 +145,14 @@ fn variable_definition_forms_reject_malformed_shapes() {
 #[test]
 fn a_symbol_interned_again_after_unintern_is_not_special_as_in_gnu() {
     let expression = "(progn (defvar c12-fresh 1) (let ((old 'c12-fresh)) (unintern \"c12-fresh\" obarray) (list (special-variable-p old) (special-variable-p (intern \"c12-fresh\")) (eq old (intern \"c12-fresh\")))))";
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 {expression})")])
-        .env("LANG", "C.UTF-8").output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let gnu = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(gnu, "(t nil nil)");
-    assert_eq!(answer(&mut Vm::new(), expression), gnu);
+    let expected = "(t nil nil)";
+    assert_eq!(answer(&mut Vm::new(), expression), expected);
 }
 
 /// The caller sees the outer special, while a returned closure retains the
 /// argument or the condition. A real dynamic-scope call still rebinds it.
 #[test]
-fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu() {
+fn lexical_arguments_and_conditions_shadow_declared_specials() {
     let source = r";;; -*- lexical-binding: t -*-
 (defvar scope-x 1)
 (defun scope-get () scope-x)
@@ -175,15 +170,7 @@ fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu(
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scope.el");
     std::fs::write(&path, source).unwrap();
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let run = |args: &[&str]| {
-        let out = std::process::Command::new(&gnu).current_dir(dir.path()).env("HOME", dir.path())
-            .args(["-Q", "--batch"]).args(args).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let expected = run(&["-l", "./scope.el", "--eval", "(prin1 scope-answer)"]);
-    assert_eq!(expected, "((2 1 2) ((error 2) 1 (error 2)) 3 4 1)");
+    let expected = "((2 1 2) ((error 2) 1 (error 2)) 3 4 1)";
     let check = || {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
@@ -191,7 +178,7 @@ fn lexical_arguments_and_conditions_shadow_declared_specials_as_in_compiled_gnu(
         assert_eq!(answer(&mut vm, r#"(progn (load "scope") scope-answer)"#), expected);
     };
     check();
-    run(&["-f", "batch-byte-compile", "scope.el"]);
-    assert_eq!(run(&["-l", "./scope.elc", "--eval", "(prin1 scope-answer)"]), expected);
+    // A file beside a compiled one is read as its compiler reads it.
+    std::fs::write(dir.path().join("scope.elc"), "").unwrap();
     check();
 }

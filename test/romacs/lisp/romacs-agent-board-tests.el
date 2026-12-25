@@ -686,14 +686,14 @@ Record each chat shown in `shown' as (SESSION ACTION)."
   (romacs-agent-board-tests--with
     (let ((session (mk "a" "a" 'idle 10)))
       (romacs-agent-board-tests--board
-        (dolist (state '(idle running))
+        (pcase-dolist (`(,state . ,said) '((idle . "nothing needs you · 1 session") (running . "nothing needs you · 1 working")))
           (setf (romacs-agent-state session) state)
           (romacs-agent--changed session)
           (romacs-agent-board--redraw t)
           (should (stringp header-line-format))
           (let ((header (substring-no-properties header-line-format)))
             (should (string-search "Agents" header))
-            (should (string-search "1" header)))
+            (should (string-suffix-p said (string-trim-right header))))
           ;; Nothing over the rows that would scroll away from under it.
           (should (get-text-property (point-min) 'romacs-list-row)))
         (setq romacs-agent-board--words '("a"))

@@ -6,8 +6,8 @@
 and the CI under `infra/`). **Never edit it.** Its content hashes to the git
 tree `test_tree` in `ledger/gnu-tests-pin.json`; `run.py verify-pin` recomputes that hash from
 the working files (no repository needed) and every run refuses to start, and
-re-checks at the end, if it differs. `run.py verify-pin --gnu GNU` (run by
-`tools/check-derived`) also derives `test_tree` from GNU's own
+re-checks at the end, if it differs. `tools/check-derived` runs it.
+`run.py verify-pin --gnu GNU`, by hand, also derives `test_tree` from GNU's own
 `45b0f7699df:test` less the excluded paths, so the record stays GNU's. Tests execute in a scratch copy, because
 GNU's tests write beside themselves (`bytecomp-resources/*.elc`).
 
@@ -15,6 +15,9 @@ The milestone metric is **passed GNU deftests under real ERT**, not static
 source forms.
 
 ## Run it
+
+Running the suite is by hand: GNU Emacs splits each file into forms, and real
+ERT is compared with it. No test or check of ours needs it.
 
     python3 test/gnu/run.py run src/fns-tests.el          # one file
     python3 test/gnu/run.py run --all --jobs 16           # everything

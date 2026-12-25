@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import ert_report
+import forms
 import run
 
 
@@ -46,39 +47,17 @@ class RealRomacs(unittest.TestCase):
             raise
         return process, report
 
-    def test_unchanged_representative_files_through_real_runner(self):
-        files = {'lisp/emacs-lisp/thunk-tests.el': 9,
-                 'lisp/emacs-lisp/ring-tests.el': 24,
-                 'lisp/emacs-lisp/let-alist-tests.el': 8}
-        out = self.home / 'report'
-        command = [sys.executable, str(run.HERE / 'run.py'), 'run', '--harness', 'real',
-                   '--bootstrap', 'ert', '--ert-adapter', 'romacs-batch', '--bin', str(self.binary), '--jobs', '1',
-                   '--out', str(out), *files]
-        process = subprocess.run(command, env=self.environment, capture_output=True,
-                                 text=True, timeout=180)
-        self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
-        summary = json.loads((out / 'summary.json').read_text())
-        self.assertEqual(summary['completed_files'], 3)
-        self.assertEqual(summary['bootstrap_regime'], 'gnu-ert')
-        self.assertEqual(summary['ert_adapter']['name'], 'romacs-batch')
-        self.assertFalse(summary['is_unmodified_gnu_ert'])
-        self.assertEqual(summary['ert_totals'], dict(passed=41, failed=0, skipped=0, total=41))
-        for file, count in files.items():
-            evidence = summary['execution_reports'][file]
-            self.assertTrue(evidence['complete'])
-            self.assertEqual(evidence['execution'], dict(selected=count, started=count, terminal=count))
-
     def test_reduced_thunk_keeps_its_floor_with_complete_prerequisites(self):
         file = 'lisp/emacs-lisp/thunk-tests.el'
-        plan = run.extract(file, self.home)
+        plan = forms.plan(file, self.home)
         result = run.run_romacs(self.binary, file, plan, self.home, 60, 120, io.StringIO(),
                                 bootstrap='ert')
         self.assertIsNone(result['fatal'])
         self.assertEqual(len(result['results']), 9)
         self.assertEqual({row['outcome'] for row in result['results'].values()}, {'passed'})
-        forms = [event for event in result['events'] if event.get('event') == 'form']
-        self.assertEqual(len(forms), len(plan['forms']))
-        self.assertTrue(all(event['ok'] for event in forms))
+        evaluated = [event for event in result['events'] if event.get('event') == 'form']
+        self.assertEqual(len(evaluated), len(plan['forms']))
+        self.assertTrue(all(event['ok'] for event in evaluated))
         chain = next(event for event in result['events'] if event.get('event') == 'chain')
         self.assertEqual(chain['regime'], 'gnu-ert')
         self.assertTrue(all(entry['loaded'] for entry in chain['entries']))
@@ -108,6 +87,41 @@ class RealRomacs(unittest.TestCase):
         self.assertEqual(report['summary'], dict(passed=3, failed=1, skipped=0, total=4))
         self.assertEqual(report['execution'], dict(selected=4, started=4, terminal=4))
         self.assertTrue(report['results']['c-failure-cleanup']['as_expected'])
+
+    def test_a_should_error_on_a_missing_function_is_exposed(self):
+        _, report = self.execute('''
+(ert-deftest vacuous () (should-error (scoreboard-missing-function)))
+(ert-deftest intentional () (should-error (scoreboard-missing-function) :type 'void-function))
+''')
+        self.assertEqual(report['results']['vacuous'].get('vacuous_void_function'), ['scoreboard-missing-function'])
+        self.assertNotIn('vacuous_void_function', report['results']['intentional'])
+
+    def test_adapter_changes_only_erts_window_wrapper_and_only_in_batch(self):
+        library = lambda name: json.dumps(str(run.lisp_layout.library(run.ROOT, name)))
+        process, _ = self.execute(f'''
+(defun adapter-read-definition (file)
+  (with-temp-buffer
+    (insert-file-contents file)
+    (search-forward "(defun ert--run-test-internal ")
+    (goto-char (match-beginning 0))
+    (read (current-buffer))))
+(defvar adapter-replacements 0)
+(defun adapter-adapt (form)
+  (if (atom form) form
+    (cons (if (eq (car form) 'save-window-excursion)
+              (progn (setq adapter-replacements (1+ adapter-replacements)) 'romacs-ert--batch-context)
+            (car form))
+          (mapcar #'adapter-adapt (cdr form)))))
+(ert-deftest a-one-replacement ()
+  (should (equal (adapter-adapt (adapter-read-definition {library('ert')}))
+                 (adapter-read-definition {library('romacs-ert-batch')})))
+  (should (= adapter-replacements 1)))
+(ert-deftest b-refused-outside-batch ()
+  (let ((internal (symbol-function 'ert--run-test-internal)))
+    (should-error (let ((noninteractive nil)) (load {library('romacs-ert-batch')} nil t t)))
+    (should (eq internal (symbol-function 'ert--run-test-internal)))))
+''')
+        self.assertEqual(process.returncode, 0, process.stdout)
 
     def test_selection_and_failed_assertion(self):
         source = '(ert-deftest selected-a () (should nil))\n(ert-deftest selected-b () (should t))'

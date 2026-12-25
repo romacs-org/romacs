@@ -2,8 +2,8 @@
 """Record every variable GNU's C declares with DEFVAR at the Lisp pin.
 
 `write` regenerates crates/romacs-vm/tests/fixtures/gnu_defvars.json from the
-pinned commit's Git objects; `check` (run by tools/check-derived) fails when
-the committed fixture differs. The GUI's DEFVAR census
+pinned commit's Git objects; `check` fails when the committed fixture
+differs. Both need GNU's source, so they are run by hand. The GUI's DEFVAR census
 (crates/romacs-vm-gui/src/defun_census.rs) checks that each is bound in the
 loadup world or has a reason under ledger/defvar-gaps/.
 """

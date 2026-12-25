@@ -27,14 +27,13 @@ class PinDiscovery(unittest.TestCase):
         self.config = self.home / '.config/environment.d/40-romacs-pins.conf'
         self.config.parent.mkdir(parents=True)
         for tool in ('rust/cargo', 'rust/rustc', 'nextest/cargo-nextest', 'bin/wtype', 'bin/labwc',
-                     'gui/emacs', 'display/weston', 'display/Xvfb', 'display/xauth', 'display/xdpyinfo',
+                     'display/weston', 'display/Xvfb', 'display/xauth', 'display/xdpyinfo',
                      '.nix-profile/bin/sccache'):
             path = self.home / tool
             path.parent.mkdir(parents=True, exist_ok=True)
             path.symlink_to('/bin/true')
         pins = {'ROMACS_TOOLCHAIN_BIN': 'rust', 'ROMACS_NEXTEST_BIN': 'nextest',
                 'ROMACS_TEST_LABWC': 'bin/labwc', 'ROMACS_DISPLAY_TOOLS': 'display',
-                'ROMACS_GNU_SOURCE': 'source', 'ROMACS_GNU_GUI_BINARY': 'gui/emacs',
                 'ROMACS_GATE_FONTCONFIG': 'fonts.conf'}
         (self.home / 'fonts.conf').touch()
         self.config.write_text(''.join(f'{key}={self.home / name}\n' for key, name in pins.items())
@@ -47,10 +46,9 @@ import os, pathlib, runpy, shutil, sys
 before = dict(os.environ)
 gate = runpy.run_path(sys.argv[1])
 assert dict(os.environ) == before
-gate['env'].__globals__['ORACLE'] = '/bin/true'
 home = pathlib.Path.home()
 assert gate['CACHE'] == home / '.cache/romacs-gate'
-assert gate['env']()['ROMACS_GNU_SOURCE'] == str(home / 'source')
+assert gate['env']()['ROMACS_TEST_LABWC'] == str(home / 'bin/labwc')
 assert gate['WTYPE'] == str(home / 'bin/wtype')
 gate['environment_identity'](home)
 gate['prepare_shell']()
@@ -82,13 +80,13 @@ class WorkspaceInventory(unittest.TestCase):
                                  'display': ['romacs-layout']})
         self.assertEqual(sorted(sum(suites.values(), [])), sorted(names))
 
-    def test_oracle_suites_are_not_excluded(self):
+    def test_new_suites_are_not_excluded(self):
         names = ['romacs-vm', 'romacs-display-runtime',
-                 'romacs-renderer-wgpu', 'new-vm-oracle-tests']
+                 'romacs-renderer-wgpu', 'new-vm-tests']
         metadata = {'workspace_members': names, 'packages': [dict(id=n, name=n) for n in names]}
         suites = gate.workspace_suites(metadata)
         self.assertEqual(set(sum(suites.values(), [])), set(names))
-        self.assertIn('new-vm-oracle-tests', suites['vm'])
+        self.assertIn('new-vm-tests', suites['vm'])
 
     def test_missing_vm_is_refused(self):
         with self.assertRaises(ValueError):
@@ -170,14 +168,13 @@ class Projection(unittest.TestCase):
 class Receipts(unittest.TestCase):
     def setUp(self):
         self.enterContext(mock.patch.dict(os.environ, {}))  # inner sets the captured Git root.
-        self.enterContext(mock.patch.object(gate, '_pinned_oracle', return_value='/fixture/oracle'))
 
     def test_full_writes_green_receipt_with_exact_passed_test(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             cache = root / 'cache'
             cache.mkdir()
-            args = argparse.Namespace(oracle=None, worktree=str(root), run_dir=str(root / 'run'),
+            args = argparse.Namespace(worktree=str(root), run_dir=str(root / 'run'),
                                       tree='frozen-tree', group='nocore', mode='full',
                                       expr='all()', threads=1, display_threads=1,
                                       repeat=1, require=['romacs-vm::romacs_vm$probe'])
@@ -213,7 +210,7 @@ class Receipts(unittest.TestCase):
                 root = pathlib.Path(directory)
                 cache = root / 'cache'
                 cache.mkdir()
-                args = argparse.Namespace(oracle=None, worktree=str(root), run_dir=str(root / 'run'),
+                args = argparse.Namespace(worktree=str(root), run_dir=str(root / 'run'),
                                           tree='frozen-tree', group='nocore', mode='full',
                                           expr='all()', threads=1, display_threads=1,
                                           repeat=1, require=[])
@@ -238,7 +235,7 @@ class Receipts(unittest.TestCase):
             root = pathlib.Path(directory)
             cache = root / 'cache'
             cache.mkdir()
-            args = argparse.Namespace(oracle=None, worktree=str(root), run_dir=str(root / 'run'),
+            args = argparse.Namespace(worktree=str(root), run_dir=str(root / 'run'),
                                       tree='frozen-tree', group='nocore', mode='full',
                                       expr='all()', threads=1, display_threads=1,
                                       repeat=1, require=[])

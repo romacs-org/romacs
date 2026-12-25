@@ -1,6 +1,6 @@
 //! Dired in a `--loadup` session is GNU's dired.el: `m` marks a file and
 //! `C` copies it through `dired-mode-map`, and the copy's line joins the
-//! read-only listing. Compared with pinned GNU -Q --batch on the same form.
+//! read-only listing.
 #[path = "support/evaluator.rs"]
 mod evaluator;
 use evaluator::on_evaluator;
@@ -39,14 +39,8 @@ const FORM: &str = r#"(let* ((dir (file-name-as-directory (make-temp-file "dired
 
 #[test]
 fn dired_marks_and_copies_through_gnu_dired_mode_map() {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", &format!("(princ (prin1-to-string {FORM}))")])
-        .stdin(std::process::Stdio::null()).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let gnu = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(gnu, r#"(dired-mark dired-do-copy dired-show-file-type "g" ("README.md") "tally
-" t t)"#);
+    let expected = r#"(dired-mark dired-do-copy dired-show-file-type "g" ("README.md") "tally
+" t t)"#;
     let mine = on_evaluator(|| {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
@@ -56,5 +50,5 @@ fn dired_marks_and_copies_through_gnu_dired_mode_map() {
         startup::finish_loadup(&mut vm, &started).unwrap();
         vm.eval_source(&format!("(prin1-to-string {FORM})")).unwrap().display().unwrap()
     });
-    assert_eq!(mine, format!("{gnu:?}"));
+    assert_eq!(mine, format!("{expected:?}"));
 }

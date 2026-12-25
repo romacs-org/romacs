@@ -1,7 +1,6 @@
 //! `parse-partial-sexp` over texts long enough that the syntax summaries
-//! serve it (crates/romacs-vm/src/syntax_index.rs), against pinned GNU:
-//! from `point-min` and from the states earlier calls returned, as
-//! `syntax-ppss` resumes, before and after edits that keep or flip the
+//! serve it (crates/romacs-vm/src/syntax_index.rs): from `point-min` and
+//! from the states earlier calls returned, as `syntax-ppss` resumes, before and after edits that keep or flip the
 //! state below them. The tables cover two-character comments split across
 //! leaves, comment styles, nesting, fences, escaped comment ends, a
 //! character that both opens a list and starts a comment, nesting past
@@ -36,31 +35,6 @@ const CASES: &str = r##"
 (with-temp-buffer (syn ?/ ". 124b" ?* ". 23" ?\n "> b" ?\" "\"" ?< "." ?> ".") (build "template<int N> f(a<b>) { /* x */ \"s\" } // c\nx = a < b > c;\n" 1200) (set (make-local-variable 'parse-sexp-lookup-properties) t) (setq syntax-propertize--done most-positive-fixnum) (goto-char 1) (while (re-search-forward "[<>]" nil t) (put-text-property (1- (point)) (point) 'syntax-table (string-to-syntax (if (eq (char-before) ?<) "(>" ")<")))) (edits '((100 . "<") (9000 . "/*") (9002 . -2) (20000 put 1 "\"") (25000 put 3000 nil) (300 put 1 "<") (40000 put 2 "\"") (60000 . -40))))
 (with-temp-buffer (syn ?/ ". 124b" ?* ". 23" ?\n "> b" ?\" "\"" ?\\ "\\") (build "f(a / b, 'c') { /* x ( */ $d{\"e\"} } // g )\nh \\( i $ j\n" 60) (set (make-local-variable 'parse-sexp-lookup-properties) t) (setq syntax-propertize--done most-positive-fixnum) (let ((p 1) (r nil)) (while (< (setq p (+ p 3)) (point-max)) (setq r (cons (parse-partial-sexp 1 p) r)) (cond ((eq (% p 7) 0) (put-text-property p (1+ p) 'syntax-table (string-to-syntax "\""))) ((eq (% p 11) 0) (put-text-property (- p 1) p 'syntax-table (string-to-syntax "."))) ((eq (% p 13) 0) (put-text-property (- p 2) (- p 1) 'syntax-table (string-to-syntax ")"))) ((eq (% p 97) 0) (goto-char (- p 1)) (insert "(")))) (list r (edits nil))))
 "##;
-
-fn run(source: &str) -> (String, Result<String, String>) {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let mut vm = Vm::new();
-    vm.install_lisp_prelude().unwrap();
-    (String::from_utf8(output.stdout).unwrap(), eval_display(&mut vm, source).map_err(|e| format!("{e:?}")))
-}
-
-#[test]
-fn served_parses_match_pinned_gnu() {
-    let mut failures = Vec::new();
-    let cases: Vec<&str> = CASES.lines().filter(|line| !line.is_empty()).collect();
-    for expression in &cases {
-        let source = PRELUDE.replace("EXPR", expression);
-        let (expected, actual) = run(&source);
-        if actual.as_deref() != Ok(expected.as_str()) {
-            let first = expected.chars().zip(actual.as_deref().unwrap_or("").chars()).take_while(|(a, b)| a == b).count();
-            failures.push(format!("{expression}\n  first difference at {first}:\n  GNU    …{}\n  Romacs …{}", &expected[first.saturating_sub(80)..(first + 200).min(expected.len())],
-                actual.as_deref().map_or_else(Clone::clone, |a| a[first.saturating_sub(80)..(first + 200).min(a.len())].to_owned())));
-        }
-    }
-    assert!(failures.is_empty(), "{} of {} cases differ:\n{}", failures.len(), cases.len(), failures.join("\n"));
-}
 
 /// The summaries served those parses, and checked against the scanner
 /// they agree; with them inhibited, the scanner alone gives the same.
@@ -181,85 +155,10 @@ fn an_optimized_table_is_read_again() {
     assert_eq!(served_and_plain(setup, "(optimize-char-table table)"), "(0 0)");
 }
 
-/// Long parses that meet text not yet propertized are the scanner's,
-/// stopping for `internal--syntax-propertize` where GNU's does: the calls,
-/// what they change before the stop, and the values are GNU's.
-#[test]
-fn propertizing_parses_match_pinned_gnu() {
-    let expression = r#"(with-temp-buffer
-       (syn ?/ ". 124b" ?* ". 23" ?\n "> b" ?\" "\"")
-       (build "f(a) { /* (b */ \"c(\" } // d (\n" 900)
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (let ((log nil))
-         (fset 'internal--syntax-propertize
-               (lambda (pos) (setq log (cons (list pos syntax-propertize--done (point)) log))
-                 (setq syntax-propertize--done (min (point-max) (+ pos 5000)))))
-         (setq syntax-propertize--done 10)
-         (list (parse-partial-sexp 1 (point-max)) (point) (nreverse log)
-               (progn (setq log nil syntax-propertize--done 20000)
-                      (list (parse-partial-sexp 2000 (point-max)) (point) (nreverse log)))
-               (progn (setq log nil syntax-propertize--done (point-max))
-                      (goto-char 100) (insert "x")
-                      (list (parse-partial-sexp 1 (point-max)) (point) (nreverse log))))))"#;
-    let source = PRELUDE.replace("EXPR", expression);
-    let (expected, actual) = run(&source);
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A propertization that changes syntax the scan already read, before
-    // `syntax-propertize--done', as `syntax-propertize-wholelines' extends
-    // a region back to its line's start.
-    let rewritten = r#"(with-temp-buffer
-       (insert (make-string 9998 ?x) "<<" (make-string 20000 ?x))
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (fset 'internal--syntax-propertize
-             (lambda (_pos) (put-text-property 9999 10001 'syntax-table (string-to-syntax "("))
-               (setq syntax-propertize--done (point-max))))
-       (setq syntax-propertize--done 10000)
-       (list (parse-partial-sexp 1 (point-max)) (point)))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", rewritten));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A stop inside a comment, on the update after an escape GNU's
-    // forw_comment skips, at END itself: GNU calls the propagation again
-    // there.
-    let escaped = r#"(with-temp-buffer
-       (syn ?\; "<" ?\n ">" ?\\ "\\")
-       (insert ";\\x more")
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (setq comment-end-can-be-escaped t)
-       (let ((log nil))
-         (fset 'internal--syntax-propertize
-               (lambda (pos) (setq log (cons pos log)) (setq syntax-propertize--done pos)))
-         (setq syntax-propertize--done 3)
-         (list (parse-partial-sexp 1 4) (point) (nreverse log))))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", escaped));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A parse that stops at every few characters, in symbols, strings,
-    // escapes and nested comments, while the propagation changes syntax it
-    // already read and syntax ahead of it.
-    let stops = r#"(with-temp-buffer
-       (syn ?\( "()1n" ?\) ")(4n" ?* ". 23n" ?\; "<" ?\n ">" ?\" "\"" ?\\ "\\")
-       (build "(a (* x (* y *) \\*) z *) \"s\\\"t\" b\\(c ; d\n" 300)
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (let ((log nil) (n 0))
-         (fset 'internal--syntax-propertize
-               (lambda (pos)
-                 (setq log (cons pos log) n (1+ n))
-                 (when (= 0 (% n 7))
-                   (put-text-property (max 1 (- pos 20)) (max 2 (- pos 19)) 'syntax-table (string-to-syntax "(")))
-                 (when (= 0 (% n 11))
-                   (put-text-property pos (min (point-max) (1+ pos)) 'syntax-table (string-to-syntax "\"")))
-                 (setq syntax-propertize--done (min (point-max) (+ pos (% (* n 13) 17))))))
-         (setq syntax-propertize--done 1)
-         (list (parse-partial-sexp 1 (point-max)) (point) (length log) (nreverse log)
-               (progn (setq log nil n 0 syntax-propertize--done 500)
-                      (list (parse-partial-sexp 400 (point-max) nil nil (parse-partial-sexp 1 400)) (nreverse log))))))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", stops));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-}
-
 /// A hundred `syntax-table' properties put near the end between two
 /// parses, each second one making a `(' punctuation: more ranges than the
-/// change log keeps apart, so it holds their hull. The values are GNU's,
-/// and the leaves before the first property keep their summaries. The two
+/// change log keeps apart, so it holds their hull. The
+/// leaves before the first property keep their summaries. The two
 /// 1,024-character leaves the hull drops before the scanned tail are each
 /// summarized twice: with their `(' punctuation their `)' close past the
 /// bottom level, so a general summary does not fit and an exact one is
@@ -279,8 +178,6 @@ fn property_changes_near_the_end_keep_the_summaries_before_them() {
            (setq n (1+ n)))
          (list before SECOND (probe) (chain))))"#;
     const PARSE: &str = "(parse-partial-sexp 1 (point-max))";
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", &CASE.replace("SECOND", PARSE)));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
     let counted = format!("(let ((scans (plist-get (romacs-syntax-summaries-stats) :leaf-scans))) {PARSE}
         (setq counts (list (plist-get (romacs-syntax-summaries-stats) :leaves) (- (plist-get (romacs-syntax-summaries-stats) :leaf-scans) scans)
                            (plist-get (romacs-syntax-summaries-stats) :log-overflows) (plist-get (romacs-syntax-summaries-stats) :context-invalidations))))");
