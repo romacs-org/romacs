@@ -265,14 +265,18 @@ wrap_request_handler! {
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             user_gesture: ::std::os::raw::c_int,
-            _is_redirect: ::std::os::raw::c_int,
+            is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             let Some(request) = request else { return 0 };
             let url = CefString::from(&request.url()).to_string();
+            let main = is_main(frame);
+            if main {
+                state::with(|helper| if let Some(entry) = helper.pages.get_mut(&self.page) { entry.loads.going(&url, is_redirect != 0); });
+            }
             if keep_mailto(self.page, &url, user_gesture != 0) {
                 return 1;
             }
-            if is_main(frame) {
+            if main {
                 if is_blank(self.page, &url) {
                     return 0;
                 }
