@@ -2133,8 +2133,8 @@ the font."
   (with-selected-window (window-normalize-window window t)
     (let* ((window-width (window-body-width window t))
 	   (font-width (window-font-width window face))
-	   (ncols (- (/ window-width font-width)
-                     (ceiling (line-number-display-width 'columns))))
+	   ;; Line numbers may be in another font: they take pixels.
+	   (ncols (/ (- window-width (line-number-display-width t)) font-width))
            (fringes (window-fringes window))
            (lfringe (car fringes))
            (rfringe (nth 1 fringes)))

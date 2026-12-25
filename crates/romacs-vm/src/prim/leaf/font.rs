@@ -119,14 +119,11 @@ impl Leaf<'_> {
     pub(crate) fn face_font_request(&self, face: &str) -> std::result::Result<crate::FaceFont, Fault> {
         Ok(request_of(self.vm.display_face(face).map_err(Fault::Error)?))
     }
-    /// FACE's font request in the current buffer, whose
-    /// `face-remapping-alist` may zoom it.
-    pub(crate) fn buffer_face_font_request(&mut self, face: &str) -> std::result::Result<crate::FaceFont, Fault> {
-        let window = self.vm.selected_window_value().map_err(Fault::Error)?;
-        match self.vm.remapped_face(window, face).map_err(Fault::Error)? {
-            Some(remapped) => Ok(request_of(remapped)),
-            None => self.face_font_request(face),
-        }
+    /// FACE's font request as FRAME's selected window shows the current
+    /// buffer, whose `face-remapping-alist` may zoom it.
+    pub(crate) fn buffer_face_font_request(&mut self, face: &str, frame: Value) -> std::result::Result<crate::FaceFont, Fault> {
+        let window = self.vm.frame(frame).map_err(Fault::Error)?.selected;
+        Ok(request_of(self.vm.shown_face(window, face).map_err(Fault::Error)?))
     }
 }
 

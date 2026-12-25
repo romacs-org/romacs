@@ -181,12 +181,12 @@ pub(crate) fn frame_font(cx: &mut Leaf<'_>) -> Result<Option<String>, Fault> {
 }
 
 /// xfaces.c `Fface_font` on a display: the name of the font the face FACE
-/// draws CH with in the current buffer, as painting resolves it from the
-/// face's family and pixel size. None without a display, or for a face
-/// painting cannot realize.
-pub(crate) fn face_font(cx: &mut Leaf<'_>, face: &str, ch: char) -> Result<Option<String>, Fault> {
+/// draws CH with in the current buffer in FRAME, as painting resolves it
+/// from the face's family and pixel size. None without a display, or for a
+/// face painting cannot realize.
+pub(crate) fn face_font(cx: &mut Leaf<'_>, face: &str, frame: Value, ch: char) -> Result<Option<String>, Fault> {
     if !cx.has_font_host() { return Ok(None); }
-    let Ok(request) = cx.buffer_face_font_request(face) else { return Ok(None) };
+    let Ok(request) = cx.buffer_face_font_request(face, frame) else { return Ok(None) };
     request_font(cx, &request, ch)
 }
 

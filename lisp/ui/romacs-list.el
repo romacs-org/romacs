@@ -383,12 +383,17 @@ frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
 
+(defun romacs-list--window-columns (window)
+  "The columns of WINDOW's text, in the font it shows its buffer in."
+  (/ (window-body-width window t) (window-font-width window)))
+
 (defun romacs-list-columns (buffer)
   "The columns BUFFER's list has: its narrowest window's, else the
-selected frame's.  Multi-line lists reserve only the truncation column;
-single-line lists keep emoji slack."
+selected frame's.  A zoomed list's are as wide as its font.  Multi-line
+lists reserve only the truncation column; single-line lists keep emoji
+slack."
   (let* ((windows (romacs-list-windows buffer))
-         (raw (if windows (apply #'min (mapcar #'window-body-width windows)) (frame-width)))
+         (raw (if windows (apply #'min (mapcar #'romacs-list--window-columns windows)) (frame-width)))
          (multi (buffer-local-value 'romacs-list-multiline buffer)))
     (max 1 (- raw (if multi 1 3)))))
 

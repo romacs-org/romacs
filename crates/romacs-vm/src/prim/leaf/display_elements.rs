@@ -541,7 +541,7 @@ impl<'l, 'a> Source<'l, 'a> {
                 } else {
                     let Some(parsed) = self.leaf.image_spec(spec)? else { return Ok(()) };
                     let window = self.view.window;
-                    let face = self.leaf.vm.remapped_face(window, "default").map_err(Fault::Error)?;
+                    let face = self.leaf.vm.remapped_default_face(window).map_err(Fault::Error)?;
                     let room = self.leaf.vm.window_spacing(window, self.view.buffer).map_err(Fault::Error)?;
                     self.leaf.image_glyph(&parsed, slice, face.as_ref(), room)?
                 };

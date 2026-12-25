@@ -501,15 +501,20 @@ impl Vm {
         if let Ok(state) = self.buffer_state_mut(buffer) { state.terminal = None; }
         self.display_state.faces.end_terminal(session);
     }
-    /// The face NAME as the current buffer shows it in WINDOW where its
+    /// The current buffer's default face in WINDOW where its
     /// `face-remapping-alist` remaps faces, else None.
-    pub(crate) fn remapped_face(&mut self, window: Value, name: &str) -> Result<Option<Face>> {
+    pub(crate) fn remapped_default_face(&mut self, window: Value) -> Result<Option<Face>> {
         let buffer = self.buffer_cell();
         let alist = self.buffer_known(buffer, crate::known::Known::FaceRemappingAlist)?;
         if alist == Value::NIL || alist == Value::UNBOUND { return Ok(None); }
-        let table = self.display_faces_for(window, buffer)?;
+        self.shown_face(window, "default").map(Some)
+    }
+    /// The face NAME, else the default face, as WINDOW shows the current
+    /// buffer.
+    pub(crate) fn shown_face(&mut self, window: Value, name: &str) -> Result<Face> {
+        let table = self.display_faces_for(window, self.buffer_cell())?;
         let table = self.face_table(&table);
-        Ok(self.named(table, name).map(|handle| table.face(handle)))
+        Ok(table.face(self.named(table, name).unwrap_or(FaceHandle(0))))
     }
     /// The faces of WINDOW's buffer, as `display_faces_for`.
     pub(crate) fn window_faces(&mut self, window: Value) -> Result<TableRef> {
