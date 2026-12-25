@@ -388,6 +388,18 @@ is read only when there is none."
       (should (= 1 (gethash "matching_threads" (apply #'romacs-agent-mail-tests--ok "mail_tag" "dry_run" t args))))
       (should (= 2 (gethash "messages_changed" (apply #'romacs-agent-mail-tests--tag args)))))))
 
+(ert-deftest romacs-agent-mail-a-dry-run-says-it-shows-the-first-of-more ()
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (index (cl-loop for n from 0 below 11
+                    collect (let ((n (number-to-string n))) (list (concat "9" n) (concat "more" n) (concat "More " n)))))
+    (let ((some (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "query" "subject:more" "dry_run" t))
+          (all (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "query" "subject:plans" "dry_run" t)))
+      (should (= 11 (gethash "matching_threads" some) (gethash "matching_messages" some)))
+      (should (length= (gethash "preview" some) 10))
+      (should (string-search "Only the newest 10 of 11 matching threads" (gethash "note" some)))
+      (should (equal '(1 2) (list (gethash "matching_threads" all) (gethash "matching_messages" all))))
+      (should-not (stringp (gethash "note" all))))))
+
 (ert-deftest romacs-agent-mail-a-change-of-what-was-seen-is-of-no-late-mail ()
   "`seen' of a search's threads, one or several, and of a dry run."
   (romacs-mail-identity-tests--with (append romacs-mail-identity-tests--theirs romacs-mail-identity-tests--mine)

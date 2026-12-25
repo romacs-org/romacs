@@ -109,6 +109,8 @@ struct TagCmd {
     shown: bool,
     /// Which messages were shown, as a search says: none but those.
     seen: Option<String>,
+    /// `query` is a `change`: none when what it names is gone.
+    change: bool,
     add: Vec<String>,
     remove: Vec<String>,
     clock: Clock,
@@ -480,7 +482,7 @@ impl Client {
                 Ok(json!({ "retiring": shared.retirement.asks(params) }))
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => self.query(params).and_then(|query| self.search(query, params)),
+            "search" => self.query(&req.method, params).and_then(|query| self.search(query, params)),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -490,7 +492,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
+            "tag" => self.query(&req.method, params).and_then(|query| handle_tag(query, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -528,9 +530,10 @@ impl Client {
     }
 
     /// The query of `params`, or as `change` that of mail to change, which
-    /// `*`, all mail, cannot be a part of, nor a name no mail has.  An older
-    /// daemon knows no `change` and so changes nothing.
-    fn query<'a>(&self, params: &'a Value) -> Result<&'a str, MailError> {
+    /// `*`, all mail, cannot be a part of, nor a name no mail has: `tag` has the
+    /// writer see to that, before whom more can go.  An older daemon knows no
+    /// `change` and so changes nothing.
+    fn query<'a>(&self, method: &str, params: &'a Value) -> Result<&'a str, MailError> {
         let Some(change) = params["change"].as_str() else {
             return req_str(params, "query");
         };
@@ -538,7 +541,9 @@ impl Client {
         if expr.leaves().contains(&&Expr::All) {
             return Err(MailError::Query("`*' is all mail: name what to change".into()));
         }
-        self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        if method != "tag" {
+            self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        }
         Ok(change)
     }
 
@@ -677,6 +682,7 @@ fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value
             query: query.to_owned(),
             shown: params["shown"] == true,
             seen,
+            change: params["change"].is_string(),
             add,
             remove,
             clock: clock(params),

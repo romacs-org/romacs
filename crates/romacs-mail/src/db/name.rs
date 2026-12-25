@@ -123,20 +123,21 @@ pub fn refuse_several(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
     Ok(())
 }
 
-/// Refuse a change by `expr` when an `id:` or `thread:` in it names no mail,
-/// or an `id:` several.
+/// The numbers of the mails each `id:` in `expr` names.  Refuse a change by it
+/// when an `id:` or `thread:` in it names no mail, or an `id:` several.
 ///
 /// # Errors
 /// As [`the_mail`].
-pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
+pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<Vec<i64>, MailError> {
+    let mut mails = Vec::new();
     for term in expr.leaves() {
         match term {
-            Expr::Term(Term::Id(id)) => drop(the_mail(conn, id)?),
+            Expr::Term(Term::Id(id)) => mails.push(the_mail(conn, id)?),
             Expr::Term(Term::ThreadOf(id)) if named(conn, id)?.is_empty() => return Err(no_mail(id)),
             _ => {}
         }
     }
-    Ok(())
+    Ok(mails)
 }
 
 #[cfg(test)]

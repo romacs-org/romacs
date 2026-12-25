@@ -374,6 +374,11 @@ BY-NAME when QUERY names each message, so that it can reach no other."
                          "dry_run" t "query" query "shown" (if shown t :false)
                          "add" (vconcat add) "remove" (vconcat remove)
                          "matching_threads" total
+                         "matching_messages" (string-to-number (car (split-string (or (gethash "seen" res) "") "\\.")))
+                         "note" (if (> total (length rows))
+                                    (format "Only the newest %d of %d matching threads are shown here: a change with this seen is of all %d"
+                                            (length rows) total total)
+                                  :null)
                          "seen" (gethash "seen" res)
                          "preview" (vconcat (mapcar #'romacs-agent-mail--format-thread rows)))))
            (romacs-agent-mail--release-slot used))))

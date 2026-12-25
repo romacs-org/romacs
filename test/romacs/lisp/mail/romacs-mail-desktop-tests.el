@@ -68,7 +68,7 @@
   "BODY with a fake daemon, its windows and session put back after."
   (declare (indent 0) (debug t))
   `(let ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "tag" "status" "configure" "tree" "tags"])
+          ["client" "seen" "search" "count" "show" "tag" "status" "configure" "tree" "tags"])
          (romacs-mail-desktop-tests--rows (romacs-mail-tests--tree-rows))
          (romacs-mail-desktop-tests--messages
           (list (romacs-mail-desktop-tests--message 1 "m1@example.org" "inbox")

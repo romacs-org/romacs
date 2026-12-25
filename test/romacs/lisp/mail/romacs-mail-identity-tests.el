@@ -483,6 +483,34 @@ a search leaves out what it does not list."
           (kill-buffer))
         (delete-other-windows)))))
 
+(ert-deftest romacs-mail-identity-a-message-s-thread-is-as-its-tree-showed-it ()
+  "Not with a reply its hidden tree took in since, but with one stepped to."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (let* ((tree (romacs-mail-identity-tests--open "subject:plans" t))
+           (late (lambda (n)
+                   (index (list (list (concat "20" n) (concat "late" n) "Re: Plans" "In-Reply-To: <reply@example.org>")))
+                   (should (romacs-mail-e2e--wait
+                            (lambda () (gethash (romacs-mail-identity-tests--name (concat "late" n))
+                                                (buffer-local-value 'romacs-mail-tree--by-id tree)))))))
+           (read (lambda (name)
+                   (set-buffer (window-buffer))
+                   (should (romacs-mail-e2e--wait
+                            (lambda () (and romacs-mail-show--messages
+                                            (equal romacs-mail-show--message-id (romacs-mail-identity-tests--name name)))))))))
+      (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply"))
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (funcall read "reply")
+      (funcall late "1")
+      (romacs-mail-show-archive-thread)
+      (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (funcall late "2")
+      (romacs-mail-show-next)
+      (funcall read "late1")
+      (romacs-mail-show-archive-thread)
+      (should (equal '("late1" "reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (should (equal '("late2") (romacs-mail-identity-tests--tagged "inbox"))))))
+
 (ert-deftest romacs-mail-identity-a-late-reply-keeps-its-thread-in-the-inbox ()
   "Archived by a row drawn before it came, the row comes back with it."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
@@ -665,13 +693,24 @@ of it; the send was asked of the last one, and only the user repeats it."
                   ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "Ended without a yes"))))
           (romacs-mail-restart-daemon))
         (should (cl-find-if (lambda (toast) (string-search "older than this Romacs" (car toast))) fake-toasts))
-        (setq romacs-mail-tests--capabilities ["client" "search" "show" "tag" "tree"]
+        (setq romacs-mail-tests--capabilities ["client" "seen" "search" "show" "tag" "tree"]
               romacs-mail-desktop-tests--peer fake-peer)
         (romacs-mail-desktop-tests--drop))
       (should (romacs-mail-tests--wait (lambda () (assoc "show" fake-requests))))
       (should-not (assoc "tag" fake-requests))
       (with-current-buffer list
         (should (romacs-mail-tests--wait (lambda () (and romacs-mail-search--source (not (romacs-desktop-view-recipe))))))))))
+
+(ert-deftest romacs-mail-identity-a-daemon-that-heeds-not-what-was-seen-changes-nothing ()
+  "Nor is it read, for its lists have not whose mail a row is."
+  (let ((romacs-mail-tests--capabilities (vconcat (remove "seen" romacs-mail-tests--capabilities))) (said nil))
+    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+      (romacs-mail-tag-query "*" '("x") nil "1.0000000000000001")
+      (romacs-mail-request "tag" (romacs-agent-rpc-object "change" "id:\"a\"") (lambda (_ err) (setq said (romacs-mail-error-text err))))
+      (should (romacs-mail-tests--wait (lambda () said)))
+      (should (string-search "romacs-mail-restart-daemon" said))
+      (accept-process-output nil 0.1)
+      (should (equal '("client") (mapcar #'car fake-requests))))))
 
 (defmacro romacs-mail-identity-tests--spawning (program &rest body)
   "BODY, in which the editor starts PROGRAM when it finds no daemon."

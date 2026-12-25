@@ -447,10 +447,11 @@ just asked.  The index there is now has numbers of its own."
 
 (defun romacs-mail-show--thread-terms ()
   "The query of the messages of the thread shown, or a refusal.
+A message opened from a tree is of what that showed then, and itself.
 One message shown alone, its tree gone, says nothing of the others."
   (romacs-mail-show--thread)
   (cond ((not romacs-mail-show--message-id) (romacs-mail-names-terms (mapcar #'romacs-mail-name romacs-mail-show--messages)))
-        ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread)))
+        ((romacs-mail-show--tree-op :thread) (funcall (romacs-mail-show--tree-op :thread) romacs-mail-show--message-id))
         (t (user-error "%s" (substitute-command-keys "Only this mail shows; press \\[romacs-mail-show-toggle-view] to see its thread first")))))
 
 (defun romacs-mail-show-next ()

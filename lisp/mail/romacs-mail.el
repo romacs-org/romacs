@@ -292,7 +292,7 @@ STATUS is what the daemon last said of its accounts and index."
 (defconst romacs-mail--outdated
   "The mail daemon that runs is older than this Romacs and could act on the wrong mail: \
 the command romacs-mail-restart-daemon replaces it"
-  "Why nothing is asked of a daemon without the `client' request.")
+  "Why nothing is asked of a daemon without `client' or `seen' in its hello.")
 
 (defconst romacs-mail--upgrading
   "The mail index is being upgraded, which can take some minutes.  \
@@ -631,10 +631,12 @@ A daemon that cannot take that is asked for nothing."
        (unless romacs-mail--replaced
          (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
        (lambda (result err)
-         (cond (err (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
-               ((eq t (gethash "retiring" result))
+         (cond ((and (null err) (eq t (gethash "retiring" result)))
                 (setq romacs-mail--replaced t)
                 (setf (romacs-mail--conn-retiring conn) t))
+               ;; It would change what came since a list or thread was shown.
+               ((or err (not (seq-contains-p (gethash "capabilities" msg) "seen" #'equal)))
+                (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
                (t (romacs-mail--ready conn)))))
     (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
 

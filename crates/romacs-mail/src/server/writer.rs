@@ -121,6 +121,7 @@ impl Writer {
             query: &cmd.query,
             shown: cmd.shown,
             seen: cmd.seen.as_deref(),
+            change: cmd.change,
             add: &cmd.add,
             remove: &cmd.remove,
             clock: cmd.clock,

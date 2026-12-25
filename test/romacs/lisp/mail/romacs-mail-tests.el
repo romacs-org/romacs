@@ -354,7 +354,7 @@
   (funcall pred))
 
 (defvar romacs-mail-tests--capabilities
-  ["client" "search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
+  ["client" "seen" "search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
   "What the fake daemon's hello says it serves.")
 
 (defmacro romacs-mail-tests--with-daemon (handler &rest body)
@@ -1020,7 +1020,7 @@ the one that took its number has its own.")
 (ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
   (dolist (how '(unconfirmed closed old-daemon))
     (let ((romacs-mail-tests--capabilities
-           (if (eq how 'old-daemon) ["client" "send" "configure"] romacs-mail-tests--capabilities)))
+           (if (eq how 'old-daemon) ["client" "seen" "send" "configure"] romacs-mail-tests--capabilities)))
       (romacs-mail-tests--with-daemon
           (lambda (method params id)
             (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
@@ -2379,7 +2379,7 @@ restore on \\[keyboard-quit]."
                  "(tag:emacs-devel) and (vibe)"))
   (should (equal (romacs-mail-find-combine-query "*" "vibe") "vibe"))
   (should (equal (romacs-mail-find-combine-query "*" "") "*"))
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -2457,7 +2457,7 @@ keep filters and `L clear filter', `romacs-list-rows-filter' delegates to mail
 filters, and a delayed tree refresh does not resurrect cleared match dimming."
   (let* ((rows (romacs-mail-tests--tree-rows))
          (hold nil) (held-replies nil)
-         (romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "tree"])
+         (romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "tree"])
          (set-slot nil))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
@@ -2615,7 +2615,7 @@ refresh, and legacy row-view clearing."
                     (let ((noninteractive nil))
                       (substring-no-properties
                        (format-mode-line header-line-format nil (get-buffer-window (current-buffer)) (current-buffer))))))
-         (romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "tree" "filter"]))
+         (romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "tree" "filter"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -2874,7 +2874,7 @@ refresh, and legacy row-view clearing."
 
 (ert-deftest romacs-mail-search-live-hits-and-keep ()
   "A query typed shows its newest threads; rows show why they matched; RET keeps all."
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -2961,7 +2961,7 @@ refresh, and legacy row-view clearing."
   "A tree opened from a search dims what it does not match; a filter's
 words go to the daemon and its lines replace the snippets."
   (let ((rows (romacs-mail-tests--tree-rows))
-        (romacs-mail-tests--capabilities ["client" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
+        (romacs-mail-tests--capabilities ["client" "seen" "search" "tag" "status" "configure" "tree" "filter" "hits" "show"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -3051,7 +3051,7 @@ words go to the daemon and its lines replace the snippets."
 (ert-deftest romacs-mail-search-same-rows-again-keep-the-row-at-point ()
   "A live list whole at its limit is kept on RET as it is; the same
 search again, as for changed mail, keeps the row at point."
-  (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure"]))
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "search" "count" "tag" "status" "configure"]))
     (romacs-mail-tests--with-daemon
         (lambda (method params id)
           (pcase method
@@ -3189,7 +3189,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-open-toggle-row-and-cleanup ()
   (let* ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
+          ["client" "seen" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
          (romacs-mail-html-display 'on-demand)
          (romacs-mail-html-window 'same)
          (opened-urls nil)
@@ -3300,7 +3300,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-cleans-up-custom-daemon-files ()
   "Release custom daemon files on reload, kill and rejected replies."
-  (let ((romacs-mail-tests--capabilities ["client" "html" "configure"])
+  (let ((romacs-mail-tests--capabilities ["client" "seen" "html" "configure"])
         (romacs-mail-html-window 'same)
         (msg (romacs-agent-rpc-object "id" 30 "subject" "Custom" "has_html" t))
         files browser)
@@ -3473,7 +3473,7 @@ search again, as for changed mail, keeps the row at point."
 
 (ert-deftest romacs-mail-html-auto-open-policy-and-refresh ()
   (let* ((romacs-mail-tests--capabilities
-          ["client" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
+          ["client" "seen" "search" "count" "show" "part" "html" "tag" "send" "sync" "status" "configure"])
          (opened 0)
          (cef-available t))
     (romacs-mail-tests--with-daemon

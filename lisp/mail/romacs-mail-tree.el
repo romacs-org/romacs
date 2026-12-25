@@ -313,12 +313,13 @@ tree has not read it, or found it gone."
     (null (romacs-mail-tree--matching-index 1 id))))
 
 (defun romacs-mail-tree--viewer-ops (tree)
-  "Return the callbacks TREE gives its message buffer."
-  (list :step (lambda (n id viewer) (romacs-mail-tree-step tree n id viewer))
-        :last-p (lambda (id) (romacs-mail-tree-last-matching-p tree id))
-        :target (lambda (id) (romacs-mail-tree-message-target tree id))
-        :thread (lambda () (with-current-buffer tree (romacs-mail-tree--messages romacs-mail-tree--rows)))
-        :read (lambda (id) (romacs-mail-tree-message-read tree id))))
+  "Return the callbacks of a message buffer opened from TREE as it shows now."
+  (let ((shown (with-current-buffer tree (and (not romacs-mail-tree--cut) (mapcar #'romacs-mail-name romacs-mail-tree--rows)))))
+    (list :step (lambda (n id viewer) (romacs-mail-tree-step tree n id viewer))
+          :last-p (lambda (id) (romacs-mail-tree-last-matching-p tree id))
+          :target (lambda (id) (romacs-mail-tree-message-target tree id))
+          :thread (lambda (id) (if shown (romacs-mail-names-terms (if (member id shown) shown (cons id shown))) (romacs-mail-refuse-all)))
+          :read (lambda (id) (romacs-mail-tree-message-read tree id)))))
 
 (defun romacs-mail-tree-step (tree n &optional id viewer)
   "Move TREE to the next matching message after ID (previous when N < 0).
@@ -336,7 +337,7 @@ Show it in VIEWER (else TREE's message buffer); return its id, or nil."
           (romacs-mail-find-mark-row)
           (romacs-mail-show-message-in buf next-id tree
                                        (romacs-mail-tree--marked-terms)
-                                       (romacs-mail-tree--viewer-ops tree))
+                                       (unless viewer (romacs-mail-tree--viewer-ops tree)))
           next-id)))))
 
 (defun romacs-mail-tree--viewer-message (id)

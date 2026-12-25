@@ -49,8 +49,9 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
   says why there will be no daemon, and the socket closes.
 - First line otherwise, once the index is ready:
   ={"hello":"romacs-mail","version":[1,1],"capabilities":[...],"max_line":1048576,"index":PATH}=.
-  =capabilities= names the requests it serves, and =sent_copy_error= when
-  =send= answers as below.
+  =capabilities= names the requests it serves, =sent_copy_error= when =send=
+  answers as below, and =seen= when =search= says and =tag= heeds that: Lisp
+  asks a daemon without it for nothing and says how to replace it.
   =index= is the SQLite file Lisp reads lists from (below).
 - Request: ={"jsonrpc":"2.0","id":N,"method":M,"params":{...}}=.
 - Reply: ={"jsonrpc":"2.0","id":N,"result":...}= or
@@ -354,8 +355,9 @@ data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 above, without the spam/deleted/muted exclusion; Lisp sends
 =id:"NAME"= for each message a row or thread shows, as =change=.  A blank or missing query is an error, and
 all mail is =*=.  =change= in place of =query=, here and in =search=, is a
-query with no =*= anywhere and no name that no mail has (=not_found=), else
-an error: the agents' =mail_tag= sends it, and a command on what is at point.
+query with no =*= anywhere and no name that no mail has (=not_found=, and
+=tag= changes none of the rest), else an error: the agents' =mail_tag= sends
+it, and a command on what is at point.
 With =seen=, the messages that were shown, it is for those: when others
 match by now, one came, went or is another mail, it is an error, =kind=
 =changed=, and changes nothing.  What a list's row shows is named by its
