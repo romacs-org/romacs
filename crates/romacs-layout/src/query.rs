@@ -37,7 +37,7 @@ impl LayoutEngine {
         store.rules(ctx.font_selection, ctx.font_alternatives, ctx.fontsets, ctx.no_font);
         store.pass(|store| store.kept(columns, |kept| {
             let fast_rows = matches!(q, Query::Rows { .. } | Query::RowEnd { .. } | Query::RowsBetween { .. } |
-                Query::StartForRows { .. } | Query::Centre { .. } | Query::JustVisible { .. });
+                Query::Centre { .. } | Query::JustVisible { .. });
             let mut pass = Pass::new(ctx, view, kept, fast_rows)?;
             let bounds = view.bounds();
             let clamp = |at: usize| at.clamp(bounds.start, bounds.end);
@@ -60,45 +60,12 @@ impl LayoutEngine {
                 Query::Split { win_start, pos, before } => pass.split(kept, clamp(win_start), clamp(pos), before)?,
                 Query::Visual { pos, right, anchor } => pass.visual(kept, clamp(pos), right, anchor)?,
                 Query::Visible { start, pos } => Reply::Visible(pass.visible(kept, clamp(start), pos)?),
-                Query::StartForRows { from, n } => Reply::Start(pass.rows(kept, clamp(from), n, None, false)?.pos),
                 Query::Centre { pos, row, margin } => Reply::Centre(pass.centre(kept, clamp(pos), row, margin)?),
                 Query::JustVisible { start, pos, margin, force_start, never_centre } => {
                     Reply::JustVisible(pass.just_visible(kept, clamp(start), clamp(pos), margin, force_start, never_centre)?)
                 }
             })
         }))
-    }
-
-    /// Window start `n` screen rows below (`n > 0`) or above (`n < 0`) `from`.
-    /// # Errors
-    /// Returns an error if font resolution or layout fails.
-    pub fn start_for_rows(&mut self, view: &dyn TextView, ctx: &WindowCtx<'_>, columns: &dyn Columns, from: usize, n: i64) -> Result<usize, String> {
-        match self.query(view, ctx, columns, Query::StartForRows { from, n })? {
-            Reply::Start(pos) => Ok(pos),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Window start putting `pos` on visual row `row` (middle when `None`), inside `margin` px.
-    /// # Errors
-    /// Returns an error if font resolution or layout fails.
-    pub fn centre(&mut self, view: &dyn TextView, ctx: &WindowCtx<'_>, columns: &dyn Columns, pos: usize, row: Option<i64>, margin: f32) -> Result<Option<usize>, String> {
-        match self.query(view, ctx, columns, Query::Centre { pos, row, margin })? {
-            Reply::Centre(start) => Ok(start),
-            _ => unreachable!(),
-        }
-    }
-
-    /// Point visibility rule over `view` and `ctx`: least scroll inside `margin` px when near, else centre.
-    /// # Errors
-    /// Returns an error if font resolution or layout fails.
-    #[expect(clippy::too_many_arguments, reason = "direct layout entrypoint mirroring Query::JustVisible")]
-    pub fn just_visible(&mut self, view: &dyn TextView, ctx: &WindowCtx<'_>, columns: &dyn Columns, start: usize, pos: usize, margin: f32, force_start: bool, never_centre: bool) -> Result<Visibility, String> {
-        let q = Query::JustVisible { start, pos, margin, force_start, never_centre };
-        match self.query(view, ctx, columns, q)? {
-            Reply::JustVisible(vis) => Ok(vis),
-            _ => unreachable!(),
-        }
     }
 }
 

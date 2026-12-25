@@ -333,6 +333,22 @@ fn a_border_the_windows_cannot_fit_is_refused() {
     assert_eq!(eval(&mut vm, edges), before);
 }
 
+/// A size the split windows cannot fit is refused and changes nothing: the
+/// grown mini-window keeps its lines when the frame is next laid out.
+#[test]
+fn a_size_the_windows_cannot_fit_is_refused() {
+    let mut vm = gnu_session();
+    eval(&mut vm, "(progn (split-window-below) (split-window-below) (setq resize-mini-windows t) (with-current-buffer (window-buffer (minibuffer-window)) (insert \"1\\n2\\n3\")))");
+    vm.frame_snapshot(1216, 876).unwrap();
+    let edges = "(mapcar (lambda (w) (window-edges w nil nil t)) (window-list nil t))";
+    assert_eq!(eval(&mut vm, "(window-pixel-height (minibuffer-window))"), "75");
+    let before = eval(&mut vm, edges);
+    assert!(vm.set_frame_geometry(1216, 75, 25, 10).is_err());
+    assert_eq!(eval(&mut vm, edges), before);
+    eval(&mut vm, "(modify-frame-parameters nil '((right-divider-width . 6)))");
+    assert_eq!(eval(&mut vm, edges), before);
+}
+
 /// WCAG 2's relative luminance of an sRGB colour.
 fn luminance(rgb: [f64; 3]) -> f64 {
     let linear = rgb.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });

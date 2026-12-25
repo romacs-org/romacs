@@ -103,6 +103,11 @@ impl RenderApp {
         let native = GuiFrameNativeWindowState::configured(window, surface, config, backend, scale);
         self.activate_window(self.frame_windows.primary_event_frame_id(), native);
         self.install_backend_profile(profile);
+        // The evaluator re-creates declarative surfaces on the next
+        // redisplay walk, uploads its images again and redisplays in full.
+        if self.device_lost.installed() {
+            self.comms.tell(crate::thread_comm::Fact::DisplayReset);
+        }
     }
 
     /// Install FRAME's native window, tell the evaluator its size, and
@@ -265,11 +270,6 @@ impl RenderApp {
         self.frame_windows.mark_top_level_dirty();
         self.frame_windows
             .for_each_top_level_window(super::frame_windows::GuiFrameWindowState::request_redraw);
-
-        // Tell the evaluator: declarative surfaces re-create on the
-        // next redisplay walk, images are re-uploaded, and a full
-        // redisplay is forced.
-        self.comms.tell(crate::thread_comm::Fact::DisplayReset);
         true
     }
 }
