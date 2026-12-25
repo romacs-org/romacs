@@ -153,16 +153,10 @@ ALTERNATIVE2 etc."
 
 ;; This is defined originally in xfaces.c.
 (defcustom face-font-registry-alternatives
-  (if (featurep 'w32)
-      '(("iso8859-1" "ms-oemlatin")
-	("gb2312.1980" "gb2312" "gbk" "gb18030")
-	("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
-	("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
-	("muletibetan-2" "muletibetan-0"))
-    '(("gb2312.1980" "gb2312.80&gb8565.88" "gbk" "gb18030")
-      ("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
-      ("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
-      ("muletibetan-2" "muletibetan-0")))
+  '(("gb2312.1980" "gb2312.80&gb8565.88" "gbk" "gb18030")
+    ("jisx0208.1990" "jisx0208.1983" "jisx0208.1978")
+    ("ksc5601.1989" "ksx1001.1992" "ksc5601.1987")
+    ("muletibetan-2" "muletibetan-0"))
   "Alist of alternative font registry names.
 Each element has the form (REGISTRY ALTERNATIVE1 ALTERNATIVE2 ...).
 If fonts of registry REGISTRY can be loaded, font selection
@@ -412,7 +406,7 @@ specifies an invalid attribute."
 
 (defun set-face-attributes-from-resources (face frame)
   "Set attributes of FACE from X resources for FRAME."
-  (when (memq (framep frame) '(x w32))
+  (when (eq (framep frame) 'x)
     (dolist (definition face-x-resources)
       (let ((attribute (car definition)))
 	(dolist (entry (cdr definition))
@@ -1223,7 +1217,7 @@ an integer value."
            (:height
             'integerp)
            (:stipple
-            (and (memq (window-system frame) '(x ns pgtk haiku)) ; No stipple on w32
+            (and (memq (window-system frame) '(x ns pgtk))
                  (mapcar (lambda (item)
                            (cons item item))
                          (apply #'nconc
@@ -1557,7 +1551,7 @@ If FRAME is nil, the current FRAME is used."
 	    match (cond ((eq req 'type)
 			 (or (memq (window-system frame) options)
 			     (and (memq 'graphic options)
-				  (memq (window-system frame) '(x w32 ns pgtk)))
+				  (memq (window-system frame) '(x ns pgtk)))
 			     ;; FIXME: This should be revisited to use
 			     ;; display-graphic-p, provided that the
 			     ;; color selection depends on the number
@@ -2428,8 +2422,8 @@ If you set `term-file-prefix' to nil, this function does nothing."
 
 ;; Ideally, in Emacs's default look, we'd like the default and
 ;; fixed-pitch faces to use two different monospace typefaces so that
-;; they're visually distinct.  At present, that's achieved on MS-Windows
-;; and macOS, but not on platforms that use Fontconfig.  See bug#79083.
+;; they're visually distinct.  At present, that's achieved on macOS, but
+;; not on platforms that use Fontconfig.  See bug#79083.
 (defface fixed-pitch
   '((t :family "Monospace"))
   "The basic fixed-pitch face."
@@ -2441,14 +2435,7 @@ If you set `term-file-prefix' to nil, this function does nothing."
   :group 'basic-faces)
 
 (defface variable-pitch
-  '((((type w32))
-     ;; This is a workaround for an issue discussed in
-     ;; https://lists.gnu.org/r/emacs-devel/2016-04/msg00746.html.
-     ;; We need (a) the splash screen not to pick up bold-italics variant of
-     ;; the font, and (b) still be able to request bold/italic/larger size
-     ;; variants in the likes of EWW.
-     :family "Arial" :foundry "outline")
-  (t :family "Sans Serif"))
+  '((t :family "Sans Serif"))
   "The basic variable-pitch face."
   :group 'basic-faces)
 
@@ -2638,9 +2625,6 @@ non-nil."
 
 (defface escape-glyph
   '((((background dark)) :foreground "cyan")
-    ;; See the comment in minibuffer-prompt for
-    ;; the reason not to use blue on MS-DOS.
-    (((type pc)) :foreground "magenta")
     ;; red4 is too dark, but some say blue is too loud.
     ;; brown seems to work ok. -- rms.
     (t :foreground "brown"))
@@ -2650,7 +2634,6 @@ non-nil."
 
 (defface homoglyph
   '((((background dark)) :foreground "cyan")
-    (((type pc)) :foreground "magenta")
     (t :foreground "brown"))
   "Face for lookalike characters."
   :group 'basic-faces
@@ -2666,7 +2649,6 @@ non-nil."
 
 (defface nobreak-hyphen
   '((((background dark)) :foreground "cyan")
-    (((type pc)) :foreground "magenta")
     (t :foreground "brown"))
   "Face for displaying nobreak hyphens."
   :group 'basic-faces
@@ -2859,9 +2841,6 @@ For the internal border of non-child frames see `internal-border'."
 
 (defface minibuffer-prompt
   '((((background dark)) :foreground "cyan")
-    ;; Don't use blue because many users of the MS-DOS port customize
-    ;; their foreground color to be blue.
-    (((type pc)) :foreground "magenta")
     (t :foreground "medium blue"))
   "Face for minibuffer prompts.
 By default, Romacs automatically adds this face to the value of
@@ -2929,10 +2908,7 @@ Note: Other faces cannot inherit from the cursor face."
   '((default
      :box (:line-width 1 :style released-button)
      :foreground "black")
-    (((type haiku))
-     :foreground "B_MENU_ITEM_TEXT_COLOR"
-     :background "B_MENU_BACKGROUND_COLOR")
-    (((type x w32 ns pgtk android) (class color))
+    (((type x ns pgtk android) (class color))
      :background "grey75")
     (((type x) (class mono))
      :background "grey"))
@@ -3041,7 +3017,6 @@ bindings.  See also the face `tooltip'."
 
 (defface glyphless-char
   '((((type tty)) :inherit escape-glyph :underline t)
-    (((type pc)) :inherit escape-glyph)
     (t :height 0.6))
   "Face for displaying non-graphic characters (e.g. U+202A (LRE)).
 It is used for characters of no fonts too."

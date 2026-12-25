@@ -396,7 +396,7 @@ fn a_workers_fontification_is_the_sessions() {
         (isolate-kill-all)))",
         module = root.join("lisp/editing/highlighting/romacs-fontify.el").display().to_string(),
         el = root.join("lisp/elisp/subr.el").display().to_string(),
-        c = root.join("test/gnu/test/manual/etags/c-src/emacs/src/keyboard.c").display().to_string());
+        c = root.join("crates/romacs-vm-gui/tests/fixtures/keyboard.c").display().to_string());
     let (ok, out, err) = batch(&script, Path::new("/"));
     assert!(ok, "batch failed: {err}");
     let out = out.trim();

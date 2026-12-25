@@ -953,15 +953,7 @@ See `org-odt--build-date-styles' for implementation details."
   (when (atom members) (setq members (list members)))
   (require 'arc-mode)
   (dolist (member members)
-    (let* ((--quote-file-name
-	    ;; This is shamelessly stolen from `archive-zip-extract'.
-	    (lambda (name)
-	      (if (or (not (memq system-type '(windows-nt ms-dos)))
-		      (and (boundp 'w32-quote-process-args)
-			   (null w32-quote-process-args)))
-		  (shell-quote-argument name)
-		name)))
-	   (target (funcall --quote-file-name target))
+    (let* ((target (shell-quote-argument target))
 	   (archive (expand-file-name archive))
 	   (archive-zip-extract
 	    (list "unzip" "-qq" "-o" "-d" target))

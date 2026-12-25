@@ -212,7 +212,7 @@ class Inventories(unittest.TestCase):
                          ["tools/tests/test_smells.py", "tools/tests/test_smells_functions.py"])
 
     def test_each_inventory_runs_for_what_it_reads(self):
-        for path, stages in ((SUBR, ['gaps']), ('ledger/defun-gaps/x', ['gaps']), ('AGENTS.md', ['agents']),
+        for path, stages in ((SUBR, []), ('AGENTS.md', ['agents']),
                              ('crates/romacs-vm/AGENTS.md', ['agents']), ('etc/romacs-runtime-epoch.d/2026-12-22-x', ['epoch']),
                              ('README.md', []), (VM_SOURCE, []), ('test/romacs/lisp/line-move-tests.el', [])):
             with self.subTest(path=path):

@@ -23,7 +23,7 @@
 
 ;; Parsing of arguments can be extended by adding functions to the
 ;; hook `eshell-parse-argument-hook'.  For a good example of this, see
-;; `eshell-parse-drive-letter', defined in eshell-dirs.el.
+;; `eshell-parse-user-reference', defined in em-dirs.el.
 
 ;;; Code:
 

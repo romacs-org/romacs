@@ -1448,7 +1448,10 @@ target.  Inapt-key handling is folded into the keep-pred via
                    (with-current-buffer (if (buffer-live-p source) source (current-buffer))
                      (keymap-popup--resolve-descriptions
                       candidates (plist-get active :keymap)))
-                 (plist-get active :descriptions))))
+                 (plist-get active :descriptions)))
+         (exit (plist-get active :exit-key))
+         (controls (delq nil (mapcar #'keymap-popup--key-events
+                                     (cl-list* exit "C-u" (keymap-popup--paging-keys exit t))))))
     ;; These keys are popup controls, regardless of their source bindings.
     ;; Do not advertise (or make clickable) an action they cannot execute.
     (keymap-popup--map-groups
@@ -1459,11 +1462,7 @@ target.  Inapt-key handling is folded into the keep-pred via
         (seq-remove
          (lambda (entry)
            (let ((events (keymap-popup--key-events (plist-get entry :key))))
-             (seq-some (lambda (key)
-                         (let ((control (keymap-popup--key-events key)))
-                           (and control
-                                (equal control (seq-take events (length control))))))
-                       (cl-list* (plist-get active :exit-key) "C-u" (keymap-popup--paging-keys (plist-get active :exit-key) t)))))
+             (seq-some (lambda (control) (equal control (seq-take events (length control)))) controls)))
          (plist-get group :entries)))))))
 
 (defun keymap-popup--inapt-key-p (buf key-str)

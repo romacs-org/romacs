@@ -48,8 +48,7 @@ that Ediff doesn't know about.")
 (defun ediff-has-face-support-p ()
   (cond ((display-graphic-p))
 	(ediff-force-faces)
-	((display-color-p))
-	(t (memq window-system '(pc)))))
+	((display-color-p))))
 
 ;; toolbar support for emacs hasn't been implemented in ediff
 (defun ediff-has-toolbar-support-p ()
@@ -897,8 +896,6 @@ this variable represents.")
      :background "#ffff55")
     (((class color) (min-colors 88) (background dark))
      :background "#aaaa22")
-    (((type pc))
-     (:foreground "white" :background "Turquoise"))
     (((class color) (min-colors 16))
      (:foreground "Black" :background "Turquoise"))
     (((class color))
@@ -947,9 +944,7 @@ this variable represents.")
 	(t "Stipple")))
 
 (defface ediff-even-diff-A
-  `((((type pc))
-     (:foreground "green3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -990,9 +985,7 @@ widget to customize the actual face object `ediff-even-diff-B'
 this variable represents.")
 
 (defface ediff-even-diff-C
-  `((((type pc))
-     (:foreground "yellow3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -1013,9 +1006,7 @@ widget to customize the actual face object `ediff-even-diff-C'
 this variable represents.")
 
 (defface ediff-even-diff-Ancestor
-  `((((type pc))
-     (:foreground "cyan3" :background "light grey" :extend t))
-    (((class color) (min-colors 88) (background light))
+  `((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))
@@ -1043,9 +1034,7 @@ this variable represents.")
     (Ancestor . ediff-even-diff-Ancestor)))
 
 (defface ediff-odd-diff-A
-  '((((type pc))
-     (:foreground "green3" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))
@@ -1065,9 +1054,7 @@ widget to customize the actual face object `ediff-odd-diff-A'
 this variable represents.")
 
 (defface ediff-odd-diff-B
-  '((((type pc))
-     (:foreground "White" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "light grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dark grey" :extend t))
@@ -1087,9 +1074,7 @@ widget to customize the actual face object `ediff-odd-diff-B'
 this variable represents.")
 
 (defface ediff-odd-diff-C
-  '((((type pc))
-     (:foreground "yellow3" :background "gray40" :extend t))
-    (((class color) (min-colors 88) (background light))
+  '((((class color) (min-colors 88) (background light))
      (:distant-foreground "Black" :background "Grey" :extend t))
     (((class color) (min-colors 88) (background dark))
      (:distant-foreground "White" :background "dim grey" :extend t))

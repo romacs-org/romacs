@@ -506,8 +506,7 @@ type detected."
 		 content-type)
         (when-let* ((spec (assq 'type (cdr (car cont)))))
 	  (setcdr spec content-type)))
-      (when (fboundp 'libxml-parse-html-region)
-	(setq cont (mapcar #'mml-expand-all-html-into-multipart-related cont)))
+      (setq cont (mapcar #'mml-expand-all-html-into-multipart-related cont))
       (prog1
 	  (with-temp-buffer
 	    (set-buffer-multibyte nil)

@@ -365,8 +365,6 @@ Must be set before loading `use-package'."
      (2 font-lock-constant-face nil t))))
 (make-obsolete-variable 'use-package-font-lock-keywords
                         'lisp-el-font-lock-keywords "30.1")
-(when (< emacs-major-version 26)
-  (font-lock-add-keywords 'emacs-lisp-mode use-package-font-lock-keywords))
 
 (defcustom use-package-compute-statistics nil
   "If non-nil, compute statistics concerned `use-package' declarations.
@@ -687,9 +685,7 @@ extending any keys already present."
       result)))
 
 (defun use-package--macroexp-compiling-p ()
-  (if (fboundp 'macroexp-compiling-p)
-      (macroexp-compiling-p)
-    (bound-and-true-p byte-compile-current-file)))
+  (macroexp-compiling-p))
 
 (defun use-package-normalize-keywords (name args)
   (let* ((name-symbol (if (stringp name) (intern name) name))

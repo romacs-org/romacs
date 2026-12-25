@@ -54,9 +54,7 @@ case the default value for this variable should be changed."
   "Last directory used by an Ediff command for file to patch.")
 
 ;; the default backup extension
-(defconst ediff-default-backup-extension
-  (if (eq system-type 'ms-dos)
-      "_orig" ".orig"))
+(defconst ediff-default-backup-extension ".orig")
 
 
 (defcustom ediff-backup-extension ediff-default-backup-extension

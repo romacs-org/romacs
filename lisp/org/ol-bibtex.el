@@ -110,12 +110,23 @@
 (require 'org-macs)
 (org-assert-version)
 
-(require 'bibtex)
 (require 'cl-lib)
 (require 'org-compat)
 (require 'org-macs)
 (require 'ol)
 
+(defvar bibtex-autokey-additional-names)
+(defvar bibtex-autokey-name-case-convert-function)
+(defvar bibtex-autokey-name-separator)
+(defvar bibtex-autokey-name-year-separator)
+(defvar bibtex-autokey-names)
+(defvar bibtex-autokey-names-stretch)
+(defvar bibtex-autokey-titleword-case-convert-function)
+(defvar bibtex-autokey-titleword-length)
+(defvar bibtex-autokey-titleword-separator)
+(defvar bibtex-autokey-titlewords)
+(defvar bibtex-autokey-year-length)
+(defvar bibtex-autokey-year-title-separator)
 (defvar org-agenda-overriding-header)
 (defvar org-agenda-search-view-always-boolean)
 (defvar org-bibtex-description nil)
@@ -124,6 +135,11 @@
 (defvar org-special-properties)
 (defvar org-window-config-before-follow-link)
 (defvar org-tag--invalid-char-re)
+
+(declare-function bibtex-beginning-of-entry "bibtex" ())
+(declare-function bibtex-generate-autokey "bibtex" ())
+(declare-function bibtex-parse-entry "bibtex" (&optional content keep-opt-alt))
+(declare-function bibtex-url "bibtex" (&optional pos no-browse))
 
 (declare-function org-back-to-heading "org" (&optional invisible-ok))
 (declare-function org-entry-get "org" (pom property &optional inherit literal-nil))
@@ -421,6 +437,7 @@ at point."
 	(with-temp-buffer
 	  (insert entry)
 	  (when tags
+	    (require 'bibtex)
 	    (bibtex-beginning-of-entry)
 	    (if (re-search-forward "keywords.*=.*{\\(.*\\)}" nil t)
 		(progn (goto-char (match-end 1)) (insert ", "))
@@ -451,6 +468,7 @@ at point."
 			     (key
 			      (with-temp-buffer
 				(insert entry)
+				(require 'bibtex)
 				(bibtex-generate-autokey))))
 			;; test for duplicate IDs if using global ID
 			(when (and
@@ -545,6 +563,7 @@ ARG, when non-nil, is a universal prefix argument.  See
   "Create the search string and description for a BibTeX database entry."
   ;; Make a good description for this entry, using names, year and the title
   ;; Put it into the `description' variable which is dynamically scoped.
+  (require 'bibtex)
   (let ((bibtex-autokey-names 1)
 	(bibtex-autokey-names-stretch 1)
 	(bibtex-autokey-name-case-convert-function 'identity)
@@ -674,6 +693,7 @@ With a prefix arg, query for optional fields."
 This uses `bibtex-parse-entry'.
 Return the new value of `org-bibtex-entries'."
   (interactive)
+  (require 'bibtex)
   (let ((keyword (lambda (str) (intern (concat ":" (downcase str)))))
 	(clean-space (lambda (str) (replace-regexp-in-string
 			            "[[:space:]\n\r]+" " " str)))

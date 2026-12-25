@@ -1116,7 +1116,10 @@ is intended to be useful for editing binary files."
   (beginning-of-line 1)
   (skip-syntax-forward " " (line-end-position))
   ;; Move back over chars that have whitespace syntax but have the p flag.
-  (backward-prefix-chars))
+  ;; An unindented line has none, and asking makes a mode bring its syntax
+  ;; properties up to date, which a new line in a large file would wait for.
+  (unless (bolp)
+    (backward-prefix-chars)))
 
 (defun fixup-whitespace ()
   "Fixup white space between objects around point.
@@ -5616,8 +5619,6 @@ The return value is always nil.
 This function lists only processes that were launched by Romacs.  To
 see other processes running on the system, use `list-system-processes'."
   (interactive)
-  (or (fboundp 'process-list)
-      (error "Asynchronous subprocesses are not supported on this system"))
   (unless (bufferp buffer)
     (setq buffer (get-buffer-create "*Process List*")))
   (with-current-buffer buffer
@@ -10958,8 +10959,7 @@ call `normal-erase-is-backspace-mode' (which see) instead."
       (normal-erase-is-backspace-mode
        (if (if (eq normal-erase-is-backspace 'maybe)
                (and (not noninteractive)
-                    (or (memq system-type '(ms-dos windows-nt))
-			(memq window-system '(w32 ns pgtk haiku android))
+                    (or (memq window-system '(ns pgtk android))
                         (and (eq window-system 'x)
                              (fboundp 'x-backspace-delete-keys-p)
                              (x-backspace-delete-keys-p))

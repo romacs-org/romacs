@@ -68,6 +68,32 @@ class EnvironmentTest(unittest.TestCase):
             self.assertEqual(lint.environment(binary, Path(tmp))['ROMACS_RUNTIME_ROOT'], '/explicit')
 
 
+    def test_a_machine_restores_the_world_only_on_the_lisp_it_holds(self):
+        # A store named for other Lisp keeps an installed host from its own world.
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(lint.os.environ, {}, clear=True):
+            binary, store = Path(tmp) / 'bin/romacs-vm-gui', Path(tmp) / 'store'
+            (Path(tmp) / 'share/romacs/lisp').mkdir(parents=True)
+            done = lint.subprocess.CompletedProcess([], 0, 'romacs-lint: 1 file, 0 errors', '')
+            with patch.object(lint.subprocess, 'run', return_value=done) as run:
+                own, other = lint.ROOT / 'lisp/ui/a.el', Path('/tmp/extension.el')
+                self.assertEqual(lint.prepared_world(binary, [other], store, 10), (None, None))
+                run.assert_not_called()
+                world, why = lint.prepared_world(binary, [own, other], store, 10)
+                self.assertIsNone(why)
+                for file, named in ((own, True), (other, False)):
+                    lint.lint_each(binary, [], [file], 10, world=world)
+                    self.assertEqual(str(store) in run.call_args.args[0], named, file)
+
+    def test_a_host_that_builds_no_world_leaves_every_file_to_a_source_boot(self):
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp) / 'store'
+            self.assertRegex(lint.prepared_world(Path(sys.executable), [], store, 10)[1], 'exit 2: .*world-store')
+            store.rmdir()
+            store.write_text('')
+            self.assertIn('File exists', lint.prepared_world(Path(sys.executable), [], store, 10)[1])
+
+
 class BoundaryReportingTest(unittest.TestCase):
     lower = "lisp/a.el:9: warning: in f: names `x' of lisp/b.el, a higher layer that requires this file; fix: move x"
     upper = "lisp/b.el:2: warning: lisp/a.el, which this file requires, names its `x' (in f); fix: pass x"
@@ -93,9 +119,12 @@ class BoundaryReportingTest(unittest.TestCase):
         files = [str(lint.ROOT / 'tools/romacs-lint'), __file__]
         with (patch.object(sys, 'argv', ['lint', '--binary', sys.executable, '--base', 'HEAD', *files]),
               patch.object(lint, 'base_files', return_value=[(file, Path('/')) for file in files]),
+              patch.object(lint, 'prepared_world', return_value=(None, 'none here')),
+              contextlib.redirect_stderr(io.StringIO()) as said,
               patch.object(lint, 'lint_each', side_effect=runs), contextlib.redirect_stdout(output)):
             self.assertEqual(lint.main(), 1)
         self.assertEqual(output.getvalue().splitlines()[0], self.upper)
+        self.assertIn('none here', said.getvalue())
 
     def test_keep_unmatched_require_warnings(self):
         for old, new in [('in f', 'in g'), ('a.el', 'c.el'), ('b.el', 'd.el'), ("`x'", "`y'")]:

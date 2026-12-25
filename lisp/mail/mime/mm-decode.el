@@ -109,11 +109,7 @@
   `(list ,buffer ,type ,encoding ,undisplayer
 	 ,disposition ,description ,cache ,id))
 
-(defcustom mm-text-html-renderer
-  (cond ((fboundp 'libxml-parse-html-region) 'shr)
-	((executable-find "links") 'links)
-        ((executable-find "lynx") 'lynx)
-        (t 'shr))
+(defcustom mm-text-html-renderer 'shr
   "Renderer of HTML contents.
 It is one of defined renderer types, or a rendering function.
 The defined renderer types are:

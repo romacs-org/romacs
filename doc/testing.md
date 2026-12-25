@@ -144,11 +144,7 @@ Check new lint findings with
 - Check the runner with `make check-runner`, which needs a built Romacs as the
   ERT command does. The gate runs that suite through
   `crates/romacs-vm-gui/tests/module_ert.rs`. Check the ERT report parser with
-  `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
-- To exercise GNU's own ERT files through Romacs by hand, with
-  `ROMACS_GNU_ORACLE` naming the pinned GNU, use
-  `python3 test/gnu/run.py run --harness real --bootstrap ert --ert-adapter romacs-batch --bin BINARY --out OUTPUT FILE ...`.
-  The mini harness, real ERT and Romacs tests have different coverage.
+  `python3 -m unittest discover -s tools/tests -p test_ert_report.py`.
 
 ## Resources and evidence
 

@@ -22,8 +22,7 @@
 ;;; Commentary:
 
 ;; This package is an abstraction layer from the different low-level
-;; file notification packages `inotify', `kqueue', `gfilenotify' and
-;; `w32notify'.
+;; file notification packages `inotify', `kqueue' and `gfilenotify'.
 
 ;;; Code:
 
@@ -38,8 +37,7 @@
    ((featurep 'inotify) 'inotify)
    ((and (eq system-type 'darwin) (fboundp 'romacs--file-watch-add)) 'kqueue)
    ((featurep 'kqueue) 'kqueue)
-   ((featurep 'gfilenotify) 'gfilenotify)
-   ((featurep 'w32notify) 'w32notify))
+   ((featurep 'gfilenotify) 'gfilenotify))
   "Non-nil when Romacs has been compiled with file notification support.
 The value is the name of the low-level file notification package
 to be used for local file systems.  Remote file notifications
@@ -69,9 +67,8 @@ Used in `file-notify-descriptors'."
 (defvar file-notify-descriptors (make-hash-table :test 'equal)
   "Hash table for registered file notification descriptors.
 A key in this hash table is the descriptor as returned from
-`inotify', `kqueue', `gfilenotify', `w32notify' or a file name
-handler.  The value in the hash table is a `file-notify--watch'
-struct.")
+`inotify', `kqueue', `gfilenotify' or a file name handler.
+The value in the hash table is a `file-notify--watch' struct.")
 
 (defun romacs--file-watch-event (event)
   "Dispatch a native file-watch EVENT through `file-notify-descriptors'.
@@ -92,8 +89,8 @@ the callback, and settles bookkeeping before a terminal `stopped' callback."
   "A file system monitoring event, coming from the backends."
   -event -callback)
 
-;; This function is used by `inotify', `kqueue', `gfilenotify',
-;; `w32notify' and remote file system handlers.  Usually, we call the
+;; This function is used by `inotify', `kqueue', `gfilenotify'
+;; and remote file system handlers.  Usually, we call the
 ;; argument `event' for such handlers.  But in the following, `event'
 ;; means a part of the argument only, so we call the argument `object'.
 ;;;###autoload
@@ -161,19 +158,6 @@ It is nil or a `file-notify--rename' defstruct where the cookie can be nil.")
                      actions))
    file file1-or-cookie))
 
-(cl-defun file-notify--callback-w32notify ((desc actions file
-                                            &optional file1-or-cookie))
-  "Notification callback for w32notify."
-  (let ((action (pcase actions
-                 ('added 'created)
-                 ('modified 'changed)
-                 ('removed 'deleted)
-                 ('renamed-from 'renamed-from)
-                 ('renamed-to 'renamed-to)
-                 ('stopped 'stopped))))
-    (when action
-      (file-notify--handle-event desc (list action) file file1-or-cookie))))
-
 (cl-defun file-notify--callback-gfilenotify ((desc actions file
                                               &optional file1-or-cookie))
   "Notification callback for gfilenotify."
@@ -193,7 +177,7 @@ It is nil or a `file-notify--rename' defstruct where the cookie can be nil.")
   "Notification callback for file name handlers."
   (file-notify--handle-event
    desc
-   ;; File name handlers use gfilenotify, inotify or w32notify actions.
+   ;; File name handlers use gfilenotify or inotify actions.
    (delq nil (mapcar
               (lambda (action)
                 (cond
@@ -211,12 +195,7 @@ It is nil or a `file-notify--rename' defstruct where the cookie can be nil.")
                  ((memq action '(delete delete-self move-self)) 'deleted)
                  ((eq action 'moved-from) 'renamed-from)
                  ((eq action 'moved-to) 'renamed-to)
-                 ((memq action '(ignored unmount)) 'stopped)
-                 ;; w32notify actions:
-                 ((eq action 'added) 'created)
-                 ((eq action 'modified) 'changed)
-                 ((eq action 'removed) 'deleted)
-                 ((memq action '(renamed-from renamed-to)) action)))
+                 ((memq action '(ignored unmount)) 'stopped)))
               (if (consp actions) actions (list actions))))
    file file1-or-cookie))
 
@@ -359,7 +338,6 @@ DESC is the back-end descriptor.  ACTIONS is a list of:
 
 (declare-function inotify-add-watch "inotify.c" (file flags callback))
 (declare-function kqueue-add-watch "kqueue.c" (file flags callback))
-(declare-function w32notify-add-watch "w32notify.c" (file flags callback))
 (declare-function gfile-add-watch "gfilenotify.c" (file flags callback))
 (declare-function romacs--file-watch-add "prims/file_watch.rs"
                   (dir name change attributes &optional buffer))
@@ -389,16 +367,6 @@ DESC is the back-end descriptor.  ACTIONS is a list of:
                      (and (memq 'attribute-change flags)
                           '(attrib)))
                     #'file-notify--callback-kqueue))
-
-(defun file-notify--add-watch-w32notify (_file dir flags)
-  "Add a watch for FILE in DIR with FLAGS, using w32notify."
-  (w32notify-add-watch dir
-                       (append
-                        (and (memq 'change flags)
-                             '(file-name directory-name size last-write-time))
-                        (and (memq 'attribute-change flags)
-                             '(attributes)))
-                       #'file-notify--callback-w32notify))
 
 (defun file-notify--add-watch-gfilenotify (_file dir flags)
   "Add a watch for FILE in DIR with FLAGS, using gfilenotify."
@@ -452,7 +420,6 @@ When BUFFER is non-nil and FILE is local, register a native buffer watch."
                (pcase file-notify--library
                  ('inotify     #'file-notify--add-watch-inotify)
                  ('kqueue      #'file-notify--add-watch-kqueue)
-                 ('w32notify   #'file-notify--add-watch-w32notify)
                  ('gfilenotify #'file-notify--add-watch-gfilenotify)
                  (_ (signal 'file-notify-error
 		            '("No file notification package available"))))
@@ -543,8 +510,7 @@ DESCRIPTOR should be an object returned by `file-notify-add-watch'."
                    (cond
                     ((eq file-notify--library 'inotify) 'inotify-rm-watch)
                     ((eq file-notify--library 'kqueue) 'kqueue-rm-watch)
-                    ((eq file-notify--library 'gfilenotify) 'gfile-rm-watch)
-                    ((eq file-notify--library 'w32notify) 'w32notify-rm-watch))
+                    ((eq file-notify--library 'gfilenotify) 'gfile-rm-watch))
                    descriptor))
               (file-notify-error nil)))
           ;; Flush a pending `renamed-from' on this watch before `stopped',
@@ -591,8 +557,7 @@ DESCRIPTOR should be an object returned by `file-notify-add-watch'."
                 (cond
                  ((eq file-notify--library 'inotify) 'inotify-valid-p)
                  ((eq file-notify--library 'kqueue) 'kqueue-valid-p)
-                 ((eq file-notify--library 'gfilenotify) 'gfile-valid-p)
-                 ((eq file-notify--library 'w32notify) 'w32notify-valid-p))
+                 ((eq file-notify--library 'gfilenotify) 'gfile-valid-p))
                 descriptor))
              t)))))
 

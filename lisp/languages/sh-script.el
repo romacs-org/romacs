@@ -244,24 +244,7 @@ naming the shell."
 
 
 (defcustom sh-shell-file
-  (or
-   ;; On MSDOS and Windows, collapse $SHELL to lower-case and remove
-   ;; the executable extension, so comparisons with the list of
-   ;; known shells work.
-   (and (memq system-type '(ms-dos windows-nt))
-	(let* ((shell (getenv "SHELL"))
-	       (shell-base
-		(and shell (file-name-nondirectory shell))))
-	  ;; shell-script mode doesn't support DOS/Windows shells,
-	  ;; so use the default instead.
-	  (if (or (null shell)
-		  (member (downcase shell-base)
-			  '("command.com" "cmd.exe" "4dos.com" "ndos.com"
-			    "cmdproxy.exe")))
-	      "/bin/sh"
-	    (file-name-sans-extension (downcase shell)))))
-   (getenv "SHELL")
-   "/bin/sh")
+  (or (getenv "SHELL") "/bin/sh")
   "The executable file name for the shell being programmed."
   :type 'string
   :group 'sh-script)
@@ -1084,9 +1067,31 @@ subshells can nest."
       sh-st-punc
     nil))
 
+(defun sh--to-subshell-in-string (escaped limit)
+  "Move from inside a \"...\" string to after the start of a subshell in it.
+ESCAPED means that point is behind a backslash.  Return nil if there is no
+subshell before LIMIT."
+  (when escaped (forward-char 1))
+  (let (next)
+    (while (progn
+             (skip-chars-forward "^\\\\\"`$" limit)
+             (setq next (and (< (point) limit) (char-after)))
+             (or (eq next ?\\)
+                 (and (eq next ?$) (not (eq (char-after (1+ (point))) ?\()))))
+      (goto-char (min limit (+ (point) (if (eq next ?$) 1 2)))))
+    (pcase next
+      (?` (forward-char 1) t)
+      (?$ (when (< (1+ (point)) limit) (forward-char 2) t)))))
+
 (defun sh-syntax-propertize-function (start end)
   (goto-char start)
   (sh-syntax-propertize-here-doc end)
+  (save-excursion
+    ;; A string open here had its opening quote read, but no subshell yet.
+    (let ((state (syntax-ppss)))
+      (when (and (eq ?\" (nth 3 state))
+                 (sh--to-subshell-in-string (nth 5 state) end))
+        (sh-font-lock-quoted-subshell end))))
   (funcall
    (syntax-propertize-rules
     (sh-here-doc-open-re
@@ -1115,7 +1120,7 @@ subshells can nest."
     (")" (0 (sh-font-lock-paren (match-beginning 0))))
     ;; Highlight (possibly nested) subshells inside "" quoted
     ;; regions correctly.
-    ("\"\\(?:[^\\\"]\\|\\\\.\\)*?\\(\\$(\\|`\\)"
+    ("\"\\(?:[^\\\"]\\|\\\\\\(?:.\\|\n\\)\\)*?\\(\\$(\\|`\\)"
      (1 (ignore
          (if (nth 8 (save-excursion (syntax-ppss (match-beginning 0))))
              (goto-char (1+ (match-beginning 0)))
@@ -1164,11 +1169,6 @@ This value is used for the `+' and `-' symbols in an indentation variable."
   "Enable lots of debug messages - if function `sh-debug' is enabled.")
 
 
-;; Uncomment this defun and comment the defmacro for debugging.
-;; (defun sh-debug (&rest args)
-;;   "For debugging:  display message ARGS if variable SH-DEBUG is non-nil."
-;;   (if sh-debug
-;;       (apply 'message args)))
 (defmacro sh-debug (&rest _args))
 
 (defconst sh-symbol-list
@@ -1727,9 +1727,6 @@ This adds rules for comments and assignments."
         (push (match-string 1) vars))
       vars)))
 
-;; (defun sh--var-completion-table (string pred action)
-;;   (complete-with-action action (sh--vars-before-point) string pred))
-
 (defun sh--cmd-completion-table-gen (string)
   (append (when (fboundp 'imenu--make-index-alist)
             (mapcar #'car
@@ -2130,39 +2127,6 @@ deeper than the initial line."
        `(column . ,(current-column))))
     ;; sh-indent-after-function: we don't handle it differently.
     ))
-
-;; (defconst sh-smie-csh-grammar
-;;   (smie-prec2->grammar
-;;    (smie-bnf->prec2
-;;     '((exp)              ;A constant, or a $var, or a sequence of them...
-;;       (elseifcmd (cmd)
-;;                  (cmd "else" "else-if" exp "then" elseifcmd))
-;;       (cmd ("switch" branches "endsw")
-;;            ("if" exp)
-;;            ("if" exp "then" cmd "endif")
-;;            ("if" exp "then" cmd "else" cmd "endif")
-;;            ("if" exp "then" elseifcmd "endif")
-;;            ;; ("if" exp "then" cmd "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" "if" exp "then" cmd "endif")
-;;            ("while" cmd "end")
-;;            ("foreach" cmd "end")
-;;            (cmd "|" cmd) (cmd "|&" cmd)
-;;            (cmd "&&" cmd) (cmd "||" cmd)
-;;            (cmd ";" cmd) (cmd "&" cmd))
-;;       ;; This is a lie, but (combined with the corresponding disambiguation
-;;       ;; rule) it makes it more clear that `case' and `default' are the key
-;;       ;; separators and the `:' is a secondary tokens.
-;;       (branches (branches "case" branches)
-;;                 (branches "default" branches)
-;;                 (exp ":" branches)))
-;;     '((assoc "else" "then" "endif"))
-;;     '((assoc "case" "default") (nonassoc ":"))
-;;     '((assoc ";;" ";&" ";;&"))
-;;     '((assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&")))))
 
 ;;;; SMIE support for `rc'.
 
