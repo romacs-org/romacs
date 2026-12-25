@@ -177,6 +177,9 @@ SHORTCUT names the command in a `romacs-key-hint' template."
   (if (and (featurep 'romacs-agent-menu)
            (eq (get-text-property 0 'keymap chip) romacs-agent-ui-chip-map))
       (propertize chip 'help-echo
+(defvar-local romacs-agent-log--chrome-face nil
+  "What keeps the text around a chat's prose in the frame's font, nil while
+the prose reads in it too (`romacs-agent-log-faces-set-prose').")
                   (concat (get-text-property 0 'help-echo chip)
                           " (" (romacs-key-hint shortcut) ")"))
     (copy-sequence chip)))
