@@ -1,7 +1,6 @@
 use super::*;
 use super::leaf::Kind;
 use crate::{GeneratedName, bytes, forwarded::PerBuffer};
-use std::collections::BTreeMap;
 
 fn ok<T>(result: std::result::Result<T, Fault>) -> T {
     result.unwrap_or_else(|_| panic!("unexpected Leaf fault"))
@@ -240,7 +239,6 @@ fn leaf_kind_covers_every_current_storage_variant() {
         cases.push((vm.eval_source_raw(source).unwrap_or_else(|e| panic!("{source}: {e}")), kind));
     }
     cases.push((Primitive::Car.value(), Kind::Subr));
-    cases.push((vm.allocate_object(data::Object::SyntaxTable(BTreeMap::new())), Kind::SyntaxTable));
     cases.push((vm.byte_string(b"\xffraw"), Kind::Bytes));
     vm.cells.push(Value::NIL);
     cases.push((Value::reference(vm.cells.len()-1, 5), Kind::Cell));

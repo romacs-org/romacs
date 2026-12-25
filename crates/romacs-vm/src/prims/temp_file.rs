@@ -65,7 +65,7 @@ impl Kind {
 /// gnulib `gen_tempname`'s six random filename characters, from the
 /// kernel's entropy as gnulib draws them (getrandom), read through the host
 /// boundary.
-fn letters() -> io::Result<String> {
+pub(super) fn letters() -> io::Result<String> {
     let mut bytes = [0u8; 8];
     host::random_source()?.read_exact(&mut bytes)?;
     let mut bits = u64::from_le_bytes(bytes);

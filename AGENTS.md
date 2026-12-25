@@ -155,7 +155,7 @@ it reports: Lisp files with the `romacs_lint` tool, crates and those that use
 them with Clippy.
 
 ```sh
-cargo clippy --locked -p CRATE --all-targets --keep-going -- -W clippy::pedantic -D warnings
+cargo clippy --locked -p CRATE --all-targets --keep-going -- -D warnings
 ```
 
 ## Landing

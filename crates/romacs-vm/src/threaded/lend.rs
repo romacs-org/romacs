@@ -286,7 +286,6 @@ pub(crate) fn run_function<'b, B: Plain, R: Plain>(m: &mut Mx<'_, 'b, Vm>, gc: G
     // REENTRY(execute_raw, clean): the function is an index; the requester holds no Value and THEN consumes the value at once
     m.request(&EngineKey, gc, |vm| vm.execute_raw(function), b, then)
 }
-/// Compile FORM as a request: the function that runs it.
 /// Compile the form rooted at FRAME's slot I as it is, a datum.
 pub(crate) fn compile_rooted<'b>(m: &mut Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, (frame, i): (&RootFrame, usize)) -> Result<usize> {
     m.request(&EngineKey, gc, |vm| {

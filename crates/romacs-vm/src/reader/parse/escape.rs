@@ -80,8 +80,6 @@ impl Reader<'_, '_, '_, '_, '_> {
             }
             117 | 85 | 120 => self.hex_escape(c)?,
             78 => self.character_name()?,
-            // Unsupported modifier syntax must not silently become a different character.
-            67 | 77 | 83 | 72 | 65 | 94 => return Err("unsupported character modifier/name escape".into()),
             _ => c,
         })
     }

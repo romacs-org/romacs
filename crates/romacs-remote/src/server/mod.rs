@@ -40,7 +40,8 @@ struct SessionCtx {
     /// The daemon's persistent PTYs; `None` for a one-shot `stdio` session.
     ptys: Option<Arc<PtyRegistry>>,
     session: u64,
-    watcher: Option<Watcher>,
+    /// The file watcher, or why there is none.
+    watcher: Result<Watcher, RpcError>,
     tx: Sender<Frame>,
     in_flight: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     daemon_epoch: u64,
@@ -81,7 +82,7 @@ where
     let (_ver, codec) = read_handshake(&mut reader).map_err(|e| e.to_string())?;
     let (tx, rx) = unbounded::<Frame>();
 
-    let watcher = Watcher::start(tx.clone()).ok();
+    let watcher = Watcher::start(tx.clone());
     let ctx = Arc::new(SessionCtx {
         ids: IdNames::load(),
         procs: ProcManager::new(tx.clone()),
@@ -176,7 +177,6 @@ fn is_blocking_request(op: &Request) -> bool {
         op,
         Request::Exec { .. }
             | Request::Grep { .. }
-            | Request::ProjectFiles { .. }
             | Request::ReadFile { .. }
             | Request::WriteFile { .. }
             | Request::PtyClose { .. }
@@ -236,9 +236,6 @@ fn handle_request(ctx: &SessionCtx, id: u64, op: Request, cancelled: &AtomicBool
         Request::WatchAdd { path, watch_attributes } => handle_watch_add(ctx, &path, watch_attributes),
         Request::WatchRemove { watch_id } => Ok(handle_watch_remove(ctx, watch_id)),
         Request::SystemProcesses => Ok(Response::SysProcs(fs::system_processes(&ctx.ids))),
-        Request::ProjectFiles { root, ignores, max_entries } => {
-            fs::project_files(Path::new(&root), &ignores, max_entries, cancelled)
-        }
         Request::Grep { root, pattern, case_insensitive, max_matches } => {
             fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches, cancelled)
         }
@@ -275,7 +272,7 @@ fn handle_pty_request(ctx: &SessionCtx, op: Request) -> Result<Response, RpcErro
 /// another name of a file may be in a directory nobody watches.
 fn watch_for_cache(ctx: &SessionCtx, path: &Path, follow: bool) -> bool {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
-    let Some((watcher, parent)) = ctx.watcher.as_ref().zip(parent) else { return false };
+    let Some((watcher, parent)) = ctx.watcher.as_ref().ok().zip(parent) else { return false };
     watcher.watch_dir_for_cache(parent)
         && match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.is_symlink() => !follow,
@@ -339,19 +336,19 @@ fn handle_fs_mutation(op: Request) -> Result<Response, RpcError> {
 fn handle_read_dir(ctx: &SessionCtx, path: &str, with_attrs: bool, watch: bool) -> Result<Response, RpcError> {
     let path = Path::new(path);
     // Before the listing, so that no change falls between the two.
-    let watched = watch && ctx.watcher.as_ref().is_some_and(|watcher| watcher.watch_dir_for_cache(path));
+    let watched = watch && ctx.watcher.as_ref().is_ok_and(|watcher| watcher.watch_dir_for_cache(path));
     fs::read_dir(path, with_attrs, watched, &ctx.ids)
 }
 
 fn handle_watch_add(ctx: &SessionCtx, path: &str, watch_attributes: bool) -> Result<Response, RpcError> {
-    let Some(ref watcher) = ctx.watcher else {
-        return Err(RpcError::new(ErrorCode::Unsupported, "inotify unavailable"));
-    };
+    let watcher = ctx.watcher.as_ref().map_err(|why| {
+        RpcError::new(ErrorCode::Unsupported, format!("no file watching: {}", why.message))
+    })?;
     watcher.add_watch(Path::new(path), watch_attributes).map(Response::WatchId)
 }
 
 fn handle_watch_remove(ctx: &SessionCtx, watch_id: u64) -> Response {
-    if let Some(ref watcher) = ctx.watcher {
+    if let Ok(watcher) = &ctx.watcher {
         watcher.remove_watch(watch_id);
     }
     Response::Ok
@@ -369,7 +366,7 @@ fn hello_response(ctx: &SessionCtx) -> Response {
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
     let hostname = rustix::system::uname().nodename().to_string_lossy().into_owned();
     let mut caps = CAP_PTY | CAP_COMPACT_FS | CAP_GREP | CAP_DAEMON_PERSIST | CAP_TAILSCALE_DIRECT;
-    if ctx.watcher.is_some() {
+    if ctx.watcher.is_ok() {
         caps |= CAP_INOTIFY;
     }
     if ctx.ptys.is_some() {

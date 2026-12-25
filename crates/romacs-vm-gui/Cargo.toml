@@ -55,7 +55,6 @@ x11-dl = "2.21"
 [dev-dependencies]
 romacs-display-runtime = { path = "../romacs-display-runtime", features = ["browser-testing"] }
 romacs-infra.workspace = true
-romacs-motion.workspace = true
 rustix = { workspace = true, features = ["process", "pty"] }
 romacs-renderer-wgpu = { workspace = true, features = ["test-gpu"] }
 romacs-test-fonts.workspace = true

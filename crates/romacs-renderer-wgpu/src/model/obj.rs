@@ -12,9 +12,7 @@ pub use romacs_model::obj::{
     MAX_OBJ_FILE_BYTES, ObjError, ObjLimits, ObjMesh, ObjParser, READ_CHUNK,
 };
 #[cfg(test)]
-pub(crate) use romacs_model::obj::{
-    MAX_SIGNIFICANT, SCAN_WINDOW, parse_number, parse_obj, parse_obj_cancellable,
-};
+pub(crate) use romacs_model::obj::parse_obj;
 
 /// Read and parse the OBJ file at `path`.
 pub(crate) fn read_obj_file(

@@ -102,7 +102,6 @@ fn deferred_gui_pending_primary_close_rejects_exact_frame_and_recreates() {
         width: 901,
         height: 603,
         title: "replacement".into(),
-        visual: None,
         adopt_primary: false,
         request: None,
     });
@@ -125,7 +124,6 @@ fn a_server_window_hidden_before_it_is_made_answers_its_waiter_at_once() {
         width: 640,
         height: 480,
         title: "server".into(),
-        visual: None,
         adopt_primary: true,
         request: Some(request),
     };
@@ -646,7 +644,6 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         .cmd_tx
         .send(crate::thread_comm::RenderCommand::Clipboard(
             crate::thread_comm::ClipboardCommand::GetText {
-                selection: crate::thread_comm::ClipboardSelection::Clipboard,
                 expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
                 request: 7,
             },
@@ -784,7 +781,7 @@ fn a_fullscreen_asked_before_the_window_is_kept_for_it() {
     app.handle_window(WindowCommand::SetFullscreen { frame: FrameRef::Frame(0x46), state: FrameFullscreen::Full });
     app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(0x46) });
     let realize = |frame| WindowCommand::RealizeFrame {
-        frame: FrameRef::Frame(frame), width: 640, height: 480, title: "server".into(), visual: None, adopt_primary: true, request: None,
+        frame: FrameRef::Frame(frame), width: 640, height: 480, title: "server".into(), adopt_primary: true, request: None,
     };
     app.handle_window(realize(0x45));
     assert_eq!(app.frame_windows.primary_window().and_then(|window| window.fullscreen), Some(FrameFullscreen::Maximized));

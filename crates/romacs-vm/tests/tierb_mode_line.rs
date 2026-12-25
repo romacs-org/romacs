@@ -2,9 +2,8 @@
 //! `:28458`, and `decode_mode_spec`, `:29429`) over Romacs's own state.
 //!
 //! Every expected string is GNU 32.0.50's `format-mode-line` answer for the
-//! same buffer, window geometry, start and point, recorded on a tty frame with
-//! `crates/romacs-vm-gui/evidence/tierb/gnu/mode-line.el` (transcript
-//! `mode-line.txt` beside it). Where Romacs lacks the C state GNU reads (coding
+//! same buffer, window geometry, start and point, recorded on a tty frame.
+//! Where Romacs lacks the C state GNU reads (coding
 //! systems, `mode-name`'s buffer.c default, a save point), the test pins what
 //! Romacs really shows and ledger/divergences VM2-G1B says so.
 #[path = "support/cells.rs"]
@@ -338,7 +337,7 @@ fn precision_and_width_on_multibyte_and_specs() {
 /// escape") and with it the whole frame. GNU (`decode_mode_spec`, `case 'e'`
 /// at 45b0f7699df): always "" on a `SYSTEM_MALLOC` build such as glibc's, else
 /// "!MEM FULL! " while `memory-full` is non-nil; Romacs is always "" (ledger/divergences VM2-G1B).
-/// Oracle: `evidence/tierb/gnu/standard-head.txt` (GNU 32.0.50, tty, -Q).
+/// The answers are GNU 32.0.50's (tty, -Q).
 #[test]
 fn gnus_standard_mode_line_head_formats_as_gnu() {
     let mut vm = probe();
@@ -381,7 +380,7 @@ fn same_buffer_point_probe() -> Vm {
     vm
 }
 
-/// Pinned GNU 45b0f7699df redisplay (`crates/romacs-vm-gui/evidence/tierb/gnu/point-context.txt`):
+/// Pinned GNU 45b0f7699df redisplay:
 /// :seen ("9/9" "1/1"), :restored (t 1 1 9).
 #[test]
 fn same_buffer_eval_point_is_window_local() {
@@ -521,7 +520,7 @@ fn reviewed_eval_of_distinct_uninterned_symbols_keeps_each_value() {
 /// source spelling, and the expander used to turn the WHOLE variable into
 /// `*invalid*`; GNU ignores what it does not display and shows `*invalid*`
 /// only for an object that is itself an element (`display_mode_element`'s
-/// `invalid:` label). Oracle: `evidence/tierb/gnu/object-values.txt`.
+/// `invalid:` label).
 #[test]
 fn function_objects_inside_constructs_do_not_invalidate_them() {
     let mut vm = probe();

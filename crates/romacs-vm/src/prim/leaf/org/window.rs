@@ -368,17 +368,6 @@ fn scan_fwd_double_blank(
     stop_on_col0: bool,
     stop: Option<&NativeStop>,
 ) -> R<usize> {
-    scan_fwd_blanks(text, from, ceil, 2, stop_on_col0, stop)
-}
-
-fn scan_fwd_blanks(
-    text: &romacs_store::Text,
-    from: usize,
-    ceil: usize,
-    needed: usize,
-    stop_on_col0: bool,
-    stop: Option<&NativeStop>,
-) -> R<usize> {
     let mut cur = find_line_end_after_nl(text, from, ceil, stop)?;
     let mut blanks = 0usize;
     let mut span = SCAN_STEP;
@@ -400,7 +389,7 @@ fn scan_fwd_blanks(
             let line = &slice[off..lend];
             if is_blank_line(line) {
                 blanks += 1;
-                if blanks >= needed {
+                if blanks >= 2 {
                     return Ok(cur + lnext);
                 }
             } else {

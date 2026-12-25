@@ -6,9 +6,10 @@
 use std::ops::Range;
 
 use super::elements::{
-    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, HeadlineData, ListItem, PlanningData,
-    line_bounds, skip_indent,
+    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, ListItem, PlanningData, line_bounds,
+    skip_indent,
 };
+use super::headline::HeadlineData;
 use super::fontify_runs::{
     FaceKind, FontifyResult, LinkSpan, NO_LINK, RawSpan, RunFlags, SrcBlockSpan, coalesce_ordered,
     flatten_overlapping,

@@ -22,6 +22,7 @@
 (declare-function romacs--remote-copy "remote.rs" (from to &optional replace preserve-time))
 (declare-function romacs--remote-rename "remote.rs" (from to &optional replace))
 (declare-function romacs--remote-hard-link "remote.rs" (target linkname &optional replace))
+(declare-function romacs--remote-symlink "remote.rs" (target linkname &optional replace))
 (declare-function romacs--remote-mkdir "remote.rs" (filename &optional parents mode))
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-file-p "remote.rs" (filename))
@@ -252,11 +253,16 @@ A link does not replace the last name of the file it leads to."
          (local (or (nth 4 (romacs--remote-parse from)) from)))
     (romacs-remote--put
      (lambda (replace) (romacs--remote-hard-link local to replace))
-     from to ok-if-already-exists
+     from to (romacs-remote--replace-p to ok-if-already-exists)
      (lambda (from to)
        (or (and (romacs-remote--same-host-p from to)
                 (equal local (nth 4 (romacs--remote-parse to))))
            (romacs-remote--last-name-p from to))))))
+
+(defun romacs-remote--make-symbolic-link (target linkname &optional ok-if-already-exists)
+  "Make remote LINKNAME a symbolic link to TARGET, stored as it is given."
+  (let ((link (expand-file-name linkname)))
+    (romacs--remote-symlink target link (romacs-remote--replace-p link ok-if-already-exists))))
 
 (defun romacs-remote--file-local-copy (filename)
   "Stream remote FILENAME to a local temporary file and return its path."

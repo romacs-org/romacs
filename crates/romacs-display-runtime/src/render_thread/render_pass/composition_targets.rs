@@ -53,18 +53,18 @@ pub(super) fn native_content_target(
     {
         render.native_content_src = None;
         render.native_content_src = Some(renderer.acquire_snapshot(size).map_err(|exceeded| {
-            note_refused_full_frame_texture(&exceeded, "native content viewport");
+            note_refused_full_frame_texture(&exceeded);
             super::surface::FrameRenderFailure::WindowNotReady
         })?);
     }
     Ok(render.native_content_src.clone())
 }
 
-fn note_refused_full_frame_texture(exceeded: &BudgetExceeded, what: &'static str) {
+fn note_refused_full_frame_texture(exceeded: &BudgetExceeded) {
     frame_stats::count(&frame_stats::FULL_FRAME_TEXTURE_REFUSALS);
     tracing::debug!(
         %exceeded,
-        what,
+        what = "native content viewport",
         "GPU budget refused a full-frame texture; composing without it"
     );
 }

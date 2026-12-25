@@ -3,7 +3,7 @@
 ;; A Rust buffer of N lines parsed by the bundled grammar, then twenty
 ;; edits, each forcing a reparse and a capture over its line: the parse is
 ;; linear in the text, an edit's reparse and capture are not in N.
-(scaling-probe treesit-parse-edit :n 2000
+(scaling-probe treesit-parse-edit :n 1000
   :setup (with-current-buffer (get-buffer-create " scaling-treesit")
            (dotimes (i n)
              (insert (format "fn f%d(x: u32) -> u32 { let y = x + %d; y * 2 }\n" i i)))

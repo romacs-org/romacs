@@ -217,25 +217,20 @@ fn charset_of(chars: impl IntoIterator<Item = u32>) -> Option<CharSet> {
     Some(charset)
 }
 
-/// `FcFontList` over FAMILY (any family when `None`), restricted to faces
-/// whose charset contains REQUIRED when given. Variable-font default
-/// patterns without a weight are skipped, as layout's adapter does; their
-/// named instances are listed individually. Only scalable faces are returned
-/// (bitmap strikes are out of this slice's scope).
-pub(crate) fn list_faces(family: Option<&str>, required: Option<char>) -> Vec<ListedFace> {
+/// `FcFontList` over FAMILY (any family when `None`). Variable-font default
+/// patterns without a weight are skipped; their named instances are listed
+/// individually. Only scalable faces are returned (bitmap strikes are out of
+/// this slice's scope).
+pub(crate) fn list_faces(family: Option<&str>) -> Vec<ListedFace> {
     if handle().is_none() {
         return Vec::new();
     }
     let mut state = serialize();
-    state.prepare().and_then(|config| list_faces_inner(config, family, required)).unwrap_or_default()
+    state.prepare().and_then(|config| list_faces_inner(config, family)).unwrap_or_default()
 }
 
-fn list_faces_inner(config: &fc::Config, family: Option<&str>, required: Option<char>) -> Option<Vec<ListedFace>> {
-    let mut pattern = family_pattern(family)?;
-    if let Some(ch) = required {
-        let charset = charset_of([u32::from(ch)])?;
-        pattern.add_charset(fontconfig::FC_CHARSET, &charset).then_some(())?;
-    }
+fn list_faces_inner(config: &fc::Config, family: Option<&str>) -> Option<Vec<ListedFace>> {
+    let pattern = family_pattern(family)?;
     let set = FontSet::list(config, &pattern, &ObjectSet::of(&LISTED)?)?;
     let mut out: Vec<_> = set.patterns().filter_map(|face| listed_face(face, family)).collect();
     registered_first(config, &mut out, |face| &face.file);
@@ -316,13 +311,13 @@ impl FaceList {
         if let Some(order) = orders.get(&key) {
             return Arc::clone(order);
         }
-        let mut ranked: Vec<((u32, u32), usize)> = self
+        let mut ranked: Vec<(u32, usize)> = self
             .faces
             .iter()
             .enumerate()
             .map(|(index, (_, face))| {
                 let score = crate::style::style_score(
-                    0, weight, slant, width, face.weight, face.slant, face.width,
+                    weight, slant, width, face.weight, face.slant, face.width,
                 ).ordered(selection_order);
                 (score, index)
             })
@@ -527,7 +522,7 @@ mod index_tests {
                 let mut expected = list.covering(ch);
                 expected.sort_by_key(|face| {
                     crate::style::style_score(
-                        0, weight, slant, width, face.weight, face.slant, face.width,
+                        weight, slant, width, face.weight, face.slant, face.width,
                     ).ordered(selection)
                 });
                 let mut got = Vec::new();

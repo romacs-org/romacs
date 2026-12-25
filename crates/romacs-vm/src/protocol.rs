@@ -158,7 +158,6 @@ impl Vm {
                 data::Object::Overlay(_) => Ok(json!({"type":"overlay"})),
                 data::Object::Buffer(_) => Ok(json!({"type":"buffer"})),
                 data::Object::ByteBuffer(_) => Ok(json!({"type":"byte-buffer"})),
-                data::Object::SyntaxTable(_) => Ok(json!({"type":"syntax-table"})),
                 data::Object::CharTable(_) => Ok(json!({"type":"char-table"})),
                 data::Object::SubCharTable(_) => Ok(json!({"type":"sub-char-table"})),
                 data::Object::HashTable(_) => Ok(json!({"type":"hash-table"})),

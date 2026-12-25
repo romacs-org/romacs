@@ -790,7 +790,7 @@ class Receipts(unittest.TestCase):
                 return finished(child.exitcode)
             return finished(admitted())
 
-        def build(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+        def build(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
             self.assertEqual(repeat, getattr(self, "repeat", 1))
             suites.update(FIXTURE_SUITES)
             self.captured.append((src / 'f.rs').read_text())
@@ -917,7 +917,7 @@ g = ns['gate_main'].__globals__
 root = pathlib.Path(sys.argv[2])
 g.update(HOME=root, CACHE=root / 'cache')
 g['environment_identity'] = lambda *a: ('fixture', {}, {})
-def build(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+def build(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
     assert not (src / '.git').exists(), 'test must execute a git-less mirror'
     assert (src / 'f.rs').is_file(), 'submitted file missing from mirror'
     suites.update({'vm': ['fixture']})
@@ -1115,7 +1115,8 @@ sys.exit(g['main']())
         reviewer = self.root / 'reviewer'
         self.git('worktree', 'add', '--detach', str(reviewer), 'HEAD')
         self.wt = reviewer
-        self.assertEqual(self.reuse('focused', 'test(selected)', '--require', 'selected'), 0)
+        self.assertEqual(self.reuse('focused', 'package(romacs-vm) & test(selected)', '--require', 'selected'), 0)
+        self.assertEqual(self.reuse('focused', 'test(selected)', '--require', 'selected'), 1)
         for key, value in [('RUSTFLAGS', '-C opt-level=1'), ('CARGO_FOO', '1')]:
             with self.subTest(key=key), mock.patch.dict(os.environ, {key: value}):
                 self.assertEqual(self.reuse(), 1)

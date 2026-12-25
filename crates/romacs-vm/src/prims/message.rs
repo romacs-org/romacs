@@ -106,7 +106,7 @@ fn logged(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     Ok(Step::Done(text))
 }
 
-pub(crate) fn write_to_stderr(text: crate::lstring::StrView<'_>) {
+fn write_to_stderr(text: crate::lstring::StrView<'_>) {
     write_line(text.external_bytes());
 }
 

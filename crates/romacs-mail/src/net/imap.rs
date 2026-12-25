@@ -18,7 +18,6 @@ use super::{ErrorKind, NetError, NetTimeouts};
 pub enum FlagOp {
     Add,
     Remove,
-    Replace,
 }
 
 impl FlagOp {
@@ -26,7 +25,6 @@ impl FlagOp {
         match self {
             Self::Add => "+FLAGS.SILENT",
             Self::Remove => "-FLAGS.SILENT",
-            Self::Replace => "FLAGS.SILENT",
         }
     }
 }
