@@ -73,6 +73,54 @@ fn a_character_cut_where_a_scan_pauses_is_read_whole() {
     }
 }
 
+/// A scan passes eight characters at once where they change nothing. What the
+/// last of them tells the next may still differ.
+#[test]
+fn a_mark_after_a_quiet_run_is_seen() {
+    for (source, letter) in [(r"\<foo", "w"), (r"\bfoo", "w"), (r"\_<foo", "_"), (r"\Bfoo", "w"), ("^foo", "\n")] {
+        let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+        for (quiet, run) in (4..16).flat_map(|quiet| (1..20).map(move |run| (quiet, run))) {
+            // From `a` on it is scanned, and each step of the run known by then.
+            let text = format!("a {letter} {letter}{letter} {}{}foo foo", " ".repeat(quiet), letter.repeat(run));
+            let [scan, paths] = [None, Some(0)].map(|states| first(&pattern, text.as_bytes(), text.len(), text.len(), states));
+            assert_eq!(scan, paths, "{source} on {text:?}");
+        }
+    }
+}
+
+/// Six tables, each for eight bytes at a time: one more has words, and one
+/// more punctuation, than a scan remembers.
+struct Many;
+
+impl Tables for Many {
+    fn class(&self, table: u64, _: u32) -> SyntaxClass {
+        [SyntaxClass::Whitespace, SyntaxClass::Symbol, SyntaxClass::Whitespace, SyntaxClass::Symbol, SyntaxClass::Word, SyntaxClass::Punctuation][usize::try_from(table).expect("one of six")]
+    }
+
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
+    }
+
+    fn varies(&self) -> bool {
+        true
+    }
+
+    fn run(&self, at: usize) -> Run {
+        Run { table: (at / 8 % 6) as u64, start: at / 8 * 8, end: at / 8 * 8 + 8 }
+    }
+}
+
+#[test]
+fn a_character_is_asked_about_in_each_table() {
+    let text = format!("a{}", "b".repeat(199));
+    for (source, at) in [(r"\sw\s.", 39), (r"\s.\s-", 47), (r"\s-\s_", 7), (r"\s_\sw", 31), (r"\s.\s_", usize::MAX)] {
+        let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+        for states in [None, Some(0)] {
+            assert_eq!(found(&pattern, text.as_bytes(), (200, 200, 0), &Many, (Some(0), states)), Some(at).filter(|&at| at < 200), "{source} {states:?}");
+        }
+    }
+}
+
 /// What is known of one character holds for no other whose code or bytes are
 /// the same in part.
 #[test]
