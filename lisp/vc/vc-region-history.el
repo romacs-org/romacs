@@ -263,30 +263,6 @@
          (title (format "%s %s" (plist-get commit :short) (plist-get commit :subject))))
     (vc-change-show vc-region-history--root parent id title)))
 
-(defun vc-region-history--visit-revision (rev file line)
-  "Open FILE at revision REV at LINE in a read-only buffer."
-  (let ((root vc-region-history--root)
-        (backend vc-region-history--backend))
-    (vc-call-backend
-     backend 'change-file-content root rev file
-     (lambda (out error)
-       (if error
-           (message "Cannot open %s @ %s: %s" file (vc-change-short rev) error)
-         (let ((text (with-current-buffer out (buffer-string)))
-               (buf (get-buffer-create (format "%s @ %s" (file-name-nondirectory file) (vc-change-short rev)))))
-           (with-current-buffer buf
-             (let ((inhibit-read-only t))
-               (erase-buffer)
-               (insert text))
-             (setq default-directory root)
-             (let ((buffer-file-name (expand-file-name file root)))
-               (set-auto-mode))
-             (setq buffer-read-only t)
-             (set-buffer-modified-p nil))
-           (pop-to-buffer buf)
-           (goto-char (point-min))
-           (forward-line (1- (max 1 line)))))))))
-
 (defun vc-region-history-visit ()
   "Visit the file at the commit and line on a hunk, else open the full commit."
   (interactive nil vc-region-history-mode)
@@ -298,7 +274,8 @@
                               (or (car (plist-get commit :parents)) (plist-get commit :id))
                             (plist-get commit :id)))
                      (file (or (plist-get commit :file) vc-region-history--file)))
-          (vc-region-history--visit-revision rev file line))
+          (vc-change--visit-revision (vc-change--make :root vc-region-history--root :backend-name vc-region-history--backend)
+                                     rev file line))
       (vc-region-history-show-commit))))
 
 (defun vc-region-history-blame ()
