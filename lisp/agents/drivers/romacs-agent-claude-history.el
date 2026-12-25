@@ -17,15 +17,38 @@
   "Whether Claude Code's transcript line OBJECT is a message's."
   (member (gethash "type" object) '("user" "message" "assistant")))
 
-(defun romacs-agent-claude-history--find (dir id)
+(defconst romacs-agent--claude-project-max 200
+  "The longest project name Claude Code files under projects/ as it is:
+a longer one is cut there and given a hash this cannot make.")
+
+(defun romacs-agent--claude-project (directory)
+  "The directory under projects/ where Claude Code files the
+conversations run in DIRECTORY: its path, each character but an ASCII
+letter or digit a hyphen."
+  (replace-regexp-in-string "[^A-Za-z0-9]" "-" (directory-file-name (expand-file-name directory))))
+
+(defun romacs-agent-claude-history--file (dir id cwd)
+  "Where Claude Code run in CWD keeps session ID's transcript under DIR,
+or nil when that cannot be told: for no CWD, a remote one, or one whose
+project's name is longer than Claude Code keeps."
+  (when (and cwd (not (file-remote-p cwd)))
+    ;; Claude Code sees CWD with its links resolved.
+    (let ((project (romacs-agent--claude-project (file-truename cwd))))
+      (when (<= (length project) romacs-agent--claude-project-max)
+        (expand-file-name (format "projects/%s/%s.jsonl" project id) dir)))))
+
+(defun romacs-agent-claude-history--find (dir id &optional cwd)
   "Claude Code's transcript of session ID under DIR, in whichever
-project it was run, or nil."
-  ;; Its name is known: a wildcard would list every project's files.
-  (let ((projects (expand-file-name "projects" dir)) (name (concat id ".jsonl")))
-    (when (file-accessible-directory-p projects)
-      (cl-loop for project in (directory-files projects t directory-files-no-dot-files-regexp)
-               for file = (expand-file-name name project)
-               when (file-exists-p file) return file))))
+project it was run, or nil.  Of several, the one in CWD's project: run
+there, Claude Code resumes from that one and writes to it."
+  (let ((own (romacs-agent-claude-history--file dir id cwd)))
+    (if (and own (file-exists-p own)) own
+      ;; Its name is known: a wildcard would list every project's files.
+      (let ((projects (expand-file-name "projects" dir)) (name (concat id ".jsonl")))
+        (when (file-accessible-directory-p projects)
+          (cl-loop for project in (directory-files projects t directory-files-no-dot-files-regexp)
+                   for file = (expand-file-name name project)
+                   when (file-exists-p file) return file))))))
 
 (defun romacs-agent-claude-history--turn-start (content mode &optional uuid stamp)
   "Events beginning a turn from CONTENT in MODE at STAMP, tagged with UUID,

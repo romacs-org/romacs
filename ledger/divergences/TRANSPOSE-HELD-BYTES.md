@@ -1,5 +1,0 @@
-## Observable by a package
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| TRANSPOSE-HELD-BYTES | Markers in regions of different byte lengths that `transpose-regions` swaps | Pinned GNU (`45b0f7699df`, `src/editfns.c`) moves a marker to its character but can give it another character's byte: after `(transpose-regions 1 4 5 7)` in `aéλbcd`, a marker that was at 2 is at 5 in `cdbaéλ` with `position-bytes` 7, not 5. The next deletion there takes the wrong bytes, so with that call in `before-change-functions`, `(delete-region 2 3)` leaves `cdbaé` with a stray byte after it, 7 bytes for 5 characters. | Each marker and each position an edit holds across its hooks goes to its character and that character's byte: the same edit deletes `é` and leaves `cdbaλ`. `crates/romacs-vm/tests/transpose_regions.rs` (`a_held_position_inside_a_moved_multibyte_region_keeps_its_character`) | GNU's byte is a defect: in the same edit of `axybcd` both delete the held character. **Package-observable:** text edited after such a transposition stays well formed. | <!-- symbols: transpose-regions, delete-region, position-bytes -->

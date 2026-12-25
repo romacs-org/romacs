@@ -202,6 +202,46 @@ copy is made, and the note says the conversation could not follow."
       (should-not (file-exists-p (romacs-agent-cwd-tests--project home long)))
       (should-not (member "--resume" (romacs-agent-cwd-tests--claude-argv session))))))
 
+;;; Finding its conversation
+
+(ert-deftest romacs-agent-cwd-log-is-looked-for-in-its-project-first ()
+  "The chat and the launch read one transcript: its directory's, asking
+no other project, even beside a copy that sorts first.  Not there, or no
+local directory, every project is asked each time, and no remote host."
+  (romacs-agent-cwd-tests--with
+    (let* ((id romacs-agent-cwd-tests--id) (asked 0)
+           (exists (symbol-function 'file-exists-p))
+           (at (lambda (dir) (romacs-agent-cwd-tests--project home dir (concat id ".jsonl"))))
+           (find (lambda ()
+                   (setq asked 0)
+                   (cl-letf (((symbol-function 'file-exists-p)
+                              (lambda (file) (cl-incf asked) (funcall exists file))))
+                     (let ((chat (plist-get (romacs-agent-history--resolve-segment
+                                             session (list :harness 'claude :id id :config-dir home))
+                                            :path)))
+                       (when chat (should (equal (romacs-agent--claude-log-path session) chat)))
+                       chat)))))
+      (setf (romacs-agent-harness-session session) id)
+      (dotimes (i 20) (make-directory (expand-file-name (format "projects/-0-%d" i) home) t))
+      (should-not (funcall find))
+      (romacs-agent-cwd-tests--conversation home parent "copy\n")
+      (should (equal (funcall find) (funcall at parent)))
+      (romacs-agent-cwd-tests--conversation home gone "live\n")
+      (should (equal (funcall find) (funcall at gone)))
+      (should (= asked 2))
+      ;; Recorded through a link: filed under what it resolves to.
+      (make-symbolic-link parent (expand-file-name "link" root))
+      (setf (romacs-agent-cwd session) (expand-file-name "link/agent-1" root))
+      (should (equal (funcall find) (funcall at gone)))
+      (should (= asked 2))
+      (dolist (dir (list nil "/ssh:nowhere.invalid:~/repo" (concat gone (make-string 200 ?x))))
+        (setf (romacs-agent-cwd session) dir)
+        (cl-letf (((symbol-function 'tramp-file-name-handler)
+                   (lambda (operation &rest args)
+                     (if (eq operation 'file-remote-p) "/ssh:nowhere.invalid:"
+                       (ert-fail (list 'remote operation args))))))
+          (should (equal (funcall find) (funcall at parent))))))))
+
 ;;; Its conversation where Claude Code looks, or begun anew
 
 (defun romacs-agent-cwd-tests--claude-argv (session)

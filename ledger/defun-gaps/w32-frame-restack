@@ -1,2 +1,0 @@
-platform: MS-Windows build only
-called: lisp/frame.el frame-restack

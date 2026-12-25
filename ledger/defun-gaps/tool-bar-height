@@ -1,3 +1,0 @@
-Pending compatibility work: lane A (editing, windows, frames, minibuffer readers, display)
-called: lisp/frame.el frame-notice-user-settings
-called: lisp/frame.el top-level

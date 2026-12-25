@@ -110,7 +110,7 @@ import unsafe_census  # noqa: E402
 LONG_FILE_LINES = long_files.LONG_FILE_LINES
 CRATE_SMELLS = ('allows', 'todos', 'long_files')
 TOTAL_CRATE_SMELLS = ('allows', 'todos')
-GNU_TREES = ('test/gnu/test/', 'etc/')
+RUNTIME_DATA = 'etc/'
 GENERATED_LIST = 'lisp/GENERATED'
 LOCKFILE = 'Cargo.lock'
 ARCHITECTURE = 'ARCHITECTURE.md'
@@ -431,10 +431,10 @@ def kept_generated(root):
 
 
 def says_generated(root, name):
-    """Whether NAME, outside the generated files lisp/ keeps, GNU's test tree and upstream's under
-    crates/vendor/, and no lockfile, says in its first lines that a tool writes it, and does not
+    """Whether NAME, outside the generated files lisp/ keeps, the runtime data under etc/ and upstream's
+    under crates/vendor/, and no lockfile, says in its first lines that a tool writes it, and does not
     declare it."""
-    if name.startswith((*GNU_TREES, unsafe_census.VENDOR)) or name in kept_generated(str(root)) \
+    if name.startswith((RUNTIME_DATA, unsafe_census.VENDOR)) or name in kept_generated(str(root)) \
             or Path(name).name == LOCKFILE or (Path(root) / name).is_symlink():
         return False
     try:

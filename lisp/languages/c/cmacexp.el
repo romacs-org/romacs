@@ -88,8 +88,6 @@
 
 ;;; Code:
 
-(require 'cc-mode)
-
 (defvar msdos-shells)
 
 (defgroup c-macro nil

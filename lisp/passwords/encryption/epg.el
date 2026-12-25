@@ -754,10 +754,21 @@ callback data (if any)."
 
 (defun epg-wait-for-completion (context)
   "Wait until the `epg-gpg-program' process completes."
-  (while (eq (process-status (epg-context-process context)) 'run)
-    (accept-process-output (epg-context-process context) 1))
-  ;; This line is needed to run the process-filter right now.
-  (sleep-for 0.1)
+  (let ((process (epg-context-process context))
+        (errors (get-buffer-process (epg-context-error-buffer context)))
+        (limit nil))
+    (while (eq (process-status process) 'run)
+      (accept-process-output process 1))
+    ;; Ended, it left the rest of its output in its pipe: all of that goes
+    ;; to the filter now.
+    (accept-process-output process 0)
+    (setq limit (+ (float-time) 0.1))
+    ;; An agent it started can hold its standard error open for good.  No
+    ;; other process's filter, nor a timer, may use up its time.  What
+    ;; waits there is read even when a pause here has.
+    (while (and errors (process-live-p errors)
+                (progn (accept-process-output errors (max 0 (- limit (float-time))) nil 0)
+                       (< (float-time) limit)))))
   ;; Restore Emacs frame on text terminal, when pinentry-curses has terminated.
   (if (with-current-buffer (process-buffer (epg-context-process context))
 	(and epg-agent-file

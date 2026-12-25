@@ -24,6 +24,37 @@
                   "(when main-thread (misspelled-worker))"))
     (should (romacs-lint-idioms-tests--rules code))))
 
+;; A wrong answer here would have a live branch deleted.
+(ert-deftest romacs-lint-idioms-settled-guard ()
+  "A test of which Emacs this is gets its answer only while none can change it."
+  (cl-flet ((answers (code)
+              (cl-loop for item across (plist-get (romacs-lint-code code) :findings)
+                       when (equal (plist-get item :rule) "settled-guard")
+                       collect (and (string-match "always \\(true\\|false\\) .*; fix: drop" (plist-get item :message))
+                                    (match-string 1 (plist-get item :message))))))
+    (let ((now emacs-major-version))
+      (pcase-dolist (`(,code . ,answer)
+                     `(("(if (featurep 'xemacs) (setq a 1))" . "false")
+                       ("(when (fboundp 'process-list) (process-list))" . "true")
+                       (,(format "(when (< emacs-major-version %d) (print 1))" now) . "false")
+                       (,(format "(when (>= emacs-major-version %d) (print 1))" now) . "true")
+                       (,(format "(when (<= %d emacs-major-version) (print 1))" now) . "true")
+                       (,(format "(when (> emacs-major-version %d) (print 1))" (1- now)) . "true")
+                       (,(format "(when (= emacs-major-version %d) (print 1))" (1- now)) . "false")))
+        (ert-info (code) (should (equal (answers code) (list answer)))))
+      (dolist (code `("(when (featurep 'org) (print 1))"
+                      "(when (fboundp 'no-such-function) (print 1))"
+                      ;; Lisp a later file defines, and a primitive an older host lacks.
+                      "(when (fboundp 'org-mode) (org-mode))"
+                      "(when (fboundp 'romacs--subr-effect) (print 1))"
+                      "(when (fboundp 'thaw) (print 1))"
+                      "(defun fboundp (x) x) (when (fboundp 'process-list) (print 1))"
+                      ,(format "(when (< emacs-major-version %d) (print 1))" (1+ now))
+                      ,(format "(when (<= emacs-major-version %d) (print 1))" now)
+                      ,(format "(when (> emacs-major-version %d) (print 1))" now)
+                      ,(format "(when (= emacs-major-version %d) (print 1))" now)))
+        (ert-info (code) (should-not (answers code)))))))
+
 (ert-deftest romacs-lint-idioms-term ()
   (should (member "retired-term" (romacs-lint-idioms-tests--rules "(require 'term)")))
   (dolist (code '("(require 'term nil t)" "(require 'term/xterm)"

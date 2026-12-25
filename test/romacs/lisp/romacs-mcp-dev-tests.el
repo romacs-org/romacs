@@ -473,5 +473,52 @@ tools/lib/agents_md.py prints for the branch's paths."
                                                     :type 'user-error))))
       (delete-directory tree t))))
 
+(ert-deftest romacs-mcp-dev-tests-lint-wakes-off-the-clock ()
+  "In a session a pending check is on no clock: its end wakes each request
+sharing it, also one resolved as its worker is asked for or while a poll
+runs, and a wake gone amiss is made good at the next look."
+  (dolist (case '(wake at-once amid lost))
+    (ert-info ((format "%s" case))
+      (let ((noninteractive nil) (romacs-mcp-lint--jobs (make-hash-table :test #'equal))
+            (romacs-mcp--generation 7) (romacs-mcp--deferred nil) (romacs-mcp--deferred-timer nil)
+            (romacs-mcp--deferred-alarm nil) (romacs-mcp--deferred-woken nil)
+            (romacs-mcp--deferred-index (make-hash-table :test #'equal))
+            (future (vector 'isolate-future nil 0 'pending nil nil nil nil)) (sent 0))
+        (cl-letf* ((resolve (lambda ()
+                              (aset future 3 'done)
+                              (unless (eq case 'lost) (mapc (lambda (f) (funcall f future)) (aref future 5)))))
+                   (done-p (symbol-function 'isolate-future-done-p))
+                   ((symbol-function 'isolate-spawn)
+                    (lambda (&rest _) (when (eq case 'at-once) (funcall resolve)) future))
+                   ((symbol-function 'isolate-future-done-p)
+                    ;; Resolved just after a poll looked.
+                    (lambda (f) (prog1 (funcall done-p f)
+                                  (when (and (eq case 'amid) romacs-mcp--polling (aref future 5)
+                                             (eq (aref future 3) 'pending))
+                                    (funcall resolve)))))
+                   ((symbol-function 'isolate-await) (lambda (_) ["page"]))
+                   ((symbol-function 'romacs-mcp--live-p) (lambda (&rest _) t))
+                   ((symbol-function 'float-time) (lambda (&rest _) 100.0))
+                   ((symbol-function 'run-at-time) (lambda (time repeat &rest _) (list 'timer time repeat)))
+                   ((symbol-function 'cancel-timer) #'ignore)
+                   ((symbol-function 'romacs-mcp--send) (lambda (&rest _) (cl-incf sent))))
+          (dotimes (id 2)
+            (pcase-let ((`(,_ ,poll ,deadline ,cleanup) (romacs-mcp-lint--subscribe "(car)")))
+              (romacs-mcp--defer-request (list :peer 'a :generation 7 :message (romacs-mcp--object)) id
+                                         poll nil deadline cleanup)))
+          (should romacs-mcp--deferred-timer)
+          (romacs-mcp--poll-clocked)
+          (should-not romacs-mcp--deferred-timer)
+          (pcase case
+            ('wake (should-not romacs-mcp--deferred-woken)
+                   (should (< 0 (cadr romacs-mcp--deferred-alarm) 5))
+                   (funcall resolve))
+            ('lost (funcall resolve)
+                   (should-not romacs-mcp--deferred-woken)
+                   (should (< 0 (cadr romacs-mcp--deferred-alarm) 5))))
+          (when (or romacs-mcp--deferred-woken (eq case 'lost)) (romacs-mcp--poll-woken))
+          (should (= sent 2))
+          (should-not romacs-mcp--deferred))))))
+
 (provide 'romacs-mcp-dev-tests)
 ;;; romacs-mcp-dev-tests.el ends here
