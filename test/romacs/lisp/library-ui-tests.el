@@ -528,7 +528,7 @@ Idle timers run in no batch session by themselves."
     (should (= 4 (cl-count ?… line)))
     ;; A short one has its count beside it all the same.
     (let ((facts (list :tag-count 2 :tags `(("tides" . 3) (,name . 1200)))))
-      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138))))
+      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138)))
       ;; And is the one to type.
       (setq facts (list :types '((book . 2)) :tags (reverse (plist-get facts :tags))))
       (should (equal (library-ui-home--example facts) "type:book tag:tides …")))))
@@ -640,7 +640,10 @@ Idle timers run in no batch session by themselves."
 (ert-deftest library-ui-type-has-the-icon-it-is-given ()
   "Though a role of the type's own name draws another."
   (cl-letf (((symbol-function 'romacs-icon) (lambda (role &rest _) (format "<%s>" role))))
-    (let ((library-icons t)) (should (equal (library-ui--icon 'web) "<library-web>")))))
+    (let ((library-icons 'icons))
+      (should (equal (library-ui--icon 'web) "<library-web>"))
+      ;; What is no type has its own.
+      (should (equal (library-ui--icon 'library-done) "<library-done>")))))
 
 (ert-deftest library-ui-preview-over-the-rows-has-one-height ()
   "Whatever there is to tell of an item: the list above it ends at one row."

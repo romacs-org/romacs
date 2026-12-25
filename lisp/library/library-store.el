@@ -501,8 +501,9 @@ taken off."
 (defvar library--reading nil "The worker's job that reads some now, or nil.")
 
 (defun library--read (id path)
-  "Note that what is at PATH, where the item ID is, is read now."
-  (puthash id (cons id path) library--reads))
+  "Note that what is at PATH, where the item ID is, is read now.
+It is (ID PATH DIGEST), the last as it is before."
+  (puthash id (list id path (caar (library--select "SELECT ifnull(digest, '') FROM items WHERE id = ?" id))) library--reads))
 
 (defun library--read-holds-p (read)
   "Whether READ, of `library--read', is its item's last and nothing moved since."
@@ -510,10 +511,11 @@ taken off."
 
 (defun library--identified (read digest)
   "Note that what READ, of `library--read', found is DIGEST, nil if it failed.
-One that does not hold tells of another file."
+One that does not hold tells of another file, and one that another Romacs
+read meanwhile stays as that found it."
   (when (library--read-holds-p read)
     (remhash (car read) library--reads)
-    (when digest (library--do "UPDATE items SET digest = ? WHERE id = ? AND path = ?" digest (car read) (cdr read)))))
+    (when digest (apply #'library--do "UPDATE items SET digest = ? WHERE id = ? AND path = ? AND ifnull(digest, '') = ?" digest read))))
 
 (defun library--identify (id path)
   "Have a worker learn what is at PATH, so that the item ID is known if it moves."
@@ -525,7 +527,7 @@ One that does not hold tells of another file."
   "Have one worker read all that wait, unless one does."
   (when (and library--unread (not library--reading))
     (let ((reads library--unread))
-      (setq library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) (library--folders) :require '(library-scan))
+      (setq library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cadr reads) (library--extensions) (library--folders) :require '(library-scan))
             library--unread nil)
       (isolate-on-done library--reading (lambda (job) (library--read-done job reads))))))
 
@@ -540,12 +542,13 @@ One that does not hold tells of another file."
   (let ((until (+ (float-time) 0.004)))
     (condition-case err
         (with-sqlite-transaction (library--database)
-          (while (progn (let ((read (pop reads))) (library--identified read (gethash (cdr read) digests)))
+          (while (progn (let ((read (pop reads))) (library--identified read (gethash (cadr read) digests)))
                         (and reads (< (float-time) until)))))
       ;; Those not written are read again after a scan.
-      (error (message "Library: %s" (error-message-string err))
-             (dolist (read reads) (when (library--read-holds-p read) (remhash (car read) library--reads)))
-             (setq reads nil))))
+      ((error quit)
+       (message "Library: %s" (error-message-string err))
+       (dolist (read reads) (when (library--read-holds-p read) (remhash (car read) library--reads)))
+       (setq reads nil))))
   (if reads (run-with-timer 0.005 nil #'library--note-reads reads digests)
     (setq library--reading nil)
     (library--read-next)))

@@ -106,14 +106,15 @@
 (defun library-ui--icon (spec &optional face)
   "Render SPEC (string, item type, or `romacs-icon' role) in FACE."
   (let* ((sym (unless (stringp spec) spec))
-         (res (and sym (library-type-get sym :icon))))
+         (res (plist-get (alist-get sym library-types) :icon)))
     (cond ((null spec) "")
           ((stringp spec) spec)
           ((stringp res) res)
           ((eq library-icons 'emoji)
            (or (alist-get (or res sym) library-ui--emojis) (alist-get sym library-ui--emojis)
                (romacs-icon (or res sym) face) ""))
-          (t (or (and res (romacs-icon res face)) (romacs-icon sym face) "")))))
+          ;; A type the user made has a file's.
+          (t (or (and res (romacs-icon res face)) (romacs-icon sym face) (romacs-icon 'document face) "")))))
 
 ;;;; Texts
 

@@ -197,10 +197,13 @@ What it calls may open another or fail, and stops nothing here."
   "Show the item at PATH at PLACE for REQUEST."
   (let ((library--opening t)) (bookmark-jump (cons path place) (lambda (buffer) (library--display buffer request)))))
 
-(defun library--live (id path)
-  "The buffer that has the item ID, at PATH, open and is still in it, or nil."
+(defun library--live (id path &optional parts)
+  "The buffer that has the item ID, at PATH, open and is still in it, or nil.
+Of an item that has PARTS it is in one of them."
   (seq-find (lambda (buffer)
-              (and (equal (buffer-local-value 'library--item buffer) (cons id path)) (with-current-buffer buffer (library--place path))))
+              (when-let* (((equal (buffer-local-value 'library--item buffer) (cons id path)))
+                          (place (with-current-buffer buffer (library--place path))))
+                (or (null parts) (member (string-remove-prefix library-scan-mark (alist-get 'filename place "")) parts))))
             (buffer-list)))
 
 (defun library--show (request parts)
@@ -212,7 +215,7 @@ PARTS are what a worker found in it to play."
                ;; Before anything is shown, for a link to a part that is not there.
                (linked (and fields (library--with-fields place fields path))))
     ;; What is still open is where it is, not where it was last saved.
-    (if-let* (((null fields)) (live (library--live id path))) (library--display live request)
+    (if-let* (((null fields)) (live (library--live id path parts))) (library--display live request)
       (library--jump request path (if (alist-get 'handler place) (or linked place) place)))
     ;; Only the viewer can say how one never left anywhere goes to a place.
     (when (and fields (null (alist-get 'handler place)) (library--awaited-p request))
@@ -291,6 +294,7 @@ with the buffer that shows it, or nil and why not, a string."
     (library--save-left)
     (with-demoted-errors "Library: %S"
       (let* ((path (library--found buffer-file-name)) (id (library-id path)) (place (plist-get (library-item id) :place)))
+        (library--identify id path)
         ;; A folder is where what it plays was left; a document in it has its own place.
         (when (or (not (directory-name-p path)) (derived-mode-p 'romacs-media-mode))
           ;; It may be another part that was left.

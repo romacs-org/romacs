@@ -812,6 +812,10 @@ Each is a function that has it arrive."
         (insert " two")
         (library-save)
         (should (eq (library--live id "info:(one)") (current-buffer)))
+        ;; A part that is another item's now is not in this one.
+        (let ((library--item '("c" . "/c/")) (bookmark-make-record-function (lambda () '("x" (filename . "/c/A/1.mp4")))))
+          (should (eq (library--live "c" "/c/" '("A/1.mp4" "2.mp4")) (current-buffer)))
+          (should-not (library--live "c" "/c/" '("2.mp4"))))
         (setq file "/i/other.info")
         (insert " three")
         (library-save)
@@ -874,10 +878,34 @@ Each is a function that has it arrive."
         (unwind-protect
             (let ((read (library--read "i1" "/x/1.pdf")))
               (setq library--reading t)
-              (library--note-reads (list read) (make-hash-table))
+              (library--note-reads (list read) #s(hash-table test equal data ("/x/1.pdf" "late")))
               (should-not (or library--reading (gethash "i1" library--reads))))
           (sqlite-execute other "ROLLBACK")
-          (sqlite-close other)))))))
+          (sqlite-close other)))
+      ;; Nor does a quit keep the next from being read.
+      (setq library--reading t)
+      (cl-letf (((symbol-function 'library--identified) (lambda (&rest _) (signal 'quit nil))))
+        (library--note-reads (list (library--read "i1" "/x/1.pdf")) (make-hash-table)))
+      (should-not library--reading)))))
+
+(ert-deftest library-late-read-leaves-what-another-found ()
+  "Another Romacs that read the file later knows better what it is."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((path (expand-file-name "B/a.pdf" library-tests--root)) (id (library-id path)))
+      (library-tests--await #'library-tests--settled-p)
+      (cl-flet ((digest () (caar (library--select "SELECT digest FROM items WHERE id = ?" id))))
+        (let ((read (library--read id path)))
+          (library--do "UPDATE items SET digest = 'theirs' WHERE id = ?" id)
+          (library--identified read "ours")
+          (should (equal (digest) "theirs"))
+          (library--identified (library--read id path) "new")
+          (should (equal (digest) "new")))
+        ;; A file that is visited is read again, whatever it was.
+        (let ((noninteractive nil))
+          (with-current-buffer (find-file-noselect path) (library--visited) (kill-buffer)))
+        (library-tests--await #'library-tests--settled-p)
+        (should-not (equal (digest) "new")))))))
 
 (ert-deftest library-saves-later-what-a-lock-keeps-out ()
   "A place met by another's lock holds nothing up and is saved once that goes."
