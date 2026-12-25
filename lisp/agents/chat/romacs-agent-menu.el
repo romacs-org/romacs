@@ -29,6 +29,7 @@
 (require 'romacs-agent-rollback)
 (require 'romacs-agent-renew)
 (require 'romacs-agent-handoff)
+(require 'romacs-quantity)
 
 (defvar romacs-complete-file-preview)
 
@@ -503,7 +504,7 @@ you say so."
                      (run-at-time 0 nil
                                   (lambda ()
                                     (pcase outcome
-                                      (`(:done ,n) (message "Rolled back %d turn%s" n (if (= n 1) "" "s")))
+                                      (`(:done ,n) (message "Rolled back %s" (romacs-counted n "turn")))
                                       (`(:clobbered ,names)
                                        (if (yes-or-no-p (format "Changed meanwhile by something else: %s.  Restore them anyway? "
                                                                 (string-join names ", ")))
@@ -609,7 +610,7 @@ the session, the view."
   "8" ((lambda () (romacs-agent-menu--worker-label 7)) romacs-agent-menu-open-worker)
   "9" ((lambda () (romacs-agent-menu--worker-label 8)) romacs-agent-menu-open-worker)
   "t" ((lambda () (let ((n (length (romacs-agent-menu--thread-rows))))
-                    (and (> n 0) (format "All %d threads" n))))
+                    (and (> n 0) (if (= n 1) "The only thread" (format "All %d threads" n)))))
        romacs-agent-menu-threads)
   :row
   :group ("Session" :if #'romacs-agent-log--commands-p)

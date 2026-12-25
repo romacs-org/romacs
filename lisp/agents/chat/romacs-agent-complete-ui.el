@@ -13,6 +13,7 @@
 (require 'subr-x)
 
 (require 'romacs-agent-complete)
+(require 'romacs-truncate)
 (declare-function romacs-agent-composer-refresh-header "romacs-agent-composer" (chat &optional width))
 
 (defvar-local romacs-agent-complete-ui--rows nil
@@ -23,9 +24,8 @@
 (defvar-local romacs-agent-complete-ui--dismissed nil)
 
 (defun romacs-agent-complete-ui--cell (text width)
-  (truncate-string-to-width
-   (replace-regexp-in-string "[\n\r\t]+" " " (substring-no-properties (or text "")))
-   width nil ?\s "…"))
+  "TEXT on one line of exactly WIDTH columns."
+  (romacs-truncate (substring-no-properties (romacs-one-line text width)) width ?\s))
 
 (defun romacs-agent-complete-ui--lines (rows index columns count)
   "Format COUNT visible ROWS around INDEX in COLUMNS cells."

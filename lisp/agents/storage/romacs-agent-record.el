@@ -9,6 +9,8 @@
 
 ;;; Code:
 
+(require 'romacs-truncate)
+
 (declare-function romacs-agent--driver-sender-fields "romacs-agent-drivers" ())
 
 (defconst romacs-agent--legacy-sender-fields '((:claude-session . "claudeSession"))
@@ -26,15 +28,7 @@
   (when (stringp text)
     (let ((clean (string-trim (replace-regexp-in-string "[ \t\r\n]+" " " text))))
       (unless (string-empty-p clean)
-        (if (<= (string-width clean) romacs-agent--failure-reason-limit)
-            clean
-          (let* ((cut (truncate-string-to-width clean (1- romacs-agent--failure-reason-limit)))
-                 (space (and (string-match " [^ ]*\\'" cut) (match-beginning 0))))
-            (concat (string-trim-right (if (and space (>= space (/ (length cut) 2)))
-                                           (substring cut 0 space)
-                                         cut)
-                                       "[ \t,;:-]+")
-                    "…")))))))
+        (romacs-truncate-words clean romacs-agent--failure-reason-limit)))))
 
 (defun romacs-agent--host-failure-reason (value)
   "Provider failure reason from host status VALUE, ignoring interruptions."
