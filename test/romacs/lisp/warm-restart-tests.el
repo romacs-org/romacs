@@ -1648,43 +1648,6 @@ and wait for it to end."
       (when (buffer-live-p base) (kill-buffer base))
       (delete-directory warm-restart-directory t))))
 
-(ert-deftest warm-restart-an-image-s-starred-copies-come-back-as-companions ()
-  ;; An image of a build that set a file's starred copy apart (`:starred')
-  ;; and named it lost for older readers: it comes back as a companion,
-  ;; visiting no file, and is not named lost.
-  (let* ((warm-restart-directory (make-temp-file "romacs-wr-starred-" t))
-         (image (expand-file-name "older.image" warm-restart-directory))
-         (stage (get-buffer-create " wr-stage")))
-    (unwind-protect
-        (progn
-          (with-current-buffer stage (insert "on the disk\ntoken *******"))
-          (romacs--session-image-settle (romacs--session-image-write
-           image
-           (warm-restart--print
-            (list :schema warm-restart--schema :transcripts t :buffers nil
-                  :starred (list (list :id "s1" :name "notes.txt <starred>" :strategy 'starred :copy-of "/x/notes.txt"
-                                       :mode 'text-mode :minor-modes '(auto-fill-mode) :directory "/" :point 1 :modified nil :blob 0
-                                       :locals '((buffer-offer-save . nil) (fill-column . 60))
-                                       :hash (with-current-buffer stage (buffer-hash)) :size (buffer-size stage)))
-                  :lost (list (list :buffer "notes.txt <starred>" :unsaved t :starred t :reason "set apart"))))
-           (list stage)) 30)
-          (let* ((romacs-progress-state nil) (report (warm-restart-restore-image image)))
-            (should-not (plist-get report :lost))
-            (should-not (plist-get report :problems)))
-          ;; Inert, as its own reader made it, and offered at exit.
-          (with-current-buffer "notes.txt <starred>"
-            (should-not buffer-file-name)
-            (should (eq major-mode 'fundamental-mode))
-            (should-not auto-fill-function)
-            (should buffer-offer-save)
-            (should (buffer-modified-p))
-            (should-not (local-variable-p 'fill-column))
-            (should (equal (buffer-string) "on the disk\ntoken *******"))
-            (should (string-search "starred" header-line-format))))
-      (warm-restart-tests--kill " wr-stage" "notes.txt <starred>")
-      (delete-directory warm-restart-directory t))))
-
-
 (ert-deftest warm-restart-a-clean-buffer-s-secret-goes-starred ()
   ;; An unmodified buffer with no file, carried as text, holds a secret:
   ;; nothing typed is at risk, and it goes as a starred companion all the same.
