@@ -226,6 +226,21 @@ by, and the end that killing the buffer brings."
             (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none)))
         (kill-buffer hidden)))))
 
+(ert-deftest romacs-animate-draws-a-still-frame-again-only-on-a-new-size ()
+  (romacs-animate-tests--with buffer
+    (let ((drawn 0))
+      (save-window-excursion
+        (romacs-animate-start 'romacs-animate-tests buffer 25 (lambda (_) (cl-incf drawn)) #'ignore)
+        (romacs-animate-tests--shown buffer)
+        (should (= drawn 1))
+        (run-hooks 'post-command-hook)
+        (should (= drawn 1))
+        (set-window-buffer (split-window) origin)
+        (run-hook-with-args 'window-size-change-functions (selected-frame))
+        (should (= drawn 2))
+        (run-hooks 'post-command-hook)
+        (should (= drawn 2))))))
+
 (ert-deftest romacs-animate-an-option-set-by-no-command-stills-the-display ()
   "What the display draws stands still once `romacs-animation' says so,
 whoever set it: no command need follow."

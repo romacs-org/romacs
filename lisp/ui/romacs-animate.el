@@ -14,10 +14,11 @@
 ;;
 ;; The display draws the motion itself, frame after frame, over the text
 ;; FRAME-FN left: no Lisp runs per frame.  ELEMENT-FN runs with BUFFER
-;; current and the window showing it, and returns what the display draws there, a plist of :start, :cols, :rows and :kind, or nil
-;; for nothing.  :start is the buffer position where the block's first
-;; row begins; the evaluator finds its row in the window each frame, from
-;; the start that frame's redisplay chose, so scrolling needs no Lisp.
+;; current and the window showing it, and returns what the display draws
+;; there, a plist of :start, :cols, :rows and :kind, or nil for nothing.
+;; :start is the buffer position where the block's first row begins; the
+;; evaluator finds its row in the window each frame, from the start that
+;; frame's redisplay chose, so scrolling needs no Lisp.
 ;; `romacs-animate--elements' keeps it, which every frame the evaluator
 ;; freezes carries to the display while the window shows BUFFER.
 ;;
