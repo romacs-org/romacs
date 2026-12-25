@@ -158,7 +158,6 @@ impl RootGpuTimer {
 
 /// Nanoseconds between two GPU ticks, when the pair and period are sane.
 #[expect(
-    clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "GPU tick periods are fractional nanoseconds. Round the checked, finite nonnegative duration once."
