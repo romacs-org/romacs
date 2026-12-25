@@ -27,6 +27,8 @@
 
 ;;; Code:
 
+(require 'jit-lock-catch-up)
+
 ;;; Customization.
 
 (defgroup jit-lock nil
@@ -176,6 +178,8 @@ If nil, contextual fontification is disabled.")
   "Last line beginning position after last command (a marker).")
 (defvar jit-lock--antiblink-string-or-comment nil
   "Non-nil if in string or comment after last command (a boolean).")
+(defvar jit-lock--antiblink-tick nil
+  "Tick of the buffer's text after last command.")
 
 ;;; JIT lock mode
 
@@ -378,7 +382,8 @@ is active."
 	       (vend (next-single-property-change start 'invisible nil cend)))
 	  ;; Presumably if we're called it means `start' is
 	  ;; not at EOB (nor invisible) and hence (> vend start).
-	  (jit-lock-fontify-now start vend))
+	  (jit-lock--in-time (jit-lock--redisplay-deadline vend) (jit-lock--defer start vend)
+	    (jit-lock-fontify-now start vend)))
       ;; Record the buffer for later fontification.
       (unless (memq (current-buffer) jit-lock-defer-buffers)
 	(push (current-buffer) jit-lock-defer-buffers))
@@ -485,9 +490,9 @@ Defaults to the whole buffer.  END can be out of bounds."
 
                ;; Skip to the end of the fully refontified part.
                (setq start tight-end)))
-           ;; Find the start of the next chunk, if any.
+           ;; Find the start of the next chunk, if any; it may be `defer'.
            (setq start
-                 (text-property-any start end 'fontified nil))))))))
+                 (text-property-not-all start end 'fontified t))))))))
 
 (defun jit-lock-force-redisplay (start end)
   "Force the display engine to re-render START's buffer from START to END.
@@ -712,6 +717,15 @@ will take place when text is fontified stealthily."
   (setq jit-lock--antiblink-grace-timer nil))
 
 (defun jit-lock--antiblink-post-command ()
+  "Note whether the command opened or closed a string on this line.
+Nothing is parsed while neither the text nor the line changed."
+  (unless (and (eql jit-lock--antiblink-tick (buffer-chars-modified-tick))
+               (eq (marker-buffer jit-lock--antiblink-line-beginning-position)
+                   (current-buffer))
+               (= (syntax--lbp) jit-lock--antiblink-line-beginning-position))
+    (jit-lock--antiblink-note)))
+
+(defun jit-lock--antiblink-note ()
   (let* ((new-l-b-p (copy-marker (syntax--lbp)))
          (l-b-p-2 (syntax--lbp 2))
          (same-line
@@ -722,7 +736,9 @@ will take place when text is fontified stealthily."
                (= new-l-b-p jit-lock--antiblink-line-beginning-position)))
          (new-s-o-c
           (and same-line
-               (nth 8 (save-excursion (syntax-ppss l-b-p-2))))))
+               ;; If that takes long, nothing is known to have changed.
+               (jit-lock--in-time (jit-lock--deadline l-b-p-2) jit-lock--antiblink-string-or-comment
+                 (nth 8 (save-excursion (syntax-ppss l-b-p-2)))))))
     (cond (;; Opened a new multiline string...
            (and same-line
                 (null jit-lock--antiblink-string-or-comment) new-s-o-c)
@@ -754,7 +770,8 @@ will take place when text is fontified stealthily."
     ;; Update variables (and release the marker).
     (set-marker jit-lock--antiblink-line-beginning-position nil)
     (setq jit-lock--antiblink-line-beginning-position new-l-b-p
-          jit-lock--antiblink-string-or-comment new-s-o-c)))
+          jit-lock--antiblink-string-or-comment new-s-o-c
+          jit-lock--antiblink-tick (buffer-chars-modified-tick))))
 
 (provide 'jit-lock)
 

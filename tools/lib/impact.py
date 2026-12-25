@@ -22,7 +22,7 @@ The rule, by path:
       crate's sources a module reaches no less: any module can change what a
       test of another observes.
   crates/P/tests/FILE.rs
-      that file's tests, in its own target or its folded one (test_modules.py).
+      that file's tests, in the target that holds them (test_modules.py).
   crates/P/tests/support/S.rs
       the test files that name S (`#[path]', `include!'), directly or through
       another support file; every test of P when none does.
@@ -271,6 +271,7 @@ QUICK_LAYOUT = (
      'test_nonincremental_harnesses'),
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
+    (re.compile(r'^crates/romacs-vm(?:-gui)?/(?:Cargo\.toml|tests/all/standalone\.txt)$'), 'test_test_modules'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
     (re.compile(r'^tools/cef/'), 'test_cef_packaging'),
     (re.compile(r'^tools/(?:compat$|lib/compat_)'), 'test_compat'),
@@ -285,16 +286,11 @@ QUICK_INVENTORIES = {
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
 # runs them for that file alone. Integration tests that only use the file as a
 # sample (isolates_gnu, compiled_lisp_world_key) wait for the gate.
-FRONTIERS = {
-    'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
-    'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
-    'ert_require_chain': 'ordered_real_ert_dependency_frontier',
-}
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (
         ('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),
         ('romacs-vm-gui', 'startup::tests::session::loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock')),
-    # No unit test's: the frontiers alone.
+    # No unit test's: test_modules.FRONTIERS alone.
     'lisp/files/files.el': (),
 }
 
@@ -501,18 +497,16 @@ def workspace(metadata):
     return dirs, reach
 
 
-def test_file(binary):
+def test_file(binary, root):
     """Nextest filter for the tests of the test file BINARY, `PACKAGE::FILE`:
-    its own target and, in a package that has folded targets, its module in
-    the one that holds it (test_modules.py). A run builds one of the two.
-    Nextest refuses a filter naming a binary no package has, so a package
-    without them is not asked for one."""
+    its own target or, in a package of ROOT that folds its files, its module in
+    the target that holds it (test_modules.py). Nextest refuses a filter naming
+    a binary no package has, as a folded file's own would be."""
     package, file = binary.split('::')
-    alone = f'binary_id({binary})'
-    if package not in test_modules.PACKAGES:
-        return alone
+    if package not in test_modules.PACKAGES or file in test_modules.alone(root, package):
+        return f'binary_id({binary})'
     folded = ' | '.join(f'binary_id({package}::{target})' for target in test_modules.FOLDED[package])
-    return f'{alone} | (({folded}) & test(/^{file}::/))'
+    return f'(({folded}) & test(/^{file}::/))'
 
 
 def rust_sources(root, dirs):
@@ -733,11 +727,11 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for name in HARNESSES:
             harnesses.setdefault(name, f'{EDITOR}: {packages[EDITOR]}')
     has_rust = bool(packages or files)
-    rules = ([test_file(binary) for binary in STRUCTURAL] if has_rust else []) + \
+    rules = ([test_file(binary, root) for binary in STRUCTURAL] if has_rust else []) + \
             [rule for crate, rule in sorted(CRATE_RULES.items()) if crate in packages]
     terms = [f'package({name})' for name in sorted(packages)] + \
-            [test_file(f) for f in sorted(files) if f.split('::')[0] not in packages] + rules
-    left = ' | '.join(test_file(test) for test in leave)
+            [test_file(f, root) for f in sorted(files) if f.split('::')[0] not in packages] + rules
+    left = ' | '.join(test_file(test, root) for test in leave)
     build = ({name for name in packages} | {f.split('::')[0] for f in files} |
              ({b.split('::')[0] for b in STRUCTURAL} if has_rust else set()))
     joined = ' | '.join(terms)
@@ -767,12 +761,12 @@ def runs(answer, root, leave=(), structural=None):
     for name in sorted(selected):
         package = name.split('::')[0]
         if package not in answer['packages']:
-            terms.setdefault(package, []).append(test_file(name))
+            terms.setdefault(package, []).append(test_file(name, root))
     for crate, rule in CRATE_RULES.items():
         if crate in answer['packages']:
             terms[crate].append(rule)
     for package in terms:
-        left = [test_file(name) for name in sorted(leave) if name.split('::')[0] == package]
+        left = [test_file(name, root) for name in sorted(leave) if name.split('::')[0] == package]
         if left and package in answer['packages']:
             terms[package] = [f'({" | ".join(terms[package])}) & not ({" | ".join(left)})']
     def flags(package):
@@ -825,8 +819,8 @@ def quick_files(root, package, targets, names, bootstrap=False):
         flags += ['--test', target]
         modules = f" & test(/^({'|'.join(held)})::/)" if held != [target] else ''
         terms.append(f'binary_id(={package}::{target}){modules}')
-    if bootstrap and package == 'romacs-vm':
-        for name, test in FRONTIERS.items():
+    if bootstrap:
+        for name, test in test_modules.FRONTIERS.get(package, {}).items():
             if name not in names:  # A directly selected file already runs in full.
                 flags += ['--test', name]
                 terms.append(f'binary_id(={package}::{name}) & test(={test})')

@@ -118,20 +118,20 @@ pub(super) fn rasterize_missing_glyph_box(
 
 impl WgpuGlyphAtlas {
     /// Resolve the physical cell box for a procedural geometric character:
-    /// prefers layout's exact cell box (which reflects fallback row height and
-    /// allocated host column width) and falls back to primary monospace face
-    /// metrics when no cell box was supplied. Returns `None` for proportional
-    /// (`PerGlyph`) fonts or degenerate metrics.
+    /// layout's exact cell box (which reflects fallback row height and
+    /// allocated host column width) whatever the font, so lines meet from
+    /// cell to cell. Without one the primary face's metrics give it, or
+    /// `None` for proportional (`PerGlyph`) fonts or degenerate metrics.
     fn resolve_geometric_cell_box(
         &self,
         face: &Face,
         cell_box: Option<GeometricCellBox>,
     ) -> Option<GeometricCellBox> {
-        let primary = self.face_resolved_font(face)?;
-        let cell_advance = primary.glyph_advance.cell_advance_px()?;
         if let Some(layout_box) = cell_box {
             return Some(layout_box);
         }
+        let primary = self.face_resolved_font(face)?;
+        let cell_advance = primary.glyph_advance.cell_advance_px()?;
         let scale = self.scale_factor;
         if !scale.is_finite() || scale <= 0.0 || face.font_ascent <= 0 {
             return None;
@@ -155,9 +155,8 @@ impl WgpuGlyphAtlas {
         })
     }
 
-    /// Rasterize an isolated geometric character procedurally when the face
-    /// provides valid fixed-cell/monospace metrics; returns `None` otherwise
-    /// so proportional/icon fonts and degenerate metrics fall back safely.
+    /// Rasterize an isolated geometric character procedurally when layout or
+    /// the face provides a cell; returns `None` otherwise so the font draws it.
     pub(super) fn try_rasterize_geometric_char(
         &self,
         c: char,

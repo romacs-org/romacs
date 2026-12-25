@@ -4,6 +4,7 @@
 ;; Both checks miss inside one N-byte line, at 130000 and 140000 for 256 KiB.
 ;; At 64 KiB and 2 MiB three runs measured 0.114 instructions per byte.
 ;; Leave 0.01 for variation, then round up to hundredths.
+;; Work here does not grow with N: the rounds alone keep it above the least a probe must do.
 (scaling-probe regex-backward-point :n 65536 :k 32 :slope 0.13
   :setup (with-current-buffer (generate-new-buffer " *scaling-regex-backward-point*")
            (require 'font-lock)
@@ -17,7 +18,7 @@
            (comment-normalize-vars)
            (current-buffer))
   :body (with-current-buffer it
-          (dotimes (_ 16)
+          (dotimes (_ 128)
             (let ((start (* 10000 (/ n 20000))))
               (dolist (pos (list start (+ start 10000)))
                 (goto-char pos)

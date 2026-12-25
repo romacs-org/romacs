@@ -32,8 +32,8 @@ for the route from source to a running function.
   image serves only its own session's workers.
 
 ## Tests
-- `cargo test --profile gate --locked --offline -p romacs-vm --test TARGET`
-  runs one integration file. The folded targets are `all` and `gnu`.
+- `cargo test --profile gate --locked --offline -p romacs-vm --test all -- FILE::`
+  runs one integration file, with `--test gnu` one that boots GNU's Lisp.
 - Check primitive declarations with `primitive_registry` and
   `production_registry`, leaf isolation with `primitive_gc_boundary`,
   compile-fail rooting with `compile_boundaries`, and VM-free source rules

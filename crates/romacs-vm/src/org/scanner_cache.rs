@@ -5,10 +5,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::elements::{
-    IndexedBlockKind, headline_level, is_block_close, is_drawer_end, is_latex_env_close,
+    IndexedBlockKind, headline_level, holds_latex_end, is_block_close, is_drawer_end, is_latex_env_close,
     line_bounds, parse_block_open, parse_drawer_open, parse_latex_env_open, skip_indent,
     starts_with_ignore_ascii_case, trim_end_ws,
 };
+use super::handoff::has_colonless_end;
 use super::{OrgInterrupted, OrgPoll};
 
 pub(super) const NO_DRAWER_END: u8 = 1 << 0;
@@ -78,6 +79,8 @@ pub(crate) struct ScanCache {
     missing_blocks: FxHashSet<Vec<u8>>,
     missing_latex: FxHashSet<Vec<u8>>,
     block_ends: Option<BlockEndIndex>,
+    lisp_only: bool,
+    colonless_end: Option<bool>,
 }
 
 impl ScanCache {
@@ -87,6 +90,26 @@ impl ScanCache {
         self.flags = 0;
         self.missing_blocks.clear();
         self.missing_latex.clear();
+    }
+
+    /// Give the text of this scan up to the Lisp parser.
+    pub(super) fn hand_over(&mut self) {
+        self.lisp_only = true;
+    }
+
+    /// Give the text up if an `#+end` in it could close a dynamic block.
+    pub(super) fn meet_dynamic_block(&mut self, root_bytes: &[u8], poll: &mut OrgPoll<'_>) -> Result<(), OrgInterrupted> {
+        let found = match self.colonless_end {
+            Some(found) => found,
+            None => *self.colonless_end.insert(has_colonless_end(root_bytes, poll)?),
+        };
+        self.lisp_only |= found;
+        Ok(())
+    }
+
+    /// Whether the scan met a line that only the Lisp parser reads right.
+    pub(crate) fn is_handed_over(&self) -> bool {
+        self.lisp_only
     }
 
     #[inline]
@@ -113,12 +136,12 @@ impl ScanCache {
     }
 
     fn latex_unclosed(&self, env: &[u8]) -> bool {
-        self.has(NO_ANY_LATEX_END) || (!self.missing_latex.is_empty() && self.missing_latex.contains(env))
+        self.has(NO_ANY_LATEX_END) || (!self.missing_latex.is_empty() && self.missing_latex.contains(&env.to_ascii_lowercase()))
     }
 
     fn mark_latex_unclosed(&mut self, env: &[u8], saw_any: bool) {
         if saw_any {
-            self.missing_latex.insert(env.to_vec());
+            self.missing_latex.insert(env.to_ascii_lowercase());
         } else {
             self.flags |= NO_ANY_LATEX_END;
         }
@@ -243,7 +266,7 @@ pub(super) fn find_latex_close(
         if headline_level(line).is_some() {
             break;
         }
-        if !saw_any_end && line[skip_indent(line)..].starts_with(b"\\end{") {
+        if !saw_any_end && holds_latex_end(line) {
             saw_any_end = true;
         }
         cur = lnext;
@@ -254,6 +277,7 @@ pub(super) fn find_latex_close(
     Ok(None)
 }
 
+/// Where the block, drawer or environment opened by `line` ends, if closed.
 pub(super) fn skip_enclosed_block(
     root_bytes: &[u8],
     lnext: usize,
@@ -262,18 +286,33 @@ pub(super) fn skip_enclosed_block(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Option<usize>, OrgInterrupted> {
-    if let Some((kind, name, _)) = parse_block_open(line) {
-        return Ok(find_block_close(root_bytes, lnext, end_limit, kind, name, cache, poll)?.map(|(_, a)| a));
-    }
-    if parse_drawer_open(line).is_some() {
-        return find_drawer_close(root_bytes, lnext, end_limit, cache, poll);
-    }
     if let Some(env) = parse_latex_env_open(line) {
         return if is_latex_env_close(line, env) {
             Ok(Some(lnext))
         } else {
             find_latex_close(root_bytes, lnext, end_limit, env, cache, poll)
         };
+    }
+    skip_block_or_drawer(root_bytes, lnext, end_limit, line, cache, poll)
+}
+
+/// Where the block or drawer opened by `line` ends, if closed.  A list skips
+/// these alone, a dynamic block without a name too.
+pub(super) fn skip_block_or_drawer(
+    root_bytes: &[u8],
+    lnext: usize,
+    end_limit: usize,
+    line: &[u8],
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Option<usize>, OrgInterrupted> {
+    let nameless = trim_end_ws(&line[skip_indent(line)..]).eq_ignore_ascii_case(b"#+begin:");
+    let block = parse_block_open(line).map(|(kind, name, _)| (kind, name));
+    if let Some((kind, name)) = block.or(nameless.then_some((IndexedBlockKind::Dynamic, &b""[..]))) {
+        return Ok(find_block_close(root_bytes, lnext, end_limit, kind, name, cache, poll)?.map(|(_, a)| a));
+    }
+    if parse_drawer_open(line).is_some() {
+        return find_drawer_close(root_bytes, lnext, end_limit, cache, poll);
     }
     Ok(None)
 }

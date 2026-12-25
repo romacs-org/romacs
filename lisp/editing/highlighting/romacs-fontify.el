@@ -701,7 +701,7 @@ it again where it already did."
               (setq plist (nthcdr 2 plist)))))
         (save-restriction
           (widen)
-          (when (and (aref blocks slot) (text-property-any beg end 'fontified t))
+          (when (if (aref blocks slot) (text-property-not-all beg end 'fontified nil) (text-property-any beg end 'fontified 'defer))
             (with-silent-modifications (put-text-property beg end 'fontified nil))))
         (aset blocks slot (list plists runs (romacs-fontify--pack-holes (thaw (nth 7 message))) names (thaw (nth 8 message))))))))
 
