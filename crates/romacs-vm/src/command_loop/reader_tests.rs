@@ -327,7 +327,7 @@ fn a_greek_key_is_its_latin_one_only_where_nothing_takes_it() {
     let chi = ('χ', 'x', true);
     let (beta, nu) = (('β', 'b', false), ('ν', 'n', false));
     let suppressed = "(define-key map \"ν\" 'self-insert-command) (define-key map [remap self-insert-command] 'undefined)";
-    let rows: [(&str, Vec<Key>, &str); 9] = [
+    let rows: [(&str, Vec<Key>, &str); 10] = [
         // Half way through a prefix, and the user's own Greek binding.
         ("(define-key map [24 ?b] 'latin)", vec![chi, beta], "([24 98] latin \"C-χ β\" (98 24))"),
         ("(define-key map [24 ?b] 'latin) (define-key map [24 ?β] 'greek)", vec![chi, beta], "([24 946] greek \"C-χ β\" (946 24))"),
@@ -340,6 +340,8 @@ fn a_greek_key_is_its_latin_one_only_where_nothing_takes_it() {
         ("(use-global-map (make-sparse-keymap)) (define-key map \"n\" 'latin)", vec![nu], "([957] nil \"ν\" (957))"),
         // A chord neither binds comes back whole.
         ("(define-key map [24 ?c] 'latin)", vec![chi, beta], "([24 946] nil \"C-χ β\" (946 24))"),
+        // So does a capital, tried by its lower case first.
+        ("(define-key map [24 ?c] 'latin)", vec![chi, ('Β', 'B', false)], "([24 914] nil \"C-χ Β\" (914 24))"),
         // Through the function key map, and by lower case.
         ("(define-key map [13] 'latin)", vec![('μ', 'm', true)], "([13] latin \"C-μ\" (C-m))"),
         ("(define-key map [24 ?b] 'latin)", vec![chi, ('Β', 'B', false)], "([24 98] latin \"C-χ Β\" (66 24))"),
