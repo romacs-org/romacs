@@ -929,7 +929,8 @@ draw in strokes: curves through a few points, sharp in text of any size.
 A point is its place across and down from the middle of the line, how broad
 the line is there and how much of the colour it takes.  Places and breadths
 are in columns.  The number before a stroke's points is how far to its sides it
-clears what is behind it, for one thread to pass over another.
+clears what is behind it, for one thread to pass over another.  A film whose
+strokes take too long to draw at the text's size shows its text instead.
 
 - A mark is its text.  Nothing is registered, started or stopped, and it
   scrolls, folds, moves and goes with its line.
