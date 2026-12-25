@@ -95,5 +95,21 @@ Return the facts of the tree, and whether the engine built it."
             (not (eq (org-romacs-engine--parse-buffer granularity nil nil)
                      'fallback))))))
 
+(defun perf-org-native--standard-facts (granularity keep-deferred native)
+  "Return the standard properties of each node of this buffer, none resolved.
+Parse at GRANULARITY with KEEP-DEFERRED, by the NATIVE engine or without."
+  (let* ((org-romacs-native-engine native)
+         (org-element-use-cache nil)
+         (tree (org-element-parse-buffer granularity nil keep-deferred)))
+    (org-element-map tree org-element-all-elements
+      (lambda (node)
+        (cons (org-element-type node)
+              (mapcar (lambda (property)
+                        (list property
+                              (perf-org-native--fact
+                               node property (org-element-property-raw property node))))
+                      (remq :parent org-element--standard-properties))))
+      nil nil nil nil t)))
+
 (provide 'perf-org-native-test-support)
 ;;; perf-org-native-test-support.el ends here
