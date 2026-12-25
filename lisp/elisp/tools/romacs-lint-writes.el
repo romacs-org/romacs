@@ -4,7 +4,7 @@
 ;;; Commentary:
 ;; Read from a form as it is written, without expanding it, the variables it
 ;; assigns and those whose value it changes in place: a list, a table, a
-;; record.  Two rules use it.  A private variable is written only by the file
+;; record.  A `set' that computes the name says nothing.  Two rules use it.  A private variable is written only by the file
 ;; that owns it (romacs-lint-modules-graph.el), and a predicate writes none
 ;; (romacs-lint-own.el).
 
@@ -63,27 +63,6 @@ A name in BOUND, or that a `let' around the write binds, is the binding's."
          (when-let* ((variable (romacs-lint-writes--root place)) ((not (memq variable bound))))
            (funcall visit variable form (consp place)))))
      (while (consp form) (romacs-lint-writes-each (pop form) visit bound)))))
-
-;;;; Names handed to `set'
-
-(defun romacs-lint-writes-computed-p (call)
-  "Does CALL write a variable whose name it computes?"
-  (pcase call
-    (`(,(or 'set 'set-default 'set-default-toplevel-value 'set-local 'makunbound 'kill-local-variable) ,variable . ,_)
-     (not (romacs-lint-writes--named variable)))
-    (`(clrhash (symbol-value ,variable)) (not (romacs-lint-writes--named variable)))))
-
-(defun romacs-lint-writes-listed (form)
-  "Every symbol in the quoted lists of FORM, whose code may take names from them."
-  (let (names)
-    (cl-labels ((walk (form listed)
-                  (cond ((atom form) (when (and listed form (symbolp form)) (cl-pushnew form names)))
-                        ((eq (car form) 'quote)
-                         (let ((datum (car-safe (cdr form)))) (when (consp datum) (walk datum t))))
-                        (t (while (consp form) (walk (pop form) listed))
-                           (walk form listed)))))
-      (walk form nil))
-    (nreverse names)))
 
 (provide 'romacs-lint-writes)
 ;;; romacs-lint-writes.el ends here

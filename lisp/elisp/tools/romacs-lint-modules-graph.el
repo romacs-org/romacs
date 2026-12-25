@@ -368,14 +368,12 @@ way to that file starts with."
     (and (string-search "--" text) (not (string-match-p "-\\(?:hook\\|functions?\\)\\'" text)))))
 
 (defun romacs-lint-modules--written (form)
-  "The private variables top-level FORM writes, each once, in order.
-With a `set' whose variable it computes, those its quoted lists name too."
-  (let (names computed)
-    (romacs-lint-writes-each form (lambda (name _call _changed) (cl-pushnew name names)))
-    (romacs-lint-modules-each-call
-     form (lambda (call) (when (romacs-lint-writes-computed-p call) (setq computed t))))
-    (cl-remove-if-not #'romacs-lint-modules--private-state-p
-                      (delete-dups (append (nreverse names) (and computed (romacs-lint-writes-listed form)))))))
+  "The private variables top-level FORM writes, each once, in order."
+  (let (names)
+    (romacs-lint-writes-each
+     form (lambda (name _call _changed)
+            (when (romacs-lint-modules--private-state-p name) (cl-pushnew name names))))
+    (nreverse names)))
 
 (defun romacs-lint-modules--foreign-writes (index path forms)
   "Warnings (LINE warning TEXT) for each private variable that FORMS, those of

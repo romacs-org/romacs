@@ -76,14 +76,17 @@ sockets, and several take any value."
 
 (defun romacs-lint-own--state (form)
   "The variables predicate FORM writes that outlive its call, each once.
-Those are the special ones, and an argument whose value it changes."
-  (let ((parameters (romacs-lint-own--parameters form)) names)
+Those are the special ones, and an argument whose value it changes.  One it
+assigns anywhere may hold a value of its own by then, and is left out."
+  (let ((parameters (romacs-lint-own--parameters form)) writes)
     (romacs-lint-writes-each
-     (cddr form)
-     (lambda (name _call changed)
-       (when (if (memq name parameters) changed (special-variable-p name))
-         (cl-pushnew name names))))
-    (nreverse names)))
+     (cddr form) (lambda (name _call changed) (cl-pushnew (cons name changed) writes :test #'equal)))
+    (delete-dups
+     (cl-loop for (name . changed) in (reverse writes)
+              when (if (memq name parameters)
+                       (and changed (not (member (list name) writes)))
+                     (special-variable-p name))
+              collect name))))
 
 (defun romacs-lint-own--memos (predicate text)
   "The variables the comment above PREDICATE in TEXT declares to be its memos."

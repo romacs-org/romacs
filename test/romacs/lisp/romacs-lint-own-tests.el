@@ -61,7 +61,8 @@ They are the Lisp of a tree of their own, each below a first line."
 
 (ert-deftest romacs-lint-own-tests-private-write ()
   "A private variable is written by its own file only, however it is written.
-Reading one, binding one around a call and setting a hook are not writes."
+Reading one, binding one around a call and setting a hook are not writes.
+Nor does a `set' of a computed name write what a list beside it names."
   (should (equal (romacs-lint-own-tests--said
                   "writes `"
                   '("lisp/ui/romacs-owntest-state.el"
@@ -75,10 +76,11 @@ Reading one, binding one around a call and setting a hook are not writes."
                     "(defvar romacs-owntest--one)"
                     "(defun romacs-owntest-view-a () \"A.\" (dolist (x '(1)) (push x (cdr romacs-owntest--one))))"
                     "(defun romacs-owntest-view-b (k) \"B.\" (puthash k t romacs-owntest--table))"
-                    "(defun romacs-owntest-view-c () \"C.\" (dolist (v '(romacs-owntest--two romacs-owntest--three)) (set v nil)))"
+                    "(defun romacs-owntest-view-c () \"C.\" (set 'romacs-owntest--two nil) (makunbound 'romacs-owntest--three))"
                     "(defun romacs-owntest-view-d () \"D.\""
                     "  (let ((romacs-owntest--one 1)) (setq romacs-owntest--one 2) (romacs-owntest-reset))"
                     "  (setq romacs-owntest--done-functions nil)"
+                    "  (set (intern \"romacs-owntest-other\") nil)"
                     "  (list romacs-owntest--two '(romacs-owntest--three) (gethash 1 romacs-owntest--table)))"))
                  (cl-loop for (line function name) in '((4 a one) (5 b table) (6 c two) (6 c three))
                           collect (list "romacs-owntest-state-view"
@@ -98,6 +100,7 @@ Reading one, binding one around a call and setting a hook are not writes."
                     ";; SMELL(impure-predicate): romacs-owntest--memo, the last answer"
                     "(defun romacs-owntest-both-p (x) \"Both X.\" (setq romacs-owntest--memo x romacs-owntest--seen x))"
                     "(defun romacs-owntest-argument-p (x) \"Argument X.\" (setcar x nil))"
+                    "(defun romacs-owntest-copied-p (x) \"Copied X.\" (setq x (copy-sequence x)) (setcar x nil))"
                     "(defun romacs-owntest-pure-p (xs) \"Pure XS.\""
                     "  (let ((n 0) (table (make-hash-table)))"
                     "    (dolist (x xs) (setq n (1+ n)) (puthash x n table))"
