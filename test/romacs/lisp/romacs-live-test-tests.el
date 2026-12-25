@@ -108,6 +108,16 @@ runner, which is run by python3: git keeps it not executable)."
       (when (get-buffer "*romacs-live-tests*") (kill-buffer "*romacs-live-tests*"))
       (delete-directory tree t))))
 
+(ert-deftest romacs-live-test-only-counts-and-times-are-dim ()
+  (cl-flet ((dim (line) (let ((shown (romacs-live-test--styled line)))
+                          (apply #'concat (seq-map-indexed
+                                           (lambda (char i)
+                                             (if (eq (get-text-property i 'face shown) 'romacs-live-test-dim) (string char) ""))
+                                           shown)))))
+    (should (equal (dim "   FAILED  1/4  draws-3-surfaces (0.001 sec) at 3surfaces.el:4") " (0.001 sec)"))
+    (should (equal (dim "   FAILED  draws at 3surfaces.el:4") ""))
+    (should (equal (dim "FAIL       test/5 skipped-tests.el  1/4 skipped=2 2.5s") "  2 skipped  2.5s"))))
+
 (ert-deftest romacs-live-test-says-when-no-suite-ran ()
   (let ((tree (romacs-live-test-tests--tree "print('test-ert: error: No suites selected', file=sys.stderr)\nsys.exit(2)\n")))
     (unwind-protect

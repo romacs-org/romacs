@@ -91,17 +91,19 @@ names), `:exits' (each module's runner's exit status), `:logs' and
 the first word, in the verdict's face, and how many tests it skipped, if
 any, and its time dim; a test that failed is named under its file, a cross
 before it.  Any other line is dim."
-  (let ((time " (?[0-9.]+ ?s\\(?:ec)\\)?"))
-    (cond ((string-match "\\` +FAILED +\\(?:[0-9]+/[0-9]+ +\\)?\\(.*\\)" line)
-           (let ((test (copy-sequence (match-string 1 line))))
-             (concat (make-string romacs-live-test--file-column ?\s)
-                     (propertize "✗ " 'face 'romacs-live-test-fail) (romacs-live-test--dim time test))))
-          ((string-match "\\`\\(?:\\(PASS\\)\\|FAIL\\|INCOMPLETE\\|TIMEOUT\\)\\_>" line)
-           (let* ((face (if (match-beginning 1) 'romacs-live-test-pass 'romacs-live-test-fail))
-                  (word (propertize (match-string 0 line) 'face face))
-                  (rest (replace-regexp-in-string " skipped=\\([0-9]+\\)" "  \\1 skipped " (substring line (match-end 0)))))
-             (concat word (romacs-live-test--dim "[0-9]+ skipped" (romacs-live-test--dim (concat time "\\'") rest)))))
-          (t (propertize line 'face 'romacs-live-test-dim)))))
+  (cond ((string-match "\\` +FAILED +\\(?:[0-9]+/[0-9]+ +\\)?\\(.*\\)" line)
+         (concat (make-string romacs-live-test--file-column ?\s)
+                 (propertize "✗ " 'face 'romacs-live-test-fail)
+                 (romacs-live-test--dim " ([0-9][0-9.]* sec)" (match-string 1 line))))
+        ((string-match "\\`\\(?:\\(PASS\\)\\|FAIL\\|INCOMPLETE\\|TIMEOUT\\)\\_>" line)
+         (let* ((face (if (match-beginning 1) 'romacs-live-test-pass 'romacs-live-test-fail))
+                (word (propertize (match-string 0 line) 'face face))
+                (rest (romacs-live-test--dim " [0-9][0-9.]*s\\'" (substring line (match-end 0)))))
+           (concat word (replace-regexp-in-string
+                         " skipped=[0-9]+\\_>"
+                         (lambda (count) (propertize (format "  %s skipped " (substring count 9)) 'face 'romacs-live-test-dim))
+                         rest))))
+        (t (propertize line 'face 'romacs-live-test-dim))))
 
 (defun romacs-live-test--append (text &optional apart)
   "Put TEXT at the end of *romacs-live-tests*, APART: after a blank line,
