@@ -91,12 +91,11 @@ the service leaves the mode, instead of :stop).  A mode's library adds it;
   "Return the resolved Unix socket path for NAME-OR-SVC."
   (let* ((svc (romacs-service--resolve name-or-svc))
          (spec (romacs-service-spec svc))
-         (opt-val (romacs-service--option-value (romacs-service-spec-socket-option spec)))
-         (env-name (romacs-service-spec-socket-env spec))
-         (env-val (and (stringp env-name) (getenv env-name))))
-    (cond ((and (stringp opt-val) (not (string-empty-p opt-val))) (expand-file-name opt-val))
-          ((and (stringp env-val) (not (string-empty-p env-val))) (expand-file-name env-val))
-          (t (expand-file-name (romacs-service-spec-socket-name spec) (romacs-service-socket-dir))))))
+         (env-name (romacs-service-spec-socket-env spec)))
+    (romacs-service-core-socket-path
+     spec (romacs-service-socket-dir)
+     (romacs-service--option-value (romacs-service-spec-socket-option spec))
+     (and (stringp env-name) (getenv env-name)))))
 
 (defun romacs-service-find-program (name-or-svc)
   "Find an executable program for NAME-OR-SVC following CONTRACT.md order."

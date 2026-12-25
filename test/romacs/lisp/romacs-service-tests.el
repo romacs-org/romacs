@@ -29,12 +29,26 @@
       (let ((system-type (car case)))
         (should (equal (romacs-service-core-socket-dir nil 1000) (caddr case)))
         (should (equal (romacs-service-core-private-ancestors "" 1000) (cdr case)))))
-    (should (equal (romacs-service-core-socket-path spec "/run/user/1000" 1000 nil nil)
+    (should (equal (romacs-service-core-socket-path spec "/run/user/1000/romacs/services" nil "")
                    "/run/user/1000/romacs/services/jabber.sock"))
-    (should (equal (romacs-service-core-socket-path spec "/run/user/1000" 1000 nil "/tmp/env.sock")
+    (should (equal (romacs-service-core-socket-path spec "/run" nil "/tmp/env.sock")
                    "/tmp/env.sock"))
-    (should (equal (romacs-service-core-socket-path spec "/run/user/1000" 1000 "/tmp/opt.sock" "/tmp/env.sock")
+    (should (equal (romacs-service-core-socket-path spec "/run" "/tmp/opt.sock" "/tmp/env.sock")
                    "/tmp/opt.sock"))))
+
+(ert-deftest romacs-service-core-spec-takes-nil-for-the-default-or-for-off ()
+  "A nil key means the default, but no reconnect and no timeout; a key
+the spec does not know is ignored."
+  (let ((default (romacs-service-core-make-spec 'x nil))
+        (spec (romacs-service-core-make-spec
+               'x '(:backoff-min nil :supervise nil :socket-name nil :max-queue 3 :reconnect nil
+                    :handshake-timeout nil :request-timeout nil :unknown 1))))
+    (should (romacs-service-spec-reconnect default))
+    (should (equal (list (romacs-service-spec-backoff-min spec) (romacs-service-spec-supervise spec)
+                         (romacs-service-spec-socket-name spec) (romacs-service-spec-max-queue spec))
+                   (list (romacs-service-spec-backoff-min default) 'external "x.sock" 3)))
+    (should-not (or (romacs-service-spec-reconnect spec) (romacs-service-spec-handshake-timeout spec)
+                    (romacs-service-spec-request-timeout spec)))))
 
 (ert-deftest romacs-service-core-program-candidates-order ()
   "Program candidates follow option > PATH > XDG data dirs with deduplication."
