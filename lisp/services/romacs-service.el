@@ -385,15 +385,14 @@ transport effects via `step-seq'."
   (when-let* ((stop (romacs-service--supervisor svc :stop))) (funcall stop svc)))
 
 (defun romacs-service--child-live-p (svc)
-  "Return non-nil when SVC's child process runs; delete and forget a dead one."
-  (let ((child (romacs-service-child-process svc)))
-    (cond ((and (processp child) (process-live-p child)) t)
-          (child (setf (romacs-service-child-process svc) nil)
-                 (when (processp child) (delete-process child))
-                 nil))))
+  "Return non-nil when SVC's child process runs."
+  (when-let* ((child (romacs-service-child-process svc)))
+    (and (process-live-p child) t)))
 
 (defun romacs-service--child-start (svc argv)
-  "Start ARGV as SVC's child process, ended with this editor."
+  "Start ARGV as SVC's child process, ended with this editor.
+A child that ended before its sentinel ran is let go of first."
+  (romacs-service--child-stop svc)
   (setf (romacs-service-child-process svc)
         (make-process
          :name (format "romacs-service-%s-proc" (romacs-service-spec-name (romacs-service-spec svc)))
