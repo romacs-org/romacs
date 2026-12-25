@@ -1127,6 +1127,25 @@ immediately even when an earlier `stop-timeout' left `keeper-stopping' set."
       (when (buffer-live-p buf) (kill-buffer buf))
       (ignore-errors (delete-directory dir t)))))
 
+(ert-deftest romacs-services-ui-hidden-list-waits-to-be-shown ()
+  "A list no window shows is not drawn, and is current once one does."
+  (let ((draws 0) (buf nil))
+    (unwind-protect
+        (save-window-excursion
+          (setq buf (romacs-services))
+          (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+          (add-function :before (symbol-function 'romacs-services--redraw) (lambda (&rest _) (cl-incf draws))
+                        '((name . count)))
+          (romacs-service-register 'test-ui-hidden :program "true" :reconnect nil)
+          (should (= draws 0))
+          (set-window-buffer (selected-window) buf)
+          (with-current-buffer buf
+            (run-hook-with-args 'window-buffer-change-functions (selected-window))
+            (should (string-search "test-ui-hidden" (buffer-string)))))
+      (remove-function (symbol-function 'romacs-services--redraw) 'count)
+      (ignore-errors (romacs-service-unregister 'test-ui-hidden))
+      (when (buffer-live-p buf) (kill-buffer buf)))))
+
 (ert-deftest romacs-service-failed-connect-leaves-no-process ()
   "A connect refused by a missing socket deletes its process: none stays in
 `process-list' to slow every later process start."

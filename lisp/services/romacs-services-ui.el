@@ -209,12 +209,13 @@ shows each as a read-only row, refreshed on each redraw.")
                              (romacs-services--builtin-rows))))
 
 (defun romacs-services--redraw-if-open (&rest _)
-  "Redraw `*Romacs Services*' when it exists and uses `romacs-services-mode'."
-  (when-let* ((buf (get-buffer romacs-services-buffer-name)))
-    (when (buffer-live-p buf)
-      (with-current-buffer buf
-        (when (derived-mode-p 'romacs-services-mode)
-          (romacs-services--redraw))))))
+  "Redraw `*Romacs Services*' while a window shows it.
+A hidden one is drawn when it is shown again."
+  (when-let* ((buf (get-buffer romacs-services-buffer-name))
+              ((get-buffer-window buf t)))
+    (with-current-buffer buf
+      (when (derived-mode-p 'romacs-services-mode)
+        (romacs-services--redraw)))))
 
 ;;; Commands and mode
 
