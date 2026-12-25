@@ -86,7 +86,10 @@ impl Leaf<'_> {
     /// Build `((BEGIN INDENTATION BULLET COUNTER CHECKBOX TAG END) ...)`.
     fn org_list_structure(&mut self, view: SliceView<'_>, mapper: &mut ByteCharMapper<'_>, rows: &[ListRow]) -> R<Value> {
         let mut places = Vec::with_capacity(rows.len());
-        for row in rows {
+        for (at, row) in rows.iter().enumerate() {
+            if at % POLL_STRIDE == 0 {
+                self.vm.native_poll()?;
+            }
             let (begin, end) = (mapper.char_of_byte(row.begin), mapper.char_of_byte(row.end));
             places.push((Value::integer(begin).map_err(Fault::Error)?, Value::integer(end).map_err(Fault::Error)?));
         }

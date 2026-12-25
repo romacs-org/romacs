@@ -293,6 +293,7 @@ pub(super) fn descend_list(
     poll: &mut OrgPoll<'_>,
     chain: &mut Vec<Element>,
 ) -> Result<Option<Element>, OrgInterrupted> {
+    poll.check()?;
     let at_eob = target == base + bytes.len();
     let holds = |elem: &Element| {
         elem.contents_begin

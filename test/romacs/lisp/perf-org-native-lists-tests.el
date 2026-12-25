@@ -118,16 +118,18 @@
     (should (equal (buffer-substring 1 15) "- Parent [0/1]"))))
 
 (ert-deftest perf-org-native-link-in-a-tag-is-a-link ()
-  "A link in the tag of an item folds, answers the mouse and shows its target."
-  (with-temp-buffer
-    (insert "- [[https://e.org][Docs]] :: text\n")
-    (let ((inhibit-message t)) (org-mode))
-    (font-lock-ensure)
-    (search-backward "Docs")
-    (should (equal (get-text-property (point) 'help-echo) "LINK: https://e.org"))
-    (should (eq (get-text-property (point) 'mouse-face) 'highlight))
-    (should (equal (get-text-property (point) 'face) '(org-link org-list-dt)))
-    (should (invisible-p (1- (point))))))
+  "A link in an item's tag, or on both sides of its end, works as any other."
+  (dolist (text '("- [[https://e.org][Docs]] :: text\n" "- Term :: [[https://e.org][Docs :: B]]\n"))
+    (with-temp-buffer
+      (insert text)
+      (let ((inhibit-message t)) (org-mode))
+      (font-lock-ensure)
+      (search-backward "Docs")
+      (ert-info (text)
+        (should (equal (get-text-property (point) 'help-echo) "LINK: https://e.org"))
+        (should (eq (get-text-property (point) 'mouse-face) 'highlight))
+        (should (equal (get-text-property (point) 'face) '(org-link org-list-dt)))
+        (should (invisible-p (1- (point))))))))
 
 (ert-deftest perf-org-native-list-lookup-stays-cheap ()
   "A lookup in a long, deep list reads the list once, not once a level."

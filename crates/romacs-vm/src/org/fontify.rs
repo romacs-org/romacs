@@ -107,7 +107,7 @@ impl EmitCtx<'_, '_, '_> {
                     self.expand_range(range, depth, start)?;
                 }
                 FontifyWork::Elem { elem, depth } => self.emit_element(elem, depth)?,
-                FontifyWork::ListItem { rows, index, limit, depth } => self.emit_list_item(rows, index, limit, depth)?,
+                FontifyWork::ListItem { rows, index, limit, depth } => self.emit_list_item(rows, index, limit, depth),
                 FontifyWork::ItemBody { range, rows, depth } => self.emit_item_body(range, rows, depth)?,
                 FontifyWork::Span { range, depth, face, flags } => self.push(range, depth, face, flags),
             }
@@ -192,7 +192,7 @@ impl EmitCtx<'_, '_, '_> {
             ElementKind::FixedWidth { value } => self.push(value, depth, FaceKind::Code, RunFlags::NONE),
             ElementKind::Table { rows, tblfm } => self.emit_table(&rows, &tblfm, depth)?,
             ElementKind::PlainList { rows, first, .. } => {
-                self.enqueue_list_items(&rows, first, contents.map_or(end, |(_, limit)| limit), depth);
+                self.work.push(FontifyWork::ListItem { rows, index: first, limit: contents.map_or(end, |(_, limit)| limit), depth });
             }
             ElementKind::FootnoteDefinition { label } => self.emit_footnote_def(post_aff, end, contents, label, depth),
             ElementKind::LatexEnvironment { value, .. } => self.emit_latex_env(value, depth)?,
@@ -202,14 +202,6 @@ impl EmitCtx<'_, '_, '_> {
             ElementKind::HorizontalRule | ElementKind::Section | ElementKind::Item { .. } | ElementKind::NodeProperty { .. } | ElementKind::TableRow { .. } => {}
         }
         Ok(())
-    }
-
-    fn enqueue_list_items(&mut self, rows: &ListRows, first: usize, limit: usize, depth: u16) {
-        let start = self.work.len();
-        self.work.extend(
-            siblings(rows, first).map(|index| FontifyWork::ListItem { rows: rows.clone(), index, limit, depth }),
-        );
-        self.work[start..].reverse();
     }
 
     fn emit_affiliated(&mut self, aff: &AffiliatedKeyword, depth: u16) {
@@ -471,16 +463,17 @@ impl EmitCtx<'_, '_, '_> {
         Ok(())
     }
 
-    fn emit_list_item(
-        &mut self,
-        rows: ListRows,
-        index: usize,
-        limit: usize,
-        depth: u16,
-    ) -> Result<(), OrgInterrupted> {
+    /// Colour an item and leave the next one to the work list.
+    fn emit_list_item(&mut self, rows: ListRows, index: usize, limit: usize, depth: u16) {
         let row = &rows[index];
-        if row.end <= self.clip.start || row.begin >= self.clip.end {
-            return Ok(());
+        if row.begin >= self.clip.end {
+            return;
+        }
+        if let Some(next) = siblings(&rows, index).nth(1) {
+            self.work.push(FontifyWork::ListItem { rows: rows.clone(), index: next, limit, depth });
+        }
+        if row.end <= self.clip.start {
+            return;
         }
         let is_box = |range: &Range<usize>| {
             checkbox_state(&self.bytes[(range.start - self.base)..(range.end - self.base)]).is_some()
@@ -498,12 +491,16 @@ impl EmitCtx<'_, '_, '_> {
                 }
             }
             self.push(tag.start..tag_end, depth.saturating_add(1), FaceKind::ListDt, RunFlags::NONE);
-            self.emit_inline_objects(tag, depth.saturating_add(2))?;
         }
-        if let Some(range) = item_contents(self.bytes, self.base, row, limit) {
+        let contents = item_contents(self.bytes, self.base, row, limit);
+        // Markup can start in the tag and end after it, so both are read as one text.
+        let text = match &row.tag {
+            Some(tag) => Some(tag.start..contents.map_or(tag.end, |contents| contents.end)),
+            None => contents,
+        };
+        if let Some(range) = text {
             self.work.push(FontifyWork::ItemBody { range, rows: Some(rows), depth: depth.saturating_add(2) });
         }
-        Ok(())
     }
 
     fn emit_footnote_def(
