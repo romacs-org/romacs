@@ -33,14 +33,14 @@ impl Leaf<'_> {
         self.vm.isolate_post(id, kind, generation, value).map_err(|e| self.vm.freeze_fault(e))
     }
 
-    /// With PROCESSES, a process's descriptor ready ends the wait too (an
-    /// owner's loop: `romacs--isolate-serve`). With PARK, the main VM's
+    /// With PROCESSES, a process's descriptor ready ends the wait too (a
+    /// worker's loop: `romacs--isolate-serve`). With PARK, the main VM's
     /// wait that can block, for its workers alone, parks its turn
     /// after a look finds nothing, so other turns run
     /// while the workers compute.
     pub(crate) fn isolate_wait(&mut self, timeout: Option<Duration>, processes: bool, park: bool) -> Next {
         // A C-g the last round's timers held under `inhibit-quit' quits
-        // now, as at the top of a process wait's round (`process_select').
+        // now, as at the top of a process wait's round.
         self.vm.quit_fault()?;
         if !park || processes || timeout.is_some_and(|t| t.is_zero()) || self.vm.isolate_has_parent()
             || !self.vm.may_park() || !self.vm.mutator.quit.busy() || self.vm.turn_blocks_at().is_some() {

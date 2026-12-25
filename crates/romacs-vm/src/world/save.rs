@@ -192,7 +192,7 @@ impl Saver {
         }
         // HOST(Instant::now, pure): a step's start, for its budget and its report
         let start = std::time::Instant::now();
-        let cpu = thread_cpu();
+        let cpu = crate::host::thread_cpu_time();
         pass.copier.until(Some(start + budget));
         let copied = {
             let Some(_routing) = arena::Routing::begin() else {
@@ -263,7 +263,7 @@ fn retire(replaced: Written) {
 
 /// This thread's CPU time since FROM, in whole microseconds, saturated.
 fn cpu_since(from: Duration) -> u32 {
-    u32::try_from(thread_cpu().saturating_sub(from).as_micros()).unwrap_or(u32::MAX)
+    u32::try_from(crate::host::thread_cpu_time().saturating_sub(from).as_micros()).unwrap_or(u32::MAX)
 }
 
 /// The median, 99th percentile and most of TIMES.
@@ -273,13 +273,6 @@ fn quantiles(mut times: Vec<u32>) -> [u32; 3] {
     // Measure p99 from the last step. Round a half step toward that end.
     let p99 = last - (last + 49) / 100;
     [times[last.div_ceil(2)], times[p99], times[last]]
-}
-
-/// This thread's CPU time so far.
-fn thread_cpu() -> Duration {
-    // HOST(rustix::query, pure): this thread's CPU clock, for a pass's report
-    let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
-    Duration::new(u64::try_from(now.tv_sec).unwrap_or(0), u32::try_from(now.tv_nsec).unwrap_or(0))
 }
 
 /// A completed copy, which its writer thread owns, with the pass's
@@ -387,7 +380,7 @@ impl Vm {
     /// (`live_image_begin`).
     #[must_use]
     pub fn live_image_clock() -> Duration {
-        thread_cpu()
+        crate::host::thread_cpu_time()
     }
 
     /// Note a feature loaded (`provide`): the next live image is due.
@@ -573,7 +566,7 @@ fn a_replaced_image_is_closed_off_the_vm_thread() {
     let image = |bytes, generation| Written { image: Arc::new(crate::host::sealed_memfd(&vec![1; bytes]).unwrap()),
                                               at: std::time::UNIX_EPOCH, generation, pass: Report::default() };
     let own = image(BYTES, 0);
-    let from = thread_cpu();
+    let from = crate::host::thread_cpu_time();
     drop(own);
     let own = cpu_since(from);
     let mut vm = Vm::new();
@@ -584,7 +577,7 @@ fn a_replaced_image_is_closed_off_the_vm_thread() {
     let writer = std::thread::spawn(move || Ok(written));
     while !writer.is_finished() { std::thread::yield_now(); }
     vm.live_image.writer = Some((writer, 1));
-    let from = thread_cpu();
+    let from = crate::host::thread_cpu_time();
     vm.live_image_poll();
     let taken = cpu_since(from);
     assert_eq!(vm.live_image_generation(), Some(3));

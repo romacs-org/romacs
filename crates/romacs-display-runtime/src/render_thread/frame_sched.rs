@@ -99,8 +99,7 @@ pub(crate) enum Cadence {
 #[strum(serialize_all = "snake_case")]
 pub(crate) enum DemandReason {
     FiniteEffect,
-    /// Animated shader surfaces visible in a composited frame
-    /// (docs/display-engine/SHADER_SURFACES.md).
+    /// A shader or model surface waiting to render.
     ShaderSurface,
     Expose,
     /// A tick the coordinator did not ask for: the platform invalidated the

@@ -206,7 +206,7 @@ impl Vm {
     }
 
     /// The descriptors of every process the wait selects on, each with the
-    /// poll events it waits for: what an owner's loop waits on beside its
+    /// poll events it waits for: what a worker's loop waits on beside its
     /// spawner (`romacs--isolate-wait`).
     pub(crate) fn process_fds(&mut self) -> Vec<(RawFd, i16)> {
         let idle = self.process_turn();

@@ -64,7 +64,7 @@ pub(super) struct BulkPlan {
     pub(super) prepared: Option<PreparedBulk>,
 }
 
-pub(super) fn can_bulk(vm: &Vm, index: usize) -> bool {
+pub(in crate::prim::leaf) fn can_bulk(vm: &Vm, index: usize) -> bool {
     matches!(
         &vm.objects[index],
         data::Object::Buffer(b)
@@ -81,7 +81,7 @@ fn is_storable(c: u32) -> bool {
 }
 
 #[inline]
-fn encode_char(c: u32, out: &mut Vec<u8>) -> usize {
+pub(in crate::prim::leaf) fn encode_char(c: u32, out: &mut Vec<u8>) -> usize {
     if let Ok(b) = u8::try_from(c) && b < 0x80 {
         out.push(b);
         return 1;
@@ -93,7 +93,7 @@ fn encode_char(c: u32, out: &mut Vec<u8>) -> usize {
 }
 
 #[inline]
-fn char_byte_len(c: u32) -> usize {
+pub(in crate::prim::leaf) fn char_byte_len(c: u32) -> usize {
     if c < 0x80 {
         return 1;
     }

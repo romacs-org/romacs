@@ -23,7 +23,7 @@ mod fullscreen;
 mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
-pub(super) use native::{NativeTextInputPolicy, SHOWS_BEHIND};
+pub(super) use native::{SHOWS_BEHIND, enable_text_input};
 pub(crate) use render_state::{GuiFrameRenderState, ImePreedit};
 pub(super) use render_state::newly_active_presentation;
 
@@ -727,24 +727,9 @@ impl GuiFrameWindowManager {
         true
     }
 
-    /// Tick child frame counters. The removal path is `remove_child_frame`,
-    /// called when a scene no longer shows a child (`make-frame-invisible`,
-    /// `delete-frame`: the VM leaves it out of the scene's children).
-    ///
-    /// `prune_stale` is intentionally NOT called here: it would
-    /// incorrectly remove visible-but-idle child frames (e.g. a
-    /// static posframe tooltip) that haven't received a
-    /// frame update in a while. The root-cause fix
-    /// ensures explicit removal on every visibility change.
-    pub(super) fn tick_top_level_child_frames(&mut self) {
-        self.for_each_top_level_window_mut(|window_state| {
-            window_state.render.compositor.child_frames.tick();
-        });
-    }
-
     /// Drop every GPU-resident object owned by per-window render state after
     /// the wgpu device was lost. CPU state — `current_frame`, child frames,
-    /// overlays, cursors, floating-WebView rects — is kept: the
+    /// overlays, cursors — is kept: the
     /// next redraw re-renders the same scene on the rebuilt device.
     pub(super) fn clear_gpu_resident_state(&mut self) {
         self.for_each_top_level_window_mut(|window_state| {
@@ -754,7 +739,8 @@ impl GuiFrameWindowManager {
             render.compositor.glyph_atlas = None;
             // The rebuilt atlas reports the presentation drawn again.
             render.reported_presentation = 0;
-            // Retained cursorless root picture: texture + view + bind group.
+            // The root's kept rows and the children's pictures, in vertex
+            // buffers of the lost device.
             render.compositor.root_picture = None;
             render.compositor.child_pictures.clear();
             render.native_content_src = None;

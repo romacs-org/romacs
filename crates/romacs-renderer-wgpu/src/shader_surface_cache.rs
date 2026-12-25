@@ -1,17 +1,12 @@
-//! GPU cache for shader surfaces. Each entry owns a texture and the bind
-//! group the inline-media composite phase samples; each animated or dirtied
-//! surface gets one offscreen pass per frame with the user's compiled
-//! pipeline, and `charges` holds what each costs the media budget.
-//!
-//! Battery policy: a surface re-renders only while it was composited
-//! recently (`mark_drawn` stamps `active_until`); scrolled offscreen, its
-//! demand lapses and `iTime` freezes until it is shown again.
+//! GPU cache for surfaces. Each entry owns a texture and the bind group the
+//! inline-media composite phase samples. A shader's texture gets one
+//! offscreen pass when its uniforms or size changed; the others are rendered
+//! or imported elsewhere. `charges` holds what each costs the media budget.
 
 use romacs_display_protocol::{SurfaceFit, px};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
-use crate::shader_surface::{SurfaceShaderLanguage, SurfaceUniformInit, uniform_accessor_name};
+use crate::shader_surface::{SurfaceUniformInit, uniform_accessor_name};
 use program::Program;
 
 /// Largest allowed surface edge in physical pixels (matches
@@ -23,11 +18,7 @@ fn usable_scale(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
 }
 
-/// How long after its last composite a surface still counts as visible for
-/// animation demand.
-const ACTIVE_GRACE: Duration = Duration::from_millis(500);
-
-/// Cadence requested by visible animations, or one dirty shader pass.
+/// The cadence a pending shader or model pass asks frames at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShaderRate {
     Display,
@@ -40,15 +31,8 @@ pub struct CachedShaderSurface {
     /// Bind group for the inline-media composite phase (image pipeline
     /// layout: texture + sampler).
     pub composite_bind_group: wgpu::BindGroup,
-    /// Only user shaders have a pipeline, uniform buffer and frame clock.
+    /// Only shaders have a pipeline and a uniform buffer.
     program: Option<Program>,
-    /// `iMouse` uniform: xy = last hover position in physical pixels
-    /// (Shadertoy convention: origin bottom-left, y-up), updated by
-    /// `set_mouse_uv` while the pointer is over the composited quad and
-    /// persisting when it leaves. zw = click state (`set_mouse_press_uv` /
-    /// `set_mouse_release`): the press position, positive while a button is
-    /// held, negated after release, 0 until the first click ever.
-    mouse: [f32; 4],
     /// Logical (scale-independent) size the surface was created with. Physical
     /// `width_px`/`height_px` are derived from it via `clamp_size`; kept so a
     /// DPI change can recompute the physical size EXACTLY as create would,
@@ -84,7 +68,6 @@ impl CachedShaderSurface {
             view,
             composite_bind_group,
             program: None,
-            mouse: [0.0; 4],
             width,
             height,
             width_px,
@@ -95,10 +78,6 @@ impl CachedShaderSurface {
             default_fit: SurfaceFit::Fill,
             nearest_bind_group: None,
         }
-    }
-
-    fn mouse_position(&self, u: f32, v: f32) -> [f32; 2] {
-        [u * px::of(self.width_px), (1.0 - v) * px::of(self.height_px)]
     }
 
     fn invalidate(&mut self) {
@@ -149,12 +128,8 @@ pub struct ShaderSurfaceCache {
     /// Filtering sampler for `iChannel0`.
     channel_sampler: wgpu::Sampler,
     /// 1x1 texture bound when a channel is unbound or missing. Never written:
-    /// wgpu zero-initializes textures, so it samples transparent black
-    /// (Shadertoy's unbound-channel behavior).
+    /// wgpu zero-initializes textures, so it samples transparent black.
     fallback_channel_view: wgpu::TextureView,
-    /// Surface whose `iMouse.zw` is currently held positive by a button
-    /// press; `set_mouse_release` negates it and clears this.
-    pressed: Option<u32>,
     /// Surfaces composited since the last `take_drawn`, and whether a glyph
     /// composite ran at all (native model showing sets, design §6.2).
     drawn: std::collections::HashSet<u32>,
@@ -214,7 +189,6 @@ impl ShaderSurfaceCache {
             uniform_bind_group_layout,
             channel_sampler,
             fallback_channel_view,
-            pressed: None,
             drawn: std::collections::HashSet::new(),
             referenced: std::collections::HashSet::new(),
             collecting_referenced: false,
@@ -243,12 +217,7 @@ impl ShaderSurfaceCache {
         self.referenced.len()
     }
 
-    /// Whether any shader surface exists at all.
-    ///
-    /// Every routing entry point here no-ops on an id it does not hold, so an
-    /// empty cache means no pointer position can reach a uniform. Sessions
-    /// without a single shader surface are the common case, and this lets the
-    /// pointer path skip searching a frame's glyphs for one.
+    /// Whether the cache holds no surface of any kind.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.surfaces.is_empty()
@@ -311,7 +280,7 @@ impl ShaderSurfaceCache {
         })
     }
 
-    /// Compile and install a WGSL or GLSL surface with the generated prelude.
+    /// Compile and install a WGSL surface with the generated prelude.
     ///
     /// # Errors
     ///
@@ -324,19 +293,16 @@ impl ShaderSurfaceCache {
         composite_sampler: &wgpu::Sampler,
         target_format: wgpu::TextureFormat,
         id: u32,
-        language: SurfaceShaderLanguage,
         user_source: &str,
         uniforms: &[SurfaceUniformInit],
         width: u32,
         height: u32,
         scale: f32,
-        animate: bool,
-        fps: Option<u32>,
         channel0: Option<u32>,
     ) -> Result<(u32, u32), String> {
         let (width_px, height_px) = Self::clamp_size(width, height, scale);
         let pipeline = pipeline::compile(
-            device, &self.uniform_bind_group_layout, target_format, language, user_source, uniforms,
+            device, &self.uniform_bind_group_layout, target_format, user_source, uniforms,
         )
         .map_err(|err| format!("shader surface {id}: {err}"))?;
 
@@ -347,7 +313,7 @@ impl ShaderSurfaceCache {
         // treat self-reference as unbound (transparent black).
         let channel0 = match channel0 {
             Some(channel) if channel == id => {
-                tracing::warn!("shader surface {id}: :channel0 cannot reference itself; ignored");
+                tracing::warn!("shader surface {id}: iChannel0 cannot be the surface itself; ignored");
                 None
             }
             other => other,
@@ -357,68 +323,12 @@ impl ShaderSurfaceCache {
             texture, view, composite_bind_group, (width, height), (width_px, height_px),
         );
         surface.scale = usable_scale(scale);
-        let mut program = Program::new(device, pipeline, channel0, uniforms, animate, fps);
+        let mut program = Program::new(device, pipeline, channel0, uniforms);
         self.bind_unchanneled(device, &mut program);
         surface.program = Some(program);
         self.surfaces.insert(id, surface);
-        tracing::info!(
-            "shader surface {id} created: {width_px}x{height_px}px animate={animate} channel0={channel0:?}"
-        );
+        tracing::info!("shader surface {id} created: {width_px}x{height_px}px channel0={channel0:?}");
         Ok((width_px, height_px))
-    }
-
-    /// Create a static surface from raw RGBA8 pixels (stage 1: GPU texture
-    /// from Lisp data, no shader).
-    #[cfg(test)]
-    pub(crate) fn create_pixels(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        composite_layout: &wgpu::BindGroupLayout,
-        composite_sampler: &wgpu::Sampler,
-        id: u32,
-        data: &[u8],
-        width: u32,
-        height: u32,
-    ) -> Result<(u32, u32), String> {
-        let width = width.clamp(1, MAX_SURFACE_SIZE);
-        let height = height.clamp(1, MAX_SURFACE_SIZE);
-        let expected = width as usize * height as usize * 4;
-        if data.len() < expected {
-            return Err(format!(
-                "surface {id}: pixel data too short: {} bytes, need {expected}",
-                data.len()
-            ));
-        }
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let (texture, view) = Self::make_texture(device, width, height, format, false);
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &data[..expected],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        let composite_bind_group =
-            Self::composite_bind_group(device, composite_layout, composite_sampler, &view);
-        // Pixel data defines both the logical and the physical size.
-        let size = (width, height);
-        let surface = CachedShaderSurface::new(texture, view, composite_bind_group, size, size);
-        self.surfaces.insert(id, surface);
-        tracing::info!("pixel surface {id} created: {width}x{height}px");
-        Ok((width, height))
     }
 
     /// Build the surface entry (its composite bind group) for a rendered
@@ -474,11 +384,10 @@ impl ShaderSurfaceCache {
     /// Resample every shared shader surface's render target to a new scale factor
     /// (DPI change / monitor move). Physical size is recomputed from the
     /// retained logical size EXACTLY as `create_shader` would at the new
-    /// scale — no round-trip drift across repeated rescales — and `iTime`,
-    /// uniforms, mouse, and animation state are preserved (the next
-    /// `render_pending` rewrites `iResolution` from the updated fields, and
-    /// re-renders because `dirty` is set). Pixel surfaces are content-defined
-    /// and left untouched. Surface-to-surface `iChannel0` wiring self-heals:
+    /// scale — no round-trip drift across repeated rescales — and the uniforms
+    /// are preserved (the next `render_pending` rewrites `iResolution` from
+    /// the updated fields, and re-renders because `dirty` is set). Surfaces
+    /// without a shader are left untouched. Surface-to-surface `iChannel0` wiring self-heals:
     /// the internal channel lookup reads `surface.view`, which is replaced in
     /// place. Returns `(id, new_width_px, new_height_px)` for each surface
     /// whose physical size actually changed, so the caller can re-charge
@@ -511,8 +420,8 @@ impl ShaderSurfaceCache {
         rescaled
     }
 
-    /// Give shader surface `id` a new logical size, keeping its pipeline,
-    /// uniforms and clock (a resize must not recompile the shader); it
+    /// Give shader surface `id` a new logical size, keeping its pipeline
+    /// and uniforms (a resize must not recompile the shader); it
     /// renders again on the next pass. The new physical size, or `None` for
     /// an unknown or pipeline-less surface.
     pub fn resize(
@@ -556,78 +465,7 @@ impl ShaderSurfaceCache {
         );
     }
 
-    /// Route a hover position into `iMouse.xy`. `u`/`v` are the pointer's
-    /// normalized position inside the composited quad (top-left origin, as
-    /// drawn); they map to physical pixels in Shadertoy's bottom-left y-up
-    /// convention. zw (click state) are left untouched. Sub-half-pixel moves
-    /// neither rewrite nor dirty, so a static surface re-renders on real
-    /// hover movement, not every frame the pointer rests on it.
-    pub(crate) fn set_mouse_uv(&mut self, id: u32, u: f32, v: f32) {
-        let Some(surface) = self.surfaces.get_mut(&id) else {
-            return;
-        };
-        if surface.program.is_none() {
-            // Pixel-upload surfaces have no uniforms to route.
-            return;
-        }
-        let [x, y] = surface.mouse_position(u, v);
-        if (x - surface.mouse[0]).abs() <= 0.5 && (y - surface.mouse[1]).abs() <= 0.5 {
-            return;
-        }
-        surface.mouse[0] = x;
-        surface.mouse[1] = y;
-        surface.invalidate();
-    }
-
-    /// Route a button press into `iMouse.zw` (Shadertoy click state). `u`/`v`
-    /// map exactly like `set_mouse_uv` — normalized position inside the
-    /// composited quad (top-left origin) to physical pixels, bottom-left y-up.
-    /// zw stay positive while the button is held; `set_mouse_release` negates
-    /// them. No dirty threshold: even a press at the previous position must
-    /// re-render, because the sign flip is the signal.
-    pub(crate) fn set_mouse_press_uv(&mut self, id: u32, u: f32, v: f32) {
-        if self.pressed.is_some_and(|p| p != id) {
-            // A new press landed on a different surface while another was
-            // still held (multi-button corner) — release the old one so its
-            // zw doesn't stay positive forever.
-            self.set_mouse_release();
-        }
-        let Some(surface) = self.surfaces.get_mut(&id) else {
-            return;
-        };
-        if surface.program.is_none() {
-            // Pixel-upload surfaces have no uniforms to route.
-            return;
-        }
-        [surface.mouse[2], surface.mouse[3]] = surface.mouse_position(u, v);
-        surface.invalidate();
-        self.pressed = Some(id);
-    }
-
-    /// Surface ID's `iMouse`.
-    pub(crate) fn mouse(&self, id: u32) -> Option<[f32; 4]> {
-        self.surfaces.get(&id).map(|surface| surface.mouse)
-    }
-
-    /// End the click on whichever surface is pressed: negate `iMouse.zw`
-    /// (Shadertoy "not pressed; last click was here"). No-op when nothing is
-    /// pressed, so callers may invoke it on every button release.
-    pub(crate) fn set_mouse_release(&mut self) {
-        let Some(id) = self.pressed.take() else {
-            return;
-        };
-        let Some(surface) = self.surfaces.get_mut(&id) else {
-            return;
-        };
-        surface.mouse[2] = -surface.mouse[2].abs();
-        surface.mouse[3] = -surface.mouse[3].abs();
-        surface.invalidate();
-    }
-
     pub fn free(&mut self, id: u32) {
-        if self.pressed == Some(id) {
-            self.pressed = None;
-        }
         if self.surfaces.remove(&id).is_some() {
             tracing::info!("shader surface {id} freed");
         }
@@ -635,16 +473,10 @@ impl ShaderSurfaceCache {
         self.written.free(id);
     }
 
-    /// Stamp a surface as composited this frame; animation demand and the
-    /// iTime clock stay live for `ACTIVE_GRACE` past the last composite.
+    /// Note that surface `id` was composited this frame.
     pub(crate) fn mark_drawn(&mut self, id: u32) {
         self.composited = true;
         self.drawn.insert(id);
-        if let Some(program) = self.surfaces.get_mut(&id).and_then(|s| s.program.as_mut()) {
-            // LIFETIME, NOT PHASE: shader_demand checks this grace window
-            // outside a frame, when there is no presentation sample.
-            program.activate_until(Instant::now() + ACTIVE_GRACE);
-        }
     }
 
     /// A glyph composite pass reached a visible surface glyph for `id`,

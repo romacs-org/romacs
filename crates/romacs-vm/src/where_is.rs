@@ -52,7 +52,6 @@ fn equal(cx: &Leaf<'_>, a: Value, b: Value) -> Faulty<bool> {
     if a == b { return Ok(true); }
     cx.equal(a, b).map_err(|fault| match fault {
         crate::hash::HashFault::Wrong(predicate, value) => Fault::Wrong(predicate, value),
-        crate::hash::HashFault::Error("circular-list", Some(value)) => Fault::Circular(value),
         crate::hash::HashFault::Error(message, _) => Fault::Error(message.into()),
         _ => Fault::Error("equal failed".into()),
     })

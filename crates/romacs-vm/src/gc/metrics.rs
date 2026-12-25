@@ -67,7 +67,6 @@ fn object_storage_bytes(o: &data::Object, capacity: bool, native_nodes: &mut Has
         data::Object::CharTable(t) => t.storage_bytes_seen(capacity, native_nodes),
         data::Object::SubCharTable(node) => char_table::CharTableNode::storage_bytes(node, capacity, native_nodes),
         data::Object::Buffer(t) => size_of::<annotations::AnnotatedBuffer>() + t.storage_bytes(capacity),
-        data::Object::SyntaxTable(t) => size_of_val(t) + t.len() * size_of::<(u32, romacs_regex::SyntaxClass)>(),
         data::Object::HashTable(t) => t.storage_bytes(capacity),
         data::Object::Obarray(t) => t.storage_bytes(capacity),
     }

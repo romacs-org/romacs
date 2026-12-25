@@ -11,7 +11,7 @@ impl Vm {
         if matches!(symbol, Value::NIL | Value::TRUE) {
             return match p {
                 Op::SpecialVariableP => Ok(Value::TRUE),
-                Op::Fboundp | Op::CustomVariableP => Ok(Value::NIL),
+                Op::Fboundp => Ok(Value::NIL),
                 _ => Err("setting constant".into()),
             };
         }
@@ -19,10 +19,6 @@ impl Vm {
         match p {
             Op::Fboundp => Ok(Value::from_bool(!matches!(self.slots[slot].function, Value::UNBOUND | Value::NIL))),
             Op::SpecialVariableP => Ok(Value::from_bool(self.slot_is_special(slot))),
-            Op::CustomVariableP => {
-                let property = self.intern("standard-value");
-                Ok(Value::from_bool(self.symbol_property(symbol, property)? != Value::NIL))
-            }
             Op::DefvarFileLocal => self.defvar_file_local(slot, symbol),
             Op::Set | Op::Makunbound => {
                 let value = (p == Op::Set).then(|| self.mutator.stack[start + 1]);

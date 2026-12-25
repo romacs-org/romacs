@@ -1171,8 +1171,7 @@ Each slice is landable on its own:
   - the event schema and its vectors (Events);
   - the epoch, the host's run (Cursors).
 - *S1 — the service core*, inside the desktop process:
-  - the host's v0.1 changes: the journaled =written= record, and
-    =--input-tag= for per-turn prompts;
+  - the host's v0.1 changes: the journaled =written= record;
   - launches tracked in their own units, with no =setsid= fallback for
     hosts the service starts;
   - =romacs-agent-service.el= on =service.sock=: watch, open, history,

@@ -394,29 +394,4 @@ mod tests {
         assert_eq!(vm.slots[fresh_slot].function, Value::UNBOUND);
         assert_eq!(vm.eval_source("(symbol-function c5-temp-sym)").unwrap().display().unwrap(), "nil");
     }
-
-    #[test]
-    fn annotation_intern_inhibits_user_macros_and_restores_them() {
-        let mut vm = Vm::new();
-        assert!(!vm.names.contains_key("kill-region"));
-        vm.eval_source(
-            "(progn (defvar c5-expanded 0)
-                    (defmacro kill-new (&rest _args)
-                      (setq c5-expanded (1+ c5-expanded))
-                      (list 'quote 'user-macro-ran)))",
-        )
-        .unwrap();
-        let kill_new = vm.slot("kill-new");
-        assert!(vm.is_macro(kill_new));
-        // Interning `kill-region` compiles its built-in annotation body, which
-        // mentions `kill-new`, without expanding the user macro.
-        let kill_region = vm.slot("kill-region");
-        assert!(!vm.is_macro(kill_region));
-        assert_ne!(vm.slots[kill_region].function, Value::UNBOUND);
-        assert_eq!(vm.eval_source("c5-expanded").unwrap().display().unwrap(), "0");
-        assert!(vm.is_macro(kill_new));
-        let expanded = vm.eval_source("(macroexpand '(kill-new 1))").unwrap().display().unwrap();
-        assert_eq!(expanded, "(quote user-macro-ran)");
-        assert_eq!(vm.eval_source("c5-expanded").unwrap().display().unwrap(), "1");
-    }
 }

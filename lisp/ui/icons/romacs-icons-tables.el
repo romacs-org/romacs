@@ -329,7 +329,6 @@
     (romacs-pass-menu-mode "nf-md-shield_key_outline" romacs-icons-yellow)
     (romacs-pass-edit-mode "nf-md-shield_key_outline" romacs-icons-yellow)
     (romacs-model-view-mode "nf-md-cube_outline" romacs-icons-cyan)
-    (romacs-shader-playground-mode "nf-fa-paint_brush" romacs-icons-green)
     (romacs-live-ledger-mode "nf-fa-bolt" romacs-icons-yellow)
     (romacs-live-test-mode "nf-fa-bolt" romacs-icons-yellow)
     (gnosis-mode "nf-md-brain" romacs-icons-magenta)

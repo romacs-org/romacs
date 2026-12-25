@@ -32,7 +32,7 @@ fn targets_share_buffers_that_later_renders_reuse() {
     let [red, green, blue] = [Color::rgb8(255, 0, 0), Color::rgb8(0, 255, 0), Color::rgb8(0, 0, 255)];
     let list = DrawList { targets: vec![target(1, (LEFT, red), (RIGHT, green)), target(0, (RIGHT, blue), (LEFT, red))] };
     let atlas = crate::WgpuGlyphAtlas::new(device);
-    let mut pass = ScenePass::new(device, queue, atlas.bind_group_layout());
+    let mut pass = ScenePass::new(device, atlas.bind_group_layout());
     let mut created = Vec::new();
     for _ in 0..5 {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

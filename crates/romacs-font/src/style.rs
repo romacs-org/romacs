@@ -106,7 +106,7 @@ pub(crate) fn gnu_width(class: u16) -> u16 {
 }
 
 /// OS/2 width class for a Fontconfig `FC_WIDTH` value (the same numerics as
-/// GNU's `width_table`), bucketed as layout's Fontconfig adapter does.
+/// GNU's `width_table`).
 pub(crate) fn width_class_from_fontconfig(width: i32) -> u16 {
     match width {
         i32::MIN..=56 => 1,
@@ -136,7 +136,7 @@ pub(crate) fn css_weight_from_fontconfig(weight: i32) -> u16 {
     }
 }
 
-/// GNU `font_score` slant distance, as `selection.rs` encodes it.
+/// GNU `font_score` slant distance.
 fn slant_distance(requested: FontSlantKind, candidate: FontSlantKind) -> u32 {
     use FontSlantKind::{Italic, Normal, Oblique};
     match (requested, candidate) {
@@ -149,8 +149,6 @@ fn slant_distance(requested: FontSlantKind, candidate: FontSlantKind) -> u32 {
 /// Lexicographic score: lower is better. Field order is the policy.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct StyleScore {
-    /// Non-style compatibility (family affinity, spacing), compared first.
-    compatibility: u32,
     width: u32,
     weight: u32,
     slant: u32,
@@ -160,12 +158,11 @@ impl StyleScore {
     /// GNU font.c:2133-2142 packs all style distances with bitwise OR.
     /// Shifts can overlap after duplicate orders; height remains deferred/zero.
     #[must_use]
-    pub fn ordered(self, state: romacs_layout_input::FontSelectionState) -> (u32, u32) {
+    pub fn ordered(self, state: romacs_layout_input::FontSelectionState) -> u32 {
         let [width, _height, weight, slant] = state.shifts();
-        (self.compatibility,
-            (self.width.min(127) << width)
-                | (self.weight.min(127) << weight)
-                | (self.slant.min(127) << slant))
+        (self.width.min(127) << width)
+            | (self.weight.min(127) << weight)
+            | (self.slant.min(127) << slant)
     }
 }
 
@@ -175,7 +172,6 @@ impl StyleScore {
 /// GNU's size distance is zero.
 #[must_use]
 pub fn style_score(
-    compatibility: u32,
     weight: u16,
     slant: FontSlantKind,
     width: u16,
@@ -184,7 +180,6 @@ pub fn style_score(
     candidate_width: u16,
 ) -> StyleScore {
     StyleScore {
-        compatibility,
         width: u32::from(gnu_width(candidate_width).abs_diff(gnu_width(width))),
         weight: u32::from(
             gnu_weight(candidate_weight)

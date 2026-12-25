@@ -4,23 +4,6 @@ fn run(vm: &mut Vm, v: serde_json::Value) -> Value {
     let f = vm.compile(&Form::from_json(v).unwrap()).unwrap();
     vm.execute_raw(f).unwrap()
 }
-#[test]
-fn yank_part_splits_only_when_the_resolved_handler_changes() {
-    let mut vm = Vm::new();
-    let value = run(&mut vm, serde_json::json!([
-        "let", [["s", {"string":"λ🙂ê!"}], ["handler", ["list", ["quote", "insert"]]]],
-        ["put", ["quote", "category-a"], ["quote", "yank-handler"], "handler"],
-        ["put-text-property", 0, 1, ["quote", "yank-handler"], "handler", "s"],
-        ["put-text-property", 1, 3, ["quote", "category"], ["quote", "category-a"], "s"],
-        ["put-text-property", 2, 3, ["quote", "face"], ["quote", "bold"], "s"],
-        ["let", [["part", ["#:vm2-yank-part", "s"]]],
-         ["vector", ["eq", ["aref", "part", 0], "handler"],
-          ["length", ["aref", "part", 1]],
-          ["get-text-property", 2, ["quote", "face"], ["aref", "part", 1]],
-          ["aref", "part", 2], ["aref", "part", 3]]]
-    ]));
-    assert_eq!(vm.display(value).unwrap(), "[t 3 bold insert 3]");
-}
 
 /// With no buffer current (nil, index 0) a property lookup reads the
 /// variable's default: there are no buffer-local values to read.

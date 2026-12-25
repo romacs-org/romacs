@@ -121,12 +121,11 @@ fn site_message(vm: &mut Vm, site: usize) -> Option<String> {
 }
 
 const GUI_SUPPORT: &str = "(setq romacs-gui-quit-requested nil)
-(fset 'romacs-gui--window-child (symbol-function 'window-child))
 (defun romacs-gui-root ()
   (let ((w (selected-window))) (while (window-parent w) (setq w (window-parent w))) w))
 (defun romacs-gui-leaves (w)
   (if (window-live-p w) (list w)
-    (let ((child (romacs-gui--window-child w)) (leaves nil))
+    (let ((child (or (window-top-child w) (window-left-child w))) (leaves nil))
       (while child
         (setq leaves (append leaves (romacs-gui-leaves child)))
         (setq child (window-next-sibling child)))

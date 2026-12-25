@@ -43,7 +43,7 @@ fn sweep_staging(root: &Path) -> std::io::Result<()> {
 /// that what stays is within 80% of BUDGET bytes and `MAX_FILES` files; none
 /// unless one bound is passed.
 #[must_use]
-pub fn evictions<P: Clone>(mut files: Vec<(std::time::SystemTime, u64, P)>, budget: u64, max_files: u64) -> Vec<P> {
+pub(crate) fn evictions<P: Clone>(mut files: Vec<(std::time::SystemTime, u64, P)>, budget: u64, max_files: u64) -> Vec<P> {
     let (mut bytes, mut count) = (files.iter().map(|f| f.1).sum::<u64>(), files.len() as u64);
     if bytes <= budget && count <= max_files {
         return vec![];

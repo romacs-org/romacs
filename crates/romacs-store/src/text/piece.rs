@@ -164,7 +164,7 @@ impl Piece {
     /// Sequence of chunk-sized buffers: UTF-8/raw mixed when `multibyte`,
     /// unibyte raw otherwise (zero copy for each `<= 32 KiB` buffer).
     #[must_use]
-    pub fn from_bytes_chunks(chunks: impl IntoIterator<Item = Vec<u8>>, multibyte: bool) -> Self {
+    pub(crate) fn from_bytes_chunks(chunks: impl IntoIterator<Item = Vec<u8>>, multibyte: bool) -> Self {
         if multibyte {
             let chunks = scan_owned_chunks(chunks, ScanMode::Mixed).unwrap_or_default();
             Self::from_chunks(chunks, true)
