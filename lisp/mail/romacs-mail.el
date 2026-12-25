@@ -16,6 +16,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-mail-look)
 (require 'romacs-mail-point)
+(require 'romacs-mail-runtime)
 
 (declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
 
@@ -363,16 +364,6 @@ Only one does: two editors with different programs would take turns.")
         (romacs-mail--notify "Waiting for the mail daemon to start"))
       t)))
 
-(defun romacs-mail-socket-path ()
-  "Return the Unix socket path of the `romacs-mail' daemon."
-  (let ((runtime (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
-    (expand-file-name "romacs/services/mail.sock" runtime)))
-
-(defun romacs-mail-outbox-dir ()
-  "Return the spool directory for outgoing messages."
-  (let ((runtime (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
-    (expand-file-name "romacs/mail/outbox" runtime)))
-
 (defun romacs-mail-unsaved-dir ()
   "Return the directory for sent messages that have no Sent copy.
 It is beside the index and, unlike the outbox, outlasts the login."
@@ -491,35 +482,49 @@ It is beside the index and, unlike the outbox, outlasts the login."
 (defun romacs-mail--spawn-daemon ()
   "Start `romacs-mail serve' detached without blocking the main loop.
 It outlives this session: with `setsid', else (macOS has none) as a
-process this one starts and does not keep."
-  (when-let* ((program (romacs-mail--program)))
-    (ignore-errors
+process this one starts and does not keep.  Nil: its directory is not private."
+  (when-let* ((program (romacs-mail--program)) (socket (romacs-mail-socket-path)))
+    (ignore-error (error quit)
+      (romacs-mail-ensure-runtime-dirs)
       (if (executable-find "setsid")
-          (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve")
-                        :connection-type 'pipe :noquery t
-                        :buffer nil :sentinel #'ignore)
-        (call-process program nil 0 nil "serve"))
+          (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve" "--socket" socket)
+                        :connection-type 'pipe :noquery t :buffer nil :sentinel #'ignore)
+        (call-process program nil 0 nil "serve" "--socket" socket))
       t)))
+
+(defun romacs-mail--give-up (conn why)
+  "Leave CONN for the reason WHY: say it, and fail what is queued."
+  (when (eq conn romacs-mail--conn)
+    (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
+      (setq romacs-mail--conn nil)
+      (romacs-mail--notify why 'error)
+      (romacs-mail--fail-callbacks queued (romacs-mail--error "unavailable" why)))))
+
+(defun romacs-mail--open-socket (conn)
+  "Connect CONN to the daemon, unless CONN is given up meanwhile."
+  (let ((proc (make-network-process
+               :name "romacs-mail" :family 'local :service (romacs-mail-socket-path)
+               :noquery t :coding 'no-conversion
+               :filter #'romacs-mail--filter
+               :sentinel #'romacs-mail--sentinel)))
+    (if (not (eq conn romacs-mail--conn)) (delete-process proc)
+      (process-put proc 'romacs-mail-conn conn)
+      (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))))
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a local socket connection for CONN; nil when it is to be retried.
-A full listener makes it wait, and CONN can be given up meanwhile.  A
+A full listener makes it wait, and CONN can be given up meanwhile: so it is
+when the socket's directory is another user's, who would read the mail.  A
 \\[keyboard-quit] ends that wait alone: CONN has requests of others queued."
-  (let ((socket (romacs-mail-socket-path)))
-    (setf (romacs-mail--conn-connecting conn) t)
-    (unwind-protect
-        (condition-case nil
-            (let ((proc (make-network-process
-                         :name "romacs-mail" :family 'local :service socket
-                         :noquery t :coding 'no-conversion
-                         :filter #'romacs-mail--filter
-                         :sentinel #'romacs-mail--sentinel)))
-              (if (not (eq conn romacs-mail--conn)) (delete-process proc)
-                (process-put proc 'romacs-mail-conn conn)
-                (setf (romacs-mail--conn-rpc conn) (romacs-agent-rpc-make proc conn)))
-              t)
-          ((error quit) (not (eq conn romacs-mail--conn))))
-      (setf (romacs-mail--conn-connecting conn) nil))))
+  (setf (romacs-mail--conn-connecting conn) t)
+  (unwind-protect
+      (condition-case nil
+          (progn
+            (condition-case err (romacs-mail-ensure-runtime-dirs) (error (romacs-mail--give-up conn (error-message-string err))))
+            (when (eq conn romacs-mail--conn) (romacs-mail--open-socket conn))
+            t)
+        ((error quit) (not (eq conn romacs-mail--conn))))
+    (setf (romacs-mail--conn-connecting conn) nil)))
 
 (defun romacs-mail--retry-connect ()
   "Timer callback retrying socket connection after spawning the daemon."
@@ -527,13 +532,9 @@ A full listener makes it wait, and CONN can be given up meanwhile.  A
     (setf (romacs-mail--conn-retry-timer conn) nil)
     (unless (or (romacs-mail--try-socket conn)
                 (romacs-mail--schedule-retry conn))
-      (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
-        (setq romacs-mail--conn nil)
-        (romacs-mail--notify "Mail daemon did not answer" 'error)
-        (romacs-mail--fail-callbacks
-         queued (romacs-mail--error "unavailable" "Mail daemon did not answer"))
-        (when romacs-mail--was-connected
-          (romacs-mail--schedule-reconnect))))))
+      (romacs-mail--give-up conn "Mail daemon did not answer")
+      (when romacs-mail--was-connected
+        (romacs-mail--schedule-reconnect)))))
 
 (defun romacs-mail-connect ()
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
@@ -592,8 +593,9 @@ so this asks before: a message it is sending could be cut short."
   (interactive)
   (when (or (romacs-mail-connected-p)
             (y-or-n-p "A message the mail daemon is sending now could be lost or arrive twice.  End it? "))
+    (romacs-mail-ensure-runtime-dirs)
     (make-process
-     :name "romacs-mail-stop" :command (list (romacs-mail--program) "stop")
+     :name "romacs-mail-stop" :command (list (romacs-mail--program) "stop" "--socket" (romacs-mail-socket-path))
      :buffer (generate-new-buffer " *romacs-mail-stop*")
      :connection-type 'pipe :noquery t
      :sentinel (lambda (process _event)

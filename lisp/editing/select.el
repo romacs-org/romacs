@@ -318,8 +318,6 @@ decoded.  If `gui-get-selection' signals an error, return nil."
   "Return the PRIMARY selection, or the best emulation thereof."
   (or (gui--selection-value-internal 'PRIMARY)
       (error "No selection is available")))
-(define-obsolete-function-alias 'x-get-selection-value
-  'gui-get-primary-selection "25.1")
 
 ;;; Lower-level, backend dependent selection handling.
 

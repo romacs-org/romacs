@@ -20,6 +20,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-composer)
+(require 'romacs-quantity)
 
 (defun romacs-agent-ui--harness-icon (harness)
   (let* ((icon (or (plist-get (cdr (gethash harness romacs-agent--driver-table)) :icon) 'chip-working))
@@ -240,7 +241,7 @@ HISTORY says the chat shows a read-only transcript."
                                 'face 'romacs-agent-log-header-key)
                     " resumes"))
           (when elapsed
-            (concat (propertize (format "  %ds · " elapsed) 'face 'romacs-agent-log-note)
+            (concat (propertize (concat "  " (romacs-duration elapsed) " · ") 'face 'romacs-agent-log-note)
                     (romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))
 
 (provide 'romacs-agent-log-header)

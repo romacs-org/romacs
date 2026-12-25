@@ -31,6 +31,7 @@
 (require 'romacs-ui-card)
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
+(require 'romacs-truncate)
 
 (defvar-local romacs-agent-log-rounds--hues nil
   "Each session this chat heard from to its hue (`romacs-ui-hue-assign').")
@@ -59,21 +60,6 @@
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
 
-(defun romacs-agent-log-rounds--words (text width)
-  "TEXT in WIDTH columns, cut at a word's end before an ellipsis, never
-inside one (unless its first word is longer)."
-  (if (<= (string-width text) width) text
-    (let* ((ellipsis (truncate-string-ellipsis))
-           (cut (truncate-string-to-width text (- width (string-width ellipsis))))
-           ;; Cut inside a word: back to the end of the one before.
-           (word (and (< (length cut) (length text)) (not (memq (aref text (length cut)) '(?\s ?\t)))
-                      (string-match "[ \t]+[^ \t]*\\'" cut))))
-      ;; Ends as a word does: no lone operator or separator before the
-      ;; ellipsis (one a word ends with, as C++'s, stays).
-      (concat (string-trim-right (if (and word (> word 0)) (substring cut 0 word) cut)
-                                 "\\(?:[ \t]+[^[:alnum:] \t]+\\)*[ \t:,;·]*")
-              ellipsis))))
-
 (defun romacs-agent-log-rounds--hue (sender)
   "The hue SENDER, a session's name, keeps in this chat."
   (gethash sender (setq romacs-agent-log-rounds--hues
@@ -90,7 +76,7 @@ inside one (unless its first word is longer)."
   (let ((state (plist-get incoming :state)))
     (romacs-ui-card-head
      ;; A session's title is as long as a name.
-     (romacs-agent-log-rounds--words (or (plist-get incoming :from) "elsewhere") 60)
+     (romacs-truncate-words (or (plist-get incoming :from) "elsewhere") 60)
      :look look :icon (romacs-agent-glyph 'from)
      :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones))
      :meta (and time (format-time-string "%H:%M" time)))))
@@ -112,8 +98,7 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
          ;; How many lines it leaves out, when all of it was read.
          (more (and (<= (length body) 4096) (- (length lines) (length shown)))))
     (let ((rendered
-           (concat (mapconcat (lambda (line)
-                                (truncate-string-to-width line width nil nil (truncate-string-ellipsis)))
+           (concat (mapconcat (lambda (line) (romacs-truncate line width))
                               shown "\n")
                    (if (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) width)) shown))
                        (concat "\n" (romacs-agent-log--omission more))

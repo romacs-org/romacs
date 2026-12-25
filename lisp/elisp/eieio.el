@@ -397,9 +397,6 @@ contents of field NAME is matched against PAT, or they can be of
 ;;  well embedded into an object.
 ;;
 
-(define-obsolete-function-alias
-  'object-class-fast #'eieio-object-class "24.4")
-
 ;; In the past, every EIEIO object had a `name' field, so we had the
 ;; two methods `eieio-object-name-string' and
 ;; `eieio-object-set-name-string' "for free".  Since this field is
@@ -412,9 +409,6 @@ contents of field NAME is matched against PAT, or they can be of
   "Return a string which is OBJ's name."
   (or (gethash obj eieio--object-names)
       (format "%x" (sxhash-eq obj))))
-
-(define-obsolete-function-alias
-  'object-name-string #'eieio-object-name-string "24.4")
 
 (defun eieio-object-name (obj &optional extra)
   "Return a printed representation for object OBJ.
@@ -444,8 +438,6 @@ If EXTRA, include that in the string returned to represent the symbol."
   "Return a Lisp like symbol name for OBJ's class."
   (cl-check-type obj eieio-object)
   (eieio-class-name (eieio--object-class obj)))
-(define-obsolete-function-alias
-  'object-class-name #'eieio-object-class-name "24.4")
 
 (defun eieio-class-parents (class)
   ;; FIXME: What does "(overload of variable)" mean here?
@@ -457,25 +449,14 @@ If EXTRA, include that in the string returned to represent the symbol."
         nil
       parents)))
 
-(define-obsolete-function-alias 'class-parents #'eieio-class-parents "24.4")
-
 (defun eieio-class-children (class)
   "Return child classes to CLASS."
   (cl-check-type class class)
   (eieio--class-children (cl--find-class class)))
-(define-obsolete-function-alias
-  'class-children #'eieio-class-children "24.4")
-
-;; Official CLOS functions.
-(define-obsolete-function-alias
-  'class-direct-superclasses #'eieio-class-parents "24.4")
-(define-obsolete-function-alias
-  'class-direct-subclasses #'eieio-class-children "24.4")
 
 (defmacro eieio-class-parent (class)
   "Return first parent class to CLASS.  (overload of variable)."
   `(car (eieio-class-parents ,class)))
-(define-obsolete-function-alias 'class-parent #'eieio-class-parent "24.4")
 
 (defun same-class-p (obj class)
   "Return t if OBJ is of class-type CLASS."
@@ -691,9 +672,6 @@ Its slots are automatically adopted by classes with no specified parents."
   :abstract t)
 
 (setq eieio-default-superclass (cl--find-class 'eieio-default-superclass))
-
-(define-obsolete-function-alias 'standard-class
-  #'eieio-default-superclass "26.1")
 
 ;;;###autoload
 (cl-defgeneric make-instance (class &rest initargs)

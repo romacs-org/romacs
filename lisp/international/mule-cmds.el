@@ -85,7 +85,7 @@
     (define-key map [separator-3] menu-bar-separator)
     (define-key map [set-terminal-coding-system]
       '(menu-item "For Terminal" set-terminal-coding-system
-        :enable (null (memq initial-window-system '(x ns pgtk android)))
+        :enable (null (memq initial-window-system '(x ns pgtk)))
         :help "How to encode terminal output"))
     (define-key map [set-keyboard-coding-system]
       '(menu-item "For Keyboard" set-keyboard-coding-system
@@ -346,10 +346,8 @@ This also sets the following values:
       if CODING-SYSTEM is ASCII-compatible"
   (check-coding-system coding-system)
   (setq-default buffer-file-coding-system coding-system)
-  (if (or (eq system-type 'darwin)
-          (eq system-type 'android))
-      ;; The file-name coding system on Darwin and Android systems is
-      ;; always UTF-8.
+  (if (eq system-type 'darwin)
+      ;; The file-name coding system on Darwin systems is always UTF-8.
       (setq default-file-name-coding-system 'utf-8-unix)
     (if (and (or (not coding-system)
 		 (coding-system-get coding-system 'ascii-compatible-p)))

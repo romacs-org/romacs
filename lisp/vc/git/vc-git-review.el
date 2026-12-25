@@ -6,8 +6,8 @@
 ;; The review list's queries (vc-review.el): what work is in flight in a
 ;; repository, its worktrees and branches against a trunk.  Each runs git
 ;; asynchronously and hands its CALLBACK plain data; the parsers are pure.
-;; Git runs with --no-optional-locks: probing another worktree must never
-;; take its index lock while an agent commits there.
+;; Git runs without optional locks (`vc-git--query-environment'): probing
+;; another worktree must never take its index lock while an agent commits there.
 
 ;;; Code:
 
@@ -16,28 +16,8 @@
 
 (defun vc-git--review-run (root args callback)
   "Run git ARGS in ROOT asynchronously, return the process.
-CALLBACK gets the exit status and the standard output as a string; on a
-non-zero exit, the standard error instead."
-  (let* ((default-directory (file-name-as-directory root))
-         (out (generate-new-buffer " *vc-git-review*" t))
-         (err (generate-new-buffer " *vc-git-review-err*" t)))
-    (condition-case failure
-        (make-process
-         :name "vc-git-review" :buffer out :stderr err :noquery t :connection-type 'pipe
-         :command (append (list vc-git-program "--no-optional-locks" "-c" "core.quotepath=false") args)
-         :sentinel (lambda (process _event)
-                     (when (memq (process-status process) '(exit signal))
-                       (let* ((exit (process-exit-status process))
-                              (text (with-current-buffer (if (zerop exit) out err) (buffer-string))))
-                         ;; Standard error can land after the exit: never an
-                         ;; empty failure.
-                         (when (and (/= exit 0) (string-blank-p text))
-                           (setq text (format "%s %s failed (exit %d)" vc-git-program (car args) exit)))
-                         (kill-buffer out)
-                         (kill-buffer err)
-                         (funcall callback exit text)))))
-      (t (let ((kill-buffer-query-functions nil)) (mapc #'kill-buffer (list out err)))
-         (signal (car failure) (cdr failure))))))
+CALLBACK gets the output as a string and nil, or nil and git's error."
+  (vc-git--async-process root args (vc-git--change-output callback #'identity)))
 
 (defun vc-git--review-split (text)
   "TEXT's NUL-separated fields, the empty ones kept."
@@ -64,9 +44,8 @@ there is one, else the remote's), else main, else master, else nil."
 nil when there is none, or (:error MESSAGE)."
   (vc-git--review-run root '("for-each-ref" "--format=%(refname)%00%(symref)"
                              "refs/remotes/origin/HEAD" "refs/heads/")
-                      (lambda (exit text)
-                        (funcall callback (if (zerop exit) (vc-git-review-parse-trunk text)
-                                            (list :error (string-trim text)))))))
+                      (lambda (text error)
+                        (funcall callback (if error (list :error error) (vc-git-review-parse-trunk text))))))
 
 (defun vc-git-review-parse-worktrees (text)
   "The worktrees of TEXT, `git worktree list --porcelain -z' output: each
@@ -138,8 +117,8 @@ commits.  That process is added to HANDLE, the call's list of processes."
       (condition-case nil
           (nconc handle
                  (list (vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
-                                           (lambda (exit text)
-                                             (funcall done (and (zerop exit) (vc-git-review-parse-commits text)))))))
+                                           (lambda (text _error)
+                                             (funcall done (and text (vc-git-review-parse-commits text)))))))
         (error (funcall done nil))
         (quit (funcall done nil) (signal 'quit nil))))))
 
@@ -154,18 +133,18 @@ detached heads runs once both are done, added to that list."
     (cl-flet ((landed ()
                 (when (zerop (cl-decf left))
                   (if failed
-                      (funcall callback (list :error (string-trim failed)))
+                      (funcall callback (list :error failed))
                     (vc-git--review-detached root worktrees branches handle callback)))))
       (setq handle
         (list
          (vc-git--review-run root '("worktree" "list" "--porcelain" "-z")
-                             (lambda (exit text)
-                               (if (zerop exit) (setq worktrees (vc-git-review-parse-worktrees text)) (setq failed text))
+                             (lambda (text error)
+                               (if error (setq failed error) (setq worktrees (vc-git-review-parse-worktrees text)))
                                (landed)))
          (vc-git--review-run root (list "for-each-ref" (vc-git--review-ref-format trunk) "refs/heads/")
-                             (lambda (exit text)
+                             (lambda (text error)
                                ;; A trunk git cannot find fails the whole query.
-                               (if (zerop exit) (setq branches (vc-git-review-parse-branches text)) (setq failed text))
+                               (if error (setq failed error) (setq branches (vc-git-review-parse-branches text)))
                                (landed))))))))
 
 (defun vc-git--review-file (file)
@@ -202,16 +181,16 @@ new files, else nil."
 ROOT; call CALLBACK with the answer of `vc-git-review-parse-status',
 or `unknown' when git could not tell."
   (vc-git--review-run root (list "-C" worktree "status" "--porcelain" "-unormal")
-                      (lambda (exit text)
-                        (funcall callback (if (zerop exit) (vc-git-review-parse-status text) 'unknown)))))
+                      (lambda (text error)
+                        (funcall callback (if error 'unknown (vc-git-review-parse-status text))))))
 
 (defun vc-git-review-counts (root trunk rev callback)
   "Count REV's commits ahead of and behind TRUNK in ROOT; call CALLBACK
 with (:ahead N :behind M), or nil when git could not tell."
   (vc-git--review-run root (list "rev-list" "--left-right" "--count" (concat trunk "..." rev))
-                      (lambda (exit text)
+                      (lambda (text _error)
                         (funcall callback
-                                 (pcase (and (zerop exit) (mapcar #'string-to-number (split-string text)))
+                                 (pcase (and text (mapcar #'string-to-number (split-string text)))
                                    (`(,behind ,ahead) (list :ahead ahead :behind behind)))))))
 
 (provide 'vc-git-review)

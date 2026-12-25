@@ -26,7 +26,7 @@ an error when git fails."
   (with-temp-buffer
     (let ((default-directory (file-name-as-directory root))
           (process-environment (append (and index (list (concat "GIT_INDEX_FILE=" index)))
-                                       romacs-agent-git-variables process-environment)))
+                                       vc-git-redirecting-variables process-environment)))
       (unless (zerop (apply #'call-process "git" nil t nil "--no-pager" args))
         (error "git %s: %s" (car args) (string-trim (buffer-string))))
       (buffer-string))))

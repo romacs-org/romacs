@@ -902,10 +902,6 @@ Of two values for one property the last holds, as when each is put."
         (setf (flymake--diag-level diag) (car look)
               (flymake--diag-properties diag) (cdr look))))))
 
-;; Nothing in Flymake uses this at all any more, so this is just for
-;; third-party compatibility.
-(define-obsolete-function-alias 'flymake-display-warning 'message-box "26.1")
-
 (defvar-local flymake--state nil
   "State of a buffer's multiple Flymake backends.
 The keys to this hash table are functions as found in
@@ -1694,6 +1690,14 @@ TYPE is usually keyword `:error', `:warning' or `:note'."
 ;;;
 (defvar-local flymake--diagnostics-buffer-source nil)
 
+(defvar-local flymake--listed nil
+  "What a listing's rows are of: from their ids, plists of `:diagnostic',
+`:line', `:col' and `:severity'.")
+
+(defun flymake--listed (id property)
+  "PROPERTY of the diagnostic whose row in this listing is named ID."
+  (and flymake--listed (plist-get (gethash id flymake--listed) property)))
+
 (defvar flymake-diagnostics-buffer-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "RET") #'flymake-goto-diagnostic)
@@ -1710,9 +1714,8 @@ TYPE is usually keyword `:error', `:warning' or `:note'."
   "From Flymake diagnostics buffer, show source of diagnostic at POS."
   (interactive (list (point) t))
   (let* ((diagnostics-buffer (current-buffer))
-         (id (or (tabulated-list-get-id pos)
-                 (user-error "Nothing at point")))
-         (diag (plist-get id :diagnostic))
+         (diag (or (flymake--listed (tabulated-list-get-id pos) :diagnostic)
+                   (user-error "Nothing at point")))
          (locus (flymake--diag-locus diag))
          (beg (flymake--diag-beg diag))
          (end (flymake--diag-end diag))
@@ -1747,19 +1750,51 @@ POS can be a buffer position or a button"
   (pop-to-buffer
    (flymake-show-diagnostic (if (button-type pos) (button-start pos) pos))))
 
+(defun flymake--listed-before (property)
+  "The order of a listing's entries by PROPERTY, a number.
+One whose place is not known has none, and comes last."
+  (lambda (a b)
+    (< (or (flymake--listed (car a) property) most-positive-fixnum)
+       (or (flymake--listed (car b) property) most-positive-fixnum))))
+
 (defvar flymake--tabulated-list-format-base
   `[("File" 15)
-    ("Line" 4 ,(lambda (l1 l2)
-                 (< (plist-get (car l1) :line)
-                    (plist-get (car l2) :line)))
+    ("Line" 4 ,(flymake--listed-before :line)
      :right-align t)
     ("Col" 3 nil :right-align t)
-    ("Type" 4 ,(lambda (l1 l2)
-                 (< (plist-get (car l1) :severity)
-                    (plist-get (car l2) :severity))))
+    ("Type" 4 ,(flymake--listed-before :severity))
     ("Origin" 6 t)
     ("Code" 4 t)
     ("Message" 0 t)])
+
+(defun flymake--listing-place (diag)
+  "Where DIAG is now, (LINE . COL), or nil when that is not known."
+  (let ((overlay (flymake--diag-overlay diag)))
+    (cond ((and overlay (overlay-buffer overlay))
+           (with-current-buffer (overlay-buffer overlay)
+             (save-excursion
+               (goto-char (overlay-start overlay))
+               (cons (line-number-at-pos) (- (point) (line-beginning-position))))))
+          ;; Not annotated, maybe foreign.
+          ((car-safe (flymake--diag-beg diag)) (flymake--diag-beg diag))
+          ((car-safe (flymake--diag-orig-beg diag)) (flymake--diag-orig-beg diag)))))
+
+(defun flymake--name-listed (entries)
+  "Name each of ENTRIES, (PLIST CELLS), by what its diagnostic says.
+An id is the file, origin, code, message and which of those alike it is
+from the top: it stays as lines come and go above.  Return `flymake--listed'."
+  (let ((seen (make-hash-table :test #'equal)) (listed (make-hash-table :test #'equal)))
+    ;; One whose place is not known has no name.
+    (dolist (entry (sort (seq-filter #'car entries)
+                         :key (lambda (entry) (list (plist-get (car entry) :line) (plist-get (car entry) :col))))
+                   listed)
+      (let* ((diag (plist-get (car entry) :diagnostic))
+             (locus (flymake-diagnostic-buffer diag))
+             (says (list (or (and (bufferp locus) (buffer-file-name locus)) locus) (flymake-diagnostic-origin diag)
+                         (flymake-diagnostic-code diag) (flymake-diagnostic-message diag)))
+             (id (cons (cl-incf (gethash says seen 0)) says)))
+        (puthash id (car entry) listed)
+        (setcar entry id)))))
 
 (defun flymake--tabulated-setup-1 (diags project-root)
   "Helper for `flymake--tabulated-setup'.
@@ -1773,24 +1808,7 @@ resizing columns and omitting redundant columns."
    for file = (if (bufferp locus)
                   (buffer-file-name locus)
                 locus)
-   for overlay = (flymake--diag-overlay diag)
-   for (line . col) =
-   (cond (;; has live overlay, use overlay for position
-          (and overlay (overlay-buffer overlay))
-          (with-current-buffer (overlay-buffer overlay)
-            (save-excursion
-              (goto-char (overlay-start overlay))
-              (cons (line-number-at-pos)
-                    (- (point)
-                       (line-beginning-position))))))
-         (;; diagnostic not annotated, maybe foreign, check for cons
-          (consp (flymake--diag-beg diag))
-          (flymake--diag-beg diag))
-         (;; may still be a valid foreign diagnostic
-          (consp (flymake--diag-orig-beg diag))
-          (flymake--diag-orig-beg diag))
-         (;; somehow dead annotated diagnostic, ignore/give up
-          t nil))
+   for (line . col) = (flymake--listing-place diag)
    for type = (flymake-diagnostic-type diag)
    for data-line = `[,(and project-root
                            `(,(file-name-nondirectory file)
@@ -1816,7 +1834,7 @@ resizing columns and omitting redundant columns."
                       mouse-action flymake-goto-diagnostic)]
    for meta = (and line col
                    (list :diagnostic diag
-                         :line line
+                         :line line :col col
                          :severity (flymake--lookup-type-property
                                     type
                                     'severity (warning-numeric-level :error))))
@@ -1843,7 +1861,8 @@ resizing columns and omitting redundant columns."
                                    for y across fields
                                    when (cadr y)
                                    vconcat (vector (or x "-")))))
-   (setq tabulated-list-entries data
+   (setq flymake--listed (flymake--name-listed data)
+         tabulated-list-entries data
          tabulated-list-format
          (cl-loop for y across fields
                   when (cadr y) vconcat (vector y)))))
@@ -1967,8 +1986,7 @@ This function doesn't move point"
         (with-selected-window window
           (cl-loop initially (goto-char (point-min))
                    until (eobp)
-                   until (eq (plist-get (tabulated-list-get-id) :diagnostic)
-                             diagnostic)
+                   until (eq (flymake--listed (tabulated-list-get-id) :diagnostic) diagnostic)
                    do (forward-line)
                    finally
                    (recenter)

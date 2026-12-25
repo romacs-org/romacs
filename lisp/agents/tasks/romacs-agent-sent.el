@@ -23,6 +23,7 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-agent-state)
+(require 'romacs-truncate)
 
 (defun romacs-agent-sent--own-p (message caller)
   "Whether MESSAGE is CALLER's own (a session id, or nil for outside
@@ -201,10 +202,9 @@ when known, and those its result predates; nil when it knows neither."
 user's or Romacs's own), as plain data: its first line, cut at
 `romacs-agent-sent--line-limit', its sender's name, its parent's number
 for it and when it was sent."
-  (let ((line (car (split-string (or text "") "\n"))))
-    (list :line (substring-no-properties (truncate-string-to-width line romacs-agent-sent--line-limit nil nil "…"))
-          :from (plist-get (plist-get message :from) :name)
-          :number (plist-get message :number) :sent (plist-get message :sent))))
+  (list :line (substring-no-properties (romacs-first-line text romacs-agent-sent--line-limit))
+        :from (plist-get (plist-get message :from) :name)
+        :number (plist-get message :number) :sent (plist-get message :sent)))
 
 (defun romacs-agent-sent-queued (session)
   "What waits in SESSION's queue, oldest first, as its summary keeps it:

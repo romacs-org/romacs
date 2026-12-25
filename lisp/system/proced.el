@@ -1454,8 +1454,6 @@ Return `equal' if T1 equals T2.  Return nil otherwise."
 
 ;;; Sorting
 
-(define-obsolete-function-alias 'proced-xor #'xor "27.1")
-
 (defun proced-sort-p (p1 p2)
   "Predicate for sorting processes P1 and P2."
   (if (not (cdr proced-sort-internal))
