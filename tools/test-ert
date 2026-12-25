@@ -36,7 +36,6 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'test/gnu'))
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 from ert_report import PREFIX, EmptySelection, ReportError, parse_report
 import impact
@@ -144,7 +143,7 @@ def write_inventory(files, directory):
 
 def driver(path, selector, inventory=None):
     quote = json.dumps(str(path), ensure_ascii=False)
-    reporter = (ROOT / 'test/gnu/harness/romacs-real-ert-reporter.el').read_text()
+    reporter = (ROOT / 'tools/lib/romacs-real-ert-reporter.el').read_text()
     elsewhere = '' if inventory is None else (
         f"(defvar {ELSEWHERE} (make-hash-table :test 'equal))\n"
         f"(with-temp-buffer (insert-file-contents {json.dumps(str(inventory), ensure_ascii=False)})\n"

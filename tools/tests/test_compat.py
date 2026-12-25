@@ -17,13 +17,11 @@ def run_record():
         'sha256': '0' * 64, 'tree_commit': 'c',
         'ert': {
             'units': {
-                'pkg': {'part': 'packages', 'files': ['test/pkg-tests.el']},
-                'lib': {'part': 'packages', 'files': [], 'require': 'lib'},
-                'gnu:lisp/simple-tests.el': {'part': 'interface', 'files': ['test/gnu/test/lisp/simple-tests.el']},
+                'pkg': {'files': ['test/pkg-tests.el']},
+                'lib': {'files': [], 'require': 'lib'},
             },
             'files': {
                 'test/pkg-tests.el': {'status': 'pass', 'tests': {'t1': 'passed', 't2': 'failed'}},
-                'test/gnu/test/lisp/simple-tests.el': {'status': 'pass', 'tests': {'s1': 'passed', 's2': 'passed'}},
             },
             'loads': {'lib': {'loaded': True}},
         },
@@ -40,19 +38,16 @@ class CompareTest(unittest.TestCase):
         base = run_record()
         result = compat_compare.compare(base, copy.deepcopy(base))
         self.assertTrue(all(u['passed'] for u in result['packages']))
-        self.assertEqual(result['suite_misses'], [])
         verdicts = {j['journey']: j['verdict'] for j in result['journeys']}
         self.assertEqual(verdicts, {'wayland:type-text': 'pass', 'wayland:wobbly': 'base-flaky'})
         text = compat_compare.render(result)
         self.assertIn('packages: 2/2 units pass (100.0%)', text)
         self.assertIn('interface journeys: 1/1 pass (100.0%)', text)
-        self.assertIn('interface suites: 2/2', text)
         self.assertNotIn('MISS', text)
 
     def test_planted_differences_are_named(self):
         base, cand = run_record(), run_record()
         cand['ert']['files']['test/pkg-tests.el']['tests']['t1'] = 'failed'
-        cand['ert']['files']['test/gnu/test/lisp/simple-tests.el']['tests']['s2'] = 'skipped'
         cand['ert']['loads']['lib'] = {'loaded': False}
         cand['journeys']['wayland:type-text']['runs'] = [dict(STATE, kill='z')] * 2
         cand['journeys']['wayland:pkg-view']['runs'] = [STATE, dict(STATE, echo='hi')]
@@ -62,8 +57,6 @@ class CompareTest(unittest.TestCase):
         self.assertIn("(require 'lib) fails", text)
         self.assertIn('journey wayland:pkg-view: flaky on the candidate', text)
         self.assertIn("MISS journey wayland:type-text: .kill: 'x' -> 'z'", text)
-        self.assertIn('MISS suite test test/gnu/test/lisp/simple-tests.el: s2: skipped', text)
-        self.assertIn('interface suites: 1/2', text)
 
     def test_runs_of_the_journeys_alone_compare(self):
         base = run_record()
