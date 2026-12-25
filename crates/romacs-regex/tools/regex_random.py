@@ -3,15 +3,15 @@
 
     tools/regex_random.py GNU ROMACS --seed 1 --cases 2000 [--kind tokens]
 
-Both run the same Lisp over the same cases: `string-match`, its POSIX form,
-`looking-at`, and searches of a buffer both ways, each answer with its whole
+Both run the same Lisp over the same cases: `string-match`,
+`looking-at` and searches of a buffer both ways, each answer with its whole
 match data or its error. `trees` nests groups and loops. `tokens` strings the
 syntax together at random, so much of it is invalid. Half the cases change the
 syntax of a few characters first, with and without case folding.
 
 A case GNU does not answer, because it overflows or takes over `--timeout`
 seconds, is counted as unresolved, never as agreement. Each difference is
-printed with the family of `ledger/divergences/RX1.md` it belongs to, and any
+printed with the family it belongs to, and any
 other makes the run fail.
 """
 import argparse
@@ -39,10 +39,10 @@ LISP = r"""
         (with-temp-buffer
           (set-syntax-table table)
           (insert s)
-          (append (list (answer (string-match re s)) (answer (posix-string-match re s)))
+          (append (list (answer (string-match re s)))
             (mapcar (lambda (search) (goto-char (1+ at)) (answer (funcall search)))
               (list (lambda () (looking-at re)) (lambda () (re-search-forward re nil t))
-                    (lambda () (re-search-backward re nil t)) (lambda () (posix-search-backward re nil t))))))))
+                    (lambda () (re-search-backward re nil t))))))))
     (setq n (1+ n))))
 """
 

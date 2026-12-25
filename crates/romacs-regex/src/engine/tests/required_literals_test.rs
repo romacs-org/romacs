@@ -14,7 +14,7 @@ fn required(pattern: &CompiledPattern) -> Option<u8> {
 type Found = Option<(usize, Vec<i64>, Vec<i64>)>;
 
 fn compile(source: &str, fold: bool) -> CompiledPattern {
-    regex_compile(source, false, fold).unwrap_or_else(|error| panic!("{source:?}: {error:?}"))
+    regex_compile(source, fold).unwrap_or_else(|error| panic!("{source:?}: {error:?}"))
 }
 
 fn found(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, point: usize) -> Found {

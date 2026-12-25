@@ -162,7 +162,6 @@ pub(crate) struct Program {
     /// The slots a path keeps from one position to the next.
     pub(crate) kept: usize,
     pub(crate) backrefs: bool,
-    pub(crate) posix: bool,
     pub(crate) groups: usize,
     pub(crate) slots: usize,
     /// Some match may be empty.
@@ -186,7 +185,6 @@ pub(super) struct Draft {
     pub(super) classes: Vec<Class>,
     pub(super) groups: usize,
     pub(super) slots: usize,
-    pub(super) posix: bool,
     pub(super) nullable: bool,
     pub(super) reads_lookup: bool,
 }
@@ -386,7 +384,6 @@ impl Program {
             pool: draft.pool,
             kin: Kin::of(&draft.classes, fold),
             classes: draft.classes,
-            posix: draft.posix,
             groups: draft.groups,
             slots: draft.slots,
             nullable: draft.nullable,
