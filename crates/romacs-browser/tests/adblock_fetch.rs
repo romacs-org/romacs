@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use romacs_browser::adblock::BlockerConfig;
@@ -62,6 +62,12 @@ impl Drop for Served {
     fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.dir); }
 }
 
+fn refreshed(blocker: &Blocker) -> Result<(), String> {
+    let (done, wait) = mpsc::channel();
+    blocker.trigger_refresh(Some(Box::new(move |result| { let _ = done.send(result); })));
+    wait.recv_timeout(Duration::from_secs(30)).expect("an answer")
+}
+
 /// A helper starts with every session that opens a page.
 #[test]
 fn a_start_fetches_lists_only_when_enabled_and_not_cached() {
@@ -75,4 +81,27 @@ fn a_start_fetches_lists_only_when_enabled_and_not_cached() {
     assert_eq!(served.fetches_of_a_start(&never), 0, "cached, refreshes off");
     let trusted = json(serde_json::json!({ "lists": [{ "url": served.url, "trusted": true }] }));
     assert_eq!(served.fetches_of_a_start(&trusted), 1, "the list is trusted now");
+}
+
+/// An upgrade brings a new scriptlet catalogue, the cache fresh.
+#[test]
+fn a_catalogue_named_at_the_start_is_used_without_a_fetch() {
+    let served = Served::new("catalogue");
+    let catalogue = |count: usize| {
+        let path = served.dir.join("bundled.json");
+        let entries: Vec<_> = (0..count).map(|n| serde_json::json!({ "name": format!("a{n}.js"), "aliases": [],
+            "kind": { "mime": "application/javascript" }, "content": "", "dependencies": [], "permission": 0 })).collect();
+        std::fs::create_dir_all(&served.dir).expect("dir");
+        std::fs::write(&path, serde_json::to_vec(&entries).expect("json")).expect("write");
+        path
+    };
+    let config = served.config(&serde_json::json!({ "resourcesPath": catalogue(1) }));
+    let blocker = Blocker::new(Arc::new(|| {}));
+    blocker.configure(&BlockerConfig { resources_path: None, ..config.clone() });
+    refreshed(&blocker).expect("the list");
+    let fetched = served.fetches.load(Ordering::SeqCst);
+    catalogue(2);
+    blocker.configure(&config);
+    assert_eq!(blocker.state().load().meta.resources, 2);
+    assert_eq!(served.fetches.load(Ordering::SeqCst), fetched);
 }

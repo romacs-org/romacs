@@ -153,7 +153,7 @@ impl Blocker {
     fn update_config(&self, config: &BlockerConfig) -> (bool, u64) {
         let mut guard = self.worker.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let lists = config.lists != guard.config.lists;
-        let cache = config.cache_dir != guard.config.cache_dir;
+        let cache = config.cache_dir != guard.config.cache_dir || config.resources_path != guard.config.resources_path;
         guard.config.clone_from(config);
         let mut pub_guard = self.publish.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if config.lists.is_empty() || lists || cache {
