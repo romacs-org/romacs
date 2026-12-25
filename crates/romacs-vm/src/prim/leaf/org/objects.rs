@@ -610,7 +610,7 @@ fn trailing_hspaces(view: SliceView<'_>, abs_pos: usize) -> usize {
 /// Split simple link target into `(type, path, type_explicit_p)` matching GNU
 /// `org-element-link-parser`, returning `None` when Elisp fallback is required.
 fn split_simple_link<'a>(raw: &'a [u8], org_cfg: &org::Config) -> Option<(&'a [u8], &'a [u8], bool)> {
-    if raw.starts_with(b"/") || raw.starts_with(b"./") || raw.starts_with(b"../") {
+    if [&b"/"[..], b"~", b"./", b"../"].iter().any(|dir| raw.starts_with(dir)) {
         return None;
     }
     if let Some(colon) = memchr::memchr(b':', raw) {

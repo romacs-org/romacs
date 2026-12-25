@@ -47,6 +47,7 @@
      "text\n\\begin{eq}\nx\n\\END{eq}\ntext\n"
      "- a\n  \\begin{eq}\nout\n  \\end{eq}\nmore\n"
      "[fn:1] a\n#+begin_quote\nx\n\n\n#+begin_src sh\n#+end_quote\n\n\nq\n#+end_src\n"
+     "[[~/notes.org]] [[~][home]]\n"
      "x [fn:a$] [fn:b'] [fn:c!] y\n"
      "*http://a.bc* \\foo{*b*} $a$ b\n"
      "a_\\foo *b*\n"
