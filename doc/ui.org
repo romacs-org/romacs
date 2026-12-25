@@ -234,6 +234,8 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   =[header-line mouse-1]= bindings answer the pane header's =tab-line=
   clicks), and when narrow dropping its last whole segments (parted by
   two spaces or =·=) without =…=, cutting a lone long segment with =…=
+  (a string that knows better names a narrower one as its first
+  character's =romacs-header-narrower=, and that one the next)
   — and suppresses the separate =header-line= band
   (=window-header-line-height= returns 0).  A segment list without
   =header-line= shows no header line there and leaves the tab its usual

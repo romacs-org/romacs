@@ -419,6 +419,7 @@ impl Vm {
         let room = bar.columns.saturating_sub(bar.left + embed::ROOM);
         if !bar.embedded || room < 4 { return Ok(()); }
         let format = self.raw_header_line_format(bar.owner)?;
+        let format = self.header_form(bar.buffer, format, room)?;
         let key = if self.header_line_reads_lisp(format) {
             LineDependency::Lisp(bar.slow.line_cycle)
         } else {

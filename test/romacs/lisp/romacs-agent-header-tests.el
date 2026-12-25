@@ -547,9 +547,9 @@ string, an overlay."
 
 (ert-deftest romacs-agent-header-is-one-line-for-every-window ()
   ;; Nothing of the header is a window's: two windows of one chat, one too
-  ;; narrow for it, are handed the same string, which display clips where
-  ;; each ends.  So what matters most comes first: what it runs on, the
-  ;; chip the composer shows too, then its state.
+  ;; narrow for it, are handed the same string, of which display takes the
+  ;; form that fits each.  What matters most comes first: what it runs on,
+  ;; the chip the composer shows too, then its state.
   (romacs-agent-header-tests--with
     (romacs-agent--raise session (list :type 'input :text "go" :time (float-time)))
     (romacs-agent--raise session (list :type 'mode :permission-mode "acceptEdits"))
@@ -571,6 +571,23 @@ string, an overlay."
         (dolist (window (list wide narrow))
           (should-not (seq-some (lambda (parameter) (stringp (cdr parameter))) (window-parameters window)))
           (should (eq (buffer-local-value 'header-line-format (window-buffer window)) header-line-format)))))))
+
+;; Defect: a narrow window cut the line where it ended, its context first.
+(ert-deftest romacs-agent-header-gives-up-its-context-last ()
+  (let* ((parts `((chip . "chip") (state . "Working") (mode . "bypass")
+                  (workers . ,(propertize "2 subagents · 8 threads live" 'romacs-agent-ui-short "2 sub · 8 thr"))
+                  (share . "44%") (elapsed . "3m") (stops . "C-c C-k stops")))
+         (line (romacs-agent-ui--header-line parts)))
+    (should (equal (cl-loop while line collect (substring-no-properties line)
+                            do (setq line (get-text-property 0 'romacs-header-narrower line)))
+                   '("chip  Working  bypass  2 subagents · 8 threads live  44%%  3m · C-c C-k stops"
+                     "chip  Working  bypass  2 subagents · 8 threads live  44%%  3m"
+                     "chip  Working  bypass  2 sub · 8 thr  44%%  3m"
+                     "chip  Working  bypass  2 sub · 8 thr  44%%"
+                     "chip  Working  bypass  44%%"
+                     "chip  Working  44%%"
+                     "chip  44%%"
+                     "chip")))))
 
 (ert-deftest romacs-agent-header-says-every-harness-s-mode-alike ()
   ;; Each harness names its permission modes its own way; the header says
