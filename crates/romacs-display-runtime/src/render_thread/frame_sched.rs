@@ -38,21 +38,16 @@ use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use super::motion_clock::{Motion, MotionClock};
 use romacs_motion::Grid;
 
-/// The least expensive category of work capable of producing correct pixels,
-/// ordered by strength: merging two keeps the stronger, because every
-/// presented frame composes everything anyway.
+/// Whether a frame draws. One that does composes everything: what may be reused
+/// is for the pass to find, not for a demand to promise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) enum Invalidation {
     #[default]
     None,
-    /// Recompose over unchanged content; sample dynamic state only.
-    CompositeOnly,
-    /// Repaint the scene, then compose.
     Repaint,
 }
 
 impl Invalidation {
-    /// Strongest-wins merge.
     pub(crate) fn combine(self, other: Invalidation) -> Invalidation {
         self.max(other)
     }
@@ -61,7 +56,6 @@ impl Invalidation {
     pub(crate) fn class(self) -> &'static str {
         match self {
             Invalidation::None => "none",
-            Invalidation::CompositeOnly => "composite",
             Invalidation::Repaint => "repaint",
         }
     }
@@ -187,8 +181,7 @@ pub(crate) struct FramePlan {
     pub tick: FrameTick,
     /// The work this tick performs.
     pub work: Invalidation,
-    /// Which demands this frame satisfies. Attribution only — the work class
-    /// already encodes what must be drawn.
+    /// Which demands this frame satisfies. Attribution only.
     pub reasons: DemandReasonSet,
 }
 
@@ -612,7 +605,7 @@ impl FrameCoordinator {
     ///
     /// Nothing is retained across a surface invalidation, hence a full repaint.
     /// Callers reach this only after [`begin_frame`](Self::begin_frame) planned
-    /// no work, so it can never downgrade a real demand's work class.
+    /// no work, so it never hides what a real demand would be named for.
     ///
     /// The exception is the tick of a redraw whose work a scene already did
     /// drawing ahead of it (`tick_served_ahead`): unless the window is DIRTY

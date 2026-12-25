@@ -55,7 +55,6 @@ pub(super) static CHROME_DIVIDER_QUADS: AtomicU64 = AtomicU64::new(0);
 pub(super) static SURFACE_SUBMISSIONS: AtomicU64 = AtomicU64::new(0);
 /// Frame plans by render work class (frame scheduling plan, Stage 2).
 pub(super) static PLAN_NONE: AtomicU64 = AtomicU64::new(0);
-pub(super) static PLAN_COMPOSITE_ONLY: AtomicU64 = AtomicU64::new(0);
 pub(super) static PLAN_REPAINT_LAYERS: AtomicU64 = AtomicU64::new(0);
 /// Root glyph passes the root picture served without repainting any of it.
 pub(super) static RETAINED_ROOT_BLITS: AtomicU64 = AtomicU64::new(0);
@@ -150,7 +149,6 @@ pub(super) fn add(counter: &AtomicU64, n: u64) {
 pub(super) fn count_plan(plan: &FramePlan) {
     let counter = match plan.work {
         Invalidation::None => &PLAN_NONE,
-        Invalidation::CompositeOnly => &PLAN_COMPOSITE_ONLY,
         Invalidation::Repaint => &PLAN_REPAINT_LAYERS,
     };
     count(counter);
@@ -213,7 +211,6 @@ pub struct FrameSchedSnapshot {
     /// Surface submissions; historical field name retained for diagnostics.
     pub presents: u64,
     pub plan_none: u64,
-    pub plan_composite_only: u64,
     pub plan_repaint_layers: u64,
     /// Latest commit-to-submission latency; historical diagnostic field name.
     pub last_commit_to_present_us: u64,
@@ -258,7 +255,6 @@ pub fn snapshot() -> FrameSchedSnapshot {
         chrome_divider_quads: CHROME_DIVIDER_QUADS.load(Ordering::Relaxed),
         presents: SURFACE_SUBMISSIONS.load(Ordering::Relaxed),
         plan_none: PLAN_NONE.load(Ordering::Relaxed),
-        plan_composite_only: PLAN_COMPOSITE_ONLY.load(Ordering::Relaxed),
         plan_repaint_layers: PLAN_REPAINT_LAYERS.load(Ordering::Relaxed),
         last_commit_to_present_us: LAST_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
         max_commit_to_present_us: MAX_COMMIT_TO_SUBMISSION_US.load(Ordering::Relaxed),
@@ -365,7 +361,6 @@ fn line(snap: &FrameSchedSnapshot, at_us: u64) -> serde_json::Value {
         "scene_commits": snap.scene_commits,
         "presents": snap.presents,
         "plan_none": snap.plan_none,
-        "plan_composite_only": snap.plan_composite_only,
         "plan_repaint_layers": snap.plan_repaint_layers,
         "root_glyph_passes": snap.root_glyph_passes,
         "full_frame_texture_refusals": FULL_FRAME_TEXTURE_REFUSALS.load(Ordering::Relaxed),
