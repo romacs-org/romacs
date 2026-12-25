@@ -234,10 +234,8 @@ and remove the cached thumbnail files between each trial run.")
   "Quantize thumbnail described by format SPEC with command `pngnq'."
   (let* ((snt
           (lambda (process status)
-            (if (or (and (processp process) ; async case
-                         (eq (process-status process) 'exit)
-                         (zerop (process-exit-status process)))
-                    (zerop status))     ; sync case
+            (if (and (eq (process-status process) 'exit)
+                     (zerop (process-exit-status process)))
                 ;; Pass off to pngcrush, or just rename the
                 ;; THUMB-nq8.png file back to THUMB.png
                 (if (and image-dired-cmd-pngcrush-program
@@ -246,20 +244,15 @@ and remove the cached thumbnail files between each trial run.")
                   (let ((nq8 (cdr (assq ?q spec)))
                         (thumb (cdr (assq ?t spec))))
                     (rename-file nq8 thumb t)))
-              (if (processp process)
-                  (message "command %S %s" (process-command process)
-                           (string-replace "\n" "" status))))))
+              (message "command %S %s" (process-command process)
+                       (string-replace "\n" "" status)))))
          (proc
           (let ((args (mapcar (lambda (arg) (format-spec arg spec))
                               image-dired-cmd-pngnq-options)))
             (apply #'start-process
                    "image-dired-pngnq" nil
                    image-dired-cmd-pngnq-program args))))
-    (if (processp proc)
-        (setf (process-sentinel proc) snt)
-      (unless (zerop proc)
-        (message "command %S failed" image-dired-cmd-pngnq-program))
-      (funcall snt image-dired-cmd-pngnq-program proc))
+    (setf (process-sentinel proc) snt)
     proc))
 
 (defun image-dired-pngcrush-thumb (spec)
@@ -276,25 +269,17 @@ and remove the cached thumbnail files between each trial run.")
                   (format-spec arg spec))
                 image-dired-cmd-pngcrush-options))
          (snt (lambda (process status)
-                (unless (or (and (processp process)
-                                 (eq (process-status process) 'exit)
-                                 (zerop (process-exit-status process)))
-                            (zerop status))
-                  (if (processp process)
-                      (message "command %S %s" (process-command process)
-                               (string-replace "\n" "" status))
-                    (message "command %S failed with status %s"
-                             process status)))
-                (when (or (not (processp process))
-                          (memq (process-status process) '(exit signal)))
+                (unless (and (eq (process-status process) 'exit)
+                             (zerop (process-exit-status process)))
+                  (message "command %S %s" (process-command process)
+                           (string-replace "\n" "" status)))
+                (when (memq (process-status process) '(exit signal))
                   (let ((temp (cdr (assq ?q spec))))
                     (delete-file temp)))))
          (proc
           (apply #'start-process "image-dired-pngcrush" nil
                  image-dired-cmd-pngcrush-program args)))
-    (if (processp proc)
-        (setf (process-sentinel proc) snt)
-      (funcall snt image-dired-cmd-pngcrush-program proc))
+    (setf (process-sentinel proc) snt)
     proc))
 
 (defun image-dired-optipng-thumb (spec)
@@ -304,21 +289,14 @@ and remove the cached thumbnail files between each trial run.")
                   (format-spec arg spec))
                 image-dired-cmd-optipng-options))
          (snt (lambda (process status)
-                (unless (or (and (processp process)
-                                 (eq (process-status process) 'exit)
-                                 (zerop (process-exit-status process)))
-                            (zerop status))
-                  (if (processp process)
-                      (message "command %S %s" (process-command process)
-                               (string-replace "\n" "" status))
-                    (message "command %S failed with status %s"
-                             process status)))))
+                (unless (and (eq (process-status process) 'exit)
+                             (zerop (process-exit-status process)))
+                  (message "command %S %s" (process-command process)
+                           (string-replace "\n" "" status)))))
          (proc
           (apply #'start-process "image-dired-optipng" nil
                  image-dired-cmd-optipng-program args)))
-    (if (processp proc)
-        (setf (process-sentinel proc) snt)
-      (funcall snt image-dired-cmd-optipng-program proc))
+    (setf (process-sentinel proc) snt)
     proc))
 
 (defun image-dired-create-thumb-1 (original-file thumbnail-file)

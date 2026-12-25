@@ -187,8 +187,6 @@
 (cc-bytecomp-defun face-inverse-video-p) ; Only in Emacs.
 
 (defun c-make-inverse-face (oldface newface)
-  ;; Emacs and XEmacs have completely different face manipulation
-  ;; routines. :P
   (copy-face oldface newface)
   (unless (face-inverse-video-p oldface)
     (invert-face newface)))

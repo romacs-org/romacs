@@ -287,8 +287,8 @@ also using the face `org-mode-line-clock-overrun'."
 
 (defcustom org-show-notification-timeout 3
   "Number of seconds to wait before closing Org notifications.
-This is applied to notifications sent with `notifications-notify'
-only, not other mechanisms possibly set through `org-show-notification-handler'."
+This is applied to notifications sent with `notifications-notify' only,
+not other mechanisms possibly set through `org-show-notification-handler'."
   :group 'org-clock
   :package-version '(Org . "9.4")
   :type 'integer)

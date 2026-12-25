@@ -72,8 +72,6 @@ extra indent = 2
   :group 'visual-line)
 
 (defun visual-wrap--face-extend-p (face)
-  ;; Before Emacs 27, faces always extended beyond EOL, so we check
-  ;; for a non-default background instead.
   (cond
    ((listp face)
     (plist-get face :extend))

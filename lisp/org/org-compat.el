@@ -1276,7 +1276,7 @@ context.  See the individual commands for more information."
 ;;; Miscellaneous functions
 
 (defun org-get-x-clipboard (value)
-  "Get the value of the X or Windows clipboard."
+  "Get the value of the X clipboard."
   (cond ((eq window-system 'x)
          (org-no-properties
           (ignore-errors

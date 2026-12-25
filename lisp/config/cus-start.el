@@ -252,8 +252,6 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
                                   (const :tag "\\='Straight\\=' quotes" straight)
                                   (const :tag "\\=`Grave\\=' quotes (no translation)" grave)))
 
-             ;; dosfns.c
-
 	     ;; editfns.c
 	     (user-full-name mail string)
 	     ;; emacs.c
