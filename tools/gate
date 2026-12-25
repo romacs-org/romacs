@@ -550,20 +550,26 @@ def canonical_test_name(name):
     return re.sub(r'@stress-[0-9]+(?=\$)', '', name, count=1)
 
 
-def stress_complete(events, repeat):
-    """Require a terminal suite record for every requested native stress iteration."""
-    if repeat == 1 or not any(e.get('type') == 'test' for e in events):
+def result_names(name, repeat):
+    """The names Nextest gives the results of the test NAME: its own, or in a
+    stress run one for each iteration, counted from 0."""
+    return {name} if repeat == 1 else {name.replace('$', f'@stress-{i}$', 1) for i in range(repeat)}
+
+
+def stress_complete(events, binaries, repeat):
+    """Require a terminal suite record of every requested native stress iteration
+    for each of BINARIES, which have selected tests, and each that started."""
+    if repeat == 1:
         return True
-    iterations = {}
+    iterations = {binary: set() for binary in binaries}
     for event in events:
         meta = event.get('nextest', {})
-        if (event.get('type') == 'suite' and event.get('event') in ('started', 'ok', 'failed')
-                and meta.get('stress_total') == repeat):
+        if event.get('type') == 'suite' and meta.get('stress_total') == repeat:
             key = (meta.get('crate'), meta.get('test_binary'), meta.get('kind'))
             indices = iterations.setdefault(key, set())
             if event.get('event') != 'started':
                 indices.add(meta.get('stress_index'))
-    return bool(iterations) and all(indices == set(range(repeat)) for indices in iterations.values())
+    return all(indices == set(range(repeat)) for indices in iterations.values())
 
 
 def test_completion_errors(events, ignored, selected, repeat):
@@ -572,30 +578,21 @@ def test_completion_errors(events, ignored, selected, repeat):
         if event.get('type') != 'test':
             continue
         name = event['name']
-        canonical = canonical_test_name(name)
-        kind = event.get('event')
-        if kind == 'started':
+        if event.get('event') == 'started':
             starts[name] = starts.get(name, 0) + 1
-        elif kind in ('ok', 'failed', 'timeout', 'ignored'):
-            terminals[name] = terminals.get(name, 0) + 1
-            if kind != 'ignored':
-                results.setdefault(canonical, []).append(name)
+            continue
+        terminals[name] = terminals.get(name, 0) + 1
+        if event.get('event') != 'ignored':
+            results.setdefault(canonical_test_name(name), []).append(name)
     errors = [f'{name}: started without a terminal result'
               for name, count in sorted(starts.items())
               if count > terminals.get(name, 0) and canonical_test_name(name) not in ignored]
-    for name in sorted(results.keys() - selected - ignored):
-        errors.append(f'{name}: result absent from selected inventory')
-    for name in sorted(selected - ignored):
-        names = results.get(name, [])
-        if len(names) != repeat or len(set(names)) != repeat:
+    errors += [f'{name}: result absent from selected inventory' for name in sorted(results.keys() - selected)]
+    for name in sorted(selected):
+        names, expected = results.get(name, []), result_names(name, repeat)
+        if sorted(names) != sorted(expected):
             errors.append(f'{name}: expected {repeat} results, received {len(names)} '
-                          f'({len(set(names))} distinct iterations)')
-    if repeat > 1:
-        for name in sorted(({canonical_test_name(n) for n in starts} - selected) - ignored):
-            names = results.get(name, [])
-            if len(names) != repeat or len(set(names)) != repeat:
-                errors.append(f'{name}: expected {repeat} results, received {len(names)} '
-                              f'({len(set(names))} distinct iterations)')
+                          f'({len(expected.intersection(names))} of the expected iterations)')
     return errors
 
 
@@ -711,9 +708,10 @@ def list_tests(src, run_dir, name, command, environment):
     return json.loads(path.read_text())['rust-suites']
 
 
-# The events of the whole run until they are split by suite. Not .jsonl, the
+# The events of the whole run, kept only if it is incomplete. Not .jsonl, the
 # suites' records, all of which tools/slow-tests reads in a run directory.
 RUN_EVENTS = 'tests.events'
+EVENTS = {'test': {'started', 'ok', 'failed', 'timeout', 'ignored'}, 'suite': {'started', 'ok', 'failed'}}
 
 
 def start_tests(src, run_dir, command, environment):
@@ -725,43 +723,44 @@ class SuiteFailure(ValueError):
     pass
 
 
-def event_package(line):
-    """The package the event LINE of a run is about."""
+def read_event(line):
+    """(the event of the LINE of a run, the package it is about)."""
     try:
         event = json.loads(line)
-        return event['name'].partition('::')[0] if event['type'] == 'test' else event['nextest']['crate']
+        if event['event'] in EVENTS[event['type']]:
+            return event, event['name'].partition('::')[0] if event['type'] == 'test' else event['nextest']['crate']
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise SuiteFailure(f'invalid test event: {line[:200]}') from None
+        pass
+    raise SuiteFailure(f'invalid test event: {line[:200]}')
 
 
 def split_events(text, suites):
-    """The event lines of a run's output TEXT by suite, in their order. One of a
-    package outside SUITES would be in no suite's counts, so it fails the run."""
+    """The (line, event) pairs of a run's output TEXT by suite, in their order.
+    A line that is no event, or one of a package outside SUITES, would be in no
+    suite's counts, so it fails the run."""
     suite_of = {package: suite for suite, packages in suites.items() for package in packages}
     split = {suite: [] for suite in suites}
-    for line in text.splitlines():
-        if line.startswith('{'):
-            package = event_package(line)
-            if package not in suite_of:
-                raise SuiteFailure(f'test event of a package in no suite: {package}')
-            split[suite_of[package]].append(line)
+    for line in filter(None, map(str.strip, text.splitlines())):
+        event, package = read_event(line)
+        if package not in suite_of:
+            raise SuiteFailure(f'test event of a package in no suite: {package}')
+        split[suite_of[package]].append((line, event))
     return split
 
 
 def record_events(run_dir, suites):
     """Split the run's events into SUITE.jsonl, one for each suite even when
-    empty, and return them parsed by suite."""
-    whole = run_dir / RUN_EVENTS
-    split = split_events(whole.read_text(errors='replace'), suites)
-    for suite, lines in split.items():
-        (run_dir / f'{suite}.jsonl').write_text(''.join(f'{line}\n' for line in lines))
-    whole.unlink()
-    return {suite: [json.loads(line) for line in lines] for suite, lines in split.items()}
+    empty, and return them all."""
+    split = split_events((run_dir / RUN_EVENTS).read_text(errors='replace'), suites)
+    for suite, pairs in split.items():
+        (run_dir / f'{suite}.jsonl').write_text(''.join(f'{line}\n' for line, _ in pairs))
+    return [event for pairs in split.values() for _, event in pairs]
 
 
 def inventory_tests(inventory):
-    """(ignored, selected): the identities of INVENTORY's tests."""
-    ignored, selected = set(), set()
+    """(ignored, selected, binaries): the identities of INVENTORY's tests, and
+    the (package, name, kind) of each binary with a selected one."""
+    ignored, selected, binaries = set(), set(), set()
     for binary in inventory.values():
         for name, test in binary['testcases'].items():
             identity = f"{binary['package-name']}::{binary['binary-name']}${name}"
@@ -769,7 +768,8 @@ def inventory_tests(inventory):
                 ignored.add(identity)
             elif test['filter-match']['status'] == 'matches':
                 selected.add(identity)
-    return ignored, selected
+                binaries.add((binary['package-name'], binary['binary-name'], binary['kind']))
+    return ignored, selected, binaries
 
 
 def run_results(run_dir, process, suites, inventory, repeat, t0):
@@ -779,17 +779,18 @@ def run_results(run_dir, process, suites, inventory, repeat, t0):
     summary = [line.strip() for line in log.splitlines() if line.strip().startswith('Summary [')]
     print(f'gate: tests exit={rc} {summary[-1] if summary else "(no summary)"} '
           f'({time.monotonic() - t0:.0f}s)', flush=True)
-    split = record_events(run_dir, suites)
-    events = [event for part in split.values() for event in part]
+    events = record_events(run_dir, suites)
     failed = [canonical_test_name(event['name']) for event in events
               if event.get('type') == 'test' and event.get('event') in ('failed', 'timeout')]
-    errors = test_completion_errors(events, *inventory_tests(inventory), repeat)
+    ignored, selected, binaries = inventory_tests(inventory)
+    errors = test_completion_errors(events, ignored, selected, repeat)
     for error in errors:
         print(f'gate: incomplete: {error}', flush=True)
     if (errors or not summary or rc not in (0, 100) or (rc == 100 and not failed)
-            or not all(stress_complete(part, repeat) for part in split.values())
+            or not stress_complete(events, binaries, repeat)
             or re.search(r'^\s*Cancelling due to|^warning: .*not run', log, re.M)):
         return None
+    (run_dir / RUN_EVENTS).unlink()
     return failed
 
 

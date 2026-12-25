@@ -44,7 +44,7 @@ def metadata_command(*cmd, **kw):
 
 def listed_binaries(cmd, **kw):
     if '--binaries-metadata' in cmd:
-        json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin',
+        json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin', 'kind': 'test',
             'testcases': {'probe': {'ignored': False, 'filter-match': {'status': 'matches'}}}}}}, kw['stdout'])
         return 0
     json.dump({'rust-build-meta': {'fixture': True}, 'rust-binaries': {
@@ -149,11 +149,12 @@ class StressProtocol(unittest.TestCase):
             return dict(type='suite', event=event, nextest=dict(
                 crate='pkg', test_binary=binary, kind='test', stress_index=index, stress_total=2))
         events = [dict(type='test', event='ok'), suite('ok', 'a', 0), suite('ok', 'a', 1)]
-        self.assertTrue(gate.stress_complete(events, 2))
-        self.assertFalse(gate.stress_complete(events[:-1], 2))
-        self.assertFalse(gate.stress_complete(events + [suite('started', 'b', 0)], 2))
-        self.assertFalse(gate.stress_complete([dict(type='test', event='ok')], 2))
-        self.assertTrue(gate.stress_complete([], 2), 'empty filtered suite is handled by nonempty gate')
+        binaries = {('pkg', 'a', 'test')}
+        self.assertTrue(gate.stress_complete(events, binaries, 2))
+        self.assertFalse(gate.stress_complete(events[:-1], binaries, 2))
+        self.assertFalse(gate.stress_complete(events + [suite('started', 'b', 0)], binaries, 2))
+        self.assertFalse(gate.stress_complete([dict(type='test', event='ok')], binaries, 2))
+        self.assertTrue(gate.stress_complete([], set(), 2), 'empty filtered suite is handled by nonempty gate')
 
 
 class BuildAndRun(unittest.TestCase):
@@ -246,7 +247,7 @@ class BuildAndRun(unittest.TestCase):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         def listing(cmd, **kw):
             if '--binaries-metadata' in cmd:
-                json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin',
+                json.dump({'rust-suites': {'romacs-vm::bin': {'package-name': 'romacs-vm', 'binary-name': 'bin', 'kind': 'test',
                     'testcases': dict({name: {'ignored': True} for name in ignored}, **{
                         name: {'ignored': False, 'filter-match': {'status': 'matches'}}
                         for name in selected})}}}, kw['stdout'])

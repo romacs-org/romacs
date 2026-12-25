@@ -307,15 +307,16 @@ class OnePool(unittest.TestCase):
             names = sum(self.SUITES.values(), [])
             json.dump({'workspace_members': names, 'packages': [dict(id=n, name=n) for n in names]}, kw['stdout'])
 
-    def run_gate(self, events, mode='full', listed=ALL, repeat=1, rc=0):
+    def run_gate(self, events, mode='full', listed=ALL, repeat=1, rc=0, ignored=()):
         """(the receipt, Nextest's run command, the gate's output) of a run whose
-        Nextest lists the tests LISTED and says EVENTS."""
+        Nextest lists the tests LISTED, those of IGNORED as ignored, and says
+        EVENTS, a string being a line as it is."""
         commands = []
 
         def call(cmd, **kw):
             suites = {name.partition('$')[0]: dict(
-                {'package-name': name.partition('::')[0], 'binary-name': name.partition('$')[0].partition('::')[2]},
-                testcases={name.partition('$')[2]: {'ignored': False, 'filter-match': {'status': 'matches'}}})
+                {'package-name': name.partition('::')[0], 'binary-name': name.partition('$')[0].partition('::')[2]}, kind='lib',
+                testcases={name.partition('$')[2]: {'ignored': name in ignored, 'filter-match': {'status': 'matches'}}})
                 for name in listed}
             binaries = {name: {'binary-id': name} for names in self.SUITES.values() for name in names}
             json.dump({'rust-suites': suites} if '--binaries-metadata' in cmd else {'rust-binaries': binaries}, kw['stdout'])
@@ -323,7 +324,7 @@ class OnePool(unittest.TestCase):
 
         def popen(cmd, **kw):
             commands.append(cmd)
-            kw['stdout'].write(''.join(json.dumps(event) + '\n' for event in events))
+            kw['stdout'].write(''.join((event if isinstance(event, str) else json.dumps(event)) + '\n' for event in events))
             kw['stderr'].write('Summary [fixture] complete\n')
             return mock.Mock(wait=mock.Mock(return_value=rc))
 
@@ -403,15 +404,59 @@ class OnePool(unittest.TestCase):
                     self.assertEqual({name: len(names) for name, names in self.recorded().items()},
                                      {f'{suite}.jsonl': count for suite, count in selected.items()})
 
-    def test_each_suite_finishes_every_stress_iteration(self):
-        results = [event for name in self.ALL for i in range(2)
-                   for event in happened('ok', name.replace('$', f'@stress-{i}$'))]
-        finished = [binary_event('ok', name, stress_index=i, stress_total=2) for name in self.ALL for i in range(2)]
-        display = [event for event in finished if event['nextest']['crate'] == 'romacs-face']
-        for missing in ([], display, display[1:]):
-            with self.subTest(missing=missing):
-                receipt, _, _ = self.run_gate(results + [e for e in finished if e not in missing], 'focused', repeat=2)
-                self.assertEqual(receipt['complete'], not missing)
+    def assert_incomplete(self, receipt, reason='test execution incomplete (see tests.log)'):
+        self.assertEqual((receipt['verdict'], receipt['complete'], receipt['reason']), ('RED', False, reason))
+        self.assertTrue((self.run_dir / 'tests.events').is_file(), 'the evidence of the failure is gone')
+
+    def test_every_line_of_the_run_is_an_event_the_gate_knows(self):
+        passed = happened('ok', *self.ALL)
+        for line in ('"type":"test","event":"ok"}', '[]', 'null', '{"type":"test"', '{"type":"bench","name":"romacs-vm::a$b"}',
+                     json.dumps(dict(type='test', event='leaked', name=self.VM))):
+            with self.subTest(line=line):
+                receipt, _, _ = self.run_gate([*passed, line])
+                self.assert_incomplete(receipt, f'invalid test event: {line}')
+        receipt, _, _ = self.run_gate([*passed, ' ' + json.dumps(happened('ok', 'stray::stray$runs')[0])])
+        self.assert_incomplete(receipt, 'test event of a package in no suite: stray')
+
+    def test_an_event_after_blanks_is_counted(self):
+        receipt, _, _ = self.run_gate(['', *(f'  {json.dumps(event)}' for event in happened('ok', *self.ALL))])
+        self.assertEqual((receipt['verdict'], receipt['selected']), ('GREEN', {'vm': 2, 'display': 1}))
+        self.assertFalse((self.run_dir / 'tests.events').exists())
+
+    def test_an_incomplete_run_keeps_its_events(self):
+        receipt, _, _ = self.run_gate(happened('ok', self.VM, self.OTHER))
+        self.assert_incomplete(receipt)
+
+    def test_a_result_of_an_ignored_test_is_no_selected_test(self):
+        ran = happened('ok', self.VM, self.OTHER)
+        for event in ('ok', 'failed', 'timeout'):
+            with self.subTest(event=event):
+                receipt, _, output = self.run_gate(
+                    ran + happened('started', self.DRAW) + happened(event, self.DRAW), ignored=(self.DRAW,), rc=0 if event == 'ok' else 100)
+                self.assert_incomplete(receipt)
+                self.assertIn(f'{self.DRAW}: result absent from selected inventory', output)
+                with self.assertRaises(ValueError):
+                    gate_evidence.full_run(receipt, self.SUITES)
+        receipt, _, _ = self.run_gate(ran + happened('started', self.DRAW) + happened('ignored', self.DRAW), 'focused', ignored=(self.DRAW,))
+        self.assertEqual((receipt['verdict'], receipt['outcomes']['display']['ignored']), ('GREEN', 1))
+
+    def stress(self, indices=(0, 1), unfinished=()):
+        """The receipt of two iterations numbered INDICES, without the suite records of UNFINISHED's binaries."""
+        results = [event for name in self.ALL for i in indices for event in happened('ok', name.replace('$', f'@stress-{i}$'))]
+        finished = [binary_event('ok', name, stress_index=i, stress_total=2)
+                    for name in self.ALL if name not in unfinished for i in (0, 1)]
+        return self.run_gate(results + finished, 'focused', repeat=2)[0]
+
+    def test_every_selected_binary_finishes_every_stress_iteration(self):
+        self.assertEqual(self.stress()['verdict'], 'GREEN')
+        for name in self.ALL:  # romacs-json's binary has another of its suite beside it
+            with self.subTest(unfinished=name):
+                self.assert_incomplete(self.stress(unfinished=(name,)))
+
+    def test_stress_results_are_of_the_iterations_asked_for(self):
+        for indices in ((2, 3), (0, 2), (1, 2), (0, 0)):
+            with self.subTest(indices=indices):
+                self.assert_incomplete(self.stress(indices))
 
 
 class Projection(unittest.TestCase):

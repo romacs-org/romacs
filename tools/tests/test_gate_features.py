@@ -106,12 +106,12 @@ class NonincrementalGate(unittest.TestCase):
                                         '-c', 'user.name=Fixture', '-c', 'commit.gpgsign=false', *args],
                                        cwd=self.src, text=True).strip()
 
-    def run_gate(self, expr, mode='focused'):
+    def run_gate(self, expr, mode='focused', repeat=1):
         self.git('add', '.')
         self.git('commit', '-qm', 'fixture', '--allow-empty')
         args = Namespace(worktree=str(self.src), run_dir=str(self.run_dir), group='fixture',
                          tree=self.git('rev-parse', 'HEAD^{tree}'), mode=mode,
-                         expr=expr, threads=1, display_threads=1, repeat=1, require=[])
+                         expr=expr, threads=1, display_threads=1, repeat=repeat, require=[])
         rc = GATE['inner'](args)
         return rc, json.loads((self.run_dir / 'receipt.json').read_text())
 
@@ -189,6 +189,15 @@ class NonincrementalGate(unittest.TestCase):
                 for suite, count in selected.items():
                     events = [json.loads(line) for line in (self.run_dir / f'{suite}.jsonl').read_text().splitlines()]
                     self.assertEqual(sum(e['type'] == 'test' and e['event'] == 'ok' for e in events), count)
+
+    def test_a_stress_run_of_every_kind_of_binary_is_complete(self):
+        # Nextest's own iteration numbers and binary kinds, with an ignored test among them.
+        self.write('vm/src/main.rs', 'fn main() {}\n#[test] fn starts() {}\n')
+        self.write('vm/tests/default.rs', '#[test] fn cost() {}\n#[test] #[ignore] fn left() { panic!(); }\n')
+        rc, receipt = self.run_gate('all()', repeat=2)
+        self.assertEqual(rc, 0, receipt)
+        self.assertEqual(receipt['selected'], {'vm': 6})
+        self.assertEqual(receipt['passed'], ['helper::helper$cost', 'romacs-vm::default$cost', 'romacs-vm::romacs-vm$starts'])
 
     def test_unfiltered_full_counts_cost_tests_in_their_original_suite(self):
         self.write('helper/src/lib.rs', '')
