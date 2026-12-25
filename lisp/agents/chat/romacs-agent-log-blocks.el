@@ -667,7 +667,7 @@ RET on it shows all."
             (romacs-agent-log-call-row block) nil))
     (let ((full (cons (romacs-agent-log-call-input block) output)))
       (romacs-agent-log--writing
-        (put-text-property start (save-excursion (goto-char start) (line-end-position)) 'romacs-agent-log-full full))
+        (put-text-property start (save-excursion (goto-char start) (forward-line 1) (point)) 'romacs-agent-log-full full))
       (if failed
           (progn
             (romacs-agent-log--replace-tool-row

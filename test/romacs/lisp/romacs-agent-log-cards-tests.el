@@ -192,5 +192,24 @@
       (should (= (romacs-agent-log-call-start block) start))
       (should (eq (get-text-property start 'romacs-agent-log-entry) 'tool)))))
 
+(ert-deftest romacs-agent-log-cards-a-finished-row-opens-whole-from-its-end ()
+  ;; At its line's end too RET shows what the call answered.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
+    (draw :type 'tool :state 'completed :id "a" :output "one\ntwo")
+    (goto-char (point-min))
+    (dolist (at (list (point) (pos-eol)))
+      (should (equal (cdr (get-text-property at 'romacs-agent-log-full)) "one\ntwo")))))
+
+(ert-deftest romacs-agent-log-cards-going-back-reaches-the-first-entry ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'delta :text "First.")
+    (draw :type 'tool :state 'started :id "a" :name "Bash" :input #s(hash-table test equal data ("command" "ls")))
+    (goto-char (point-min))
+    (romacs-agent-log-next 1)
+    (should (looking-at-p ".* ls"))
+    (romacs-agent-log-previous 1)
+    (should (bobp))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here
