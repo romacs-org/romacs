@@ -29,9 +29,7 @@
 
 ;;;###autoload
 (defun setup-japanese-environment-internal ()
-  (prefer-coding-system (if (memq system-type '(windows-nt ms-dos))
-			    'japanese-cp932
-			  'utf-8))
+  (prefer-coding-system 'utf-8)
   (use-cjk-char-width-table 'ja_JP))
 
 (defconst japanese-kana-table

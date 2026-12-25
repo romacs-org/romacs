@@ -109,8 +109,6 @@
 (eval-when-compile
   (require 'cl-lib)
   (require 'compile))
-(when (< emacs-major-version 28)  ; preloaded in Emacs 28
-  (require 'easymenu))
 (require 'cc-mode)
 (require 'cl-seq) ; for cl-find, whose autoload form is in cl-loaddefs.el
 
@@ -1568,7 +1566,7 @@ return FACE, otherwise return `font-lock-warning-face'."
 ;; imenu-induced.  If entries are missing in the menu (as are sometimes for me
 ;; on Emacs-25.1.1), try M-x imenu RET -> you see all.  This might not be the
 ;; case anymore with the reordering of `imenu-add-to-menubar'...
-(defvar antlr-do-syntax-propertize (< emacs-major-version 25)
+(defvar antlr-do-syntax-propertize nil
   "Whether \\[antlr-mode] runs `syntax-propertize' on the complete buffer.
 Running it explicitly at the beginning of the mode might be
 necessary for a correct Index menu and motion commands.")
