@@ -46,8 +46,7 @@ macro_rules! display_id_type {
 display_id_type!(DisplayFrameId, u64);
 display_id_type!(DisplayWindowId, i64);
 display_id_type!(ImageId, u32);
-// Shader surface: a compositor-rendered texture created from Elisp
-// (`docs/display-engine/SHADER_SURFACES.md`).
+// Surface: a texture the compositor holds and draws like a glyph.
 display_id_type!(SurfaceId, u32);
 // Realized face id, scoped to the owning frame's face table. Basic faces
 // occupy 0..20; dynamic faces are allocated above that.
