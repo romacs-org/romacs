@@ -73,6 +73,7 @@ pub(crate) fn read_key_sequence_vs(call: ReadCall<'_, '_, '_, '_>, string: bool)
 /// the read with the input method's two variables bound.
 fn vs<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usize), out: &RootFrame) -> Done<()> {
     let (continue_echo, cmd_loop, flags, prompt) = m.leaf((place, at), |vm, (place, at)| {
+        super::check_interaction(vm)?;
         let prompt = super::arg(vm, place, 0);
         let cx = Leaf::new(vm);
         if prompt != Value::NIL && !matches!(cx.kind(prompt), Kind::String | Kind::Bytes) {

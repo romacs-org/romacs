@@ -44,6 +44,16 @@ pub(crate) use turn::{call_quittable, command_loop_prologue, command_loop_recove
 pub(crate) use stream::{MAIN, Reads, Store, StreamId, Streams};
 use stream::Act;
 
+/// Refuse a public read of input while `inhibit-interaction` is set
+/// (minibuf.c `barf_if_interaction_inhibited`), before it touches any
+/// reader state.
+fn check_interaction(vm: &mut Vm) -> Done<()> {
+    if var(vm, Known::InhibitInteraction) == Value::NIL { return Ok(()); }
+    let condition = vm.known_symbol(Known::InhibitedInteraction);
+    signal(vm, crate::prim::Fault::Signal(condition, Value::NIL));
+    Err(())
+}
+
 impl Vm {
     /// The in-flight command variables parked with its keys.
     pub(crate) fn turn_command_variables(&mut self) -> CommandVariables {
