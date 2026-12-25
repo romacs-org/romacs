@@ -380,14 +380,20 @@ pub(crate) mod tests {
     fn a_stop_ends_a_long_prune_at_once() {
         const SAVED: usize = 40;
         use std::os::unix::fs::PermissionsExt;
+        // A failure too stops the listener before the next test's turn.
+        struct Stop;
+        impl Drop for Stop {
+            fn drop(&mut self) { crate::host::inspect_stop(); }
+        }
         let _turn = inspection();
+        let _stop = Stop;
         let root = std::env::temp_dir().join(format!("romacs-inspect-prune-{}", std::process::id()));
         let store = root.join("debug");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
         for n in 0..SAVED { std::fs::write(store.join(format!("inspect-0-{n}.json")), "").unwrap(); }
-        let removed = crate::host::inspect_prune_pause::arm();
         crate::host::inspect_listen(root.to_str().unwrap(), store.to_str()).unwrap();
+        let (_armed, removed) = crate::host::inspect_prune_pause::arm();
         let generation = crate::host::inspect_generation();
         crate::host::inspect_publish(generation, "{}".into());
         removed.recv_timeout(std::time::Duration::from_secs(30)).expect("the writer never pruned");
