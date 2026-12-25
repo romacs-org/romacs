@@ -1004,6 +1004,27 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--commit-done status)
       (should (equal (vc-status-tests--git root "log" "--format=%s" "refs/heads/main") "one, reworded\n")))))
 
+;;;; The header's refs
+
+(ert-deftest vc-status-a-tag-named-like-the-branch-still-shows ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "branch" "elsewhere")
+    (vc-status-tests--git root "tag" "main")
+    (vc-status-tests--open root)
+    (goto-char (point-min))
+    (let ((head (and (re-search-forward "^Head.*" nil t) (match-string-no-properties 0))))
+      ;; The branch is not repeated, the tag is not taken for it.
+      (should (= (seq-count (lambda (word) (equal word "main")) (split-string head)) 2))
+      (should (string-search "elsewhere" head)))))
+
+(ert-deftest vc-status-header-line-keeps-the-look-of-a-percent-sign ()
+  (let* ((line (vc-status-render-header-line "/tmp/a%b/" '(:branch "c%d") nil nil))
+         (path (string-search "a%%b" line)) (branch (string-search "c%%d" line)))
+    (dolist (at (list path branch))
+      (should at)
+      (should (get-text-property at 'face line))
+      (should (equal (get-text-property at 'face line) (get-text-property (1+ at) 'face line))))))
+
 ;;;; Refactored UI: no hints, diffstat, tag, worktrees and project-vc-dir
 
 (ert-deftest vc-status-has-no-hints-and-shows-rich-header-line ()

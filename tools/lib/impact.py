@@ -223,13 +223,16 @@ DESKTOP_TEST = 'tools/tests/test_install_desktop.py'
 AGENTBENCH_TEST = 'crates/romacs-vm-gui/harness/agentbench/test_agentbench.py'
 AGENT_RUNNER_TEST = 'crates/romacs-vm-gui/harness/test_agent_runner.py'
 SCENE_HELPERS_TEST = 'crates/romacs-vm-gui/harness/test_scene_helpers.py'
+INSTALL_TESTS = ('tools/tests/test_install.py', 'tools/tests/test_install_cef.py',
+                 'tools/tests/test_install_lifecycle.py')
 PYTHON_ONLY = {
     AGENTBENCH_TEST: (AGENTBENCH_TEST,),
     AGENT_RUNNER_TEST: (AGENT_RUNNER_TEST,),
     SCENE_HELPERS_TEST: (SCENE_HELPERS_TEST,),
     'tools/install-desktop': (DESKTOP_TEST,),
     'assets/romacs.desktop': (DESKTOP_TEST,),
-    'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
+    'tools/install.sh': (*INSTALL_TESTS, 'tools/tests/test_cef_packaging.py'),
+    'tools/tests/install_helpers.py': INSTALL_TESTS,
     'tools/check-macos': ('tools/tests/test_check_macos.py',),
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),

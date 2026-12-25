@@ -22,6 +22,7 @@
 (require 'romacs-mail-address)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
+(require 'romacs-ui)
 
 (declare-function mml-attach-file "mml" (file &optional type description disposition))
 (declare-function mml-secure-message-sign-pgpmime "mml-sec" ())
@@ -231,13 +232,19 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
           (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
           romacs-mail-send--sep-overlay)))))
 
-(defun romacs-mail-send--decorate-separator (&optional window)
-  "Style `mail-header-separator' as a hairline fitted to WINDOW."
-  (when-let* ((overlay (romacs-mail-send--separator-overlay))
-              (win (or window (get-buffer-window (current-buffer)) (selected-window)))
-              (width (max 16 (1- (window-body-width win)))))
-    (overlay-put overlay 'display
-                 (propertize (make-string width ?─) 'face 'romacs-mail-rail))))
+(defun romacs-mail-send--decorate-separator ()
+  "Show `mail-header-separator' as a rule across the text area, of any width.
+The rule's own stretch and face go on the overlay: within a string shown
+in place of text a stretch is not drawn, but its characters, with gaps."
+  (when-let* ((overlay (romacs-mail-send--separator-overlay)))
+    (cl-loop for (property value) on (text-properties-at 0 (romacs-ui-rule)) by #'cddr
+             do (overlay-put overlay property value))))
+
+(defun romacs-mail-send--bare-separator ()
+  "Show `mail-header-separator' as the text it is."
+  (when (overlayp romacs-mail-send--sep-overlay)
+    (delete-overlay romacs-mail-send--sep-overlay)
+    (setq romacs-mail-send--sep-overlay nil)))
 
 (defun romacs-mail-send--fold-threading-headers ()
   "Fold `In-Reply-To' and `References' headers behind a compact summary."
@@ -338,7 +345,6 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
     (romacs-mail-compose-minor-mode 1)
     (when (bound-and-true-p font-lock-mode) (font-lock-flush) (font-lock-ensure))
     (when (bound-and-true-p flyspell-mode) (flyspell-mode 1))
-    (romacs-mail-send--decorate-separator)
     (romacs-mail-send--fold-threading-headers)))
 
 (defun romacs-mail-send-switch-account ()
@@ -386,9 +392,9 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
       (progn
         ;; Before Message's own, which has no people to offer and lets nothing after it try.
         (add-hook 'completion-at-point-functions #'romacs-mail-address-at-point -10 t)
-        (add-hook 'window-size-change-functions #'romacs-mail-send--decorate-separator nil t))
+        (romacs-mail-send--decorate-separator))
     (remove-hook 'completion-at-point-functions #'romacs-mail-address-at-point t)
-    (remove-hook 'window-size-change-functions #'romacs-mail-send--decorate-separator t)))
+    (romacs-mail-send--bare-separator)))
 
 (with-eval-after-load 'flyspell
   (add-to-list 'flyspell-exclude-faces

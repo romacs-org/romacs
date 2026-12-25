@@ -142,6 +142,7 @@
     "lisp/vc/vc-commit.el",
     "lisp/vc/vc-log-filter.el",
     "lisp/vc/vc-log-graph.el",
+    "lisp/vc/vc-ref-tag.el",
     "lisp/vc/vc-ops-bisect.el",
     "lisp/vc/vc-ops-branch.el",
     "lisp/vc/vc-ops-core.el",

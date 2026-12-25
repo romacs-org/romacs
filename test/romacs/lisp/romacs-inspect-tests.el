@@ -33,6 +33,19 @@
     (should (search-forward "Span 1" nil t))
     (should (search-forward "no-safe-point" nil t))))
 
+(ert-deftest romacs-inspect-a-long-stack-says-what-it-leaves-out ()
+  (with-temp-buffer
+    (let ((names (mapcar (lambda (n) (format "zz-frame-%d" n)) (number-sequence 1 12))))
+      (romacs-inspect--frames names)
+      (should (string-suffix-p "zz-frame-10 +2 more\n" (buffer-string)))
+      (button-activate (button-at (- (point-max) 2)))
+      (should (equal (buffer-string) (concat (string-join names " ← ") "\n")))
+      ;; A report that has fewer than there are cannot show them.
+      (erase-buffer)
+      (romacs-inspect--frames names 300)
+      (should (string-suffix-p "zz-frame-10 +290 more\n" (buffer-string)))
+      (should-not (button-at (- (point-max) 2))))))
+
 (ert-deftest romacs-inspect-command-and-refresh ()
   (let ((romacs-usage-log-file nil))
     (save-window-excursion
@@ -47,6 +60,31 @@
               (revert-buffer nil t))
             (should (search-forward "#42  *Romacs Inspect*" nil t))
             (should (search-forward "#13  poll" nil t)))
+        (when (get-buffer "*Romacs Inspect*") (kill-buffer "*Romacs Inspect*"))))))
+
+(ert-deftest romacs-inspect-a-card-leaves-the-text-after-it-alone ()
+  (with-temp-buffer
+    (insert "after\n")
+    (goto-char (point-min))
+    (romacs-inspect--insert-card "Head" "body\n")
+    (goto-char (point-min))
+    (should (get-text-property (search-forward "body") 'wrap-prefix))
+    (should-not (get-text-property (- (search-forward "after") 2) 'wrap-prefix))))
+
+(ert-deftest romacs-inspect-refresh-puts-every-window-on-the-title ()
+  "Also a window that is not selected, whose point an erased buffer resets."
+  (let ((romacs-usage-log-file nil))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (romacs-inspect)
+            (delete-other-windows)
+            (let* ((buffer (get-buffer "*Romacs Inspect*")) (other (split-window)))
+              (set-window-buffer other buffer)
+              (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+              (with-current-buffer buffer
+                (revert-buffer nil t)
+                (should (= (window-point other) (pos-bol 1) (progn (goto-char (point-min)) (pos-bol 2)))))))
         (when (get-buffer "*Romacs Inspect*") (kill-buffer "*Romacs Inspect*"))))))
 
 (provide 'romacs-inspect-tests)

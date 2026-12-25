@@ -87,6 +87,12 @@
 (defface vc-change-ref '((t :inherit font-lock-constant-face))
   "A revision's name in a change view's header.")
 
+(defface vc-change-author '((t :inherit romacs-ui-muted))
+  "A commit's author in a row of a log or a status.")
+
+(defface vc-change-time '((t :inherit romacs-ui-muted))
+  "How long ago a commit or a stash was made, in a row of a log or a status.")
+
 (defface vc-change-id '((t :inherit romacs-ui-muted))
   "A revision's short object name in a change view.")
 
