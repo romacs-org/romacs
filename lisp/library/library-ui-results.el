@@ -120,7 +120,7 @@ out again, in a way that takes several times as long for each key."
 
 (defun library-ui-results--place (item layout)
   "Where ITEM was left, or a check mark when it is done, or nil."
-  (if (plist-get item :done) (library-ui-results--icon 'check layout 'library-ui-muted)
+  (if (plist-get item :done) (library-ui-results--icon 'library-done layout 'library-ui-muted)
     (when-let* ((place (library-place-text item)))
       (library-ui--muted (romacs-truncate place 11)))))
 

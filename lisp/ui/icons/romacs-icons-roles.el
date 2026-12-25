@@ -134,6 +134,7 @@ for a name Romacs Icons lacks."
     (library-music "nf-md-music_box_outline" "♪" "M")
     (library-manual "nf-md-notebook_outline" "ⓘ" "I")
     (library-web "nf-md-web" "⊕" "W")
+    (library-done "nf-md-check" "✓" "+")
     (library-video "nf-md-play_circle_outline" "▷" "V")
     ;; Modes', which show nothing without the font.
     (lisp "nf-custom-emacs" nil nil) (rust "nf-dev-rust" nil nil) (c "nf-custom-c" nil nil)

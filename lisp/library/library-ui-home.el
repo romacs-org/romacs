@@ -223,8 +223,9 @@
                     :id 'library-empty)))
 
 (defun library-ui-home--example (facts)
-  "A search to type, of a type and a tag that FACTS has."
-  (let ((type (caar (plist-get facts :types))) (tag (caar (plist-get facts :tags))))
+  "A search to type, of a type and a short tag that FACTS has."
+  (let ((type (caar (plist-get facts :types)))
+        (tag (seq-find (lambda (tag) (<= (string-width tag) library-ui--short-tag)) (mapcar #'car (plist-get facts :tags)))))
     (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
                                  (and tag (library-query-term "tag" tag)) "…"))
                  " ")))

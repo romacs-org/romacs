@@ -154,8 +154,8 @@ Idle timers run in no batch session by themselves."
     ;; Where it has room for the place an item was left, its row says so.
     (cl-flet ((row (path) (library-ui-results-line (library-item path)
                                                    (library-ui-results--layout nil 100))))
-      (should (string-search (library-ui--icon 'check) (row "demo:book-003")))
-      (should-not (string-search (library-ui--icon 'check) (row "demo:book-004"))))))
+      (should (string-search (library-ui--icon 'library-done) (row "demo:book-003")))
+      (should-not (string-search (library-ui--icon 'library-done) (row "demo:book-004"))))))
 
 (ert-deftest library-ui-one-item-changed-is-one-row-drawn ()
   (library-ui-tests--with (library-ui-tests--books 99)
@@ -528,7 +528,10 @@ Idle timers run in no batch session by themselves."
     (should (= 4 (cl-count ?… line)))
     ;; A short one has its count beside it all the same.
     (let ((facts (list :tag-count 2 :tags `(("tides" . 3) (,name . 1200)))))
-      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138))))))
+      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138))))
+      ;; And is the one to type.
+      (setq facts (list :types '((book . 2)) :tags (reverse (plist-get facts :tags))))
+      (should (equal (library-ui-home--example facts) "type:book tag:tides …")))))
 
 (ert-deftest library-ui-home-tells-what-a-manual-is-about ()
   "On a line there is for it, but in a window with no room for one."
