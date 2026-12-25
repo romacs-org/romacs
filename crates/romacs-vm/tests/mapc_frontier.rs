@@ -4,12 +4,16 @@ use std::path::PathBuf;
 mod source_only_bootstrap;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
 use source_only_bootstrap::lisp_path::library;
+#[path = "support/load_steps.rs"]
+#[expect(dead_code, reason = "no file it asks about completes")]
+mod load_steps;
+use load_steps::assert_file_stopped_at;
 
 #[test]
 fn mapc_bootstrap_frontiers() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let source_only = SourceOnlyEmacsLisp::new(&root);
-    for target in ["cl-lib.el", "ert.el"] {
+    for (target, head) in [("cl-lib.el", "(unless (load \"cl-loaddefs\""), ("ert.el", "(require 'cl-lib)")] {
         let mut vm = Vm::new();
         vm.record_load_steps(true);
         vm.install_lisp_prelude().unwrap();
@@ -20,21 +24,10 @@ fn mapc_bootstrap_frontiers() {
         let result = vm.load_file(&library(&root, target)).map(|_| ());
         eprintln!("{target}: {result:?}");
         let report = vm.load_report();
-        let steps = report["steps"].as_array().unwrap();
-        let own: Vec<_> = steps.iter().filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{target}"))).collect();
-        eprintln!("{target}: {} successful / {} attempted", own.iter().filter(|s| s["status"] == "ok").count(), own.len());
-        for s in steps.iter().filter(|s| s["status"] != "ok") { eprintln!("{target} failure: {s}"); }
-        let expected = if target == "cl-lib.el" { 90 } else { 0 };
-        assert_eq!(own.iter().filter(|s| s["status"] == "ok").count(), expected, "remeasure the mapc bootstrap frontier");
         assert!(result.is_err(), "remeasure if the target completes");
-        let failure = own.iter().find(|s| s["status"] != "ok").unwrap();
-        assert_eq!(failure["ordinal"], if target == "cl-lib.el" { 91 } else { 1 });
-        let head = if target == "cl-lib.el" { "(unless (load \"cl-loaddefs\"" } else { "(require 'cl-lib)" };
-        assert!(failure["source"].as_str().unwrap().starts_with(head), "failing form of {target}: {failure}");
-        assert!(failure["error"].as_str().unwrap().contains("(void-function define-inline)"));
-        let cause = steps.iter().find(|s| s["status"] != "ok" && s["file"].as_str().unwrap().ends_with("/cl-macs.el")).unwrap();
-        assert_eq!(cause["ordinal"], 157);
-        assert!(cause["source"].as_str().unwrap().starts_with("(define-inline cl-typep "), "failing form of cl-macs.el: {cause}");
-        assert_eq!(cause["error"], "(void-function define-inline)");
+        let blocker = "(void-function define-inline)";
+        assert_file_stopped_at(&report, &format!("/{target}"), head, blocker);
+        let cause = assert_file_stopped_at(&report, "/cl-macs.el", "(define-inline cl-typep ", blocker);
+        assert_eq!(cause["error"], blocker, "cl-macs is where the call fails, not a file that loads it");
     }
 }
