@@ -55,9 +55,11 @@
 One line a stage and one a finding, each with its fix. Exit 1 when a stage
 fails, 2 when a check is incomplete.
 
-cargo and cargo-nextest are looked for on PATH, then in the host's pins
-ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN. If an agent shell lacks the pins,
-tools/gate reads the host defaults in environment.d/40-romacs-pins.conf.
+cargo, cargo-nextest and the display tools are the flake's (tools/agent-env
+--wait, which builds them when missing). A ROMACS_* setting of the caller's wins,
+and one naming the toolchain (ROMACS_TOOLCHAIN_BIN, ROMACS_NEXTEST_BIN) leaves its
+PATH as it is. Without Nix they come from PATH, then from the host's defaults in
+environment.d/40-romacs-pins.conf, which tools/gate reads.
 """
 import argparse
 import json
@@ -334,6 +336,48 @@ def left(answer):
     return f'the gate runs {slow}' + (f'; live harnesses separate: {harnesses}' if harnesses else '')
 
 
+# What names each of the flake's tools, and where it is in their profile (nix/agent-tools.nix).
+AGENT_PINS = {
+    'ROMACS_TOOLCHAIN_BIN': 'bin', 'ROMACS_NEXTEST_BIN': 'bin', 'ROMACS_DISPLAY_TOOLS': 'bin',
+    'ROMACS_TEST_LABWC': 'bin/labwc', 'ROMACS_TEST_WTYPE': 'bin/wtype', 'ROMACS_SCCACHE': 'bin/sccache',
+    'ROMACS_GATE_FONTCONFIG': 'etc/fonts/fonts.conf',
+}
+
+
+# The caller's own environment, before prepare_shell: what its gate ran in.
+CALLER = dict(os.environ)
+
+
+def agent_tools(root):
+    """The bin directory of ROOT's pinned tools, built if missing, or None when this
+    host cannot have them; tools/agent-env says why on stderr."""
+    try:
+        done = subprocess.run([str(root / 'tools/agent-env'), '--wait'], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True)
+    except OSError:
+        return None
+    tools = Path(done.stdout.strip())
+    return tools if done.returncode == 0 and (tools / 'cargo').is_file() else None
+
+
+def agent_environment(env, tools):
+    """What ENV lacks to use the pinned TOOLS: their settings, and them first on PATH
+    unless ENV names a toolchain of its own."""
+    pins = {name: str(tools.parent / place) for name, place in AGENT_PINS.items()
+            if name not in env and (tools.parent / place).exists()}
+    if not {'ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN'} & env.keys():
+        pins['PATH'] = os.pathsep.join([str(tools), env.get('PATH', os.defpath)])
+    return pins
+
+
+def prepare_shell(root):
+    """Give this check and its commands ROOT's pinned tools, then the gate's host pins.
+    The gate reads its settings as it loads, so the tools come first."""
+    if tools := agent_tools(root):
+        os.environ.update(agent_environment(os.environ, tools))
+    gate().prepare_shell()
+
+
 def toolchain_path(env):
     """The PATH ENV's commands find cargo and cargo-nextest on: ENV's own, with
     the pinned directories (ROMACS_TOOLCHAIN_BIN, ROMACS_NEXTEST_BIN) after it
@@ -393,8 +437,8 @@ def tests(root, names, threads, *, focused=False):
         return 'ok', 'no Rust test reached', []
     path = toolchain_path(os.environ)
     if path is None:
-        return 'SKIP', 'incomplete: no cargo (neither PATH nor ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN has cargo and cargo-nextest)', [
-            'fix: set ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN to the pinned toolchain, or put it on PATH']
+        return 'SKIP', 'incomplete: no cargo (neither tools/agent-env, PATH nor ROMACS_TOOLCHAIN_BIN and ROMACS_NEXTEST_BIN has cargo and cargo-nextest)', [
+            'fix: run tools/agent-env --wait to see why it has none, or put the pinned toolchain on PATH']
     # What the stage runs finds the toolchain on PATH; its caller's PATH is put back.
     before = os.environ.get('PATH')
     os.environ['PATH'] = path
@@ -708,14 +752,15 @@ def report(stages):
 
 
 def verified_receipt(root, args):
-    """Ask the gate to check exactly the bytes we use for coverage."""
+    """Ask the gate to check exactly the bytes we use for coverage, in the caller's
+    environment: a receipt names the tools its gate used, and other paths refuse it."""
     data = (args.gate_run / 'receipt.json').read_bytes()
     command = [sys.executable, '-B', 'tools/gate']
     if args.gate_group is not None:
         command.extend(['--group', args.gate_group])
     with tempfile.TemporaryDirectory() as snapshot:
         (Path(snapshot) / 'receipt.json').write_bytes(data)
-        done = subprocess.run([*command, 'reuse', snapshot, 'full'], cwd=root,
+        done = subprocess.run([*command, 'reuse', snapshot, 'full'], cwd=root, env=CALLER,
                               capture_output=True, text=True)
     if done.returncode or done.stdout.strip() != 'gate: reuse GREEN':
         why = (done.stdout.strip() or done.stderr.strip() or 'gate gave no verdict').splitlines()[-1]
@@ -764,7 +809,7 @@ def main():
         parser.error('--gate-group cannot be empty')
     if args.gate_group and not args.gate_run:
         parser.error('--gate-group requires --gate-run')
-    gate().prepare_shell()
+    prepare_shell(ROOT)
     head = git(ROOT, 'rev-parse', 'HEAD').stdout if args.gate_run else None
     trunk = git_changes.trunk(ROOT, args.trunk)
     names = git_changes.changed(ROOT, trunk)

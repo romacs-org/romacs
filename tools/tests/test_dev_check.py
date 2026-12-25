@@ -6,6 +6,7 @@ import itertools
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -212,6 +213,44 @@ class Toolchain(unittest.TestCase):
                                 cwd=self.root, env=env, text=True, capture_output=True)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn('quick: no focused checks selected', result.stdout)
+
+    def stripped(self, agent_env, **env):
+        """What a check finds with ENV alone and the tools/agent-env script AGENT_ENV: its
+        cargo, and the settings it gives its commands."""
+        script = self.root / 'tools/agent-env'
+        script.parent.mkdir(exist_ok=True)
+        script.write_text(f'#!/bin/sh\n{agent_env}\n')
+        script.chmod(0o755)
+        with patch.dict(os.environ, {'HOME': str(self.root / 'empty'), 'PATH': '/nowhere', **env}, clear=True), \
+             patch.object(check, 'gate', check.load_gate):
+            check.prepare_shell(self.root)
+            path = check.toolchain_path(os.environ)
+            return path and shutil.which('cargo', path=path), dict(os.environ)
+
+    def test_a_stripped_shell_has_the_flakes_tools(self):
+        tools = self.root / 'profile/bin'
+        tools.mkdir(parents=True)
+        for name in ('cargo', 'cargo-nextest', 'labwc'):
+            shutil.copy(self.root / 'both/cargo', tools / name)
+        fonts = self.root / 'profile/etc/fonts/fonts.conf'
+        fonts.parent.mkdir(parents=True)
+        fonts.write_text('')
+        ready = f'[ "$1" = --wait ] && echo {tools}'
+        cargo, env = self.stripped(ready)
+        self.assertEqual(cargo, str(tools / 'cargo'))
+        self.assertEqual((env['ROMACS_TEST_LABWC'], env['ROMACS_GATE_FONTCONFIG']), (str(tools / 'labwc'), str(fonts)))
+        self.assertNotIn('ROMACS_TEST_WTYPE', env, 'a tool the profile lacks is not named')
+        both = str(self.root / 'both')
+        self.assertEqual(self.stripped(ready, PATH=both)[0], str(tools / 'cargo'), 'before one on PATH')
+        cargo, env = self.stripped(ready, ROMACS_TOOLCHAIN_BIN=both, ROMACS_TEST_LABWC='/chosen')
+        self.assertEqual((cargo, env['ROMACS_TEST_LABWC']), (both + '/cargo', '/chosen'), "the caller's settings win")
+
+    def test_without_nix_the_tools_come_from_path(self):
+        both = str(self.root / 'both')
+        for failing in ('exit 1', f'echo {self.root}/absent/bin'):
+            with self.subTest(agent_env=failing):
+                self.assertEqual(self.stripped(failing, PATH=both)[0], both + '/cargo')
+                self.assertIsNone(self.stripped(failing)[0])
 
     def test_a_path_that_has_both_is_kept(self):
         both = str(self.root / 'both')
@@ -874,7 +913,7 @@ class Threads(unittest.TestCase):
         names = ['crates/romacs-vm/src/gc.rs']
         stage = lambda *args, **kwargs: ('ok', 'stub', [])
         for argv, threads in (([], 8), (['--threads', '1'], 1), (['--threads', '3'], 3)):
-            with self.subTest(argv=argv), patch.object(check, 'gate'), patch('builtins.print'), \
+            with self.subTest(argv=argv), patch.object(check, 'prepare_shell'), patch('builtins.print'), \
                  patch.object(check.git_changes, 'trunk', return_value='beta'), \
                  patch.object(check.git_changes, 'changed', return_value=names), \
                  patch.object(check, 'quick', return_value=0) as quick, \
