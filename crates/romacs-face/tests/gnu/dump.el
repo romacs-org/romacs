@@ -1,7 +1,7 @@
 ;;; dump.el --- GNU oracle for the romacs-face model  -*- lexical-binding: t -*-
 ;;
-;; Regenerate with tests/gnu/regenerate.sh, which runs one isolated
-;; `emacs -Q --batch' per theme and merges the defface tables.
+;; Regenerate with tests/gnu/regenerate-rum.sh, which loads this in an isolated
+;; `emacs -Q --batch'.
 ;;
 ;; REGIME.  -Q --batch gives GNU a terminal frame, so `face-spec-choose'
 ;; would pick tty/mono branches.  The romacs model collapses specs for a
