@@ -12,7 +12,7 @@ use crate::tree::{Branch, Item, MonoidSummary, SubtreeDecision, Summarized, Summ
 use std::ops::Range;
 
 /// A value and the byte run it covers.
-pub type RunView<'a, V> = (&'a V, Range<usize>);
+pub(crate) type RunView<'a, V> = (&'a V, Range<usize>);
 
 /// Direction for range and single-key property searches on [`Runs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +254,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     /// The value at byte AT, its run, and the next run if any — in one descent.
     #[must_use]
     #[inline]
-    pub fn at_with_next(&self, at: usize) -> Option<(RunView<'_, V>, Option<RunView<'_, V>>)> {
+    pub(crate) fn at_with_next(&self, at: usize) -> Option<(RunView<'_, V>, Option<RunView<'_, V>>)> {
         let ((r0, s0), next) = self.tree.seek_pair(at)?;
         if at >= s0 + r0.len {
             return None;
@@ -272,7 +272,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
 
     /// Insert LEN bytes of VALUE at AT. They join the run before AT when it
     /// holds VALUE in the same order, else the run after.
-    pub fn insert(&mut self, at: usize, len: usize, value: V) {
+    pub(crate) fn insert(&mut self, at: usize, len: usize, value: V) {
         if len == 0 {
             return;
         }
@@ -309,13 +309,13 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     }
 
     /// Insert RUNS at AT.
-    pub fn insert_runs(&mut self, at: usize, runs: Runs<V>) {
+    pub(crate) fn insert_runs(&mut self, at: usize, runs: Runs<V>) {
         self.splice(at..at, runs);
     }
 
     /// Remove RANGE and give back its runs.
     #[must_use]
-    pub fn remove(&mut self, range: Range<usize>) -> Runs<V> {
+    pub(crate) fn remove(&mut self, range: Range<usize>) -> Runs<V> {
         let mut mid = self.tree.split_off(range.start);
         let rest = mid.split_off(range.end - range.start);
         self.join(Runs { tree: rest });
@@ -333,7 +333,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
     /// Map the values over RANGE through F, given each run's range clipped
     /// to RANGE, merging runs that become equal in the same order. Returns
     /// whether any run changed.
-    pub fn map_changed(&mut self, range: Range<usize>, mut f: impl FnMut(Range<usize>, &V) -> V) -> bool {
+    pub(crate) fn map_changed(&mut self, range: Range<usize>, mut f: impl FnMut(Range<usize>, &V) -> V) -> bool {
         if range.is_empty() {
             return false;
         }
@@ -470,7 +470,7 @@ impl<V: PartialEq + DiffMasked + Default> Runs<V> {
 
     /// Map the values over RANGE through F, given each run's range clipped
     /// to RANGE, merging runs that become equal in the same order.
-    pub fn map(&mut self, range: Range<usize>, f: impl FnMut(Range<usize>, &V) -> V) {
+    pub(crate) fn map(&mut self, range: Range<usize>, f: impl FnMut(Range<usize>, &V) -> V) {
         let _ = self.map_changed(range, f);
     }
 

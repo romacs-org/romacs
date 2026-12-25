@@ -51,23 +51,22 @@ impl Vm {
             return Err(self.source_string(message)?.to_owned());
         }
         if p == Op::DisplayDefineFace { return self.display_define_face(start); }
-        let frame = matches!(p, Op::SelectedFrame | Op::FramePixelWidth | Op::FramePixelHeight);
-        let identity = if frame { self.selected_frame_value()? } else { self.selected_window_value()? };
-        let argument = if n > 0 && self.mutator.stack[start] != Value::NIL { self.mutator.stack[start] } else { identity };
-        if frame && !self.frame(argument).is_ok_and(|f| f.live) {
-            return Err("unknown frame/window".into());
-        }
         match p {
-            Op::SelectedFrame => Ok(identity),
+            Op::SelectedFrame => {
+                let frame = self.selected_frame_value()?;
+                if self.frame(frame).is_ok_and(|f| f.live) { Ok(frame) } else { Err("unknown frame/window".into()) }
+            }
             // window.c Fwindow_vscroll: pixels, else canonical lines, a float when not whole.
             Op::WindowVscroll => {
                 let window = self.decode_window(if n > 0 { self.mutator.stack[start] } else { Value::NIL }, crate::window::WindowReq::Live)?;
                 let pixels = n > 1 && self.mutator.stack[start + 1] != Value::NIL;
                 self.window_vscroll(window, pixels)
             }
-            Op::SetWindowVscroll => self.set_window_vscroll_primitive(start, n),
-            Op::FramePixelWidth => Value::integer(self.frame_native(argument)?.0),
-            Op::FramePixelHeight => Value::integer(self.frame_native(argument)?.1),
+            Op::SetWindowVscroll => {
+                // The first use makes the windows, whatever the amount is.
+                self.selected_window_value()?;
+                self.set_window_vscroll_primitive(start, n)
+            }
             _ => Err("unknown display primitive".into()),
         }
     }
@@ -413,7 +412,7 @@ impl Vm {
             id, width, height, start_byte: shown.start_byte, point_byte: shown.point_byte, buffer_version: 0,
             text: std::mem::replace(&mut shown.text, empty), mode_line, mode_line_face, header_line, header_line_face,
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
-            cursor_off: false, cursor: CursorKinds::default(),
+            spacing: self.window_spacing(window, buffer)?, cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
             prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: vec![], films: std::mem::take(&mut shown.films),
         };
@@ -482,8 +481,8 @@ impl Vm {
         } else if let Some(n) = line.integer_value() {
             let filler = if shown.at_zv && end.end >= shown.text.utf8.len() {
                 let table = self.window_faces(window)?;
-                let default = self.face_table(&table).face(FaceHandle(0));
-                Some(self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).unwrap_or_else(|_| self.min_row_height()))
+                let shown_buffer = self.window(window)?.buffer;
+                Some(self.default_row_height(&table) + self.window_spacing(window, shown_buffer)?.total())
             } else { None };
             numbered_row(&rows, body, filler, n)
         } else { None };
@@ -498,7 +497,7 @@ impl Vm {
         let buffer = self.window(window)?.buffer;
         let margin = self.buffer_known(buffer, crate::known::Known::ScrollMargin)?.integer_value().unwrap_or(0);
         if margin <= 0 { return Ok(0); }
-        let lines = i64::from(body / self.window_state.line.max(1));
+        let lines = i64::from(body / self.window_row_height(window)?);
         let most = ((lines - 1) / 2).min(lines / 4).max(0);
         Ok(margin.min(most))
     }
@@ -535,14 +534,19 @@ impl Vm {
         }
     }
     /// The least height a row in TABLE's faces can have: its default face's
-    /// row height, as `min_row_height`.  Kept per table and face revision.
+    /// row height, as `min_row_height`.
     pub(crate) fn row_floor_of(&mut self, table: &TableRef) -> u32 {
+        self.default_row_height(table).min(self.window_state.line.max(1))
+    }
+    /// The height of a row in TABLE's default face, taller than the frame's
+    /// line where a buffer's text is zoomed. Kept per table and face revision.
+    pub(super) fn default_row_height(&mut self, table: &TableRef) -> u32 {
         let line = self.window_state.line.max(1);
         if !self.ui.has_layout() { return line; }
         let revision = self.display_state.face_revision;
         if let Some((known, height)) = self.face_table(table).floor.get() && known == revision { return height; }
         let default = self.face_table(table).face(FaceHandle(0));
-        let height = self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).map_or(line, |height| height.clamp(1, line));
+        let height = self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).map_or(line, |height| height.max(1));
         self.face_table(table).floor.set(Some((revision, height)));
         height
     }

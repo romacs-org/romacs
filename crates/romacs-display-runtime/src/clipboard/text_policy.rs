@@ -31,9 +31,6 @@
 //! and Windows backend alike and none of them needs a different text policy
 //! today.
 
-#[cfg(target_os = "linux")]
-use crate::thread_comm::ClipboardSelection;
-
 /// Why a text read produced no text: a recognized absence, not a failure.
 ///
 /// The classifiers answer `Some` for these and `None` for a real error, so the
@@ -208,24 +205,6 @@ pub(super) fn text_or_fallback(
             tracing::warn!("clipboard data-control read failed: {err}");
             Ok(native)
         }
-    }
-}
-
-/// The Wayland read policy for one selection: consult the data-control
-/// fallback only for CLIPBOARD.
-///
-/// smithay-clipboard owns the only primary-selection device and the reader
-/// speaks CLIPBOARD only, so a PRIMARY absence is final.  The native result is
-/// passed in rather than read here so the routing is testable without a live
-/// display.
-#[cfg(target_os = "linux")]
-pub(super) fn wayland_read(
-    selection: ClipboardSelection,
-    native: std::io::Result<String>,
-    data_control: impl FnOnce() -> Result<Option<TextRead>, String>,
-) -> Result<TextRead, String> {
-    match selection {
-        ClipboardSelection::Clipboard => text_or_fallback(native, data_control),
     }
 }
 

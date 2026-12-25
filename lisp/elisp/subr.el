@@ -2025,12 +2025,13 @@ pixels.  POSITION should be a list of the form returned by
 (defun posn-col-row (position &optional use-window)
   "Return the nominal column and row in POSITION, measured in characters.
 The column and row values are approximations calculated from the x
-and y coordinates in POSITION and the frame's default character width
-and default line height, including spacing.
+and y coordinates in POSITION, the frame's default character width
+and the height of a line of default text in the window POSITION
+indicates, with its zoom level and `line-spacing'.
 
 If USE-WINDOW is non-nil, use the typical width of a character in
-the window indicated by POSITION instead of the frame.  (This
-makes a difference is a window has a zoom level.)
+that window instead of the frame.  (This makes a difference if the
+window has a zoom level.)
 
 For a scroll-bar event, the result column is 0, and the row
 corresponds to the vertical position of the click in the scroll bar.
@@ -2053,24 +2054,8 @@ and `event-end' functions."
      ((eq area 'horizontal-scroll-bar)
       (cons (scroll-bar-scale pair (window-width window)) 0))
      (t
-      (if use-window
-          (cons (/ (car pair) (window-font-width window))
-                (/ (cdr pair) (window-font-height window)))
-        ;; FIXME: This should take line-spacing properties on
-        ;; newlines into account.
-        (let* ((spacing (when (display-graphic-p frame)
-                          (or (with-current-buffer
-                                  (window-buffer (frame-selected-window frame))
-                                (total-line-spacing))
-                              (total-line-spacing
-                               (frame-parameter frame 'line-spacing))))))
-	  (cond ((floatp spacing)
-	         (setq spacing (truncate (* spacing
-					    (frame-char-height frame)))))
-	        ((null spacing)
-	         (setq spacing 0)))
-	  (cons (/ (car pair) (frame-char-width frame))
-	        (/ (cdr pair) (+ (frame-char-height frame) spacing)))))))))
+      (cons (/ (car pair) (if use-window (window-font-width window) (frame-char-width frame)))
+            (/ (cdr pair) (if window (window-default-line-height window) (frame-char-height frame))))))))
 
 (defun posn-actual-col-row (position)
   "Return the window row number in POSITION and character number in that row.
@@ -3718,7 +3703,7 @@ causes it to evaluate `help-form' and display the result."
           ;; Display the on screen keyboard if it exists.
           (frame-toggle-on-screen-keyboard (selected-frame) nil)
 	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (read-key prompt)))
+		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
 	  (and show-help (buffer-live-p (get-buffer helpbuf))
 	       (kill-buffer helpbuf))
 	  (cond
@@ -3864,6 +3849,7 @@ an error message."
     (discard-input)
     (minibuffer-message "Wrong answer")
     (sit-for 2)))
+(put 'read-char-from-minibuffer-insert-other 'romacs-refuses-key t)
 
 ;; Defined in textconv.c.
 (defvar overriding-text-conversion-style)
@@ -4012,6 +3998,7 @@ Also discard all previous input in the minibuffer."
     (discard-input)
     (minibuffer-message "Please answer y or n")
     (sit-for 2)))
+(put 'y-or-n-p-insert-other 'romacs-refuses-key t)
 
 (defvar y-or-n-p-use-read-key nil
   "Use `read-key' when reading answers to \"y or n\" questions by `y-or-n-p'.
@@ -4127,7 +4114,8 @@ like) while `y-or-n-p' is running)."
                                             (concat "Please answer y or n.  "
                                                     prompt))
                                           'face 'minibuffer-prompt)))))
-            (setq answer (lookup-key query-replace-map (vector key) t))
+            (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
+                  answer (lookup-key query-replace-map (vector key) t))
             (cond
              ((memq answer '(skip act)) nil)
              ((eq answer 'recenter)

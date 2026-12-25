@@ -369,11 +369,9 @@ impl Vm {
     pub fn open_display(&mut self) -> bool {
         self.ui.open_display()
     }
-    /// Whether frames show fringes: on an open display, and in an owner,
-    /// whose frames are laid out for its master's display with none open
-    /// here (`WindowState::laid_for_display`).
+    /// Whether frames show fringes: on an open display.
     pub(crate) fn fringes_shown(&self) -> bool {
-        self.ui.window_system_open() || self.window_state.laid_for_display
+        self.ui.window_system_open()
     }
     /// GNU's frame type: the open display's backend symbol, else t.
     pub(crate) fn frame_type(&mut self) -> Value {

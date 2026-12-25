@@ -27,7 +27,7 @@
 (frame-position C)
 (list (= (frame-text-width C) (* 20 (frame-char-width C))) (= (frame-text-height C) (* 5 (frame-char-height C))))
 (- (frame-native-width C) (frame-text-width C))
-(- (frame-pixel-height C) (frame-text-height C))
+(- (frame-native-height C) (frame-text-height C))
 (list (frame-text-cols C) (frame-text-lines C))
 (buffer-name (window-buffer (frame-root-window C)))
 (progn (make-frame-visible C) (frame-visible-p C))

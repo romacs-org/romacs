@@ -3777,7 +3777,7 @@ characters."
                                    replacement-presentation))))
                     ;; Use `read-key' so that escape sequences on TTYs
                     ;; are properly mapped back to the intended key.
-		    (setq key (read-key prompt)))
+		    (setq key (romacs-key-or-latin (read-key prompt) (lambda (key) (lookup-key map (vector key) t)))))
 		  ;; Necessary in case something happens during
 		  ;; read-event that clobbers the match data.
 		  (set-match-data real-match-data)

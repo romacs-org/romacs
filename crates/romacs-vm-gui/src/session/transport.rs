@@ -66,7 +66,7 @@ impl CommandLoop<'_> {
     }
 
     fn snapshot(&self, vm: &mut Vm) -> Result<Frame, String> {
-        let next = frame(vm, self.session.options.g1, self.view.width, self.view.height)?;
+        let next = frame(vm, self.view.width, self.view.height)?;
         title::consider(vm, self.session.sender, self.session.host);
         Ok(next)
     }

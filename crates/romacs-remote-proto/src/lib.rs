@@ -12,7 +12,7 @@ pub mod msg;
 pub mod path;
 
 pub use frame::{
-    Codec, FrameError, HANDSHAKE_MAGIC, MAX_FRAME_LEN, PROTOCOL_VERSION, read_frame,
+    Codec, FrameError, MAX_FRAME_LEN, PROTOCOL_VERSION, read_frame,
     read_frame_with_hint, read_handshake, write_frame, write_frame_opts, write_frame_with_hint,
     write_handshake,
 };

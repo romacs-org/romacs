@@ -18,8 +18,6 @@ fn native_content_keeps_completed_content_opacity() {
         let renderer = WgpuRenderer::with_device(
             seed.device().clone(),
             seed.queue().clone(),
-            W,
-            H,
             format,
             1.0,
         );
@@ -133,7 +131,6 @@ fn child_background_alpha_and_frame_opacity_apply_once() {
         eprintln!("SKIP: no GPU adapter");
         return;
     };
-    h.renderer.resize(W, H);
     let mut parent = blank_frame();
     parent.background_alpha = 0.0;
     let child = picture();

@@ -41,6 +41,7 @@ impl Walk<'_> {
                 let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: x - visual.shift, width: cursor, byte });
                 let mut point = visual.point(row, self.context, x, (cursor, item.ascent, nominal), glyph, false);
                 point.rtl = cell_rtl;
+                point.room = self.context.room(&item.shown);
                 row.point = Some(point);
             }
         }
@@ -50,7 +51,7 @@ impl Walk<'_> {
 
     fn finish_visual(&mut self, visual: &Visual, row: &mut Progress, ask: &mut Ask, continued: bool) {
         let line = self.line;
-        let (ascent, default, nominal, _) = line.faces[0].metrics;
+        let (ascent, default, nominal, _) = self.default_metrics();
         if !continued && ask.point == Some(visual.end) {
             let x = if visual.rtl { visual.left - nominal } else { visual.right };
             row.point = Some(visual.point(row, self.context, x, (nominal, ascent, nominal), None, true));
@@ -116,7 +117,7 @@ impl Visual {
             truncated_right: if self.rtl { scrolled } else { cut },
             coverage: romacs_layout_input::RowCoverage::Spans, rtl_width: self.rtl.then_some(width),
         };
-        Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place }
+        Pointed { rtl: self.rtl, rect: (at, width, pen.row_height, ascent), cell: cell.filter(|_| in_view), place, room: context.spacing }
     }
 
     fn mark_x(&self, context: &Context, row: &Progress, continued: bool) -> f32 {

@@ -212,7 +212,7 @@ pub enum Channel {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShaderNode {
-    /// WGSL or GLSL `mainImage`.
+    /// WGSL `mainImage`.
     pub source: Arc<str>,
     /// Uniform slots, each animatable.
     pub uniforms: Vec<f32>,

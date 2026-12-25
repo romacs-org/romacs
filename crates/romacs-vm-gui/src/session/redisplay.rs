@@ -91,7 +91,7 @@ impl CommandLoop<'_> {
         let root = vm.selected_root_id();
         roots::peers(vm, host, &self.session.engine, paints)?;
         let result = if host.borrow().roots.visible(root) {
-            let Some(next) = roots::selected(vm, paints, root, self.session.options.g1, self.view.width, self.view.height)? else {
+            let Some(next) = roots::selected(vm, paints, root, self.view.width, self.view.height)? else {
                 vm.redisplay_done(snapshot_start.elapsed());
                 self.view.presentation.changed();
                 return Ok(false);

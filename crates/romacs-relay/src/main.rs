@@ -92,12 +92,19 @@ fn allowlist_file() -> PathBuf {
         .join("romacs/relay.json")
 }
 
-/// The logins the allowlist file names; none when it is missing or malformed.
-fn allowlist(file: &Path) -> Vec<String> {
-    let config = std::fs::read_to_string(file).ok()
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok());
-    config.as_ref().and_then(|doc| doc.get("allow")?.as_array())
-        .into_iter().flatten().filter_map(|login| login.as_str().map(str::to_owned)).collect()
+/// The logins the allowlist file names; none when it is missing.
+///
+/// # Errors
+/// It cannot be read, or holds no `{"allow": [...]}`.
+fn allowlist(file: &Path) -> Result<Vec<String>, String> {
+    let named = |why: &dyn std::fmt::Display| format!("{}: {why}", file.display());
+    let text = match std::fs::read_to_string(file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        text => text.map_err(|e| named(&e))?,
+    };
+    let config: Json = serde_json::from_str(&text).map_err(|e| named(&e))?;
+    let logins = config.get("allow").and_then(Json::as_array).ok_or_else(|| named(&"no \"allow\" list"))?;
+    Ok(logins.iter().filter_map(|login| login.as_str().map(str::to_owned)).collect())
 }
 
 const TRANSPORT: &str = "agents/transport";
@@ -250,8 +257,8 @@ fn check(socket: &Path) -> Result<(), String> {
     let text = String::from_utf8_lossy(&status.stdout);
     let target = format!("unix:{}", socket.display());
     let file = allowlist_file();
-    let allowed = allowlist(&file);
     println!("socket: {}", socket.display());
+    let allowed = allowlist(&file)?;
     println!("allowlist: {} ({} login{})", file.display(), allowed.len(), if allowed.len() == 1 { "" } else { "s" });
     if text.split_whitespace().any(|word| word == target) {
         println!("tailscale serves it:\n{text}");
@@ -310,6 +317,17 @@ mod tests {
         assert_eq!(runtime_dir_of(Some("/run/user/1000/".into())).unwrap().as_os_str(), "/run/user/1000");
         assert!(runtime_dir_of(Some("relative".into())).is_err());
         assert_eq!(runtime_dir_of(None).unwrap(), PathBuf::from(format!("/tmp/romacs{}", own_uid())));
+    }
+
+    #[test]
+    fn an_allowlist_that_cannot_be_read_says_why() {
+        let file = std::env::temp_dir().join(format!("romacs-relay-allow-{}.json", std::process::id()));
+        let read = |text: &str| { std::fs::write(&file, text).unwrap(); allowlist(&file) };
+        assert_eq!(read(r#"{"allow": ["a@b"]}"#), Ok(vec!["a@b".to_owned()]));
+        assert!(read(r#"{"allow": ["a@b",]}"#).unwrap_err().contains("line 1"));
+        assert!(read(r#"{"allowed": ["a@b"]}"#).unwrap_err().contains("allow"));
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(allowlist(&file), Ok(Vec::new()), "none yet");
     }
 
     #[test]

@@ -134,7 +134,7 @@ fn retirement_prevents_a_late_decode_from_repopulating_stale_identity() {
             )
         });
         ready.wait();
-        cache.retire(ImageSequenceRetirement::AllocatedThrough(old));
+        cache.retire(ImageSequenceRetirement::One(old));
         cache
             .resolve(future, &bytes, ImageFrameIndex::new(0))
             .expect_frame("future sequence remains live");

@@ -20,7 +20,6 @@ pub(super) fn classify(
         (_, "Marker does not point anywhere" | "Stack overflow in equal"
             | "Attempt to store non-byte value into unibyte string") => Fault::Error(error.into()),
         (_, text) if text.starts_with("Cannot convert character at index") => Fault::Error(error.into()),
-        (Op::Provide, "provide subfeatures list required") => Fault::Wrong("listp", y),
         (_, text) if text.starts_with("not-unicode-string") => Fault::NotUnicode(x),
         (Op::Fset, "fset cyclic function indirection")
         | (Op::Defalias, "defalias cyclic function indirection") => Fault::CyclicFunctionIndirection(x),
@@ -78,11 +77,11 @@ fn array_access(vm: &Vm, array: Value, index: Value, error: &str) -> Fault {
 fn first_argument(p: Primitive) -> Option<&'static str> {
     use Primitive as Op;
     Some(match p {
-        Op::Load | Op::Format | Op::Message | Op::GetBuffer | Op::SwitchToBuffer | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes => "stringp",
-        Op::Require | Op::Provide | Op::Featurep | Op::SymbolValue | Op::Boundp | Op::Fboundp | Op::Set | Op::Makunbound
+        Op::Load | Op::Format | Op::GetBuffer | Op::SwitchToBuffer | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes => "stringp",
+        Op::Require | Op::Featurep | Op::SymbolValue | Op::Boundp | Op::Fboundp | Op::Set | Op::Makunbound
         | Op::MakeLocalVariable | Op::MakeVariableBufferLocal | Op::SpecialVariableP | Op::Defalias => "symbolp",
         Op::Setcar | Op::Setcdr => "consp",
-        Op::Car | Op::Cdr | Op::KillNew | Op::Macroexpand | Op::Kbd => "listp",
+        Op::Car | Op::Cdr | Op::Macroexpand | Op::Kbd => "listp",
         Op::Length | Op::Nreverse | Op::CopySequence => "sequencep",
         Op::ByteToChar => "fixnump",
         Op::CharToByte | Op::OverlaysAt | Op::NextOverlayChange | Op::CopyMarker => "integer-or-marker-p",
@@ -91,7 +90,7 @@ fn first_argument(p: Primitive) -> Option<&'static str> {
         Op::WindowBuffer | Op::WindowParameter | Op::SetWindowParameter | Op::DeleteWindowInternal => "windowp",
         Op::WindowStart | Op::WindowPoint | Op::WindowVscroll | Op::SetWindowVscroll | Op::WindowMargins => "window-live-p",
         Op::WindowTotalHeight | Op::WindowTotalWidth | Op::WindowPixelHeight | Op::WindowPixelWidth | Op::WindowNewPixel
-        | Op::WindowParent | Op::WindowChild | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
+        | Op::WindowParent | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
         _ => return None,
     })
 }

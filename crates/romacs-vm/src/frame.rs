@@ -783,17 +783,8 @@ impl crate::window::Windows<'_> {
         Ok(self.child(frame)?.is_some())
     }
     /// frame.c `delete_frame`'s deletion, once `delete-frame-functions` ran:
-    /// FRAME and its descendants die. A frame already dead is left alone;
-    /// the top-level frame is the sole frame GNU would refuse to delete.
-    pub(crate) fn delete_frame(&mut self, frame: Value, force: Value) -> Out {
-        let frame = if frame == Value::NIL { self.decode_live_frame(frame)? } else { frame };
-        let target = self.vm.frame(frame).map_err(|_| Fault::Wrong("framep", frame))?;
-        if !target.live { return Ok(Value::NIL); }
-        if target.parent == Value::NIL {
-            return Err(Fault::Error(if force == Value::NIL { "Attempt to delete the sole visible or iconified frame" }
-                                    else { "Attempt to delete the only frame" }.into()));
-        }
-        self.vm.retire_frame(frame).map_err(internal)?;
-        Ok(Value::NIL)
+    /// FRAME, a live child frame, and its descendants die.
+    pub(crate) fn delete_child_frame(&mut self, frame: Value) -> std::result::Result<(), Fault> {
+        self.vm.retire_frame(frame).map_err(internal)
     }
 }

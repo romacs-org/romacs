@@ -8,7 +8,7 @@ fn workspace() -> Vm {
 }
 
 fn frame(vm: &mut Vm) -> Frame {
-    render::frame(vm, false, 1200, 800).unwrap()
+    render::frame(vm, 1200, 800).unwrap()
 }
 
 /// The live loop skips a repaint whose frame equals the last one painted,
@@ -50,7 +50,7 @@ fn frames_differ_exactly_when_the_paint_would() {
 #[test]
 fn a_selected_window_no_paint_shows_is_painted_unselected() {
     let mut vm = workspace();
-    let selected = |vm: &mut romacs_vm::Vm| render::frame(vm, false, 1200, 800).map(|f| f.selected);
+    let selected = |vm: &mut romacs_vm::Vm| render::frame(vm, 1200, 800).map(|f| f.selected);
     let root = selected(&mut vm).unwrap();
     assert!(root.is_some());
     vm.eval_source("(setq probe-root (selected-window) \

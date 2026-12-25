@@ -32,12 +32,12 @@ fn selection_order_weight_can_outrank_width() {
     let faces = [candidate(700, 5), candidate(400, 7)];
     let request = FontRequest::new("selection-order-fixture", 16.0);
     assert_eq!(
-        best_face(&faces, &request, state(DEFAULT_SELECTION_ORDER), |_| 0)
+        best_face(&faces, &request, state(DEFAULT_SELECTION_ORDER))
             .unwrap()
             .weight,
         700
     );
-    let selected = best_face(&faces, &request, state(WEIGHT_FIRST), |_| 0).expect("candidate");
+    let selected = best_face(&faces, &request, state(WEIGHT_FIRST)).expect("candidate");
     assert_eq!(
         selected.weight, 400,
         "weight-first selects exact weight over exact width"
@@ -50,7 +50,7 @@ fn selection_order_slant_can_outrank_weight() {
     italic.slant = FontSlantKind::Italic;
     let faces = [italic, candidate(700, 5)];
     let request = FontRequest::new("selection-order-fixture", 16.0);
-    let selected = best_face(&faces, &request, state([Slant, Height, Width, Weight]), |_| 0).unwrap();
+    let selected = best_face(&faces, &request, state([Slant, Height, Width, Weight])).unwrap();
     assert_eq!(
         selected.slant,
         FontSlantKind::Normal,
@@ -63,7 +63,7 @@ fn selection_order_last_duplicate_overwrites_first_priority() {
     // GNU font.c:2342-2354 assigns each occurrence; the last width wins.
     let faces = [candidate(700, 5), candidate(400, 7)];
     let request = FontRequest::new("selection-order-fixture", 16.0);
-    let selected = best_face(&faces, &request, state([Width, Weight, Height, Width]), |_| 0).unwrap();
+    let selected = best_face(&faces, &request, state([Width, Weight, Height, Width])).unwrap();
     assert_eq!(selected.weight, 400, "LAST_DUPLICATE_OVERWRITES_FIRST_PRIORITY");
 }
 
@@ -72,20 +72,12 @@ fn selection_order_duplicates_retain_omitted_attributes_and_height_is_zero() {
     let faces = [candidate(700, 7), candidate(400, 5)];
     let request = FontRequest::new("selection-order-fixture", 16.0);
     for order in [[Height; 4], [Slant; 4]] {
-        let selected = best_face(&faces, &request, state(order), |_| 0).unwrap();
+        let selected = best_face(&faces, &request, state(order)).unwrap();
         assert_eq!(
             selected.weight, 400,
             "GNU font.c:2338-2354 retains omitted width/weight shifts; old omission expectation was wrong"
         );
     }
-    let selected = best_face(&faces, &request, state([Height; 4]), |face| {
-        u32::from(face.weight == 700)
-    })
-    .unwrap();
-    assert_eq!(
-        selected.weight, 400,
-        "compatibility still precedes ordered style"
-    );
 }
 
 #[test]
@@ -94,27 +86,27 @@ fn selection_order_omitted_priorities_retain_history() {
     let request = FontRequest::new("selection-order-fixture", 16.0);
     let mut history = FontSelectionState::default();
     history.set_order([Height; 4]);
-    assert_eq!(best_face(&faces, &request, history, |_| 0).unwrap().weight, 700);
+    assert_eq!(best_face(&faces, &request, history).unwrap().weight, 700);
     history.set_order(WEIGHT_FIRST);
     history.set_order([Height; 4]);
     assert_eq!(history.shifts(), [16, 2, 23, 2]);
-    assert_eq!(best_face(&faces, &request, history, |_| 0).unwrap().weight, 400,
+    assert_eq!(best_face(&faces, &request, history).unwrap().weight, 400,
         "OMITTED_WEIGHT_PRIORITY_RETAINS_INTERVENING_ORDER");
 }
 
 #[test]
 fn selection_order_packs_overlapping_fields_with_or_and_caps_distances() {
-    let score = style_score(0, 100, FontSlantKind::Normal, 1,
+    let score = style_score(100, FontSlantKind::Normal, 1,
         900, FontSlantKind::Italic, 9);
     // All three style fields end at shift 2 after this history. Distances
     // all exceed 127: OR yields 127 << 2, not their sum or a tuple.
     let mut history = FontSelectionState::default();
     history.set_order([Weight; 4]);
     history.set_order([Width; 4]);
-    assert_eq!(score.ordered(history), (0, 127 << 2));
-    let uncapped = style_score(0, 400, FontSlantKind::Normal, 5,
+    assert_eq!(score.ordered(history), 127 << 2);
+    let uncapped = style_score(400, FontSlantKind::Normal, 5,
         500, FontSlantKind::Normal, 6);
-    assert_eq!(uncapped.ordered(history), (0, (0x14 | 0x0d) << 2),
+    assert_eq!(uncapped.ordered(history), (0x14 | 0x0d) << 2,
         "OVERLAPPING_FIELDS_USE_OR_NOT_SUM_OR_MAX");
 }
 
@@ -125,7 +117,7 @@ fn selection_order_reorders_character_candidates() {
     let faces = [candidate(700, 5), candidate(400, 7)];
     let request = FontRequest::new("selection-order-fixture", 16.0);
     let selected = resolver
-        .first_with_glyph(&faces, &request, 'A', |_| 0)
+        .first_with_glyph(&faces, &request, 'A')
         .unwrap();
     assert_eq!(
         selected.font.width, 7,

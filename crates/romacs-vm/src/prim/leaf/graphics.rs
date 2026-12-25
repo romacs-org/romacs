@@ -401,8 +401,9 @@ impl Leaf<'_> {
     /// A load that fails is its placeholder's size and no image (0).
     /// FACE, when given, is the face the glyph shows in where the buffer's
     /// `face-remapping-alist` remaps it (`lookup_image`'s face): its font
-    /// sizes `em`, `ch` and `cw`, and its colours an image's.
-    pub(crate) fn image_glyph(&mut self, spec: &Spec, slice: Value, face: Option<&romacs_layout_input::Face>) -> std::result::Result<Option<romacs_layout_input::InlineImage>, Fault> {
+    /// sizes `em`, `ch` and `cw`, and its colours an image's.  A slice is
+    /// centred on a row with its ROOM, which it is cut to fill.
+    pub(crate) fn image_glyph(&mut self, spec: &Spec, slice: Value, face: Option<&romacs_layout_input::Face>, room: romacs_layout_input::Spacing) -> std::result::Result<Option<romacs_layout_input::InlineImage>, Fault> {
         let mut env = self.image_env(Value::NIL)?;
         if let Some(face) = face { self.image_env_face(&mut env, face); }
         let (_, entry, _) = self.image_lookup_display(spec, &env)?;
@@ -427,7 +428,8 @@ impl Leaf<'_> {
         let ascent_height = if h == height || y == 0 { h + vmargin } else { h };
         let ascent_spec = spec.get(":ascent");
         let ascent = if ascent_spec.is_some_and(|a| a == self.intern("center")) {
-            (ascent_height + env.font_ascent - env.font_descent + 1) / 2
+            let (above, below) = if slice == Value::NIL { (0, 0) } else { (i64::from(room.above), i64::from(room.below)) };
+            (ascent_height + env.font_ascent + above - env.font_descent - below + 1) / 2
         } else {
             let percent = ascent_spec.and_then(Value::integer_value).and_then(|n| u8::try_from(n).ok()).unwrap_or(50);
             px::truncate64(px::signed64(ascent_height) * (f64::from(percent) / 100.0))

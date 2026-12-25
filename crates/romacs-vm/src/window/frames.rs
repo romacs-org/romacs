@@ -142,10 +142,6 @@ impl Windows<'_> {
         Ok(self.vm.frame(frame).map_err(internal)?.parameters.clone())
     }
 
-    pub(crate) fn check_live_frame(&mut self, frame: Value) -> std::result::Result<(), Fault> {
-        self.live_frame(frame)
-    }
-
     /// frame.c:4381 `Fframe_native_width` and :4401 `Fframe_native_height`.
     pub(crate) fn frame_native_size(&mut self, frame: Value, horizontal: bool) -> Out {
         self.any_frame(frame)?;

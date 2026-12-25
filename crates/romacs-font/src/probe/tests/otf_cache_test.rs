@@ -294,9 +294,9 @@ fn px_cache() -> PxMetricsCache {
     std::sync::Mutex::new(FileCache::new(256))
 }
 fn px_counted(cache: &PxMetricsCache, file: &str, px: u32, probes: &mut usize) -> Option<Measured> {
-    observe_file(cache, file, (0, px, None), || {
+    observe_file(cache, file, (0, px), || {
         *probes += 1;
-        probe_px_metrics(file, 0, px, None)
+        probe_px_metrics(file, 0, px)
     })
 }
 
@@ -304,15 +304,15 @@ fn px_counted(cache: &PxMetricsCache, file: &str, px: u32, probes: &mut usize) -
 #[test]
 fn px_metrics_are_probed_once_per_unchanged_file_and_size() {
     let font = Fixture::new(&std::fs::read(romacs_test_fonts::noto_sans_mono_variable()).unwrap());
-    let direct = probe_px_metrics(font.path(), 0, 19, None).unwrap();
-    assert_eq!(probe_font_px_metrics(font.path(), 0, 19, None), Some(direct.metrics));
+    let direct = probe_px_metrics(font.path(), 0, 19).unwrap();
+    assert_eq!(probe_font_px_metrics(font.path(), 0, 19), Some(direct.metrics));
     let cache = px_cache();
     let mut probes = 0;
     for _ in 0..5 {
         assert_eq!(px_counted(&cache, font.path(), 19, &mut probes), Some(direct));
     }
     assert_eq!(probes, 1);
-    assert_eq!(px_counted(&cache, font.path(), 30, &mut probes), probe_px_metrics(font.path(), 0, 30, None));
+    assert_eq!(px_counted(&cache, font.path(), 30, &mut probes), probe_px_metrics(font.path(), 0, 30));
     assert_eq!(probes, 2, "each pixel size is its own observation");
     // Same bytes, same length, restored mtime: the new ctime still misses.
     let modified = std::fs::metadata(&font.0).unwrap().modified().unwrap();
@@ -329,9 +329,7 @@ fn the_ascii_width_belongs_to_one_file_and_exact_size() {
     let font = Fixture::new(&fixed);
     let width = |size| scalable_face(&library, font.path(), 0, size).unwrap().1;
     assert_eq!(width(20), None);
-    probe_font_px_metrics(font.path(), 0, 20, Some(400.0)).unwrap();
-    assert_eq!(width(20), None);
-    let measured = probe_font_px_metrics(font.path(), 0, 20, None).unwrap();
+    let measured = probe_font_px_metrics(font.path(), 0, 20).unwrap();
     assert_eq!(width(20), Some(i64::from(measured.space_width)));
     assert_eq!(width(19), None);
     let data = std::fs::read(romacs_test_fonts::noto_sans_mono_variable()).unwrap();

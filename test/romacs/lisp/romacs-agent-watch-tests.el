@@ -945,9 +945,9 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
         (romacs-agent--index worker)
         (romacs-agent-watch-tests--schedule "runNow")
         (setf (romacs-agent-state worker) 'idle
-              (romacs-agent-children-rows child) '((:key watching)))
+              (romacs-agent-crew child) (romacs-agent-crew-fill (romacs-agent-crew--make) '((:tool "job" :key watching))))
         (romacs-agent-watch-tests--schedule "runNow")
-        (setf (romacs-agent-children-rows child) nil)
+        (setf (romacs-agent-crew child) nil)
         (cl-letf (((symbol-function 'romacs-agent--dispatch) #'ignore))
           (should (equal "skipped" (gethash "last" (romacs-agent-watch-tests--schedule "runNow")))))
         (should-not (romacs-agent-queue child))

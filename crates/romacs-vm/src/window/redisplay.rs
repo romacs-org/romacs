@@ -78,7 +78,7 @@ impl Vm {
     /// the window's `min_hscroll`. Remembers point as the window's old
     /// point. True when the hscroll changed. PUBLISHED, the window's last
     /// published snapshot with point at that byte of its text, places
-    /// point from its line (`point_line_snapshot`) without building the
+    /// point from its line without building the
     /// window's text and faces again.
     pub(crate) fn hscroll_window(&mut self, window: Value, published: Option<(&romacs_layout_input::WindowSnapshot, usize)>) -> Result<bool> {
         let w = self.window(window)?;
@@ -128,7 +128,7 @@ impl Vm {
 
     fn scroll_margin_pixels(&mut self, window: Value, height: u32) -> Result<f32> {
         let rows = self.scroll_margin_rows(window, height)?;
-        Ok(px::signed(rows * i64::from(self.window_state.line.max(1))))
+        Ok(px::signed(rows * i64::from(self.window_row_height(window)?)))
     }
 
     fn pos_at(&self, buffer: Value, byte: usize) -> Result<Value> {
@@ -260,7 +260,6 @@ impl Vm {
     fn scroll_window_in(&mut self, window: Value, buffer: Value, whole: bool, n: i64) -> Result<Option<Known>> {
         self.mirror_shown(buffer)?;
         let body_px = self.window_text_body_height(window)?;
-        let body_rows = i64::from(body_px / self.window_state.line.max(1)).max(1);
         let context = self.buffer_known(buffer, Known::NextScreenContextLines)?.integer_value().unwrap_or(2).max(0);
         let margin = self.scroll_margin_rows(window, body_px)?;
         let preserve = self.buffer_known(buffer, Known::ScrollPreserveScreenPosition)?;
@@ -274,19 +273,24 @@ impl Vm {
         let visible = (point_byte == start_byte && vscroll == 0)
             || self.point_on_visible_rows(window, start_byte, point_byte)?
             || (point_byte >= start_byte && self.window_just_visible(window, start_byte, point_byte, body_px, 0.0, false, true)?.is_some_and(|v| !v.clear_vscroll));
-        if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? { start_byte = b; }
-        let step = if whole { n * (body_rows - context).max(1) } else { n };
-        if step < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
-        let (new_start, moved) = if step < 0 {
-            self.rows_vertical_motion(window, start_byte, step, None)?.ok_or("no layout host")?
-        } else {
-            (self.window_start_for_rows(window, start_byte, step)?.ok_or("no layout host")?, step)
-        };
+        if !visible && let Some(b) = self.window_centre(window, point_byte, None, body_px, 0.0)? {
+            start_byte = b;
+            // A page is of the rows the window shows.
+            if whole {
+                let pos = self.pos_at(buffer, b)?;
+                self.set_window_start(window, pos, false)?;
+                self.set_window_vscroll_px(window, 0)?;
+            }
+        }
+        if n < 0 && start_byte <= range.start.0 { return Ok(Some(Known::BeginningOfBuffer)); }
+        let new_start = if whole { self.page_start(window, start_byte, body_px, context, n > 0)? }
+            else if n < 0 { self.rows_vertical_motion(window, start_byte, n, None)?.ok_or("no layout host")?.0 }
+            else { self.window_start_for_rows(window, start_byte, n)?.ok_or("no layout host")? };
         if new_start >= range.end.0 { return Ok(Some(Known::EndOfBuffer)); }
         let new_start_pos = self.pos_at(buffer, new_start)?;
         self.set_window_start(window, new_start_pos, false)?;
         self.set_window_vscroll_px(window, 0)?;
-        let new_point = self.scroll_place_point(window, (start_byte, new_start, point_byte), (step, (-moved).max(0), whole, body_rows, margin), (preserve, saved_pos))?;
+        let new_point = self.scroll_place_point(window, (new_start, point_byte), (n, whole, body_px, margin), (preserve, saved_pos))?;
         if new_point != point_byte {
             let pos = self.pos_at(buffer, new_point)?;
             self.set_window_point_position(window, pos)?;
@@ -294,33 +298,75 @@ impl Vm {
         Ok(None)
     }
 
+    /// The window start a page DOWN or up from START, WINDOW's, by the
+    /// heights of the rows it lays out: CONTEXT of the whole rows it shows
+    /// show again and no row between the pages is skipped. Rows of uneven
+    /// heights make uneven pages, so a page up need not undo a page down.
+    fn page_start(&mut self, window: Value, start: usize, body_px: u32, context: i64, down: bool) -> Result<usize> {
+        let (cut, whole) = self.whole_rows(window, body_px)?;
+        if down {
+            return Ok(self.window_start_for_rows(window, start, (cut + whole - context).max(1))?.ok_or("no layout host")?);
+        }
+        let kept = cut + context;
+        let (last, _) = self.rows_vertical_motion(window, start, kept - 1, None)?.ok_or("no layout host")?;
+        self.set_window_vscroll_px(window, 0)?;
+        // As far up as leaves LAST whole: a page of plain rows, or less
+        // where some are taller, which halving finds.
+        let mut back = (i64::from(body_px / self.window_row_height(window)?) - kept).max(1);
+        let (mut fits, mut over) = (1, back + 1);
+        while over - fits > 1 {
+            self.start_rows_above(window, start, back)?;
+            if self.window_layout(window)?.is_none_or(|laid| last < laid.visible_end) { fits = back; } else { over = back; }
+            back = i64::midpoint(fits, over);
+        }
+        self.start_rows_above(window, start, fits)
+    }
+
+    /// Start WINDOW the rows BACK above byte START, and that byte.
+    fn start_rows_above(&mut self, window: Value, start: usize, back: i64) -> Result<usize> {
+        let (top, _) = self.rows_vertical_motion(window, start, -back, None)?.ok_or("no layout host")?;
+        let pos = self.pos_at(self.buffer_cell(), top)?;
+        self.set_window_start(window, pos, false)?;
+        Ok(top)
+    }
+
+    /// Where WINDOW, scrolled as it is, shows its first whole row, counted
+    /// from its start, and how many it shows, the empty ones below the text
+    /// as tall as a plain row.
+    fn whole_rows(&mut self, window: Value, body_px: u32) -> Result<(i64, i64)> {
+        let unit = i64::from(self.window_row_height(window)?);
+        let Some(laid) = self.window_layout(window)? else { return Ok((0, (i64::from(body_px) / unit).max(1))) };
+        let empty = px::truncate((laid.body_height - laid.filled.bottom).max(0.0)) / unit;
+        Ok((text_count(laid.filled.cut), text_count(laid.filled.whole) + empty))
+    }
+
     fn scroll_place_point(
-        &mut self, window: Value, (old_start, new_start, point_byte): (usize, usize, usize),
-        (step, moved_up, whole, body_rows, margin): (i64, i64, bool, i64, i64),
+        &mut self, window: Value, (new_start, point_byte): (usize, usize),
+        (step, whole, body_px, margin): (i64, bool, u32, i64),
         (preserve, saved_pos): (Value, Option<(i64, f32)>),
     ) -> Result<usize> {
         if let Some((vpos, gx)) = saved_pos && margin == 0 && (whole || preserve != Value::TRUE) {
-            return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, 0);
+            return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, 0);
         }
         if step > 0 {
             let top = if margin > 0 { self.window_start_for_rows(window, new_start, margin)?.unwrap_or(new_start) } else { new_start };
             if top <= point_byte { return Ok(point_byte); }
-            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, margin); }
+            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, margin); }
             return Ok(top);
         }
         if step < 0 {
-            let last_idx = (body_rows - margin - 1).max(0);
-            let (base, delta) = if moved_up <= last_idx { (old_start, last_idx - moved_up) } else { (new_start, last_idx) };
-            let (last, moved, next) = self.rows_vertical_motion_next(window, base, delta, None)?.ok_or("no layout host")?;
+            let delta = (self.whole_rows(window, body_px)?.1 - margin - 1).max(0);
+            let (last, moved, next) = self.rows_vertical_motion_next(window, new_start, delta, None)?.ok_or("no layout host")?;
             if moved < delta || point_byte < last || next.is_none_or(|end| point_byte < end) { return Ok(point_byte); }
-            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, vpos, gx, body_rows, margin); }
+            if let Some((vpos, gx)) = saved_pos { return self.scroll_to_preserved(window, new_start, (vpos, gx), body_px, margin); }
             return Ok(last);
         }
         Ok(point_byte)
     }
 
-    fn scroll_to_preserved(&mut self, window: Value, new_start: usize, vpos: i64, gx: f32, body_rows: i64, margin: i64) -> Result<usize> {
-        let row = vpos.clamp(margin, (body_rows - margin - 1).max(margin));
+    fn scroll_to_preserved(&mut self, window: Value, new_start: usize, (vpos, gx): (i64, f32), body_px: u32, margin: i64) -> Result<usize> {
+        let last = self.whole_rows(window, body_px)?.1 - margin - 1;
+        let row = vpos.clamp(margin, last.max(margin));
         Ok(self.rows_vertical_motion(window, new_start, row, Some(gx))?.map_or(new_start, |(pos, _)| pos))
     }
 
@@ -376,15 +422,15 @@ impl Vm {
     }
 
     /// GNU `Fmove_to_window_line`: move point to visual row TARGET of the
-    /// selected window (from bottom when negative, middle when None); returns
-    /// the visual row reached.
+    /// selected window (from bottom when negative, middle when None), of the whole
+    /// ones; returns the visual row reached.
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> Result<i64> {
         let window = self.selected_window_value()?;
         let buffer = self.window(window)?.buffer;
         if buffer != self.buffer_cell() { return Err("move-to-window-line called from unrelated buffer".into()); }
         self.mirror_shown(buffer)?;
         let body_px = self.window_text_body_height(window)?;
-        let (start_marker, vscroll) = { let w = self.window(window)?; (w.start, w.vscroll_px) };
+        let start_marker = self.window(window)?.start;
         let start_char = self.marker_position_value(start_marker)?.integer_value().unwrap_or(1);
         let (begv_pos, zv_pos, point_byte) = {
             let b = self.shown_text(buffer)?;
@@ -399,31 +445,12 @@ impl Vm {
         } else {
             byte_at(self.shown_text(buffer)?, start_char)?
         };
-        let mut line = match target {
-            Some(n) if n >= 0 => n,
-            _ => {
-                let displayed = self.displayed_window_lines(window, start_byte, body_px)?;
-                match target { None => displayed / 2, Some(n) => n + displayed }
-            }
-        };
-        if vscroll != 0 { line += 1; }
+        let (cut, whole) = self.whole_rows(window, body_px)?;
+        let line = cut + match target { None => whole / 2, Some(n) if n < 0 => whole + n, Some(n) => n };
         let (byte, moved) = self.rows_vertical_motion(window, start_byte, line, None)?.ok_or("no layout host")?;
         let pos = self.pos_at(buffer, byte)?;
         self.set_window_point_position(window, pos)?;
         Ok(moved)
-    }
-
-    fn displayed_window_lines(&mut self, window: Value, start: usize, body_px: u32) -> Result<i64> {
-        let (unit, height) = (i64::from(self.window_state.line.max(1)), i64::from(body_px));
-        let rows = height / unit;
-        let moved = self.rows_vertical_motion(window, start, rows, None)?.ok_or("no layout host")?.1;
-        if moved >= rows { return Ok(rows); }
-        let bottom = (moved + 1) * unit;
-        Ok(match bottom.cmp(&height) {
-            std::cmp::Ordering::Less => moved + (height - bottom + unit - 1) / unit,
-            std::cmp::Ordering::Equal => moved + 1,
-            std::cmp::Ordering::Greater => moved,
-        })
     }
 
     /// WINDOW's vertical scroll to PX pixels, outside band building; one a

@@ -418,7 +418,7 @@ fn an_overlay_change_redisplays_only_its_own_buffers_windows() {
     // In a buffer no window shows, and in one sharing a shown buffer's text.
     for buffer in ["hidden", "indirect"] {
         for change in ["(setq o (make-overlay 1 3 BUFFER))", "(overlay-put o 'face 'bold)", "(move-overlay o 2 4)", "(move-overlay o 4 2)",
-                       "(with-current-buffer BUFFER (remove-overlays 3 4))", "(delete-overlay o)",
+                       "(delete-overlay o)",
                        "(progn (overlay-put (make-overlay 1 3 BUFFER) 'face 'bold) (with-current-buffer BUFFER (delete-all-overlays)))"] {
             let change = change.replace("BUFFER", buffer);
             assert_eq!(rebuilt(&change), 0, "{change} is shown in no window");
@@ -431,7 +431,6 @@ fn an_overlay_change_redisplays_only_its_own_buffers_windows() {
                               ("(move-overlay o 1 3 other)", 1),
                               // GNU marks a decorated overlay's buffer even when its range stays put.
                               ("(move-overlay o 1 3)", 1), ("(move-overlay o 3 1 other)", 1), ("(overlay-put o 'face 'bold)", 0),
-                              ("(with-current-buffer other (remove-overlays 2 3))", 1),
                               ("(delete-overlay o)", 1), ("(delete-overlay o)", 0),
                               ("(overlay-put (make-overlay 1 3 other) 'face 'bold)", 1),
                               ("(with-current-buffer other (delete-all-overlays))", 1), ("(with-current-buffer other (delete-all-overlays))", 0),
@@ -674,7 +673,7 @@ fn g3a_geometry_and_layout_end_journal() {
         "(progn (set-buffer (get-buffer-create \"ends\")) (insert \"Ωabcdef\") (set-window-buffer nil (current-buffer)))",
     );
     let snapshot = vm.display_snapshot(800, 576).unwrap();
-    yes(&mut vm, "(and (= (frame-pixel-height) 600) (= (window-pixel-height) 576))");
+    yes(&mut vm, "(and (= (frame-native-height) 600) (= (window-pixel-height) 576))");
     vm.display_apply_layout(&[crate::WindowEnd { id: snapshot.id, end: 4, visible_end: 0, body_height: 0.0, rows: vec![], visual_spans: vec![], origin_y: 0.0, point: None }]).unwrap();
     yes(&mut vm, "(= (window-end nil) 4)");
     // UPDATE answers a current end as recorded; a stale one lays the window
@@ -734,7 +733,7 @@ fn g3a_owned_frame_scene_from_window_tree() {
     }
     yes(
         &mut vm,
-        "(and (= (frame-pixel-width) 640) (= (frame-pixel-height) 480))",
+        "(and (= (frame-native-width) 640) (= (frame-native-height) 480))",
     );
     run(
         &mut vm,

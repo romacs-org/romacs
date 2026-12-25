@@ -15,8 +15,6 @@ pub struct NativeRoot {
     pub visible: bool,
     /// Whether that window is minimized (`frame-visible-p` says `icon`).
     pub iconified: bool,
-    /// Whether it was last told it has the focus (`frame-focus-state`).
-    pub focused: bool,
 }
 
 /// frame.el's `handle-focus-in` or `handle-focus-out`, through
@@ -69,14 +67,12 @@ impl Vm {
     /// The live top-level frames, hidden ones included, newest first; none
     /// before the frames exist.
     pub fn native_roots(&mut self) -> Vec<NativeRoot> {
-        let focus = self.intern("last-focus-update");
         self.top_frames().into_iter().filter_map(|f| self.frame(f).ok()).map(|f| NativeRoot {
             id: f.id,
             width: f.native.width,
             height: f.native.height,
             visible: f.visible || f.iconified,
             iconified: f.iconified,
-            focused: f.parameters.iter().any(|&(k, v)| k == focus && v == Value::TRUE),
         }).collect()
     }
 

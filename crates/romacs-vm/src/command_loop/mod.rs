@@ -34,6 +34,7 @@ mod turn;
 #[cfg(test)]
 mod reader_tests;
 
+pub(crate) use keyseq::latin::event as latin_key;
 pub(crate) use keyseq::{read_key_sequence, read_key_sequence_vs};
 pub(crate) use idle::process_idle;
 pub(crate) use idle_round::idle_round;

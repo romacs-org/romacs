@@ -1,5 +1,7 @@
 use std::{env, fs, path::PathBuf};
 
+const HEADER_PATH: &str = "include/tree_sitter/api.h";
+
 fn main() {
     #[cfg(feature = "bindgen")]
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -17,6 +19,7 @@ fn main() {
         let path = src_path.join(entry.file_name());
         println!("cargo:rerun-if-changed={}", path.to_str().unwrap());
     }
+    println!("cargo:rerun-if-changed={HEADER_PATH}");
 
     config
         .std("c11")
@@ -42,10 +45,6 @@ fn generate_bindings(out_dir: &std::path::Path) {
     use std::str::FromStr;
 
     use bindgen::RustTarget;
-
-    const HEADER_PATH: &str = "include/tree_sitter/api.h";
-
-    println!("cargo:rerun-if-changed={HEADER_PATH}");
 
     let no_copy = [
         "TSInput",

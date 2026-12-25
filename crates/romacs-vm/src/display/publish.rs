@@ -140,6 +140,8 @@ pub(super) struct ShownKey {
     pub(super) chrome: ([u32; 2], [u32; 2], bool, bool),
     pub(super) root: (u32, u32),
     pub(super) metrics: (u32, u32),
+    /// The room between its rows, of its variable or its frame.
+    pub(super) spacing: romacs_layout_input::Spacing,
     /// What fonts faces realize (`DisplayState::face_revision`).
     pub(super) faces: u64,
     /// The face table the window's buffer shows in (its remapping's).
@@ -213,9 +215,6 @@ impl PartialEq for TableEdits {
 }
 
 impl ShownKey {
-    /// OTHER shows what this showed (GNU's test that a window's current
-    /// matrix is up to date: its buffer's text, overlays and narrowing,
-    /// its start, size, scroll and faces), whatever Lisp ran between.
     pub(super) fn same_size(&self, other: &Self) -> bool {
         self.geometry == other.geometry
     }
@@ -224,10 +223,13 @@ impl ShownKey {
     pub(super) fn same_view(&self, other: &Self) -> bool {
         (self.shows, self.start, self.geometry) == (other.shows, other.start, other.geometry)
     }
+    /// OTHER shows what this showed (GNU's test that a window's current
+    /// matrix is up to date: its buffer's text, overlays and narrowing,
+    /// its start, size, scroll and faces), whatever Lisp ran between.
     pub(super) fn same_display(&self, other: &Self) -> bool {
         (self.shows, self.modiff, self.accessible, self.start, self.overlays, self.geometry, self.min_hscroll, self.suspended)
             == (other.shows, other.modiff, other.accessible, other.start, other.overlays, other.geometry, other.min_hscroll, other.suspended)
-            && (self.chrome, self.root, self.metrics, self.faces) == (other.chrome, other.root, other.metrics, other.faces)
+            && (self.chrome, self.root, self.metrics, self.spacing, self.faces, self.table) == (other.chrome, other.root, other.metrics, other.spacing, other.faces, other.table)
     }
 }
 
@@ -396,6 +398,7 @@ impl Vm {
             faces: faces.published(self.face_table(&table)),
             tab_width: self.buffer_tab_width(buffer)?,
             wrap: self.window_line_wrap(window, buffer)?,
+            spacing: self.window_spacing(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
             stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, chrome,
@@ -520,20 +523,23 @@ impl Vm {
             geometry: (x, width, height, hscroll, vscroll),
             min_hscroll,
             suspended,
-            chrome: {
-                let top = self.top_frame(self.window(window)?.frame);
-                let pane = self.frame_parameter_of(top, "romacs-pane-chrome")?.is_some_and(|v| v != Value::NIL);
-                let sides = self.window_sides(window)?;
-                (sides.fringes, sides.margins, sides.fringes_outside_margins, pane)
-            },
+            chrome: self.key_chrome(window)?,
             root,
             metrics: (self.window_state.line, self.window_state.column),
+            spacing: self.window_spacing(window, buffer)?,
             faces: self.display_state.face_revision,
             table: self.display_faces_for(window, buffer)?.id(),
             tables: self.table_edits(&variables),
             variables,
             header,
         })
+    }
+    /// What WINDOW's key holds of its fringes, margins and pane header.
+    fn key_chrome(&mut self, window: Value) -> Result<([u32; 2], [u32; 2], bool, bool)> {
+        let top = self.top_frame(self.window(window)?.frame);
+        let pane = self.frame_parameter_of(top, "romacs-pane-chrome")?.is_some_and(|v| v != Value::NIL);
+        let sides = self.window_sides(window)?;
+        Ok((sides.fringes, sides.margins, sides.fringes_outside_margins, pane))
     }
     /// The char tables VARIABLES, a key's, name and the tables they inherit
     /// from, each with its edits.
