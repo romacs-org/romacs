@@ -385,6 +385,12 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     // A store the environment names is the launch's, so the census's too.
     let named = command(&b).env("ROMACS_WORLD_STORE", b.join("named")).args(["--loadup", "--world-census"]).output().unwrap();
     assert!(!named.status.success(), "the census described the installation's world, which such a launch skips");
+    // The user's store of a third HOME, of the worlds this build made.
+    let c = root.join("home-c");
+    let user = c.join("cache/romacs/worlds-2");
+    std::fs::create_dir_all(user.parent().unwrap()).unwrap();
+    let copied = std::process::Command::new("cp").arg("-a").arg(&installed).arg(&user).status().unwrap();
+    assert!(copied.success(), "copying the installation's store");
     // The installer asks every record again before it keeps a world: a
     // recorded fact that changed builds the batch world anew, as the GUI's.
     let again = command(&a).env("EMACS_TEST_DIRECTORY", "/elsewhere").arg("--loadup").arg("--world-store").arg(&installed)
@@ -396,12 +402,6 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     assert!(again.status.success() && batch_prepared && !said.contains("skipped"), "{said}");
     // An installation's store without this launch's world: the census, as a
     // launch, goes on to the user's store.
-    let c = root.join("home-c");
-    let user = c.join("cache/romacs/worlds-2");
-    std::fs::create_dir_all(&user).unwrap();
-    std::fs::set_permissions(&user, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-    let built = command(&c).arg("--loadup").arg("--world-store").arg(&user).arg("--world-build").output().unwrap();
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for entry in std::fs::read_dir(&installed).unwrap().map(Result::unwrap) {
         if entry.path().extension().is_some_and(|x| x == "json") { std::fs::remove_file(entry.path()).unwrap(); }
     }

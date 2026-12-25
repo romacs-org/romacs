@@ -125,18 +125,13 @@ impl Anchors {
     }
 
     /// Drop ID and return its last byte position; None when it is unknown.
-    pub fn remove_with_pos(&mut self, id: AnchorId) -> Option<usize> {
+    pub(crate) fn remove_with_pos(&mut self, id: AnchorId) -> Option<usize> {
         self.index.remove(id)
     }
 
     /// Drop ID; false when it is unknown.
-    pub fn remove(&mut self, id: AnchorId) -> bool {
+    pub(crate) fn remove(&mut self, id: AnchorId) -> bool {
         self.remove_with_pos(id).is_some()
-    }
-
-    /// Move ID to POS with BIAS; false when it is unknown.
-    pub fn set(&mut self, id: AnchorId, pos: usize, bias: Bias) -> bool {
-        self.index.move_to(id, pos, bias == Bias::Right)
     }
 
     /// LEN bytes inserted at POS: anchors after it move, and those at it
@@ -235,7 +230,7 @@ impl Anchors {
 
     /// Every anchor's position, in no order.
     #[must_use]
-    pub fn positions(&self) -> Vec<usize> {
+    pub(crate) fn positions(&self) -> Vec<usize> {
         let mut found = Vec::with_capacity(self.len());
         for root in self.index.roots {
             self.collect(root, KEEP, (0, u32::MAX), &mut found);
@@ -245,7 +240,7 @@ impl Anchors {
 
     /// Moves every anchor to F of its position; F keeps their order, so
     /// the trees keep their shape: O(m).
-    pub fn remap(&mut self, f: &impl Fn(usize) -> usize) {
+    pub(crate) fn remap(&mut self, f: &impl Fn(usize) -> usize) {
         self.index.remap(f);
     }
 

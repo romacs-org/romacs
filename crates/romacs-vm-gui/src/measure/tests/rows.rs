@@ -357,6 +357,13 @@ fn recenter_and_scroll_up_set_the_start_the_host_paints() {
     assert_eq!(format!("{first:?}"), expected, "scroll-up keeps the old page's last lines");
 }
 
+/// Lines of several widths, every seventh a heading 1.8 lines tall.
+const HEADINGS: &str = r#"(progn (defface rp-big '((t :height 1.8)) "") (defvar rp-n 0) (erase-buffer)
+            (dotimes (i 120) (insert (if (= (% i 7) 0) (propertize (format "%03d heading\n" i) 'face 'rp-big)
+                                       (format "%03d line %s\n" i (make-string (* 13 (% i 9)) ?x))))))"#;
+/// A new face: what faces realize may change, and no window is painted in them.
+const NEW_FACE: &str = "(eval (list 'defface (intern (format \"rp-flip-%d\" (setq rp-n (1+ rp-n)))) ''((t :foreground \"red\")) \"\"))";
+
 /// `recenter` in a window not painted in the current faces (an agent
 /// chat shown in a reused window) chooses from the rows the
 /// coming paint lays out, as in a window painted now: over rows of
@@ -366,12 +373,7 @@ fn recenter_and_scroll_up_set_the_start_the_host_paints() {
 #[test]
 fn recentring_a_window_not_painted_in_these_faces_uses_the_rows_it_paints() {
     let mut h = hosted();
-    let text = r#"(progn (defface rp-big '((t :height 1.8)) "") (defvar rp-n 0) (erase-buffer)
-            (dotimes (i 120) (insert (if (= (% i 7) 0) (propertize (format "%03d heading\n" i) 'face 'rp-big)
-                                       (format "%03d line %s\n" i (make-string (* 13 (% i 9)) ?x))))))"#;
-    h.eval(text);
-    // A new face: what faces realize may change, and no window is painted in them.
-    let flip = "(eval (list 'defface (intern (format \"rp-flip-%d\" (setq rp-n (1+ rp-n)))) ''((t :foreground \"red\")) \"\"))";
+    h.eval(HEADINGS);
     for (point, arg) in [("(point-max)", "-1"), ("(point-max)", "nil"), ("2000", "-3"), ("2000", "3"), ("2000", "0"), ("2000", "'(4)"), ("1500", "-1")] {
         let recentred = format!("(progn (goto-char {point}) (recenter {arg}) (window-start))");
         h.eval("(progn (set-window-start nil 1) (goto-char 1))");
@@ -379,22 +381,28 @@ fn recentring_a_window_not_painted_in_these_faces_uses_the_rows_it_paints() {
         let painted = h.eval(&recentred);
         h.eval("(progn (set-window-start nil 1) (goto-char 1))");
         h.paint();
-        h.eval(flip);
+        h.eval(NEW_FACE);
         let refaced = h.eval(&recentred);
         assert_eq!(refaced, painted, "{point} {arg}: the rows before a paint are the paint's");
         h.paint();
         assert_eq!(h.eval("(window-start)"), refaced, "{point} {arg}: the paint keeps the start");
         assert_eq!(h.eval("(length (pos-visible-in-window-p (point) nil t))"), "2", "{point} {arg}: point's row whole");
     }
-    // Two lines tall, point on a heading 1.8 lines tall: the rows below it
-    // do not fit, and the start stays.
-    let (line, column) = (h.eval("(frame-char-height)").parse::<u32>().unwrap(), h.eval("(frame-char-width)").parse::<u32>().unwrap());
+}
+
+/// In a window two lines tall with point on a heading 1.8 lines tall, the
+/// rows below it do not fit, and the start stays.
+#[test]
+fn recentring_a_window_two_lines_tall_on_a_tall_heading_keeps_its_start() {
+    let mut h = hosted();
+    let (line, column) = h.vm.canonical_cell();
     let lines = 2 + h.eval("(- (window-total-height) (window-body-height))").parse::<u32>().unwrap() + h.eval("(window-total-height (minibuffer-window))").parse::<u32>().unwrap();
-    let mut small = hosted_with(Some((column * 60, line * lines)));
-    small.eval(text);
-    small.paint();
-    small.eval(flip);
-    assert_eq!(small.eval("(progn (goto-char (point-min)) (search-forward \"070 heading\") (let ((start (window-start))) (recenter -2) (list (eq start (window-start)) (window-body-height))))"), "(t 2)");
+    h.height = line * lines;
+    h.vm.set_frame_geometry(h.width, h.height, line, column).unwrap();
+    h.eval(HEADINGS);
+    h.paint();
+    h.eval(NEW_FACE);
+    assert_eq!(h.eval("(progn (goto-char (point-min)) (search-forward \"070 heading\") (let ((start (window-start))) (recenter -2) (list (eq start (window-start)) (window-body-height))))"), "(t 2)");
 }
 
 /// The display elements GNU's iterator delivers, as the host paints

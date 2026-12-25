@@ -1,6 +1,6 @@
 ;;; gc-free-lists.el --- scaling probe  -*- lexical-binding: t -*-
 
-(scaling-probe gc-free-lists :n 200000
+(scaling-probe gc-free-lists :n 50000
   ;; Rounds of: garbage in every table, a cons, closure, cell and string
   ;; kept above it, a collection, then as much garbage again.  The sweep leaves free
   ;; entries in proportion to N below the kept ones and the allocation

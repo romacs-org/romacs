@@ -36,13 +36,7 @@ fn suffix_member(cx: &Leaf<'_>, needle: Value, list: Value) -> std::result::Resu
     let mut tail = list;
     while let Some((item, next)) = cx.pair(tail) {
         if !seen.insert(tail.0) { return Err(Fault::Circular(list)); }
-        let same = cx.equal(needle, item).map_err(|e| match e {
-            crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
-            crate::hash::HashFault::Error("circular-list", Some(v)) => Fault::Circular(v),
-            crate::hash::HashFault::Error(m, _) => Fault::Error(m.into()),
-            _ => Fault::Error("equal failed".into()),
-        })?;
-        if same { return Ok(true); }
+        if super::fns_equal::equal(cx, needle, item)? { return Ok(true); }
         tail = next;
     }
     if tail != Value::NIL { return Err(Fault::Wrong("listp", list)); }

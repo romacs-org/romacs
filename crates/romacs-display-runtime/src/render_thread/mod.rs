@@ -1,6 +1,6 @@
 //! Render thread implementation.
 //!
-//! Owns winit event loop, wgpu, GLib/WebKit. Runs at native `VSync`.
+//! Owns winit event loop, wgpu. Runs at native `VSync`.
 
 mod app_handler;
 mod afterglow;
@@ -29,6 +29,7 @@ pub(crate) mod frame_windows;
 mod gpu_startup;
 mod input;
 mod key_repeat;
+mod latin_letter;
 #[cfg(any(target_os = "macos", test))]
 mod modifier_sides;
 #[cfg(test)]
@@ -124,5 +125,3 @@ fn diagnostics() -> bool {
 
 pub(crate) type RenderEventLoopProxy = EventLoopProxy;
 pub(crate) type RenderEventLoop = winit::event_loop::EventLoop;
-
-// All GPU caches (image, video, webkit) are managed by WgpuRenderer

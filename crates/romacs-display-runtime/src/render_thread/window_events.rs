@@ -1,4 +1,5 @@
 use super::RenderApp;
+use super::latin_letter::{latin_letter, with_latin};
 use super::frame_sched::{FramePlan, FrameTick, NativeWindowId, PacingAction, SubmissionResult, frame_interval};
 use super::frame_stats;
 use super::state::SceneDraw;
@@ -208,7 +209,7 @@ impl RenderApp {
         if focused { self.want_monitors(); }
         if !focused { self.forget_held_keys(); }
         if !focused && let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
-            window.render.cancel_pointer_interaction();
+            window.render.clear_pointer_hover();
         }
         // GNU whole-frame active/inactive alpha follows native focus,
         // including a loss with no evaluator content change.
@@ -388,15 +389,17 @@ impl RenderApp {
             tracing::debug!("IME preedit active, suppressing KeyboardInput: {logical:?}");
             return;
         }
+        let latin = if pressed { latin_letter(event) } else { None };
         if pressed && Self::should_use_committed_text(logical)
             && let Some(text) = &event.text
-            && self.send_committed_text(window, event, text.as_str(), ingress)
+            && self.send_committed_text(window, event, (text.as_str(), latin), ingress)
         {
             return;
         }
         // The layout key has Shift applied, with no command modifier folded in.
         // This is the identity GNU reads for a command chord.
         if let Some(key) = Self::translate_key_input(logical) {
+            let key = with_latin(key, latin);
             let modifiers = self.modifiers_for(super::input::key_kind(key));
             tracing::debug!(
                 "KeyboardInput translated path: logical_key={logical:?} physical_key={physical:?} key={key:?} mods=0x{modifiers:x} pressed={pressed}"
@@ -420,7 +423,7 @@ impl RenderApp {
         &mut self,
         window: WindowId,
         event: &KeyEvent,
-        text: &str,
+        (text, latin): (&str, Option<char>),
         mut ingress: Option<EventTime>,
     ) -> bool {
         let modifiers = self.modifiers;
@@ -430,12 +433,14 @@ impl RenderApp {
             self.send_native_key(window, event.physical_key, input, ingress.take());
         };
         if let Some(key) = Self::translate_control_text(text, &event.logical_key) {
+            let key = with_latin(key, latin);
             let modifiers = super::input::control_text_modifiers(modifiers, cfg!(not(target_os = "macos")));
             tracing::debug!("KeyboardInput control text path: text={text:?} key={key:?} mods=0x{modifiers:x}");
             send(key, modifiers);
         } else if let Some(keys) = Self::translate_committed_text(text, modifiers) {
             tracing::debug!("KeyboardInput committed text path: text={text:?} keys={keys:?} mods=0x{modifiers:x}");
             for key in keys {
+                let key = with_latin(key, latin);
                 tracing::debug!("Queueing text key event: key={key:?} mods=0x{modifiers:x}");
                 send(key, modifiers);
             }

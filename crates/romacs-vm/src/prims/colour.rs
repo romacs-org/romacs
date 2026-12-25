@@ -653,13 +653,6 @@ fn xw_color_defined_p(cx, color: Value; optional _frame: Value) {
     Ok(if rgb16(cx, color)?.is_some() { Value::TRUE } else { Value::NIL })
 }}
 
-// The names of the X11 colour database.
-defsubr! { name = "xw-defined-colors", gnu = "xfns.c", effect = Pure,
-fn xw_defined_colors(cx; optional _frame: Value) -> Value {
-    let names: Vec<Value> = romacs_display_protocol::X11_COLOR_NAMES.iter().map(|n| cx.string(n)).collect();
-    cx.list(&names)
-}}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -688,10 +681,8 @@ mod tests {
                                                (xw-color-values "#123456")
                                                (xw-color-values "nosuch")
                                                (xw-color-defined-p "chartreuse")
-                                               (xw-color-defined-p "nosuch")
-                                               (> (length (xw-defined-colors)) 500)
-                                               (and (member "red" (xw-defined-colors)) t))"##).unwrap();
-        assert_eq!(vm.display(got).unwrap(), "((65535 0 0) (4626 13364 22102) nil t nil t t)");
+                                               (xw-color-defined-p "nosuch"))"##).unwrap();
+        assert_eq!(vm.display(got).unwrap(), "((65535 0 0) (4626 13364 22102) nil t nil)");
     }
 
     #[test]

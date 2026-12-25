@@ -147,9 +147,6 @@ impl Vm {
             return self.print_sub_char_table_body(node, quoted, options, depth);
         }
         if let Some(text) = self.print_display_object(value, options, depth)? { return Ok(text); }
-        if matches!(self.object_if(value), Some(data::Object::SyntaxTable(_))) {
-            return Err("printing this object representation is not supported".into());
-        }
         self.display(value).map(|text| crate::symkey::escape_text(&text).into_owned())
     }
 

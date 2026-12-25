@@ -277,10 +277,10 @@ pub(super) fn peers_changed(vm: &mut Vm, host: &RefCell<prompt::Shared>) -> bool
 
 /// Lisp formatting a caption can delete the selected frame. In that case
 /// restart from the new selection before using any cached dimensions.
-pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64, g1: bool, width: u32, height: u32) -> Result<Option<Frame>, String> {
+pub(super) fn selected(vm: &mut Vm, paints: Paints<'_>, id: u64, width: u32, height: u32) -> Result<Option<Frame>, String> {
     let current = |vm: &Vm| vm.selected_root_matches(id, width, height);
     if !current(vm) { return Ok(None); }
-    let next = frame(vm, g1, width, height);
+    let next = frame(vm, width, height);
     if !current(vm) { return Ok(None); }
     let next = next?;
     crate::title::consider(vm, paints.sender, paints.host);

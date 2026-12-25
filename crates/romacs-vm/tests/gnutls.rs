@@ -286,8 +286,10 @@ fn an_eof_after_a_large_send_cuts_nothing() {
 }
 
 /// A :nowait connection that boots TLS through :tls-parameters opens and
-/// tells its sentinel, every time: twenty, each bounded, so a lost event
-/// fails the round instead of waiting for ever; the whole test is bounded.
+/// tells its sentinel, every time: twenty. A sentinel does not end a wait
+/// that names no process, as in GNU, so this one sends a line, whose echo
+/// does. The connection's own events are all that wakes the wait: a lost
+/// one leaves it to its limit and fails the round. The whole test is bounded.
 #[test]
 fn a_nowait_tls_connection_opens_every_time() {
     bounded(std::time::Duration::from_mins(4), nowait_connections);
@@ -297,15 +299,16 @@ fn nowait_connections(mut vm: Vm) {
     let port = start_server();
     let ca = fixture("ca.pem").display().to_string();
     for round in 0..20 {
-        let case = format!(r#"(let* ((events nil)
+        let case = format!(r#"(let* ((events nil) (echo "")
                   (p (make-network-process :name "nowait-{round}" :host "127.0.0.1" :service {port} :noquery t :nowait t
-                       :sentinel (lambda (_p m) (push m events))
+                       :filter (lambda (_p s) (setq echo (concat echo s)))
+                       :sentinel (lambda (p m) (push m events) (if (equal m "open\n") (process-send-string p "hi\n")))
                        :tls-parameters (cons 'gnutls-x509pki (gnutls-boot-parameters :hostname "localhost" :trustfiles (list {ca:?})))))
                   (deadline (+ (float-time) 10)))
-            (while (and (null events) (< (float-time) deadline))
-              (accept-process-output nil 1))
-            (prog1 (let ((got (list (process-status p) events)))
-                     (if (equal got '(open ("open\n"))) t (prin1-to-string got)))
+            (while (and (< (length echo) 9) (< (float-time) deadline))
+              (accept-process-output nil 10))
+            (prog1 (let ((got (list (process-status p) events echo)))
+                     (if (equal got '(open ("open\n") "echo: hi\n")) t (prin1-to-string got)))
               (delete-process p)))"#);
         let got = vm.eval_source(&case).unwrap().display().unwrap();
         assert_eq!(got, "t", "round {round}: {got}");

@@ -5,12 +5,11 @@
 
 ;;; Commentary:
 
-;; Keep the native `window-child' for the host's window commands.
-;; Loading window.el replaces the public definition.
+;; What a GUI session sets up before the user's init: the launch faces and
+;; the questions asked on quitting.
 
 ;;; Code:
 
-(fset 'romacs-gui--window-child (symbol-function 'window-child))
 ;; As in bindings.el, allow a buffer's process indicator to use :eval.
 (put 'mode-line-process 'risky-local-variable t)
 ;; The default face's font: Iosevka at 14 points, which Romacs ships and
@@ -26,7 +25,7 @@
 ;; Pending confirmation consumes future GUI keys, not read-string's macro input.
 (defvar romacs-gui-pending nil
   "The quit question asked and not yet answered, (BUFFER . MAP): where it was
-asked, and that buffer's local map before it, or nil.")
+asked, and the map that takes its answers there, or nil.")
 (declare-function romacs-checkpoint--clear "romacs-checkpoint-write" ())
 (defun romacs-gui-dirty-p ()
   (and buffer-file-name (buffer-modified-p)))
@@ -39,7 +38,7 @@ minibuffer's buffer behind its back is erased by the next idle pass."
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
 (declare-function romacs-layer-question "romacs-layer" (text))
 (defun romacs-gui-confirm-quit (&optional mail dirty)
-  "Ask to confirm the quit with `y'/`n' in the current buffer's local map.
+  "Ask to confirm the quit with `y'/`n' in the current buffer, above its maps.
 MAIL warns of outgoing mail, DIRTY of unsaved changes as well.
 A menu taking keys is dismissed first: its map over every key would take
 the answer.  The question shows until `romacs-gui-answer-no', which every
@@ -58,21 +57,24 @@ that leaves nothing for a `y' to consent to."
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
     (romacs-gui-echo question))
-  (let ((map (make-sparse-keymap)))
-    (define-key map [121] 'romacs-gui-answer-yes)
-    (define-key map [110] 'romacs-gui-answer-no)
-    (define-key map [7] 'romacs-gui-answer-no)
-    (setq romacs-gui-pending (cons (current-buffer) (current-local-map)))
-    (use-local-map map)))
+  (let ((map (make-sparse-keymap)) (buffer (current-buffer)))
+    ;; Any other key cancels the question before it is looked up
+    ;; (presentation.rs), so one that still comes here is an answer typed
+    ;; under another layout: refused, whatever a search or a mode below makes
+    ;; of it, it is tried as its Latin letter.
+    (pcase-dolist (`(,key . ,command) '(([121] . romacs-gui-answer-yes) ([110] . romacs-gui-answer-no)
+                                        ([7] . romacs-gui-answer-no) ([t] . undefined)))
+      (define-key map key (list 'menu-item "" command
+                                :filter (lambda (command) (and (eq (current-buffer) buffer) command)))))
+    (setq romacs-gui-pending (cons buffer map))
+    (internal-push-keymap map 'overriding-terminal-local-map)))
 (defun romacs-gui-answer-no ()
   (interactive)
   (when romacs-gui-pending
     (let ((pending romacs-gui-pending))
       (setq romacs-gui-pending nil)
       (when (fboundp 'romacs-layer-question) (romacs-layer-question nil))
-      (when (buffer-live-p (car pending))
-        (with-current-buffer (car pending)
-          (use-local-map (cdr pending))))))
+      (internal-pop-keymap (cdr pending) 'overriding-terminal-local-map)))
   (romacs-gui-echo "Cancelled"))
 (defun romacs-gui--cancel-pending-unless (answer)
   "Cancel a pending confirmation before a command runs.
@@ -99,10 +101,11 @@ answer, ends the wait for that, not the quit."
   (romacs-gui-quit)
   (when romacs-gui-pending
     (unwind-protect
-        (let ((answer (read-event (current-message))))
+        (let* ((typed (read-event (current-message)))
+               (answer (or (romacs-latin-key typed) typed)))
           (cond ((eq answer ?y) (romacs-gui-answer-yes))
-                ((and answer (not (memq answer '(?n 7))))
-                 (setq unread-command-events (cons answer unread-command-events)))))
+                ((and typed (not (memq answer '(?n 7))))
+                 (setq unread-command-events (cons typed unread-command-events)))))
       (when romacs-gui-pending (romacs-gui-answer-no))))
   (when romacs-gui-quit-requested (kill-emacs)))
 (declare-function romacs-mail-sending-p "romacs-mail-send" ())

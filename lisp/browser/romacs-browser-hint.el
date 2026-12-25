@@ -235,7 +235,9 @@ nil once cancelled or once PAGE navigated away from the labels.  The
 overlay in PAGE shows what was typed."
   (let ((typed "") (chosen nil) (done nil))
     (while (not done)
-      (let ((step (romacs-browser--hint-step typed (read-key (format "Hint: %s" typed)) romacs-browser-hint-chars)))
+      (let* ((key (romacs-key-or-latin (read-key (format "Hint: %s" typed))
+                                       (lambda (key) (and (characterp key) (seq-contains-p romacs-browser-hint-chars key)))))
+             (step (romacs-browser--hint-step typed key romacs-browser-hint-chars)))
         (cond ((eq step 'cancel) (setq done t))
               ((null step))
               ((null (romacs-browser--hint-matches labels step)))

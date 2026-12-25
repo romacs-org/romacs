@@ -30,7 +30,7 @@
             (should (equal hidden (list menu)))
             (should-not romacs-floater--keys-buffer)
             (should-not (memq romacs-floater--keys-map overriding-terminal-local-map))
-            (should (eq (lookup-key (current-local-map) "y") 'romacs-gui-answer-yes))
+            (should (eq (key-binding "y") 'romacs-gui-answer-yes))
             (romacs-gui-answer-no)))
       (kill-buffer menu))))
 

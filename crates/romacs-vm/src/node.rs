@@ -289,7 +289,7 @@ impl Vm {
             ("let" | "let*", [vars, body @ ..]) => self.expr_let(b, whole, head == "let*", *vars, body),
             ("defvar" | "defconst", _) => self.defvar_node(b, whole, head, rest),
             _ if special || matches!(head, "defvar-local" | "defcustom" | "defgroup" | "defvar-keymap"
-                | "define-obsolete-function-alias" | "defun" | "defmacro") =>
+                | "defun" | "defmacro") =>
             {
                 self.expr_tree_call(b, whole, head, rest)
             }

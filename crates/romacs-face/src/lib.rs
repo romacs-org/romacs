@@ -1,38 +1,25 @@
-//! Romacs faces and themes as immutable data.
+//! Romacs faces as plain data, and the merge redisplay paints with.
 //!
-//! A face is a plain attribute record; a theme is an immutable value.
+//! The evaluator keeps faces in GNU's lface vectors. It chooses `defface` and
+//! theme specs itself, and realises a face through this crate when something
+//! shows it ([`LiveView`]).
 //!
-//! * `defface` condition specs are collapsed once, at load, for the one
-//!   render target (graphical, truecolour, pgtk); only the background mode
-//!   remains a live choice ([`Collapsed`]).
-//! * A [`Theme`] resolves `:inherit` once, topologically, and refuses to
-//!   exist if the graph has a cycle. There is no recursive merge anywhere a
-//!   cyclic input could reach: Lisp structure is converted to an acyclic,
-//!   depth/size-bounded [`BoundedDatum`] at every data boundary.
-//! * Every theme and palette carries a [`Generation`] minted at
-//!   construction. Changing anything yields a new value with a new
-//!   generation, so caches keyed by generation cannot serve
-//!   stale data and need no manually bumped counter.
+//! Lisp structure is converted to an acyclic, depth/size-bounded
+//! [`BoundedDatum`] at every data boundary, so no cyclic input reaches the
+//! merge, which is iterative.
 //!
 //! This crate depends on no evaluator and no layout engine. It holds no
 //! Lisp handles: the moving collector has nothing here to trace.
-//! ledger/divergences lists every deliberate behavioural difference.
-//!
-//! The evaluator keeps faces in GNU's lface vectors and realises them through
-//! this crate's merge on demand ([`LiveView`]). [`Theme`] and spec collapse
-//! are the reference model the parity tests hold against pinned GNU.
 
 pub mod attr;
+mod base;
 pub mod datum;
-pub mod palette;
 pub mod registry;
 pub mod remap;
 pub mod spec;
-pub mod theme;
 
 pub use attr::{Attribute, Attrs, AttrsBuilder, Height, Slot, Value};
+pub use base::Base;
 pub use datum::{BoundedDatum, Datum, DatumError, LispGraph, NodeView};
-pub use palette::{Palette, PaletteError, PaletteValue};
-pub use remap::{FaceRef, FaceSource, LiveView, Remap, View};
-pub use spec::{Background, Collapsed, FaceDef, FaceError};
-pub use theme::{Base, Deffaces, Generation, Inherit, Theme, ThemeSpec, UserOverrides};
+pub use remap::{FaceRef, LiveView, Remap};
+pub use spec::{FaceDef, FaceError};

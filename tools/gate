@@ -8,7 +8,8 @@
     tools/gate build
     tools/gate reuse RUN_DIR [full|focused|changed [EXPR]]
 
-Full covers all workspace tests.
+Full covers all workspace tests but those of ON_DEMAND, crates that no other
+crate's change can break: `changed' runs them when a change reaches them.
 All gate targets build nonincrementally (`CARGO_INCREMENTAL=0`), so declared
 cost and codegen tests run directly in the default suites without a second build.
 VM and support tests run beside a disjoint display suite. Full runs with at
@@ -91,6 +92,11 @@ DISPLAY_PACKAGES = {
     'romacs-test-fonts', 'romacs-layout-input',
     'romacs-layout', 'romacs-vm-gui',
 }
+# Crates that use no other crate of the workspace and that none uses: only a
+# selection that names one builds and runs it (`workspace_suites').
+ON_DEMAND = {'romacs-gui-oracle'}
+# What `changed' runs when a path could reach anything, locked dependencies included.
+EVERY_CRATE = ' | '.join(['all()', *(f'package({name})' for name in sorted(ON_DEMAND))])
 GATE_PROFILE = ['--config', 'profile.gate.inherits="release"', '--config', 'profile.gate.lto="off"',
                 '--config', 'profile.gate.codegen-units=16', '--config', 'profile.gate.incremental=false']
 
@@ -103,11 +109,87 @@ def out(*cmd, cwd=None, env=None):
     return subprocess.run(cmd, check=True, cwd=cwd, env=env, stdout=subprocess.PIPE).stdout
 
 
-def workspace_suites(metadata):
+def _top_level(expr):
+    """(index, char) pairs at paren depth 0 outside regexes, or None if unbalanced."""
+    items, depth, regex, escaped, prev = [], 0, False, False, ''
+    for i, ch in enumerate(expr):
+        if regex:
+            escaped, regex = (False, True) if escaped else (ch == '\\', ch != '/')
+        elif ch == '/' and prev == '(':
+            regex = True
+        elif ch == '(':
+            if depth == 0:
+                items.append((i, ch))
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth < 0:
+                return None
+            if depth == 0:
+                items.append((i, ch))
+        elif depth == 0:
+            items.append((i, ch))
+        if not ch.isspace():
+            prev = ch
+    return None if depth != 0 or regex else items
+
+
+def _strip_outer_parens(expr):
+    """Strip balanced parentheses that enclose the whole of EXPR."""
+    expr = expr.strip()
+    while expr.startswith('(') and expr.endswith(')'):
+        top = _top_level(expr)
+        if not top or top != [(0, '('), (len(expr) - 1, ')')]:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def _split_top(expr, top, op):
+    """Split EXPR at top-level positions of OP."""
+    cuts = [i for i, ch in top if ch == op]
+    return [expr[a:b].strip() for a, b in zip([0, *(i + 1 for i in cuts)], [*cuts, len(expr)])]
+
+
+def _branch_excludes_on_demand(branch):
+    """Whether one disjunct provably restricts its match to crates outside ON_DEMAND."""
+    branch = _strip_outer_parens(branch)
+    top = _top_level(branch)
+    text = '' if top is None else ''.join(ch for _, ch in top)
+    if not text or '+' in text or re.search(r'(?<![A-Za-z0-9_-])or(?![A-Za-z0-9_-])', text):
+        return False
+    nested = _split_top(branch, top, '|')
+    if len(nested) > 1:
+        return all(_branch_excludes_on_demand(part) for part in nested)
+    for term in _split_top(branch, top, '&'):
+        match = re.fullmatch(r'(?:package|binary_id)\(\s*=?([A-Za-z0-9_-]+)(?:::[A-Za-z0-9_./-]+)?\s*\)', term)
+        if match and match[1] not in ON_DEMAND:
+            return True
+        if term.startswith('(') and term.endswith(')') and _strip_outer_parens(term) != term and excludes_on_demand(term):
+            return True
+    return False
+
+
+def excludes_on_demand(expr):
+    """Whether EXPR provably cannot select any ON_DEMAND crate."""
+    expr = _strip_outer_parens(expr or '')
+    top = _top_level(expr)
+    text = '' if top is None else ''.join(ch for _, ch in top)
+    if not text or '+' in text or re.search(r'(?<![A-Za-z0-9_-])or(?![A-Za-z0-9_-])', text):
+        return False
+    return all(_branch_excludes_on_demand(b) for b in _split_top(expr, top, '|'))
+
+
+def workspace_suites(metadata, expr='all()', mode='full'):
+    """The packages EXPR's run builds and tests, by suite: the whole workspace,
+    leaving out ON_DEMAND crates only for full (`all()') or when EXPR provably
+    cannot select them."""
     members = set(metadata['workspace_members'])
     packages = {p['name'] for p in metadata['packages'] if p['id'] in members}
     if len(packages) != len(members) or 'romacs-vm' not in packages:
         raise ValueError('invalid Romacs workspace inventory')
+    if (mode == 'full' and expr == 'all()') or excludes_on_demand(expr):
+        packages -= ON_DEMAND
     return {suite: sorted(names) for suite, names in (
         ('vm', packages - DISPLAY_PACKAGES), ('display', packages & DISPLAY_PACKAGES)) if names}
 
@@ -536,15 +618,17 @@ BATCH = (
     "binary_id(/^romacs-gui-oracle::oracle$/) | "
     "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo"
     "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
-    "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
-    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|module_ert|oob_defaults|world_build"
-    "|compiled_lisp_(copied_inputs|identity|install|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/))"
+    "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets_[0-3]$"
+    "|(batch_command_line|compile_(lisp_exit|parent)|gnu_completion|installed_source_directory|isolates_gnu|late_special_eval"
+    "|lisp_tree_compiles|loadup_errors_shown|locale_startup|module_ert|oob_defaults|world_build"
+    "|compiled_lisp_(copied_inputs|identity|install|no_world|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/)) | "
+    "(binary_id(=romacs-vm-gui::bin/romacs-vm-gui) & test(/^timers::/))"
 )
 
 
 def full_workers(threads, expr, repeat):
     """Lend VM slots to batch work, retaining at least two for VM tests."""
-    if expr != 'all()' or repeat != 1 or threads.get('vm', 0) < 4:
+    if expr not in ('all()', EVERY_CRATE) or repeat != 1 or threads.get('vm', 0) < 4:
         return threads
     return {'vm': threads['vm'] - 2, 'display': threads['display'] + 2}
 
@@ -558,7 +642,7 @@ def display_group(limit):
             f"filter = 'package(/^({packages})$/) & not ({BATCH})'\n"
             'test-group = "graphics"\n'
             '[[profile.default.overrides]]\n'
-            "filter = 'test(/^scaling::batch_probes_scale_within_their_budgets$/)'\n"
+            "filter = 'test(/^scaling::batch_probes_scale_within_their_budgets_[0-3]$/)'\n"
             'priority = 50\n')
 
 
@@ -577,7 +661,7 @@ def nextest_options(run_dir, display_limit=None):
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
                                  '|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
-                      + override('batch_probes_scale_within_their_budgets', 3600) + 'threads-required = 4\n'
+                      + override('batch_probes_scale_within_their_budgets_[0-3]', 3600) + 'threads-required = 2\n'
                       + override(f'({tree}|{install})', 1800)
                       + 'threads-required = 4\n[[profile.default.overrides]]\n'
                       + f"filter = 'test(/(^|::){tree}$/)'\n"
@@ -715,7 +799,7 @@ def run_default_suites(src, run_dir, scratch, suites, nextest, expr, threads, re
             process.wait()
 
 
-def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
+def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='full'):
     """Build and run the workspace suites nonincrementally."""
     SHORT.mkdir(parents=True, exist_ok=True)
     scratch = pathlib.Path(tempfile.mkdtemp(dir=SHORT))  # short: Unix socket names are <= 108 bytes
@@ -729,7 +813,7 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
             sh('cargo', 'metadata', '--format-version', '1', *flags, stdout=f, env=env(src), cwd=src)
         metadata = json.loads(metadata_path.read_text())
         entries = nonincremental_tests(src) if run else set()
-        suites.update(workspace_suites(metadata))
+        suites.update(workspace_suites(metadata, expr, mode))
         stages = frozen_module(src, 'stage_usage').Stages(
             run_dir / 'stages.json', lambda line: print(f'gate: {line}', flush=True))
         with stages('build'):
@@ -810,6 +894,13 @@ def changed_checks(wt, tree, base='beta'):
         return selected['filter']
 
 
+def covers(receipt, mode, expr):
+    """Whether RECEIPT's run tested what MODE and EXPR select: the same, or
+    everything, when EXPR provably excludes every ON_DEMAND crate."""
+    ran = receipt['mode'], receipt['expr']
+    return ran == (mode, expr) or (ran == ('full', 'all()') and excludes_on_demand(expr))
+
+
 def reuse(wt, args, group):
     reason = None
     try:
@@ -839,8 +930,7 @@ def reuse(wt, args, group):
             os.environ['ROMACS_VACUITY_GIT_TREE'] = tree
             if receipt['env_fp'] != (current := environment_identity(mirror(group), wt))[0]:
                 reason = 'environment: ' + environment_difference(receipt, current)
-            elif not ((receipt['mode'] == 'full' and receipt['expr'] == 'all()') or
-                      (receipt['mode'] == mode and receipt['expr'] == expr)):
+            elif not covers(receipt, mode, expr):
                 reason = 'coverage'
             elif not set(args.require) <= set(receipt['passed']):
                 reason = 'required tests'
@@ -897,7 +987,7 @@ def run_frozen(args, run_dir):
         if not build_only:
             provision_fixtures(src)
         threads = {'vm': args.threads, 'display': args.display_threads}
-        failed = build_and_run(src, run_dir, args.expr, threads, not build_only, t0, suites, args.repeat)
+        failed = build_and_run(src, run_dir, args.expr, threads, not build_only, t0, suites, args.repeat, args.mode)
         if failed is None:
             failure_path = run_dir / 'failure-reason.txt'
             reason = (failure_path.read_text().strip() if failure_path.exists() else None)
@@ -1029,7 +1119,7 @@ def gate_main():
                 return 1
             print('gate: GREEN: changed (no Rust test reached)', flush=True)
             return 0
-        expr = 'all()' if selected is None else selected
+        expr = EVERY_CRATE if selected is None else selected
     (CACHE / 'runs').mkdir(parents=True, exist_ok=True)
     run_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'{lane}-{time.strftime("%Y%m%d-%H%M%S")}-', dir=CACHE / 'runs'))
     (run_dir / 'gate').write_bytes(out('git', 'show', f'{tree}:tools/gate', cwd=wt))

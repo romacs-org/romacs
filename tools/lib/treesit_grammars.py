@@ -37,13 +37,17 @@ SOURCE_DIRS = {
     'tsx': 'tsx/src',
     'typescript': 'typescript/src',
 }
-ENTRY = re.compile(r'^\s*"([a-z-]+)" (tree_sitter_[a-z_]+)::\w+, "([^"]+)" "([0-9a-f]{40})";', re.M)
+# The crate behind a module of our own, which gives its grammar another scanner.
+CORRECTED = {
+    'kotlin': 'tree_sitter_kotlin_ng',
+}
+ENTRY = re.compile(r'^\s*"([a-z-]+)" ([a-z_]+)::\w+, "([^"]+)" "([0-9a-f]{40})";', re.M)
 
 
 def table(root):
     """(language, crate, url, commit) of each entry of src/lib.rs's BUNDLED."""
     text = (root / CRATE / 'src/lib.rs').read_text()
-    return [(name, module.replace('_', '-'), url, commit) for name, module, url, commit in ENTRY.findall(text)]
+    return [(name, CORRECTED.get(module, module).replace('_', '-'), url, commit) for name, module, url, commit in ENTRY.findall(text)]
 
 
 def crate_dirs(root):
