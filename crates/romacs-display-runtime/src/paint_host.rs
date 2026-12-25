@@ -519,8 +519,20 @@ impl PaintSender {
     /// is over one.
     pub fn pointer(&self) -> Option<(u64, (i32, i32))> {
         romacs_display_protocol::call_count::count("sender.pointer");
-        self.facts.pointer()
+        self.facts.pointer().map(|(frame, place)| (frame, place.window))
     }
+
+    /// The frame under the pointer, a floating panel's or the window's own,
+    /// and where in it: the latest, however many motions came since the last.
+    #[must_use]
+    pub fn pointer_over(&self) -> Option<crate::input_bridge::FramePlace> {
+        romacs_display_protocol::call_count::count("sender.pointer_over");
+        self.facts.pointer()?.1.frame
+    }
+
+    /// Whether the pointer moved since the last call, however far.
+    #[must_use]
+    pub fn pointer_moved(&self) -> bool { self.facts.pointer_moved() }
 
     /// What the render thread saw of native key repeat since the last take.
     #[must_use]

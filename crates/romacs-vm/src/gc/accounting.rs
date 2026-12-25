@@ -20,7 +20,6 @@ const MAX_DEFERRAL: f64 = 18.0;
 
 /// GC ratios and elapsed seconds are doubles. Keep counters exact until
 /// the calculation, including whole-cons payload charges.
-#[expect(clippy::cast_precision_loss, reason = "GC measurements round counts above 2^53 to the nearest representable double")]
 pub(super) fn metric(count: u64) -> f64 {
     count as f64
 }

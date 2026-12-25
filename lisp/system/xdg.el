@@ -42,11 +42,20 @@
 ;; XDG Base Directory Specification
 ;; https://standards.freedesktop.org/basedir-spec/basedir-spec-latest.html
 
+(defun xdg--absolute (path)
+  "PATH if it starts at the root, else nil: the specification ignores it.
+To `file-name-absolute-p' one in \"~\" is absolute too."
+  (and path (string-prefix-p "/" path) path))
+
 (defun xdg--dir-home (environ default-path)
-  (let ((env (getenv environ)))
-    (if (or (null env) (not (file-name-absolute-p env)))
-        (expand-file-name default-path)
-      env)))
+  "The directory ENVIRON names, or DEFAULT-PATH when it names no absolute one."
+  (or (xdg--absolute (getenv environ)) (expand-file-name default-path)))
+
+(defun xdg--dir-list (environ default)
+  "The absolute directories the list ENVIRON names, or DEFAULT without one."
+  (or (cl-loop for path in (split-string (or (getenv environ) "") path-separator)
+               when (xdg--absolute path) collect (file-name-as-directory path))
+      default))
 
 (defun xdg-config-home ()
   "Return the base directory for user specific configuration files.
@@ -102,7 +111,7 @@ According to the XDG Base Directory Specification version
   (xdg--dir-home "XDG_STATE_HOME" "~/.local/state"))
 
 (defun xdg-runtime-dir ()
-  "Return the value of $XDG_RUNTIME_DIR.
+  "Return the value of $XDG_RUNTIME_DIR, or nil if it is no absolute path.
 
 According to the XDG Base Directory Specification version
 0.8 (8th May 2021):
@@ -111,7 +120,7 @@ According to the XDG Base Directory Specification version
     which user-specific non-essential runtime files and other
     file objects (such as sockets, named pipes, ...) should be
     stored.\""
-  (getenv "XDG_RUNTIME_DIR"))
+  (xdg--absolute (getenv "XDG_RUNTIME_DIR")))
 
 (defun xdg-config-dirs ()
   "Return the config directory search path as a list.
@@ -126,10 +135,7 @@ According to the XDG Base Directory Specification version
 
     \"If $XDG_CONFIG_DIRS is either not set or empty, a value equal to
     /etc/xdg should be used.\""
-  (let ((env (getenv "XDG_CONFIG_DIRS")))
-    (if (or (null env) (string= env ""))
-        '("/etc/xdg")
-      (parse-colon-path env))))
+  (xdg--dir-list "XDG_CONFIG_DIRS" '("/etc/xdg")))
 
 (defun xdg-data-dirs ()
   "Return the data directory search path as a list.
@@ -144,10 +150,7 @@ According to the XDG Base Directory Specification version
 
     \"If $XDG_DATA_DIRS is either not set or empty, a value equal
     to /usr/local/share/:/usr/share/ should be used.\""
-  (let ((env (getenv "XDG_DATA_DIRS")))
-    (if (or (null env) (string= env ""))
-        '("/usr/local/share/" "/usr/share/")
-      (parse-colon-path env))))
+  (xdg--dir-list "XDG_DATA_DIRS" '("/usr/local/share/" "/usr/share/")))
 
 
 ;; Thumbnail Managing Standard

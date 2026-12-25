@@ -71,7 +71,6 @@ impl Leaf<'_> {
 
     fn browser_deadline(&self, timeout: Value) -> R<Option<std::time::Instant>> {
         if timeout == Value::NIL { return Ok(None) }
-        #[expect(clippy::cast_precision_loss, reason = "seconds of a timeout")]
         let seconds = timeout.integer_value().map(|n| n as f64).map_or_else(|| self.float_value(timeout), Ok)?;
         let duration = Duration::try_from_secs_f64(seconds.max(0.0)).map_err(|_| Fault::Wrong("numberp", timeout))?;
         Ok(crate::quit::deadline_after(Some(duration)))

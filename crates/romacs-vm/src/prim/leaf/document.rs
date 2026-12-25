@@ -21,7 +21,7 @@ fn parse_natural(value: Value) -> R<u32> {
 
 impl Leaf<'_> {
     fn doc_number(&self, value: Value) -> R<f32> {
-        #[expect(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "a view's numbers are small")]
+        #[expect(clippy::cast_possible_truncation, reason = "a view's numbers are small")]
         let number = value.integer_value().map(|n| n as f32).map_or_else(|| self.float_value(value).map(|x| x as f32), Ok);
         number.ok().filter(|x| x.is_finite()).ok_or_else(|| Fault::Wrong("numberp", value))
     }
@@ -70,9 +70,10 @@ impl Leaf<'_> {
         self.document_update(id, change)
     }
 
-    pub(crate) fn document_goto(&mut self, id: Value, page: Value, y: Value, center: Value) -> Out {
+    pub(crate) fn document_goto(&mut self, id: Value, page: Value, y: Value, center: Value, sequence: Value) -> Out {
         let y = if y == Value::NIL { None } else { Some(self.doc_number(y)?) };
-        let change = DocumentChange::Goto { page: parse_natural(page)?.max(1), y, center: center != Value::NIL };
+        let sequence = if sequence == Value::NIL { 0 } else { parse_natural(sequence)? };
+        let change = DocumentChange::Goto { page: parse_natural(page)?.max(1), y, center: center != Value::NIL, sequence };
         self.document_update(id, change)
     }
 

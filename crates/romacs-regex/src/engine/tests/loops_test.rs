@@ -33,7 +33,7 @@ fn match_data(text: &[u8], registers: &MatchRegisters) -> Vec<i64> {
 
 /// The match data of a forward search, or why it gave up.
 fn string_match(pattern: &str, text: &str) -> Result<Option<Vec<i64>>, Stop> {
-    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+    let compiled = regex_compile(pattern, false).expect("pattern compiles");
     let found = find(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false)?;
     Ok(found.map(|(_, regs)| match_data(text.as_bytes(), &regs)))
 }
@@ -91,17 +91,15 @@ fn empty_iterations_follow_gnu() {
 }
 
 /// Where a loop last ran empty is forgotten when the loop around it enters
-/// it again. GNU remembers, and ends these at 0, 4, 4 and 2
-/// (ledger/divergences/RX2.md).
+/// it again. GNU remembers, and ends these at 0, 4 and 4.
 #[test]
 fn a_loop_entered_again_begins_anew() {
-    for (pattern, text, posix, expected) in [
-        (r"\(\(^\)\(a\|\)*\)\{2\}", "a", false, &[0, 1, 0, 1, 0, 0, 1, 1][..]),
-        (r"\(\(b*?\)*a?\(c\|\)\)\{3\}c", "bcac", false, &[0, 2, 0, 1, 1, 1, 1, 1]),
-        (r"\(\(\(.*?\)*\|.b\)+\).a", "cbaa", false, &[0, 3, 0, 1, 1, 1, 1, 1]),
-        (r"\(\(c\{,\}\|ab\)\{,2\}\2\)*", "abc", true, &[0, 3, 3, 3, 3, 3]),
+    for (pattern, text, expected) in [
+        (r"\(\(^\)\(a\|\)*\)\{2\}", "a", &[0, 1, 0, 1, 0, 0, 1, 1][..]),
+        (r"\(\(b*?\)*a?\(c\|\)\)\{3\}c", "bcac", &[0, 2, 0, 1, 1, 1, 1, 1]),
+        (r"\(\(\(.*?\)*\|.b\)+\).a", "cbaa", &[0, 3, 0, 1, 1, 1, 1, 1]),
     ] {
-        let compiled = regex_compile(pattern, posix, false).expect("pattern compiles");
+        let compiled = regex_compile(pattern, false).expect("pattern compiles");
         for how in WAYS {
             let found = allowing(how, || re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0));
             let data = match_data(text.as_bytes(), &found.expect("a match").1);

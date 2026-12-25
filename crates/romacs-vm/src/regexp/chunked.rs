@@ -474,6 +474,7 @@ impl<'a> ChunkSearch<'a> {
 /// Zero-copy `romacs_core::bidi::BidiText` adapter over a `romacs_store::Text`.
 struct StoreBidiText<'a> {
     replacement: &'a dyn Fn(usize) -> Option<usize>,
+    quit: &'a dyn Fn() -> bool,
     text: &'a Text,
     low: usize,
     high: usize,
@@ -499,7 +500,7 @@ impl ChunkSearch<'_> {
             // As in GNU, a match given up is none.
             answer.ok().flatten().map(|found| found.end - (low + at))
         };
-        let view = StoreBidiText { replacement, text, low, high, cursor: RefCell::new(text.cursor()) };
+        let view = StoreBidiText { replacement, quit: queries[0].quit, text, low, high, cursor: RefCell::new(text.cursor()) };
         body(&view, point.clamp(low, high) - low, &mut looks)
     }
 }
@@ -533,5 +534,8 @@ impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
     }
     fn chars_in(&self, start: usize, end: usize) -> usize {
         if start >= end { 0 } else { self.text.char_of_byte(self.low + end) - self.text.char_of_byte(self.low + start) }
+    }
+    fn opens_ltr(&self, lines: Range<usize>) -> bool {
+        self.text.opens_ltr(self.low + lines.start..self.low + lines.end, |_| !(self.quit)())
     }
 }

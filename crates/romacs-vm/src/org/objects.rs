@@ -403,6 +403,9 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         };
         let inner = &self.bytes[i + 4..close];
         let (label, definition) = if let Some(colon) = memchr::memchr(b':', inner) {
+            if colon > 0 && !is_word_ident(&inner[..colon]) {
+                return Ok(None);
+            }
             let lbl = (colon > 0).then(|| (self.base + i + 4)..(self.base + i + 4 + colon));
             (lbl, Some((self.base + i + 4 + colon + 1)..(self.base + close)))
         } else {
@@ -601,22 +604,21 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
         if !self.bytes[i..].starts_with(b"{{{") {
             return Ok(None);
         }
-        let Some(rel) = self.find_subslice_cached(i + 3, b"}}}", FAIL_MACRO)? else {
-            return Ok(None);
-        };
-        let inner = &self.bytes[i + 3..i + 3 + rel];
-        if inner.is_empty() || !inner[0].is_ascii_alphabetic() {
+        let name_len = self.bytes[i + 3..].iter().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')).count();
+        if name_len == 0 || !self.bytes[i + 3].is_ascii_alphabetic() {
             return Ok(None);
         }
-        let (name, args) = if let Some(lp) = memchr::memchr(b'(', inner) {
-            if inner.last() != Some(&b')') {
-                return Ok(None);
-            }
-            ((self.base + i + 3)..(self.base + i + 3 + lp), Some((self.base + i + 4 + lp)..(self.base + i + 2 + rel)))
+        let after = i + 3 + name_len;
+        let (args, end) = if self.bytes[after..].starts_with(b"}}}") {
+            (None, after + 3)
+        } else if self.bytes.get(after) == Some(&b'(')
+            && let Some(len) = self.find_subslice_cached(after + 1, b")}}}", FAIL_MACRO)?
+        {
+            (Some((self.base + after + 1)..(self.base + after + 1 + len)), after + len + 5)
         } else {
-            ((self.base + i + 3)..(self.base + i + 3 + rel), None)
+            return Ok(None);
         };
-        let end = i + 6 + rel;
+        let name = (self.base + i + 3)..(self.base + after);
         Ok(Some((Object { kind: ObjectKind::Macro { name, args }, begin: self.base + i, end: self.base + end }, end)))
     }
 
@@ -763,18 +765,22 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
             (false, (self.base + i + 1)..(self.base + close + 1), close + 1)
         } else if next == b'*' {
             (false, (self.base + i + 1)..(self.base + i + 2), i + 2)
-        } else if next.is_ascii_alphanumeric() || !next.is_ascii() || matches!(next, b'+' | b'-') {
-            let mut j = i + 2;
-            while j < self.bytes.len() && (self.bytes[j].is_ascii_alphanumeric() || !self.bytes[j].is_ascii() || matches!(self.bytes[j], b',' | b'.' | b'\\')) {
+        } else {
+            // As `[+-]?[[:alnum:].,\\]*[[:alnum:]]` in Lisp.
+            let is_word = |b: u8| b.is_ascii_alphanumeric() || !b.is_ascii();
+            let first = i + 1 + usize::from(matches!(next, b'+' | b'-'));
+            let mut j = first;
+            while self.bytes.get(j).is_some_and(|&b| is_word(b) || matches!(b, b',' | b'.' | b'\\')) {
                 self.poll.tick()?;
                 j += 1;
             }
-            while j > i + 2 && matches!(self.bytes[j - 1], b',' | b'.') {
+            while j > first && !is_word(self.bytes[j - 1]) {
                 j -= 1;
             }
+            if j == first {
+                return Ok(None);
+            }
             (false, (self.base + i + 1)..(self.base + j), j)
-        } else {
-            return Ok(None);
         };
         let kind = if is_super {
             ObjectKind::Superscript { braced, contents }

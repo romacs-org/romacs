@@ -14,6 +14,7 @@
 
 (require 'org-id)
 (require 'gnosis)
+(require 'library)
 
 (defvar gnosis-test--db-file nil
   "Path to temporary test database file.")
@@ -50,6 +51,8 @@ map, so no ID of a test leads to a real note."
   `(let* ((gnosis-test--dir (make-temp-file "gnosis-test-" t))
           (gnosis-dir (file-name-as-directory gnosis-test--dir))
           (gnosis-test--db-file (expand-file-name "gnosis.db" gnosis-dir))
+          (library-database (expand-file-name "library.sqlite" gnosis-dir))
+          (library--connection nil)
           (gnosis-testing t)
           (gnosis-vc-auto-push nil)
           (gnosis-db--failed-integrity (make-hash-table :test 'equal))
@@ -63,6 +66,7 @@ map, so no ID of a test leads to a real note."
            (let ((gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
              (unwind-protect (progn ,@body)
                (gnosis-sqlite-close gnosis-db))))
+       (when library--connection (sqlite-close (cdr library--connection)))
        (delete-directory gnosis-test--dir t))))
 
 (defun gnosis-test--add-basic-thema (keimenon answer

@@ -24,10 +24,10 @@
 (require 'cl-lib)
 (require 'keymap-popup)
 (require 'documents-store)
+(require 'documents-viewport)
 
 (declare-function romacs-document--create "prims/document.rs" (path password width height))
 (declare-function romacs-document--scroll "prims/document.rs" (id lines pages))
-(declare-function romacs-document--goto "prims/document.rs" (id page y center))
 (declare-function romacs-document--fit "prims/document.rs" (id fit))
 (declare-function romacs-document--zoom "prims/document.rs" (id factor))
 (declare-function romacs-document--invert "prims/document.rs" (id flag))
@@ -56,7 +56,9 @@
 ;;;###autoload
 (defcustom documents-extensions
   '("pdf" "xps" "oxps" "epub" "fb2" "mobi" "cbz")
-  "The extensions of files Romacs views as documents."
+  "The extensions of files Romacs views as documents.
+Set it directly in the init file, not once the library loads: every
+visited file is checked against it before that."
   :type '(repeat string))
 
 ;;;###autoload
@@ -80,12 +82,7 @@
 (defface documents-page '((t :inherit shadow)) "The page's number and label.")
 (defface documents-problem '((t :inherit error)) "Why a document is not shown.")
 
-(defvar-local documents--id nil "The view's surface id, or nil.")
 (defvar-local documents--password nil "The document's password, or nil.")
-(defvar-local documents--pages nil "How many pages it has, once open.")
-(defvar-local documents--jump-page nil "Page requested since the last viewport report.")
-(defvar-local documents--page 1 "The page the view shows.")
-(defvar-local documents--top 0 "How far down the page the window's top is, in points.")
 (defvar-local documents--title nil "The document's title, once known.")
 (defvar-local documents--labels 'unknown "The pages' labels, or `unknown'.")
 (defvar-local documents--outline 'unknown "The document's outline, or `unknown'.")
@@ -99,7 +96,6 @@
 (defvar-local documents--forward nil "Pages left by going back, latest first.")
 (defvar-local documents--sought nil "The text last searched for, or nil.")
 (defvar-local documents--seeking nil "The search running, or nil.")
-(defvar-local documents--pending nil "Where to go once the document is open: (PAGE . TOP), or nil.")
 
 (defvar documents--views nil "Each live view's (ID . BUFFER).")
 
@@ -108,10 +104,14 @@
 
 ;;;; Pure parts
 
-(defun documents-viewable-p (file)
-  "Whether FILE is a local document Romacs views."
-  (and (member (downcase (or (file-name-extension file) "")) documents-extensions)
-       (not (file-remote-p file)) (file-regular-p file) (file-readable-p file)))
+;; Startup defines this and `documents-visit' whole: every file visited asks
+;; them, and only a document is to load the rest.
+;;;###autoload
+(progn
+  (defun documents-viewable-p (file)
+    "Whether FILE is a local document Romacs views."
+    (and (member (downcase (or (file-name-extension file) "")) documents-extensions)
+         (not (file-remote-p file)) (file-regular-p file) (file-readable-p file))))
 
 (defun documents-parse-pages (text pages)
   "The (FIRST . LAST) TEXT, \"N\" or \"N-M\", names of PAGES pages."
@@ -204,9 +204,13 @@ The width leaves a column for the line's end, which would truncate it."
                             (if documents--problem 'documents-problem 'documents-page))))
       (goto-char (point-min)))))
 
-(defun documents--open ()
-  "Show this buffer's document in a new view, the size of its window."
+(defvar bookmark-make-record-function)
+
+(defun documents--open (&optional place)
+  "Show this buffer's document in a new view, resuming at PLACE if given."
   (documents--close)
+  (setq documents--pending place)
+  (setq-local bookmark-make-record-function #'documents-bookmark-record)
   (if (display-graphic-p)
       (documents--show)
     (setq documents--problem "Documents are shown on a graphical display; the agent tools still read them")
@@ -229,6 +233,7 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--close ()
   "Let go of this buffer's view."
+  (setq documents--pending nil documents--sequence 0 documents--pages nil)
   (when documents--id
     (setq documents--views (assq-delete-all documents--id documents--views))
     (romacs-surface-destroy documents--id)
@@ -270,12 +275,17 @@ The width leaves a column for the line's end, which would truncate it."
   (pcase (or documents--pending (and documents--identity (cons (documents-store-page documents--identity) 0)))
     (`(,(and page (pred integerp)) . ,top)
      (documents--goto page (and (numberp top) (> top 0) top) nil)))
-  (setq documents--pending nil)
   (documents--paint-marks)
   (force-mode-line-update))
 
 (defun documents--failed (plist)
-  "The document could not be opened: say why PLIST does."
+  "The document could not be opened: say why PLIST does.
+Where it was to open stays if a password can still open it there."
+  (let ((place (and (plist-get plist :password) documents--pending)))
+    (documents--close)
+    (setq documents--pending place))
+  ;; A failed load has no place to save over the last good bookmark.
+  (setq-local bookmark-make-record-function (lambda () (user-error "%s" documents--problem)))
   (setq documents--problem
         (if (plist-get plist :password)
             (substitute-command-keys "It needs a password: \\<documents-mode-map>\\[documents-password]")
@@ -284,7 +294,7 @@ The width leaves a column for the line's end, which would truncate it."
 
 (defun documents--moved (plist)
   "The view moved where PLIST says."
-  (setq documents--jump-page nil documents--page (plist-get plist :page) documents--top (plist-get plist :top))
+  (documents--report-place plist)
   (documents--leave-soon)
   (run-hooks 'documents-moved-functions)
   (force-mode-line-update))
@@ -308,7 +318,7 @@ The width leaves a column for the line's end, which would truncate it."
 (defun documents--leave ()
   "Record the page this document is at."
   (when (and documents--identity documents--pages buffer-file-name)
-    (documents-store-visit documents--identity buffer-file-name (documents--title) documents--page)))
+    (documents-store-visit documents--identity buffer-file-name (documents--title) (documents-current-page))))
 
 (defun documents--leave-all ()
   "Record the page each document is at."
@@ -359,20 +369,9 @@ Each is (:id :page :label :quote :note :areas :author)."
 
 ;;;; Going about
 
-(defun documents--live ()
-  "This buffer's view, which must be open."
-  (or (and documents--pages documents--id) (user-error "The document is still opening")))
-
 (defun documents--navigation-page ()
   "Return the last requested page or the reported viewport page."
-  (or documents--jump-page documents--page))
-
-(defun documents--goto (page y center)
-  "Request PAGE at Y with CENTER and let repeated jumps build on it."
-  (let* ((id (documents--live))
-         (target (max 1 (min page documents--pages))))
-    (romacs-document--goto id target y center)
-    (setq documents--jump-page target)))
+  (documents-current-page))
 
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.
@@ -515,14 +514,13 @@ CENTER shows Y a third of the way down the window rather than at its top."
   (if (string-blank-p documents--title) (file-name-base (or buffer-file-name (buffer-name))) documents--title))
 
 (defun documents-current-page ()
-  "Return the 1-based physical page shown in this document buffer."
-  (or (car-safe documents--pending) documents--page 1))
+  "Return the requested or shown physical page in this document, from 1."
+  (car (documents--place)))
 
 (defun documents--context-page ()
   "The page this document shows, will show once open, or was left at."
-  (cond (documents--pages documents--page)
-        ((integerp (car documents--pending)) (car documents--pending))
-        (t (or (documents-store-page (documents-store-identity buffer-file-name)) 1))))
+  (if (or documents--pending documents--pages) (documents-current-page)
+    (or (documents-store-page (documents-store-identity buffer-file-name)) 1)))
 
 (defun documents-context ()
   "What this document's buffer shows, as a plist.
@@ -545,8 +543,7 @@ count or the notes, it reads and keeps; nothing shown changes.
 It reads nothing, from the document or the notes' database: what the
 buffer has not read yet is nil, the page before the document opens with
 none pending, the page count, the labels and the notes."
-  (let ((page (cond (documents--pages documents--page)
-                    ((integerp (car-safe documents--pending)) (car documents--pending)))))
+  (let ((page (and (or documents--pending documents--pages) (documents-current-page))))
     (list :file buffer-file-name
           :title (if (and documents--title (not (string-blank-p documents--title)))
                      documents--title
@@ -576,10 +573,11 @@ names none, Y points down the page.  A Y of 0 or that is no number is nil."
 (defun documents-cited-y (page)
   "Where on PAGE a citation of it points, in points, or nil for its top.
 The text selected on PAGE, else the view's top when it shows PAGE."
-  (let ((rect (and (eql (plist-get documents--selection :page) page)
+  (let ((place (documents--place))
+        (rect (and (eql (plist-get documents--selection :page) page)
                    (car (plist-get documents--selection :rects)))))
     (cond (rect (nth 1 rect))
-          ((and (eql page documents--page) (numberp documents--top) (> documents--top 0)) documents--top))))
+          ((and (eql page (car place)) (numberp (cdr place)) (> (cdr place) 0)) (cdr place)))))
 
 (defun documents-citation (&optional page)
   "A link to PAGE, the one shown if nil: (LINK . DESCRIPTION).
@@ -618,14 +616,9 @@ A document no longer at FILE opens where it was opened since
 
 ;;;; The mode
 
-(defun documents--desktop-data (_directory)
-  "What a saved session keeps of this buffer."
-  (list :page documents--page :top documents--top))
-
 (defvar desktop-save-buffer)
 (defvar imenu-create-index-function)
 (defvar imenu-default-goto-function)
-(defvar bookmark-make-record-function)
 
 (defun documents--header ()
   "The header line: the page, the document and what goes on."
@@ -695,7 +688,7 @@ A document no longer at FILE opens where it was opened since
   "Open this document with PASSWORD."
   (interactive (list (read-passwd "Password: ")) documents-mode)
   (setq documents--password password)
-  (documents--open))
+  (documents--open documents--pending))
 
 (defun documents-save-copy (file)
   "Copy this document into FILE; the document itself is never written."
@@ -714,10 +707,9 @@ A document no longer at FILE opens where it was opened since
 (defun documents--revert (&rest _)
   "Show this document as its file is now."
   (set-visited-file-modtime)
-  (setq documents--jump-page nil documents--pages nil documents--outline 'unknown documents--labels 'unknown documents--title nil
-        documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil
-        documents--pending (cons documents--page documents--top))
-  (documents--open))
+  (setq documents--outline 'unknown documents--labels 'unknown documents--title nil
+        documents--identity nil documents--notes nil documents--selection nil documents--marks nil documents--seeking nil)
+  (documents--open (documents--place)))
 
 (defun documents--guard ()
   "Keep this buffer from being written over its document, or read into."
@@ -731,7 +723,7 @@ A document no longer at FILE opens where it was opened since
   "Go on viewing the document under the name it has now."
   (documents--guard)
   (set-buffer-modified-p nil)
-  (documents--open))
+  (documents--open (documents--place)))
 
 (define-derived-mode documents-mode special-mode "Document"
   "View a document.
@@ -743,7 +735,6 @@ A document no longer at FILE opens where it was opened since
   (setq-local desktop-save-buffer #'documents--desktop-data
               imenu-create-index-function #'documents--imenu
               imenu-default-goto-function #'documents--imenu-goto
-              bookmark-make-record-function #'documents-bookmark-record
               header-line-format '((:eval (documents--header)))
               cursor-type nil
               truncate-lines t
@@ -761,18 +752,19 @@ A document no longer at FILE opens where it was opened since
 (put 'documents-mode 'mode-class 'special)
 
 ;;;###autoload
-(defun documents-visit (file)
-  "A new buffer that views the document FILE, or nil if Romacs does not view it."
-  (let ((file (expand-file-name file)))
-    (when (documents-viewable-p file)
-      (with-current-buffer (create-file-buffer file)
-        (setq buffer-file-name file
-              buffer-file-truename (abbreviate-file-name (file-truename file))
-              default-directory (file-name-directory file))
-        (set-visited-file-modtime)
-        (documents-mode)
-        (run-hooks 'find-file-hook)
-        (current-buffer)))))
+(progn
+  (defun documents-visit (file)
+    "A new buffer that views the document FILE, or nil if Romacs does not view it."
+    (let ((file (expand-file-name file)))
+      (when (documents-viewable-p file)
+        (with-current-buffer (create-file-buffer file)
+          (setq buffer-file-name file
+                buffer-file-truename (abbreviate-file-name (file-truename file))
+                default-directory (file-name-directory file))
+          (set-visited-file-modtime)
+          (documents-mode)
+          (run-hooks 'find-file-hook)
+          (current-buffer))))))
 
 ;;;###autoload
 (defun documents-unviewable-mode ()

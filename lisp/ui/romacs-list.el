@@ -60,6 +60,9 @@
   "Lists of rows, a line each."
   :group 'romacs)
 
+(defface romacs-list-pending '((t :inherit shadow))
+  "Rows shown until those asked for come (`romacs-list-pending')." :group 'romacs-list)
+
 (defface romacs-list-rule '((t :inherit romacs-ui-rule))
   "The rule before a list's group.")
 
@@ -248,25 +251,7 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
-(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
-  "How a list of a source's rows shows its filter in `mode-line-process',
-a function of it or nil.  `ignore' where the header says it.")
-
-(defun romacs-list-read-filter (initial show)
-  "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
-its text as it is typed and once read.  Quitting shows INITIAL again."
-  (let ((done nil))
-    (unwind-protect
-        (progn (funcall show (minibuffer-with-setup-hook
-                                 (lambda ()
-                                   (add-hook 'post-command-hook
-                                             (lambda ()
-                                               (with-demoted-errors "Filter: %S"
-                                                 (funcall show (minibuffer-contents-no-properties))))
-                                             nil t))
-                               (read-from-minibuffer "Filter: " initial)))
-               (setq done t))
-      (unless done (funcall show initial)))))
+(autoload 'romacs-list-read-filter "romacs-list-filter")
 
 ;;; The banner
 
@@ -397,6 +382,23 @@ row, in a level past its heading.  REUSE is as in `romacs-list-render'."
 frame shows nothing."
   (seq-filter (lambda (window) (frame-visible-p (window-frame window)))
               (get-buffer-window-list buffer nil t)))
+
+(defun romacs-list-keep-places (at back draw)
+  "Call DRAW, which draws the current buffer's list anew, and return its value.
+Each window showing the list stays at its place: AT, called with the window
+and point at its own, says what that is, and BACK, called with the window
+and what AT said once the list is drawn, moves point to where it is now.
+A window that shows the list no more by then is left alone."
+  (let* ((buffer (current-buffer))
+         (places (mapcar (lambda (window)
+                           (cons window (save-excursion (goto-char (window-point window)) (funcall at window))))
+                         (romacs-list-windows buffer))))
+    (prog1 (funcall draw)
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (pcase-dolist (`(,window . ,place) places)
+            (when (and (window-live-p window) (eq (window-buffer window) buffer))
+              (set-window-point window (save-excursion (funcall back window place) (point))))))))))
 
 (defun romacs-list-columns (buffer)
   "The columns BUFFER's list has: its narrowest window's, else the
@@ -529,9 +531,10 @@ is no stop (`romacs-list-stop-function')."
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)
-  (let ((step (if (< (or n 1) 0) -1 1)))
-    (dotimes (_ (abs (or n 1)))
-      (romacs-list--step step))))
+  (if (eq romacs-list-pending t) (message "Still looking for the rows")
+    (let ((step (if (< (or n 1) 0) -1 1)))
+      (dotimes (_ (abs (or n 1)))
+        (romacs-list--step step)))))
 
 (defun romacs-list-previous (&optional n)
   "Move to the Nth previous row."

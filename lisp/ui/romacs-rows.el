@@ -12,9 +12,10 @@
 ;; A source's ASK is called with VIEW, ANCHOR, N and LAND:
 ;;
 ;;   VIEW    what is shown, a plist: :filter, words its rows must match
-;;           (`romacs-match-rows', over their :cells, indices in a row), or
-;;           what a source that filters itself takes, and :order ((COLUMN .
-;;           DIRECTION)...), DIRECTION `asc' or `desc'
+;;           (`romacs-match-rows'), or what a source that filters itself
+;;           takes, :cells, the indices in a row of what the words are
+;;           looked for in, and :order ((COLUMN . DIRECTION)...), DIRECTION
+;;           `asc' or `desc'
 ;;   ANCHOR  `first' or `last'; (after ID . KEY), (before ID . KEY) or
 ;;           (at ID . KEY), next to or from a row of a page before, KEY its
 ;;           place in the order as the page gave it (ID nil: from KEY on)

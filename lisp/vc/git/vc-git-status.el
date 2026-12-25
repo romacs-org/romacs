@@ -92,13 +92,6 @@ on disk has an entry in each."
                                 files)))))))
     (plist-put status :files (nreverse files))))
 
-(defun vc-git-status-parse-log (text)
-  "TEXT, `git log' lines of ID US SUBJECT, as (:id ID :subject SUBJECT) plists."
-  (mapcar (lambda (line)
-            (pcase-let ((`(,id . ,subject) (split-string line "\x1f")))
-              (list :id id :subject (string-join subject "\x1f"))))
-          (split-string text "\n" t)))
-
 (defun vc-git-status-parse-commits (text)
   "TEXT, `git log' lines of ID US SHORT US REFS US AUTHOR US TIME US SUBJECT,
 as (:id :short :refs :author :time :subject) plists."
@@ -232,8 +225,9 @@ once with (UNSTAGED . STAGED) hash tables."
           (t (mapc #'funcall local-stops)
              (funcall finish (cons nil nil))))))))
 
-(defun vc-git--status-assemble (root operation results)
-  "Combine RESULTS of a status read in ROOT with OPERATION into one plist."
+(defun vc-git--status-assemble (operation bisect main-root results)
+  "Combine RESULTS of a status read with OPERATION, BISECT and MAIN-ROOT
+into one plist."
   (pcase-let* ((`(,status ,recent ,stashes ,unpushed ,unpulled ,tag ,upstream ,stats) results)
                (head (car recent))
                (files (vc-git--status-attach-stats (plist-get status :files) (car stats) (cdr stats)))
@@ -241,8 +235,7 @@ once with (UNSTAGED . STAGED) hash tables."
     (append base (list :head head :subject (plist-get head :subject) :recent recent
                        :stashes stashes :unpushed unpushed :unpulled unpulled
                        :tag tag :upstream-commit (car upstream)
-                       :operation operation :bisect (vc-git-ops-bisect-state root)
-                       :main-root (vc-git-review-main-root root)))))
+                       :operation operation :bisect bisect :main-root main-root))))
 
 (defun vc-git--status-starters (root part on-status)
   "Return Phase 1 query starter thunks for ROOT, reporting to PART and ON-STATUS."
@@ -280,7 +273,11 @@ the gits still running (`vc-git--status-queries')."
                    (funcall waiting (mapcar (lambda (i) (aref vc-git--status-queries i)) left)))))
          (join (vc-git--change-join
                 8 (lambda (results error)
-                    (funcall callback (and results (vc-git--status-assemble root operation results)) error))))
+                    (funcall callback
+                             (and results
+                                  (vc-git--status-assemble operation (vc-git-ops-bisect-state root)
+                                                           (vc-git-review-main-root root) results))
+                             error))))
          (part (lambda (index value error)
                  (setq left (delq index left))
                  (when left (funcall said))
@@ -362,18 +359,19 @@ HEAD, an object name, git runs only while HEAD is still it, on BRANCH.
 Git signs as configured, through the agent's graphical pinentry, and
 never waits on an editor.  CALLBACK gets nil, or git's error output."
   (if head
-      (let ((stop nil))
-        (setq stop (vc-git--commit-head-check
-                    root head branch
-                    (lambda (error)
-                      (if error (funcall callback error)
-                        ;; In the check's sentinel: only CALLBACK hears of it.
-                        (condition-case failure
-                            (setq stop (vc-git-commit root message callback :amend amend :reword reword
-                                                      :extend extend :fixup fixup :squash squash))
-                          (error (funcall callback (error-message-string failure)))
-                          (quit (funcall callback "Quit") (signal 'quit nil)))))))
-        (lambda () (funcall stop)))
+      (vc-git--steps
+       callback
+       (lambda (run)
+         (funcall run #'vc-git--commit-head-check
+                  root head branch
+                  (lambda (error)
+                    (if error (funcall callback error)
+                      ;; In the check's sentinel: only CALLBACK hears of it.
+                      (condition-case failure
+                          (funcall run #'vc-git-commit root message callback :amend amend :reword reword
+                                   :extend extend :fixup fixup :squash squash)
+                        (error (funcall callback (error-message-string failure)))
+                        (quit (funcall callback "Quit") (signal 'quit nil))))))))
     (vc-git--commit-run root message callback amend reword extend fixup squash)))
 
 (defun vc-git--commit-run (root message callback amend reword extend fixup squash)

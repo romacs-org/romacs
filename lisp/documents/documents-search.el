@@ -14,7 +14,7 @@
 
 (require 'cl-lib)
 
-(declare-function documents--live "documents" ())
+(declare-function documents--live "documents-viewport" ())
 (declare-function documents-query "documents" (query))
 (declare-function documents-mark "documents" (hits))
 (declare-function documents--navigation-page "documents" ())

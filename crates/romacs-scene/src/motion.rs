@@ -221,10 +221,6 @@ fn cycle(spec: MotionSpec, repeat: Repeat, elapsed: f32) -> (f32, bool) {
 
 /// Legs of a finite repeat: `count` toward the target, and between them the
 /// legs back when alternating.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "scale the repeat count at the same precision as document time and tween duration"
-)]
 fn legs(count: u32, alternate: bool) -> f32 {
     let count = count.max(1);
     let total = if alternate {

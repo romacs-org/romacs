@@ -74,6 +74,20 @@ in a private state root: claude2 spent with its token lapsed, claude at
   (should (equal (mapcar #'romacs-agent-limits--level-face '(0.5 0.8 1.0))
                  '(romacs-agent-limits-ok romacs-agent-limits-warn romacs-agent-limits-full))))
 
+(ert-deftest romacs-agent-limits-view-colours-are-the-theme-s-own ()
+  ;; This theme's success, warning and error are too near in hue, so its
+  ;; bars take the working thread's colours, derived from the theme too.
+  (let ((enabled custom-enabled-themes) (stock romacs-theme--stock) (seen nil))
+    (unwind-protect
+        (dolist (before '(tokyonight-night catppuccin-latte rum))
+          (load-theme before t)
+          (load-theme 'omarchy-vantablack t)
+          (push (mapcar (lambda (face) (face-foreground face nil t)) '(romacs-agent-limits-ok romacs-agent-limits-warn)) seen))
+      (mapc #'disable-theme custom-enabled-themes)
+      (mapc #'enable-theme (reverse enabled))
+      (setq romacs-theme--stock stock))
+    (should (equal (seq-uniq seen) (list (car seen))))))
+
 (ert-deftest romacs-agent-limits-view-marks-are-the-users ()
   ;; A user's marks, two columns wide too: the bar keeps its width.
   (let ((romacs-agent-glyph-alist (append '((limits-bar . "🟩") (limits-slack . "⬜")) romacs-agent-glyph-alist)))

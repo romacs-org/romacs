@@ -3,11 +3,15 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A selection names the hunk header, body text and inclusive line
-;; indices.  Without a selection the view can copy the hunk directly.
+;; A hunk is a plist: its :header (the @@ line) and :body text, :old and
+;; :new, the lines it starts at on each side, and :lines, nil or the
+;; inclusive indices (FROM . TO) of the body lines selected.  A view reads
+;; one from its buffer (`vc-change-read-hunk') before it asks anything, so
+;; what is applied is what was asked about, however the buffer changed.
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'vc-change-patch)
 
 (defun vc-change--hunk-data (header)
@@ -38,20 +42,22 @@ Count from START on SIDE, ignoring lines whose prefix is in SKIP."
         (after (min end limit)))
     (when (< first after) (cons first (1- after)))))
 
-(defun vc-change--hunk-patch (entry &optional selection reverse)
-  "Return (FILE-HEADER . CONTENT) for ENTRY, or (user-error MESSAGE).
-CONTENT is `whole' for a direct copy, or the cut hunk text for
-SELECTION (HEADER BODY FROM TO), applied backward if REVERSE."
-  (save-match-data
-    (if (null selection)
-        (cons (vc-change--patch-header entry) 'whole)
-      (pcase-let ((`(,header ,body ,from ,to) selection))
-        (condition-case err
-            (if-let* ((cut (vc-change-hunk-subset header (split-string body "\n" t)
-                                                  from to reverse)))
-                (cons (vc-change--patch-header entry t) cut)
-              '(user-error "No change in the region"))
-          (user-error err))))))
+(defun vc-change--hunk-new-lines (hunk)
+  "The lines HUNK's target side has: its context and added lines."
+  (cl-loop for line in (split-string (plist-get hunk :body) "\n" t)
+           when (memq (aref line 0) '(?\s ?+)) collect (substring line 1)))
+
+(defun vc-change--hunk-patch (entry hunk &optional reverse)
+  "ENTRY's patch with only HUNK, whole, or the changes of its selected
+lines, to be applied backward if REVERSE."
+  (let ((header (plist-get hunk :header)) (body (plist-get hunk :body)))
+    (pcase (plist-get hunk :lines)
+      ('nil (concat (vc-change--patch-header entry) header "\n" body))
+      (`(,from . ,to)
+       (concat (vc-change--patch-header entry t)
+               (or (save-match-data
+                     (vc-change-hunk-subset header (split-string body "\n" t) from to reverse))
+                   (user-error "No change in the region")))))))
 
 (provide 'vc-change-hunk)
 ;;; vc-change-hunk.el ends here

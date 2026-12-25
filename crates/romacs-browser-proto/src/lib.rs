@@ -401,7 +401,6 @@ impl Request {
 /// turn of its loop. The flags are independent facts, one bit each on the
 /// wire, not states of one machine.
 #[derive(Clone, Debug, Default, PartialEq)]
-#[expect(clippy::struct_excessive_bools, reason = "four independent page flags, as CEF reports them")]
 pub struct PageState {
     pub url: String,
     pub title: String,

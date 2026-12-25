@@ -325,6 +325,8 @@
     (romacs-agent-limits-mode "nf-md-gauge" romacs-icons-yellow)
     (romacs-agent-ask-mode "nf-md-help_circle_outline" romacs-icons-orange)
     (documents-mode "nf-md-book_open_page_variant" romacs-icons-red)
+    (library-ui-mode "nf-md-bookshelf" romacs-icons-blue)
+    (library-ui-parts-mode "nf-md-bookshelf" romacs-icons-blue)
     (romacs-pass-menu-mode "nf-md-shield_key_outline" romacs-icons-yellow)
     (romacs-pass-edit-mode "nf-md-shield_key_outline" romacs-icons-yellow)
     (romacs-model-view-mode "nf-md-cube_outline" romacs-icons-cyan)

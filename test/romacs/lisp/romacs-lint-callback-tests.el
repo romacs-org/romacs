@@ -33,7 +33,7 @@
     (should (equal "pkg-pair" (plist-get item :symbol)))
     (should (= 2 (plist-get item :line)))
     (should (string-match-p "mapcar.*1.*pkg-pair.*2" (plist-get item :message)))
-    (should (equal file (list (list 2 'hint (concat "[callback-arity] " (plist-get item :message))))))))
+    (should (equal file (list (list 2 'hint (concat "[callback-arity] in pkg-map: " (plist-get item :message))))))))
 
 (ert-deftest romacs-lint-callback-context ()
   (let* ((report (romacs-lint-sources
