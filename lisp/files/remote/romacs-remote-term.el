@@ -23,7 +23,6 @@
 (require 'romacs-service-socket)
 (require 'tabulated-list)
 
-(declare-function romacs-term-run-command "romacs-term-compat" (name program &rest args))
 (declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 
 (defcustom romacs-remote-term-persistent t
