@@ -1647,11 +1647,6 @@ the current start-tag or the current comment or the current cdata, ..."
 (defvar sgml-whitespace-sensitive-tags nil
   "List of tags where the contents shouldn't be reindented.")
 
-(defun sgml--plain-text-p (pos)
-  "Return non-nil if POS is outside any tag, string, CDATA or comment."
-  (let ((ppss (syntax-ppss pos)))
-    (and (zerop (car ppss)) (not (nth 8 ppss)))))
-
 (defun sgml--maybe-whitespace-sensitive-p ()
   "Return nil if surely no `sgml-whitespace-sensitive-tags' enclose point.
 Look only at the 100 nearest such tags: past that `sgml-get-context',
@@ -1661,24 +1656,30 @@ which stops at an enclosing tag, can be the cheaper one to ask."
                         (regexp-opt sgml-whitespace-sensitive-tags)
                         "\\)\\_>\\([ \t\n]*>\\)?"))
         (left 100)
-        closed closes maybe)
+        tags open)
     (save-excursion
-      (while (and (not maybe) (re-search-backward tag-re nil t))
-        (let ((name (downcase (match-string-no-properties 2))))
-          (cond
-           ((memq (get-text-property (point) 'face)
-                  '(font-lock-comment-delimiter-face font-lock-comment-face)))
-           ((zerop (decf left)) (setq maybe t))
-           ((= (match-beginning 1) (match-end 1)) ; an open tag
-            (if (< 0 (alist-get name closed 0 nil #'equal))
-                (decf (alist-get name closed 0 nil #'equal))
-              (setq maybe t)))
-           ((and (match-end 3) (<= (match-end 3) here))
-            (incf (alist-get name closed 0 nil #'equal))
-            (push (point) closes))
-           (t (setq maybe t)))))
-      ;; CLOSES ascends, so each `syntax-ppss' goes on from the last.
-      (or maybe (not (cl-every #'sgml--plain-text-p closes))))))
+      (while (and (< 0 left) (re-search-backward tag-re nil t))
+        (decf left)
+        (push (point) tags))
+      (or (zerop left)
+          (catch 'maybe
+            ;; TAGS ascends, so each `syntax-ppss' goes on from the last.
+            (dolist (tag tags)
+              (let ((ppss (syntax-ppss tag)))
+                (goto-char tag)
+                (looking-at tag-re)
+                (let ((name (downcase (match-string-no-properties 2))))
+                  (cond
+                   ((nth 4 ppss))       ; commented out
+                   ((= (match-beginning 1) (match-end 1))
+                    (incf (alist-get name open 0 nil #'equal)))
+                   ;; In a tag or CDATA a close tag may be only text.
+                   ((not (and (match-end 3) (<= (match-end 3) here)
+                              (zerop (car ppss)) (not (nth 8 ppss))))
+                    (throw 'maybe t))
+                   ((< 0 (alist-get name open 0 nil #'equal))
+                    (decf (alist-get name open 0 nil #'equal)))))))
+            (cl-some (lambda (count) (< 0 (cdr count))) open))))))
 
 (defun sgml--whitespace-sensitive-p ()
   "Return non-nil if point is in one of `sgml-whitespace-sensitive-tags'."
