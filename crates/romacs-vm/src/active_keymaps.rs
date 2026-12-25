@@ -106,7 +106,8 @@ impl Vm {
     /// The `local-map` and `keymap` maps POSITION gives in BUFFER: those at
     /// point or at an integer or marker; for a click,
     /// the clicked string's properties, then those of the clicked buffer
-    /// position, then the buffer's local map.
+    /// position, then the buffer's local map. A click beside a measured
+    /// text is on none of its characters: it has the local map alone.
     fn property_keymaps(&mut self, buffer: Value, position: Value) -> Faulty<(Value, Value)> {
         let (local, keymap) = (self.known_symbol(Known::LocalMap), self.known_symbol(Known::Keymap));
         if pair(self, position).is_none() {
@@ -121,7 +122,8 @@ impl Vm {
             return Ok((self.local_map_at(buffer, at, local)?, self.local_map_at(buffer, at, keymap)?));
         }
         let (mut local_map, mut map) = (Value::NIL, Value::NIL);
-        if let Some((string, at)) = pair(self, self.nth(4, position)?) {
+        let beside = self.beside_measured_text(position)?;
+        if !beside && let Some((string, at)) = pair(self, self.nth(4, position)?) {
             let inside = self.str_view(string).zip(at.integer_value())
                 .filter(|(view, at)| usize::try_from(*at).is_ok_and(|at| at < view.chars));
             if let Some((_, at)) = inside {
@@ -130,7 +132,7 @@ impl Vm {
             }
         }
         let z = self.keymap_extent(buffer)?.z;
-        if let Some(at) = self.posn_point(position)?.integer_value().filter(|at| (1..=z).contains(at)) {
+        if !beside && let Some(at) = self.posn_point(position)?.integer_value().filter(|at| (1..=z).contains(at)) {
             if local_map == Value::NIL { local_map = self.local_map_at(buffer, at, local)?; }
             if map == Value::NIL { map = self.local_map_at(buffer, at, keymap)?; }
         }
@@ -139,6 +141,20 @@ impl Vm {
             local_map = *self.local_keymap(index);
         }
         Ok((local_map, map))
+    }
+
+    /// Whether the click POSITION is in the room a measure leaves beside
+    /// its window's text (`mouse-beside-text-p`, for Lisp).
+    fn beside_measured_text(&mut self, position: Value) -> Faulty<bool> {
+        let window = self.nth(0, position)?;
+        let width = match self.object_if(window) {
+            Some(Object::Window(w)) if w.live() => w.width,
+            _ => return Ok(false),
+        };
+        let x = pair(self, self.nth(2, position)?).and_then(|(x, _)| x.integer_value());
+        let (Some(x), Some(_)) = (x, self.nth(1, position)?.integer_value()) else { return Ok(false) };
+        let sides = self.window_sides(window).map_err(Fault::Error)?;
+        Ok(sides.room != [0; 2] && !(0..sides.body_width(width)).contains(&x))
     }
 
     /// `nth` of a position list.
