@@ -47,7 +47,6 @@ fn owner_attributes(uid: u32, gid: u32) -> Attributes {
 
 /// GNU sysdep.c converts the native counters to double before computing
 /// pcpu and pmem. Keep that rounding order, even for large counters.
-#[expect(clippy::cast_precision_loss, reason = "process percentages use double-precision samples of native counters")]
 fn counter(n: impl Into<i128>) -> f64 {
     n.into() as f64
 }

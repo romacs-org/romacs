@@ -595,7 +595,7 @@ See the command `outline-mode' for more information on this mode."
                                                ,(if outline--use-rtl
                                                     'outline-close-rtl-in-margins
                                                   'outline-close-in-margins)))))
-                          (* (default-font-width) 1.0)))))
+                          (* (frame-char-width) 1.0)))))
             (if outline--use-rtl
                 (setq-local right-margin-width (+ right-margin-width
                                                   outline--margin-width))

@@ -409,15 +409,26 @@ MATCHES is how many messages match, or a string to say in its place."
           "")))
      (t ""))))
 
+(defun romacs-mail-find-pixel-width (text)
+  "Return TEXT's pixel width as the current buffer shows it, zoomed as that
+is, without capping to the selected window's body width."
+  (let ((buffer (current-buffer)))
+    (if (string-empty-p text)
+        0
+      (with-work-buffer
+        (work-buffer--prepare-pixelwise text buffer)
+        (car (buffer-text-pixel-size nil nil 100000))))))
+
 (defun romacs-mail-find-truncate-px (text max-px)
-  "Truncate TEXT so its pixel width does not exceed MAX-PX, using `…'."
-  (if (<= (string-pixel-width text) max-px)
+  "Truncate TEXT so its width in the current buffer does not exceed MAX-PX,
+using `…'."
+  (if (<= (romacs-mail-find-pixel-width text) max-px)
       text
-    (let* ((target (max 0 (- max-px (string-pixel-width "…"))))
+    (let* ((target (max 0 (- max-px (romacs-mail-find-pixel-width "…"))))
            (lo 0) (hi (length text)))
       (while (< lo hi)
         (let ((mid (/ (+ lo hi 1) 2)))
-          (if (<= (string-pixel-width (substring text 0 mid)) target)
+          (if (<= (romacs-mail-find-pixel-width (substring text 0 mid)) target)
               (setq lo mid)
             (setq hi (1- mid)))))
       (concat (substring text 0 lo) "…"))))
@@ -429,7 +440,8 @@ MATCHES is how many messages match, or a string to say in its place."
 ;;; Search and tree rows
 
 (defun romacs-mail-find-buffer-metrics (buf)
-  "Return (WIDTH . CHAR-PX) for mail list BUF."
+  "Return (WIDTH . CHAR-PX) for mail list BUF: its columns and the pixels
+each takes in the list's font, nil without a window system."
   (let* ((win (and (buffer-live-p buf) (get-buffer-window buf)))
          (width (if (buffer-live-p buf) (romacs-list-columns buf) 100))
          (char-px (and win (display-graphic-p (window-frame win))
@@ -449,19 +461,27 @@ MATCHES is how many messages match, or a string to say in its place."
   (propertize subject 'face (if unread 'romacs-mail-subject-unread 'romacs-mail-subject)))
 
 (defun romacs-mail-find-fit-subject (subject count-str budget char-px)
-  "Fit SUBJECT and COUNT-STR within BUDGET columns (using CHAR-PX when graphic)."
+  "Fit SUBJECT and COUNT-STR within BUDGET columns (using CHAR-PX when graphic).
+The list is the current buffer."
   (let* ((cnt-w (string-width count-str))
          (subj-budget (max 4 (- budget cnt-w)))
-         (fitted (if (and char-px (> char-px 0) (fboundp 'string-pixel-width))
+         (fitted (if (and char-px (> char-px 0))
                      (let ((max-px (max char-px (- (* budget char-px)
-                                                   (string-pixel-width count-str)))))
+                                                   (romacs-mail-find-pixel-width count-str)))))
                        (romacs-mail-find-truncate-px subject max-px))
                    (romacs-mail-truncate-width subject subj-budget))))
     (concat fitted count-str)))
 
-(defun romacs-mail-find-chips-pad (width &optional spaces)
-  "Align WIDTH columns of chips to the right, with SPACES fallback spaces."
-  (propertize (make-string (or spaces 1) ?\s) 'display `(space :align-to (- right ,(1+ width)))))
+(defun romacs-mail-find-align (columns char-px)
+  "COLUMNS of a list, CHAR-PX wide each, as `:align-to' takes them: it counts
+the frame's columns, so pixels where the list's font is another."
+  (if (memql char-px (list nil (frame-char-width))) columns (list (* columns char-px))))
+
+(defun romacs-mail-find-chips-pad (width char-px &optional spaces)
+  "Align WIDTH columns of chips to the right, with SPACES fallback spaces.
+CHAR-PX is the font cell width."
+  (propertize (make-string (or spaces 1) ?\s)
+              'display `(space :align-to (- right ,(romacs-mail-find-align (1+ width) char-px)))))
 
 ;;; Hit lines
 

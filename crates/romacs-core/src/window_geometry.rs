@@ -328,7 +328,7 @@ fn step_vertical_child(
     (delta, next)
 }
 
-#[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "mini-window growth in pixels fits safely in f64/i64")]
+#[expect(clippy::cast_possible_truncation, reason = "mini-window growth in pixels fits safely in f64/i64")]
 fn share_at(index: usize, count: usize, shares: &[f64], growth: i64) -> i64 {
     if index + 1 == count {
         growth

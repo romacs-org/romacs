@@ -1,8 +1,8 @@
 //! Where the boxes of a window's blocks lie: over their rows, as wide as
 //! their extent says, square where the window cuts them, and never moving
 //! a row or a glyph.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{Block, Extent, Face, FaceHandle, Hscroll, LineWrap, Prefix, PrefixRun, Stretch, StretchWidth, WindowEnd, WindowSnapshot};

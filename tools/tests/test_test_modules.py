@@ -87,6 +87,57 @@ class TestModulesTest(unittest.TestCase):
             'romacs-vm: its Cargo.toml declares the test target a, which no list names',
             'romacs-vm: its Cargo.toml declares the test target alone at None, not tests/alone.rs'])
 
+    def by_hand(self, listing, *alone):
+        """`undeclared` of a package with the test files a and b, LISTING as its
+        tests/all.rs and ALONE as targets of their own."""
+        home = self.root / 'crates/by-hand'
+        (home / 'tests').mkdir(parents=True, exist_ok=True)
+        for name in 'ab':
+            (home / f'tests/{name}.rs').write_text('')
+        (home / 'tests/all.rs').write_text(listing)
+        entry = '[[test]]\nname = "{0}"\npath = "tests/{0}.rs"\n'.format
+        (home / 'Cargo.toml').write_text('[package]\nname = "by-hand"\nautotests = false\n' + ''.join(map(entry, ('all', *alone))))
+        return test_modules.undeclared(self.root, 'by-hand')
+
+    def test_a_handwritten_list_holds_plain_module_lines_only(self):
+        for line, listing in (('/*', 'mod a;\n/*\nmod b;\n*/\n'), ('#[path = "a.rs"]', 'mod a;\n#[path = "a.rs"]\nmod b;\n'),
+                              ('#[cfg_attr(unix, path = "a.rs")] mod b;', 'mod a;\n#[cfg_attr(unix, path = "a.rs")] mod b;\n'),
+                              ('#[cfg(unix)] #[path = "a.rs"] mod b;', 'mod a;\n#[cfg(unix)] #[path = "a.rs"] mod b;\n'),
+                              ('mod shim {', 'mod a;\nmod shim {\n    mod b;\n}\n'), ('mod b; /*', 'mod a;\nmod b; /*\n*/\n'),
+                              ('const S: &str = "', 'mod a;\nconst S: &str = "\nmod b;\n";\n')):
+            with self.subTest(listing=listing):
+                self.assertIn(f'by-hand: tests/all.rs has `{line}`, which is no line of a list; '
+                              'fix: write `mod FILE;`, after `#[cfg(...)]` at most', self.by_hand(listing))
+        lost = ['by-hand: no target holds tests/b.rs; fix: add `mod b;` to tests/all.rs']
+        helper = '#[path = "../../c/tests/support/s.rs"]\n'
+        for listing in ('mod a;\n// mod b;\n', f'mod a;\n{helper}mod b;\n', f'mod a;\n{helper}// why\n#[cfg(unix)]\nmod b;\n'):
+            with self.subTest(listing=listing):
+                self.assertEqual(self.by_hand(listing), lost)
+        for listing in ('mod a;\n#[cfg(unix)] mod b;\n', 'mod a;\n#[cfg(unix)]\nmod b;\n', '//! /* A list.\n\npub mod a; // why\nmod b;\n',
+                        f'{helper}mod s;\nmod a;\nmod b;\n'):
+            with self.subTest(listing=listing):
+                self.assertEqual(self.by_hand(listing), [])
+
+    def test_a_file_in_the_list_and_in_the_manifest_is_named(self):
+        self.assertEqual(self.by_hand('mod a;\nmod b;\n', 'b'), [
+            'by-hand: tests/b.rs is both a test target and a module of `all`; fix: keep its `[[test]]` or its `mod b;`'])
+
+    def test_a_handwritten_list_names_every_file_or_the_manifest_does(self):
+        tests = self.root / 'crates/by-hand/tests'
+        (tests / 'support').mkdir(parents=True)
+        for name in ('a', 'b', 'lone', 'support/mod'):
+            (tests / f'{name}.rs').write_text('')
+        (tests / 'all.rs').write_text('pub mod support;\n\nmod a;\n#[cfg(unix)]\nmod b;\n')
+        manifest = tests.parent / 'Cargo.toml'
+        entry = '[[test]]\nname = "{0}"\npath = "tests/{0}.rs"\n'.format
+        manifest.write_text('[package]\nname = "by-hand"\nautotests = false\n' + entry('all') + entry('lone'))
+        self.assertEqual(test_modules.undeclared(self.root, 'by-hand'), [])
+        self.assertEqual(test_modules.package(self.root, 'by-hand')[0], {'a': 'all', 'b': 'all'})
+        self.assertEqual(test_modules.targets(self.root, 'by-hand', ['a', 'lone']), ['--test', 'all', '--test', 'lone'])
+        (tests / 'forgotten.rs').write_text('')
+        self.assertEqual(test_modules.undeclared(self.root, 'by-hand'), [
+            'by-hand: no target holds tests/forgotten.rs; fix: add `mod forgotten;` to tests/all.rs'])
+
     def test_a_standalone_entry_needs_a_file_and_a_reason(self):
         (self.tests / 'all/standalone.txt').write_text('gone: it was here\n')
         with self.assertRaisesRegex(ValueError, 'names no test file: gone'):
@@ -122,7 +173,7 @@ class TestModulesTest(unittest.TestCase):
 
 class Repository(unittest.TestCase):
     def test_the_manifests_declare_exactly_the_targets_the_lists_name(self):
-        for name in test_modules.PACKAGES:
+        for name in test_modules.folding(ROOT):
             self.assertEqual(test_modules.undeclared(ROOT, name), [])
 
 

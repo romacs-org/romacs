@@ -439,7 +439,6 @@ fn leave_for_window(cx: &mut Leaf<'_>, saved: Vec<Value>) -> Next {
     Ok(Step::Call { f: cx.known_symbol(Known::RunHooks), args: vec![hook], then: select_event_window, saved })
 }
 
-#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
 fn select_event_window(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     Ok(Step::Call { f: cx.known_symbol(Known::SelectWindow), args: vec![saved[WINDOW]], then: resume_prefix, saved: saved.to_vec() })
 }
