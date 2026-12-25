@@ -4,8 +4,11 @@
 mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+#[path = "support/pinned.rs"]
+mod pinned;
 use disk_tempdir::disk_tempdir;
-use rustix::process::{Pid, Signal, kill_process};
+use pinned::{end, exits};
+use romacs_keeper::spawn::Pidfd;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -29,20 +32,21 @@ fn process(path: &Path) -> Option<(u32, u64)> {
     Some((pid, romacs_keeper::process::start(pid)?))
 }
 
-/// Let the compiles in ROOT end, whose processes SEEN holds as far as they were
-/// found, and wait until they have: ROOT is about to go, and the inner compile
-/// waits for a file in it. One that goes on is killed.
-fn release(root: &Path, seen: [Option<(u32, u64)>; 2]) {
+/// The process PID that started at START, held while it still runs.
+fn pinned(&(pid, start): &(u32, u64)) -> Option<Pidfd> {
+    let process = Pidfd::open(pid.cast_signed()).ok()?;
+    // The same start now: PID was this process's when it was opened.
+    alive(&(pid, start)).then_some(process)
+}
+
+/// Let COMPILES, which work in ROOT, end, and wait until they have: ROOT is
+/// about to go, and the inner one waits for a file in it. One that goes on is
+/// killed.
+fn release(root: &Path, compiles: &[Pidfd]) {
     std::fs::write(root.join("release"), "").unwrap();
-    let left = || ["outer", "inner"].into_iter().zip(seen)
-        .filter_map(|(name, seen)| seen.or_else(|| process(&root.join(name))))
-        .filter(alive).collect::<Vec<_>>();
-    if until(30, || left().is_empty()) { return }
-    for (pid, _) in left() {
-        // Its start was compared just now, so the pid still names it.
-        let _ = kill_process(Pid::from_raw(pid.cast_signed()).unwrap(), Signal::KILL);
+    for compile in compiles {
+        if !exits(compile, 30) { end(compile); }
     }
-    until(10, || left().is_empty());
 }
 
 #[test]
@@ -79,10 +83,11 @@ fn a_nested_compile_ends_with_the_killed_session() {
         .stdout(Stdio::null()).spawn().unwrap();
     until(240, || process(&root.join("inner")).is_some());
     let compiles = [process(&root.join("outer")), process(&root.join("inner"))];
+    let running: Vec<Pidfd> = compiles.iter().flatten().filter_map(pinned).collect();
     session.kill().unwrap();
     session.wait().unwrap();
     let ended = until(10, || !compiles.iter().flatten().any(alive));
-    release(&root, compiles);
+    release(&root, &running);
     let [Some(outer), Some(inner)] = compiles else { panic!("both compiles run: {compiles:?}") };
     assert_ne!(outer, inner, "a compile of its own");
     assert!(ended, "the compiles outlived the session: {compiles:?}");

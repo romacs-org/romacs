@@ -12,6 +12,9 @@ mod disk_tempdir;
 #[cfg(target_os = "linux")]
 #[path = "../../romacs-vm/tests/support/reaped_child.rs"]
 mod reaped_child;
+#[cfg(target_os = "linux")]
+#[path = "support/pinned.rs"]
+mod pinned;
 use disk_tempdir::disk_tempdir;
 
 fn build(home: &std::path::Path) -> (bool, String) {
@@ -57,6 +60,7 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
 #[cfg(target_os = "linux")]
 #[test]
 fn world_build_s_builder_ends_with_its_group() {
+    use rustix::process::{Pid, Signal, kill_process_group};
     use std::os::unix::process::CommandExt;
     let temp = disk_tempdir("world-group-");
     let home = temp.path().to_path_buf();
@@ -66,21 +70,15 @@ fn world_build_s_builder_ends_with_its_group() {
     let until = |done: &dyn Fn() -> bool| (0..600).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
     let children = || std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", waiter.id())).unwrap_or_default();
     assert!(until(&|| !children().trim().is_empty()), "no builder started");
-    let builder = children().trim().to_owned();
-    let group = format!("-{}", waiter.id());
-    let signal = |name: &str| std::process::Command::new("kill").args([name, "--", &group]).status().unwrap();
-    let ended = signal("-HUP");
-    assert!(ended.success());
+    let builder = romacs_keeper::spawn::Pidfd::open(children().trim().parse().unwrap()).unwrap();
+    let ended = kill_process_group(Pid::from_child(&waiter), Signal::HUP);
+    assert!(ended.is_ok());
+    let gone = pinned::exits(&builder, 30);
+    // One that went on, in whatever group, works in the directory about to go.
+    if !gone { pinned::end(&builder); }
     waiter.wait_with_output().unwrap();
-    let builder_gone = || std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z "));
-    let gone = until(&builder_gone);
     let world = std::fs::read_dir(home.join("cache/romacs/worlds-2")).unwrap()
         .any(|entry| entry.unwrap().path().extension().is_some_and(|kind| kind == "rwi"));
-    if !gone {
-        // It works in the directory about to go.
-        signal("-KILL");
-        until(&builder_gone);
-    }
     assert!(gone && !world, "the builder went on: gone {gone}, world {world}");
 }
 

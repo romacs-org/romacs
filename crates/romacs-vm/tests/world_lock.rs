@@ -104,10 +104,17 @@ fn outcome(what: &str, command: &mut Command) -> Value {
     ended(what, ReapedChild::spawn(command.process_group(0).stdout(Stdio::piped()).stderr(Stdio::piped())))
 }
 
+/// Whether CHILD has not ended. It is not reaped.
+fn runs(child: &ReapedChild) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    waitid(WaitId::Pid(Pid::from_child(child)), options).unwrap().is_none()
+}
+
 /// `outcome` of CHILD, which runs already.
-fn ended(what: &str, mut child: ReapedChild) -> Value {
+fn ended(what: &str, child: ReapedChild) -> Value {
     let started = Instant::now();
-    while child.try_wait().unwrap().is_none() {
+    while runs(&child) {
         assert!(started.elapsed() <= PATIENCE, "{what} still waits after {} s", PATIENCE.as_secs());
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -183,12 +190,12 @@ fn a_launch_does_not_wait_for_a_prune_stopped_between_a_worlds_locks() {
     let image = store.join(format!("{key}.rwi"));
     std::fs::remove_file(&image).unwrap();
     std::fs::write(&image, "another").unwrap();
-    let mut pruner = ReapedChild::spawn(child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()));
+    let pruner = ReapedChild::spawn(child(BETWEEN, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETE", &pause).stdout(Stdio::null()));
     appears(&pause.join("paused"));
     let said = outcome("a launch", &mut child(BETWEEN, "launch", &store));
-    let stopped = pruner.try_wait().unwrap().is_none();
+    let stopped = runs(&pruner);
     std::fs::write(pause.join("resume"), "").unwrap();
-    assert!(pruner.wait().unwrap().success());
+    assert!(pruner.wait_with_output().unwrap().status.success());
     assert!(stopped, "the launch outlasted the prune: {said}");
     assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
     assert_eq!(outcome("a later launch", &mut child(BETWEEN, "launch", &store)), whole);
@@ -203,21 +210,21 @@ fn a_launch_whose_builder_ended_does_not_wait_for_the_prune_that_took_its_lock()
     let (_temp, scratch) = scratch("handoff");
     let (store, pause, end) = (scratch.join("store"), scratch.join("pause"), scratch.join("end"));
     std::fs::create_dir_all(&pause).unwrap();
-    let mut builder = ReapedChild::spawn(child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()));
+    let builder = ReapedChild::spawn(child(HANDOFF, "launch", &store).env("ROMACS_WORLD_BUILD", &store).env(BUILD_UNTIL, &end).stdout(Stdio::null()));
     appears(&scratch.join("building"));
     let waiting = ReapedChild::spawn(child(HANDOFF, "launch", &store).process_group(0).stdout(Stdio::piped()).stderr(Stdio::piped()));
     appears(&scratch.join("waiting"));
     // Stopped between two looks at the lock while the prune takes it.
     kill_process(Pid::from_child(&waiting), Signal::STOP).unwrap();
     std::fs::write(&end, "").unwrap();
-    assert!(builder.wait().unwrap().success());
-    let mut pruner = ReapedChild::spawn(child(HANDOFF, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETING", &pause).stdout(Stdio::null()));
+    assert!(builder.wait_with_output().unwrap().status.success());
+    let pruner = ReapedChild::spawn(child(HANDOFF, "prune", &store).env("ROMACS_WORLD_TEST_PAUSE_DELETING", &pause).stdout(Stdio::null()));
     appears(&pause.join("paused"));
     kill_process(Pid::from_child(&waiting), Signal::CONT).unwrap();
     let said = ended("the launch", waiting);
-    let stopped = pruner.try_wait().unwrap().is_none();
+    let stopped = runs(&pruner);
     std::fs::write(pause.join("resume"), "").unwrap();
-    assert!(pruner.wait().unwrap().success());
+    assert!(pruner.wait_with_output().unwrap().status.success());
     assert!(stopped, "the launch outlasted the prune: {said}");
     assert!(said["mode"] == "source" && said.to_string().contains("deletes this world"), "{said}");
 }

@@ -309,19 +309,21 @@ fn running(dir: &Path, source: &str) -> ReapedChild {
     std::fs::write(&script, format!("(setq load-path (cons {} load-path))\n(load {} nil t)\n{source}\n\
                                      (princ \"READY\\n\")\n(sleep-for 600)\n",
                                     lisp(Path::new(ROMACS_LISP)), lisp(Path::new(FIXTURE)))).unwrap();
-    let mut child = ReapedChild::spawn(Command::new(installed::romacs())
+    let (output, stdout) = std::io::pipe().unwrap();
+    let child = ReapedChild::spawn(Command::new(installed::romacs())
         .args(["-Q", "--batch", "-l"]).arg(&script).current_dir(dir)
         .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
         .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
-        .stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()));
-    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        .stdout(stdout).stderr(std::process::Stdio::null()));
+    let mut lines = std::io::BufReader::new(output).lines();
     assert!(lines.any(|line| line.unwrap() == "READY"), "the running session never got ready");
     child
 }
 
 /// Kill CHILD as a crash does: SIGKILL, no hook runs.
-fn crash(mut child: ReapedChild) {
-    child.kill().unwrap();
+fn crash(child: ReapedChild) {
+    use rustix::process::{Pid, Signal, kill_process};
+    kill_process(Pid::from_child(&child), Signal::KILL).unwrap();
     child.wait_with_output().unwrap();
 }
 
