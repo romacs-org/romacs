@@ -2,7 +2,7 @@
 //! on startup, `configure`, `sync`, and periodically on the writer thread.
 
 use super::{SharedState, WriteCmd};
-use crate::db::fast_index::FastIndex;
+use crate::db::fast_index::{FastIndex, ThreadFacts};
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
 use crate::lock;
@@ -39,19 +39,18 @@ impl SharedState {
 
     /// Take the committed changes of `threads`, of `all` there are, into the
     /// index in memory.  Each thread costs four lookups, so with many of them
-    /// reading every table once is cheaper, and holds up no reader.  What is
-    /// committed is so whatever goes wrong here: an index half refreshed is
-    /// read anew.
+    /// reading every table once is cheaper.  Either way all is read before the
+    /// index is held: no reader waits for the disk, and a read that fails
+    /// leaves the index whole, as it was.
     pub(super) fn refresh_index(&self, conn: &Connection, threads: &[i64], all: i64) -> Result<(), MailError> {
+        if threads.is_empty() {
+            return Ok(());
+        }
         if threads.len() > usize::try_from(all).unwrap_or(0) / 4 {
             return self.reload_index(conn);
         }
-        if !threads.is_empty() {
-            let mut index = lock::write(&self.fast_index)?;
-            if index.refresh_threads(conn, threads).is_err() {
-                *index = FastIndex::load(conn)?;
-            }
-        }
+        let Ok(read) = ThreadFacts::read(conn, threads) else { return self.reload_index(conn) };
+        lock::write(&self.fast_index)?.take_in(&read);
         Ok(())
     }
 
@@ -363,6 +362,41 @@ mod tests {
         super::run_index_pass(&mut conn, &config, &shared, true, &mut None);
         assert!(shared.fast_index.read().expect("index").has_tag(far, "mark"));
         same(&conn);
+    }
+
+    /// What a change to a thread commits stands when it cannot be read: then
+    /// the index answers as before, with no mail of that thread lost.
+    #[test]
+    fn a_refresh_that_cannot_read_leaves_the_index_whole() {
+        use super::super::SharedState;
+        use crate::db::fast_index::FastIndex;
+        use crate::model::MailConfig;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cur = tmp.path().join("Mail/Inbox/cur");
+        std::fs::create_dir_all(&cur).expect("mkdir");
+        for id in 0..8 {
+            std::fs::write(cur.join(format!("{id}:2,")), format!("Message-ID: <{id}@x.org>\nFrom: a@x.org\n\nbody\n")).expect("write");
+        }
+        let paths = ServerPaths {
+            index_path: tmp.path().join("index.sqlite"),
+            socket_path: tmp.path().join("mail.sock"),
+            tmp_dir: tmp.path().join("tmp"),
+        };
+        let config = MailConfig { root: tmp.path().join("Mail").to_string_lossy().into_owned(), ..MailConfig::default() };
+        let mut conn = crate::db::schema::open_writer(&paths.index_path).expect("writer");
+        let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
+        let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
+        super::run_index_pass(&mut conn, &config, &shared, true, &mut None);
+        let known = || facts(&shared.fast_index.read().expect("index"));
+        let before = known();
+        let thread = shared.fast_index.read().expect("index").thread_of(1);
+
+        conn.execute_batch("DELETE FROM tags WHERE message_id = 1; ALTER TABLE files RENAME TO away;").expect("break");
+        assert!(shared.refresh_index(&conn, &[thread], 8).is_err());
+        assert_eq!(known(), before);
+        conn.execute_batch("ALTER TABLE away RENAME TO files;").expect("mend");
+        shared.refresh_index(&conn, &[thread], 8).expect("refresh");
+        assert_eq!(known(), facts(&FastIndex::load(&conn).expect("load")));
     }
 
     /// The pass commits what it found and fails after that.

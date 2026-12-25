@@ -4,7 +4,7 @@
 
 use romacs_mail::db::addresses::Book;
 use romacs_mail::db::eval::Clock;
-use romacs_mail::db::fast_index::FastIndex;
+use romacs_mail::db::fast_index::{FastIndex, ThreadFacts};
 use romacs_mail::db::hits::{thread_hits, thread_matches};
 use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
@@ -93,10 +93,10 @@ fn tags_seen_after_a_refresh() {
     let (_dir, mut conn) = fixture();
     let mut fi = FastIndex::load(&conn).unwrap();
     let res = apply_tags(&mut conn, "from:ann", &["work".into()], &[], NOW.now, 0, true).unwrap();
-    fi.refresh_threads(&conn, &res.changed_threads).unwrap();
+    fi.take_in(&ThreadFacts::read(&conn, &res.changed_threads).unwrap());
     assert_eq!(execute_count(&conn, Some(&fi), "tag:work and dash", NOW).unwrap(), 1);
     let res = apply_tags(&mut conn, "from:ann", &["spam".into()], &[], NOW.now, 0, true).unwrap();
-    fi.refresh_threads(&conn, &res.changed_threads).unwrap();
+    fi.take_in(&ThreadFacts::read(&conn, &res.changed_threads).unwrap());
     assert_eq!(execute_count(&conn, Some(&fi), "from:ann and dash", NOW).unwrap(), 0, "spam is excluded");
 }
 
