@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -94,6 +94,26 @@ pub(super) fn http_server(body: &'static str) -> (String, Arc<AtomicUsize>, Arc<
 
 pub(super) fn http_response(status: &str, headers: &str, body: &str) -> String {
     format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+}
+
+/// A loopback server of small pages that are never cached: the URL of its
+/// root, the page requests it keeps unanswered while `hold` is set, and
+/// `stop`.
+/// `/half` sends the first half of a page, and no more.
+pub(super) fn http_held(hold: Arc<AtomicBool>) -> (String, Arc<Mutex<Vec<TcpStream>>>, Arc<AtomicBool>) {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&kept);
+    let (port, stop) = serve(move |mut stream| {
+        let Some(head) = request_head(&stream) else { return };
+        if hold.load(Ordering::Acquire) && !head.starts_with("GET /favicon") { return keep.lock().expect("kept").push(stream) }
+        let page = http_response("200 OK", "Content-Type: text/html\r\nCache-Control: no-store\r\n", "<!doctype html><title>Page</title><p>ok</p>");
+        if head.starts_with("GET /half") {
+            let _ = stream.write_all(&page.as_bytes()[..page.len() - 8]);
+            return keep.lock().expect("kept").push(stream);
+        }
+        let _ = stream.write_all(page.as_bytes());
+    });
+    (format!("http://127.0.0.1:{port}/"), kept, stop)
 }
 
 /// A loopback server whose download sends its first bytes of many, then

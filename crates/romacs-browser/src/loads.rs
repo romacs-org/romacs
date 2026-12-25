@@ -7,6 +7,15 @@
 //! It is told what the session asks and what CEF says, and answers with
 //! the [`End`] to push, if any; `state.rs` pushes it.
 //!
+//! Chromium has one navigation under way in a page, which a newer one
+//! replaces, so one request waits for its document: the newest. The one it
+//! replaces ends then and there, with no end of its own to push: the
+//! session waits for the newest. That one's document may start all the
+//! same, when Chromium had it at hand already; CEF says where the newest
+//! goes within the call that asks for it ([`Loads::going`]), so a document
+//! from elsewhere is not taken for it. One from the same URL is: the newest
+//! then ends with it, and again with its own.
+//!
 //! A web page opens at a temporary `about:blank`, whose scripts are
 //! registered before its URL loads ([`Start`]). Nothing CEF says of that
 //! document is the page's.
@@ -16,13 +25,52 @@ use romacs_browser_proto::{Go, PageEvent};
 /// CEF's error code of a load given up (`ERR_ABORTED`).
 pub const ABORTED: i64 = -3;
 
+/// Where a load Chromium refuses to start fails, not at the URL it was for.
+const BLOCKED: &str = "about:blank#blocked";
+
 /// Where a request goes.
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
     /// Unknown: a reload, or a move in history CEF has not named yet.
     Unnamed,
+    /// The session's words for it, which CEF has not named yet.
     Address(String),
+    /// CEF's name for the history entry a move goes to.
     History(String),
+    /// CEF's name for what it loads.
+    Going(String),
+}
+
+impl Target {
+    fn of(url: &str) -> Self {
+        match url {
+            "" => Self::Unnamed,
+            // CEF asks nobody before it goes there.
+            "about:blank" => Self::Going(url.to_owned()),
+            _ => Self::Address(url.to_owned()),
+        }
+    }
+
+    /// CEF's name for it.
+    fn named(&self) -> Option<&str> {
+        match self {
+            Self::Unnamed | Self::Address(_) => None,
+            Self::History(url) | Self::Going(url) => Some(url),
+        }
+    }
+
+    /// Whether what CEF says of URL may be of this request.
+    fn may_be(&self, url: &str) -> bool { self.named().is_none_or(|named| named == url) }
+}
+
+/// A request whose main frame has not started yet.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    /// The session's serial.
+    load: u32,
+    target: Target,
+    /// The session asked for a stop CEF has yet to make.
+    stopping: bool,
 }
 
 /// How the page's first document comes.
@@ -51,12 +99,12 @@ pub struct End {
 /// The loads of one page.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Loads {
-    /// The loads asked for whose main frame has not started yet, oldest
-    /// first, by serial.
-    requested: Vec<(u32, Target)>,
+    /// The newest request, while it waits.
+    waiting: Option<Request>,
     /// The serial of the session's latest request.
     latest: u32,
-    /// The serial of the load the main frame started last, and its URL.
+    /// The serial of the load the main frame started last, or of a request
+    /// replaced since, and the URL of the document it started last.
     started: u32,
     started_url: Option<String>,
     /// The error page CEF shows for the last failure, until its end (status
@@ -64,6 +112,9 @@ pub struct Loads {
     /// request. CEF may report the end after a newer request's load started
     /// at the same URL, where it ends nothing.
     error_page: Option<(String, Option<u32>)>,
+    /// CEF aborted the error page as it loaded: the aborted end it reports
+    /// next is that page's, though the frame may be at the next load's URL.
+    error_page_aborted: bool,
     start: Start,
 }
 
@@ -74,8 +125,8 @@ impl Loads {
     /// URL that is empty: whatever loads first is that load.
     #[must_use]
     pub fn new(url: &str, load: u32) -> Self {
-        let target = if url.is_empty() { Target::Unnamed } else { Target::Address(url.to_owned()) };
-        Self { requested: vec![(load, target)], latest: load, started: 0, started_url: None, error_page: None, start: Start::Own }
+        let waiting = Some(Request { load, target: Target::of(url), stopping: false });
+        Self { waiting, latest: load, started: 0, started_url: None, error_page: None, error_page_aborted: false, start: Start::Own }
     }
 
     /// As [`Loads::new`], URL loading only after a blank document and its
@@ -85,7 +136,8 @@ impl Loads {
         Self { start: Start::Waiting { url: url.to_owned(), pending: 0 }, ..Self::new(url, load) }
     }
 
-    /// The serial of the load the main frame started last.
+    /// The serial of the load the main frame started last, or of a request
+    /// replaced since.
     #[must_use]
     pub fn started_load(&self) -> u32 { self.started }
 
@@ -131,34 +183,42 @@ impl Loads {
         if self.waits() { self.start = Start::Blank; }
     }
 
-    /// The main frame started a load at URL. CEF reports a start only once
-    /// the load commits, so the load of an earlier request may start after a
-    /// later one was asked for; loads start in request order, and one a
-    /// newer request replaced fails (aborted) before it commits. So the
-    /// start is the oldest waiting request's. An error page's own start is
-    /// no request's.
+    /// CEF is about to load URL in the main frame, by a server's REDIRECT or
+    /// not: that names the request that waits, once. Another it says so of
+    /// is the page's own.
+    pub fn going(&mut self, url: &str, redirect: bool) {
+        if let Some(request) = self.waiting.as_mut().filter(|request| redirect || !matches!(request.target, Target::Going(_))) {
+            request.target = Target::Going(url.to_owned());
+        }
+    }
+
+    /// The main frame started a load at URL: that of the request that
+    /// waits, unless it goes elsewhere. An error page's own start is no
+    /// request's.
     pub fn started(&mut self, url: &str) {
         if self.is_blank(url) || is_error_page(url) { return }
         self.start = Start::Own;
-        if !self.requested.is_empty() { self.started = self.requested.remove(0).0; }
+        if let Some(request) = self.waiting.take_if(|request| request.target.may_be(url)) { self.started = request.load; }
         self.started_url = Some(url.to_owned());
     }
 
-    /// The load of URL failed with CODE before it committed: the waiting
-    /// request for URL failed, else the oldest (CEF may report a URL it
-    /// rewrote). A request a newer one replaced, aborted for it, ends
-    /// nothing; an abort with no request of its URL and none newer waiting
-    /// (an error page's own load, which CEF aborts after it shows) takes no
-    /// request, nor does an error page.
+    /// The load of URL failed with CODE before it committed: the request
+    /// that waits, unless it goes elsewhere. A replaced request is aborted
+    /// before CEF names the newer one, an error page's load after it shows:
+    /// those end nothing.
     pub fn failed(&mut self, url: &str, code: i64) -> Option<End> {
-        if self.is_blank(url) || is_error_page(url) { return None }
+        if self.is_blank(url) { return None }
+        if is_error_page(url) {
+            self.error_page_aborted = code == ABORTED;
+            return None;
+        }
         if self.start == Start::Blank { self.start = Start::Own; }
-        let aborted = code == ABORTED;
-        let by_url = self.requested.iter().position(|(_, asked)| matches!(asked, Target::Address(address) if address == url));
-        let oldest = !self.requested.is_empty() && (!aborted || self.requested.len() > 1);
-        let at = by_url.or(oldest.then_some(0))?;
-        let (load, _) = self.requested.remove(at);
-        if aborted && at < self.requested.len() { return None }
+        let its_own = |request: &mut Request| if code == ABORTED {
+            request.target.named() == Some(url)
+        } else {
+            url == BLOCKED || request.target.may_be(url)
+        };
+        let load = self.waiting.take_if(its_own)?.load;
         self.error_page = Some((url.to_owned(), Some(load)));
         Some(self.end(PageEvent::LoadFailed, code, load))
     }
@@ -172,14 +232,15 @@ impl Loads {
     /// load ended.
     pub fn finished(&mut self, url: &str, status: i64) -> Option<End> {
         if self.is_blank(url) { return None }
+        let aborted = std::mem::take(&mut self.error_page_aborted) && status == ABORTED;
         let of_error = |(failed, load): &mut (String, Option<u32>)| {
-            if load.is_some() { failed == url || is_error_page(url) } else { status == 0 && failed == url }
+            aborted || if load.is_some() { failed == url || is_error_page(url) } else { status == 0 && failed == url }
         };
         if let Some((_, load)) = self.error_page.take_if(of_error) {
             // Its failure said whether the page is done loading.
             return load.map(|load| End { event: PageEvent::LoadFinished, status, load, idle: false });
         }
-        if is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
+        if aborted || is_error_page(url) || self.started_url.as_deref() != Some(url) { return None }
         self.error_page = None;
         Some(self.end(PageEvent::LoadFinished, status, self.started))
     }
@@ -187,47 +248,57 @@ impl Loads {
     /// CEF named URL as where request LOAD, a move in history, goes: noted
     /// while it still waits for a start.
     pub fn destination(&mut self, load: u32, url: String) {
-        if let Some((_, target @ Target::Unnamed)) = self.requested.iter_mut().find(|(serial, _)| *serial == load) {
-            *target = Target::History(url);
+        if let Some(request) = self.waiting.as_mut().filter(|request| request.load == load && request.target == Target::Unnamed) {
+            request.target = Target::History(url);
         }
     }
 
-    /// CEF stopped loading, the page at URL. The departing document can
-    /// change its own address to the exact history target during
-    /// beforeunload, so a move that starts no document ends only here. A
-    /// document's start or failure would have taken the request.
+    /// CEF stopped loading, the page at URL. CEF makes one load of two
+    /// reloads and none of a move back and forth, and says nothing of the
+    /// one it drops, nor of a move within the document: a reload or a move
+    /// that still waits ends here. (A navigation's failure or new address
+    /// names it.) So does what the session stopped, as aborted unless the
+    /// page got there.
     pub fn stopped(&mut self, url: &str) -> Option<End> {
-        let there = matches!(self.requested.first(), Some((_, Target::History(asked))) if asked == url);
-        (there && !self.at_blank()).then(|| self.moved_within(url))
+        let (Request { target, stopping, .. }, blank) = (self.waiting.as_ref()?, self.at_blank());
+        let there = !blank && match target {
+            Target::Unnamed => !stopping,
+            Target::History(asked) => asked == url,
+            Target::Address(_) | Target::Going(_) => false,
+        };
+        if there { return self.moved_within(url) }
+        if *stopping { self.give_up() } else { None }
     }
 
-    /// The page's address changed FROM one TO another. A navigation straight
-    /// to a fragment has no document start: it ends here.
+    /// The page's address changed FROM one TO another. The document's own
+    /// change of it (a script's `history.replaceState`) goes with it. A
+    /// navigation straight to a fragment has no document start: it ends
+    /// here.
     pub fn address(&mut self, from: &str, to: &str) -> Option<End> {
+        if self.started_url.as_deref() == Some(from) { self.started_url = Some(to.to_owned()); }
         let within = to.contains('#') && to.split('#').next() == from.split('#').next();
-        let asked = matches!(self.requested.first(), Some((_, Target::Address(asked))) if asked == to);
-        (within && asked).then(|| self.moved_within(to))
+        let asked = matches!(&self.waiting, Some(Request { target: Target::Address(asked), .. }) if asked.contains('#'));
+        if within && asked { self.moved_within(to) } else { None }
     }
 
-    /// The oldest request brought the page to URL with no new document.
-    fn moved_within(&mut self, url: &str) -> End {
-        self.started = self.requested.remove(0).0;
+    /// The request that waits brought the page to URL with no new document.
+    fn moved_within(&mut self, url: &str) -> Option<End> {
+        self.started = self.waiting.take()?.load;
         self.started_url = Some(url.to_owned());
-        self.end(PageEvent::LoadFinished, 0, self.started)
+        Some(self.end(PageEvent::LoadFinished, 0, self.started))
     }
 
-    fn end(&self, event: PageEvent, status: i64, load: u32) -> End { End { event, status, load, idle: self.requested.is_empty() } }
+    fn end(&self, event: PageEvent, status: i64, load: u32) -> End { End { event, status, load, idle: self.waiting.is_none() } }
 
     /// The session asked for URL as serial LOAD: whether it waits for the
     /// page's scripts, in place of the URL that did.
     pub fn navigate(&mut self, load: u32, url: &str) -> bool {
-        let target = Target::Address(url.to_owned());
+        let new = self.request(load, Target::of(url));
         if let Start::Waiting { url: waiting, .. } = &mut self.start {
             url.clone_into(waiting);
-            self.replace(load, target);
             return true;
         }
-        if self.request(load, target) && url == "about:blank" { self.start = Start::Own; }
+        if new && url == "about:blank" { self.start = Start::Own; }
         false
     }
 
@@ -239,13 +310,17 @@ impl Loads {
     pub fn go(&mut self, go: Go, load: u32) -> (bool, Option<End>) {
         match (&self.start, go) {
             (Start::Waiting { url, .. }, Go::Reload) => {
-                let target = Target::Address(url.clone());
-                self.replace(load, target);
+                let target = Target::of(url);
+                self.request(load, target);
                 (false, None)
             }
             (Start::Waiting { .. }, Go::Stop) => {
                 self.start = Start::Blank;
-                (false, Some(self.give_up().unwrap_or_else(|| self.end(PageEvent::LoadFailed, ABORTED, self.latest))))
+                (false, self.give_up())
+            }
+            (_, Go::Stop) => {
+                if let Some(request) = &mut self.waiting { request.stopping = true; }
+                (true, None)
             }
             _ => {
                 self.request(load, Target::Unnamed);
@@ -255,28 +330,21 @@ impl Loads {
     }
 
     /// The page stays where it is: its leave-page question was refused, so
-    /// the loads the session asked for never start, and CEF says nothing of
-    /// them. The newest ends as aborted, settling all of them.
+    /// the load the session asked for never starts, and CEF says nothing of
+    /// it. It ends as aborted.
     pub fn give_up(&mut self) -> Option<End> {
-        let load = self.requested.last()?.0;
-        self.requested.clear();
+        let load = self.waiting.take()?.load;
         Some(self.end(PageEvent::LoadFailed, ABORTED, load))
     }
 
-    /// Note request LOAD to TARGET, the last failure behind it: whether it
-    /// is a new one.
+    /// Note request LOAD to TARGET, in place of the one that waits, the
+    /// last failure behind it: whether it is a new one.
     fn request(&mut self, load: u32, target: Target) -> bool {
         if self.latest == load { return false }
         self.latest = load;
         if let Some((_, load)) = &mut self.error_page { *load = None; }
-        self.requested.push((load, target));
+        if let Some(replaced) = self.waiting.replace(Request { load, target, stopping: false }) { self.started = replaced.load; }
         true
-    }
-
-    /// Note request LOAD to TARGET in place of those that never got to CEF.
-    fn replace(&mut self, load: u32, target: Target) {
-        if self.latest != load { self.requested.clear(); }
-        self.request(load, target);
     }
 }
 
@@ -302,6 +370,7 @@ mod tests {
     fn a_load_ends_as_its_own_request_while_a_newer_one_waits() {
         let mut loads = Loads::new(A, 1);
         assert!(!loads.navigate(2, B));
+        loads.going(B, false);
         // The first commits after the second was asked for.
         loads.started(A);
         assert_eq!(loads.finished(A, 200), Some(finished(200, 1, false)));
@@ -310,13 +379,35 @@ mod tests {
         assert_eq!(loads.finished(B, 404), Some(finished(404, 2, true)));
     }
 
+    /// CEF names a request's URL in its own way, and a server may send it
+    /// elsewhere; the page's own navigations are not the request's.
+    #[test]
+    fn a_request_is_known_by_the_url_cef_gives_it() {
+        let landed = "https://b.test/landed";
+        let mut loads = at_a();
+        loads.navigate(2, "https://b.test");
+        loads.going(B, false);
+        loads.going("https://a.test/own", false);
+        loads.started("https://a.test/own");
+        assert_eq!(loads.failed("https://a.test/own", -105), None);
+        loads.going(landed, true);
+        loads.started(landed);
+        assert_eq!(loads.finished(landed, 200), Some(finished(200, 2, true)));
+
+        loads.navigate(3, "blob:nothing");
+        loads.going("blob:nothing", false);
+        assert_eq!(loads.failed(BLOCKED, -6), Some(failed(-6, 3, true)));
+    }
+
     #[test]
     fn a_replaced_requests_abort_ends_nothing() {
         let mut loads = at_a();
         loads.navigate(2, B);
         loads.navigate(3, A);
         assert_eq!(loads.failed(B, ABORTED), None);
-        assert_eq!(loads.failed("https://rewritten.test/", -105), Some(failed(-105, 3, true)), "the oldest, for a URL not asked for");
+        loads.going(A, false);
+        assert_eq!(loads.failed(B, -105), None);
+        assert_eq!(loads.failed(A, -105), Some(failed(-105, 3, true)));
         assert_eq!(loads.failed(A, ABORTED), None, "the error page's own load");
     }
 
@@ -342,6 +433,73 @@ mod tests {
     }
 
     #[test]
+    fn an_error_page_aborted_by_a_reload_does_not_end_it() {
+        let mut loads = Loads::new(A, 1);
+        assert_eq!(loads.failed(A, -6), Some(failed(-6, 1, true)));
+        assert_eq!(loads.go(Go::Reload, 2), (true, None));
+        loads.started(A);
+        assert_eq!(loads.failed("chrome-error://chromewebdata/", ABORTED), None);
+        assert_eq!(loads.finished(A, ABORTED), None, "the error page's end");
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 2, true)));
+    }
+
+    #[test]
+    fn only_an_aborted_error_page_takes_an_aborted_end() {
+        let at_error = |code, status| {
+            let mut loads = Loads::new(A, 1);
+            loads.failed(A, -6);
+            loads.go(Go::Reload, 2);
+            loads.started(A);
+            assert_eq!(loads.failed("chrome-error://chromewebdata/", code), None);
+            loads.finished(A, status)
+        };
+        assert_eq!(at_error(-6, 200), Some(finished(200, 2, true)));
+        assert_eq!(at_error(ABORTED, 200), Some(finished(200, 2, true)));
+        assert_eq!(at_error(ABORTED, ABORTED), None);
+    }
+
+    /// Of two reloads CEF makes one, and of a move back and forth none.
+    #[test]
+    fn what_still_waits_once_loading_stops_has_ended() {
+        let mut loads = at_a();
+        loads.go(Go::Reload, 2);
+        loads.go(Go::Reload, 3);
+        loads.started(A);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 3, true)));
+        assert_eq!(loads.stopped(A), None);
+
+        loads.go(Go::Back, 4);
+        loads.destination(4, B.into());
+        loads.go(Go::Forward, 5);
+        assert_eq!(loads.failed(B, ABORTED), None);
+        assert_eq!(loads.stopped(A), Some(finished(0, 5, true)));
+        assert_eq!(loads.stopped(A), None);
+    }
+
+    #[test]
+    fn a_navigation_after_folded_requests_waits_for_its_own_document() {
+        let mut loads = at_a();
+        loads.go(Go::Reload, 2);
+        loads.going(A, false);
+        loads.go(Go::Reload, 3);
+        loads.navigate(4, B);
+        assert_eq!(loads.failed(A, ABORTED), None);
+        loads.going(B, false);
+        loads.started(B);
+        assert_eq!(loads.finished(B, 200), Some(finished(200, 4, true)));
+    }
+
+    #[test]
+    fn a_reload_replaced_by_a_navigation_to_its_url_does_not_end_it() {
+        let mut loads = at_a();
+        loads.go(Go::Reload, 2);
+        loads.navigate(3, A);
+        assert_eq!(loads.failed(A, ABORTED), None);
+        loads.started(A);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 3, true)));
+    }
+
+    #[test]
     fn a_move_in_history_ends_with_its_document_or_once_loading_stops() {
         let mut loads = at_a();
         assert_eq!(loads.go(Go::Back, 2), (true, None));
@@ -354,9 +512,42 @@ mod tests {
         loads.go(Go::Forward, 3);
         loads.destination(3, A.into());
         assert_eq!(loads.stopped(A), Some(finished(0, 3, true)));
-        // A stop asks for no load.
+        // A stop asks for no load, and at rest ends none.
         assert_eq!(loads.go(Go::Stop, 3), (true, None));
         assert_eq!(loads.stopped(A), None);
+    }
+
+    #[test]
+    fn a_stop_ends_what_waits_once_loading_stops() {
+        for go in [Go::Reload, Go::Back] {
+            let mut loads = at_a();
+            loads.go(go, 2);
+            assert_eq!(loads.go(Go::Stop, 2), (true, None));
+            assert_eq!(loads.stopped(A), Some(failed(ABORTED, 2, true)));
+
+            // The next request may come before CEF's word.
+            loads.go(go, 3);
+            loads.go(Go::Stop, 3);
+            loads.navigate(4, B);
+            assert_eq!(loads.stopped(A), None);
+            loads.started(B);
+            assert_eq!(loads.stopped(B), None);
+            assert_eq!(loads.finished(B, 200), Some(finished(200, 4, true)));
+        }
+    }
+
+    #[test]
+    fn a_load_that_commits_despite_a_stop_is_its_own() {
+        let mut loads = at_a();
+        loads.navigate(2, B);
+        assert_eq!(loads.go(Go::Stop, 2), (true, None));
+        loads.navigate(3, A);
+        loads.going(A, false);
+        loads.started(B);
+        assert_eq!(loads.finished(B, 200), Some(finished(200, 2, false)));
+        assert_eq!(loads.stopped(B), None);
+        loads.started(A);
+        assert_eq!(loads.finished(A, 200), Some(finished(200, 3, true)));
     }
 
     #[test]
@@ -367,6 +558,18 @@ mod tests {
         assert_eq!(loads.address(B, &part), None, "another document's");
         assert_eq!(loads.address(A, &part), Some(finished(0, 2, true)));
         assert_eq!(loads.finished(&part, 200), Some(finished(200, 2, true)));
+        // CEF has its own words for the fragment.
+        loads.navigate(3, &format!("{A}#a b"));
+        assert_eq!(loads.address(&part, &format!("{A}#a%20b")), Some(finished(0, 3, true)));
+    }
+
+    #[test]
+    fn a_document_that_changes_its_address_as_it_loads_ends_all_the_same() {
+        let (mut loads, own) = (at_a(), "https://b.test/own");
+        loads.navigate(2, B);
+        loads.started(B);
+        assert_eq!((loads.address(A, B), loads.address(B, own)), (None, None));
+        assert_eq!(loads.finished(own, 200), Some(finished(200, 2, true)));
     }
 
     #[test]

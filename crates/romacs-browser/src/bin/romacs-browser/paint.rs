@@ -190,7 +190,7 @@ fn repaint(page: u64) {
         // A software picture holds the popup already.
         let apart = helper.painting() == state::Painting::Accelerated;
         let entry = helper.pages.get_mut(&page)?;
-        if entry.hold.hidden() {
+        if entry.hidden {
             entry.upkeep = entry.upkeep.paused();
             return None;
         }
