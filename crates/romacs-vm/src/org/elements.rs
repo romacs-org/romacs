@@ -349,7 +349,7 @@ pub(crate) fn parse_property_line(line: &[u8]) -> Option<(usize, usize, usize)> 
     let indent = skip_indent(line);
     let rest = &line[indent..];
     let word = rest.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(rest.len());
-    (word >= 3 && rest[0] == b':' && rest[word - 1] == b':').then_some((indent + 1, word - 2, indent + word))
+    (word >= 3 && rest[0] == b':' && rest[word - 1] == b':').then(|| (indent + 1, word - 2, indent + word))
 }
 
 /// True when `line` is `^[ \t]*:END:[ \t]*$` (case-insensitive).
