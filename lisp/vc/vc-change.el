@@ -551,39 +551,14 @@ Refuse an active region outside the body instead of widening to all lines."
       (cons (vc-change--line-index hunk (car bounds))
             (vc-change--line-index hunk (cdr bounds))))))
 
-(defun vc-change--hunk-selection (hunk lines)
-  "Read HUNK's header and body without display properties for LINES."
-  (let ((body (romacs-section-body hunk)))
-    (list (buffer-substring-no-properties (romacs-section-start hunk) (1- body))
-          (buffer-substring-no-properties body (romacs-section-end hunk))
-          (car lines) (cdr lines))))
-
-(defun vc-change--patch-of (entry hunk &optional lines reverse)
-  "Return a new buffer holding the patch of ENTRY's HUNK in this view.
-With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
-  (let* ((view (current-buffer))
-         (selection (and lines (vc-change--hunk-selection hunk lines)))
-         (plan (vc-change--hunk-patch entry selection reverse)))
-    (when (eq (car plan) 'user-error) (signal 'user-error (cdr plan)))
-    (let ((patch (generate-new-buffer " *vc-change-patch*" t)))
-      (with-current-buffer patch
-        (insert (car plan))
-        (if (eq (cdr plan) 'whole)
-            (insert-buffer-substring-no-properties
-             view (romacs-section-start hunk) (romacs-section-end hunk))
-          (insert (cdr plan))))
-      patch)))
-
-(defun vc-change--hunk-new-lines (hunk)
-  "The lines HUNK's target side has: its context and added lines."
-  (save-excursion
-    (goto-char (romacs-section-body hunk))
-    (let ((lines nil))
-      (while (< (point) (romacs-section-end hunk))
-        (when (memq (char-after) '(?\s ?+))
-          (push (buffer-substring-no-properties (1+ (point)) (line-end-position)) lines))
-        (forward-line 1))
-      (nreverse lines))))
+(defun vc-change-read-hunk (section)
+  "The hunk SECTION shows now, with the lines the region selects in it, as
+a value (vc-change-hunk.el) that outlives the section."
+  (let ((body (romacs-section-body section)))
+    (append (list :header (buffer-substring-no-properties (romacs-section-start section) (1- body))
+                  :body (buffer-substring-no-properties body (romacs-section-end section))
+                  :lines (vc-change--region-lines section))
+            (romacs-section-data section))))
 
 (defun vc-change--lines-at-p (path start lines)
   "Whether file PATH's lines from line START on are LINES."
@@ -601,14 +576,14 @@ With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
 
 (defun vc-change-check-disk (entry &optional hunk)
   "Refuse to change ENTRY's file on disk unless it is as the view listed it
-\(when the view took its fingerprint) and, with HUNK, has HUNK's target
-lines where HUNK says: elsewhere, the backend may take an identical block
-out instead."
+\(when the view took its fingerprint) and, with HUNK (`vc-change-read-hunk'),
+has its target lines where it says: elsewhere, the backend may take an
+identical block out instead."
   (let ((root (vc-change-root (vc-change--entry-change entry))))
     (unless (and (or (not (plist-member entry :fingerprint))
                      (equal (plist-get entry :fingerprint) (vc-change--disk-print entry root)))
                  (or (null hunk)
-                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get (romacs-section-data hunk) :new)
+                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get hunk :new)
                                             (vc-change--hunk-new-lines hunk))))
       (user-error "%s changed since; refresh the view" (plist-get entry :file)))))
 
@@ -669,8 +644,9 @@ refresh comes (`vc-change-end-write')."
         (vc-change-read-changed)))))
 
 (defun vc-change--apply (view change entry patch verb keys)
-  "Apply PATCH, a buffer, in ENTRY's repository, KEYS the keys of the
-backend's `apply-patch' (:reverse, :cached); then `vc-change-applied'."
+  "Apply PATCH, a buffer or its text, in ENTRY's repository, KEYS the keys
+of the backend's `apply-patch' (:reverse, :cached); then
+`vc-change-applied'."
   (let ((target (vc-change--entry-change entry)))
     (apply #'vc-call-backend (vc-change-backend-name target) 'apply-patch (vc-change-root target) patch
            (vc-change-write-callback view (lambda (error) (vc-change-applied view change verb error)))
@@ -712,13 +688,21 @@ not of ENTRY's objects (`vc-change-patch-lists-p')."
           (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
-  "Apply HUNK of ENTRY's, or the changes of its lines the region covers,
-with KEYS (`vc-change--apply'), then refresh the view."
-  (let ((patch (vc-change--patch-of entry hunk (vc-change--region-lines hunk) (plist-get keys :reverse))))
+  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS
+\(`vc-change--apply'), then refresh the view."
+  (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
     (deactivate-mark)
-    (unwind-protect
-        (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))
-      (kill-buffer patch))))
+    (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))))
+
+(defun vc-change-take-out (entry hunk question verb &rest keys)
+  "Take HUNK of ENTRY's out of its file on disk, or without one its whole
+change, once QUESTION is answered yes; then refresh the view.  VERB says
+it is done, KEYS go to `vc-change--apply'.  The view may be made again
+while the question waits: HUNK is what `vc-change-read-hunk' read before."
+  (when (y-or-n-p question)
+    (vc-change-check-disk entry hunk)
+    (if hunk (apply #'vc-change-apply-hunk entry hunk verb :reverse t keys)
+      (apply #'vc-change-apply-file entry verb :reverse t keys))))
 
 (defun vc-change-revert ()
   "Take the hunk at point out of the working tree, the changes of its lines
@@ -727,14 +711,12 @@ after asking; then refresh the view.  It reverts only a file still as
 the view listed it, a hunk only where its lines are."
   (interactive nil vc-change-files-mode)
   (let* ((section (or (vc-change-section-at-point) (user-error "No file here")))
-         (hunk (and (vc-change-hunk-p section) section))
+         (hunk (and (vc-change-hunk-p section) (vc-change-read-hunk section)))
          (entry (romacs-section-data (or (vc-change-file-section section) (user-error "No file here")))))
-    (when (y-or-n-p (format (if hunk "Revert this hunk of %s in the working tree? "
-                              "Revert %s in the working tree? ")
-                            (plist-get entry :file)))
-      (vc-change-check-disk entry hunk)
-      (if hunk (vc-change-apply-hunk entry hunk "reverted" :reverse t)
-        (vc-change-apply-file entry "reverted" :reverse t)))))
+    (vc-change-take-out entry hunk
+                        (format (if hunk "Revert this hunk of %s in the working tree? " "Revert %s in the working tree? ")
+                                (plist-get entry :file))
+                        "reverted")))
 
 ;;;; Commands
 

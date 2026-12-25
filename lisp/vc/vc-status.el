@@ -495,7 +495,7 @@ or the files of the section on its heading, only those."
     (cond ((eq kind 'staged) (user-error "Already staged"))
           ((not (memq kind '(untracked unstaged conflict))) (user-error "Nothing to stage here"))
           ((and hunk (eq kind 'unstaged))
-           (vc-change-apply-hunk (vc-status--entry file) hunk "staged" :cached t))
+           (vc-change-apply-hunk (vc-status--entry file) (vc-change-read-hunk hunk) "staged" :cached t))
           (file (vc-status--stage-paths (vc-status--paths (vc-status--entry file))))
           (t (vc-status--stage-paths (vc-status--section-paths kind))))))
 
@@ -505,7 +505,7 @@ file, or the staged files on the section's heading, only those."
   (interactive nil vc-status-mode)
   (pcase-let ((`(,kind ,file ,hunk) (vc-status--at)))
     (cond ((not (eq kind 'staged)) (user-error "Nothing staged here"))
-          (hunk (vc-change-apply-hunk (vc-status--entry file) hunk "unstaged" :cached t :reverse t))
+          (hunk (vc-change-apply-hunk (vc-status--entry file) (vc-change-read-hunk hunk) "unstaged" :cached t :reverse t))
           (file (vc-status--backend 'unstage "unstaged" (vc-status--paths (vc-status--entry file))))
           (t (vc-status-unstage-all)))))
 
@@ -578,16 +578,14 @@ path, or a worktree and its branch."
   (if (vc-status-worktrees-at-point)
       (vc-status-worktrees-drop)
     (pcase-let* ((`(,kind ,file ,hunk) (vc-status--at))
-                 (entry (and file (vc-status--entry file)))
-                 (keys (if (eq kind 'staged) '(:reverse t :index t) '(:reverse t))))
+                 (entry (and file (vc-status--entry file))))
       (cond ((not entry) (user-error "Not on a file"))
             ((eq kind 'conflict) (user-error "Resolve the conflict, then stage it"))
             ((eq kind 'untracked) (vc-status--discard-untracked entry))
-            ((not (y-or-n-p (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
-                                    (plist-get entry :file)))))
-            (t (vc-change-check-disk entry hunk)
-               (if hunk (apply #'vc-change-apply-hunk entry hunk "discarded" keys)
-                 (apply #'vc-change-apply-file entry "discarded" keys)))))))
+            (t (vc-change-take-out entry (and hunk (vc-change-read-hunk hunk))
+                                   (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
+                                           (plist-get entry :file))
+                                   "discarded" :index (eq kind 'staged)))))))
 
 ;;;; Visiting, diffs, logs and copy
 

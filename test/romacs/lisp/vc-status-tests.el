@@ -73,11 +73,14 @@ b.txt), git configured only there; buffers made are killed after."
     (set-buffer buffer)
     buffer))
 
-(defun vc-status-tests--do (command)
+(defun vc-status-tests--do (command &optional meanwhile)
   "Run COMMAND here, saying yes, and wait for its refresh; return the
-refusal's text, or nil."
+refusal's text, or nil.  MEANWHILE runs before the answer."
   (let ((generation vc-change--generation) (buffer (current-buffer)) (refused nil))
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (&rest _)
+                 (when meanwhile (funcall meanwhile) (setq generation vc-change--generation))
+                 t))
               ((symbol-function 'message)
                (lambda (format &rest args)
                  (let ((text (apply #'format-message format args)))
@@ -618,6 +621,31 @@ that holds the git whose command line has the word `hold' names, until
       (activate-mark)
       (should-not (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))))
+
+;; The status is read again while the question waits: what it was asked about
+;; is discarded, not what stands in its place.
+(ert-deftest vc-status-discards-what-was-asked-about ()
+  (vc-status-tests--with-repo
+    (cl-flet ((reread () (vc-status-refresh) (vc-status-tests--settle)))
+      (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\nTEN\n")
+      (vc-status-tests--write root "b.txt" "bee\nhive\nhoney\n")
+      (vc-status-tests--open root)
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "a.txt") "+TEN")
+      (should-not (vc-status-tests--do #'vc-status-discard #'reread))
+      (should (equal (vc-status-tests--read root "a.txt") "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"))
+      ;; The region's lines alone, though the region is gone.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+honey")
+      (set-mark (point))
+      (end-of-line)
+      (activate-mark)
+      (should-not (vc-status-tests--do #'vc-status-discard (lambda () (reread) (deactivate-mark))))
+      (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))
+      ;; Saved again meanwhile: refused, and nothing touched.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+hive")
+      (should-error (vc-status-tests--do #'vc-status-discard
+                                         (lambda () (vc-status-tests--write root "b.txt" "wasp\nhive\n") (reread)))
+                    :type 'user-error)
+      (should (equal (vc-status-tests--read root "b.txt") "wasp\nhive\n")))))
 
 (defun vc-status-tests--visit-change ()
   "Visit the current row and wait for its change view to finish loading."
