@@ -13,18 +13,16 @@ _loader = importlib.machinery.SourceFileLoader('lisp_loaddefs', str(ROOT / 'tool
 ld = importlib.util.module_from_spec(importlib.util.spec_from_loader('lisp_loaddefs', _loader))
 _loader.exec_module(ld)
 
-LOADUP = '''(load "emacs-lisp/byte-run")
-(load "subr")
-(load "international/charprop.el")
-(load "language/greek")
-(load "site-load" t)
+CHAIN = '''(load "byte-run.el" nil t t)
+(load "subr.el" nil t t)
+(load "regexp-opt.el" nil t t)
+(load "greek.el" nil t t)
 (if (featurep 'x)
-    (load "term/x-win"))
-  (load "indented")
+    (load "x-win.el"))
 '''
 TREE = {'byte-run': 'lisp/elisp/byte-run.el', 'subr': 'lisp/elisp/subr.el',
-        'charprop': 'lisp/international/tables/charprop.el', 'greek': 'lisp/international/locales/greek.el',
-        'loadup': 'lisp/session/loadup.el', 'loaddefs-gen': 'lisp/elisp/tools/loaddefs-gen.el',
+        'cl-generic': 'lisp/elisp/cl-generic.el', 'greek': 'lisp/international/locales/greek.el',
+        'romacs-loadup-bootstrap': 'lisp/session/romacs-loadup-bootstrap.el', 'loaddefs-gen': 'lisp/elisp/tools/loaddefs-gen.el',
         'loaddefs': 'lisp/session/loaddefs.el', 'theme-loaddefs': 'lisp/ui/themes/theme-loaddefs.el'}
 
 
@@ -43,34 +41,34 @@ def finder(tree):
 
 
 class Generation(unittest.TestCase):
-    def test_preloaded_libraries_are_read_as_gnus_build_reads_them(self):
-        self.assertEqual(ld.preloaded(LOADUP), ['byte-run', 'subr', 'charprop', 'greek'],
-                         'line-start loads by library name; site- files and nested loads are not preloads')
+    def test_preloaded_libraries_are_the_boot_chains(self):
+        self.assertEqual(ld.preloaded(CHAIN), ['cl-generic', 'byte-run', 'subr', 'regexp-opt', 'greek'],
+                         'line-start loads by library name; nested loads are not preloads')
 
     def test_excluded_files_are_found_by_name(self):
-        self.assertEqual([str(p) for p in ld.excluded(LOADUP, finder(TREE))],
-                         ['/r/lisp/elisp/byte-run.el', '/r/lisp/elisp/subr.el',
-                          '/r/lisp/international/tables/charprop.el', '/r/lisp/international/locales/greek.el'])
+        self.assertEqual([str(p) for p in ld.excluded(CHAIN, finder(TREE))],
+                         ['/r/lisp/elisp/cl-generic.el', '/r/lisp/elisp/byte-run.el', '/r/lisp/elisp/subr.el',
+                          '/r/lisp/international/locales/greek.el'], 'regexp-opt keeps its autoloads')
         with self.assertRaisesRegex(LookupError, 'no library greek'):
-            ld.excluded(LOADUP, finder({k: v for k, v in TREE.items() if k != 'greek'}))
+            ld.excluded(CHAIN, finder({k: v for k, v in TREE.items() if k != 'greek'}))
 
     def test_the_binary_loads_our_generator_and_writes_where_the_tree_keeps_loaddefs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'lisp/session').mkdir(parents=True)
-            (root / TREE['loadup']).write_text(LOADUP)
+            (root / TREE['romacs-loadup-bootstrap']).write_text(CHAIN)
             with mock.patch.object(ld.lisp_layout, 'library', library(TREE), create=True), \
                     mock.patch.object(ld.lisp_layout, 'load_path', lambda r: [r / 'lisp', r / 'lisp/elisp']), \
                     mock.patch.object(ld.lisp_layout, 'loaddefs_directories', lambda r: [r / 'lisp/elisp']), \
                     mock.patch.object(ld.lisp_layout, 'scanned_files', lambda r: [r / 'lisp/session/romacs-x.el']):
                 lisp = ld.source(root)
                 with mock.patch.object(ld.lisp_layout, 'library', library({}), create=True), \
-                        self.assertRaisesRegex(SystemExit, 'lisp-loaddefs: no library loadup'):
+                        self.assertRaisesRegex(SystemExit, 'lisp-loaddefs: no library romacs-loadup-bootstrap'):
                     ld.source(root)
         self.assertIn(f'(append load-path (list "{root}/lisp" "{root}/lisp/elisp" "{root}/etc/themes/"))', lisp)
         self.assertIn(f'(load "{root}/lisp/elisp/tools/loaddefs-gen.el" nil t t)', lisp)
         self.assertIn(f'(loaddefs-generate (list "{root}/lisp/elisp") "{root}/lisp/session/loaddefs.el" '
-                      f'(list "{root}/lisp/elisp/byte-run.el"', lisp)
+                      f'(list "{root}/lisp/elisp/cl-generic.el"', lisp)
         self.assertIn(f'"{root}/lisp/session/romacs-x.el") nil t t)', lisp)
         self.assertIn(f'(loaddefs-generate "{root}/etc/themes/" "{root}/lisp/ui/themes/theme-loaddefs.el" nil nil nil t)',
                       lisp)
