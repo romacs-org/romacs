@@ -28522,6 +28522,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-change" '("vc-git-"))
 
 
+;;; Generated autoloads from ../vc/git/vc-git-environment.el
+
+(register-definition-prefixes "vc-git-environment" '("vc-git-"))
+
+
 ;;; Generated autoloads from ../vc/git/vc-git-history.el
 
 (register-definition-prefixes "vc-git-history" '("vc-git-"))
@@ -28683,6 +28688,11 @@ one read.
 
 (fn BASE &optional TARGET)" t)
 (register-definition-prefixes "vc-rebase" '("vc-rebase-"))
+
+
+;;; Generated autoloads from ../vc/vc-ref-tag.el
+
+(register-definition-prefixes "vc-ref-tag" '("vc-ref-tag"))
 
 
 ;;; Generated autoloads from ../vc/vc-reflog.el

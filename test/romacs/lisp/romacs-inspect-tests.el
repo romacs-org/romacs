@@ -38,7 +38,9 @@
     (let ((names (mapcar (lambda (n) (format "zz-frame-%d" n)) (number-sequence 1 12))))
       (romacs-inspect--frames names)
       (should (string-suffix-p "zz-frame-10 +2 more\n" (buffer-string)))
+      (set-buffer-modified-p nil)
       (button-activate (button-at (- (point-max) 2)))
+      (should-not (buffer-modified-p))
       (should (equal (buffer-string) (concat (string-join names " ← ") "\n")))
       ;; A report that has fewer than there are cannot show them.
       (erase-buffer)

@@ -97,12 +97,13 @@ A theme's link colour may be its error's, and a stack is no alarm."
 
 (defun romacs-inspect--show-rest (button names)
   "Put frame NAMES in the place of BUTTON, on its card, point on the first."
-  (let* ((beg (button-start button)) (inhibit-read-only t)
+  (let* ((beg (button-start button))
          (card (cl-loop for key in '(line-prefix wrap-prefix romacs-block)
                         nconc (list key (get-text-property beg key)))))
     (goto-char beg)
-    (delete-region beg (button-end button))
-    (insert (apply #'propertize (concat "← " (romacs-inspect--names names)) card))
+    (with-silent-modifications
+      (delete-region beg (button-end button))
+      (insert (apply #'propertize (concat "← " (romacs-inspect--names names)) card)))
     (goto-char (+ beg 2))))
 
 (defun romacs-inspect--frames (names &optional total)

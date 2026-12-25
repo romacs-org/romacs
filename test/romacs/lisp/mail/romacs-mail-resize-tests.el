@@ -16,6 +16,10 @@
       (should (equal (get-char-property at 'face) (get-text-property 0 'face (romacs-ui-rule))))
       (should-not (local-variable-p 'window-size-change-functions))
       (romacs-mail-compose-minor-mode -1)
+      (should-not (overlays-in (point-min) (point-max)))
+      ;; A new major mode ends the minor one too.
+      (romacs-mail-compose-minor-mode 1)
+      (text-mode)
       (should-not (overlays-in (point-min) (point-max))))))
 
 (ert-deftest romacs-mail-divider-is-never-in-the-mail-sent ()

@@ -392,8 +392,11 @@ in place of text a stretch is not drawn, but its characters, with gaps."
       (progn
         ;; Before Message's own, which has no people to offer and lets nothing after it try.
         (add-hook 'completion-at-point-functions #'romacs-mail-address-at-point -10 t)
+        ;; A new major mode ends this one without turning it off.
+        (add-hook 'change-major-mode-hook #'romacs-mail-send--bare-separator nil t)
         (romacs-mail-send--decorate-separator))
     (remove-hook 'completion-at-point-functions #'romacs-mail-address-at-point t)
+    (remove-hook 'change-major-mode-hook #'romacs-mail-send--bare-separator t)
     (romacs-mail-send--bare-separator)))
 
 (with-eval-after-load 'flyspell
