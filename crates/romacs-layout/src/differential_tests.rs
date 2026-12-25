@@ -5,6 +5,7 @@
 //! (`Store::window`), so these tests only make inputs: snapshots from a
 //! seeded generator, and sequences of edits laid out by one engine, whose
 //! cache then holds what the edits before left.
+mod prefixes;
 mod retained;
 mod scroll;
 
@@ -296,7 +297,6 @@ fn edits_to_a_long_line_lay_out_as_whole() {
             both(&mut engine, &frame(vec![window.clone()]), step + 1);
         }
         let counts = engine.counts().0;
-        eprintln!("{wrap:?}: {counts:?}");
         // A truncated line is one row, read to its cut: laid out whole.
         assert_eq!(counts.lines_resumed > 20, simple && wrap != LineWrap::Truncate, "{counts:?}");
         // Some edits leave later rows where they were, in the same state.
