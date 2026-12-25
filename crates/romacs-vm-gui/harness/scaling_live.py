@@ -27,12 +27,16 @@ N is refused: its exponent would measure the probe's own overhead.  A
 keeps a native frame per form fails it long before it exhausts the stack.
 
 Batch probes run as `BINARY -Q --batch -l probes.el --eval (scaling-run ...)'
-sessions restored from a batch world prepared once, three a size, each with
-another number of conses kept live before the setup (HEAP_OFFSETS): the
-work counted is their median, so a size's count does not depend on where
-the heap happened to put the probe's objects.  The sessions share a store every job
-shares (OUTPUT/worlds); each job's sessions run in a private
-HOME of its own.  GUI probes (:gui) run as `BINARY -Q --loadup' windows,
+sessions restored from a batch world prepared once.  Where the heap puts a
+probe's objects moves its count a little, so a size's work is the median of
+three sessions, each with another number of conses kept live before the
+setup (HEAP_OFFSETS).  That matters to a :slope, a small difference of large
+counts; an exponent it moves by a hundredth, so a probe held to one runs the
+first session alone, and the other two only when that one does not pass by
+CONFIRM_BAND.  Every job's sessions share
+one store (--world-store, OUTPUT/worlds by default), and each job's run in a
+private HOME of its own, emptied after each.  --shard I/M runs every Mth probe by name from the
+Ith (0 to M-1): the M shards together run each probe once.  GUI probes (:gui) run as `BINARY -Q --loadup' windows,
 restored from the GUI world prepared in their HOME's own store (a GUI world
 is keyed on HOME, and a session prunes its store to a few), in a private
 headless labwc per job, the jobs side by side: each session is measured by its own counter,
@@ -66,15 +70,17 @@ prints the table.
 
 usage: scaling_live.py --binary PATH --output DIR [--only NAME ...]
                        [--mode all|batch|gui] [--jobs N] [--record]
-                       [--timeout 300]
+                       [--timeout 300] [--shard I/M] [--world-store DIR]
 """
 import argparse
 import concurrent.futures
+import itertools
 import json
 import math
 import os
 from pathlib import Path
 import queue
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -88,6 +94,10 @@ STACK_SLACK = 64 * 1024
 # is their median (`run_batch_probes').
 HEAP_OFFSETS = (0, 1000, 5000)
 DEFAULT_BUDGET = 1.25
+# How far under its budget the first heap offset's exponent settles a probe.
+# Another offset moved an exponent by 0.013 at most, but for 0.07 where a
+# process's output came in other pieces (`process-output').
+CONFIRM_BAND = 0.1
 # The share of an :idle GUI probe's steps a stray paint may set aside.
 IDLE_ODD = 0.1
 # A session that spends no CPU for this many times its CPU bound is hung.
@@ -255,6 +265,7 @@ def private_env(home, extra=None):
     """A private HOME/XDG/TMPDIR environment with no display. The collector marks
     on the evaluating thread alone, so that thread's instructions are all the work."""
     env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(home), 'LANG': 'C.UTF-8', 'ROMACS_GC_WORKERS': '1',
+           'ROMACS_NO_OWN_PAGES': '1',
            'XDG_CONFIG_HOME': str(home / 'config'), 'XDG_CACHE_HOME': str(home / 'cache'),
            'XDG_DATA_HOME': str(home / 'data'), 'XDG_STATE_HOME': str(home / 'state'), 'TMPDIR': str(home / 'tmp'),
            # Its own, never the user's: no socket or lock of a live session.
@@ -316,6 +327,25 @@ def make_home(home):
     (home / 'run').mkdir(mode=0o700, exist_ok=True)
 
 
+def empty_home(home):
+    """HOME as `make_home' made it, without what a session left in it."""
+    if home.exists():
+        shutil.rmtree(home)
+    make_home(home)
+
+
+def run_in_session_home(root, counter, binary, store, timeout, probe, n, offset):
+    """Run one batch session in its own fresh HOME under ROOT and remove it afterwards."""
+    own = root / f'session-{next(counter)}'
+    try:
+        make_home(own)
+        return batch(binary, own, f"(scaling-run '{probe['name']} {n} {offset})", timeout,
+                     world=True, store=store)[-1]
+    finally:
+        if own.exists():
+            shutil.rmtree(own)
+
+
 def prepare(binary, home, timeout, store=None, gui=True):
     """Make HOME, then build the worlds in STORE (else HOME's own): the GUI
     world and the batch world beside it, or with GUI nil the batch world
@@ -339,28 +369,59 @@ def median_run(results):
     return ordered[(len(ordered) - 1) // 2]
 
 
-def batch_sessions(probe):
-    """The (size, heap offset) of each batch session that measures PROBE."""
-    return [(n, offset) for n in (probe['n'], probe['n'] * probe['k']) for offset in HEAP_OFFSETS]
+def unsettled(row):
+    """Whether ROW, measured at one heap offset, wants the others: it did not
+    pass, or not strictly by CONFIRM_BAND.  One without an exponent (a refused
+    session, too little work) has nothing they could correct."""
+    if 'exponent' not in row:
+        return False
+    raw = exponent(row['work_n'], row['work_kn'], row['k'])
+    return row['status'] != 'PASS' or raw >= row['budget'] - CONFIRM_BAND
+
+
+def measured(probe, sizes):
+    """PROBE's row from SIZES, its running sessions at N and at K*N."""
+    try:
+        small, large = ([session.result() for session in sessions] for sessions in sizes)
+    except Refused as error:
+        return refused(probe, error)
+    return verdict(probe, median_run(small), median_run(large))
 
 
 def run_batch_probes(session, probes, jobs):
     """PROBES' rows, by name, JOBS sessions at a time: SESSION(probe, n, offset) is
-    one session's result, at each size the median of one per HEAP_OFFSETS, so that
-    where the heap put the probe's objects moves no count.  A probe's sessions run
-    side by side too: one slow probe never holds up the run alone."""
-    rows = {}
+    one session's result.  A :slope probe has one session per HEAP_OFFSETS at
+    each size; one held to its exponent starts with the first offset's, and has
+    the others' when that leaves it `unsettled'.  A probe's sessions run side by
+    side: one slow probe never holds up the run alone."""
+    rows, again = {}, []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        running = [(probe, [pool.submit(session, probe, *at) for at in batch_sessions(probe)]) for probe in probes]
-        for probe, sessions in running:
-            try:
-                results = [done.result() for done in sessions]
-            except Refused as error:
-                rows[probe['name']] = refused(probe, error)
-                continue
-            half = len(HEAP_OFFSETS)
-            rows[probe['name']] = verdict(probe, median_run(results[:half]), median_run(results[half:]))
+        def start(probe, offsets):
+            return [[pool.submit(session, probe, n, offset) for offset in offsets]
+                    for n in (probe['n'], probe['n'] * probe['k'])]
+        running = [(probe, start(probe, HEAP_OFFSETS[:1] if probe.get('slope') is None else HEAP_OFFSETS)) for probe in probes]
+        for probe, sizes in running:
+            row = rows[probe['name']] = measured(probe, sizes)
+            if probe.get('slope') is None and unsettled(row):
+                again.append((probe, [first + rest for first, rest in zip(sizes, start(probe, HEAP_OFFSETS[1:]))]))
+        for probe, sizes in again:
+            rows[probe['name']] = measured(probe, sizes)
     return rows
+
+
+def shard_of(text):
+    """TEXT, `I/M', as (I, M): the Ith of M shards, from 0."""
+    index, _, count = text.partition('/')
+    if not (index.isdecimal() and count.isdecimal() and int(index) < int(count)):
+        raise argparse.ArgumentTypeError(f'not a shard I/M with I from 0 to M-1: {text!r}')
+    return int(index), int(count)
+
+
+def sharded(probes, shard):
+    """The probes of PROBES in SHARD (I, M): every Mth by name, which spreads a
+    subsystem's probes, named alike, over the shards."""
+    index, count = shard
+    return sorted(probes, key=lambda probe: probe['name'])[index::count]
 
 
 def compositor_env():
@@ -502,6 +563,8 @@ def main():
     parser.add_argument('--mode', choices=('all', 'batch', 'gui'), default='all')
     parser.add_argument('--jobs', type=int, default=default_jobs())
     parser.add_argument('--record', action='store_true')
+    parser.add_argument('--shard', type=shard_of, default=(0, 1), metavar='I/M', help='run every Mth probe by name, from the Ith')
+    parser.add_argument('--world-store', type=Path, help='the batch worlds, which runs may share (default: OUTPUT/worlds)')
     parser.add_argument('--timeout', type=float, default=300, help='CPU seconds per batch session')
     args = parser.parse_args()
     args.output = args.output.resolve()
@@ -513,7 +576,7 @@ def main():
     # sessions run one after another.
     homes = [args.output / f'home-{job}' for job in range(max(1, args.jobs))]
     home = homes[0]
-    store = args.output / 'worlds'
+    store = (args.world_store or args.output / 'worlds').resolve()
     report = {'binary': str(binary), 'probes_file': str(PROBES), 'status': 'FAIL', 'rows': []}
     started = time.monotonic()
     try:
@@ -521,34 +584,25 @@ def main():
         prepare(binary, discovery, args.timeout, store, gui=False)
         probes = [probe_entry(raw) for raw in
                   batch(binary, discovery, '(scaling-list)', args.timeout, store=store)]
-        for h in homes:
-            make_home(h)
-        if args.mode != 'batch':
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(homes)) as pool:
-                list(pool.map(lambda h: prepare(binary, h, args.timeout), homes))
-        free = queue.Queue()
-        for h in homes:
-            free.put(h)
-
-        def run_in_own_home(probe, n, offset):
-            own = free.get()
-            try:
-                return batch(binary, own, f"(scaling-run '{probe['name']} {n} {offset})", args.timeout,
-                             world=True, store=store)[-1]
-            finally:
-                free.put(own)
         if args.only is not None:
             unknown = set(args.only) - {p['name'] for p in probes}
             if unknown:
                 raise Refused(f'no such probes: {sorted(unknown)}')
             probes = [p for p in probes if p['name'] in args.only]
-        batch_probes = [p for p in probes if not p['gui'] and args.mode != 'gui']
-        gui_probes = [p for p in probes if p['gui'] and args.mode != 'batch']
-        rows = run_batch_probes(run_in_own_home, batch_probes, args.jobs)
+        batch_probes = sharded([p for p in probes if not p['gui'] and args.mode != 'gui'], args.shard)
+        gui_probes = sharded([p for p in probes if p['gui'] and args.mode != 'batch'], args.shard)
+        sessions = itertools.count()
+        rows = run_batch_probes(
+            lambda probe, n, offset: run_in_session_home(args.output, sessions, binary, store, args.timeout, probe, n, offset),
+            batch_probes, args.jobs)
         if gui_probes:
-            rows.update(run_gui_probes(binary, homes, gui_probes, args.timeout))
+            gui_homes = homes[:len(gui_probes)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(gui_homes)) as pool:
+                list(pool.map(lambda h: prepare(binary, h, args.timeout), gui_homes))
+            rows.update(run_gui_probes(binary, gui_homes, gui_probes, args.timeout))
         report['rows'] = [rows[p['name']] for p in batch_probes + gui_probes]
         if args.record:
+            make_home(home)
             for row in report['rows']:
                 if row['status'] != 'PASS' and not row.get('gui') and 'exponent' in row:
                     row['callgraph'] = record(binary, home, store, row, args.output, args.timeout)

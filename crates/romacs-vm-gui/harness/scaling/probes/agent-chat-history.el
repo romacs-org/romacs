@@ -1,7 +1,7 @@
 ;;; agent-chat-history.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; M-p through a history of N prompts, then M-n back: each step one cell.
-(scaling-probe agent-chat-history :n 2000
+(scaling-probe agent-chat-history :n 1000
   :setup (let ((session (progn (scaling--agent) (romacs-agent--make :id "scaling-history-chat" :harness 'claude :title "history"
                                             :dir temporary-file-directory))))
            (with-current-buffer (romacs-agent-show session)

@@ -15,7 +15,9 @@ use std::str::FromStr;
 mod fonts;
 mod resources;
 use resources::restricted_image_href_resolver;
-pub use resources::{SvgResourceContext, resolve_embedded_image};
+pub use resources::SvgResourceContext;
+#[cfg(test)]
+pub(crate) use resources::resolve_embedded_image;
 
 use crate::decode::{orient_raster, upright_geometry};
 use romacs_display_protocol::px;
@@ -27,16 +29,6 @@ use romacs_display_protocol::{
 pub struct DecodedSvg {
     pub geometry: ResolvedImageGeometry,
     pub rgba: Vec<u8>,
-}
-
-/// Whether an SVG is being inspected intrinsically or materialized for an
-/// Emacs face.  The enum makes it impossible for the paint path to
-/// accidentally use the dimension-query defaults, which resolve an unbound
-/// SVG `currentColor` to black.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum SvgColorMode {
-    Intrinsic,
-    Face(ImageColorContext),
 }
 
 struct LoadedSvg {
@@ -58,10 +50,11 @@ struct RootGeometry {
 const DEFAULT_DPI: f64 = 96.0;
 const FALLBACK_VIEWPORT_SIZE: f32 = 0.001;
 
-#[must_use]
-pub fn query_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
+/// The intrinsic extent a decode of DATA takes, whatever its colours.
+#[cfg(test)]
+pub(crate) fn query_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
     catch_unwind(AssertUnwindSafe(|| {
-        load(data, &SvgResourceContext::Isolated, SvgColorMode::Intrinsic)
+        load(data, &SvgResourceContext::Isolated, ImageColorContext::default())
             .map(|loaded| loaded.intrinsic)
     }))
     .ok()
@@ -146,7 +139,7 @@ fn decode_inner(
     colors: ImageColorContext,
     resources: &SvgResourceContext,
 ) -> Option<DecodedSvg> {
-    let loaded = load(data, resources, SvgColorMode::Face(colors))?;
+    let loaded = load(data, resources, colors)?;
     // Paint the vector document directly into the requested raster.
     let geometry = upright_geometry(loaded.intrinsic, size, realization);
     let (raster_width, raster_height) = geometry.raster().dimensions();
@@ -176,17 +169,17 @@ fn decode_inner(
 fn load(
     data: &[u8],
     resources: &SvgResourceContext,
-    color_mode: SvgColorMode,
+    colors: ImageColorContext,
 ) -> Option<LoadedSvg> {
     let data = bounded_svg_data(data)?;
     let geometry = root_geometry(data.as_ref())?;
     if let Some(intrinsic) = geometry.view_box_dimensions() {
-        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode);
+        return load_with_dimensions(data, geometry, intrinsic, resources, colors);
     }
     if let (Some(natural_width), Some(natural_height)) = (geometry.width, geometry.height)
         && let Some(intrinsic) = ImageIntrinsicExtent::new(natural_width, natural_height)
     {
-        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode);
+        return load_with_dimensions(data, geometry, intrinsic, resources, colors);
     }
 
     // A dimensionless SVG has no viewport in GNU/librsvg. Relative child
@@ -197,7 +190,7 @@ fn load(
     let options = svg_options(data.as_ref(), &geometry, resources);
     let measurement_tree = usvg::Tree::from_data(measurement_data.as_ref(), &options).ok()?;
     let intrinsic = fallback_dimensions(&measurement_tree)?;
-    load_with_dimensions(data, geometry, intrinsic, resources, color_mode)
+    load_with_dimensions(data, geometry, intrinsic, resources, colors)
 }
 
 fn load_with_dimensions(
@@ -205,9 +198,9 @@ fn load_with_dimensions(
     geometry: RootGeometry,
     intrinsic: ImageIntrinsicExtent,
     resources: &SvgResourceContext,
-    color_mode: SvgColorMode,
+    colors: ImageColorContext,
 ) -> Option<LoadedSvg> {
-    let data = inject_root_face_color(data, &geometry, color_mode);
+    let data = inject_root_face_color(data, &geometry, colors);
     let (natural_width, natural_height) = intrinsic.dimensions();
     let (data, geometry) = normalize_root_dimensions(data, geometry, natural_width, natural_height);
     let options = svg_options(data.as_ref(), &geometry, resources);
@@ -233,11 +226,8 @@ fn load_with_dimensions(
 fn inject_root_face_color<'a>(
     data: Cow<'a, [u8]>,
     geometry: &RootGeometry,
-    color_mode: SvgColorMode,
+    colors: ImageColorContext,
 ) -> Cow<'a, [u8]> {
-    let SvgColorMode::Face(colors) = color_mode else {
-        return data;
-    };
     let mut painted = data.into_owned();
     // The rect goes in first: the attribute splice below shifts later
     // indices, while this position (just past the root's `>`) stays put

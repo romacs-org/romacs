@@ -21,13 +21,12 @@ struct ExpiringClipboard {
 impl ClipboardBackend for BlockingClipboard {
     fn set_text(
         &mut self,
-        _selection: ClipboardSelection,
         _text: Option<&str>,
     ) -> Result<(), String> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         self.started.send(()).unwrap();
         self.release.recv().unwrap();
         Ok(text_policy::TextRead::Text("released".to_owned()))
@@ -37,13 +36,12 @@ impl ClipboardBackend for BlockingClipboard {
 impl ClipboardBackend for BlockingDropClipboard {
     fn set_text(
         &mut self,
-        _selection: ClipboardSelection,
         _text: Option<&str>,
     ) -> Result<(), String> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         Ok(text_policy::TextRead::NoSelection)
     }
 }
@@ -58,14 +56,13 @@ impl Drop for BlockingDropClipboard {
 impl ClipboardBackend for ExpiringClipboard {
     fn set_text(
         &mut self,
-        _selection: ClipboardSelection,
         text: Option<&str>,
     ) -> Result<(), String> {
         self.writes.send(text.map(str::to_owned)).unwrap();
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         self.read_started.send(()).unwrap();
         self.release_read.recv().unwrap();
         Ok(text_policy::TextRead::NoSelection)
@@ -83,7 +80,6 @@ fn submitting_a_slow_native_read_never_blocks_the_caller() {
     }, answers);
 
     service.submit(ClipboardCommand::GetText {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         request: 1,
     });
@@ -126,14 +122,12 @@ fn mutation_that_expires_behind_a_slow_read_is_never_executed() {
         writes,
     }, answers);
     service.submit(ClipboardCommand::GetText {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         request: 1,
     });
     has_started.recv().unwrap();
 
     service.submit(ClipboardCommand::SetText {
-        selection: ClipboardSelection::Clipboard,
         text: Some("must not be published".to_owned()),
         expires_at: std::time::Instant::now(),
         request: 2,
@@ -166,16 +160,16 @@ struct MixedOfferClipboard {
 }
 
 impl ClipboardBackend for MixedOfferClipboard {
-    fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+    fn set_text(&mut self, _text: Option<&str>) -> Result<(), String> {
         Ok(())
     }
 
-    fn text(&mut self, _selection: ClipboardSelection, deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+    fn text(&mut self, deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
         let _ = self.deadlines.send(deadline);
         Ok(text_policy::TextRead::Text("caption".to_owned()))
     }
 
-    fn offer(&mut self, _selection: ClipboardSelection, deadline: std::time::Instant) -> Result<ClipboardOffer, String> {
+    fn offer(&mut self, deadline: std::time::Instant) -> Result<ClipboardOffer, String> {
         let _ = self.deadlines.send(deadline);
         Ok(ClipboardOffer {
             mimes: vec!["text/plain;charset=utf-8".to_owned(), "image/png".to_owned(), "image/tiff".to_owned()],
@@ -184,7 +178,6 @@ impl ClipboardBackend for MixedOfferClipboard {
 
     fn read_image(
         &mut self,
-        _selection: ClipboardSelection,
         request: &ImageRequest,
         deadline: std::time::Instant,
     ) -> Result<ImageRead, String> {
@@ -201,7 +194,6 @@ fn mixed_service(png: Vec<u8>) -> (ClipboardService, crossbeam_channel::Receiver
 
 fn read_image(mime: &str, max_bytes: usize, request: u64) -> ClipboardCommand {
     ClipboardCommand::ReadImage {
-        selection: ClipboardSelection::Clipboard,
         mime: mime.to_owned(),
         max_bytes,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
@@ -213,12 +205,10 @@ fn read_image(mime: &str, max_bytes: usize, request: u64) -> ClipboardCommand {
 fn a_mixed_offer_keeps_text_for_text_reads_and_reports_every_type() {
     let (service, result, _) = mixed_service(vec![0x89, b'P', b'N', b'G']);
     service.submit(ClipboardCommand::GetText {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         request: 1,
     });
     service.submit(ClipboardCommand::Offers {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         request: 2,
     });
@@ -270,7 +260,6 @@ fn a_text_read_is_bounded_by_the_requests_own_deadline() {
     let (service, result, seen) = mixed_service(vec![1]);
     let expires_at = std::time::Instant::now() + Duration::from_secs(5);
     service.submit(ClipboardCommand::GetText {
-        selection: ClipboardSelection::Clipboard,
         expires_at,
         request: 12,
     });
@@ -282,16 +271,15 @@ fn a_text_read_is_bounded_by_the_requests_own_deadline() {
 fn an_absence_found_at_the_deadline_is_a_timeout() {
     struct EmptyClipboard;
     impl ClipboardBackend for EmptyClipboard {
-        fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+        fn set_text(&mut self, _text: Option<&str>) -> Result<(), String> {
             Ok(())
         }
-        fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+        fn text(&mut self, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
             Ok(text_policy::TextRead::NoSelection)
         }
     }
     let read = |expires_at| {
         execute_command(&mut EmptyClipboard, ClipboardCommand::GetText {
-            selection: ClipboardSelection::Clipboard,
             expires_at,
             request: 13,
         })
@@ -327,17 +315,16 @@ fn an_image_read_never_reads_text_types() {
 fn a_backend_without_images_says_so_instead_of_reporting_absence() {
     struct TextOnlyClipboard;
     impl ClipboardBackend for TextOnlyClipboard {
-        fn set_text(&mut self, _selection: ClipboardSelection, _text: Option<&str>) -> Result<(), String> {
+        fn set_text(&mut self, _text: Option<&str>) -> Result<(), String> {
             Ok(())
         }
-        fn text(&mut self, _selection: ClipboardSelection, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
+        fn text(&mut self, _deadline: std::time::Instant) -> Result<text_policy::TextRead, String> {
             Ok(text_policy::TextRead::NoSelection)
         }
     }
     let (answers, result) = crossbeam_channel::unbounded();
     let service = ClipboardService::with_backend(TextOnlyClipboard, answers);
     service.submit(ClipboardCommand::Offers {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now() + Duration::from_secs(5),
         request: 7,
     });
@@ -349,7 +336,6 @@ fn a_backend_without_images_says_so_instead_of_reporting_absence() {
 #[test]
 fn image_requests_are_rejected_in_their_own_reply_shape() {
     let offers = ClipboardCommand::Offers {
-        selection: ClipboardSelection::Clipboard,
         expires_at: std::time::Instant::now(),
         request: 9,
     };
@@ -364,7 +350,6 @@ fn image_requests_are_rejected_in_their_own_reply_shape() {
 fn an_expired_image_read_never_reaches_the_backend() {
     let (service, result, seen) = mixed_service(vec![1]);
     service.submit(ClipboardCommand::ReadImage {
-        selection: ClipboardSelection::Clipboard,
         mime: "image/png".to_owned(),
         max_bytes: 1024,
         expires_at: std::time::Instant::now(),

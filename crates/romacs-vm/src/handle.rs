@@ -138,13 +138,6 @@ impl<'vm> Local<'vm> {
     pub fn next_overlay_change_byte(self, position: ByteOffset) -> Result<ByteOffset> {
         self.vm.next_overlay_change_byte(self.value, position)
     }
-    /// One property of this overlay by symbol name; nil when absent.
-    /// # Errors
-    /// The value must be an overlay.
-    pub fn overlay_property_named(self, key: &str) -> Result<Local<'vm>> {
-        let value = self.vm.overlay_property_named(self.value, key)?;
-        Ok(Local::new(self.vm, value))
-    }
 }
 
 /// `eq`: the same object (or immediate) of the same `Vm`.

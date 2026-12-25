@@ -148,7 +148,7 @@ impl Vm {
 fn symbol_subject(p: Primitive) -> bool {
     use Primitive as P;
     matches!(p, P::Boundp | P::Fboundp | P::Get | P::Put | P::Fset | P::Defalias | P::Featurep | P::SymbolValue
-        | P::Set | P::Makunbound | P::SpecialVariableP | P::CustomVariableP | P::MakeVariableBufferLocal
+        | P::Set | P::Makunbound | P::SpecialVariableP | P::MakeVariableBufferLocal
         | P::MakeLocalVariable | P::MakeObsolete | P::MakeObsoleteVariable | P::DefvarBoundp
         | P::DefvarSetDefault | P::DefvarFileLocal)
 }

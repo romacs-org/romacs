@@ -463,15 +463,6 @@ fn render_command_set_window_title() {
 }
 
 #[test]
-fn render_command_request_attention() {
-    let cmd = RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: true });
-    match cmd {
-        RenderCommand::Window(WindowCommand::RequestAttention { urgent, .. }) => assert!(urgent),
-        other => panic!("Expected RequestAttention, got {other:?}"),
-    }
-}
-
-#[test]
 fn render_command_update_visual_config() {
     let cmd = RenderCommand::Config(ConfigCommand::SetVisualConfig(VisualConfig::default()));
     match cmd {
@@ -641,14 +632,14 @@ fn thread_comms_cmd_channel_bounded_capacity() {
     for _ in 0..COMMAND_CHANNEL_CAPACITY {
         comms
             .cmd_tx
-            .try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: false }))
+            .try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1) }))
             .unwrap();
     }
 
     // Next ordinary try_send should fail (channel full)
     let result = comms
         .cmd_tx
-        .try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: false }));
+        .try_send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1) }));
     assert!(
         result.is_err(),
         "cmd channel should be full after {COMMAND_CHANNEL_CAPACITY} sends"
@@ -665,7 +656,7 @@ fn channel_sends_multiple_commands_in_order() {
         .unwrap();
     comms
         .cmd_tx
-        .send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: false }))
+        .send(RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1) }))
         .unwrap();
     comms
         .cmd_tx
@@ -679,7 +670,7 @@ fn channel_sends_multiple_commands_in_order() {
         other => panic!("Expected Shutdown, got {other:?}"),
     }
     match comms.cmd_rx.try_recv().unwrap() {
-        RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1), urgent: false }) => {}
+        RenderCommand::Window(WindowCommand::RequestAttention { frame: crate::thread_comm::FrameRef::Frame(1) }) => {}
         other => panic!("Expected RefreshFrameOpacity, got {other:?}"),
     }
     match comms.cmd_rx.try_recv().unwrap() {

@@ -2,7 +2,7 @@
 //! when its FLAGS ask for presentation (bit 256).
 #![forbid(unsafe_code)]
 
-use super::fontify::slice_bytes;
+use super::syms::sub_slice;
 use super::{POLL_STRIDE, R};
 use crate::Value;
 use crate::buffer::bulk_runs::ByteCharMapper;
@@ -34,12 +34,12 @@ pub(super) fn collect_spans(
         let mut at = |b: usize| mapper.char_of_byte(b);
         out.push(match span {
             PresentationSpan::Block { name, begin, head_end, lang, body, close, end } => MappedSpan::Block {
-                name: slice_bytes(slice, base, name).to_ascii_lowercase(),
-                lang: lang.as_ref().map(|l| slice_bytes(slice, base, l).to_vec()),
+                name: sub_slice(slice, base, name).to_ascii_lowercase(),
+                lang: lang.as_ref().map(|l| sub_slice(slice, base, l).to_vec()),
                 pos: [at(*begin), at(*head_end), at(*body), at(*close), at(*end)],
             },
             PresentationSpan::Info { key, hash, value } => MappedSpan::Info {
-                key: slice_bytes(slice, base, key).to_ascii_lowercase(),
+                key: sub_slice(slice, base, key).to_ascii_lowercase(),
                 pos: [at(*hash), at(*value)],
             },
             PresentationSpan::Properties { open, line_end } => MappedSpan::Properties {
@@ -50,11 +50,11 @@ pub(super) fn collect_spans(
 }
 
 impl Leaf<'_> {
-    /// Cons the records for `spans` in order onto `tail`:
+    /// Cons the records for `spans` in order:
     /// `(:block TYPE BEG HEAD-END LANG BODY CLOSE END)`,
     /// `(:info KEY HASH VALUE)` and `(:properties BEG END LINE-END)`.
-    pub(super) fn org_presentation_records(&mut self, spans: Vec<MappedSpan>, tail: Value) -> R<Value> {
-        let mut list = tail;
+    pub(super) fn org_presentation_records(&mut self, spans: Vec<MappedSpan>) -> R<Value> {
+        let mut list = Value::NIL;
         for (idx, span) in spans.into_iter().rev().enumerate() {
             if idx != 0 && idx.is_multiple_of(POLL_STRIDE) {
                 self.vm.native_poll()?;

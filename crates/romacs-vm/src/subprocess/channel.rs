@@ -4,7 +4,7 @@ use crate::framing::{Frame, Framer, Kind};
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd, RawFd};
 
-/// Why a descriptor is in `process_select`'s poll.
+/// Why a descriptor is in a process wait's poll.
 #[derive(Clone, Copy)]
 pub(crate) enum Wake {
     Read,

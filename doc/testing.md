@@ -203,6 +203,11 @@ Choose `--mode batch` or `--mode gui` and `--only NAME ...`. With a frame-pointe
 build, `--record` captures call graphs for overruns. The gate's `scaling`
 test runs the batch probes.
 
+For the keys of a layout that writes no Latin letters run
+`python3 crates/romacs-vm-gui/harness/layout_keys_live.py --binary BINARY --output OUTPUT`
+and again with `--display x11`. It types a real `us,gr` keyboard and needs
+`xkbcli` and `Xwayland`.
+
 Lisp that reads state, waits and then writes it can lose what another turn
 wrote meanwhile. Add its two operations as a pair to
 `crates/romacs-vm-gui/harness/turn_stress/pairs.el` and run

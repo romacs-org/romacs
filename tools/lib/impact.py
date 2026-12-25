@@ -530,6 +530,22 @@ def includers(support, sources, tests_dir):
     return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
 
 
+def cross_includers(support, sources, tests_dir, by_dir):
+    """Cross-crate Rust files outside TESTS_DIR that include SUPPORT via a path
+    naming `PACKAGE/tests/support/NAME.rs`: returns `(package, test_stem_or_None)` pairs."""
+    qualified = support.split('/', 1)[1] if '/' in support else support
+    found = set()
+    for path, text in sources.items():
+        if path.startswith(tests_dir) or qualified not in text:
+            continue
+        owner, owner_dir = owner_of(path, by_dir)
+        if not owner:
+            continue
+        test = re.fullmatch(r'tests/([^/]+)\.rs', path[len(owner_dir) + 1:])
+        found.add((owner, test.group(1) if test else None))
+    return found
+
+
 def harness_importers(changed, root, *, exclude=()):
     """Module stems under HARNESS_DIR that are CHANGED or transitively import it."""
     harness = root / HARNESS_DIR
@@ -672,6 +688,12 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 users = includers(path, sources, f'{pdir}/tests/')
                 for user in sorted(users):
                     files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
+                cross = cross_includers(path, sources, f'{pdir}/tests/', by_dir)
+                for user_package, user_file in sorted(cross, key=lambda pair: (pair[0], pair[1] or '')):
+                    if user_file:
+                        files.setdefault(f'{user_package}::{user_file}', f'includes {path}')
+                    else:
+                        whole(user_package, f'includes {path}')
                 if not users:
                     whole(package, f'{rest}: no test file names it')
             elif rest == 'tests/all/standalone.txt' and package in test_modules.PACKAGES:

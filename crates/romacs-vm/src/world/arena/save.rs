@@ -327,6 +327,7 @@ fn settle(backing: &SaveBacking, mut fields: ImageFields) -> std::io::Result<Set
 /// # Safety
 /// FIELDS.root must be the address of a live allocation of the arena the
 /// image's reader takes ownership of.
+#[cfg(any(test, all(feature = "test-hooks", target_os = "linux")))]
 // UNSAFE(only the caller knows what FIELDS.root holds, which the reader takes)
 pub unsafe fn write_save(file: &std::fs::File, fields: ImageFields) -> std::io::Result<usize> {
     let backing = backing();

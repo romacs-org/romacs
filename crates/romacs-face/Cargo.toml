@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Evaluator-free face and theme model for Romacs: immutable faces, themes as values, inheritance resolved once"
+description = "Evaluator-free faces for Romacs: checked face data and the merge redisplay paints with"
 
 # This crate must never depend on an evaluator or the layout engine. A face is
 # plain data; the Lisp API converts Lisp values into it at the boundary, so the
@@ -17,7 +17,7 @@ rustc-hash.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-# Programs that must not reach a theme's internals (tests/generation.rs).
+# Programs that must not get around the face types (tests/compile_fail.rs).
 romacs-compile-fail = { path = "../romacs-compile-fail" }
 
 [lints]

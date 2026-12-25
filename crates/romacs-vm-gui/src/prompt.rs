@@ -267,10 +267,6 @@ pub fn closes(event: &InputEvent) -> bool {
     romacs_vm_gui::presentation::is_window_close(event)
 }
 
-/// What one transport event means to a waiting prompt. By reference: a
-/// tracked event's receipt must not be cloned or dropped here, only consumed
-/// with the event itself. PAINTED is the frame on screen, and HELD
-/// the buttons a read took the press of, for a pointer's.
 /// A window's SCALE-FACTOR as the VM keeps its device scale.
 #[expect(clippy::cast_possible_truncation, reason = "a display scale factor fits in f32")]
 pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
@@ -296,6 +292,10 @@ fn event_frame_of(event: &InputEvent, painted: Option<&romacs_layout_input::Fram
     }
 }
 
+/// What one transport event means to a waiting prompt. By reference: a
+/// tracked event's receipt must not be cloned or dropped here, only consumed
+/// with the event itself. PAINTED is the frame on screen, and HELD
+/// the buttons a read took the press of, for a pointer's.
 fn classify(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>, held: crate::native::Held) -> Option<HostEvent> {
     match event {
         // A platform key keeps its ingress for the command step reading it.
@@ -477,7 +477,7 @@ impl GuiHost {
         if frame.roots.is_none() && !shared.roots.active() { return Ok(true); }
         let first = romacs_vm::NativeRoot {
             id: romacs_display_runtime::paint_host::INITIAL_FRAME, width: frame.frame.width, height: frame.frame.height,
-            focused: false, visible: true, iconified: false,
+            visible: true, iconified: false,
         };
         let roots = frame.roots.as_deref().unwrap_or(std::slice::from_ref(&first));
         shared.roots.reconcile(roots, &self.sender, &self.images)?;

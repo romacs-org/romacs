@@ -27,6 +27,10 @@ fn keys() -> Vec<InputEvent> {
             keys.push(key(FrontendKey::Character(c), m));
         }
     }
+    // A key of a Greek layout sends its own character, not its Latin letter.
+    for &m in &modifiers {
+        keys.push(key(FrontendKey::Foreign { typed: 'λ', latin: 'l' }, m));
+    }
     let keysyms = [0xff08, 0xff09, 0xff0d, 0xff1b, 0xff50, 0xff51, 0xff52, 0xff53, 0xff54, 0xff55, 0xff56, 0xff57,
                    0xff63, 0xffff, 0xffbe, 0xffbf, 0xffc0, 0xffc1, 0xffc2, 0xffc3, 0xffc4, 0xffc5, 0xffc6, 0xffc7, 0xffc8, 0xffc9];
     let modifiers = [0, ROMACS_SHIFT_MASK, ROMACS_CTRL_MASK, ROMACS_META_MASK, ROMACS_CTRL_MASK | ROMACS_SHIFT_MASK,
@@ -42,7 +46,7 @@ fn keys() -> Vec<InputEvent> {
 /// The Lisp reader's form of EVENT, a command event.
 fn lisp(event: &CommandEvent) -> String {
     match event {
-        CommandEvent::Character(code) => code.to_string(),
+        CommandEvent::Character(code) | CommandEvent::Foreign { typed: code, .. } => code.to_string(),
         // By name: `C-[' does not read as a symbol.
         CommandEvent::Named(name) => format!("(intern {name:?})"),
         CommandEvent::Pointer(_) => unreachable!("a key"),

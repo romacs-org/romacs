@@ -14,7 +14,6 @@ fn basic_kind(kind: Kind) -> Kind {
     match kind {
         Kind::Bytes => Kind::String,
         Kind::ByteBuffer => Kind::Buffer,
-        Kind::SyntaxTable => Kind::CharTable,
         kind => kind,
     }
 }
