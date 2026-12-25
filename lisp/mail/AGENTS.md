@@ -7,18 +7,18 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - `lisp/mail/romacs-mail.el` owns options, `romacs-mail-account` expansion to
   wire JSON, the non-blocking socket (`romacs-mail-runtime.el` says where) and the read-only SQLite connection.
   Modes with `romacs-mail-keep-index-open` can still page rows after disconnect.
-- `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, tag chips and
-  theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
+- `lisp/mail/romacs-mail-look.el` owns `romacs-mail-glyphs`, dates, sender names, match marks,
+  tag chips, notices and theme-derived faces. Selection uses `romacs-list-row` with a `minibuffer-prompt` bar.
   `romacs-mail-author-palette` separates senders of one hue in a thread.
 - `lisp/mail/romacs-mail-commands.el`: shared commands (tags, `k`, `c` stash, raw,
-  pipe, save, `s`, jump, sync), tag-count cache; views set the buffer-local
+  pipe, save, `s`, jump, sync); views set the buffer-local
   `romacs-mail-target-function`; `lisp/mail/romacs-mail-point.el`: the mail they act on.
 - `lisp/mail/romacs-mail-home.el`: the `romacs-mail` dashboard (saved searches, async
   `count`, daemon Tags, `romacs-working` per account); a saved search's `:key`
   works under `j` (a popup of the searches), never as a top-level key.
 - `lisp/mail/romacs-mail-search.el` pages threads in `romacs-list-rows-mode`. `s` previews
   as typed, `/` and `l` filter, `L` clears. `lisp/mail/romacs-mail-find.el` reads queries
-  (`addresses`, `tag:`, `date:`) and shares marks, chips and hits with the tree.
+  (`addresses`, `tag:`, `date:`), holds the index's tags and folders, and shares chips and hits with the tree.
 - `lisp/mail/romacs-mail-show.el` opens single messages flat, others per `romacs-mail-thread-view`, and fetches `part`.
   `lisp/mail/romacs-mail-message.el` owns tags, headings, cached `mm-decode`/EPG bodies and folds.
 - `lisp/mail/romacs-mail-html.el`: HTML email rendering in `romacs-browser` (`html` RPC, local PGP hardening, `romacs-mail-html-view-mode`).
@@ -45,7 +45,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/mail/romacs-mail-tests.el` (fake daemon: bind
-`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-identity-tests.el`,
+`romacs-mail-tests--capabilities` for new requests), `...-e2e-tests.el`, `...-home-tests.el`, `...-identity-tests.el`,
 `...-place-tests.el` (the rule, by draw and command) and `...-seen-tests.el` (`ROMACS_MAIL_PROGRAM`).
 
 ## Traps

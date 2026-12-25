@@ -265,17 +265,15 @@ are inlined; local hardening is reserved for decrypted or daemon-unseen HTML."
 Uses local hardening when decrypted HTML must be used, else daemon RPC `html'."
   (if (romacs-mail-html--use-local-p msg body-html)
       (funcall callback (romacs-mail-html--write-temp (romacs-mail-html-harden body-html policy)) nil)
-    (if (and (romacs-mail-connected-p) (not (romacs-mail-find-capable-p "html")))
-        (romacs-mail--notify "Mail daemon does not support HTML rendering" 'error)
-      (romacs-mail-request
-       "html" (romacs-mail-html--rpc-params msg policy)
-       (lambda (result err)
-         (if err
-             (romacs-mail--notify
-              (format "HTML view failed: %s" (or (and (hash-table-p err) (gethash "message" err)) "error"))
-              'error)
-           (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
-             (funcall callback path (gethash "tmp_dir" result)))))))))
+    (romacs-mail-request
+     "html" (romacs-mail-html--rpc-params msg policy)
+     (lambda (result err)
+       (if err
+           (romacs-mail--notify
+            (format "HTML view failed: %s" (romacs-mail-error-text err))
+            'error)
+         (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
+           (funcall callback path (gethash "tmp_dir" result))))))))
 
 (defun romacs-mail-html--open-in-cef (url window)
   "Open URL in `romacs-browser' using WINDOW placement (`same' or `other')."
