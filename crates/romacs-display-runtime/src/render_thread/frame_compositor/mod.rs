@@ -111,6 +111,10 @@ impl FrameCompositor {
         self.shown_surfaces = referenced;
     }
 
+    pub(in crate::render_thread) fn shown_surfaces(&self) -> &HashSet<u32> {
+        &self.shown_surfaces
+    }
+
     /// Whether the last presented picture shows any of SURFACES.
     pub(in crate::render_thread) fn shows_any(&self, surfaces: &HashSet<u32>) -> bool {
         !self.shown_surfaces.is_disjoint(surfaces)

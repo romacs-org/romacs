@@ -103,12 +103,10 @@ impl RenderApp {
         std::thread::spawn(move || {
             let _ = sender.send(Message::Opened(id, open(&path, password.as_deref())));
         });
-        self.request_documents_redraw();
     }
 
     pub(super) fn handle_document_update(&mut self, id: u32, change: DocumentChange) {
         self.documents.update(id, change);
-        self.request_documents_redraw();
     }
 
     pub(super) fn handle_document_free(&mut self, id: u32) {
@@ -137,9 +135,22 @@ impl RenderApp {
         self.documents.busy()
     }
 
+    /// Draw the views a drain's commands made or changed, which came after
+    /// the pass's `service_surfaces`, and redraw the windows showing them.
+    pub(super) fn redraw_updated_documents(&mut self) {
+        self.render_dirty_documents(romacs_display_protocol::frame_time::observe_platform_now().into_instant());
+        self.redraw_written_surfaces();
+    }
+
+    /// Redraw the windows showing a document view; the others keep their
+    /// picture.
     pub(super) fn request_documents_redraw(&mut self) {
-        self.frame_windows.mark_top_level_dirty();
-        self.frame_windows.for_each_top_level_window(super::frame_windows::GuiFrameWindowState::request_redraw);
+        let shown = self.frame_windows.windows.values()
+            .flat_map(|window| window.render.compositor.shown_surfaces())
+            .copied()
+            .filter(|&id| self.documents.contains(id))
+            .collect();
+        self.frame_windows.redraw_windows_showing(&shown);
     }
 }
 
@@ -177,6 +188,8 @@ impl RenderApp {
                 }
             }
         }
-        self.request_documents_redraw();
     }
 }
+
+#[cfg(test)]
+mod tests;

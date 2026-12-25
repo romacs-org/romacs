@@ -1,5 +1,5 @@
 use super::RenderApp;
-use crate::thread_comm::{ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
+use crate::thread_comm::{AssetCommand, ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
 
 impl RenderApp {
     /// During connection-only/GPU startup, configuration and frame lifecycle
@@ -74,6 +74,7 @@ impl RenderApp {
             return true;
         }
         let mut should_exit = false;
+        let mut documents = false;
 
         while let Some(cmd) = self
             .startup_commands
@@ -92,11 +93,15 @@ impl RenderApp {
                     should_exit = true;
                 }
                 RenderCommand::Window(c) => self.handle_window(c),
-                RenderCommand::Asset(c) => self.handle_asset(c),
+                RenderCommand::Asset(c) => {
+                    documents |= matches!(c, AssetCommand::DocumentCreate { .. } | AssetCommand::DocumentUpdate { .. });
+                    self.handle_asset(c);
+                }
                 RenderCommand::Config(c) => self.handle_config(c),
                 RenderCommand::Clipboard(c) => self.handle_clipboard(c),
             }
         }
+        if documents { self.redraw_updated_documents(); }
 
         should_exit
     }
