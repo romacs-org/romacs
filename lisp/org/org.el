@@ -17767,18 +17767,17 @@ this numeric value."
 (defun org-copy-visible (beg end)
   "Copy the visible parts of the region."
   (interactive "r")
-  (let ((result ""))
+  (let ((parts nil))
     (while (/= beg end)
-      (while (org-invisible-p beg)
-	(setq beg (org-fold-next-visibility-change beg end)))
       (let ((next (org-fold-next-visibility-change beg end)))
-	(setq result (concat result (buffer-substring beg next)))
+	(unless (org-invisible-p beg)
+	  (push (buffer-substring beg next) parts))
 	(setq beg next)))
     ;; Prevent Emacs from adding full selected text to `kill-ring'
     ;; when `select-enable-primary' is non-nil.  This special value of
     ;; `deactivate-mark' only works since Emacs 29.
     (setq deactivate-mark 'dont-save)
-    (kill-new result)
+    (kill-new (string-join (nreverse parts)))
     (message "Visible strings have been copied to the kill ring.")))
 
 (defun org-copy-special ()
