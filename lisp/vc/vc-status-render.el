@@ -16,6 +16,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-icons-roles)
+(require 'romacs-quantity)
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
@@ -102,7 +103,7 @@ ref it is: a branch and a tag may share it."
   "The cell that ends a row: how long before NOW its TIME was, or \"\".
 It ends at the window's edge, not after a count of columns: a subject in
 another script may be drawn wider than its columns."
-  (let ((age (vc-change-age time now)))
+  (let ((age (romacs-age time now)))
     (if (string-empty-p age) ""
       (concat (propertize (make-string (max 2 (- 6 (string-width age))) ?\s)
                           'display `(space :align-to (- right ,(string-width age))))
@@ -223,26 +224,18 @@ scanning DATA's files."
   "Return a 1-space string displaying as whitespace aligned to column COL."
   (propertize " " 'display `(space :align-to ,col)))
 
-(defun vc-status-render--linked-main (root data)
-  "Return DATA's main worktree root when ROOT is a linked worktree, else nil."
-  (when-let* ((main (plist-get data :main-root)))
-    (unless (equal (file-name-as-directory (file-truename (expand-file-name main)))
-                   (file-name-as-directory (file-truename (expand-file-name root))))
-      main)))
-
 (defun vc-status-render--head-tag (data)
   "What DATA's worktree has checked out, a branch or a lone commit, as a tag."
   (if-let* ((branch (plist-get data :branch))) (vc-ref-tag 'current branch)
     (vc-ref-tag 'head "detached")))
 
-(defun vc-status-render--header-cols (root data)
-  "Compute shared (:tag :dist) column widths for header rows of ROOT and DATA."
+(defun vc-status-render--header-cols (data)
+  "Compute shared (:tag :dist) column widths for header rows of DATA."
   (let* ((head-tag (vc-status-render--head-tag data))
          (up (plist-get data :upstream))
          (up-tag (and up (vc-ref-tag 'remote up)))
          (near-tag (and (vc-status-render--tag-visible-p data) (vc-status-render--nearest-tag data)))
-         (linked (and (vc-status-render--linked-main root data)
-                      (vc-ref-tag 'worktree "linked")))
+         (linked (and (plist-get data :linked-main) (vc-ref-tag 'worktree "linked")))
          (ab (and up (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))))
     (list :tag (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-tag up-tag near-tag linked)))))
           :dist (if ab (string-width ab) 0))))
@@ -310,9 +303,9 @@ scanning DATA's files."
   (when (vc-status-render--tag-visible-p data)
     (concat (vc-status-render--label "Tag") (vc-status-render--nearest-tag data) "\n")))
 
-(defun vc-status-render--linked-row (root data cols owner)
-  "Render the Worktree row when ROOT is a linked worktree of DATA's main root."
-  (when-let* ((main (vc-status-render--linked-main root data)))
+(defun vc-status-render--linked-row (data cols owner)
+  "Render the Worktree row of DATA read in a linked worktree, else nil."
+  (when-let* ((main (plist-get data :linked-main)))
     (let* ((dist-w (plist-get cols :dist))
            (info-col (+ vc-status-render--label-width (plist-get cols :tag)
                         (if (> dist-w 0) (+ 2 dist-w) 0) 2)))
@@ -349,11 +342,11 @@ scanning DATA's files."
           (or state "")
           "\n"))
 
-(defun vc-status-render-header (root data err slow waiting owner now width)
+(defun vc-status-render-header (data err slow waiting owner now width)
   "Render the status buffer's top header block without key hints.
-ROOT is the repository root, DATA the status plist, ERR any error
-string, SLOW and WAITING describe a slow read, OWNER is any live agent
-in ROOT, NOW is unix time and WIDTH is window width in columns."
+DATA is the status plist, ERR any error string, SLOW and WAITING
+describe a slow read, OWNER is any live agent in its worktree, NOW is
+unix time and WIDTH is window width in columns."
   (let ((operation (plist-get data :operation))
         (bisect (plist-get data :bisect)))
     (concat
@@ -364,11 +357,11 @@ in ROOT, NOW is unix time and WIDTH is window width in columns."
                "\n"))
      (cond (err (concat (propertize err 'face 'error) "\n"))
            ((null data) (concat (propertize "Reading the status..." 'face 'vc-status-label) "\n"))
-           (t (let ((cols (vc-status-render--header-cols root data)))
+           (t (let ((cols (vc-status-render--header-cols data)))
                 (concat (vc-status-render--head-row data cols now width)
                         (or (vc-status-render--upstream-row data cols width) "")
                         (or (vc-status-render--tag-row data) "")
-                        (or (vc-status-render--linked-row root data cols owner) "")))))
+                        (or (vc-status-render--linked-row data cols owner) "")))))
      (and operation (not (eq operation 'bisect)) (vc-status-render--banner operation))
      (and bisect (vc-status-render--banner 'bisect (vc-status-render--bisect-state bisect (plist-get data :oid))))
      (when (and data (not err) (null (plist-get data :files)))

@@ -100,7 +100,7 @@ SCENE_NAMES = ('prose', 'org', 'org-indent', 'prettify', 'messages', 'jabber', '
 
 DOWN = [C('n')] * 12
 MAIL_READY = {
-    'mail-home': "(and (eq major-mode 'romacs-mail-home-mode) romacs-mail--tag-counts (not romacs-mail-home--indexing))",
+    'mail-home': "(and (eq major-mode 'romacs-mail-home-mode) romacs-mail--tag-counts (not (romacs-mail-indexing-p (romacs-mail-status))))",
     'mail-search': f"(and (eq major-mode 'romacs-mail-search-mode) (> (length (romacs-list-shown-rows)) {len(DOWN)}))",
 }
 KEYS = [C('p')] * 6 + [M('>'), M('<'), C('s'), T('the'), C('s'), C('s'), C('g'), C('g'),

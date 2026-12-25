@@ -127,7 +127,7 @@ Recent commits exclude commits already listed in Unpushed."
 
 (defun vc-status--header ()
   "Render the header block above the sections."
-  (vc-status-render-header (vc-status--root) vc-status--data vc-status--error
+  (vc-status-render-header vc-status--data vc-status--error
                            vc-status--slow vc-status--waiting (vc-status--owner)
                            (float-time) (vc-status--window-width)))
 
@@ -305,9 +305,10 @@ its rows have come, else what shows."
           (unless vc-status--goal (setq vc-status--goal goal))))))
     (vc-status--settle-restored)))
 
-(defun vc-status--fingerprint (data)
-  "DATA, a status, its files on disk fingerprinted (`vc-change-fingerprint')."
+(defun vc-status--facts (data)
+  "DATA, a status, its files fingerprinted and its :linked-main found."
   (let ((root (vc-status--root)))
+    (plist-put data :linked-main (vc-status-worktrees-linked-main (plist-get data :main-root) root))
     (plist-put data :files
                (mapcar (lambda (entry)
                          (if (eq (plist-get entry :section) 'staged) entry (vc-change-fingerprint entry root)))
@@ -319,7 +320,7 @@ its rows have come, else what shows."
   (vc-change-end-write)
   (vc-status--settled)
   (when data
-    (setq vc-status--data (vc-status--fingerprint data))
+    (setq vc-status--data (vc-status--facts data))
     (vc-status--cache-tree-summary vc-status--data))
   (setq vc-status--error error)
   (vc-status--render)
@@ -495,7 +496,7 @@ or the files of the section on its heading, only those."
     (cond ((eq kind 'staged) (user-error "Already staged"))
           ((not (memq kind '(untracked unstaged conflict))) (user-error "Nothing to stage here"))
           ((and hunk (eq kind 'unstaged))
-           (vc-change-apply-hunk (vc-status--entry file) hunk "staged" :cached t))
+           (vc-change-apply-hunk (vc-status--entry file) (vc-change-read-hunk hunk) "staged" :cached t))
           (file (vc-status--stage-paths (vc-status--paths (vc-status--entry file))))
           (t (vc-status--stage-paths (vc-status--section-paths kind))))))
 
@@ -505,7 +506,7 @@ file, or the staged files on the section's heading, only those."
   (interactive nil vc-status-mode)
   (pcase-let ((`(,kind ,file ,hunk) (vc-status--at)))
     (cond ((not (eq kind 'staged)) (user-error "Nothing staged here"))
-          (hunk (vc-change-apply-hunk (vc-status--entry file) hunk "unstaged" :cached t :reverse t))
+          (hunk (vc-change-apply-hunk (vc-status--entry file) (vc-change-read-hunk hunk) "unstaged" :cached t :reverse t))
           (file (vc-status--backend 'unstage "unstaged" (vc-status--paths (vc-status--entry file))))
           (t (vc-status-unstage-all)))))
 
@@ -529,34 +530,36 @@ argument), the Untracked section's too.  Conflicts are left alone."
     (ignore-errors (delete-directory dir)))
   (ignore-errors (delete-directory directory)))
 
-(defun vc-status--unlinked-path (file root)
-  "FILE's path under ROOT, a true name; refused once a link leads there."
-  (let* ((path (vc-change-path file root)) (parent (file-name-directory path)))
-    (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
-    path))
+(defun vc-status--delete-files (entries root)
+  "Delete ENTRIES' files under ROOT, all checked first and each again right
+before its own delete.  One refused or failing then says what is gone."
+  (let ((check (lambda (entry &optional again) (vc-change-check-disk entry nil again) (vc-change-unlinked-path (plist-get entry :file) root)))
+        (gone 0))
+    (mapc check entries)
+    (condition-case err
+        (dolist (entry entries)
+          (let ((path (funcall check entry t)))
+            (when (or (file-symlink-p path) (file-regular-p path)) (delete-file path delete-by-moving-to-trash)))
+          (cl-incf gone))
+      (t (error "%s (deleted %d of %d, kept the rest)" (error-message-string err) gone (length entries))))))
 
-(defun vc-status--delete (status change root files &optional directory)
-  "Delete FILES, untracked paths under ROOT, then refresh STATUS.
-ROOT is a true name from before the question (`vc-status--unlinked-path')."
+(defun vc-status--delete (status change root entries &optional directory)
+  "Delete ENTRIES under ROOT, its true name before asking, then refresh STATUS."
   (with-current-buffer status
-    (vc-change-write
-     "discarded"
-     (lambda ()
-       (dolist (file files)
-         (let ((path (vc-status--unlinked-path file root)))
-           (when (or (file-symlink-p path) (file-regular-p path))
-             (delete-file path delete-by-moving-to-trash))))
-       (when directory (vc-status--remove-empty-directories (vc-status--unlinked-path directory root)))
-       (vc-change-applied status change "discarded" nil)))))
+    (vc-change-write "discarded"
+      (lambda ()
+        (vc-status--delete-files entries root)
+        (when directory (vc-status--remove-empty-directories (vc-change-unlinked-path directory root)))
+        (vc-change-applied status change "discarded" nil)))))
 
 (defun vc-status--confirm-delete (status change root directory files error)
   "Ask to delete FILES in ROOT's DIRECTORY, then do; ERROR says why listing failed."
   (cond (error (message "Not discarded: %s" error))
         ((not (vc-change--current-p status change)))
         ((null files) (message "No untracked file in %s" directory))
-        ((y-or-n-p (format "Delete the %d untracked %s in %s? " (length files)
-                           (if (cdr files) "files" "file") directory))
-         (vc-status--delete status change root files directory))))
+        (t (let ((entries (mapcar (lambda (file) (vc-change-fingerprint (list :file file :change change) root)) files)))
+             (when (y-or-n-p (format "Delete the %d untracked %s in %s? " (length files) (if (cdr files) "files" "file") directory))
+               (vc-status--delete status change root entries directory))))))
 
 (defun vc-status--discard-untracked (entry)
   "Delete ENTRY's untracked file or directory after asking."
@@ -565,7 +568,7 @@ ROOT is a true name from before the question (`vc-status--unlinked-path')."
         (root (file-truename (vc-status--root)))
         (change vc-change--change))
     (cond ((not (string-suffix-p "/" file))
-           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list file))))
+           (when (y-or-n-p (format "Delete %s? " file)) (vc-status--delete status change root (list entry))))
           (t (message "Listing the untracked files in %s..." file)
              (vc-call-backend (vc-change-backend-name change) 'untracked-files (vc-status--root) file
                               (lambda (files error)
@@ -578,16 +581,14 @@ path, or a worktree and its branch."
   (if (vc-status-worktrees-at-point)
       (vc-status-worktrees-drop)
     (pcase-let* ((`(,kind ,file ,hunk) (vc-status--at))
-                 (entry (and file (vc-status--entry file)))
-                 (keys (if (eq kind 'staged) '(:reverse t :index t) '(:reverse t))))
+                 (entry (and file (vc-status--entry file))))
       (cond ((not entry) (user-error "Not on a file"))
             ((eq kind 'conflict) (user-error "Resolve the conflict, then stage it"))
             ((eq kind 'untracked) (vc-status--discard-untracked entry))
-            ((not (y-or-n-p (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
-                                    (plist-get entry :file)))))
-            (t (vc-change-check-disk entry hunk)
-               (if hunk (apply #'vc-change-apply-hunk entry hunk "discarded" keys)
-                 (apply #'vc-change-apply-file entry "discarded" keys)))))))
+            (t (vc-change-take-out entry (and hunk (vc-change-read-hunk hunk))
+                                   (format (if hunk "Discard this hunk of %s? " "Discard the changes of %s? ")
+                                           (plist-get entry :file))
+                                   "discarded" :index (eq kind 'staged)))))))
 
 ;;;; Visiting, diffs, logs and copy
 

@@ -121,14 +121,6 @@ cut: each coloured character has a `vc-log-lane' property, its lane."
               :author author :time (and time (string-to-number time))
               :subject (string-join subject "\0"))))))
 
-(defun vc-git-log-message (root id callback)
-  "Start reading commit ID's message and what it changed from its first
-parent, file by file, in ROOT; return a stopper.  CALLBACK gets the text
-and nil, or nil and an error."
-  (vc-git--async root (list "show" "--no-color" "--no-show-signature" "--stat" "--diff-merges=first-parent"
-                            "--format=%B" "--end-of-options" id "--")
-                 (vc-git--change-output callback #'string-trim)))
-
 (defun vc-git--commit-info-parse (text)
   "Parse `vc-git--commit-info-format' output TEXT into a commit-info plist."
   (pcase-let ((`(,id ,short ,parents ,refs ,author ,email ,time ,committer ,ctime ,subject ,body . ,stat)

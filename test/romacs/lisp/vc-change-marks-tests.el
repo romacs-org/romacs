@@ -155,6 +155,14 @@ made are killed after."
       (let ((disk (vc-change-marks-tests--view root "HEAD" :worktree)))
         (vc-change-marks-tests--mark disk "a.txt")
         (should (equal (vc-change-marks-tests--reviewed disk) '("a.txt")))
+        ;; Stored in the form marks always had, and kept through a hard link.
+        (let ((attributes (file-attributes (expand-file-name "a.txt" root))))
+          (should (gethash (list "a.txt" 5 (file-attribute-modification-time attributes) 1 1)
+                           (plist-get (vc-change-marks-read (vc-git-change-state-file root)) :reviewed))))
+        (add-name-to-file (expand-file-name "a.txt" root) (expand-file-name "backup" scratch))
+        (with-current-buffer disk (vc-change-refresh))
+        (vc-change-marks-tests--settle disk)
+        (should (equal (vc-change-marks-tests--reviewed disk) '("a.txt")))
         (vc-change-marks-tests--write root "a.txt" "four, then five\n")
         (with-current-buffer disk (vc-change-refresh))
         (vc-change-marks-tests--settle disk)
@@ -192,13 +200,10 @@ made are killed after."
 
 (ert-deftest vc-change-marks-write-whole-then-rename ()
   (vc-change-marks-tests--with-repo
-    (let* ((file (vc-git-change-state-file root))
-           (marks (vc-change-marks-empty)))
-      (vc-change-marks-set marks (cons "a" "1") t)
-      (vc-change-marks-write file marks)
+    (let ((file (vc-git-change-state-file root)))
+      (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks (cons "a" "1") t)))
       (let ((inode (file-attribute-inode-number (file-attributes file))))
-        (vc-change-marks-set marks (cons "b" "2") t)
-        (vc-change-marks-write file marks)
+        (vc-change-marks-update file (lambda (marks) (vc-change-marks-set marks (cons "b" "2") t)))
         ;; Another file renamed over it, nothing left beside it.
         (should-not (equal inode (file-attribute-inode-number (file-attributes file))))
         (should (equal (directory-files (file-name-directory file) nil "\\`[^.]\\|\\`\\.[^.]") '("reviewed")))

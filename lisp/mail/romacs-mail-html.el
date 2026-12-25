@@ -124,18 +124,38 @@ When REMOTE-MEDIA is non-nil, force `:allow-remote-media' to t."
     (push (substring html last) parts)
     (apply #'concat (nreverse parts))))
 
-(defun romacs-mail-html--strip-once (html policy)
-  "Perform one pass stripping disallowed tags from HTML under POLICY."
-  (let* ((out (romacs-mail-html--strip-tag (romacs-mail-html--strip-tag html "base" nil) "meta" nil))
-         (out (if (plist-get policy :allow-remote-media) out (romacs-mail-html--strip-tag out "link" nil))))
-    (if (plist-get policy :allow-scripts) out (romacs-mail-html--strip-tag out "script" t))))
+(defun romacs-mail-html--refused-tags (policy)
+  "Return the tags POLICY refuses, each (NAME . BLOCK) as for `--strip-tag'."
+  `(("base") ("meta")
+    ,@(unless (plist-get policy :allow-remote-media) '(("link")))
+    ,@(unless (plist-get policy :allow-scripts) '(("script" . t)))))
+
+(defun romacs-mail-html--escape-tag (html name)
+  "Make each `<NAME ...>' tag in HTML text."
+  (let ((lower (downcase html)) (parts nil) (last 0) (start nil))
+    (while (setq start (romacs-mail-html--find-tag lower last name))
+      (push (substring html last start) parts)
+      (push "&lt;" parts)
+      (setq last (1+ start)))
+    (push (substring html last) parts)
+    (apply #'concat (nreverse parts))))
 
 (defun romacs-mail-html--strip-tags (html policy)
-  "Repeatedly strip disallowed tags from HTML under POLICY until fixed point."
-  (let ((cur html) (next (romacs-mail-html--strip-once html policy)))
-    (while (not (equal next cur))
-      (setq cur next next (romacs-mail-html--strip-once cur policy)))
-    cur))
+  "Strip the tags POLICY refuses from HTML until none is left.
+Tags within tags take a pass a level, and the sender chooses how many.  Mail
+is clean after two passes, so what is left after eight becomes text."
+  (let* ((refused (romacs-mail-html--refused-tags policy))
+         (strip (lambda (text tag) (romacs-mail-html--strip-tag text (car tag) (cdr tag))))
+         (cur html)
+         (next (seq-reduce strip refused cur))
+         (passes 1))
+    (while (and (< passes 8) (not (equal next cur)))
+      (setq cur next
+            next (seq-reduce strip refused cur)
+            passes (1+ passes)))
+    (if (equal next cur)
+        cur
+      (seq-reduce (lambda (text tag) (romacs-mail-html--escape-tag text (car tag))) refused next))))
 
 (defun romacs-mail-html-harden (html policy)
   "Return HTML hardened according to privacy POLICY plist.
@@ -265,17 +285,15 @@ are inlined; local hardening is reserved for decrypted or daemon-unseen HTML."
 Uses local hardening when decrypted HTML must be used, else daemon RPC `html'."
   (if (romacs-mail-html--use-local-p msg body-html)
       (funcall callback (romacs-mail-html--write-temp (romacs-mail-html-harden body-html policy)) nil)
-    (if (and (romacs-mail-connected-p) (not (romacs-mail-find-capable-p "html")))
-        (romacs-mail--notify "Mail daemon does not support HTML rendering" 'error)
-      (romacs-mail-request
-       "html" (romacs-mail-html--rpc-params msg policy)
-       (lambda (result err)
-         (if err
-             (romacs-mail--notify
-              (format "HTML view failed: %s" (or (and (hash-table-p err) (gethash "message" err)) "error"))
-              'error)
-           (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
-             (funcall callback path (gethash "tmp_dir" result)))))))))
+    (romacs-mail-request
+     "html" (romacs-mail-html--rpc-params msg policy)
+     (lambda (result err)
+       (if err
+           (romacs-mail--notify
+            (format "HTML view failed: %s" (romacs-mail-error-text err))
+            'error)
+         (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
+           (funcall callback path (gethash "tmp_dir" result))))))))
 
 (defun romacs-mail-html--open-in-cef (url window)
   "Open URL in `romacs-browser' using WINDOW placement (`same' or `other')."

@@ -160,9 +160,7 @@ Normalizes CRLF to LF and returns (:text :html :sig-status :sig-info)."
 
 (defun romacs-mail-show-resolve-body (msg)
   "Return decoded plain-text body for message hash table MSG, using cache if live."
-  (plist-get (or (romacs-mail-show--message-data msg t)
-                 (romacs-mail-show--compute-body-data msg))
-             :text))
+  (plist-get (romacs-mail-show--message-data msg t) :text))
 
 ;;; Original message preparation for a reply or forward
 

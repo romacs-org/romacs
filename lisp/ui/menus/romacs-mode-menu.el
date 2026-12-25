@@ -282,10 +282,6 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                               (list (nth 0 e) (list (nth 1 e) (nth 4 e)))))
                           items))))))
 
-(defun romacs-mode-menu--fallback-exit-key (_map)
-  "Return the universal dismiss key (`C-g') for fallback menus."
-  "C-g")
-
 (defun romacs-mode-menu--fallback-keymap (&optional map)
   "Build a grouped menu from MAP or the current buffer's local map."
   (let* ((local (or map (current-local-map) (current-global-map)))
@@ -300,7 +296,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
     (when specs
       (keymap-popup-attach map specs
                            :description (if (string-empty-p title) "Mode Menu" title)
-                           :exit-key (romacs-mode-menu--fallback-exit-key local)))
+                           :exit-key "C-g"))
     (and specs map)))
 
 (defun romacs-mode-menu--registered-minor ()
@@ -331,18 +327,12 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
         (and (keymapp val) val))))))
 
 (defun romacs-mode-menu--open-target (target)
-  "Open mode menu TARGET (keymap symbol, command, function, or lazy pair)."
-  (let ((resolved (romacs-mode-menu--resolve-target target)))
-    (cond
-     ((keymapp resolved) (keymap-popup resolved) t)
-     ((and (symbolp resolved) (boundp resolved) (keymapp (symbol-value resolved)))
-      (keymap-popup (symbol-value resolved)) t)
-     ((commandp resolved) (call-interactively resolved) t)
-     ((functionp resolved)
-      (when-let* ((map (funcall resolved))
-                  ((keymapp map)))
-        (keymap-popup map)
-        t)))))
+  "Open mode menu TARGET (keymap symbol, command, function, or lazy pair).
+Return t if something opened."
+  (if-let* ((map (romacs-mode-menu--target-keymap target)))
+      (progn (keymap-popup map) t)
+    (let ((command (romacs-mode-menu--resolve-target target)))
+      (when (commandp command) (call-interactively command) t))))
 
 (defun romacs-mode-menu--local-annotated-p (map)
   "Return non-nil when keymap MAP carries `keymap-popup' descriptions."

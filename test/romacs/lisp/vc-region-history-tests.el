@@ -5,6 +5,7 @@
 (require 'ert)
 (require 'vc-git)
 (require 'vc-region-history)
+(require 'vc-blame)
 
 ;;;; Pure line-offset adjustment
 
@@ -165,6 +166,70 @@
               (should (string-search "update target" (buffer-string)))
               (should (string-search "init notes" (buffer-string)))))
         (kill-buffer buf)))))
+
+(ert-deftest vc-region-history-reads-each-commit-once-as-it-comes ()
+  "A filter is matched against the commit that came, not all before it."
+  (let ((matched 0) (came nil) (ended nil) (matches (symbol-function 'vc-region-history-matches-p)))
+    (cl-letf (((symbol-function 'vc-git-region-history-stream)
+               (lambda (_root _file _spec on-commit on-end) (setq came on-commit ended on-end) nil))
+              ((symbol-function 'vc-region-history-matches-p)
+               (lambda (&rest args) (cl-incf matched) (apply matches args))))
+      (let ((view (save-window-excursion (vc-region-history-show temporary-file-directory 'Git "f.el" '(:lines 1 . 1)))))
+        (unwind-protect
+            (with-current-buffer view
+              (vc-region-history-filter "even")
+              (dotimes (i 200)
+                (funcall came (list :id (format "%040d" i) :short (format "%07d" i) :subject (if (cl-evenp i) "even" "odd"))))
+              (funcall ended nil)
+              (should (= matched 200))
+              (should (string-match-p "^100 of 200 commits$" (buffer-string)))
+              ;; Laid out again whole: the same counts.
+              (vc-region-history-filter "")
+              (should (string-match-p "^200 commits$" (buffer-string)))
+              (should (= (length (romacs-sections-roots)) 200)))
+          (kill-buffer view))))))
+
+(ert-deftest vc-region-history-visits-the-file-at-a-commit ()
+  "Whatever its name, and leaving a blame of that same revision alone."
+  (vc-region-history-tests--with-repo
+    ;; Git ends the first name at a tab and quotes the second.
+    (dolist (file '("Zettel γάμμα.txt" "a \"b\" γ.txt"))
+      (let ((old (vc-region-history-tests--commit root file "one\n" "one"))
+            (view nil) (blame nil) (shown nil) (again nil))
+        (vc-region-history-tests--commit root file "two\n" "two")
+        (save-window-excursion
+          (unwind-protect
+              (cl-flet ((await (done)
+                          (let ((deadline (+ (float-time) 15)))
+                            (while (and (not (funcall done)) (< (float-time) deadline)) (accept-process-output nil 0.02))
+                            (should (funcall done)))))
+                (vc-blame-revision root old file)
+                (await (lambda () (setq blame (car (match-buffers '(lambda (b _) (buffer-local-value 'vc-blame-mode b)))))))
+                (setq view (vc-region-history-show root 'Git file '(:lines 1 . 1)))
+                (vc-region-history-tests--settle view)
+                (with-current-buffer view
+                  (should (equal (mapcar (lambda (s) (plist-get (romacs-section-data s) :file)) (romacs-sections-roots))
+                                 (list file file)))
+                  (goto-char (point-max))
+                  (re-search-backward "^\\+one$")
+                  (vc-region-history-visit)
+                  (await (lambda () (not (eq (window-buffer) view)))))
+                (setq shown (window-buffer))
+                (should-not (eq shown blame))
+                (should (equal (with-current-buffer shown (buffer-string)) "one\n"))
+                (should (buffer-local-value 'vc-blame-mode blame))
+                ;; Edited since, it is left alone.
+                (with-current-buffer shown (let ((inhibit-read-only t)) (erase-buffer) (insert "mine")))
+                (set-window-buffer nil view)
+                (with-current-buffer view (vc-region-history-visit))
+                (await (lambda () (not (eq (window-buffer) view))))
+                (setq again (window-buffer))
+                (should (equal (with-current-buffer again (buffer-string)) "one\n"))
+                (should (equal (with-current-buffer shown (buffer-string)) "mine")))
+            (dolist (buffer (list view blame again)) (when (buffer-live-p buffer) (kill-buffer buffer)))
+            (when (buffer-live-p shown)
+              (with-current-buffer shown (set-buffer-modified-p nil))
+              (kill-buffer shown))))))))
 
 (ert-deftest vc-region-history-tracks-function-history ()
   (vc-region-history-tests--with-repo
