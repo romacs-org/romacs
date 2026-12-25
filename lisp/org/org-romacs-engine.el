@@ -235,11 +235,13 @@ The objects of a title that only Lisp reads come with deferred ones."
               (push child stack))))))))
 
 (defun org-romacs-engine--whole-lines-p ()
-  "Return non-nil unless narrowing cuts a line.
-What is left of that line can read as another element, even as a headline."
+  "Return non-nil unless narrowing cuts a line or shows only blanks.
+What is left of that line can read as another element, even as a
+headline, and blanks without a newline as a paragraph."
   (let ((beg (point-min)) (end (point-max)))
     (org-with-wide-buffer
-     (and (progn (goto-char beg) (bolp))
+     (and (progn (goto-char beg) (< (+ (point) (skip-chars-forward " \t\r\n" end)) end))
+          (progn (goto-char beg) (bolp))
           (progn (goto-char end) (or (bolp) (eolp)))))))
 
 (defun org-romacs-engine--fill-hole (granularity keep-deferred node beg end)
