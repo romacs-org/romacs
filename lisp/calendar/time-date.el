@@ -199,9 +199,6 @@ TIME should be either a time value or a date-time string."
   (time-subtract nil time))
 
 ;;;###autoload
-(define-obsolete-function-alias 'subtract-time #'time-subtract "26.1")
-
-;;;###autoload
 (defun date-to-day (date)
   "Return the absolute date of DATE, a date-time string.
 The absolute date is the number of days elapsed since the imaginary

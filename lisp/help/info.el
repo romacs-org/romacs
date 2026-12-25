@@ -3038,8 +3038,6 @@ last sub-node, if any; otherwise go \"up\" to the parent node."
 	  (t
 	   (user-error "No pointer backward from this node")))))
 
-(define-obsolete-function-alias 'Info-exit #'quit-window "27.1")
-
 (defun Info-next-menu-item ()
   "Go to the node of the next menu item."
   (interactive nil Info-mode)

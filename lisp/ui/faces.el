@@ -1022,9 +1022,6 @@ Use `set-face-attribute' to \"unspecify\" the inverse video attribute."
      (list (car list) (if (cadr list) t))))
   (set-face-attribute face frame :inverse-video inverse-video-p))
 
-(define-obsolete-function-alias 'set-face-inverse-video-p
-                                'set-face-inverse-video "24.4")
-
 (defun set-face-bold (face bold-p &optional frame)
   "Specify whether face FACE is bold.
 BOLD-P non-nil means FACE should explicitly display bold.
@@ -1035,9 +1032,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
       (make-face-unbold face frame)
     (make-face-bold face frame)))
 
-(define-obsolete-function-alias 'set-face-bold-p 'set-face-bold "24.4")
-
-
 (defun set-face-italic (face italic-p &optional frame)
   "Specify whether face FACE is italic.
 ITALIC-P non-nil means FACE should explicitly display italic.
@@ -1047,8 +1041,6 @@ Use `set-face-attribute' or `modify-face' for finer control."
   (if (null italic-p)
       (make-face-unitalic face frame)
     (make-face-italic face frame)))
-
-(define-obsolete-function-alias 'set-face-italic-p 'set-face-italic "24.4")
 
 (defun set-face-extend (face extend-p &optional frame)
   "Specify whether face FACE should be extended.

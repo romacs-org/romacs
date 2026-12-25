@@ -296,8 +296,6 @@ The characters tab, linefeed, space, return and formfeed are not affected."
 	((consp arg) (apply (car arg) (cdr arg)))
 	(t nil)))
 
-(define-obsolete-function-alias 'lpr-flatten-list #'flatten-tree "27.1")
-
 (provide 'lpr)
 
 ;;; lpr.el ends here

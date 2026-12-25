@@ -86,10 +86,6 @@
   :doc "Keymap used in `subword-mode' minor mode.")
 
 ;;;###autoload
-(define-obsolete-function-alias
-  'capitalized-words-mode 'subword-mode "25.1")
-
-;;;###autoload
 (define-minor-mode subword-mode
   "Toggle subword movement and editing (Subword mode).
 

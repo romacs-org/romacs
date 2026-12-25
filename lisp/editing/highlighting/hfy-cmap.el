@@ -27,10 +27,6 @@
 
 ;;; Code:
 
-(define-obsolete-variable-alias
-  'hfy-fallback-colour-map
-  'hfy-fallback-color-map "27.1")
-
 (defconst hfy-fallback-color-map
   '(("snow"                    65535 64250 64250)
     ("ghost white"             63736 63736 65535)
@@ -785,10 +781,6 @@
     ("light green"             37008 61166 37008)
     ("LightGreen"              37008 61166 37008)) )
 
-(define-obsolete-variable-alias
-  'hfy-rgb-txt-colour-map
-  'hfy-rgb-txt-color-map "27.1")
-
 (defvar hfy-rgb-txt-color-map nil)
 
 (defvar hfy-rgb-load-path
@@ -849,9 +841,6 @@ Loads the variable `hfy-rgb-txt-color-map', which is used by
   "Use a fallback method for obtaining the rgb values for a color."
   (cdr (assoc-string color-string (or hfy-rgb-txt-color-map
 				      hfy-fallback-color-map))) )
-(define-obsolete-function-alias
-  'hfy-fallback-colour-values
-  'hfy-fallback-color-values "27.1")
 
 (provide 'hfy-cmap)
 

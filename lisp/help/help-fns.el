@@ -121,9 +121,6 @@ current help buffer.")
           (load file 'noerror 'nomessage))))))
 
 
-(define-obsolete-variable-alias 'help-enable-completion-auto-load
-  'help-enable-completion-autoload "27.1")
-
 (defcustom help-enable-completion-autoload t
   "Whether completion for Help commands can perform autoloading.
 If non-nil, whenever invoking completion for `describe-function'

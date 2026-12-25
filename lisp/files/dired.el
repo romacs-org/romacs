@@ -311,13 +311,6 @@ This is similar to the \"-L\" option for the \"cp\" shell command."
   :type 'boolean
   :group 'dired)
 
-;; These variables were deleted and the replacements are in files.el.
-;; We leave aliases behind for back-compatibility.
-(define-obsolete-variable-alias 'dired-free-space-program
-  'directory-free-space-program "27.1")
-(define-obsolete-variable-alias 'dired-free-space-args
-  'directory-free-space-args "27.1")
-
 (defcustom dired-load-hook nil
   "Run after loading Dired.
 You can customize key bindings or load extensions with this."
@@ -3807,9 +3800,6 @@ As a side effect, killed Dired buffers for DIR are removed from
   ;;"Is FILE part of the directory tree starting at DIR?"
   (let (case-fold-search)
     (string-match-p (concat "^" (regexp-quote dir)) file)))
-
-(define-obsolete-function-alias 'dired-in-this-tree
-  'dired-in-this-tree-p "27.1")
 
 (defun dired-normalize-subdir (dir)
   ;; Prepend default-directory to DIR if relative file name.

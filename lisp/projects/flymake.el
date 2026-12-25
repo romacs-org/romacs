@@ -262,9 +262,6 @@ If nil, never start checking buffer automatically like this."
 (make-obsolete-variable 'flymake-gui-warnings-enabled
 			"it no longer has any effect." "26.1")
 
-(define-obsolete-variable-alias 'flymake-start-syntax-check-on-find-file
-  'flymake-start-on-flymake-mode "26.1")
-
 (defcustom flymake-start-on-flymake-mode t
   "If non-nil, start syntax check when `flymake-mode' is enabled.
 Specifically, start it when the buffer is actually displayed."
@@ -680,8 +677,6 @@ exactly which elements of information are included for each possibility."
                          (const :tag "Fancy Unicode graphics" fancy))))
   :package-version '(Flymake . "1.4.5"))
 
-(define-obsolete-face-alias 'flymake-warnline 'flymake-warning "26.1")
-(define-obsolete-face-alias 'flymake-errline 'flymake-error "26.1")
 (define-obsolete-face-alias 'flymake-end-of-line-diagnostics-face
   'flymake-inline-annotation-face "32.1")
 (define-obsolete-face-alias 'flymake-error-echo-at-eol
@@ -901,10 +896,6 @@ Of two values for one property the last holds, as when each is put."
                      (cons (flymake--level type) (flymake--overlay-properties type own)))))
         (setf (flymake--diag-level diag) (car look)
               (flymake--diag-properties diag) (cdr look))))))
-
-;; Nothing in Flymake uses this at all any more, so this is just for
-;; third-party compatibility.
-(define-obsolete-function-alias 'flymake-display-warning 'message-box "26.1")
 
 (defvar-local flymake--state nil
   "State of a buffer's multiple Flymake backends.

@@ -619,9 +619,6 @@ updates before the buffer is saved, use `before-save-hook'.")
 (put 'local-write-file-hooks 'permanent-local t)
 (make-obsolete-variable 'local-write-file-hooks 'write-file-functions "22.1")
 
-;; I found some files still using the obsolete form in 2018.
-(define-obsolete-variable-alias 'write-contents-hooks
-    'write-contents-functions "22.1")
 (defvar-local write-contents-functions nil
   "List of functions to be called before writing out a buffer to a file.
 
@@ -2961,8 +2958,6 @@ unless NOMODES is non-nil."
       (view-mode-enter))
     (run-hooks 'find-file-hook)))
 
-(define-obsolete-function-alias 'report-errors 'with-demoted-errors "25.1")
-
 (defun normal-mode (&optional find-file)
   "Choose the major mode for this buffer automatically.
 Also sets up any specified local variables of the file or its directory.
@@ -4956,9 +4951,6 @@ Return the new class name, which is a symbol named DIR."
     (dir-locals-set-class-variables class-name variables)
     (dir-locals-set-directory-class dir class-name success)
     class-name))
-
-(define-obsolete-function-alias 'dir-locals-read-from-file
-  'dir-locals-read-from-dir "25.1")
 
 (defcustom enable-remote-dir-locals nil
   "Non-nil means dir-local variables will be applied to remote files."
@@ -8852,9 +8844,6 @@ based on existing mode bits, as in \"og+rX-w\"."
       (if (string-match "^[0-7]+" value)
 	  (string-to-number value 8)
 	(file-modes-symbolic-to-number value modes)))))
-
-(define-obsolete-variable-alias 'cache-long-line-scans
-  'cache-long-scans "24.4")
 
 
 ;; Trashcan handling.

@@ -1523,13 +1523,6 @@ Track this in associated Dired buffer if
 
 ;;; Obsolete
 
-;;;###autoload
-(define-obsolete-function-alias 'tumme #'image-dired "24.4")
-
-;;;###autoload
-(define-obsolete-function-alias 'image-dired-setup-dired-keybindings
-  #'image-dired-minor-mode "26.1")
-
 (make-obsolete-variable 'image-dired-thumb-width
                         'image-dired-thumb-size "29.1")
 (defcustom image-dired-thumb-width image-dired-thumb-size

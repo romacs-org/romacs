@@ -77,9 +77,6 @@ To specify the file in which to save them, modify the variable
   :type '(choice (const nil) integer (other t)))
 
 
-(define-obsolete-variable-alias 'bookmark-old-default-file
-  'bookmark-default-file "27.1")
-(define-obsolete-variable-alias 'bookmark-file 'bookmark-default-file "27.1")
 (defcustom bookmark-default-file
   (locate-user-emacs-file '("bookmarks.eld" "bookmarks") ".emacs.bmk")
   "File in which to save bookmarks by default."
@@ -921,8 +918,6 @@ CODING is the symbol of the coding-system in which the file is encoded."
 
 
 ;;; Core code:
-
-(define-obsolete-function-alias 'bookmark-maybe-message #'message "27.1")
 
 (defvar-keymap bookmark-minibuffer-read-name-map
   :parent minibuffer-local-map

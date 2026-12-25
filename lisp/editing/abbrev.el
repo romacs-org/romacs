@@ -64,8 +64,6 @@ be replaced by its expansion."
 (put 'abbrev-mode 'safe-local-variable #'booleanp)
 
 
-(define-obsolete-variable-alias 'edit-abbrevs-map
-  'edit-abbrevs-mode-map "24.4")
 (defvar-keymap edit-abbrevs-mode-map
   :doc "Keymap used in `edit-abbrevs'."
   "C-x C-s" #'abbrev-edit-save-buffer
