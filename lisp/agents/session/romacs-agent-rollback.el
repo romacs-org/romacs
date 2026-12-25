@@ -86,10 +86,9 @@ private index in SESSION's directory; a file that tree has not is deleted."
           (romacs-agent-rollback--git root index "read-tree" tree)
           (apply #'romacs-agent-rollback--git root index "checkout-index" "-f" "--" kept))
       (when (file-exists-p index) (delete-file index)))
-    (dolist (name names)
-      (unless (member name kept)
-        (let ((file (expand-file-name name root)))
-          (when (or (file-exists-p file) (file-symlink-p file)) (delete-file file)))))
+    (dolist (name (cl-set-difference names kept :test #'equal))
+      (let ((file (expand-file-name name root)))
+        (when (or (file-exists-p file) (file-symlink-p file)) (delete-file file))))
     names))
 
 (defun romacs-agent-rollback--turns (records request)

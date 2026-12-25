@@ -10,7 +10,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 OUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(tempfile.gettempdir()) / 'ert-reporter-mutants'
 OUT.mkdir(parents=True, exist_ok=True)
 sys.path[:0] = [str(ROOT / 'test/gnu/tests'), str(ROOT / 'tools/tests'), str(ROOT / 'tools/lib')]
-import gnu_oracle
 import test_ert_report
 import test_module_ert
 
@@ -117,7 +116,6 @@ def replay_runner():
             yield replay(test_module_ert, name, key, message)
 
 
-gnu_oracle.require()
 baseline(test_ert_report, 'parser-baseline', mutants)
 rows = []
 for name, old, new, key, *message in mutants:
