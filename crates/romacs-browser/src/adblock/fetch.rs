@@ -368,13 +368,12 @@ fn run_refresh(
     let resources = load_resources_text(&config.cache_dir, config.resources_path.as_deref())
         .inspect_err(|err| record_error(state, publish, epoch, err.clone()))?;
     let inputs: Vec<(&str, bool)> = texts.iter().map(|(t, tr)| (t.as_str(), *tr)).collect();
-    let (engine, network_rules, cosmetic_rules, resource_count) =
-        build_engine(&inputs, resources.as_deref())
-            .inspect_err(|err| record_error(state, publish, epoch, err.clone()))?;
+    let (engine, resource_count) = build_engine(&inputs, resources.as_deref())
+        .inspect_err(|err| record_error(state, publish, epoch, err.clone()))?;
     let mut meta = EngineMeta {
+        network_rules: metas.iter().map(|list| list.network_rules).sum(),
+        cosmetic_rules: metas.iter().map(|list| list.cosmetic_rules).sum(),
         lists: metas,
-        network_rules,
-        cosmetic_rules,
         resources: resource_count,
         last_updated: unix_now(),
         engine_sha256: None,
@@ -745,8 +744,8 @@ mod tests {
             enabled: true,
             disabled_sites: normalize_sites(&["exempt.example".into()]),
         });
-        let (engine, net, _, _) = build_engine(&[("||ad.example^$script\n", false)], None).expect("engine");
-        let mut meta = EngineMeta { network_rules: net, ready: true, ..EngineMeta::default() };
+        let (engine, _) = build_engine(&[("||ad.example^$script\n", false)], None).expect("engine");
+        let mut meta = EngineMeta { ready: true, ..EngineMeta::default() };
         // Publish for matching epoch pairs engine with current disabled_sites.
         publish_built_engine(&state, &publish, 1, &dir, engine, &mut meta);
         let loaded = state.load();
@@ -756,8 +755,8 @@ mod tests {
 
         // Bump epoch (simulating configure changing lists while old refresh built).
         publish.lock().expect("lock").config_epoch = 2;
-        let (stale_engine, _, _, _) = build_engine(&[("||stale.example^$script\n", false)], None).expect("stale");
-        let mut stale_meta = EngineMeta { network_rules: 1, ready: true, ..EngineMeta::default() };
+        let (stale_engine, _) = build_engine(&[("||stale.example^$script\n", false)], None).expect("stale");
+        let mut stale_meta = EngineMeta { ready: true, ..EngineMeta::default() };
         publish_built_engine(&state, &publish, 1, &dir, stale_engine, &mut stale_meta);
         assert!(!state.load().check_network("https://stale.example/x.js", "https://other.example/", "script", "GET", "other.example"));
         assert!(state.load().check_network("https://ad.example/x.js", "https://other.example/", "script", "GET", "other.example"));

@@ -189,14 +189,13 @@ mod tests {
         .to_string();
         fs::write(&res_src, &resources).expect("write resources");
         let cache = dir.join("cache");
-        let (engine, net, cos, count) = build_engine(
+        let (engine, count) = build_engine(
             &[("||ads.example^$script\nexample.com##.ad\nexample.com##+js(probe)\n", false)],
             Some(&resources),
         )
         .expect("build");
         let mut meta = EngineMeta {
-            network_rules: net,
-            cosmetic_rules: cos,
+            network_rules: 1,
             resources: count,
             last_updated: 123,
             ready: true,
@@ -206,7 +205,7 @@ mod tests {
         assert!(meta.engine_sha256.is_some());
         let (restored, restored_meta) =
             load_cached(&cache, Some(&res_src)).expect("load").expect("present");
-        assert_eq!(restored_meta.network_rules, net);
+        assert_eq!(restored_meta.network_rules, 1);
         assert_eq!(restored_meta.resources, 1);
         assert!(cache.join("resources.json").is_file());
         let cos_res = restored.url_cosmetic_resources("https://example.com/");
@@ -233,10 +232,8 @@ mod tests {
     fn mismatched_engine_hash_ignores_cache() {
         let dir = temp_dir("mismatch");
         let cache = dir.join("cache");
-        let (engine, net, cos, _) = build_engine(&[("||ads.example^$script\n", false)], None).expect("build");
+        let (engine, _) = build_engine(&[("||ads.example^$script\n", false)], None).expect("build");
         let mut meta = EngineMeta {
-            network_rules: net,
-            cosmetic_rules: cos,
             last_updated: 100,
             ready: true,
             ..EngineMeta::default()

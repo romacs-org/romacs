@@ -285,30 +285,25 @@ pub fn attach_resources_str(engine: &mut Engine, json: &str) -> Result<usize, St
     Ok(count)
 }
 
-/// Compile `(list_text, trusted)` entries into an [`Engine`] and optionally attach resources.
+/// Compile `(list_text, trusted)` entries into an [`Engine`] and optionally
+/// attach resources: it, and how many.
 ///
 /// # Errors
 /// Returns an error if `resources_json` cannot be parsed or loaded.
 pub fn build_engine(
     lists: &[(&str, bool)],
     resources_json: Option<&str>,
-) -> Result<(Engine, usize, usize, usize), String> {
+) -> Result<(Engine, usize), String> {
     let mut set = FilterSet::default();
-    let mut network_rules = 0usize;
-    let mut cosmetic_rules = 0usize;
     for &(text, trusted) in lists {
-        let opts = parse_options(trusted);
-        let (net, cos) = count_list_rules(text, trusted);
-        network_rules += net;
-        cosmetic_rules += cos;
-        set.add_filter_list(text.to_owned(), opts);
+        set.add_filter_list(text.to_owned(), parse_options(trusted));
     }
     let mut engine = Engine::new_with_filter_set(set);
     let resources = match resources_json {
         Some(json) => attach_resources_str(&mut engine, json)?,
         None => 0,
     };
-    Ok((engine, network_rules, cosmetic_rules, resources))
+    Ok((engine, resources))
 }
 
 #[cfg(test)]
@@ -341,9 +336,7 @@ mod tests {
 
     #[test]
     fn network_blocking_and_site_override() {
-        let (engine, net, _, _) =
-            build_engine(&[("||ads.example.com^$script\n", false)], None).expect("engine");
-        assert_eq!(net, 1);
+        let (engine, _) = build_engine(&[("||ads.example.com^$script\n", false)], None).expect("engine");
         let state = BlockerState {
             engine: Arc::new(engine),
             enabled: true,
@@ -368,8 +361,8 @@ mod tests {
         }])
         .to_string();
         let rule = "example.com##+js(trusted-probe)";
-        let (untrusted, _, _, _) = build_engine(&[(rule, false)], Some(&resources)).expect("untrusted");
-        let (trusted, _, _, _) = build_engine(&[(rule, true)], Some(&resources)).expect("trusted");
+        let (untrusted, _) = build_engine(&[(rule, false)], Some(&resources)).expect("untrusted");
+        let (trusted, _) = build_engine(&[(rule, true)], Some(&resources)).expect("trusted");
         assert!(untrusted.url_cosmetic_resources("https://example.com/").injected_script.is_empty());
         assert!(trusted.url_cosmetic_resources("https://example.com/").injected_script.contains("trustedProbe"));
     }
