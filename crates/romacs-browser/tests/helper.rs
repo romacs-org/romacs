@@ -17,6 +17,8 @@ mod framed;
 mod hold;
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/loads.rs"]
+mod loads;
 #[path = "support/mailto.rs"]
 mod mailto;
 #[path = "support/paint.rs"]
