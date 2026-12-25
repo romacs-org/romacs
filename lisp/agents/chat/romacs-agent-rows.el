@@ -482,10 +482,10 @@ and its usage after it).  RET still shows all of it."
 
 (romacs-agent-rows-define
  "romacs_limits"
- :row (lambda (_input) (romacs-agent-rows--romacs (concat (romacs-agent-glyph-styled 'listing) " limits")))
+ :row (lambda (_input) (romacs-agent-rows--romacs (concat (romacs-agent-glyph-styled 'limits) " limits")))
  :ended (lambda (_input output)
           (romacs-agent-rows--romacs
-           (concat (romacs-agent-glyph-styled 'listing) " limits"
+           (concat (romacs-agent-glyph-styled 'limits) " limits"
                    (if-let* ((suggestion (romacs-agent-rows--field (car (romacs-agent-rows--records output "harnesses")) "suggestion")))
                        (romacs-agent-rows--dim (concat " · " suggestion))
                      ""))))
@@ -767,11 +767,11 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
 
 (defun romacs-agent-rows--romacs-generic (name)
   "The renderer of a Romacs tool NAME with none of its own: its name, as
-words, and what it was given."
+words, after the mark of a call without one, and what it was given."
   (list :row (lambda (input)
                (let ((brief (romacs-agent-rows--brief input)))
                  (romacs-agent-rows--romacs
-                  (concat (string-replace "_" " " (string-remove-prefix "romacs_" name))
+                  (concat (romacs-agent-glyph 'tool) " " (string-replace "_" " " (string-remove-prefix "romacs_" name))
                           (if (string-empty-p brief) "" (romacs-agent-rows--dim (concat "  " brief)))))))
         :body (lambda (_input output) (romacs-agent-rows-words output))))
 

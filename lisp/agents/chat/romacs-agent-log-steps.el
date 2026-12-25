@@ -45,9 +45,13 @@ each is under, nil for the session's own, to its `romacs-agent-log-step-list'.")
          (mark (romacs-agent-glyph-padded role 'ok 'step-doing 'step-todo)))
     (concat (propertize mark 'face (or (romacs-agent-glyph-face role) 'romacs-agent-log-note)) " ")))
 
+(defconst romacs-agent-log-steps--indent "  "
+  "What a step and the note are set in by, under their plan's line.")
+
 (defun romacs-agent-log-steps--row (step width)
-  "STEP on one row of at most WIDTH columns, dim unless it is under way."
-  (let* ((mark (romacs-agent-log-steps--mark step))
+  "STEP on one row of at most WIDTH columns, set in under its plan's line,
+dim unless it is under way."
+  (let* ((mark (concat romacs-agent-log-steps--indent (romacs-agent-log-steps--mark step)))
          (text (romacs-one-line (plist-get step :text) (- width (string-width mark)))))
     (concat mark (if (equal (plist-get step :status) "doing") text
                    (propertize text 'face 'romacs-agent-log-note)))))
@@ -61,15 +65,19 @@ each is under, nil for the session's own, to its `romacs-agent-log-step-list'.")
 
 (defun romacs-agent-log-steps--text (shown width)
   "What SHOWN, (STEPS NOTE OPEN), reads as in WIDTH columns: a line that
-counts the steps done, ticked when all are, and, OPEN, its note and a row for each step."
+counts the steps done, folded a tick when all are, and, OPEN, its note and a row for each step."
   (pcase-let* ((`(,steps ,note ,open) shown)
                (done (cl-count-if #'romacs-agent-log-steps--done-p steps)))
     (string-join
-     (cons (concat (if (= done (length steps)) (romacs-agent-glyph-styled 'ok)
+     (cons (concat (if (and (not open) (= done (length steps))) (romacs-agent-glyph-styled 'ok)
                      (propertize (romacs-agent-glyph 'plan) 'face 'romacs-agent-log-note))
-                   (propertize (format " Plan · %d/%d" done (length steps)) 'face 'romacs-agent-log-note))
+                   (propertize (format " Plan · %d/%d%s" done (length steps)
+                                       (if open "" (concat " " (romacs-agent-glyph 'board-closed))))
+                               'face 'romacs-agent-log-note))
            (when open
-             (append (when note (list (propertize (romacs-one-line note width) 'face 'romacs-agent-log-note)))
+             (append (when note
+                       (list (propertize (concat romacs-agent-log-steps--indent (romacs-one-line note (- width 2)))
+                                         'face 'romacs-agent-log-note)))
                      (mapcar (lambda (step) (romacs-agent-log-steps--row step width)) steps))))
      "\n")))
 

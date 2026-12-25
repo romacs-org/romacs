@@ -23,8 +23,8 @@
 (defconst romacs-agent-ui--states
   (seq-map-indexed
    (lambda (state rank) (append state (list rank)))
-   '((approval approval "Needs approval" romacs-agent-approval)
-     (question question "Asks you" romacs-agent-approval)
+   '((approval approval "Needs approval" romacs-working-waiting)
+     (question question "Asks you" romacs-working-waiting)
      (failed failure "Failed" romacs-agent-error)
      (working working "Working" romacs-agent-running)
      (waiting waiting "Waiting on its workers" romacs-agent-running)

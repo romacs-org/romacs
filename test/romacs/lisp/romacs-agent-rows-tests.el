@@ -37,7 +37,7 @@
    ;; what it was given, no braces.
    (let ((row (romacs-agent-rows-tests--draw
                "romacs_buffer_read" :row (romacs-agent-rows-tests--table "instance" "i:1" "name" "notes" "start" 1))))
-     (should (equal row "◈ buffer read  notes · 1")))
+     (should (equal row "◈ · buffer read  notes · 1")))
    ;; A harness's tool with no renderer keeps the chat's generic row.
    (should-not (romacs-agent-rows-get "NotebookRead"))))
 
@@ -200,7 +200,7 @@
                     "✓  claude        claude  2 models\n·  codex-second  codex   0 models")))
    (let ((limits "{\"harnesses\":[{\"harness\":\"claude\",\"suggestion\":\"New work goes to claude2.\",\"accounts\":[{\"account\":\"claude2\",\"pick\":true,\"sessions\":3,\"windows\":[{\"window\":\"5h\",\"used\":58},{\"window\":\"week\",\"used\":27}]}]}]}"))
      (should (equal (romacs-agent-rows-tests--draw "romacs_limits" :ended (romacs-agent-rows-tests--table) limits)
-                    "◈ ▤ limits · New work goes to claude2."))
+                    "◈ ◔ limits · New work goes to claude2."))
      (should (equal (romacs-agent-rows-tests--draw "romacs_limits" :body (romacs-agent-rows-tests--table) limits)
                     "●  claude2  5h 58%  week 27%  3 sessions")))
    ;; No account: no table, and no error.
