@@ -141,3 +141,23 @@ fn an_answer_not_kept_changes_nothing() {
     assert_eq!(mail.count("tag:seen"), 0);
     mail.handle.stop();
 }
+
+/// A pass that fails can have committed what it does not tell of.
+#[test]
+fn an_index_read_anew_after_a_failed_pass_keeps_no_answer() {
+    let mut mail = Mail::new();
+    mail.rescan();
+    let other = rusqlite::Connection::open(&mail.handle.shared.paths.index_path).unwrap();
+    for (rule, id) in [("CREATE TRIGGER cut BEFORE INSERT ON dirs BEGIN SELECT RAISE(ABORT, 'cut'); END", "a"), ("DROP TRIGGER cut", "b")] {
+        let answer = mail.answer("blue");
+        other.execute_batch(rule).unwrap();
+        mail.write(id, "");
+        mail.rescan();
+        let error = mail.tag(json!({"answer": answer}), "seen")["error"].clone();
+        assert!(error["message"].as_str().is_some_and(|why| why.contains("nothing was changed")), "{id}: {error}");
+    }
+    assert_eq!(mail.count("tag:seen"), 0);
+    let now = mail.answer("blue");
+    assert_eq!(mail.tag(json!({"answer": now}), "seen")["result"], json!({"messages": 3}));
+    mail.handle.stop();
+}

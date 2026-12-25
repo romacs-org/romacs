@@ -308,14 +308,16 @@ at that commit's parent, in a buffer of its own, on that line or near."
 
 (defun vc-blame--read-before (revision file line)
   "Read FILE at REVISION to blame it on LINE, as part of this buffer's
-blame: quitting it stops the read, and what comes after is dropped."
-  (vc-change-cancel vc-blame--reading)
-  (let ((came (vc-blame--revision-came vc-blame--root revision file line)))
-    (setq vc-blame--reading
-          (vc-call-backend vc-blame--backend 'change-file-content vc-blame--root revision file
-                           (vc-blame--current (lambda (buffer error)
-                                                (setq vc-blame--reading nil)
-                                                (funcall came buffer error)))))))
+blame: quitting it, or reading another, stops the read, and what comes
+after is dropped."
+  (vc-change-cancel (prog1 vc-blame--reading (setq vc-blame--reading nil)))
+  (let ((came (vc-blame--revision-came vc-blame--root revision file line)) (stop nil))
+    (setq stop (vc-call-backend vc-blame--backend 'change-file-content vc-blame--root revision file
+                                (vc-blame--current (lambda (buffer error)
+                                                     (when (eq stop vc-blame--reading)
+                                                       (setq vc-blame--reading nil)
+                                                       (funcall came buffer error)))))
+          vc-blame--reading stop)))
 
 (defun vc-blame-next ()
   "Move to the start of the next stretch from one commit."

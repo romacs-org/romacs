@@ -5,40 +5,41 @@ use super::{SharedState, WriteCmd};
 use crate::db::fast_index::FastIndex;
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
+use crate::lock;
 use crate::model::{IndexStatus, IndexingProgress, MailConfig, MailError};
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::MutexGuard;
 use std::time::Duration;
 
 /// Read current `(messages, threads)` row counts from `conn`.
-pub(super) fn read_counts(conn: &Connection) -> (i64, i64) {
-    let msgs = conn
-        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
-        .unwrap_or(0);
-    let threads = conn
-        .query_row("SELECT COUNT(*) FROM threads", [], |r| r.get(0))
-        .unwrap_or(0);
-    (msgs, threads)
+pub(super) fn read_counts(conn: &Connection) -> Result<(i64, i64), MailError> {
+    let count = "SELECT (SELECT COUNT(*) FROM messages), (SELECT COUNT(*) FROM threads)";
+    Ok(conn.query_row(count, [], |r| r.try_into())?)
 }
 
 impl SharedState {
     pub(super) fn index_status(&self) -> MutexGuard<'_, IndexStatus> {
-        self.index_status.lock().unwrap_or_else(PoisonError::into_inner)
+        lock::hold(&self.index_status)
     }
 
     /// Take the committed changes of `threads`, or of all with `None`, into the
     /// index in memory, and only then say in the status that they are there:
     /// a client that sees it asks the index next.  Returns how many messages
     /// there are.
-    pub(super) fn publish_index(&self, conn: &Connection, threads: Option<&[i64]>) -> i64 {
-        let (messages, all) = read_counts(conn);
+    pub(super) fn publish_index(&self, conn: &Connection, threads: Option<&[i64]>) -> Result<i64, MailError> {
+        let (messages, all) = read_counts(conn)?;
         match threads {
-            Some(threads) => self.refresh_index(conn, threads, all),
-            None => self.reload_index(conn),
+            Some(threads) => self.refresh_index(conn, threads, all)?,
+            None => {
+                let read = self.reload_index(conn);
+                // What changed is not known: no answer from before holds.
+                self.answers.clear();
+                read?;
+            }
         }
         *self.index_status() = IndexStatus { messages, threads: all, indexing: None };
-        messages
+        Ok(messages)
     }
 
     /// Take the committed changes of `threads`, of `all` there are, into the
@@ -46,28 +47,26 @@ impl SharedState {
     /// reading every table once is cheaper, and holds up no reader.  What is
     /// committed is so whatever goes wrong here: an index half refreshed is
     /// read anew.
-    pub(super) fn refresh_index(&self, conn: &Connection, threads: &[i64], all: i64) {
+    pub(super) fn refresh_index(&self, conn: &Connection, threads: &[i64], all: i64) -> Result<(), MailError> {
         if threads.len() > usize::try_from(all).unwrap_or(0) / 4 {
-            self.reload_index(conn);
-        } else if !threads.is_empty()
-            && let Ok(mut index) = self.fast_index.write()
-        {
-            if index.refresh_threads(conn, threads).is_err()
-                && let Ok(read) = FastIndex::load(conn)
-            {
-                *index = read;
-            }
-            self.answers.forget_gone(conn);
+            return self.reload_index(conn);
         }
+        if !threads.is_empty() {
+            let mut index = lock::write(&self.fast_index)?;
+            if index.refresh_threads(conn, threads).is_err() {
+                *index = FastIndex::load(conn)?;
+            }
+            self.answers.taken_in(conn);
+        }
+        Ok(())
     }
 
-    fn reload_index(&self, conn: &Connection) {
-        if let Ok(read) = FastIndex::load(conn)
-            && let Ok(mut index) = self.fast_index.write()
-        {
-            *index = read;
-            self.answers.forget_gone(conn);
-        }
+    fn reload_index(&self, conn: &Connection) -> Result<(), MailError> {
+        let read = FastIndex::load(conn)?;
+        let mut index = lock::write(&self.fast_index)?;
+        *index = read;
+        self.answers.taken_in(conn);
+        Ok(())
     }
 }
 
@@ -78,11 +77,15 @@ pub(super) const LOCAL_RESCAN_INTERVAL: Duration = Duration::from_secs(30);
 ///
 /// When `quiet` is true (background periodic check) and no files changed,
 /// suppresses progress/status broadcasts so idle polls stay silent.
+///
+/// `failure` is why the index in memory may lack what is committed, as clients
+/// were told: a pass that succeeds then reads everything anew.
 pub(super) fn run_index_pass(
     conn: &mut Connection,
     cfg: &MailConfig,
     shared: &SharedState,
     quiet: bool,
+    failure: &mut Option<String>,
 ) {
     let emitted_progress = AtomicBool::new(false);
     let res = index_maildir(conn, cfg, |done, total| {
@@ -93,16 +96,40 @@ pub(super) fn run_index_pass(
         shared.index_status().indexing = Some(IndexingProgress { done, total });
         shared.emit_status(false);
     });
-    let unchanged = res.as_ref().is_ok_and(|s| !s.rebuilt && s.changed_threads.is_empty());
-    if unchanged && quiet && !emitted_progress.load(Ordering::Relaxed) {
-        return;
-    }
-    let changed = res.as_ref().ok().filter(|s| !s.rebuilt).map(|s| s.changed_threads.as_slice());
-    let msgs = shared.publish_index(conn, changed);
-    shared.emit_status(true);
-    if let Ok(stats) = res {
+    let published = res.and_then(|mut stats| {
+        stats.rebuilt |= failure.is_some();
+        let unchanged = !stats.rebuilt && stats.changed_threads.is_empty();
+        if unchanged && quiet && !emitted_progress.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let changed = (!stats.rebuilt).then_some(stats.changed_threads.as_slice());
+        let msgs = shared.publish_index(conn, changed)?;
+        shared.emit_status(true);
         publish_index_outcome(conn, &stats, msgs, shared);
+        Ok(())
+    });
+    match published {
+        Ok(()) => *failure = None,
+        Err(err) => index_pass_failed(conn, err.to_string(), shared, quiet, failure),
     }
+}
+
+/// Say that a pass failed, but not at every quiet one that it still does.
+fn index_pass_failed(conn: &Connection, why: String, shared: &SharedState, quiet: bool, said: &mut Option<String>) {
+    let shown = {
+        let mut status = shared.index_status();
+        status.indexing = None;
+        (status.messages, status.threads)
+    };
+    // It can have committed mail before it failed.
+    if read_counts(conn).is_ok_and(|counts| counts != shown) && shared.publish_index(conn, None).is_ok() {
+        shared.emit_changed(&[]);
+    }
+    shared.emit_status(true);
+    if !quiet || said.as_ref() != Some(&why) {
+        shared.emit_failed("index", &why);
+    }
+    *said = Some(why);
 }
 
 fn publish_index_outcome(
@@ -148,7 +175,7 @@ pub(super) fn apply_spam_model(
     let applied = model.and_then(|m| crate::spam::apply_trained_model(conn, &m));
     shared.spam_training.store(false, Ordering::SeqCst);
     if let Err(e) = applied {
-        shared.emit_untrained(&e.to_string());
+        shared.emit_failed("spam-train", &e.to_string());
     }
 }
 
@@ -309,7 +336,7 @@ mod tests {
         let mut conn = crate::db::schema::open_writer(&paths.index_path).expect("writer");
         let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
         let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
-        super::run_index_pass(&mut conn, &config, &shared, true);
+        super::run_index_pass(&mut conn, &config, &shared, true, &mut None);
         let id = |conn: &rusqlite::Connection, name: &str| -> usize {
             let id = conn.query_row("SELECT id FROM messages WHERE subject = ?1", [name], |r| r.get::<_, i64>(0));
             usize::try_from(id.expect("row")).expect("id")
@@ -328,7 +355,7 @@ mod tests {
         put("new", "");
         put("joins", "<m1@x.org> <m2@x.org>");
         std::fs::remove_file(cur.join("m3:2,")).expect("remove");
-        super::run_index_pass(&mut conn, &config, &shared, true);
+        super::run_index_pass(&mut conn, &config, &shared, true, &mut None);
         assert!(!shared.fast_index.read().expect("index").has_tag(far, "mark"), "every thread was read");
         {
             let index = shared.fast_index.read().expect("index");
@@ -341,9 +368,64 @@ mod tests {
         // Past a quarter of the threads all are read.
         conn.execute(&mark, []).expect("mark");
         (0..8).for_each(|n| put(&format!("more{n}"), ""));
-        super::run_index_pass(&mut conn, &config, &shared, true);
+        super::run_index_pass(&mut conn, &config, &shared, true, &mut None);
         assert!(shared.fast_index.read().expect("index").has_tag(far, "mark"));
         same(&conn);
+    }
+
+    /// The pass commits what it found and fails after that.
+    #[test]
+    fn a_pass_that_keeps_failing_says_so_once_and_hides_no_mail() {
+        use super::super::SharedState;
+        use crate::db::fast_index::FastIndex;
+        use crate::model::MailConfig;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cur = tmp.path().join("Mail/Inbox/cur");
+        std::fs::create_dir_all(&cur).expect("mkdir");
+        let put = |id: usize| {
+            let text = format!("Message-ID: <{id}@x.org>\nFrom: a@x.org\nSubject: s\n\nbody\n");
+            std::fs::write(cur.join(format!("{id}:2,")), text).expect("write");
+        };
+        put(1);
+        let paths = ServerPaths {
+            index_path: tmp.path().join("index.sqlite"),
+            socket_path: tmp.path().join("mail.sock"),
+            tmp_dir: tmp.path().join("tmp"),
+        };
+        let config = MailConfig { root: tmp.path().join("Mail").to_string_lossy().into_owned(), ..MailConfig::default() };
+        let mut conn = crate::db::schema::open_writer(&paths.index_path).expect("writer");
+        let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
+        let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
+        let (client, events) = crossbeam_channel::unbounded();
+        shared.clients.lock().expect("clients").push(client);
+        let mut failure = None;
+        let mut pass = |conn: &mut rusqlite::Connection| {
+            super::run_index_pass(conn, &config, &shared, true, &mut failure);
+            let said: Vec<Value> = events.try_iter().map(|line| serde_json::from_str(&line).expect("json")).collect();
+            said.into_iter().filter(|event| event["method"] == "error").map(|event| event["params"].clone()).collect::<Vec<_>>()
+        };
+        let known = || {
+            let status = shared.index_status().clone();
+            assert!(status.indexing.is_none(), "over");
+            (status.messages, shared.fast_index.read().expect("index").all().iter().count())
+        };
+        let unread = |id| shared.fast_index.read().expect("index").has_tag(id, "unread");
+        assert!(pass(&mut conn).is_empty());
+
+        conn.execute_batch("CREATE TRIGGER cut BEFORE INSERT ON dirs BEGIN SELECT RAISE(ABORT, 'cut'); END;")
+            .expect("trigger");
+        put(2);
+        let said = pass(&mut conn);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["op"], "index");
+        assert!(said[0]["message"].as_str().is_some_and(|why| why.contains("cut")), "{said:?}");
+        assert_eq!(known(), (2, 2));
+        std::fs::rename(cur.join("1:2,"), cur.join("1:2,S")).expect("read elsewhere");
+        assert!(pass(&mut conn).is_empty(), "said once");
+        conn.execute_batch("DROP TRIGGER cut").expect("drop");
+        assert!(pass(&mut conn).is_empty());
+        assert_eq!(known(), (2, 2));
+        assert!(!unread(1) && unread(2), "what a failed pass committed");
     }
 
     /// Whoever sees in the status that a pass is over asks the index next, so
@@ -379,7 +461,7 @@ mod tests {
         std::thread::scope(|scope| {
             // Let go of before the scope waits for the pass, also on a panic.
             let held = shared.fast_index.read().expect("index");
-            let pass = scope.spawn(|| super::run_index_pass(&mut conn, &config, &shared, false));
+            let pass = scope.spawn(|| super::run_index_pass(&mut conn, &config, &shared, false, &mut None));
             let end = Instant::now() + Duration::from_secs(20);
             // No reader gets in any more once the pass waits to write.
             while shared.fast_index.try_read().is_ok() {

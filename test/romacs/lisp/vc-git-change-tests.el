@@ -203,6 +203,24 @@ new mode 100755
 
 ;;;; Running git
 
+(ert-deftest vc-git-commands-use-the-file-s-repository-whatever-is-inherited ()
+  "An index a git hook left in the environment is not the file's; the
+scratch one a command makes for itself is, and the file's stays whole."
+  (vc-git-change-tests--with-repo
+    (dolist (file '("a.txt" "b.txt")) (vc-git-change-tests--write root file "one\n"))
+    (vc-git-change-tests--git root "add" ".")
+    (vc-git-change-tests--git root "commit" "-q" "-m" "first")
+    (let ((default-directory root))
+      (let ((process-environment (append (list (concat "GIT_INDEX_FILE=" scratch "/none"))
+                                         process-environment)))
+        (should (eq (vc-git-state (expand-file-name "a.txt" root)) 'up-to-date)))
+      (dolist (file '("a.txt" "b.txt")) (vc-git-change-tests--write root file "two\n"))
+      (vc-git-change-tests--git root "add" ".")
+      (let ((process-environment (cons (concat "GIT_INDEX_FILE=" scratch "/none") process-environment)))
+        (vc-git--stash-staged-changes '("a.txt")))
+      (should (equal (vc-git-change-tests--git root "diff" "--cached" "--name-only") "b.txt\n"))
+      (should (equal (vc-git-change-tests--git root "stash" "show" "--name-only") "a.txt\n")))))
+
 (ert-deftest vc-git-runs-in-its-root-whatever-repository-is-inherited ()
   "A Romacs a git hook started has the hook's repository in its environment."
   (vc-git-change-tests--with-repo

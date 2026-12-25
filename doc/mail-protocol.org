@@ -408,8 +408,8 @@ and replies when done, writing nothing anywhere (it works under
 =adopted= is null once the folder has sync state.  =recovered=: new
 server messages whose download is already on disk (a pass cut short);
 =tombstones=: pairs whose server message is gone (the file stays, never
-uploaded); =forgotten=: pairs whose local file is gone (nothing happens on
-the server); =skipped=: unpaired server messages at or below the folder's
+uploaded); =forgotten=: pairs whose local file is gone, up to the mark
+(nothing happens on the server); =skipped=: unpaired server messages at or below the folder's
 high-water mark, never fetched.  A folder with pairs whose =cur/= or
 =new/= is missing or unreadable fails with an error and forgets none, as
 its file system may not be mounted.  =romacs-mail sync --dry-run [ACCOUNT]=
@@ -432,7 +432,9 @@ How sync works (=crates/romacs-mail/src/sync/=):
 - New mail: UIDs above the mark that no pair holds, written to =tmp/=
   then renamed into =new/= (or =cur/= when seen), named
   =<secs>.R<uidvalidity>U<uid>.<host>:2,FLAGS=, indexed with the usual
-  tags; the =idle= folder's downloads send =arrived=.
+  tags; the =idle= folder's downloads send =arrived=.  A message the server
+  refuses or leaves out keeps the mark below it: it is asked for in every
+  pass, the mail after it still comes, and the folder says =failed=.
 - =two-way= merges flags =F R S= per flag against the last agreed ones
   (a flag either side changed changes on both; both sides changing it
   agree).  =T= (=\Deleted=) and =D= never go up: sync never deletes on the
@@ -503,8 +505,9 @@ mail sets it.
   means any may have, their ids too.
 - =arrived= ={"account","folder","count","threads":[N...]}=: new mail, for
   the toast.
-- =error= ={"op":S,"message":S}=: what failed in the background, as
-  =spam-train= did.
+- =error= ={"op":S,"message":S}=: what failed in the background.  =op= is
+  =spam-train=, or =index= for a pass over the files or for taking its
+  result in; a periodic pass that keeps failing the same way says so once.
 
 * Recipient allowlist
 

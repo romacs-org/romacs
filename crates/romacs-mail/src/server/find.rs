@@ -10,11 +10,12 @@ use crate::db::schema::open_reader;
 use crate::db::search::parse_for;
 use crate::db::thread_text::{self, ThreadText};
 use crate::db::tree::{Files, fit_reply, thread_tree};
+use crate::lock::{hold, read};
 use crate::model::MailError;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 /// Threads whose words are kept for `filter`.
 const KEPT_THREADS: usize = 4;
@@ -26,7 +27,7 @@ const MAX_ADDRESSES: usize = 50;
 #[derive(Default)]
 pub(super) struct FindState {
     texts: Mutex<Vec<Arc<ThreadText>>>,
-    book: Arc<RwLock<Option<Arc<Book>>>>,
+    book: Arc<Mutex<Option<Arc<Book>>>>,
     /// Whether a book is being read, one at a time, and whether new
     /// people came while it was, so it is read once more.
     reading_book: Arc<Mutex<BookRead>>,
@@ -45,7 +46,7 @@ impl FindState {
     /// read once more after it.
     pub(super) fn refresh_book(&self, index: &Path) {
         {
-            let mut state = self.reading_book.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = hold(&self.reading_book);
             if state.reading {
                 state.again = true;
                 return;
@@ -55,12 +56,10 @@ impl FindState {
         let (slot, state, index) = (Arc::clone(&self.book), Arc::clone(&self.reading_book), PathBuf::from(index));
         std::thread::spawn(move || {
             loop {
-                if let Ok(book) = open_reader(&index).and_then(|conn| Book::load(&conn))
-                    && let Ok(mut kept) = slot.write()
-                {
-                    *kept = Some(Arc::new(book));
+                if let Ok(book) = open_reader(&index).and_then(|conn| Book::load(&conn)) {
+                    *hold(&slot) = Some(Arc::new(book));
                 }
-                let mut state = state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut state = hold(&state);
                 if !std::mem::take(&mut state.again) {
                     state.reading = false;
                     return;
@@ -72,18 +71,16 @@ impl FindState {
     /// `thread`'s words, read now unless kept and its messages unchanged.
     pub(super) fn thread_words(&self, conn: &Connection, thread: i64) -> Result<Arc<ThreadText>, MailError> {
         let mails = thread_text::mails(conn, thread)?;
-        let kept = self.texts.lock().ok().and_then(|texts| {
-            texts.iter().find(|t| t.thread == thread && t.mails == mails).cloned()
-        });
+        let kept = hold(&self.texts).iter().find(|t| t.thread == thread && t.mails == mails).cloned();
         if let Some(text) = kept {
             return Ok(text);
         }
         let text = Arc::new(thread_text::load(conn, thread)?);
-        if let Ok(mut texts) = self.texts.lock() {
-            texts.retain(|t| t.thread != thread);
-            texts.insert(0, Arc::clone(&text));
-            texts.truncate(KEPT_THREADS);
-        }
+        let mut texts = hold(&self.texts);
+        texts.retain(|t| t.thread != thread);
+        texts.insert(0, Arc::clone(&text));
+        texts.truncate(KEPT_THREADS);
+        drop(texts);
         Ok(text)
     }
 }
@@ -116,8 +113,7 @@ pub(super) fn tree(params: &Value, client: &Client) -> Result<(i64, Value, Files
         let found = if let Some(query) = query {
             let expr = parse_for(conn, query, clock(params))?;
             let ids: Vec<_> = tree.rows.iter().map(|row| row.id).collect();
-            let index = client.shared.fast_index.read()
-                .map_err(|_| MailError::Internal("index lock poisoned".into()))?;
+            let index = read(&client.shared.fast_index)?;
             let matches = thread_matches(&index, conn, &expr, clock(params), &ids)?;
             drop(index);
             Some((matches, expr.text_terms()))
@@ -155,7 +151,7 @@ pub(super) fn handle_addresses(params: &Value, shared: &SharedState) -> Value {
     let text = params.get("text").and_then(Value::as_str).unwrap_or("");
     let limit = limit(params).unwrap_or(MAX_ADDRESSES).min(MAX_ADDRESSES);
     // Never read on a client's thread: until the book is read, nobody.
-    let kept = shared.find.book.read().ok().and_then(|b| b.clone());
+    let kept = hold(&shared.find.book).clone();
     let people = if let Some(book) = kept {
         book.lookup(text, limit)
     } else {

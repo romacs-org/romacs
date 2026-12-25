@@ -198,7 +198,8 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
          `(progn
             (require 'romacs-browser)
             (setq romacs-browser-cef-path (list ,(romacs-test-cef-directory))
-                  romacs-browser-helper-program ,helper)
+                  romacs-browser-helper-program ,helper
+                  romacs-browser-adblock-lists nil)
             (let ((page (romacs-browser-open-page ,(concat "file://" page-file))))
               (romacs-browser-wait-load page 30)
               (romacs-browser-shutdown)

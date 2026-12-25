@@ -8,10 +8,11 @@ use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_several;
 use crate::db::search::parse_for;
 use crate::db::tag::numbered;
+use crate::lock;
 use crate::model::MailError;
 use rusqlite::Connection;
 use std::collections::VecDeque;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many answers of one list stay: a list that changes while a person
@@ -63,7 +64,7 @@ impl Answers {
     }
 
     fn kept(&self) -> MutexGuard<'_, Kept> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock::hold(&self.0)
     }
 
     /// Keep that `matched` answered `list`, and return the name of the answer.
@@ -86,10 +87,16 @@ impl Answers {
         name
     }
 
-    /// Take the mail that went since the last call out of every answer.
-    pub(super) fn forget_gone(&self, conn: &Connection) {
+    /// None of the answers holds any more.
+    pub(super) fn clear(&self) {
+        self.kept().answers.clear();
+    }
+
+    /// Take the mail that went out of every answer.  It stays noted until the
+    /// index in memory has it, as that index still answers with it.
+    fn forget_gone(&self, conn: &Connection) {
         let mut kept = self.kept();
-        match take_gone(conn) {
+        match gone(conn) {
             Ok(gone) => {
                 for id in gone {
                     for answer in &mut kept.answers {
@@ -103,6 +110,13 @@ impl Answers {
         }
     }
 
+    /// The index in memory, which the caller holds, has all that is committed.
+    pub(super) fn taken_in(&self, conn: &Connection) {
+        self.forget_gone(conn);
+        // Noted for longer, mail that went only leaves more answers.
+        let _ = conn.execute("DELETE FROM gone", []);
+    }
+
     fn get(&self, name: &str, set: fn(&Answer) -> &Bitset) -> Result<Bitset, MailError> {
         let kept = self.kept();
         kept.answers.iter().find(|answer| answer.name == name).map(|answer| set(answer).clone()).ok_or_else(|| {
@@ -111,20 +125,18 @@ impl Answers {
     }
 }
 
-fn take_gone(conn: &Connection) -> Result<Vec<usize>, MailError> {
-    let gone = conn
-        .prepare_cached("SELECT g.id FROM gone g LEFT JOIN main.messages m ON m.id = g.id WHERE m.name IS NULL OR m.name IS NOT g.name")?
+fn gone(conn: &Connection) -> Result<Vec<usize>, MailError> {
+    conn.prepare_cached("SELECT g.id FROM gone g LEFT JOIN main.messages m ON m.id = g.id WHERE m.name IS NULL OR m.name IS NOT g.name")?
         .query_map([], |row| row.get::<_, i64>(0))?
         .filter_map(|id| id.map(|id| usize::try_from(id).ok()).transpose())
-        .collect::<Result<_, _>>()?;
-    conn.execute("DELETE FROM gone", [])?;
-    Ok(gone)
+        .collect::<Result<_, _>>()
+        .map_err(Into::into)
 }
 
 /// Keep the answer to `query`, whose list is read straight from the index.
 pub(super) fn keep_direct(shared: &SharedState, conn: &Connection, query: &str, clock: Clock) -> Result<String, MailError> {
     let expr = parse_for(conn, query, clock)?;
-    let index = shared.fast_index.read().unwrap_or_else(PoisonError::into_inner);
+    let index = lock::read(&shared.fast_index)?;
     let matched = eval::matching(&index, conn, &expr, clock, true)?;
     Ok(shared.answers.keep(query.to_owned(), matched, &index))
 }
@@ -140,7 +152,7 @@ pub(super) fn targets(
     clock: Clock,
 ) -> Result<Vec<(i64, i64)>, MailError> {
     shared.answers.forget_gone(conn);
-    let index = shared.fast_index.read().unwrap_or_else(PoisonError::into_inner);
+    let index = lock::read(&shared.fast_index)?;
     let set = match part {
         Part::Matched => shared.answers.get(name, |answer| &answer.matched)?,
         Part::Within(query) => {

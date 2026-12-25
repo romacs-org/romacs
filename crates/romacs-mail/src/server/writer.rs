@@ -5,6 +5,7 @@ use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, search_matching};
 use crate::db::tag::{TagEdit, TagResult, apply_tags_to, apply_tags_with_index};
+use crate::lock;
 use crate::model::{MailConfig, MailError};
 use crate::sync::store::{CommitOutcome, SyncCommit, apply_commit_with_partial};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
@@ -18,6 +19,8 @@ pub(super) struct Writer {
     conn: Connection,
     shared: Arc<SharedState>,
     next_search_id: i64,
+    /// Why the index in memory may lack what is committed, as clients were told.
+    index_failure: Option<String>,
 }
 
 impl Writer {
@@ -26,6 +29,7 @@ impl Writer {
             conn,
             shared,
             next_search_id: 1,
+            index_failure: None,
         }
     }
 
@@ -55,9 +59,9 @@ impl Writer {
     }
 
     fn rescan(&mut self, quiet: bool) {
-        let config = self.shared.config().unwrap_or_default();
+        let config = self.shared.config();
         if !config.root.is_empty() {
-            rescan::run_index_pass(&mut self.conn, &config, &self.shared, quiet);
+            rescan::run_index_pass(&mut self.conn, &config, &self.shared, quiet, &mut self.index_failure);
         }
     }
 
@@ -94,13 +98,12 @@ impl Writer {
             self.next_search_id += 1;
             id
         });
-        let index = self.shared.fast_index.read().ok();
-        let result = search_matching(&mut self.conn, index.as_deref(), &cmd.query, cmd.clock, id, cmd.limit);
-        let result = result.map(|(mut reply, matched)| {
-            reply.answer = matched.zip(index.as_deref()).map(|(set, index)| self.shared.answers.keep(id.to_string(), set, index));
-            reply
+        let result = lock::read(&self.shared.fast_index).and_then(|index| {
+            let (mut reply, matched) =
+                search_matching(&mut self.conn, Some(&index), &cmd.query, cmd.clock, id, cmd.limit)?;
+            reply.answer = matched.map(|set| self.shared.answers.keep(id.to_string(), set, &index));
+            Ok(reply)
         });
-        drop(index);
         let _ = cmd.reply.send(result);
     }
 
@@ -109,13 +112,11 @@ impl Writer {
             let _ = reply.send(Err(err));
             return;
         }
-        if let Ok(mut current) = self.shared.config.lock() {
-            *current = config.clone();
-        }
+        *lock::hold(&self.shared.config) = config.clone();
         self.shared.sync.configure(config);
         let _ = reply.send(Ok(()));
         if !config.root.is_empty() {
-            rescan::run_index_pass(&mut self.conn, config, &self.shared, false);
+            rescan::run_index_pass(&mut self.conn, config, &self.shared, false, &mut self.index_failure);
         }
     }
 
@@ -125,13 +126,14 @@ impl Writer {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.
                 let all = self.shared.index_status().threads;
-                self.shared.refresh_index(&self.conn, &tags.changed_threads, all);
+                let taken_in = self.shared.refresh_index(&self.conn, &tags.changed_threads, all);
+                self.note(taken_in);
                 let _ = cmd.reply.send(Ok(tags.messages_changed));
                 if !tags.changed_threads.is_empty() {
                     self.shared.emit_changed(&tags.changed_threads);
                 }
                 if let Some(why) = tags.not_learnt {
-                    self.shared.emit_untrained(&why);
+                    self.shared.emit_failed("spam-train", &why);
                 }
             }
             Err(err) => {
@@ -141,12 +143,13 @@ impl Writer {
     }
 
     fn change_tags(&mut self, cmd: &TagCmd) -> Result<TagResult, MailError> {
-        let readonly = self.shared.config.lock().is_ok_and(|c| c.readonly);
+        let readonly = lock::hold(&self.shared.config).readonly;
         match &cmd.which {
             Which::Query(query) => {
                 let (shown, clock) = (cmd.shown, cmd.clock);
                 let edit = TagEdit { query, shown, add: &cmd.add, remove: &cmd.remove, clock, readonly };
-                apply_tags_with_index(&mut self.conn, self.shared.fast_index.read().ok().as_deref(), &edit)
+                let index = lock::read(&self.shared.fast_index)?;
+                apply_tags_with_index(&mut self.conn, Some(&index), &edit)
             }
             Which::Shown(name, part) => {
                 let targets = answers::targets(&self.shared, &self.conn, name, part, cmd.shown, cmd.clock)?;
@@ -155,15 +158,30 @@ impl Writer {
         }
     }
 
+    fn publish(&mut self, threads: &[i64]) {
+        let taken_in = self.shared.publish_index(&self.conn, Some(threads)).map(drop);
+        self.note(taken_in);
+    }
+
+    /// Say when the index in memory could not take in what is committed; the
+    /// next index pass that succeeds makes up for it.
+    fn note(&mut self, taken_in: Result<(), MailError>) {
+        if let Err(err) = taken_in {
+            let why = err.to_string();
+            self.shared.emit_failed("index", &why);
+            self.index_failure = Some(why);
+        }
+    }
+
     fn sync_commit(&mut self, commit: &mut SyncCommit) -> Result<CommitOutcome, MailError> {
-        let cfg = self.shared.config().unwrap_or_default();
+        let cfg = self.shared.config();
         let (out, result) = apply_commit_with_partial(&mut self.conn, &cfg, commit);
         // A failed pass can still have published a prefix.
         if !out.changed_threads.is_empty() {
             if !commit.new_files.is_empty() || !commit.staged_files.is_empty() {
                 self.shared.find.refresh_book(&self.shared.paths.index_path);
             }
-            self.shared.publish_index(&self.conn, Some(&out.changed_threads));
+            self.publish(&out.changed_threads);
             self.shared.emit_status(false);
             self.shared.emit_changed(&out.changed_threads);
         }
@@ -173,7 +191,7 @@ impl Writer {
     fn index_sent_file(&mut self, path: &Path, folder: &str, reply: &Reply<()>) {
         match index_sent_file(&mut self.conn, path, folder) {
             Ok(threads) => {
-                self.shared.publish_index(&self.conn, Some(&threads));
+                self.publish(&threads);
                 if !threads.is_empty() {
                     self.shared.find.refresh_book(&self.shared.paths.index_path);
                 }

@@ -102,6 +102,7 @@
 
 (require 'cl-lib)
 (require 'vc-dispatcher)
+(require 'vc-git-environment)
 (eval-when-compile
   (require 'subr-x) ; for string-trim-right
   (require 'vc)
@@ -1317,6 +1318,8 @@ It is based on `log-edit-mode', and has Git-specific extensions."
                                             (file-local-name ,temp)))
        (delete-file ,temp))))
 
+(defvar vc-git--temp-index nil "The index git uses in place of the repository's, or nil.")
+
 (defmacro vc-git--with-temp-index (&rest body)
   "Execute BODY with a temporary Git index file.
 After executing, delete the temporary index.  The index starts empty;
@@ -1325,11 +1328,7 @@ callers may populate it with, e.g., \\='git read-tree HEAD\\='."
   (cl-with-gensyms (index)
     `(let ((,index (make-nearby-temp-file "git-index")))
        (unwind-protect
-           ;; Use `file-local-name' to strip the TRAMP prefix
-           ;; from the index.
-           (with-environment-variables
-               (("GIT_INDEX_FILE" (file-local-name ,index)))
-             ,@body)
+           (let ((vc-git--temp-index (file-local-name ,index))) ,@body)
          (delete-file ,index)))))
 
 (defalias 'vc-git-async-checkins #'always)
@@ -2850,7 +2849,8 @@ page for the meanings of these attributes."
 
 (defun vc-git--env-vars (subcommand)
   "Return env vars for the `process-environment' of Git processes."
-  `("GIT_DIR"
+  `(,@(and vc-git--temp-index (list (concat "GIT_INDEX_FILE=" vc-git--temp-index)))
+    ,@vc-git-redirecting-variables
     ,@(and vc-git-use-literal-pathspecs
            '("GIT_LITERAL_PATHSPECS=1"))
     ;; Avoid optional repository locking during background operations
