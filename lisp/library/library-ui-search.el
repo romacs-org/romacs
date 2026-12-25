@@ -79,26 +79,40 @@ What completes, draws and marks the same input asks once.")
                                    (library-ui--muted count))))))
                values found counts)))
 
+(defun library-ui-search--follow (show)
+  "Call SHOW with what the minibuffer has and where its cursor is, when that
+changes, once it is painted.  Returns a function that ends this."
+  (let ((shown nil) (timer nil))
+    (add-hook 'post-command-hook
+              (lambda ()
+                (let ((input (list (minibuffer-contents-no-properties)
+                                   (- (point) (minibuffer-prompt-end)))))
+                  (unless (equal input shown)
+                    (when timer (cancel-timer timer))
+                    (setq shown input
+                          ;; One of no time at all runs before the paint.
+                          timer (run-with-idle-timer 0.001 nil #'library-ui-search--tell
+                                                     show input)))))
+              nil t)
+    (lambda () (when timer (cancel-timer timer)))))
+
+(defun library-ui-search--tell (show input)
+  "Call SHOW with INPUT; an error is told of and ends nothing."
+  (with-demoted-errors "Library: %S" (apply show input)))
+
 (defun library-ui-search-read (text show)
   "Read a search, TEXT at first, calling SHOW with it and where the cursor is
 in it, each time that changes."
   (setq library-ui-search--asked nil)
-  (let ((shown nil))
-    (minibuffer-with-setup-hook
-        (lambda ()
-          (setq-local romacs-complete-preselect 'prompt)
-          (add-hook 'post-command-hook
-                    (lambda ()
-                      (let ((input (cons (minibuffer-contents-no-properties)
-                                         (- (point) (minibuffer-prompt-end)))))
-                        (unless (equal input shown)
-                          (setq shown input)
-                          (with-demoted-errors "Library: %S"
-                            (funcall show (car input) (cdr input))))))
-                    nil t))
-      (let ((romacs-complete-count-format nil))
-        (completing-read "Library: " #'library-ui-search--table nil nil text
-                         'library-ui-search-history)))))
+  (let ((end #'ignore) (romacs-complete-count-format nil))
+    (unwind-protect
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (setq-local romacs-complete-preselect 'prompt)
+              (setq end (library-ui-search--follow show)))
+          (completing-read "Library: " #'library-ui-search--table nil nil text
+                           'library-ui-search-history))
+      (funcall end))))
 
 ;;;; What is shown
 

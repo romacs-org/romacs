@@ -54,6 +54,11 @@ Idle timers run in no batch session by themselves."
                                 do (when (memq timer timer-idle-list) (timer-event-handler timer))
                                 and return t))))))
 
+(defun library-ui-tests--painted ()
+  "Show what is typed so far, as the screen does once the key is painted."
+  (dolist (timer timer-idle-list)
+    (when (eq (timer--function timer) 'library-ui-search--tell) (timer-event-handler timer))))
+
 (defun library-ui-tests--keys (&rest keys)
   "Type KEYS, as `kbd' has them, in the selected window; then wait."
   (dolist (key keys)
@@ -68,6 +73,9 @@ Idle timers run in no batch session by themselves."
   `(let* ((dir (make-temp-file "library-ui-test-" t))
           (library-database (expand-file-name "library.sqlite" dir))
           (library--connection nil) (library-sources nil) (kill-ring nil)
+          (minibuffer-setup-hook
+           (cons (lambda () (add-hook 'post-command-hook #'library-ui-tests--painted 90 t))
+                 minibuffer-setup-hook))
           (buffers (buffer-list)))
      (unwind-protect
          (with-timeout (30 (ert-fail "The screen hung"))
@@ -366,6 +374,16 @@ Idle timers run in no batch session by themselves."
         (minibuffer-with-setup-hook (lambda () (delete-window gone))
           (library-ui-tests--keys "/ b o o C-g")))
       (should (equal selected (library-ui-tests--selected))))))
+
+(ert-deftest library-ui-a-search-that-was-quit-stays-so ()
+  "Also when its last key was not painted yet, and so not looked for."
+  (library-ui-tests--with (library-ui-tests--books 4)
+    (let ((home (buffer-string)) (minibuffer-setup-hook nil))
+      (library-ui-tests--keys "/ b o o C-g")
+      (library-ui-tests--painted)
+      (should (equal home (buffer-string)))
+      (library-ui-tests--keys "/ b o o RET")
+      (should (equal (library-ui-tests--result-count) '(4))))))
 
 (ert-deftest library-ui-quitting-a-search-shows-what-came-meanwhile ()
   "On Home; and a screen that is no more is let be."
