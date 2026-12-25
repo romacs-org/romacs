@@ -536,11 +536,21 @@ class Select(unittest.TestCase):
         # Nextest exits 94 on a filter naming any other, and a landing's names many files.
         built = {f'{package["name"]}::{target["name"]}' for package in impact.metadata_of(ROOT)['packages']
                  for target in package['targets'] if 'test' in target['kind']}
-        files = [f'{name}::{file}' for name in impact.test_modules.PACKAGES
-                 for file in impact.test_modules.test_files(ROOT / impact.test_modules.PACKAGES[name] / 'tests')]
+        files = [f'{name}::{file}' for name, home in impact.test_modules.folding(ROOT).items()
+                 for file in impact.test_modules.test_files(ROOT / home / 'tests')]
         named = {binary for file in (*files, *impact.STRUCTURAL)
                  for binary in re.findall(r'binary_id\(([^)]+)\)', impact.test_file(file, ROOT))}
         self.assertEqual(named - built, set())
+
+    def test_a_handwritten_list_holds_its_files_tests(self):
+        path = 'crates/romacs-layout/tests/blocks.rs'
+        metadata = impact.metadata_of(ROOT)
+        rule = '((binary_id(romacs-layout::all)) & test(/^blocks::/))'
+        self.assertIn(('romacs-layout', ['--tests'], rule), impact.runs(impact.select([path], ROOT, metadata), ROOT))
+        self.assertEqual(impact.quick_runs([path], ROOT, metadata)[0],
+                         [('romacs-layout', ['--test', 'all'], 'binary_id(=romacs-layout::all) & test(/^(blocks)::/)')])
+        listing = impact.select(['crates/romacs-layout/tests/all.rs'], ROOT, metadata)
+        self.assertEqual((set(listing['packages']), listing['files']), ({'romacs-layout'}, {}))
 
     def test_a_standalone_list_reaches_only_its_own_package(self):
         found = self.select('crates/romacs-vm/tests/all/standalone.txt')

@@ -20,9 +20,14 @@ support/gnu_lisp.rs transitively) is a module of `tests/gnu` instead, whose exec
 restores that boot from a world (support/gnu_lisp.rs);
 crates/romacs-vm-test-build holds the same rule.
 
-A file that cannot be a module is named in `tests/all/standalone.txt`, one
-`FILE: reason` a line. It stays a target of its own, and `targets` names it
-beside `all` and `gnu`, so what a check runs is every test either way. Those,
+Any other package folds by hand: its `tests/all.rs` declares each file (`mod
+FILE;`), its manifest turns `autotests` off and declares `all` there. A file
+that cannot be a module is another `[[test]]` of that manifest. `undeclared`
+names a file in neither, which no build would compile.
+
+In a package of PACKAGES a file that cannot be a module is named in
+`tests/all/standalone.txt`, one `FILE: reason` a line. It stays a target of
+its own, and `targets` names it beside `all` and `gnu`, so what a check runs is every test either way. Those,
 the folded targets and FRONTIERS are what the manifest declares (`undeclared`).
 
 usage: test_modules.py modules [--root ROOT]
@@ -41,6 +46,7 @@ ignored, in its own target.
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 import tomllib
 
@@ -60,9 +66,39 @@ FRONTIERS = {'romacs-vm': {
 }}
 
 
+def listed(root):
+    """{package: its directory} of the packages whose `tests/all.rs` lists its modules."""
+    homes = (path.parents[1] for path in sorted(Path(root).glob('crates/*/tests/all.rs')))
+    return {home.name: f'crates/{home.name}' for home in homes}
+
+
+def folding(root):
+    """{package: its directory} of every package under ROOT that folds its test files."""
+    return PACKAGES | listed(root)
+
+
+def folded_targets(name):
+    """The folded targets of the package NAME."""
+    return FOLDED.get(name, (ALL,))
+
+
 def test_files(tests):
-    """The names of the test files of TESTS."""
-    return sorted(path.stem for path in Path(tests).glob('*.rs'))
+    """The names of the test files of TESTS, less a handwritten list of them."""
+    return sorted(path.stem for path in Path(tests).glob('*.rs') if path.name != 'all.rs')
+
+
+def manifest(root, name):
+    return tomllib.loads((Path(root) / folding(root)[name] / 'Cargo.toml').read_text())
+
+
+def declared(contents):
+    """{test target: its path} of a manifest's CONTENTS."""
+    return {target['name']: target.get('path') for target in contents.get('test', ())}
+
+
+def listed_modules(source):
+    """The modules a handwritten list's SOURCE declares."""
+    return re.findall(r'^(?:pub )?mod (\w+);', source, re.M)
 
 
 def standalone(text):
@@ -105,30 +141,39 @@ def gnu_support(directory):
 
 
 def alone(root, name):
-    """{file: reason} of the package NAME's standalone list under ROOT."""
+    """{file: reason} of the package NAME's standalone files under ROOT."""
+    if name not in PACKAGES:
+        return {file: 'its own [[test]]' for file in declared(manifest(root, name)) if file != ALL}
     return standalone((Path(root) / PACKAGES[name] / 'tests' / ALL / 'standalone.txt').read_text())
 
 
 def undeclared(root, name):
     """Why the manifest of the package NAME under ROOT does not declare exactly
-    its folded targets, its standalone files and its FRONTIERS, one line each."""
-    manifest = tomllib.loads((Path(root) / PACKAGES[name] / 'Cargo.toml').read_text())
-    wanted = {**{target: f'tests/{target}/main.rs' for target in FOLDED[name]},
+    its folded targets, its standalone files and its FRONTIERS, and which test
+    files a handwritten list leaves out, one line each."""
+    contents = manifest(root, name)
+    main = 'tests/{}/main.rs' if name in PACKAGES else 'tests/{}.rs'
+    wanted = {**{target: main.format(target) for target in folded_targets(name)},
               **{file: f'tests/{file}.rs' for file in (*alone(root, name), *FRONTIERS.get(name, ()))}}
-    declared = {target['name']: target.get('path') for target in manifest.get('test', ())}
-    found = [] if manifest['package'].get('autotests') is False else [f'{name}: its Cargo.toml lacks `autotests = false`']
+    targets = declared(contents)
+    found = [] if contents['package'].get('autotests') is False else [f'{name}: its Cargo.toml lacks `autotests = false`']
+    if name not in PACKAGES:
+        tests = Path(root) / folding(root)[name] / 'tests'
+        held = {*listed_modules((tests / 'all.rs').read_text()), *alone(root, name)}
+        found += [f'{name}: no target holds tests/{file}.rs; fix: add `mod {file};` to tests/all.rs'
+                  for file in test_files(tests) if file not in held]
     found += [f'{name}: its Cargo.toml declares the test target {target}, which no list names'
-              for target in sorted(declared.keys() - wanted.keys())]
-    found += [f'{name}: its Cargo.toml lacks the test target {target}' for target in sorted(wanted.keys() - declared.keys())]
-    return found + [f'{name}: its Cargo.toml declares the test target {target} at {declared[target]}, not {path}'
-                    for target, path in sorted(wanted.items()) if target in declared and declared[target] != path]
+              for target in sorted(targets.keys() - wanted.keys())]
+    found += [f'{name}: its Cargo.toml lacks the test target {target}' for target in sorted(wanted.keys() - targets.keys())]
+    return found + [f'{name}: its Cargo.toml declares the test target {target} at {targets[target]}, not {path}'
+                    for target, path in sorted(wanted.items()) if target in targets and targets[target] != path]
 
 
 def package(root, name):
     """({module: its target}, standalone) of the package NAME under ROOT."""
-    tests = Path(root) / PACKAGES[name] / 'tests'
+    tests = Path(root) / folding(root)[name] / 'tests'
     apart = alone(root, name)
-    support = gnu_support(tests / 'support') if GNU in FOLDED[name] else []
+    support = gnu_support(tests / 'support') if GNU in folded_targets(name) else []
     folded = {}
     for file in modules(test_files(tests), apart):
         source = (tests / f'{file}.rs').read_text()
@@ -142,6 +187,8 @@ def targets(root, name, files=None):
     if files is not None and set(files) <= folded.keys() | alone.keys():
         targets = sorted({folded.get(file, file) for file in files})
         return [arg for target in targets for arg in ('--test', target)]
+    if name not in PACKAGES:  # --lib refuses a package with no library.
+        return ['--tests']
     return ['--lib', '--bins'] + [arg for target in (*FOLDED[name], *sorted(alone))
                                   for arg in ('--test', target)]
 
@@ -154,12 +201,12 @@ def equal(inventory, name, folded, alone):
     suites = {suite['binary-name']: suite['testcases'] for suite in inventory.values()
               if suite['package-name'] == name and suite['kind'] == 'test'}
     frontiers = FRONTIERS.get(name, ())
-    wanted = {*FOLDED[name], *alone, *frontiers}
+    wanted = {*folded_targets(name), *alone, *frontiers}
     if wanted != suites.keys():
         return 0, ([f'{name}: no test target listed for {target}' for target in sorted(wanted - suites.keys())]
                    + [f'{name}: {target} is a test target no list names' for target in sorted(suites.keys() - wanted)])
     count, found = 0, []
-    for target in FOLDED[name]:
+    for target in folded_targets(name):
         # The target's own tests are the ones outside every module.
         held = {file: {} for file, into in folded.items() if into == target}
         for test, case in suites[target].items():
@@ -180,17 +227,19 @@ def equal(inventory, name, folded, alone):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('modules', 'targets', 'equal'))
-    parser.add_argument('package', nargs='?', choices=tuple(PACKAGES))
+    parser.add_argument('package', nargs='?')
     parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
     if (args.command in ('targets', 'equal')) != bool(args.package):
         parser.error('targets and equal take a package; modules takes none')
+    if args.package and args.package not in folding(args.root):
+        parser.error(f'{args.package} folds no test files')
     try:
         if args.command == 'targets':
             print(' '.join(targets(args.root, args.package)))
             return 0
         if args.command == 'modules':
-            for name in PACKAGES:
+            for name in folding(args.root):
                 print(''.join(f'{name} {file}\n' for file in sorted(package(args.root, name)[0])), end='')
             return 0
         folded, alone = package(args.root, args.package)
@@ -198,8 +247,8 @@ def main():
         for line in found:
             print(f'test-modules: {line}', file=sys.stderr)
         if not found:
-            held = ' and '.join(f'`{target}`' for target in FOLDED[args.package])
-            verb = 'holds' if len(FOLDED[args.package]) == 1 else 'hold'
+            held = ' and '.join(f'`{target}`' for target in folded_targets(args.package))
+            verb = 'holds' if len(folded_targets(args.package)) == 1 else 'hold'
             print(f'test-modules: {args.package}: {held} {verb} the {count} tests of their '
                   f'{len(folded)} files, each under its file\'s name; {len(alone)} files stand alone')
         return 1 if found else 0

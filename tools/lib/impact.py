@@ -111,7 +111,7 @@ def selected_nonincremental(entries, answer):
     """The listed tests selected through a whole package or an integration test file."""
     def reached(binary, name):
         package, _, target = binary.partition('::')
-        if target in test_modules.FOLDED.get(package, ()):
+        if target in test_modules.folded_targets(package):
             target = name.partition('::')[0]
         file = f'{package}::{target}'
         if file in answer.get('leave', ()):
@@ -273,6 +273,7 @@ QUICK_LAYOUT = (
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
     (re.compile(r'^crates/romacs-vm(?:-gui)?/(?:Cargo\.toml|tests/all/standalone\.txt)$'), 'test_test_modules'),
+    (re.compile(r'^crates/(?!romacs-vm(?:-gui)?/)[^/]+/tests/[^/]+\.rs$'), 'test_test_modules'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
     (re.compile(r'^tools/cef/'), 'test_cef_packaging'),
     (re.compile(r'^tools/(?:compat$|lib/compat_)'), 'test_compat'),
@@ -414,6 +415,7 @@ def users_of(gone, root):
     if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
         package = test[1].removeprefix('crates/')
         found |= {listing for listing, entry in ((f'{test[1]}/tests/all/standalone.txt', f'{test[2]}:'),
+                                                 (f'{test[1]}/tests/all.rs', f'(?:pub )?mod {test[2]};'),
                                                  (NONINCREMENTAL_TESTS, rf'{package}::(?:{test[2]} |\S+ {test[2]}::)'))
                   if (file := pathlib.Path(root) / listing).is_file()
                   and re.search(f'(?m)^{entry}', file.read_text())}
@@ -504,9 +506,9 @@ def test_file(binary, root):
     the target that holds it (test_modules.py). Nextest refuses a filter naming
     a binary no package has, as a folded file's own would be."""
     package, file = binary.split('::')
-    if package not in test_modules.PACKAGES or file in test_modules.alone(root, package):
+    if package not in test_modules.folding(root) or file in test_modules.alone(root, package):
         return f'binary_id({binary})'
-    folded = ' | '.join(f'binary_id({package}::{target})' for target in test_modules.FOLDED[package])
+    folded = ' | '.join(f'binary_id({package}::{target})' for target in test_modules.folded_targets(package))
     return f'(({folded}) & test(/^{file}::/))'
 
 
@@ -680,6 +682,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
             if rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
+            elif rest in ('tests/all.rs', 'tests/all/standalone.txt') and package in test_modules.folding(root):
+                packages.setdefault(package, f'{rest} changed')
             elif re.fullmatch(r'tests/[^/]+\.rs', rest):
                 stem = pathlib.PurePosixPath(rest).stem
                 if stem in test_targets.get(package, ()) or (root / path).is_file():
@@ -697,8 +701,6 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                         whole(user_package, f'includes {path}')
                 if not users:
                     whole(package, f'{rest}: no test file names it')
-            elif rest == 'tests/all/standalone.txt' and package in test_modules.PACKAGES:
-                packages.setdefault(package, f'{rest} changed')
             else:
                 sources = sources or rust_sources(root, dirs)
                 name = pathlib.PurePosixPath(path).name
@@ -831,7 +833,7 @@ def quick_units(targets, whole, readers, blind):
 def quick_files(root, package, targets, names, bootstrap=False):
     """(cargo flags, filter terms) of PACKAGE's live test files among NAMES, in
     their folded targets, the source rules in their own."""
-    folded = test_modules.package(root, package)[0] if names and package in test_modules.PACKAGES else {}
+    folded = test_modules.package(root, package)[0] if names and package in test_modules.folding(root) else {}
     live = {t['name'] for t in targets if 'test' in t['kind']}
     homes = {}
     for name in sorted(names):

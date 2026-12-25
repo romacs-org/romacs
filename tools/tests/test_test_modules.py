@@ -87,6 +87,22 @@ class TestModulesTest(unittest.TestCase):
             'romacs-vm: its Cargo.toml declares the test target a, which no list names',
             'romacs-vm: its Cargo.toml declares the test target alone at None, not tests/alone.rs'])
 
+    def test_a_handwritten_list_names_every_file_or_the_manifest_does(self):
+        tests = self.root / 'crates/by-hand/tests'
+        (tests / 'support').mkdir(parents=True)
+        for name in ('a', 'b', 'lone', 'support/mod'):
+            (tests / f'{name}.rs').write_text('')
+        (tests / 'all.rs').write_text('pub mod support;\n\nmod a;\n#[cfg(unix)]\nmod b;\n')
+        manifest = tests.parent / 'Cargo.toml'
+        entry = '[[test]]\nname = "{0}"\npath = "tests/{0}.rs"\n'.format
+        manifest.write_text('[package]\nname = "by-hand"\nautotests = false\n' + entry('all') + entry('lone'))
+        self.assertEqual(test_modules.undeclared(self.root, 'by-hand'), [])
+        self.assertEqual(test_modules.package(self.root, 'by-hand')[0], {'a': 'all', 'b': 'all'})
+        self.assertEqual(test_modules.targets(self.root, 'by-hand', ['a', 'lone']), ['--test', 'all', '--test', 'lone'])
+        (tests / 'forgotten.rs').write_text('')
+        self.assertEqual(test_modules.undeclared(self.root, 'by-hand'), [
+            'by-hand: no target holds tests/forgotten.rs; fix: add `mod forgotten;` to tests/all.rs'])
+
     def test_a_standalone_entry_needs_a_file_and_a_reason(self):
         (self.tests / 'all/standalone.txt').write_text('gone: it was here\n')
         with self.assertRaisesRegex(ValueError, 'names no test file: gone'):
@@ -122,7 +138,7 @@ class TestModulesTest(unittest.TestCase):
 
 class Repository(unittest.TestCase):
     def test_the_manifests_declare_exactly_the_targets_the_lists_name(self):
-        for name in test_modules.PACKAGES:
+        for name in test_modules.folding(ROOT):
             self.assertEqual(test_modules.undeclared(ROOT, name), [])
 
 

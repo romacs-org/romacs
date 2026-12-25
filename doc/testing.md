@@ -83,6 +83,8 @@ In romacs-vm and romacs-vm-gui integration files build together
 `tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
 declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).
+Other packages fold with a handwritten `tests/all.rs`, as romacs-layout does:
+a new test file adds its `mod FILE;` there.
 Run `python3 tools/lib/test_modules.py targets PACKAGE` for the Cargo flags.
 
 `python3 tools/check-derived` rejects any rustc or Clippy warning across the
