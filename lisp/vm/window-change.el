@@ -42,11 +42,11 @@ frame, after `window-size-change-functions' ran for the change.")
 (defvar romacs--old-selected-window nil "window.c old_selected_window.")
 (defvar romacs--old-selected-frame nil "window.c old_selected_frame.")
 
-(defun romacs--window-change-call (function argument)
-  "safe_calln: FUNCTION with ARGUMENT, an error reported, not raised."
+(defun romacs--window-change-call (function &rest arguments)
+  "safe_calln: FUNCTION with ARGUMENTS, an error reported, not raised."
   (condition-case err
-      (funcall function argument)
-    (error (message "Error in %S (%S): %S" function argument err))))
+      (apply function arguments)
+    (error (message "Error in %S%s: %S" function (if arguments (format " %S" arguments) "") err))))
 
 (defun romacs--window-change-locally (symbol buffer window)
   "run_window_change_functions_locally: BUFFER's own SYMBOL functions
@@ -79,17 +79,12 @@ buffer-local functions with the window selected, then the default ones."
                           (progn
                             (select-window window t)
                             (dolist (function (buffer-local-value 'window-configuration-change-hook buffer))
-                              (unless (eq function t) (romacs--window-change-call-0 function))))
+                              (unless (eq function t) (romacs--window-change-call function))))
                         (when (window-live-p old) (select-window old t)))))))
               (dolist (function global)
-                (unless (eq function t) (romacs--window-change-call-0 function))))
+                (unless (eq function t) (romacs--window-change-call function))))
           (when (and (frame-live-p old-frame) (not (eq old-frame (selected-frame))))
             (select-frame old-frame t)))))))
-
-(defun romacs--window-change-call-0 (function)
-  (condition-case err
-      (funcall function)
-    (error (message "Error in %S: %S" function err))))
 
 (defun run-window-configuration-change-hook (&optional frame)
   "Run `window-configuration-change-hook' for FRAME.
@@ -114,9 +109,8 @@ window system has a device scale."
       (setq romacs--old-device-scale new)
       (when (and old (/= old new))
         (dolist (frame (frame-list))
-          (condition-case err
-              (run-hook-with-args 'romacs-device-scale-change-functions frame old new)
-            (error (message "Error in romacs-device-scale-change-functions: %S" err))))))))
+          (romacs--window-change-call #'run-hook-with-args 'romacs-device-scale-change-functions
+                                      frame old new))))))
 
 (defun romacs--window-change-run (plan)
   "Make PLAN's calls, those `romacs--window-change-plan' found due, in
@@ -140,8 +134,7 @@ a new scale is a size change in the plan, so only a size change looks."
                    (apply #'romacs--window-change-frame (cdr call)))
           (setq state-change-hook t))))
     (when (and state-change-hook (default-value 'window-state-change-hook))
-      (condition-case err (run-hooks 'window-state-change-hook)
-        (error (message "Error in window-state-change-hook: %S" err))))
+      (romacs--window-change-call #'run-hooks 'window-state-change-hook))
     (when size-change (romacs--device-scale-change))))
 
 (defun romacs--window-change-frame (frame buffer-change size-change selection-change deleted)

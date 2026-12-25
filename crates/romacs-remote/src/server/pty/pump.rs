@@ -9,12 +9,13 @@ use std::os::fd::OwnedFd;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use romacs_keeper::spawn::{self, Pidfd, Status};
+use romacs_keeper::spawn::{self, Pidfd};
 use romacs_remote_proto::msg::RpcError;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
-use super::{ExitStatus, PERSISTENT_ID_BASE, PersistentPty, PtyMap, lock};
+use super::{PERSISTENT_ID_BASE, PersistentPty, PtyMap, lock};
+use crate::child_end::ChildEnd;
 
 /// Chunks read in one drain before the reader looks at its state again.
 const DRAIN_CHUNKS: usize = 64;
@@ -47,8 +48,8 @@ fn pump(pty: &PersistentPty, wake: &OwnedFd, map: &Mutex<HashMap<u64, Arc<Persis
         if !eof {
             eof = drain_master(pty);
         }
-        if let Some(status) = reaped {
-            if pty.finish(status) {
+        if let Some(end) = reaped {
+            if pty.finish(end) {
                 lock(map).remove(&pty.proc_id);
             }
             return;
@@ -102,17 +103,15 @@ fn drain_wake(wake: &OwnedFd) {
 }
 
 fn reap(pty: &PersistentPty) {
-    let status = wait_for_exit(&pty.pidfd);
-    lock(&pty.state).reaped = Some(status);
+    let end = wait_for_exit(&pty.pidfd);
+    lock(&pty.state).reaped = Some(end);
     pty.wake();
 }
 
-fn wait_for_exit(pidfd: &Pidfd) -> ExitStatus {
+fn wait_for_exit(pidfd: &Pidfd) -> ChildEnd {
     loop {
-        match spawn::wait(pidfd) {
-            Some(Status::Exited(code)) => return (Some(code), None),
-            Some(Status::Signaled(sig)) => return (None, Some(sig)),
-            _ => {}
+        if let Some(end) = spawn::wait(pidfd).and_then(ChildEnd::of) {
+            return end;
         }
         let mut pfds = [PollFd::new(pidfd, PollFlags::IN)];
         let _ = poll(&mut pfds, None);

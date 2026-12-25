@@ -21,6 +21,7 @@ use rustix::termios::{OptionalActions, Termios, isatty, tcgetattr, tcgetwinsize,
 
 use super::conn::{EventSink, RemoteConn};
 use super::transport::{Serve, connect};
+use crate::child_end::ChildEnd;
 
 /// Exit status when no persistent PTY of the remote can be reached and no
 /// fallback command may run instead.
@@ -48,7 +49,7 @@ pub struct BridgeArgs {
 }
 
 enum BridgeEvent {
-    Exited(Option<i32>, Option<i32>),
+    Exited(ChildEnd),
     /// The daemon stopped streaming to us: taken over, or we fell behind.
     Detached,
     Hangup,
@@ -113,7 +114,7 @@ pub fn run_bridge(args: &BridgeArgs) -> Result<u8, String> {
 fn wait_for_end(conn: &RemoteConn, proc_id: u64, events: &crossbeam_channel::Receiver<BridgeEvent>) -> u8 {
     loop {
         match events.recv_timeout(Duration::from_millis(500)) {
-            Ok(BridgeEvent::Exited(code, signal)) => return exit_status(code, signal),
+            Ok(BridgeEvent::Exited(end)) => return end.exit_status(),
             Ok(BridgeEvent::Hangup) => {
                 let _ = conn.ask_within(Request::PtyDetach { proc_id }, Duration::from_secs(1), &mut || false);
                 return 0;
@@ -133,15 +134,6 @@ fn notice_detached(why: &[u8]) -> u8 {
     let _ = out.write_all(b"; the remote shell keeps running]\r\n");
     let _ = out.flush();
     EXIT_LINK_LOST
-}
-
-/// The local exit status mirroring the remote shell's.
-pub fn exit_status(code: Option<i32>, signal: Option<i32>) -> u8 {
-    match (code, signal) {
-        (Some(c), _) => u8::try_from(c & 0xff).unwrap_or(1),
-        (None, Some(s)) => u8::try_from((128 + s) & 0xff).unwrap_or(1),
-        (None, None) => 1,
-    }
 }
 
 fn exec_fallback(fallback: &[String]) -> Result<u8, String> {
@@ -184,7 +176,7 @@ fn output_sink(target: Arc<AtomicU64>, events: Sender<BridgeEvent>) -> EventSink
             let _ = out.flush();
         }
         Event::ProcExit { proc_id, exit_code, signal } if proc_id == target.load(Ordering::Relaxed) => {
-            let _ = events.send(BridgeEvent::Exited(exit_code, signal));
+            let _ = events.send(BridgeEvent::Exited(ChildEnd::from_wire(exit_code, signal)));
         }
         Event::PtyDetached { proc_id } if proc_id == target.load(Ordering::Relaxed) => {
             let _ = events.send(BridgeEvent::Detached);
@@ -344,7 +336,7 @@ pub fn close(remote: &str, target: &str) -> Result<(), String> {
 mod tests {
     use romacs_remote_proto::msg::PtyInfo;
 
-    use super::{exit_status, resolve_target};
+    use super::resolve_target;
 
     fn info(proc_id: u64, name: Option<&str>) -> PtyInfo {
         PtyInfo {
@@ -369,13 +361,5 @@ mod tests {
         assert_eq!(resolve_target(&infos, &((1u64 << 40) + 1).to_string()), Some((1 << 40) + 1));
         assert_eq!(resolve_target(&infos, "7"), Some((1 << 40) + 2), "a numeric name that is no id");
         assert_eq!(resolve_target(&infos, "nope"), None);
-    }
-
-    #[test]
-    fn exit_status_mirrors_the_remote_shell() {
-        assert_eq!(exit_status(Some(0), None), 0);
-        assert_eq!(exit_status(Some(3), None), 3);
-        assert_eq!(exit_status(None, Some(9)), 137);
-        assert_eq!(exit_status(None, None), 1);
     }
 }

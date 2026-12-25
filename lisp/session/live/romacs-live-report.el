@@ -61,14 +61,22 @@ constant colour may be its error colour."
 
 ;;;; Summary
 
+(defun romacs-live--unfinished (ledger)
+  "The paths of LEDGER's files that loaded in part or are owed a load."
+  (append (cl-loop for entry in (plist-get ledger :entries)
+                   when (eq (plist-get entry :state) 'partial) collect (plist-get entry :path))
+          (plist-get ledger :owed)))
+
 (defun romacs-live--outcome (report)
-  "REPORT's outcome, a symbol: `refused', `stopped', `planned', `current',
-`failed' or `done'."
+  "REPORT's outcome, a symbol: `refused', `stopped', `planned', `failed',
+`unfinished', `current' or `done'.  It is not `current' or `done' while the
+session has a file that did not load whole or is owed a load."
   (cond ((plist-get report :refusals) 'refused)
         ((plist-get report :stopped) 'stopped)
         ((plist-get report :plan) 'planned)
-        ((null (plist-get report :rows)) 'current)
         ((plist-get report :failed) 'failed)
+        ((plist-get report :unfinished) 'unfinished)
+        ((null (plist-get report :rows)) 'current)
         (t 'done)))
 
 (defun romacs-live--counts (report)
@@ -113,6 +121,9 @@ constant colour may be its error colour."
                   (format "Live update from %s: nothing put back; %s" (or (plist-get report :label) "the source")
                           (romacs-live--dropped-text report))
                 (format "Live update from %s: the session has it already" (or (plist-get report :label) "the source"))))
+    ('unfinished (format "Live update from %s: %s; unfinished: %s.  Update from their source again, or restart to finish"
+                         (or (plist-get report :label) "the source") (romacs-live--summary-counts report)
+                         (string-join (plist-get report :unfinished) ", ")))
     ('failed (format "Live update from %s stopped at %s, its changes so far applied: %s" (plist-get report :label)
                      (plist-get report :failed) (romacs-live--summary-counts report)))
     (_ (format "Live update from %s: %s%s" (plist-get report :label) (romacs-live--summary-counts report)
@@ -137,15 +148,18 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
   "Return the abbreviated commit of BUILD, or \"unknown\"."
   (if-let* ((commit (plist-get build :commit))) (romacs-live--short commit) "unknown"))
 
-(defun romacs-live--mode-line-mark (build entries map)
-  "Describe ENTRIES beyond BUILD for the mode line, with mouse MAP."
-  (let ((partial (cl-find 'partial entries :key (lambda (e) (plist-get e :state))))
-        (count (length entries)))
-    (propertize (format " Δ%d%s " count (if partial "!" ""))
-                'face (if partial 'romacs-live-partial 'romacs-live-patched)
-                'help-echo (format "Build %s + %d live files: %s\nmouse-1: the ledger"
-                                   (romacs-live--build-label build) count
-                                   (mapconcat (lambda (e) (plist-get e :path)) entries ", "))
+(defun romacs-live--mode-line-mark (ledger map)
+  "Describe LEDGER for the mode line, with mouse MAP: how many files are not
+as the build alone would have them."
+  (let* ((unfinished (romacs-live--unfinished ledger))
+         (paths (mapcar (lambda (e) (plist-get e :path)) (plist-get ledger :entries)))
+         (owed (plist-get ledger :owed)))
+    (propertize (format " Δ%d%s " (length (cl-union paths owed :test #'equal)) (if unfinished "!" ""))
+                'face (if unfinished 'romacs-live-partial 'romacs-live-patched)
+                'help-echo (concat (format "Build %s + %d live files: %s" (romacs-live--build-label (plist-get ledger :build))
+                                           (length paths) (string-join paths ", "))
+                                   (and owed (format "\nStill to load again: %s" (string-join owed ", ")))
+                                   "\nmouse-1: the ledger")
                 'mouse-face 'mode-line-highlight 'local-map map)))
 
 (defun romacs-live--verb (row)
@@ -193,12 +207,15 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
   (cond
    ((plist-get effect :kept) (format "%s kept: %s" name (plist-get effect :kept)))
    ((eq kind 'keymap)
-    (cond ((plist-get effect :conflicts)
+    (cond ((plist-get effect :unchecked)
+           (cl-flet ((keys (label keys) (and keys (format "; %s: %s" label (mapconcat #'key-description keys " ")))))
+             (propertize (concat (format "%s replaced; which keys were yours is not known" name)
+                                 (keys "kept" (plist-get effect :user)) (keys "now the file's" (plist-get effect :conflicts)))
+                         'face 'romacs-live-warning)))
+          ((plist-get effect :conflicts)
            (propertize (format "%s replaced; your keys it now takes: %s" name
                                (mapconcat #'key-description (plist-get effect :conflicts) " "))
                        'face 'romacs-live-warning))
-          ((plist-get effect :unchecked)
-           (propertize (format "%s replaced; your own keys not checked" name) 'face 'romacs-live-warning))
           ((plist-get effect :user)
            (format "%s replaced; yours kept: %s" name
                    (mapconcat #'key-description (plist-get effect :user) " ")))
@@ -236,27 +253,35 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
           (propertize (format-time-string "%H:%M" (plist-get entry :time)) 'face 'romacs-live-dim)
           "\n"))
 
-(defun romacs-live--ledger-state (entries)
-  "What ENTRIES, the ledger's, say of the session, as (STATE TONE): how many
-there are of each state, each entry counted once."
-  (let ((states (cl-loop for state in '(loaded staged partial)
-                         for count = (cl-count state entries :key (lambda (e) (plist-get e :state)))
-                         when (> count 0) collect (format "%d %s" count state))))
-    (cond (entries (list (string-join states " · ")
-                         (if (cl-find 'partial entries :key (lambda (e) (plist-get e :state))) 'warning 'accent)))
+(defun romacs-live--insert-owed (path)
+  "Insert the line of PATH, a file the ledger owes a load."
+  (insert (romacs-live--state-cell "◐ owed" 'romacs-live-partial)
+          (propertize path 'face 'romacs-live-path)
+          (propertize "  a macro it uses changed: an update or a restart loads it again" 'face 'romacs-live-dim) "\n"))
+
+(defun romacs-live--ledger-state (ledger)
+  "What LEDGER says of the session, as (STATE TONE): how many entries there
+are of each state, each counted once, and how many files are owed a load."
+  (let* ((entries (plist-get ledger :entries))
+         (states (cl-loop for state in '(loaded staged partial owed)
+                          for count = (if (eq state 'owed) (length (plist-get ledger :owed))
+                                        (cl-count state entries :key (lambda (e) (plist-get e :state))))
+                          when (> count 0) collect (format "%d %s" count state))))
+    (cond (ledger (list (string-join states " · ") (if (romacs-live--unfinished ledger) 'warning 'accent)))
           (romacs-live--retired (list "no files to replay" 'muted))
           (t (list "✓ as built" 'success)))))
 
 (defun romacs-live--insert-ledger ()
-  "Insert the ledger's card: the build, then a line a live file."
+  "Insert the ledger's card: the build, then a line a live or owed file."
   (pcase-let* ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build)))
                (entries (plist-get romacs-live-ledger :entries))
                (width (apply #'max 0 (mapcar (lambda (e) (length (plist-get e :path))) entries)))
-               (`(,state ,tone) (romacs-live--ledger-state entries)))
+               (`(,state ,tone) (romacs-live--ledger-state romacs-live-ledger)))
     (insert (romacs-ui-card
-             (if entries
+             (if romacs-live-ledger
                  (with-temp-buffer
                    (dolist (entry entries) (romacs-live--insert-entry entry width))
+                   (mapc #'romacs-live--insert-owed (plist-get romacs-live-ledger :owed))
                    (buffer-string))
                (substitute-command-keys "\\[romacs-live-update] loads a branch's or a worktree's Lisp into this session"))
              :head (romacs-ui-card-head "Session" :state state :state-tone tone
@@ -283,6 +308,7 @@ there are of each state, each entry counted once."
     ('refused '("⊘ refused, nothing loaded" warning))
     ('stopped (list (concat "✗ " (plist-get report :stopped)) 'error))
     ('failed '("✗ stopped after a partial load" error))
+    ('unfinished '("◐ files left unfinished" warning))
     ('current '("✓ already current" success))
     ('planned (list (format "plan · %d files" (length (plist-get report :rows))) 'info))
     (_ '("✓ done" success))))

@@ -258,9 +258,6 @@ pub enum Query {
     /// Visibility and cursor rectangle of `pos` (or the last visible row if
     /// `None`) in a window starting at `start`.
     Visible { start: usize, pos: Option<usize> },
-    /// Window start `n` screen rows below (`n > 0`) or above (`n < 0`) `from`
-    /// (or `from`'s own row start when `n == 0`).
-    StartForRows { from: usize, n: i64 },
     /// Window start putting `pos` on visual row `row` (0-based from top,
     /// negative from bottom, or `None` for the middle), respecting `margin` px.
     /// Returns `None` when a negative `row` asks for more below `pos` than fits.
@@ -291,7 +288,6 @@ pub enum Reply {
     /// No stop in this direction within the accessible text.
     VisualBoundary { end: bool },
     Visible(Option<PlacedPos>),
-    Start(usize),
     Centre(Option<usize>),
     JustVisible(Visibility),
 }

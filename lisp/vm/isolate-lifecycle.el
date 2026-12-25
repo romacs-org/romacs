@@ -30,7 +30,7 @@ the order the edge (`romacs--isolate-run') carries them out."
   (let ((name (car event)))
     (cond ((eq name 'kill) (romacs--isolate-on-kill state))
           ((eq name 'end) (if (plist-get state :pending)
-                              (romacs--isolate-on-kill state)
+                              (romacs--isolate-on-end-busy state)
                             (romacs--isolate-on-retire state)))
           ((eq name 'retire) (romacs--isolate-on-retire state))
           ((eq name 'deadline) (romacs--isolate-on-deadline state))
@@ -54,13 +54,24 @@ its zygote has not reported (it has nothing to signal yet)."
   (and (eq (plist-get state :role) 'job) (not (plist-get state :forked))))
 
 (defun romacs--isolate-on-kill (state &optional cause)
-  "`kill': a live isolate that is killed later gets SIGTERM, SIGKILL at
-its deadline, and its calls settled now; any other is killed and waited
-for (`kill-wait'), its death carrying CAUSE (`shutdown', or nil)."
-  (cond ((not (eq (plist-get state :phase) 'live)) nil)
-        ((romacs--isolate-kills-later-p state)
-         '(retired (signal 15) (end 15) (settle isolate-killed nil) (hook isolate-killed nil nil)))
-        (t `(killed (kill-wait ,cause)))))
+  "`kill': a live isolate that is killed later ends as a busy one does
+\(`romacs--isolate-on-end-busy'); any other is killed and waited for
+\(`kill-wait'), its death carrying CAUSE (`shutdown', or nil)."
+  (cond ((romacs--isolate-kills-later-p state) (romacs--isolate-on-end-busy state))
+        ((eq (plist-get state :phase) 'live) `(killed (kill-wait ,cause)))))
+
+(defun romacs--isolate-on-end-busy (state)
+  "`end' of a live isolate that has calls: signalled and not waited for,
+its calls settled and the kill reported now, its death no more news.
+SIGTERM, then SIGKILL at its deadline; a zygote gets SIGKILL at once,
+since one that lingers for its children has no deadline.  The jobs of
+children a zygote never forked run elsewhere once its death is delivered:
+until then one may have been forked and not yet reported."
+  (when (eq (plist-get state :phase) 'live)
+    (let ((signal (if (eq (plist-get state :role) 'zygote) 9 15)))
+      `(retired (signal ,signal) (end ,signal)
+                ,@(and (plist-get state :child) '((zygote-gone)))
+                (settle isolate-killed nil) (hook isolate-killed nil nil)))))
 
 (defun romacs--isolate-on-retire (state)
   "`retire': a live isolate running nothing ends by itself after `bye';
@@ -249,13 +260,13 @@ is no reason to."
 is known), :pending (it has calls), :spent (a job changed its features,
 or it took its one job), :lingering (a zygote with busy children,
 `romacs--isolate-lingering-p') and :child (a job child)."
-  (let ((role (aref isolate 10)))
-    (list :role role :phase (aref isolate 3) :signal (cdr (aref isolate 13))
+  (let ((role (romacs--isolate-get isolate :role)))
+    (list :role role :phase (romacs--isolate-get isolate :state) :signal (cdr (romacs--isolate-get isolate :ending))
           :forked (and (romacs--isolate-pid (romacs--isolate-id isolate)) t)
-          :pending (and (aref isolate 5) t)
-          :spent (and (aref isolate 6) t)
+          :pending (and (romacs--isolate-get isolate :pending) t)
+          :spent (and (romacs--isolate-get isolate :tainted) t)
           :lingering (and (eq role 'zygote) (romacs--isolate-lingering-p isolate))
-          :child (and (eq role 'job) (aref isolate 11) t))))
+          :child (and (eq role 'job) (romacs--isolate-get isolate :zygote) t))))
 
 ;;;; The edge
 
@@ -336,7 +347,10 @@ the thunks that notify and report it."
   (let* ((plan (romacs--isolate-transition (romacs--isolate-facts isolate) event))
          ;; [VALUE FOLLOW-UPS LATER CHILDREN]
          (out (vector (and plan t) nil nil nil)))
-    (when (car plan) (aset isolate 3 (car plan)))
+    ;; Every state a transition enters is one of a worker on its way out.
+    (when (car plan)
+      (romacs--isolate-put isolate :state (car plan))
+      (romacs--isolate-leave (romacs--isolate-id isolate)))
     (dolist (effect (cdr plan))
       (romacs--isolate-effect isolate event effect out))
     (aset out 1 (nreverse (aref out 1)))
@@ -362,7 +376,7 @@ the thunks that notify and report it."
            (setq romacs--isolates (delq isolate romacs--isolates)))
           ((eq kind 'close) (romacs--isolate-close id))
           ((eq kind 'forget-role) (romacs--isolate-forget-role isolate))
-          ((eq kind 'taint) (aset isolate 6 t))
+          ((eq kind 'taint) (romacs--isolate-put isolate :tainted t))
           ((eq kind 'forget-world) (romacs--isolate-forget-world (nth 1 effect) (nth 2 effect)))
           ((memq kind '(retire-children orphan-children zygote-gone spent-check))
            (romacs--isolate-follow isolate effect out))
@@ -380,8 +394,8 @@ batch is done."
              (romacs--isolate-later out (lambda () (romacs--isolate-each #'romacs--isolate-notify resolved)))))
           ((eq kind 'reply) (romacs--isolate-reply-effect isolate (cdr effect) out))
           ((eq kind 'resubmit)
-           (let ((pending (aref isolate 5)))
-             (aset isolate 5 nil)
+           (let ((pending (romacs--isolate-get isolate :pending)))
+             (romacs--isolate-put isolate :pending nil)
              ;; Queued elsewhere now; one that cannot be settles, notified
              ;; with the batch (`romacs--isolate-resolve').
              (romacs--isolate-each (lambda (entry) (romacs--isolate-resubmit-or-fail (cdr entry))) pending)))
@@ -396,10 +410,10 @@ batch is done."
   "Effect `reply' of ISOLATE: REPLY, (GENERATION KIND PAYLOAD), resolves
 its call GENERATION as KIND says (`result', `error', or `requeue': run it
 elsewhere), notified in OUT; a call no longer pending is no news."
-  (let ((entry (assq (nth 0 reply) (aref isolate 5))) (kind (nth 1 reply)))
+  (let ((entry (assq (nth 0 reply) (romacs--isolate-get isolate :pending))) (kind (nth 1 reply)))
     (when entry
-      (aset isolate 5 (delq entry (aref isolate 5)))
-      (aset isolate 7 nil)
+      (romacs--isolate-put isolate :pending (delq entry (romacs--isolate-get isolate :pending)))
+      (romacs--isolate-put isolate :deadline nil)
       (if (eq kind 'requeue)
           (romacs--isolate-resubmit-or-fail (cdr entry))
         (let ((one (romacs--isolate-mark-resolved (cdr entry) (if (eq kind 'result) 'done 'error) (nth 2 reply))))
@@ -418,13 +432,13 @@ worker checked for its end."
         (kind (car effect)) (cause (nth 1 effect)))
     (cond ((eq kind 'spent-check) (funcall push isolate '(spent)))
           ((eq kind 'zygote-gone)
-           (let ((zygote (aref (aref isolate 11) 1)))
+           (let ((zygote (aref (romacs--isolate-get isolate :zygote) 1)))
              (when (memq zygote romacs--isolates) (funcall push zygote '(child-gone)))))
           (t
            (dolist (child (copy-sequence romacs--isolates))
-             (when (and (eq (aref child 10) 'job) (eq (aref (aref child 11) 1) isolate))
+             (when (and (eq (romacs--isolate-get child :role) 'job) (eq (aref (romacs--isolate-get child :zygote) 1) isolate))
                (cond ((eq kind 'retire-children) (funcall push child '(retire)))
-                     ((not (aref child 5)))
+                     ((not (romacs--isolate-get child :pending)))
                      ((romacs--isolate-pid (romacs--isolate-id child)) (funcall push child `(orphaned ,cause)))
                      ;; A child never reported was never released, so it
                      ;; ran nothing: its job runs elsewhere, unless the
@@ -448,7 +462,7 @@ adopted again (`romacs--live-image-refused'), and the world stays."
   "ISOLATE ends by itself from now, SIGNAL (nil, 15, 9) the last sent it:
 the deadlines look again `isolate-kill-timeout' later, unless SIGNAL is
 9, the last there is."
-  (aset isolate 13 (cons (float-time) signal))
+  (romacs--isolate-put isolate :ending (cons (float-time) signal))
   (unless (eql signal 9)
     (romacs--isolate-wake-at (+ (float-time) isolate-kill-timeout))))
 
