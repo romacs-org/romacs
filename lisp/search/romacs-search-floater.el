@@ -220,7 +220,7 @@ Return whether any had none, stopping when input comes."
                    for (position . _) in (romacs-search-floater--matches session)
                    do (goto-char position)
                       (let ((start (pos-bol)) (end (pos-eol)))
-                        (when (and (< (- end start) 2000) (text-property-any start end 'fontified nil))
+                        (when (and (< (- end start) 2000) (text-property-not-all start end 'fontified t))
                           (setq some t)
                           (jit-lock-fontify-now start end)))))))
     some))

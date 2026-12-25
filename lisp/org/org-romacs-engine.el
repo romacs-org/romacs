@@ -102,6 +102,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (declare-function org-element-cache-map "org-element" (func &rest args))
 (declare-function org-src-font-lock-fontify-block "org-src" (lang start end))
 (declare-function org-back-to-heading-or-point-min "org" (&optional invisible-ok))
+(declare-function org-element--default-syntax-p "org-element" ())
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-element-begin "org-element" (node))
 (declare-function org-element-end "org-element" (node))
@@ -136,10 +137,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
        (fboundp 'romacs-org--fontify-region)
        (derived-mode-p 'org-mode)
        enable-multibyte-characters
-       (not (bound-and-true-p org-odd-levels-only))
-       ;; The native scanner knows only GNU's default numeric bullets.
-       (not (bound-and-true-p org-list-allow-alphabetical))
-       (not (featurep 'org-inlinetask))))
+       (org-element--default-syntax-p)))
 
 (defun org-romacs-engine--link-abbrev-p ()
   "Return non-nil when link abbreviation or translation rules are active."

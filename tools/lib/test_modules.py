@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """One test executable for a package's integration tests.
 
-Cargo makes each `tests/FILE.rs` a test target of its own, compiled and linked
-apart from the others: for romacs-vm that is one executable per file, and the
-linking is most of what a check's build of them costs. `tests/all` is one more
-target, which holds each of those files as its module `FILE`; a check builds
-and runs it instead, and the test `NAME` of `tests/FILE.rs` is `FILE::NAME`
-there. The files stay targets too, so `cargo test --test FILE` builds one alone.
+Left to itself Cargo makes each `tests/FILE.rs` a test target of its own,
+compiled and linked apart from the others. These packages turn that off
+(`autotests = false`): `tests/all` holds each file as its module `FILE`, so
+the test `NAME` of `tests/FILE.rs` is `FILE::NAME` of the target `all`, and
+`cargo test --test all -- FILE::` runs one file.
 
 `tests/all` declares the modules when it builds, from the directory's files
 (crates/romacs-vm-test-build, whose build script watches `tests/`; romacs-vm's
@@ -23,7 +22,8 @@ crates/romacs-vm-test-build holds the same rule.
 
 A file that cannot be a module is named in `tests/all/standalone.txt`, one
 `FILE: reason` a line. It stays a target of its own, and `targets` names it
-beside `all` and `gnu`, so what a check runs is every test either way.
+beside `all` and `gnu`, so what a check runs is every test either way. Those,
+the folded targets and FRONTIERS are what the manifest declares (`undeclared`).
 
 usage: test_modules.py modules [--root ROOT]
        test_modules.py targets [--root ROOT] PACKAGE
@@ -33,14 +33,16 @@ usage: test_modules.py modules [--root ROOT]
 of PACKAGE. `modules` prints `PACKAGE FILE` for each file that is a module of
 one of its package's folded targets: the targets a check of several packages
 leaves out (tools/gate). `equal` reads `cargo nextest list --message-format
-json` of every target of PACKAGE and fails unless its folded targets hold
-exactly the tests of the files they have as modules, under their prefixed names
-and as ignored as they are there.
+json` of every target of PACKAGE and fails unless Cargo built exactly the
+targets named here, each folded target holds tests of every file it has as a
+module and of no other, and a file of FRONTIERS lists the same tests, as
+ignored, in its own target.
 """
 import argparse
 import json
 from pathlib import Path
 import sys
+import tomllib
 
 # package name -> its directory
 PACKAGES = {'romacs-vm': 'crates/romacs-vm', 'romacs-vm-gui': 'crates/romacs-vm-gui'}
@@ -48,10 +50,18 @@ ALL = 'all'
 GNU = 'gnu'
 # package name -> its folded targets
 FOLDED = {'romacs-vm': (ALL, GNU), 'romacs-vm-gui': (ALL,)}
+# package name -> {file: its test that pins how far bootstrap Lisp loads}: the
+# modules that are targets of their own too, so `make quick` builds one of them
+# instead of `all` for an edit of that Lisp (impact.py).
+FRONTIERS = {'romacs-vm': {
+    'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
+    'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
+    'ert_require_chain': 'ordered_real_ert_dependency_frontier',
+}}
 
 
 def test_files(tests):
-    """The names of the test targets Cargo finds as files of TESTS."""
+    """The names of the test files of TESTS."""
     return sorted(path.stem for path in Path(tests).glob('*.rs'))
 
 
@@ -94,16 +104,36 @@ def gnu_support(directory):
     return [f'support/{name}' for name in found]
 
 
+def alone(root, name):
+    """{file: reason} of the package NAME's standalone list under ROOT."""
+    return standalone((Path(root) / PACKAGES[name] / 'tests' / ALL / 'standalone.txt').read_text())
+
+
+def undeclared(root, name):
+    """Why the manifest of the package NAME under ROOT does not declare exactly
+    its folded targets, its standalone files and its FRONTIERS, one line each."""
+    manifest = tomllib.loads((Path(root) / PACKAGES[name] / 'Cargo.toml').read_text())
+    wanted = {**{target: f'tests/{target}/main.rs' for target in FOLDED[name]},
+              **{file: f'tests/{file}.rs' for file in (*alone(root, name), *FRONTIERS.get(name, ()))}}
+    declared = {target['name']: target.get('path') for target in manifest.get('test', ())}
+    found = [] if manifest['package'].get('autotests') is False else [f'{name}: its Cargo.toml lacks `autotests = false`']
+    found += [f'{name}: its Cargo.toml declares the test target {target}, which no list names'
+              for target in sorted(declared.keys() - wanted.keys())]
+    found += [f'{name}: its Cargo.toml lacks the test target {target}' for target in sorted(wanted.keys() - declared.keys())]
+    return found + [f'{name}: its Cargo.toml declares the test target {target} at {declared[target]}, not {path}'
+                    for target, path in sorted(wanted.items()) if target in declared and declared[target] != path]
+
+
 def package(root, name):
     """({module: its target}, standalone) of the package NAME under ROOT."""
     tests = Path(root) / PACKAGES[name] / 'tests'
-    alone = standalone((tests / ALL / 'standalone.txt').read_text())
+    apart = alone(root, name)
     support = gnu_support(tests / 'support') if GNU in FOLDED[name] else []
     folded = {}
-    for file in modules(test_files(tests), alone):
+    for file in modules(test_files(tests), apart):
         source = (tests / f'{file}.rs').read_text()
         folded[file] = GNU if any(includes(source, path) for path in support) else ALL
-    return folded, alone
+    return folded, apart
 
 
 def targets(root, name, files=None):
@@ -117,28 +147,33 @@ def targets(root, name, files=None):
 
 
 def equal(inventory, name, folded, alone):
-    """(how many tests the files of FOLDED ({module: its target}) of the
-    package NAME list in targets of their own, why its folded targets do not
-    hold exactly those, one line each), from INVENTORY, nextest's
-    `rust-suites`."""
+    """(how many tests of files the folded targets of the package NAME hold,
+    why Cargo's targets are not those of FOLDED ({module: its target}), ALONE
+    and FRONTIERS with the tests of their files, one line each), from
+    INVENTORY, nextest's `rust-suites`."""
     suites = {suite['binary-name']: suite['testcases'] for suite in inventory.values()
               if suite['package-name'] == name and suite['kind'] == 'test'}
-    missing = sorted((set(folded) | set(alone) | set(FOLDED[name])) - set(suites))
-    if missing:
-        return 0, [f'{name}: no test target listed for {", ".join(missing)}']
+    frontiers = FRONTIERS.get(name, ())
+    wanted = {*FOLDED[name], *alone, *frontiers}
+    if wanted != suites.keys():
+        return 0, ([f'{name}: no test target listed for {target}' for target in sorted(wanted - suites.keys())]
+                   + [f'{name}: {target} is a test target no list names' for target in sorted(suites.keys() - wanted)])
     count, found = 0, []
     for target in FOLDED[name]:
-        apart = {(f'{file}::{test}', case['ignored']) for file, into in folded.items() if into == target
-                 for test, case in suites[file].items()}
         # The target's own tests are the ones outside every module.
-        together = {(test, case['ignored']) for test, case in suites[target].items() if '::' in test}
-        if not apart:
-            found.append(f'{name}: the files that are modules of `{target}` list no test')
-        found += ([f'{name}: {test} is {"ignored " if ignored else ""}in its own target, not so in `{target}`'
-                   for test, ignored in sorted(apart - together)]
-                  + [f'{name}: {test} is {"ignored " if ignored else ""}in `{target}`, not so in its own target'
-                     for test, ignored in sorted(together - apart)])
-        count += len(apart)
+        held = {file: {} for file, into in folded.items() if into == target}
+        for test, case in suites[target].items():
+            file, inside, rest = test.partition('::')
+            if inside:
+                held.setdefault(file, {})[rest] = case['ignored']
+        for file, tests in sorted(held.items()):
+            if folded.get(file) != target:
+                found.append(f'{name}: {file} is a module of `{target}`, not so by its file')
+            elif not tests:
+                found.append(f'{name}: {file} lists no test in `{target}`')
+            elif file in frontiers and tests != {test: case['ignored'] for test, case in suites[file].items()}:
+                found.append(f'{name}: {file} lists other tests in `{target}` than in its own target')
+        count += sum(map(len, held.values()))
     return count, found
 
 
