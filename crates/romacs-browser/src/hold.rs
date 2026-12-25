@@ -1,8 +1,9 @@
 //! Input is for the document the user sees. One that started and has not
 //! painted keeps its input waiting for its paint, or for the longest it may
 //! take (`requests.rs`), as Chromium drops input to a document it has not
-//! painted. A new document drops what waited for the one before, and so
-//! does a stop.
+//! painted. A new document drops what waited for the one before. So does a
+//! stop, after which nothing waits: a document stopped before its paint may
+//! never have one.
 //!
 //! Nothing else waits: a navigation or a stop goes to Chromium at once, and
 //! until a document it starts is there, input is for the one that is. A
@@ -48,16 +49,15 @@ impl Hold {
     #[must_use]
     pub fn step(self, event: Event) -> (Self, Vec<Request>) {
         match (self, event) {
-            (_, Event::Started(document)) | (Self::Unpainted { document, .. }, Event::Stopped) => {
-                (Self::Unpainted { document, held: Vec::new() }, Vec::new())
-            }
+            (_, Event::Started(document)) => (Self::Unpainted { document, held: Vec::new() }, Vec::new()),
+            (_, Event::Stopped) => (Self::Open, Vec::new()),
             (Self::Unpainted { document, held }, Event::Due(due)) if due == document => (Self::Open, held),
             (Self::Unpainted { document, mut held }, Event::Input(input)) => {
                 held.push(input);
                 (Self::Unpainted { document, held }, Vec::new())
             }
             (Self::Open, Event::Input(input)) => (Self::Open, vec![input]),
-            (hold, Event::Due(_) | Event::Stopped) => (hold, Vec::new()),
+            (hold, Event::Due(_)) => (hold, Vec::new()),
         }
     }
 }
@@ -81,14 +81,14 @@ mod tests {
             // Nothing waits.
             (unpainted(1, &[]), Event::Started(2), unpainted(2, &[]), vec![]),
             (unpainted(1, &[]), Event::Due(1), open(), vec![]),
-            (unpainted(1, &[]), Event::Stopped, unpainted(1, &[]), vec![]),
+            (unpainted(1, &[]), Event::Stopped, open(), vec![]),
             (unpainted(1, &[]), Event::Input(key(1)), unpainted(1, &[1]), vec![]),
             // Input waits: a new document drops it, and what is due for the
             // old one says nothing of the new.
             (unpainted(1, &[1, 2]), Event::Started(2), unpainted(2, &[]), vec![]),
             (unpainted(2, &[1, 2]), Event::Due(1), unpainted(2, &[1, 2]), vec![]),
             (unpainted(2, &[1, 2]), Event::Due(2), open(), vec![key(1), key(2)]),
-            (unpainted(2, &[1, 2]), Event::Stopped, unpainted(2, &[]), vec![]),
+            (unpainted(2, &[1, 2]), Event::Stopped, open(), vec![]),
             (unpainted(2, &[1, 2]), Event::Input(key(3)), unpainted(2, &[1, 2, 3]), vec![]),
         ];
         for (before, event, after, given) in table {
