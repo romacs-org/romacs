@@ -159,13 +159,13 @@ animation (`romacs-animate--display-p')."
 frame's too; the others it draws in top-level frames only.")
 
 (defun romacs-animate--windows (animation)
-  "The windows that show ANIMATION's buffer in the selected frame's
-top-level frame, and, where the display draws ANIMATION, in a visible
-child frame of it (a floating layer): each shows its own animation,
-whichever window is selected."
-  (let ((buffer (romacs-animate--slot animation :buffer))
-        (root (romacs-animate--root-frame (selected-frame)))
-        (hosted (romacs-animate--hosted-p animation))
+  "The windows that show ANIMATION: each shows its own, whichever is selected."
+  (romacs-animate--buffer-windows (romacs-animate--slot animation :buffer) (romacs-animate--hosted-p animation)))
+
+(defun romacs-animate--buffer-windows (buffer hosted)
+  "The windows that show BUFFER in the selected frame's top-level frame.
+With HOSTED, those in a visible child frame of it (a floating layer) too."
+  (let ((root (romacs-animate--root-frame (selected-frame)))
         (windows nil))
     (when (buffer-live-p buffer)
       (dolist (window (get-buffer-window-list buffer 'nomini t))
@@ -200,6 +200,13 @@ with no window change."
   ;; from focus lost.
   (or (frame-parameter nil 'last-focus-update)
       (not (assq 'last-focus-update (frame-parameters)))))
+
+(defun romacs-animate-seen-p (pos)
+  "Whether the user can see POS of this buffer move: a window shows it, by
+its last redisplay, and the selected frame has focus."
+  (and (romacs-animate--focused-p)
+       (cl-some (lambda (window) (<= (window-start window) pos (window-end window)))
+                (romacs-animate--buffer-windows (current-buffer) t))))
 
 (defun romacs-animate--moving-p (animation motion)
   "Whether ANIMATION moves: MOTION allowed, not paused, shown in the
