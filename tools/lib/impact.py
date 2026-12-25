@@ -30,7 +30,9 @@ The rule, by path:
   crates/P/tests/all.rs, and any helper under tests/ where P has that list
       every test target of P (`all` and those apart). So does another crate's
       helper which the list or such a helper names.
-  any other Rust file of a crate (a folded target's main.rs, an example)
+  crates/P/tests/TARGET/main.rs of a folded target (test_modules.py)
+      every test of that target.
+  any other Rust file of a crate (an example)
       every test of the package and its dependents.
   any other file under a crate (fixtures, harness scripts)
       the Rust files that name it, and the harnesses that import it; when
