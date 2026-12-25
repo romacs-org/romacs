@@ -48,7 +48,6 @@ fn opacity(scene: &Scene, id: NodeId) -> f32 {
 }
 
 const MARK_SURFACE: u32 = 70;
-const FIELD_SURFACE: u32 = 71;
 
 fn list_at(g: &Geometry, scene: &Scene) -> romacs_scene::draw::DrawList {
     let solved = layout::solve(scene, g.placement.size(), &std::collections::BTreeMap::new(), &mut NoImages);
@@ -233,271 +232,56 @@ fn the_shaders_compile_against_the_surface_contract() {
     assert!(width > height && height == 640, "{width}x{height}");
 }
 
-/// The landing drawn by the renderer's own shader-surface cache and scene
-/// pass on the software Vulkan adapter (lavapipe), as a frame shows it.
+#[path = "landing_page.rs"]
+mod page;
+
+/// The landing as a window shows it on the software Vulkan adapter (lavapipe).
 mod gpu {
     use super::*;
-    use romacs_renderer_wgpu::image_cache::ImageCache;
-    use romacs_renderer_wgpu::scene_graph::{CacheSources, ScenePass};
-    use romacs_renderer_wgpu::shader_surface_cache::ShaderSurfaceCache;
-    use romacs_display_protocol::FrameGlyphBuffer;
+    use super::page::{Look, Page, Picture, device};
     use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-
-    pub(super) struct Gpu {
-        pub device: wgpu::Device,
-        queue: wgpu::Queue,
-        images: ImageCache,
-        surfaces: ShaderSurfaceCache,
-        pub pass: ScenePass,
-        mark_size: Option<(u32, u32)>,
+    /// The share of pixels that are far from a black page and red-dominant:
+    /// the lit R.
+    fn red(picture: &Picture) -> f64 {
+        picture.share(|p| p[0] > 90 && p[0] > p[1].saturating_add(40))
     }
 
-    /// The software rasterizer, or the real GPU the program would choose.
-    fn adapter(software: bool) -> Option<wgpu::Adapter> {
-        use romacs_renderer_wgpu::gpu_policy::test_gpu;
-        if software {
-            test_gpu::software_adapter().cloned()
-        } else {
-            test_gpu::adapter().filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu).cloned()
-        }
-    }
-
-    /// One device per adapter kind for the test binary: its scene fixtures
-    /// are costly to build.
-    type Device = (wgpu::Device, wgpu::Queue);
-
-    fn device(software: bool) -> Option<Device> {
-        static DEVICES: std::sync::Mutex<Vec<(bool, Option<Device>)>> = std::sync::Mutex::new(Vec::new());
-        let mut devices = DEVICES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, found)) = devices.iter().find(|(s, _)| *s == software) {
-            return found.clone();
-        }
-        let made = adapter(software).map(|adapter| {
-            eprintln!("landing GPU adapter: {}", adapter.get_info().name);
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                label: Some("landing"),
-                required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::default(),
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                trace: wgpu::Trace::Off,
-            }))
-            .expect("landing device")
-        });
-        devices.push((software, made.clone()));
-        made
-    }
-
-    pub(super) fn gpu(software: bool) -> Option<Gpu> {
-        let (device, queue) = device(software)?;
-        let images = ImageCache::new(&device);
-        let mut surfaces = ShaderSurfaceCache::new(&device);
-        let (width, height) = field_size();
-        surfaces
-            .create_shader(&device, images.bind_group_layout(), images.sampler(), FORMAT, FIELD_SURFACE,
-                           field_wgsl(), &[], width, height, 1.0, None)
-            .expect("field surface");
-        render_surfaces(&device, &queue, &mut surfaces);
-        let pass = ScenePass::new(&device, WgpuGlyphAtlas::new(&device).bind_group_layout());
-        Some(Gpu { device, queue, images, surfaces, pass, mark_size: None })
-    }
-
-    fn render_surfaces(device: &wgpu::Device, queue: &wgpu::Queue, surfaces: &mut ShaderSurfaceCache) {
-        surfaces.render_pending(device, queue);
-    }
-
-    pub(super) fn wait(device: &wgpu::Device) {
-        device
-            .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_mins(2)) })
-            .expect("device poll");
-    }
-
-    pub(super) struct Picture {
-        pub width: u32,
-        pub height: u32,
-        pub rgba: Vec<u8>,
-    }
-
-    impl Picture {
-        fn fraction(&self, count: usize) -> f64 {
-            f64::from(u32::try_from(count).unwrap()) / f64::from(self.width * self.height)
-        }
-
-        /// The share of pixels whose colour is far from the background and
-        /// red-dominant: the lit R.
-        fn red(&self) -> f64 {
-            let red = self.rgba.chunks(4).filter(|p| p[0] > 90 && p[0] > p[1].saturating_add(40)).count();
-            self.fraction(red)
-        }
-
-        /// The share of pixels lit well above the background.
-        fn ink(&self) -> f64 {
-            let lit = self.rgba.chunks(4).filter(|p| p[..3].iter().any(|&c| c > 60)).count();
-            self.fraction(lit)
-        }
-
-        /// This premultiplied picture over an opaque page of sRGB colour
-        /// PAGE, blended in linear light as an sRGB target blends.
-        pub fn over(&self, page: [u8; 3]) -> Self {
-            let rgba = self.rgba.chunks(4).flat_map(|p| {
-                let a = f64::from(p[3]) / 255.0;
-                let mut out = [255; 4];
-                for c in 0..3 {
-                    out[c] = encode(decode(p[c]) + decode(page[c]) * (1.0 - a));
-                }
-                out
-            }).collect();
-            Self { width: self.width, height: self.height, rgba }
-        }
-
-        pub fn at(&self, x: u32, y: u32) -> [u8; 4] {
-            let i = ((y * self.width + x) * 4) as usize;
-            self.rgba[i..i + 4].try_into().expect("a pixel")
-        }
-
-        fn differs(&self, other: &Self) -> usize {
-            self.rgba.chunks(4).zip(other.rgba.chunks(4))
-                .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 8))
-                .count()
-        }
-    }
-
-    pub(super) fn decode(c: u8) -> f64 {
-        let c = f64::from(c) / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-    }
-
-    pub(super) fn encode(linear: f64) -> u8 {
-        let l = linear.clamp(0.0, 1.0);
-        let c = if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 };
-        byte(c * 255.0)
-    }
-
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss,
-             reason = "reference blending rounds each nonnegative channel to the nearest byte in f64")]
-    fn byte(channel: f64) -> u8 {
-        channel.round() as u8
-    }
-
-    /// Bring the mark surface to SCENE's uniforms, render it, then the
-    /// placement, and read the placement back.
-    pub(super) fn frame(gpu: &mut Gpu, g: &Geometry, scene: &Scene) -> Picture {
-        let size = g.mark_size();
-        if gpu.mark_size != Some(size) {
-            let uniforms = surface_layout();
-            gpu.surfaces
-                .create_shader(&gpu.device, gpu.images.bind_group_layout(), gpu.images.sampler(), FORMAT,
-                               MARK_SURFACE, mark_wgsl(), &uniforms, size.0, size.1,
-                               1.0, Some(FIELD_SURFACE))
-                .expect("mark surface");
-            gpu.mark_size = Some(size);
-        }
-        for (i, value) in surface_values(scene).into_iter().enumerate() {
-            gpu.surfaces.set_uniform(MARK_SURFACE, &format!("u{i}"), value);
-        }
-        render_surfaces(&gpu.device, &gpu.queue, &mut gpu.surfaces);
-        let list = list_at(g, scene);
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let sources = CacheSources { images: Some(&gpu.images), surfaces: Some(&gpu.surfaces) };
-        let stats = gpu.pass
-            .render(&gpu.device, &gpu.queue, &mut encoder, &list, 1.0,
-                    &sources)
-            .expect("the landing list is valid");
-        assert!(stats.skipped.is_empty(), "skipped {:?}", stats.skipped);
-        gpu.queue.submit([encoder.finish()]);
-        gpu.pass.submitted();
-        let texture = gpu.pass.texture(list.targets.last().expect("a target").id).expect("a texture");
-        read(&gpu.device, &gpu.queue, texture)
-    }
-
-    /// TEXTURE's pixels, as stored.
-    fn read(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Picture {
-        let (width, height) = (texture.width(), texture.height());
-        let row = (width * 4).div_ceil(256) * 256;
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("landing readback"),
-            size: u64::from(row * height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(height) },
-            },
-            texture.size(),
-        );
-        queue.submit([encoder.finish()]);
-        readback.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        wait(device);
-        let mapped = readback.slice(..).get_mapped_range().expect("mapped");
-        let rgba = mapped.chunks(row as usize).flat_map(|line| &line[..(width * 4) as usize]).copied().collect();
-        Picture { width, height, rgba }
-    }
-
-    pub(super) fn write_png(path: &Path, picture: &Picture) {
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("png dir");
-        let file = std::fs::File::create(path).expect("png file");
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), picture.width, picture.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header().expect("png header");
-        writer.write_image_data(&picture.rgba).expect("png data");
-    }
-
-    fn read_png(path: &Path) -> Option<Picture> {
-        let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).ok()?));
-        let mut reader = decoder.read_info().ok()?;
-        let mut buf = vec![0; reader.output_buffer_size()?];
-        let info = reader.next_frame(&mut buf).ok()?;
-        buf.truncate(info.buffer_size());
-        Some(Picture { width: info.width, height: info.height, rgba: buf })
-    }
-
-    fn reference(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("src/render_thread/page_scenes/tests/fixtures")
-            .join(format!("{name}.png"))
+    /// The share of pixels lit well above a black page.
+    fn ink(picture: &Picture) -> f64 {
+        picture.share(|p| p[..3].iter().any(|&c| c > 60))
     }
 
     #[test]
     fn the_ribbons_follow_the_preview_and_stop_with_the_mark() {
-        let Some(mut gpu) = gpu(true) else {
+        let Some(device) = device(true) else {
             eprintln!("SKIP: no software (lavapipe) Vulkan adapter");
             return;
         };
-        let g = geometry(view(), cell(), true).expect("a landing fits");
-        let mut at = |rgb, policy, t| {
-            let colours = LogoColours { ribbon: Some(rgb), ..Default::default() };
-            frame(&mut gpu, &g, &scene_with(&g, policy, t, colours))
-        };
-        let teal = [0, 184, 173];
-        let still = at(teal, Policy::Reduced, 0.0);
-        assert_eq!(still.differs(&at(teal, Policy::Reduced, 30.0)), 0);
-        assert!(still.differs(&at([240, 150, 0], Policy::Reduced, 0.0)) > 1000);
+        let look = |rgb| Look { colours: LogoColours { ribbon: Some(rgb), ..Default::default() }, ..Look::default() };
+        let (teal, amber) = (look([0, 184, 173]), look([240, 150, 0]));
+        let still = Page::still(device.clone(), teal).landing(0.0);
+        assert_eq!(still.differs(&Page::still(device.clone(), teal).landing(30.0)), 0);
+        assert!(still.differs(&Page::still(device.clone(), amber).landing(0.0)) > 1000);
+        let (mut teal, mut amber) = (Page::new(device.clone(), teal), Page::new(device, amber));
         // The themed wings already feed the spiral before the bell rings.
-        assert!(at(teal, Policy::On, 0.6).differs(&at([240, 150, 0], Policy::On, 0.6)) > 1000);
-        assert!(at(teal, Policy::On, 5.0).differs(&at(teal, Policy::On, 6.0)) > 1000);
-        assert_eq!(still.at(0, 0)[3], 0);
+        assert!(teal.landing(0.6).differs(&amber.landing(0.6)) > 1000);
+        assert!(teal.landing(5.0).differs(&teal.landing(6.0)) > 1000);
+        assert_eq!(still.at(0, 0), [0, 0, 0, 255], "no backdrop: the page shows through");
     }
 
     /// The strike gilds the R. With no ribbons the only amber in the
     /// scene is the setting, so the count is independent of the theme.
     #[test]
     fn the_gold_follows_the_sapphire_strike() {
-        let Some(mut gpu) = gpu(true) else {
+        let Some(device) = device(true) else {
             eprintln!("SKIP: no software (lavapipe) Vulkan adapter");
             return;
         };
-        let g = geometry_of();
+        let mut page = Page::new(device, Look::default());
         let mut gold = |seconds| {
-            let picture = frame(&mut gpu, &g, &scene_at(&g, Policy::On, seconds));
-            picture.rgba.chunks_exact(4).filter(|p| {
+            page.landing(seconds).rgba.chunks_exact(4).filter(|p| {
                 p[0] > 145 && p[1] > 95 && p[1] > p[2].saturating_add(32) && p[0] > p[1]
             }).count()
         };
@@ -510,152 +294,69 @@ mod gpu {
     /// against its reference.  `ROMACS_SCENE_BLESS=1` rewrites it.
     #[test]
     fn the_landing_draws_on_the_software_adapter() {
-        let Some(mut gpu) = gpu(true) else {
+        let Some(device) = device(true) else {
             eprintln!("SKIP: no software (lavapipe) Vulkan adapter");
             return;
         };
-        let g = geometry_of();
-        let at = |gpu: &mut Gpu, policy, t| frame(gpu, &g, &scene_at(&g, policy, t));
-        let still = at(&mut gpu, Policy::Reduced, 0.0);
-        let dots = at(&mut gpu, Policy::On, 0.38);
-        let solid = at(&mut gpu, Policy::On, 1.8);
-        let turned = at(&mut gpu, Policy::On, 6.0);
-        let later = at(&mut gpu, Policy::On, 6.5);
-        if let Some(dir) = std::env::var_os("ROMACS_LANDING_FRAMES") {
-            for (name, picture) in [("still", &still), ("dots", &dots), ("solid", &solid), ("turned", &turned)] {
-                write_png(&PathBuf::from(&dir).join(format!("software-{name}.png")), picture);
-            }
-        }
-        assert_eq!(still.differs(&at(&mut gpu, Policy::Reduced, 0.0)), 0, "a still frame is stable");
-        assert!(still.red() > 0.08, "the lit R fills its place: {:.3}", still.red());
-        assert!(dots.ink() > 0.01 && dots.red() < solid.red(),
-                "dots before the solid: ink {:.3}, red {:.3} then {:.3}", dots.ink(), dots.red(), solid.red());
+        let look = Look { page: [0x0a; 3], ..Look::default() };
+        let still = Page::still(device.clone(), look).landing(0.0);
+        assert!(red(&still) > 0.08, "the lit R fills its place: {:.3}", red(&still));
+        let mut moving = Page::new(device, look);
+        let [dots, solid, turned, later] = [0.38, 1.8, 6.0, 6.5].map(|t| moving.landing(t));
+        assert!(ink(&dots) > 0.01 && red(&dots) < red(&solid),
+                "dots before the solid: ink {:.3}, red {:.3} then {:.3}", ink(&dots), red(&dots), red(&solid));
         assert!(turned.differs(&later) > 2000, "the loop moves");
-        let path = reference("landing-still");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/render_thread/page_scenes/tests/fixtures/landing-still.png");
         if std::env::var_os("ROMACS_SCENE_BLESS").is_some() {
-            write_png(&path, &still.over([0x0a; 3]));
+            still.write(&path);
         }
-        let blessed = read_png(&path).unwrap_or_else(|| panic!("no reference at {}", path.display()));
+        let blessed = Picture::read(&path).unwrap_or_else(|| panic!("no reference at {}", path.display()));
         assert_eq!((blessed.width, blessed.height), (still.width, still.height));
-        // The reference is the still frame over an opaque page of 0x0a0a0a,
-        // as it drew with an opaque backdrop: composited over that page the
-        // transparent placement looks the same.
-        let changed = still.over([0x0a; 3]).differs(&blessed);
-        assert!(still.fraction(changed) < 0.002,
-                "{changed} pixels differ from {}", path.display());
+        let changed = still.differs(&blessed);
+        assert!(still.fraction(changed) < 0.002, "{changed} pixels differ from {}", path.display());
     }
 
-    const ALPHA: f32 = 0.7;
+    fn decode(c: u8) -> f64 {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    }
 
-    /// The still landing as a frame shows it, through the renderer's own
-    /// surface composite on the software adapter, over a translucent page
-    /// far from black: where the scene draws nothing the page shows at its
-    /// opacity, to the placement's edges and past them, and everywhere the
-    /// placement is the scene premultiplied over the page (no backdrop, no
-    /// dark halo round the glow, no holes).
+    fn encode(linear: f64) -> f64 {
+        let l = linear.clamp(0.0, 1.0);
+        255.0 * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+    }
+
+    /// The landing over a translucent page far from black is the landing
+    /// over that page: where it draws nothing the page shows at its
+    /// opacity, to the landing's edges, and what it draws covers the page
+    /// as far as the same landing covers a black and a white one (no
+    /// backdrop, no dark halo round the glow, no holes).
     #[test]
     fn the_landing_composites_over_a_translucent_frame() {
-        use crate::render_thread::page_scenes::{block, PageScene};
-        use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
-        use romacs_display_protocol::types::FaceId;
-        let Some((device, queue)) = device(true) else {
+        const ALPHA: f32 = 0.7;
+        let Some(device) = device(true) else {
             eprintln!("SKIP: no software (lavapipe) Vulkan adapter");
             return;
         };
-        let (cols, rows) = (110_u16, 36_u32);
-        let (w, h) = (10 + u32::from(cols) * 9, 40 + rows * 22);
-        let page = romacs_display_protocol::Color::new(0.2, 0.55, 0.45, 1.0);
-        let mut page_frame = super::super::super::tests::frame(1, rows, cols);
-        (page_frame.width, page_frame.height) = (px::of(w), px::of(h));
-        page_frame.background = page;
-        page_frame.background_alpha = ALPHA;
-        page_frame.set_face_with_font(FaceId::new(3), romacs_display_protocol::Color::WHITE,
-                                     Some(page), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
-        let animation = TextAnimation { window: 1, top: 0, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: false, still: true,
-                                        kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
-        let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
-                                                     std::sync::Arc::new(queue.clone()), FORMAT, 1.0);
-        let mut atlas = WgpuGlyphAtlas::new(&device);
-        let mut scene = PageScene::new();
-        scene.prepare(&page_frame, &animation, 0.0, None, 1.0, &mut renderer);
-        renderer.process_shader_surfaces();
-        scene.draw(&mut renderer, &mut atlas);
-        let at = block(&page_frame, &animation).expect("a block");
-        page_frame.rows.push(scene.glyph(&at).expect("the landing draws as a scene"));
-        let placed = scene.shown.expect("a placement") + at.origin.to_vec2();
-
-        let shown = render_page(&device, &queue, &mut renderer, &mut atlas, &page_frame, (w, h));
-        check_composite(&shown, placed, cols, rows);
-        if let Some(dir) = std::env::var_os("ROMACS_LANDING_FRAMES") {
-            write_png(&PathBuf::from(dir).join("software-translucent.png"), &shown);
+        let over = |page, alpha| Page::still(device.clone(), Look { page, alpha, ..Look::default() }).landing(0.0);
+        let (black, white) = (over([0; 3], 1.0), over([255; 3], 1.0));
+        let shown = over([124, 195, 178], ALPHA);
+        let page = shown.at(0, 0);
+        assert!(page[3].abs_diff(romacs_display_protocol::Color::channel(ALPHA)) <= 1, "the page is translucent: {page:?}");
+        assert!(page[1] > 60, "the page is far from black: {page:?}");
+        for (x, y) in [(shown.width - 1, 0), (0, shown.height - 1), (shown.width - 1, shown.height - 1), (0, 4)] {
+            assert_eq!(shown.at(x, y), page, "({x}, {y}) at the landing's edge shows the page");
         }
-    }
-
-    fn render_page(
-        device: &wgpu::Device, queue: &wgpu::Queue, renderer: &mut WgpuRenderer,
-        atlas: &mut WgpuGlyphAtlas, page_frame: &FrameGlyphBuffer, (w, h): (u32, u32),
-    ) -> Picture {
-        use romacs_display_protocol::{DeviceScale, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, SurfaceState};
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("landing frame"),
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let SurfaceState::Drawable(surface) =
-            SurfaceState::from_device_size(w, h, DeviceScale::new(1.0).expect("scale")).expect("surface")
-        else {
-            panic!("an undrawable surface");
-        };
-        let mapping = PresentMapping::top_left_clip(surface, PresentationExtent::new(
-            page_frame.presentation_id,
-            GeometrySize::<LogicalPixels>::from_px(page_frame.width, page_frame.height).expect("size"),
-        ));
-        renderer.render_frame_glyphs(&target.create_view(&wgpu::TextureViewDescriptor::default()), page_frame, atlas, mapping,
-                                     false);
-        read(device, queue, &target)
-    }
-
-    fn check_composite(shown: &Picture, placed: Rect, cols: u16, rows: u32) {
-        // The page, away from the landing and at the placement's edges.
-        let page_px = shown.at(2, 2);
-        assert!(page_px[3].abs_diff(romacs_display_protocol::Color::channel(ALPHA)) <= 1, "the page is translucent: {page_px:?}");
-        assert!(page_px[1] > 60, "the page is far from black: {page_px:?}");
-        let (x0, y0, x1, y1) = (px::extent64(placed.x0), px::extent64(placed.y0), px::extent64(placed.x1) - 1, px::extent64(placed.y1) - 1);
-        for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1), (x0.saturating_sub(1), y0 + 4), (x0, y0 + 4)] {
-            let p = shown.at(x, y);
-            assert!(p.iter().zip(page_px).all(|(a, b)| a.abs_diff(b) <= 1),
-                    "({x}, {y}) by the placement's edge shows the page: {p:?} against {page_px:?}");
-        }
-
-        // Inside, the scene premultiplied over the page, pixel for pixel.
-        let g = geometry(romacs_logo::View { cols: usize::from(cols), rows: rows as usize, cell_aspect: 9.0 / 22.0 },
-                         Size::new(9.0, 22.0), false).expect("a landing fits");
-        assert_eq!(g.placement.size(), placed.size());
-        let mut gpu = gpu(true).expect("the software adapter");
-        let drawn = frame(&mut gpu, &g, &scene_at(&g, Policy::Reduced, 0.0));
         let (mut off, mut solid) = (0, 0);
-        for y in 0..drawn.height {
-            for x in 0..drawn.width {
-                let top = drawn.at(x, y);
-                let a = f64::from(top[3]) / 255.0;
-                let mut want = [0_u8; 4];
-                for c in 0..3 {
-                    want[c] = encode(decode(top[c]) + decode(page_px[c]) * (1.0 - a));
-                }
-                want[3] = byte(f64::from(top[3]) + f64::from(page_px[3]) * (1.0 - a));
-                let got = shown.at(x0 + x, y0 + y);
-                off += u32::from(got.iter().zip(want).any(|(g, w)| g.abs_diff(w) > 3));
-                solid += u32::from(got[3] == 255);
-            }
+        for ((got, black), white) in shown.rgba.chunks(4).zip(black.rgba.chunks(4)).zip(white.rgba.chunks(4)) {
+            let clear = |c: usize| (decode(white[c]) - decode(black[c])).clamp(0.0, 1.0);
+            let near = |got: u8, want: f64| (f64::from(got) - want).abs() <= 4.0;
+            let lit = (0..3).all(|c| near(got[c], encode(decode(black[c]) + decode(page[c]) * clear(c))));
+            off += usize::from(!lit || !near(got[3], 255.0 - (255.0 - f64::from(page[3])) * clear(1)));
+            solid += usize::from(got[3] == 255);
         }
-        let area = f64::from(drawn.width * drawn.height);
-        assert!(f64::from(off) < area * 0.002, "{off} pixels are not the scene over the page");
-        assert!(f64::from(solid) > area * 0.05, "the R is opaque over the translucent page: {solid}");
+        assert!(shown.fraction(off) < 0.002, "{off} pixels are not the landing over the page");
+        assert!(shown.fraction(solid) > 0.05, "the R is opaque over the translucent page: {solid}");
     }
 
     /// A window scrolls the landing out of view and back (M-> then M-<),
@@ -679,7 +380,7 @@ mod gpu {
         let animation = |top: i32| TextAnimation { window: 1, top, cols: cols.into(), rows, anchor: None, rise: None, row_byte: None, fps: 25, moving: top > -rows.cast_signed(),
                                                    still: true, kind: TextAnimationKind::Logo { cell_aspect: 9.0 / 22.0, epoch: 0, colours: LogoColours::default() } };
         let mut renderer = WgpuRenderer::with_device(std::sync::Arc::new(device.clone()),
-                                                     std::sync::Arc::new(queue.clone()), FORMAT, 1.0);
+                                                     std::sync::Arc::new(queue.clone()), wgpu::TextureFormat::Rgba8UnormSrgb, 1.0);
         let mut atlas = WgpuGlyphAtlas::new(&device);
         let mut animations = TextAnimations::default();
         // One frame of the render thread: the evaluator's animations, the
@@ -707,29 +408,5 @@ mod gpu {
         let up = at - kurbo::Vec2::new(0.0, 22.0);
         assert_eq!(show(-1), (Some(Drawn::Scene(up)), placement.clone()), "one line up, it moves with the block");
         assert_eq!(show(0), (Some(Drawn::Scene(at)), placement));
-    }
-
-    /// A frame sequence of the open and the loop for review, on the hardware
-    /// adapter when there is one: `ROMACS_LANDING_FRAMES=DIR`.
-    #[test]
-    #[ignore = "writes a frame sequence for review; run explicitly"]
-    fn landing_frame_sequence() {
-        let Some(dir) = std::env::var_os("ROMACS_LANDING_FRAMES").map(PathBuf::from) else {
-            eprintln!("SKIP: set ROMACS_LANDING_FRAMES");
-            return;
-        };
-        let Some(mut gpu) = gpu(false).or_else(|| gpu(true)) else { return };
-        let g = geometry(romacs_logo::View { cols: 180, rows: 48, cell_aspect: 0.5 }, Size::new(10.0, 20.0), true)
-            .expect("a landing fits");
-        let colours = LogoColours { ribbon: Some([245, 180, 77]), ..Default::default() };
-        let at = |policy, time| scene_with(&g, policy, time, colours);
-        let mut times: Vec<f64> = (0..=60).map(|i| f64::from(i) / 20.0).collect();
-        times.extend((0..12).map(|i| 4.0 + f64::from(i) * 0.75));
-        for (i, t) in times.iter().enumerate() {
-            let picture = frame(&mut gpu, &g, &at(Policy::On, *t));
-            write_png(&dir.join(format!("frame-{i:03}-t{t:05.2}.png")), &picture);
-        }
-        let still = frame(&mut gpu, &g, &at(Policy::Reduced, 0.0));
-        write_png(&dir.join("reduced-still.png"), &still);
     }
 }
