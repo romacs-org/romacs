@@ -5,6 +5,7 @@
 ;; Starting the endpoint parks on I/O, so other turns run before it
 ;; returns (simulated here): what they claim waits until it listens.
 
+(require 'server)
 (require 'romacs-agent-relay-tests)
 
 (defun romacs-agent-relay-startup-tests--mid-start (turn &optional start)

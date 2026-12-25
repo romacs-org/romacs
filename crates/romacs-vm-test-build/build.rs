@@ -1,8 +1,9 @@
-//! Lists romacs-vm's test files for `modules!` and `gnu_modules!`
-//! (src/lib.rs), as `list.rs` writes a package's lists. A file that boots
-//! GNU's Lisp (it includes `gnu_lisp.rs` transitively) is a module of
-//! `gnu`, whose executable restores that boot from a world; every other file
-//! is a module of `all`.
+//! Lists romacs-vm's test files for `modules!`, `gnu_modules!` and
+//! `counting_modules!` (src/lib.rs), as `list.rs` writes a package's lists. A
+//! file that counts allocations (it uses `crate::counting_alloc`) is a module
+//! of `counting`, whose allocator counts them. Any other that boots GNU's Lisp
+//! (it includes `gnu_lisp.rs` transitively) is a module of `gnu`, whose
+//! executable restores that boot from a world. The rest are modules of `all`.
 //!
 //! This is romacs-vm's test list, built here rather than by romacs-vm's own
 //! build script: Cargo rebuilds a package's library whenever its build
@@ -28,12 +29,10 @@ fn main() -> std::io::Result<()> {
         }
     }
     let support = gnu::support(&files);
-    list::write(tests, &["modules.rs", "gnu_modules.rs"], |source| {
-        if support.iter().any(|file| gnu::includes(source, file)) {
-            "gnu_modules.rs"
-        } else {
-            "modules.rs"
-        }
+    list::write(tests, &["modules.rs", "gnu_modules.rs", "counting_modules.rs"], |source| match gnu::target(source, &support) {
+        "counting" => "counting_modules.rs",
+        "gnu" => "gnu_modules.rs",
+        _ => "modules.rs",
     });
     Ok(())
 }

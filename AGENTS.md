@@ -83,8 +83,9 @@ your branch, as does `romacs_dev_guide` given a worktree.
 - Keep generated output out of Git. Build into `OUT_DIR`, compute in Lisp at
   load time with keyed inputs, or derive at check time. Put workspace members
   under `crates/` and name every top-level entry in `ARCHITECTURE.md`.
-- Keep all Rust targets free of compiler and Clippy warnings, including
-  `clippy::pedantic`. Run `python3 tools/check-derived` to check the workspace.
+- Keep all Rust targets free of compiler and Clippy warnings, including the
+  pedantic lints the root `Cargo.toml` leaves on. Run
+  `python3 tools/check-derived` to check the workspace.
 - `tools/lib/smells.py` compares source against the merge-base with
   `ROMACS_BASE` (default `beta`). No new or growing files over 800 lines or
   functions over 40 Lisp or 50 Rust code lines. No new mutable statics. A new

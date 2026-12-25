@@ -24,6 +24,13 @@ pub fn name(message_id: &str, senders: &str, date: Option<i64>) -> String {
     format!("{message_id}~{}", &data_encoding::HEXLOWER.encode(&stamp)[..STAMP])
 }
 
+/// A number for `name`, to tell sets of mails apart by their sum.
+#[must_use]
+pub fn mark(name: &str) -> u64 {
+    let digest = Sha256::digest(name);
+    digest.iter().take(8).fold(0, |mark, &byte| mark << 8 | u64::from(byte))
+}
+
 /// The Message-ID in `name`, or nothing when that is not a mail's name.
 #[must_use]
 pub fn message_id(name: &str) -> Option<&str> {
@@ -116,20 +123,21 @@ pub fn refuse_several(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
     Ok(())
 }
 
-/// Refuse a change by `expr` when an `id:` or `thread:` in it names no mail,
-/// or an `id:` several.
+/// The numbers of the mails each `id:` in `expr` names.  Refuse a change by it
+/// when an `id:` or `thread:` in it names no mail, or an `id:` several.
 ///
 /// # Errors
 /// As [`the_mail`].
-pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<(), MailError> {
+pub fn refuse_gone(conn: &Connection, expr: &Expr) -> Result<Vec<i64>, MailError> {
+    let mut mails = Vec::new();
     for term in expr.leaves() {
         match term {
-            Expr::Term(Term::Id(id)) => drop(the_mail(conn, id)?),
+            Expr::Term(Term::Id(id)) => mails.push(the_mail(conn, id)?),
             Expr::Term(Term::ThreadOf(id)) if named(conn, id)?.is_empty() => return Err(no_mail(id)),
             _ => {}
         }
     }
-    Ok(())
+    Ok(mails)
 }
 
 #[cfg(test)]

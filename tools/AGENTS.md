@@ -12,8 +12,9 @@ Checks and runners for branches and builds.
   Run `python3 -B tools/lib/impact.py plan` to see the selection.
   Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
-  `all`, or `gnu` for VM tests that boot GNU Lisp. Other packages list theirs by
-  hand, as `crates/romacs-layout/tests/all.rs`. `targets PACKAGE` lists targets.
+  `all`, or for the VM `counting` if they count allocations and `gnu` if they
+  boot GNU Lisp. Other packages list theirs by hand, as
+  `crates/romacs-layout/tests/all.rs`. `targets PACKAGE` lists targets.
 - `tools/gate` runs its frozen inner script outside the tree. That script
   imports nothing from `tools/lib/`: the gate passes it the resolved tools.
 - `tools/lib/tool_env.py` finds the tools for the gate, dev-check, dev-loop and
@@ -39,13 +40,13 @@ Checks and runners for branches and builds.
 
 ## Traps
 - Nextest refuses a whole filter over one `binary_id` no package has. Only a
-  package with folded test targets (`all`, `gnu`) is asked for them
+  package with folded test targets (`all`, `gnu`, `counting`) is asked for them
   (`impact.test_file`).
 - Use Git's NUL-delimited output (`-z`) when reusing paths to avoid Git quoting.
 
 ## Decisions
 - `make quick` omits dependent crates but checks VM source rules and
-  Rust readers of bootstrap Lisp. A standalone tool
+  the Rust tests of bootstrap and startup Lisp. A standalone tool
   in `PYTHON_ONLY` reaches its Python suite in the small gate and dev-check.
 - `tools/dev-check` runs selected tests except `SLOW_RULES`. For everything it runs
   structural and non-incremental tests and exits 2 pending a full gate. On clean HEAD

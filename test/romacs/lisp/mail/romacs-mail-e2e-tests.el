@@ -576,7 +576,7 @@ FILE starts with a number, the minute it is from: later ones come later."
 
 (ert-deftest romacs-mail-e2e-restored-message-acts-on-the-thread-it-is-in-now ()
   "In a new index the thread's old number is another thread's.  All it
-shows is the message."
+shows is the message: its thread is not archived unseen."
   (let ((root (make-temp-file "rmail-e2e-root-" t)) (other (make-temp-file "rmail-e2e-other-" t))
         (saved nil) (was nil))
     (unwind-protect
@@ -606,7 +606,9 @@ shows is the message."
                 (dolist (command (list #'romacs-mail-show-archive-thread
                                        (lambda () (cl-letf (((symbol-function 'romacs-mail-show-quit) #'ignore))
                                                     (romacs-mail-show-archive-thread-then-exit)))))
-                  (should (equal (romacs-mail-e2e--tagged (funcall command)) (list query))))
+                  (should-not
+                   (romacs-mail-e2e--tagged
+                    (should (string-search "press T to see its thread" (cadr (should-error (funcall command) :type 'user-error)))))))
                 (should (equal (plist-get (plist-get (romacs-mail--target) :stash) :query) query))
                 (romacs-mail-show-toggle-view))
               (with-current-buffer (window-buffer)
