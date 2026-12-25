@@ -621,6 +621,33 @@ shows is the message."
 
 ;;; Where the daemon is found
 
+(ert-deftest romacs-mail-a-directory-not-checked-gets-no-daemon ()
+  "A quit ends the check before a daemon starts, and before one is stopped."
+  (let ((process-environment (cons "XDG_RUNTIME_DIR" process-environment)) (romacs-mail--conn nil))
+    (cl-letf (((symbol-function 'romacs-service-ensure-private-dir) (lambda (_) (signal 'quit nil)))
+              ((symbol-function 'romacs-mail--program) (lambda () "/bin/false"))
+              ((symbol-function 'y-or-n-p) #'always)
+              ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "Ran the daemon's program")))
+              ((symbol-function 'call-process) (lambda (&rest _) (ert-fail "Ran the daemon's program"))))
+      (should-not (romacs-mail--spawn-daemon))
+      (should (eq 'quit (condition-case nil (romacs-mail-restart-daemon) (quit 'quit)))))))
+
+(ert-deftest romacs-mail-a-link-in-place-of-its-directory-is-refused ()
+  "Without a login's directory: mail would be written where it leads."
+  (let* ((tmp (file-truename (make-temp-file "rmail-link-" t))) (own (expand-file-name "own" tmp))
+         (process-environment (cons "XDG_RUNTIME_DIR" process-environment)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-service-core-private-ancestors)
+                   (lambda (&rest _) (list own (expand-file-name "services" own)))))
+          (should (= #o700 (file-modes (romacs-mail-make-runtime-dir "outbox"))))
+          (make-symbolic-link tmp (expand-file-name "mail/tmp" own))
+          (should-error (romacs-mail-make-runtime-dir "tmp"))
+          (delete-directory (expand-file-name "mail" own) t)
+          (make-symbolic-link tmp (expand-file-name "mail" own))
+          (should-error (romacs-mail-make-runtime-dir "outbox"))
+          (should-not (file-exists-p (expand-file-name "outbox" tmp))))
+      (delete-directory tmp t))))
+
 (ert-deftest romacs-mail-e2e-the-daemon-is-found-without-a-runtime-directory ()
   "As over some ssh logins and on macOS, or with the variable set empty.
 The daemon Lisp starts, and the next after a restart, are where Lisp looks."

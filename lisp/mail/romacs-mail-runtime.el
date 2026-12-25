@@ -13,9 +13,10 @@
 
 (defun romacs-mail-runtime--login-dir ()
   "Return `$XDG_RUNTIME_DIR', or nil when it names no absolute directory.
-Set empty or relative it counts as unset, as the XDG specification says."
+Set empty or relative it counts as unset, as the XDG specification says.
+The daemon reads it so too, in `runtime_dir' of its schema.rs."
   (let ((dir (getenv "XDG_RUNTIME_DIR")))
-    (and dir (file-name-absolute-p dir) dir)))
+    (and dir (string-prefix-p "/" dir) dir)))
 
 (defun romacs-mail-runtime--dirs ()
   "Return Romacs's runtime directory and the one of its sockets in it.
@@ -39,10 +40,12 @@ Those of a login are private already, and the daemon makes them."
 (defun romacs-mail-make-runtime-dir (name)
   "Make mail's directory NAME in Romacs's runtime directory, private.
 Return it, or signal when another user owns where it would be."
-  (romacs-mail-ensure-runtime-dirs)
   (let ((dir (romacs-mail-runtime-file name)))
-    (make-directory dir t)
-    (set-file-modes dir #o700)
+    (if (romacs-mail-runtime--login-dir)
+        (progn (make-directory dir t) (set-file-modes dir #o700))
+      (romacs-mail-ensure-runtime-dirs)
+      (romacs-service-ensure-private-dir (file-name-directory dir))
+      (romacs-service-ensure-private-dir dir))
     dir))
 
 (provide 'romacs-mail-runtime)

@@ -482,14 +482,13 @@ It is beside the index and, unlike the outbox, outlasts the login."
 (defun romacs-mail--spawn-daemon ()
   "Start `romacs-mail serve' detached without blocking the main loop.
 It outlives this session: with `setsid', else (macOS has none) as a
-process this one starts and does not keep.  It is told its socket: its own
-default is another where `$XDG_RUNTIME_DIR' is unset."
+process this one starts and does not keep.  Nil: its directory is not private."
   (when-let* ((program (romacs-mail--program)) (socket (romacs-mail-socket-path)))
-    (ignore-errors
+    (ignore-error (error quit)
+      (romacs-mail-ensure-runtime-dirs)
       (if (executable-find "setsid")
           (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve" "--socket" socket)
-                        :connection-type 'pipe :noquery t
-                        :buffer nil :sentinel #'ignore)
+                        :connection-type 'pipe :noquery t :buffer nil :sentinel #'ignore)
         (call-process program nil 0 nil "serve" "--socket" socket))
       t)))
 
@@ -594,6 +593,7 @@ so this asks before: a message it is sending could be cut short."
   (interactive)
   (when (or (romacs-mail-connected-p)
             (y-or-n-p "A message the mail daemon is sending now could be lost or arrive twice.  End it? "))
+    (romacs-mail-ensure-runtime-dirs)
     (make-process
      :name "romacs-mail-stop" :command (list (romacs-mail--program) "stop" "--socket" (romacs-mail-socket-path))
      :buffer (generate-new-buffer " *romacs-mail-stop*")
