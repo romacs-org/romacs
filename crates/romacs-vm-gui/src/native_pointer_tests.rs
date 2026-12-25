@@ -11,6 +11,7 @@ fn at(x: f32, y: f32, action: PointerAction) -> InputEvent {
             x,
             y,
             target_frame_id: 1,
+            root_frame_id: 1,
         },
         target: PointerTarget::Presented { presentation: 1 },
         action,
@@ -400,7 +401,7 @@ fn pointer_lisp_area_prefixes_match_gnu() {
 }
 
 #[test]
-fn pointer_bars_and_child_frames_are_not_windows() {
+fn pointer_bars_and_unshown_frames_are_not_windows() {
     with_display(|vm, _| {
         vm.eval_source("(modify-frame-parameters nil '((romacs-pane-header . pill) (tab-bar-lines . 1)))").unwrap();
         let frame = vm.frame_snapshot(960, 800).unwrap();
@@ -416,7 +417,7 @@ fn pointer_bars_and_child_frames_are_not_windows() {
             assert!(on(100.0, 300.0, action, 1), "text: {action:?}");
             assert!(on(100.0, px::of(header.y + header.height / 2), action, 1), "pane header: {action:?}");
             assert!(!on(100.0, px::of(tab.height) / 2.0, action, 1), "tab bar: {action:?}");
-            assert!(!on(100.0, 300.0, action, 2), "a child frame: {action:?}");
+            assert!(!on(100.0, 300.0, action, 2), "a frame not shown: {action:?}");
         }
         assert!(!super::on_window(&at(100.0, 300.0, button(1, true)), None), "before the first paint");
     });

@@ -22,14 +22,18 @@
 (defvar-local romacs-agent-complete-ui--buffer nil)
 (defvar-local romacs-agent-complete-ui--stamp nil)
 (defvar-local romacs-agent-complete-ui--dismissed nil)
+(defvar-local romacs-agent-complete-ui--first 0
+  "The first row the card shows.")
+(defvar-local romacs-agent-complete-ui--pressed nil
+  "The row a mouse button is down on, (INDEX . ROWS), or nil.")
 
 (defun romacs-agent-complete-ui--cell (text width)
   "TEXT on one line of exactly WIDTH columns."
   (romacs-truncate (replace-regexp-in-string "[\n\r\t]+" " " (substring-no-properties (or text ""))) width ?\s))
 
-(defun romacs-agent-complete-ui--lines (rows index columns count)
-  "Format COUNT visible ROWS around INDEX in COLUMNS cells."
-  (let* ((start (max 0 (min (- index (/ count 2)) (- (length rows) count))))
+(defun romacs-agent-complete-ui--lines (rows index columns count &optional first)
+  "Format COUNT visible ROWS from FIRST, or around INDEX, in COLUMNS cells."
+  (let* ((start (or first (romacs-agent-complete-ui--around (length rows) index count)))
          (visible (seq-take (nthcdr start rows) count))
          (width (min (/ columns 2) (apply #'max (mapcar (lambda (r) (string-width (car r))) visible))))
          (i start))
@@ -41,16 +45,22 @@
               (line (concat (if selected "› " "  ")
                             (propertize label 'face (if selected 'romacs-popup-key 'romacs-popup-title))
                             "  " (propertize detail 'face (if selected 'romacs-popup-description 'romacs-popup-also)))))
+         (put-text-property 0 (length line) 'romacs-agent-complete-row i line)
          (setq i (1+ i))
          (when selected (add-face-text-property 0 (length line) 'romacs-complete-current t line))
          line))
      visible)))
+
+(defun romacs-agent-complete-ui--around (total index count)
+  "The first of COUNT rows of TOTAL that have INDEX in their middle."
+  (max 0 (min (- index (/ count 2)) (- total count))))
 
 (defun romacs-agent-complete-ui--menu ()
   (unless (buffer-live-p romacs-agent-complete-ui--buffer)
     (setq romacs-agent-complete-ui--buffer (generate-new-buffer " *agent completions*"))
     (with-current-buffer romacs-agent-complete-ui--buffer
       (buffer-disable-undo)
+      (use-local-map romacs-agent-complete-ui-mouse-map)
       (setq-local mode-line-format nil header-line-format nil cursor-type nil truncate-lines t)))
   romacs-agent-complete-ui--buffer)
 
@@ -78,8 +88,14 @@ measured GLYPH width and ROW height, then request whole frame cells."
     (when size
       (pcase-let* ((`(,body ,count ,cells) size)
                    (menu (romacs-agent-complete-ui--menu))
+                   ;; No row moves while one is pressed.
+                   (first (if (eq (cdr romacs-agent-complete-ui--pressed) romacs-agent-complete-ui--rows)
+                              romacs-agent-complete-ui--first
+                            (romacs-agent-complete-ui--around (length romacs-agent-complete-ui--rows)
+                                                              romacs-agent-complete-ui--index count)))
                    (lines (romacs-agent-complete-ui--lines romacs-agent-complete-ui--rows
-                                                            romacs-agent-complete-ui--index body count)))
+                                                            romacs-agent-complete-ui--index body count first)))
+        (setq romacs-agent-complete-ui--first first)
         (with-current-buffer menu
           (erase-buffer)
           (insert (string-join lines "\n"))
@@ -128,6 +144,33 @@ measured GLYPH width and ROW height, then request whole frame cells."
   (interactive nil romacs-agent-composer-mode)
   (romacs-agent-complete-ui-next -1))
 
+(defun romacs-agent-complete-ui--mouse-row (event)
+  "The row of the current candidates EVENT is on, (INDEX . ROWS), or nil."
+  (let* ((position (event-start event)) (window (posn-window position)) (at (posn-point position)))
+    (when-let* (((windowp window)) ((integerp at))
+                (menu romacs-agent-complete-ui--buffer) ((eq (window-buffer window) menu))
+                (index (get-text-property at 'romacs-agent-complete-row menu)))
+      (cons index romacs-agent-complete-ui--rows))))
+
+(defun romacs-agent-complete-ui-press (event)
+  "Select the candidate EVENT presses."
+  (interactive "e" romacs-agent-composer-mode)
+  (when-let* ((row (romacs-agent-complete-ui--mouse-row event)))
+    (setq romacs-agent-complete-ui--index (car row) romacs-agent-complete-ui--pressed row)
+    (romacs-agent-complete-ui--draw)))
+
+(defun romacs-agent-complete-ui-release (event)
+  "Accept the candidate EVENT releases the button on, if it pressed it."
+  (interactive "e" romacs-agent-composer-mode)
+  (when-let* ((pressed romacs-agent-complete-ui--pressed) (row (romacs-agent-complete-ui--mouse-row event))
+              ((eql (car row) (car pressed))) ((eq (cdr row) (cdr pressed))))
+    (romacs-agent-complete-ui-choose)))
+
+(defvar-keymap romacs-agent-complete-ui-mouse-map
+  :doc "The mouse on the card's rows: press and release one to accept it."
+  "<down-mouse-1>" #'romacs-agent-complete-ui-press
+  "<mouse-1>" #'romacs-agent-complete-ui-release)
+
 (defvar-keymap romacs-agent-complete-ui-map
   :doc "Active while a composer completion menu is showing."
   "C-n" #'romacs-agent-complete-ui-next "<down>" #'romacs-agent-complete-ui-next
@@ -168,6 +211,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
       (romacs-agent-complete-ui--hide))))
 
 (defun romacs-agent-complete-ui--after-command ()
+  (unless (eq this-command 'romacs-agent-complete-ui-press) (setq romacs-agent-complete-ui--pressed nil))
   (unless (equal romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state))
     (romacs-agent-complete-ui-update)))
 

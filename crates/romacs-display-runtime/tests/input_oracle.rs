@@ -36,6 +36,7 @@ fn click(root: u64) -> InputEvent {
             x: 0.0,
             y: 0.0,
             target_frame_id: root,
+            root_frame_id: root,
         },
         target: PointerTarget::Unpresented,
         action: PointerAction::Button {

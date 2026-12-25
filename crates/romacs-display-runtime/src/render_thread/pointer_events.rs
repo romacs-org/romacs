@@ -364,7 +364,7 @@ impl RenderApp {
     fn positioned(&self, window_id: WindowId, at: &PointerAt, action: PointerAction) -> Option<InputEvent> {
         let window_state = self.frame_windows.get_by_winit(window_id)?;
         let (x, y, target_frame_id) = at.place;
-        let position = PointerPosition { x, y, target_frame_id };
+        let position = PointerPosition { x, y, target_frame_id, root_frame_id: window_state.render.emacs_frame_id };
         Some(Self::positioned_pointer_input_event(&window_state.render, at.owner, position, action))
     }
 
@@ -564,7 +564,7 @@ impl RenderApp {
         let modifiers = self.modifiers_for(EventKind::Mouse);
         let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) else { return };
         let (x, y, target_fid) = at.place;
-        let position = PointerPosition { x, y, target_frame_id: target_fid };
+        let position = PointerPosition { x, y, target_frame_id: target_fid, root_frame_id: window_state.render.emacs_frame_id };
         let target = Self::positioned_pointer_target(&window_state.render, at.owner, position);
         let frame = window_state.render.frame_for_target(target_fid);
         let scroll_target = super::scroll_input::ScrollTarget {

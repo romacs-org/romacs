@@ -428,7 +428,7 @@ fn looking_for_input_keeps_every_event() {
     use romacs_display_runtime::host_types::FrontendKey;
     use romacs_display_runtime::thread_comm::{PointerAction, PointerPosition, PointerTarget, PositionedPointerInput};
     let click = InputEvent::PositionedPointer(PositionedPointerInput {
-        position: PointerPosition { x: 17.0, y: 765.0, target_frame_id: 1 }, target: PointerTarget::Unpresented,
+        position: PointerPosition { x: 17.0, y: 765.0, target_frame_id: 1, root_frame_id: 1 }, target: PointerTarget::Unpresented,
         action: PointerAction::Button { button: 1, pressed: false, modifiers: 0 } });
     let key = |pressed| InputEvent::Key { key: FrontendKey::Character('a'), modifiers: 0, pressed, emacs_frame_id: 1 };
     let (sender, input) = crossbeam_channel::unbounded();
@@ -471,7 +471,7 @@ fn a_key_taken_behind_a_click_meets_the_stall() {
     let ingress = observe_platform_now();
     let (keys, input) = crossbeam_channel::unbounded();
     keys.send(InputEvent::PositionedPointer(PositionedPointerInput {
-        position: PointerPosition { x: 17.0, y: 17.0, target_frame_id: 1 }, target: PointerTarget::Unpresented,
+        position: PointerPosition { x: 17.0, y: 17.0, target_frame_id: 1, root_frame_id: 1 }, target: PointerTarget::Unpresented,
         action: PointerAction::Button { button: 1, pressed: true, modifiers: 0 },
     })).unwrap();
     keys.send(InputEvent::Tracked {
@@ -626,7 +626,7 @@ fn discard_pending_drops_user_input_and_keeps_system_events() {
         event: Box::new(InputEvent::Key { key: FrontendKey::Character('c'), modifiers: 2, pressed: true, emacs_frame_id: 1 }),
     };
     let click = InputEvent::PositionedPointer(PositionedPointerInput {
-        position: PointerPosition { x: 10.0, y: 10.0, target_frame_id: 1 }, target: PointerTarget::Unpresented,
+        position: PointerPosition { x: 10.0, y: 10.0, target_frame_id: 1, root_frame_id: 1 }, target: PointerTarget::Unpresented,
         action: PointerAction::Button { button: 1, pressed: true, modifiers: 0 },
     });
     shared.pending.push_back(cc);
@@ -710,7 +710,7 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
     let click = |fid, pressed| InputEvent::Tracked {
         delivery: InputDelivery::new(),
         event: Box::new(InputEvent::PositionedPointer(PositionedPointerInput {
-            position: PointerPosition { x: 40.0, y: 50.0, target_frame_id: fid },
+            position: PointerPosition { x: 40.0, y: 50.0, target_frame_id: fid, root_frame_id: fid },
             target: PointerTarget::Presented { presentation: 1 },
             action: DisplayPointerAction::Button { button: 1, pressed, modifiers: 0 },
         })),
@@ -720,13 +720,13 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
     shared.borrow_mut().pending.extend([click(3, true), click(2, true), click(3, false)]);
     let press = next_event(&shared, &input, None, &native, Some(Duration::ZERO), &[]).unwrap();
     assert_eq!(press, HostEvent::Key(CommandEvent::Pointer(romacs_vm::PointerEvent {
-        x: 40, y: 50, modifiers: String::new(), action: PointerAction::Press(1),
+        panel: None, x: 40, y: 50, modifiers: String::new(), action: PointerAction::Press(1),
     })));
     assert_eq!(shared.borrow().event_frame, Some(2));
     assert!(shared.borrow().held.any());
     let release = next_event(&shared, &input, None, &native, Some(Duration::ZERO), &[]).unwrap();
     assert_eq!(release, HostEvent::Key(CommandEvent::Pointer(romacs_vm::PointerEvent {
-        x: -1, y: -1, modifiers: String::new(), action: PointerAction::Release(1),
+        panel: None, x: -1, y: -1, modifiers: String::new(), action: PointerAction::Release(1),
     })));
     assert_eq!(shared.borrow().event_frame, None);
     assert!(!shared.borrow().held.any());
@@ -745,7 +745,7 @@ fn a_release_ends_only_its_own_button() {
     let shared = RefCell::new(Shared::default());
     crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
     let at = |target_frame_id, action| InputEvent::PositionedPointer(PositionedPointerInput {
-        position: PointerPosition { x: 40.0, y: 50.0, target_frame_id },
+        position: PointerPosition { x: 40.0, y: 50.0, target_frame_id, root_frame_id: target_frame_id },
         target: PointerTarget::Presented { presentation: 1 },
         action,
     });

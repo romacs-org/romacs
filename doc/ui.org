@@ -307,6 +307,21 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   selected one; a buffer either shows goes to the workspace window
   (=romacs-floater-outside-display-function=) and the menu hides.
 
+** The mouse on layers
+
+- A click in a layer runs only what the layer binds: its own keys and the
+  text's, never the global map.  With no binding it does nothing.
+- A press belongs to the layer it was made on.  Released on another frame it
+  runs nothing, and a selection being dragged ends there.
+- Rows are buttons: the press selects the row, the release on that same row
+  does what =RET= does.  A release anywhere else, a drag, or rows that changed
+  meanwhile choose nothing.
+- The wheel scrolls the rows under the pointer.
+- In a composer a click puts the cursor there.
+- While a menu takes keys, a click outside closes it and is used up
+  (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
+  as it is.
+
 * Visual and interaction invariants
 
 Every Romacs UI surface holds to seven invariants:

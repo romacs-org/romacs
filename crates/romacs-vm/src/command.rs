@@ -21,10 +21,12 @@ impl CommandEvent {
         })
     }
 }
-/// What the pointer did at (X, Y) of the top-level frame, in its pixels.
+/// What the pointer did at (X, Y) of the top-level frame, in its pixels, or
+/// of its floating PANEL, the frame of that id.
 /// MODIFIERS is the event symbol's modifier prefix (`C-M-`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PointerEvent {
+    pub panel: Option<u64>,
     pub x: i32,
     pub y: i32,
     pub modifiers: String,
@@ -55,16 +57,20 @@ impl PointerAction {
 }
 impl PointerEvent {
     /// The event as the reader's Lisp takes it, which makes it a mouse
-    /// event: `(romacs-pointer PREFIX BASE X Y LINES AGE)`, PREFIX and BASE
-    /// symbols, PREFIX nil for none, AGE the milliseconds since it arrived.
+    /// event: `(romacs-pointer PREFIX BASE X Y LINES AGE PANEL)`, PREFIX and
+    /// BASE symbols, PREFIX nil for none, AGE the milliseconds since it
+    /// arrived, PANEL a frame, or nil. On a panel deleted since, it is on none.
     pub(super) fn value(&self, vm: &mut Vm, age: std::time::Duration) -> Result<Value> {
         let head = vm.intern("romacs-pointer");
         let prefix = if self.modifiers.is_empty() { Value::NIL } else { vm.intern(&self.modifiers) };
         let base = vm.intern(&self.action.base());
-        let (x, y) = (Value::integer(self.x)?, Value::integer(self.y)?);
+        let panel = self.panel.map(|id| vm.frame_of_id(id));
+        let (x, y) = if let Some(Err(_)) = panel { (-1, -1) } else { (self.x, self.y) };
+        let panel = panel.and_then(Result::ok).unwrap_or(Value::NIL);
+        let (x, y) = (Value::integer(x)?, Value::integer(y)?);
         let lines = Value::integer(self.action.lines())?;
         let age = Value::integer(i64::try_from(age.as_millis()).unwrap_or(i64::MAX >> 3))?;
-        Ok(vm.list_value(&[head, prefix, base, x, y, lines, age]))
+        Ok(vm.list_value(&[head, prefix, base, x, y, lines, age, panel]))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

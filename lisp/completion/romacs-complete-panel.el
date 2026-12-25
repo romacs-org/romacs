@@ -39,6 +39,7 @@
 (require 'romacs-popup)
 (require 'romacs-icons)
 (require 'romacs-complete-state)
+(require 'romacs-complete-mouse)
 (require 'romacs-media-preview)
 (require 'romacs-key-hint)
 
@@ -109,6 +110,9 @@ the name keeps the default face.")
 
 (defvar-local romacs-complete--lines nil
   "The candidate rows last shown.")
+
+(defvar-local romacs-complete--titles-above 0
+  "How many lines above the first shown the group titles pushed out.")
 
 (defvar-local romacs-complete--file-preview nil
   "Whether this minibuffer's reader asked for image previews.")
@@ -234,11 +238,14 @@ kept) then its directory in `romacs-complete-directory'."
   (setq cand (romacs-complete--display-string (concat prefix cand suffix "\n")))
   (when (= index romacs-complete--index)
     (add-face-text-property 0 (length cand) 'romacs-complete-current 'append cand))
+  ;; The row a click is on (`romacs-complete-mouse-press').
+  (put-text-property 0 (length cand) 'romacs-complete-index index cand)
   cand)
 
 (defun romacs-complete--arrange-candidates ()
-  "Format visible candidates, keeping the selection among group titles."
-  (romacs-complete--compute-scroll)
+  "Format visible candidates, keeping the selection among group titles.
+While a row is pressed (`romacs-complete--pressed') no row moves."
+  (unless romacs-complete--pressed (romacs-complete--compute-scroll))
   (let* ((index romacs-complete--scroll)
          (group (and romacs-complete-group-format (romacs-complete--metadata-get 'group-function)))
          (visible (cl-loop for i from index below (min romacs-complete--total (+ index romacs-complete-count))
@@ -256,8 +263,10 @@ kept) then its directory in `romacs-complete-directory'."
       (incf index))
     (let* ((extra (max 0 (- (length lines) romacs-complete-count)))
            (middle (/ (1- romacs-complete-count) 2))
-           (above (min extra (max 0 (- curr-line middle)))))
-      (setq lines (nthcdr above (nreverse (nthcdr (- extra above) lines)))
+           (above (min extra (if romacs-complete--pressed romacs-complete--titles-above
+                               (max 0 (- curr-line middle))))))
+      (setq romacs-complete--titles-above above
+            lines (nthcdr above (nreverse (nthcdr (- extra above) lines)))
             romacs-complete--current-line (and (>= romacs-complete--index 0) (- curr-line above))))
     (let ((width (- (romacs-complete--window-width) 4)))
       (cl-loop for line on lines
@@ -271,8 +280,9 @@ kept) then its directory in `romacs-complete-directory'."
 (defun romacs-complete--display-candidates (lines)
   "Show LINES in the minibuffer's layer."
   (setq romacs-complete--lines lines)
-  (let ((buffer (romacs-complete--candidates-buffer)))
+  (let ((buffer (romacs-complete--candidates-buffer)) (candidates romacs-complete--candidates))
     (with-current-buffer buffer
+      (setq romacs-complete--shown candidates)
       (let ((inhibit-read-only t) (inhibit-modification-hooks t))
         (erase-buffer)
         (apply #'insert lines)
@@ -292,6 +302,7 @@ kept) then its directory in `romacs-complete-directory'."
   "The buffer showing the candidates of the current minibuffer depth."
   (let ((buffer (get-buffer-create (romacs-complete--candidates-name (minibuffer-depth)))))
     (with-current-buffer buffer
+      (use-local-map romacs-complete-mouse-map)
       (setq-local truncate-lines t mode-line-format nil header-line-format nil
                   cursor-type nil cursor-in-non-selected-windows nil
                   ;; A truncated candidate ends in the layer's one-cell `›', not `$'.

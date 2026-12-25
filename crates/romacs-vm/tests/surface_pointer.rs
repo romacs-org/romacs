@@ -83,7 +83,7 @@ fn printed(vm: &mut Vm, form: &str) -> String {
 
 fn at(x: i64, y: i64, action: PointerAction) -> HostEvent {
     let (x, y) = (i32::try_from(x).unwrap(), i32::try_from(y).unwrap());
-    HostEvent::Key(CommandEvent::Pointer(PointerEvent { x, y, modifiers: String::new(), action }))
+    HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel: None, x, y, modifiers: String::new(), action }))
 }
 
 /// The mouse events EVENTS read as: each one's name, and its start's and

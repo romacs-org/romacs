@@ -29,12 +29,14 @@ pub(crate) enum ClipboardSelection {
 }
 
 /// Frame-local logical coordinates shared by one pointer action and its
-/// presentation-qualified target.
+/// presentation-qualified target, a floating panel's frame or the window's
+/// own, `root_frame_id`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PointerPosition {
     pub x: f32,
     pub y: f32,
     pub target_frame_id: u64,
+    pub root_frame_id: u64,
 }
 
 /// How a pointer position relates to the immutable presentation on screen.

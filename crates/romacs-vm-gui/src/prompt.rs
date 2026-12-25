@@ -279,15 +279,15 @@ pub fn device_scale(scale_factor: f64) -> f32 { scale_factor as f32 }
 fn pointer_snapshot<'a>(shared: &'a Shared, event: &InputEvent) -> Option<&'a romacs_layout_input::FrameSnapshot> {
     match event {
         InputEvent::Tracked { event, .. } => pointer_snapshot(shared, event),
-        InputEvent::PositionedPointer(input) if input.position.target_frame_id != 0 => {
-            shared.snapshot_for(input.position.target_frame_id)
+        InputEvent::PositionedPointer(input) if input.position.root_frame_id != 0 => {
+            shared.snapshot_for(input.position.root_frame_id)
         }
         _ => None,
     }
 }
 
 /// Top-level frame id of EVENT for `HostInput::event_frame`: for a pointer,
-/// only when it landed on a painted top-level frame (not a child overlay).
+/// only when its window shows one.
 fn event_frame_of(event: &InputEvent, painted: Option<&romacs_layout_input::FrameSnapshot>) -> Option<u64> {
     match event {
         InputEvent::Tracked { event, .. } => event_frame_of(event, painted),

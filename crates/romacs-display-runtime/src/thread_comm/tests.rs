@@ -6,6 +6,7 @@ fn unpresented_pointer(x: f32, y: f32, target_frame_id: u64, action: PointerActi
             x,
             y,
             target_frame_id,
+            root_frame_id: target_frame_id,
         },
         target: PointerTarget::Unpresented,
         action,
@@ -245,7 +246,8 @@ fn input_event_mouse_button_construction() {
                 PointerPosition {
                     x: 50.5,
                     y: 100.3,
-                    target_frame_id: 0
+                    target_frame_id: 0,
+                    root_frame_id: 0,
                 }
             );
             assert_eq!(button, 1);

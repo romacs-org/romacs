@@ -294,11 +294,13 @@ around each read, with no hints, schedules nothing."
 
 (defun romacs-popup--set-transient-map (orig map &rest args)
   "Register MAP for hints and call ORIG, `set-transient-map', with MAP
-and ARGS unchanged; its MESSAGE text is what it then shows."
-  (unless romacs-popup-hints-inhibit (puthash map t romacs-popup--hint-maps))
-  (prog1 (apply orig map args)
-    (when (and (nth 2 args) (not romacs-popup-hints-inhibit) (current-message))
-      (puthash map (substring-no-properties (current-message)) romacs-popup--hint-maps))))
+and ARGS unchanged; its MESSAGE text is what it then shows.  A drag's
+map has no keys to show."
+  (let ((hints (not (or romacs-popup-hints-inhibit (lookup-key map [mouse-movement])))))
+    (when hints (puthash map t romacs-popup--hint-maps))
+    (prog1 (apply orig map args)
+      (when (and hints (nth 2 args) (current-message))
+        (puthash map (substring-no-properties (current-message)) romacs-popup--hint-maps)))))
 
 (defun romacs-popup--hints-claim (text)
   "Claim TEXT, the echo area's new message, when it is the MESSAGE of the

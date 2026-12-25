@@ -1820,6 +1820,7 @@ Frame parameters are taken from `keymap-popup-child-frame-parameters'."
 (declare-function romacs-popup-show "romacs-popup" (kind buffer &rest args))
 (declare-function romacs-popup-room "romacs-popup" (kind))
 (defvar romacs-popup-hints-inhibit)
+(defvar romacs-floater-own-keys)
 (declare-function romacs-popup-hide "romacs-popup" (buffer))
 
 (defun keymap-popup--margins (buf)
@@ -1867,7 +1868,7 @@ size (a resized frame): its room is the frame's."
 (defun keymap-popup--show-layer (buf)
   "Show BUF in a `panel' layer and own its window.  Its lines never
 wrap: a page is laid out to fit, so a row is a line."
-  (with-current-buffer buf (setq-local mode-line-format nil truncate-lines t))
+  (with-current-buffer buf (setq-local mode-line-format nil truncate-lines t romacs-floater-own-keys t))
   (let ((frame (keymap-popup--place-layer buf)))
     (keymap-popup--set-session buf :frame frame)
     (keymap-popup--set-session buf :window (frame-root-window frame))
@@ -2306,12 +2307,10 @@ recursive edit it opens (a minibuffer) sees none."
          (key-str (key-description (this-command-keys-vector))))
     (keymap-popup--note-press session key-str)
     (cond
-     ((and (symbolp this-command)
-           (get this-command 'keymap-popup--failure)) t)
+     ((and (symbolp this-command) (get this-command 'keymap-popup--failure)) t)
      ((and (mouse-event-p last-input-event)
            (let ((window (posn-window (event-start last-input-event))))
-             (and (window-live-p window)
-                  (eq (window-buffer window) buf))))
+             (and (window-live-p window) (eq (window-buffer window) buf))))
       ;; Consume the position before any suffix retires its window.
       ;; This hook stays active while maps are suspended for a reader.
       (setq this-command #'keymap-popup--mouse)
@@ -2342,8 +2341,9 @@ recursive edit it opens (a minibuffer) sees none."
       ;; Settle presentation before native dispatch, even on failure.
       (keymap-popup--consume-prefix buf)
       t)
-     ((keymap-popup--keep-popup-p
-       (keymap-popup--active-descriptions buf) key-str)
+     ((and (fboundp 'romacs-floater-spend-click) (romacs-floater-spend-click last-input-event))
+      (setq this-command #'ignore real-this-command this-command) nil)
+     ((keymap-popup--keep-popup-p (keymap-popup--active-descriptions buf) key-str)
       (keymap-popup--consume-prefix buf)
       t))))
 
