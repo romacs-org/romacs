@@ -443,11 +443,9 @@ impl Machine<'_> {
         self.matcher.crowd.here = d;
         if begins && !forward && self.advance(start, d, best)? { return Ok(()); }
         let now = std::mem::take(&mut self.matcher.crowd.now);
-        let mut ended = false;
         for &path in &now {
-            // The longest match may be a later path's of the same start.
-            if ended && !(self.program.posix && best.is_some_and(|best| best.start == path.start)) { break; }
-            ended |= self.advance(path, d, best)?;
+            // The paths after one that matches are worse.
+            if self.advance(path, d, best)? { break; }
             self.matcher.breathe(&self.subject)?;
         }
         self.matcher.crowd.now = now;
@@ -485,10 +483,9 @@ impl Machine<'_> {
             End::Stopped(stop) => Err(stop),
             End::Spent | End::Full => unreachable!("a program that can run so long at one position is `alone`"),
             End::Found(end) => {
-                if best.is_none_or(|best| best.start != path.start || end > best.end) {
-                    *best = Some(Found { start: path.start, end });
-                    self.matcher.crowd.best.clone_from(&self.matcher.slots);
-                }
+                // Only paths better than the last match's have gone on.
+                *best = Some(Found { start: path.start, end });
+                self.matcher.crowd.best.clone_from(&self.matcher.slots);
                 Ok(true)
             }
         }

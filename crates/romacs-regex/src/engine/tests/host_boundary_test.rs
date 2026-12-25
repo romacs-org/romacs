@@ -19,7 +19,7 @@ fn a_quit_stops_a_long_search_soon() {
         static LEFT: Cell<u32> = const { Cell::new(0) };
         static AFTER: Cell<u32> = const { Cell::new(0) };
     }
-    let compiled = regex_compile(r"\(\(a*\)*\)*b", false, false).unwrap();
+    let compiled = regex_compile(r"\(\(a*\)*\)*b", false).unwrap();
     let text = "a".repeat(200_000);
     let size = text.len().cast_signed();
     let quit = || {
@@ -58,7 +58,7 @@ fn long_scans_stop_at_a_quit() {
         ("a*", false, &run), ("a*?$", false, &run), ("a*[^a]", false, &run), ("a+b", false, &run),
         (r"\(?:a*\)*;", false, &run), (r"\(a*\)!\1", true, &twice), (r"a\{60000\}c", false, &other),
     ] {
-        let pattern = regex_compile(source, false, fold).unwrap();
+        let pattern = regex_compile(source, fold).unwrap();
         let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false);
         let quit = quits_after(100);
         assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source}");
@@ -69,7 +69,7 @@ fn long_scans_stop_at_a_quit() {
 /// one long search does.
 #[test]
 fn short_searches_together_look_for_a_quit() {
-    let pattern = regex_compile("b", false, false).unwrap();
+    let pattern = regex_compile("b", false).unwrap();
     let looks = Cell::new(0);
     let quit = || { looks.set(looks.get() + 1); false };
     let window = Window { text: b"aab", stop: 3, more: false, base: 0, facts: None, mark: 0, quit: &quit };
@@ -88,7 +88,7 @@ fn short_searches_together_look_for_a_quit() {
 /// looks, and so do windows that make it up together.
 #[test]
 fn only_what_a_search_passes_over_owes_a_look() {
-    let pattern = regex_compile("b", false, false).unwrap();
+    let pattern = regex_compile("b", false).unwrap();
     let looks = Cell::new(0);
     let quit = || { looks.set(looks.get() + 1); false };
     let run = "a".repeat(4 * STARTS);
@@ -112,11 +112,11 @@ fn only_what_a_search_passes_over_owes_a_look() {
 /// it: neither when it follows every path at once nor when it gives up.
 #[test]
 fn a_search_does_the_same_after_any_other() {
-    let before = regex_compile("a*", false, false).unwrap();
+    let before = regex_compile("a*", false).unwrap();
     let expensive = [(r"\(?:a*\)*b", 5000), (r"\(\(a*\)*\)*b", 300), (r"\(?:\(?:a\|aa\)\{1,64\}\)\{1,63\}b", 1000)];
     let mut gave_up = 0;
     for (source, size) in expensive {
-        let pattern = regex_compile(source, false, false).unwrap();
+        let pattern = regex_compile(source, false).unwrap();
         let text = "a".repeat(size);
         let run = |search: &mut Search, pattern: &CompiledPattern, text: &str| {
             let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
@@ -143,12 +143,10 @@ fn a_search_does_the_same_after_any_other() {
 fn a_loop_that_only_succeeds_stops_at_a_quit() {
     let text = format!("{}z", "é".repeat(1 << 19));
     for source in [r"\(?:[^zλ]é\)+z", r"\(?:[^zλ]é\)+?z", r"\(?:[^zλ]é\)*z", r"\(?:[^zλ]é\)\{2,\}z", r"\(?:\(?:é\|x\)é?\)+z", r"\([^z]é\|\)+z"] {
-        for posix in [false, true] {
-            let pattern = regex_compile(source, posix, false).unwrap();
-            let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false);
-            let quit = quits_after(50);
-            assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source} posix={posix}");
-        }
+        let pattern = regex_compile(source, false).unwrap();
+        let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false);
+        let quit = quits_after(50);
+        assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source}");
     }
 }
 
@@ -157,7 +155,7 @@ fn a_loop_that_only_succeeds_stops_at_a_quit() {
 fn a_long_compilation_stops_at_a_quit() {
     for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20), (format!("[{}]", "É".repeat(80_000)), 1000)] {
         let text = crate::EmacsStr::multibyte(source.as_bytes());
-        let compiled = crate::regex_compile_lisp_with_translation(&text, false, Some(CaseTranslation::standard()), &quits_after(left));
+        let compiled = crate::regex_compile_lisp_with_translation(&text, Some(CaseTranslation::standard()), &quits_after(left));
         assert!(compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());
     }
 }
@@ -182,7 +180,7 @@ impl Tables for MutableTable {
 #[test]
 fn a_pattern_reading_the_lookup_follows_the_host_table() {
     let table = MutableTable { x_is_word: Cell::new(false) };
-    let compiled = regex_compile("\\sw+;", false, false).unwrap();
+    let compiled = regex_compile("\\sw+;", false).unwrap();
     let run = || re_search(&compiled, b"x;", 0, 2, &table, 0).map(|(at, _)| at);
     assert_eq!(run(), None, "x is punctuation: no word run");
     table.x_is_word.set(true);
@@ -201,7 +199,7 @@ fn a_host_case_table_is_what_folds() {
     }
     let table = CaseTranslation::from_case_table(std::sync::Arc::new(Swapped));
     let source = crate::EmacsStr::multibyte("\u{436} e".as_bytes());
-    let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), &|| false).unwrap();
+    let compiled = crate::regex_compile_lisp_with_translation(&source, Some(table), &|| false).unwrap();
     for (text, at) in [("x\u{416}~\u{e9}", Some(1)), ("\u{436} e", Some(0)), ("\u{436} E", None)] {
         let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0);
         assert_eq!(found.map(|(at, _)| at), at, "{text:?}");
@@ -224,7 +222,7 @@ fn an_ascii_letter_folding_out_of_ascii() {
     let hits = |source: &str, multibyte: bool| {
         let source = crate::EmacsStr::new(source.as_bytes(), multibyte);
         let table = CaseTranslation::from_case_table(std::sync::Arc::new(Turkish));
-        let mut compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), &|| false).unwrap();
+        let mut compiled = crate::regex_compile_lisp_with_translation(&source, Some(table), &|| false).unwrap();
         texts.map(|(text, multibyte)| {
             compiled.set_target_multibyte(multibyte);
             // Behind a character, for what a search and a match begin with.
@@ -266,7 +264,7 @@ fn a_window_knows_where_it_begins() {
     let facts = Facts::new(&Halves as &dyn Tables);
     let window = |base| Window { text: b"abc", stop: 3, more: false, base, facts: Some(&facts), mark: 5, quit: &|| false };
     for (source, whole, piece) in [(r"\`", Some(0), None), ("^", Some(0), None), (r"\=", None, Some(1)), (r"\s-", None, Some(2)), (r"\w\>", Some(2), Some(1))] {
-        let pattern = regex_compile(source, false, false).unwrap();
+        let pattern = regex_compile(source, false).unwrap();
         let find = |base| Search::default().find(&pattern, window(base), usize::from(base > 0), 3).expect("an answer").map(|found| found.start);
         assert_eq!((find(0), find(4)), (whole, piece), "{source}");
         let back = |base| Search::default().find(&pattern, window(base), 2, usize::from(base > 0)).expect("an answer").map(|found| found.start);
@@ -285,7 +283,7 @@ fn a_stretch_that_misses_its_place_ends_the_search() {
         fn varies(&self) -> bool { true }
         fn run(&self, _: usize) -> Run { self.0 }
     }
-    let pattern = regex_compile(r"\s-+b", false, false).unwrap();
+    let pattern = regex_compile(r"\s-+b", false).unwrap();
     for (start, end) in [(0, 0), (9, 9), (9, 3), (usize::MAX, usize::MAX)] {
         let table = Lost(Run { table: 0, start, end });
         assert_eq!(re_search(&pattern, b"aaaa  b", 0, 7, &table, 0).map(|(at, _)| at), Some(4), "{start} to {end}");

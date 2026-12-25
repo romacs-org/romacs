@@ -1,11 +1,11 @@
 //! The limits a pattern compiles under, and positions out of range.
 
-use crate::engine::pattern::regex_compile;
+use crate::engine::pattern::{regex_compile, regex_compile_lisp};
 use crate::standard::Standard;
 use crate::test_utils::{re_match, re_search};
 
 fn too_big(source: &str) -> bool {
-    match regex_compile(source, false, false) {
+    match regex_compile(source, false) {
         Ok(_) => false,
         Err(error) => {
             assert_eq!(error.message, "Regular expression too big");
@@ -32,7 +32,7 @@ fn a_program_past_the_limit_is_too_big() {
 fn nested_alternatives_make_one_flat_class() {
     let depth = 5000;
     let source = format!(r"{}b{}", r"\(?:a\|".repeat(depth), r"\)".repeat(depth));
-    let pattern = regex_compile(&source, false, false).expect("compiles");
+    let pattern = regex_compile(&source, false).expect("compiles");
     assert_eq!(pattern.program.classes.len(), 1);
     assert_eq!(re_search(&pattern, b"xb", 0, 2, &Standard, 0).map(|(at, _)| at), Some(1));
 }
@@ -43,7 +43,7 @@ fn states_are_bounded() {
     let optional = format!(r"\(?:a*\)*z\(?:{}\)\{{4095\}}", "b?".repeat(2048));
     let nest = format!("{}a{}", r"\(?:".repeat(8000), r"*b\)*".repeat(8000));
     for source in [optional, nest] {
-        let program = regex_compile(&source, false, false).expect("compiles").program;
+        let program = regex_compile(&source, false).expect("compiles").program;
         assert!(program.states <= 1 << 14, "{}", program.states);
     }
 }
@@ -54,7 +54,7 @@ fn group_numbers_above_gnus_max_regnum_never_alias_lower_slots() {
         r"\(a\)\(?255:b\)\(c\)\(d\)",
         r"\(a\)\(?255:b\)\(?256:c\)\(?257:d\)",
     ] {
-        let pattern = regex_compile(source, false, false).expect("high group numbers are legal");
+        let pattern = regex_compile(source, false).expect("high group numbers are legal");
         assert_eq!(pattern.program.groups, 257);
         let (end, regs) =
             re_match(&pattern, b"abcd", 0, 4, &Standard, 0).expect("match");
@@ -62,20 +62,20 @@ fn group_numbers_above_gnus_max_regnum_never_alias_lower_slots() {
         assert_eq!((regs.start[0], regs.end[0]), (0, 4));
         assert_eq!((regs.start[1], regs.end[1]), (0, 1));
         assert_eq!((regs.start[255], regs.end[255]), (1, 2));
-        assert_eq!(regs.num_regs(), 256, "later groups take no room");
+        assert_eq!(regs.start.len(), 256, "later groups take no room");
     }
 }
 
 #[test]
 fn backward_search_accepts_the_full_signed_range() {
-    let pattern = regex_compile("a", false, false).expect("literal");
+    let pattern = regex_compile("a", false).expect("literal");
     let found = re_search(&pattern, b"abc", 3, isize::MIN, &Standard, 0);
     assert_eq!(found.map(|(at, _)| at), Some(0));
 }
 
 #[test]
 fn out_of_bounds_starts_cannot_become_match_registers() {
-    let pattern = regex_compile("", false, false).expect("empty");
+    let pattern = regex_compile("", false).expect("empty");
     for start in [4, usize::MAX] {
         assert!(re_match(&pattern, b"abc", start, start, &Standard, 0).is_none());
         assert!(re_search(&pattern, b"abc", start, -1, &Standard, 0).is_none());
@@ -84,8 +84,22 @@ fn out_of_bounds_starts_cannot_become_match_registers() {
 
 #[test]
 fn backreference_cannot_read_beyond_the_physical_input() {
-    let pattern = regex_compile(r"\(a\)\1", false, false).expect("backreference");
+    let pattern = regex_compile(r"\(a\)\1", false).expect("backreference");
     assert!(re_match(&pattern, b"a", 0, usize::MAX, &Standard, 0).is_none());
+}
+
+/// A letter and a raw byte are as many bytes as a longer letter and the start
+/// of another, which reads as that raw byte.
+#[test]
+fn a_backreference_does_not_end_inside_a_character() {
+    let source = [r"\(в".as_bytes(), b"\xC1\xA1", br"\)\1"].concat();
+    let pattern = regex_compile_lisp(&crate::EmacsStr::multibyte(&source), true).expect("backreference");
+    let end = |rest: &[u8]| {
+        let text = [&source[2..6], rest].concat();
+        re_search(&pattern, &text, 0, text.len().cast_signed(), &Standard, 0).map(|(at, regs)| (at, regs.end[0]))
+    };
+    assert_eq!(end("\u{1c80}\u{1c80}".as_bytes()), None);
+    assert_eq!(end(&["В".as_bytes(), b"\xC1\xA1"].concat()), Some((0, 8)));
 }
 
 /// However its members come, a set keeps them in order and apart, so that
@@ -93,7 +107,7 @@ fn backreference_cannot_read_beyond_the_physical_input() {
 #[test]
 fn a_set_keeps_its_ranges_merged() {
     let ranges = |source: &str, fold| {
-        let pattern = regex_compile(source, false, fold).expect("compiles");
+        let pattern = regex_compile(source, fold).expect("compiles");
         pattern.program.classes[0].ranges().to_vec()
     };
     assert_eq!(ranges(&format!("[{}]", "É".repeat(80_000)), true), [(0xc9, 0xc9), (0xe9, 0xe9)]);

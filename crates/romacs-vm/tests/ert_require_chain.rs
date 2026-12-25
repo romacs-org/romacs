@@ -38,7 +38,7 @@ fn load_dependencies(vm: &mut Vm, root: &Path) {
         ("debug-early", 6),
         ("byte-run", 56),
         ("backquote", 16),
-        ("subr", 525),
+        ("subr", 529),
         ("keymap", 25),
         ("pcase", 52),
         ("gv", 176),

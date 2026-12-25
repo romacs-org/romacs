@@ -18140,6 +18140,7 @@ Return `fallback' when CACHED-ONLY or ineligible.
 (autoload 'org-romacs-engine--parse-buffer "org-romacs-engine"
 "Native fast path for `org-element-parse-buffer' at GRANULARITY.
 Return `fallback' when VISIBLE-ONLY or ineligible; KEEP-DEFERRED keeps thunks.
+What only Lisp reads right, the Lisp parser fills in.
 
 (fn GRANULARITY VISIBLE-ONLY KEEP-DEFERRED)")
 (autoload 'org-romacs-engine--up-heading-safe "org-romacs-engine"
