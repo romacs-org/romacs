@@ -35,7 +35,7 @@ from its environment."
 (defvar romacs--restart-flags nil
   "Repeatable launch options kept by the GUI command-line parser.")
 
-(defun romacs-restart--command ()
+(defun romacs-restart-successor-command ()
   "The successor's program and arguments, and whether it chooses its runtime."
   (let ((given (or romacs-restart-command
                    (and-let* ((env (getenv "ROMACS_RESTART_COMMAND"))) (split-string-and-unquote env)))))
@@ -66,7 +66,7 @@ default is no server's."
 :flags, and its environment: the one :inherited, with :unset removed and
 :set (NAME=VALUE) given.  The supervisor's plan, a session's own successor
 and the check before either all run this."
-  (pcase-let* ((`((,exe . ,flags) . ,own-runtime) (romacs-restart--command)))
+  (pcase-let* ((`((,exe . ,flags) . ,own-runtime) (romacs-restart-successor-command)))
     (list :exe exe :flags (romacs-restart--launch-flags flags)
           :set romacs-restart-environment :unset (and own-runtime romacs-restart-unset-environment)
           :inherited (copy-sequence process-environment))))

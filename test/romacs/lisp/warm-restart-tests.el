@@ -470,7 +470,7 @@ file outside it, a symbolic link to TARGET."
 (ert-deftest warm-restart-a-requests-blockers-ask-the-build-that-starts ()
   (let* ((side '(:exe "/new/romacs" :flags ("--loadup"))) (asked nil) (warm-restart-last-result nil)
          (request (list :check (warm-restart-check--make :identity (list side)) :force t)))
-    (cl-letf (((symbol-function 'romacs-restart) (lambda (&rest _) (setq asked (romacs-restart--command)))))
+    (cl-letf (((symbol-function 'romacs-restart) (lambda (&rest _) (setq asked (romacs-restart-successor-command)))))
       (warm-restart--request-handover request))
     (should (equal (car asked) '("/new/romacs" "--loadup")))))
 
