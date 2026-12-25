@@ -16,8 +16,8 @@ use cef::{Browser, Registration};
 use romacs_browser::adblock::fetch::Blocker;
 use romacs_browser::control::Sender;
 use romacs_browser::frames::Frames;
-use romacs_browser::hold::{Hold, Offer};
-use romacs_browser::loads::{ABORTED, End, Loads};
+use romacs_browser::hold::{Event, Hold};
+use romacs_browser::loads::{End, Loads};
 use romacs_browser::pace::Upkeep;
 use romacs_browser_proto::{PageEvent, PageState, Push, Request, Viewport};
 
@@ -35,8 +35,12 @@ pub struct Page {
     pub observer: Option<Registration>,
     /// Which of the loads the session asked for the main frame is at.
     pub loads: Loads,
-    /// Input held until the page's document paints, and what waits behind it.
+    /// Whether its document takes input, or that waits for its paint.
     pub hold: Hold,
+    /// How many documents its main frame started: the last one's number.
+    pub documents: u64,
+    /// The session hid it.
+    pub hidden: bool,
     /// The mouse buttons down on the page, as CEF's event flags.
     pub buttons: u32,
     /// Current main-frame host, shared lock-free with `TID_IO`.
@@ -69,7 +73,7 @@ impl Page {
     pub fn new(url: &str, loads: Loads, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
         Page {
             browser: None, viewport, state: PageState { url: url.to_owned(), loading: true, ..PageState::default() }, dirty: true, observer: None,
-            loads, hold: Hold::new(hidden), buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
+            loads, hold: Hold::default(), documents: 0, hidden, buttons: 0, host, blocked_count, cosmetics: PageCosmetics::default(),
             closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(), opening: None,
         }
     }
@@ -253,9 +257,6 @@ impl Helper {
                 state.loading = false;
                 if end.event == PageEvent::LoadFinished { state.progress = 1.0; }
             });
-            // Any other failure starts a document, its error page.
-            let stays = end.event == PageEvent::LoadFinished || end.status == ABORTED;
-            if stays && entry.hold.navigated() { crate::requests::drain_soon(page); }
         }
         self.event_of(page, end.event, end.status, end.load);
     }
@@ -274,12 +275,12 @@ impl Helper {
         }
     }
 
-    /// Offer REQUEST, input or a navigation, to PAGE's hold.
-    pub fn offer(&mut self, page: u64, request: Request) -> Offer {
-        match self.pages.get_mut(&page) {
-            Some(entry) => entry.hold.offer(request),
-            None => Offer::Now(request),
-        }
+    /// EVENT happened to PAGE: the input its hold lets go.
+    pub fn step_hold(&mut self, page: u64, event: Event) -> Vec<Request> {
+        let Some(entry) = self.pages.get_mut(&page) else { return Vec::new() };
+        let given;
+        (entry.hold, given) = std::mem::take(&mut entry.hold).step(event);
+        given
     }
 
     /// The buttons down on PAGE before ACTION, now updated to after it.

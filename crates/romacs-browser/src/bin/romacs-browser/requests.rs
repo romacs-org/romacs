@@ -16,15 +16,12 @@ use romacs_browser_proto::{Go, Push, Request, Viewport};
 use crate::adblock_cef;
 use crate::client;
 use crate::watch;
-use romacs_browser::hold::{self, Offer};
+use romacs_browser::hold::Event;
 use romacs_browser::loads::Loads;
 use crate::state::{self, Page};
 
-/// The longest a shown page's requests wait for a document to start, so
-/// a load that starts none still gets them (`hold.rs`).
-const START_MS: i64 = 500;
-
-/// The longest its input waits for a started document to paint.
+/// The longest input waits for a document's first paint, from its start
+/// (`hold.rs`).
 const PAINT_MS: i64 = 10_000;
 
 /// How long the helper waits for its pages to close once asked to end.
@@ -42,20 +39,9 @@ wrap_task! {
 }
 
 wrap_task! {
-    struct Deadline { page: u64, hold: u64 }
+    struct Due { page: u64, document: u64 }
     impl Task {
-        fn execute(&self) {
-            if state::with(|helper| helper.pages.get_mut(&self.page).is_some_and(|entry| entry.hold.deadline(self.hold))) == Some(true) {
-                drain(self.page);
-            }
-        }
-    }
-}
-
-wrap_task! {
-    struct Drain { page: u64 }
-    impl Task {
-        fn execute(&self) { drain(self.page); }
+        fn execute(&self) { hold(self.page, Event::Due(self.document)); }
     }
 }
 
@@ -83,41 +69,31 @@ fn browser(page: u64) -> Option<Browser> {
 
 pub fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
 
+/// Carry out REQUEST. A navigation refuses what the page still asks
+/// first, but where its downloads go: a script dialog's renderer would
+/// never get to leave, and nothing else would ever end the questions of a
+/// document that is gone.
 fn carry(request: Request) {
     match request {
-        Request::Key { page, .. } | Request::Text { page, .. } | Request::Mouse { page, .. } | Request::Navigate { page, .. }
-        | Request::Go { page, .. } => match state::with(|helper| helper.offer(page, request)) {
-            Some(Offer::Now(request)) => perform(request),
-            Some(Offer::Held(Some(hold))) => arm(page, hold),
-            _ => {}
-        },
+        Request::Key { page, .. } | Request::Text { page, .. } | Request::Mouse { page, .. } => hold(page, Event::Input(request)),
         Request::Hidden { page, hidden } => {
-            let hold = state::with(|helper| helper.pages.get_mut(&page).and_then(|entry| entry.hold.set_hidden(hidden))).flatten();
+            state::with(|helper| if let Some(entry) = helper.pages.get_mut(&page) { entry.hidden = hidden; });
             if let Some(host) = host(page) {
                 host.was_hidden(i32::from(hidden));
                 if !hidden {
                     watch::repaint(page, &host);
                 }
             }
-            if let Some(hold) = hold { arm(page, hold); }
         }
-        request => perform(request),
-    }
-}
-
-/// Carry out REQUEST, which no hold keeps. A navigation refuses what the
-/// page still asks first, but where its downloads go: a script dialog's
-/// renderer would never get to leave, and nothing else would ever end
-/// the questions of a document that is gone.
-fn perform(request: Request) {
-    match request {
         Request::Open { page, url, viewport, hidden, load } => open(page, &url, viewport, hidden, load),
         Request::Navigate { page, url, load } => {
             crate::prompts::cancel(page, crate::prompts::Which::Page);
             navigate(page, &url, load);
         }
         Request::Go { page, go, load } => {
-            if go != Go::Stop {
+            if go == Go::Stop {
+                hold(page, Event::Stopped);
+            } else {
                 crate::prompts::cancel(page, crate::prompts::Which::Page);
             }
             let mut by_cef = true;
@@ -145,32 +121,25 @@ fn perform(request: Request) {
         Request::Shutdown => end(),
         // A display arrives only before CEF starts, from a session that
         // gave a frame socket; once pages run it changes nothing.
-        Request::SoftwareDisplay | Request::Display { .. } | Request::Hidden { .. } => {}
-        Request::Key { page, .. } | Request::Text { page, .. } | Request::Mouse { page, .. } => give(page, &request),
+        Request::SoftwareDisplay | Request::Display { .. } => {}
         Request::PromptReply { prompt, ok, values } => crate::prompts::reply(prompt, ok, &values),
         Request::Download { download, action } => crate::downloads::act(download, action),
         Request::PopupIds { base } => { state::with(|helper| helper.popup_ids(base)); }
     }
 }
 
-/// Arm PAGE's hold DEADLINE.
-pub fn arm(page: u64, deadline: hold::Deadline) {
-    let ms = match deadline.wait {
-        hold::Wait::Start => START_MS,
-        hold::Wait::Paint => PAINT_MS,
-    };
-    cef::post_delayed_task(ThreadId::UI, Some(&mut Deadline::new(page, deadline.number)), ms);
+/// EVENT happened to PAGE: give it the input its hold lets go.
+pub fn hold(page: u64, event: Event) {
+    for input in state::with(|helper| helper.step_hold(page, event)).unwrap_or_default() {
+        give(page, &input);
+    }
 }
 
-/// Carry out what PAGE's hold let go, in order, here: until it is empty
-/// or a carried navigation's document must paint first.
-fn drain(page: u64) {
-    while let Some(request) = state::with(|helper| helper.pages.get_mut(&page).and_then(|entry| entry.hold.pop())).flatten() {
-        perform(request);
-    }
-    if let Some(hold) = state::with(|helper| helper.pages.get_mut(&page).and_then(|entry| entry.hold.rearm())).flatten() {
-        arm(page, hold);
-    }
+/// PAGE's DOCUMENT started: its input waits for its paint, but no longer
+/// than it may take.
+pub fn document_started(page: u64, document: u64) {
+    hold(page, Event::Started(document));
+    cef::post_delayed_task(ThreadId::UI, Some(&mut Due::new(page, document)), PAINT_MS);
 }
 
 /// Give PAGE the key, text or pointer INPUT.
@@ -192,20 +161,12 @@ fn give(page: u64, input: &Request) {
     }
 }
 
-/// PAGE painted: what its hold let go is carried out after this callback.
+/// PAGE painted: what waited for that is given after this callback.
 pub fn painted(page: u64) {
-    let drain_now = state::with(|helper| {
-        helper
-            .pages
-            .get_mut(&page)
-            .filter(|entry| !entry.loads.at_blank())
-            .is_some_and(|entry| entry.hold.painted())
-    });
-    if drain_now == Some(true) { drain_soon(page); }
+    if let Some(document) = state::with(|helper| helper.pages.get(&page)?.hold.unpainted()).flatten() {
+        cef::post_task(ThreadId::UI, Some(&mut Due::new(page, document)));
+    }
 }
-
-/// Carry out what PAGE's hold let go once this callback returns.
-pub fn drain_soon(page: u64) { cef::post_task(ThreadId::UI, Some(&mut Drain::new(page))); }
 
 /// Schedule [`launch_bootstrap`] on CEF's UI thread outside callbacks.
 pub fn post_launch_bootstrap(page: u64) {

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arc_swap::ArcSwap;
 // cef-rs's wrap macros name its traits and types unqualified.
 use cef::*;
+use romacs_browser::hold::Event;
 use romacs_browser::adblock::{BlockerState, host_of_url};
 use romacs_browser_proto::{PageEvent, PageState, Push};
 
@@ -158,16 +159,19 @@ wrap_load_handler! {
                 return;
             }
             let host = host_of_url(&url).unwrap_or_default();
-            let hold = state::with(|helper| {
+            let document = state::with(|helper| {
                 let entry = helper.pages.get_mut(&self.page)?;
                 entry.loads.started(&url);
                 entry.blocked_count.store(0, Ordering::Relaxed);
                 entry.host.store(Arc::new(host));
                 // The new document has focused nothing yet.
                 entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
-                entry.hold.document_started()
+                // Nor is a button down on it.
+                entry.buttons = 0;
+                entry.documents += 1;
+                Some(entry.documents)
             });
-            if let Some(hold) = hold.flatten() { crate::requests::arm(self.page, hold); }
+            if let Some(document) = document.flatten() { crate::requests::document_started(self.page, document); }
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
@@ -179,6 +183,8 @@ wrap_load_handler! {
             if is_main(frame) {
                 let (url, code) = (text(failed_url), i64::from(*error_code.as_ref() as i32));
                 state::with(|helper| helper.step(self.page, |entry| entry.loads.failed(&url, code)));
+                // Any other failure's error page takes the document's place.
+                if code != romacs_browser::loads::ABORTED { crate::requests::hold(self.page, Event::Stopped); }
             }
         }
     }
@@ -318,11 +324,11 @@ wrap_request_handler! {
             state::with(|helper| {
                 helper.fail_calls(self.page, &format!("page {} crashed", self.page));
                 if let Some(entry) = helper.pages.get_mut(&self.page) {
-                    entry.hold.clear();
                     entry.buttons = 0;
                 }
                 helper.event(self.page, PageEvent::Crashed, status);
             });
+            crate::requests::hold(self.page, Event::Stopped);
         }
     }
 }
