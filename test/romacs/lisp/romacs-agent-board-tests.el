@@ -113,6 +113,8 @@ so on the user's state root a test would reach their real ones."
     (should (equal (romacs-agent-board-tests--ids (rows :words '("opus" "theme"))) '("b")))
     (should-not (rows :words '("docs")))
     (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead" "docs"))) '("w")))
+    (mk "g" "Διόρθωση ΣΦΑΛΜΆΤΩΝ" 'idle 50)
+    (should (equal (romacs-agent-board-tests--ids (rows :words '("διορθωση" "σφαλμάτων"))) '("g")))
     (should-not (rows :words '("nothing")))))
 
 (ert-deftest romacs-agent-board-lists-transcripts-flat ()
