@@ -14,10 +14,11 @@ mod stops;
 
 use crate::faces::{Faces, Fonts};
 use crate::line::LineText;
+use crate::window::spaced;
 use crate::{BoxStep, Px, Shown, px, shown};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, frame_glyphs::{RuleStyle, TreeConnector}};
 use romacs_font::cluster::representative_char_for_cluster;
-use romacs_layout_input::{PointPlace, cluster::cluster_end, stretch_advance, tab_advance};
+use romacs_layout_input::{PointPlace, Spacing, StretchWidth, cluster::cluster_end, stretch_advance, tab_advance};
 use std::rc::Rc;
 
 /// How a line wider than its window shows: GNU's `it->line_wrap`, a
@@ -32,7 +33,8 @@ pub(crate) enum Mode { Truncate, Window, Word }
 /// the glyph a scrolled row shows on its left without a left fringe and
 /// its advance (`LEFT_GLYPH`, DOLLAR; 0 with a fringe); the tab width; the
 /// line's gutter X0 and whether the window numbers its lines; the line's
-/// horizontal scroll SHIFT; and GHOSTS, the slots whose face no character
+/// horizontal scroll SHIFT; the window's SPACING; and GHOSTS, the slots
+/// whose face no character
 /// of the window's text shows in (a bit each, slot N bit N % 64 of word
 /// N / 64), which answer no metrics: none for a line every slot of which
 /// shows a character.
@@ -52,12 +54,19 @@ pub(crate) struct Context {
     pub(crate) number_cell: f32,
     pub(crate) numbered: bool,
     pub(crate) shift: f32,
+    pub(crate) spacing: Spacing,
     pub(crate) ghosts: Option<Rc<[u64]>>,
 }
 
 impl Context {
     /// The advance of a scrolled row's left truncation glyph.
     pub(crate) fn left_mark(&self) -> f32 { if self.shift > 0.0 { self.dollar } else { 0.0 } }
+
+    /// The spacing of SHOWN: an image and a stretch of a height of its own
+    /// have none.
+    fn room(&self, shown: &Shown) -> Spacing {
+        if matches!(shown, Shown::Image(_) | Shown::Stretch(StretchWidth::Sized { .. })) { Spacing::default() } else { self.spacing }
+    }
 }
 
 /// GNU's word wrap (`move_it_in_display_line_to`), one row ahead of the
@@ -273,6 +282,15 @@ pub(crate) struct Pointed {
     pub(crate) rect: (f32, f32, f32, f32),
     pub(crate) cell: Option<CharCell>,
     pub(crate) place: PointPlace,
+    /// The spacing its height has and its cursor has not.
+    pub(crate) room: Spacing,
+}
+
+impl Pointed {
+    /// Where its cursor stands on ROW: how far below its top, and how tall.
+    pub(crate) fn cursor(&self, row: &Row) -> (f32, f32) {
+        self.room.trim(row.settled.map_or((0.0, self.rect.2), |ascent| settled_cursor(self.rect, ascent, row.height)))
+    }
 }
 
 /// What a walk is asked for beside the row.
@@ -359,7 +377,7 @@ impl Walk<'_> {
     pub(crate) fn standing(&self, restart: &Restart, mixed: bool) -> Standing {
         let x0 = self.x0_at(restart.at);
         Standing { state: *restart, x0, x: x0, has_glyph: false, cut: None, composed_at: None,
-                   row_height: self.line.faces[0].metrics.1, baseline: Baseline { ascent: None, mixed } }
+                   row_height: self.default_metrics().1, baseline: Baseline { ascent: None, mixed } }
     }
 
     /// The gutter of a row of the line that starts at BYTE: the line's,
@@ -380,6 +398,9 @@ impl Walk<'_> {
         let ghost = self.context.ghosts.as_ref().and_then(|bits| bits.get(slot / 64)).is_some_and(|word| word >> (slot % 64) & 1 == 1);
         if ghost { (0.0, 0.0, 0.0, 0.0) } else { self.line.faces[slot].metrics }
     }
+
+    /// The default face's metrics with the window's spacing.
+    fn default_metrics(&self) -> crate::Metrics { spaced(self.context.spacing, self.line.faces[0].metrics) }
 
     fn advance(&mut self, slot: u16, ch: char) -> f32 {
         self.line.faces[slot as usize].advance(ch, self.faces, &mut self.fonts)
@@ -406,10 +427,10 @@ impl Walk<'_> {
     /// The ascent and height a character adds to its row, shown as SHOWN
     /// at BYTE: a glyph's are its font's, an escape's its face's, a
     /// composed sequence's its representative's, which a character within
-    /// one takes (CLUSTER).
+    /// one takes (CLUSTER, spaced already); each with its spacing.
     fn rise(&mut self, byte: usize, ch: char, slot: u16, shown: &Shown, face: (f32, f32), cluster: (f32, f32)) -> (f32, f32) {
         let real = &self.line.faces[slot as usize];
-        match shown {
+        let own = match shown {
             // An escape draws ASCII, never the character itself.
             Shown::Glyphs(_) if ch.is_ascii() || ch.is_control() || self.line.is_raw(byte) => face,
             Shown::Glyphs(_) => real.rise(ch, self.faces, &mut self.fonts),
@@ -419,9 +440,10 @@ impl Walk<'_> {
             }
             Shown::Image(image) => (px::signed(image.ascent), px::signed(image.ascent + image.descent)),
             Shown::Stretch(width) => width.rise(face),
-            Shown::Inside => cluster,
+            Shown::Inside => return cluster,
             Shown::Tab => face,
-        }
+        };
+        self.context.room(shown).pad(own)
     }
 
     /// The advance of SHOWN in SLOT's face (CELL wide, SPACE its space's
@@ -516,7 +538,7 @@ pub(crate) const AT_ROW_TOP: f32 = f32::INFINITY;
 /// The cursor rectangle RECT (x, width, height, ascent) of a row settled
 /// on ASCENT and HEIGHT tall: how far below the row's top it sits, and
 /// its height, as the row's glyph does.
-pub(crate) fn settled_cursor(rect: (f32, f32, f32, f32), ascent: f32, height: f32) -> (f32, f32) {
+fn settled_cursor(rect: (f32, f32, f32, f32), ascent: f32, height: f32) -> (f32, f32) {
     let shift = (ascent - rect.3).max(0.0);
     (shift, rect.2.min(height - shift))
 }

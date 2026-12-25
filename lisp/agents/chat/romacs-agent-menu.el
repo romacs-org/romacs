@@ -157,9 +157,7 @@ kill the chat (`romacs-agent-settle-recorded').  Say when its delegated
 tasks are still at work: their results wait for it."
   (interactive nil romacs-agent-log-mode)
   (let* ((summary (or (romacs-agent-log--summary) (user-error "This chat has no thread")))
-         (working (cl-some (lambda (child) (and (plist-get child :id)
-                                                (memq (plist-get child :key) romacs-agent-ui--live-keys)))
-                           (romacs-agent-summary-children-rows summary))))
+         (working (> (romacs-agent-summary-count summary :threads) 0)))
     (unless (romacs-agent-settle-recorded (romacs-agent-summary-id summary))
       (user-error "That thread is gone"))
     (kill-buffer (current-buffer))

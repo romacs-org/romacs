@@ -605,6 +605,25 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count tag, meta, trailing hairline        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
+** Room between rows (=line-spacing=)
+
+=(setq-local line-spacing 0.12)= gives a buffer's rows an eighth of a line
+more, half of it above the text and half below, an odd pixel above.  A
+whole number is pixels, a pair the room above and below.  A fraction is of
+the buffer's own default row, so it follows a zoom.  A row gets two lines
+of room at most.  A buffer without a value takes its frame's =line-spacing=
+parameter.  Menus, cards and toasts do not: only a value set in their own
+buffer gives them room, and =romacs-layer-show= sizes them by it.
+
+The room is part of the font's ascent and height, so whatever a row draws
+(backgrounds, the region, boxes, rules, a click) reaches across it and
+neighbouring rows leave no gap.  The cursor alone is as tall as the text.  An
+image, and a space with a =:height=, keep their own height:
+=default-line-height= is the height of a row with its room.
+
+The =line-spacing= and =line-height= text properties do nothing.  The
+mini-window, terminals and batch have no room.
+
 ** Reading width (=romacs-measure=)
 
 A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
