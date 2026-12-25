@@ -223,9 +223,9 @@ legacy! {
     CurrentGlobalMap = "current-global-map", (0, Some(0));
     UseLocalMap = "use-local-map", (1, Some(1));
     Kbd = "kbd", (1, Some(1));
-    MakeObsolete = "make-obsolete", (3, Some(3));
-    MakeObsoleteVariable = "make-obsolete-variable", (3, Some(4));
-    SetAdvertisedCallingConvention = "set-advertised-calling-convention", (3, Some(3));
+    MakeObsolete = "#:vm2-make-obsolete", (3, Some(3));
+    MakeObsoleteVariable = "#:vm2-make-obsolete-variable", (3, Some(4));
+    SetAdvertisedCallingConvention = "#:vm2-set-advertised-calling-convention", (3, Some(3));
     SymbolValue = "symbol-value", (1, Some(1));
     SpecialVariableP = "special-variable-p", (1, Some(1));
     MakeVariableBufferLocal = "make-variable-buffer-local", (1, Some(1));

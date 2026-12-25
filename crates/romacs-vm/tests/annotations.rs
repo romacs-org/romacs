@@ -1,4 +1,4 @@
-use romacs_vm::{Form, Fixed, Vm};
+use romacs_vm::{Form, Vm};
 
 fn execute(vm: &mut Vm, form: serde_json::Value) -> romacs_vm::Local<'_> {
     let entry = vm.compile(&Form::from_json(form).unwrap()).unwrap();

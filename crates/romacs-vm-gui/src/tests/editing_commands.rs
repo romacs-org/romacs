@@ -133,12 +133,15 @@ fn kills_and_yanks_answer_as_gnu_recorded() {
     let mut vm = setup();
     vm.eval_source("(setq-local font-lock-defaults nil)").unwrap();
     vm.set_collection_floor(1);
-    let rows = include_str!("../../tests/fixtures/yank-answers.jsonl").lines();
+    let rows: Vec<_> = include_str!("../../tests/fixtures/yank-answers.jsonl").lines().collect();
+    assert_eq!(rows.len(), 127);
     let mut failures = vec![];
-    for (index, row) in rows.enumerate() {
+    for (index, row) in rows.into_iter().enumerate() {
         let row: serde_json::Value = serde_json::from_str(row).unwrap();
         let entry = vm.compile(&romacs_vm::Form::from_json(row["form"].clone()).unwrap()).unwrap();
-        let answer = vm.execute(entry).and_then(romacs_vm::Local::display);
+        let answer = vm.execute(entry).map(romacs_vm::Local::root);
+        vm.collect_garbage();
+        let answer = answer.and_then(|answer| answer.get(&vm)?.display());
         if answer.as_deref() != Ok(row["answer"].as_str().unwrap()) {
             failures.push(format!("{index}: {} => {answer:?}, GNU {}", row["form"], row["answer"]));
         }

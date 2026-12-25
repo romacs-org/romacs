@@ -24,7 +24,6 @@
 (declare-function isolate-spawn "isolate" (function &rest args))
 (declare-function isolate-on-done "isolate" (future callback))
 (declare-function isolate-await "isolate" (future &optional timeout))
-(defvar isolate-boot)
 
 (defcustom romacs-lint-live t
   "Whether to check a file of Lisp as you edit it."
@@ -210,7 +209,6 @@ unchanged buffer is not read again."
   (condition-case err
       (let* ((buffer (current-buffer))
              (text (romacs-lint-live--text))
-             (isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
              (future (isolate-spawn 'romacs-lint-places
                                     ;; A worker reads the libraries beside a local file only.
                                     (if (and buffer-file-name (not (file-remote-p buffer-file-name)))

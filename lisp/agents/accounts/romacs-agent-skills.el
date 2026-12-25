@@ -10,7 +10,6 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-drivers)
 
-(defvar isolate-boot)
 (cl-defstruct romacs-agent-skills--entry key skills expiry job error)
 
 (defvar romacs-agent-skills--sessions (make-hash-table :test #'eq :weakness 'key))
@@ -115,8 +114,7 @@ Never start discovery.  Treat the returned list as read-only."
       (setf (romacs-agent-skills--entry-job entry) job))))
 
 (defun romacs-agent-skills--start (owner session probe entry refresh)
-  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot))
-        (finish (lambda (result)
+  (let ((finish (lambda (result)
                   (romacs-agent-skills--finish owner session entry refresh result))))
     (condition-case err
         (let ((instance (copy-sequence (romacs-agent--instance (romacs-agent-provider session)

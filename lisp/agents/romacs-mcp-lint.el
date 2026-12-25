@@ -117,15 +117,14 @@
   "Start JOB once for all requests admitted before INPUT is read."
   ;; A new file request after dispatch must observe intervening edits.
   (when (listp input) (remhash input romacs-mcp-lint--jobs))
-  (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-    (isolate-on-done
-     (setf (romacs-mcp-lint--job-future job)
-           (isolate-spawn 'romacs-mcp-lint--run input
-                          (romacs-mcp-lint--job-token job) romacs-mcp--output-limit
-                          :require '(romacs-mcp-lint romacs-mcp-lint-pages romacs-lint-snippet
-                                     romacs-agent-api romacs-agent-budget
-                                     romacs-agent-service-history romacs-syntax)))
-     (lambda (_) (romacs-mcp-deferred-wake)))))
+  (isolate-on-done
+   (setf (romacs-mcp-lint--job-future job)
+         (isolate-spawn 'romacs-mcp-lint--run input
+                        (romacs-mcp-lint--job-token job) romacs-mcp--output-limit
+                        :require '(romacs-mcp-lint romacs-mcp-lint-pages romacs-lint-snippet
+                                   romacs-agent-api romacs-agent-budget
+                                   romacs-agent-service-history romacs-syntax)))
+   (lambda (_) (romacs-mcp-deferred-wake))))
 
 (defconst romacs-mcp-lint--look-again 2
   "Seconds until a request looks at its check again unless woken: a wake
@@ -142,8 +141,7 @@ that went amiss costs that much, never the answer.")
                     (romacs-mcp-lint--start job input))))
     ;; Standalone batch servers may have no command loop pumping workers.
     (when (and noninteractive (not (isolate-future-done-p future)))
-      (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-        (isolate-poll)))
+      (isolate-poll))
     (when (isolate-future-done-p future)
       (romacs-mcp-lint--check-access (listp input))
       (let* ((cached (romacs-mcp-lint--job-pages job))

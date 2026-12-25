@@ -311,9 +311,10 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 #[test]
 fn retired_kernels_report_their_own_image_names() {
     use crate::Primitive::{
-        BareSymbol, Bignump, CurrentKill, CustomVariableP, Eval, ExpandFileName, FileDirectoryP, FramePixelHeight,
-        FramePixelWidth, HashKeyAt, HashNext, HashTableContainsP, HashTableKeys, HashTableValues,
-        HashValueAt, InsertInherit, KillNew, LookupKey, Message, Nconc, Provide, RemoveOverlays, Widen, WindowChild,
+        BareSymbol, Bignump, CurrentKill, CustomVariableP, Eval, ExpandFileName, FileDirectoryP,
+        FramePixelHeight, FramePixelWidth, HashKeyAt, HashNext, HashTableContainsP, HashTableKeys,
+        HashTableValues, HashValueAt, InsertInherit, KillNew, LookupKey, MakeObsolete, MakeObsoleteVariable,
+        Message, Nconc, Provide, RemoveOverlays, SetAdvertisedCallingConvention, Widen, WindowChild,
         YankFinalize, YankPart, YankPropertyRun,
     };
     let mut vm = Vm::new();
@@ -345,6 +346,9 @@ fn retired_kernels_report_their_own_image_names() {
         (Bignump, "retired primitive #:vm2-bignump"),
         (Eval, "retired primitive #:vm2-eval"),
         (Provide, "retired primitive #:vm2-provide"),
+        (MakeObsolete, "retired primitive #:vm2-make-obsolete"),
+        (MakeObsoleteVariable, "retired primitive #:vm2-make-obsolete-variable"),
+        (SetAdvertisedCallingConvention, "retired primitive #:vm2-set-advertised-calling-convention"),
     ] {
         for engine in [false, true] {
             let result = call_kernel(&mut vm, p, &[Value::NIL], engine);

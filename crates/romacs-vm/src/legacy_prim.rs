@@ -33,9 +33,9 @@ impl Primitive {
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
             | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
             | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight | Op::RemoveOverlays
-            | Op::Bignump | Op::Eval | Op::Provide => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::Bignump | Op::Eval | Op::Provide | Op::MakeObsolete | Op::MakeObsoleteVariable
+            | Op::SetAdvertisedCallingConvention => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
-            Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
             | Op::DefvarBoundp | Op::DefvarSetDefault | Op::DefvarFileLocal | Op::Fboundp | Op::Set
             | Op::Makunbound | Op::MakeLocalVariable => Vm::variable_primitive,

@@ -308,14 +308,14 @@
       (should (on-p "live.el" (concat "(car 1)\n;; Local " "Variables:\n;; romacs-lint-live: t\n;; End:\n"))))))
 
 (ert-deftest romacs-lint-live-sends-no-remote-name ()
-  "A worker is not to look beside a remote file, nor to boot without Lisp."
+  "A worker is not to look beside a remote file."
   (romacs-lint-live-tests--here
     (let (sent)
       (cl-letf (((symbol-function 'isolate-spawn)
-                 (lambda (_ path &rest _) (setq sent (list path isolate-boot)) (lambda () nil))))
-        (let ((buffer-file-name "/ssh:nowhere:/live.el") (isolate-boot 'bare))
+                 (lambda (_ path &rest _) (setq sent path) (lambda () nil))))
+        (let ((buffer-file-name "/ssh:nowhere:/live.el"))
           (romacs-lint-live-tests--start "(car 1)\n")
-          (should (equal (list (buffer-name) 'source) sent)))))))
+          (should (equal (buffer-name) sent)))))))
 
 (ert-deftest romacs-lint-live-judges-by-this-session ()
   "What depends on what is loaded is marked only if it is so here."
