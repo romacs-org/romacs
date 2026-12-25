@@ -659,6 +659,38 @@ The result is an ordinary theme, a plain `deftheme': `load-theme',
                              (when (and (null found) (get each 'romacs-palette-resolved)) (setq found each)))))))
     (and theme (get theme 'romacs-palette-resolved))))
 
+;;;; Palette files
+
+(defconst romacs-theme-file-keys
+  '((accent . accent) (selection . selection) (muted . muted) (background . bg)
+    (dark_background . bg-dark) (darker_background . bg-darker) (lighter_background . bg-alt)
+    (foreground . fg) (dark_foreground . fg-dim) (light_foreground . fg-light)
+    (bright_foreground . fg-bright) (red . red) (yellow . yellow) (orange . orange)
+    (green . green) (cyan . cyan) (blue . blue) (magenta . magenta) (brown . brown)
+    (bright_red . bright-red) (bright_yellow . bright-yellow) (bright_green . bright-green)
+    (bright_cyan . bright-cyan) (bright_blue . bright-blue) (bright_magenta . bright-magenta))
+  "A palette file's keys, Omarchy colors.toml's, and the slots they name.")
+
+(defun romacs-theme-read-palette (file)
+  "The palette of FILE, KEY = \"#rrggbb\" lines in Omarchy colors.toml's
+vocabulary (`romacs-theme-file-keys') and a `mode' of dark or light,
+read from the background when left out.  Other keys are ignored; a known
+key that is not #rrggbb, or another mode, signals."
+  (let ((palette nil) (mode nil))
+    (with-temp-buffer
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (while (re-search-forward "^[ \t]*\\([a-z_]+\\)[ \t]*=[ \t]*\"\\([^\"]*\\)\"[ \t]*$" nil t)
+        (let ((key (intern (match-string 1))) (value (match-string 2)))
+          (cond ((eq key 'mode)
+                 (unless (member value '("dark" "light")) (error "%s: mode %S is not dark or light" file value))
+                 (setq mode (intern value)))
+                ((assq key romacs-theme-file-keys)
+                 (unless (string-match-p "\\`#[0-9a-fA-F]\\{6\\}\\'" value)
+                   (error "%s: %s %S is not #rrggbb" file key value))
+                 (push (list (cdr (assq key romacs-theme-file-keys)) (downcase value)) palette))))))
+    (cons (list 'mode (or mode (romacs-theme--infer-mode palette))) (nreverse palette))))
+
 (defcustom romacs-theme-system-file nil
   "A palette file behind the theme `system', or nil.
 The file holds KEY = \"#rrggbb\" lines in the Omarchy colors.toml

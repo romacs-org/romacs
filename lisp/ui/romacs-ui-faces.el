@@ -91,9 +91,6 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
   (dotimes (i (length romacs-ui-hue-faces))
     (custom-declare-face (aref romacs-ui-hue-faces i) `((t :inherit ,(aref fallbacks i)))
                          (format "Hue %d of the Oklch wheel, legible on the background." i)
-                         :group 'romacs-ui)
-    (custom-declare-face (intern (format "romacs-ui-hue-%d-quiet" i)) `((t :inherit ,(aref romacs-ui-hue-faces i)))
-                         (format "Hue %d, calmed for what is at rest." i)
                          :group 'romacs-ui)))
 
 (defface romacs-ui-kv-label '((t :inherit shadow))
@@ -471,16 +468,6 @@ teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours."
                 (list (aref romacs-ui-hue-faces (setq i (1+ i))) :foreground colour)))
             romacs-ui-hues)))
 
-(defun romacs-ui-faces--quiet-hues (colours)
-  "The quiet hues' attributes from COLOURS: each hue halfway to the muted
-text, at 4.5:1 on the background and on glass: calmer, not fainter."
-  (let* ((bg (plist-get colours :bg)) (on (list bg (plist-get colours :glass)))
-         (muted (romacs-ui-faces--on (romacs-ui-faces--tone colours 'muted) on 4.5)))
-    (mapcar (pcase-lambda (`(,face :foreground ,colour))
-              (list (intern (format "%s-quiet" face)) :foreground
-                    (and colour (romacs-ui-faces--on (romacs-color-mix colour muted 0.5) on 4.5))))
-            (romacs-ui-faces--hues colours))))
-
 (defun romacs-ui-faces--surface-look (colours ink)
   "A surface's attributes from COLOURS, tinted toward INK, or plain for nil:
 its fill, and a hairline a third of the way to INK."
@@ -712,7 +699,7 @@ it is drawn on."
                     (if (plist-get colours :accent) colours
                       (plist-put (copy-sequence colours) :accent (plist-get colours :fg))))))
       (append (romacs-ui-faces--rules colours) (romacs-ui-faces--pills colours)
-              (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours) (romacs-ui-faces--quiet-hues colours)
+              (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours)
               (romacs-ui-faces--surfaces colours)
               (romacs-ui-faces--structure colours)
               (romacs-ui-faces--tables colours) (romacs-ui-faces--problems colours)))))

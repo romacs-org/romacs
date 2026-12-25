@@ -1,7 +1,8 @@
 //! The browser helper's parts that need no libcef, so they build and test
 //! anywhere: its argument contract ([`args`]), the ABI it checks for
 //! ([`abi`]), its control channel ([`control`]), the CDP messages it frames
-//! ([`cdp`]), its input hold ([`hold`]), the downloads
+//! ([`cdp`]), its input hold ([`hold`]), which load
+//! a page is at ([`loads`]), the downloads
 //! under way ([`downloads`]), its viewport arithmetic ([`view`]),
 //! the display a framed helper's Chromium draws for (`display` on Linux), the
 //! socket its paints go out on ([`frames`]) and their rate ([`pace`]), the names of what a page asks
@@ -19,6 +20,7 @@ pub mod display;
 pub mod downloads;
 pub mod frames;
 pub mod hold;
+pub mod loads;
 pub mod pace;
 pub mod permissions;
 pub mod view;

@@ -73,8 +73,8 @@ Return (HEAD-FROM . HEAD-TO), clamped so 1 <= HEAD-FROM <= HEAD-TO."
 (defun vc-git--history-diff-file (diff fallback)
   "Extract the file path from DIFF header lines, or return FALLBACK."
   (cond
-   ((string-match "^\\+\\+\\+ b/\\(.+\\)$" diff) (match-string 1 diff))
-   ((string-match "^--- a/\\(.+\\)$" diff) (match-string 1 diff))
+   ((string-match "^\\+\\+\\+ \\(\"?b/.+\\)$" diff) (vc-git--patch-path (match-string 1 diff) "b/"))
+   ((string-match "^--- \\(\"?a/.+\\)$" diff) (vc-git--patch-path (match-string 1 diff) "a/"))
    (t fallback)))
 
 (defun vc-git--history-diff-counts (diff)

@@ -45,6 +45,7 @@
 (defvar-local vc-region-history--file nil "Repository-relative file path.")
 (defvar-local vc-region-history--spec nil "Spec plist: `(:lines FROM . TO)' or `(:function NAME)'.")
 (defvar-local vc-region-history--commits nil "Commits arrived so far, newest first.")
+(defvar-local vc-region-history--counts '(0 . 0) "(SHOWN . ARRIVED): how many commits the filter shows, of how many.")
 (defvar-local vc-region-history--filter nil "Active filter substring/regexp, or nil.")
 (defvar-local vc-region-history--hide-messages nil "Non-nil to hide commit message bodies.")
 (defvar-local vc-region-history--stop nil "Stopper for the in-flight history stream.")
@@ -156,19 +157,22 @@
         (seq-filter (lambda (c) (vc-region-history-matches-p c vc-region-history--filter)) all)
       all)))
 
+(defun vc-region-history--insert-header ()
+  "Insert the buffer's header block at point."
+  (insert (vc-region-history--header vc-region-history--file vc-region-history--spec
+                                     (car vc-region-history--counts) (cdr vc-region-history--counts)
+                                     vc-region-history--done vc-region-history--error
+                                     vc-region-history--filter)))
+
 (defun vc-region-history--replace-header ()
   "Redraw the buffer's header block above the commit sections."
-  (let* ((inhibit-read-only t)
-         (visible (vc-region-history--visible-commits))
-         (end (if-let* ((first (car (romacs-sections-roots))))
-                  (marker-position (romacs-section-start first))
-                (point-max))))
+  (let ((inhibit-read-only t)
+        (end (if-let* ((first (car (romacs-sections-roots))))
+                 (marker-position (romacs-section-start first))
+               (point-max))))
     (save-excursion
       (goto-char (point-min))
-      (insert (vc-region-history--header vc-region-history--file vc-region-history--spec
-                                         (length visible) (length vc-region-history--commits)
-                                         vc-region-history--done vc-region-history--error
-                                         vc-region-history--filter))
+      (vc-region-history--insert-header)
       (delete-region (point) (+ (point) (- end (point-min)))))))
 
 (defun vc-region-history--render ()
@@ -180,11 +184,9 @@
     (erase-buffer)
     (romacs-sections-reset)
     (setq vc-change--refine-queue nil
-          vc-change--refined (make-hash-table :test #'eq :weakness 'key))
-    (insert (vc-region-history--header vc-region-history--file vc-region-history--spec
-                                       (length visible) (length vc-region-history--commits)
-                                       vc-region-history--done vc-region-history--error
-                                       vc-region-history--filter))
+          vc-change--refined (make-hash-table :test #'eq :weakness 'key)
+          vc-region-history--counts (cons (length visible) (length vc-region-history--commits)))
+    (vc-region-history--insert-header)
     (dolist (commit visible)
       (vc-region-history--insert-commit commit now (< idx vc-region-history-expand-initial)
                                         vc-region-history--filter)
@@ -197,14 +199,15 @@
 (defun vc-region-history--append-commit (commit)
   "Append one newly streamed COMMIT to the buffer if it matches the filter."
   (push commit vc-region-history--commits)
-  (when (vc-region-history-matches-p commit vc-region-history--filter)
-    (let ((inhibit-read-only t)
-          (count (length (romacs-sections-roots))))
+  (pcase-let ((`(,shown . ,arrived) vc-region-history--counts) (inhibit-read-only t))
+    (when (vc-region-history-matches-p commit vc-region-history--filter)
       (save-excursion
         (goto-char (point-max))
         (vc-region-history--insert-commit commit (float-time)
-                                          (< count vc-region-history-expand-initial)
-                                          vc-region-history--filter))))
+                                          (< shown vc-region-history-expand-initial)
+                                          vc-region-history--filter))
+      (cl-incf shown))
+    (setq vc-region-history--counts (cons shown (1+ arrived))))
   (vc-region-history--replace-header)
   (force-mode-line-update))
 
@@ -263,30 +266,6 @@
          (title (format "%s %s" (plist-get commit :short) (plist-get commit :subject))))
     (vc-change-show vc-region-history--root parent id title)))
 
-(defun vc-region-history--visit-revision (rev file line)
-  "Open FILE at revision REV at LINE in a read-only buffer."
-  (let ((root vc-region-history--root)
-        (backend vc-region-history--backend))
-    (vc-call-backend
-     backend 'change-file-content root rev file
-     (lambda (out error)
-       (if error
-           (message "Cannot open %s @ %s: %s" file (vc-change-short rev) error)
-         (let ((text (with-current-buffer out (buffer-string)))
-               (buf (get-buffer-create (format "%s @ %s" (file-name-nondirectory file) (vc-change-short rev)))))
-           (with-current-buffer buf
-             (let ((inhibit-read-only t))
-               (erase-buffer)
-               (insert text))
-             (setq default-directory root)
-             (let ((buffer-file-name (expand-file-name file root)))
-               (set-auto-mode))
-             (setq buffer-read-only t)
-             (set-buffer-modified-p nil))
-           (pop-to-buffer buf)
-           (goto-char (point-min))
-           (forward-line (1- (max 1 line)))))))))
-
 (defun vc-region-history-visit ()
   "Visit the file at the commit and line on a hunk, else open the full commit."
   (interactive nil vc-region-history-mode)
@@ -298,7 +277,8 @@
                               (or (car (plist-get commit :parents)) (plist-get commit :id))
                             (plist-get commit :id)))
                      (file (or (plist-get commit :file) vc-region-history--file)))
-          (vc-region-history--visit-revision rev file line))
+          (vc-change--visit-revision (vc-change--make :root vc-region-history--root :backend-name vc-region-history--backend)
+                                     rev file line))
       (vc-region-history-show-commit))))
 
 (defun vc-region-history-blame ()

@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod db;
+mod lock;
 pub mod maildir;
 pub mod mime;
 pub mod model;
