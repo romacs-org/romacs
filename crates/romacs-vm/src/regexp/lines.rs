@@ -238,7 +238,7 @@ impl Vm {
         if !matches!(self.var(spaces), Value::NIL | Value::UNBOUND) {
             return Ok(None);
         }
-        let id = match self.regexp_compiled_string(pattern, true, false, folded) {
+        let id = match self.regexp_compiled_string(pattern, true, folded) {
             Ok(id) => id,
             Err(Fault::Signal(name, _)) if name != "quit" => return Ok(None),
             Err(Fault::Text(..)) => return Ok(None),

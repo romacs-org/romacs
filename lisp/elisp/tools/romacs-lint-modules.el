@@ -18,6 +18,8 @@
   (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-guard.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-guard (and file (file-exists-p file) file)))
+(let ((file (and load-file-name (expand-file-name "romacs-lint-loops.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-loops (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-read.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-read (and file (file-exists-p file) file)))
 
@@ -427,10 +429,18 @@ ENV distinguishes a local main-thread binding from the runtime flag."
        (romacs-lint--walk (nth 2 form) env known special emit))
      t)))
 
+(defun romacs-lint-modules-each-call (form visit)
+  "Call VISIT with each list in FORM that starts with a symbol, outer ones first.
+Macro bodies are walked as they are written.  Quoted data is no code."
+  (when (and (consp form) (not (eq (car form) 'quote)))
+    (when (and (symbolp (car form)) (proper-list-p form)) (funcall visit form))
+    (while (consp form) (romacs-lint-modules-each-call (pop form) visit))))
+
 (defun romacs-lint-modules-check-top-level (form own emit)
   "Check declarations and direct dependencies of FORM with OWN and EMIT."
   (romacs-lint-modules-check-accessors form emit)
   (romacs-lint-complexity-check form own emit)
+  (romacs-lint-modules-each-call form (lambda (call) (romacs-lint-loops-check call own emit)))
   (when (and (member form '((require 'term) (require 'term nil) (require 'term nil nil)))
              (not (gethash 'require own))
              (not (featurep 'term))
@@ -478,7 +488,10 @@ skip JSON whitespace and signal json-trailing-content unless at eobp.")))))
       (romacs-call-index-alias form own))
     (pcase-dolist (`(,line . ,form) entries)
       (cl-flet ((emit (rule level _name message)
-                  (push (list line (intern level) (format "[%s] %s" rule message)) items)))
+                  (push (list line (intern level)
+                              (format "[%s] %s%s" rule
+                                      (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form)) message))
+                        items)))
         (romacs-lint-modules-check-top-level form own #'emit)
         (dolist (event (condition-case nil (romacs-lint-modules-events form own)
                          (wrong-type-argument nil)))

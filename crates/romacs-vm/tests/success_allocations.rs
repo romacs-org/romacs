@@ -1,16 +1,15 @@
 //! Count only allocations on this test thread, after lowering and storage warmup.
 use romacs_vm::Vm;
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure, measure_with_bytes};
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
+#[path = "support/own_test.rs"]
+mod own_test;
+use crate::counting_alloc::{measure, measure_with_bytes};
 
 /// The counter sees what this thread allocates, so a bound below holds of
-/// counts. Other tests may run beside this one, so the process-wide
-/// figures are held only to grow (`anchors_alloc` holds them exactly).
+/// counts. It reads the process-wide figures too, so it runs in a process
+/// of its own (`anchors_alloc` holds them exactly).
 #[test]
 fn the_counter_counts_this_threads_allocations() {
+    if !own_test::alone(module_path!(), "the_counter_counts_this_threads_allocations") { return; }
     let (kept, thread, process, _) = measure(|| std::hint::black_box(vec![7u8; 4096]));
     assert!(thread >= 1 && process >= thread, "{thread} on this thread, {process} in all");
     drop(kept);

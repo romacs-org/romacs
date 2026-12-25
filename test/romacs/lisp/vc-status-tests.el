@@ -73,11 +73,14 @@ b.txt), git configured only there; buffers made are killed after."
     (set-buffer buffer)
     buffer))
 
-(defun vc-status-tests--do (command)
+(defun vc-status-tests--do (command &optional meanwhile)
   "Run COMMAND here, saying yes, and wait for its refresh; return the
-refusal's text, or nil."
+refusal's text, or nil.  MEANWHILE runs before the answer."
   (let ((generation vc-change--generation) (buffer (current-buffer)) (refused nil))
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (&rest _)
+                 (when meanwhile (funcall meanwhile) (setq generation vc-change--generation))
+                 t))
               ((symbol-function 'message)
                (lambda (format &rest args)
                  (let ((text (apply #'format-message format args)))
@@ -619,6 +622,31 @@ that holds the git whose command line has the word `hold' names, until
       (should-not (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))))
 
+;; The status is read again while the question waits: what it was asked about
+;; is discarded, not what stands in its place.
+(ert-deftest vc-status-discards-what-was-asked-about ()
+  (vc-status-tests--with-repo
+    (cl-flet ((reread () (vc-status-refresh) (vc-status-tests--settle)))
+      (vc-status-tests--write root "a.txt" "ONE\n2\n3\n4\n5\n6\n7\n8\n9\nTEN\n")
+      (vc-status-tests--write root "b.txt" "bee\nhive\nhoney\n")
+      (vc-status-tests--open root)
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "a.txt") "+TEN")
+      (should-not (vc-status-tests--do #'vc-status-discard #'reread))
+      (should (equal (vc-status-tests--read root "a.txt") "ONE\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"))
+      ;; The region's lines alone, though the region is gone.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+honey")
+      (set-mark (point))
+      (end-of-line)
+      (activate-mark)
+      (should-not (vc-status-tests--do #'vc-status-discard (lambda () (reread) (deactivate-mark))))
+      (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))
+      ;; Saved again meanwhile: refused, and nothing touched.
+      (vc-status-tests--goto-line (vc-status-tests--expand 'unstaged "b.txt") "+hive")
+      (should-error (vc-status-tests--do #'vc-status-discard
+                                         (lambda () (vc-status-tests--write root "b.txt" "wasp\nhive\n") (reread)))
+                    :type 'user-error)
+      (should (equal (vc-status-tests--read root "b.txt") "wasp\nhive\n")))))
+
 (defun vc-status-tests--visit-change ()
   "Visit the current row and wait for its change view to finish loading."
   (vc-status-visit)
@@ -707,6 +735,80 @@ that holds the git whose command line has the word `hold' names, until
     (should (file-exists-p (expand-file-name "scratch/local.env" root)))
     (should-not (file-exists-p (expand-file-name "scratch/note.txt" root)))
     (should-not (file-exists-p (expand-file-name "scratch/sub" root)))))
+
+;; What the user agreed to delete is what was there when asked.
+
+(ert-deftest vc-status-discard-keeps-an-untracked-file-saved-meanwhile ()
+  (vc-status-tests--with-repo
+    (make-directory (expand-file-name "d" root))
+    (dolist (file '("c.txt" "d/a" "d/b")) (vc-status-tests--write root file "old\n"))
+    (vc-status-tests--open root)
+    (pcase-dolist (`(,row . ,file) '(("c.txt" . "c.txt") ("d/" . "d/b")))
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked row)))
+      (should (string-search (concat file " changed")
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda () (vc-status-tests--write root file "newer work\n")))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root file) "newer work\n")))
+    ;; All of the directory, or none of it.
+    (should (file-exists-p (expand-file-name "d/a" root)))))
+
+;; Another file of the same size and time is another file still.
+
+(ert-deftest vc-status-discard-keeps-a-file-put-in-place-meanwhile ()
+  (vc-status-tests--with-repo
+    (let ((path (expand-file-name "c.txt" root)) (other (expand-file-name "other" scratch)))
+      (vc-status-tests--write root "c.txt" "old\n")
+      (vc-status-tests--write scratch "other" "new\n")
+      (set-file-times other (file-attribute-modification-time (file-attributes path)))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "c.txt")))
+      (should (string-search "c.txt changed"
+                             (or (vc-status-tests--do #'vc-status-discard (lambda () (copy-file other path t t)))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root "c.txt") "new\n")))))
+
+;; Other names of one file go with it; what is saved meanwhile stops the rest.
+
+(ert-deftest vc-status-discard-stops-at-a-file-saved-while-it-deletes ()
+  (vc-status-tests--with-repo
+    (make-directory (expand-file-name "d" root))
+    (vc-status-tests--write root "d/a" "old\n")
+    (add-name-to-file (expand-file-name "d/a" root) (expand-file-name "d/b" root))
+    (dolist (file '("d/c" "d/e")) (vc-status-tests--write root file "old\n"))
+    (vc-status-tests--open root)
+    (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+    ;; New content under the old size and time, in a file of two names.
+    (let* ((path (expand-file-name "d/a" root)) (time (file-attribute-modification-time (file-attributes path))))
+      (should (string-search "d/a changed"
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda ()
+                                                        (vc-status-tests--write root "d/a" "new\n")
+                                                        (set-file-times path time)))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root "d/b") "new\n")))
+    (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+    (let ((delete (symbol-function 'delete-file)))
+      (cl-letf (((symbol-function 'delete-file)
+                 (lambda (&rest args)
+                   (apply delete args)
+                   (when (string-suffix-p "/d/b" (car args)) (vc-status-tests--write root "d/c" "newer work\n")))))
+        (should (string-match-p "d/c changed.*deleted 2 of 4" (or (vc-status-tests--do #'vc-status-discard) "deleted")))))
+    (should (equal (directory-files (expand-file-name "d" root) nil "\\`[^.]") '("c" "e")))
+    (should (equal (vc-status-tests--read root "d/c") "newer work\n"))))
+
+(ert-deftest vc-status-discard-deletes-nothing-once-a-link-is-in-the-way ()
+  (vc-status-tests--with-repo
+    (let ((sub (expand-file-name "d/sub" root)) (moved (expand-file-name "moved" scratch)))
+      (make-directory sub t)
+      (dolist (file '("d/a" "d/sub/b")) (vc-status-tests--write root file "note\n"))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+      (should (string-search "behind a link"
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda () (rename-file sub moved) (make-symbolic-link moved sub)))
+                                 "deleted")))
+      (dolist (file '("d/a" "d/sub/b")) (should (file-exists-p (expand-file-name file root)))))))
 
 (ert-deftest vc-status-discard-of-a-directory-named-tilde-spares-home ()
   (vc-status-tests--with-repo
@@ -797,13 +899,11 @@ that holds the git whose command line has the word `hold' names, until
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")
     (vc-status-tests--open root)
-    ;; Another process stages other content; the file on disk is as listed.
-    (let ((path (expand-file-name "b.txt" root))
-          (time (file-attribute-modification-time (file-attributes (expand-file-name "b.txt" root)))))
-      (vc-status-tests--write root "b.txt" "staged elsewhere\n")
-      (vc-status-tests--git root "add" "b.txt")
-      (vc-status-tests--write root "b.txt" "bee\nhive\n")
-      (set-file-times path time))
+    ;; Another process stages other content; the file on disk is untouched.
+    (vc-status-tests--write scratch "other" "staged elsewhere\n")
+    (vc-status-tests--git root "update-index" "--cacheinfo"
+                          (format "100644,%s,b.txt"
+                                  (string-trim (vc-status-tests--git root "hash-object" "-w" (expand-file-name "other" scratch)))))
     (goto-char (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))
     (should (string-match-p "changed since" (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--git root "show" ":b.txt") "staged elsewhere\n"))
@@ -887,7 +987,7 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" "elsewhere")
       (erase-buffer)
       (insert "reworded")
-      (cl-letf (((symbol-function 'vc-status--output) #'ignore))
+      (cl-letf (((symbol-function 'vc-ops-show-output) (lambda (_root _doing _text))))
         (log-edit-done)
         (vc-status-tests--commit-done status))
       (should (equal (vc-status-tests--git root "log" "--format=%s") "elsewhere\none\n")))))
@@ -1043,16 +1143,16 @@ that holds the git whose command line has the word `hold' names, until
       (should-not (string-match-p "c commit\\|s stage\\|toggle hints" text)))))
 
 (ert-deftest vc-status-worktrees-select-prioritizes-agents-and-caps ()
-  (let* ((owners (let ((h (make-hash-table :test #'equal)))
-                   (puthash "/wt/wt-agent" "Agent Alpha" h)
-                   h))
+  (let* ((vc-review-owner-functions (list (lambda (path) (and (equal path "/wt/wt-agent") "Agent Alpha"))))
          (worktrees (list '(:path "/repo" :main t :branch "beta" :head "111" :ahead 0 :time 100)
                           '(:path "/wt/wt-old" :branch "old" :head "222" :ahead 0 :time 50)
+                          '(:path "/wt/wt-here" :branch "here" :head "777" :ahead 5 :time 300)
                           '(:path "/wt/wt-pruned" :branch "gone" :head "333" :ahead 2 :time 200 :prunable t)
                           '(:path "/wt/wt-feat1" :branch "feat/1" :head "444" :ahead 3 :time 150)
                           '(:path "/wt/wt-feat2" :branch "feat/2" :head "555" :ahead 1 :time 180)
                           '(:path "/wt/wt-agent" :branch "agent/1" :head "666" :ahead 1 :time 120)))
-         (summary (vc-status-worktrees-select worktrees "/repo" "beta" owners nil nil 2)))
+         (summary (vc-status-worktrees-select (vc-status-worktrees--candidates worktrees "/wt/wt-here")
+                                              "beta" nil nil 2)))
     (should (= (plist-get summary :agents) 1))
     (should (= (plist-get summary :total) 4))
     (should (= (plist-get summary :more) 2))
@@ -1101,6 +1201,42 @@ that holds the git whose command line has the word `hold' names, until
               (should (derived-mode-p 'vc-status-mode))
               (should (string-match-p "Worktree.*linked.*Agent Coder"
                                       (buffer-substring-no-properties (point-min) (point-max)))))))))))
+
+;; A review asked for opens when git answers, whatever refreshes meanwhile.
+
+(ert-deftest vc-status-refresh-keeps-the-review-asked-for ()
+  (vc-status-tests--with-repo
+    (let ((tree (expand-file-name "wt" scratch)) (vc-review-owner-functions nil)
+          (answer nil) (stopped 0) (opened nil))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "work" tree)
+      (vc-status-tests--write tree "a.txt" "edit\n")
+      (vc-status-tests--git tree "commit" "-q" "-am" "work")
+      (cl-letf (((symbol-function 'vc-git-change-merge-base)
+                 (lambda (_root _a _b callback)
+                   (setq answer callback)
+                   ;; As git does, killed: the answer comes from its stopper.
+                   (lambda () (cl-incf stopped) (funcall callback nil "git ended: signal 9"))))
+                ((symbol-function 'vc-change-show)
+                 (lambda (path base target &optional _title)
+                   (push (list path base target) opened)
+                   (get-buffer-create " *vc-status-tests review*"))))
+        (cl-flet ((ask ()
+                    (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'worktrees)))))
+                    (vc-status-visit)))
+          (with-current-buffer (vc-status-tests--open root)
+            (ask)
+            (vc-status-refresh)
+            (vc-status-tests--settle)
+            (should (= stopped 0))
+            (funcall answer "base" nil)
+            (should (equal opened (list (list tree "base" "work"))))
+            ;; Another review asked for, then the buffer killed: neither opens the first.
+            (ask)
+            (ask)
+            (should (= stopped 1))
+            (kill-buffer)
+            (should (= stopped 2)))
+          (should (= (length opened) 1)))))))
 
 ;; A refresh asks each worktree for its state again; the last answer shows
 ;; until the new one comes, and no longer.
@@ -1224,11 +1360,11 @@ that holds the git whose command line has the word `hold' names, until
 (ert-deftest vc-status-asks-worktrees-a-few-at-once ()
   "However many agents' worktrees there are, `vc-review-probe-limit' are asked at once."
   (vc-status-tests--with-repo
-    (let ((vc-review-probe-limit 4) (asked nil)
-          (vc-review-owner-functions (list (lambda (_) "Agent")))
-          (work (list :worktrees (cl-loop for i below 30
-                                          collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i)
-                                                        :head "abc" :ahead 1 :behind 0 :time i)))))
+    (let* ((vc-review-probe-limit 4) (asked nil) (owners 0)
+           (vc-review-owner-functions (list (lambda (path) (when (string-prefix-p "/w/" path) (cl-incf owners) "Agent"))))
+           (work (list :worktrees (cl-loop for i below 30
+                                           collect (list :path (format "/w/%02d" i) :branch (format "b%02d" i)
+                                                         :head "abc" :ahead 1 :behind 0 :time i)))))
       (cl-letf (((symbol-function 'vc-git-review-work) (lambda (_root _trunk callback) (funcall callback work) nil))
                 ((symbol-function 'vc-git-review-dirty)
                  (lambda (_root path callback) (push (cons path callback) asked) nil)))
@@ -1251,7 +1387,9 @@ that holds the git whose command line has the word `hold' names, until
                    do (should (= (length asked) (min 30 (+ 4 answered)))))
           (should (= (length (delete-dups (mapcar #'car asked))) 30))
           (vc-status-tests--settle)
-          (should (equal (delete-dups (mapcar #'cadr (vc-status-tests--worktree-rows))) '(modified))))))))
+          (should (equal (delete-dups (mapcar #'cadr (vc-status-tests--worktree-rows))) '(modified)))
+          ;; Whose each is, only a listing asks: two here, however many answers.
+          (should (= owners 60)))))))
 
 (ert-deftest vc-status-says-why-listing-worktrees-failed ()
   "A failed listing says why above the last good rows, until one succeeds."
@@ -1263,11 +1401,48 @@ that holds the git whose command line has the word `hold' names, until
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
           (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))
           ;; Nothing was ever listed: the section still says so.
-          (setq vc-status-worktrees--raw nil)
+          (setq vc-status-worktrees--rows nil)
           (should (string-search "Listing failed: fatal: no luck" (refreshed)))
           (should-not (vc-status-tests--worktree-rows)))
         (should-not (string-search "Listing failed" (refreshed)))
         (should (equal (vc-status-tests--worktree-rows) '(("dirty" modified 0 0))))))))
+
+;; Looking up whose each worktree is runs others' Lisp, once git answered.
+
+(ert-deftest vc-status-owner-lookup-that-ends-early-ends-the-listing ()
+  (vc-status-tests--with-worktrees
+    (let ((rows (vc-status-tests--worktree-rows)) (call (symbol-function 'vc-git-review-work)))
+      (should rows)
+      (cl-flet ((refresh (look)
+                  "Refresh with LOOK for the first owner lookup, git's answer awaited."
+                  (let ((ended nil) (deadline (+ (float-time) 20)))
+                    (setq-local vc-review-owner-functions
+                                (list (lambda (path)
+                                        ;; The header asks whose this one is.
+                                        (when (string-search "/wt-" path)
+                                          (setq vc-review-owner-functions nil)
+                                          (funcall look)))))
+                    (cl-letf (((symbol-function 'vc-git-review-work)
+                               (lambda (root trunk callback)
+                                 (funcall call root trunk
+                                          (lambda (work)
+                                            (condition-case nil (funcall callback work) (quit nil))
+                                            (setq ended t))))))
+                      (vc-status-refresh)
+                      (while (and (not ended) (< (float-time) deadline)) (accept-process-output nil 0.02))
+                      (should ended)))))
+        (refresh (lambda () (signal 'quit nil)))
+        (should-not (vc-status-worktrees-busy-p))
+        (should (equal (vc-status-tests--worktree-rows) rows))
+        ;; A newer refresh goes on.
+        (refresh (lambda () (vc-status-refresh) (signal 'quit nil)))
+        (should (vc-status-worktrees-busy-p))
+        (vc-status-tests--settle)
+        (should (equal (vc-status-tests--worktree-rows) rows))
+        (refresh (lambda () (error "No owners")))
+        (vc-status-tests--settle)
+        (should (string-search "Listing failed: No owners" (buffer-string)))
+        (should (equal (vc-status-tests--worktree-rows) rows))))))
 
 (ert-deftest vc-status-says-why-looking-for-the-trunk-failed ()
   (vc-status-tests--with-worktrees
@@ -1419,6 +1594,38 @@ that holds the git whose command line has the word `hold' names, until
           (should (string-match-p "1 agent · 3 worktrees" live))
           (should (string-match-p "\\.\\.\\.$" live)))))))
 
+(ert-deftest vc-status-every-view-shows-icons-as-the-options-say ()
+  "A glyph, else the role's symbol or ASCII character; nothing with them off."
+  (require 'vc-review)
+  (require 'vc-log-graph)
+  (require 'vc-region-history)
+  (let* ((row '(:kind worktree :path "/w/new" :branch "b" :ahead 1 :behind 0 :time 0 :now 7200 :subject "s" :dirty modified))
+         (views
+          (list (cons 'worktree (lambda () (vc-status-render-worktree row 7200 100)))
+                (cons 'worktree (lambda () (vc-review--head row 'worktree)))
+                (cons 'worktree (lambda () (vc-review--header)))
+                (cons 'commit (lambda () (vc-commit--header-line)))
+                (cons 'commit (lambda () (vc-log-graph--header)))
+                (cons 'commit (lambda () (vc-region-history--header "f" '(:function "g") 1 1 t nil nil)))
+                (cons 'branch (lambda () (vc-change--header)))
+                (cons 'check (lambda () (vc-change--file-heading '(:file "f" :status modified :added 1 :deleted 0) 20 1))))))
+    (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t))
+              ((symbol-function 'vc-change--reviewed-p) (lambda (_) t)))
+      (pcase-dolist (`(,mode ,surfaces ,source ,ascii ,shown)
+                     '((t (vc) romacs nil 1) (t (vc) text nil 2) (t (vc) romacs t 3)
+                       (nil (vc) romacs nil nil) (t (dired) romacs nil nil)))
+        (let ((romacs-icons-mode mode) (romacs-icons-surfaces surfaces)
+              (romacs-icons-source source) (romacs-icons-ascii ascii))
+          (cl-loop for (role . draw) in views for n from 0
+                   do (with-temp-buffer
+                        (setq vc-change--change (vc-change--make :root "/w" :backend-name 'Git :base "HEAD" :target :worktree))
+                        (let* ((entry (assq role romacs-icons-alist)) (text (funcall draw))
+                               (signs (mapcar (lambda (sign) (if (characterp sign) (string sign) sign)) (cdr entry)))
+                               (sign (and shown (nth (1- shown) signs))))
+                          (if shown (should (string-search sign text))
+                            (should (equal (list n (cl-some (lambda (sign) (string-search sign text)) (seq-take signs 2)))
+                                           (list n nil))))))))))))
+
 (ert-deftest vc-status-header-line-tracks-snapshot-icons-and-mutations ()
   (with-temp-buffer
     (vc-status-mode)
@@ -1436,14 +1643,14 @@ that holds the git whose command line has the word `hold' names, until
         (should (string-match-p "1 file" (substring-no-properties (vc-status--header-line))))
         (vc-status--arrived (list nil nil nil nil nil) (list :branch "main" :oid "abc1234" :files nil) nil)
         (should (= calls 2))
-        (cl-letf (((symbol-function 'vc-status-render--icon-space)
+        (cl-letf (((symbol-function 'vc-icon-space)
                    (lambda (role face) (if (eq role 'check) (propertize "I " 'face face) ""))))
           (let ((with-icon (vc-status--header-line)))
             (should (= calls 2))
             (should (string-match-p "I clean" (substring-no-properties with-icon)))
             (should (eq (get-text-property (string-match "I clean" with-icon) 'face with-icon)
                         'vc-status-clean))))
-        (cl-letf (((symbol-function 'vc-status-render--icon-space) (lambda (_role _face) "")))
+        (cl-letf (((symbol-function 'vc-icon-space) (lambda (_role _face) "")))
           (let ((no-icon (vc-status--header-line)))
             (should (= calls 2))
             (should-not (string-match-p "I clean" (substring-no-properties no-icon)))

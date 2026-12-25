@@ -451,8 +451,116 @@ a search leaves out what it does not list."
     (should (romacs-mail-identity-tests--tagged "deleted"))
     (with-current-buffer (romacs-mail-identity-tests--search "subject:plans" 1)
       (goto-char (point-min))
+      (should (romacs-list-rows-grow))
       (romacs-mail-tag-all '(("listed"))))
     (should (equal '("start") (romacs-mail-identity-tests--tagged "listed")))))
+
+;; Late mail comes, and no view has drawn it when the command is given.
+
+(defmacro romacs-mail-identity-tests--late (name &rest body)
+  "BODY once a reply NAME came to the last mail and views were not told."
+  (declare (indent 1) (debug t))
+  `(let ((romacs-mail-changed-functions nil))
+     (index (list (list (substring (secure-hash 'sha1 ,name) 0 9) ,name "Re: Plans" "In-Reply-To: <reply@example.org>")))
+     ,@body))
+
+(ert-deftest romacs-mail-identity-a-thread-is-changed-as-it-showed ()
+  "By a list's row, and by all of the thread or its archive key where it is open."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (let ((shown '("reply" "start")))
+      (pcase-dolist (`(,tag ,open ,act)
+                     `(("row" ,(lambda () (romacs-mail-identity-tests--search "subject:plans" 1)) ,(lambda () (romacs-mail-add-tag '("row"))))
+                       ("tree" ,(lambda () (romacs-mail-identity-tests--open "subject:plans" t)) ,(lambda () (romacs-mail-tag-all '(("tree")))))
+                       ("flat" ,(lambda () (romacs-mail-identity-tests--open "subject:plans")) ,(lambda () (romacs-mail-tag-all '(("flat")))))
+                       ("archived" ,(lambda () (romacs-mail-identity-tests--open "subject:plans" t)) romacs-mail-tree-archive-thread)))
+        (with-current-buffer (funcall open)
+          (goto-char (point-min))
+          (romacs-mail-point-seen)
+          (romacs-mail-identity-tests--late (concat "late-" tag) (funcall act))
+          (should (equal shown (romacs-mail-identity-tests--tagged tag)))
+          (push (concat "late-" tag) shown)
+          (setq shown (sort shown #'string<))
+          (kill-buffer))
+        (delete-other-windows)))))
+
+(ert-deftest romacs-mail-identity-a-message-s-thread-is-as-its-tree-showed-it ()
+  "Not with a reply its hidden tree took in since, but with one stepped to."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (let* ((tree (romacs-mail-identity-tests--open "subject:plans" t))
+           (late (lambda (n)
+                   (index (list (list (concat "20" n) (concat "late" n) "Re: Plans" "In-Reply-To: <reply@example.org>")))
+                   (should (romacs-mail-e2e--wait
+                            (lambda () (gethash (romacs-mail-identity-tests--name (concat "late" n))
+                                                (buffer-local-value 'romacs-mail-tree--by-id tree)))))))
+           (read (lambda (name)
+                   (set-buffer (window-buffer))
+                   (should (romacs-mail-e2e--wait
+                            (lambda () (and romacs-mail-show--messages
+                                            (equal romacs-mail-show--message-id (romacs-mail-identity-tests--name name)))))))))
+      (romacs-mail-tree--goto (romacs-mail-identity-tests--name "reply"))
+      (romacs-mail-point-seen)
+      (romacs-mail-tree-show-message)
+      (funcall read "reply")
+      (funcall late "1")
+      (romacs-mail-show-archive-thread)
+      (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (funcall late "2")
+      (romacs-mail-show-next)
+      (funcall read "late1")
+      (romacs-mail-show-archive-thread)
+      (should (equal '("late1" "reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (should (equal '("late2") (romacs-mail-identity-tests--tagged "inbox"))))))
+
+(ert-deftest romacs-mail-identity-a-late-reply-keeps-its-thread-in-the-inbox ()
+  "Archived by a row drawn before it came, the row comes back with it."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (romacs-mail-identity-tests--late "late" (romacs-mail-archive))
+      (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "archived")))
+      (should (equal '("late") (romacs-mail-identity-tests--tagged "inbox")))
+      (should (romacs-mail-e2e--wait
+               (lambda ()
+                 (goto-char (point-min))
+                 (and (romacs-list-rows-grow) (length= (romacs-list-shown-rows) 1)
+                      (string-search "late" (plist-get (nth 1 (funcall romacs-mail-point-function)) :mails)))))))))
+
+(ert-deftest romacs-mail-identity-all-of-an-outdated-list-is-refused ()
+  "And how to go on is said.  Its last answer stands for one the user looks at."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    ;; One is read straight from the index, one from a slot.
+    (dolist (query '("tag:inbox" "subject:plans"))
+      (with-current-buffer (romacs-mail-identity-tests--search query 1)
+        (goto-char (point-min))
+        (romacs-mail-point-seen)
+        (should (romacs-list-rows-grow))
+        (let ((said nil) (tag (concat "all-" (substring query 0 3))))
+          (cl-letf (((symbol-function 'romacs-mail--notify) (lambda (text &rest _) (push text said))))
+            (romacs-mail-identity-tests--late (concat "late-" (substring query 0 3))
+              (romacs-mail-tag-all (list (list tag))))
+            (should-not (romacs-mail-identity-tests--tagged tag))
+            (should (member "The list has changed; press g and look again" said))
+            (call-interactively (key-binding "g"))
+            (should (romacs-mail-e2e--wait (lambda () (not romacs-mail-search--pending))))
+            (should (romacs-list-rows-grow))
+            (romacs-mail-tag-all (list (list tag)))
+            (should (member (concat "late-" (substring query 0 3)) (romacs-mail-identity-tests--tagged tag)))))))))
+
+(ert-deftest romacs-mail-identity-a-list-told-of-late-mail-tags-it-too ()
+  "Also one read straight from the index, which needs no search to draw."
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (with-current-buffer (romacs-mail-identity-tests--search "tag:inbox" 1)
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (let ((seen romacs-mail-search--seen))
+        (index '(("200" "late" "Re: Plans" "In-Reply-To: <reply@example.org>")))
+        (should (romacs-mail-e2e--wait (lambda () (not (equal seen romacs-mail-search--seen))))))
+      ;; Until it draws them it refuses.
+      (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error)
+      (should (romacs-list-rows-grow))
+      (romacs-mail-tag-all '(("all")))
+      (should (equal '("late" "reply" "start") (romacs-mail-identity-tests--tagged "all"))))))
 
 (ert-deftest romacs-mail-identity-all-is-what-is-drawn ()
   "Not what a view was just asked to show."
@@ -495,8 +603,17 @@ a search leaves out what it does not list."
       (romacs-mail-search--run "subject:more" t)
       (should (romacs-mail-e2e--wait (lambda () romacs-mail-search--partial)))
       (goto-char (point-min))
-      (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error)
-      (should-not (romacs-mail-identity-tests--tagged "all")))))
+      (romacs-mail-point-seen)
+      (should (string-search "Not all of this shows" (cadr (should-error (romacs-mail-tag-all '(("all"))) :type 'user-error))))
+      (should-not (romacs-mail-identity-tests--tagged "all"))
+      ;; What it says to do does it: a list read again has them all.
+      (romacs-mail-search-refresh)
+      (should (romacs-mail-e2e--wait (lambda () (not (or romacs-mail-search--pending romacs-mail-search--partial)))))
+      (should (romacs-list-rows-grow))
+      (goto-char (point-min))
+      (romacs-mail-point-seen)
+      (romacs-mail-tag-all '(("all")))
+      (should (length= (romacs-mail-identity-tests--tagged "all") (1+ romacs-mail-search-live-limit))))))
 
 (ert-deftest romacs-mail-identity-tags-go-to-what-was-at-point-when-they-were-asked-for ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
@@ -576,13 +693,24 @@ of it; the send was asked of the last one, and only the user repeats it."
                   ((symbol-function 'make-process) (lambda (&rest _) (ert-fail "Ended without a yes"))))
           (romacs-mail-restart-daemon))
         (should (cl-find-if (lambda (toast) (string-search "older than this Romacs" (car toast))) fake-toasts))
-        (setq romacs-mail-tests--capabilities ["client" "search" "show" "tag" "tree"]
+        (setq romacs-mail-tests--capabilities ["client" "seen" "search" "show" "tag" "tree"]
               romacs-mail-desktop-tests--peer fake-peer)
         (romacs-mail-desktop-tests--drop))
       (should (romacs-mail-tests--wait (lambda () (assoc "show" fake-requests))))
       (should-not (assoc "tag" fake-requests))
       (with-current-buffer list
         (should (romacs-mail-tests--wait (lambda () (and romacs-mail-search--source (not (romacs-desktop-view-recipe))))))))))
+
+(ert-deftest romacs-mail-identity-a-daemon-that-heeds-not-what-was-seen-changes-nothing ()
+  "Nor is it read, for its lists have not whose mail a row is."
+  (let ((romacs-mail-tests--capabilities (vconcat (remove "seen" romacs-mail-tests--capabilities))) (said nil))
+    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+      (romacs-mail-tag-query "*" '("x") nil "1.0000000000000001")
+      (romacs-mail-request "tag" (romacs-agent-rpc-object "change" "id:\"a\"") (lambda (_ err) (setq said (romacs-mail-error-text err))))
+      (should (romacs-mail-tests--wait (lambda () said)))
+      (should (string-search "romacs-mail-restart-daemon" said))
+      (accept-process-output nil 0.1)
+      (should (equal '("client") (mapcar #'car fake-requests))))))
 
 (defmacro romacs-mail-identity-tests--spawning (program &rest body)
   "BODY, in which the editor starts PROGRAM when it finds no daemon."

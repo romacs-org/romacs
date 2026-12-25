@@ -18,8 +18,6 @@
 (require 'romacs-mail-point)
 (require 'romacs-mail-runtime)
 
-(declare-function romacs-layer-notify "romacs-layer" (text &optional kind))
-
 (defgroup romacs-mail nil
   "Built-in mail client for Romacs."
   :group 'mail
@@ -221,20 +219,6 @@ PLIST accepts :address, :name (display name), :imap \"host[:port]\",
         (format "%s <%s>" display address)
       (or address ""))))
 
-(defun romacs-mail--notify (text &optional kind icon-role icon-face)
-  "Log TEXT in *Messages* and show a toast of KIND when layers are loaded.
-When ICON-ROLE is non-nil (and KIND is not `error', which already renders
-an error icon), prefix TEXT with that icon in ICON-FACE."
-  (let* ((glyph (and icon-role (not (eq kind 'error))
-                     (romacs-mail-icon icon-role icon-face)))
-         (shown (if (and (stringp glyph) (not (string-empty-p glyph)))
-                    (concat glyph " " text)
-                  text))
-         (inhibit-message (fboundp 'romacs-layer-notify)))
-    (message "%s" shown)
-    (when (fboundp 'romacs-layer-notify)
-      (romacs-layer-notify shown kind))))
-
 ;;; Names of mail, and tagging by them
 
 (defun romacs-mail-name (mail)
@@ -269,41 +253,11 @@ goes in brackets."
 Strangers write Message-IDs: only so do names go into a query."
   (format "%s:\"%s\"" field (replace-regexp-in-string "[\\\"]" "\\\\\\&" (romacs-mail-reference name) t)))
 
-(defun romacs-mail-tag-thread (name add remove)
-  "Apply ADD and REMOVE tag lists to the thread the mail NAME is in now."
-  (romacs-mail-tag-named (romacs-mail-term 'thread name) add remove t))
-
-(defun romacs-mail-tag-message (name add remove)
-  "Apply ADD and REMOVE tag lists to the mail NAME."
-  (romacs-mail-tag-named (romacs-mail-term 'id name) add remove))
-
-(defun romacs-mail-tag-named (terms add remove &optional told)
-  "Apply ADD and REMOVE tag lists to the mail of TERMS, a query by names.
-When one names no mail, nothing changes and that is said.  TOLD, for a
-command, says also that all of it was so already."
-  (romacs-mail--tag (list "change" terms) add remove
-                    (and told (lambda (count) (when (eql count 0) (romacs-mail--notify "No tag changed"))))))
-
-(defun romacs-mail-tag-query (query add remove &optional shown)
-  "Apply ADD and REMOVE tag lists to the messages QUERY matches.
-SHOWN leaves out what a search does not show: spam, deleted and muted
-mail QUERY does not name."
-  (romacs-mail--tag (list "query" query "shown" (if shown t :false)) add remove))
-
-(defun romacs-mail--tag (which add remove &optional done)
-  "Apply ADD and REMOVE tag lists to the mail WHICH says, `tag' parameters.
-DONE is called with how many messages changed."
-  (romacs-mail-request
-   "tag" (apply #'romacs-agent-rpc-object
-                "utc_offset" (or (car (current-time-zone)) 0) "add" (vconcat add) "remove" (vconcat remove) which)
-   (lambda (result err)
-     (cond (err (romacs-mail--notify (format "Tag failed: %s" (or (gethash "message" err) "error")) 'error))
-           (done (funcall done (gethash "messages" result)))))))
-
 ;;; Daemon connection and RPC
 
 (defvar romacs-mail-status-functions nil
-  "Functions called with `status' event params (a hash table).")
+  "Functions called with the daemon's `status', a hash table: empty once it
+is gone.")
 
 (defvar romacs-mail-changed-functions nil
   "Functions called with `changed' event params (a hash table).")
@@ -315,17 +269,16 @@ thread's snippets by message id, read after its `tree' reply.")
 (defvar romacs-mail-reconnect-functions nil
   "Functions called with no arguments after reconnecting to the daemon.")
 
-(defvar romacs-mail--status nil
-  "Most recent `status' event params received from the daemon.")
-
 (cl-defstruct (romacs-mail--conn (:constructor romacs-mail--conn-make) (:copier nil))
   "State of the single connection to the `romacs-mail' daemon.
 REFUSED is the error every request gets of a daemon that cannot be asked.
-RETIRING is t for one that ends: what is queued goes to the next."
-  rpc ready refused retiring hello index-path db
+RETIRING is t for one that ends: what is queued goes to the next.
+PENDING has (METHOD . CALLBACK) of each request not answered, by its id.
+STATUS is what the daemon last said of its accounts and index."
+  rpc ready refused retiring hello index-path db status
   (next 0)
   (pending (make-hash-table :test #'eql))
-  sends queued retry-timer (attempts 0) spawned connecting)
+  queued retry-timer (attempts 0) spawned connecting)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -339,7 +292,7 @@ RETIRING is t for one that ends: what is queued goes to the next."
 (defconst romacs-mail--outdated
   "The mail daemon that runs is older than this Romacs and could act on the wrong mail: \
 the command romacs-mail-restart-daemon replaces it"
-  "Why nothing is asked of a daemon without the `client' request.")
+  "Why nothing is asked of a daemon without `client' or `seen' in its hello.")
 
 (defconst romacs-mail--upgrading
   "The mail index is being upgraded, which can take some minutes.  \
@@ -388,15 +341,33 @@ It is beside the index and, unlike the outbox, outlasts the login."
        (romacs-mail--conn-ready romacs-mail--conn)
        (romacs-mail--socket-live-p romacs-mail--conn)))
 
+(defun romacs-mail-status ()
+  "The daemon's last `status', or nil when it said none on this connection."
+  (and romacs-mail--conn (romacs-mail--conn-status romacs-mail--conn)))
+
+(defun romacs-mail--take-status (status)
+  "Have STATUS, a reply or an event, be what the daemon last said."
+  (when romacs-mail--conn
+    (setf (romacs-mail--conn-status romacs-mail--conn) status)
+    (run-hook-with-args 'romacs-mail-status-functions status)))
+
+(defun romacs-mail-indexing-p (status)
+  "Whether the daemon's STATUS, nil for none, says that it builds its index."
+  (let ((index (and status (gethash "index" status))))
+    (and (hash-table-p index) (hash-table-p (gethash "indexing" index)))))
+
 (defun romacs-mail-syncing-p ()
-  "Return non-nil when any account is syncing or indexing is active."
-  (when (hash-table-p romacs-mail--status)
-    (let ((accounts (gethash "accounts" romacs-mail--status))
-          (index (gethash "index" romacs-mail--status)))
-      (or (and (hash-table-p index) (hash-table-p (gethash "indexing" index)))
-          (and (vectorp accounts)
-               (cl-some (lambda (acc) (equal (gethash "state" acc) "syncing"))
-                        accounts))))))
+  "Whether the daemon syncs an account or builds its index."
+  (when-let* ((status (romacs-mail-status)))
+    (or (romacs-mail-indexing-p status)
+        (cl-some (lambda (account) (equal (gethash "state" account) "syncing"))
+                 (gethash "accounts" status)))))
+
+(defun romacs-mail-awaiting-p (method)
+  "Whether a METHOD request is queued, or sent and not yet answered."
+  (when-let* ((conn romacs-mail--conn))
+    (or (assoc method (romacs-mail--conn-queued conn))
+        (assoc method (hash-table-values (romacs-mail--conn-pending conn))))))
 
 (defun romacs-mail-index-db ()
   "Return the read-only SQLite handle for the daemon's index, or nil."
@@ -411,6 +382,10 @@ It is beside the index and, unlike the outbox, outlasts the login."
   (romacs-agent-rpc-object
    "code" -32603 "message" message
    "data" (romacs-agent-rpc-object "kind" kind)))
+
+(defun romacs-mail-error-kind (err)
+  "The `kind' of ERR, a request's error, or nil."
+  (and (hash-table-p err) (hash-table-p (gethash "data" err)) (gethash "kind" (gethash "data" err))))
 
 (defun romacs-mail--fail-callbacks (callbacks err)
   "Invoke every callback in CALLBACKS with nil and ERR."
@@ -441,9 +416,8 @@ It is beside the index and, unlike the outbox, outlasts the login."
     (when (and close-db (not (romacs-mail--index-in-use-p)))
       (ignore-errors (sqlite-close db))))
   (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn)))
-        (pending (hash-table-values (romacs-mail--conn-pending conn))))
+        (pending (mapcar #'cdr (hash-table-values (romacs-mail--conn-pending conn)))))
     (clrhash (romacs-mail--conn-pending conn))
-    (setf (romacs-mail--conn-sends conn) nil)
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
       (romacs-agent-rpc-close rpc))
     ;; What was pending may be done; what was queued never went out.
@@ -559,9 +533,7 @@ ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
                           (romacs-mail--error "withdrawn" "The request was withdrawn before it was sent"))
              nil)
     (let ((id (cl-incf (romacs-mail--conn-next conn))))
-      (when (equal method "send") (push id (romacs-mail--conn-sends conn)))
-      (when callback
-        (puthash id callback (romacs-mail--conn-pending conn)))
+      (puthash id (cons method callback) (romacs-mail--conn-pending conn))
       (romacs-agent-rpc-send
        (romacs-mail--conn-rpc conn)
        (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
@@ -613,29 +585,31 @@ so this asks before: a message it is sending could be cut short."
 ;;; What views ask
 
 (defvar-local romacs-mail-view--asked nil
-  "The newest request of each method whose reply this view takes, an alist.
-It is there until answered, and a change of mode forgets it.")
+  "The newest request of each key whose reply this view takes, an alist.
+It is there until answered, and a change of mode forgets it.  A key is the
+request's method, or says too which of several of one method it is.")
 
-(defun romacs-mail-view-forget (method)
-  "Take no reply to what this view last asked by METHOD."
-  (setf (alist-get method romacs-mail-view--asked nil t #'equal) nil))
+(defun romacs-mail-view-forget (key)
+  "Take no reply to what this view last asked by KEY."
+  (setf (alist-get key romacs-mail-view--asked nil t #'equal) nil))
 
 (defun romacs-mail-view-asked-p (method)
   "Whether this view waits for the answer to what it last asked by METHOD."
   (and (assoc method romacs-mail-view--asked) t))
 
-(defun romacs-mail-view-request (method params callback)
+(defun romacs-mail-view-request (method params callback &optional key)
   "Send METHOD with PARAMS for this view, then CALLBACK in it with (RESULT ERROR).
-A reply to a request before the last, or to a mode before this, is dropped."
-  (let ((view (current-buffer)) (request (list method)))
-    (setf (alist-get method romacs-mail-view--asked nil nil #'equal) request)
+A reply to a request before the last by KEY, METHOD unless given, or to a
+mode before this, is dropped."
+  (let* ((view (current-buffer)) (key (or key method)) (request (list key)))
+    (setf (alist-get key romacs-mail-view--asked nil nil #'equal) request)
     (romacs-mail-request
      method params
      (lambda (result err)
        (when (and (buffer-live-p view)
-                  (eq request (alist-get method (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
+                  (eq request (alist-get key (buffer-local-value 'romacs-mail-view--asked view) nil nil #'equal)))
          (with-current-buffer view
-           (romacs-mail-view-forget method)
+           (romacs-mail-view-forget key)
            (funcall callback result err)
            (romacs-mail-point-drawn (and (not err) request))))))))
 
@@ -657,10 +631,12 @@ A daemon that cannot take that is asked for nothing."
        (unless romacs-mail--replaced
          (romacs-agent-rpc-object "program" (or (romacs-mail--program) :null)))
        (lambda (result err)
-         (cond (err (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
-               ((eq t (gethash "retiring" result))
+         (cond ((and (null err) (eq t (gethash "retiring" result)))
                 (setq romacs-mail--replaced t)
                 (setf (romacs-mail--conn-retiring conn) t))
+               ;; It would change what came since a list or thread was shown.
+               ((or err (not (seq-contains-p (gethash "capabilities" msg) "seen" #'equal)))
+                (romacs-mail--refuse conn "outdated" romacs-mail--outdated))
                (t (romacs-mail--ready conn)))))
     (romacs-mail--refuse conn "outdated" romacs-mail--outdated)))
 
@@ -706,9 +682,7 @@ It upgrades the index, or cannot: each request is then answered with that."
 (defun romacs-mail--handle-event (method params)
   "Dispatch daemon notification METHOD with PARAMS."
   (pcase method
-    ("status"
-     (setq romacs-mail--status params)
-     (run-hook-with-args 'romacs-mail-status-functions params))
+    ("status" (romacs-mail--take-status params))
     ("changed" (run-hook-with-args 'romacs-mail-changed-functions params))
     ("snippets" (run-hook-with-args 'romacs-mail-snippets-functions params))
     ("arrived" (romacs-mail--notify-arrived params))
@@ -724,12 +698,11 @@ It upgrades the index, or cannot: each request is then answered with that."
      ((gethash "hello" msg)
       (romacs-mail--handle-hello conn msg))
      ((integerp id)
-      (setf (romacs-mail--conn-sends conn) (delq id (romacs-mail--conn-sends conn)))
-      (when-let* ((cb (gethash id (romacs-mail--conn-pending conn))))
+      (let ((callback (cdr (gethash id (romacs-mail--conn-pending conn)))))
         (remhash id (romacs-mail--conn-pending conn))
         ;; The next message is not lost with this one.
         (condition-case-unless-debug err
-            (funcall cb (gethash "result" msg) (gethash "error" msg))
+            (when callback (funcall callback (gethash "result" msg) (gethash "error" msg)))
           (error (romacs-mail--notify (error-message-string err) 'error)))))
      ((stringp method)
       (let ((params (or (gethash "params" msg) (romacs-agent-rpc-object))))
@@ -759,7 +732,8 @@ ended before it was ready would end so again: the next request starts it."
        ((null unready) (romacs-mail--schedule-reconnect))
        ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
         (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
-                             'error))))))
+                             'error)))
+      (run-hook-with-args 'romacs-mail-status-functions (romacs-agent-rpc-object)))))
 
 (defun romacs-mail--filter (process chunk)
   "Process filter for the `romacs-mail' socket PROCESS receiving CHUNK."

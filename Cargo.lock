@@ -3843,6 +3843,7 @@ dependencies = [
  "memchr",
  "rustc-hash 2.1.3",
  "simdutf8",
+ "unicode-bidi",
 ]
 
 [[package]]

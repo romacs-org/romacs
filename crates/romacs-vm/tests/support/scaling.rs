@@ -72,7 +72,6 @@ pub struct Growth {
     pub figure: f64,
 }
 
-#[expect(clippy::cast_precision_loss, reason = "a test's sizes and instruction counts are far below 2^52")]
 fn float(n: u64) -> f64 {
     n as f64
 }

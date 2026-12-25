@@ -63,6 +63,8 @@ TOKEN = re.compile(r'''
   | (?P<unsafe>(?<!r\#)\bunsafe\b)
 ''', re.VERBOSE)
 STRING_BODY = re.compile(r'(?:[^"\\]|\\.)*"', re.DOTALL)
+NEWLINE = re.compile('\n')
+NOT_NEWLINE = re.compile(r'[^\n]')
 BLOCK_EDGE = re.compile(r'/\*|\*/')
 KIND = (
     ('block', re.compile(r'unsafe\s*\{')),
@@ -88,6 +90,15 @@ def block_end(src, start):
         if depth == 0:
             return pos
     return len(src)
+
+
+def blanked(src, spans):
+    """SRC with its SPANS, (start, end) in order, blank but for their newlines."""
+    out, at = [], 0
+    for start, end in spans:
+        out += src[at:start], NOT_NEWLINE.sub(' ', src[start:end])
+        at = end
+    return ''.join([*out, src[at:]])
 
 
 def lex(src):
@@ -118,12 +129,7 @@ def lex(src):
             end = m.end()
         blanks.append((start, end))
         pos = end
-    code = list(src)
-    for start, end in blanks:
-        for i in range(start, end):
-            if code[i] != '\n':
-                code[i] = ' '
-    return ''.join(code), comments, keywords
+    return blanked(src, blanks), comments, keywords
 
 
 def kind_of(code, offset):
@@ -161,7 +167,7 @@ def documented(kind, note):
 
 def annotator(src, code, comments):
     """(line of an offset, the annotation of an offset) for SRC lexed into CODE and COMMENTS."""
-    newlines = [i for i, c in enumerate(src) if c == '\n']
+    newlines = [m.start() for m in NEWLINE.finditer(src)]
     line_of = lambda offset: bisect.bisect_left(newlines, offset)  # noqa: E731
     line_start = lambda line: newlines[line - 1] + 1 if line else 0  # noqa: E731
     comments_by_line = {}
@@ -177,10 +183,10 @@ def annotator(src, code, comments):
     return line_of, note
 
 
-def file_census(src):
-    """([(kind, documented, declared, line)] for each unsafe site in SRC, the
-    number of attributes in SRC that allow unsafe_op_in_unsafe_fn)."""
-    code, comments, keywords = lex(src)
+def file_census(src, lexed=None):
+    """([(kind, documented, declared, line)] for each unsafe site in SRC, LEXED
+    its lex, the number of attributes in SRC that allow unsafe_op_in_unsafe_fn)."""
+    code, comments, keywords = lexed or lex(src)
     line_of, note = annotator(src, code, comments)
     sites = []
     for offset in keywords:
@@ -239,14 +245,18 @@ def census(root):
     'allows' (source attributes that relax unsafe_op_in_unsafe_fn)}."""
     counts = {}
     for crate, _, src in rust_sources(root):
-        tally = counts.setdefault(crate, Counter())
-        sites, allows = file_census(src)
-        tally['allows'] += allows
-        for kind, ok, declared, _ in sites:
-            tally[kind] += 1
-            tally['sites'] += 1
-            tally['undocumented'] += not ok
-            tally['declared'] += declared
+        counts.setdefault(crate, Counter()).update(tally(src))
+    return counts
+
+
+def tally(src, lexed=None):
+    """What census counts of one file, SRC, LEXED its lex."""
+    sites, allows = file_census(src, lexed)
+    counts = Counter(allows=allows, sites=len(sites))
+    for kind, ok, declared, _ in sites:
+        counts[kind] += 1
+        counts['undocumented'] += not ok
+        counts['declared'] += declared
     return counts
 
 

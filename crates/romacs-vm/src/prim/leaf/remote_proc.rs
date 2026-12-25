@@ -1,7 +1,6 @@
 //! Remote process execution (`Exec`), multiplexed async process attachment onto
 //! `subprocess.rs`, remote signal/resize/EOF hooks, and remote watch draining.
 #![expect(clippy::too_many_arguments, reason = "mirrors Emacs process-file / make-process primitive arities")]
-#![expect(clippy::unnecessary_wraps, reason = "Leaf process hooks return Result to match process.rs")]
 #![expect(clippy::similar_names, reason = "POSIX pid/ppid bindings mirror Emacs process-attributes")]
 #![expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "validated positive PTY dimensions and watch IDs")]
 use std::os::fd::AsFd;

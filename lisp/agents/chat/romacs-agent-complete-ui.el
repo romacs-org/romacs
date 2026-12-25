@@ -9,6 +9,7 @@
 (require 'romacs-popup)
 (require 'romacs-input)
 (require 'romacs-agent-composer-slash)
+(require 'romacs-agent-composer-tray)
 (require 'seq)
 (require 'subr-x)
 
@@ -65,11 +66,11 @@ measured GLYPH width and ROW height, then request whole frame cells."
 
 (defun romacs-agent-complete-ui--draw ()
   "Show a passive card above the input, without taking its focus."
-  (let* ((pos (frame-position (selected-frame)))
+  (let* ((left (car (frame-position (selected-frame))))
          (root (romacs-chrome-root-frame))
          (height (frame-char-height root))
          (border (plist-get (alist-get 'card romacs-popup-look) :padding))
-         (bottom (- (cdr pos) (* 2 border) 6))
+         (bottom (- (romacs-agent-composer-tray-top) (* 2 border) romacs-input-above-gap))
          (columns (min 82 (window-body-width)))
          (size (romacs-agent-complete-ui--geometry
                 columns (- bottom (romacs-chrome-top root))
@@ -85,7 +86,7 @@ measured GLYPH width and ROW height, then request whole frame cells."
           (insert (string-join lines "\n"))
           (goto-char (point-min)))
         (romacs-popup-show 'card menu :columns columns :lines cells
-                           :anchor (cons (car pos) (- bottom (* height cells))))))))
+                           :anchor (cons left (- bottom (* height cells))))))))
 
 (defun romacs-agent-complete-ui--header ()
   (when (and (boundp 'romacs-agent-composer--chat) (buffer-live-p romacs-agent-composer--chat))

@@ -1,15 +1,11 @@
-//! One-test process: an `insert` allocates nothing per call of its own. Its
+//! An `insert` allocates nothing per call of its own. Its
 //! change bracket built its registers and its hooks' arguments in fresh Vecs
 //! at every insertion, whether a hook ran or not (`prims/insdel.rs`,
 //! `prims/change.rs`). The text grows the buffer's storage now and then, so
 //! the bar is per 100 insertions, not none. The buffers keep no undo, as a
 //! temporary buffer does.
 use romacs_vm::Vm;
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure};
-#[global_allocator]
-static A: Counting = Counting;
+use crate::counting_alloc::measure;
 
 #[test]
 fn an_insert_allocates_nothing_of_its_own() {

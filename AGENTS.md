@@ -83,11 +83,13 @@ your branch, as does `romacs_dev_guide` given a worktree.
 - Keep generated output out of Git. Build into `OUT_DIR`, compute in Lisp at
   load time with keyed inputs, or derive at check time. Put workspace members
   under `crates/` and name every top-level entry in `ARCHITECTURE.md`.
-- Keep all Rust targets free of compiler and Clippy warnings, including
-  `clippy::pedantic`. Run `python3 tools/check-derived` to check the workspace.
+- Keep all Rust targets free of compiler and Clippy warnings, including the
+  pedantic lints the root `Cargo.toml` leaves on. Run
+  `python3 tools/check-derived` to check the workspace.
 - `tools/lib/smells.py` compares source against the merge-base with
   `ROMACS_BASE` (default `beta`). No new or growing files over 800 lines or
-  functions over 40 Lisp or 50 Rust code lines. Respect the unsafe, unused,
+  functions over 40 Lisp or 50 Rust code lines. No new mutable statics. A new
+  or growing struct over 15 fields is a warning. Respect the unsafe, unused,
   primitive, generated, unwrap and unfinished-work checks. Explain deliberate
   exceptions where they occur (`#[expect(lint, reason = "...")]`, `TODO(#N)`
   or `SMELL(kind): reason`).
@@ -126,7 +128,12 @@ that no other test does, and see it fail on that defect. Prefer one test of a
 real workflow or data guard to many of helpers, wording, mocks or input no
 caller can produce. Before deleting tests, plant realistic defects in the code
 they cover and keep what alone catches one. Delete whole tests, do not rewrite
-them smaller. A test that always skips detects nothing.
+them smaller. A test that always skips detects nothing. Tests are part of the
+codebase: put decisions, state transitions and invariants in pure functions a
+test drives with no live VM state, display, process, sleep or cold world, and
+keep thin end-to-end tests for the real OS wiring. Test the policy, not each
+helper. If that takes sleeps, PID files or heavy scaffolding, fix the module's
+seam first.
 
 1. Reproduce the observable failure at its owner. Run a focused Rust test,
    actual Lisp or an isolated native UI journey. Check existing callers too.

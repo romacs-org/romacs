@@ -1332,6 +1332,26 @@ sys.exit(g['main']())
         self.assertIn('cargo', output.getvalue())
         self.assertNotIn('Traceback', output.getvalue())
 
+    def test_a_tool_that_cannot_run_has_no_identity(self):
+        # Another one on PATH would run in its place, under this one's name.
+        place = self.root / 'tools'
+        place.mkdir()
+        names = ('cargo', 'rustc', 'cargo-nextest', 'sccache', 'labwc', 'wtype', 'weston', 'Xvfb', 'xauth', 'xdpyinfo')
+        for name in names:
+            (place / name).write_text('#!/bin/sh\n')
+            (place / name).chmod(0o755)
+        (place / 'fonts.conf').touch(0o644)
+        here = str(place)
+        with mock.patch.multiple(gate, TOOLCHAIN=here, NEXTEST=here, DISPLAY_TOOLS=here, SCCACHE=f'{here}/sccache',
+                                 LABWC=f'{here}/labwc', WTYPE=f'{here}/wtype', GUI_FONTCONFIG=f'{here}/fonts.conf'):
+            gate.environment_identity(self.wt)
+            for name in names:
+                with self.subTest(name=name):
+                    (place / name).chmod(0o644)
+                    with self.assertRaisesRegex(gate.MissingTool, f'^{name}$'):
+                        gate.environment_identity(self.wt)
+                    (place / name).chmod(0o755)
+
     def test_configured_tool_refuses_reuse(self):
         config = self.root / 'cargo/config.toml'
         config.parent.mkdir()
@@ -1374,11 +1394,17 @@ sys.exit(g['main']())
         expected = __import__('hashlib').sha256(gate.env(self.wt)['PATH'].encode()).hexdigest()
         self.assertEqual(identity[1]['build']['PATH'], expected)
         self.assertEqual(identity[1]['test']['PATH'], expected)
+        # One profile can hold both tools. A toolchain with a nextest of its own follows NEXTEST.
+        own = (pathlib.Path(gate.TOOLCHAIN) / 'cargo-nextest').is_file()
+        rust = list(dict.fromkeys([gate.NEXTEST, gate.TOOLCHAIN] if own else [gate.TOOLCHAIN, gate.NEXTEST]))
         for value in ('', 'relative/bin', '/somewhere:/shadow'):
             with self.subTest(value=value), mock.patch.dict(os.environ, {
                     'ROMACS_GATE_TOOLCHAIN': value, 'ROMACS_GATE_NEXTEST': value}):
                 self.assertEqual(gate.env()['PATH'], gate.gate_path())
-                self.assertEqual(gate.gate_path().split(':')[:2], [gate.TOOLCHAIN, gate.NEXTEST])
+                path = gate.gate_path().split(':')
+                self.assertEqual(path[:len(rust)], rust)
+                self.assertEqual(len(path), len(set(path)))
+                self.assertTrue(set(value.split(':')).isdisjoint(path))
 
     def test_environment_source_scan_failure_refuses(self):
         self.assertEqual(self.submit(), 0)

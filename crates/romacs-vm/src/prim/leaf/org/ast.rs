@@ -485,9 +485,15 @@ impl Leaf<'_> {
         {
             chain.pop();
         }
-        let mut cur_parent = sec_node;
+        let (mut cur_parent, mut structure) = (sec_node, None);
         for elem in &chain {
-            let Some(node) = self.org_build_element_node(view, mapper, syms, elem, cur_parent, Value::NIL)? else {
+            let built = match elem.kind {
+                ElementKind::PlainList { .. } | ElementKind::Item { .. } => {
+                    self.org_build_list_node(view, mapper, syms, elem, cur_parent, &mut structure)?
+                }
+                _ => self.org_build_element_node(view, mapper, syms, elem, cur_parent, Value::NIL)?,
+            };
+            let Some(node) = built else {
                 return Ok(syms.fallback);
             };
             cur_parent = node;
@@ -619,7 +625,9 @@ fn top_drawer(bytes: &[u8]) -> TopDrawer {
     }
 }
 
-fn elem_parray(mapper: &mut ByteCharMapper<'_>, syms: &OrgSyms, elem: &Element, parent: Value) -> R<[Value; STD_LEN]> {
+pub(super) fn elem_parray(
+    mapper: &mut ByteCharMapper<'_>, syms: &OrgSyms, elem: &Element, parent: Value,
+) -> R<[Value; STD_LEN]> {
     let mut p = Leaf::org_empty_parray(syms);
     p[SLOT_MODE] = syms.mode(elem);
     p[SLOT_GRANULARITY] = syms.granularity;

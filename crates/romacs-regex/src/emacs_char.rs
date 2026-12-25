@@ -34,64 +34,6 @@ pub const MAX_MULTIBYTE_LENGTH: usize = 5;
 /// Note: this must be updated if `MAX_CHAR` is ever increased.
 pub const MAX_MULTIBYTE_LEADING_CODE: u8 = 0xF8;
 
-/// A validated Emacs character code in the 22-bit range `0..=MAX_CHAR`.
-///
-/// Issue #131: the historical bug class was treating an Emacs character code as
-/// a Rust [`char`] (e.g. `char::from_u32(code)`) or packing it into a Rust
-/// `String`. That silently succeeds for codes in the in-Unicode Private-Use
-/// area — colliding a real nerd-font glyph with an eight-bit raw byte — and
-/// fails outright for eight-bit (`0x3FFF80..`) and non-Unicode (`>0x10FFFF`)
-/// codes, which are NOT Unicode scalar values.
-///
-/// `EmacsChar` makes that mistake un-writable: it is a distinct type from both
-/// `char` and a bare `u32`, and the only conversions to/from a Rust `char` or a
-/// raw byte are the explicit, correct ones below. The canonical serialisation
-/// is the internal multibyte byte form via [`char_string`] (GNU
-/// `CHAR_STRING`), never an in-Unicode sentinel.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct EmacsChar(u32);
-
-impl EmacsChar {
-    /// Largest valid code (`MAX_CHAR`, 22-bit).
-    pub const MAX: u32 = MAX_CHAR;
-
-    /// Wrap a code, returning `None` if it exceeds `MAX_CHAR`.
-    #[inline]
-    #[must_use]
-    pub fn from_code(code: u32) -> Option<Self> {
-        (code <= MAX_CHAR).then_some(Self(code))
-    }
-
-    /// Wrap a code without range checking (debug-asserts validity).
-    #[inline]
-    #[must_use]
-    pub fn from_code_unchecked(code: u32) -> Self {
-        debug_assert!(code <= MAX_CHAR, "EmacsChar out of range: {code:#x}");
-        Self(code)
-    }
-
-    /// A Rust scalar value as an Emacs character (always in range).
-    #[inline]
-    #[must_use]
-    pub fn from_char(c: char) -> Self {
-        Self(c as u32)
-    }
-
-    /// The raw 22-bit code.
-    #[inline]
-    #[must_use]
-    pub fn code(self) -> u32 {
-        self.0
-    }
-
-    /// As a Rust `char`, or `None` for eight-bit/non-Unicode codes.
-    #[inline]
-    #[must_use]
-    pub fn as_rust_char(self) -> Option<char> {
-        char::from_u32(self.0)
-    }
-}
-
 /// Start of the raw-byte character range.
 pub const BYTE8_OFFSET: u32 = 0x3F_FF00;
 
@@ -134,18 +76,6 @@ pub fn unibyte_to_char(byte: u8) -> u32 {
     } else {
         byte8_to_char(byte)
     }
-}
-
-/// If `c` is not ASCII, make it multibyte. Assumes `c < 256`.
-///
-/// Mirrors GNU `make_char_multibyte` (`character.h`). This is identical to
-/// [`unibyte_to_char`] but documents the intent (turning a unibyte char
-/// stored in a multibyte buffer into its raw-byte representation).
-#[inline]
-#[must_use]
-pub fn make_char_multibyte(c: i32) -> u32 {
-    debug_assert!((0..0x100).contains(&c));
-    unibyte_to_char(c.to_le_bytes()[0])
 }
 
 /// Convert a raw-byte character code back to its byte value.
@@ -318,7 +248,7 @@ mod tests {
             assert_eq!(string_char(&buf[..len]), (code, len));
         }
         for byte in u8::MIN..=u8::MAX {
-            let ch = make_char_multibyte(i32::from(byte));
+            let ch = unibyte_to_char(byte);
             assert_eq!(char_to_byte8(ch), byte);
         }
     }

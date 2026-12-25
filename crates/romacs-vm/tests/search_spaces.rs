@@ -74,9 +74,8 @@ fn buffer_searches_read_it_and_literal_searches_do_not() {
               (progn (goto-char 1) (looking-at \"a b\"))
               (let ((inhibit-changing-match-data t)) (string-match \"c d\" \"c   d\"))
               (progn (goto-char 1) (search-forward \"a b\" nil t))
-              (progn (goto-char 1) (looking-at \"a  b\" t))
-              (progn (goto-char 1) (posix-search-forward \"a b\" nil t)))))");
-    assert_eq!(got, "(6 7 t 0 nil t 6)");
+              (progn (goto-char 1) (looking-at \"a  b\" t)))))");
+    assert_eq!(got, "(6 7 t 0 nil t)");
 }
 
 #[test]

@@ -5,6 +5,9 @@ use std::path::PathBuf;
 mod source_only_bootstrap;
 use source_only_bootstrap::SourceOnlyEmacsLisp;
 use source_only_bootstrap::lisp_path::library;
+#[path = "support/load_steps.rs"]
+mod load_steps;
+use load_steps::{assert_file_completed, assert_file_stopped_at};
 
 #[test]
 fn inline_dependency_frontier() {
@@ -22,24 +25,13 @@ fn inline_dependency_frontier() {
     let result = vm.load_file(&library(&root, "ert.el")).map(|_| ());
     println!("ERT: {result:?}");
     let report = vm.load_report();
-    for (name, completed, total, ordinal, head) in [
-        ("inline.el", 22, 22, 0, ""),
-        ("macroexp.el", 50, 50, 0, ""),
-        ("cl-macs.el", 176, 176, 0, ""),
-        ("cl-lib.el", 93, 96, 94, "(define-minor-mode cl-old-struct-compat-mode"),
-        ("ert.el", 0, 204, 1, "(require 'cl-lib)"),
-    ] {
-        let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
-            .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}")))
-            .collect();
-        assert_eq!(steps.iter().filter(|s| s["status"] == "ok").count(), completed,
-            "remeasure successful prefix of {name}/{total}");
-        if ordinal != 0 {
-            let failed = steps.iter().find(|s| s["status"] != "ok").unwrap();
-            assert_eq!(failed["ordinal"], ordinal);
-            assert!(failed["source"].as_str().unwrap().starts_with(head), "failing form of {name}: {failed}");
-            assert!(failed["error"].as_str().unwrap().ends_with("(void-function define-minor-mode)"));
-        }
+    for file in ["/inline.el", "/macroexp.el", "/cl-macs.el"] {
+        assert_file_completed(&report, file);
     }
+    // cl-macs ran to its end, then the failed require around it took its `provide' back.
+    assert_eq!(vm.eval_source("(list (fboundp 'cl-typep) (featurep 'cl-macs))").unwrap().display().unwrap(), "(t nil)");
+    assert_file_stopped_at(&report, "/cl-lib.el", "(define-minor-mode cl-old-struct-compat-mode", "(void-function define-minor-mode)");
+    let failed = assert_file_stopped_at(&report, "/ert.el", "(require 'cl-lib)", "(void-function define-minor-mode)");
+    assert_eq!(failed["source"], "(require 'cl-lib)");
     assert_eq!(vm.eval_source("(list (featurep 'inline) (featurep 'macroexp) (car (symbol-function 'define-inline)))").unwrap().display().unwrap(), "(t t macro)");
 }

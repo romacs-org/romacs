@@ -76,27 +76,24 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Load `resources.json` from `cache_dir` if present, else from `resources_path`
-/// and cache it in `cache_dir/resources.json`.
+/// The scriptlet catalogue: the file at `resources_path`, copied to
+/// `cache_dir/resources.json`, whose copy serves a start given no path.
 ///
 /// # Errors
-/// Returns an error if reading or caching the resource file fails.
+/// Returns an error if the file cannot be read.
 pub fn load_resources_text(
     cache_dir: &Path,
     resources_path: Option<&Path>,
 ) -> Result<Option<String>, String> {
     let cached = cache_dir.join("resources.json");
-    if cached.is_file() {
-        let text = fs::read_to_string(&cached)
-            .map_err(|err| format!("read {}: {err}", cached.display()))?;
-        return Ok(Some(text));
-    }
-    let Some(source) = resources_path.filter(|p| p.is_file()) else {
-        return Ok(None);
+    let read = |path: &Path| fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()));
+    let Some(source) = resources_path.filter(|path| path.is_file()) else {
+        return cached.is_file().then(|| read(&cached)).transpose();
     };
-    let text = fs::read_to_string(source)
-        .map_err(|err| format!("read {}: {err}", source.display()))?;
-    let _ = atomic_write(&cached, text.as_bytes());
+    let text = read(source)?;
+    if fs::read(&cached).ok().as_deref() != Some(text.as_bytes()) {
+        let _ = atomic_write(&cached, text.as_bytes());
+    }
     Ok(Some(text))
 }
 
@@ -192,14 +189,13 @@ mod tests {
         .to_string();
         fs::write(&res_src, &resources).expect("write resources");
         let cache = dir.join("cache");
-        let (engine, net, cos, count) = build_engine(
+        let (engine, count) = build_engine(
             &[("||ads.example^$script\nexample.com##.ad\nexample.com##+js(probe)\n", false)],
             Some(&resources),
         )
         .expect("build");
         let mut meta = EngineMeta {
-            network_rules: net,
-            cosmetic_rules: cos,
+            network_rules: 1,
             resources: count,
             last_updated: 123,
             ready: true,
@@ -209,7 +205,7 @@ mod tests {
         assert!(meta.engine_sha256.is_some());
         let (restored, restored_meta) =
             load_cached(&cache, Some(&res_src)).expect("load").expect("present");
-        assert_eq!(restored_meta.network_rules, net);
+        assert_eq!(restored_meta.network_rules, 1);
         assert_eq!(restored_meta.resources, 1);
         assert!(cache.join("resources.json").is_file());
         let cos_res = restored.url_cosmetic_resources("https://example.com/");
@@ -218,14 +214,26 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// An update of Romacs brings a new catalogue; the copy of the old one
+    /// must not stand in its way.
+    #[test]
+    fn a_new_resource_catalogue_replaces_the_cached_copy() {
+        let dir = temp_dir("catalogue");
+        let (cache, source) = (dir.join("cache"), dir.join("bundled.json"));
+        for catalogue in ["[1]", "[2]"] {
+            fs::write(&source, catalogue).expect("write the catalogue");
+            assert_eq!(load_resources_text(&cache, Some(&source)).expect("load").as_deref(), Some(catalogue));
+            assert_eq!(load_resources_text(&cache, None).expect("load").as_deref(), Some(catalogue), "with no path");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn mismatched_engine_hash_ignores_cache() {
         let dir = temp_dir("mismatch");
         let cache = dir.join("cache");
-        let (engine, net, cos, _) = build_engine(&[("||ads.example^$script\n", false)], None).expect("build");
+        let (engine, _) = build_engine(&[("||ads.example^$script\n", false)], None).expect("build");
         let mut meta = EngineMeta {
-            network_rules: net,
-            cosmetic_rules: cos,
             last_updated: 100,
             ready: true,
             ..EngineMeta::default()

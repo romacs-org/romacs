@@ -46,7 +46,7 @@ reads none)."
     (let* ((text (format "look [image](%s) and [image](%smissing.png)" shot dir))
            (shown (romacs-agent-log-images-message text)))
       (should (equal (substring-no-properties (car shown)) text))
-      (should (equal (get-text-property 5 'display (car shown)) "▣ shot.png"))
+      (should (equal (get-text-property 5 'display (car shown)) (romacs-agent-log-images--label "shot.png")))
       (should-not (get-text-property (string-search "[image](/" text 10) 'display (car shown)))
       (let* ((rows (split-string (cdr shown) "\n"))
              (slices (mapcar (lambda (row) (get-text-property 2 'display row)) rows)))
@@ -75,38 +75,24 @@ reads none)."
       (should (equal (margins (list (list 40 3 shot) (list 30 3 shot))) (list romacs-agent-log-images--margin)))
       (should (equal (margins (list (list 40 3 shot) (list 30 5 shot))) '(0))))))
 
-(ert-deftest romacs-agent-log-images-the-composer-shows-its-links ()
-  ;; An overlay labels the link with its file name.  Typing after the link
-  ;; reuses its overlay without reading the file again.
-  (romacs-agent-log-images-tests--with
-    (with-temp-buffer
-      (let ((start (point-min-marker)) (reads 0)
-            (header (symbol-function 'romacs-image-header-size)))
-        (cl-letf (((symbol-function 'romacs-image-header-size)
-                   (lambda (file) (cl-incf reads) (funcall header file))))
-          (insert (romacs-agent-log-images-link shot))
-          (romacs-agent-log-images-composer start)
-          (let ((links romacs-agent-log-images--composer))
-            (should (equal (overlay-get (car links) 'display) "▣ shot.png"))
-            (should (equal (overlays-in (point-min) (point-max)) links))
-            (should (= reads 1))
-            (insert " why")
-            (romacs-agent-log-images-composer start)
-            (should (eq romacs-agent-log-images--composer links))
-            (should (= reads 1))
-            (should (equal (buffer-string) (format "[image](%s) why" shot)))
-            (delete-region (- (point-max) 5) (point-max))
-            (romacs-agent-log-images-composer start)
-            (should-not romacs-agent-log-images--composer)
-            (should-not (overlays-in (point-min) (point-max)))
-            ;; A link to no file shows its text, and typing reads it no more.
-            (insert ") [image](/no/such.png)")
-            (romacs-agent-log-images-composer start)
-            (should-not (overlay-get (car (last romacs-agent-log-images--composer)) 'display))
-            (setq reads 0)
-            (insert "x")
-            (romacs-agent-log-images-composer start)
-            (should (= reads 0))))))))
+(ert-deftest romacs-agent-log-images-the-composer-numbers-its-links ()
+  ;; An overlay stays while its link and number do, as text is typed after
+  ;; it; a new number, as an image put in before it gives, is drawn.
+  (with-temp-buffer
+    (insert "[image](/s.png)")
+    (let ((mark (list (point-min) (point-max) "/s.png")))
+      (romacs-agent-log-images-composer (list (append mark '(1))))
+      (let ((overlay (car romacs-agent-log-images--composer)))
+        (insert " why")
+        (romacs-agent-log-images-composer (list (append mark '(1))))
+        (should (eq (car romacs-agent-log-images--composer) overlay)))
+      (romacs-agent-log-images-composer (list (append mark '(2))))
+      (should (equal (overlay-get (car romacs-agent-log-images--composer) 'display)
+                     (romacs-agent-log-images--label "2")))
+      (should (equal (overlays-in (point-min) (point-max)) romacs-agent-log-images--composer))
+      (should (equal (buffer-string) "[image](/s.png) why"))
+      (romacs-agent-log-images-composer nil)
+      (should-not (overlays-in (point-min) (point-max))))))
 
 (defmacro romacs-agent-log-images-tests--native (offers text images &rest body)
   "BODY with mocks of the native clipboard primitives: offers OFFERS, text
