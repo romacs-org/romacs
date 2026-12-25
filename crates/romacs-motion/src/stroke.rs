@@ -1,6 +1,8 @@
 //! Strokes: round lines through a few points, drawn with their edges' true
 //! coverage at whatever size they are shown.
 
+use std::ops::Range;
+
 /// The most points in all of a film's strokes.
 pub const MAX_POINTS: usize = 4096;
 /// Places, widths and clearings are kept in so many parts of a column.
@@ -45,12 +47,16 @@ impl Stroke {
     #[must_use]
     pub fn points(&self) -> usize { self.points.len() }
 
-    /// Whether some of it can be in COLUMN: a curve goes a little past its points.
+    /// Whether some of it can be in COLUMN. Between two points a curve goes
+    /// past those round them by at most an eighth of the way they span: what
+    /// draws it the other way from a neighbour is t(1 - t)/2 of that.
     pub(crate) fn reaches(&self, column: u32) -> bool {
+        let across = || self.points.iter().map(|point| i64::from(point.x));
+        let (first, last) = (across().min().unwrap_or(0), across().max().unwrap_or(0));
+        let broad = self.points.iter().map(|point| i64::from(point.breadth)).max().unwrap_or(0);
+        let past = (last - first + 7) / 8 + (broad + 1) / 2 + i64::from(self.clear);
         let parts = |columns: u32| i64::from(columns) * 1024;
-        let past = |point: &Point| i64::from(point.breadth / 2 + self.clear) + 256;
-        self.points.iter().any(|point| i64::from(point.x) + past(point) > parts(column))
-            && self.points.iter().any(|point| i64::from(point.x) - past(point) < parts(column + 1))
+        last + past > parts(column) && first - past < parts(column + 1)
     }
 
     /// It as bytes at the end of OUT, for [`Self::read`].
@@ -63,17 +69,18 @@ impl Stroke {
         }
     }
 
-    /// The strokes written to BYTES: none for bytes that are nothing else.
+    /// The strokes written to BYTES: none for bytes that are nothing else, or
+    /// say what [`Self::new`] and [`Point::new`] refuse.
     #[must_use]
     pub fn read(mut bytes: &[u8]) -> Option<Vec<Self>> {
         let mut strokes = vec![];
         while let Some((&[a, b, c, d], rest)) = bytes.split_first_chunk::<HEAD>() {
             let (points, after) = rest.split_at_checked(usize::from(u16::from_le_bytes([c, d])) * POINT)?;
-            if points.is_empty() { return None; }
             let points = points.as_chunks::<POINT>().0.iter().map(|&[a, b, c, d, e, f, ink]| {
-                Point { x: i16::from_le_bytes([a, b]), y: i16::from_le_bytes([c, d]), breadth: u16::from_le_bytes([e, f]), ink }
-            }).collect();
-            strokes.push(Self { clear: u16::from_le_bytes([a, b]), points });
+                let place = |bytes| f64::from(i16::from_le_bytes(bytes)) / PARTS;
+                Point::new([place([a, b]), place([c, d]), f64::from(u16::from_le_bytes([e, f])) / PARTS, f64::from(ink) / 255.0])
+            }).collect::<Option<_>>()?;
+            strokes.push(Self::new(f64::from(u16::from_le_bytes([a, b])) / PARTS, points)?);
             bytes = after;
         }
         bytes.is_empty().then_some(strokes)
@@ -139,46 +146,101 @@ impl Dot {
 
 /// STROKES, a later one over those before it, on WIDTH by HEIGHT pixels,
 /// COLUMN to a column: how much of the colour each takes, rows from the top.
-pub(crate) fn drawn(strokes: &[Stroke], (width, height): (u32, u32), column: u32) -> Vec<u8> {
-    let mut canvas = Canvas { width: width as usize, height: height as usize, ink: vec![0.0; width as usize * height as usize] };
-    for stroke in strokes { canvas.draw(&stroke.curve(pixels(column as usize), pixels(height as usize) / 2.0)); }
+pub(crate) fn drawn(strokes: &[Stroke], size: (u32, u32), column: u32) -> Vec<u8> {
+    let mut canvas = Canvas::new(size);
+    for stroke in strokes { canvas.draw(&stroke.curve(pixels(column as usize), pixels(canvas.height) / 2.0)); }
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "inks are from 0 to 255")]
     canvas.ink.into_iter().map(|ink| ink.round() as u8).collect()
 }
 
-/// A number of pixels, which are few.
-fn pixels(side: usize) -> f32 { f32::from(u16::try_from(side).unwrap_or(u16::MAX)) }
+/// Whether [`drawn`] looks at pixels at most MOST times for any of PICTURES
+/// at SIZE, COLUMN pixels to a column.
+pub(crate) fn drawn_within(most: usize, pictures: &[Vec<Stroke>], size: (u32, u32), column: u32) -> bool {
+    let (canvas, middle) = ((size.0 as usize, size.1 as usize), pixels(size.1 as usize) / 2.0);
+    pictures.iter().all(|strokes| strokes.iter().try_fold(most, |left, stroke| {
+        let curve = stroke.curve(pixels(column as usize), middle);
+        let areas = pieces(&curve, canvas).map(|(_, area)| area).chain([whole(&curve, canvas)]);
+        areas.map(|area| area.pixels()).try_fold(left, usize::checked_sub)
+    }).is_some())
+}
 
-struct Canvas { width: usize, height: usize, ink: Vec<f32> }
+/// A number of pixels, or of pieces of a curve, which are few.
+#[expect(clippy::cast_precision_loss, reason = "far below 2^24")]
+fn pixels(side: usize) -> f32 { side as f32 }
+
+/// The pixels some columns and rows have in common.
+#[derive(Clone)]
+struct Area { across: Range<usize>, down: Range<usize> }
+
+impl Area {
+    fn pixels(&self) -> usize { self.across.len() * self.down.len() }
+}
+
+/// The straight pieces of CURVE that touch WIDTH by HEIGHT pixels, and those
+/// each may touch: a lone dot is a piece from it to itself.
+fn pieces(curve: &[Dot], (width, height): (usize, usize)) -> impl Iterator<Item = ([Dot; 2], Area)> {
+    let ends = |at: usize| [curve[at], curve[(at + 1).min(curve.len() - 1)]];
+    (0..curve.len().max(2) - 1).map(ends).map(move |[from, to]| {
+        let reach = from.half.max(to.half) + from.clear.max(to.clear) + 1.0;
+        let span = |a: f32, b: f32, most: usize| {
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "cut to the canvas, negative ones to 0")]
+            let (first, last) = ((a.min(b) - reach) as usize, (a.max(b) + reach).ceil() as usize);
+            first..last.min(most)
+        };
+        ([from, to], Area { across: span(from.x, to.x, width), down: span(from.y, to.y, height) })
+    }).filter(|(_, area)| area.pixels() > 0)
+}
+
+/// The least area that holds each of the pieces of CURVE.
+fn whole(curve: &[Dot], canvas: (usize, usize)) -> Area {
+    let both = |a: Range<usize>, b: Range<usize>| a.start.min(b.start)..a.end.max(b.end);
+    let areas = pieces(curve, canvas).map(|(_, area)| area);
+    areas.reduce(|a, b| Area { across: both(a.across, b.across), down: both(a.down, b.down) }).unwrap_or(Area { across: 0..0, down: 0..0 })
+}
+
+/// How far a pixel is from a curve, and what the nearest piece does to it:
+/// how much that inks it and how much of the rest of it it clears.
+type Over = (f32, f32, f32);
+
+/// The ink of a picture, what the stroke being drawn does to it, and how
+/// often a pixel was looked at.
+struct Canvas { width: usize, height: usize, ink: Vec<f32>, over: Vec<Over>, looks: usize }
 
 impl Canvas {
-    fn draw(&mut self, curve: &[Dot]) {
-        let ends = |at: usize| [curve[at], curve[(at + 1).min(curve.len() - 1)]];
-        // How far each pixel is from the curve, and what the nearest piece does
-        // to it: the pieces of one stroke do not cover one another.
-        let mut over = vec![(f32::INFINITY, 0.0, 0.0); self.ink.len()];
-        for [from, to] in (0..curve.len().max(2) - 1).map(ends) {
-            let reach = from.half.max(to.half) + from.clear.max(to.clear) + 1.0;
-            let span = |a: f32, b: f32, most: usize| {
-                #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "cut to the canvas, negative ones to 0")]
-                let (first, last) = ((a.min(b) - reach) as usize, (a.max(b) + reach).ceil() as usize);
-                first..last.min(most)
-            };
-            for y in span(from.y, to.y, self.height) {
-                for x in span(from.x, to.x, self.width) {
-                    let new = covered([from, to], (pixels(x) + 0.5, pixels(y) + 0.5));
-                    let over = &mut over[y * self.width + x];
-                    if new.0 < over.0 { *over = new; }
-                }
-            }
+    fn new((width, height): (u32, u32)) -> Self {
+        let (width, height) = (width as usize, height as usize);
+        Self { width, height, ink: vec![0.0; width * height], over: vec![(f32::INFINITY, 0.0, 0.0); width * height], looks: 0 }
+    }
+
+    /// Have each pixel of AREA, X, Y and what `over` and `ink` have for it, SEEN.
+    fn look(&mut self, area: &Area, mut seen: impl FnMut((usize, usize), &mut Over, &mut f32)) {
+        self.looks += area.pixels();
+        for y in area.down.clone() {
+            let row = y * self.width + area.across.start..y * self.width + area.across.end;
+            let pixels = self.over[row.clone()].iter_mut().zip(&mut self.ink[row]);
+            for (x, (over, ink)) in area.across.clone().zip(pixels) { seen((x, y), over, ink); }
         }
-        for (ink, (_, new, cut)) in self.ink.iter_mut().zip(over) { *ink = (*ink * (1.0 - cut)).max(new); }
+    }
+
+    fn draw(&mut self, curve: &[Dot]) {
+        let canvas = (self.width, self.height);
+        // The pieces of one stroke do not cover one another.
+        for (piece, area) in pieces(curve, canvas) {
+            self.look(&area, |(x, y), over, _| {
+                let new = covered(piece, (pixels(x) + 0.5, pixels(y) + 0.5));
+                if new.0 < over.0 { *over = new; }
+            });
+        }
+        self.look(&whole(curve, canvas), |_, over, ink| {
+            let (_, new, cut) = std::mem::replace(over, (f32::INFINITY, 0.0, 0.0));
+            *ink = (*ink * (1.0 - cut)).max(new);
+        });
     }
 }
 
 /// How far the line between two DOTS is from the pixel whose middle is at X, Y,
 /// how much it inks that and how much of the rest of it it clears.
-fn covered([from, to]: [Dot; 2], (x, y): (f32, f32)) -> (f32, f32, f32) {
+fn covered([from, to]: [Dot; 2], (x, y): (f32, f32)) -> Over {
     let (along, down) = (to.x - from.x, to.y - from.y);
     let long = along.mul_add(along, down * down);
     let part = if long > 0.0 { (x - from.x).mul_add(along, (y - from.y) * down) / long } else { 0.0 };
@@ -265,8 +327,8 @@ mod tests {
         assert_eq!((film.pictures(), film.still()), (2, 1));
         let change = |visible| film.at(grid(60, 33), 0, visible).1.map(|change| change.next);
         assert_eq!([change(0b0001), change(0b1110)], [Some(6), None]);
-        let print = film.print(Cell { width: 8, height: 16 }).unwrap();
-        assert_ne!(print.picture(0), print.picture(1));
+        let mut print = film.print(Cell { width: 8, height: 16 }).unwrap();
+        assert_ne!(print.picture(&film, 0).to_vec(), print.picture(&film, 1));
     }
 
     #[test]
@@ -277,5 +339,62 @@ mod tests {
         assert_eq!(Stroke::read(&bytes), Some(strokes));
         for end in (1..bytes.len()).filter(|&end| end != HEAD + 2 * POINT) { assert_eq!(Stroke::read(&bytes[..end]), None, "{end} bytes"); }
         assert_eq!(Stroke::read(&[0; HEAD]), None);
+    }
+
+    /// Any Lisp can put any bytes where a film's are: each value a little past
+    /// what a stroke can have, or as far as it goes, is refused, not drawn.
+    #[test]
+    fn bytes_that_say_what_no_stroke_has_are_refused() {
+        let bytes = |clear: u16, [x, y]: [i16; 2], breadth: u16| {
+            let mut bytes = vec![];
+            Stroke { clear, points: vec![Point { x, y, breadth, ink: 255 }] }.write(&mut bytes);
+            bytes
+        };
+        for [x, y] in [[-1024, -4096], [17408, 4096]] { assert!(Stroke::read(&bytes(1024, [x, y], 2048)).is_some()); }
+        for (clear, at, breadth) in [(1025, [0, 0], 0), (0, [17409, 0], 0), (0, [-1025, 0], 0), (0, [0, 4097], 0), (0, [0, -4097], 0),
+                                     (0, [0, 0], 2049), (u16::MAX, [i16::MIN, i16::MAX], u16::MAX)] {
+            assert_eq!(Stroke::read(&bytes(clear, at, breadth)), None, "{clear} {at:?} {breadth}");
+        }
+    }
+
+    /// A curve is in no column it is not said to reach, whichever way it
+    /// swings out between its points.
+    #[test]
+    fn a_curve_inks_no_column_it_is_not_said_to_reach() {
+        let turns = [[4.0, 1.35, 1.35, 4.0], [0.5, 3.0, 3.0, 0.5], [2.0, 2.1, 6.9, 7.0], [3.2, 1.2, 4.8, 3.0]];
+        for turn in turns {
+            for breadth in [0.0, 0.2, 0.9] {
+                let curve = stroke(0.0, &turn.map(|x| [x, 0.0, breadth, 1.0]));
+                let ink = print(std::slice::from_ref(&curve), 8, (32, 32));
+                for column in 0..8 {
+                    let inked = (0..32 * 32).any(|at| ink[at / 32 * 256 + column * 32 + at % 32] > 0.0);
+                    let reached = curve.reaches(u32::try_from(column).unwrap());
+                    assert!(reached || !inked, "column {column} of {turn:?}, {breadth} broad");
+                }
+            }
+        }
+        assert!(!stroke(0.1, &[[1.5, 0.0, 0.2, 1.0]]).reaches(2));
+    }
+
+    /// What drawing costs is told before a film is given a place, so that one
+    /// too dear shows its text: a pixel is looked at as often as that says, and
+    /// a small stroke looks at few however large the picture is.
+    #[test]
+    fn a_film_too_dear_to_draw_is_not_drawn() {
+        let to_and_fro: Vec<_> = (0..4000).map(|at| [f64::from(at % 2), 0.0, 2.0, 1.0]).collect();
+        let dots: Vec<_> = (0..4000).map(|at| stroke(0.0, &[[f64::from(at % 64) / 32.0, 0.0, 0.05, 1.0]])).collect();
+        let (dear, light) = (vec![stroke(1.0, &to_and_fro)], dots);
+        for (strokes, (width, height), drawn) in [(&dear, (11, 27), false), (&dear, (1, 2), true), (&light, (64, 128), true)] {
+            let sketches = [&light[..1], strokes].map(|strokes| Sketch { hold: Duration::from_millis(100), strokes: strokes.to_vec() });
+            let film = Film::sketched(2, sketches.to_vec(), 0).unwrap();
+            assert_eq!(film.print(Cell { width, height }).is_some(), drawn, "{width} by {height}");
+        }
+        for (strokes, column) in [(&dear, 4), (&light, 256)] {
+            let mut canvas = Canvas::new((2 * column, 2 * column));
+            for stroke in strokes { canvas.draw(&stroke.curve(pixels(column as usize), pixels(column as usize))); }
+            let within = |looks| drawn_within(looks, &[light[..1].to_vec(), strokes.clone()], (2 * column, 2 * column), column);
+            assert_eq!([within(canvas.looks), within(canvas.looks - 1)], [true, false]);
+            assert!(canvas.looks < 4 << 20, "{}", canvas.looks);
+        }
     }
 }

@@ -7,52 +7,58 @@ use crate::{Cell, Film, stroke};
 const SIDE: u32 = 4096;
 /// The most bytes a film's pictures take at one size.
 const BYTES: usize = 4 << 20;
+/// The most looks at a pixel that drawing one picture takes: some hundredths
+/// of a second.
+const LOOKS: usize = 1 << 20;
 
-/// Each picture of a film as coverage, a byte a pixel, rows from the top.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Print { width: u32, height: u32, pixels: Vec<u8> }
+/// The pictures of a film at one size, each drawn when it is first shown, so
+/// that no frame waits for more than one of a film's.
+#[derive(Debug)]
+pub struct Print { cell: Cell, size: (u32, u32), pictures: Vec<Option<Vec<u8>>> }
 
 impl Print {
     /// The pixels across all the film's columns, and down.
     #[must_use]
-    pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
+    pub fn size(&self) -> (u32, u32) { self.size }
 
-    /// The pixels of PICTURE.
-    #[must_use]
-    pub fn picture(&self, picture: usize) -> &[u8] {
-        let size = self.width as usize * self.height as usize;
-        &self.pixels[picture * size..][..size]
+    /// How much each pixel of picture AT of FILM, whose print this is, takes
+    /// of its colour, rows from the top.
+    pub fn picture(&mut self, film: &Film, at: usize) -> &[u8] {
+        self.pictures[at].get_or_insert_with(|| film.drawn(at, self.cell, self.size))
     }
+
+    /// Keep none of its pictures: each is drawn again when shown again.
+    pub fn forget(&mut self) { self.pictures.fill(None); }
 }
 
 impl Film {
-    /// The size of its print for cells CELL pixels in size: none if it has none.
+    /// The film for cells CELL pixels in size: none for an empty cell, or
+    /// where its pictures are too dear to draw or to keep.
     #[must_use]
-    pub fn print_size(&self, cell: Cell) -> Option<(u32, u32)> {
+    pub fn print(&self, cell: Cell) -> Option<Print> {
         let width = self.columns().checked_mul(cell.width)?;
         if [width, cell.height].iter().any(|side| !(1..=SIDE).contains(side)) { return None; }
         let bytes = width as usize * cell.height as usize * self.pictures();
-        (bytes <= BYTES).then_some((width, cell.height))
+        let light = || match self.art() {
+            Art::Samples(..) => true,
+            Art::Strokes(pictures) => stroke::drawn_within(LOOKS, pictures, (width, cell.height), cell.width),
+        };
+        (bytes <= BYTES && light()).then(|| Print { cell, size: (width, cell.height), pictures: vec![None; self.pictures()] })
     }
 
-    /// The film for cells CELL pixels in size. Strokes are drawn at that size.
-    /// Of samples each pixel is the mean of those it covers, and none mixes
-    /// two columns. None for an empty cell, or one so large that the
-    /// pictures would take too much memory.
-    #[must_use]
-    pub fn print(&self, cell: Cell) -> Option<Print> {
-        let (width, height) = self.print_size(cell)?;
-        let pixels = match self.art() {
+    /// Picture AT on WIDTH by HEIGHT pixels, in cells CELL pixels in size.
+    /// Strokes are drawn at that size. Of samples each pixel is the mean of
+    /// those it covers, and none mixes two columns.
+    fn drawn(&self, at: usize, cell: Cell, (width, height): (u32, u32)) -> Vec<u8> {
+        match self.art() {
             Art::Samples(of, samples) => {
                 let row = self.columns() * of.width;
                 let (across, down) = (spans(row, width), spans(of.height, height));
-                let pictures = (0..self.pictures()).map(|at| picture(samples, self.pictures(), at));
-                let rows = pictures.flat_map(|samples| down.iter().map(move |down| (samples, down)));
-                rows.flat_map(|(samples, down)| across.iter().map(move |across| mean(samples, row as usize, across, down))).collect()
+                let samples = picture(samples, self.pictures(), at);
+                down.iter().flat_map(|down| across.iter().map(move |across| mean(samples, row as usize, across, down))).collect()
             }
-            Art::Strokes(pictures) => pictures.iter().flat_map(|strokes| stroke::drawn(strokes, (width, height), cell.width)).collect(),
-        };
-        Some(Print { width, height, pixels })
+            Art::Strokes(pictures) => stroke::drawn(&pictures[at], (width, height), cell.width),
+        }
     }
 }
 
@@ -96,10 +102,15 @@ mod tests {
         Film::new(columns, Cell { width, height }, &[Frame { hold: Duration::from_millis(30), samples: samples.to_vec() }], 0).unwrap()
     }
 
+    /// The first picture of FILM in cells WIDTH by HEIGHT.
+    fn shown(film: &Film, width: u32, height: u32) -> Vec<u8> {
+        film.print(Cell { width, height }).unwrap().picture(film, 0).to_vec()
+    }
+
     #[test]
     fn a_print_at_the_films_own_size_is_the_film() {
         let samples = [0, 10, 20, 30, 40, 50, 60, 255];
-        assert_eq!(film(2, 2, &samples).print(Cell { width: 2, height: 2 }).unwrap().picture(0), samples);
+        assert_eq!(shown(&film(2, 2, &samples), 2, 2), samples);
     }
 
     /// Larger, smaller and uneven cells: ink stays in its column and in the
@@ -110,9 +121,8 @@ mod tests {
         for (at, sample) in samples.iter_mut().enumerate() { if at % 24 / 8 == 1 { *sample = 200; } }
         let film = film(8, 16, &samples);
         for (width, height) in [(10, 25), (13, 31), (5, 11), (8, 40), (1, 1)] {
-            let print = film.print(Cell { width, height }).unwrap();
-            assert_eq!(print.size(), (3 * width, height));
-            for (at, &pixel) in print.picture(0).iter().enumerate() {
+            assert_eq!(film.print(Cell { width, height }).unwrap().size(), (3 * width, height));
+            for (at, &pixel) in shown(&film, width, height).iter().enumerate() {
                 let inked = u32::try_from(at).unwrap() % (3 * width) / width == 1;
                 assert_eq!(pixel, if inked { 200 } else { 0 }, "pixel {at} of {width} by {height}");
             }
@@ -123,15 +133,15 @@ mod tests {
     #[test]
     fn a_pixel_takes_each_sample_by_how_much_it_covers() {
         let samples = [0, 90, 240];
-        assert_eq!(film(3, 1, &samples).print(Cell { width: 2, height: 1 }).unwrap().picture(0), [30, 190]);
-        assert_eq!(film(1, 3, &samples).print(Cell { width: 1, height: 2 }).unwrap().picture(0), [30, 190]);
+        assert_eq!(shown(&film(3, 1, &samples), 2, 1), [30, 190]);
+        assert_eq!(shown(&film(1, 3, &samples), 1, 2), [30, 190]);
     }
 
     #[test]
     fn a_cell_with_no_size_or_a_huge_one_has_no_print() {
         let film = film(1, 1, &[255, 255]);
         for (width, height) in [(0, 9), (9, 0), (u32::MAX, 1), (1, 4097), (2049, 1), (2048, 2048)] {
-            assert_eq!(film.print(Cell { width, height }), None, "{width} by {height}");
+            assert!(film.print(Cell { width, height }).is_none(), "{width} by {height}");
         }
     }
 }

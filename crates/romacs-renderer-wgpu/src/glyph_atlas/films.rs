@@ -29,8 +29,8 @@ impl Hash for Key {
 pub(super) struct Block {
     /// The whole block.
     pub(super) entry: AnyAtlasEntry,
-    /// The film's pictures, while they are in use.
-    print: Option<Print>,
+    /// The film's pictures, those shown while it is in use.
+    print: Print,
     /// The picture the block holds: none before the first.
     holds: Option<usize>,
     /// The frame that last wrote it.
@@ -55,13 +55,15 @@ impl WgpuGlyphAtlas {
 
     /// Make the block of KEY's film.
     fn film_block(&mut self, device: &wgpu::Device, key: Key) -> Option<AnyAtlasEntry> {
-        let (width, height) = key.film.print_size(key.cell)?;
+        let print = key.film.print(key.cell)?;
+        let (width, height) = print.size();
         let material = GlyphMaterialKind::AlphaMask;
         let slot = self.allocate_with_eviction(material, PixelSize::new(width, height)?, device).ok()?;
         let rect = slot.allocation.content_rect;
         let uv = UvRect::from_content_rect(rect, self.atlas_config.page_size);
         let entry = AnyAtlasEntry::new(material, AtlasEntry::new(slot.page_id, slot.generation, rect, uv, NO_METRICS));
-        self.films.insert(key, Block { entry, print: None, holds: None, written: self.frame_number });
+        self.drop_idle_prints();
+        self.films.insert(key, Block { entry, print, holds: None, written: self.frame_number });
         Some(entry)
     }
 
@@ -77,23 +79,20 @@ impl WgpuGlyphAtlas {
     /// submitted: one write, and none when it holds it already.
     pub(crate) fn show_film(&mut self, queue: &wgpu::Queue, showing: &Showing, picture: usize) {
         let key = Key { film: showing.film().clone(), cell: showing.cell() };
-        let Some(block) = self.films.get_mut(&key).filter(|block| block.holds != Some(picture)) else { return };
-        let made = block.print.is_none();
-        if made { block.print = key.film.print(key.cell); }
+        let Some(entry) = self.films.get(&key).filter(|block| block.holds != Some(picture)).map(|block| block.entry) else { return };
+        let Some(texture) = self.live_page(entry).ok().map(|page| page.texture.clone()) else { return };
+        let Some(block) = self.films.get_mut(&key) else { return };
         (block.holds, block.written) = (Some(picture), self.frame_number);
-        let block = &self.films[&key];
-        let Some((page, print)) = self.live_page(block.entry).ok().zip(block.print.as_ref()) else { return };
-        let (width, height) = print.size();
-        Self::upload_to_atlas_page(queue, &page.texture, block.entry.rect(), print.picture(picture), width, height, 1);
+        let (width, height) = block.print.size();
+        Self::upload_to_atlas_page(queue, &texture, entry.rect(), block.print.picture(&key.film, picture), width, height, 1);
         cost::add(cost::FILM_WRITES, 1);
-        if made { self.drop_idle_prints(); }
     }
 
-    /// A film drawn again after so long is printed again.
+    /// A film shown again after so long is drawn again.
     fn drop_idle_prints(&mut self) {
         let frame = self.frame_number;
         for block in self.films.values_mut().filter(|block| frame.wrapping_sub(block.written) > IDLE_FRAMES) {
-            block.print = None;
+            block.print.forget();
         }
     }
 }
