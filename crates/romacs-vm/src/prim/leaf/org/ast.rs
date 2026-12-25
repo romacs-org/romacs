@@ -278,6 +278,7 @@ impl Leaf<'_> {
             ElementKind::SrcBlock { .. } | ElementKind::ExampleBlock { .. } => {
                 self.org_build_code_block(view, mapper, syms, elem, p)?
             }
+            ElementKind::ExportBlock { value, .. } if has_comma_escape(view.sub(value)) => None,
             ElementKind::ExportBlock { backend, value } => {
                 let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
                 let bk_v = self.make_string(bk, true);
