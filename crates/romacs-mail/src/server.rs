@@ -265,8 +265,9 @@ impl SharedState {
         self.broadcast(&format_event_line("changed", &json!({ "threads": batch })));
     }
 
-    fn emit_untrained(&self, why: &str) {
-        self.broadcast(&format_event_line("error", &json!({ "op": "spam-train", "message": why })));
+    /// Tell clients that `op`, which none of them waits for, failed.
+    fn emit_failed(&self, op: &str, why: &str) {
+        self.broadcast(&format_event_line("error", &json!({ "op": op, "message": why })));
     }
 }
 
@@ -294,14 +295,13 @@ pub fn start_server_with_rescan(
         let _ = std::fs::remove_file(&paths.socket_path);
     }
     let waiting = Waiting::open(&paths.socket_path)?;
-    let (conn, initial_cfg, fast_index) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
+    let (conn, initial_cfg, fast_index, counts) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
         Ok(index) => index,
         Err(err) => {
             waiting.fail(&err);
             return Err(err);
         }
     };
-    let counts = rescan::read_counts(&conn);
     let (listener, early) = waiting.close()?;
     crate::warm::spawn(&paths.index_path);
     crate::temp_files::remove_old(&paths.tmp_dir);
@@ -325,12 +325,15 @@ pub fn start_server_with_rescan(
     }))
 }
 
-fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<(Connection, MailConfig, FastIndex), MailError> {
+type OpenIndex = (Connection, MailConfig, FastIndex, (i64, i64));
+
+fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<OpenIndex, MailError> {
     let conn = open_writer_telling(path, upgrading)?;
     clear_search_results(&conn)?;
     let config = load_config(&conn)?.unwrap_or_default();
     let fast_index = FastIndex::load(&conn)?;
-    Ok((conn, config, fast_index))
+    let counts = rescan::read_counts(&conn)?;
+    Ok((conn, config, fast_index, counts))
 }
 
 /// Run the daemon in the foreground until it is replaced (exits `Ok(())` if already running).

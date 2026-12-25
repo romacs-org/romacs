@@ -496,8 +496,9 @@ mail sets it.
   means any may have, their ids too.
 - =arrived= ={"account","folder","count","threads":[N...]}=: new mail, for
   the toast.
-- =error= ={"op":S,"message":S}=: what failed in the background, as
-  =spam-train= did.
+- =error= ={"op":S,"message":S}=: what failed in the background.  =op= is
+  =spam-train=, or =index= for a pass over the files or for taking its
+  result in; a periodic pass that keeps failing the same way says so once.
 
 * Recipient allowlist
 

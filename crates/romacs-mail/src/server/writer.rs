@@ -18,6 +18,8 @@ pub(super) struct Writer {
     conn: Connection,
     shared: Arc<SharedState>,
     next_search_id: i64,
+    /// Why the index in memory may lack what is committed, as clients were told.
+    index_failure: Option<String>,
 }
 
 impl Writer {
@@ -26,6 +28,7 @@ impl Writer {
             conn,
             shared,
             next_search_id: 1,
+            index_failure: None,
         }
     }
 
@@ -57,7 +60,7 @@ impl Writer {
     fn rescan(&mut self, quiet: bool) {
         let config = self.shared.config().unwrap_or_default();
         if !config.root.is_empty() {
-            rescan::run_index_pass(&mut self.conn, &config, &self.shared, quiet);
+            rescan::run_index_pass(&mut self.conn, &config, &self.shared, quiet, &mut self.index_failure);
         }
     }
 
@@ -116,7 +119,7 @@ impl Writer {
         self.shared.sync.configure(config);
         let _ = reply.send(Ok(()));
         if !config.root.is_empty() {
-            rescan::run_index_pass(&mut self.conn, config, &self.shared, false);
+            rescan::run_index_pass(&mut self.conn, config, &self.shared, false, &mut self.index_failure);
         }
     }
 
@@ -138,18 +141,34 @@ impl Writer {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.
                 let all = self.shared.index_status().threads;
-                self.shared.refresh_index(&self.conn, &tags.changed_threads, all);
+                let taken_in = self.shared.refresh_index(&self.conn, &tags.changed_threads, all);
+                self.note(taken_in);
                 let _ = cmd.reply.send(Ok(tags.messages_changed));
                 if !tags.changed_threads.is_empty() {
                     self.shared.emit_changed(&tags.changed_threads);
                 }
                 if let Some(why) = tags.not_learnt {
-                    self.shared.emit_untrained(&why);
+                    self.shared.emit_failed("spam-train", &why);
                 }
             }
             Err(err) => {
                 let _ = cmd.reply.send(Err(err));
             }
+        }
+    }
+
+    fn publish(&mut self, threads: &[i64]) {
+        let taken_in = self.shared.publish_index(&self.conn, Some(threads)).map(drop);
+        self.note(taken_in);
+    }
+
+    /// Say when the index in memory could not take in what is committed; the
+    /// next index pass that succeeds makes up for it.
+    fn note(&mut self, taken_in: Result<(), MailError>) {
+        if let Err(err) = taken_in {
+            let why = err.to_string();
+            self.shared.emit_failed("index", &why);
+            self.index_failure = Some(why);
         }
     }
 
@@ -161,7 +180,7 @@ impl Writer {
             if !commit.new_files.is_empty() || !commit.staged_files.is_empty() {
                 self.shared.find.refresh_book(&self.shared.paths.index_path);
             }
-            self.shared.publish_index(&self.conn, Some(&out.changed_threads));
+            self.publish(&out.changed_threads);
             self.shared.emit_status(false);
             self.shared.emit_changed(&out.changed_threads);
         }
@@ -171,7 +190,7 @@ impl Writer {
     fn index_sent_file(&mut self, path: &Path, folder: &str, reply: &Reply<()>) {
         match index_sent_file(&mut self.conn, path, folder) {
             Ok(threads) => {
-                self.shared.publish_index(&self.conn, Some(&threads));
+                self.publish(&threads);
                 if !threads.is_empty() {
                     self.shared.find.refresh_book(&self.shared.paths.index_path);
                 }
