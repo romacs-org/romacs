@@ -272,7 +272,7 @@ impl Vm {
         let radius = radius.map_or(Some(RADIUS), |v| self.block_size(v))?;
         let bleed = match bleed {
             None => (0.0, [0.0; 2]),
-            Some(v) => { let (h, v) = self.cons_pair_if(v)?; (self.block_reach(h)?, self.block_reaches(v)?) }
+            Some(v) => { let (h, v) = self.cons_pair_if(v).unwrap_or((v, v)); (self.block_reach(h)?, self.block_reaches(v)?) }
         };
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;

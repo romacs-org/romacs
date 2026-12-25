@@ -761,7 +761,7 @@ these, the outermost first and at most four, for a box inside a box.
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
 | =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
-| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
+| =:bleed=       | =N= or =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
