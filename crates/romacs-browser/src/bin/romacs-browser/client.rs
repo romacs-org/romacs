@@ -158,16 +158,16 @@ wrap_load_handler! {
                 return;
             }
             let host = host_of_url(&url).unwrap_or_default();
-            state::with(|helper| {
-                if let Some(entry) = helper.pages.get_mut(&self.page) {
-                    entry.loads.started(&url);
-                    entry.blocked_count.store(0, Ordering::Relaxed);
-                    entry.host.store(Arc::new(host));
-                    entry.hold.document_started();
-                    // The new document has focused nothing yet.
-                    entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
-                }
+            let hold = state::with(|helper| {
+                let entry = helper.pages.get_mut(&self.page)?;
+                entry.loads.started(&url);
+                entry.blocked_count.store(0, Ordering::Relaxed);
+                entry.host.store(Arc::new(host));
+                // The new document has focused nothing yet.
+                entry.dirty |= std::mem::take(&mut entry.state.editable_focus);
+                entry.hold.document_started()
             });
+            if let Some(hold) = hold.flatten() { crate::requests::arm(self.page, hold); }
         }
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };

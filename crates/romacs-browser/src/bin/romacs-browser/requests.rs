@@ -16,13 +16,16 @@ use romacs_browser_proto::{Go, Push, Request, Viewport};
 use crate::adblock_cef;
 use crate::client;
 use crate::watch;
-use romacs_browser::hold::Offer;
+use romacs_browser::hold::{self, Offer};
 use romacs_browser::loads::Loads;
 use crate::state::{self, Page};
 
-/// The longest a shown page's input waits for its document to paint
-/// (`hold.rs`), so a load that does not paint still gets it.
-const HOLD_MS: i64 = 500;
+/// The longest a shown page's requests wait for a document to start, so
+/// a load that starts none still gets them (`hold.rs`).
+const START_MS: i64 = 500;
+
+/// The longest its input waits for a started document to paint.
+const PAINT_MS: i64 = 10_000;
 
 /// How long the helper waits for its pages to close once asked to end.
 const END_GRACE_MS: i64 = 5000;
@@ -150,8 +153,14 @@ fn perform(request: Request) {
     }
 }
 
-/// Arm PAGE's hold deadline HOLD.
-fn arm(page: u64, hold: u64) { cef::post_delayed_task(ThreadId::UI, Some(&mut Deadline::new(page, hold)), HOLD_MS); }
+/// Arm PAGE's hold DEADLINE.
+pub fn arm(page: u64, deadline: hold::Deadline) {
+    let ms = match deadline.wait {
+        hold::Wait::Start => START_MS,
+        hold::Wait::Paint => PAINT_MS,
+    };
+    cef::post_delayed_task(ThreadId::UI, Some(&mut Deadline::new(page, deadline.number)), ms);
+}
 
 /// Carry out what PAGE's hold let go, in order, here: until it is empty
 /// or a carried navigation's document must paint first.
@@ -192,10 +201,11 @@ pub fn painted(page: u64) {
             .filter(|entry| !entry.loads.at_blank())
             .is_some_and(|entry| entry.hold.painted())
     });
-    if drain_now == Some(true) {
-        cef::post_task(ThreadId::UI, Some(&mut Drain::new(page)));
-    }
+    if drain_now == Some(true) { drain_soon(page); }
 }
+
+/// Carry out what PAGE's hold let go once this callback returns.
+pub fn drain_soon(page: u64) { cef::post_task(ThreadId::UI, Some(&mut Drain::new(page))); }
 
 /// Schedule [`launch_bootstrap`] on CEF's UI thread outside callbacks.
 pub fn post_launch_bootstrap(page: u64) {

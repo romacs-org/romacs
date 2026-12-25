@@ -13,6 +13,8 @@ mod formats;
 #[cfg(target_os = "linux")]
 #[path = "support/framed.rs"]
 mod framed;
+#[path = "support/hold.rs"]
+mod hold;
 #[path = "support/http.rs"]
 mod http;
 #[path = "support/mailto.rs"]

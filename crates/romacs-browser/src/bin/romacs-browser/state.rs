@@ -17,7 +17,7 @@ use romacs_browser::adblock::fetch::Blocker;
 use romacs_browser::control::Sender;
 use romacs_browser::frames::Frames;
 use romacs_browser::hold::{Hold, Offer};
-use romacs_browser::loads::{End, Loads};
+use romacs_browser::loads::{ABORTED, End, Loads};
 use romacs_browser::pace::Upkeep;
 use romacs_browser_proto::{PageEvent, PageState, Push, Request, Viewport};
 
@@ -253,6 +253,9 @@ impl Helper {
                 state.loading = false;
                 if end.event == PageEvent::LoadFinished { state.progress = 1.0; }
             });
+            // Any other failure starts a document, its error page.
+            let stays = end.event == PageEvent::LoadFinished || end.status == ABORTED;
+            if stays && entry.hold.navigated() { crate::requests::drain_soon(page); }
         }
         self.event_of(page, end.event, end.status, end.load);
     }
