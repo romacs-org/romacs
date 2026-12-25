@@ -3616,9 +3616,6 @@ is copied instead of being cut."
                         (deactivate-mark)     ; Maintain region in other window.
                         (mouse-set-point event)))))))
 
-            ;; Hide a tooltip.
-            (when mouse-drag-and-drop-region-show-tooltip (x-hide-tip))
-
             ;; Check if modifier was pressed on drop.
             (setq no-modifier-on-drop
                   (not (member mouse-drag-and-drop-region (event-modifiers event))))
@@ -3717,10 +3714,10 @@ is copied instead of being cut."
                       (activate-mark))
                     (select-window window-to-paste))))))))
 
+      ;; Clean up.  The tip never expires: a quit hides it too.
+      (when mouse-drag-and-drop-region-show-tooltip (x-hide-tip))
       (when was-tooltip-mode
         (tooltip-mode 1))
-
-      ;; Clean up.
       (dolist (overlay mouse-drag-and-drop-overlays)
         (delete-overlay overlay))
 
