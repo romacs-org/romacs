@@ -3,7 +3,7 @@ use super::{Fault, Value};
 use crate::data::StrBytes;
 use crate::lstring::{StrView, char_string, low_byte};
 use crate::quit::{KERNEL_CHUNK, NativeStop};
-use romacs_core::search_fold::{fold_char, source_span};
+use romacs_core::search_fold::{Matcher, fold_char};
 use romacs_regex::emacs_char::{char_to_byte8, unibyte_to_char};
 
 // (romacs-search-fold STRING): STRING as it is searched, without case or
@@ -65,32 +65,27 @@ enum Search {
 /// Where `part` first is in `text`, both folded.  `stopped` is asked between
 /// parts of either whether to stop.
 fn find_folded(part: StrView<'_>, text: StrView<'_>, stopped: impl Fn() -> bool) -> Search {
-    let mut wanted = Vec::with_capacity(part.len());
+    let mut matcher = Matcher::default();
     for codes in part.char_parts(KERNEL_CHUNK) {
         if stopped() { return Search::Stopped; }
-        codes.for_each(|code| fold_code(code, part.is_multibyte(), &mut |code| wanted.push(code)));
+        codes.for_each(|code| fold_code(code, part.is_multibyte(), &mut |code| matcher.want(code)));
     }
-    if wanted.is_empty() { return Search::Found(0, 0); }
-    let (mut folded, mut sources, mut chars) = (Vec::new(), Vec::new(), 0);
-    let mut found = None;
-    'text: for codes in text.char_parts(KERNEL_CHUNK) {
+    if matcher.is_empty() { return Search::Found(0, 0); }
+    let (mut chars, mut found) = (0, None);
+    for codes in text.char_parts(KERNEL_CHUNK) {
         if stopped() { return Search::Stopped; }
         for code in codes {
-            let before = folded.len();
+            let (before, mut letter) = (found, false);
             fold_code(code, text.is_multibyte(), &mut |code| {
-                folded.push(code);
-                sources.push(chars);
+                letter = true;
+                if found.is_none() { found = matcher.give(code, chars); }
             });
-            chars += 1;
             // Found, it goes on to the next letter: accents may follow.
-            if found.is_some() && folded.len() > before { break 'text; }
-            found = found.or_else(|| (before + 1..=folded.len()).find(|&end| folded[..end].ends_with(&wanted)));
+            if let (Some(beg), true) = (before, letter) { return Search::Found(beg, chars); }
+            chars += 1;
         }
     }
-    sources.push(chars);
-    let Some(end) = found else { return Search::Absent };
-    let (beg, end) = source_span(&sources, (end - wanted.len(), end));
-    Search::Found(beg, end)
+    found.map_or(Search::Absent, |beg| Search::Found(beg, chars))
 }
 
 /// The bytes of a long `view`'s text folded; None when `stopped`, asked
@@ -134,6 +129,7 @@ fn fold_code(code: u32, multibyte: bool, emit: &mut impl FnMut(u32)) {
 mod tests {
     use super::{KERNEL_CHUNK, Search, StrView, find_folded};
     use crate::Vm;
+    use romacs_core::search_fold::{fold, source_span, sources};
     use std::cell::Cell;
 
     /// Places are those of the text as it is, though an accent of its own
@@ -160,14 +156,39 @@ mod tests {
         }
     }
 
-    /// Told to stop once the part is read, it stops in the text.
+    fn view(text: &str) -> StrView<'_> { StrView { bytes: text.as_bytes(), chars: text.chars().count(), multibyte: true } }
+
+    /// It asks all along the text whether to stop.
     #[test]
-    fn a_long_text_is_not_read_to_its_end_once_told_to_stop() {
-        let bytes = "É".repeat(KERNEL_CHUNK);
-        let view = |bytes, chars| StrView { bytes, chars, multibyte: true };
+    fn a_find_far_into_a_long_text_can_be_stopped() {
+        let text = "É".repeat(5 * KERNEL_CHUNK);
         let asked = Cell::new(0);
-        let found = find_folded(view(b"a", 1), view(bytes.as_bytes(), KERNEL_CHUNK), || asked.replace(asked.get() + 1) == 1);
+        let found = find_folded(view("a"), view(&text), || asked.replace(asked.get() + 1) == 4);
         assert!(matches!(found, Search::Stopped));
+    }
+
+    /// As a plain search of the whole folds has it, in many small texts.
+    #[test]
+    fn a_part_is_found_where_a_plain_search_of_the_folds_has_it() {
+        let mut seed = 1_u32;
+        let mut text = |most: u32| {
+            let mut next = |below: u32| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 16) % below
+            };
+            (0..next(most)).map(|_| ['a', 'Á', 's', 'ß', 'σ', 'Σ', '\u{301}', '\u{313}', '가'][next(9) as usize]).collect::<String>()
+        };
+        for _ in 0..50_000 {
+            let (part, text) = (text(5), text(14));
+            let (wanted, folded, sources) = (fold(&part), fold(&text), sources(&text));
+            let plain = (0..=folded.len()).find(|&at| folded[at..].starts_with(&wanted));
+            let plain = plain.map(|at| if wanted.is_empty() { (0, 0) } else { source_span(&sources, (at, at + wanted.len())) });
+            let found = match find_folded(view(&part), view(&text), || false) {
+                Search::Found(beg, end) => Some((beg, end)),
+                _ => None,
+            };
+            assert_eq!(found, plain, "{part:?} in {text:?}");
+        }
     }
 
     #[test]
