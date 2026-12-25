@@ -1647,20 +1647,57 @@ the current start-tag or the current comment or the current cdata, ..."
 (defvar sgml-whitespace-sensitive-tags nil
   "List of tags where the contents shouldn't be reindented.")
 
+(defun sgml--plain-text-p (pos)
+  "Return non-nil if POS is outside any tag, string, CDATA or comment."
+  (let ((ppss (syntax-ppss pos)))
+    (and (zerop (car ppss)) (not (nth 8 ppss)))))
+
+(defun sgml--maybe-whitespace-sensitive-p ()
+  "Return nil if surely no `sgml-whitespace-sensitive-tags' enclose point.
+Look only at the 100 nearest such tags: past that `sgml-get-context',
+which stops at an enclosing tag, can be the cheaper one to ask."
+  (let ((here (point))
+        (tag-re (concat "<\\(/?\\)\\("
+                        (regexp-opt sgml-whitespace-sensitive-tags)
+                        "\\)\\_>\\([ \t\n]*>\\)?"))
+        (left 100)
+        closed closes maybe)
+    (save-excursion
+      (while (and (not maybe) (re-search-backward tag-re nil t))
+        (let ((name (downcase (match-string-no-properties 2))))
+          (cond
+           ((memq (get-text-property (point) 'face)
+                  '(font-lock-comment-delimiter-face font-lock-comment-face)))
+           ((zerop (decf left)) (setq maybe t))
+           ((= (match-beginning 1) (match-end 1)) ; an open tag
+            (if (< 0 (alist-get name closed 0 nil #'equal))
+                (decf (alist-get name closed 0 nil #'equal))
+              (setq maybe t)))
+           ((and (match-end 3) (<= (match-end 3) here))
+            (incf (alist-get name closed 0 nil #'equal))
+            (push (point) closes))
+           (t (setq maybe t)))))
+      ;; CLOSES ascends, so each `syntax-ppss' goes on from the last.
+      (or maybe (not (cl-every #'sgml--plain-text-p closes))))))
+
 (defun sgml--whitespace-sensitive-p ()
   "Return non-nil if point is in one of `sgml-whitespace-sensitive-tags'."
   (when sgml-whitespace-sensitive-tags
     (let ((case-fold-search t))
-      (save-excursion
-        ;; `sgml-get-context' parses every earlier sibling, so first search
-        ;; for the text any tag it could answer with must start with.
-        (and (save-excursion
-               (re-search-backward
-                (concat "</?" (regexp-opt sgml-whitespace-sensitive-tags)) nil t))
-             (cl-some (lambda (tag)
-                        (assoc-string (sgml-tag-name tag)
-                                      sgml-whitespace-sensitive-tags t))
-                      (sgml-get-context)))))))
+      ;; `sgml-get-context' parses every earlier sibling, so ask it only
+      ;; when a search cannot tell.  XML drops a close tag that does not
+      ;; match, so there a closed element can still count as open.
+      (and (if sgml-xml-mode
+               (save-excursion
+                 (re-search-backward
+                  (concat "</?" (regexp-opt sgml-whitespace-sensitive-tags) "\\_>")
+                  nil t))
+             (sgml--maybe-whitespace-sensitive-p))
+           (cl-some (lambda (tag)
+                      (and (sgml-tag-name tag)
+                           (assoc-string (sgml-tag-name tag)
+                                         sgml-whitespace-sensitive-tags t)))
+                    (save-excursion (sgml-get-context)))))))
 
 (defun sgml-calculate-indent (&optional lcon)
   "Calculate the column to which this line should be indented.
