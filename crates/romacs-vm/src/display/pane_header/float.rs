@@ -141,10 +141,11 @@ impl Vm {
     pub(crate) fn float_pill_at(&mut self, window: Value, x: i64, y: i64) -> Result<Option<(i64, i64)>> {
         let id = self.window(window)?.id;
         let Some(record) = self.pane_headers.0.get(&id) else { return Ok(None) };
+        let (width, height, floating) = (record.width, record.height, record.state.look.is_some_and(HeaderLook::floating));
         let body = self.window_sides(window)?.start();
         let (dx, dy) = (x - i64::from(body + FLOAT_INSET_X), y - i64::from(FLOAT_INSET_Y));
-        let inside = (0..i64::from(record.width)).contains(&dx) && (0..i64::from(record.height)).contains(&dy);
-        if !inside || !record.state.look.is_some_and(HeaderLook::floating) { return Ok(None); }
+        let inside = (0..i64::from(width)).contains(&dx) && (0..i64::from(height)).contains(&dy);
+        if !inside || !floating { return Ok(None); }
         if self.window_header_placement(window)? != HeaderPlacement::FloatUnfocused { return Ok(None); }
         let top = self.top_frame(self.window(window)?.frame);
         if self.active_pane_window(top)?.0 == window { return Ok(None); }
