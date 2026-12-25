@@ -2211,7 +2211,7 @@ none when dropped.")
     ;; A line cut short: RET shows the rest.
     (let ((truncate-string-ellipsis "…"))
       (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n"
-                                       (make-string (1+ romacs-agent-log-message-width) ?x) "\n</romacs-message>\n"
+                                       (make-string (1+ romacs-agent-log-quote--width) ?x) "\n</romacs-message>\n"
                                        "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
     (should (string-match-p "x+…\n\\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
@@ -2220,14 +2220,14 @@ none when dropped.")
 
 (ert-deftest romacs-agent-log-quote-hints-follow-the-transcript-map ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
-        (romacs-agent-log-rounds-other-lines 1)
+        (romacs-agent-log-quote-lines 1)
         (incoming '(:text "a\nb")))
     (define-key romacs-agent-log-transcript-map "z" 'romacs-agent-log-open)
     (should (string-suffix-p "... 1 more line · z shows all"
-                             (romacs-agent-log-rounds--quote incoming 10)))
+                             (romacs-agent-log-quote (plist-get incoming :text))))
     (let (romacs-agent-log--open-command)
       (should (string-suffix-p "... 1 more line"
-                               (romacs-agent-log-rounds--quote incoming 10))))))
+                               (romacs-agent-log-quote (plist-get incoming :text)))))))
 
 (ert-deftest romacs-agent-log-preview-hints-require-the-open-command ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
@@ -2297,7 +2297,7 @@ none when dropped.")
   ;; call's rail, opens it whole.
   (romacs-agent-log-tests--with
     (draw :type 'tool :state 'started :id "a1" :name "Agent" :input (romacs-agent-log-tests--input "description" "sub"))
-    (let ((romacs-agent-log-rounds-other-lines 1))
+    (let ((romacs-agent-log-quote-lines 1))
       (dolist (event (romacs-agent--claude-injected "<task-notification>\n<status>completed</status>\n<summary>one\ntwo\nthree</summary>\n</task-notification>" "a1"))
         (romacs-agent-log-draw session event)))
     (goto-char (point-min))

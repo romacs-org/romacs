@@ -16,6 +16,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-faces)
 (require 'romacs-agent-log-stream)
+(require 'romacs-agent-log-quote)
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
 (require 'romacs-quantity)
@@ -496,18 +497,13 @@ of it (`romacs-agent-rows-ended'), after its mark."
 
 (defun romacs-agent-log--sent-words (block words full)
   "Quote the first lines of WORDS, what BLOCK's call sent another session,
-as they read, dim under its row; RET on them shows FULL."
-  (pcase-let* ((depth (romacs-agent-log-call-depth block))
-               (indent "  ")
-               (part (substring words 0 (min (length words) 4096)))
-               (`(,shown . ,count) (let ((romacs-agent-log-output-width romacs-agent-log-message-width))
-                                     (romacs-agent-log--lines (romacs-markdown-plain-string part) romacs-agent-log-output-lines)))
-               (more (romacs-agent-log--more (and (= (length part) (length words)) count) romacs-agent-log-output-lines words))
-               (text (replace-regexp-in-string "^" indent (concat shown (and more (concat "\n" more))) t t)))
-    (add-face-text-property 0 (length text) 'romacs-agent-log-other t text)
+under its row; RET on them shows FULL."
+  (let* ((depth (romacs-agent-log-call-depth block)) (indent "  "))
     (romacs-agent-log--put
      (romacs-agent-log--indent
-      (concat (propertize text 'romacs-agent-log-full full 'wrap-prefix (concat (romacs-agent-log--card-indent depth) indent)) "\n")
+      (concat (propertize (romacs-agent-log-quote words depth indent)
+                          'romacs-agent-log-full full 'wrap-prefix (concat (romacs-agent-log--card-indent depth) indent))
+              "\n")
       depth)
      block)))
 

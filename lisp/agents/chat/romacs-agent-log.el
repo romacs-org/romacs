@@ -773,7 +773,7 @@ On the transcript's text:
   (setq-local romacs-markdown-link-at-point-function #'romacs-agent-log-links-at)
   (romacs-markdown-setup-link-display)
   (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-tables-refresh nil t)
-  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-rounds-refresh nil t)
+  (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-quote-refresh nil t)
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil)
   (setq-local scroll-conservatively 101 header-line-format "")

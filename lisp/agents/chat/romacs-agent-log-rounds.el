@@ -25,10 +25,9 @@
 (require 'cl-lib)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
+(require 'romacs-agent-log-quote)
 (require 'romacs-agent-glyphs)
 (require 'romacs-ui-card)
-(require 'romacs-markdown)
-(require 'romacs-markdown-links)
 (require 'romacs-truncate)
 
 (defvar-local romacs-agent-log-rounds--hues nil
@@ -37,11 +36,6 @@
 (defconst romacs-agent-log-rounds--state-tones
   '(("completed" . success) ("failed" . error) ("waiting" . warning) ("cancelled" . muted))
   "The tone of the pill saying a state: any other word is only said.")
-
-(defcustom romacs-agent-log-rounds-other-lines 4
-  "How many lines of a message from elsewhere show; RET shows all."
-  :type 'natnum
-  :group 'romacs-agent)
 
 (defconst romacs-agent-log-rounds--short 160
   "The characters of a prompt that is short, when it is one line.")
@@ -81,84 +75,6 @@ It stands a blank line further off than paragraphs do."
              :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones)))
             (and time (propertize (format-time-string "  %H:%M" time) 'face 'romacs-agent-log-note)))))
 
-(defun romacs-agent-log-rounds--quote (incoming width &optional depth)
-  "Quote the first nonempty lines of INCOMING at WIDTH as they read, dim:
-not the agent's words.
-A cut quote shows how to open the full message when the view supports it.
-DEPTH is the subagent nesting depth (default 0) for live refreshes."
-  (let* ((body (string-trim (or (plist-get incoming :text) "")))
-         (has-links (and (or (string-search "[" body) (string-search "<" body))
-                         (romacs-markdown-links-in-string body)))
-         ;; Read as one document (a span or a fence across its lines),
-         ;; rendering its first part while resolving definitions across all of BODY.
-         (plain (if has-links
-                    (romacs-markdown-plain-string-with-links body 4096)
-                  (romacs-markdown-plain-string (substring body 0 (min (length body) 4096)))))
-         (lines (split-string plain "\n" t "[ \t]*"))
-         (shown (seq-take lines romacs-agent-log-rounds-other-lines))
-         ;; How many lines it leaves out, when all of it was read.
-         (more (and (<= (length body) 4096) (- (length lines) (length shown)))))
-    (let ((rendered
-           (concat (mapconcat (lambda (line) (romacs-truncate line width))
-                              shown "\n")
-                   (if (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) width)) shown))
-                       (concat "\n" (romacs-agent-log--omission more))
-                     ""))))
-      (add-face-text-property 0 (length rendered) 'romacs-agent-log-other t rendered)
-      (if has-links
-          (propertize rendered 'romacs-agent-log-rounds-quote
-                      (list body width romacs-markdown-link-descriptive (or depth 0)))
-        rendered))))
-
-(defconst romacs-agent-log-rounds--quote-owned
-  '(face invisible display fontified composition romacs-block romacs-agent-decor
-         romacs-agent-log-rounds-quote romacs-markdown-link-target
-         romacs-agent-log-entry romacs-agent-log-round
-         read-only front-sticky rear-nonsticky keymap)
-  "Properties owned by a rendered incoming-message preview quote.")
-
-(defun romacs-agent-log-rounds--replace-quote (beg end fresh)
-  "Replace BEG..END with FRESH via diff so point and markers stay in place."
-  (romacs-agent-log--writing
-    (let ((inhibit-quit t))
-      (replace-region-contents beg end fresh)
-      (let ((at 0))
-        (while (< at (length fresh))
-          (let ((next (next-property-change at fresh (length fresh))))
-            (set-text-properties (+ beg at) (+ beg next) (text-properties-at at fresh))
-            (setq at next)))))))
-
-(defun romacs-agent-log-rounds-refresh ()
-  "Re-render incoming-message previews after link display changes."
-  (when romacs-agent-log--end
-    (save-restriction
-      (widen)
-      (let ((at (point-min)))
-        (while (and (< at romacs-agent-log--end)
-                    (setq at (text-property-not-all at romacs-agent-log--end 'romacs-agent-log-rounds-quote nil)))
-          (let* ((end (next-single-property-change at 'romacs-agent-log-rounds-quote nil romacs-agent-log--end))
-                 (info (get-text-property at 'romacs-agent-log-rounds-quote)))
-            (if (eq (nth 2 info) romacs-markdown-link-descriptive)
-                (setq at end)
-              ;; Its last character: always its own words, never a
-              ;; subagent's bar, which holds less.
-              (let* ((outer (cl-loop for (k v) on (text-properties-at (1- end)) by #'cddr
-                                     unless (memq k romacs-agent-log-rounds--quote-owned)
-                                     append (list k v)))
-                     (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
-                                 (get-text-property at 'romacs-agent-log-dimmed)))
-                     (depth (or (nth 3 info) 0))
-                     (fresh (romacs-agent-log-rounds--quote (list :text (nth 0 info)) (nth 1 info) depth)))
-                (cl-remf outer 'romacs-agent-log-dimmed)
-                (add-text-properties 0 (length fresh) outer fresh)
-                (setq fresh (romacs-agent-log--indent fresh depth))
-                (when dimmed
-                  (add-face-text-property 0 (length fresh) 'romacs-agent-log-note nil fresh)
-                  (put-text-property 0 (length fresh) 'romacs-agent-log-dimmed t fresh))
-                (setq fresh (romacs-agent-log--sealed (romacs-agent-log--shared-faces fresh)))
-                (romacs-agent-log-rounds--replace-quote at end fresh)
-                (setq at (+ at (length fresh)))))))))))
-
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
 not the user's; its first lines dim, RET shows all.  Under a subagent's
@@ -168,7 +84,7 @@ before it ended."
                ;; One blank line before it: an arrival before ends in its own.
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
                              (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
-                             (romacs-agent-log-rounds--quote incoming romacs-agent-log-message-width depth) "\n"
+                             (romacs-agent-log-quote (or (plist-get incoming :text) "") depth) "\n"
                              (if parent "" "\n"))))
     (unless parent
       (romacs-agent-log-rounds-end))

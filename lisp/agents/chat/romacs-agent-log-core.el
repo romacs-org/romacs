@@ -27,10 +27,6 @@
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
 
-(defconst romacs-agent-log-message-width 280
-  "Columns of each line of a message between sessions that show on its
-card, where a long line wraps.")
-
 (defcustom romacs-agent-log-output-width 74
   "How many columns of each line of a tool's output a chat shows under
 its call, a longer one cut with an ellipsis: with its indent a line fills
@@ -177,13 +173,13 @@ SHORTCUT names the command in a `romacs-key-hint' template."
   (if (and (featurep 'romacs-agent-menu)
            (eq (get-text-property 0 'keymap chip) romacs-agent-ui-chip-map))
       (propertize chip 'help-echo
-(defvar-local romacs-agent-log--chrome-face nil
-  "What keeps the text around a chat's prose in the frame's font, nil while
-the prose reads in it too (`romacs-agent-log-faces-set-prose').")
                   (concat (get-text-property 0 'help-echo chip)
                           " (" (romacs-key-hint shortcut) ")"))
     (copy-sequence chip)))
 
+(defvar-local romacs-agent-log--chrome-face nil
+  "What keeps the text around a chat's prose in the frame's font, nil while
+the prose reads in it too (`romacs-agent-log-faces-set-prose').")
 (defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--session nil "The session this chat shows.")
 (defvar-local romacs-agent-log--session-id nil
@@ -602,7 +598,7 @@ call's name, is its bar, its words as far in from that as any card's."
                                 (lambda (match)
                                   (let ((prefix (propertize bar 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full match))))
                                     ;; What holds a stretch whole holds its bars too.
-                                    (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
+                                    (dolist (key '(romacs-agent-log-quote romacs-block))
                                       (when-let* ((value (get-text-property 0 key match)))
                                         (put-text-property 0 (length prefix) key value prefix)))
                                     (when (get-text-property 0 'romacs-block match)

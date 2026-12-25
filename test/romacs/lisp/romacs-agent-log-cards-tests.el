@@ -180,6 +180,30 @@
         (when narrowed (should (= (- (point-max) (point-min)) 3)) (widen))
         (if narrowed (should (equal (shown) whole)) (setq whole (shown)))))))
 
+;; Defect: a quote of what was sent kept links as they showed when it was
+;; drawn, and a click on one found nothing.
+(ert-deftest romacs-agent-log-cards-quotes-show-links-alike-both-ways ()
+  (let ((text "See [abc](https://one.example)."))
+    (romacs-agent-log-cards-tests--with
+      (draw :type 'arrival :from "peer" :text text)
+      (draw :type 'tool :state 'started :id "t" :name "SendMessage" :input (let ((h (make-hash-table :test 'equal))) (puthash "message" text h) (puthash "to" "b" h) h))
+      (draw :type 'tool :state 'completed :id "t" :output "{}")
+      (cl-flet ((both (words) (should (= (how-many (concat "^\\(?:  \\)?" (regexp-quote words) "$") (point-min) (point-max)) 2))))
+        (both "See abc.")
+        (goto-char (point-max))
+        (search-backward "abc")
+        (should (equal (nthcdr 2 (romacs-agent-log-links-at (point))) '("abc" "https://one.example")))
+        (romacs-markdown-toggle-link-display)
+        (unwind-protect
+            (progn (both text)
+                   ;; It is in still, and RET on it shows the whole call.
+                   (goto-char (point-max))
+                   (search-backward "See")
+                   (should (equal (get-text-property (point) 'wrap-prefix) "  "))
+                   (should (equal (gethash "message" (car (get-text-property (point) 'romacs-agent-log-full))) text)))
+          (romacs-markdown-toggle-link-display))
+        (both "See abc.")))))
+
 ;; Defect: the row its answer rewrote pushed its open call's start past it.
 (ert-deftest romacs-agent-log-cards-an-open-call-starts-at-its-row ()
   (romacs-agent-log-cards-tests--with
