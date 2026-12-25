@@ -11,6 +11,7 @@
 //! one write to a watched variable, as its last effect, in the Lisp port's
 //! order, so each watcher runs where the Lisp reader's `setq` ran it.
 mod frame;
+pub(super) mod latin;
 mod mouse;
 
 pub(super) use frame::KeyseqFrame;
@@ -350,6 +351,10 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, depth: usize) -> Done<Arrival
             vm.reads.prompt = super::stream::Prompt::Prefix;
         }
         let f = vm.reads.sequence(depth);
+        let (at, before) = (f.keybuf.len(), f.cursor);
+        let latin = latin::of(vm, key, at, before);
+        let f = vm.reads.sequence(depth);
+        f.latin = latin;
         f.key = key;
         f.raw.push(key);
         f.keybuf.push(key);
@@ -437,7 +442,7 @@ fn lookup<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, depth: usize, start: usize)
         let n = vm.reads.sequence(depth).cursor.n;
         vm.store_stream(Store::SingleStart(keys.saturating_sub(n)));
     });
-    if keyremap::translate(m, gc.by_ref(), depth)? { return Ok(Next::Replay); }
+    if keyremap::translate(m, gc.by_ref(), depth)? || latin::settle(m, gc.by_ref(), depth)? { return Ok(Next::Replay); }
     fallbacks(m, gc, depth)
 }
 

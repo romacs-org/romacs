@@ -277,7 +277,7 @@ impl Presentation {
         // Unlike GNU's reprompt, other input cancels before ordinary dispatch;
         // clearing the echo area must never leave invisible discard consent.
         if vm.variable_non_nil("romacs-gui-pending") == Some(true) {
-            let answer = matches!(first, Some(romacs_vm::CommandEvent::Character(121 | 110 | 7))) && !in_prefix;
+            let answer = matches!(first.map(romacs_vm::CommandEvent::latin), Some(romacs_vm::CommandEvent::Character(121 | 110 | 7))) && !in_prefix;
             // Two fixed forms, so the VM's source cache compiles each once.
             vm.eval_source(if answer {
                 "(and (fboundp 'romacs-gui--cancel-pending-unless) (romacs-gui--cancel-pending-unless t))"

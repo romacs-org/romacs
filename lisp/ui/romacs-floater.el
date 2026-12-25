@@ -411,10 +411,17 @@ ends: for a caller that waits for its answer."
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
 and requeue them unrecorded."
   (let* ((map (and window (with-current-buffer (window-buffer window) (current-local-map))))
-         (command (and map (romacs-floater--menu-command keys map))))
+         (takes (lambda (before) (lambda (key) (romacs-floater--menu-command (vconcat before (vector key)) map))))
+         (typed keys)
+         (command (when map
+                    (when (length= keys 1) (setq keys (vector (romacs-latin-if-taken (aref keys 0) (funcall takes nil)))))
+                    (romacs-floater--menu-command keys map))))
     (while (keymapp command)
-      (setq keys (vconcat keys (vector (read-event (concat (key-description keys) "-"))))
-            command (romacs-floater--menu-command keys map)))
+      (let ((key (read-event (concat (key-description keys) "-"))))
+        (setq typed (vconcat typed (vector key))
+              keys (vconcat keys (vector (romacs-latin-if-taken key (funcall takes keys))))
+              command (romacs-floater--menu-command keys map))))
+    (if command (romacs-record-keys-as (append typed nil) (append keys nil)) (setq keys typed))
     (cond ((not command)
            (romacs-floater--keys-done)
            (setq unread-command-events (nconc (mapcar (lambda (ev) (cons 'no-record ev)) (listify-key-sequence keys)) unread-command-events)))

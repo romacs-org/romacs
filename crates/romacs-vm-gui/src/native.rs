@@ -62,6 +62,7 @@ pub fn translate(event: InputEvent) -> Option<CommandEvent> {
     };
     match key {
         FrontendKey::Character(c) => Some(character(c, modifiers)),
+        FrontendKey::Foreign { typed, latin } => Some(foreign(typed, latin, modifiers)),
         FrontendKey::Keysym(k) => keysym(k, modifiers),
         FrontendKey::Event(name) => Some(named(modifiers, name)),
     }
@@ -241,6 +242,18 @@ fn character(c: char, modifiers: u32) -> CommandEvent {
         return CommandEvent::Character(with_bits(make_ctrl_char(i64::from(u32::from(c))), modifiers));
     }
     CommandEvent::Character(with_bits(i64::from(u32::from(c)), modifiers))
+}
+
+/// A key of a layout that writes no Latin: Ctrl with the key that is G on
+/// a Latin one is the quit character, before any keymap, whether Lisp runs
+/// or waits. Another is the character TYPED, its Latin event beside it.
+fn foreign(typed: char, latin: char, modifiers: u32) -> CommandEvent {
+    let latin = character(latin, modifiers);
+    if latin == CommandEvent::Character(romacs_vm::QUIT_CHAR) { return latin; }
+    match character(typed, modifiers) {
+        CommandEvent::Character(typed) => CommandEvent::Foreign { typed, latin: Box::new(latin) },
+        event => event,
+    }
 }
 
 fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {
