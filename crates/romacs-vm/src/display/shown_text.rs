@@ -21,6 +21,26 @@ pub(crate) struct Laid {
     pub end: usize,
     pub visible_end: usize,
     pub body_height: f32,
+    pub filled: Filled,
+}
+
+/// Which of the rows laid out from a window's start show whole: how many
+/// stand CUT above the first, how many do, and where the last row ends.
+/// In a window smaller than its row, that row counts as one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, romacs_snapshot::Snapshot)]
+pub(crate) struct Filled {
+    pub cut: usize,
+    pub whole: usize,
+    pub bottom: f32,
+}
+
+impl Filled {
+    fn of(rows: &[romacs_layout_input::Row], body: f32) -> Self {
+        let cut = rows.iter().take_while(|row| row.y < 0.0).count();
+        let whole = rows[cut..].iter().take_while(|row| row.y + row.height <= body).count();
+        let bottom = rows.last().map_or(0.0, |row| row.y + row.height);
+        if whole > 0 { Self { cut, whole, bottom } } else { Self { cut: cut.min(rows.len().saturating_sub(1)), whole: 1, bottom } }
+    }
 }
 
 /// A window's text as a snapshot publishes it (`Vm::window_text`): byte
@@ -162,7 +182,7 @@ pub(super) fn laid(
 ) -> Laid {
     let byte = |display: usize| segments.map_or(base + display, |s| shown_byte(s, display));
     let visible_end = match end.visible_end > len { true if at_zv => usize::MAX, true => byte(len), false => byte(end.visible_end) };
-    Laid { end: byte_end, visible_end, body_height: end.body_height }
+    Laid { end: byte_end, visible_end, body_height: end.body_height, filled: Filled::of(&end.rows, end.body_height) }
 }
 
 fn move_raw_bytes(raw: &[usize], segments: &[mini_window::Segment]) -> Vec<usize> {

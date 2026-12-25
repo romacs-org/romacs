@@ -747,9 +747,7 @@ fn finish(vm: &mut Vm, (waited, out): (Result<()>, Out<'_>)) -> Result<()> {
     // `quit-flag' to `throw-on-input', for the next safepoint to throw.
     if let HostEvent::Key(_) = event { vm.note_input_for_throw(); }
     let value = match event {
-        HostEvent::Key(CommandEvent::Character(c)) => Value::integer(c)?,
-        HostEvent::Key(CommandEvent::Named(name)) => vm.intern(&name),
-        HostEvent::Key(CommandEvent::Pointer(event)) => event.value(vm, age)?,
+        HostEvent::Key(key) => key.read_value(vm, age)?,
         HostEvent::Timeout => Value::NIL,
         HostEvent::NativeKey(..) => unreachable!("a native key is a key above"),
         // make_lispy_focus_in / make_lispy_focus_out: (focus-in FRAME),

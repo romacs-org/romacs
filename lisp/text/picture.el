@@ -231,18 +231,11 @@ Use \"\\[command-apropos] picture-movement\" to see commands which control motio
 	     (start-pos (window-start window))
 	     (start-pair (posn-x-y (posn-at-point start-pos)))
 	     (dx (- (car pair) (car start-pair)))
-	     (dy (- (cdr pair) (cdr start-pair)))
-	     (char-ht (frame-char-height frame))
-	     (spacing (when (display-graphic-p frame)
-			(or (with-current-buffer (window-buffer window)
-			      (total-line-spacing))
-			    (total-line-spacing (frame-parameter frame 'line-spacing))))))
-	(cond ((floatp spacing)
-	       (setq spacing (truncate (* spacing char-ht))))
-	      ((null spacing)
-	       (setq spacing 0)))
+	     (dy (+ (cdr pair) (window-vscroll window t)))
+	     (line-height (window-default-line-height
+			   (if (framep window) (frame-selected-window window) window))))
 	(goto-char start-pos)
-	(picture-move-down      (/ dy (+ char-ht spacing)))
+	(picture-move-down      (/ dy line-height))
 	(picture-forward-column (/ dx (frame-char-width frame)))))))
 
 

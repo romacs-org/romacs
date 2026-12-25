@@ -18,7 +18,7 @@ pub(in crate::command_loop) struct Cursor {
 }
 
 impl Cursor {
-    fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
+    pub(super) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         visit(&mut self.binding);
         if let Some((maps, _)) = &mut self.maps { visit(maps); }
         if let Some((_, event)) = &mut self.upper { visit(event); }
@@ -72,6 +72,8 @@ pub(in crate::command_loop) struct KeyseqFrame {
     pub(super) delayed: Value,
     pub(super) checkpoint: Option<Box<Checkpoint>>,
     pub(in crate::command_loop) remapped: Option<(Value, Value, u64)>,
+    /// The last key's Latin event, under a layout that writes no Latin.
+    pub(super) latin: Option<Box<super::latin::Latin>>,
     pub(super) started: bool,
     pub(super) options: Options,
 }
@@ -85,7 +87,7 @@ impl KeyseqFrame {
         };
         Self {
             cursor, keybuf: Vec::new(), raw: Vec::new(), fake_prefixed: Vec::new(),
-            keys_start, key: Value::NIL, delayed: Value::NIL, checkpoint: None, remapped: None,
+            keys_start, key: Value::NIL, delayed: Value::NIL, checkpoint: None, remapped: None, latin: None,
             started: false, options: Options { command, dont_downcase_last, can_return_switch_frame },
         }
     }
@@ -100,6 +102,7 @@ impl KeyseqFrame {
         visit(&mut self.key);
         visit(&mut self.delayed);
         if let Some((command, remapping, _)) = &mut self.remapped { visit(command); visit(remapping); }
+        if let Some(latin) = &mut self.latin { latin.visit_values(visit); }
         if let Some(c) = &mut self.checkpoint {
             c.cursor.visit_values(visit);
             visit(&mut c.nonmenu);
@@ -111,14 +114,20 @@ impl KeyseqFrame {
     pub(super) fn restart(&mut self) {
         self.cursor.n = 0;
         self.cursor.first_unbound = usize::MAX;
-        self.checkpoint = None;
+        self.forget_checkpoint();
     }
 
     pub(super) fn reread(&mut self) -> Option<Value> {
         if self.cursor.n >= self.cursor.mock { return None; }
         self.key = self.keybuf[self.cursor.n];
-        self.checkpoint = None;
+        self.forget_checkpoint();
         Some(self.key)
+    }
+
+    /// A replay leaves the prefix the checkpoint is of, unless only the last
+    /// key changed, to its Latin event.
+    fn forget_checkpoint(&mut self) {
+        if !self.latin.as_ref().is_some_and(|latin| latin.tried()) { self.checkpoint = None; }
     }
 
     /// The first unbound prefix has run out of translations. Only its suffix
@@ -176,6 +185,8 @@ impl KeyseqFrame {
     /// A translation owns its replacement and shifts every earlier scan by
     /// the change in length. Later scans have not reached these events yet.
     pub(in crate::command_loop) fn replace(&mut self, which: usize, events: Vec<Value>) {
+        // The key's own translation wins over its Latin event.
+        self.latin.take_if(|latin| !latin.tried());
         let c = &mut self.cursor;
         let scan = c.scans[which];
         let before = self.keybuf.len();

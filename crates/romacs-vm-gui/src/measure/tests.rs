@@ -17,6 +17,7 @@ mod motion;
 mod prefixes;
 mod publication;
 mod rows;
+mod spacing;
 mod scaling;
 mod long_line;
 mod window_sides;
@@ -159,6 +160,8 @@ fn positions(h: &mut Hosted, text: &str, paint: &Paint) -> Vec<Position> {
         .filter(|g| g.5 == GlyphRowRole::Text && !continuation(g.0)).peekable();
     // Each position's cursor, if the host shows it, and the painted
     // glyph of each character.
+    let above = h.eval("(- (default-line-height) (default-font-height))").parse::<u32>().unwrap().div_ceil(2);
+    let above = px::of(above);
     let (mut at, mut previous) = (vec![], None);
     for (index, ch) in text.chars().chain("\n#".chars()).enumerate() {
         let pos = index + 1;
@@ -170,7 +173,8 @@ fn positions(h: &mut Hosted, text: &str, paint: &Paint) -> Vec<Position> {
         let cursor = painted_cursor.filter(|c| previous.is_none_or(|p: Cursor| (p.0, p.1) != (c.0, c.1)));
         previous = painted_cursor;
         let glyph = match cursor {
-            Some((x, y, ..)) if ch != '\n' => painted.next_if(|g| (g.1, g.2) == (x, y)),
+            // A cursor stands `line-spacing' below the top of its glyph's cell.
+            Some((x, y, ..)) if ch != '\n' => painted.next_if(|g| (g.1, g.2 + above) == (x, y)),
             _ => None,
         };
         if let Some(g) = glyph { assert_eq!(g.0, ch, "{text:?}: glyph {pos}"); }

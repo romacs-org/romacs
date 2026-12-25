@@ -1,8 +1,8 @@
 //! Frame-at-once check for prefixes. Read the original snapshot's runs
 //! directly and use the frame's advances, independent of the line cache.
-use super::{BoxStep, Character, Chrome, FaceId, FrameGlyphBuffer, FrameGlyphBuilder, Shown, Walk, shown_advance};
+use super::{BoxStep, Character, Chrome, FaceId, FrameGlyphBuffer, FrameGlyphBuilder, Shown, Walk, roomy, shown_advance};
 use crate::whole::font_rise;
-use romacs_layout_input::Prefix;
+use romacs_layout_input::{Prefix, StretchWidth};
 use crate::{line::PrefixScript, shaping::ShapedCell};
 use super::{Edges, Prefixes};
 
@@ -26,9 +26,10 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
         if x > limit { return false; }
         let face = (metrics.0, metrics.1);
         let (ascent, height) = match (&shown, shape) {
-            (Shown::Stretch(space), _) => space.rise(face),
-            (_, Some(s)) => s.rise,
-            _ => font_rise(frame, id, ch, face),
+            (Shown::Stretch(space @ StretchWidth::Sized { .. }), _) => space.rise(face),
+            (Shown::Stretch(_), _) => roomy(chrome.snapshot, face),
+            (_, Some(s)) => roomy(chrome.snapshot, s.rise),
+            _ => roomy(chrome.snapshot, font_rise(frame, id, ch, face)),
         };
         result.push((Character { byte: at, ch, index, id, shown, span: shape.map(|s| &s.span), stretch: None, ascent, height,
                                 step: BoxStep::NONE, opening: false }, width));
@@ -48,7 +49,7 @@ impl Walk<'_> {
         if self.chrome.snapshot.prefixes.is_empty() { return; }
         let cells = items(&self.prefixes, self.chrome, frame, at, wrap, self.last_x + self.pen.shift, self.direction == Some(true));
         for (item, width) in cells {
-            let (a, h, ..) = self.chrome.metrics[item.index];
+            let (a, h, ..) = self.metrics[item.index];
             self.ink.baseline.meet(Some(item.ascent), (a, h) != (item.ascent, item.height));
             self.pen.height = self.pen.height.max(item.height);
             let x = self.pen.x;
