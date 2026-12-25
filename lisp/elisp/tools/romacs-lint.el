@@ -8,7 +8,8 @@
 ;;
 ;; Errors identify read and load failures, invalid calls and declarations,
 ;; and dependency cycles.  Warnings cover variable use, obsolete calls,
-;; documentation, line pins and subsystem boundaries.  Hints suggest native
+;; documentation, line pins, subsystem boundaries, and what keeps a file from
+;; being the pure core it declares (`romacs-lint-pure').  Hints suggest native
 ;; APIs, struct repairs, match groups read after a helper matched again and
 ;; flags an early exit leaves set.
 ;; They also name work a loop or a mapping call repeats (complexity), and tests
@@ -44,6 +45,8 @@
   (require 'romacs-lint-load (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-modules-graph.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules-graph (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-pure.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-pure (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-match.el" (file-name-directory load-file-name)))))
@@ -676,6 +679,7 @@ revision its struct layouts are held to."
           (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
           (romacs-lint-match-findings (romacs-lint-modules-flatten forms))
           (romacs-lint-restore-findings (romacs-lint-modules-flatten forms) special)
+          (romacs-lint-pure-findings text base forms special root)
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
