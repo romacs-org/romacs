@@ -26,6 +26,7 @@
 (require 'romacs-list-select)
 (require 'romacs-ui-card)
 (require 'romacs-quantity)
+(declare-function romacs-agent-composer-pill-p "romacs-agent-composer" (chat))
 
 (defface romacs-agent-log-delegated-title
   '((t :inherit default :weight bold))
@@ -256,13 +257,20 @@ the TITLE of one without any and what ONE is called where they are counted.")
   "Whether point is the end of a selection or what a search found."
   (or (and (region-active-p) (not deactivate-mark)) (bound-and-true-p isearch-mode)))
 
+(defun romacs-agent-log-activity--on-pill-p ()
+  "Whether point is past the page's end, where the pill of a hidden draft
+stands for the draft and its cursor."
+  (and romacs-agent-log--input (>= (point) romacs-agent-log--input)
+       (fboundp 'romacs-agent-composer-pill-p) (romacs-agent-composer-pill-p (current-buffer))))
+
 (defun romacs-agent-log-activity--rest ()
   "Rest point on the title of a thread that a key brought it to, clear of
 its mark.  A click leaves it where it was made, a search on what it found,
 and a selection where it ends."
   (let* ((id (romacs-agent-log-activity--at-point))
-         (shown (or (null id) (romacs-agent-log-activity--marking-p))))
-    (unless (or shown (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
+         (bare (or (null id) (romacs-agent-log-activity--marking-p)))
+         (shown (and bare (not (romacs-agent-log-activity--on-pill-p)))))
+    (unless (or bare (equal id romacs-agent-log-activity--on) (mouse-event-p last-command-event))
       (goto-char (romacs-agent-log-activity--title-at (pos-bol))))
     (setq romacs-agent-log-activity--on nil)
     (romacs-agent-log-activity--set-cursor shown)))
@@ -282,7 +290,14 @@ over a mode line of its own, goes with the selected one's."
 says where point is: what no command changed, the hook after each does not."
   (when (eq (window-buffer) (current-buffer))
     (romacs-agent-log-activity--set-cursor
-     (or (not (romacs-agent-log-activity--at-point)) (romacs-agent-log-activity--marking-p)))))
+     (or (romacs-agent-log-activity--marking-p)
+         (not (or (romacs-agent-log-activity--at-point) (romacs-agent-log-activity--on-pill-p)))))))
+
+(defun romacs-agent-log-activity-cursor-setup ()
+  "Keep this chat's cursor hidden where something else says where point is:
+a thread's row, a hidden draft's pill."
+  (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
+  (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
 (defun romacs-agent-log-activity--row-at-point (focused)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
@@ -416,8 +431,7 @@ Dead or stale entries are pruned."
       (romacs-agent-log-activity--track)
       (romacs-list-select-setup #'romacs-agent-log-activity--row-at-point)
       (add-hook 'pre-command-hook #'romacs-agent-log-activity--before nil t)
-      (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
-      (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t)
+      (romacs-agent-log-activity-cursor-setup)
       ewoc)))
 
 (defun romacs-agent-log-activity--group (row)

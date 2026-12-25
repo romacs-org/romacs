@@ -6522,7 +6522,6 @@ scheduled items with an hour specification like [h]h:mm."
 		       (org-agenda--timestamp-to-absolute
 		        s base 'future (current-buffer) pos)))))
 	          (diff (- current schedule))
-	          (warntime (org-entry-get (point) "APPT_WARNTIME" 'selective))
 	          (pastschedp (< schedule today))
 	          (futureschedp (> schedule today))
 	          (habitp (and (fboundp 'org-is-habit-p)
@@ -6664,7 +6663,8 @@ scheduled items with an hour specification like [h]h:mm."
 				   'org-agenda-done)
 			          (todayp 'org-scheduled-today)
 			          (t 'org-scheduled)))
-		      (habitp (and habitp (org-habit-parse-todo (org-element-begin el)))))
+		      (habitp (and habitp (org-habit-parse-todo (org-element-begin el))))
+		      (warntime (org-entry-get (point) "APPT_WARNTIME" 'selective)))
 	         (org-add-props item props
 		   'undone-face face
 		   'face (if donep 'org-agenda-done face)
