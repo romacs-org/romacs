@@ -69,11 +69,20 @@
 (require 'org-macs)
 (org-assert-version)
 
-(require 'bibtex)
 (require 'json)
 (require 'map)
 (require 'oc)
 (require 'seq)
+
+(defvar bibtex-expand-strings)
+(defvar bibtex-sort-ignore-string-entries)
+(defvar bibtex-string-files)
+
+(declare-function bibtex-map-entries "bibtex" (fun))
+(declare-function bibtex-parse-entry "bibtex" (&optional content keep-opt-alt))
+(declare-function bibtex-search-entry "bibtex" (key &optional global start display))
+(declare-function bibtex-set-dialect "bibtex" (&optional dialect local))
+(declare-function bibtex-validate "bibtex" (&optional test-thoroughly))
 
 (declare-function org-open-at-point "org" (&optional arg))
 (declare-function org-open-file "org" (path &optional in-emacs line search))
@@ -257,6 +266,7 @@ Return a hash table with citation references as keys and fields alist as values.
   "Parse BibTeX entries in the current buffer.
 DIALECT is the BibTeX dialect used.  See `bibtex-dialect'.
 Return a hash table with citation references as keys and fields alist as values."
+  (require 'bibtex)
   (let ((entries (make-hash-table :test #'equal))
         (bibtex-sort-ignore-string-entries t))
     (bibtex-set-dialect dialect t)
@@ -854,6 +864,7 @@ present in the citation."
          (re-search-forward regexp)
          (search-backward "{")))
       (_
+       (require 'bibtex)
        (bibtex-set-dialect)
        (bibtex-search-entry key)))))
 
