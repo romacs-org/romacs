@@ -537,13 +537,13 @@ argument), the Untracked section's too.  Conflicts are left alone."
     path))
 
 (defun vc-status--delete (status change root entries &optional directory)
-  "Delete ENTRIES' files, untracked ones, unless one changed since it was
+  "Delete ENTRIES' files, untracked ones, or none if one changed since it was
 listed, then refresh STATUS.  ROOT is a true name from before the question."
   (with-current-buffer status
     (vc-change-write
      "discarded"
      (lambda ()
-       (mapc #'vc-change-check-disk entries)
+       (dolist (entry entries) (vc-change-check-disk entry) (vc-status--unlinked-path (plist-get entry :file) root))
        (dolist (entry entries)
          (let ((path (vc-status--unlinked-path (plist-get entry :file) root)))
            (when (or (file-symlink-p path) (file-regular-p path))

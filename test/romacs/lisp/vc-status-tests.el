@@ -753,6 +753,34 @@ that holds the git whose command line has the word `hold' names, until
     ;; All of the directory, or none of it.
     (should (file-exists-p (expand-file-name "d/a" root)))))
 
+;; Another file of the same size and time is another file still.
+
+(ert-deftest vc-status-discard-keeps-a-file-put-in-place-meanwhile ()
+  (vc-status-tests--with-repo
+    (let ((path (expand-file-name "c.txt" root)) (other (expand-file-name "other" scratch)))
+      (vc-status-tests--write root "c.txt" "old\n")
+      (vc-status-tests--write scratch "other" "new\n")
+      (set-file-times other (file-attribute-modification-time (file-attributes path)))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "c.txt")))
+      (should (string-search "c.txt changed"
+                             (or (vc-status-tests--do #'vc-status-discard (lambda () (copy-file other path t t)))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root "c.txt") "new\n")))))
+
+(ert-deftest vc-status-discard-deletes-nothing-once-a-link-is-in-the-way ()
+  (vc-status-tests--with-repo
+    (let ((sub (expand-file-name "d/sub" root)) (moved (expand-file-name "moved" scratch)))
+      (make-directory sub t)
+      (dolist (file '("d/a" "d/sub/b")) (vc-status-tests--write root file "note\n"))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+      (should (string-search "behind a link"
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda () (rename-file sub moved) (make-symbolic-link moved sub)))
+                                 "deleted")))
+      (dolist (file '("d/a" "d/sub/b")) (should (file-exists-p (expand-file-name file root)))))))
+
 (ert-deftest vc-status-discard-of-a-directory-named-tilde-spares-home ()
   (vc-status-tests--with-repo
     (let* ((home (file-name-as-directory (expand-file-name "home" scratch)))
@@ -842,13 +870,11 @@ that holds the git whose command line has the word `hold' names, until
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")
     (vc-status-tests--open root)
-    ;; Another process stages other content; the file on disk is as listed.
-    (let ((path (expand-file-name "b.txt" root))
-          (time (file-attribute-modification-time (file-attributes (expand-file-name "b.txt" root)))))
-      (vc-status-tests--write root "b.txt" "staged elsewhere\n")
-      (vc-status-tests--git root "add" "b.txt")
-      (vc-status-tests--write root "b.txt" "bee\nhive\n")
-      (set-file-times path time))
+    ;; Another process stages other content; the file on disk is untouched.
+    (vc-status-tests--write scratch "other" "staged elsewhere\n")
+    (vc-status-tests--git root "update-index" "--cacheinfo"
+                          (format "100644,%s,b.txt"
+                                  (string-trim (vc-status-tests--git root "hash-object" "-w" (expand-file-name "other" scratch)))))
     (goto-char (romacs-section-start (vc-status-tests--file 'unstaged "b.txt")))
     (should (string-match-p "changed since" (vc-status-tests--do #'vc-status-discard)))
     (should (equal (vc-status-tests--git root "show" ":b.txt") "staged elsewhere\n"))

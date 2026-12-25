@@ -818,10 +818,12 @@ Report a failed save without interrupting the view that requested it."
         (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
 
 (defun vc-change--disk-print (entry root)
-  "ENTRY's file in ROOT as it is on disk now: its size and time, and
-ENTRY's counts."
+  "ENTRY's file in ROOT as it is on disk now, and ENTRY's counts.  Another
+file put in its place can keep its size and time, not its inode or change time."
   (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
-    (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
+    (list (file-attribute-type attributes) (file-attribute-inode-number attributes)
+          (file-attribute-size attributes) (file-attribute-modification-time attributes)
+          (file-attribute-status-change-time attributes)
           (plist-get entry :added) (plist-get entry :deleted))))
 
 (defun vc-change-fingerprint (entry root)
