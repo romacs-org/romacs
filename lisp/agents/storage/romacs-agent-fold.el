@@ -392,7 +392,8 @@ exit too, is read."
                        ((not end) (push (cons id look) untold)))))
              romacs-agent--quiet)
     (pcase-dolist (`(,id . ,end) (romacs-agent--quiet-record-ends untold) due)
-      (when (> end (romacs-agent--quiet-look-mark (gethash id romacs-agent--quiet)))
+      ;; Gone when reading them let another turn settle it.
+      (when-let* ((look (gethash id romacs-agent--quiet)) ((> end (romacs-agent--quiet-look-mark look))))
         (push id due)))))
 
 (defun romacs-agent--quiet-tick ()
@@ -402,8 +403,9 @@ ended, is no longer looked at; with none left, the timer stops."
   (dolist (id (hash-table-keys romacs-agent--quiet))
     (when (gethash id romacs-agent--sessions) (remhash id romacs-agent--quiet)))
   (dolist (id (romacs-agent--quiet-due))
-    (remhash id romacs-agent--quiet)
-    (with-demoted-errors "romacs-agent: loading a quiet session: %S" (romacs-agent-load-session id)))
+    (when (gethash id romacs-agent--quiet)
+      (remhash id romacs-agent--quiet)
+      (with-demoted-errors "romacs-agent: loading a quiet session: %S" (romacs-agent-load-session id))))
   (when (zerop (hash-table-count romacs-agent--quiet)) (romacs-agent--quiet-stop)))
 
 (defun romacs-agent--quiet-stop ()

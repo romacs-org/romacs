@@ -352,6 +352,8 @@ date, and run the Lisp clock if a Lisp-drawn animation moves.  On
 may be a hidden one's."
   (setq romacs-animate--awake (copy-sequence romacs-animate--animations))
   (romacs-animate--wake))
+;; The buffer's animations outlast a change of its mode.
+(put 'romacs-animate--shown 'permanent-local-hook t)
 
 (defun romacs-animate--watch (on)
   "Wake on commands, window sizes and focus when ON, an animation being

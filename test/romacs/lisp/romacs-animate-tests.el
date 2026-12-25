@@ -59,6 +59,15 @@ not shown."
     (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none))
     (should-not (with-current-buffer buffer (memq #'romacs-animate--shown window-buffer-change-functions)))))
 
+(ert-deftest romacs-animate-wakes-in-a-buffer-whose-mode-changed ()
+  "A new major mode in an animation's buffer leaves it the wake it is shown by."
+  (romacs-animate-tests--with buffer
+    (romacs-animate-start 'romacs-animate-tests-mode buffer 10 #'ignore)
+    (romacs-animate--wake)
+    (with-current-buffer buffer (fundamental-mode))
+    (romacs-animate-tests--shown buffer)
+    (should (memq (romacs-animate--get 'romacs-animate-tests-mode) romacs-animate--awake))))
+
 (ert-deftest romacs-animate-holds-no-hook-for-a-hidden-animation ()
   (romacs-animate-tests--hidden-then-shown
    (lambda (buffer) (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore))
