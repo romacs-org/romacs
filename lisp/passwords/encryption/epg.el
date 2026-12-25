@@ -763,9 +763,10 @@ callback data (if any)."
     ;; to the filter now.
     (accept-process-output process 0)
     (setq limit (+ (float-time) 0.1))
-    ;; An agent it started can hold its standard error open for good.
+    ;; An agent it started can hold its standard error open for good.  No
+    ;; other process's filter, nor a timer, may use up its time.
     (while (and errors (process-live-p errors) (< (float-time) limit))
-      (accept-process-output errors (max 0 (- limit (float-time))))))
+      (accept-process-output errors (max 0 (- limit (float-time))) nil 0)))
   ;; Restore Emacs frame on text terminal, when pinentry-curses has terminated.
   (if (with-current-buffer (process-buffer (epg-context-process context))
 	(and epg-agent-file
