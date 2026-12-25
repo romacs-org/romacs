@@ -977,7 +977,7 @@ whether that is the chat's end."
   (romacs-agent-log-tests--with
     (ignore #'draw)
     (setf (romacs-agent-title session) "lane chat")
-    (let ((children (list (romacs-agent--make :id "c1" :state 'running :title "builds")
+    (let ((children (list (romacs-agent--make :id "c1" :state 'running :title "builds" :last-time (float-time))
                           (romacs-agent--make :id "c2" :state 'idle :title "settled"
                                               :settled-seq romacs-agent--inactive-settlement)
                           (romacs-agent--make :id "c3" :state 'waiting-approval :title "asks")))
