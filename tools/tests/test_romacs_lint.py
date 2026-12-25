@@ -71,27 +71,40 @@ class EnvironmentTest(unittest.TestCase):
     def test_a_machine_restores_the_world_only_on_the_lisp_it_holds(self):
         # A store named for other Lisp keeps an installed host from its own world.
         with tempfile.TemporaryDirectory() as tmp, patch.dict(lint.os.environ, {}, clear=True):
-            binary, store = Path(tmp) / 'bin/romacs-vm-gui', Path(tmp) / 'store'
+            binary, worlds = Path(tmp) / 'bin/romacs-vm-gui', Path(tmp) / 'worlds'
             (Path(tmp) / 'share/romacs/lisp').mkdir(parents=True)
             done = lint.subprocess.CompletedProcess([], 0, 'romacs-lint: 1 file, 0 errors', '')
             with patch.object(lint.subprocess, 'run', return_value=done) as run:
                 own, other = lint.ROOT / 'lisp/ui/a.el', Path('/tmp/extension.el')
-                self.assertEqual(lint.prepared_world(binary, [other], store, 10), (None, None))
+                self.assertFalse(lint.prepared_world(binary, [other], worlds, 10))
                 run.assert_not_called()
-                world, why = lint.prepared_world(binary, [own, other], store, 10)
-                self.assertIsNone(why)
+                self.assertTrue(lint.prepared_world(binary, [own, other], worlds, 10))
                 for file, named in ((own, True), (other, False)):
-                    lint.lint_each(binary, [], [file], 10, world=world)
-                    self.assertEqual(str(store) in run.call_args.args[0], named, file)
+                    lint.lint_each(binary, [], [file], 10, worlds=worlds)
+                    self.assertEqual(str(worlds) in run.call_args.args[0], named, file)
 
-    def test_a_host_that_builds_no_world_leaves_every_file_to_a_source_boot(self):
+    def test_a_host_that_prepares_nothing_leaves_it_to_each_machine(self):
+        import contextlib
+        import io
         import sys
-        with tempfile.TemporaryDirectory() as tmp:
-            store = Path(tmp) / 'store'
-            self.assertRegex(lint.prepared_world(Path(sys.executable), [], store, 10)[1], 'exit 2: .*world-store')
-            store.rmdir()
-            store.write_text('')
-            self.assertIn('File exists', lint.prepared_world(Path(sys.executable), [], store, 10)[1])
+        host, own = Path(sys.executable), [lint.ROOT / 'lisp/ui/romacs-popup.el']
+        with (tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as said):
+            blocked = Path(tmp) / 'file'
+            blocked.write_text('')
+            self.assertFalse(lint.prepared_world(host, own, Path(tmp) / 'worlds', 10))
+            self.assertFalse(lint.prepared_world(host, own, blocked / 'worlds', 10))
+            self.assertFalse(lint.prepared_nodes(host, own, Path(tmp) / 'kept', Path(tmp) / 'nodes', 10))
+        self.assertRegex(said.getvalue(), '(?s)no batch world .exit 2: .*no batch world .*Not a directory.*no index of the tree .exit 2: ')
+
+    def test_the_index_is_handed_on_when_it_cannot_be_kept(self):
+        import contextlib
+        import io
+        with (tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()) as said,
+              patch.object(lint, 'prepare', return_value=None)):
+            (Path(tmp) / 'nodes').write_text('nodes')
+            own = [lint.ROOT / 'lisp/ui/romacs-popup.el']
+            self.assertTrue(lint.prepared_nodes(None, own, Path(tmp) / 'absent/kept', Path(tmp) / 'nodes', 10))
+        self.assertIn('is not kept', said.getvalue())
 
 
 class BoundaryReportingTest(unittest.TestCase):
@@ -119,12 +132,10 @@ class BoundaryReportingTest(unittest.TestCase):
         files = [str(lint.ROOT / 'tools/romacs-lint'), __file__]
         with (patch.object(sys, 'argv', ['lint', '--binary', sys.executable, '--base', 'HEAD', *files]),
               patch.object(lint, 'base_files', return_value=[(file, Path('/')) for file in files]),
-              patch.object(lint, 'prepared_world', return_value=(None, 'none here')),
-              contextlib.redirect_stderr(io.StringIO()) as said,
+              patch.object(lint, 'prepared_world', return_value=False), patch.object(lint, 'prepared_nodes', return_value=False),
               patch.object(lint, 'lint_each', side_effect=runs), contextlib.redirect_stdout(output)):
             self.assertEqual(lint.main(), 1)
         self.assertEqual(output.getvalue().splitlines()[0], self.upper)
-        self.assertIn('none here', said.getvalue())
 
     def test_keep_unmatched_require_warnings(self):
         for old, new in [('in f', 'in g'), ('a.el', 'c.el'), ('b.el', 'd.el'), ("`x'", "`y'")]:

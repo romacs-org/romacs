@@ -784,12 +784,13 @@ directories declared by ROOT's `lisp/bundled.json', where ROOT has them."
 (defun romacs-lint-batch ()
   "Lint the files named on the command line and exit: 1 when any finding
 is an error or a warning.  Before the files, `--base REVISION' names the
-git revision struct layouts are held to, and `--root DIRECTORY' the
-source tree of files kept outside it."
+git revision struct layouts are held to, `--root DIRECTORY' the source tree
+of files kept outside it, and `--nodes FILE' what the tree's files own."
   (let (base)
-    (while (member (car command-line-args-left) '("--base" "--root"))
+    (while (member (car command-line-args-left) '("--base" "--root" "--nodes"))
       (pcase (pop command-line-args-left)
         ("--base" (setq base (pop command-line-args-left)))
+        ("--nodes" (setq romacs-lint-modules-nodes-file (pop command-line-args-left)))
         ("--root" (setq romacs-lint-root (file-name-as-directory (expand-file-name (pop command-line-args-left)))))))
     (let ((files command-line-args-left))
       (setq command-line-args-left nil)

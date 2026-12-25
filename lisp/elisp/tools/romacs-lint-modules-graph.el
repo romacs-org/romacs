@@ -37,10 +37,14 @@
 ;;;; The index of the tree
 
 (cl-defstruct (romacs-lint-modules--node (:constructor romacs-lint-modules--make-node) (:copier nil))
-  "One own file of the tree: its PATH from the root, its SUBSYSTEM, its
-FORMS as (LINE . FORM), the features it PROVIDES, the (LINE . FEATURE)s
-it REQUIRES as it loads, the names it DEFINES and the ones of those it OWNS."
-  path subsystem forms provides requires defines owns)
+  "One own file of the tree: its PATH from the root, its SUBSYSTEM, what each
+top-level form READS as (LINE NAME . READ), the features it PROVIDES, the
+\(LINE . FEATURE)s it REQUIRES as it loads and the names it OWNS.  NAME is
+what the form defines, or nil, and READ the names in it that another file
+could own.  A form that reads none is left out, and READS is a function until
+`romacs-lint-modules--reading' asks.  HASH is of the text a node written down
+was read from."
+  path subsystem reads provides requires owns hash)
 
 (cl-defstruct (romacs-lint-modules--index (:constructor romacs-lint-modules--make-index) (:copier nil))
   "The own files of a tree: NODES by path, the path that PROVIDES each
@@ -51,20 +55,57 @@ path as they load (REQUIRED-BY)."
   (owners (make-hash-table :test #'eq))
   (required-by (make-hash-table :test #'equal)))
 
-(defun romacs-lint-modules--node-of (path forms layout)
+(defun romacs-lint-modules--prefixes (layout)
+  "What a name some own file by LAYOUT owns starts with, up to the first `-'."
+  (let ((prefixes (make-hash-table :test #'equal)))
+    (puthash "romacs" t prefixes)
+    (dolist (path (append (alist-get 'runtime layout) (alist-get 'owned layout)) prefixes)
+      (dolist (namespace (romacs-lint-modules--namespaces path layout))
+        (puthash namespace t prefixes)))))
+
+(defun romacs-lint-modules--prefixed-p (name prefixes)
+  "Whether the first word of NAME is one of PREFIXES, which keeps the answer."
+  (let ((known (gethash name prefixes)))
+    (unless known
+      (let* ((text (symbol-name name)) (end (string-search "-" text)))
+        (setq known (if (and end (gethash (substring text 0 end) prefixes)) 'yes 'no))
+        (puthash name known prefixes)))
+    (eq known 'yes)))
+
+(defun romacs-lint-modules--reads (forms defines prefixes)
+  "What each of FORMS, (LINE . FORM), reads, as a node has it.
+A name of the table DEFINES is the file's own, and one whose first word is
+none of PREFIXES no file's."
+  (cl-loop for (line . form) in forms
+           for names = (cl-remove-if-not
+                        (lambda (name)
+                          (and (romacs-lint-modules--prefixed-p name prefixes)
+                               (not (gethash name defines))))
+                        (romacs-lint-modules--mentions form))
+           when names collect (cons line (cons (romacs-lint-modules--form-name form) names))))
+
+(defun romacs-lint-modules--node-of (path forms layout prefixes)
   "The node of own file PATH, whose top-level FORMS are (LINE . FORM), by
-LAYOUT, the tree's lisp/bundled.json."
+LAYOUT, the tree's lisp/bundled.json, and its PREFIXES."
   (let ((namespaces (romacs-lint-modules--namespaces path layout))
-        (defines (delete-dups (mapcan (lambda (entry) (romacs-lint-modules--defined (cdr entry))) forms))))
+        (defines (make-hash-table :test #'eq)) names)
+    (pcase-dolist (`(,_ . ,form) forms)
+      (dolist (name (romacs-lint-modules--defined form))
+        (unless (gethash name defines) (puthash name t defines) (push name names))))
     (romacs-lint-modules--make-node
-     :path path :subsystem (romacs-lint-modules--subsystem path) :forms forms
+     :path path :subsystem (romacs-lint-modules--subsystem path)
+     :reads (lambda () (romacs-lint-modules--reads forms defines prefixes))
      :provides (mapcan (lambda (entry) (romacs-lint-modules--features 'provide (cdr entry))) forms)
      :requires (mapcan (lambda (entry)
                          (mapcar (lambda (feature) (cons (car entry) feature))
                                  (romacs-lint-modules--features 'require (cdr entry))))
                        forms)
-     :defines defines
-     :owns (cl-remove-if-not (lambda (name) (romacs-lint-modules--owns-p name namespaces)) defines))))
+     :owns (cl-remove-if-not (lambda (name) (romacs-lint-modules--owns-p name namespaces)) (nreverse names)))))
+
+(defun romacs-lint-modules--reading (node)
+  "What NODE's forms read, worked out when first asked: few nodes are."
+  (let ((reads (romacs-lint-modules--node-reads node)))
+    (if (functionp reads) (setf (romacs-lint-modules--node-reads node) (funcall reads)) reads)))
 
 (defun romacs-lint-modules--tree (root layout)
   "The paths from ROOT of the tree's own Lisp files, by LAYOUT."
@@ -84,14 +125,24 @@ is one when it requires a feature it provides, a cycle of one."
            for target = (gethash feature (romacs-lint-modules--index-provides index))
            when target collect (cons line target)))
 
+(defun romacs-lint-modules--tree-nodes (root layout)
+  "The nodes of the tree at ROOT's own files by LAYOUT, read from them."
+  (let ((prefixes (romacs-lint-modules--prefixes layout)))
+    (mapcar (lambda (path)
+              (romacs-lint-modules--node-of
+               path (romacs-lint-modules--file-forms (expand-file-name path root)) layout prefixes))
+            (romacs-lint-modules--tree root layout))))
+
 (defun romacs-lint-modules--index (path forms root layout)
   "The own Lisp of the tree at ROOT by LAYOUT, PATH's file read as FORMS."
-  (let ((index (romacs-lint-modules--make-index)))
-    (dolist (each (cons path (delete path (romacs-lint-modules--tree root layout))))
-      (let ((node (romacs-lint-modules--node-of
-                   each (if (equal each path) forms
-                          (romacs-lint-modules--file-forms (expand-file-name each root)))
-                   layout)))
+  (let ((index (romacs-lint-modules--make-index))
+        (own (romacs-lint-modules--node-of path forms layout (romacs-lint-modules--prefixes layout)))
+        (nodes (or (and romacs-lint-modules-nodes-file
+                        (romacs-lint-modules--read-nodes romacs-lint-modules-nodes-file
+                                                         (romacs-lint-modules--nodes-key root) root))
+                   (romacs-lint-modules--tree-nodes root layout))))
+    (dolist (node (cons own (cl-remove path nodes :key #'romacs-lint-modules--node-path :test #'equal)))
+      (let ((each (romacs-lint-modules--node-path node)))
         (puthash each node (romacs-lint-modules--index-nodes index))
         (dolist (feature (romacs-lint-modules--node-provides node))
           (puthash feature each (romacs-lint-modules--index-provides index)))
@@ -102,6 +153,75 @@ is one when it requires a feature it provides, a cycle of one."
                  (cl-pushnew each (gethash target (romacs-lint-modules--index-required-by index)) :test #'equal)))
              (romacs-lint-modules--index-nodes index))
     index))
+
+;;;; The index as data
+
+;; Reading the tree is most of what linting one file costs, and a run lints
+;; each file in a machine of its own.  So one machine writes the nodes down for
+;; all of them.  It takes the node of a file whose text is unchanged from what
+;; an earlier run wrote, of this tree or another.
+
+(defvar romacs-lint-modules-nodes-file nil
+  "A file `romacs-lint-modules-write-nodes' wrote of the tree as it is now, or nil.")
+
+(defvar romacs-lint-modules--directory
+  (file-name-directory (or load-file-name (locate-library "romacs-lint-modules-graph") default-directory))
+  "Where the code that makes nodes is, even once a base's copy of it is loaded.")
+
+(defun romacs-lint-modules--hash (file)
+  "A hash of FILE's text."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (secure-hash 'sha256 (current-buffer))))
+
+(defun romacs-lint-modules--nodes-key (root)
+  "What a node depends on but its file: the slots it has here, the code that
+made it and the layout of the tree at ROOT.  A machine that judges this file
+may run another version of it, with other slots."
+  (cons (mapcar #'car (cl-struct-slot-info 'romacs-lint-modules--node))
+        (mapcar #'romacs-lint-modules--hash
+                (cons (expand-file-name "lisp/bundled.json" root)
+                      (mapcar (lambda (name) (expand-file-name name romacs-lint-modules--directory))
+                              '("romacs-lint-read.el" "romacs-lint-modules.el" "romacs-lint-modules-graph.el"))))))
+
+(defun romacs-lint-modules--read-nodes (file key &optional root)
+  "The nodes in FILE, or nil when it has none made under KEY.
+With ROOT, only those of the tree there."
+  (condition-case err
+      (pcase-let ((`(,made ,tree . ,nodes)
+                   (with-temp-buffer (insert-file-contents file) (read (current-buffer)))))
+        (and (equal made key) (or (null root) (equal tree (file-truename root))) nodes))
+    (error (message "No nodes in %s: %s" file (error-message-string err)) nil)))
+
+(defun romacs-lint-modules-write-nodes (root file &optional earlier)
+  "Write to FILE the nodes of the tree at ROOT, taking what it can from EARLIER,
+a file written so before."
+  (let* ((key (romacs-lint-modules--nodes-key root))
+         (layout (romacs-lint-modules--layout root))
+         (prefixes (romacs-lint-modules--prefixes layout))
+         (had (make-hash-table :test #'equal))
+         print-length print-level)
+    (dolist (node (and earlier (file-exists-p earlier) (romacs-lint-modules--read-nodes earlier key)))
+      (puthash (cons (romacs-lint-modules--node-path node) (romacs-lint-modules--node-hash node)) node had))
+    (let ((nodes (cl-loop for path in (romacs-lint-modules--tree root layout)
+                          for full = (expand-file-name path root)
+                          for hash = (romacs-lint-modules--hash full)
+                          collect (or (gethash (cons path hash) had)
+                                      (let ((node (romacs-lint-modules--node-of
+                                                   path (romacs-lint-modules--file-forms full) layout prefixes)))
+                                        (romacs-lint-modules--reading node)
+                                        (setf (romacs-lint-modules--node-hash node) hash)
+                                        node)))))
+      (with-temp-file file
+        (prin1 (cons key (cons (file-truename root) nodes)) (current-buffer))))))
+
+(defun romacs-lint-modules-nodes-batch ()
+  "Write the nodes of a tree: the command line has its root, the file to
+write and an earlier one, which need not exist."
+  (pcase-let ((`(,root ,file ,earlier) command-line-args-left))
+    (setq command-line-args-left nil)
+    (romacs-lint-modules-write-nodes (file-name-as-directory root) file earlier)))
 
 ;;;; The require graph
 
@@ -157,27 +277,26 @@ of PATH's own feature closes one directly."
 (defun romacs-lint-modules--leaks (index path)
   "Each name the forms of PATH read upward, by INDEX: a name PATH does
 not define whose every owner requires PATH, directly or not, while PATH
-requires none of them.  Each is (LINE FORM NAME OWNERS)."
+requires none of them.  Each is (LINE FORM NAME OWNERS), FORM what the form
+defines."
   (let* ((node (gethash path (romacs-lint-modules--index-nodes index)))
          (above (romacs-lint-modules--above index path))
          (below (romacs-lint-modules--below index path))
          (higher (lambda (owner) (and (gethash owner above) (not (gethash owner below)))))
          leaks)
-    (pcase-dolist (`(,line . ,form) (romacs-lint-modules--node-forms node))
-      (dolist (name (romacs-lint-modules--mentions form))
+    (pcase-dolist (`(,line ,form . ,names) (romacs-lint-modules--reading node))
+      (dolist (name names)
         (let ((owners (gethash name (romacs-lint-modules--index-owners index))))
-          (when (and owners (not (memq name (romacs-lint-modules--node-defines node)))
-                     (cl-every higher owners))
+          (when (and owners (cl-every higher owners))
             (push (list line form name owners) leaks)))))
     (nreverse leaks)))
 
 (defun romacs-lint-modules--foreign-internal (index node name)
-  "The owner of `--' NAME when no owner of it shares NODE's subsystem and
-NODE does not define it, by INDEX; else nil."
+  "The owner of `--' NAME, which NODE reads, when no owner of it shares
+NODE's subsystem, by INDEX; else nil."
   (let ((owners (gethash name (romacs-lint-modules--index-owners index)))
         (nodes (romacs-lint-modules--index-nodes index)))
     (and owners (string-search "--" (symbol-name name))
-         (not (memq name (romacs-lint-modules--node-defines node)))
          (cl-notany (lambda (owner)
                       (equal (romacs-lint-modules--node-subsystem (gethash owner nodes))
                              (romacs-lint-modules--node-subsystem node)))
@@ -186,10 +305,10 @@ NODE does not define it, by INDEX; else nil."
 
 (defun romacs-lint-modules--internals (index path)
   "Each `--' name of another subsystem the forms of PATH name, by INDEX,
-as (LINE FORM NAME OWNER)."
+as (LINE FORM NAME OWNER), FORM what the form defines."
   (let ((node (gethash path (romacs-lint-modules--index-nodes index))))
-    (cl-loop for (line . form) in (romacs-lint-modules--node-forms node)
-             nconc (cl-loop for name in (romacs-lint-modules--mentions form)
+    (cl-loop for (line form . names) in (romacs-lint-modules--reading node)
+             nconc (cl-loop for name in names
                             for owner = (romacs-lint-modules--foreign-internal index node name)
                             when owner collect (list line form name owner)))))
 

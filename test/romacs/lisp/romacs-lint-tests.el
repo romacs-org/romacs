@@ -570,6 +570,44 @@ as ((PATH \"LINE LEVEL: WHAT\"...)...)."
                   paths))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-tests-modules-handed-nodes ()
+  "Nodes written once stand for the tree, and follow what changes in it."
+  (let* ((root (file-name-as-directory (file-truename (make-temp-file "romacs-lint-nodes-" t))))
+         (core (expand-file-name (car romacs-lint-tests--core) root))
+         (panel (expand-file-name (car romacs-lint-tests--panel) root))
+         (one (expand-file-name "one.eld" root)) (two (expand-file-name "two.eld" root)))
+    (cl-flet ((judge (nodes &optional text)
+                (let ((romacs-lint-modules-nodes-file nodes))
+                  (mapcar #'romacs-lint-tests--what
+                          (romacs-lint-modules-findings
+                           panel (car (romacs-lint-read (or text (romacs-lint--file-text panel)))) root)))))
+      (unwind-protect
+          (progn
+            (romacs-lint-tests--write-tree root (list romacs-lint-tests--core romacs-lint-tests--panel))
+            (romacs-lint-modules-write-nodes root one)
+            (let ((read (judge nil)))
+              (should (= 2 (length read)))
+              (should (equal read (judge one)))
+              ;; A base's text of the file stands for the node of it.
+              (should-not (judge one "(defun romacs-panel-show () 1)"))
+              ;; The core now owns one internal fewer, and requires the panel.
+              (with-temp-file core
+                (insert "(require 'romacs-panel)\n(defvar romacs-agent--state nil)\n(provide 'romacs-agent-core)\n"))
+              (should (equal read (judge one)))
+              (romacs-lint-modules-write-nodes root two one)
+              (should (equal (judge nil) (judge two)))
+              (should-not (equal read (judge two)))
+              ;; Another tree's nodes, or another version's, are no use.
+              (dolist (part '(0 1))
+                (with-temp-file two
+                  (insert-file-contents one)
+                  (let ((all (read (current-buffer))))
+                    (setf (nth part all) "other")
+                    (erase-buffer)
+                    (prin1 all (current-buffer))))
+                (should (equal (judge nil) (judge two))))))
+        (delete-directory root t)))))
+
 (ert-deftest romacs-lint-tests-modules-explicit-owner ()
   "An owned file in a shared directory owns its private namespace."
   (let ((result (romacs-lint-tests--modules

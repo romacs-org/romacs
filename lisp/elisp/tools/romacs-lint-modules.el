@@ -560,11 +560,9 @@ nor the group after a `:group', which files a definition for Customize."
   (or (car (romacs-lint-modules--defined form))
       (and (memq (car-safe form) '(cl-defmethod defvar)) (symbolp (cadr form)) (cadr form))))
 
-(defun romacs-lint-modules--naming (control form)
-  "CONTROL formatted with the name of what top-level FORM defines, or
-nothing."
-  (let ((name (romacs-lint-modules--form-name form)))
-    (if name (format control name) "")))
+(defun romacs-lint-modules--naming (control name)
+  "CONTROL formatted with NAME, what a top-level form defines, or nothing."
+  (if name (format control name) ""))
 
 (provide 'romacs-lint-modules)
 ;;; romacs-lint-modules.el ends here
