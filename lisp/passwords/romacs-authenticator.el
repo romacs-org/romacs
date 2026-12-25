@@ -10,8 +10,12 @@
 ;;; Code:
 
 (require 'romacs-pass)
+(require 'romacs-faces)
 (require 'romacs-key-hint)
-(require 'hl-line)
+(require 'romacs-list)
+(require 'romacs-list-whole)
+(require 'romacs-truncate)
+(require 'romacs-ui)
 
 (defvar warm-restart-regenerable)
 
@@ -20,20 +24,40 @@
 To encrypt separately, use pass init -p otp KEY before enrolling."
   :group 'romacs-pass)
 
-(defface romacs-authenticator-code '((t :inherit bold))
+(defface romacs-authenticator-name '((t :inherit romacs-ui-section-heading))
+  "An account's name.")
+
+(defface romacs-authenticator-code '((t :inherit romacs-ui-section-heading))
   "A revealed one-time password.")
 
-(defface romacs-authenticator-time '((t :weight normal))
-  "Seconds remaining in the current time step.")
+(defface romacs-authenticator-ending '((t :inherit romacs-ui-warning :weight semibold))
+  "The last seconds of a code shown.
+Its colour is the kit's warning, made to read on the selected row too.")
+
+(defun romacs-authenticator--derive ()
+  "Give `romacs-authenticator-ending' the theme's warning at 4.5:1 on its row."
+  (let ((warning (romacs-color-hex (face-foreground 'romacs-ui-warning nil t)))
+        (grounds (delq nil (mapcar (lambda (face) (romacs-color-hex (face-background face nil t)))
+                                   '(romacs-list-row default)))))
+    (when (and warning grounds)
+      (romacs-faces-derive 'romacs-authenticator-ending
+                           (list :weight 'semibold :foreground (romacs-color-floor-on warning grounds 4.5))))))
+;; Once the kit has its colours.
+(add-hook 'romacs-chrome-faces-functions #'romacs-authenticator--derive 90)
+(romacs-authenticator--derive)
+;; The row's own comes with `hl-line', which the first list loads.
+(with-eval-after-load 'hl-line (romacs-authenticator--derive))
 
 (defvar romacs-authenticator--writing nil)
 (defvar-local romacs-authenticator--request nil)
 (defvar-local romacs-authenticator--timer nil)
 (defvar-local romacs-authenticator--codes nil)
 (defvar-local romacs-authenticator--overlay nil)
+(defvar-local romacs-authenticator--name-width 0 "The columns of an account's name.")
 
 (defun romacs-authenticator--entry ()
-  (get-text-property (line-beginning-position) 'romacs-authenticator-entry))
+  "The entry of the account at point, or nil."
+  (plist-get (romacs-list-row) :entry))
 
 (defun romacs-authenticator--account ()
   (or (romacs-authenticator--entry) (user-error "Select an account first")))
@@ -50,12 +74,14 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
     (setq romacs-authenticator--overlay nil)))
 
 (defun romacs-authenticator--display (code remaining)
+  "CODE in two halves and its REMAINING seconds, their last digit in one place."
   (let ((split (/ (length code) 2)))
     (romacs-pass--secret
      (concat (propertize (concat (substring code 0 split) " " (substring code split))
                          'face 'romacs-authenticator-code)
-             (propertize (format "  %2ds" remaining)
-                         'face (if (<= remaining 5) 'warning 'romacs-authenticator-time))))))
+             "  "
+             (propertize (format "%2ds" remaining)
+                         'face (if (<= remaining 5) 'romacs-authenticator-ending 'romacs-ui-muted))))))
 
 (defun romacs-authenticator--tick (buffer request start)
   (when (buffer-live-p buffer)
@@ -95,18 +121,24 @@ To encrypt separately, use pass init -p otp KEY before enrolling."
           (romacs-authenticator--tick buffer request now)
           (message nil))))))
 
+(defun romacs-authenticator--dots ()
+  "Where the dots standing for the code are on point's line, (START . END).
+Nil in a window too narrow for them."
+  (when-let* ((start (text-property-any (pos-bol) (pos-eol) 'romacs-authenticator-dots t)))
+    (cons start (next-single-property-change start 'romacs-authenticator-dots nil (pos-eol)))))
+
 (defun romacs-authenticator-reveal ()
   "Toggle the selected code for up to a minute while visible.
 Show at most two successive codes.  Wipe the setup key after one unlock."
   (interactive nil romacs-authenticator-mode)
   (let* ((entry (romacs-authenticator--account))
+         (dots (or (romacs-authenticator--dots) (user-error "Widen the window to show a code")))
          (same (equal entry (car romacs-authenticator--request)))
          (request (cons entry (+ 60 (floor (float-time))))))
     (romacs-authenticator--hide)
     (unless same
       (setq romacs-authenticator--request request
-            romacs-authenticator--overlay
-            (make-overlay (- (line-end-position) 7) (line-end-position)))
+            romacs-authenticator--overlay (make-overlay (car dots) (cdr dots)))
       (overlay-put romacs-authenticator--overlay 'face 'romacs-authenticator-code)
       (romacs-authenticator--unlock request))))
 
@@ -135,28 +167,88 @@ or after `romacs-pass-clear-seconds', whichever comes first."
   (interactive nil romacs-authenticator-mode)
   (romacs-pass-otp (romacs-authenticator--account)))
 
-(defun romacs-authenticator--render (&rest _)
-  (romacs-authenticator--hide)
-  (let ((at (romacs-authenticator--entry))
-        (inhibit-read-only t)
-        pos)
-    (erase-buffer)
-    (insert "\n")
-    (let* ((entries (romacs-authenticator--entries))
-           (width (min 32 (apply #'max 14 (mapcar #'string-width entries)))))
-      (dolist (entry entries)
-        (when (equal entry at) (setq pos (point)))
-        (let ((name (substring entry 4)))
-          (insert (propertize
-                   (concat "  " name (make-string (max 3 (- width (string-width name))) ?\s)
-                           (propertize "••• •••" 'display (propertize "••• •••" 'face 'shadow)))
-                   'romacs-authenticator-entry entry)
-                  "\n"))))
-    (when (= (point) 2)
-      (insert (propertize "  No accounts yet. Add a setup key or scan a QR image."
-                          'face 'shadow)))
-    (goto-char (or pos (1+ (point-min))))
-    (hl-line-highlight)))
+(defconst romacs-authenticator--code-width 12
+  "The columns a code of six digits and its seconds take.
+One of eight has the two more it needs from what a list leaves free.")
+
+(defconst romacs-authenticator--head 5 "The columns before a name: it starts under the heading's.")
+
+(defun romacs-authenticator--account-line (entry width)
+  "The account ENTRY as a line WIDTH wide: its name, then dots.
+The code itself is only ever an overlay's `display' over them, for which
+the name leaves room: a line too narrow for both has no dots."
+  (let* ((name (substring entry 4))
+         (beside (- width romacs-authenticator--head 2 romacs-authenticator--code-width))
+         (dots (>= beside 8))
+         (room (if dots (min romacs-authenticator--name-width beside) (max 0 (- width romacs-authenticator--head)))))
+    (romacs-list-cells
+     `((,(lambda (_) (propertize (romacs-truncate name room) 'face 'romacs-authenticator-name 'help-echo name))
+        . ,(if dots (1+ room) room))
+       ,@(and dots
+              (list (cons (lambda (_) (propertize "••• •••" 'romacs-authenticator-dots t
+                                                  ;; Dim there alone: a code over it is not.
+                                                  'display (propertize "••• •••" 'face 'romacs-ui-muted)))
+                          7))))
+     nil width (make-string romacs-authenticator--head ?\s))))
+
+(defun romacs-authenticator--line (row width)
+  "ROW as a line WIDTH wide: an account, or the heading over them all."
+  (if-let* ((entry (plist-get row :entry)))
+      (romacs-authenticator--account-line entry width)
+    (romacs-ui-section-heading "Accounts" :icon 'pass :count (plist-get row :count) :open t :rule t)))
+
+(defun romacs-authenticator--keep-shown ()
+  "Put the code shown over its account's dots again, after a draw.
+What it shows, and until when, stay as they were.  Hide it when its
+account or dots are gone."
+  (when romacs-authenticator--overlay
+    (if-let* ((dots (save-excursion
+                      (and (romacs-list-goto (car romacs-authenticator--request)) (romacs-authenticator--dots)))))
+        (move-overlay romacs-authenticator--overlay (car dots) (cdr dots))
+      (romacs-authenticator--hide))))
+
+(defun romacs-authenticator--to-account ()
+  "Move off a line that is no account to the next one that is, else the last."
+  (unless (romacs-authenticator--entry)
+    (romacs-list-next)
+    (unless (romacs-authenticator--entry) (romacs-list-previous))))
+
+(defun romacs-authenticator--redraw (&optional refresh)
+  "Draw the accounts, hiding a code shown when to REFRESH them.
+A draw for a new width keeps it, or a window resized by the passphrase
+prompt would drop the code asked for."
+  (when refresh (romacs-authenticator--hide))
+  (let ((entries (romacs-authenticator--entries)))
+    (setq romacs-authenticator--name-width
+          (apply #'max 0 (mapcar (lambda (entry) (- (string-width entry) 4)) entries)))
+    (romacs-list-render (current-buffer)
+                        (and entries (cons (list :id 'heading :count (length entries))
+                                           (mapcar (lambda (entry) (list :id entry :entry entry)) entries))))
+    ;; First drawn, point is on the heading; the last account gone, past them.
+    (dolist (window (romacs-list-windows (current-buffer)))
+      (set-window-point window (save-excursion (goto-char (window-point window))
+                                               (romacs-authenticator--to-account)
+                                               (point))))
+    (romacs-authenticator--to-account)
+    (romacs-list-highlight))
+  (romacs-authenticator--keep-shown))
+
+(defun romacs-authenticator--show-heading ()
+  "After row motion, show the heading over the first account."
+  (when (memq this-command '(romacs-list-next romacs-list-previous)) (romacs-list-show-whole 0)))
+
+(defun romacs-authenticator--empty ()
+  "What the list says without an account."
+  (propertize "  No accounts yet. Add a setup key or scan a QR image." 'face 'romacs-ui-muted))
+
+(defun romacs-authenticator--header ()
+  "The list's keys, those that fit."
+  (romacs-key-hints-after " " '((romacs-authenticator-copy . "copy")
+                                (romacs-authenticator-reveal . "show/hide")
+                                (romacs-authenticator-add . "add")
+                                (romacs-authenticator-scan . "scan QR")
+                                (revert-buffer . "reload"))
+                          'romacs-ui-muted))
 
 (defun romacs-authenticator--save (name uri)
   (let ((entry (concat "otp/" name))
@@ -177,7 +269,7 @@ or after `romacs-pass-clear-seconds', whichever comes first."
              (when (buffer-live-p buffer)
                (with-current-buffer buffer
                  (when (derived-mode-p 'romacs-authenticator-mode)
-                   (romacs-authenticator--render))))
+                   (romacs-authenticator--redraw t))))
              (message "Added %s" name))))))
 
 (defun romacs-authenticator-add (name)
@@ -234,32 +326,27 @@ With a prefix argument, read a PNG from the clipboard instead."
 
 (defvar-keymap romacs-authenticator-mode-map
   :doc "Keys for time-based accounts."
-  :parent special-mode-map
+  :parent romacs-list-mode-map
   "RET" #'romacs-authenticator-copy
   "v" #'romacs-authenticator-reveal
   "a" #'romacs-authenticator-add
-  "s" #'romacs-authenticator-scan
-  "n" #'next-line
-  "p" #'previous-line)
+  "s" #'romacs-authenticator-scan)
 
-(define-derived-mode romacs-authenticator-mode special-mode "Authenticator"
+(define-derived-mode romacs-authenticator-mode romacs-list-mode "Authenticator"
   "Encrypted time-based accounts.  Search with isearch.
 \\{romacs-authenticator-mode-map}"
-  (setq-local revert-buffer-function #'romacs-authenticator--render
-              truncate-lines t
+  (setq-local romacs-list-redraw-function #'romacs-authenticator--redraw
+              ;; Shown again, it starts hidden.
+              romacs-list-shown-function (lambda () (romacs-authenticator--redraw t))
+              romacs-list-line-function #'romacs-authenticator--line
+              romacs-list-stop-function (lambda (row) (plist-get row :entry))
+              romacs-list-empty-function #'romacs-authenticator--empty
               warm-restart-regenerable "time-based accounts")
-  (setq-local cursor-type nil)
-  (hl-line-mode 1)
+  (add-hook 'post-command-hook #'romacs-authenticator--show-heading nil t)
   (add-hook 'kill-buffer-hook #'romacs-authenticator--hide nil t)
   (add-hook 'change-major-mode-hook #'romacs-authenticator--hide nil t)
   (add-hook 'quit-window-hook #'romacs-authenticator--hide nil t)
-  (setq header-line-format
-        (romacs-key-hints '((romacs-authenticator-copy . "copy")
-                            (romacs-authenticator-reveal . "show/hide")
-                            (romacs-authenticator-add . "add")
-                            (romacs-authenticator-scan . "scan QR")
-                            (revert-buffer . "reload"))
-                          nil nil "  ")))
+  (setq header-line-format '((:eval (romacs-authenticator--header)))))
 
 ;;;###autoload
 (defun romacs-authenticator ()
@@ -271,7 +358,7 @@ Access follows GPG and agent caching, just as for other pass entries."
   (interactive)
   (pop-to-buffer "*Authenticator*")
   (unless (derived-mode-p 'romacs-authenticator-mode) (romacs-authenticator-mode))
-  (romacs-authenticator--render))
+  (romacs-authenticator--redraw t))
 
 (provide 'romacs-authenticator)
 ;;; romacs-authenticator.el ends here

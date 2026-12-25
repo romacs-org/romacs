@@ -175,6 +175,102 @@
               (should-not romacs-authenticator--overlay))
           (kill-buffer "*Authenticator*"))))))
 
+;; A passphrase prompt that takes a tile resizes the window under the code
+;; it unlocks.
+(ert-deftest romacs-authenticator-code-outlives-a-resize-alone ()
+  (let ((names '("otp/A" "otp/B")) (now 59) pending)
+    (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () names))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done) (setq pending done)))
+              ((symbol-function 'float-time) (lambda (&rest _) now)))
+      (save-window-excursion
+        (unwind-protect
+            (cl-flet ((over () (buffer-substring-no-properties
+                                (pos-bol) (overlay-start romacs-authenticator--overlay))))
+              (romacs-authenticator)
+              (romacs-list-next)
+              (romacs-authenticator-reveal)
+              (push "otp/0-first" names)
+              (romacs-authenticator--redraw)
+              (funcall pending romacs-pass-tests--uri)
+              (let ((until (cdr romacs-authenticator--request)))
+                (romacs-authenticator--redraw)
+                (should (string-match-p "\\` +B +\\'" (over)))
+                (should-not (string-search "996" (format "%S" (buffer-string))))
+                (should (= until (cdr romacs-authenticator--request) (+ 59 60))))
+              ;; Shown again, the list hides it.
+              (let ((codes romacs-authenticator--codes))
+                (romacs-list--shown-in (selected-window))
+                (should-not romacs-authenticator--overlay)
+                (dolist (pair codes) (should (romacs-pass-tests--wiped-p (car pair)))))
+              (romacs-authenticator-reveal)
+              (funcall pending romacs-pass-tests--uri)
+              (should romacs-authenticator--codes)
+              ;; Its account gone, it goes too, wiped.
+              (let ((codes romacs-authenticator--codes))
+                (setq names '("otp/A"))
+                (romacs-authenticator--redraw)
+                (should-not romacs-authenticator--overlay)
+                (should-not romacs-authenticator--timer)
+                (dolist (pair codes) (should (romacs-pass-tests--wiped-p (car pair))))))
+          (kill-buffer "*Authenticator*"))))))
+
+(defvar hl-line-overlay)
+(ert-deftest romacs-authenticator-gone-account-leaves-another ()
+  "With the last account gone, every window is on one that is left."
+  (let ((names '("otp/A" "otp/B" "otp/C")))
+    (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () names)))
+      (save-window-excursion
+        (delete-other-windows)
+        (unwind-protect
+            (progn
+              (romacs-authenticator)
+              (let ((other (split-window)))
+                (set-window-buffer other (current-buffer))
+                (romacs-list-goto "otp/C")
+                (set-window-point other (point))
+                (setq names '("otp/A" "otp/B"))
+                (revert-buffer)
+                (should (equal (romacs-authenticator--entry) "otp/B"))
+                (should (= (overlay-start hl-line-overlay) (pos-bol)))
+                (goto-char (window-point other))
+                (should (equal (romacs-authenticator--entry) "otp/B"))))
+          (kill-buffer "*Authenticator*"))))))
+
+(ert-deftest romacs-authenticator-dots-only-where-a-code-fits ()
+  "A line has all its dots, with room for a code over them, or none."
+  (let ((romacs-authenticator--name-width 30))
+    (dolist (width (number-sequence 1 60))
+      (let* ((line (romacs-authenticator--line '(:id "otp/A" :entry "otp/A") width))
+             (dots (text-property-any 0 (length line) 'romacs-authenticator-dots t line)))
+        (should (<= (string-width line) width))
+        (should (eq (>= width 27) (and dots t)))
+        (when dots
+          (should (string-prefix-p "••• •••" (substring line dots)))
+          (should (<= (+ dots 12) width)))))))
+
+(ert-deftest romacs-authenticator-last-seconds-read-on-the-row ()
+  "The last seconds have 4.5:1 on the row at point in a list opened
+before anything loaded `hl-line', whose colour the row's is."
+  (let ((out (with-temp-buffer
+               (call-process
+                (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch" "--eval"
+                (prin1-to-string
+                 '(progn
+                    (require 'romacs-ui-faces)
+                    (load-theme 'catppuccin-latte t)
+                    (romacs-ui-faces-refresh)
+                    (let ((early (featurep 'hl-line)))
+                      (require 'romacs-authenticator)
+                      (with-temp-buffer (romacs-authenticator-mode))
+                      (princ (format "early:%s contrast:%.2f" early
+                                     (romacs-color-contrast
+                                      (romacs-color-hex (face-foreground 'romacs-authenticator-ending nil t))
+                                      (romacs-color-hex (face-background 'romacs-list-row nil t)))))))))
+               (buffer-string))))
+    (ert-info (out)
+      (should (string-match "early:nil contrast:\\([0-9.]+\\)" out))
+      (should (>= (string-to-number (match-string 1 out)) 4.5)))))
+
 (ert-deftest romacs-authenticator-enrollment ()
   (romacs-pass-tests--with-store nil
     (should-error (romacs-authenticator--save "../bad" romacs-pass-tests--uri))

@@ -211,18 +211,17 @@ the index is built, a quiet `No tags' when none has a thread."
     (with-current-buffer buf
       (when-let* ((span (romacs-mail-home--find-span 'romacs-mail-home-tags t)))
         (let ((inhibit-read-only t)
-              (keep (get-text-property (point) 'romacs-mail-search-query))
-              (line (line-number-at-pos)))
+              (spot (romacs-mail-home--spot (point)))
+              (spots (romacs-mail-home--window-spots)))
           (with-silent-modifications
             (save-excursion
               (delete-region (car span) (cdr span))
               (goto-char (car span))
               (romacs-mail-home--insert-tags)))
-          (if-let* ((at (and keep (romacs-mail-home--find-span 'romacs-mail-search-query keep))))
-              (goto-char (car at))
-            (goto-char (point-min))
-            (forward-line (1- line)))
-          (romacs-mail-home--sync-highlight))))))
+          (goto-char (romacs-mail-home--back spot))
+          (pcase-dolist (`(,window . ,spot) spots)
+            (set-window-point window (romacs-mail-home--back spot)))
+          (romacs-mail-home--highlight))))))
 
 (add-hook 'romacs-mail-tags-functions #'romacs-mail-home--update-tags)
 
@@ -287,18 +286,43 @@ column-0 `romacs-working' indicator so layout never jumps when indexing ends."
                                romacs-mail-home--header-cols 'running))
       (insert "\n"))))
 
-(defun romacs-mail-home--sync-highlight ()
-  "Keep window point and `hl-line' highlight synced after async redraws."
-  (let ((pt (point)))
-    (dolist (win (get-buffer-window-list (current-buffer) nil t))
-      (set-window-point win pt)))
+(defun romacs-mail-home--spot (position)
+  "What a redraw keeps of POSITION: (QUERY TAG LINE).
+QUERY is the search or tag there, TAG whether it is in the Tags section."
+  (list (get-text-property position 'romacs-mail-search-query)
+        (get-text-property position 'romacs-mail-home-tags)
+        (line-number-at-pos position)))
+
+(defun romacs-mail-home--row (spot)
+  "Where the search or tag of SPOT (`romacs-mail-home--spot') starts, or nil."
+  (pcase-let ((`(,query ,tag ,_) spot))
+    (when query
+      (save-excursion
+        (goto-char (or (and tag (car (romacs-mail-home--find-span 'romacs-mail-home-tags t))) (point-min)))
+        (when-let* ((match (text-property-search-forward 'romacs-mail-search-query query #'equal)))
+          (prop-match-beginning match))))))
+
+(defun romacs-mail-home--back (spot)
+  "Where SPOT is now: its search or tag, else the start of its line."
+  (or (romacs-mail-home--row spot)
+      (save-excursion (goto-char (point-min)) (forward-line (1- (nth 2 spot))) (point))))
+
+(defun romacs-mail-home--window-spots ()
+  "The windows showing the home view, each with its spot: (WINDOW . SPOT)."
+  (mapcar (lambda (window) (cons window (romacs-mail-home--spot (window-point window))))
+          (get-buffer-window-list (current-buffer) nil t)))
+
+(defun romacs-mail-home--highlight ()
+  "Highlight the row at point: no command follows a redraw."
   (when (bound-and-true-p hl-line-mode)
     (hl-line-highlight)))
 
 (defun romacs-mail-home--build (&optional keep-query)
   "Build the `romacs-mail' home buffer layout from scratch.
-Preserves point on KEEP-QUERY when given, else starts on the first search."
+Preserves point on KEEP-QUERY when given, else starts on the first search.
+Each window keeps its own search or tag, else goes where point does."
   (let* ((inhibit-read-only t)
+         (spots (romacs-mail-home--window-spots))
          (indexing-p (romacs-mail-home--indexing-p romacs-mail--status))
          (accounts (romacs-mail-home--account-entries romacs-mail--status)))
     (romacs-mail-home--stop-working)
@@ -330,7 +354,9 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
     (if-let* ((span (and keep-query (romacs-mail-home--find-span 'romacs-mail-search-query keep-query))))
         (goto-char (car span))
       (romacs-mail-home--goto-first-search))
-    (romacs-mail-home--sync-highlight)))
+    (pcase-dolist (`(,window . ,spot) spots)
+      (set-window-point window (or (romacs-mail-home--row spot) (point))))
+    (romacs-mail-home--highlight)))
 
 ;;; In-place updates
 
@@ -357,7 +383,7 @@ Preserves point on KEEP-QUERY when given, else starts on the first search."
             (put-text-property s (point) prop value)
             (when-let* ((q (plist-get keep 'romacs-mail-search-query)))
               (add-text-properties s (point) (list 'romacs-mail-search-query q 'mouse-face 'highlight))))))
-      (romacs-mail-home--sync-highlight))))
+      (romacs-mail-home--highlight))))
 
 (defun romacs-mail-home--update-count (query count)
   "Update saved-search QUERY's displayed COUNT and name weight in place."
@@ -590,7 +616,9 @@ where it was put."
                        ((equal at (get-text-property (point) 'romacs-mail-search-query)))
                        (span (romacs-mail-home--find-span 'romacs-mail-search-query row)))
              (goto-char (car span))
-             (romacs-mail-home--sync-highlight))
+             (pcase-dolist (`(,window . (,query . ,_)) (romacs-mail-home--window-spots))
+               (when (equal at query) (set-window-point window (point))))
+             (romacs-mail-home--highlight))
            (romacs-desktop-view-settle)))))))
 
 (romacs-desktop-view-define 'romacs-mail-home-mode

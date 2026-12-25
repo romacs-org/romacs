@@ -38,7 +38,7 @@
         (mapcar
          (lambda (timer)
            (list
-            nil
+            timer
             `[ ;; Idle.
               ,(propertize
                 (if (timer--idle-delay timer) "   *" " ")
@@ -73,7 +73,7 @@
                   (cl-prin1-to-string (timer--function timer)))
                 'help-echo "Function called by timer")]))
          (append timer-list timer-idle-list)))
-  (tabulated-list-print))
+  (tabulated-list-print t))
 ;; This command can be destructive if they don't know what they are
 ;; doing.  Kids, don't try this at home!
 ;;;###autoload (put 'list-timers 'disabled "Beware: manually canceling timers can ruin your session.")
