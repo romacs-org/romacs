@@ -14,6 +14,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-live)
+(require 'romacs-live-effects)
 (require 'romacs-live-restart)
 
 ;; The fixtures' variables, defined as each test loads its files.

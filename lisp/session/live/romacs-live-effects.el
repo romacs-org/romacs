@@ -168,11 +168,13 @@ report rows."
             collect (if untouched
                         (condition-case err
                             (progn (funcall (or (get var 'custom-set) #'set-default) var (eval (car new) t))
+                                   (put var 'romacs-live-standard nil)
                                    (list :option var :defaulted t))
                           (error (list :option var :error (error-message-string err))))
+                      (put var 'romacs-live-standard nil)
                       (list :option var :kept "you set it"))
-            ;; Not before: a C-g in its setter leaves the option to do.
-            do (put var 'romacs-live-standard nil))
+            ;; A setter that signals or is stopped leaves the option to do.
+            else do (put var 'romacs-live-standard nil))
    (cl-loop for (face old untouched) in (plist-get saved :faces)
             for form = (assq face (plist-get saved :specs))
             ;; A nil spec is a spec: only a missing or failing one is none.

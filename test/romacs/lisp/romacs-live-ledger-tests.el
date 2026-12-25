@@ -86,19 +86,19 @@
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-op-v) 2))
     (romacs-live-tests--git (plist-get fx :src) "checkout" "--" "lisp")
-    (put 'rll-op-v 'rll-quits t)
+    (put 'rll-op-v 'rll-signal 'quit)
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-op-v) 2))
     (should (string-match-p "Δ1!" (or romacs-live-mode-line "")))
-    (put 'rll-op-v 'rll-quits nil)
+    (put 'rll-op-v 'rll-signal nil)
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-op-v) 1))
     (should-not romacs-live-ledger)))
 
 (defun romacs-live-ledger-tests--option (value)
   "The text of rll-op: an option of standard VALUE whose setter, which its
-`defcustom' does not call, may quit."
-  (romacs-live-tests--file "rll-op" "(defun rll-op-set (var value) (if (get var 'rll-quits) (signal 'quit nil) (set-default var value)))"
+`defcustom' does not call, signals what its `rll-signal' has."
+  (romacs-live-tests--file "rll-op" "(defun rll-op-set (var value) (if (get var 'rll-signal) (signal (get var 'rll-signal) nil) (set-default var value)))"
                            (format "(defcustom rll-op-v %d \"V.\" :type 'integer :set #'rll-op-set
   :initialize #'custom-initialize-default)" value)))
 
@@ -112,6 +112,32 @@
     (romacs-live-tests--edit fx "lisp/rll-mk.el" (romacs-live-tests--file "rll-mk" "(defvar rll-mk-v 3)"))
     (romacs-live-tests--update fx)
     (should (= (symbol-value 'rll-mk-v) 3))))
+
+(ert-deftest romacs-live-ledger-a-failed-load-made-no-value-the-user-set ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-us.el" . ,(romacs-live-tests--file "rll-us" "(defvar rll-us-v 1)")))
+    (require 'rll-us)
+    (set 'rll-us-v 2)
+    (romacs-live-tests--edit fx "lisp/rll-us.el" (romacs-live-tests--file "rll-us" "(error \"broken\")" "(defvar rll-us-v 2)"))
+    (romacs-live-tests--update fx)
+    (romacs-live-tests--edit fx "lisp/rll-us.el" (romacs-live-tests--file "rll-us" "(defvar rll-us-v 3)"))
+    (romacs-live-tests--update fx)
+    (should (= (symbol-value 'rll-us-v) 2))))
+
+(ert-deftest romacs-live-ledger-an-option-whose-setter-signals-is-unfinished ()
+  (romacs-live-tests--with fx
+      `(("lisp/rll-op.el" . ,(romacs-live-ledger-tests--option 1)))
+    (load "rll-op" nil t)
+    (set 'rll-op-v 1)
+    (romacs-live-tests--edit fx "lisp/rll-op.el" (romacs-live-ledger-tests--option 2))
+    (put 'rll-op-v 'rll-signal 'error)
+    (dolist (_ '(once again))
+      (let ((report (romacs-live-tests--update fx)))
+        (should (eq (romacs-live--outcome report) 'unfinished))
+        (should (eq (plist-get (car (plist-get (car (plist-get report :rows)) :values)) :option) 'rll-op-v))))
+    (put 'rll-op-v 'rll-signal nil)
+    (should (eq (romacs-live--outcome (romacs-live-tests--update fx)) 'done))
+    (should (= (symbol-value 'rll-op-v) 2))))
 
 (ert-deftest romacs-live-ledger-an-older-partial-entry-asks-for-a-restart ()
   ;; It has no `:applied', so which copy runs is not known.
@@ -246,6 +272,25 @@ its function with the macro as it loaded, and rll-c, all loaded."
             (romacs-live-tests--update fx))
           (should (= (funcall 'rll-b-f) 2)))
       (dolist (library '(rll-b rll-a)) (when (featurep library) (unload-feature library t))))))
+
+(ert-deftest romacs-live-ledger-a-file-another-one-loads-is-the-new-one ()
+  ;; a's `require' is not seen in its text, and z uses m, which loads after a.
+  (romacs-live-tests--with fx
+      `(("lisp/rll-a.el" . ,(romacs-live-tests--file "rll-a"))
+        ("lisp/rll-m.el" . ,(romacs-live-tests--file "rll-m" "(defmacro rll-m-value () 1)"))
+        ("lisp/rll-z.el" . ,(romacs-live-tests--file "rll-z" "(require 'rll-m)" "(defvar rll-z-text 1)" "(defvar rll-z-macro)" "(setq rll-z-macro (rll-m-value))")))
+    (unwind-protect
+        (progn
+          (dolist (library '(rll-a rll-m)) (load (symbol-name library) nil t))
+          (romacs-live-tests--edit fx "lisp/rll-a.el" (romacs-live-tests--file "rll-a" "(when t (require 'rll-z))"))
+          (romacs-live-tests--edit fx "lisp/rll-m.el" (romacs-live-tests--file "rll-m" "(defmacro rll-m-value () 2)"))
+          (romacs-live-tests--edit fx "lisp/rll-z.el" (romacs-live-tests--file "rll-z" "(require 'rll-m)" "(defvar rll-z-text 2)" "(defvar rll-z-macro)" "(setq rll-z-macro (rll-m-value))"))
+          (should (eq (romacs-live--outcome (romacs-live-tests--update fx)) 'unfinished))
+          (should (= (symbol-value 'rll-z-text) 2))
+          (romacs-live-tests--update fx)
+          (should (= (symbol-value 'rll-z-macro) 2))
+          (should (eq (romacs-live--outcome (romacs-live-tests--update fx)) 'current)))
+      (dolist (library '(rll-z rll-m rll-a)) (when (featurep library) (unload-feature library t))))))
 
 (provide 'romacs-live-ledger-tests)
 ;;; romacs-live-ledger-tests.el ends here

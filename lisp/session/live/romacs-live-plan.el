@@ -95,7 +95,9 @@ the copy the session loaded before it: which one runs, nobody knows."
                                :unknown (romacs-live--unknown-p partial)
                                :requires (append (romacs-live-forms-requires forms)
                                                  (romacs-live--history 'require (gethash (plist-get file :path) (plist-get session :loaded))))
-                               :provides (romacs-live-forms-provides forms))
+                               ;; And by the name its users know it by.
+                               :provides (append (romacs-live-forms-provides forms)
+                                                 (romacs-live--history 'provide (gethash (plist-get file :path) (plist-get session :loaded)))))
                          file)))
     (append (list :users (romacs-live--users record session)) record)))
 
@@ -136,6 +138,16 @@ requires a file which stays partial, is left owed."
                        (not (cl-intersection broken (plist-get file :requires) :test #'eq)))
              collect (append (list :action 'dependent) file))))
 
+(defun romacs-live--orphan-refusals (records owed session)
+  "Refusals for those of RECORDS that delete, or rename, a file SESSION's
+files OWED a load require: what they owe can no longer come from it."
+  (let ((wanted (cl-loop for file in (plist-get session :files)
+                         when (member (plist-get file :path) owed) append (plist-get file :requires))))
+    (cl-loop for record in records
+             when (and (eq (plist-get record :action) 'deleted) (cl-intersection wanted (plist-get record :provides) :test #'eq))
+             collect (format "%s is gone while files that use it still have to load again: restart to finish"
+                             (plist-get record :path)))))
+
 (defun romacs-live--order (records)
   "RECORDS in the order their files' `require's give, ties by path."
   (let ((provider (make-hash-table :test #'eq))
@@ -166,10 +178,14 @@ loaded before, which a changed macro makes load again."
         (layouts (plist-get session :layouts)))
     (list :label (plist-get survey :label) :dropped (plist-get survey :dropped)
           ;; The dependents join the changed files in one order, so a
-          ;; changed file that requires one loads after it.
-          :records (romacs-live--order (append records (romacs-live--dependents records owed session)))
+          ;; changed file that requires one loads after it.  Those not loaded
+          ;; go first, as they only set what a load's `require' finds.
+          :records (cl-stable-sort (romacs-live--order (append records (romacs-live--dependents records owed session)))
+                                   (lambda (a b) (and (not (gethash a (plist-get session :loaded))) (gethash b (plist-get session :loaded))))
+                                   :key (lambda (record) (plist-get record :path)))
           :owed owed
           :refusals (append (plist-get survey :refusals)
+                            (romacs-live--orphan-refusals records owed session)
                             (mapcan (lambda (record) (romacs-live--refusals record layouts)) records))
           :warnings (append (plist-get survey :warnings) (romacs-live--relocation-warnings records)))))
 
