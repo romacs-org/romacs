@@ -59,7 +59,7 @@ fn romacs_browser_text(cx, id: Value, string: Value) { cx.browser_type_text(id, 
 
 // Do the pointer's ACTION on page ID at (X, Y) of its view, in CSS pixels,
 // with MODS, a list of `shift', `control' and `meta': ACTION is `move',
-// `leave', (down BUTTON CLICKS), (up BUTTON CLICKS), BUTTON 1, 2 or 3, or
+// (down BUTTON CLICKS), (up BUTTON CLICKS), BUTTON 1, 2 or 3, or
 // (wheel DX DY), positive DY scrolling up.
 defsubr! { name = "romacs-browser--mouse", gnu = "romacs:browser", effect = Global,
 fn romacs_browser_mouse(cx, id: Value, action: Value, x: Value, y: Value, mods: Value) { cx.browser_mouse(id, action, (x, y), mods) }}

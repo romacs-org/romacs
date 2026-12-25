@@ -127,7 +127,7 @@ impl Leaf<'_> {
         self.browser_do(|host| host.key(page, &key))
     }
 
-    /// A pointer action as Lisp gives it: `move`, `leave`, `(down BUTTON
+    /// A pointer action as Lisp gives it: `move`, `(down BUTTON
     /// CLICKS)`, `(up BUTTON CLICKS)` or `(wheel DX DY)`.
     fn browser_pointer(&mut self, action: Value) -> R<BrowserPointer> {
         let items = if self.pair(action).is_some() { self.vm.list_values(action).map_err(|_| Fault::Wrong("listp", action))? } else { vec![action] };
@@ -136,7 +136,6 @@ impl Leaf<'_> {
         let pixels = |v: Option<&Value>| v.and_then(|v| v.integer_value()).and_then(|n| i32::try_from(n).ok());
         Ok(match (name.as_str(), items.len()) {
             ("move", 1) => BrowserPointer::Move,
-            ("leave", 1) => BrowserPointer::Leave,
             ("down" | "up", 3) => {
                 let (button, clicks) = (button(items[1])?, clicks(items.get(2)).ok_or_else(|| Fault::Wrong("natnump", items[2]))?);
                 if name == "down" { BrowserPointer::Down { button, clicks } } else { BrowserPointer::Up { button, clicks } }
@@ -145,7 +144,7 @@ impl Leaf<'_> {
                 (Some(dx), Some(dy)) => BrowserPointer::Wheel { dx, dy },
                 _ => return Err(Fault::Wrong("fixnump", action)),
             },
-            _ => return Err(Fault::Error("A pointer action is move, leave, (down BUTTON CLICKS), (up BUTTON CLICKS) or (wheel DX DY)".into())),
+            _ => return Err(Fault::Error("A pointer action is move, (down BUTTON CLICKS), (up BUTTON CLICKS) or (wheel DX DY)".into())),
         })
     }
 

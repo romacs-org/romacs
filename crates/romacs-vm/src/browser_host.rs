@@ -210,7 +210,6 @@ pub enum BrowserPointer {
     Up { button: BrowserButton, clicks: u8 },
     /// The wheel turned DX, DY CSS pixels, positive DY scrolling up.
     Wheel { dx: i32, dy: i32 },
-    Leave,
 }
 
 /// The pointer's ACTION at (X, Y) of a page's view, in CSS pixels, with
