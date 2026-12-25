@@ -293,8 +293,8 @@ fn tree_sitter_parse_and_query_quit() {
 }
 
 /// Each walk of a tree quits midway, and a stop that is no quit loses
-/// neither its place nor a node: a wide node, whose last child a backward
-/// walk reaches past all the others.
+/// neither its place nor a node: over a wide node's children, to its last
+/// one past all the others, and past unnamed ones to a named one.
 #[test]
 fn tree_sitter_walks_quit_midway_and_go_on_from_their_place() {
     let (mut vm, signal) = busy_vm();
@@ -302,7 +302,12 @@ fn tree_sitter_walks_quit_midway_and_go_on_from_their_place() {
                           (setq root (treesit-parser-root-node (treesit-parser-create 'c))
                                 first (treesit-search-subtree root \"number_literal\")
                                 last (treesit-search-subtree root \"number_literal\" t)
-                                walk-made nil))";
+                                walk-made nil)
+                          (set-buffer (get-buffer-create \"unnamed\"))
+                          (insert (make-string 6000 ?\\)))
+                          (setq unnamed (treesit-parser-root-node (treesit-parser-create 'c))
+                                first-unnamed (treesit-search-subtree unnamed \")\" nil t)
+                                last-unnamed (treesit-search-subtree unnamed \")\" t t)))";
     eval(&mut vm, numbers);
     let made = vm.slot("walk-made");
     for (name, args, result) in [
@@ -311,6 +316,9 @@ fn tree_sitter_walks_quit_midway_and_go_on_from_their_place() {
         ("treesit-search-subtree", "(list root \"number_literal\" t)", "(treesit-node-start walk-made)"),
         ("treesit-search-forward", "(list first \"\\\\`;\" nil t)", "(treesit-node-start walk-made)"),
         ("treesit-search-forward", "(list last \"primitive_type\" t)", "(treesit-node-start walk-made)"),
+        ("treesit-search-forward", "(list first-unnamed \"number_literal\")", "(null walk-made)"),
+        ("treesit-search-forward", "(list last-unnamed \"number_literal\" t)", "(null walk-made)"),
+        ("romacs--treesit-subtree-exceeds", "(list root 1000000 1000000)", "(null walk-made)"),
         ("treesit-induce-sparse-tree", "(list root \"number_literal\")", "(length walk-made)"),
     ] {
         let run = |vm: &mut Vm, stop: usize| {

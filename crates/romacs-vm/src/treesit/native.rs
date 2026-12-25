@@ -596,37 +596,6 @@ pub(crate) fn cursor_on(tree: &Generation, node: Node, limit: i64) -> Option<Cur
     goto_node(&mut cursor, node, node.start(), node.end(), limit).then_some(cursor)
 }
 
-/// `treesit_traverse_sibling_helper`. Where STOP says to, it stops with
-/// CURSOR at a sibling it passes over: the same call goes on from there.
-pub(crate) fn step_sibling(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
-    let mut steps = Steps::default();
-    loop {
-        // One step back can cost a pass over all the siblings before.
-        if (!forward || steps.tick()) && stop.due() { return Err(Stopped); }
-        let moved = if forward { cursor.next_sibling() } else { cursor.previous_sibling() };
-        if !moved { return Ok(false); }
-        if !named || cursor.node().is_named() { return Ok(true); }
-    }
-}
-
-/// `treesit_traverse_child_helper`. Where STOP says to, it stops with
-/// CURSOR where it was.
-pub(crate) fn step_child(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
-    if !cursor.first_child() { return Ok(false); }
-    let entered = step_from_first(cursor, forward, named, stop);
-    if !matches!(entered, Ok(true)) { cursor.parent(); }
-    entered
-}
-
-/// From the first child to the first one to visit.
-fn step_from_first(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
-    let mut steps = Steps::default();
-    while !forward && cursor.next_sibling() {
-        if steps.tick() && stop.due() { return Err(Stopped); }
-    }
-    Ok(!named || cursor.node().is_named() || step_sibling(cursor, forward, true, stop)?)
-}
-
 /// What `treesit-subtree-stat` tells of a subtree.
 pub(crate) struct Stat { pub depth: i64, pub width: i64, pub count: i64 }
 
