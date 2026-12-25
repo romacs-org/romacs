@@ -33,6 +33,19 @@
     (should (search-forward "Span 1" nil t))
     (should (search-forward "no-safe-point" nil t))))
 
+(ert-deftest romacs-inspect-a-long-stack-says-what-it-leaves-out ()
+  (with-temp-buffer
+    (let ((names (mapcar (lambda (n) (format "zz-frame-%d" n)) (number-sequence 1 12))))
+      (romacs-inspect--frames names)
+      (should (string-suffix-p "zz-frame-10 +2 more\n" (buffer-string)))
+      (button-activate (button-at (- (point-max) 2)))
+      (should (equal (buffer-string) (concat (string-join names " ← ") "\n")))
+      ;; A report that has fewer than there are cannot show them.
+      (erase-buffer)
+      (romacs-inspect--frames names 300)
+      (should (string-suffix-p "zz-frame-10 +290 more\n" (buffer-string)))
+      (should-not (button-at (- (point-max) 2))))))
+
 (ert-deftest romacs-inspect-command-and-refresh ()
   (let ((romacs-usage-log-file nil))
     (save-window-excursion

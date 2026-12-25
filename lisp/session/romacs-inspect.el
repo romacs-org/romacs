@@ -73,20 +73,51 @@ A theme's link colour may be its error's, and a stack is no alarm."
             (romacs-inspect--read-stalls)))
       (file-error (error-message-string err))))))
 
-(defun romacs-inspect--frames (names)
-  "Insert frame NAMES with links to known functions."
-  (cl-loop for name in (append (seq-take names 10) nil)
-           for symbol = (and (stringp name) (intern-soft name))
-           for index from 0
-           do (when (> index 0) (insert " ← "))
-           (if (and symbol (fboundp symbol))
-               (let ((fn symbol))
-                 (insert-text-button name 'follow-link t 'face 'romacs-inspect-frame
-                                     'mouse-face 'romacs-inspect-frame-active
-                                     'cursor-face 'romacs-inspect-frame-active
-                                     'action (lambda (_) (find-function fn))))
-             (insert (if (stringp name) name "λ"))))
-  (insert "\n"))
+(defconst romacs-inspect--trail 10
+  "How many frames of a stack show at first.")
+
+(defconst romacs-inspect--trail-rest 30
+  "The most frames past those that a button shows: a few lines of them.")
+
+(defun romacs-inspect--button (label face action)
+  "LABEL in FACE as a button that calls ACTION with itself."
+  (make-text-button (copy-sequence label) nil 'follow-link t 'face face 'action action
+                    'mouse-face 'romacs-inspect-frame-active 'cursor-face 'romacs-inspect-frame-active))
+
+(defun romacs-inspect--names (names)
+  "Frame NAMES as one line, each known function a button that visits it."
+  (mapconcat (lambda (name)
+               (let ((symbol (and (stringp name) (intern-soft name))))
+                 (cond ((and symbol (fboundp symbol))
+                        (romacs-inspect--button name 'romacs-inspect-frame (lambda (_) (find-function symbol))))
+                       ((stringp name) name)
+                       (t "λ"))))
+             names " ← "))
+
+(defun romacs-inspect--show-rest (button names)
+  "Put frame NAMES in the place of BUTTON, on its card, point on the first."
+  (let* ((beg (button-start button)) (inhibit-read-only t)
+         (card (cl-loop for key in '(line-prefix wrap-prefix romacs-block)
+                        nconc (list key (get-text-property beg key)))))
+    (goto-char beg)
+    (delete-region beg (button-end button))
+    (insert (apply #'propertize (concat "← " (romacs-inspect--names names)) card))
+    (goto-char (+ beg 2))))
+
+(defun romacs-inspect--frames (names &optional total)
+  "Insert the first of frame NAMES, then how many more of TOTAL, by default
+all of NAMES, there are: a button that shows them when they are few."
+  (let* ((names (append names nil))
+         (rest (nthcdr romacs-inspect--trail names))
+         (more (- (or total (length names)) (min romacs-inspect--trail (length names))))
+         (label (format "+%d more" more)))
+    (insert (romacs-inspect--names (take romacs-inspect--trail names))
+            (cond ((<= more 0) "")
+                  ((and (= more (length rest)) (<= more romacs-inspect--trail-rest))
+                   (concat " " (romacs-inspect--button label 'romacs-ui-card-note
+                                                       (lambda (button) (romacs-inspect--show-rest button rest)))))
+                  (t (concat " " (propertize label 'face 'romacs-ui-card-note))))
+            "\n")))
 
 (defun romacs-inspect--sample (row)
   "Return the last nonempty stack in ROW."
@@ -107,11 +138,12 @@ A theme's link colour may be its error's, and a stack is no alarm."
 
 (defun romacs-inspect--stall (row)
   "Insert one completed ROW from the usage log: the command it held up and
-the delay it made, and the details in under them."
+the delay it made, if any, and the details in under them."
   (cl-flet ((field (key) (or (plist-get row key) "—")))
     (insert (if (plist-get row :command) (propertize (format "%s" (field :command)) 'face 'bold)
               (propertize "no command" 'face 'romacs-ui-card-note))
-            "  " (romacs-ui-tag (format "%s ms" (field :met_ms)) :look (if (> (field :met_ms) 0) 'warning 'muted)) "\n"
+            (if (> (field :met_ms) 0) (concat "  " (romacs-ui-tag (format "%s ms" (field :met_ms)) :look 'warning)) "")
+            "\n"
             "  " (string-join (delq nil (list (plist-get row :met)
                                               (or (ignore-errors (format-time-string "%T" (field :t))) "—")
                                               (and (plist-get row :buffer) (format "%s" (field :buffer)))))
@@ -187,7 +219,7 @@ WORKERS live, dim when there are none of any, then each that waits."
 (defun romacs-inspect--state (snapshot waits buried workers)
   "Insert SNAPSHOT's frames, the turns' WAITS, BURIED and isolate WORKERS."
   (romacs-inspect--frames
-   (mapcar (lambda (frame) (plist-get frame :fn)) (plist-get snapshot :frames)))
+   (mapcar (lambda (frame) (plist-get frame :fn)) (plist-get snapshot :frames)) (plist-get snapshot :depth))
   (insert "\n")
   (romacs-inspect--turns waits buried workers)
   (when workers
