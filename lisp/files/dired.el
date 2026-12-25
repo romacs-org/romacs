@@ -473,21 +473,16 @@ REGEXP is matched case-sensitively."
   :type '(alist :key-type regexp :value-type (repeat sexp))
   :version "29.1")
 
-(defcustom dired-guess-shell-gnutar
-  (catch 'found
-    (dolist (exe '("tar" "gtar"))
-      (if (with-temp-buffer
-            (ignore-errors (call-process exe nil t nil "--version"))
-            (and (re-search-backward "GNU tar" nil t) t))
-          (throw 'found exe))))
+(defcustom dired-guess-shell-gnutar 'unspecified
   "If non-nil, name of GNU tar executable.
+The special value of `unspecified' means to look for GNU tar the first
+time a shell command is guessed, and save the result in this variable.
 \(E.g., \"tar\" or \"gtar\").  The `z' switch will be used with it for
 compressed or gzip'ed tar files.  If you don't have GNU tar, set this
 to nil: a pipe using `zcat' or `gunzip -c' will be used."
-  ;; Changed from system-type test to testing --version output.
-  ;; Maybe test --help for -z instead?
   :group 'dired-guess
-  :type '(choice (const :tag "Not GNU tar" nil)
+  :type '(choice (const :tag "Look for it when first needed" unspecified)
+                 (const :tag "Not GNU tar" nil)
                  (string :tag "Command name"))
   :version "29.1")
 
@@ -2850,6 +2845,7 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
   "Populate MENU with Dired mode commands at CLICK."
   (when (mouse-posn-property (event-start click) 'dired-filename)
     (keymap-set menu "<dired-separator>" menu-bar-separator)
+    (require 'dired-aux)
     (let* ((filename (save-excursion
                        (mouse-set-point click)
                        (dired-get-filename nil t)))
@@ -3322,7 +3318,10 @@ when it decides whether to split the window horizontally or vertically."
 
 (defun dired-subdir-hidden-p (dir)
   (save-excursion
-    (dired-goto-subdir dir)
+    ;; Not `dired-goto-subdir': every first Dired would load dired-aux for it.
+    (when-let* ((elt (dired--subdir-named (file-name-as-directory dir))))
+      (goto-char (cdr elt))
+      (end-of-line))
     (dired--hidden-p)))
 
 (defun dired-subdir-min ()

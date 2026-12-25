@@ -488,8 +488,7 @@ non-nil, it is used to sort CODINGS instead."
                               0)))
                         1)
                       )))))
-      (sort codings (lambda (x y)
-                      (> (funcall func x) (funcall func y)))))))
+      (sort codings :key func :lessp #'> :in-place t))))
 
 (defun find-coding-systems-region (from to)
   "Return a list of proper coding systems to encode a text between FROM and TO.

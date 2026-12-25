@@ -3047,7 +3047,7 @@ Hit \\[ediff-recenter] to reset the windows afterward."
   (if (string= default-file "")
       (setq default-file nil))
 
-  (let ((defaults (and (fboundp 'dired-dwim-target-defaults)
+  (let ((defaults (and (featurep 'dired) (require 'dired-aux)
 		       (dired-dwim-target-defaults
 			(and default-file (list default-file))
 			default-dir)))

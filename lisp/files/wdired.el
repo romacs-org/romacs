@@ -71,6 +71,7 @@
 (require 'dired)
 (eval-when-compile (require 'cl-lib))
 (autoload 'dired-do-create-files-regexp "dired-aux")
+(autoload 'dired-isearch-search-filenames "dired-aux")
 
 (defgroup wdired nil
   "Mode to rename files by editing their names in Dired buffers."
@@ -217,7 +218,6 @@ symbolic link targets, and filenames permission."
   (error "This mode can be enabled only by `wdired-change-to-wdired-mode'"))
 (put 'wdired-mode 'mode-class 'special)
 
-(declare-function dired-isearch-search-filenames "dired-aux")
 
 ;;;###autoload
 (defun wdired-change-to-wdired-mode ()
