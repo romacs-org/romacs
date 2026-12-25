@@ -12,7 +12,8 @@
 ;;            given in each file of the cycle.
 ;;   warning  a `--' name another subsystem owns; a name a higher layer
 ;;            owns, one that requires this file directly or not, given in
-;;            the lower file and in each higher one whose names it reads.
+;;            the lower file and in each higher one whose names it reads;
+;;            a private variable of another file that a form writes.
 ;;
 ;; A file owns the names it defines in its namespaces: `romacs-', and for
 ;; explicitly listed files the first word of the file name (`lean-',
@@ -33,6 +34,8 @@
 (require 'subr-x)
 (let ((file (and load-file-name (expand-file-name "romacs-lint-modules.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-modules (and file (file-exists-p file) file)))
+(let ((file (and load-file-name (expand-file-name "romacs-lint-writes.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-writes (and file (file-exists-p file) file)))
 
 ;;;; The index of the tree
 
@@ -65,12 +68,9 @@ path as they load (REQUIRED-BY)."
 
 (defun romacs-lint-modules--prefixed-p (name prefixes)
   "Whether the first word of NAME is one of PREFIXES, which keeps the answer."
-  (let ((known (gethash name prefixes)))
-    (unless known
-      (let* ((text (symbol-name name)) (end (string-search "-" text)))
-        (setq known (if (and end (gethash (substring text 0 end) prefixes)) 'yes 'no))
-        (puthash name known prefixes)))
-    (eq known 'yes)))
+  (eq 'yes (with-memoization (gethash name prefixes)
+             (let* ((text (symbol-name name)) (end (string-search "-" text)))
+               (if (and end (gethash (substring text 0 end) prefixes)) 'yes 'no)))))
 
 (defun romacs-lint-modules--reads (forms defines prefixes)
   "What each of FORMS, (LINE . FORM), reads, as a node has it.
@@ -360,11 +360,41 @@ way to that file starts with."
                                             (format "%s, which this file requires, names its `%s'%s; fix: move `%s' down into %s or a lower file both require, or pass it in from here (a hook, an argument, a variable set here)"
                                                     lower name (romacs-lint-modules--naming " (in %s)" form) name lower)))))))
 
+;;;; One writer
+
+(defun romacs-lint-modules--private-state-p (name)
+  "Is NAME private, and no hook or function another file is to set?"
+  (let ((text (symbol-name name)))
+    (and (string-search "--" text) (not (string-match-p "-\\(?:hook\\|functions?\\)\\'" text)))))
+
+(defun romacs-lint-modules--written (form)
+  "The private variables top-level FORM writes, each once, in order.
+With a `set' whose variable it computes, those its quoted lists name too."
+  (let (names computed)
+    (romacs-lint-writes-each form (lambda (name _call _changed) (cl-pushnew name names)))
+    (romacs-lint-modules-each-call
+     form (lambda (call) (when (romacs-lint-writes-computed-p call) (setq computed t))))
+    (cl-remove-if-not #'romacs-lint-modules--private-state-p
+                      (delete-dups (append (nreverse names) (and computed (romacs-lint-writes-listed form)))))))
+
+(defun romacs-lint-modules--foreign-writes (index path forms)
+  "Warnings (LINE warning TEXT) for each private variable that FORMS, those of
+PATH as (LINE . FORM), write and that only other files own, by INDEX."
+  (cl-loop for (line . form) in forms
+           nconc (cl-loop for name in (romacs-lint-modules--written form)
+                          for owners = (gethash name (romacs-lint-modules--index-owners index))
+                          when (and owners (not (member path owners)))
+                          collect (list line 'warning
+                                        (format "%swrites `%s', private to %s; fix: make the change a function of %s that says what it does, and call that"
+                                                (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))
+                                                name (string-join owners ", ") (car owners))))))
+
 (defun romacs-lint-modules-findings (file forms root)
   "The module-boundary findings for FILE of the tree at ROOT, whose
 top-level FORMS are (LINE . FORM), each (LINE LEVEL TEXT): `require'
-cycles, `--' names of another subsystem and names of a higher layer
-\(see the Commentary).  Nil for a file that is not Romacs's own Lisp."
+cycles, `--' names of another subsystem, names of a higher layer and
+private variables of another file it writes (see the Commentary).  Nil
+for a file that is not Romacs's own Lisp."
   (let* ((layout (romacs-lint-modules--layout root))
          (path (romacs-lint-modules--relative file root)))
     (when (romacs-lint-modules--own-p path layout)
@@ -373,6 +403,7 @@ cycles, `--' names of another subsystem and names of a higher layer
         (append (romacs-lint-modules--cycles index path)
                 (romacs-lint-modules--internal-findings index internals)
                 (romacs-lint-modules--upward index path internals)
+                (romacs-lint-modules--foreign-writes index path (romacs-lint-modules-flatten forms))
                 (delete-dups (romacs-lint-modules--read-from-below index path)))))))
 
 (provide 'romacs-lint-modules-graph)
