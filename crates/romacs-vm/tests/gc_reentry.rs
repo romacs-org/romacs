@@ -158,7 +158,9 @@ fn redisplay_and_format_mode_line_collect_across_moving_collections() {
             assert!(!eval(vm, &setup).starts_with("VM-ERROR"));
         },
         |vm| {
-            let snapshot = vm.frame_snapshot(800, 600).map(|f| f.windows);
+            // A buffer's id is its own in the process: the two sessions differ there.
+            let snapshot = vm.frame_snapshot(800, 600)
+                .map(|f| f.windows.into_iter().map(|w| (w.x, w.y, w.snapshot)).collect::<Vec<_>>());
             format!("{snapshot:?}\n{}", eval(vm, &report))
         },
     );
