@@ -17,30 +17,35 @@
   "The diff command every change runs, whatever the user's configuration.")
 
 (defun vc-git--drain (pipe)
-  "Read what is left of PIPE, a process's standard error, then close it."
+  "Read what is left of PIPE, a process's standard error."
   (let ((tries 40))
     (while (and (process-live-p pipe) (> tries 0) (accept-process-output pipe 0.05 nil t))
-      (cl-decf tries)))
-  (when (process-live-p pipe) (delete-process pipe)))
+      (cl-decf tries))))
+
+(defun vc-git--async-answer (process out err callback okstatus)
+  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
+  (if (and (eq (process-status process) 'exit)
+           (memq (process-exit-status process) (or okstatus '(0))))
+      (funcall callback out nil)
+    ;; Git says some failures, as "nothing to commit", on its output.
+    (funcall callback nil
+             (or (seq-some (lambda (buffer)
+                             (when (buffer-live-p buffer)
+                               (let ((text (string-trim (with-current-buffer buffer (buffer-string)))))
+                                 (unless (string-empty-p text) text))))
+                           (list err out))
+                 (format "git ended: %s %s" (process-status process) (process-exit-status process))))))
 
 (defun vc-git--async-done (process out err callback okstatus &optional pipe)
   "PROCESS ended: give CALLBACK its output OUT, or the error in ERR, its
 standard error's buffer, whole once PIPE, its standard error, is read."
-  (when pipe (vc-git--drain pipe))
-  (unwind-protect
-      (if (and (eq (process-status process) 'exit)
-               (memq (process-exit-status process) (or okstatus '(0))))
-          (funcall callback out nil)
-        ;; Git says some failures, as "nothing to commit", on its output.
-        (funcall callback nil
-                 (or (seq-some (lambda (buffer)
-                                 (when (buffer-live-p buffer)
-                                   (let ((text (string-trim (with-current-buffer buffer (buffer-string)))))
-                                     (unless (string-empty-p text) text))))
-                               (list err out))
-                     (format "git ended: %s %s" (process-status process) (process-exit-status process)))))
-    (let ((kill-buffer-query-functions nil))
-      (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))))
+  ;; Reading PIPE and deleting it can run another git's sentinel.  A quit
+  ;; there must not lose this one's answer, nor stop the kill of a buffer.
+  (unwind-protect (when pipe (vc-git--drain pipe))
+    (unwind-protect (vc-git--async-answer process out err callback okstatus)
+      (unwind-protect (when pipe (delete-process pipe))
+        (let ((kill-buffer-query-functions nil))
+          (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))))))
 
 (defconst vc-git--redirecting-variables
   '("GIT_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"

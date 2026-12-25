@@ -239,5 +239,20 @@ new mode 100755
       (should-error (funcall runner temporary-file-directory '("status") #'ignore))
       (should-not (seq-difference (buffer-list) before)))))
 
+(ert-deftest vc-git-change-another-git-quitting-leaves-no-buffer ()
+  "The end of one git runs the sentinel of another that ended meanwhile."
+  (let* ((out (generate-new-buffer " *out*")) (err (generate-new-buffer " *err*"))
+         (pipe (make-pipe-process :name "err" :buffer err :noquery t :sentinel #'ignore))
+         (process (make-process :name "one" :buffer out :stderr pipe :command '("true") :noquery t :sentinel #'ignore))
+         (quits 0) (heard 0))
+    (while (process-live-p process) (accept-process-output process 0.05 nil t))
+    (make-process :name "other" :command '("true") :noquery t
+                  :sentinel (lambda (&rest _) (cl-incf quits) (signal 'quit nil)))
+    ;; It ends, and nothing has heard of it yet.
+    (call-process "sleep" nil nil nil "0.2")
+    (condition-case nil (vc-git--async-done process out err (lambda (&rest _) (cl-incf heard)) nil pipe) (quit nil))
+    (should (equal (list quits heard) '(1 1)))
+    (should-not (seq-filter #'buffer-live-p (list out err)))))
+
 (provide 'vc-git-change-tests)
 ;;; vc-git-change-tests.el ends here
