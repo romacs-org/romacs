@@ -24,7 +24,8 @@
     "x\n*\ny\n"
     "#+a:b: c\n"
     "#+begin: foo bar  \nx\n#+end:\n"
-    "#+begin_quote\n#+end_quote\n")
+    "#+begin_quote\n#+end_quote\n"
+    ":a%:\nx\n:end:\n")
   "Texts the native engine builds itself.")
 
 (defconst perf-org-native--handed-over
@@ -46,6 +47,7 @@
      "text\n\\begin{eq}\nx\n\\END{eq}\ntext\n"
      "- a\n  \\begin{eq}\nout\n  \\end{eq}\nmore\n"
      "[fn:1] a\n#+begin_quote\nx\n\n\n#+begin_src sh\n#+end_quote\n\n\nq\n#+end_src\n"
+     "x [fn:a$] [fn:b'] [fn:c!] y\n"
      "*http://a.bc* \\foo{*b*} $a$ b\n"
      "a_\\foo *b*\n"
      ".[fn:[cite:@k]--src_sh[:a b]{ls}\n@@html:<]]b\n@@html:c@@ *d*\n"
