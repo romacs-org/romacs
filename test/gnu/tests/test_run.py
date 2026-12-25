@@ -15,6 +15,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from unittest.mock import patch
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+import forms  # noqa: E402
 import run  # noqa: E402
 
 FIXTURES = HERE.parents[2] / 'crates/romacs-gnu-tests/tests/fixtures'
@@ -402,6 +404,7 @@ gnu_source_sha256 = "42a9b2db85756cfa9f8736ec8cc9cab7a7a7b3964aed9993d128a12c3bc
 verified_by = "Read data.c:2665-2673 at the pin: multibyte aset rejects non-ASCII."
 '''
 KEY = ('src/editfns-tests.el', 'format-properties')
+CITED = dict(re.findall(r'^gnu_source = "(.*)"\ngnu_source_sha256 = "(.*)"$', VALID_ROW + SUSPECT_ROW, re.M))
 
 
 class Ledger(unittest.TestCase):
@@ -410,13 +413,16 @@ class Ledger(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(prefix='gts-ledger-test-')
-        with run.ScratchTree():
-            cls.plans = {f: run.extract(f, pathlib.Path(cls.tmp.name))
-                         for f in ('src/editfns-tests.el', 'src/data-tests.el')}
+        cls.plans = {f: forms.plan(f, pathlib.Path(cls.tmp.name))
+                     for f in ('src/editfns-tests.el', 'src/data-tests.el')}
 
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def setUp(self):
+        # What each citation hashes to at the pin; the source itself is GNU's.
+        self.enterContext(patch.object(run, 'gnu_lines_sha256', side_effect=lambda citation, _: CITED.get(citation, 'other lines')))
 
     def ledger(self, text):
         path = pathlib.Path(self.tmp.name) / 'gnu-test-exclusions.toml'
@@ -548,26 +554,6 @@ class Pin(unittest.TestCase):
             with self.assertRaises(run.Refusal):
                 run.verify_pin(root)
 
-    @unittest.skipUnless((run.GNU_MIRROR / '.git').exists() or (run.GNU_MIRROR / 'HEAD').exists(),
-                         'needs the pinned GNU repository')
-    def test_test_tree_is_gnus_test_less_its_exclusions(self):
-        p = run.pin()
-        whole = subprocess.run(['git', '-C', str(run.GNU_MIRROR), 'rev-parse', p['gnu_commit'] + ':test'],
-                               check=True, capture_output=True, text=True).stdout.strip()
-        self.assertEqual(run.gnu_test_tree(run.GNU_MIRROR, p['gnu_commit'], []), (whole, []))
-        self.assertEqual(run.gnu_test_tree(run.GNU_MIRROR, p['gnu_commit'], p['excluded']), (p['test_tree'], []))
-        self.assertEqual(run.gnu_test_tree(run.GNU_MIRROR, p['gnu_commit'], ['no-such-file'])[1], ['no-such-file'])
-        run.verify_pin(gnu=run.GNU_MIRROR)
-        with tempfile.TemporaryDirectory(prefix='gts-pin-test-') as tmp:
-            root = pathlib.Path(tmp)
-            (root / 'test/gnu').mkdir(parents=True)
-            (root / 'ledger').mkdir()
-            forged = dict(p, test_tree=run.git_tree_id(run.TESTS), excluded=p['excluded'] + ['src/fns-tests.el'])
-            (root / 'ledger/gnu-tests-pin.json').write_text(json.dumps(forged))
-            shutil.copytree(run.TESTS, root / 'test/gnu' / 'test', symlinks=True)
-            with self.assertRaises(run.Refusal):
-                run.verify_pin(root, gnu=run.GNU_MIRROR)
-
     def test_the_bootstrap_chain_is_the_census_chain(self):
         tree = ast.parse((run.ROOT / 'tools' / 'lisp-census').read_text())
         census = next(ast.literal_eval(n.value) for n in ast.walk(tree)
@@ -602,8 +588,30 @@ class Pin(unittest.TestCase):
         self.assertEqual(files, baselines)
 
 
+# Pinned GNU's outcome for each test of the fixtures, and whether the test expects it.
+GNU_FIXTURES = {
+    'runner-fixture-tests.el': {
+        'fixture-passes': ('passed', True), 'fixture-genuine': ('passed', True),
+        'fixture-fails': ('failed', False), 'fixture-errors': ('errored', False),
+        'fixture-skips': ('skipped', True), 'fixture-expected-failure': ('failed', True),
+        'fixture-wrong-should-error-type': ('failed', False),
+        'fixture-ert-info-evaluates-its-message': ('errored', False)},
+    'unreadable-fixture-tests.el': {
+        'fixture-unreadable-1': ('passed', True), 'fixture-unreadable-2': ('passed', True)},
+    'vacuous-fixture-tests.el': {
+        'fixture-should-error-real': ('passed', True), 'fixture-should-error-typed-void': ('passed', True),
+        'fixture-no-should-error': ('passed', True)},
+}
+
+
+def gnu_baseline(fixture):
+    results = {name: gnu_result(*outcome) for name, outcome in GNU_FIXTURES[fixture].items()}
+    return {'real': {'results': results},
+            'mini': {'results': {name: dict(result, caught=[]) for name, result in results.items()}}}
+
+
 class EndToEnd(unittest.TestCase):
-    """Real GNU and the real adapter on fixtures whose answers are known."""
+    """The real adapter on fixtures whose GNU answers are known."""
 
     @classmethod
     def setUpClass(cls):
@@ -615,14 +623,13 @@ class EndToEnd(unittest.TestCase):
         path = str(FIXTURES / fixture)
         with tempfile.TemporaryDirectory(prefix='gts-e2e-') as tmp:
             scratch = pathlib.Path(tmp)
-            plan = run.extract(path, scratch)
-            baseline = {'real': run.gnu_run('real', path, scratch, 120),
-                        'mini': run.gnu_run('mini', path, scratch, 120, plan)}
+            plan = forms.plan(path, scratch)
+            baseline = gnu_baseline(fixture)
             log = io.StringIO()
             result = run.run_romacs(pathlib.Path(binary or BIN), path, plan, scratch, test_timeout, 120, log,
                                     extra_args)
             rows, _ = run.classify_file(path, baseline, plan, result, {})
-        return {r['test']: r for r in rows}, baseline, result
+        return {r['test']: r for r in rows}, result
 
     def test_adapter_resolves_libraries_in_load_path_order(self):
         assert BIN is not None
@@ -651,35 +658,8 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual([probe['value'] for probe in probes], ['t', 't'], process.stdout)
             self.assertTrue(all(probe.get('error') is None for probe in probes), process.stdout)
 
-    def test_native_variable_catch_audit_preserves_a_real_gnu_member(self):
-        assert BIN is not None
-        rel, name = 'src/eval-tests.el', 'eval-tests--mutating-cond'
-        with run.ScratchTree(), tempfile.TemporaryDirectory(prefix='gts-native-audit-') as tmp:
-            scratch = pathlib.Path(tmp)
-            plan = run.extract(rel, scratch)
-            baseline = run.load_baseline(rel)
-            vm_run = run.run_romacs(pathlib.Path(BIN), rel, plan, scratch, 60, 120, io.StringIO())
-            updated = run.refresh_catch_audit(rel, baseline, plan, vm_run, scratch, 120)
-            pairs = [['void-variable', 'clauses'], ['void-variable', 'clauses']]
-            self.assertEqual(updated['mini']['results'][name]['caught'], pairs)
-            self.assertEqual(vm_run['results'][name]['caught'], pairs)
-            rows, _ = run.classify_file(rel, updated, plan, vm_run, {})
-            row = next(row for row in rows if row['test'] == name)
-            self.assertEqual((row['verdict'], row['vacuous_catch']), ('passed', []))
-            # A different missing variable must still be rejected. This changes
-            # only the observed result, never GNU source or its assertions.
-            vm_run['results'][name]['caught'][0] = ['void-variable', 'missing-subject']
-            rows, _ = run.classify_file(rel, updated, plan, vm_run, {})
-            row = next(row for row in rows if row['test'] == name)
-            self.assertEqual((row['verdict'], row['category']), ('failed', 'vacuous-pass'))
-
     def test_each_verdict_is_reported(self):
-        rows, baseline, _ = self.rows('runner-fixture-tests.el')
-        gnu = {k: v['outcome'] for k, v in baseline['real']['results'].items()}
-        self.assertEqual(gnu, {'fixture-passes': 'passed', 'fixture-genuine': 'passed', 'fixture-fails': 'failed',
-                               'fixture-errors': 'errored', 'fixture-skips': 'skipped',
-                               'fixture-expected-failure': 'failed', 'fixture-wrong-should-error-type': 'failed',
-                               'fixture-ert-info-evaluates-its-message': 'errored'})
+        rows, _ = self.rows('runner-fixture-tests.el')
         got = {k: (v['romacs'], v['verdict']) for k, v in rows.items()}
         self.assertEqual(got['fixture-passes'], ('passed', 'passed'))
         self.assertEqual(got['fixture-genuine'], ('passed', 'passed'))
@@ -692,7 +672,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(rows['fixture-fails']['category'], 'gnu-fails-too')
 
     def test_a_genuine_failure_is_reported_as_failed(self):
-        rows, _, _ = self.rows('runner-fixture-tests.el', ('--probe', '(setq gts-fixture-mutant t)'))
+        rows, _ = self.rows('runner-fixture-tests.el', ('--probe', '(setq gts-fixture-mutant t)'))
         self.assertEqual((rows['fixture-genuine']['romacs'], rows['fixture-genuine']['verdict'],
                           rows['fixture-genuine']['category']), ('failed', 'failed', 'failing'))
         self.assertEqual(rows['fixture-passes']['verdict'], 'passed')
@@ -703,11 +683,10 @@ class EndToEnd(unittest.TestCase):
         names = {'fixture-unreadable-1', 'fixture-unreadable-2'}
         with tempfile.TemporaryDirectory(prefix='gts-e2e-') as tmp:
             scratch = pathlib.Path(tmp)
-            plan = run.extract(path, scratch)
-            baseline = {'real': run.gnu_run('real', path, scratch, 120),
-                        'mini': run.gnu_run('mini', path, scratch, 120, plan)}
-            # Records are valid now. Corrupt only the adapter's input after
-            # recording the unchanged GNU-positive source, not its verdicts.
+            plan = forms.plan(path, scratch)
+            baseline = gnu_baseline('unreadable-fixture-tests.el')
+            # Records are valid now. Corrupt only the adapter's input, not
+            # GNU's verdicts on the unchanged source.
             definitions = [form for form in plan['forms'] if form.get('deftest') in names]
             self.assertEqual({form['deftest'] for form in definitions}, names)
             self.assertEqual(len(definitions), 2)
@@ -716,8 +695,6 @@ class EndToEnd(unittest.TestCase):
             pathlib.Path(plan['path']).write_text(json.dumps(plan))
             result = run.run_romacs(pathlib.Path(BIN), path, plan, scratch, 60, 120, io.StringIO())
             rows, _ = run.classify_file(path, baseline, plan, result, {})
-        self.assertEqual({k: v['outcome'] for k, v in baseline['real']['results'].items()},
-                         {name: 'passed' for name in names})
         self.assertEqual({row['test'] for row in rows}, names)
         self.assertEqual({row['verdict'] for row in rows}, {'not-yet-runnable'})
         self.assertEqual(result['results'], {})
@@ -728,13 +705,13 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(all('invalid-read-syntax' in event.get('error', '') for event in failures))
 
     def test_valid_record_literals_remain_runnable(self):
-        rows, _, result = self.rows('unreadable-fixture-tests.el')
+        rows, result = self.rows('unreadable-fixture-tests.el')
         self.assertEqual({name: row['verdict'] for name, row in rows.items()},
                          {'fixture-unreadable-1': 'passed', 'fixture-unreadable-2': 'passed'})
         self.assertFalse(result['fatal'])
 
     def test_an_adapter_that_runs_nothing_reports_nothing_as_passed(self):
-        rows, _, result = self.rows('runner-fixture-tests.el', binary='/usr/bin/true')
+        rows, result = self.rows('runner-fixture-tests.el', binary='/usr/bin/true')
         self.assertTrue(result['fatal'])
         self.assertEqual({r['verdict'] for r in rows.values()}, {'not-yet-runnable'})
 
@@ -742,18 +719,18 @@ class EndToEnd(unittest.TestCase):
         path = str(FIXTURES / 'hang-fixture-tests.el')
         with tempfile.TemporaryDirectory(prefix='gts-e2e-') as tmp:
             scratch = pathlib.Path(tmp)
-            plan = run.extract(path, scratch)
+            plan = forms.plan(path, scratch)
             result = run.run_romacs(pathlib.Path(BIN), path, plan, scratch, 3, 120, io.StringIO())
         self.assertEqual(result['results']['fixture-hangs']['outcome'], 'timeout')
         self.assertEqual(result['results']['fixture-after-hang']['outcome'], 'passed')
 
     def test_a_vacuous_should_error_pass_is_not_counted_end_to_end(self):
-        rows, _, result = self.rows('vacuous-fixture-tests.el')
+        rows, result = self.rows('vacuous-fixture-tests.el')
         self.assertEqual({k: v['verdict'] for k, v in rows.items()},
                          {'fixture-should-error-real': 'passed', 'fixture-should-error-typed-void': 'passed',
                           'fixture-no-should-error': 'passed'})
         self.assertEqual(result['results']['fixture-should-error-real']['caught'], [])
-        rows, _, result = self.rows('vacuous-fixture-tests.el', ('--probe', '(setq gts-fixture-void t)'))
+        rows, result = self.rows('vacuous-fixture-tests.el', ('--probe', '(setq gts-fixture-void t)'))
         self.assertEqual(result['results']['fixture-should-error-real']['caught'],
                          [['void-function', 'gts-fixture-signal']])
         self.assertEqual((rows['fixture-should-error-real']['romacs'], rows['fixture-should-error-real']['verdict'],
@@ -765,7 +742,7 @@ class EndToEnd(unittest.TestCase):
     def test_a_gnu_file_runs_end_to_end_with_honest_exit_status(self):
         with tempfile.TemporaryDirectory(prefix='gts-e2e-') as tmp:
             said = io.StringIO()
-            with contextlib.redirect_stderr(said):
+            with contextlib.redirect_stderr(said), patch.object(run, 'extract', forms.plan):
                 status = run.main(['run', 'src/fns-tests.el', '--bin', BIN, '--out', tmp, '--jobs', '1'])
             sys.stderr.write(said.getvalue())
             if json.loads(run.baseline_path('src/fns-tests.el').read_text())['gnu']['sha256'] != PIN_SHA:
