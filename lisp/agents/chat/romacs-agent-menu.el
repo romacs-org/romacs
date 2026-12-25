@@ -47,13 +47,21 @@
                                  'face 'bold)))
 
 (defvar romacs-agent-menu--ordered (make-hash-table :test #'eq :weakness 'key)
-  "The threads each list of worker rows has under way, in their order.")
+  "Each list of worker rows' (SINCE . THREADS), those that have a row in the
+round that began SINCE, in their order.")
+
+(defun romacs-agent-menu--round-at ()
+  "When the chat's round began, if known."
+  (when-let* ((summary (romacs-agent-log--summary))) (romacs-agent-summary-round-at summary)))
 
 (defun romacs-agent-menu--worker-rows ()
-  "The chat's threads that have not ended, in the order the chat has them,
-each naming its worker by :id."
+  "The threads the chat gives a row, those over its cap too, in the order it
+has them, each naming its worker by :id."
   (when-let* ((summary (romacs-agent-log--summary)) (rows (romacs-agent-summary-children-rows summary)))
-    (with-memoization (gethash rows romacs-agent-menu--ordered) (romacs-agent-log-threads-ordered rows))))
+    (let ((since (romacs-agent-menu--round-at)) (kept (gethash rows romacs-agent-menu--ordered)))
+      (unless (and kept (equal (car kept) since))
+        (setq kept (puthash rows (cons since (romacs-agent-log-threads-listed (romacs-agent-log-threads-of rows since))) romacs-agent-menu--ordered)))
+      (cdr kept))))
 
 (defun romacs-agent-menu--thread-rows ()
   "Every thread the chat delegated, settled ones too, in its rows' order,
@@ -63,15 +71,16 @@ each with the state it shows (a settled one's, as it was left)."
             (seq-filter #'romacs-agent-log-threads-id (romacs-agent-summary-children-rows summary)))))
 
 (defun romacs-agent-menu--round-rows ()
-  "The threads of the chat's round: those under way as the chat has them,
-then those that ended, the last first."
-  (let ((since (romacs-agent-round-at romacs-agent-log--session)))
+  "The threads of the chat's round: those with a row as the chat has them,
+then those that are done, the last first."
+  (let ((since (romacs-agent-menu--round-at)))
     (append (romacs-agent-menu--worker-rows)
-            (sort (seq-filter (lambda (row) (romacs-agent-log-threads-ended-p row since)) (romacs-agent-menu--thread-rows))
+            (sort (seq-filter (lambda (row) (and (romacs-agent-log-threads-ended-p row since) (not (romacs-agent-log-threads-failed-p row))))
+                              (romacs-agent-menu--thread-rows))
                   (lambda (a b) (> (plist-get a :ended) (plist-get b :ended)))))))
 
 (defun romacs-agent-menu--workers ()
-  "The ids of the chat's live delegated sessions, in panel order."
+  "The ids of the threads the chat gives a row, in its order."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-agent-menu--worker-rows)))
 
 (defvar-local romacs-agent-menu--shown nil
@@ -94,9 +103,9 @@ saying so when it settled since.")
                   'keymap-popup-preformatted t))))
 
 (defun romacs-agent-menu--open-worker (id)
-  "Open the chat of worker ID if it is still among the unsettled workers."
+  "Open the chat of worker ID if the chat still gives it a row."
   (let ((child (and (member id (romacs-agent-menu--workers)) (romacs-agent-get id))))
-    (if (and child (romacs-agent-log-threads-open-p (romacs-agent-ui--child-row child)))
+    (if (and child (romacs-agent-log-threads-listed-p (romacs-agent-ui--child-row child) (romacs-agent-menu--round-at)))
         (romacs-agent-show child)
       (user-error "%s is no longer in the Workers list" (if child (romacs-agent-title child) id)))))
 

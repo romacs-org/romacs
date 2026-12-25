@@ -61,6 +61,8 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
   "The harness's own workers at their last change of order, by heading.")
 (defvar-local romacs-agent-log-activity--card nil
   "How many columns wide the threads' card is.")
+(defvar-local romacs-agent-log-activity--columns nil
+  "The columns the states and models on that card have.")
 (defvar-local romacs-agent-log-activity--format nil
   "Width, the card's, truncation style, the key bindings used in job hover
 text, and when the round began.")
@@ -204,7 +206,7 @@ MODEL comes last, and only where all of it fits in what these leave."
   (let* ((key (romacs-agent-log-threads-key row))
          (line (romacs-agent-log-threads-line
                 row (and (eq key 'working) (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note))
-                romacs-agent-log-activity--card))
+                romacs-agent-log-activity--columns romacs-agent-log-activity--card))
          (unit (plist-get row :unit)))
     (when unit
       (add-text-properties 0 (length line) (list 'romacs-agent-log-job-unit unit) line))
@@ -359,12 +361,17 @@ Dead or stale entries are pruned."
   (list (romacs-agent-log-activity--id row)
         (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width)) row))
 
+(defun romacs-agent-log-activity--card-columns (threads)
+  "The columns of the rows THREADS show, on their card as wide as it is."
+  (romacs-agent-log-threads-columns (romacs-agent-log-threads-shown threads) romacs-agent-log-activity--card))
+
 (defun romacs-agent-log-activity--thread-entries (threads)
   "What THREADS say on their card, if there are any."
   (when (> (romacs-agent-log-threads-total threads) 0)
-    (let ((head (romacs-agent-log-threads-head threads)) (more (romacs-agent-log-threads-more threads)))
+    (setq romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads))
+    (let ((more (romacs-agent-log-threads-more threads)))
       `((Threads ,(romacs-agent-log--separator-field
-                   (if (romacs-agent-log-threads-open threads) head (romacs-agent-log-activity--counted head))))
+                   (romacs-agent-log-activity--counted (romacs-agent-log-threads-head threads))))
         ,@(mapcar (lambda (row) (romacs-agent-log-activity--row-entry row nil)) (romacs-agent-log-threads-shown threads))
         ,@(when more
             (list (list 'more (romacs-agent-log--separator-field (romacs-agent-log-activity--counted more)))))))))
@@ -467,29 +474,47 @@ The view opens at AT.  Nil when only a full read tells its place."
    (car romacs-agent-log-activity--view) node
    (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row width)) row))
 
-(defun romacs-agent-log-activity--update-thread (node old row width at)
-  "Have the threads say ROW, once OLD, at WIDTH, in NODE if it had a row.
-Its own line is all that progress draws.  The view opens at AT."
-  (if (not (romacs-agent-log-threads-change romacs-agent-log-activity--threads old row))
-      (when node (romacs-agent-log-activity--redraw node row width))
-    ;; Gone from its old place, it leaves the others in theirs.
-    (when node (romacs-agent-log-activity--remove (car romacs-agent-log-activity--view) node))
-    (romacs-agent-log-activity--reconcile
-     (romacs-agent-log-activity--thread-entries romacs-agent-log-activity--threads)
-     #'romacs-agent-log-activity--of-threads-p at)))
+(defun romacs-agent-log-activity--node (change)
+  "The node of the worker of CHANGE, or nil."
+  (and romacs-agent-log-activity--nodes
+       (gethash (romacs-agent-log-activity--id (or (cdr change) (car change))) romacs-agent-log-activity--nodes)))
 
-(defun romacs-agent-log-activity--update (change width at)
-  "Apply one CHANGE at WIDTH, looking up only its own node on progress.
-The view opens at AT.  Nil when only a full read will do."
-  (let* ((old (car change)) (row (cdr change)) (key (romacs-agent-log-activity--id (or row old)))
-         (node (and romacs-agent-log-activity--nodes (gethash key romacs-agent-log-activity--nodes))))
-    (cond ((romacs-agent-log-activity--of-threads-p key)
-           (romacs-agent-log-activity--update-thread node old row width at)
-           t)
-          ((romacs-agent-log-activity--same-position old row)
-           (when node (romacs-agent-log-activity--redraw node row width))
-           t)
-          (t (romacs-agent-log-activity--move node row width at)))))
+(defun romacs-agent-log-activity--update-threads (changes at)
+  "Have the threads say CHANGES to them, all at once.
+What a thread does draws its own line alone.  The view opens at AT."
+  (let ((threads romacs-agent-log-activity--threads) (ewoc (car romacs-agent-log-activity--view)) (moved nil) (drawn nil))
+    (pcase-dolist ((and change `(,old . ,row)) changes)
+      (let ((node (romacs-agent-log-activity--node change)))
+        (cond ((romacs-agent-log-threads-change threads old row)
+               (setq moved t)
+               ;; Gone from its old place, it leaves the others in theirs.
+               (when node (romacs-agent-log-activity--remove ewoc node)))
+              (node (push (cons node row) drawn)))))
+    (if (or moved
+            (and drawn (not (equal romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads)))))
+        (romacs-agent-log-activity--reconcile
+         (romacs-agent-log-activity--thread-entries threads) #'romacs-agent-log-activity--of-threads-p at)
+      (pcase-dolist (`(,node . ,row) drawn) (romacs-agent-log-activity--redraw node row nil)))))
+
+(defun romacs-agent-log-activity--update-worker (change width at)
+  "Apply CHANGE to a worker of the harness at WIDTH, looking up only its own
+node on progress.  The view opens at AT.  Nil when only a full read will do."
+  (let ((node (romacs-agent-log-activity--node change)))
+    (pcase-let ((`(,old . ,row) change))
+      (if (not (romacs-agent-log-activity--same-position old row))
+          (romacs-agent-log-activity--move node row width at)
+        (when node (romacs-agent-log-activity--redraw node row width))
+        t))))
+
+(defun romacs-agent-log-activity--update (changes width at)
+  "Apply CHANGES at WIDTH.  The view opens at AT.
+Nil when only a full read will do."
+  (let ((threads nil))
+    (when (cl-loop for change in changes
+                   always (if (romacs-agent-log-threads-id (or (cdr change) (car change))) (push change threads)
+                            (romacs-agent-log-activity--update-worker change width at)))
+      (when threads (romacs-agent-log-activity--update-threads (nreverse threads) at))
+      t)))
 
 (defun romacs-agent-log-activity--anchor (pos)
   "Save POS in the activity by worker and offset into its line.
@@ -559,8 +584,7 @@ buffer, or WIDTH while none does."
       (let ((saved (romacs-agent-log-activity--anchors)))
         (setq romacs-agent-log-activity--card card)
         (save-excursion
-          (unless (and changes
-                       (cl-loop for change in changes always (romacs-agent-log-activity--update change width at)))
+          (unless (and changes (romacs-agent-log-activity--update changes width at))
             (romacs-agent-log-activity--sync rows since width at))
           (romacs-agent-log-activity--part))
         (when saved (romacs-agent-log-activity--restore saved)))

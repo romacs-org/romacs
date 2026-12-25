@@ -302,6 +302,7 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
           (romacs-agent-summary-children-rows summary)
           (romacs-agent-summary--workers (romacs-agent-children-rows session) (eq (romacs-agent-summary-state-key summary) 'settled))
+          (romacs-agent-summary-round-at summary) (romacs-agent-round-at session)
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-ask summary)
           (when-let* ((says (plist-get (romacs-agent-driver-state session) :ask-says))

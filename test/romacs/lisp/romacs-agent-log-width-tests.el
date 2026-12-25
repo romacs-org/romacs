@@ -158,7 +158,7 @@
                 (romacs--run-window-change-functions)
                 (save-excursion (goto-char (point-min)) (and (search-forward "opus-5-6" nil t) t))))
       (romacs-agent-log--activity-refresh)
-      (should (equal (mapcar #'model-at '(80 50 80)) '(t nil t))))))
+      (should (equal (mapcar #'model-at '(80 39 80)) '(t nil t))))))
 
 (defun romacs-agent-log-width-tests--divider ()
   "Return the divider line with its properties."

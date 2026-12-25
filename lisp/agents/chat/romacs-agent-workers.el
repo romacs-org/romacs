@@ -553,11 +553,17 @@ only affects the order when the parent next publishes worker rows."
                        (setf (romacs-agent-ui--ranked-retimed ranked) (make-hash-table :test #'eq)))))
       (puthash child t pending))))
 
+(defconst romacs-agent-ui--drain-most 32
+  "How many children are folded into a snapshot one by one.  Each copies its
+list, and reading every worker once is less work than many copies.")
+
 (defun romacs-agent-ui--drain-times (session ranked worker pending)
   "Fold PENDING children into SESSION's RANKED update for WORKER.
-Publish all changes together.  A lost child or an ambiguous order
-requires a fresh read, just like a change of membership."
-  (let* ((change (romacs-agent-ui--ranked-change ranked))
+Publish all changes together.  A lost child, an ambiguous order or more
+than `romacs-agent-ui--drain-most' children require a fresh read, just like
+a change of membership."
+  (when (> (hash-table-count pending) romacs-agent-ui--drain-most) (setq ranked nil))
+  (let* ((change (and ranked (romacs-agent-ui--ranked-change ranked)))
          (updates (cdr change)))
     (dolist (child (hash-table-keys pending))
       (when (and ranked (not (eq worker child)))

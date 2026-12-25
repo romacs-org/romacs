@@ -40,6 +40,15 @@
     (when-let* ((found (text-property-search-forward 'romacs-agent-worker worker #'equal)))
       (prop-match-beginning found))))
 
+(defun romacs-agent-log-activity-tests--threads ()
+  "The ids of the threads shown, from the top."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((ids nil))
+      (while-let ((line (text-property-search-forward 'romacs-agent-log-delegated-thread)))
+        (push (prop-match-value line) ids))
+      (nreverse ids))))
+
 (defmacro romacs-agent-log-activity-tests--chat (&rest body)
   "Run BODY with a shown chat.  Check each flush of real events."
   (declare (indent 0))
@@ -62,6 +71,7 @@
                          (romacs-agent-ui-track-workers session event)
                          (apply #'draw event))
                        (flush)))
+           (ignore #'deliver)
            ,@body)))))
 
 (ert-deftest romacs-agent-log-activity-follows-workers-across-groups ()
@@ -127,6 +137,29 @@
           (romacs-agent-ui--parent-changed child)
           (flush))))))
 
+(ert-deftest romacs-agent-log-activity-hears-a-thread-through-its-turn ()
+  "What a thread's own events say reaches the card, and one leaves it done."
+  (romacs-agent-log-activity-tests--chat
+    (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+          (romacs-agent--children (make-hash-table :test #'equal)))
+      (puthash "L" session romacs-agent--sessions)
+      (setf (romacs-agent-round-at session) 1.0)
+      (deliver '(:type task :state started :background t :id "build" :title "Build" :time 1))
+      (dolist (name '("x" "y"))
+        (let ((child (romacs-agent--make :id name :harness 'codex :provider "codex" :title name :created (if (equal name "x") 1.0 2.0)
+                                         :options '(:parent "L") :state 'running :last-time 2)))
+          (puthash name child romacs-agent--sessions)
+          (romacs-agent--index child)
+          (romacs-agent-ui--track-children child '(:type run))
+          (flush)))
+      (let ((child (romacs-agent-loaded "y")))
+        (pcase-dolist (`(,state ,type ,time ,order)
+                       '((waiting-approval approval 4 ("y" "x")) (running answered 1 ("x" "y")) (running input 5 ("x" "y")) (idle done 6 ("x"))))
+          (setf (romacs-agent-state child) state (romacs-agent-last-time child) time)
+          (romacs-agent-ui--track-children child (list :type type))
+          (flush)
+          (should (equal (romacs-agent-log-activity-tests--threads) order)))))))
+
 (defmacro romacs-agent-log-activity-tests--siblings (&rest body)
   "Run BODY with two delegated threads in the same chat."
   (declare (indent 0))
@@ -144,6 +177,7 @@
                        (romacs-agent-ui--on-event child (list :type 'run :time time))
                        child)))
          (let ((a (start "aaa" 1)) (b (start "bbb" 2)))
+           (ignore a b)
            (flush)
            ,@body)))))
 
@@ -181,7 +215,11 @@
       ;; The model asked for stands until the harness names its own.
       (setf (romacs-agent-options a) (list :parent "L" :model "claude-haiku-5-5"))
       (hear :type 'run)
-      (should (equal (line) "aaa Working haiku-5-5")))))
+      (should (equal (line) "aaa Working haiku-5-5"))
+      ;; Short of room, the model goes, not the title or the state.
+      (let ((romacs-agent-log-row-width 24))
+        (cl-letf (((symbol-function 'romacs-agent-log-activity--card-width) #'identity)) (flush))
+        (should (equal (line) "aaa Working"))))))
 
 (ert-deftest romacs-agent-log-activity-ranks-at-the-next-parent-batch ()
   (romacs-agent-log-activity-tests--siblings
