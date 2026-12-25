@@ -127,10 +127,18 @@ impl Leaf<'_> {
             let prefix = &slice[..colon];
             for lt in &org_cfg.link_types {
                 let ltb = lt.as_bytes();
-                if ltb.is_empty() || !prefix.ends_with(ltb) {
+                if ltb.is_empty() || !ends_with_ignore_ascii_case(prefix, ltb) {
                     continue;
                 }
                 let lt_start = colon - ltb.len();
+                if !prefix.ends_with(ltb) {
+                    // Lisp takes a type in any case, for a link if a path follows.
+                    let blank = slice.get(colon + 1).is_none_or(u8::is_ascii_whitespace);
+                    if blank && !slice[..lt_start].ends_with(b"<") {
+                        continue;
+                    }
+                    return Ok(true);
+                }
                 if !paths.is_plain(slice, lt_start, colon + 1) {
                     return Ok(true);
                 }
@@ -216,8 +224,7 @@ impl Leaf<'_> {
         in_link: bool,
         poll: &mut OrgPoll<'_>,
     ) -> R<Option<Vec<Object>>> {
-        let has = |text: &[u8]| memchr::memmem::find(view.bytes, text).is_some();
-        if memchr::memchr_iter(b'$', view.bytes).nth(1).is_some() || (has(b"[[") && has(b"\\]")) {
+        if is_for_lisp(view.bytes) {
             return Ok(None);
         }
         let Ok(mut objs) = parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll) else {
@@ -342,7 +349,8 @@ impl Leaf<'_> {
     ) -> R<Value> {
         if matches!(kind, EmphasisKind::Code | EmphasisKind::Verbatim) {
             let sym = if kind == EmphasisKind::Code { syms.code } else { syms.verbatim };
-            let val = self.make_string(view.sub(contents).to_vec(), true);
+            // The marker is one byte.
+            let val = self.org_buffer_value(view, mapper, syms, contents.start - 1, contents, syms.sym_substring)?;
             return Ok(self.org_make_node(syms, sym, p, &[(syms.k_value, val)], Value::NIL));
         }
         let sym = match kind {
@@ -519,6 +527,23 @@ fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
     }
 }
 
+fn ends_with_ignore_ascii_case(text: &[u8], end: &[u8]) -> bool {
+    text.len().checked_sub(end.len()).is_some_and(|at| text[at..].eq_ignore_ascii_case(end))
+}
+
+/// Whether `text` holds two dollars, or a link and an escaped bracket.
+fn is_for_lisp(text: &[u8]) -> bool {
+    let (mut dollars, mut escape) = (0, false);
+    for at in memchr::memchr2_iter(b'$', b'\\', text) {
+        dollars += usize::from(text[at] == b'$');
+        escape |= text[at..].starts_with(b"\\]");
+        if dollars > 1 {
+            return true;
+        }
+    }
+    escape && memchr::memmem::find(text, b"[[").is_some()
+}
+
 /// Tells whether the native scanner surely ends a link where Lisp does.
 #[derive(Default)]
 struct PlainPaths {
@@ -616,7 +641,7 @@ fn trailing_hspaces(view: SliceView<'_>, abs_pos: usize) -> usize {
 /// Split simple link target into `(type, path, type_explicit_p)` matching GNU
 /// `org-element-link-parser`, returning `None` when Elisp fallback is required.
 fn split_simple_link<'a>(raw: &'a [u8], org_cfg: &org::Config) -> Option<(&'a [u8], &'a [u8], bool)> {
-    if raw.starts_with(b"/") || raw.starts_with(b"./") || raw.starts_with(b"../") {
+    if [&b"/"[..], b"~", b"./", b"../"].iter().any(|dir| raw.starts_with(dir)) {
         return None;
     }
     if let Some(colon) = memchr::memchr(b':', raw) {

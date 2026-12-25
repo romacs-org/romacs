@@ -1,14 +1,14 @@
 //! Exact GNU Org AST node builders (`:standard-properties` 18-slot `parray`,
-//! `headline`, `org-data`, elements) and `romacs-org--element-at`.
+//! `org-data`, elements) and `romacs-org--element-at`.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
 
+use super::headline::HeadlineSpec;
 use super::syms::{
-    OrgSyms, SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED,
-    SLOT_END, SLOT_GRANULARITY, SLOT_MODE, SLOT_PARENT, SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN,
-    SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_TRUE_LEVEL, STD_LEN, SliceView, first_non_blank_in,
-    sub_slice,
+    OrgSyms, SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END,
+    SLOT_GRANULARITY, SLOT_MODE, SLOT_PARENT, SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN,
+    SLOT_ROBUST_END, STD_LEN, SliceView, first_non_blank_in,
 };
 use super::window::{
     bounded_section_window, find_first_non_blank, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
@@ -16,29 +16,14 @@ use super::window::{
 use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, Mode, is_blank_line, is_comment_line, is_drawer_end,
-    is_planning_line, line_bounds, parse_drawer_open, parse_property_line, skip_indent,
+    Element, ElementKind, GreaterBlockKind, Mode, is_blank_line, is_comment_line, is_drawer_end, line_bounds,
+    parse_drawer_open, parse_property_line, skip_indent,
 };
-use crate::org::headline::{HeadlineData, parse_headline};
+use crate::org::headline::parse_headline;
 use crate::org::scanner::{RangeStart, element_chain_at_in_polled};
 use crate::org::{HeadingInfo, OrgPoll};
 use crate::prim::{Fault, Leaf};
 use crate::{Value, data};
-
-/// Inputs required to materialize a GNU Org `headline` AST node.
-pub(super) struct HeadlineSpec<'a> {
-    pub(super) hl: &'a HeadlineData,
-    pub(super) line: &'a [u8],
-    pub(super) peek: &'a [u8],
-    pub(super) after_line: usize,
-    pub(super) subtree_end: usize,
-    pub(super) next_heading_beg: usize,
-    pub(super) parent: Value,
-    /// Its `:mode` and `:granularity`, both nil unless a whole parse read it.
-    pub(super) mode: Value,
-    pub(super) granularity: Value,
-    pub(super) parse_title_objects: bool,
-}
 
 /// Indexed metadata for one enclosing ancestor headline.
 pub(super) struct AncestorHeading {
@@ -125,114 +110,6 @@ impl Leaf<'_> {
         ))
     }
 
-    /// Materialize a GNU Org `headline` node matching `org-element-headline-parser`.
-    pub(super) fn org_build_headline_node(
-        &mut self,
-        text: &romacs_store::Text,
-        mapper: &mut ByteCharMapper<'_>,
-        syms: &OrgSyms,
-        cfg: &OrgPrimConfig,
-        spec: &HeadlineSpec<'_>,
-    ) -> R<Value> {
-        let (parray, pre_blank) = self.org_headline_parray(text, mapper, syms, cfg, spec)?;
-        let extra = self.org_headline_extra(syms, cfg, spec, pre_blank)?;
-        let node = self.org_make_node(syms, syms.headline, parray, &extra, Value::NIL);
-        let title_bytes = sub_slice(spec.line, spec.hl.stars.start, &spec.hl.title);
-        if spec.parse_title_objects && !title_bytes.is_empty() {
-            let view = SliceView::new(title_bytes, spec.hl.title.start);
-            let Some(title_objs) = self.org_parse_objects_list(syms.buffer, text, view, mapper, syms, cfg, node)? else {
-                return Ok(syms.fallback);
-            };
-            self.org_set_plist_prop(node, syms.k_title, title_objs)?;
-        }
-        Ok(node)
-    }
-
-    fn org_headline_parray(
-        &mut self,
-        text: &romacs_store::Text,
-        mapper: &mut ByteCharMapper<'_>,
-        syms: &OrgSyms,
-        cfg: &OrgPrimConfig,
-        spec: &HeadlineSpec<'_>,
-    ) -> R<([Value; STD_LEN], usize)> {
-        let (cb_byte, blanks) = headline_first_content(text, spec)?;
-        let (pre_blank, post_blank) = if cb_byte.is_some() { (blanks, 0) } else { (0, blanks) };
-        let beg_char = mapper.char_of_byte(spec.hl.stars.start);
-        let end_char = mapper.char_of_byte(spec.subtree_end);
-        let needs_deferred = cfg.keep_deferred || cb_byte.is_some_and(|cb| may_have_meta(spec, cb));
-        let cbc = cb_byte.map(|cb| mapper.char_of_byte(cb));
-        let robust = cbc.and_then(|cbc| headline_robust(cbc, end_char, needs_deferred));
-        let int = |at: Option<i64>| at.map_or(Ok(Value::NIL), Value::integer).map_err(Fault::Error);
-        let beg_v = Value::integer(beg_char).map_err(Fault::Error)?;
-        let mut p = Self::org_empty_parray(syms);
-        p[SLOT_BEGIN] = beg_v;
-        p[SLOT_POST_AFFILIATED] = beg_v;
-        p[SLOT_CONTENTS_BEGIN] = int(cbc)?;
-        p[SLOT_CONTENTS_END] = int(cbc.map(|_| end_char))?;
-        p[SLOT_END] = Value::integer(end_char).map_err(Fault::Error)?;
-        p[SLOT_POST_BLANK] = Value::integer(i64::try_from(post_blank).unwrap_or(0)).map_err(Fault::Error)?;
-        p[SLOT_SECONDARY] = self.cons(syms.k_title, Value::NIL);
-        p[SLOT_ROBUST_BEGIN] = int(robust.map(|r| r.0))?;
-        p[SLOT_ROBUST_END] = int(robust.map(|r| r.1))?;
-        p[SLOT_TRUE_LEVEL] = Value::integer(i64::from(spec.hl.level)).map_err(Fault::Error)?;
-        p[SLOT_MODE] = spec.mode;
-        p[SLOT_GRANULARITY] = spec.granularity;
-        p[SLOT_DEFERRED] = if needs_deferred { cfg.headline_deferred } else { Value::NIL };
-        p[SLOT_PARENT] = spec.parent;
-        Ok((p, pre_blank))
-    }
-
-    fn org_headline_extra(
-        &mut self,
-        syms: &OrgSyms,
-        cfg: &OrgPrimConfig,
-        spec: &HeadlineSpec<'_>,
-        pre_blank: usize,
-    ) -> R<[(Value, Value); 11]> {
-        let hl = spec.hl;
-        let base = hl.stars.start;
-        let title_bytes = sub_slice(spec.line, base, &hl.title);
-        let raw_val = self.make_string(title_bytes.to_vec(), true);
-        let (todo_kw, todo_type) = match hl.todo {
-            Some((ref r, is_done)) => (
-                self.make_string(sub_slice(spec.line, base, r).to_vec(), true),
-                if is_done { syms.sym_done } else { syms.sym_todo },
-            ),
-            None => (Value::NIL, Value::NIL),
-        };
-        let prio_val = match hl.priority {
-            Some((_, ch)) => Value::integer(i64::from(ch)).map_err(Fault::Error)?,
-            None => Value::NIL,
-        };
-        let mut archived = false;
-        let mut tags_list = Value::NIL;
-        for r in hl.tag_ranges.iter().rev() {
-            let tb = sub_slice(spec.line, base, r);
-            if tb == cfg.archive_tag.as_bytes() {
-                archived = true;
-            }
-            let ts = self.make_string(tb.to_vec(), true);
-            tags_list = self.cons(ts, tags_list);
-        }
-        let fn_sec = cfg.footnote_section.as_deref().is_some_and(|s| s.as_bytes() == title_bytes);
-        let lvl_v = Value::integer(i64::from(hl.level)).map_err(Fault::Error)?;
-        let pre_v = Value::integer(i64::try_from(pre_blank).unwrap_or(0)).map_err(Fault::Error)?;
-        Ok([
-            (syms.k_raw_value, raw_val),
-            (syms.k_title, raw_val),
-            (syms.k_level, lvl_v),
-            (syms.k_priority, prio_val),
-            (syms.k_tags, tags_list),
-            (syms.k_todo_keyword, todo_kw),
-            (syms.k_todo_type, todo_type),
-            (syms.k_pre_blank, pre_v),
-            (syms.k_footnote_section_p, if fn_sec { Value::TRUE } else { Value::NIL }),
-            (syms.k_archivedp, if archived { Value::TRUE } else { Value::NIL }),
-            (syms.k_commentedp, if hl.commented.is_some() { Value::TRUE } else { Value::NIL }),
-        ])
-    }
-
     /// Materialize an element AST node, returning `Ok(None)` when the construct
     /// needs the full Elisp parser (`fallback`).
     pub(super) fn org_build_element_node(
@@ -290,7 +167,7 @@ impl Leaf<'_> {
             ElementKind::TableRow { is_rule } => {
                 self.org_build_table_row(view, mapper, syms, elem, *is_rule, p, children)?
             }
-            _ => return Ok(self.org_build_block_element(view, syms, elem, p, children)),
+            _ => return self.org_build_block_element(view, mapper, syms, elem, p, children),
         };
         Ok(Some(node))
     }
@@ -359,54 +236,57 @@ impl Leaf<'_> {
     fn org_build_code_block(
         &mut self,
         view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
         syms: &OrgSyms,
-        kind: &ElementKind,
+        elem: &Element,
         p: [Value; STD_LEN],
-    ) -> Option<Value> {
-        let (node_type, language, switches, parameters, value) = match kind {
+    ) -> R<Option<Value>> {
+        let (node_type, language, switches, parameters, value) = match &elem.kind {
             ElementKind::SrcBlock { language, switches, parameters, value, .. } => {
                 (syms.src_block, language.as_ref(), switches, parameters.as_ref(), value)
             }
             ElementKind::ExampleBlock { switches, value } => (syms.example_block, None, switches, None, value),
-            _ => return None,
+            _ => return Ok(None),
         };
         let glued = parameters.is_some_and(|r| matches!(view.sub(r).first(), Some(b'-' | b'+')));
         let tabbed = language.is_some_and(|r| tab_before(view, r.start));
         if switches.is_some() || glued || tabbed || has_comma_escape(view.sub(value)) {
-            return None;
+            return Ok(None);
         }
         let extra = [
             (syms.k_language, opt_str(self, view, language)),
             (syms.k_switches, Value::NIL),
             (syms.k_parameters, opt_str(self, view, parameters)),
-            (syms.k_value, self.make_string(view.sub(value).to_vec(), true)),
+            (syms.k_value, self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?),
             (syms.k_preserve_indent, Value::NIL),
             (syms.k_retain_labels, Value::TRUE),
             (syms.k_use_labels, Value::TRUE),
         ];
-        Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL))
+        Ok(Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL)))
     }
 
     fn org_build_block_element(
         &mut self,
         view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
         syms: &OrgSyms,
         elem: &Element,
         p: [Value; STD_LEN],
         children: Value,
-    ) -> Option<Value> {
-        match &elem.kind {
+    ) -> R<Option<Value>> {
+        Ok(match &elem.kind {
             ElementKind::SrcBlock { .. } | ElementKind::ExampleBlock { .. } => {
-                self.org_build_code_block(view, syms, &elem.kind, p)
+                self.org_build_code_block(view, mapper, syms, elem, p)?
             }
+            ElementKind::ExportBlock { value, .. } if has_comma_escape(view.sub(value)) => None,
             ElementKind::ExportBlock { backend, value } => {
                 let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
                 let bk_v = self.make_string(bk, true);
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
+                let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?;
                 Some(self.org_make_node(syms, syms.export_block, p, &[(syms.k_type, bk_v), (syms.k_value, val_v)], Value::NIL))
             }
             ElementKind::CommentBlock { value } => {
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
+                let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_substring)?;
                 Some(self.org_make_node(syms, syms.comment_block, p, &[(syms.k_value, val_v)], Value::NIL))
             }
             ElementKind::GreaterBlock { kind, .. } if *kind != GreaterBlockKind::Verse && opens_blank(view, elem) => None,
@@ -427,7 +307,27 @@ impl Leaf<'_> {
                 Some(self.org_make_node(syms, syms.dynamic_block, p, &[(syms.k_block_name, n), (syms.k_arguments, a)], children))
             }
             _ => None,
+        })
+    }
+
+    /// The text in `range` of a node from `begin` on, or what has Lisp read it
+    /// with `reader` when wanted.
+    pub(super) fn org_buffer_value(
+        &mut self,
+        view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        syms: &OrgSyms,
+        begin: usize,
+        range: &Range<usize>,
+        reader: Value,
+    ) -> R<Value> {
+        if !syms.keep_deferred {
+            return Ok(self.make_string(view.sub(range).to_vec(), true));
         }
+        let [begin, from, to] = [begin, range.start, range.end].map(|at| mapper.char_of_byte(at));
+        let offsets = [Value::integer(from - begin).map_err(Fault::Error)?, Value::integer(to - begin).map_err(Fault::Error)?];
+        let args = self.list(&offsets);
+        Ok(self.vector(&[syms.sym_deferred, reader, args, Value::TRUE]))
     }
 
     /// `(romacs-org--element-at POS &optional CONFIG)`: O(log N) section lookup +
@@ -547,11 +447,9 @@ impl Leaf<'_> {
         let peek = read_byte_slice(text, after..peek_end, None)?;
         let hl_spec = HeadlineSpec {
             hl: &hl, line: &line, peek: &peek, after_line: after,
-            subtree_end: a.sub_end, next_heading_beg: a.next_h, parent, parse_title_objects: false,
-            mode: Value::NIL, granularity: Value::NIL,
+            subtree_end: a.sub_end, next_heading_beg: a.next_h, parent, mode: Value::NIL, granularity: Value::NIL,
         };
-        let node = self.org_build_headline_node(text, mapper, syms, cfg, &hl_spec)?;
-        Ok((node != syms.fallback).then_some(node))
+        Ok(Some(self.org_build_headline_node(text, mapper, syms, cfg, &hl_spec)?))
     }
 
     #[expect(clippy::too_many_arguments, reason = "Internal section descent threads view, mapper, symbols, config, and parent")]
@@ -741,15 +639,6 @@ fn elem_parray(mapper: &mut ByteCharMapper<'_>, syms: &OrgSyms, elem: &Element, 
     Ok(p)
 }
 
-fn headline_first_content(text: &romacs_store::Text, spec: &HeadlineSpec<'_>) -> R<(Option<usize>, usize)> {
-    let (cb, blanks) = first_non_blank_in(spec.peek, spec.after_line, spec.subtree_end);
-    if cb.is_none() && spec.after_line + spec.peek.len() < spec.subtree_end {
-        let full = read_byte_slice(text, spec.after_line..spec.next_heading_beg.min(spec.subtree_end), None)?;
-        return Ok(first_non_blank_in(&full, spec.after_line, spec.subtree_end));
-    }
-    Ok((cb, blanks))
-}
-
 /// Whether the blanks before the word at `pos` hold a tab.
 fn tab_before(view: SliceView<'_>, pos: usize) -> bool {
     let before = view.sub(&(view.base..pos));
@@ -762,30 +651,6 @@ fn opens_blank(view: SliceView<'_>, elem: &Element) -> bool {
         let contents = view.sub(&(begin..end));
         !contents.is_empty() && is_blank_line(&contents[..line_bounds(contents, 0).0])
     })
-}
-
-/// The robust bounds of a headline whose contents run from `begin` to `end`.
-/// Lisp narrows them when it reads what is `deferred`, so a headline with
-/// nothing deferred has them narrow from the start.
-const fn headline_robust(begin: i64, end: i64, deferred: bool) -> Option<(i64, i64)> {
-    let end = if deferred { end } else { end - 2 };
-    if begin + 2 < end { Some((begin + 2, end)) } else { None }
-}
-
-/// Whether the contents at `cb` may open with planning or a property drawer.
-fn may_have_meta(spec: &HeadlineSpec<'_>, cb: usize) -> bool {
-    let first = spec.peek.get(cb - spec.after_line..).unwrap_or_default();
-    let cut = spec.after_line + spec.peek.len() < spec.subtree_end && !first.contains(&b'\n');
-    cut || peek_has_meta(first)
-}
-
-fn peek_has_meta(peek: &[u8]) -> bool {
-    if peek.is_empty() {
-        return false;
-    }
-    let (lend, _) = line_bounds(peek, 0);
-    let line = &peek[..lend];
-    is_planning_line(line) || parse_drawer_open(line).is_some_and(|(_, is_prop)| is_prop)
 }
 
 fn opt_str(cx: &mut Leaf<'_>, view: SliceView<'_>, r: Option<&Range<usize>>) -> Value {
