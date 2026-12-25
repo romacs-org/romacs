@@ -235,6 +235,11 @@
     (romacs-agent--raise b '(:type delta :text "b" :time 23))
     (should-not (gethash session romacs-agent-ui--children-changed))
     (deliver '(:type task :state progress :id "s" :time 24 :activity "Review"))
+    ;; So do more of them than are folded in one by one.
+    (let ((romacs-agent-ui--drain-most 1))
+      (romacs-agent--raise b '(:type delta :text "b" :time 26))
+      (romacs-agent--raise a '(:type tool-output :id "r" :text "a" :time 27))
+      (deliver '(:type task :state progress :id "s" :time 24 :activity "Review again")))
     (let ((win (selected-window)))
       (set-window-start win (1- (cdr (romacs-agent-log-activity-bounds))) t)
       (deliver '(:type task :state progress :id "s" :time 25 :activity "Working"))
