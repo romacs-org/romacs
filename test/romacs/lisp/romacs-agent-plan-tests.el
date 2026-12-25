@@ -506,7 +506,7 @@
           (should (eq (plist-get (romacs-agent-log--header-inputs session) :state) 'question))
           ;; A failed turn says it failed, the offer or not.
           (setf (romacs-agent-failed session) t)
-          (should (equal (cdr (romacs-agent-log--doing session)) "failed"))
+          (should (equal (cdr (romacs-agent-log--doing session)) "Failed"))
           (setf (romacs-agent-failed session) nil)
           (let ((romacs-agent-event-functions nil))
             (romacs-agent--raise session '(:type rolled-back :to 1 :turns 1 :prompt "x" :seq 5)))

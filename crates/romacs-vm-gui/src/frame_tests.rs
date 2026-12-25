@@ -120,8 +120,8 @@ fn a_chrome_value_alone_repaints() {
     let mut vm = workspace();
     let painted = frame(&mut vm);
     assert!(frames_alike(&painted.snapshot, &painted.snapshot.clone()));
-    let changes: [fn(&mut romacs_layout_input::FrameChrome); 6] = [
-        |c| c.cursor = Some([1, 2, 3]), |c| c.radius += 1, |c| c.dim += 0.01,
+    let changes: [fn(&mut romacs_layout_input::FrameChrome); 7] = [
+        |c| c.cursor = Some([1, 2, 3]), |c| c.radius += 1, |c| c.dim += 0.01, |c| c.lit += 1,
         |c| c.style.band_radius += 1.0, |c| c.style.layer_radius += 1.0, |c| c.style.afterglow ^= true,
     ];
     for change in changes {

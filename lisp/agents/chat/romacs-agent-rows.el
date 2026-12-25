@@ -673,15 +673,22 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
                       (romacs-agent-rows--change
                        (mapcar #'romacs-agent-rows--pair (if (vectorp edits) edits (list input)))))))))
 
-(romacs-agent-rows-define "Edit" :row #'romacs-agent-rows--edit)
-(romacs-agent-rows-define "MultiEdit" :row #'romacs-agent-rows--edit)
+;; Each says what it changed: how a harness says that it went well is in
+;; its answer, which RET shows.
+(dolist (name '("Edit" "MultiEdit"))
+  (romacs-agent-rows-define name :row #'romacs-agent-rows--edit
+                            :ended (lambda (input _output) (romacs-agent-rows--edit input))))
+
+(defun romacs-agent-rows--write (input)
+  "A Write's row: the file and how much is in it."
+  (concat (romacs-agent-glyph-styled 'edit) " " (romacs-agent-rows--path (romacs-agent-rows--field input "file_path"))
+          (romacs-agent-rows--dim
+           (format " · written, %s" (romacs-agent-rows-extent (or (romacs-agent-rows--field input "content") ""))))))
 
 (romacs-agent-rows-define
  "Write"
- :row (lambda (input)
-        (concat (romacs-agent-glyph-styled 'edit) " " (romacs-agent-rows--path (romacs-agent-rows--field input "file_path"))
-                (romacs-agent-rows--dim
-                 (format "  written · %s" (romacs-agent-rows-extent (or (romacs-agent-rows--field input "content") "")))))))
+ :row #'romacs-agent-rows--write
+ :ended (lambda (input _output) (romacs-agent-rows--write input)))
 
 (defun romacs-agent-rows--where (input)
   "Where a search looked: its path or glob, dim, or nothing."
@@ -717,17 +724,21 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
  "WebSearch"
  :row (lambda (input) (concat (romacs-agent-glyph-styled 'web-search) " " (romacs-first-line (romacs-agent-rows--field input "query")))))
 
+(defun romacs-agent-rows--todos (input)
+  "A TodoWrite's row: how many are done, and the one under way."
+  (let* ((todos (romacs-agent-rows--get input "todos"))
+         (todos (if (vectorp todos) (append todos nil) nil))
+         (done (cl-count-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "completed")) todos))
+         (now (cl-find-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "in_progress")) todos)))
+    (concat (romacs-agent-glyph-styled 'todos) (format " %d/%d done" done (length todos))
+            (if now (romacs-agent-rows--dim (concat "  " (or (romacs-agent-rows--field now "activeForm")
+                                                             (romacs-agent-rows--field now "content") "")))
+              ""))))
+
 (romacs-agent-rows-define
  "TodoWrite"
- :row (lambda (input)
-        (let* ((todos (romacs-agent-rows--get input "todos"))
-               (todos (if (vectorp todos) (append todos nil) nil))
-               (done (cl-count-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "completed")) todos))
-               (now (cl-find-if (lambda (todo) (equal (romacs-agent-rows--field todo "status") "in_progress")) todos)))
-          (concat (concat (romacs-agent-glyph-styled 'todos) (format " %d/%d done" done (length todos)))
-                  (if now (romacs-agent-rows--dim (concat "  " (or (romacs-agent-rows--field now "activeForm")
-                                                                   (romacs-agent-rows--field now "content") "")))
-                    "")))))
+ :row #'romacs-agent-rows--todos
+ :ended (lambda (input _output) (romacs-agent-rows--todos input)))
 
 (defun romacs-agent-rows--asked (input)
   "An AskUserQuestion's row: its first question."

@@ -241,7 +241,7 @@ session, this editor's by default."
                             (buffer-local-value 'romacs-agent-log--composer buffer))
                         (romacs-agent-composer-visible-p buffer))))
     (romacs-agent-display buffer action)
-    (romacs-agent-log--show-end (selected-window))
+    (romacs-agent-log-foot-show-end (selected-window))
     (romacs-agent-log-source-seen romacs-agent-log--source session)
     (when-let* ((win (and was-comp (romacs-agent-composer--window-for buffer))))
       (romacs-agent-composer-open buffer win))

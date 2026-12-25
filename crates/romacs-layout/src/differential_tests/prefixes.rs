@@ -48,9 +48,17 @@ fn edits_to_a_hung_line_lay_out_as_whole() {
         for step in 0..80 {
             let len = window.text.utf8.len();
             let at = if step % 3 == 0 { len - 1 } else { (0..=rng.below(len - 1)).rev().find(|&at| window.text.utf8.is_char_boundary(at)).unwrap() };
-            let word = simple_word(&mut rng) + " ";
-            window.text.utf8.insert_str(at, &word);
-            if at < bound { bound += word.len(); }
+            if step % 5 == 4 {
+                // Up to three characters, the newline aside.
+                let end = window.text.utf8[at..len - 1].char_indices().map(|(i, c)| at + i + c.len_utf8()).take(1 + rng.below(3)).last().unwrap_or(at);
+                window.text.utf8.replace_range(at..end, "");
+                if at < bound { bound = at.max(bound.saturating_sub(end - at)); }
+            } else {
+                let word = simple_word(&mut rng) + " ";
+                window.text.utf8.insert_str(at, &word);
+                if at < bound { bound += word.len(); }
+            }
+            let len = window.text.utf8.len();
             match step % 8 {
                 2 => bound = (0..=rng.below(len)).rev().find(|&at| window.text.utf8.is_char_boundary(at)).unwrap(),
                 5 => marks[rng.below(2)] = *rng.pick(&[("", 0), ("  ", 0), ("  ", 1), ("> ", 1), ("> ", 2), ("سلام ", 1)]),

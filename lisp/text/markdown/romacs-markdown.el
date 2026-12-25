@@ -284,23 +284,36 @@ text has changed from since it was last coloured."
 ;;; Fontifying and structure
 
 (defun romacs-markdown--hide-fence-line (end)
-  "Hide all of the line END ends where nothing on it but blanks shows."
+  "Hide all of the line END ends where nothing on it but blanks shows, and
+answer whether it was."
   (save-excursion
     (goto-char (1- end))
     (forward-line 0)
     (when (and (looking-at "[ \t]*[`~]\\{3,\\}[ \t]*\n")
                (eq (get-text-property (progn (skip-chars-forward " \t") (point)) 'invisible) 'romacs-markdown-markup))
-      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup))))
+      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup)
+      t)))
 
 ;; One box a block: its fences and code are one stretch of it.
 (defun romacs-markdown--box (beg end left &optional hide marked)
   "Draw BEG..END, a shown code block's whole lines, on one box, its
 text LEFT columns in, MARKED or not.  With HIDE, its marks being
 hidden, a fence that says nothing takes no line."
+  (romacs-ui-box-shown-code beg end left marked)
   (when hide
-    (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
-    (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
-  (romacs-ui-box-shown-code beg end left marked))
+    (let ((top (save-excursion (goto-char beg) (min end (1+ (pos-eol))))))
+      (if (romacs-markdown--hide-fence-line top)
+          (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end))
+        ;; Its name takes a row over the code, and what ends it one under it.
+        (unless marked (romacs-markdown--label-code beg top left))))))
+
+(defun romacs-markdown--label-code (beg end left)
+  "Say the language of the code whose opening fence is BEG..END, a line, at
+the right end of its row, clear of the code.  Its marks are LEFT columns in."
+  (let ((name (string-trim (buffer-substring-no-properties beg end) "[ \t`~]*" "[ \t\n]*")))
+    ;; The line break keeps the code's own prefix: what streams in takes it.
+    (put-text-property beg (max beg (1- end)) 'line-prefix
+                       `(space :align-to (- right ,(+ 2 left (string-width name)))))))
 
 (defconst romacs-markdown--quote-bar (propertize "▎" 'face 'romacs-markdown-markup)
   "What a quote's `>' is drawn as where marks are hidden.")
@@ -335,15 +348,17 @@ only where it does not: a line that grew is drawn on from there."
           (put-text-property from end 'wrap-prefix prefix)
         (remove-text-properties from end '(wrap-prefix nil))))))
 
-(defun romacs-markdown--hang-lines (beg end)
+(defun romacs-markdown--hang-lines (beg end &optional plain)
   "Have what wraps of each line from BEG's to END start under the line's
-own text, past its indentation and its list mark, a quote's behind its bars."
+own text, past its indentation and its list mark, a quote's behind its bars.
+PLAIN text was not read as Markdown: what looks like a mark is one."
   (save-excursion
     (goto-char beg)
     (forward-line 0)
     (let ((at (point)))
       (while (re-search-forward romacs-markdown--indented end t)
-        (when-let* ((face (cond ((match-beginning 1) (alist-get 'list-marker romacs-markdown-faces))
+        (when-let* ((face (cond (plain (not (match-beginning 2)))
+                                ((match-beginning 1) (alist-get 'list-marker romacs-markdown-faces))
                                 ((match-beginning 2) 'romacs-markdown-quote)
                                 (t t)))
                     ((or (eq face t)
@@ -355,6 +370,14 @@ own text, past its indentation and its list mark, a quote's behind its bars."
                                      (string-replace ">" romacs-markdown--quote-bar (match-string-no-properties 0))
                                    (make-string (current-column) ?\s)))))
       (romacs-markdown--hang at end nil))))
+
+(defun romacs-markdown-hang-items (text)
+  "TEXT, shown as it was written, what wraps of its items under their words."
+  (if (not (string-match-p romacs-markdown--indented text)) text
+    (with-temp-buffer
+      (insert text)
+      (romacs-markdown--hang-lines (point-min) (point-max) t)
+      (buffer-string))))
 
 (defun romacs-markdown--unbar (beg end)
   "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."

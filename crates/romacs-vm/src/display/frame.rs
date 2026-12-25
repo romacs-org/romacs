@@ -125,6 +125,7 @@ impl Vm {
     /// shows pane headers (VM2-PANE-CHROME), while the frame's panes hold
     /// the input focus; otherwise none has it (0, no
     /// window's id), and the focus colour stays for the headers and the logo.
+    /// The pane a focused layer belongs to is lit still (`layer_pane`).
     pub(crate) fn pane_chrome(&mut self, frame: Value) -> Result<romacs_layout_input::FrameChrome> {
         let radius = self.frame_parameter_of(frame, "romacs-pane-radius")?
             .and_then(Value::integer_value).and_then(|r| u32::try_from(r).ok()).unwrap_or(0);
@@ -140,8 +141,9 @@ impl Vm {
         let style = self.frame_style(frame)?;
         let (owner, focused) = self.active_pane_window(frame)?;
         let selected = if focused { self.window(owner)?.id } else { 0 };
+        let lit = if focused { selected } else { self.layer_pane(frame)? };
         let minibuffer = self.window(self.frame(frame)?.minibuffer)?.id;
-        Ok(romacs_layout_input::FrameChrome { internal_border: self.host_border(frame), radius, dim, focus, border, cursor, selected, minibuffer, style, ..Default::default() })
+        Ok(romacs_layout_input::FrameChrome { internal_border: self.host_border(frame), radius, dim, focus, border, cursor, selected, lit, minibuffer, style, ..Default::default() })
     }
     /// FRAME's parameter NAME, if it has one.
     pub(crate) fn frame_parameter_of(&mut self, frame: Value, name: &str) -> Result<Option<Value>> {

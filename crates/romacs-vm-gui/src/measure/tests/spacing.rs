@@ -298,3 +298,36 @@ fn a_zoomed_row_counts_before_it_is_painted() {
     h.paint();
     assert_eq!(h.eval("(/ (1- (window-start)) 4)"), (2.min(fit / 4) - 1).to_string());
 }
+
+/// A chat ends in a row as high as what its composer covers: at its end the
+/// last words stay clear of it as it grows, shrinks and goes, and a reader
+/// further up, who sees only the top of that row or none, stays where they
+/// are.
+#[test]
+fn a_chat_s_last_words_stay_clear_of_its_composer() {
+    let mut h = hosted_with(Some((900, 900)));
+    let (line, _) = h.vm.canonical_cell();
+    h.eval(r#"(progn (require 'romacs-agent-log-foot) (erase-buffer) (dotimes (i 200) (insert (format "%03d\n" i)))
+        (setq romacs-agent-log--floating t romacs-agent-log--input (copy-marker (point-max)))
+        (insert (romacs-agent-log-foot-row)) (romacs-agent-log-foot-show-end nil))"#);
+    let body: i64 = h.eval("(window-body-height nil t)").parse().unwrap();
+    for covered in [70, 260, 100, 0] {
+        h.eval(&format!("(romacs-agent-log-foot-cover {covered})"));
+        h.paint();
+        // Half a line, or the empty row that is left, stands between them.
+        let top: i64 = h.eval("(nth 1 (pos-visible-in-window-p (- (point-max) 2) nil t))").parse().unwrap();
+        let free = body - covered - top - i64::from(line);
+        assert!((0..=i64::from(line) + 2).contains(&free), "{covered}: {free} free of a line of {line}");
+    }
+    h.eval("(romacs-agent-log-foot-cover 70)");
+    for up in [2, 40] {
+        h.eval(&format!("(progn (romacs-agent-log-foot-show-end nil) (goto-char (window-start)) (forward-line -{up}) (set-window-start nil (point)))"));
+        h.paint();
+        let place = h.eval("(list (window-start) (point))");
+        for covered in [260, 70] {
+            h.eval(&format!("(romacs-agent-log-foot-cover {covered})"));
+            h.paint();
+            assert_eq!(h.eval("(list (window-start) (point))"), place, "{up} lines up, {covered} covered");
+        }
+    }
+}

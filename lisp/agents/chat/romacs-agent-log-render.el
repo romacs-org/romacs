@@ -18,6 +18,7 @@
 (require 'romacs-truncate)
 (require 'romacs-agent-log-images)
 (require 'romacs-agent-composer)
+(require 'romacs-agent-log-foot)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-activity)
 (require 'romacs-agent-log-header)
@@ -119,8 +120,9 @@ call's input, or nil for a plan, shown above it."
                 (add-face-text-property 0 (length text)
                                         (if (plist-get event :questions) 'default 'romacs-ui-card-note) t text)
                 (concat "\n" (if (plist-get event :questions) text (propertize text 'romacs-agent-log-keys 'open)))))
-            "\n" (propertize "\n" 'romacs-agent-log-keys 'gap)
-            (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
+            ;; Half a row over its buttons.
+            (propertize (romacs-ui-card-air 50) 'romacs-agent-log-air t)
+            "\n" (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
 
 (defun romacs-agent-log--ask-block (event)
   "Draw EVENT, a request, as a block its keys answer."
@@ -193,6 +195,8 @@ its heading."
   (when-let* ((ask (romacs-agent-log--ask-of id)))
     (let ((start (romacs-agent-log-ask-start ask)) (end (romacs-agent-log-ask-end ask)) (at nil))
       (romacs-agent-log--writing
+        (when (setq at (text-property-any start end 'romacs-agent-log-air t))
+          (delete-region at (1+ at)))
         (romacs-agent-log--settle-head start)
         ;; What helped to answer goes: its keys, and all of its input but the
         ;; heading's line, which RET shows.
@@ -271,7 +275,8 @@ from a client other than this editor says which."
          (allowed (equal decision "allow")))
     (if (and (hash-table-p answers) allowed)
         (concat (propertize (concat (romacs-agent-glyph 'allowed) " ") 'face 'romacs-agent-log-allowed) (romacs-agent-log--answers-text by answers) via)
-      (concat (propertize (concat (romacs-agent-glyph (if allowed 'allowed 'denied)) " ") 'face (if allowed 'romacs-agent-log-allowed 'romacs-agent-log-denied))
+      ;; To deny is no failure.
+      (concat (propertize (concat (romacs-agent-glyph (if allowed 'allowed 'denied)) " ") 'face (if allowed 'romacs-agent-log-allowed 'romacs-agent-log-note))
               (romacs-agent-log--decision-text by allowed)
               via
               (if (equal scope "session") " for this session" "")
@@ -302,7 +307,7 @@ unless a note said who gave it, that it was answered."
       (romacs-agent-log--put-answer
        event (pcase (plist-get event :behavior)
                ("allow" (concat (propertize (concat (romacs-agent-glyph 'allowed) " ") 'face 'romacs-agent-log-allowed) "allowed (who: not recorded)"))
-               ("deny" (concat (propertize (concat (romacs-agent-glyph 'denied) " ") 'face 'romacs-agent-log-denied) "denied (who: not recorded)"))
+               ("deny" (concat (propertize (concat (romacs-agent-glyph 'denied) " ") 'face 'romacs-agent-log-note) "denied (who: not recorded)"))
                (_ (propertize (if harness "· settled by the harness: no longer asked"
                                 "· settled: the harness no longer asks")
                               'face 'romacs-agent-log-note)))))
@@ -350,7 +355,7 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
          (images (plist-get event :images))
          (_ (push text romacs-agent-log--prompts))
          (face (romacs-agent-log-rounds-you-face text))
-         (shown (romacs-agent-log-images-message (propertize text 'face face)))
+         (shown (romacs-agent-log-images-message (romacs-markdown-hang-items (propertize text 'face face))))
          (head (if (plist-get event :steer) (propertize (concat (romacs-agent-glyph 'steer) " ") 'face face)
                  ;; Its colour says whose it is; the mark says so in the text.
                  (propertize (concat (romacs-agent-glyph 'prompt) " ") 'face 'romacs-agent-log-prompt-mark
@@ -390,8 +395,7 @@ RET on the rule shows the cost."
     (if facts
         (romacs-agent-log--line event 'turn (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
                                                         'romacs-agent-log-full (and cost (cons nil (format "Reported cost so far $%.2f." cost)))))
-      (romacs-agent-log--mark-end 'turn event)))
-  (romacs-agent-log-rounds-end))
+      (romacs-agent-log--mark-end 'turn event))))
 
 (defun romacs-agent-log--attributed (event)
   "Draw EVENT, who answered a request: said, its block settled once its
@@ -436,7 +440,6 @@ and an exit a per-turn driver's turn did not mean is said."
   (setq romacs-agent-log--current nil romacs-agent-log--early nil)
   (romacs-agent-log--close-asks session event 'exit)
   (romacs-agent-log--close-stream)
-  (romacs-agent-log-rounds-end)
   (unless (and (romacs-agent--per-turn-p session) (eql (plist-get event :status) 0))
     (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)))))
 
@@ -550,12 +553,12 @@ divider supplies its own default."
       (let ((question (when-let* ((ask (car pending)))
                         (get-text-property (romacs-agent-log-ask-start ask) 'romacs-agent-log-questions))))
         (cons 'waiting (substitute-command-keys
-                        (concat (romacs-agent-glyph 'asks) " waits on you · \\<romacs-agent-log-mode-map>"
+                        (concat (romacs-agent-glyph 'asks) " Waits on you · \\<romacs-agent-log-mode-map>"
                                 (and question "\\[romacs-agent-log-allow] choose · \\[romacs-agent-log-deny] decline · ")
                                 "\\[romacs-agent-log-next-ask] goes to it")))))
      ((and (eq doing 'idle) (eq state 'idle) (romacs-agent-plan-offer-waits session))
       (cons 'waiting (substitute-command-keys
-                      (concat (romacs-agent-glyph 'asks) " plan ready: \\<romacs-agent-log-mode-map>\\[romacs-agent-log-allow] proceeds, leaving plan mode · type to keep planning"))))
+                      (concat (romacs-agent-glyph 'asks) " Plan ready: \\<romacs-agent-log-mode-map>\\[romacs-agent-log-allow] proceeds, leaving plan mode · type to keep planning"))))
      ((romacs-agent-composer-slash-doing (current-buffer)))
      ;; Busy or idle, the divider's motion says; what runs, its row does.
      ((eq doing 'working) (cons 'working (romacs-agent-log--working-label session)))
@@ -564,9 +567,9 @@ divider supplies its own default."
       (let ((end romacs-agent-log--end))
         (cons 'failed (unless (and end (<= (+ (point-min) 2) end (point-max))
                                    (get-text-property (- end 2) 'romacs-agent-log-failure))
-                        "failed"))))
+                        "Failed"))))
      (t (cons 'idle (unless (or (eq state 'idle) (romacs-agent--background-waiting-p session))
-                      (format "%s" state)))))))
+                      (capitalize (symbol-name state))))))))
 
 (defvar romacs-agent-log-separator-rows-function nil
   "A function of no arguments giving the rows the separator shows between
@@ -594,11 +597,12 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
     ('waiting 'romacs-working-waiting)
     ('failed 'romacs-working-failed)))
 
+(defconst romacs-agent-log--label-column 8
+  "The columns of rule before what the divider says, moving or still.")
+
 (defun romacs-agent-log--track-width (doing)
   "Columns of moving light before DOING's label, or nil at rest."
-  (pcase (car doing)
-    ('working (if (cdr doing) 8 12))
-    ('background 8)))
+  (and (memq (car doing) '(working background)) romacs-agent-log--label-column))
 
 (defun romacs-agent-log--divider-text (doing)
   "Hairline for DOING.  A steady label keeps activity clear without motion."
@@ -609,8 +613,10 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
                 ;; The sweep paints its own line at the row's midpoint.
                 (propertize (make-string cols ?\s) 'face 'romacs-agent-log-rule)
               (when (or label accent)
-                (concat (propertize "      " 'face line)
-                        (propertize "  " 'face (if accent (list accent line) line)))))
+                ;; Stretches, as what a window extends is: text would take
+                ;; its line's height from a label's icon.
+                (concat (propertize " " 'face line 'display `(space :width ,(- romacs-agent-log--label-column 2)))
+                        (propertize " " 'face (if accent (list accent line) line) 'display '(space :width 2)))))
             (when label
               (let ((face (pcase (car doing)
                             ('waiting 'romacs-agent-log-ask)
@@ -618,10 +624,6 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
                             (_ (or accent 'romacs-agent-log-rule)))))
                 (concat " " (propertize label 'face (list face 'bold)) " ")))
             (propertize "\n" 'face line))))
-
-(defconst romacs-agent-log--under-page "\n\n"
-  "The rows that end a floating chat's page, for its composer to cover: with
-the last of them at the window's bottom, all above is clear of it.")
 
 (defun romacs-agent-log--sweep (_window)
   "Draw light only before the label, while its marker is live."
@@ -651,14 +653,12 @@ the last of them at the window's bottom, all above is clear of it.")
          (end (marker-position romacs-agent-log--end))
          (bounds (romacs-agent-log-activity-bounds))
          (start (if bounds (marker-position (cdr bounds)) end))
-         (gap (concat (and (not bounds)
-                           (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
-                           "\n")
+         (gap (concat (and (not bounds) "\n")
                       (and romacs-agent-log--jobs (not (eq (car romacs-agent-log--state) 'background))
                            (concat romacs-agent-log--jobs "\n"))))
          (old (- (if romacs-agent-log--floating (point-max) romacs-agent-log--input) start))
          (prompt (if romacs-agent-log--floating
-                     (concat rows romacs-agent-log--under-page)
+                     (concat rows (romacs-agent-log-foot-row))
                    (concat rows (propertize (concat (romacs-agent-glyph 'composer) " ")
                                             'face (if romacs-agent-log--sending 'romacs-agent-compose-sending
                                                     'romacs-agent-log-prompt))))))
@@ -669,6 +669,7 @@ the last of them at the window's bottom, all above is clear of it.")
     (set-marker marker (+ start (length gap)))
     (when bounds (set-marker (cdr bounds) start))
     (set-marker romacs-agent-log--end end)
+    (romacs-agent-log--sync-gap)
     (when romacs-agent-log--floating
       (romacs-agent-composer-refresh-header (current-buffer)))))
 
@@ -685,8 +686,7 @@ the last of them at the window's bottom, all above is clear of it.")
         (when (romacs-agent-log-activity-bounds)
           (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
           (romacs-agent-log--tick-start))
-        (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
-                   (not (eq (null prior) (null (romacs-agent-log-activity-bounds)))))
+        (unless (eq (null prior) (null (romacs-agent-log-activity-bounds)))
           (romacs-agent-log--separator t))))))
 
 (defun romacs-agent-log--separator (&optional force)

@@ -630,17 +630,15 @@ string, an overlay."
                   (let ((badge (romacs-agent-composer--mode-badge session))
                         (inputs (romacs-agent-ui--header-inputs session)))
                     (list (plist-get inputs :mode) (and badge (intern (substring-no-properties badge)))
-                          (romacs-agent-composer--rim-face session nil)))))
+                          (and badge (get-text-property 0 'face badge))))))
         (let ((kind (pcase harness ('claude 'edits) ('agy 'auto))))
           (should (equal (shown) (list kind kind (pcase kind ('edits 'romacs-agent-mode-edits)
-                                                   ('auto 'romacs-agent-mode-auto) (_ 'romacs-layer-glow))))))
+                                                   ('auto 'romacs-agent-mode-auto))))))
         (setf (romacs-agent-permission-mode session) said)
         (should (equal (shown) '(bypass bypass romacs-agent-mode-bypass)))
         ;; Planning keeps the mode to go back to.
         (setf (romacs-agent-options session) (append '(:plan t) (romacs-agent-options session)))
-        (should (equal (shown) '(plan plan romacs-layer-glow)))
-        (should (eq (get-text-property 0 'face (romacs-agent-composer--mode-badge session))
-                    'romacs-agent-composer-mode-plan))))))
+        (should (equal (shown) '(plan plan romacs-agent-composer-mode-plan)))))))
 
 (ert-deftest romacs-agent-header-reports-harness-speed-separately ()
   (romacs-agent-header-tests--with

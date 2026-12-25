@@ -64,7 +64,7 @@ blocks completely."
   "A tool's output, and its input's lines.")
 
 (defface romacs-agent-log-other '((t :inherit romacs-agent-log-note))
-  "Earlier narration and messages from peers, between tools and replies.")
+  "Messages from peers, quoted, and the steps of a plan not all shown.")
 
 (defface romacs-agent-log-header-key '((t :inherit help-key-binding :weight bold))
   "A key the header names: the theme's key colour, bold, readable on the
@@ -539,6 +539,13 @@ changes to draft undo."
                      ((/= ,start ,end)))
            (romacs-agent-log--record-undo-shift ,start (- ,end ,start)))))))
 
+(defun romacs-agent-log--sync-gap ()
+  "Leave one blank row between the transcript and what stands under it: the
+line break there shows none where the transcript ends in one of its own."
+  (let ((at (marker-position romacs-agent-log--end)) (blank (romacs-agent-log--blank-p)))
+    (when (and (< at (point-max)) (not (eq blank (get-text-property at 'invisible))))
+      (put-text-property at (1+ at) 'invisible blank))))
+
 (defun romacs-agent-log--put (text &optional block)
   "Insert TEXT, sealed, at the transcript's end, or at the end of BLOCK, an
 open call (`romacs-agent-log--blocks'): it ends after TEXT then, and so do
@@ -557,7 +564,8 @@ end before TEXT."
         (while block
           (let ((under (romacs-agent-log-call-under block)))
             (when (= under at) (set-marker under (point))))
-          (setq block (romacs-agent-log--block (romacs-agent-log-call-parent block))))))))
+          (setq block (romacs-agent-log--block (romacs-agent-log-call-parent block))))))
+    (romacs-agent-log--sync-gap)))
 
 (defun romacs-agent-log--indent-width (depth)
   "How many columns a subagent's line DEPTH deep is indented by."
@@ -598,9 +606,11 @@ else (nil . 0), at the end."
 
 (defun romacs-agent-log--blank-p ()
   "Whether the transcript ends in a blank line, or is empty: a blank line
-before what comes next is there already."
-  (or (<= romacs-agent-log--end (1+ (point-min)))
-      (equal (buffer-substring-no-properties (- romacs-agent-log--end 2) romacs-agent-log--end) "\n\n")))
+before what comes next is there already.  A narrowing hides neither."
+  (save-restriction
+    (widen)
+    (or (<= romacs-agent-log--end (1+ (point-min)))
+        (equal (buffer-substring-no-properties (- romacs-agent-log--end 2) romacs-agent-log--end) "\n\n"))))
 
 (defun romacs-agent-log--apart ()
   "End the transcript in a blank line, unless it does."
@@ -653,8 +663,9 @@ known to n and p."
     (not (null romacs-agent-log--end))))
 
 (defun romacs-agent-log--key (command &optional map)
-  "COMMAND's key in MAP (the transcript's), as `substitute-command-keys' says it."
-  (substitute-command-keys (format "\\<%s>\\[%s]" (or map 'romacs-agent-log-transcript-map) command)))
+  "COMMAND's key in MAP (the transcript's), as the composer's hints show one."
+  (propertize (substitute-command-keys (format "\\<%s>\\[%s]" (or map 'romacs-agent-log-transcript-map) command))
+              'face 'romacs-input-key))
 
 (defvar romacs-agent-log--open-command nil
   "Command installed by the transcript to open the item at point.")

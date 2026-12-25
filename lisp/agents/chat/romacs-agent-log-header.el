@@ -89,8 +89,9 @@ Use FACE throughout when WHOLE."
   (concat (and glyph (concat (if whole (propertize glyph 'face face) glyph) " "))
           (propertize (concat (and provider (concat provider " · "))
                               (romacs-agent-ui--chip-model harness model)) 'face face)
-          (and effort (propertize " · " 'face 'romacs-agent-dim))
-          (and effort (if whole (propertize effort 'face face) (romacs-agent-ui--effort effort)))))
+          (and effort (propertize (concat (propertize " · " 'face 'romacs-agent-dim)
+                                          (if whole (propertize effort 'face face) (romacs-agent-ui--effort effort)))
+                                  'romacs-agent-ui-effort t))))
 
 (defun romacs-agent-ui--chip-help (harness provider model effort switch speed)
   "The chip's help: in full what it shows in short."
@@ -186,16 +187,29 @@ mode, its workers, and how full its context is."
   (let ((text (mapconcat (pcase-lambda (`(,name . ,text)) (concat (if (eq name 'stops) " · " "  ") text)) parts)))
     (if (string-empty-p text) text (substring text 2))))
 
-(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history state asks share)
+(defconst romacs-agent-ui--header-yields '(stops short elapsed resume workers mode history effort state asks share)
   "What a chat's header gives up in a window too narrow for all of it, in
-turn: `short', the words of its workers' counts, the rest its parts.")
+turn: `short', the words of its workers' counts, `effort', the chip's, the
+rest its parts.")
+
+(defun romacs-agent-ui--without-effort (chip)
+  "CHIP without the effort its model runs at."
+  (if-let* ((at (text-property-any 0 (length chip) 'romacs-agent-ui-effort t chip)))
+      (concat (substring chip 0 at)
+              (romacs-agent-ui--without-effort
+               (substring chip (next-single-property-change at 'romacs-agent-ui-effort chip (length chip)))))
+    chip))
 
 (defun romacs-agent-ui--header-less (parts yields)
   "The header's PARTS without YIELDS, one of `romacs-agent-ui--header-yields'."
-  (if (not (eq yields 'short)) (assq-delete-all yields (copy-sequence parts))
-    (mapcar (lambda (part)
-              (cons (car part) (or (get-text-property 0 'romacs-agent-ui-short (cdr part)) (cdr part))))
-            parts)))
+  (pcase yields
+    ('short (mapcar (lambda (part)
+                      (cons (car part) (or (get-text-property 0 'romacs-agent-ui-short (cdr part)) (cdr part))))
+                    parts))
+    ('effort (mapcar (lambda (part)
+                       (if (eq (car part) 'chip) (cons 'chip (romacs-agent-ui--without-effort (cdr part))) part))
+                     parts))
+    (_ (assq-delete-all yields (copy-sequence parts)))))
 
 (defun romacs-agent-ui--header-line (parts)
   "PARTS as a header line.  Its first character names the line for a

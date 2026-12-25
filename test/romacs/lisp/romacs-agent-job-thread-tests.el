@@ -69,8 +69,8 @@
         (should (eq (romacs-agent-log-queue--item-at) 'next))
         (should (string-search "Reply\n\n2 background jobs\n" (buffer-string)))
         (when (memq state '(detached ended unstarted))
-          (should (equal romacs-agent-log--state (cons 'idle (symbol-name state))))
-          (should (string-search (symbol-name state) (buffer-string)))
+          (should (equal romacs-agent-log--state (cons 'idle (capitalize (symbol-name state)))))
+          (should (string-search (capitalize (symbol-name state)) (buffer-string)))
           (should-not (romacs-animate--get (current-buffer))))))))
 
 (ert-deftest romacs-agent-job-thread-updates-details-without-a-count-change ()

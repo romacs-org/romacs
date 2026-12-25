@@ -215,14 +215,19 @@
                    ('running 'romacs-working-running)
                    ('waiting 'romacs-working-waiting)
                    ('failed 'romacs-working-failed)))
-         (end (pcase work ('running 12) ('idle 0) (_ 8))))
+         ;; A still one's eight columns are stretches of six and two.
+         (end (pcase work ('running 8) ('idle 0) (_ 2)))
+         (newline (save-excursion (goto-char romacs-agent-log--divider) (pos-eol))))
+    (should (eq (get-text-property newline 'face) 'romacs-agent-log-rule-line))
     (should (string-match-p "\\` *\\'" (substring divider 0 end)))
+    (unless (memq work '(running idle))
+      (should (equal (mapcar (lambda (i) (plist-get (cdr (get-text-property i 'display divider)) :width)) '(0 1)) '(6 2))))
     (dotimes (i end)
       (let ((faces (ensure-list (get-text-property i 'face divider))))
         (if (eq work 'running)
             (should (equal faces '(romacs-agent-log-rule)))
           (should (memq 'romacs-agent-log-rule-line faces))
-          (when (and accent (>= i (- end 2))) (should (memq accent faces))))))
+          (when (and accent (= i 1)) (should (memq accent faces))))))
     (if label
         (let ((start (string-search label divider)))
           (should start)
@@ -237,14 +242,14 @@
     (romacs-agent-log-width-tests--check-state 'idle nil nil)
     (setf (romacs-agent-failed session) t)
     (romacs-agent-log--separator)
-    (romacs-agent-log-width-tests--check-state 'failed "failed" 'romacs-agent-log-denied)
+    (romacs-agent-log-width-tests--check-state 'failed "Failed" 'romacs-agent-log-denied)
     (draw :type 'done :error t :reason "The check failed.")
     (romacs-agent-log--separator)
     (romacs-agent-log-width-tests--check-state 'failed nil nil)
     (puthash "width-ask" t (romacs-agent-approvals session))
     (draw :type 'approval :request-id "width-ask" :tool "Bash"
           :input (romacs-agent-log-tests--input "command" "true"))
-    (romacs-agent-log-width-tests--check-state 'waiting "waits on you" 'romacs-agent-log-ask)))
+    (romacs-agent-log-width-tests--check-state 'waiting "Waits on you" 'romacs-agent-log-ask)))
 
 (ert-deftest romacs-agent-log-width-divider-keeps-point-on-its-queued-row ()
   (romacs-agent-log-width-tests--shown

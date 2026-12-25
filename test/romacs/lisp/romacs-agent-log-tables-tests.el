@@ -797,23 +797,5 @@ old text is deleted."
                 (should (= (funcall get-width (car (romacs-agent-log-tables-tests--grid-near "incoming"))) inner-width)))))
         (kill-buffer inner)))))
 
-(ert-deftest romacs-agent-log-tables-refit-keeps-round-dimming ()
-  (dolist (harness '(claude codex agy))
-    (romacs-agent-log-tables-tests--with 80
-      (setf (romacs-agent-harness session) harness)
-      (draw :type 'input :text "question")
-      (reply "Plan:\n\n| Alpha column words here | Beta column words here |\n|---|---|\n| some longer cell text here | another longer cell text |\n\nGo.")
-      (draw :type 'tool :state 'started :name "Read" :id "call")
-      (draw :type 'tool :state 'completed :id "call" :output "file")
-      (reply (concat "Answer:\n\n" romacs-agent-log-tables-tests--table))
-      (draw :type 'done)
-      (dolist (columns '(40 80))
-        (romacs-agent-log-fit--range (cons (point-min) romacs-agent-log--end) columns)
-        (goto-char (point-min))
-        (search-forward "Alpha")
-        (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (1- (point)) 'face))))
-        (search-forward "Name")
-        (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (1- (point)) 'face))))))))
-
 (provide 'romacs-agent-log-tables-tests)
 ;;; romacs-agent-log-tables-tests.el ends here

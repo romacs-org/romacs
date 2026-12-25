@@ -139,15 +139,14 @@ for a reference link the text outside its block may define."
 
 ;;; Render-time link identity for plain strings
 
-(defun romacs-markdown-plain-string-with-links (text &optional limit)
+(defun romacs-markdown-plain-string-with-links (text &optional extra-defs)
   "Like `romacs-markdown-plain-string', tagging links with target metadata.
 Each link carries `romacs-markdown-link-target' as (LABEL . DEST).
-When LIMIT is non-nil, only the first LIMIT characters of TEXT are
-rendered while still resolving reference definitions from all of TEXT."
+EXTRA-DEFS, when non-nil, supplies reference definitions not in TEXT."
   (let ((descriptive romacs-markdown-link-descriptive))
     (with-temp-buffer
       (insert text)
-      (let* ((cutoff (if limit (min (point-max) (+ (point-min) limit)) (point-max)))
+      (let* ((cutoff (prog1 (point-max) (when extra-defs (insert "\n\n" extra-defs "\n"))))
              (links (romacs-markdown--links (point-min) (point-max)))
              (codes (with-silent-modifications
                       (cddr (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces)))))

@@ -392,12 +392,15 @@ fn every_window_but_the_mini_window_is_a_pane() {
     snapshot.windows.push(support::placed(8, 0, mini));
     assert!(lay_out(snapshot.clone()).panes.is_empty(), "GNU_LOOK_DRAWS_NO_PANES");
     snapshot.chrome = romacs_layout_input::FrameChrome { internal_border: 6, radius: 6, dim: 0.12, focus: Some([212, 138, 32]), busy_caption: None, busy_plate: None,
-                                                         border: Some([40, 40, 40]), cursor: None, selected: 1, minibuffer: 3, style: romacs_layout_input::Style::default() };
-    let panes = lay_out(snapshot).panes;
+                                                         border: Some([40, 40, 40]), cursor: None, selected: 1, lit: 1, minibuffer: 3, style: romacs_layout_input::Style::default() };
+    let panes = lay_out(snapshot.clone()).panes;
     let accent = romacs_display_protocol::Color::from_pixel(0xd4_8a_20);
     let line = romacs_display_protocol::Color::from_pixel(0x28_28_28);
     assert_eq!(panes.iter().map(|p| (p.bounds.x, p.bounds.width, p.bounds.height, p.radius, p.edge, p.dim)).collect::<Vec<_>>(),
                [(0.0, 116.0, 200.0, 6.0, Some(accent), 0.0), (152.0, 116.0, 200.0, 6.0, Some(line), 0.12)]);
+    // A layer over the second one has the focus: no edge, its pane lit.
+    (snapshot.chrome.selected, snapshot.chrome.lit) = (0, 2);
+    assert_eq!(lay_out(snapshot).panes.iter().map(|p| (p.edge, p.dim)).collect::<Vec<_>>(), [(Some(line), 0.12), (Some(line), 0.0)]);
 }
 
 /// Boxed characters side by side in the tab bar are one box run, with no

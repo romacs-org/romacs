@@ -42,12 +42,11 @@ colour, which no theme's syntax faces can make read as an error.")
 
 ;;; Messages and delegations
 
-(defface romacs-agent-delegate '((t :inherit romacs-working-running))
-  "Face of a delegated task's title: the theme's colour for work, never a
-syntax face's, which a theme may draw as red as an error.")
-(defface romacs-agent-message '((t :inherit romacs-working-running))
-  "The other session on a message's row: its sender, or the one it goes
-to; the theme's colour for work, never a syntax face's.")
+(defface romacs-agent-delegate '((t :inherit default :weight bold))
+  "Face of a delegated task's title: the text's own, as what an agent says
+is.  The theme's accent is the user's, and the mark before it has a colour.")
+(defface romacs-agent-message '((t :inherit romacs-agent-delegate))
+  "The other session on a message's row: its sender, or the one it goes to.")
 (defface romacs-agent-ui-sent '((t :inherit shadow :slant italic))
   "A message this chat sent another thread: set apart from words for the
 user.")

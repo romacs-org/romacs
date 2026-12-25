@@ -29,7 +29,7 @@
     (output "⎿" "Before what a call put out")
     (running "⋮" "Before a running call's last lines")
     (subagent "│" "The rule a subagent's work hangs on")
-    (turn-end "✻" "Before a turn's footer")
+    (turn-end agent-turn "Before a turn's footer")
     (asks agent-you "Before what waits on the user, as on the board")
     (warning agent-warning "Before what went wrong in a view")
     (allowed agent-done "Before an approval allowed")

@@ -254,8 +254,8 @@ fn paint_frame(snapshot: &FrameSnapshot, presentation: u64, cursor: Option<(u64,
 /// SNAPSHOT's windows as panes (VM2-PANE-CHROME): each window's box (its
 /// text area, margins and fringes, not its dividers) but the
 /// mini-window's, with the frame's corners and hairline, the selected
-/// window's edge in the focus colour and the others dimmed; none in GNU's
-/// look.
+/// window's edge in the focus colour and all but the lit one dimmed; none
+/// in GNU's look.
 pub(super) fn panes(snapshot: &FrameSnapshot) -> Vec<romacs_display_protocol::Pane> {
     let chrome = &snapshot.chrome;
     if !chrome.drawn() { return vec![]; }
@@ -270,7 +270,7 @@ pub(super) fn panes(snapshot: &FrameSnapshot) -> Vec<romacs_display_protocol::Pa
             bounds: Rect::new(px::of(placed.x - left), px::of(y), px::of(left + placed.snapshot.width + right), px::of(placed.y - y + placed.snapshot.height)),
             radius: px::of(chrome.radius),
             edge: edge.map(color),
-            dim: if selected { 0.0 } else { chrome.dim },
+            dim: if placed.snapshot.id == chrome.lit { 0.0 } else { chrome.dim },
         }
     }).collect()
 }

@@ -540,6 +540,7 @@ called in a chat of its own: the live end is untouched.  They begin at
 FROM, nil at the session's start."
   (let* ((width (romacs-agent-log-fit-width))
          (text-map romacs-agent-log--text-map)
+         (descriptive romacs-markdown-link-descriptive)
          (thinking nil) (prompts nil)
          (text (with-temp-buffer
                  (if romacs-agent-log-page-init-function
@@ -548,6 +549,7 @@ FROM, nil at the session's start."
                                romacs-agent-log--thinking-applied nil))
                  (setq-local romacs-agent-log-fit--target width
                              romacs-agent-log--text-map text-map
+                             romacs-markdown-link-descriptive descriptive
                              romacs-agent-log--session session
                              romacs-agent-log--end (point-max-marker)
                              romacs-agent-log--input (point-max-marker))

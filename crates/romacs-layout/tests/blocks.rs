@@ -155,6 +155,9 @@ fn a_rule_goes_along_the_last_row_of_a_box() {
     let (table, rule) = (made[0].bounds, &made[1]);
     assert_eq!((made.len(), rule.bounds.x.to_bits(), rule.bounds.width.to_bits(), Px(rule.bounds.y)), (2, table.x.to_bits(), table.width.to_bits(), Px(cell().0 - 1.0)));
     assert!(rule.bounds.height < 0.1 && rule.fill == Some(Color::from_pixel(0x00c8_6432)) && rule.within.is_some_and(|round| round.bounds == table));
+    // On no box it may stand among the letters of the next row.
+    let row = Block { face: None, rule: Some(FaceHandle(1)), radius: 0.0, bleed: (0.0, [0.0, 2.0]), ..block(0..3, Extent::Fit) };
+    assert_eq!(Px(boxes(&window("ab\ncdef\n", 6, vec![row]))[0].bounds.y), Px(cell().0 + 1.0));
 }
 
 #[test]

@@ -75,7 +75,9 @@ coordinate AT when given."
                             (cond ((not thinking) (romacs-agent-log--part-paragraphs stream beg (point)))
                                   ((not folded)
                                    (romacs-agent-log--fold-thought (marker-position (romacs-agent-log-stream-start stream)) (point)
-                                                                   (romacs-agent-log-fit-known-width)))))))
+                                                                   (romacs-agent-log-fit-known-width))))))
+          ;; Its line was blank as it was put.
+          (when first (romacs-agent-log--sync-gap)))
         (when (eq kind 'text) (romacs-agent-log-faces-soon))
         (setf (romacs-agent-log-stream-held stream) trail)))))
 
@@ -665,7 +667,8 @@ over, a call already ended closes; one still running closes as it ends."
     (cond ((not text))
           ((not block) (romacs-agent-log--note event (concat (if subagent "subagent " "task ") text)))
           (t (romacs-agent-log--flush block)
-             (romacs-agent-log--put (romacs-agent-log--indent (propertize (concat "· " text "\n") 'face 'romacs-agent-log-note)
+             ;; Its bar is its mark.
+             (romacs-agent-log--put (romacs-agent-log--indent (propertize (concat text "\n") 'face 'romacs-agent-log-note)
                                                               (1+ (romacs-agent-log-call-depth block)))
                                     block)))
     (when (and block (memq state '(completed failed stopped)))

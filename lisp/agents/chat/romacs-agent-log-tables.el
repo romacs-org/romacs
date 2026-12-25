@@ -123,8 +123,6 @@ its entry and round on the first character, the rest throughout."
     (when firsts (add-text-properties 0 1 firsts grid))
     (when (plist-get marks 'romacs-agent-log-dimmed)
       (add-face-text-property 0 (length grid) 'romacs-agent-log-note nil grid))
-    (when (memq 'romacs-agent-log-other (ensure-list (get-text-property beg 'face)))
-      (add-face-text-property 0 (length grid) 'romacs-agent-log-other nil grid))
     (setq grid (romacs-agent-log--sealed grid))
     (romacs-agent-log--writing
       (let ((inhibit-quit t))

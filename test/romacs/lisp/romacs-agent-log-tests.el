@@ -684,7 +684,7 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
     ;; A background subagent's later word goes under its call still.
     (draw :type 'task :id "a" :state 'completed :summary "counted")
     (draw :type 'delta :text "root text")
-    (should (string-match-p "│ · completed\n[^│]*root text" (romacs-agent-log-tests--transcript)))))
+    (should (string-match-p "│ completed\n[^│]*root text" (romacs-agent-log-tests--transcript)))))
 
 (defun romacs-agent-log-tests--cut (text sizes)
   "TEXT in pieces of SIZES, taken in turn."
@@ -983,7 +983,7 @@ whether that is the chat's end."
 
 (ert-deftest romacs-agent-log-a-restored-chat-left-at-its-end-opens-there ()
   (let ((end (lambda (shown) (nth 2 (car shown)))))
-    (should (funcall end (romacs-agent-log-tests--reopened (lambda () (romacs-agent-log--show-end (selected-window))))))
+    (should (funcall end (romacs-agent-log-tests--reopened (lambda () (romacs-agent-log-foot-show-end (selected-window))))))
     ;; So does one whose place is not drawn any more.
     (should (funcall end (romacs-agent-log-tests--reopened
                           (lambda () (romacs-agent-log-tests--scroll 20 23))
@@ -1477,7 +1477,7 @@ whether that is the chat's end."
     ;; Known by its task alone, then ended: under its call still.
     (draw :type 'task :task "t1" :state 'backgrounded)
     (draw :type 'task :id "b" :state 'completed :summary "slept")
-    (should (string-match-p "\\$ sleep 60 · Running in the background\n│ · moved to the background\n│ · completed: slept\n\nroot goes on"
+    (should (string-match-p "\\$ sleep 60 · Running in the background\n│ moved to the background\n│ completed: slept\n\nroot goes on"
                             (romacs-agent-log-tests--transcript)))
     (should-not (romacs-agent-log--block "b"))))
 
@@ -1492,7 +1492,7 @@ whether that is the chat's end."
     (should (romacs-agent-log--block "b"))
     (draw :type 'task :task "t1" :state 'completed :summary "slept")
     (let ((transcript (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "Running in the background\n│ · completed: slept\n" transcript))
+      (should (string-match-p "Running in the background\n│ completed: slept\n" transcript))
       (should (= (how-many "completed" (point-min) romacs-agent-log--end) 1)))
     (should-not (romacs-agent-log--block "b"))
     ;; A subagent's progress, known by its task alone, is its live view's.
@@ -1933,7 +1933,10 @@ whether that is the chat's end."
     (search-forward "do it")
     (should (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face)))
     (search-forward "lane x")
-    (should (memq (gethash "lane x" romacs-agent-log-rounds--hues) (ensure-list (get-text-property (match-beginning 0) 'face))))
+    ;; Its hue is on its mark: a coloured name is the user's.
+    (let ((hue (gethash "lane x" romacs-agent-log-rounds--hues)))
+      (should (memq hue (ensure-list (get-text-property (pos-bol) 'face))))
+      (should-not (memq hue (ensure-list (get-text-property (match-beginning 0) 'face)))))
     (should-not (romacs-agent-log-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (line-beginning-position) 'face))))
   ;; Only whole envelopes, each of a batch; anything else is the user's.
   (should (equal (mapcar (lambda (i) (plist-get i :text))
@@ -1961,54 +1964,6 @@ whether that is the chat's end."
     (goto-char (point-min))
     (search-forward "A done")
     (should (equal (get-text-property (match-beginning 0) 'romacs-agent-log-turn) 9))))
-
-(ert-deftest romacs-agent-log-an-arrival-mid-turn-ends-the-round-before ()
-  ;; A notification arriving within a turn: the words before it recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "Working on it.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Started the build.")
-    (draw :type 'arrival :from "background task" :state "completed" :text "Build done" :full "<task-notification>…")
-    (draw :type 'delta :text "The build passed.")
-    (draw :type 'done :time 0)
-    (goto-char (point-min))
-    (search-forward "Working on")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "Started the build")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "The build passed")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
-
-(ert-deftest romacs-agent-log-a-round-s-answer-stands-out ()
-  ;; Its end: the agent's words before its last recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "Looking first.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Here is the answer.")
-    (draw :type 'done :time 0)
-    (goto-char (point-min))
-    (search-forward "Looking")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))
-    (search-forward "the answer")
-    (should-not (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
-
-(ert-deftest romacs-agent-log-an-exit-ends-the-round ()
-  ;; A harness that exits mid-turn: its round ends, its words before the
-  ;; last recede.
-  (romacs-agent-log-tests--with
-    (draw :type 'input :text "go" :request 1)
-    (draw :type 'delta :text "First words.")
-    (draw :type 'tool :state 'started :id "t" :name "Bash" :input (romacs-agent-log-tests--input "command" "ls"))
-    (draw :type 'tool :state 'completed :id "t" :output "a")
-    (draw :type 'delta :text "Last words.")
-    (draw :type 'exit :status 1)
-    (goto-char (point-min))
-    (search-forward "First words")
-    (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face))))))
 
 (ert-deftest romacs-agent-log-a-hidden-request-is-not-answered-blind ()
   ;; Narrowed away from what waits, C-c C-y says so rather than answer.

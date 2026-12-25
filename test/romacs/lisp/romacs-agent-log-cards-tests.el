@@ -50,14 +50,15 @@
       (should (hash-table-p (car (get-text-property at 'romacs-agent-log-full)))))))
 
 (ert-deftest romacs-agent-log-cards-an-answered-question-keeps-its-question ()
-  (romacs-agent-log-cards-tests--with
-    (draw :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)
-          :questions '(("Which one?" :options ("Red" "Blue"))))
-    (should (string-search "Red · Blue" (shown)))
-    (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
-          :answers #s(hash-table test equal data ("Which one?" "Blue")))
-    (draw :type 'answered :request-id "q" :behavior "allow")
-    (should (string-match-p "^The agent asked you:\nWhich one\\?\n✓ answered: Blue\n" (shown)))))
+  (dolist (options '(("Red" "Blue") nil))
+    (romacs-agent-log-cards-tests--with
+      (draw :type 'approval :request-id "q" :tool "AskUserQuestion" :input (make-hash-table)
+            :questions `(("Which one?" :options ,options)))
+      (should (eq (and (string-search "Red · Blue" (shown)) t) (and options t)))
+      (draw :type 'attributed :request-id "q" :actor '(:kind "user") :decision "allow"
+            :answers #s(hash-table test equal data ("Which one?" "Blue")))
+      (draw :type 'answered :request-id "q" :behavior "allow")
+      (should (string-match-p "^The agent asked you:\nWhich one\\?\n✓ answered: Blue\n" (shown))))))
 
 (ert-deftest romacs-agent-log-cards-hold-how-they-were-answered ()
   ;; Who answered is its last line, whether or not words came after it.
@@ -192,6 +193,30 @@
         (when narrowed (should (= (- (point-max) (point-min)) 3)) (widen))
         (if narrowed (should (equal (shown) whole)) (setq whole (shown)))))))
 
+;; Defect: an accepted draft goes in by no event; past a narrowing it
+;; signalled, and its text stayed in the composer.
+(ert-deftest romacs-agent-log-cards-an-accepted-draft-is-drawn-past-a-narrowing ()
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'input :text "Go on")
+    (draw :type 'delta :text "I look.")
+    (draw :type 'done :duration 9)
+    (narrow-to-region (point-min) (+ (point-min) 3))
+    (cl-letf (((symbol-function 'romacs-agent-log--commands-p) (lambda (&rest _) t))
+              ((symbol-function 'romacs-agent-log--draft) (lambda () "followup")))
+      (romacs-agent-log--draw-sent '(:draft-id "d1") nil nil))
+    (should (= (buffer-size) (- (progn (widen) (point-max)) (point-min))))
+    (should (string-match-p "9s\n\n\n?.*followup\n\n" (shown)))))
+
+;; Defect: all of a message was read for the few lines shown, so what one
+;; of them links to by name must be found without that.
+(ert-deftest romacs-agent-log-cards-a-quote-finds-what-its-links-name ()
+  (let* ((quote (romacs-agent-log-quote (concat "See [the plan][P 1] and [abc].\n\n" (make-string 9000 ?x)
+                                                "\n\n[other]: https://no.example\n[p 1]: https://plan.example\n[abc]:\n  <https://abc.example>\n")))
+         (target (lambda (words) (get-text-property (string-search words quote) 'romacs-markdown-link-target quote))))
+    (should (string-prefix-p "See the plan and abc.\n" (substring-no-properties quote)))
+    (should (equal (cdr (funcall target "the plan")) "https://plan.example"))
+    (should (equal (cdr (funcall target "abc")) "https://abc.example"))))
+
 ;; Defect: a quote of what was sent kept links as they showed when it was
 ;; drawn, and a click on one found nothing.
 (ert-deftest romacs-agent-log-cards-quotes-show-links-alike-both-ways ()
@@ -208,6 +233,10 @@
         (romacs-markdown-toggle-link-display)
         (unwind-protect
             (progn (both text)
+                   ;; Earlier turns paged in now show them so too.
+                   (romacs-agent-log--draw-above
+                    session nil (lambda () (romacs-agent-log-draw session (list :type 'arrival :from "peer" :text (concat "Earlier: " text)))))
+                   (should (string-search (concat "Earlier: " text) (shown)))
                    ;; It is in still, and RET on it shows the whole call.
                    (goto-char (point-max))
                    (search-backward "See")

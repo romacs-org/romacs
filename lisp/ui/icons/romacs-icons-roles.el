@@ -152,7 +152,7 @@ for a name Romacs Icons lacks."
     (agent-detached "nf-oct-plug" "◌" "d") (agent-history "nf-oct-archive" "◇" "h")
     (agent-limited "nf-oct-circle_slash" "⊘" "_") (agent-resume "nf-oct-clock" "◷" "@")
     (agent-done "nf-oct-check" "✓" "+") (agent-failed "nf-oct-x" "✗" "x")
-    (agent-now "nf-oct-dot_fill" "●" ">") (agent-next "nf-oct-dot" "○" "o")
+    (agent-turn "nf-md-asterisk" "✻" "*") (agent-now "nf-oct-dot_fill" "●" ">") (agent-next "nf-oct-dot" "○" "o")
     (agent-todo "nf-md-checkbox_blank_circle_outline" "○" "o")
     (agent-working "nf-md-checkbox_blank_circle" "●" "*") (agent-ended "nf-md-square_outline" "□" "#")
     (agent-from "nf-oct-arrow_left" "←" "<") (agent-earlier "nf-oct-arrow_up" "↑" "^")

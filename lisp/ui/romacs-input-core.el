@@ -87,7 +87,7 @@
   (romacs-faces-derive 'romacs-input-badge
                        (list :inherit 'romacs-input-surface :weight 'bold :foreground badge))
   (romacs-faces-derive 'romacs-input-key
-                       (list :inherit 'romacs-input-surface :weight 'semibold :foreground key))
+                       (list :weight 'semibold :foreground key))
   (romacs-faces-derive 'romacs-input-hint (list :inherit 'romacs-input-surface :foreground hint))
   (romacs-faces-derive 'romacs-input-placeholder
                        (list :inherit '(italic romacs-input-surface) :foreground ph)))
