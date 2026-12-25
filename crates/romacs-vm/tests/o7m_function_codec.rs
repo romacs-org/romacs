@@ -4,8 +4,7 @@
 mod support;
 
 use self::support::{configure_store, eval, gnu_lisp};
-use sha2::{Digest, Sha256};
-use std::{fmt::Write as _, fs, path::Path};
+use std::{fs, path::Path};
 
 const SOURCE: &str = ";; -*- lexical-binding: t; -*-\n\
 (defun o7m-call (x) (if x (o7m-target '(7)) x))\n";
@@ -85,27 +84,34 @@ fn load_and_probe(source: &Path, probe: &str, expected: &str) {
     assert_eq!(eval(&mut receiver, "(o7m-call t)"), "(new-target 7)");
 }
 
-// S7. Protect the existing artifact payload, then drive its installed cache
+// The payload of SOURCE, by names, unit, nodes and functions, around the one primitive it holds.
+const BEFORE_PRIMITIVE: &[u8] = b"\x04\x08o7m-call\x08defalias\x01x\no7m-target\
+    \x01\x01\x1fN\x02\x9b\x01\
+    \x00\x02\x03\x01\x08\n\n(fn X)\x00\x00\x02\x0e\x00\
+    \x02\x0b\x00\x00\x00\x00\x01\x01\x00\x01\x01\x00\x00\x01\x99$\x19\xc3\xc9\xdf\xca\xa2\xeb\x85D\xb5\xb4\xf3+\xe0\x01\x05\x00\x01\x01\
+    '\x01\x00\x00\t\x00\x01\x03\x00\x00\x04\x05\x00\x0b\x05\x00\x00\x00\x06\x06";
+const AFTER_PRIMITIVE: &[u8] = b"\x01\x07\x05\x01\x08\x04\x0f\x02\x06\x07\x02\x10\n\x02\x01\x02\x12\n\t\
+    \x00\x01\x01\x00\x01\x01\x01\x02\x02\x01\x01\x00\x00\x01\xbc\xdf\x8e\xbb}3\x8e\xb6\xc6`G\xfc\x1ao<\xb1\x01\x05\x01\x00\
+    \x19\x00\x00\x07\x01\x02\x00\n\x02\x05\x00\x04\x05\x00\x10\x03\x06\x04\x01\t\x06\x01\x03\x00\x12\x03\x00";
+
+// S7. Hold the encoding byte for byte, then drive the artifact's installed cache
 // through first call and a symbol-cell change in a receiver with different IDs.
+// A primitive is stored as its Value, an index in the primitive table that moves
+// when a row before it goes. The store is keyed by COMPILER_ID, a hash of the
+// table's source too, so no artifact outlives its indices. The bytes compared
+// leave the index out, and the documentation tells whether it is right: the
+// primitive gives the closure its documentation, and a few others in its place
+// load and call alike without.
 #[test]
 fn artifact_payload_unchanged() {
     in_private_store!(artifact_payload_unchanged, |root| {
         let (source, _, bytes) = artifact(root);
-        // concat now preserves multibyte ASCII in the generated usage string.
-        // Check its exact RLC7 node, then compare with the original unibyte
-        // fixture. Only the comparison copy changes, never the loaded file.
-        let mut original = payload(&bytes).to_vec();
-        assert_eq!(&original[41..52], b"\x03\x01\x08\n\n(fn X)");
-        original[42] = 0;
-        let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(original) {
-            write!(digest, "{byte:02x}").unwrap();
-        }
-        assert_eq!(
-            digest,
-            "20acbd6b5bd6670bee282fa65707c7fb3b58cfef16ae0dc1b9a0a96754a93ab0"
-        );
-        load_and_probe(&source, "(o7m-call t)", "(7)");
+        let body = payload(&bytes);
+        let (before, mut after) = body.split_at(BEFORE_PRIMITIVE.len().min(body.len()));
+        assert_eq!(before.escape_ascii().to_string(), BEFORE_PRIMITIVE.escape_ascii().to_string());
+        assert_eq!(natural(&mut after) & 7, 6, "a primitive's tag");
+        assert_eq!(after.escape_ascii().to_string(), AFTER_PRIMITIVE.escape_ascii().to_string());
+        load_and_probe(&source, "(list (o7m-call t) (documentation 'o7m-call t))", r#"((7) "\n\n(fn X)")"#);
     });
 }
 
