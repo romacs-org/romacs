@@ -132,7 +132,9 @@ fn fold_code(code: u32, multibyte: bool, emit: &mut impl FnMut(u32)) {
 
 #[cfg(test)]
 mod tests {
+    use super::{KERNEL_CHUNK, Search, StrView, find_folded};
     use crate::Vm;
+    use std::cell::Cell;
 
     /// Places are those of the text as it is, though an accent of its own
     /// and an ß make its fold as long as it is with other places.
@@ -156,6 +158,16 @@ mod tests {
             let value = vm.eval_source_raw(&format!("(romacs-search-folded {args})")).unwrap();
             assert_eq!(vm.display(value).unwrap(), expected, "{args}");
         }
+    }
+
+    /// Told to stop once the part is read, it stops in the text.
+    #[test]
+    fn a_long_text_is_not_read_to_its_end_once_told_to_stop() {
+        let bytes = "É".repeat(KERNEL_CHUNK);
+        let view = |bytes, chars| StrView { bytes, chars, multibyte: true };
+        let asked = Cell::new(0);
+        let found = find_folded(view(b"a", 1), view(bytes.as_bytes(), KERNEL_CHUNK), || asked.replace(asked.get() + 1) == 1);
+        assert!(matches!(found, Search::Stopped));
     }
 
     #[test]
