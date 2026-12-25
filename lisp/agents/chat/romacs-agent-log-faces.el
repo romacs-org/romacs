@@ -184,7 +184,7 @@ at its end."
 change no face: plain characters (no Markdown opens, closes or escapes
 with them, nor a dot that starts a host name), starting at a word's
 boundary, after text with no face, on a line a paragraph already held
-when last faced (a letter first, under four spaces), outside a reply
+when last faced (a letter first), outside a reply
 read whole for its link definitions, with code known by its face.  It
 is faced as it is, and the reply's faces end there.  Most of a stream
 is that."
@@ -197,9 +197,10 @@ is that."
              (and (not (string-match-p "[^[:alnum:] ,.;'?!\"-]" new))
                   (not (string-match-p "\\.[[:alnum:]]" new))
                   (or (eq (char-before end) ?\s) (eq (aref new 0) ?\s))))
-           ;; Its line a paragraph's already: its letter faced before.
+           ;; Its line a paragraph's already: its letter faced before.  What
+           ;; wraps of an indented one starts under its text.
            (save-excursion (goto-char end) (forward-line 0)
-                           (and (looking-at " \\{0,3\\}[[:alpha:]]") (<= (match-end 0) end)))
+                           (and (looking-at "[[:alpha:]]") (<= (match-end 0) end)))
            ;; Code is known by its face: none, no telling.
            (alist-get 'code-block romacs-markdown-faces)
            (progn (set-marker end at) t)))))

@@ -83,6 +83,18 @@ they show."
         (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) whole))
         (should (string-search (make-string 80 ?a) whole))))))
 
+;; Defect: an item pasted in another buffer still hung there.
+(ert-deftest romacs-agent-log-an-item-is-copied-without-its-hang ()
+  (romacs-agent-log-fit-tests--with 50
+    (draw :type 'delta :text "- An item to copy.\n\nWords.")
+    (draw :type 'message-end)
+    (goto-char (point-min))
+    (search-forward "An item")
+    (should (equal (get-text-property (point) 'wrap-prefix) "  "))
+    (let ((copied (filter-buffer-substring (pos-bol) (pos-eol))))
+      (should (equal copied "- An item to copy."))
+      (should-not (text-property-not-all 0 (length copied) 'wrap-prefix nil copied)))))
+
 (ert-deftest romacs-agent-log-fit-what-is-paged-in-is-cut-as-what-was-live ()
   (romacs-agent-log-fit-tests--with 50
     (cl-flet ((all ()

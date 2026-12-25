@@ -318,6 +318,44 @@ hidden, a fence that says nothing takes no line."
                          (< (point) end)))
         (forward-char)))))
 
+(defconst romacs-markdown--indented
+  (rx bol (* (any " \t")) (or (seq (group (or (any "-+*") (seq (+ digit) (any ".)")))) (+ (any " \t")))
+                               (group (+ ">" (* (any " \t"))))
+                               (+ (any " \t"))))
+  "What a line starts with before its own text, a list's mark and a quote's
+marks a group of it each.")
+
+(defun romacs-markdown--hang (beg end prefix)
+  "Have what wraps in BEG..END start with PREFIX, a string or nil, writing
+only where it does not: a line that grew is drawn on from there."
+  (let* ((had (get-text-property beg 'wrap-prefix))
+         (prefix (if (equal had prefix) had prefix)))
+    (when-let* (((< beg end)) (from (text-property-not-all beg end 'wrap-prefix prefix)))
+      (if prefix
+          (put-text-property from end 'wrap-prefix prefix)
+        (remove-text-properties from end '(wrap-prefix nil))))))
+
+(defun romacs-markdown--hang-lines (beg end)
+  "Have what wraps of each line from BEG's to END start under the line's
+own text, past its indentation and its list mark, a quote's behind its bars."
+  (save-excursion
+    (goto-char beg)
+    (forward-line 0)
+    (let ((at (point)))
+      (while (re-search-forward romacs-markdown--indented end t)
+        (when-let* ((face (cond ((match-beginning 1) (alist-get 'list-marker romacs-markdown-faces))
+                                ((match-beginning 2) 'romacs-markdown-quote)
+                                (t t)))
+                    ((or (eq face t)
+                         (memq face (ensure-list (get-text-property (or (match-beginning 1) (match-beginning 2)) 'face))))))
+          (romacs-markdown--hang at (match-beginning 0) nil)
+          (setq at (min end (pos-eol)))
+          (romacs-markdown--hang (match-beginning 0) at
+                                 (if (match-beginning 2)
+                                     (string-replace ">" romacs-markdown--quote-bar (match-string-no-properties 0))
+                                   (make-string (current-column) ?\s)))))
+      (romacs-markdown--hang at end nil))))
+
 (defun romacs-markdown--unbar (beg end)
   "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."
   (while (setq beg (text-property-any beg end 'display romacs-markdown--quote-bar))
@@ -351,12 +389,12 @@ With FROM, a position or a marker, the text before FROM has not changed
 since the last call on this region: the blocks from the one before FROM's
 are refaced, the others are left as they are.  Code blocks are coloured
 as their language.  With HIDE, labelled link syntax is marked with
-`romacs-markdown-link' invisibility, a quote's marks are drawn as bars,
-and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
-changed face leaves to hide or show; HIDE a position or a marker stands for
-FROM in that alone.  Return the position the faces were
-rewritten from: the start of a top-level block, from which the region
-may be read again as a document of its own."
+`romacs-markdown-link' invisibility, a quote's marks are drawn as bars, and
+in what FROM or a changed face leaves to do `romacs-markdown-hide-markup'
+hides inline marks, and what wraps of a list's item starts under its text;
+HIDE a position or a marker stands for FROM in that alone.  Return the
+position the faces were rewritten from: the start of a top-level block,
+from which the region may be read again as a document of its own."
   (with-silent-modifications
     (pcase-let* ((from (if (markerp from) (marker-position from) from))
                  (`(,start ,changed . ,codes)
@@ -365,8 +403,10 @@ may be read again as a document of its own."
       ;; What hides a character is its face and itself: those before are as
       ;; they were.  A language's colours are no marks.
       (when hide
-        (let ((same (if (eq hide t) from hide)))
-          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end))
+        (let* ((same (if (eq hide t) from hide))
+               (fresh (if same (max start (min same (or changed same))) start)))
+          (romacs-markdown-hide-markup fresh end)
+          (romacs-markdown--hang-lines fresh end))
         (romacs-markdown--unbar start end)
         (romacs-markdown--bar-quotes start end))
       (romacs-ui-unbox-code start end t)

@@ -227,7 +227,8 @@ A selection covering only part of a grid keeps the selected characters."
     (if pieces (apply #'concat (nreverse (cons (substring text start) pieces))) text)))
 
 (defun romacs-agent-log--undecorated (text)
-  "Restore whole grids in TEXT to Markdown and strip `romacs-agent-decor' runs."
+  "TEXT as it was sent: whole grids as Markdown again, no `romacs-agent-decor'
+runs, and nothing of where its lines start on the page."
   (if (not (stringp text)) text
     (let ((at 0) (parts nil) (text (romacs-agent-log-tables-source text)))
       (while (< at (length text))
@@ -235,7 +236,9 @@ A selection covering only part of a grid keeps the selected characters."
           (unless (get-text-property at 'romacs-agent-decor text)
             (push (substring text at next) parts))
           (setq at next)))
-      (apply #'concat (nreverse parts)))))
+      (let ((text (apply #'concat (nreverse parts))))
+        (remove-list-of-text-properties 0 (length text) '(line-prefix wrap-prefix) text)
+        text))))
 
 (defun romacs-agent-log-tables-restore (start end)
   "Put back each whole grid drawn in START..END as the Markdown it was
