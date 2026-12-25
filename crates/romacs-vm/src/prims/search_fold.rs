@@ -15,34 +15,42 @@ fn romacs_search_fold(cx, string: Value) {
     let view = cx.string_ref(string).ok_or_else(|| Fault::Wrong("stringp", string))?;
     let multibyte = view.is_multibyte();
     let bytes = if view.bytes().len() <= KERNEL_CHUNK {
-        folded(view, || false).expect("nothing stops it")
+        let mut bytes = StrBytes::with_capacity(view.bytes().len());
+        append_folded(&mut bytes, view.chars(), multibyte);
+        bytes
     } else {
         let copy = cx.string_view(string)?;
-        cx.quittable(|cx| cx.unless_stopped(|stop| folded(copy.view(), || stop.due())))?
+        cx.quittable(|cx| cx.unless_stopped(|stop| folded_polled(copy.view(), || stop.due())))?
     };
     if cx.string_ref(string).is_some_and(|view| *view.bytes() == *bytes) { return Ok(string); }
     Ok(cx.make_string(bytes, multibyte))
 }}
 
-/// The bytes of `view`'s text folded; None when `stopped` says to stop.
-fn folded(view: StrView<'_>, stopped: impl Fn() -> bool) -> Option<StrBytes> {
+/// The bytes of a long `view`'s text folded; None when `stopped`, asked
+/// between its parts, says to stop.
+fn folded_polled(view: StrView<'_>, stopped: impl Fn() -> bool) -> Option<StrBytes> {
     let mut bytes = StrBytes::with_capacity(view.bytes().len());
-    let mut encoded = [0; 5];
     for part in view.char_parts(KERNEL_CHUNK) {
         if stopped() { return None; }
-        for code in part {
-            // A unibyte string's byte is no Latin-1 character.
-            match char::from_u32(code).filter(|c| view.is_multibyte() || c.is_ascii()) {
-                Some(c) => fold_char(c, &mut |c| bytes.extend_from_slice(c.encode_utf8(&mut encoded).as_bytes())),
-                None if view.is_multibyte() => {
-                    let width = char_string(code, &mut encoded);
-                    bytes.extend_from_slice(&encoded[..width]);
-                }
-                None => bytes.push(crate::lstring::low_byte(code)),
-            }
-        }
+        append_folded(&mut bytes, part, view.is_multibyte());
     }
     Some(bytes)
+}
+
+/// Add what `codes`, of a string that is `multibyte` or not, fold to.
+fn append_folded(bytes: &mut StrBytes, codes: impl Iterator<Item = u32>, multibyte: bool) {
+    let mut encoded = [0; 5];
+    for code in codes {
+        // A unibyte string's byte is no Latin-1 character.
+        match char::from_u32(code).filter(|c| multibyte || c.is_ascii()) {
+            Some(c) => fold_char(c, &mut |c| bytes.extend_from_slice(c.encode_utf8(&mut encoded).as_bytes())),
+            None if multibyte => {
+                let width = char_string(code, &mut encoded);
+                bytes.extend_from_slice(&encoded[..width]);
+            }
+            None => bytes.push(crate::lstring::low_byte(code)),
+        }
+    }
 }
 
 #[cfg(test)]
