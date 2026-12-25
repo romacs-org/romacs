@@ -1,20 +1,20 @@
-//! `face-remapping-alist` as an immutable value, bound to a theme.
+//! `face-remapping-alist` as an immutable value, and the merge that paints.
 //!
 //! GNU applies remapping inside its recursive merge, cutting loops with a
 //! linked list of "named merge points" on the C stack. Here a remapping is
-//! bound to a [`Theme`] to produce an immutable [`View`]. C merge points
-//! are replayed iteratively, preserving transitive remapping barriers.
-//! Cycles between distinct remapping entries are rejected at binding;
-//! inheritance backreferences use GNU's normal/remap hiding rules.
+//! bound to a [`LiveView`]. C merge points are replayed iteratively,
+//! preserving transitive remapping barriers. Cycles between distinct
+//! remapping entries are rejected at binding; inheritance backreferences use
+//! GNU's normal/remap hiding rules.
 
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::attr::{Attribute, Attrs, validate_raw as validate};
+use crate::attr::{Attribute, Attrs, Slot, validate};
+use crate::base::Base;
 use crate::datum::{BoundedDatum, Datum};
 use crate::spec::{FaceDef, FaceError};
-use crate::theme::{Base, Theme, resolve_reset};
 
 /// One face reference, as `merge_face_ref` (xfaces.c) accepts them.
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
@@ -117,8 +117,8 @@ fn push_face_ref(r: &Datum, out: &mut Vec<Layer>) -> Result<(), FaceError> {
 
 /// An anonymous plist. Unlike GNU, where an attribute *before* `:inherit` in
 /// the plist is overridden by the inherited face, the plist's own attributes
-/// always win over what it inherits, wherever `:inherit` appears; see
-/// ledger/divergences. Invalid attributes are skipped, as GNU's merge skips
+/// always win over what it inherits, wherever `:inherit` appears.
+/// Invalid attributes are skipped, as GNU's merge skips
 /// them (it logs and carries on).
 fn parse_anonymous(plist: &[Datum]) -> Result<AnonymousFace, FaceError> {
     let mut attrs = Attrs::default();
@@ -145,26 +145,6 @@ fn bad_ref(r: &Datum) -> FaceError {
         face: String::new(),
         reason: "invalid face reference",
         spec: r.to_lisp(),
-    }
-}
-
-/// Where a merge reads faces: a [`Theme`], or a host's own live registry
-/// through a [`LiveView`].
-pub trait FaceSource {
-    fn canonical<'a>(&'a self, face: &'a str) -> &'a str;
-    fn def(&self, face: &str) -> Option<&FaceDef>;
-    fn realized_default(&self) -> &Attrs;
-}
-
-impl FaceSource for Theme {
-    fn canonical<'a>(&'a self, face: &'a str) -> &'a str {
-        self.canonical_name(face)
-    }
-    fn def(&self, face: &str) -> Option<&FaceDef> {
-        self.definition(face)
-    }
-    fn realized_default(&self) -> &Attrs {
-        self.default_realized()
     }
 }
 
@@ -210,24 +190,19 @@ impl Remap {
         Ok(Arc::new(Remap { entries, order }))
     }
 
-    fn normalized(&self, source: &impl FaceSource) -> Result<Arc<Self>, FaceError> {
+    fn normalized(&self, view: &LiveView) -> Result<Arc<Self>, FaceError> {
         let mut entries = FxHashMap::default();
         for name in &self.order {
             entries
-                .entry(Arc::from(source.canonical(name)))
+                .entry(Arc::from(view.canonical(name)))
                 .or_insert_with(|| self.entries[name].clone());
         }
         let normalized = Remap {
             entries,
             order: self.order.clone(),
         };
-        check_remap_cycles(source, &normalized)?;
+        check_remap_cycles(view, &normalized)?;
         Ok(Arc::new(normalized))
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
     }
 
     /// Every face it remaps or names, for a host to define before binding.
@@ -269,13 +244,6 @@ impl Remap {
     }
 }
 
-impl FaceRef {
-    /// This reference as a window shows it, as [`Remap::for_window`].
-    pub fn for_window(&self, matches: &dyn Fn(&str, &Datum) -> bool) -> FaceRef {
-        FaceRef(for_window(&self.0, matches))
-    }
-}
-
 fn filter_names(layers: &[Layer], out: &mut Vec<Arc<str>>) {
     for layer in layers {
         match layer {
@@ -314,114 +282,6 @@ fn for_window(layers: &[Layer], matches: &dyn Fn(&str, &Datum) -> bool) -> Vec<L
     out
 }
 
-/// A theme and a buffer-local remapping, resolved as immutable values.
-#[derive(Debug, romacs_snapshot::Snapshot)]
-pub struct View {
-    theme: Theme,
-    remap: Arc<Remap>,
-    resolved: Arc<Remap>,
-    default_realized: Attrs,
-}
-
-impl View {
-    /// Bind the remapping to this theme's canonical face names.
-    ///
-    /// # Errors
-    /// Returns [`FaceError::InheritanceCycle`] for cycles between distinct
-    /// entries. A face may refer to its original definition.
-    pub fn bind(theme: &Theme, remap: &Arc<Remap>) -> Result<View, FaceError> {
-        Ok(Self::from_resolved(theme, remap, remap.normalized(theme)?))
-    }
-
-    fn from_resolved(theme: &Theme, remap: &Arc<Remap>, resolved: Arc<Remap>) -> Self {
-        let default_realized = render_named(theme, &resolved, "default", theme.base_attrs());
-        Self {
-            theme: theme.clone(),
-            remap: remap.clone(),
-            resolved,
-            default_realized,
-        }
-    }
-
-    /// Keep a buffer paintable if binding fails. Return the unremapped view
-    /// and the diagnostic for the caller to report.
-    #[must_use]
-    pub fn bind_or_unremapped(theme: &Theme, remap: &Arc<Remap>) -> (View, Option<FaceError>) {
-        match Self::bind(theme, remap) {
-            Ok(view) => (view, None),
-            Err(error) => {
-                let empty = Remap::empty();
-                (
-                    Self::from_resolved(theme, &empty, empty.clone()),
-                    Some(error),
-                )
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn theme(&self) -> &Theme {
-        &self.theme
-    }
-
-    #[must_use]
-    pub fn remap(&self) -> &Arc<Remap> {
-        &self.remap
-    }
-
-    /// GNU's C `face-attributes-as-vector`, starting from unspecified slots.
-    #[must_use]
-    pub fn effective(&self, face: &str) -> Option<Attrs> {
-        let name = self.theme.canonical_name(face);
-        if !self.theme.contains(name) && !self.resolved.entries.contains_key(name) {
-            return None;
-        }
-        Some(render_named(
-            &self.theme,
-            &self.resolved,
-            name,
-            &Attrs::default(),
-        ))
-    }
-
-    pub fn effective_ref(&self, face_ref: &FaceRef) -> Attrs {
-        render(
-            &self.theme,
-            &self.resolved,
-            Task::Layers(&face_ref.0),
-            &Attrs::default(),
-        )
-    }
-
-    /// A text-property face reference made absolute by the C merge.
-    pub fn realize_ref(&self, face_ref: &FaceRef) -> Attrs {
-        render(
-            &self.theme,
-            &self.resolved,
-            Task::Layers(&face_ref.0),
-            &self.default_realized,
-        )
-    }
-
-    /// Replay the C merge over the absolute default, truncating each step.
-    #[must_use]
-    pub fn realize(&self, face: &str) -> Option<Attrs> {
-        let name = self.theme.canonical_name(face);
-        if !self.theme.contains(name) && !self.resolved.entries.contains_key(name) {
-            return None;
-        }
-        if name == "default" {
-            return Some(self.default_realized.clone());
-        }
-        Some(render_named(
-            &self.theme,
-            &self.resolved,
-            name,
-            &self.default_realized,
-        ))
-    }
-}
-
 /// A host's faces as a merge reads them: definitions filled in on demand,
 /// as what is shown asks for them, so nothing here scales with the faces a
 /// session has defined. GNU's realized faces work the same way: an lface
@@ -434,26 +294,6 @@ pub struct LiveView {
     resolved: Arc<Remap>,
     base: Attrs,
     default_realized: Attrs,
-}
-
-impl FaceSource for LiveView {
-    fn canonical<'a>(&'a self, mut face: &'a str) -> &'a str {
-        let mut steps = 0;
-        while let Some(target) = self.aliases.get(face) {
-            face = target;
-            steps += 1;
-            if steps > 64 {
-                break;
-            }
-        }
-        face
-    }
-    fn def(&self, face: &str) -> Option<&FaceDef> {
-        self.defs.get(face).and_then(Option::as_ref)
-    }
-    fn realized_default(&self) -> &Attrs {
-        &self.default_realized
-    }
 }
 
 impl LiveView {
@@ -480,6 +320,25 @@ impl LiveView {
 
     pub fn alias(&mut self, name: Arc<str>, target: Arc<str>) {
         self.aliases.insert(name, target);
+    }
+
+    /// The face an alias chain names, or FACE itself.
+    fn canonical<'a>(&'a self, mut face: &'a str) -> &'a str {
+        let mut steps = 0;
+        while let Some(target) = self.aliases.get(face) {
+            face = target;
+            steps += 1;
+            if steps > 64 {
+                break;
+            }
+        }
+        face
+    }
+
+    /// NAME's own definition, no alias followed.
+    #[must_use]
+    pub fn def(&self, name: &str) -> Option<&FaceDef> {
+        self.defs.get(name).and_then(Option::as_ref)
     }
 
     /// Whether NAME is a face here.
@@ -563,7 +422,7 @@ fn layer_names<'a>(layers: &'a [Layer], out: &mut Vec<&'a Arc<str>>) {
     }
 }
 
-fn check_remap_cycles<S: FaceSource>(theme: &S, remap: &Remap) -> Result<(), FaceError> {
+fn check_remap_cycles(view: &LiveView, remap: &Remap) -> Result<(), FaceError> {
     let mut done = FxHashSet::default();
     let mut open = FxHashSet::default();
     let mut roots: Vec<&str> = remap.entries.keys().map(|s| &**s).collect();
@@ -593,7 +452,7 @@ fn check_remap_cycles<S: FaceSource>(theme: &S, remap: &Remap) -> Result<(), Fac
             let mut names = Vec::new();
             layer_names(&remap.entries[name], &mut names);
             for dep in names {
-                let dep = theme.canonical(dep);
+                let dep = view.canonical(dep);
                 if dep != name && remap.entries.contains_key(dep) {
                     work.push((dep, false));
                 }
@@ -617,13 +476,8 @@ enum Task<'a> {
     FinishRemap,
 }
 
-pub(crate) fn render_named<S: FaceSource>(
-    theme: &S,
-    remap: &Remap,
-    face: &str,
-    under: &Attrs,
-) -> Attrs {
-    render(theme, remap, Task::Named(face), under)
+fn render_named(view: &LiveView, remap: &Remap, face: &str, under: &Attrs) -> Attrs {
+    render(view, remap, Task::Named(face), under)
 }
 
 fn push_layers<'a>(layers: &'a [Layer], work: &mut Vec<Task<'a>>) {
@@ -639,10 +493,21 @@ fn push_layers<'a>(layers: &'a [Layer], work: &mut Vec<Task<'a>>) {
     }
 }
 
+/// `reset` means "the default face's value" (xfaces.c `merge_named_face`).
+fn resolve_reset(attrs: &Attrs, default_realized: &Attrs) -> Attrs {
+    let mut out = attrs.clone();
+    for a in Attribute::ALL {
+        if matches!(attrs.get(a), Slot::Reset) {
+            out.set(a, default_realized.get(a).clone());
+        }
+    }
+    out
+}
+
 /// A remap hides the normal merge point for its face. Referencing that
 /// face again uses the original definition until the merge unwinds.
-fn render<'a, S: FaceSource>(
-    theme: &'a S,
+fn render<'a>(
+    view: &'a LiveView,
     remap: &'a Remap,
     first: Task<'a>,
     under: &Attrs,
@@ -654,7 +519,7 @@ fn render<'a, S: FaceSource>(
     while let Some(task) = work.pop() {
         match task {
             Task::Named(name) => {
-                let name = theme.canonical(name);
+                let name = view.canonical(name);
                 let last = latest.get(name).copied();
                 if last == Some(PointKind::Normal) {
                     continue;
@@ -669,7 +534,7 @@ fn render<'a, S: FaceSource>(
                     work.push(Task::Layers(layers));
                 } else {
                     latest.insert(name, PointKind::Normal);
-                    if let Some(def) = theme.def(name) {
+                    if let Some(def) = view.def(name) {
                         work.push(Task::Attrs(def.attrs()));
                         work.extend(def.parents().iter().map(|parent| Task::Named(parent)));
                     }
@@ -677,7 +542,7 @@ fn render<'a, S: FaceSource>(
             }
             Task::Layers(layers) => push_layers(layers, &mut work),
             Task::Attrs(attrs) => {
-                value = resolve_reset(attrs, theme.realized_default()).merge(&value);
+                value = resolve_reset(attrs, &view.default_realized).merge(&value);
             }
             Task::Pop(name, Some(previous)) => {
                 latest.insert(name, previous);

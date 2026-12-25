@@ -1,4 +1,4 @@
-//! GNU's live Lisp face layout, distinct from the resolved immutable theme.
+//! GNU's live Lisp face layout, distinct from the resolved [`Attrs`](crate::Attrs).
 //!
 //! The evaluator owns and traces the actual values. Keeping the layout here
 //! avoids converting live Lisp identity (including functions and inheritance
@@ -25,7 +25,7 @@ pub fn new_lface<T: Clone>(marker: T, unspecified: T) -> Vec<T> {
 mod tests {
     use super::*;
     #[test]
-    fn layout_is_the_gnu_live_vector_not_the_theme_record() {
+    fn layout_is_the_gnu_live_vector() {
         let vector = new_lface("face", "unspecified");
         assert_eq!(vector.len(), 20);
         assert_eq!(vector[0], "face");
