@@ -26,8 +26,11 @@
 
 (defface romacs-inspect-frame '((t :inherit underline))
   "A frame's function, which visits its definition: plain text underlined.
-A theme's link colour may be its error's, and a stack is no alarm; the
-frame at point and the one under the mouse take it."
+A theme's link colour may be its error's, and a stack is no alarm."
+  :group 'romacs)
+
+(defface romacs-inspect-frame-active '((t :inherit (help-key-binding underline)))
+  "The frame at point and the one under the mouse, coloured as a key is."
   :group 'romacs)
 
 (defconst romacs-inspect--bytes (* 512 1024)
@@ -72,7 +75,6 @@ frame at point and the one under the mouse take it."
 
 (defun romacs-inspect--frames (names)
   "Insert frame NAMES with links to known functions."
-  (insert "  ")
   (cl-loop for name in (append (seq-take names 10) nil)
            for symbol = (and (stringp name) (intern-soft name))
            for index from 0
@@ -80,7 +82,8 @@ frame at point and the one under the mouse take it."
            (if (and symbol (fboundp symbol))
                (let ((fn symbol))
                  (insert-text-button name 'follow-link t 'face 'romacs-inspect-frame
-                                     'mouse-face 'link 'cursor-face 'link
+                                     'mouse-face 'romacs-inspect-frame-active
+                                     'cursor-face 'romacs-inspect-frame-active
                                      'action (lambda (_) (find-function fn))))
              (insert (if (stringp name) name "λ"))))
   (insert "\n"))
@@ -95,27 +98,38 @@ frame at point and the one under the mouse take it."
                do (setq last-stack sample)
                finally return last-stack))))
 
+(defun romacs-inspect--fields (&rest fields)
+  "A line of FIELDS, each (LABEL . VALUE), the labels dim, under a stall."
+  (concat "  "
+          (mapconcat (lambda (field) (concat (propertize (car field) 'face 'romacs-ui-card-note) " " (cdr field)))
+                     fields "   ")
+          "\n"))
+
 (defun romacs-inspect--stall (row)
-  "Insert one completed ROW from the usage log."
+  "Insert one completed ROW from the usage log: the command it held up and
+the delay it made, and the details in under them."
   (cl-flet ((field (key) (or (plist-get row key) "—")))
-    (insert (propertize (format "%6s ms" (field :met_ms))
-                        'face (if (> (field :met_ms) 0) 'romacs-ui-warning 'romacs-ui-card-note))
-            (format "  %-7s  %s" (field :met)
-                    (or (ignore-errors (format-time-string "%T" (field :t))) "—"))
-            (if (plist-get row :buffer) (format "  %s" (field :buffer)) "")
-            (if (plist-get row :command) (format "  %s" (field :command)) "")
+    (insert (if (plist-get row :command) (propertize (format "%s" (field :command)) 'face 'bold)
+              (propertize "no command" 'face 'romacs-ui-card-note))
+            "  " (romacs-ui-tag (format "%s ms" (field :met_ms)) :look (if (> (field :met_ms) 0) 'warning 'muted)) "\n"
+            "  " (string-join (delq nil (list (plist-get row :met)
+                                              (or (ignore-errors (format-time-string "%T" (field :t))) "—")
+                                              (and (plist-get row :buffer) (format "%s" (field :buffer)))))
+                              "   ")
             "\n"
-            (format "  Total %s ms   CPU %s ms   GC %s ms   Blocked %s ms (%s calls)\n"
-                    (field :ms) (field :cpu_ms) (field :gc_ms)
-                    (field :blocked_ms) (field :blocked_calls)))
+            (romacs-inspect--fields (cons "Total" (format "%s ms" (field :ms)))
+                                    (cons "CPU" (format "%s ms" (field :cpu_ms)))
+                                    (cons "GC" (format "%s ms" (field :gc_ms)))
+                                    (cons "Blocked" (format "%s ms (%s calls)" (field :blocked_ms) (field :blocked_calls)))))
     (when (plist-get row :span)
-      (insert (format "  Span %s   Sample answers %s/%s\n"
-                      (field :span) (field :sample_answers) (field :sample_requests))))
+      (insert (romacs-inspect--fields
+               (cons "Span" (format "%s" (field :span)))
+               (cons "Sample answers" (format "%s/%s" (field :sample_answers) (field :sample_requests))))))
+    (insert "  ")
     (if-let* ((names (romacs-inspect--sample row)))
         (romacs-inspect--frames names)
-      (insert (propertize (if (plist-get row :sample_missing)
-                              (format "  No stack   %s\n" (field :sample_missing))
-                            "  No stack\n")
+      (insert (propertize (if (plist-get row :sample_missing) (format "No stack   %s\n" (field :sample_missing))
+                            "No stack\n")
                           'face 'romacs-ui-card-note)))
     (insert "\n")))
 
@@ -133,10 +147,18 @@ frame at point and the one under the mouse take it."
 
 (defun romacs-inspect--insert-card (head body)
   "Insert BODY on a card under HEAD, below the blank line its box grows into.
-Its lines are long: what wraps stands two columns further in than the card's
-own lines, so a line's start still shows."
-  (let ((card (romacs-ui-card (string-trim-right body) :head head)))
-    (insert "\n" (propertize card 'wrap-prefix (concat (get-text-property 0 'wrap-prefix card) "  ")))))
+Its lines are long: what wraps stands two columns further in than the line
+it goes on from, so a line's start still shows."
+  (let* ((card (romacs-ui-card (string-trim-right body) :head head))
+         (pad (get-text-property 0 'wrap-prefix card))
+         (beg (progn (insert "\n") (point))))
+    (insert card)
+    (save-excursion
+      (goto-char beg)
+      (while (not (eobp))
+        (put-text-property (point) (pos-bol 2) 'wrap-prefix
+                           (concat pad (make-string (+ 2 (current-indentation)) ?\s)))
+        (forward-line 1)))))
 
 (defun romacs-inspect--recent (history)
   "Show up to 20 stalls in HISTORY ranked by input delay on a card."
@@ -145,10 +167,14 @@ own lines, so a line's start still shows."
                         :meta (format "last %d KiB of flushed history" (/ romacs-inspect--bytes 1024)))
    (with-temp-buffer (romacs-inspect--stalls history) (buffer-string))))
 
-(defun romacs-inspect--turns (waits buried)
-  "Show parked turn WAITS and session delays from BURIED."
-  (insert (format "%d parked turns    %d delayed resumptions    longest %.1f ms\n"
-                  (length waits) (car buried) (* 1000 (nth 2 buried))))
+(defun romacs-inspect--turns (waits buried workers)
+  "Show how many turns wait (WAITS), were delayed (BURIED) and how many
+WORKERS live, dim when there are none of any, then each that waits."
+  (let ((idle (and (null waits) (zerop (car buried)) (null workers)))
+        (line (format "%d parked turns   %d delayed turns%s   %d live workers\n" (length waits) (car buried)
+                      (if (zerop (car buried)) "" (format ", longest %.1f ms" (* 1000 (nth 2 buried))))
+                      (length workers))))
+    (insert (if idle (propertize line 'face 'romacs-ui-card-note) line)))
   (pcase-dolist (`(,id . ,wait) (seq-take waits 16))
     (insert (format "  #%s  %s\n" id
                     (if (bufferp wait) (or (buffer-name wait) "killed buffer") wait))))
@@ -163,12 +189,11 @@ own lines, so a line's start still shows."
   (romacs-inspect--frames
    (mapcar (lambda (frame) (plist-get frame :fn)) (plist-get snapshot :frames)))
   (insert "\n")
-  (romacs-inspect--turns waits buried)
-  (insert (format "\n%d live workers (pending jobs)" (length workers)))
+  (romacs-inspect--turns waits buried workers)
   (when workers
-    (insert "    " (mapconcat #'romacs-inspect--worker
-                              (seq-take workers 16) ", "))
-    (when (> (length workers) 16) (insert " …"))))
+    (insert (romacs-inspect--fields
+             (cons "Pending jobs" (concat (mapconcat #'romacs-inspect--worker (seq-take workers 16) ", ")
+                                          (if (> (length workers) 16) ", …" "")))))))
 
 (defun romacs-inspect--current (snapshot workers)
   "Insert evaluator SNAPSHOT and isolate WORKERS on a card."
@@ -190,7 +215,8 @@ own lines, so a line's start still shows."
     (romacs-inspect--current snapshot workers)
     (romacs-inspect--recent history)
     (set-buffer-modified-p nil)
-    (goto-char (point-min))))
+    (goto-char (point-min))
+    (forward-line 1))) ; On the first card's title: a cursor above it cuts the box's corner.
 
 (define-derived-mode romacs-inspect-mode special-mode "Inspect"
   "Inspect a snapshot of the evaluator and recently logged input delays.

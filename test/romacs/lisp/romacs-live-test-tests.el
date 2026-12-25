@@ -36,6 +36,7 @@ runner, which is run by python3: git keeps it not executable)."
 (ert-deftest romacs-live-test-runs-each-module-and-reads-the-runner ()
   (let* ((tree (romacs-live-test-tests--tree
                 (concat "if module == 'alpha':\n"
+                        "    print('ERT module=alpha files=1 selector=(not (tag :x)) jobs=4 timeout=600s host=/h')\n"
                         "    print('PASS       test/romacs/lisp/alpha-tests.el  3/3 skipped=0 0.1s')\n"
                         "    print('ERT complete: files=1 passed=3')\n"
                         "else:\n"
@@ -53,7 +54,8 @@ runner, which is run by python3: git keeps it not executable)."
           (should (string-match-p "1 of 2 suite files failed.*beta-breaks" (romacs-live-test-summary result)))
           (should (equal romacs-live-test-last result))
           (with-current-buffer buffer
-            (should (string-match-p "^\n?alpha   ✓ passed \nPASS " (buffer-string)))
+            (should (= (line-number-at-pos) 2)) ; Its first card's title.
+            (should (string-match-p "^alpha   ✓ passed  +1 file, 4 jobs\nPASS .*  3/3 0.1s\n" (buffer-string)))
             (should (string-match-p "^beta   ✗ 1 failed \nFAIL " (buffer-string)))
             (goto-char (point-min))
             (search-forward "FAIL ")

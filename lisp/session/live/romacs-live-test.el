@@ -96,26 +96,44 @@ when the buffer is gone."
           (when apart (insert "\n"))
           (prog1 (point-marker) (insert text)))))))
 
-(defun romacs-live-test--head (module &optional verdict)
-  "The head of MODULE's card, with its VERDICT, (STATE TONE), once it has one."
+(defun romacs-live-test--head (module &optional meta verdict)
+  "The head of MODULE's card, with META at its right, how much it runs, and
+its VERDICT, (STATE TONE), once it has them."
   (romacs-ui-card nil :id (list 'romacs-live-test module)
-                  :head (romacs-ui-card-head module :state (car verdict) :state-tone (cadr verdict))))
+                  :head (romacs-ui-card-head module :state (car verdict) :state-tone (cadr verdict) :meta meta)))
 
-(defun romacs-live-test--show-verdict (head module verdict)
-  "Put VERDICT in the head of MODULE's card, which starts at HEAD, a marker."
-  (when-let* (((markerp head)) (buffer (marker-buffer head)))
+(defun romacs-live-test--show-head (run module &optional verdict)
+  "Write the head of MODULE's card, RUN's last one, anew with VERDICT."
+  (when-let* ((head (plist-get run :head)) (buffer (marker-buffer head)))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (save-excursion
           (goto-char head)
           (delete-region (point) (pos-bol 2))
-          (insert (romacs-live-test--head module verdict)))))))
+          (insert (romacs-live-test--head module (plist-get run :meta) verdict)))))))
+
+(defun romacs-live-test--scope (line)
+  "What the runner's first LINE says it runs, as \"2 files, 4 jobs\", or nil
+for any other line."
+  (when (string-match "\\`ERT module=\\S-+ files=\\([0-9]+\\) \\(?:.* \\)?jobs=\\([0-9]+\\)\\_>" line)
+    (cl-flet ((count (group noun) (let ((n (match-string group line))) (format "%s %s%s" n noun (if (equal n "1") "" "s")))))
+      (concat (count 1 "file") ", " (count 2 "job")))))
 
 (defun romacs-live-test--show (module line)
   "Put the runner's LINE at the foot of MODULE's card, the last one: a
-piece of the same card, by its ID, as its lines come one at a time."
+piece of the same card, by its ID, as its lines come one at a time.  A
+count of no tests skipped is left out."
   (romacs-live-test--append
-   (romacs-ui-card (romacs-live-test--styled line) :id (list 'romacs-live-test module))))
+   (romacs-ui-card (romacs-live-test--styled (string-replace " skipped=0 " " " line))
+                   :id (list 'romacs-live-test module))))
+
+(defun romacs-live-test--take (run module line)
+  "Show the runner's LINE on MODULE's card, RUN's last one: in its head what
+it runs, any other under it."
+  (if-let* ((scope (romacs-live-test--scope line)))
+      (progn (setf (plist-get run :meta) scope)
+             (romacs-live-test--show-head run module))
+    (romacs-live-test--show module line)))
 
 (defun romacs-live-test--command (tree module logs)
   "The runner of TREE on MODULE's suites, its logs in LOGS, run by this
@@ -139,7 +157,8 @@ session's executable."
                                                 (concat "ROMACS_LISP_DIR=" (expand-file-name "lisp" tree)))
                                           (cl-remove-if (lambda (e) (string-match-p "\\`\\(?:ROMACS_RUNTIME_ROOT\\|ROMACS_LISP_DIR\\|TEST_FILES\\|SELECTOR\\)=" e))
                                                         process-environment))))
-        (setf (plist-get run :head) (romacs-live-test--append (romacs-live-test--head module) 'apart))
+        (setf (plist-get run :meta) nil
+              (plist-get run :head) (romacs-live-test--append (romacs-live-test--head module) 'apart))
         (condition-case err
             (romacs-live-test--launch run module tree logs)
           (error (romacs-live-test--show module (format "%s: the runner did not start: %s" module (error-message-string err)))
@@ -149,7 +168,7 @@ session's executable."
   "Record EXIT, an entry of RUN's `:exits', show how its library did, with
 FAILED tests, and go on to the next one."
   (push exit (plist-get run :exits))
-  (romacs-live-test--show-verdict (plist-get run :head) (car exit) (romacs-live-test--verdict exit failed))
+  (romacs-live-test--show-head run (car exit) (romacs-live-test--verdict exit failed))
   (romacs-live-test--next run))
 
 (defun romacs-live-test--frame (&rest args)
@@ -174,7 +193,7 @@ did not pass."
                  ;; The runner's own word that the library has no suites.
                  (when (string-match-p "No suites selected" line) (setq none t))
                  (setf (plist-get run :result) (romacs-live-test--parse line (plist-get run :result)))
-                 (romacs-live-test--show module line)))
+                 (romacs-live-test--take run module line)))
      :sentinel (lambda (process _event)
                  (unless (process-live-p process)
                    (let ((files (nthcdr seen (plist-get (plist-get run :result) :files))))
@@ -269,8 +288,18 @@ with the result (`romacs-live-test-last')."
   (setq romacs-live-test--run
         (list :tree (expand-file-name tree) :modules modules :pending (copy-sequence modules)
               :logs (make-temp-file "romacs-live-tests-" t) :start (float-time) :callback callback
-              :result nil :exits nil))
-  (romacs-live-test--next romacs-live-test--run))
+              :result nil :exits nil :head nil :meta nil))
+  (romacs-live-test--next romacs-live-test--run)
+  (romacs-live-test--to-title))
+
+(defun romacs-live-test--to-title ()
+  "Put point on the first card's title, in each window that shows it: a
+cursor on the blank line above cuts the box's corner."
+  (with-current-buffer "*romacs-live-tests*"
+    (goto-char (point-min))
+    (forward-line 1)
+    (dolist (window (get-buffer-window-list nil nil t))
+      (set-window-point window (point)))))
 
 (defun romacs-live-test--default-tree ()
   "The tree the last update came from, when it was a worktree."

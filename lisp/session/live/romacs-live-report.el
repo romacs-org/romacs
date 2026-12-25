@@ -127,7 +127,10 @@ paths start at one column.")
   "STATE in FACE, filled up to where paths start.  The gap after it ends at
 a place, not after a width: a sign like ◐ may be drawn wider than its column."
   (concat (propertize (string-pad state romacs-live--state-width) 'face face)
-          (propertize " " 'display `(space :align-to ,(+ 3 romacs-live--state-width)))))
+          (propertize "  " 'display `(space :align-to ,(+ 4 romacs-live--state-width)))))
+
+(defconst romacs-live--indent (make-string (+ 2 romacs-live--state-width) ?\s)
+  "What puts a line of its own under a row's path.")
 
 (defun romacs-live--build-label (build)
   "Return the abbreviated commit of BUILD, or \"unknown\"."
@@ -153,13 +156,13 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
 
 (defun romacs-live--detail (kind text &optional face)
   "Insert a detail line under its path: KIND dim, TEXT in FACE."
-  (insert (make-string (1+ romacs-live--state-width) ?\s)
+  (insert romacs-live--indent
           (propertize (format "%-9s" kind) 'face 'romacs-live-dim)
           (if face (propertize text 'face face) text) "\n"))
 
 (defun romacs-live--remark (text face)
   "Insert TEXT, which starts with its sign, in FACE on a line under its path."
-  (insert (make-string (1+ romacs-live--state-width) ?\s) (propertize text 'face face) "\n"))
+  (insert romacs-live--indent (propertize text 'face face) "\n"))
 
 (defun romacs-live--row-effects (row)
   "Collect (NAME KIND EFFECT) details in ROW's display order."
@@ -233,10 +236,13 @@ a place, not after a width: a sign like ◐ may be drawn wider than its column."
           "\n"))
 
 (defun romacs-live--ledger-state (entries)
-  "What ENTRIES, the ledger's, say of the session, as (STATE TONE)."
-  (let ((partial (cl-count 'partial entries :key (lambda (e) (plist-get e :state)))))
-    (cond ((> partial 0) (list (format "%d live · ◐ %d partial" (length entries) partial) 'warning))
-          (entries (list (format "%d live" (length entries)) 'accent))
+  "What ENTRIES, the ledger's, say of the session, as (STATE TONE): how many
+there are of each state, each entry counted once."
+  (let ((states (cl-loop for state in '(loaded staged partial)
+                         for count = (cl-count state entries :key (lambda (e) (plist-get e :state)))
+                         when (> count 0) collect (format "%d %s" count state))))
+    (cond (entries (list (string-join states " · ")
+                         (if (cl-find 'partial entries :key (lambda (e) (plist-get e :state))) 'warning 'accent)))
           (romacs-live--retired (list "no files to replay" 'muted))
           (t (list "✓ as built" 'success)))))
 
@@ -344,7 +350,8 @@ failed says so: the card itself has no look of its own."
     (when romacs-live-last-report
       (insert "\n")
       (romacs-live--insert-report romacs-live-last-report))
-    (goto-char (point-min))))
+    (goto-char (point-min))
+    (forward-line 1))) ; On the first card's title: a cursor above it cuts the box's corner.
 
 ;;;; MCP report
 
