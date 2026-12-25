@@ -100,6 +100,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import git_changes  # noqa: E402
 import lisp_functions  # noqa: E402
 import lisp_layout  # noqa: E402
 import long_files  # noqa: E402
@@ -581,7 +582,7 @@ def include_new_owners(root, commit, base):
 def functions_held_to_base(root, rev):
     """The long-file, long-function and floor findings, Lisp and Rust, for the tree
     at ROOT against its merge-base with REV, that merge-base read from git's objects."""
-    commit = merge_base(root, rev)
+    commit = git_changes.merge_base(root, rev)
     long = kept_base(root, commit, 'long_files', lambda: long_files.commit_census(root, commit))
     lisp_base = kept_base(root, commit, 'lisp', lambda: lisp_summary(lisp_functions.commit_census(root, commit)))
     rust_base = kept_base(root, commit, 'rust',
@@ -658,35 +659,11 @@ def base_counts(root, commit, how):
     return json.loads(path.read_text())
 
 
-def trunk_ref(root, rev):
-    """REV, or origin/REV in a clone that has only the remote-tracking trunk."""
-    remote = f'origin/{rev}'
-    if git(root, 'rev-parse', '--verify', '--quiet', rev) is None and git(root, 'rev-parse', '--verify', '--quiet', remote):
-        return remote
-    return rev
-
-
-def merge_base(root, rev):
-    """The commit of the trunk REV that HEAD is held to. Where a branch and the
-    trunk have merged each other there are several merge-bases; the one on the
-    trunk's own line (its first parents) is the trunk the branch last took in,
-    and what the branch has beyond it is the branch's own."""
-    rev = trunk_ref(root, rev)
-    bases = (git(root, 'merge-base', '--all', 'HEAD', rev) or '').split()
-    if len(bases) > 1:
-        trunk = set(git(root, 'rev-list', '--first-parent', rev).split())
-        bases = [b for b in bases if b in trunk]
-    if len(bases) != 1:
-        raise ValueError(f'no single merge-base with {rev}; name the trunk with --base or ROMACS_BASE'
-                         + (', or merge it into the branch' if bases else ''))
-    return bases[0]
-
-
 def held_to_base(root: Path | str, rev: str, tree: dict) -> list[str]:
     """`rises` for the tree at ROOT, whose summary is TREE, against its merge-base
     with REV. Keep the source summary first when git has the whole tree so
     a tree that is its own merge-base, or a later branch's, is measured once."""
-    commit = merge_base(root, rev)
+    commit = git_changes.merge_base(root, rev)
     how = counting()
     own = clean_tree(root)
     if own:

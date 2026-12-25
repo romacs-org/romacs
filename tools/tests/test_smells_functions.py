@@ -27,7 +27,7 @@ def rust_fn(name, lines):
 
 def whole_findings(root, rev):
     """The findings from a census of both whole trees, nothing kept or skipped."""
-    commit = smells.merge_base(root, rev)
+    commit = smells.git_changes.merge_base(root, rev)
     found, errors = LISP.tree_census(root)
     functions, _ = LISP.commit_census(root, commit)
     base = {'long_files': smells.long_files.commit_census(root, commit), 'lisp_keys': list(functions),

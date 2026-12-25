@@ -259,7 +259,7 @@ QUICK_TOOLS = {
     'tools/lib/ert_report.py': ('test_ert_report', 'test_module_ert'),
     'tools/lib/romacs-real-ert-reporter.el': ('test_module_ert',),
     'tools/lib/ert_index.py': ('test_impact', 'test_module_ert'),
-    'tools/lib/git_changes.py': ('test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),
+    'tools/lib/git_changes.py': ('test_smells', 'test_romacs_lint', 'test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),
     'tools/lib/impact.py': ('test_impact', 'test_gate_changed', 'test_dev_check', 'test_gate_evidence', 'test_quick_selection'),
     'tools/lib/python_tests.py': ('test_python_tests',),
     'tools/lib/test_modules.py': ('test_test_modules', 'test_impact'),

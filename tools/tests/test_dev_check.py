@@ -206,7 +206,7 @@ class Toolchain(unittest.TestCase):
 
     def test_quick_prepares_the_shell_before_asking_git_for_paths(self):
         git = self.root / 'rust/git'
-        git.write_text('#!/bin/sh\n[ "$ROMACS_DISPLAY_TOOLS" = "$HOME/chosen" ]\n')
+        git.write_text('#!/bin/sh\n[ "$1" != merge-base ] || echo c0\n[ "$ROMACS_DISPLAY_TOOLS" = "$HOME/chosen" ]\n')
         git.chmod(0o755)
         env = {'HOME': str(self.root), 'PATH': '/nowhere', 'ROMACS_DISPLAY_TOOLS': str(self.root / 'chosen')}
         result = subprocess.run([sys.executable, '-IB', check.__file__, '--quick', '--trunk', 'HEAD'],
