@@ -52,6 +52,8 @@
 (defconst opascal-debug nil
   "Non-nil if in debug mode.")
 
+(define-obsolete-variable-alias
+  'delphi-search-path 'opascal-search-path "24.4")
 (defcustom opascal-search-path "."
   "Directories to search when finding external units.
 It is a list of directory strings.  If only a single directory,
@@ -59,6 +61,8 @@ it can be a single string instead of a list.  If a directory
 ends in \"...\" then that directory is recursively searched."
   :type 'string)
 
+(define-obsolete-variable-alias
+  'delphi-indent-level 'opascal-indent-level "24.4")
 (defcustom opascal-indent-level 3
   "Indentation of OPascal statements with respect to containing block.
 E.g.
@@ -68,6 +72,8 @@ begin
 end;"
   :type 'integer)
 
+(define-obsolete-variable-alias
+  'delphi-compound-block-indent 'opascal-compound-block-indent "24.4")
 (defcustom opascal-compound-block-indent 0
   "Extra indentation for blocks in compound statements.  E.g.
 
@@ -80,6 +86,8 @@ end;                            else
                                   end;"
   :type 'integer)
 
+(define-obsolete-variable-alias
+  'delphi-case-label-indent 'opascal-case-label-indent "24.4")
 (defcustom opascal-case-label-indent opascal-indent-level
   "Extra indentation for case statement labels.  E.g.
 
@@ -92,10 +100,13 @@ else                            else
 end;                            end;"
   :type 'integer)
 
+(define-obsolete-variable-alias 'delphi-verbose 'opascal-verbose "24.4")
 (defcustom opascal-verbose t ; nil
   "If true then OPascal token processing progress is reported to the user."
   :type 'boolean)
 
+(define-obsolete-variable-alias
+  'delphi-tab-always-indents 'opascal-tab-always-indents "24.4")
 (defcustom opascal-tab-always-indents tab-always-indent
   "Non-nil means `opascal-tab' should always reindent the current line.
 That is, regardless of where in the line point is at the time."
@@ -1714,6 +1725,7 @@ comment block.  If not in a // comment, just does a normal newline."
     kmap)
   "Keymap used in OPascal mode.")
 
+(define-obsolete-variable-alias 'delphi-mode-hook 'opascal-mode-hook "24.4")
 ;;;###autoload
 (define-obsolete-function-alias 'delphi-mode #'opascal-mode "24.4")
 ;;;###autoload

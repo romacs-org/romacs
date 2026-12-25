@@ -132,6 +132,8 @@ out all highlighting later with the command `compare-windows-dehighlight'."
   "Face for highlighting `compare-windows' differing regions in current window."
   :version "25.1")
 
+(define-obsolete-face-alias 'compare-windows 'compare-windows-added "25.1")
+
 (defvar compare-windows-overlay1 nil)
 (defvar compare-windows-overlay2 nil)
 (defvar compare-windows-overlays1 nil)

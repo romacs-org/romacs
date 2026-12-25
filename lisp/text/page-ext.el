@@ -478,6 +478,8 @@ contain matches to the regexp.)")
 
 (defvar pages-target-buffer)
 
+(define-obsolete-variable-alias 'pages-directory-map
+  'pages-directory-mode-map "26.1")
 (defvar-keymap pages-directory-mode-map
   :doc "Keymap for the pages-directory-buffer."
   "C-c C-c"     #'pages-directory-goto

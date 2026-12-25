@@ -34,6 +34,9 @@
 (defconst epg-version-number "1.0.0"
   "Version number of this package.")
 
+(define-obsolete-variable-alias 'epg-bug-report-address
+  'report-emacs-bug-address "27.1")
+
 ;;; Options
 
 (defgroup epg ()

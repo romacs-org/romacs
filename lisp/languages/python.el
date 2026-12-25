@@ -676,6 +676,9 @@ The type returned can be `comment', `string' or `paren'."
           (when python-2-support
             python-font-lock-builtin-exceptions-python2)))
 
+(define-obsolete-variable-alias 'python--prettify-symbols-alist
+  'python-prettify-symbols-alist "26.1")
+
 (defvar python-prettify-symbols-alist
   '(("lambda"  . ?λ)
     ("and" . ?∧)
@@ -2577,6 +2580,9 @@ It should not contain a caret (^) at the beginning."
 It should not contain a caret (^) at the beginning."
   :type 'regexp)
 
+(define-obsolete-variable-alias
+  'python-shell-enable-font-lock 'python-shell-font-lock-enable "25.1")
+
 (defcustom python-shell-font-lock-enable t
   "Should syntax highlighting be enabled in the Python shell buffer?
 Restart the Python shell after changing this variable for it to take effect."
@@ -2626,6 +2632,9 @@ plan to ensure a particular set of paths to all Python shell
 executed through tramp connections."
   :version "25.1"
   :type '(repeat string))
+
+(define-obsolete-variable-alias
+  'python-shell-virtualenv-path 'python-shell-virtualenv-root "25.1")
 
 (defcustom python-shell-virtualenv-root nil
   "Path to virtualenv root.
@@ -4236,6 +4245,18 @@ def __PYTHON_EL_wrap_completer():
   "Code used to setup completion in inferior Python processes."
   :type 'string
   :version "31.1")
+
+(define-obsolete-variable-alias
+  'python-shell-completion-module-string-code
+  'python-shell-completion-string-code
+  "24.4"
+  "Completion string code must also autocomplete modules.")
+
+(define-obsolete-variable-alias
+  'python-shell-completion-pdb-string-code
+  'python-shell-completion-string-code
+  "25.1"
+  "Completion string code must work for (i)pdb.")
 
 (defcustom python-shell-completion-native-disabled-interpreters
   ;; PyPy's readline cannot handle some escape sequences yet.

@@ -161,6 +161,9 @@ same domain as the main data."
                  (const :tag "Use cookies for same domain" same-origin))
   :version "27.1")
 
+(define-obsolete-variable-alias 'shr-external-browser
+  'browse-url-secondary-browser-function "27.1")
+
 (defcustom shr-image-animate t
   "Non-nil means that images that can be animated will be."
   :version "24.4"

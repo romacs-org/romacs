@@ -578,6 +578,8 @@ This will generate compile-time constants from BINDINGS."
          ))
       "Gaudy level highlighting for Lisp modes.")))
 
+(define-obsolete-variable-alias 'lisp-font-lock-keywords
+  'lisp-el-font-lock-keywords "24.4")
 (defvar lisp-el-font-lock-keywords lisp-el-font-lock-keywords-1
   "Default expressions to highlight in Romacs Lisp mode.")
 (defvar lisp-cl-font-lock-keywords lisp-cl-font-lock-keywords-1
