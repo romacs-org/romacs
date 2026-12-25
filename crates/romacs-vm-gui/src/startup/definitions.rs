@@ -19,11 +19,11 @@ const SESSION_DEFINITIONS: [(Option<&str>, &[&str]); 7] = [
     (Some("(require 'icomplete nil t)"), &["romacs-completion-candidates", "romacs-orderless", "romacs-fzf"]),
     // The session's command log is one each interactive process starts
     // itself (`romacs-usage-log-start').
-    (None, &["romacs-buffer-switch", "romacs-key-hint", "romacs-term", "romacs-quantity", "romacs-term-events",
-             "vm/process", "romacs-usage-log"]),
-    // Compiled Lisp made ahead while the session is idle, so a first
-    // `require' finds its artifact (`romacs-precompile-start').
-    (Some("(fboundp 'add-hook)"), &["romacs-precompile"]),
+    (None, &["romacs-buffer-switch", "romacs-key-hint", "romacs-quantity", "vm/process", "romacs-usage-log"]),
+    // The terminal, over the chain's subr.el and custom.el. Compiled Lisp
+    // made ahead while the session is idle, so a first `require' finds its
+    // artifact (`romacs-precompile-start').
+    (Some("(fboundp 'add-hook)"), &["romacs-term", "romacs-term-events", "romacs-precompile"]),
     // Layers are child frames, which GNU's frame.el makes. Pane chrome,
     // applied to the frame once the session is on its display
     // (romacs-gui-loadup.el), and the chrome colours layers use; the
