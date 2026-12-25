@@ -13,9 +13,10 @@
      (unwind-protect (progn ,@body) (delete-directory dir t))))
 
 (ert-deftest romacs-replace-file-refuses-a-directory ()
+  "Renamed to a name that ends in a slash, the temporary would go into it."
   (romacs-replace-file-tests--with
     (make-directory file)
-    (should-error (romacs-replace-file file (lambda () (insert "text"))) :type 'file-error)
+    (should-error (romacs-replace-file (file-name-as-directory file) (lambda () (insert "text"))) :type 'file-error)
     (should (equal (directory-files-recursively dir "" t) (list file)))))
 
 (ert-deftest romacs-replace-file-a-quit-in-its-first-write-leaves-nothing ()
