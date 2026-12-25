@@ -79,6 +79,15 @@ redefine OBJECT if it is a symbol."
           (disassemble-internal object indent nil)))))
   nil)
 
+(defun disassemble--body (function)
+  "Return a list of FUNCTION's body forms as its one element, or nil.
+A closure gives up its body once Romacs compiles it, and holds no byte
+code instead (ledger/divergences VM2-CLOSEQ1, VM2-BYTECODE1)."
+  (cond ((consp function) (list function))
+        ((interpreted-function-p function)
+         (condition-case nil (list (aref function 1))
+           (wrong-type-argument nil)))))
+
 (cl-defun disassemble-internal (obj indent interactive-p)
   (let ((macro 'nil)
 	(name (when (symbolp obj)
@@ -147,15 +156,14 @@ redefine OBJECT if it is a symbol."
 	    (insert "\n"))))
     (cond ((byte-code-function-p obj)
 	   (disassemble-1 obj indent))
-          ;; Compiled Romacs closures have no byte code to disassemble
-          ;; (ledger/divergences VM2-BYTECODE1).
-          ((closurep obj)
+          ((disassemble--body obj)
+           (insert "Uncompiled body:  ")
+           (let ((print-escape-newlines t))
+             (prin1 (macroexp-progn (car (disassemble--body obj)))
+                    (current-buffer))))
+          (t
            (indent-to indent)
-           (insert "  compiled Lisp: no byte code to show\n"))
-	  (t
-	   (insert "Uncompiled body:  ")
-	   (let ((print-escape-newlines t))
-	     (prin1 (macroexp-progn obj) (current-buffer))))))
+           (insert "  compiled Lisp: no byte code to show\n"))))
   (if interactive-p
       (message "")))
 
