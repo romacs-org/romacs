@@ -154,6 +154,10 @@ colour scheme's own style, under `romacs-style-overrides'."
                         (romacs-style--tokens (and scheme (get scheme 'romacs-style)))
                         romacs-style-overrides)))
 
+(defun romacs-style-token (token)
+  "TOKEN's value in the style last published."
+  (plist-get romacs-style--resolved token))
+
 (defun romacs-style--wire (style)
   "STYLE as the host reads it from the `romacs-style' frame parameter."
   (vconcat (list (plist-get style :radius-layer) (plist-get style :radius-band))

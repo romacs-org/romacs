@@ -297,7 +297,10 @@ after the row, a selection: in each window that shows it, off a row none."
           (romacs-list-highlight)
           ;; A drawer's list takes its first key out of the selected window.
           (should (equal (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)
-                         '(romacs-block :id two :face romacs-list-row-inactive :radius 0 :motion selection))))))))
+                         '(romacs-block :id two :face romacs-list-row-inactive :radius 0 :motion selection)))
+          (romacs-list-inset 6)
+          (romacs-list-highlight)
+          (should (equal (plist-get (cdr (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)) :radius) 4)))))))
 
 (ert-deftest romacs-list-highlight-runs-its-hook-in-the-list ()
   "A list that marks its row itself is told after each draw."
