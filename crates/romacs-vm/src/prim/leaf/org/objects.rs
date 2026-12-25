@@ -215,8 +215,7 @@ impl Leaf<'_> {
         in_link: bool,
         poll: &mut OrgPoll<'_>,
     ) -> R<Option<Vec<Object>>> {
-        let has = |text: &[u8]| memchr::memmem::find(view.bytes, text).is_some();
-        if memchr::memchr_iter(b'$', view.bytes).nth(1).is_some() || (has(b"[[") && has(b"\\]")) {
+        if is_for_lisp(view.bytes) {
             return Ok(None);
         }
         let Ok(mut objs) = parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll) else {
@@ -516,6 +515,19 @@ fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
         ObjectKind::Link { .. } | ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => holder != syms.radio_target,
         _ => true,
     }
+}
+
+/// Whether `text` holds two dollars, or a link and an escaped bracket.
+fn is_for_lisp(text: &[u8]) -> bool {
+    let (mut dollars, mut escape) = (0, false);
+    for at in memchr::memchr2_iter(b'$', b'\\', text) {
+        dollars += usize::from(text[at] == b'$');
+        escape |= text[at..].starts_with(b"\\]");
+        if dollars > 1 {
+            return true;
+        }
+    }
+    escape && memchr::memmem::find(text, b"[[").is_some()
 }
 
 /// Tells whether the native scanner surely ends a link where Lisp does.

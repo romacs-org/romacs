@@ -340,8 +340,9 @@ fn emit_orphan_affiliated(
         let elem = if let Some((key, value)) = parse_keyword_line(&bytes[cur..lend], base + cur) {
             plain_elem(ElementKind::Keyword { key, value }, base + cur, base + elem_end, post_blank)
         } else {
-            if end >= bytes.len() {
-                // Lisp makes a keyword of `#+caption[a b]: c` where its container ends.
+            if end >= bytes.len() || lnext < end {
+                // Lisp makes a keyword of `#+caption[a b]: c` where its container
+                // ends, and may read more of these lines into the paragraph.
                 cache.hand_over();
             }
             let mut p = plain_elem(ElementKind::Paragraph, base + cur, base + elem_end, post_blank);
