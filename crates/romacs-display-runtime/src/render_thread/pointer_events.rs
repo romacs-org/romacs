@@ -339,7 +339,7 @@ impl RenderApp {
     fn positioned(&self, window_id: WindowId, at: &PointerAt, action: PointerAction) -> Option<InputEvent> {
         let window_state = self.frame_windows.get_by_winit(window_id)?;
         let (x, y, target_frame_id) = at.place;
-        let position = PointerPosition { x, y, target_frame_id };
+        let position = PointerPosition { x, y, target_frame_id, root_frame_id: window_state.render.emacs_frame_id };
         Some(Self::positioned_pointer_input_event(&window_state.render, at.owner, position, action))
     }
 
@@ -364,8 +364,13 @@ impl RenderApp {
             let events = self.surface_pointers.button(self.lisp_hit(hit), number, pressed, self.modifiers_for(EventKind::Mouse));
             self.send_surface_pointer(events);
         }
-        self.surface_pointers.lisp_button(number, pressed);
-        let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers_for(EventKind::Mouse) };
+        let travel = if pressed {
+            self.surface_pointers.lisp_press(number, at.window);
+            0
+        } else {
+            self.surface_pointers.lisp_release(number).unwrap_or(0)
+        };
+        let action = PointerAction::Button { button: u32::from(number), pressed, travel, modifiers: self.modifiers_for(EventKind::Mouse) };
         self.send_positioned(window_id, &at, action);
     }
 
@@ -385,10 +390,10 @@ impl RenderApp {
         }
         // Behind the surface's own release, never waiting on a full queue.
         if !pressed
-            && self.surface_pointers.lisp_release_while_captured(number)
+            && let Some(travel) = self.surface_pointers.lisp_release(number)
             && let Some(at) = self.pointer_at(window_id, false)
         {
-            let action = PointerAction::Button { button: u32::from(number), pressed, modifiers: self.modifiers_for(EventKind::Mouse) };
+            let action = PointerAction::Button { button: u32::from(number), pressed, travel, modifiers: self.modifiers_for(EventKind::Mouse) };
             let event = self.positioned(window_id, &at, action).map(|event| self.comms.prepared_input(event));
             self.send_in_order(event);
         }
@@ -420,10 +425,18 @@ impl RenderApp {
         window_state.render.set_mouse_pos((lx, ly));
         window_state.set_mouse_hidden_for_typing(false);
         let frame_id = window_state.render.emacs_frame_id;
-        if let Some(frame) = pointer_frame {
-            self.comms.tell(crate::thread_comm::Fact::PointerOver { frame, at: Some((px::position(lx), px::position(ly))) });
-        }
+        self.surface_pointers.lisp_moved((lx, ly));
         let Some(at) = self.pointer_at(window_id, self.motion_wants_hit()) else { return };
+        if let Some(frame) = pointer_frame {
+            let pixels = |x, y| (px::position(x), px::position(y));
+            let under = match at.owner {
+                PointerOwner::Child { frame_id, x, y } => Some((frame_id, pixels(x, y))),
+                PointerOwner::Root { x, y, .. } => Some((frame, pixels(x, y))),
+                PointerOwner::Expose { .. } => None,
+            };
+            let place = crate::input_bridge::PointerPlace { window: pixels(lx, ly), frame: under };
+            self.comms.tell(crate::thread_comm::Fact::PointerOver { frame, at: Some(place) });
+        }
         // A model orbit owns the motion of its capture: it is not
         // forwarded to Lisp, so no drag tracking can start (design §5.1).
         let model_owned = self.models.motion(frame_id, (f64::from(lx), f64::from(ly)));
@@ -529,7 +542,7 @@ impl RenderApp {
         let modifiers = self.modifiers_for(EventKind::Mouse);
         let Some(window_state) = self.frame_windows.get_by_winit_mut(window_id) else { return };
         let (x, y, target_fid) = at.place;
-        let position = PointerPosition { x, y, target_frame_id: target_fid };
+        let position = PointerPosition { x, y, target_frame_id: target_fid, root_frame_id: window_state.render.emacs_frame_id };
         let target = Self::positioned_pointer_target(&window_state.render, at.owner, position);
         let frame = window_state.render.frame_for_target(target_fid);
         let scroll_target = super::scroll_input::ScrollTarget {

@@ -121,7 +121,6 @@ pub struct Damage {
     pub grids: Vec<GridDamage>,
 }
 
-#[expect(clippy::struct_excessive_bools, reason = "grid damage flags match wire format")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridDamage {
     pub alternate: bool,

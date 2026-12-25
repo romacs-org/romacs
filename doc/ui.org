@@ -211,8 +211,15 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 
 Frame-level chrome sits outside the 7+1 table: pane gaps, rounded corners,
 focus edge, and inactive dimming (=lisp/ui/romacs-chrome.el=), each pane's
-header (=lisp/ui/romacs-pane-header.el=), and top-right message toasts
-(=romacs-layer-toast=).
+header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
+(=romacs-layer-toast=), and the tip by the pointer.  The tip
+(=lisp/ui/romacs-tip.el=) shows the =help-echo= of what the pointer is over
+(=lisp/ui/romacs-hover.el=) after =tooltip-delay=.  It takes no focus and no
+click: what is under it does.  Give text that can be clicked a =help-echo=; a
+function there is called only when the pointer comes to its stretch.  It may
+wait but not ask (=inhibit-interaction=), and what it returns after a command
+ran or its text or window changed is not shown.  A help that fails to show is
+told once in =*Messages*= and tried again when the text or the handler changes.
 
 ** Unified pane headers (=romacs-pane-header=)
 
@@ -302,6 +309,32 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
   current, so help describes the menu's keys and the root frame stays the
   selected one; a buffer either shows goes to the workspace window
   (=romacs-floater-outside-display-function=) and the menu hides.
+
+** The mouse on layers
+
+- A click in a layer runs only what the layer binds: its own keys and the
+  text's, never the global map.  With no binding it does nothing.  Text one
+  types in, a composer's, an input line's or a prompt's, has
+  =romacs-floater-text-mouse-map= in its own: the left button places the
+  cursor and selects, the middle one pastes what was last selected, and the
+  wheel scrolls.
+- A press belongs to the layer it was made on.  Released on another frame it
+  runs nothing, and a selection being dragged ends there.
+- Rows are buttons: the press selects the row, the release on that same row
+  does what =RET= does.  Anything between the two ends the click for good: a
+  key, another button, the wheel, a drag off the row and back, other rows, the
+  layer hiding.  A layer keeps no press of its own: it calls
+  =romacs-gesture-hold= at the press and =romacs-gesture-choose-p= at the
+  release, with the row and what its rows are drawn from.
+- A press made on rows that were replaced before Romacs read it does nothing.
+- The wheel scrolls the rows under the pointer.
+- While a menu takes keys, a click outside closes it and is used up
+  (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
+  as it is.
+- A click bound to a keymap shows it as a menu at the click
+  (=romacs-click-menu=), and what is chosen goes on as the rest of the key
+  sequence, which is what a keyboard macro records.  =x-popup-menu= shows its
+  menus the same way.
 
 * Visual and interaction invariants
 
@@ -809,9 +842,8 @@ red.
 - Hues: =romacs-ui-hue-faces=, 8 Oklch hues 45° apart (20° to 335°) at
   5.5:1: they tell keys apart and mean nothing.  =romacs-ui-hue-assign= keeps keys shown
   together apart, where =romacs-ui-hue-face= goes by the hash alone.
-  =romacs-ui-hue-quiet= names a hue's calmer face, for what is at rest.  On a light background a
-  hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
-  lighter, so lightness keeps it from its neighbours.
+  On a light background a hue the gamut leaves under chroma 0.1 at 5.5:1
+  (teal) reads at 4.5:1, lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
   =romacs-ui-band= (the row at point in a table).
 - Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for

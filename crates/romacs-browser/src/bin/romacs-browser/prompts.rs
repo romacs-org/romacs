@@ -101,7 +101,7 @@ fn resolve(callback: Callback, ok: bool, values: &[String]) {
         Callback::Unload { callback, page } => {
             callback.cont(i32::from(ok), None);
             if !ok {
-                state::with(|helper| helper.navigation_refused(page));
+                state::with(|helper| helper.step(page, |entry| entry.loads.give_up()));
             }
         }
         Callback::File(callback) if ok => {

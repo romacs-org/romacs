@@ -844,5 +844,29 @@ layer it was asked from is anchored to."
       (kill-buffer owner)
       (kill-buffer comp))))
 
+(ert-deftest romacs-input-a-card-on-top-never-costs-the-input-its-last-line ()
+  ;; The card's room is the input's to give: a pane that holds the input
+  ;; alone holds it with a card too, which then does not show.
+  (let* ((session (romacs-input--session-make :above-lines 2 :header-fn #'ignore))
+         (root (selected-frame))
+         (card (romacs-input-above-height 2 root))
+         (most (seq-find (lambda (height) (> (romacs-input--above-room session height root) 0))
+                         (number-sequence 1 1000))))
+    (cl-flet ((small (height inset)
+                (plist-get (romacs-input-geometry
+                            1000 height (frame-char-width root) (frame-char-height root)
+                            (if romacs-layer-glass (romacs-input--look :padding) 1)
+                            "x" 1 10 :header-lines 1 :top-inset inset)
+                           :too-small)))
+      (should (= (romacs-input--above-room session most root) card))
+      (should-not (small most (+ 12 card)))
+      ;; Not kept from a pane that has the room, either.
+      (should (= (plist-get (romacs-input-geometry
+                             1000 (1- most) (frame-char-width root) (frame-char-height root)
+                             (if romacs-layer-glass (romacs-input--look :padding) 1)
+                             "x" 1 10 :header-lines 1 :top-inset (+ 12 card))
+                            :header)
+                 0)))))
+
 (provide 'romacs-input-tests)
 ;;; romacs-input-tests.el ends here

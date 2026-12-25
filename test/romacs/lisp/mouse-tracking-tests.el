@@ -3,6 +3,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'cl-lib)
 (require 'evil)
 (require 'gnosis-image)
 
@@ -14,8 +15,26 @@
                     (error "Interrupted drag")))
     (should (eq track-mouse 'dragging))))
 
+(ert-deftest mouse-tracking-a-quit-hides-the-dragged-text ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "dragged text\n")
+      (goto-char 1) (push-mark 8 t t)
+      (let* ((posn (list (selected-window) 3 '(20 . 0) 0 nil 3 '(2 . 0) nil '(0 . 0) '(8 . 16)))
+             (last-input-event (list 'down-mouse-1 posn)) (moves 1) (tip nil) (hidden 0))
+        (cl-letf (((symbol-function 'display-multi-frame-p) #'always)
+                  ((symbol-function 'read-key)
+                   (lambda (&rest _) (if (< (decf moves) 0) (signal 'quit nil) (list 'mouse-movement posn))))
+                  ((symbol-function 'mouse-drag-and-drop-region-display-tooltip) (lambda (text) (setq tip text)))
+                  ((symbol-function 'x-hide-tip) (lambda () (setq tip nil hidden (1+ hidden)))))
+          (should (eq 'quit (condition-case nil (mouse-drag-and-drop-region last-input-event) (quit 'quit))))
+          (should (= moves -1))
+          (should (> hidden 0))
+          (should-not tip))))))
+
 (ert-deftest mouse-tracking-outside-release-does-not-dispatch-a-drag ()
-  (dolist (state '((nil nil) (t nil) (t t) (t drag-tracking)))
+  (dolist (state '((nil nil) (t nil) (t t)))
     (let ((romacs--reading-command-keys (car state))
           (track-mouse (cadr state))
           (romacs--pointer-pressed nil)
@@ -24,6 +43,30 @@
       (should-not (romacs--pointer-event '(romacs-pointer nil mouse-1 -1 -1 1)))
       (should-not romacs--pointer-pressed)
       (should-not (romacs--pointer-event '(romacs-pointer nil mouse-1 1 1 1))))))
+
+(ert-deftest mouse-tracking-outside-release-ends-a-selecting-drag ()
+  "Released over a panel, or off the frame, a drag leaves the text it
+selected, and the pointer selects no more."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "abcdefghijklm\n")
+      (let* ((romacs--reading-command-keys t) (romacs--pointer-pressed nil) (romacs--pointer-last nil)
+             (overriding-terminal-local-map nil) (pre-command-hook nil)
+             (start (list (selected-window) 3 '(16 . 5) 100))
+             (end (list (selected-window) 8 '(56 . 5) 110))
+             (keys [mouse-cancel]))
+        (mouse-drag-track (list 'down-mouse-1 start))
+        (funcall (lookup-key overriding-terminal-local-map [mouse-movement]) (list 'mouse-movement end))
+        (setq romacs--pointer-pressed (list (list "mouse-1" start 16 5 1 nil)))
+        (should (eq (romacs--pointer-event '(romacs-pointer nil mouse-1 -1 -1 1)) 'mouse-cancel))
+        (should (eq (key-binding keys) #'ignore))
+        (cl-letf (((symbol-function 'this-command-keys-vector) (lambda () keys)))
+          (run-hooks 'pre-command-hook))
+        (should-not track-mouse)
+        (should-not (lookup-key (or overriding-terminal-local-map (make-sparse-keymap)) [mouse-movement]))
+        (should (region-active-p))
+        (should (equal (list (mark) (point)) '(3 8)))))))
 
 (ert-deftest mouse-tracking-outside-release-ends-synchronous-read ()
   (let ((romacs--pointer-pressed nil)

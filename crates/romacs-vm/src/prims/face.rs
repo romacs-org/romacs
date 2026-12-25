@@ -220,7 +220,7 @@ fn face_font(cx, face: Value; optional frame: Value, character: Value) {
         }
         return Ok(result);
     }
-    cx.face_frame(frame, true)?;
+    let frame = cx.face_frame(frame, true)?;
     let resolved = resolve(cx, face, true)?;
     if cx.face_lookup(resolved, Value::NIL)? == Value::NIL { return Err(signal(cx, "Invalid face", resolved)); }
     // The font the face draws CHARACTER, else ASCII, with on the display.
@@ -234,7 +234,7 @@ fn face_font(cx, face: Value; optional frame: Value, character: Value) {
         char::from_u32(super::str::character(character)?).unwrap_or(char::REPLACEMENT_CHARACTER)
     };
     let name = cx.symbol_name(resolved)?;
-    Ok(match super::font::face_font(cx, &name, ch)? { Some(font) => cx.font_name_string(&font)?, None => Value::NIL })
+    Ok(match super::font::face_font(cx, &name, frame, ch)? { Some(font) => cx.font_name_string(&font)?, None => Value::NIL })
 }}
 
 defsubr! { name = "internal-get-lisp-face-attribute", gnu = "xfaces.c:4230", effect = Reads,

@@ -1,8 +1,7 @@
 # lisp/ui
 
-Romacs's native UI layer: pane chrome, child-frame layers, floating popups,
-themes and face roles, live key hints, lists, foldable sections, icons, and
-the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`.
+Romacs's native UI layer: pane chrome, layers, popups, themes, key hints, lists,
+sections, icons and the in-buffer kit.  UI language and `7+1` contract: `doc/ui.org`.
 
 ## Boundary
 
@@ -12,7 +11,7 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
 - Layers & popups: `lisp/ui/romacs-layer.el` (glass, toasts, workspace window),
   `lisp/ui/romacs-floater.el` (kinds, focus, hide seam, key-taking),
   `lisp/ui/romacs-popup.el` (menus, hints, cards, drawers), `lisp/ui/romacs-popup-view.el`,
-  `lisp/ui/romacs-input.el`; `lisp/ui/romacs-primary.el` (the primary selection, offered and pasted).
+  `lisp/ui/romacs-input.el`; `lisp/ui/romacs-hover.el`, `lisp/ui/romacs-tip.el` (pointer help); `lisp/ui/romacs-primary.el`.
 - Buffer UI: `lisp/ui/romacs-key-hint.el`, `lisp/ui/romacs-list.el`, `lisp/ui/romacs-list-select.el` (the row
   at point of any view), `lisp/ui/romacs-rows.el` (sources of rows), `lisp/ui/romacs-list-rows.el` (a list of one's),
   `lisp/ui/romacs-sections.el`, `lisp/ui/romacs-tree.el` (sections whose children come as they open),
@@ -34,6 +33,7 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
 - Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
   animated kinds anchor on a real character the kit inserted, never a stretch.
 - A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes.
+- A click in a layer runs only its own bindings (`doc/ui.org`, "The mouse on layers").
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line
   `romacs-input`: `read-string`); `--batch` skips frames.
 

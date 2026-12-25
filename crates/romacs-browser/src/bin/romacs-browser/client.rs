@@ -28,13 +28,11 @@ pub fn client(
 /// A `DevTools` observer for PAGE's calls.
 pub fn observer(page: u64) -> DevToolsMessageObserver { Observer::new(page) }
 
-/// Change PAGE's state with CHANGE, and post a flush if that changed it.
-fn update(page: u64, change: impl FnOnce(&mut PageState)) {
+/// Have CHANGE work on PAGE, and post a flush if its state is to be pushed.
+fn change(page: u64, change: impl FnOnce(&mut state::Page)) {
     let post = state::with(|helper| {
         let Some(entry) = helper.pages.get_mut(&page) else { return false };
-        let before = entry.state.clone();
-        change(&mut entry.state);
-        entry.dirty |= entry.state != before;
+        change(entry);
         let post = entry.dirty && !helper.flush_posted;
         helper.flush_posted |= post;
         post
@@ -43,30 +41,18 @@ fn update(page: u64, change: impl FnOnce(&mut PageState)) {
         cef::post_task(ThreadId::UI, Some(&mut Flush::new()));
     }
 }
+
+/// Change PAGE's state with CHANGE.
+fn update(page: u64, change_state: impl FnOnce(&mut PageState)) { change(page, |entry| entry.update(change_state)); }
 
 /// Change PAGE's state with CHANGE unless its temporary `"about:blank"`
-/// bootstrap document is still active, and post a flush if that changed it.
-fn update_live(page: u64, change: impl FnOnce(&mut PageState)) {
-    let post = state::with(|helper| {
-        let Some(entry) = helper.pages.get_mut(&page) else { return false };
-        if entry.bootstrap_blank {
-            return false;
-        }
-        let before = entry.state.clone();
-        change(&mut entry.state);
-        entry.dirty |= entry.state != before;
-        let post = entry.dirty && !helper.flush_posted;
-        helper.flush_posted |= post;
-        post
-    });
-    if post == Some(true) {
-        cef::post_task(ThreadId::UI, Some(&mut Flush::new()));
-    }
+/// bootstrap document still stands.
+fn update_live(page: u64, change_state: impl FnOnce(&mut PageState)) {
+    change(page, |entry| if !entry.loads.at_blank() { entry.update(change_state); });
 }
 
-fn is_bootstrap_blank(page: u64, url: &str) -> bool {
-    state::with(|helper| helper.pages.get(&page).is_some_and(|e| e.is_bootstrap_blank(url)))
-        == Some(true)
+fn is_blank(page: u64, url: &str) -> bool {
+    state::with(|helper| helper.pages.get(&page).is_some_and(|entry| entry.loads.is_blank(url))) == Some(true)
 }
 
 /// Whether URL is a `mailto:` link, which no page loads (CEF would show an
@@ -133,7 +119,7 @@ wrap_display_handler! {
         fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             if is_main(frame) {
                 let url = text(url);
-                state::with(|helper| helper.address_changed(self.page, &url));
+                state::with(|helper| helper.step(self.page, |entry| entry.address_changed(&url)));
                 update(self.page, |_| ());
             }
         }
@@ -149,6 +135,8 @@ wrap_display_handler! {
     }
 }
 
+const _: () = assert!(romacs_browser::loads::ABORTED == sys::cef_errorcode_t::ERR_ABORTED as i64);
+
 wrap_load_handler! {
     struct Load { page: u64 }
     impl LoadHandler {
@@ -160,19 +148,19 @@ wrap_load_handler! {
                 state.can_go_forward = can_go_forward != 0;
             });
             if is_loading == 0 {
-                state::with(|helper| helper.loading_stopped(self.page));
+                state::with(|helper| helper.step(self.page, |entry| entry.loads.stopped(&entry.state.url)));
             }
         }
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
             let url = CefString::from(&frame.url()).to_string();
-            if is_bootstrap_blank(self.page, &url) {
+            if is_blank(self.page, &url) {
                 return;
             }
             let host = host_of_url(&url).unwrap_or_default();
             state::with(|helper| {
-                helper.load_started(self.page, &url);
                 if let Some(entry) = helper.pages.get_mut(&self.page) {
+                    entry.loads.started(&url);
                     entry.blocked_count.store(0, Ordering::Relaxed);
                     entry.host.store(Arc::new(host));
                     entry.hold.document_started();
@@ -184,14 +172,13 @@ wrap_load_handler! {
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, http_status_code: ::std::os::raw::c_int) {
             let Some(frame) = frame.filter(|frame| frame.is_main() != 0) else { return };
             let url = CefString::from(&frame.url()).to_string();
-            state::with(|helper| helper.load_finished(self.page, &url, i64::from(http_status_code)));
+            state::with(|helper| helper.step(self.page, |entry| entry.loads.finished(&url, i64::from(http_status_code))));
         }
         fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode,
                          _error_text: Option<&CefString>, failed_url: Option<&CefString>) {
             if is_main(frame) {
-                let code = *error_code.as_ref() as i32;
-                let (url, aborted) = (text(failed_url), code == sys::cef_errorcode_t::ERR_ABORTED as i32);
-                state::with(|helper| helper.load_failed(self.page, &url, i64::from(code), aborted));
+                let (url, code) = (text(failed_url), i64::from(*error_code.as_ref() as i32));
+                state::with(|helper| helper.step(self.page, |entry| entry.loads.failed(&url, code)));
             }
         }
     }
@@ -280,7 +267,7 @@ wrap_request_handler! {
                 return 1;
             }
             if is_main(frame) {
-                if is_bootstrap_blank(self.page, &url) {
+                if is_blank(self.page, &url) {
                     return 0;
                 }
                 let host = host_of_url(&url).unwrap_or_default();
@@ -395,11 +382,7 @@ wrap_dev_tools_message_observer! {
         fn on_dev_tools_agent_detached(&self, _browser: Option<&mut Browser>) {
             let should_post = state::with(|helper| {
                 helper.fail_calls(self.page, &format!("page {}: its DevTools agent detached", self.page));
-                !helper.ending
-                    && helper
-                        .pages
-                        .get(&self.page)
-                        .is_some_and(|e| !e.closing && e.bootstrap_url.is_some())
+                helper.pages.get(&self.page).is_some_and(|entry| entry.loads.waits())
             });
             if should_post == Some(true) {
                 crate::requests::post_launch_bootstrap(self.page);

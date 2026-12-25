@@ -52,7 +52,7 @@ enum Number { Fixnum(i64), Float(f64), Other }
 /// W, `:relative-width` R and `:align-to` A at COLUMN, before R scales
 /// it. As in C, a float is read only from the last key tried: R's, then
 /// A's.
-#[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "C's (int) (x + 0.5) on a value at most INT_MAX")]
+#[expect(clippy::cast_possible_truncation, reason = "C's (int) (x + 0.5) on a value at most INT_MAX")]
 fn space_columns(width: Number, relative: Number, align: Number, column: i64) -> Option<i64> {
     let int_max = i64::from(i32::MAX);
     let fixnum = |n, low, high| match n { Number::Fixnum(n) if (low..=high).contains(&n) => Some(n), _ => None };

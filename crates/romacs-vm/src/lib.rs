@@ -100,7 +100,7 @@ mod environment;
 mod watchers;
 mod user_db;
 mod locale_info;
-pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent};
+pub use command::{CommandEvent, CommandOutcome, CommandSignal, PointerAction, PointerEvent, PointerPanel};
 pub use park::CommandStep;
 pub use command_loop::IdleRound;
 pub use host_input::{ClipboardAnswer, HostEvent, HostFrame, HostInput, NativeWindow, PeerScene, QUIT_CHAR};

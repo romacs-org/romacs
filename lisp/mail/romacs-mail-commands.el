@@ -44,48 +44,6 @@ point, if there is one.  A view that still shows such mail has none.")
   (or (and romacs-mail-target-function (funcall romacs-mail-target-function))
       (user-error "No message or thread here")))
 
-;;; Tags and folders the index has
-
-(defvar romacs-mail--tag-counts nil
-  "Alist of (TAG . THREADS) for every tag, as the daemon's `tags' last said.")
-
-(defvar romacs-mail--folders nil
-  "Every folder `folder:' takes, as the daemon's `tags' last said.")
-
-(defvar romacs-mail--tags-stale t
-  "Non-nil when mail changed since the tags were last read.")
-
-(defvar romacs-mail-tags-functions nil
-  "Functions called with no argument once the tags were read anew.")
-
-(defun romacs-mail-tags-refresh (&optional done)
-  "Read every tag and folder from the daemon.
-Then run `romacs-mail-tags-functions', and call DONE, if given, with the
-error or nil."
-  (setq romacs-mail--tags-stale nil)
-  (romacs-mail-request
-   "tags" (romacs-agent-rpc-object "utc_offset" (or (car (current-time-zone)) 0))
-   (lambda (result err)
-     (if (or err (not (hash-table-p result)))
-         (setq romacs-mail--tags-stale t)
-       (setq romacs-mail--tag-counts
-             (mapcar (lambda (h) (cons (gethash "tag" h) (gethash "threads" h)))
-                     (gethash "tags" result))
-             romacs-mail--folders (append (gethash "folders" result) nil))
-       (run-hooks 'romacs-mail-tags-functions))
-     (when done (funcall done err)))))
-
-(defun romacs-mail-known-tags ()
-  "Every tag of the index as last read, reading them anew when mail changed."
-  (when romacs-mail--tags-stale (romacs-mail-tags-refresh))
-  (mapcar #'car romacs-mail--tag-counts))
-
-(defun romacs-mail--tags-changed (_params)
-  "Mark the tag list stale: mail changed."
-  (setq romacs-mail--tags-stale t))
-
-(add-hook 'romacs-mail-changed-functions #'romacs-mail--tags-changed)
-
 ;;; Reading queries and tags
 
 (defvar romacs-mail-query-history nil "Mail queries read.")
@@ -103,20 +61,23 @@ including empty input when ALLOW-EMPTY is non-nil."
     (delete "" (mapcar (lambda (tag) (string-trim tag "[+-]+" ""))
                        (completing-read-multiple prompt candidates nil nil nil 'romacs-mail-tag-history)))))
 
-(defun romacs-mail-read-tag-changes (prompt)
-  "Read tag changes with PROMPT: `+tag' adds, `-tag' removes, a bare tag adds.
-Return (ADD . REMOVE)."
-  (let* ((crm-separator "[ \t]+")
-         (tags (romacs-mail-known-tags))
-         (add nil) (remove nil))
-    (dolist (token (completing-read-multiple
-                    prompt (append (mapcar (lambda (tag) (concat "+" tag)) tags)
-                                   (mapcar (lambda (tag) (concat "-" tag)) tags))
-                    nil nil nil 'romacs-mail-tag-history))
-      (cond ((string-prefix-p "-" token) (push (substring token 1) remove))
-            ((string-prefix-p "+" token) (push (substring token 1) add))
-            ((not (string-empty-p token)) (push token add))))
+(defun romacs-mail-tag-changes (tokens)
+  "The changes TOKENS name, (ADD . REMOVE): `+tag' adds, `-tag' removes, a
+bare tag adds."
+  (let ((add nil) (remove nil))
+    (dolist (token tokens)
+      (if (string-prefix-p "-" token) (push (substring token 1) remove)
+        (push (string-remove-prefix "+" token) add)))
     (cons (delete "" (nreverse add)) (delete "" (nreverse remove)))))
+
+(defun romacs-mail-read-tag-changes (prompt)
+  "Read changes with PROMPT, as `romacs-mail-tag-changes' gives them."
+  (let ((crm-separator "[ \t]+") (tags (romacs-mail-known-tags)))
+    (romacs-mail-tag-changes
+     (completing-read-multiple
+      prompt (append (mapcar (lambda (tag) (concat "+" tag)) tags)
+                     (mapcar (lambda (tag) (concat "-" tag)) tags))
+      nil nil nil 'romacs-mail-tag-history))))
 
 ;;; Tagging
 
@@ -362,18 +323,26 @@ Refuse a directory of the attachment's own name, unless DEST ends in a slash."
     (when (file-directory-p file) (user-error "%s is a directory: save to another file" file))
     file))
 
+(defun romacs-mail-attachment-choices (atts)
+  "ATTS as ((LABEL . ATT) ...), no two labels alike: each one's name, which
+has a number, `a.png (2)', when one before it is named so too."
+  (let ((names (mapcar (lambda (att) (gethash "name" att)) atts)) (choices nil))
+    (dolist (att atts (nreverse choices))
+      (let* ((name (gethash "name" att)) (label name) (n 1))
+        (while (or (assoc label choices) (and (> n 1) (member label names)))
+          (setq n (1+ n) label (format "%s (%d)" name n)))
+        (push (cons label att) choices)))))
+
 (defun romacs-mail-save-attachment ()
   "Save one of the message's attachments, chosen by name, to a file."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let* ((atts (append (gethash "attachments" msg) nil))
-            (names (mapcar (lambda (att) (gethash "name" att)) atts))
-            (name (cond ((null atts) (user-error "No attachment"))
-                        ((null (cdr atts)) (car names))
-                        (t (completing-read "Save attachment: " names nil t))))
-            (att (nth (cl-position name names :test #'equal) atts))
-            (name (romacs-mail-attachment-name name))
+     (let* ((choices (romacs-mail-attachment-choices (append (gethash "attachments" msg) nil)))
+            (att (cond ((null choices) (user-error "No attachment"))
+                       ((null (cdr choices)) (cdar choices))
+                       (t (cdr (assoc (completing-read "Save attachment: " choices nil t) choices)))))
+            (name (romacs-mail-attachment-name (gethash "name" att)))
             (file (romacs-mail-attachment-file
                    name (read-file-name "Save to: " nil nil nil name))))
        (romacs-mail-request-part
@@ -433,7 +402,7 @@ Refuse a directory of the attachment's own name, unless DEST ends in a slash."
    (lambda (_res err)
      (when err
        (romacs-mail--notify
-        (format "Sync failed: %s" (or (gethash "message" err) "error")) 'error)))))
+        (format "Sync failed: %s" (romacs-mail-error-text err)) 'error)))))
 
 (provide 'romacs-mail-commands)
 ;;; romacs-mail-commands.el ends here

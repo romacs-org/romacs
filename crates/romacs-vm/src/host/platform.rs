@@ -152,7 +152,6 @@ pub(super) fn set_umask(mask: u32) { rustix::process::umask(rustix::fs::Mode::fr
 /// the mask under a file another thread creates. A file made during that
 /// one read gets mask 077, private rather than exposed.
 #[cfg(target_os = "macos")]
-#[expect(clippy::unnecessary_wraps, reason = "Linux's twin reads a file, which can fail")]
 pub(super) fn umask() -> io::Result<u32> { Ok(kept_umask().load(std::sync::atomic::Ordering::SeqCst)) }
 
 /// umask(2): the mask MASK, in place of the process's, and kept.
@@ -202,7 +201,6 @@ pub(super) fn hostname() -> io::Result<String> { std::fs::read_to_string("/proc/
 /// The kernel's nodename (uname), with a trailing newline as Linux's
 /// /proc/sys/kernel/hostname gives it.
 #[cfg(target_os = "macos")]
-#[expect(clippy::unnecessary_wraps, reason = "Linux's twin reads a file, which can fail")]
 pub(super) fn hostname() -> io::Result<String> {
     Ok(format!("{}\n", rustix::system::uname().nodename().to_string_lossy()))
 }

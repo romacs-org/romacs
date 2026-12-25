@@ -168,6 +168,7 @@ known! {
     EventKind = "event-kind",
     MouseClick = "mouse-click",
     MouseMovement = "mouse-movement",
+    RomacsGesture = "romacs--gesture",
     SwitchFrame = "switch-frame",
     SelectWindow = "select-window",
     Message = "message",
@@ -193,6 +194,7 @@ known! {
     HelpChar = "help-char",
     HelpEventList = "help-event-list",
     PrefixHelpCommand = "prefix-help-command",
+    RomacsClickMenu = "romacs-click-menu",
     MinorModeOverridingMapAlist = "minor-mode-overriding-map-alist",
     MinorModeMapAlist = "minor-mode-map-alist",
     EmulationModeMapAlists = "emulation-mode-map-alists",
@@ -236,6 +238,9 @@ known! {
     // The host's command (prims/keyboard.rs `host_command`).
     RomacsCommandLoopStep = "romacs--command-loop-step",
     RomacsCommandLoopPrologue = "romacs--command-loop-prologue",
+    // What a host runs outside a command, and its idle round.
+    RomacsHostTurn = "romacs--host-turn",
+    RomacsIdleRound = "romacs--idle-round",
     // The step's own parts, each its own activation (command_loop/step.rs).
     RomacsCommandLoopRead = "romacs--command-loop-read",
     RomacsCommandTurn = "romacs--command-turn",

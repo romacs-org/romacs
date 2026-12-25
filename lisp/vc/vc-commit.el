@@ -16,13 +16,13 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc)
+(require 'vc-request)
 (require 'romacs-ui)
-(require 'romacs-icons-roles)
+(require 'vc-icon)
 (require 'romacs-key-hint)
 (require 'romacs-quantity)
 
 (declare-function vc-change-show "vc-change" (root base target &optional title))
-(declare-function vc-change-cancel "vc-change-root" (handle))
 (declare-function vc-change-short "vc-change" (id))
 
 (defgroup vc-commit nil
@@ -224,8 +224,7 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
 (defvar-local vc-commit--id nil "Full commit id being inspected.")
 (defvar-local vc-commit--info nil "Last fetched commit-info plist.")
 (defvar-local vc-commit--highlight nil "Active search regexp highlighted in the message.")
-(defvar-local vc-commit--stop nil "Stopper for the in-flight backend query.")
-(defvar-local vc-commit--generation 0 "Generation counter dropping stale replies.")
+(defvar-local vc-commit--reading nil "The read of the commit, while it is awaited (`vc-request').")
 (defvar-local vc-commit--error nil "Error string from the last fetch, or nil.")
 
 (defconst vc-commit--hints
@@ -237,25 +236,17 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
 
 (defun vc-commit--header-line ()
   "Header line for `vc-commit-mode': short id, repo and live key hints."
-  (let* ((icon (and (romacs-icons-p 'vc) (romacs-icon 'commit)))
-         (short (if vc-commit--id (vc-change-short vc-commit--id) ""))
+  (let* ((short (if vc-commit--id (vc-change-short vc-commit--id) ""))
          (status (cond (vc-commit--error (propertize "  failed" 'face 'error))
-                       (vc-commit--stop (propertize "  ..." 'face 'shadow))
+                       (vc-commit--reading (propertize "  ..." 'face 'shadow))
                        (t "")))
-         (title (concat " " (if icon (concat icon " ") "")
+         (title (concat " " (vc-icon-space 'commit)
                         (propertize (string-replace "%" "%%" short) 'face 'vc-commit-subject)
                         (propertize (concat "  " (string-replace "%" "%%"
                                                                  (abbreviate-file-name (or vc-commit--root ""))))
                                     'face 'shadow)
                         status "   ")))
     (romacs-key-hints-after title vc-commit--hints 'shadow)))
-
-(defun vc-commit--stop-fetch ()
-  "Cancel any running commit fetch and advance the generation."
-  (let ((stop vc-commit--stop))
-    (setq vc-commit--stop nil
-          vc-commit--generation (1+ vc-commit--generation))
-    (vc-change-cancel stop)))
 
 (defun vc-commit--render ()
   "Render the current state into the commit inspector buffer."
@@ -272,24 +263,18 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
     (goto-char (min pos (point-max)))
     (force-mode-line-update)))
 
+(defun vc-commit--came (info error)
+  "The commit's INFO came, or the ERROR reading it."
+  (setq vc-commit--info info vc-commit--error error)
+  (vc-commit--render))
+
 (defun vc-commit-refresh ()
   "Fetch and display the current commit's metadata, message and diffstat."
   (interactive nil vc-commit-mode)
-  (vc-commit--stop-fetch)
   (setq vc-commit--error nil)
-  (let ((buffer (current-buffer))
-        (gen vc-commit--generation)
-        (id vc-commit--id))
-    (setq vc-commit--stop
-          (vc-call-backend
-           vc-commit--backend 'commit-info vc-commit--root id
-           (lambda (info error)
-             (when (and (buffer-live-p buffer)
-                        (eql gen (buffer-local-value 'vc-commit--generation buffer)))
-               (with-current-buffer buffer
-                 (setq vc-commit--stop nil vc-commit--info info vc-commit--error error)
-                 (vc-commit--render))))))
-    (vc-commit--render)))
+  (vc-request 'vc-commit--reading #'vc-commit--came
+              vc-commit--backend 'commit-info vc-commit--root vc-commit--id)
+  (vc-commit--render))
 
 (defun vc-commit-open-change ()
   "Open the inspected commit's full diff in `vc-change-show'."
@@ -321,9 +306,7 @@ When COLLAPSED is non-nil, show only the compact author/date metadata line."
   (setq-local header-line-format '((:eval (vc-commit--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-commit-refresh))
               truncate-lines nil
-              word-wrap t)
-  (add-hook 'kill-buffer-hook #'vc-commit--stop-fetch nil t)
-  (add-hook 'change-major-mode-hook #'vc-commit--stop-fetch nil t))
+              word-wrap t))
 
 (defun vc-commit-buffer-name (root)
   "Return the commit inspector buffer name for worktree ROOT."

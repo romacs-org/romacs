@@ -1,4 +1,5 @@
 //! Exercise the real supervisor with a socket outside its session directory.
+#![forbid(unsafe_code)]
 
 use serde_json::{Value as Json, json};
 use std::fs;

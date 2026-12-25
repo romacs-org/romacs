@@ -44,8 +44,6 @@ pub(super) fn subr_intspec(subr: Value) -> Option<Spec> {
         // Lisp in GNU (window.el), with a native twin here.
         "other-window" => Spec::Codes("p\ni\np"),
         "search-backward" => Spec::Codes("MSearch backward: "),
-        "posix-search-forward" => Spec::Codes("sPosix search: "),
-        "posix-search-backward" => Spec::Codes("sPosix search backward: "),
         "indent-to" => Spec::Codes("NIndent to column: "),
         "move-to-column" => Spec::Codes("NMove to column: "),
         "insert-char" => Spec::Form("(list (read-char-by-name \"Insert character (Unicode name or hex): \") (prefix-numeric-value current-prefix-arg) t))"),

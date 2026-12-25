@@ -1,0 +1,244 @@
+;;; romacs-panel-click-tests.el --- A click on a panel's row, through the reader  -*- lexical-binding: t -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-click-menu)
+(require 'romacs-floater)
+(require 'romacs-agent-composer)
+(require 'romacs-agent-complete-ui)
+(require 'romacs-complete)
+
+;;;; Between a press and its release, as the key reader reads them
+
+(defun romacs-panel-click-tests--at (name window text)
+  "The mouse event NAME on TEXT in WINDOW."
+  (romacs--pointer-name nil 1 (symbol-name name))
+  (list name (list window (with-current-buffer (window-buffer window)
+                            (save-excursion (goto-char (point-min)) (search-forward text) (match-beginning 0)))
+                   '(5 . 5) 100)))
+
+(defvar-keymap romacs-panel-click-tests--copy-or-move
+  :name "Drop"
+  "<copy>" '(menu-item "Copy here" ignore)
+  "<move>" '(menu-item "Move here" ignore))
+
+(defun romacs-panel-click-tests--choose (events &optional menu)
+  "What is chosen in MENU, or Copy here and Move here, by EVENTS: called
+with the menu's window for what is read there, before a C-g.  Without a
+display a window of this frame shows the menu."
+  (let ((home (selected-window)) (window (split-window)) (unread-command-events nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'display-graphic-p) #'always)
+                  ((symbol-function 'romacs-popup-room) (lambda (_) '(40 . 20)))
+                  ((symbol-function 'romacs-popup-hide) (lambda (&rest _) (ignore-errors (delete-window window))))
+                  ((symbol-function 'romacs-popup-show)
+                   (lambda (_ buffer &rest _)
+                     (unless (eq (window-buffer window) buffer)
+                       (set-window-buffer window buffer)
+                       (setq unread-command-events (append (funcall events window) '(?\C-g))))
+                     (set-window-point window (with-current-buffer buffer (point)))
+                     (selected-frame))))
+          (x-popup-menu (list 'mouse-3 (list home 1 '(0 . 0) 0)) (or menu romacs-panel-click-tests--copy-or-move)))
+      (when (window-live-p window) (delete-window window)))))
+
+(ert-deftest romacs-panel-click-a-key-ends-it ()
+  "Press Copy here, go down to Move here, release over Copy here: nothing
+is chosen, neither what is under the pointer nor what is selected."
+  (cl-flet ((down (window) (romacs-panel-click-tests--at 'down-mouse-1 window "Copy here"))
+            (up (window) (romacs-panel-click-tests--at 'mouse-1 window "Copy here")))
+    (should (equal (romacs-panel-click-tests--choose (lambda (w) (list (down w) (up w)))) '(copy)))
+    (should-not (romacs-panel-click-tests--choose (lambda (w) (list (down w) 'down (up w)))))
+    ;; Back on it too: the click ended at the first key.
+    (should-not (romacs-panel-click-tests--choose (lambda (w) (list (down w) 'down 'up (up w)))))
+    ;; Nor after another button, which nothing here takes.
+    (should-not (romacs-panel-click-tests--choose
+                 (lambda (w) (list (down w) (romacs-panel-click-tests--at 'down-mouse-3 w "Move here") (up w)))))))
+
+;;;; What the host's pointer makes of it
+
+(defmacro romacs-panel-click-tests--on (interaction map &rest body)
+  "BODY with `panel', a floating frame of INTERACTION showing three rows in
+`rows', a buffer whose local map is MAP, the reader's state fresh, and
+\(pointer BASE X Y [AMOUNT REPLACED PREFIX]), the event of the host's there."
+  (declare (indent 2))
+  `(let* ((rows (generate-new-buffer " *rows*")) (panel (make-symbol "panel")) (root (selected-window))
+          (window (split-window)) (romacs--pointer-last nil) (romacs--pointer-pressed nil) (romacs--gesture nil)
+          (parameters (alist-get ,interaction romacs-floater-interactions)))
+     (with-current-buffer rows (insert "one\ntwo\nthree") (use-local-map ,map))
+     (set-window-buffer window rows)
+     (unwind-protect
+         (cl-letf* ((live (symbol-function 'frame-live-p))
+                    ((symbol-function 'frame-live-p) (lambda (frame) (or (eq frame panel) (funcall live frame))))
+                    ((symbol-function 'frame-parameter) (lambda (_ name) (alist-get name parameters)))
+                    ;; A row is ten pixels high.
+                    ((symbol-function 'posn-at-x-y)
+                     (lambda (x y &rest _)
+                       (if (< y 0) (list root nil (cons x y) 0)
+                         (list window (1+ (* 4 (/ y 10))) (cons x y) 0 nil (1+ (* 4 (/ y 10))))))))
+           (cl-flet ((pointer (base x y &optional amount replaced prefix)
+                       (romacs--pointer-event (list 'romacs-pointer prefix base x y (or amount 0) 0 panel replaced))))
+             (ignore root #'pointer)
+             ,@body))
+       (delete-window window)
+       (kill-buffer rows))))
+
+(ert-deftest romacs-panel-click-out-and-back-is-a-drag ()
+  "Held down, off the row and back on it, the button chooses nothing."
+  (romacs-panel-click-tests--on 'transient nil
+    (pointer 'down-mouse-1 5 5)
+    (should (eq (car (pointer 'mouse-1 5 5 0)) 'mouse-1))
+    (pointer 'down-mouse-1 5 5)
+    (should (eq (car (pointer 'mouse-1 5 5 12)) 'drag-mouse-1))))
+
+(ert-deftest romacs-panel-click-an-event-nobody-takes-ends-it ()
+  (romacs-panel-click-tests--on 'passive (define-keymap "<down-mouse-1>" #'ignore "<mouse-1>" #'ignore)
+    (cl-flet ((chosen (between)
+                (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+                (funcall between)
+                (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(rows))))
+      (should (chosen #'ignore))
+      (should-not (chosen (lambda () (should-not (pointer 'down-mouse-3 5 25)))))
+      (should-not (chosen (lambda () (should-not (pointer 'wheel-down 5 5 1)))))
+      ;; A C-g while Lisp was busy is no event: it starts the command loop anew.
+      (should-not (chosen (lambda ()
+                            (let ((post-command-hook nil) (last-command nil) (this-command nil))
+                              (romacs--command-loop-prologue nil)))))
+      ;; Hidden, and perhaps shown again since.
+      (should-not (chosen (lambda ()
+                            (cl-letf (((symbol-function 'frame-visible-p) #'always) ((symbol-function 'make-frame-invisible) #'ignore)
+                                      ((symbol-function 'frame-root-window) (lambda (&rest _) window)))
+                              (romacs-floater-hide-frame panel :keep-focus t)))))
+      ;; Its rows, or the selected one, are others by now.
+      (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+      (should-not (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 1 '(others)))
+      (romacs-gesture-hold (pointer 'down-mouse-1 5 5) 1 '(rows))
+      (should-not (romacs-gesture-choose-p (pointer 'mouse-1 5 5) 1 2 '(rows))))))
+
+(ert-deftest romacs-panel-click-on-rows-that-are-gone-is-none ()
+  "A press read after the panel's rows were replaced, nor its release."
+  (romacs-panel-click-tests--on 'transient nil
+    (should-not (pointer 'down-mouse-1 5 5 0 t))
+    (should-not (pointer 'mouse-1 5 5))
+    (should (pointer 'down-mouse-1 5 5)))
+  ;; Text one types in changes under one's own hands.
+  (romacs-panel-click-tests--on 'focusable romacs-floater-text-mouse-map
+    (should (pointer 'down-mouse-1 5 5 0 t))))
+
+(ert-deftest romacs-panel-click-a-focused-panel-keeps-to-its-own ()
+  "In a panel one types in the mouse places the cursor, selects, pastes and
+scrolls.  A menu of the windows is not for it."
+  (romacs-panel-click-tests--on 'focusable (define-keymap :parent romacs-floater-text-mouse-map "<mouse-9>" #'ignore)
+    (should (eq (car (pointer 'down-mouse-1 5 5)) 'down-mouse-1))
+    (let ((track-mouse t)) (should (eq (car (pointer 'mouse-movement 9 5)) 'mouse-movement)))
+    (should (eq (car (pointer 'mouse-1 25 5)) 'drag-mouse-1))
+    (should (pointer 'down-mouse-1 25 5))
+    (pointer 'mouse-1 25 5)
+    (should (eq (car (pointer 'down-mouse-1 25 5)) 'double-down-mouse-1))
+    (pointer 'mouse-1 25 5)
+    (should (pointer 'wheel-down 5 5 1))
+    (pointer 'down-mouse-2 5 5)
+    (should (pointer 'mouse-2 5 5))
+    (should-not (pointer 'down-mouse-3 5 5))
+    (should-not (pointer 'mouse-3 5 5))
+    (should-not (pointer 'down-mouse-1 5 5 0 nil 'C-))
+    (should-not (pointer 'mouse-1 5 5 0 nil 'C-))
+    (pointer 'down-mouse-9 5 5)
+    (should (pointer 'mouse-9 5 5))))
+
+(ert-deftest romacs-panel-click-text-one-types-in-has-the-mouse ()
+  "In its own map: a panel hears nothing of the global one."
+  (dolist (map (list romacs-agent-composer-mode-map romacs-input-mode-map minibuffer-local-map romacs-complete-map))
+    (should (eq (lookup-key map [down-mouse-1]) #'mouse-drag-region))
+    (should (eq (lookup-key map [mouse-1]) #'mouse-set-point))
+    (should (eq (lookup-key map [mouse-2]) #'mouse-yank-primary))))
+
+;;;; A press used up
+
+(ert-deftest romacs-panel-click-a-used-up-press-counts-for-nothing ()
+  "The click that closes a menu begins no double click where it was, a
+newer press of the button keeps its release, and any button closes one."
+  (let ((romacs--pointer-pressed nil) (romacs--pointer-last nil))
+    (cl-flet ((event (base)
+                ;; Read, an event's name is taken apart.
+                (event-modifiers base)
+                (romacs--pointer-event (list 'romacs-pointer nil base 1 1 0 0 nil nil))))
+      (should (romacs-floater-spend-click (event 'down-mouse-1)))
+      (should-not (event 'mouse-1))
+      (let ((old (event 'down-mouse-1)))
+        (should (eq (car old) 'down-mouse-1))
+        (event 'mouse-1)
+        (setq romacs--pointer-last nil)
+        (event 'down-mouse-1)
+        (setcar (nthcdr 3 (event-start old)) 0)
+        (should (romacs-floater-spend-click old))
+        (should (event 'mouse-1)))
+      (should (romacs-floater-spend-click (event 'down-mouse-8)))
+      (should-not (event 'mouse-8)))))
+
+;;;; The menu's own
+
+(ert-deftest romacs-panel-click-a-submenu-asks-where-it-was-opened ()
+  "Its items' `:enable', filters and keys are about the text clicked."
+  (with-temp-buffer
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (let* ((here (current-buffer))
+             (menu (define-keymap "<more>" `(menu-item "More" ,(define-keymap "<paste>" `(menu-item "Paste" ignore :enable (eq (current-buffer) ,here)))))))
+        (should (equal (romacs-panel-click-tests--choose (lambda (_) (list 'right ?\r)) menu) '(more paste)))
+        ;; Its place is gone: so is the menu.
+        (setq here (get-buffer-create "*scratch*"))
+        (should-not (romacs-panel-click-tests--choose
+                     (lambda (_) (set-window-buffer nil here) (list 'right ?\r))
+                     (define-keymap "<more>" `(menu-item "More" ,(define-keymap "<paste>" '(menu-item "Paste" ignore))))))))))
+
+(ert-deftest romacs-panel-click-a-macro-gets-the-choice ()
+  "Not the way to it through the menu; and nothing of a menu closed."
+  (let* ((click (list 'down-mouse-3 (list (selected-window) 1 '(0 . 0) 0))) (map (define-keymap "<item>" #'ignore))
+         (defining-kbd-macro t) (current-prefix-arg nil) (prefix-arg nil) unread-command-events)
+    (cl-flet ((recorded (chosen &rest walk)
+                (setq romacs--kbd-macro-events (list click ?a) romacs--kbd-macro-end 1 unread-command-events nil)
+                (cl-letf (((symbol-function 'key-binding) (lambda (&rest _) map))
+                          ((symbol-function 'romacs-click-menu-read)
+                           (lambda (&rest _)
+                             (mapc #'store-kbd-macro-event walk)
+                             ;; A key the menu does not take closes it, and goes on.
+                             (unless chosen (push (cons 'no-record ?x) unread-command-events))
+                             (and chosen (list chosen)))))
+                  (romacs-click-menu click))
+                (reverse romacs--kbd-macro-events)))
+      (should (equal (recorded '(item) 'down ?\r) (list ?a click 'item)))
+      (should (equal unread-command-events (list (cons 'no-record click) '(no-record . item))))
+      (should (equal (recorded nil 'down ?x) (list ?a ?x))))))
+
+(ert-deftest romacs-panel-click-no-display-no-menu ()
+  (cl-letf (((symbol-function 'display-graphic-p) #'ignore)
+            ((symbol-function 'make-frame) (lambda (&rest _) (error "A frame"))))
+    (should-not (x-popup-menu t romacs-panel-click-tests--copy-or-move))
+    (should-not (x-popup-dialog t '("Really?" ("Yes" . t))))))
+
+(ert-deftest romacs-panel-click-the-card-scrolls ()
+  "The wheel moves the completion card's rows, the selection staying shown."
+  (let ((menu (generate-new-buffer " *card*")))
+    (unwind-protect
+        (with-temp-buffer
+          (setq romacs-agent-complete-ui--rows (mapcar (lambda (n) (list (format "/%d" n) "")) (number-sequence 0 9))
+                romacs-agent-complete-ui--index 0 romacs-agent-complete-ui--buffer menu)
+          (with-current-buffer menu (insert "a\nb\nc"))
+          (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
+                     (lambda (&optional top) (setq romacs-agent-complete-ui--first top))))
+            (cl-flet ((wheel (name times)
+                        (dotimes (_ times)
+                          (funcall (lookup-key romacs-agent-complete-ui-mouse-map (vector name))
+                                   (list name (list (selected-window) 1 '(0 . 0) 0))))
+                        (list romacs-agent-complete-ui--first romacs-agent-complete-ui--index)))
+              (put 'wheel-up 'event-kind 'mouse-click) (put 'wheel-down 'event-kind 'mouse-click)
+              (should (equal (wheel 'wheel-down 2) '(2 2)))
+              (should (equal (wheel 'wheel-down 20) '(7 7)))
+              (should (equal (wheel 'wheel-up 20) '(0 2))))))
+      (kill-buffer menu))))
+
+(provide 'romacs-panel-click-tests)
+;;; romacs-panel-click-tests.el ends here

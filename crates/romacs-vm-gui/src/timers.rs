@@ -24,7 +24,7 @@ pub struct Idle {
     pub delay: Option<Duration>,
 }
 
-/// One idle pass (`Vm::idle_round`, romacs-vm's `command_loop/idle.rs`, run
+/// One idle pass (`Vm::idle_round`, romacs-vm's `command_loop/idle_round.rs`, run
 /// from Rust): file notification events (`read_char`'s special events),
 /// process output and worker (isolate) messages, each every pass so a busy
 /// connection never starves the workers, ripe timers, the idle auto-save

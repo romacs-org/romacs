@@ -131,7 +131,6 @@ pub(crate) struct Scope {
 const MAX_PASSES: usize = 32;
 
 #[derive(Clone)]
-#[expect(clippy::struct_excessive_bools, reason = "each is one independent fact about the pattern")]
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,
@@ -162,7 +161,6 @@ pub(crate) struct Program {
     /// The slots a path keeps from one position to the next.
     pub(crate) kept: usize,
     pub(crate) backrefs: bool,
-    pub(crate) posix: bool,
     pub(crate) groups: usize,
     pub(crate) slots: usize,
     /// Some match may be empty.
@@ -186,7 +184,6 @@ pub(super) struct Draft {
     pub(super) classes: Vec<Class>,
     pub(super) groups: usize,
     pub(super) slots: usize,
-    pub(super) posix: bool,
     pub(super) nullable: bool,
     pub(super) reads_lookup: bool,
 }
@@ -386,7 +383,6 @@ impl Program {
             pool: draft.pool,
             kin: Kin::of(&draft.classes, fold),
             classes: draft.classes,
-            posix: draft.posix,
             groups: draft.groups,
             slots: draft.slots,
             nullable: draft.nullable,

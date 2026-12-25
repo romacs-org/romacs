@@ -24,7 +24,6 @@ pub(super) struct CharArgs {
 
 /// What `read_char` knows of the event it took, between its steps.
 #[derive(Clone, Copy, Default)]
-#[expect(clippy::struct_excessive_bools, reason = "`read_char`'s own flags, one field each as the Lisp port's locals")]
 struct Taken {
     reread: bool,
     recorded: bool,
@@ -438,8 +437,22 @@ fn finish<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, at: usize, own: &RootFrame,
         if untimed && (!reread || vm.streams().keys(vm.stream()).is_empty()) {
             vm.store_stream(Store::PushKey(event));
         }
+        end_gesture(vm, at, event)?;
         store(vm, at, Known::LastInputEvent, event)
     })
+}
+
+/// A click under way on a panel's row (lisp/vm/pointer.el
+/// `romacs--gesture`) ends at any EVENT but a motion, a frame's or a
+/// window's selection, and its own release.
+fn end_gesture(vm: &mut Vm, at: usize, event: Value) -> Done<()> {
+    let gesture = var(vm, Known::RomacsGesture);
+    if gesture == Value::NIL || echo_kept(vm, event) { return Ok(()); }
+    let motion = vm.known_symbol(Known::MouseMovement);
+    let cx = Leaf::new(vm);
+    let release = cx.pair(gesture).map(|(head, _)| head);
+    if cx.pair(event).is_some_and(|(head, _)| head == motion || Some(head) == release) { return Ok(()); }
+    store(vm, at, Known::RomacsGesture, Value::NIL)
 }
 
 /// keyboard.c `read_filtered_event` behind `read-event` (ASCII nil),
@@ -467,11 +480,7 @@ pub(crate) fn read_filtered_event(call: ReadCall<'_, '_, '_, '_>, ascii: bool, e
 
 fn filtered<'b>(m: &mut M<'_, 'b>, gc: Gc<'_, 'b>, at: usize, place: (usize, usize), (ascii, error_nonascii): (bool, bool), timeout: &mut Option<f64>) -> Done<()> {
     let (prompt, seconds, method) = m.leaf((place, at), |vm, (place, at)| {
-        if var(vm, Known::InhibitInteraction) != Value::NIL {
-            let condition = vm.known_symbol(Known::InhibitedInteraction);
-            signal(vm, crate::prim::Fault::Signal(condition, Value::NIL));
-            return Err(());
-        }
+        super::check_interaction(vm)?;
         let prompt = super::arg(vm, place, 0);
         let seconds = super::arg(vm, place, 2);
         let seconds = seconds.integer_value().map(|n| if n <= 0 { 0.0 } else { i32::try_from(n).map_or(1e9, f64::from) }).or_else(|| Leaf::new(vm).float_value(seconds).ok());

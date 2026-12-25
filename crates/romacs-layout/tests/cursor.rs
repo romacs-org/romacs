@@ -1,5 +1,4 @@
-pub mod support;
-
+use crate::support;
 use romacs_display_protocol::{Color, CursorStyle, Px};
 use romacs_vm::Vm;
 use std::sync::Arc;

@@ -1,8 +1,8 @@
 //! Marks of films, from Lisp's text property to the rows a frame draws.
 //! A row reads as its text with each glyph that shows a film replaced by
 //! the column it shows, so `x0120y` has a mark of four on a film of three.
-pub mod support;
 
+use crate::support;
 use romacs_display_protocol::display_rows::{FrameRow, RowId, RowKind};
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{Columns, FrameSnapshot, Query, Reply, TextView, WindowCtx};

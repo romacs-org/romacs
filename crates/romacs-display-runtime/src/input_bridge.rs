@@ -14,6 +14,7 @@ use crate::thread_comm::{Fact, InputCutoff, InputEvent};
 use crossbeam_channel::{Receiver, Sender};
 use romacs_display_protocol::key_repeat_log::{KeyRepeatCounts, KeyRepeatLog};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -35,6 +36,18 @@ pub enum RepeatTiming {
     Held(Duration),
 }
 
+/// A place on the frame the pointer's hit test found there: the window's
+/// own, or a floating panel's that takes the pointer.
+pub type FramePlace = (u64, (i32, i32));
+
+/// Where the pointer is over a window: in the window, and on the frame
+/// under it, unless the window shows none there yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointerPlace {
+    pub window: (i32, i32),
+    pub frame: Option<FramePlace>,
+}
+
 /// The facts as they stand.
 #[derive(Debug, Default)]
 pub(crate) struct State {
@@ -52,7 +65,7 @@ pub(crate) struct State {
     model_renderer: bool,
     /// The frame whose window the pointer is over, and where, in logical
     /// pixels. The pointer is over one window at most.
-    pointer: Option<(u64, (i32, i32))>,
+    pointer: Option<(u64, PointerPlace)>,
     /// Each frame's window size, in logical pixels, as its last resize said.
     sizes: HashMap<u64, (u32, u32)>,
     key_repeats: KeyRepeatLog,
@@ -69,11 +82,14 @@ pub(crate) type Answer = Box<dyn FnOnce(crate::thread_comm::Reply) + Send>;
 #[derive(Default)]
 pub(crate) struct Facts {
     state: Mutex<State>,
+    /// `State::pointer` changed since `pointer_moved` last said so.
+    pointer_moved: AtomicBool,
     /// The requests waiting for their replies, by id.
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
-    /// Called when window creation finishes, a presentation draws or
-    /// the renderer lost images: the evaluator's wait for input wakes.
+    /// Called when window creation finishes, a presentation draws, the
+    /// renderer lost images or the pointer left: the evaluator's wait for
+    /// input wakes.
     wake: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -86,6 +102,8 @@ enum Notice {
     /// The renderer lost an image, or every one: an idle evaluator wakes to
     /// repaint what draws it, and residency sends it again.
     Lost,
+    /// The pointer left the window it was over: no input says so.
+    Left,
 }
 
 /// Apply FACT to STATE: what the evaluator's waits must hear of it.
@@ -107,8 +125,7 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
         // compositor may tell of entering the next window first.
         Fact::PointerOver { frame, at: Some(at) } => { state.pointer = Some((frame, at)); Notice::Nothing }
         Fact::PointerOver { frame, at: None } => {
-            if state.pointer.is_some_and(|(over, _)| over == frame) { state.pointer = None; }
-            Notice::Nothing
+            if state.pointer.take_if(|(over, _)| *over == frame).is_some() { Notice::Left } else { Notice::Nothing }
         }
         Fact::KeyRepeatTiming(RepeatTiming::Repeat(after)) => { state.key_repeats.repeat(after); Notice::Nothing }
         Fact::KeyRepeatTiming(RepeatTiming::Held(held)) => { state.key_repeats.released(held); Notice::Nothing }
@@ -176,9 +193,11 @@ impl Facts {
             if let Some(answer) = answer { answer(reply); }
             return;
         }
+        let moved = matches!(fact, Fact::PointerOver { .. });
         let notice = apply(&mut self.state(), fact);
+        if moved { self.pointer_moved.store(true, Ordering::Release); }
         if let Notice::Rendered(_) = notice { self.rendered.notify_all(); }
-        if matches!(notice, Notice::Rendered(_) | Notice::Lost)
+        if matches!(notice, Notice::Rendered(_) | Notice::Lost | Notice::Left)
             && let Some(wake) = self.wake.get()
         {
             wake();
@@ -212,7 +231,13 @@ impl Facts {
         }
     }
 
-    pub(crate) fn pointer(&self) -> Option<(u64, (i32, i32))> { self.state().pointer }
+    pub(crate) fn pointer(&self) -> Option<(u64, PointerPlace)> { self.state().pointer }
+
+    /// Whether the pointer moved since the last call: without a lock, for the
+    /// evaluator's every idle pass.
+    pub(crate) fn pointer_moved(&self) -> bool {
+        self.pointer_moved.load(Ordering::Relaxed) && self.pointer_moved.swap(false, Ordering::Acquire)
+    }
 
     pub(crate) fn monitors(&self) -> Vec<romacs_display_protocol::Monitor> { self.state().monitors.clone() }
 
@@ -371,11 +396,13 @@ mod tests {
         ((input, facts, kept, out), cutoff)
     }
 
+    fn place(x: i32, y: i32) -> PointerPlace { PointerPlace { window: (x, y), frame: Some((1, (x, y))) } }
+
     /// Facts stay with the bridge; input goes on, in order.
     #[test]
     fn facts_are_kept_and_input_passes_in_order() {
         let (input, facts, kept, out) = bridge(16);
-        for fact in [Fact::AdapterChosen { software: true }, Fact::PointerOver { frame: 1, at: Some((3, 4)) },
+        for fact in [Fact::AdapterChosen { software: true }, Fact::PointerOver { frame: 1, at: Some(place(3, 4)) },
                      Fact::ModelRenderer { live: true }, Fact::DisplayReset, Fact::ImageEvicted(7),
                      Fact::KeyRepeatTiming(RepeatTiming::Repeat(Duration::from_millis(40)))] {
             facts.send(fact).unwrap();
@@ -385,7 +412,7 @@ mod tests {
         drop(input);
         assert_eq!(out.iter().count(), 2);
         assert_eq!(kept.software_adapter(), Some(true));
-        assert_eq!(kept.pointer(), Some((1, (3, 4))));
+        assert_eq!(kept.pointer(), Some((1, place(3, 4))));
         assert!(kept.model_renderer());
         assert!(kept.lost_images_pending(&|_| false), "a reset lost them all");
         assert_eq!(kept.take_lost_images(), (vec![7], true));
@@ -434,6 +461,10 @@ mod tests {
         assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 4);
         kept.take(Fact::ImageEvicted(7));
         assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 5, "a scene may draw the image evicted");
+        kept.take(Fact::PointerOver { frame: 1, at: Some(place(3, 4)) });
+        kept.take(Fact::PointerOver { frame: 1, at: None });
+        kept.take(Fact::PointerOver { frame: 1, at: None });
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 6, "its motion comes as input, its leaving does not");
         kept.take(Fact::FrameClosed(2));
         assert!(kept.wait_for_render(2, 0, Duration::ZERO).is_err(), "a closed window's sample goes");
     }
@@ -443,11 +474,14 @@ mod tests {
     #[test]
     fn the_pointer_is_over_the_window_it_entered_last() {
         let kept = Facts::default();
-        kept.take(Fact::PointerOver { frame: 1, at: Some((3, 4)) });
-        kept.take(Fact::PointerOver { frame: 2, at: Some((5, 6)) });
+        assert!(!kept.pointer_moved());
+        kept.take(Fact::PointerOver { frame: 1, at: Some(place(3, 4)) });
+        kept.take(Fact::PointerOver { frame: 2, at: Some(place(5, 6)) });
+        assert_eq!((kept.pointer_moved(), kept.pointer_moved()), (true, false), "said once");
         kept.take(Fact::PointerOver { frame: 1, at: None });
-        assert_eq!(kept.pointer(), Some((2, (5, 6))), "a late leave of the first window");
+        assert_eq!(kept.pointer(), Some((2, place(5, 6))), "a late leave of the first window");
         kept.take(Fact::PointerOver { frame: 2, at: None });
+        assert!(kept.pointer_moved(), "leaving is a move too");
         assert_eq!(kept.pointer(), None);
     }
 
@@ -480,7 +514,7 @@ mod tests {
     fn a_full_queue_never_stops_facts_or_replies() {
         let (input, facts, kept, out) = bridge(1);
         let motion = || InputEvent::PositionedPointer(crate::thread_comm::PositionedPointerInput {
-            position: crate::thread_comm::PointerPosition { x: 1.0, y: 1.0, target_frame_id: 1 },
+            position: crate::thread_comm::PointerPosition { x: 1.0, y: 1.0, target_frame_id: 1, root_frame_id: 1 },
             target: crate::thread_comm::PointerTarget::Unpresented,
             action: crate::thread_comm::PointerAction::Move { modifiers: 0 },
         });

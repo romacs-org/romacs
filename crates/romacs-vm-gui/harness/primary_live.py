@@ -11,6 +11,7 @@ its text to itself, and `wl-paste' reads what Romacs offers.
   silent    an owner that never answers pastes nothing, says so, and holds
             up neither the keys nor the next read
   gone      a paste whose buffer was killed goes nowhere
+  typed     a middle click pastes in an input line and in a prompt's text too
   yank      C-g ends the wait of a C-y at once
 
 usage: primary_live.py --romacs BIN --output DIR
@@ -41,6 +42,20 @@ PLACE = r"""(with-selected-window (get-buffer-window "work" t)
 STATE = r"""(list (with-current-buffer "*Messages*" (buffer-substring (max 1 (- (point-max) 300)) (point-max)))
   (and (get-buffer "work") (with-current-buffer "work" (list (buffer-string) (point) (mark t) mark-active))) (buffer-name (window-buffer)))"""
 
+# The window one types in: an input line's when %s, else the minibuffer's.
+TYPED_IN = r"""(if %s (when-let* ((frame (seq-find (lambda (f) (and (frame-parent f) (frame-visible-p f)
+    (string-match-p "romacs-input" (buffer-name (window-buffer (frame-root-window f)))))) (frame-list)))) (frame-root-window frame))
+  (active-minibuffer-window))"""
+# Its `name' in the root frame's pixels.  A hosted prompt's edges count the
+# root frame's border, which its panel has none of.
+TYPED_AT = r"""(let* ((window %s) (frame (window-frame window)) (border (- (or (frame-parameter frame 'internal-border-width) 0)))
+    (at (if (frame-parent frame) (frame-position frame) (cons border border))))
+  (with-current-buffer (window-buffer window)
+    (save-excursion (goto-char (point-min))
+      (when (search-forward "a name" nil t)
+        (let ((xy (posn-x-y (posn-at-point (- (point) 4) window))) (edges (window-body-pixel-edges window)))
+          (list (+ (car at) (car edges) (car xy) 3) (+ (cdr at) (cadr edges) (cdr xy) 8)))))))"""
+
 
 class Desk:
     """The session, its pointer and the programs beside it."""
@@ -69,8 +84,10 @@ class Desk:
         self.pointer.move(*map(int, self.server.eval(PLACE % position).strip('()').split()))
         time.sleep(.05)
 
-    def click(self, button, position):
-        self.at(position)
+    def click(self, button, position=None):
+        """Click at POSITION in the work buffer, or where the pointer is."""
+        if position:
+            self.at(position)
         self.button(button, 1)
         self.button(button, 0)
 
@@ -162,6 +179,28 @@ def gone(desk):
     return desk.server.eval('(seq-some (lambda (b) (with-current-buffer b (save-excursion (goto-char 1) (and (not (string-search "*" (buffer-name))) (search-forward "lost" nil t))))) (buffer-list))') == 'nil'
 
 
+def typed(desk):
+    desk.fresh()
+    desk.server.eval("""(progn (setq primary-read nil)
+      (global-set-key [f4] (lambda () (interactive) (push (romacs-input-read-string "Name: ") primary-read)))
+      (global-set-key [f6] (lambda () (interactive) (push (read-string "Prompt: ") primary-read))))""")
+    desk.own('new ', '--primary')
+    for key, own in (('F4', True), ('F6', False)):
+        desk.server.keys('-k', key)
+        until(lambda: desk.server.eval(TYPED_IN % ('t' if own else 'nil')) != 'nil', 10, f'the panel of {key}')
+        time.sleep(.3)
+        desk.server.keys('a name')
+        # The pointer over `name'.
+        place = until(lambda: (lambda at: at != 'nil' and at)(desk.server.eval(TYPED_AT % (TYPED_IN % ('t' if own else 'nil')))), 10, 'the text typed')
+        desk.pointer.move(*map(int, place.strip('()').split()))
+        time.sleep(.05)
+        desk.click(MIDDLE)
+        time.sleep(.5)
+        desk.server.keys('-k', 'Return')
+    return until(lambda: desk.server.eval('(length primary-read)') == '2', 10, 'both read') and \
+        desk.server.eval('primary-read') == '("a new name" "a new name")'
+
+
 def yank(desk):
     desk.fresh()
     owner = desk.own('never')
@@ -183,7 +222,7 @@ def journey(args, out):
         server.client('-n', str(server.file('a.txt')))
         server.keyboard_ready()
         desk = Desk(server)
-        steps = (offers, keeps, pastes, meanwhile, silent, gone, yank)
+        steps = (offers, keeps, pastes, meanwhile, silent, gone, typed, yank)
         results = {}
         for step in steps:
             if args.only and step.__name__ not in args.only:

@@ -13,10 +13,9 @@
 ;; The backend does the work, without waiting for it, through
 ;; `vc-call-backend': `change-files', `change-patch', `change-patches',
 ;; `change-resolve', `change-parent', `change-merge-base',
-;; `change-file-content' and `change-head-revision', under each
-;; backend's ";;; Changes" heading.  Each call returns a function that
-;; stops it; its result comes to a callback, dropped when the view was
-;; refreshed since.
+;; `change-file-content' and `change-head-revision'.  Each call returns
+;; a function that stops it; its result comes to a callback, dropped when
+;; the view was refreshed since.
 ;;
 ;; Patch lines get their faces, and the hunks their word refinement, as
 ;; they show, so a large change costs what its window shows.
@@ -48,6 +47,7 @@
 (require 'vc-change-root)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
+(require 'vc-icon)
 (require 'romacs-quantity)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
@@ -231,9 +231,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   "ID, a full object name, shortened for showing."
   (if (> (length id) 12) (substring id 0 7) id))
 
-;; For the status and log views, until they call it by its own name.
-(defalias 'vc-change-age #'romacs-age)
-
 (defun vc-change--endpoint-label (endpoint id)
   "ENDPOINT as the header shows it, ID its full object name if known."
   (pcase endpoint
@@ -283,7 +280,7 @@ object name of the content it deletes."
          (reviewed (seq-count #'vc-change--reviewed-p files)))
     (concat
      (when-let* ((title (vc-change-title change))) (concat (propertize title 'face 'vc-change-title) "\n"))
-     (or (romacs-icon 'branch 'shadow) "") " "
+     (vc-icon-space 'branch 'shadow)
      (vc-change--endpoint-label (vc-change-base change) (cdr (assoc (vc-change-base change) vc-change--ids)))
      (propertize " → " 'face 'shadow)
      (vc-change--endpoint-label (vc-change-target change) (cdr (assoc (vc-change-target change) vc-change--ids)))
@@ -296,7 +293,7 @@ object name of the content it deletes."
            (t (concat (format "%d %s  " (length files) (if (cdr files) "files" "file"))
                       (vc-change--counts (car totals) (cdr totals)) "  "
                       (vc-change--bar (car totals) (cdr totals) 20) "  "
-                      (or (romacs-icon 'check 'shadow) "") (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
+                      (or (vc-icon 'check 'shadow) (propertize "reviewed" 'face 'shadow)) (propertize (format " %d/%d" reviewed (length files)) 'face 'shadow))))
      "\n\n")))
 
 (defun vc-change--path (entry)
@@ -325,7 +322,7 @@ counts and bar (`vc-change--file-stats'); dimmed when marked reviewed."
          (icon (and (romacs-icons-p 'vc)
                     (if (string-suffix-p "/" file) (romacs-icons-for-directory file) (romacs-icons-for-file file))))
          (path (vc-change--path entry))
-         (line (concat (if reviewed (or (romacs-icon 'check) "+") " ") " "
+         (line (concat (if reviewed (or (vc-icon 'check) "+") " ") " "
                        (and icon (concat icon " "))
                        (propertize (or (nth 1 status) " ") 'face (nth 2 status)) " "
                        path (make-string (max 1 (- width (string-width path))) ?\s)
@@ -495,8 +492,11 @@ A file a call has no patch of, as an untracked one, is fetched alone."
   (set-window-point (selected-window) (point)))
 
 (defun vc-change--show-content (out name path line)
-  "Show OUT's text in buffer NAME, as file PATH would be, at LINE."
-  (let ((buffer (get-buffer-create name)))
+  "Show OUT's text in buffer NAME, as file PATH would be, at LINE; in a
+fresh one when that was edited."
+  (let ((buffer (if (when-let* ((old (get-buffer name))) (buffer-modified-p old))
+                    (generate-new-buffer name)
+                  (get-buffer-create name))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -551,39 +551,14 @@ Refuse an active region outside the body instead of widening to all lines."
       (cons (vc-change--line-index hunk (car bounds))
             (vc-change--line-index hunk (cdr bounds))))))
 
-(defun vc-change--hunk-selection (hunk lines)
-  "Read HUNK's header and body without display properties for LINES."
-  (let ((body (romacs-section-body hunk)))
-    (list (buffer-substring-no-properties (romacs-section-start hunk) (1- body))
-          (buffer-substring-no-properties body (romacs-section-end hunk))
-          (car lines) (cdr lines))))
-
-(defun vc-change--patch-of (entry hunk &optional lines reverse)
-  "Return a new buffer holding the patch of ENTRY's HUNK in this view.
-With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
-  (let* ((view (current-buffer))
-         (selection (and lines (vc-change--hunk-selection hunk lines)))
-         (plan (vc-change--hunk-patch entry selection reverse)))
-    (when (eq (car plan) 'user-error) (signal 'user-error (cdr plan)))
-    (let ((patch (generate-new-buffer " *vc-change-patch*" t)))
-      (with-current-buffer patch
-        (insert (car plan))
-        (if (eq (cdr plan) 'whole)
-            (insert-buffer-substring-no-properties
-             view (romacs-section-start hunk) (romacs-section-end hunk))
-          (insert (cdr plan))))
-      patch)))
-
-(defun vc-change--hunk-new-lines (hunk)
-  "The lines HUNK's target side has: its context and added lines."
-  (save-excursion
-    (goto-char (romacs-section-body hunk))
-    (let ((lines nil))
-      (while (< (point) (romacs-section-end hunk))
-        (when (memq (char-after) '(?\s ?+))
-          (push (buffer-substring-no-properties (1+ (point)) (line-end-position)) lines))
-        (forward-line 1))
-      (nreverse lines))))
+(defun vc-change-read-hunk (section)
+  "The hunk SECTION shows now, with the lines the region selects in it, as
+a value (vc-change-hunk.el) that outlives the section."
+  (let ((body (romacs-section-body section)))
+    (append (list :header (buffer-substring-no-properties (romacs-section-start section) (1- body))
+                  :body (buffer-substring-no-properties body (romacs-section-end section))
+                  :lines (vc-change--region-lines section))
+            (romacs-section-data section))))
 
 (defun vc-change--lines-at-p (path start lines)
   "Whether file PATH's lines from line START on are LINES."
@@ -599,16 +574,25 @@ With LINES, apply only those body lines (FROM . TO), backward if REVERSE."
                            (forward-line 1)))
                        lines)))))
 
-(defun vc-change-check-disk (entry &optional hunk)
+(defun vc-change--as-listed-p (entry root &optional again)
+  "Whether ENTRY's file in ROOT is the very one listed, where that was noted.
+AGAIN, right before its delete, one listed with several names may have lost
+some and so have another change time: deleting the others did that."
+  (or (not (plist-member entry :identity))
+      (let ((listed (plist-get entry :identity))
+            (now (vc-change--file-identity (file-attributes (vc-change-path (plist-get entry :file) root)))))
+        (or (equal listed now)
+            (and again (> (or (car listed) 0) 1) (equal (cddr listed) (cddr now)))))))
+
+(defun vc-change-check-disk (entry &optional hunk again)
   "Refuse to change ENTRY's file on disk unless it is as the view listed it
-\(when the view took its fingerprint) and, with HUNK, has HUNK's target
-lines where HUNK says: elsewhere, the backend may take an identical block
-out instead."
+\(`vc-change--as-listed-p', with AGAIN) and, with HUNK (`vc-change-read-hunk'),
+has its target lines where it says: elsewhere, the backend may take an
+identical block out instead."
   (let ((root (vc-change-root (vc-change--entry-change entry))))
-    (unless (and (or (not (plist-member entry :fingerprint))
-                     (equal (plist-get entry :fingerprint) (vc-change--disk-print entry root)))
+    (unless (and (vc-change--as-listed-p entry root again)
                  (or (null hunk)
-                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get (romacs-section-data hunk) :new)
+                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get hunk :new)
                                             (vc-change--hunk-new-lines hunk))))
       (user-error "%s changed since; refresh the view" (plist-get entry :file)))))
 
@@ -669,8 +653,9 @@ refresh comes (`vc-change-end-write')."
         (vc-change-read-changed)))))
 
 (defun vc-change--apply (view change entry patch verb keys)
-  "Apply PATCH, a buffer, in ENTRY's repository, KEYS the keys of the
-backend's `apply-patch' (:reverse, :cached); then `vc-change-applied'."
+  "Apply PATCH, a buffer or its text, in ENTRY's repository, KEYS the keys
+of the backend's `apply-patch' (:reverse, :cached); then
+`vc-change-applied'."
   (let ((target (vc-change--entry-change entry)))
     (apply #'vc-call-backend (vc-change-backend-name target) 'apply-patch (vc-change-root target) patch
            (vc-change-write-callback view (lambda (error) (vc-change-applied view change verb error)))
@@ -703,22 +688,28 @@ dropped if the view was made again for another change meanwhile."
   "Why ENTRY's file moved on from what the view listed, PATCH (a buffer)
 its patch fetched now, or nil: the file on disk changed, or the patch is
 not of ENTRY's objects (`vc-change-patch-lists-p')."
-  (or (and (plist-member entry :fingerprint)
-           (not (equal (plist-get entry :fingerprint)
-                       (vc-change--disk-print entry (vc-change-root (vc-change--entry-change entry)))))
+  (or (and (not (vc-change--as-listed-p entry (vc-change-root (vc-change--entry-change entry))))
            (format "%s changed on disk since; refresh" (plist-get entry :file)))
       (with-current-buffer patch
         (unless (vc-change-patch-lists-p entry)
           (format "%s changed since it was listed; refresh" (plist-get entry :file))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
-  "Apply HUNK of ENTRY's, or the changes of its lines the region covers,
-with KEYS (`vc-change--apply'), then refresh the view."
-  (let ((patch (vc-change--patch-of entry hunk (vc-change--region-lines hunk) (plist-get keys :reverse))))
+  "Apply HUNK of ENTRY's (`vc-change-read-hunk') with KEYS
+\(`vc-change--apply'), then refresh the view."
+  (let ((patch (vc-change--hunk-patch entry hunk (plist-get keys :reverse))))
     (deactivate-mark)
-    (unwind-protect
-        (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))
-      (kill-buffer patch))))
+    (vc-change-write verb (lambda () (vc-change--apply (current-buffer) vc-change--change entry patch verb keys)))))
+
+(defun vc-change-take-out (entry hunk question verb &rest keys)
+  "Take HUNK of ENTRY's out of its file on disk, or without one its whole
+change, once QUESTION is answered yes; then refresh the view.  VERB says
+it is done, KEYS go to `vc-change--apply'.  The view may be made again
+while the question waits: HUNK is what `vc-change-read-hunk' read before."
+  (when (y-or-n-p question)
+    (vc-change-check-disk entry hunk)
+    (if hunk (apply #'vc-change-apply-hunk entry hunk verb :reverse t keys)
+      (apply #'vc-change-apply-file entry verb :reverse t keys))))
 
 (defun vc-change-revert ()
   "Take the hunk at point out of the working tree, the changes of its lines
@@ -727,14 +718,12 @@ after asking; then refresh the view.  It reverts only a file still as
 the view listed it, a hunk only where its lines are."
   (interactive nil vc-change-files-mode)
   (let* ((section (or (vc-change-section-at-point) (user-error "No file here")))
-         (hunk (and (vc-change-hunk-p section) section))
+         (hunk (and (vc-change-hunk-p section) (vc-change-read-hunk section)))
          (entry (romacs-section-data (or (vc-change-file-section section) (user-error "No file here")))))
-    (when (y-or-n-p (format (if hunk "Revert this hunk of %s in the working tree? "
-                              "Revert %s in the working tree? ")
-                            (plist-get entry :file)))
-      (vc-change-check-disk entry hunk)
-      (if hunk (vc-change-apply-hunk entry hunk "reverted" :reverse t)
-        (vc-change-apply-file entry "reverted" :reverse t)))))
+    (vc-change-take-out entry hunk
+                        (format (if hunk "Revert this hunk of %s in the working tree? " "Revert %s in the working tree? ")
+                                (plist-get entry :file))
+                        "reverted")))
 
 ;;;; Commands
 
@@ -838,17 +827,26 @@ Report a failed save without interrupting the view that requested it."
   (cons (vc-change--open-files)
         (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
 
-(defun vc-change--disk-print (entry root)
-  "ENTRY's file in ROOT as it is on disk now: its size and time, and
-ENTRY's counts."
-  (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
-    (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
-          (plist-get entry :added) (plist-get entry :deleted))))
+(defun vc-change--review-print (entry attributes)
+  "What the reviewed mark of ENTRY, a file with ATTRIBUTES, is kept by: size,
+time and ENTRY's counts.  Marks are stored: another form drops them all."
+  (list (file-attribute-size attributes) (file-attribute-modification-time attributes)
+        (plist-get entry :added) (plist-get entry :deleted)))
+
+(defun vc-change--file-identity (attributes)
+  "Which very file has ATTRIBUTES, to check before destroying it: another put
+in its place can keep its size and time.  How many names it has and its
+change time come first (`vc-change--as-listed-p')."
+  (list (file-attribute-link-number attributes) (file-attribute-status-change-time attributes)
+        (file-attribute-type attributes) (file-attribute-inode-number attributes)
+        (file-attribute-size attributes) (file-attribute-modification-time attributes)))
 
 (defun vc-change-fingerprint (entry root)
-  "ENTRY with a :fingerprint, its file on disk now (`vc-change--disk-print'):
-what a revert checks, and a working-tree file's reviewed mark is kept by."
-  (append entry (list :fingerprint (vc-change--disk-print entry root))))
+  "ENTRY with its file in ROOT as on disk now: its :fingerprint for a reviewed
+mark (`vc-change--review-print'), its :identity (`vc-change--file-identity')."
+  (let ((attributes (file-attributes (vc-change-path (plist-get entry :file) root))))
+    (append entry (list :fingerprint (vc-change--review-print entry attributes)
+                        :identity (vc-change--file-identity attributes)))))
 
 (defun vc-change--files-arrived (files error)
   "Show FILES, or ERROR; unfold kept files and restore point (`vc-change--keep')."

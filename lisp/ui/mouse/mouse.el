@@ -2043,16 +2043,16 @@ The region will be defined with mark and point."
              map)
            t (lambda ()
                (funcall cleanup)
-               ;; Don't deactivate the mark when the context menu was
-               ;; invoked by down-mouse-3 immediately after
-               ;; down-mouse-1 and without releasing the mouse button
-               ;; with mouse-1.  This enables region-related context
-               ;; menu to operate on the selected region.
+               ;; The context menu's down-mouse-3 before the release of
+               ;; mouse-1 works on the selected region: it stays active.
                (unless (and context-menu-mode
                             (eq (car-safe (aref (this-command-keys-vector) 0))
                                 'down-mouse-3))
                  (deactivate-mark)
-                 (pop-mark)))))
+                 (pop-mark))
+               ;; Released outside every window: the selection ends at point.
+               (when (eq (aref (this-command-keys-vector) 0) 'mouse-cancel)
+                 (mouse-set-region (list 'drag-mouse-1 start-posn (list nil nil '(-1 . -1) 0)))))))
       ;; Cleanup on errors
       (error (funcall cleanup)
              (signal err)))))
@@ -3616,9 +3616,6 @@ is copied instead of being cut."
                         (deactivate-mark)     ; Maintain region in other window.
                         (mouse-set-point event)))))))
 
-            ;; Hide a tooltip.
-            (when mouse-drag-and-drop-region-show-tooltip (x-hide-tip))
-
             ;; Check if modifier was pressed on drop.
             (setq no-modifier-on-drop
                   (not (member mouse-drag-and-drop-region (event-modifiers event))))
@@ -3717,10 +3714,10 @@ is copied instead of being cut."
                       (activate-mark))
                     (select-window window-to-paste))))))))
 
+      ;; Clean up.  The tip never expires: a quit hides it too.
+      (when mouse-drag-and-drop-region-show-tooltip (x-hide-tip))
       (when was-tooltip-mode
         (tooltip-mode 1))
-
-      ;; Clean up.
       (dolist (overlay mouse-drag-and-drop-overlays)
         (delete-overlay overlay))
 
@@ -3745,7 +3742,7 @@ is copied instead of being cut."
 (global-set-key [down-mouse-1]	#'mouse-drag-region)
 (global-set-key [mouse-1]	#'mouse-set-point)
 (global-set-key [drag-mouse-1]	#'mouse-set-region)
-
+(global-set-key [mouse-cancel] #'ignore) ; `romacs--pointer-release'
 (defun mouse--strip-first-event (_prompt)
   (substring (this-single-command-raw-keys) 1))
 

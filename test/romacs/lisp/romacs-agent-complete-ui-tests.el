@@ -50,6 +50,35 @@
         (should (romacs-agent-complete-ui--submitted-p (car rows)))
         (should-not (romacs-agent-complete-ui--submitted-p (cadr rows)))))))
 
+(ert-deftest romacs-agent-complete-ui-a-click-accepts-only-the-row-it-pressed ()
+  (let ((window (split-window)) accepted)
+    (unwind-protect
+        (with-temp-buffer
+          (set-window-buffer window (romacs-agent-complete-ui--menu))
+          (cl-letf (((symbol-function 'romacs-agent-complete-ui--draw)
+                     (lambda (&optional _)
+                       (let ((lines (romacs-agent-complete-ui--lines romacs-agent-complete-ui--rows romacs-agent-complete-ui--index 20 3)))
+                         (with-current-buffer (window-buffer window) (erase-buffer) (insert (string-join lines "\n"))) t)))
+                    ((symbol-function 'romacs-agent-complete-accept) (lambda (row) (push (car row) accepted))))
+            (setq romacs-agent-complete-ui--stamp (romacs-agent-complete-ui--state))
+            (cl-flet ((mouse (command row)
+                        (funcall command (list (if (eq command #'romacs-agent-complete-ui-press) 'down-mouse-1 'mouse-1)
+                                               (list window (with-current-buffer (window-buffer window)
+                                                                       (goto-char (point-min)) (pos-bol (1+ row)))
+                                                     '(0 . 0) 0)))))
+              (romacs-agent-complete-ui--show '(("/one" "") ("/two" "") ("/three" "")))
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (mouse #'romacs-agent-complete-ui-release 2)
+              ;; New candidates between the press and the release.
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (romacs-agent-complete-ui--show '(("/six" "") ("/seven" "") ("/eight" "")))
+              (mouse #'romacs-agent-complete-ui-release 1)
+              (should-not accepted)
+              (mouse #'romacs-agent-complete-ui-press 1)
+              (mouse #'romacs-agent-complete-ui-release 1)
+              (should (equal accepted '("/seven"))))))
+      (delete-window window))))
+
 (ert-deftest romacs-agent-complete-ui-reconfirm-modified-file ()
   (let ((source (generate-new-buffer "example.txt")))
     (unwind-protect

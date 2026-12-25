@@ -6,6 +6,8 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Built-in mail for Romacs: index, search, sync and send, as a service daemon"
+# tests/all.rs holds the other test files as its modules.
+autotests = false
 
 [lib]
 name = "romacs_mail"
@@ -14,6 +16,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "romacs-mail"
 path = "src/main.rs"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [dependencies]
 data-encoding.workspace = true
