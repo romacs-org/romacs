@@ -56,9 +56,11 @@ When it was asked is no part of that, and a file's name is a whole one."
   "Where the current buffer, which showed PATH, is in it, or nil if it left."
   (when-let* ((record (ignore-errors (bookmark-make-record)))
               (place (library-scan-swap (library--told record) path library-scan-mark)))
-    ;; A page may have been left for another; an item with no address cannot tell.
-    (and (or (not (string-match-p "\\`/\\|://" path))
-             (seq-some (lambda (cell) (and (stringp (cdr-safe cell)) (string-prefix-p library-scan-mark (cdr cell)))) place))
+    ;; A page may have been left for another.  An item with no address, a
+    ;; manual, is left when the file is not the one it was in before.
+    (and (if (string-match-p "\\`/\\|://" path)
+             (seq-some (lambda (cell) (and (stringp (cdr-safe cell)) (string-prefix-p library-scan-mark (cdr cell)))) place)
+           (or (null library--saved) (equal (alist-get 'filename place) (alist-get 'filename library--saved))))
          place)))
 
 (defun library--write-place (place opened id &optional late)
@@ -103,8 +105,9 @@ If another Romacs has the database locked it is saved later."
 
 (defun library--track (id path)
   "Keep the place of the item ID at PATH, which the current buffer shows."
-  ;; What it says before it has loaded is no place to keep.
-  (setq library--item (cons id path) library--saved (library--place path))
+  (unless (equal library--item (cons id path))
+    ;; What it says before it has loaded is no place to keep.
+    (setq library--item (cons id path) library--saved nil library--saved (library--place path)))
   ;; Its places are saved though this cannot be.
   (with-demoted-errors "Library: %S"
     (library--do "UPDATE items SET opened = ?, digest = ifnull(digest, '') WHERE id = ?" (float-time) id))
@@ -194,14 +197,23 @@ What it calls may open another or fail, and stops nothing here."
   "Show the item at PATH at PLACE for REQUEST."
   (let ((library--opening t)) (bookmark-jump (cons path place) (lambda (buffer) (library--display buffer request)))))
 
+(defun library--live (id path)
+  "The buffer that has the item ID, at PATH, open and is still in it, or nil."
+  (seq-find (lambda (buffer)
+              (and (equal (buffer-local-value 'library--item buffer) (cons id path)) (with-current-buffer buffer (library--place path))))
+            (buffer-list)))
+
 (defun library--show (request parts)
   "Show what REQUEST asks for, where it was left, from its start or at its fields.
 PARTS are what a worker found in it to play."
   (pcase-let* (((map :id :path :place) (library-item (library--request-id request)))
-               (fields (library--request-fields request)) (place (library--place-in path place parts))
+               (fields (library--request-fields request))
+               (place (library--place-in path place parts))
                ;; Before anything is shown, for a link to a part that is not there.
                (linked (and fields (library--with-fields place fields path))))
-    (library--jump request path (if (alist-get 'handler place) (or linked place) place))
+    ;; What is still open is where it is, not where it was last saved.
+    (if-let* (((null fields)) (live (library--live id path))) (library--display live request)
+      (library--jump request path (if (alist-get 'handler place) (or linked place) place)))
     ;; Only the viewer can say how one never left anywhere goes to a place.
     (when (and fields (null (alist-get 'handler place)) (library--awaited-p request))
       (library--jump request path (library--with-fields (append (library-scan-swap (library--place path) library-scan-mark path) place) fields path)))
@@ -238,7 +250,7 @@ with the buffer that shows it, or nil and why not, a string."
       (setf (library--request-id request) id)
       (if (not (file-name-absolute-p path)) (library--show request nil)
         (message "Opening %s..." title)
-        (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) :require '(library-scan))) (read (library--read id path)))
+        (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) (library--folders) :require '(library-scan))) (read (library--read id path)))
           (isolate-on-done job (lambda (job) (library--probed request read job))))))))
 
 (defun library--probed (request read job)
@@ -279,11 +291,12 @@ with the buffer that shows it, or nil and why not, a string."
     (library--save-left)
     (with-demoted-errors "Library: %S"
       (let* ((path (library--found buffer-file-name)) (id (library-id path)) (place (plist-get (library-item id) :place)))
-        ;; Of a folder it may be another part that was left.
-        (when (equal (alist-get 'filename place) buffer-file-name)
-          (save-window-excursion (save-current-buffer (bookmark-handle-bookmark (cons path place)))))
-        (library--identify id path)
-        (library--track id path)))))
+        ;; A folder is where what it plays was left; a document in it has its own place.
+        (when (or (not (directory-name-p path)) (derived-mode-p 'romacs-media-mode))
+          ;; It may be another part that was left.
+          (when (equal (alist-get 'filename place) buffer-file-name)
+            (save-window-excursion (save-current-buffer (bookmark-handle-bookmark (cons path place)))))
+          (library--track id path))))))
 
 ;;;###autoload
 (defun library-track-visit ()
@@ -307,7 +320,9 @@ For the hook of a mode whose files are items however they are opened."
                (format "%s=%s" field (url-hexify-string (if (stringp value) (string-replace library-scan-mark "./" value) (number-to-string value)))))
              (seq-filter (pcase-lambda (`(,field . ,value))
                            (and (not (memq field library--unlinked)) (not (equal value library-scan-mark))
-                                (or (numberp value) (and (stringp value) (< (length value) 200)))))
+                                ;; A part's name alone: a manual's is what Info calls it.
+                                (or (numberp value) (and (stringp value) (< (length value) 200)))
+                                (or (not (eq field 'filename)) (string-prefix-p library-scan-mark value))))
                          (library-scan-swap place path library-scan-mark))
              "&"))
 

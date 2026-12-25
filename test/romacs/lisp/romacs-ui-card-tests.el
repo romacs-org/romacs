@@ -93,9 +93,9 @@
          (sblk (get-text-property 0 'romacs-block soft))
          (quiet (romacs-ui-card "body" :look 'accent :quiet t :inset 2))
          (qblk (get-text-property 0 'romacs-block quiet)))
-    ;; A tag that asks for nothing is what it always was.
+    ;; A tag that asks for nothing stays inside its line.
     (should (equal (get-text-property 0 'romacs-block tag)
-                   '(romacs-block :face romacs-ui-surface-info :edge t :radius 9 :extent inline)))
+                   '(romacs-block :face romacs-ui-surface-info :edge t :radius 9 :extent inline :bleed (0 . -1))))
     (should (equal (plist-get (cdr sblk) :bleed) '(0 . -3)))
     (should-not (plist-get (cdr sblk) :edge))
     (should (eq (plist-get (cdr qblk) :face) 'romacs-ui-surface))

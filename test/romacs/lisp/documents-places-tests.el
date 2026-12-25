@@ -100,5 +100,17 @@
     (should-error (bookmark-make-record) :type 'user-error)
     (should-not documents-store--connection)))
 
+(ert-deftest documents-places-wait-for-a-password ()
+  "A document that needs one opens where it was to open, after a wrong one too."
+  (documents-places-tests--opening 42 17
+    (cl-letf (((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'documents--show) (lambda () (setq documents--id 23))))
+      (dotimes (_ 2)
+        (documents--failed '(:password t))
+        (should-error (bookmark-make-record) :type 'user-error)
+        (documents-password "guess"))
+      (documents--ready 50)
+      (should (equal '(42 . 17) (documents-places-tests--bookmark))))))
+
 (provide 'documents-places-tests)
 ;;; documents-places-tests.el ends here

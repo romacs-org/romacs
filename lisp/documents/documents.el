@@ -273,8 +273,11 @@ The width leaves a column for the line's end, which would truncate it."
   (force-mode-line-update))
 
 (defun documents--failed (plist)
-  "The document could not be opened: say why PLIST does."
-  (documents--close)
+  "The document could not be opened: say why PLIST does.
+Where it was to open stays if a password can still open it there."
+  (let ((place (and (plist-get plist :password) documents--pending)))
+    (documents--close)
+    (setq documents--pending place))
   ;; A failed load has no place to save over the last good bookmark.
   (setq-local bookmark-make-record-function (lambda () (user-error "%s" documents--problem)))
   (setq documents--problem
@@ -679,7 +682,7 @@ A document no longer at FILE opens where it was opened since
   "Open this document with PASSWORD."
   (interactive (list (read-passwd "Password: ")) documents-mode)
   (setq documents--password password)
-  (documents--open))
+  (documents--open documents--pending))
 
 (defun documents-save-copy (file)
   "Copy this document into FILE; the document itself is never written."

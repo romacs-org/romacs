@@ -136,6 +136,10 @@ to say as well what there is not, so that every item takes as many lines."
 (defvar-local library-ui-preview--lines 0 "How many lines the card in this layer has.")
 (defvar-local library-ui-preview--put-at nil "Where this layer was put last.")
 
+(defun library-ui-preview-over ()
+  "The window this screen's layer was put over last, or nil."
+  (and (buffer-live-p library-ui-preview--layer) (car (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))))
+
 (defun library-ui-preview--row (window y)
   "The row WINDOW displays at the pixel Y of its text, or nil: (POSITION . TOP)."
   (when-let* ((over (- (nth 1 (window-inside-pixel-edges window))

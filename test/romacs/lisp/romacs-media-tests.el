@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'bookmark)
 (require 'cl-lib)
 (require 'romacs-media)
 (require 'romacs-media-client)
@@ -256,6 +257,33 @@
             (should (equal (car played) ["/c/1.mp4" "/c/2.mp4" "/c/3.mp4"]))
             (should-error (romacs-media-previous) :type 'user-error))
         (when (buffer-live-p player) (kill-buffer player))))))
+
+(ert-deftest romacs-media-bookmark-has-one-player ()
+  "What is open already goes to the bookmark's place in its own buffer."
+  (let ((sent nil) (opened 0) (buffers (buffer-list)) (parts '("/c/1.mp4" "/c/2.mp4")))
+    (cl-letf (((symbol-function 'romacs-media--open) (lambda (&rest _) (cl-incf opened) (setq romacs-media--surface nil)))
+              ((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+      (unwind-protect
+          (cl-flet ((jump (&rest place) (with-temp-buffer (romacs-media-bookmark-jump (cons "x" place)) (current-buffer))))
+            (let ((film (jump '(filename . "/c/film.mp4") '(time . 5))) (course (jump '(filename . "/c/1.mp4") `(parts . ,parts))))
+              (dolist (buffer (list film course)) (with-current-buffer buffer (setq romacs-media--surface 7 romacs-media--duration 100 romacs-media--begin nil)))
+              (should (eq film (jump '(filename . "/c/film.mp4") '(time . 40))))
+              (should (equal sent '(("seek" "40" "absolute"))))
+              (should (= opened 2))
+              ;; Another part is loaded first, and gone to when it is there.
+              (should (eq course (jump '(filename . "/c/2.mp4") '(time . 9) `(parts . ,parts))))
+              (should (equal (buffer-local-value 'romacs-media--index course) 1))
+              (should (equal (buffer-local-value 'romacs-media--begin course) t))
+              (should (= opened 3))
+              (should (length= sent 1))
+              ;; One that failed has no place, and is tried again.
+              (with-current-buffer film
+                (romacs-media--failed "No such disk")
+                (should-error (bookmark-make-record) :type 'user-error))
+              (should (eq film (jump '(filename . "/c/film.mp4") '(time . 40))))
+              (should (= opened 4))
+              (should (length= sent 1))))
+        (dolist (buffer (buffer-list)) (unless (memq buffer buffers) (kill-buffer buffer)))))))
 
 (provide 'romacs-media-tests)
 ;;; romacs-media-tests.el ends here

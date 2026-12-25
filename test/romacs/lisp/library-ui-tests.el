@@ -590,6 +590,37 @@ Idle timers run in no batch session by themselves."
       (library-ui-tests--keys "v")
       (should (shown)))))
 
+(ert-deftest library-ui-preview-that-moves-point-takes-the-selection-along ()
+  "Scrolling may leave point under the layer, from where it is moved."
+  (library-ui-tests--with (library-ui-tests--books 9)
+    (library-ui-tests--keys "/ type:book RET" "n n n n")
+    (let ((moves 1))
+      (cl-letf (((symbol-function 'library-ui-preview-keep-clear)
+                 (lambda (window) (when (> moves 0) (cl-decf moves) (with-selected-window window (forward-line -2))))))
+        (run-hooks 'post-command-hook))
+      (should (= moves 0))
+      (should (library-ui-tests--boxed-p (selected-window))))))
+
+(ert-deftest library-ui-preview-goes-with-its-window ()
+  "It does not stay over what its window shows next, though another shows the screen."
+  (library-ui-tests--with (library-ui-tests--books 9)
+    (library-ui-tests--keys "/ type:book RET")
+    (split-window-below)
+    (romacs--run-window-change-functions)
+    (let ((layer (generate-new-buffer " *layer*")) (hidden nil) (screen (current-buffer)))
+      (with-current-buffer layer (setq library-ui-preview--put-at (list (selected-window) 0 0 0 0 0)))
+      (setq library-ui-preview--layer layer)
+      (cl-letf (((symbol-function 'romacs-layer-hide) (lambda (buffer) (push buffer hidden))))
+        (set-window-buffer (selected-window) (get-buffer-create "*scratch*"))
+        (romacs--run-window-change-functions)
+        (should (get-buffer-window screen t))
+        (should (equal hidden (list layer)))))))
+
+(ert-deftest library-ui-type-has-the-icon-it-is-given ()
+  "Though a role of the type's own name draws another."
+  (cl-letf (((symbol-function 'romacs-icon) (lambda (role &rest _) (format "<%s>" role))))
+    (let ((library-icons t)) (should (equal (library-ui--icon 'web) "<library-web>")))))
+
 (ert-deftest library-ui-preview-over-the-rows-has-one-height ()
   "Whatever there is to tell of an item: the list above it ends at one row."
   (let ((library-backlinks-functions

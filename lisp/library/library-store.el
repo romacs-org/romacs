@@ -139,9 +139,13 @@ Looking makes none: links are looked up for who never had a Library."
   "The extensions of items, as `library-scan-extensions' has them."
   (list (bound-and-true-p documents-extensions) (bound-and-true-p romacs-media-extensions)))
 
+(defun library--folders ()
+  "The folders of `library-sources'."
+  (delq nil (mapcar (lambda (source) (plist-get (cdr source) :folder)) library-sources)))
+
 (defun library--sources ()
   "`library-sources' with what else a scan of each is told."
-  (let ((extensions (library--extensions)) (folders (delq nil (mapcar (lambda (source) (plist-get (cdr source) :folder)) library-sources))))
+  (let ((extensions (library--extensions)) (folders (library--folders)))
     (mapcar (pcase-lambda (`(,name . ,plist))
               `(,name :name ,name :extensions ,extensions :tag-names ,library-tag-names :subjects ,library-subjects :folders ,folders ,@plist))
             library-sources)))
@@ -331,11 +335,14 @@ with half of it their rows come a frame later.")
               key)))
 
 (defun library--stretch-page (condition anchor n)
-  "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
+  "The page of up to N items that meet CONDITION in the stretch at ANCHOR.
+Of no row, it is still known where it began, for the rows before that."
   (let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
          (end (library--stretch-end (and (consp anchor) (cddr anchor)) backward))
          (all (library--and condition (and end (cons (format "(words, path) %s (?, ?)" (if backward ">=" "<=")) end))))
-         (page (romacs-rows-ask (library--rows-of "items INDEXED BY items_words" (car all) (cdr all)) nil anchor n #'ignore)))
+         (page (romacs-rows-ask (library--rows-of "items INDEXED BY items_words" (car all) (cdr all)) nil anchor n #'ignore))
+         (start (if backward :last :first)))
+    (when (and (consp anchor) (null (plist-get page start))) (setq page (plist-put page start (cddr anchor))))
     ;; What is past the stretch is still to see.
     (cond ((or (null end) (plist-get page (if backward :less :more))) page)
           (backward (plist-put (plist-put page :less t) :first end))
@@ -441,17 +448,22 @@ first.  A field's name, as \"tag:\", has no count or icon."
 (defun library-id (path)
   "The id of the item at PATH, which is kept from now on.
 Kept, it is found again when it moves, and its id with it."
-  (pcase (library--select "SELECT id, digest FROM items WHERE path = ?" path)
-    ('nil (user-error "The Library has no item %s" path))
-    (`((,id ,digest))
-     (unless digest (library--do "UPDATE items SET digest = '' WHERE path = ?" path))
+  (library--kept path (library--select "SELECT id, path, digest FROM items WHERE path = ?" path)))
+
+(defun library--kept (asked rows)
+  "The id of the item in ROWS, ((ID PATH DIGEST)), kept from now on.
+ASKED is what it was looked for by."
+  (pcase rows
+    ('nil (user-error "The Library has no item %s" asked))
+    (`((,id ,path ,digest) . ,_)
+     (unless digest (library--do "UPDATE items SET digest = '' WHERE id = ? AND digest IS NULL" id))
      ;; What could not be read is tried again.
      (when (and (member digest '(nil "")) (not (gethash id library--reads))) (library--identify id path))
      id)))
 
 (defun library--id (id-or-path)
   "The id of the item with the id or at the path ID-OR-PATH, now kept."
-  (library-id (plist-get (library--item-or-lose id-or-path) :path)))
+  (library--kept id-or-path (library--select "SELECT id, path, digest FROM items WHERE id = ?1 OR path = ?1" id-or-path)))
 
 (defun library-add (path title &rest plist)
   "Make PATH, a file, folder (ending in /), URL or name, an item; its id.
@@ -468,14 +480,15 @@ gains the :tags alone."
   "Give the item ID the tags ADD, the user's own, and take off those in REMOVE.
 Its own tags follow it wherever it moves.  One its folder gives it cannot be
 taken off."
-  (let* ((id (library--id id)) (path (plist-get (library-item id) :path)) (remove (library-scan-tags remove)))
+  ;; By its id: another Romacs may move it, and have another item where it was.
+  (let ((id (library--id id)) (remove (library-scan-tags remove)))
     (with-sqlite-transaction (library--database)
       (dolist (tag (library-scan-tags add))
-        (library--do "INSERT INTO tags VALUES (?, ?, 0, 1) ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag path))
+        (library--do "INSERT INTO tags SELECT ?1, path, 0, 1 FROM items WHERE id = ?2 ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag id))
       (dolist (tag remove)
-        (library--do "DELETE FROM tags WHERE tag = ? AND path = ? AND found = 0" tag path)
-        (library--do "UPDATE tags SET mine = 0 WHERE tag = ? AND path = ?" tag path)))
-    (when-let* ((kept (seq-intersection remove (plist-get (library-item path) :tags))))
+        (library--do "DELETE FROM tags WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2) AND found = 0" tag id)
+        (library--do "UPDATE tags SET mine = 0 WHERE tag = ?1 AND path = (SELECT path FROM items WHERE id = ?2)" tag id)))
+    (when-let* ((kept (seq-intersection remove (plist-get (library-item id) :tags))))
       (user-error "%s comes from the item's folder" (string-join kept ", ")))))
 
 (defun library-done (id &optional undo)
@@ -512,18 +525,30 @@ One that does not hold tells of another file."
   "Have one worker read all that wait, unless one does."
   (when (and library--unread (not library--reading))
     (let ((reads library--unread))
-      (setq library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) :require '(library-scan))
+      (setq library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) (library--folders) :require '(library-scan))
             library--unread nil)
       (isolate-on-done library--reading (lambda (job) (library--read-done job reads))))))
 
 (defun library--read-done (job reads)
   "Note what JOB found of READS, and read what waits."
-  (setq library--reading nil)
-  (let ((digests (with-demoted-errors "Library: %S" (isolate-await job))))
-    (dolist (read reads)
-      ;; One not written now is read again after a scan.
-      (with-demoted-errors "Library: %S" (library--identified read (cdr (assoc (cdr read) digests))))))
-  (library--read-next))
+  (let ((digests (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,path . ,digest) (with-demoted-errors "Library: %S" (isolate-await job))) (puthash path digest digests))
+    (library--note-reads reads digests)))
+
+(defun library--note-reads (reads digests)
+  "Note what DIGESTS, by path, say of READS: some now, the rest in later turns."
+  (let ((until (+ (float-time) 0.004)))
+    (condition-case err
+        (with-sqlite-transaction (library--database)
+          (while (progn (let ((read (pop reads))) (library--identified read (gethash (cdr read) digests)))
+                        (and reads (< (float-time) until)))))
+      ;; Those not written are read again after a scan.
+      (error (message "Library: %s" (error-message-string err))
+             (dolist (read reads) (when (library--read-holds-p read) (remhash (car read) library--reads)))
+             (setq reads nil))))
+  (if reads (run-with-timer 0.005 nil #'library--note-reads reads digests)
+    (setq library--reading nil)
+    (library--read-next)))
 
 (provide 'library-store)
 ;;; library-store.el ends here

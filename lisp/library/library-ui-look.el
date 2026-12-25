@@ -111,10 +111,9 @@
           ((stringp spec) spec)
           ((stringp res) res)
           ((eq library-icons 'emoji)
-           (or (alist-get sym library-ui--emojis) (alist-get res library-ui--emojis)
-               (romacs-icon sym face) ""))
-          (t (or (romacs-icon sym face)
-                 (and (symbolp res) (not (eq res sym)) (romacs-icon res face)) "")))))
+           (or (alist-get (or res sym) library-ui--emojis) (alist-get sym library-ui--emojis)
+               (romacs-icon (or res sym) face) ""))
+          (t (or (and res (romacs-icon res face)) (romacs-icon sym face) "")))))
 
 ;;;; Texts
 

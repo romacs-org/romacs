@@ -109,6 +109,8 @@
 (defun romacs-media--failed (reason)
   (romacs-media-bar-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
+  ;; It has no place to save over the last good one.
+  (setq-local bookmark-make-record-function (lambda () (user-error "%s" (substring-no-properties reason))))
   (force-mode-line-update)
   (romacs-media--show (propertize reason 'face 'error)))
 
@@ -116,6 +118,7 @@
   (romacs-media-bar-close)
   (romacs-media-client-close)
   (setq romacs-media--surface nil romacs-media--playback nil)
+  (setq-local bookmark-make-record-function #'romacs-media-bookmark-record)
   (when buffer-file-name
     (setq romacs-media--source buffer-file-name)
     (set-visited-file-modtime))
@@ -401,12 +404,25 @@ what plays and `parts-count' how many there are."
   "Play what BOOKMARK names from its time.
 Its `parts', files, are what it is one of: all of them are the playlist."
   (let-alist (cdr bookmark)
-    (let* ((source (or .filename .location)) (time (or .time 0))
-           ;; A buffer that visits it already is only told where to begin.
-           (here (and (derived-mode-p 'romacs-media-mode) (equal source buffer-file-name))))
-      (unless here
-        (set-buffer (romacs-media--player source (not (or .parts .location)) .parts (seq-position .parts source))))
-      (setq romacs-media--time time romacs-media--begin (or here (> time 0))))))
+    (let* ((source (or .filename .location)) (time (or .time 0)) (part (seq-position .parts source))
+           (old (current-buffer)) (here (romacs-media--showing source .parts)))
+      (set-buffer (or here (romacs-media--player source (not (or .parts .location)) .parts part)))
+      (cond ((null here))
+            ((and part (/= part romacs-media--index)) (romacs-media--play-from part))
+            ;; It failed.  One that is being visited opens by itself.
+            ((not (or romacs-media--surface (eq here old))) (romacs-media--open)))
+      (if (and here romacs-media--surface romacs-media--duration) (romacs-media-client-command "seek" (number-to-string time) "absolute")
+        (setq romacs-media--begin (or (and here t) (> time 0))))
+      (setq romacs-media--time time))))
+
+(defun romacs-media--showing (source parts)
+  "The media buffer of SOURCE, or of the playlist PARTS if any, or nil."
+  (seq-find (lambda (buffer)
+              (with-current-buffer buffer
+                (and (derived-mode-p 'romacs-media-mode)
+                     (if parts (equal romacs-media--playlist (vconcat parts))
+                       (and (not romacs-media--playlist) (equal source (or buffer-file-name romacs-media--source)))))))
+            (cons (current-buffer) (buffer-list))))
 
 (defun romacs-media-play-files (files)
   "Play readable local media in FILES in order, returning the player buffer.

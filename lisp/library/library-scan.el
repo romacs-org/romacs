@@ -226,11 +226,17 @@ It is what a scan would find, told from names alone."
   (when-let* ((plist (cdr source)) ((plist-get plist :folder)) (root (library-scan--root plist))
               ((and (string-prefix-p root file) (not (equal root file))
                     (not (seq-some (lambda (folder) (string-prefix-p folder file)) (library-scan--apart plist))))))
-    (let* ((holder (seq-find (lambda (folder) (string-prefix-p folder file)) (library-scan--holders plist)))
-           (base (or holder root)) (depth (if holder 1 (plist-get plist :depth)))
-           (parts (split-string (substring file (length base)) "/"))
-           (path (if (and depth (> (length parts) depth)) (concat base (string-join (take depth parts) "/") "/") file)))
-      (library-scan-entry (library-scan--row root path (plist-get plist :type)) source))))
+    (library-scan-entry (library-scan--row root (or (library-scan--item-folder root file plist) file) (plist-get plist :type)) source)))
+
+(defun library-scan--item-folder (root file plist)
+  "The folder under ROOT that FILE is in and that is one item, or nil.
+It goes down as `library-scan-folder' does by PLIST."
+  (cl-loop with holders = (library-scan--holders plist) with dir = root with left = (plist-get plist :depth)
+           for name in (butlast (split-string (substring file (length root)) "/"))
+           do (setq dir (concat dir name "/"))
+           if (member dir holders) do (setq left 1)
+           else if (eql left 1) return dir
+           else do (setq left (and left (1- left)))))
 
 (defun library-scan--holders (plist)
   "The folders of the source PLIST that only hold items."
@@ -259,7 +265,8 @@ The folders APART are not looked into."
   "The rows of what is under :folder of PLIST: the files of its :extensions.
 With :depth N, a folder N folders down is one item with all it holds, if
 it holds any such file.  :holders are folders, named from :folder, that
-only hold items: each folder in one is an item.  An item's tags are the
+only hold items: each folder in one is an item.  One that is in an item is
+none, so name each folder down to it.  An item's tags are the
 folders it is in.  What is in another source's folder is not this one's."
   (let* ((apart (library-scan--apart plist))
          (root (library-scan--root plist)) (holders (library-scan--holders plist))
@@ -292,11 +299,19 @@ that takes too long there."
   "The extensions of what is played; TOLD is `library-scan-extensions''s."
   (or (cadr told) (progn (require 'romacs-media-preview) romacs-media-extensions)))
 
-(defun library-scan-parts (path extensions)
-  "The files of EXTENSIONS under the folder PATH, relative to it, in order."
-  (let ((case-fold-search t))
+(defun library-scan--reads (extensions folders)
+  "What the folders of items are read by: (EXTENSIONS . FOLDERS).
+EXTENSIONS is as `library-scan-extensions' takes it.  FOLDERS are the
+sources', by their true names then, once for all that is read."
+  (cons (library-scan-extensions extensions) (mapcar #'library-scan--true folders)))
+
+(defun library-scan-parts (path reads)
+  "The files under the folder PATH, relative to it, in order.
+Those of READS, `library-scan--reads', and not in another source's folder."
+  (let ((case-fold-search t) (apart (remove path (library-scan--named path (cdr reads)))))
     (sort (mapcar (lambda (file) (substring file (length path)))
-                  (directory-files-recursively path (concat "\\`[^.].*\\." (regexp-opt extensions) "\\'")))
+                  (directory-files-recursively path (concat "\\`[^.].*\\." (regexp-opt (car reads)) "\\'") nil
+                                               (lambda (folder) (not (member (file-name-as-directory folder) apart)))))
           #'string-version-lessp)))
 
 (defun library-scan--size (file) (file-attribute-size (file-attributes file)))
@@ -327,36 +342,37 @@ names and sizes."
                            (mapconcat (lambda (part) (format "%s\t%s\n" part (library-scan--size (concat path part)))) parts "")
                          (library-scan--ends path)))))
 
-(defun library-scan-identify (path extensions)
-  "The digest of what is at PATH."
-  (library-scan--digest path (and (directory-name-p path) (library-scan-parts path extensions))))
+(defun library-scan-identify (path reads)
+  "The digest of what is at PATH, a folder read by READS (`library-scan--reads')."
+  (library-scan--digest path (and (directory-name-p path) (library-scan-parts path reads))))
 
-(defun library-scan-identify-all (paths extensions)
+(defun library-scan-identify-all (paths extensions folders)
   "What is at each of PATHS that can be read: ((PATH . DIGEST)...).
-EXTENSIONS is as `library-scan-extensions' takes it."
-  (cl-loop with extensions = (library-scan-extensions extensions)
-           for path in paths for digest = (ignore-errors (library-scan-identify path extensions))
+EXTENSIONS and FOLDERS are as `library-scan--reads' takes them."
+  (cl-loop with reads = (library-scan--reads extensions folders)
+           for path in paths for digest = (ignore-errors (library-scan-identify path reads))
            when digest collect (cons path digest)))
 
-(defun library-scan-probe (path extensions)
+(defun library-scan-probe (path extensions folders)
   "Wake the disk PATH is on and read what opening it reads: (DIGEST . PARTS).
 PARTS are the files in a folder that are played.
-EXTENSIONS is as `library-scan-extensions' takes it."
+EXTENSIONS and FOLDERS are as `library-scan--reads' takes them."
   (unless (file-exists-p path) (error "It is not there"))
   ;; Visiting a file looks for these beside it and above, each a wait on a cold disk.
   (pcase (dir-locals-find-file path)
     ((and (pred stringp) dir)
      (dolist (file (dir-locals--all-files dir)) (with-temp-buffer (insert-file-contents-literally file)))))
   (ignore-errors (vc-backend path))
-  (let ((parts (and (directory-name-p path) (library-scan-parts path (library-scan-extensions extensions))))
+  (let ((parts (and (directory-name-p path) (library-scan-parts path (library-scan--reads extensions folders))))
         (playable (library-scan--playable extensions)))
     (cons (library-scan--digest path parts)
           (seq-filter (lambda (part) (member (downcase (or (file-name-extension part) "")) playable)) parts))))
 
 ;;;; What changed
 
-(defun library-scan--moves (gone new extensions)
+(defun library-scan--moves (gone new reads)
   "Which of the entries NEW each item of GONE, (PATH . DIGEST), is now.
+READS is `library-scan--reads'.
 Each move is (OLD DIGEST . ENTRY).  Where a digest is new twice nothing
 moves, and where two items have it the write refuses: the user can tell
 them apart."
@@ -367,14 +383,14 @@ them apart."
     (dolist (entry (and gone new))
       (when-let* (((file-name-absolute-p (car entry)))
                   ((gethash (ignore-errors (library-scan--kind (car entry))) kinds))
-                  (digest (ignore-errors (library-scan-identify (car entry) extensions)))
+                  (digest (ignore-errors (library-scan-identify (car entry) reads)))
                   ((gethash digest olds)))
         (push entry (gethash digest news))))
     (cl-loop for digest being the hash-keys of news using (hash-values entries)
              unless (cdr entries) collect (cons (gethash digest olds) (cons digest (car entries))))))
 
-(defun library-scan--checked (move extensions)
-  "The step for MOVE, (OLD DIGEST . ENTRY), as the files are now.
+(defun library-scan--checked (move reads)
+  "The step for MOVE, (OLD DIGEST . ENTRY), as the files, by READS, are now.
 It is a write of ENTRY alone if they changed since the plan."
   ;; Only a file replaced between this and the commit of its group is missed,
   ;; the time to look at the others of the group and to write them.  Nothing
@@ -382,7 +398,7 @@ It is a write of ENTRY alone if they changed since the plan."
   ;; replaced in place.
   (pcase-let ((`(,old ,digest . ,entry) move))
     (if (and (not (file-exists-p old))
-             (equal digest (ignore-errors (library-scan-identify (car entry) extensions))))
+             (equal digest (ignore-errors (library-scan-identify (car entry) reads))))
         (cons 'move move)
       (cons 'write (library-scan-batch (list entry))))))
 
@@ -409,10 +425,11 @@ TAGS are those a scan gave it."
 In the order of their paths each batch changes few pages of an index."
   (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
-(defun library-scan--plan (entries known failed names extensions)
+(defun library-scan--plan (entries known failed names reads)
   "What makes KNOWN, of `library-scan--known', what ENTRIES say: (STEPS . MOVES).
 ENTRIES, by path, are of all sources at once, but for those FAILED tell
-nothing of.  NAMES are all the sources'.  Each step is (KIND . ARGUMENT):
+nothing of.  NAMES are all the sources', READS `library-scan--reads'.
+Each step is (KIND . ARGUMENT):
 \(write . BATCH) or (gone . PATH) for an item nobody used.  MOVES, of
 `library-scan--moves', are of those kept and come after.
 An item is gone if its source was seen and no source has its path."
@@ -428,7 +445,7 @@ An item is gone if its source was seen and no source has its path."
                    (cond ((null digest) (push path dropped))
                          ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
              known)
-    (let ((moves (library-scan--moves gone new extensions)))
+    (let ((moves (library-scan--moves gone new reads)))
       (dolist (move moves) (puthash (caddr move) t moved))
       (cons (nconc (mapcar (lambda (batch) (cons 'write batch))
                            (library-scan--batches (nconc changed (seq-remove (lambda (entry) (gethash (car entry) moved)) new))))
@@ -463,11 +480,15 @@ ENTRIES are by path.  What two sources have is the first's."
 The scan of that source tells what is wrong."
   (file-name-as-directory (condition-case nil (file-truename folder) (error (expand-file-name folder)))))
 
+(defun library-scan--named (root folders)
+  "Those of FOLDERS, true names, that are in the folder ROOT, as it names them."
+  (when-let* ((folders) (true (library-scan--true root)))
+    (cl-loop for folder in folders when (string-prefix-p true folder) collect (concat root (substring folder (length true))))))
+
 (defun library-scan--resolved (plist folders)
   "PLIST, a source's, with :folders those of FOLDERS in its own, as it names them.
 FOLDERS are true names, so that a link hides none."
-  (if-let* (((plist-get plist :folder)) (root (library-scan--root plist)) (true (library-scan--true root)))
-      `(:folders ,(cl-loop for folder in folders when (string-prefix-p true folder) collect (concat root (substring folder (length true)))) ,@plist)
+  (if (plist-get plist :folder) `(:folders ,(library-scan--named (library-scan--root plist) folders) ,@plist)
     plist))
 
 (defun library-scan--told (sources)
@@ -477,16 +498,21 @@ FOLDERS are true names, so that a link hides none."
          (folders (mapcar #'library-scan--true (plist-get shared :folders))))
     (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions :tag-names ,names :subjects ,subjects ,@(library-scan--resolved plist folders))) sources)))
 
+(defun library-scan--reads-of (sources)
+  "What SOURCES tell `library-scan--reads', or nil without any."
+  (when sources
+    (library-scan--reads (plist-get (cdar sources) :extensions) (plist-get (cdar sources) :folders))))
+
 (defun library-scan-sources (file sources)
   "Scan SOURCES and compare what they have with the database FILE.
 Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
 `library-scan--entries' have them."
-  (pcase-let* ((sources (and sources (library-scan--told sources))) (shared (cdar sources))
+  (pcase-let* ((reads (library-scan--reads-of sources)) (sources (and sources (library-scan--told sources))) (shared (cdar sources))
                (`(,entries . ,failed) (library-scan--entries sources))
                (database (sqlite-open file t)) (known (unwind-protect (library-scan--known database) (sqlite-close database))))
     ;; Without a source nobody told what the subjects are.
     (when sources (library-scan--retag entries known (plist-get shared :subjects)))
-    (cons (library-scan--plan entries known failed (mapcar #'car sources) (plist-get shared :extensions)) failed)))
+    (cons (library-scan--plan entries known failed (mapcar #'car sources) reads) failed)))
 
 ;;;; Handing it over
 
@@ -512,13 +538,13 @@ It gets a piece at a time and asks for the next when it wrote that one.
 Moves come in small groups, each looked at again just before.
 Returns what failed, ((NAME . WHY)...)."
   (pcase-let* ((`((,steps . ,moves) . ,failed) (library-scan-sources file sources))
-               (extensions (and moves (library-scan-extensions (plist-get (cdar sources) :extensions)))))
+               (reads (and moves (library-scan--reads-of sources))))
     (cl-flet ((tell (steps) (isolate-send 'parent (cons 'library-steps steps)) (isolate-receive)))
       (cl-loop for piece in (seq-partition steps library-scan--piece) for told from 1 do (tell piece)
                ;; After one the session's next write waits for the disk, so they are few.
                when (= 0 (% told library-scan--pieces)) do (library-scan-checkpoint file))
       (dolist (group (seq-partition moves library-scan--group))
-        (tell (mapcar (lambda (move) (library-scan--checked move extensions)) group))))
+        (tell (mapcar (lambda (move) (library-scan--checked move reads)) group))))
     (when (or steps moves) (library-scan-checkpoint file))
     failed))
 

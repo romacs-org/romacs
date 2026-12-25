@@ -181,7 +181,11 @@ selected item, `few' under a few results alone, or nil."
          (library-ui-home-highlight))
         ((romacs-list-rows-dim-p) (library-ui--draw-head nil)))
   ;; Whatever moved, the text or its size.
-  (when-let* ((window (get-buffer-window))) (library-ui-preview-keep-clear window))
+  (when-let* ((window (get-buffer-window)) (at (window-point window)))
+    (library-ui-preview-keep-clear window)
+    ;; It moved point: the selection goes along, and this is not run again.
+    (when (and (eq window (selected-window)) (/= at (window-point window)))
+      (let ((romacs-list-highlight-hook nil)) (romacs-list-highlight))))
   (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--item))))
 
 (defun library-ui--tell (item)
@@ -488,8 +492,11 @@ line: the name's icon, lock and box, and the gaps between them.")
              'library-ui-muted))))
 
 (defun library-ui--unshown (&rest _)
-  "Hide the layer of a screen no window shows any more."
-  (unless (get-buffer-window nil t) (library-ui--tell nil)))
+  "Hide the layer of a screen that its window, or any, shows no more."
+  (cond ((not (get-buffer-window nil t)) (library-ui--tell nil))
+        ((when-let* ((window (library-ui-preview-over))) (not (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
+         (setq library-ui--told nil)
+         (library-ui-preview-hide))))
 
 (define-derived-mode library-ui-mode romacs-list-rows-mode "Library"
   "What there is to read, watch and hear, found and opened where it was left.
