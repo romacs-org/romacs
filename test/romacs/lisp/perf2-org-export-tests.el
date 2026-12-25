@@ -761,5 +761,30 @@
       ig)
     (should (memq p7 visited))))
 
+(ert-deftest perf2-ox-exports-code-labels-breaks-and-numbers ()
+  "Export keeps code labels, line numbers, line breaks and blank blocks."
+  (cl-flet ((ascii (text)
+              (let ((inhibit-message t))
+                (with-temp-buffer
+                  (insert "* A\n" text)
+                  (org-mode)
+                  (org-export-as 'ascii nil nil t)))))
+    (dolist (type '("src sh" "example"))
+      (let ((end (car (split-string type))))
+        (should (string-match-p
+                 "| ls +(one)$"
+                 (ascii (format "#+begin_%s\nls (ref:one)\n#+end_%s\n" type end))))
+        (should (string-match-p
+                 "| ls$"
+                 (ascii (format "#+begin_%s -r\nls (ref:one)\n#+end_%s\n" type end))))))
+    (should (string-match-p "| 10  ls$" (ascii "#+begin_src sh -n10\nls\n#+end_src\n")))
+    (should (string-match-p "^ *x\n *y$" (ascii "x\\\\\ny\n")))
+    (should-not (string-match-p
+                 "nil" (let ((inhibit-message t))
+                         (with-temp-buffer
+                           (insert "* A\n#+begin_quote\n\n#+end_quote\n")
+                           (org-mode)
+                           (org-export-as 'html nil nil t)))))))
+
 (provide 'perf2-org-export-tests)
 ;;; perf2-org-export-tests.el ends here

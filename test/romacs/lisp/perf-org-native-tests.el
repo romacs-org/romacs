@@ -15,6 +15,7 @@
 (require 'cl-lib)
 (require 'org)
 (require 'org-element)
+(require 'perf-org-native-test-support)
 
 (defvar org-romacs-native-engine nil)
 
@@ -61,49 +62,6 @@ Final paragraph with <<target>> and _under_ +strike+.
 "
   "Rich Org doc exercising elements, objects, drawers, blocks, tables, links.")
 
-(defun perf-org-native--elem-sig (el)
-  "Return comparable structural signature for Org element or object EL."
-  (when el
-    (let ((par (org-element-property :parent el)))
-      (list (org-element-type el)
-            (org-element-begin el)
-            (org-element-end el)
-            (org-element-contents-begin el)
-            (org-element-contents-end el)
-            (org-element-property :post-blank el)
-            (org-element-property :raw-value el)
-            (org-element-property :level el)
-            (org-element-property :todo-keyword el)
-            (org-element-property :todo-type el)
-            (org-element-property :priority el)
-            (org-element-property :tags el)
-            (org-element-property :commentedp el)
-            (org-element-property :archivedp el)
-            (org-element-property :key el)
-            (org-element-property :value el)
-            (org-element-property :language el)
-            (org-element-property :type el)
-            (org-element-property :raw-link el)
-            (when par
-              (list (org-element-type par)
-                    (org-element-begin par)
-                    (org-element-end par)))))))
-
-(defun perf-org-native--scan-lines (text engine-on)
-  "Collect `org-element-at-point' signatures for every line of TEXT with ENGINE-ON."
-  (let ((org-romacs-native-engine engine-on)
-        (inhibit-message t)
-        out)
-    (with-temp-buffer
-      (insert text)
-      (org-mode)
-      (goto-char (point-min))
-      (while (not (eobp))
-        (push (perf-org-native--elem-sig (org-element-at-point)) out)
-        (forward-line 1))
-      (push (perf-org-native--elem-sig (org-element-at-point (point-max))) out))
-    (nreverse out)))
-
 (ert-deftest perf-org-native-at-point-parity ()
   "`org-element-at-point' matches GNU line-for-line with native engine on vs off."
   (let ((native (perf-org-native--scan-lines perf-org-native--doc t))
@@ -115,53 +73,19 @@ Final paragraph with <<target>> and _under_ +strike+.
     (should (null (car native)))
     (should (equal native gnu))))
 
-(defun perf-org-native--scan-context (text engine-on)
-  "Collect `org-element-context' signatures at every char of TEXT with ENGINE-ON."
-  (let ((org-romacs-native-engine engine-on)
-        (inhibit-message t)
-        out)
-    (with-temp-buffer
-      (insert text)
-      (org-mode)
-      (goto-char (point-min))
-      (while (not (eobp))
-        (push (cons (point) (perf-org-native--elem-sig (org-element-context))) out)
-        (forward-char 1))
-      (push (cons (point) (perf-org-native--elem-sig (org-element-context))) out))
-    (nreverse out)))
-
 (ert-deftest perf-org-native-context-parity ()
   "`org-element-context' matches GNU at every character including `last'-at-end."
   (let ((snippet "* Head *bold* ~code~\nPlain *b /i/ b* =v= [[https://a.b][D]] <<t>> [1/2].\n"))
     (should (equal (perf-org-native--scan-context snippet t)
                    (perf-org-native--scan-context snippet nil)))))
 
-(defun perf-org-native--tree-sig (tree)
-  "Extract comparable nested (TYPE BEGIN END RAW-VALUE CHILDREN...) from TREE."
-  (if (stringp tree)
-      (substring-no-properties tree)
-    (cons (list (org-element-type tree)
-                (org-element-begin tree)
-                (org-element-end tree)
-                (org-element-property :raw-value tree)
-                (org-element-property :level tree)
-                (org-element-property :todo-keyword tree)
-                (org-element-property :tags tree))
-          (mapcar #'perf-org-native--tree-sig (org-element-contents tree)))))
-
 (ert-deftest perf-org-native-parse-buffer-parity ()
-  "`org-element-parse-buffer' matches GNU across granularities."
+  "`org-element-parse-buffer' reads every property alike, natively or in Lisp."
   (dolist (gran '(headline greater-element element object))
-    (let ((sigs (mapcar
-                 (lambda (on)
-                   (let ((org-romacs-native-engine on)
-                         (inhibit-message t))
-                     (with-temp-buffer
-                       (insert perf-org-native--doc)
-                       (org-mode)
-                       (perf-org-native--tree-sig (org-element-parse-buffer gran)))))
-                 '(t nil))))
-      (should (equal (car sigs) (cadr sigs))))))
+    (let ((native (perf-org-native--parse perf-org-native--doc gran t))
+          (lisp (perf-org-native--parse perf-org-native--doc gran nil)))
+      (should (cdr native))
+      (should (equal (car native) (car lisp))))))
 
 (ert-deftest perf-org-native-parse-org-news-headlines ()
   "`org-element-parse-buffer' with `headline' granularity matches GNU on real ORG-NEWS."
