@@ -111,14 +111,15 @@ assigns anywhere may hold a value of its own by then, and is left out."
 ;;;; One file
 
 (defun romacs-lint-own--guards (guards root)
-  "Hints for those GUARDS, (LINE . FORM), of a primitive all hosts of ROOT have."
+  "Hints for those GUARDS of a primitive all hosts of ROOT have.
+Each is (LINE WHERE FORM), WHERE naming the definition it is in."
   (let ((lasting (and guards (romacs-lint-guard-lasting
-                              (delete-dups (mapcar (lambda (guard) (romacs-lint-guard-tested (cdr guard))) guards)) root))))
-    (cl-loop for (line . form) in guards
+                              (delete-dups (mapcar (lambda (guard) (romacs-lint-guard-tested (nth 2 guard))) guards)) root))))
+    (cl-loop for (line where form) in guards
              when (memq (romacs-lint-guard-tested form) lasting)
              collect (list line 'hint
-                           (format "`%S' is always true: every host that may run this tree has the primitive; fix: drop the test and the code it rules out"
-                                   form)))))
+                           (format "%s`%S' is always true: every host that may run this tree has the primitive; fix: drop the test and the code it rules out"
+                                   where form)))))
 
 (defun romacs-lint-own-findings (forms text root)
   "What FORMS, those of TEXT as (LINE . FORM), do that Romacs's own Lisp may not.
@@ -126,11 +127,12 @@ ROOT is the tree they are in.  Each finding is (LINE LEVEL WHAT)."
   (let ((loaded (mapcan (lambda (entry) (romacs-lint-own--loads (cdr entry))) forms))
         findings guards)
     (pcase-dolist (`(,line . ,form) (romacs-lint-modules-flatten forms))
-      (romacs-lint-modules-each-call
-       form (lambda (call)
-              (when (romacs-lint-guard-tested call) (push (cons line call) guards))
-              (when-let* ((what (or (romacs-lint-own--declaration call loaded) (romacs-lint-own--environment call))))
-                (push (list line 'warning what) findings))))
+      (let ((where (romacs-lint-modules--naming "in %s: " (romacs-lint-modules--form-name form))))
+        (romacs-lint-modules-each-call
+         form (lambda (call)
+                (when (romacs-lint-guard-tested call) (push (list line where call) guards))
+                (when-let* ((what (or (romacs-lint-own--declaration call loaded) (romacs-lint-own--environment call))))
+                  (push (list line 'warning (concat where what)) findings)))))
       (dolist (what (romacs-lint-own--impure form text)) (push (list line 'warning what) findings)))
     (append (nreverse findings) (romacs-lint-own--guards (nreverse guards) root))))
 

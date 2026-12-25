@@ -57,7 +57,7 @@ They are the Lisp of a tree of their own, each below a first line."
                     "(defun romacs-owntest-state () \"State.\" (or (getenv \"XDG_STATE_HOME\") \"~/.local/state\"))"
                     "(defun romacs-owntest-early () \"Early.\" (getenv-internal \"XDG_CONFIG_HOME\"))"
                     "(defun romacs-owntest-desktop () \"Desktop.\" (getenv \"XDG_CURRENT_DESKTOP\"))"))
-                 '(("romacs-owntest-xdg" "2 warning: reads $XDG_STATE_HOME itself, and an empty or relative value counts as unset")))))
+                 '(("romacs-owntest-xdg" "2 warning: in romacs-owntest-state: reads $XDG_STATE_HOME itself, and an empty or relative value counts as unset")))))
 
 (ert-deftest romacs-lint-own-tests-private-write ()
   "A private variable is written by its own file only, however it is written.
