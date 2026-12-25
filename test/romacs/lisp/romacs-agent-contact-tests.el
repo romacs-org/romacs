@@ -137,6 +137,22 @@
         (should (equal (gethash "messageId" new) (gethash "messageId" row)))
         (should (equal "dropped" (gethash "lastObserved" row)))))))
 
+(ert-deftest romacs-agent-contact-correspondence-replayed-write ()
+  (romacs-agent-contact-tests--logging
+    (setf (romacs-agent-state peer) 'running)
+    (let* ((ack (romacs-agent-tools--message-to sender peer "persist" "queue"))
+           (key (romacs-agent-item-id (car (romacs-agent-queue peer))))
+           (id (gethash "messageId" ack)))
+      (cl-flet ((state ()
+                  (let ((page (romacs-agent-contact-tests--messages "messageId" id)))
+                    (gethash "lastObserved" (aref (gethash "messages" page) 0)))))
+        (should (equal (state) "queued"))
+        (setq romacs-agent-messages--store nil)
+        (setf (romacs-agent-caught-up peer) nil)
+        (romacs-agent--confirm-input peer (romacs-mcp--object "romacsQueued" key))
+        (should-not (romacs-agent-queue peer))
+        (should (equal (state) "delivered"))))))
+
 (ert-deftest romacs-agent-contact-correspondence-drivers ()
   (romacs-agent-contact-tests--logging
     (let ((long (concat (make-string 1024 ?λ) "last page")))

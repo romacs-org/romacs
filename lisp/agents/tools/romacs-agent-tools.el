@@ -481,7 +481,7 @@ when records leave the window (historyCut) or the history source changes."
 (romacs-mcp-register-instance-tool
     "romacs_task_messages"
   "Explicit sends and replies in the last seven days, newest first. Defaults to external (independent chats). \
-Filter by session (either endpoint), kind (external, parent, child, sibling, all), since (Unix seconds), or contains (literal). \
+Filter by session (full session ID, either endpoint), kind (external, parent, child, sibling, all), since (Unix seconds), or contains (literal). \
 Pass nextCursor as cursor with the same filters. Limit 1–10. Continue clipped text with messageId and nextTextOffset as textOffset. \
 Best effort from activation. incomplete flags gaps seen this run. lastObserved is no receipt. \
 A missing reply link does not establish first contact. For delegation, results and chat history use romacs_task_read."

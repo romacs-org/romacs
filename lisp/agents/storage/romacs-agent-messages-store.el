@@ -19,6 +19,7 @@
         (progn
           (set-file-modes file #o600)
           (sqlite-execute db "PRAGMA busy_timeout = 250")
+          (sqlite-execute db "PRAGMA secure_delete = ON")
           db)
       (error (sqlite-close db) (signal (car err) (cdr err))))))
 
