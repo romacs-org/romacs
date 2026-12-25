@@ -837,7 +837,10 @@ REF must have been previously obtained with `gv-ref'."
 (make-obsolete-generalized-variable 'window-height 'enlarge-window "29.1")
 
 (gv-define-setter window-width (store)
-  `(progn (enlarge-window (- ,store (window-width)) t) ,store))
+  `(progn (enlarge-window (- ,store (window-width)
+                             (/ (window-measure-room) (frame-char-width)))
+                          t)
+          ,store))
 (make-obsolete-generalized-variable 'window-width 'enlarge-window "29.1")
 
 (gv-define-simple-setter x-get-secondary-selection x-own-secondary-selection t)
