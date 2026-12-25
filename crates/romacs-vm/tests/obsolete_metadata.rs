@@ -108,8 +108,10 @@ fn metadata_survives_counted_moving_collections_through_existing_owners() {
     vm.collect_garbage();
     assert!(vm.heap_stats().collections > before, "fixture must actually collect");
     vm.set_collection_floor(1);
-    check(&mut vm, r"(list (get 'old 'byte-obsolete-info)
-      (get 'var 'byte-obsolete-variable) (gethash 17 advertised-signature-table))",
+    // The floor still waits for the retained heap to double.
+    check(&mut vm, r#"(progn (dotimes (_ 100000) (copy-sequence "dead"))
+      (list (get 'old 'byte-obsolete-info)
+        (get 'var 'byte-obsolete-variable) (gethash 17 advertised-signature-table)))"#,
       r#"(("replacement" nil "32") (["next"] get "32") ("argument"))"#);
     assert!(vm.heap_stats().collections > before + 1, "evaluation must also collect");
 }
