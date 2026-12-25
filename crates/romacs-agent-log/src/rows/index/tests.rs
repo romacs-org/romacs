@@ -25,7 +25,6 @@ impl Drop for GivenUp {
     fn drop(&mut self) { self.0.store(true, Ordering::Release); }
 }
 
-#[expect(clippy::unnecessary_wraps, reason = "the type of `System::start`")]
 fn start(job: Job) -> io::Result<Taking> {
     let (answer, answers) = channel();
     let asker = GivenUp(Arc::default());

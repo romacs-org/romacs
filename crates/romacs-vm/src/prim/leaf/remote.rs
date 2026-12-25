@@ -1,7 +1,6 @@
 //! Leaf bridge between `Vm::remote` (`romacs-remote`) and Lisp primitives for
 //! remote paths, cached filesystem operations, search, and discovery.
 #![expect(clippy::similar_names, reason = "POSIX atime/mtime/ctime and Lisp key/value bindings mirror standard naming")]
-#![expect(clippy::unnecessary_wraps, reason = "Leaf primitive handlers share Out return type")]
 #![expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped POSIX access/nanosecond/u32 fields")]
 #![expect(clippy::needless_pass_by_value, reason = "RpcError is consumed at the Fault boundary")]
 use std::collections::HashMap;

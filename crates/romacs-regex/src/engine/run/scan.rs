@@ -118,7 +118,6 @@ impl Scan {
     }
 
     #[inline]
-    #[cfg_attr(not(test), expect(clippy::unused_self, reason = "only a test sets one"))]
     fn room(&self) -> Option<usize> {
         #[cfg(test)]
         return self.room;
