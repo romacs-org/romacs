@@ -162,13 +162,16 @@ Idle timers run in no batch session by themselves."
     (library-ui-tests--keys "/ type:book RET" "n n n")
     (let* ((drawn 0) (count (lambda (&rest _) (cl-incf drawn))))
       (advice-add 'library-place-text :before count)
-      (unwind-protect (library-ui-tests--keys "t fresh RET RET")
+      (unwind-protect (library-ui-tests--keys "t fresh RET")
         (advice-remove 'library-place-text count))
       (should (< drawn 5)))
     (should (equal (library-ui-tests--tags "demo:book-004") '("fresh")))
     (should (string-match-p "Book 004.*fresh" (buffer-string)))
     (should (equal (library-ui-tests--selected) "Book 004"))
-    (should (equal (library-ui-tests--result-count) '(99)))))
+    (should (equal (library-ui-tests--result-count) '(99)))
+    ;; With one of its own there is one to take off.
+    (library-ui-tests--keys "t RET fresh RET")
+    (should-not (library-ui-tests--tags "demo:book-004"))))
 
 (ert-deftest library-ui-acts-on-nothing-while-a-search-looks ()
   "The rows of the search before are no longer what a key means."

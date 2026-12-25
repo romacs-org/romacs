@@ -886,7 +886,7 @@ Each is a function that has it arrive."
       (setq library--reading t)
       (cl-letf (((symbol-function 'library--identified) (lambda (&rest _) (signal 'quit nil))))
         (library--note-reads (list (library--read "i1" "/x/1.pdf")) (make-hash-table)))
-      (should-not library--reading)))))
+      (should-not (or library--reading (gethash "i1" library--reads)))))))
 
 (ert-deftest library-late-read-leaves-what-another-found ()
   "Another Romacs that read the file later knows better what it is."

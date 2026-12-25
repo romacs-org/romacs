@@ -476,6 +476,10 @@ gains the :tags alone."
       (library-tag id (plist-get plist :tags) nil)
       id)))
 
+(defun library-own-tags (id)
+  "The tags of the item ID that are the user's own, not its folder's alone."
+  (mapcar #'car (library--select "SELECT tag FROM tags JOIN items USING (path) WHERE id = ? AND mine = 1 ORDER BY tag" id)))
+
 (defun library-tag (id add remove)
   "Give the item ID the tags ADD, the user's own, and take off those in REMOVE.
 Its own tags follow it wherever it moves.  One its folder gives it cannot be
@@ -539,7 +543,7 @@ read meanwhile stays as that found it."
 
 (defun library--note-reads (reads digests)
   "Note what DIGESTS, by path, say of READS: some now, the rest in later turns."
-  (let ((until (+ (float-time) 0.004)))
+  (let ((until (+ (float-time) 0.004)) (all reads))
     (condition-case err
         (with-sqlite-transaction (library--database)
           (while (progn (let ((read (pop reads))) (library--identified read (gethash (cadr read) digests)))
@@ -547,7 +551,7 @@ read meanwhile stays as that found it."
       ;; Those not written are read again after a scan.
       ((error quit)
        (message "Library: %s" (error-message-string err))
-       (dolist (read reads) (when (library--read-holds-p read) (remhash (car read) library--reads)))
+       (dolist (read all) (when (library--read-holds-p read) (remhash (car read) library--reads)))
        (setq reads nil))))
   (if reads (run-with-timer 0.005 nil #'library--note-reads reads digests)
     (setq library--reading nil)

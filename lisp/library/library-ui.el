@@ -367,10 +367,11 @@ in the Library since."
   (library-ui--changed id))
 
 (defun library-ui-tag (id add remove)
-  "Tag the item ID, the one selected, with ADD, and no more with REMOVE."
-  (interactive (let ((id (library-ui--id)))
+  "Tag the item ID, the one selected, with ADD, and no more with REMOVE.
+Only tags given by hand can go, and it asks for those if there are any."
+  (interactive (let* ((id (library-ui--id)) (own (library-own-tags id)))
                  (list id (split-string (read-string "Add tags (space-separated): ") nil t)
-                       (split-string (read-string "Remove tags (space-separated): ") nil t)))
+                       (and own (split-string (read-string (format "Remove tags (of %s): " (string-join own " "))) nil t))))
                library-ui-mode)
   (library-tag id add remove)
   (library-ui--changed id))
