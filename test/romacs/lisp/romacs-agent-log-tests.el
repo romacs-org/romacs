@@ -69,7 +69,7 @@ them inherits."
     (draw :type 'done :duration 9 :cost 0.12 :time 0)
     (let ((text (romacs-agent-log-tests--transcript)))
       (should (string-match-p "❯ count the lines" text))
-      (should (string-match-p "💭 I should run wc." text))
+      (should (string-match-p "∴ I should run wc." text))
       (should (string-match-p "wc -l notes.txt" text))
       ;; The output under its call, before what followed the call.
       (should (string-match-p "\\$ wc -l notes.txt · 2 notes.txt\n\nRunning it now." text))
@@ -89,7 +89,7 @@ them inherits."
     (draw :type 'message-end)
     (draw :type 'input :text "next")
     (should (equal (romacs-agent-log-tests--transcript)
-                   "💭 I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
+                   "∴ I think.\n\nPara one.\n\nPara two.\n\n\n❯ next\n\n"))))
 
 (ert-deftest romacs-agent-log-work-and-the-turns-end-stand-apart ()
   ;; A blank line between the agent's words and the work after them, and
@@ -205,13 +205,15 @@ them inherits."
     (puthash "b1" t (romacs-agent-approvals session))
     (draw :type 'approval :request-id "b1" :tool "Bash" :input (romacs-agent-log-tests--input "command" "rm -rf build"))
     (let ((text (romacs-agent-log-tests--transcript)))
-      (should (string-match-p "⚠ The agent wants to run Bash" text))
+      (should (string-match-p "◆ The agent wants to run Bash" text))
       (should (string-match-p "rm -rf build" text))
       (should (string-match-p "y allow" text))
       (should (string-match-p "d deny" text)))
     (should (string-match-p "waits on you" (buffer-substring-no-properties romacs-agent-log--end romacs-agent-log--input)))
     (romacs-agent-log--header-show)
     (should (string-match-p "1 waits on you" header-line-format))
+    ;; Said once: its count, in place of the state.
+    (should-not (string-search "●" header-line-format))
     ;; Answered by the user: who and how, and the block no longer waits.
     (remhash "b1" (romacs-agent-approvals session))
     (draw :type 'attributed :request-id "b1" :actor '(:kind "user" :client "editor") :decision "deny" :scope "once" :reason "not now")
@@ -589,11 +591,11 @@ IDS, `started' and `ended', units of SEQ starting and ending `t9'."
   (romacs-agent-log-tests--with
     (let ((romacs-agent-approval-policy 'allow))
       (draw :type 'approval :request-id "p" :tool "Edit")
-      (should-not (string-match-p "⚠" (romacs-agent-log-tests--transcript)))
+      (should-not (string-match-p "◆" (romacs-agent-log-tests--transcript)))
       ;; In plan mode too: plan mode is the harness's own.
       (setf (romacs-agent-options session) '(:plan t))
       (draw :type 'approval :request-id "q" :tool "Edit")
-      (should-not (string-match-p "⚠" (romacs-agent-log-tests--transcript))))))
+      (should-not (string-match-p "◆" (romacs-agent-log-tests--transcript))))))
 
 (ert-deftest romacs-agent-log-point-moves-freely-while-a-turn-runs ()
   (romacs-agent-log-tests--with
@@ -2217,6 +2219,12 @@ none when dropped.")
     (goto-char (point-min))
     (search-forward "Go on")
     (should (equal (filter-buffer-substring (line-beginning-position) (line-end-position)) "Go on"))))
+
+(ert-deftest romacs-agent-log-quotes-leave-out-thematic-breaks ()
+  (let ((romacs-agent-log-quote-lines 9))
+    (should (equal (substring-no-properties
+                    (romacs-agent-log-quote "a\n\n---\n\nb\n\n* * *\n\n_ _ _\n\nc --- d"))
+                   "a\nb\nc --- d"))))
 
 (ert-deftest romacs-agent-log-quote-hints-follow-the-transcript-map ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))

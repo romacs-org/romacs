@@ -2158,16 +2158,7 @@ reports not signed in, run without a display and with a failing browser."
         (should (equal (gethash "optionId" (gethash "outcome" (gethash "result" reply))) "opt_yes"))
         (romacs-agent--line session reply)
         (echo)
-        (should-not (romacs-agent-asks session)))
-      ;; Native title-only "Run update_steps" with rawInput.steps emits Plan status.
-      (setq seen nil)
-      (update "sessionUpdate" "tool_call" "toolCallId" "us-1" "title" "Run update_steps" "status" "in_progress"
-              "rawInput" (romacs-mcp--object
-                          "steps" (vector (romacs-mcp--object "title" "Inspect" "status" "done")
-                                          (romacs-mcp--object "title" "Patch" "status" "in_progress"))))
-      (let ((status (cl-find-if (lambda (e) (eq (plist-get e :type) 'status)) seen)))
-        (should status)
-        (should (string-match-p "Plan:.*Inspect.*Patch" (plist-get status :text)))))))
+        (should-not (romacs-agent-asks session))))))
 
 (ert-deftest romacs-agent-agy-disable-auto-update-and-usage-isolation ()
   (let ((romacs-agent-providers '(("agy" . "~/.gemini")

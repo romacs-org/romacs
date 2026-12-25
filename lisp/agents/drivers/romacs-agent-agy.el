@@ -29,7 +29,6 @@
 (require 'romacs-agent-agy-approvals)
 (require 'romacs-agent-agy-decode)
 (require 'romacs-agent-driver)
-(require 'romacs-agent-glyphs)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
 (require 'romacs-mcp)
@@ -315,26 +314,15 @@ Further mentions remain ordinary text."
 
 ;;; Reading session state for the decoder
 
-(defun romacs-agent--agy-plan-marks ()
-  "Glyph alist for formatting ACP plan and `update_steps' checklists."
-  (list (cons "completed" (romacs-agent-glyph 'ok))
-        (cons "in_progress" (romacs-agent-glyph 'step-doing))
-        (cons 'default (romacs-agent-glyph 'step-todo))))
-
 (defun romacs-agent--agy-update-context (session state update)
   "Read decode context for ACP `session/update' payload UPDATE."
   (let* ((kind (and (hash-table-p update) (gethash "sessionUpdate" update)))
          (live (romacs-agent--live-p session))
          (tool-kind (member kind '("tool_call" "tool_call_update")))
          (tid (and tool-kind (gethash "toolCallId" update)))
-         (shown (and (stringp tid) (gethash tid (romacs-agent-tools session))))
-         (raw-name (and tool-kind
-                        (or (romacs-agent--agy-update-tool-name update)
-                            (and (stringp tid) (cadr (assoc tid (plist-get state :pending-tools))))))))
+         (shown (and (stringp tid) (gethash tid (romacs-agent-tools session)))))
     (append (list :state state :reply (romacs-agent-reply session))
             (when tool-kind (list :shown shown))
-            (when (or (equal kind "plan") (equal raw-name "update_steps"))
-              (list :marks (romacs-agent--agy-plan-marks)))
             (when (and live (plist-get state :subagents) (equal kind "usage_update"))
               (when-let* ((scan (romacs-agent--agy-settled-subagents session state)))
                 (list :brain-scan scan))))))

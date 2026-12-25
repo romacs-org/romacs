@@ -131,7 +131,7 @@ string, an overlay."
             (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
               (unwind-protect
                   (progn (customize-set-variable 'romacs-agent-glyphs t)
-                         (should (string-search "📜 " (romacs-agent-header-tests--header))))
+                         (should (string-search "◇ " (romacs-agent-header-tests--header))))
                 (customize-set-variable 'romacs-agent-glyphs nil)))
             (should (string-search "History " (romacs-agent-header-tests--header)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
@@ -422,7 +422,7 @@ string, an overlay."
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list session))))
         (unwind-protect
             (progn (customize-set-variable 'romacs-agent-glyphs t)
-                   (should (string-suffix-p "✳ opus-5-5 · high  🛠️  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
+                   (should (string-suffix-p "✳ opus-5-5 · high  ●  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
           (customize-set-variable 'romacs-agent-glyphs nil))
         (should (string-suffix-p "✳ opus-5-5 · high  Working  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
       ;; A font set that cannot draw the harness's icon: its name.

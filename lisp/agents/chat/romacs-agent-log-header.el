@@ -255,10 +255,11 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
 
 (defun romacs-agent-log--header (inputs pending elapsed history)
   "Render the chat header from INPUTS, PENDING requests and ELAPSED seconds.
-HISTORY says the chat shows a read-only transcript."
+HISTORY says the chat shows a read-only transcript.  What waits on the
+user is said once: its count stands for the state."
   (romacs-agent-ui--header-line
    (append
-    (romacs-agent-ui--header-parts inputs)
+    (romacs-agent-ui--header-parts (if (> pending 0) (plist-put (copy-sequence inputs) :state nil) inputs))
     (when (> pending 0)
       `((asks . ,(propertize (format "%s %d wait%s on you" (romacs-agent-glyph 'asks) pending (if (= pending 1) "s" ""))
                              'face 'romacs-agent-log-ask))))

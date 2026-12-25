@@ -46,6 +46,20 @@
       (romacs-agent-log-toggle-thinking 'full)
       (should-not (invisible-p pos)))))
 
+(ert-deftest romacs-agent-log-thinking-heading-over-its-text ()
+  "A titled thought, as Codex sends one, reads without its asterisks."
+  (romacs-agent-log-thinking-tests--with-chat
+    (draw :type 'thinking :text "**Tracing the")
+    (draw :type 'thinking :text " path**\n\nThe index is **large**, 2**3.\n\n**Next**\n\nMore.")
+    (draw :type 'message-end)
+    (draw :type 'delta :text "Done.")
+    (let ((text (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
+      (should (string-search (string-join '("Tracing the path" "The index is **large**, 2**3." "Next" "More.")
+                                          (concat "\n\n" (romacs-agent-glyph 'thinking) " "))
+                             text))
+      (should-not (invisible-p (1+ (string-search "Tracing" text))))
+      (should (invisible-p (1+ (string-search "The index" text)))))))
+
 (ert-deftest romacs-agent-log-thinking-cutoff-cases ()
   (should-not (romacs-agent-log--thinking-cutoff "Short thought." 1 60))
   (should (= (romacs-agent-log--thinking-cutoff "First line.\nSecond line." 1 60) 10))

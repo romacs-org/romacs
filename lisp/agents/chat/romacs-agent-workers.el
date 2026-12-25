@@ -467,17 +467,17 @@ to read all."
     (and (eql version (car changes)) (cdr changes))))
 
 (defconst romacs-agent-ui--worker-kinds
-  '((approval chip-you "Needs approval" romacs-agent-approval)
-    (question chip-you "Asks you" romacs-agent-approval)
+  '(((approval question) chip-you "Need you" romacs-agent-approval "Needs you")
     (failed failure "Failed" romacs-agent-error)
     (subagents nil "Subagents" romacs-agent-dim "Subagent" "sub")
     (threads nil "Threads live" romacs-agent-dim "Thread live" "thr"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE ONE SHORT), ONE the word for a single one if another, SHORT the word
-where there is little room, GLYPH its mark's role
-\(`romacs-agent-glyph-alist') if it has one: what wants the user, by
-the marks of the threads' card, then, in words as quiet as that card's,
-its harness's own subagents running and its delegated threads still live.")
+FACE ONE SHORT), KIND a list for those that count together, ONE the word
+for a single one if another, SHORT the word where there is little room,
+GLYPH its mark's role (`romacs-agent-glyph-alist') if it has one: what
+wants the user, by the mark of the threads' card, then, in words as quiet
+as that card's, its harness's own subagents running and its delegated
+threads still live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."
@@ -496,7 +496,8 @@ its harness's own subagents running and its delegated threads still live.")
 lists them (`romacs-agent-ui--workers-told').  Its `romacs-agent-ui-short'
 says the same in fewer columns."
   (when-let* ((counts (cl-loop for kind in romacs-agent-ui--worker-kinds
-                               for count = (romacs-agent-crew-count crew (car kind))
+                               for count = (cl-loop for one in (ensure-list (car kind))
+                                                sum (romacs-agent-crew-count crew one))
                                when (> count 0) collect (cons kind count))))
     (cl-flet ((say (count)
                 (let ((text (mapconcat count counts (propertize " · " 'face 'romacs-agent-dim))))

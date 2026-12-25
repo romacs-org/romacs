@@ -107,9 +107,23 @@ they show."
         (romacs-agent-log--draw-above session nil #'all)
         (should (equal (seen) live))))))
 
+;; Defect: a plan's steps were cut once, to the width they were drawn at.
+(ert-deftest romacs-agent-log-fit-a-plan-s-steps-follow-the-width ()
+  (romacs-agent-log-fit-tests--with 40
+    (draw :type 'steps :steps `((:text ,(make-string 60 ?a) :status "doing") (:text ,(make-string 60 ?b) :status "todo")))
+    (cl-flet ((widths () (mapcar #'string-width (cdr (seen)))))
+      (should (equal (widths) '(39 39)))
+      (setq width 80)
+      (romacs-agent-log-fit)
+      (should (equal (widths) '(64 64)))
+      (setq width 40)
+      (draw :type 'steps :steps `((:text ,(make-string 60 ?a) :status "done") (:text ,(make-string 60 ?b) :status "doing")))
+      (romacs-agent-log-fit)
+      (should (equal (widths) '(39 39))))))
+
 (ert-deftest romacs-agent-log-fit-a-thought-is-cut-to-the-width ()
   (let ((thought "Reading how a reflink, a snapshot, and a copy differ on this file system. Then more."))
-    (romacs-agent-log-fit-tests--with 28
+    (romacs-agent-log-fit-tests--with 27
       (draw :type 'thinking :text (substring thought 0 50))
       (draw :type 'thinking :text (substring thought 50))
       (draw :type 'thinking :text "\n\nA second paragraph.")
@@ -121,7 +135,7 @@ they show."
       ;; One opened stays open at another width.
       (goto-char (point-min))
       (romacs-agent-log-open)
-      (setq width 28)
+      (setq width 27)
       (romacs-agent-log-fit)
       (should (= (length (seen)) 2))
       (romacs-agent-log-open)

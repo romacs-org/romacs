@@ -43,7 +43,9 @@ A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) to draw it anew at."
   (let* ((body (string-trim text))
          (links (and (or (string-search "[" body) (string-search "<" body)) (romacs-markdown-links-in-string body)))
-         (lines (split-string (romacs-agent-log-quote--plain body links) "\n" t "[ \t]*"))
+         ;; A thematic break says nothing in a preview of a few lines.
+         (lines (seq-remove (lambda (line) (string-match-p "\\`\\([-*_]\\)\\(?:[ \t]*\\1\\)\\{2,\\}\\'" line))
+                            (split-string (romacs-agent-log-quote--plain body links) "\n" t "[ \t]*")))
          (shown (seq-take lines romacs-agent-log-quote-lines))
          ;; How many lines it leaves out, when all of it was read.
          (more (and (<= (length body) romacs-agent-log-quote--read) (- (length lines) (length shown))))

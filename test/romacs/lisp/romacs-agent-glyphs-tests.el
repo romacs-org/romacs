@@ -13,13 +13,21 @@
   (require 'romacs-agent-board))
 
 (ert-deftest romacs-agent-glyphs-every-role-has-its-default ()
-  (pcase-dolist (`(,role ,default ,doc) romacs-agent-glyphs--roles)
-    (should (equal (romacs-agent-glyph role) default))
-    (should (and (stringp doc) (not (string-empty-p default)))))
-  ;; Thinking says itself by its emoji; a role left out of the table
-  ;; draws its default.
-  (should (equal (romacs-agent-glyph 'thinking) "💭"))
-  (should (equal (romacs-agent-glyph 'skill) "📜"))
+  ;; Every mark is one column, its icon as the symbol drawn without the
+  ;; font, so rows line up either way.  A picture is an icon, no emoji.
+  (dolist (font '(t nil))
+    (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () font)))
+      (let ((romacs-icons-mode t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil))
+        (pcase-dolist (`(,role ,default ,_) romacs-agent-glyphs--roles)
+          (let ((mark (romacs-agent-glyph role)))
+            (ert-info ((format "%s, font %s" role font))
+              (should (= (string-width mark) 1))
+              (should-not (string-search "\uFE0F" mark))
+              (when (symbolp default)
+                (should (eq font (<= #xE000 (aref mark 0)))))))))))
+  ;; A role left out of the table draws its default.
+  (let ((romacs-icons-source 'text))
+    (should (equal (romacs-agent-glyph 'skill) "§")))
   (should (eq (romacs-agent-glyph-face 'skill) 'romacs-agent-glyph-skill))
   (should (eq (romacs-agent-glyph-face 'shell) 'romacs-agent-glyph-exec))
   (should (eq (get-text-property 0 'face (romacs-agent-glyph-styled 'shell)) 'romacs-agent-glyph-exec))
@@ -27,6 +35,15 @@
   (let ((romacs-agent-glyph-alist nil))
     (should (equal (romacs-agent-glyph 'tool) "·")))
   (should-error (romacs-agent-glyph 'no-such-role)))
+
+(ert-deftest romacs-agent-glyphs-a-users-mark-wins-over-its-icon ()
+  (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
+    (let ((romacs-icons-mode t) (romacs-icons-source 'romacs) (romacs-icons-ascii nil)
+          (romacs-agent-glyph-alist (cons '(skill . "S!") romacs-agent-glyph-alist)))
+      (should (equal (romacs-agent-glyph 'skill) "S!"))
+      (let ((romacs-icons-ascii t))
+        (should (equal (romacs-agent-glyph 'skill) "S!"))
+        (should (string-match-p "\\`[[:ascii:]]+\\'" (romacs-agent-glyph 'thinking)))))))
 
 (ert-deftest romacs-agent-glyphs-a-change-draws-at-once ()
   ;; No reload: what is drawn next reads the table, and the views drawn
@@ -46,6 +63,17 @@
   (let ((romacs-agent-glyph-alist (cons '(output . "🤔") romacs-agent-glyph-alist)))
     (let ((text (romacs-agent-log--output "one\ntwo" 'romacs-agent-log-output (cons nil "one\ntwo"))))
       (should (string-prefix-p "  🤔 one\n     two" (substring-no-properties text))))))
+
+(ert-deftest romacs-agent-glyphs-icons-off-draws-at-once ()
+  ;; Icons turned off or on tell the views, as a changed mark does.
+  (let* ((romacs-icons-mode romacs-icons-mode) (told 0)
+         (romacs-agent-glyph-alist-changed-hook (list (lambda () (cl-incf told)))))
+    (cl-letf (((symbol-function 'romacs-icons-font-p) (lambda () t)))
+      (romacs-icons-mode 1)
+      (should-not (equal (romacs-agent-glyph 'thinking) "∴"))
+      (romacs-icons-mode -1)
+      (should (equal (romacs-agent-glyph 'thinking) "∴"))
+      (should (= told 2)))))
 
 ;; What a mark change meets: a call drawn with the old mark ends.
 (ert-deftest romacs-agent-glyphs-a-call-ends-whatever-its-mark-became ()

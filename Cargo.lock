@@ -3537,6 +3537,9 @@ dependencies = [
 name = "romacs-grammars"
 version = "0.3.0"
 dependencies = [
+ "cc",
+ "rustix",
+ "tree-sitter",
  "tree-sitter-bash",
  "tree-sitter-c",
  "tree-sitter-cpp",

@@ -9,6 +9,7 @@ pub(crate) mod elements;
 pub(crate) mod fontify;
 pub(crate) mod fontify_runs;
 mod handoff;
+pub(crate) mod headline;
 pub(crate) mod index;
 mod index_scan;
 pub(crate) mod objects;
