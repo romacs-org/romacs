@@ -213,7 +213,7 @@ fn font_get(cx, font: Value, key: Value) {
     Ok(Value::NIL)
 }}
 
-defsubr! { name = "font-put", gnu = "font.c:4358", effect = Global,
+defsubr! { name = "font-put", gnu = "font.c:4358", effect = MutatesArgs,
 fn font_put(cx, font: Value, prop: Value, val: Value) {
     let index = property_slot(cx, prop);
     if index.is_some() || prop == cx.intern(":name") {

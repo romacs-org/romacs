@@ -40,6 +40,11 @@ pub(crate) use leaf::{NO_RUNS, RUN_CHARS};
 pub(crate) enum Effect {
     /// Result depends only on arguments; no observable writes. Stageable.
     Pure,
+    /// As `Pure`, but for the options a session sets for text, printing and
+    /// file names.
+    Settings,
+    /// Writes nothing itself, but calls a function it is given.
+    Calls,
     /// Reads mutable world state (buffers, specials) but writes none.
     Reads,
     /// Mutates its arguments (setcar-like). Write-barrier candidate.
@@ -416,6 +421,12 @@ impl Descriptor {
             Self::Generated(d) => d.name,
         }
     }
+    pub(crate) fn effect(self) -> Effect {
+        match self {
+            Self::Legacy(p) => p.effect(),
+            Self::Generated(d) => d.effect,
+        }
+    }
     // Traversal kernels specialize a legacy descriptor at compile time. Keep
     // this projection inline across gate-profile codegen units so their next
     // handler remains a sibling call (traversal's bounded-stack regression).
@@ -501,7 +512,7 @@ pub(crate) const SITE_WRITERS: &[&str] = &["intern", "intern-soft", "romacs--tim
 pub(crate) fn site_leaf(d: &PrimDesc, argc: usize) -> Option<LeafBody> {
     let Body::Leaf(f) = d.body else { return None };
     let audited =
-        matches!(d.effect, Effect::Pure | Effect::Reads) || SITE_WRITERS.contains(&d.name);
+        matches!(d.effect, Effect::Pure | Effect::Settings | Effect::Reads) || SITE_WRITERS.contains(&d.name);
     (audited && d.accepts(argc) && argc <= LEAF_ARGUMENTS).then_some(f)
 }
 

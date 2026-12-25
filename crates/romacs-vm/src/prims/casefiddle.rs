@@ -1,10 +1,10 @@
 use super::{Fault, Leaf, Next, Step, Value};
 use crate::prim::leaf::RegionCase;
 
-defsubr! { name = "upcase", gnu = "casefiddle.c:368", effect = Reads,
+defsubr! { name = "upcase", gnu = "casefiddle.c:368", effect = Settings,
 fn upcase(cx, value: Value) { cx.quittable(|cx| cx.case_convert(value, false)) }}
 
-defsubr! { name = "downcase", gnu = "casefiddle.c:383", effect = Reads,
+defsubr! { name = "downcase", gnu = "casefiddle.c:383", effect = Settings,
 fn downcase(cx, value: Value) { cx.quittable(|cx| cx.case_convert(value, true)) }}
 
 /// The region commands and the case each applies, by register code.

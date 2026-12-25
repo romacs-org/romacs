@@ -1,7 +1,7 @@
 //! GNU json.c: native JSON serialization and parsing (`prim/leaf/json.rs`).
 use super::{Step, Value};
 
-defsubr! { name = "json-serialize", gnu = "json.c:589", effect = Reads,
+defsubr! { name = "json-serialize", gnu = "json.c:589", effect = Pure,
 fn json_serialize(cx, object: Value; rest args) {
     let bytes = cx.quittable(|cx| cx.json_serialize_bytes(object, args))?;
     Ok(cx.make_string(bytes, false))

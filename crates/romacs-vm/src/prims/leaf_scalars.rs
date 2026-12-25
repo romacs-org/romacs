@@ -18,7 +18,7 @@ fn exp(cx, arg: Value) {
     Ok(cx.float(result))
 }}
 
-defsubr! { name = "number-to-string", gnu = "data.c:3067", effect = Reads,
+defsubr! { name = "number-to-string", gnu = "data.c:3067", effect = Settings,
 fn number_to_string(cx, arg: Value) {
     // A fixnum's digits, formatted on the stack and copied once into the
     // string's inline bytes.

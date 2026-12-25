@@ -44,20 +44,23 @@ fn subr_native_lambda_list(cx, subr: Value) {
     Ok(Value::TRUE)
 }}
 
-// The effect class SUBR's defsubr declares (`Effect'): `pure', `reads',
-// `mutates-args' or `global'.  nil for a legacy primitive, which declares
-// none.  What a tool may assume of a call without running it: a `pure'
-// primitive reaches no state of the machine.
+// The effect class of SUBR (`Effect' in prim.rs), what a tool may assume of a
+// call without running it.  `pure': the value depends on the arguments alone.
+// `settings': also on what a session sets for text, printing and file names.
+// `calls': it writes nothing, but calls a function it is given.  `reads': it
+// reads the machine's state.  `mutates-args': it changes its first argument
+// unless its documentation names another.  `global': any of these, and writes.
 defsubr! { name = "romacs--subr-effect", gnu = "romacs:lint", effect = Pure,
 fn romacs_subr_effect(cx, subr: Value) {
-    crate::prim::arity(subr).ok_or_else(|| Fault::Wrong("subrp", subr))?;
-    Ok(match crate::prim::generated(subr).map(|d| &d.effect) {
-        Some(Effect::Pure) => cx.intern("pure"),
-        Some(Effect::Reads) => cx.intern("reads"),
-        Some(Effect::MutatesArgs) => cx.intern("mutates-args"),
-        Some(Effect::Global) => cx.intern("global"),
-        None => Value::NIL,
-    })
+    let effect = subr.index_if(6).and_then(crate::prim::descriptor).ok_or_else(|| Fault::Wrong("subrp", subr))?.effect();
+    Ok(cx.intern(match effect {
+        Effect::Pure => "pure",
+        Effect::Settings => "settings",
+        Effect::Calls => "calls",
+        Effect::Reads => "reads",
+        Effect::MutatesArgs => "mutates-args",
+        Effect::Global => "global",
+    }))
 }}
 
 // Where Rust defines OBJECT, as help-fns.el's `help-C-file-name' finds a

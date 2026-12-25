@@ -214,7 +214,7 @@ fn make_string(cx, length: Value, initial: Value; optional multibyte: Value) {
     Ok(cx.make_string(bytes, multibyte))
 }}
 
-defsubr! { name = "char-equal", gnu = "editfns.c:char-equal", effect = Reads,
+defsubr! { name = "char-equal", gnu = "editfns.c:char-equal", effect = Settings,
 fn char_equal(cx, first: Value, second: Value) {
     let first = character(first)?;
     let second = character(second)?;

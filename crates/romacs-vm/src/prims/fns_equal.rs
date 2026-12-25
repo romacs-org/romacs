@@ -3,7 +3,7 @@
 use super::{Fault, Leaf, Next, Out, Step, Value};
 pub(super) use crate::tails::next_tail;
 
-defsubr! { name = "assoc", gnu = "fns.c:2006", effect = Global,
+defsubr! { name = "assoc", gnu = "fns.c:2006", effect = Calls,
 fn assoc(cx, key: Value, alist: Value; optional testfn: Value) -> Next {
     assoc_scan(cx, key, alist, testfn, alist, alist, 0)
 }}

@@ -3,7 +3,7 @@ use super::{Leaf, Next, Step, Value};
 
 // Fmaphash over DOHASH_SAFE: FUNCTION on each used slot's key and value,
 // the next slot read once the call returns.
-defsubr! { name = "maphash", gnu = "fns.c:5960", effect = Global,
+defsubr! { name = "maphash", gnu = "fns.c:5960", effect = Calls,
 fn maphash(cx, function: Value, table: Value) -> Next {
     maphash_from(cx, function, table, 0)
 }}

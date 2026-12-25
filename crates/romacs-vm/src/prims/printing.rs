@@ -14,7 +14,7 @@ fn prin1_answered(cx: &mut Leaf<'_>, answers: Value, saved: &[Value]) -> Next {
     output(cx, saved[0], text, saved[3])
 }
 
-defsubr! { name = "prin1-to-string", gnu = "print.c:795", effect = Global,
+defsubr! { name = "prin1-to-string", gnu = "print.c:795", effect = Settings,
 fn prin1_to_string(cx, object: Value; optional noescape: Value, overrides: Value) -> Next {
     let escape = if noescape == Value::NIL { Value::TRUE } else { Value::NIL };
     answered(cx, vec![object, escape, overrides, Value::NIL], to_string_answered)

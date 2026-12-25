@@ -52,7 +52,7 @@ fn fold_fixnums<F: Fn(i64, i64) -> i64>(args: &[Value], identity: i64, op: F) ->
     Value::fixnum(result)
 }
 
-defsubr! { name = "logior", gnu = "data.c:3506", effect = Reads,
+defsubr! { name = "logior", gnu = "data.c:3506", effect = Pure,
     fn logior(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logior(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a | b) { return Ok(value); }
@@ -68,7 +68,7 @@ defsubr! { name = "logior", gnu = "data.c:3506", effect = Reads,
     }
 }
 
-defsubr! { name = "logand", gnu = "data.c:3494", effect = Reads,
+defsubr! { name = "logand", gnu = "data.c:3494", effect = Pure,
     fn logand(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logand(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, -1, |a, b| a & b) { return Ok(value); }
@@ -84,7 +84,7 @@ defsubr! { name = "logand", gnu = "data.c:3494", effect = Reads,
     }
 }
 
-defsubr! { name = "logxor", gnu = "data.c:3518", effect = Reads,
+defsubr! { name = "logxor", gnu = "data.c:3518", effect = Pure,
     fn logxor(cx; rest args) {
         if let [a, b] = *args && let Some(v) = fixnum_logxor(a, b) { return Ok(v); }
         if let Some(value) = fold_fixnums(args, 0, |a, b| a ^ b) { return Ok(value); }
@@ -100,7 +100,7 @@ defsubr! { name = "logxor", gnu = "data.c:3518", effect = Reads,
     }
 }
 
-defsubr! { name = "lognot", gnu = "data.c:3684", effect = Reads,
+defsubr! { name = "lognot", gnu = "data.c:3684", effect = Pure,
     fn lognot(cx, number: Value) {
         if number.tag_is(1) { return Ok(Value((!number.0) ^ 3)); }
         let n = cx.bignum_ref(number).ok_or_else(|| Fault::Wrong("integerp", number))?;
@@ -143,7 +143,7 @@ pub(crate) fn fixnum_ash(value: Value, count: Value) -> Option<Value> {
 /// GNU integer-width's default (bignum.c): results wider than this overflow.
 pub(super) const INTEGER_WIDTH: u64 = 65536;
 
-defsubr! { name = "ash", gnu = "data.c:3555", effect = Reads,
+defsubr! { name = "ash", gnu = "data.c:3555", effect = Pure,
     fn ash(cx, value: Value, count: Value) {
         if let Some(v) = fixnum_ash(value, count) { return Ok(v); }
         let n = cx.int_ref(value).ok_or_else(|| Fault::Wrong("integerp", value))?;

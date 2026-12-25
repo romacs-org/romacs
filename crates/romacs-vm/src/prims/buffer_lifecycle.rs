@@ -1,7 +1,7 @@
 use super::{Fault, Known, Leaf, Next, Step, Value};
 use super::hook_walk;
 
-defsubr! { name = "bufferp", gnu = "data.c:481", effect = Reads,
+defsubr! { name = "bufferp", gnu = "data.c:481", effect = Pure,
 fn bufferp(cx, object: Value) -> Value { if cx.lifecycle_buffer_p(object) { Value::TRUE } else { Value::NIL } }}
 // A FRAME's own buffers come first and its buried ones last (frame/buffers.rs).
 defsubr! { name = "buffer-list", gnu = "buffer.c:424", effect = Reads,

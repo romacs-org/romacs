@@ -100,7 +100,7 @@ fn remainder(cx: &mut Leaf<'_>, value: Option<IntResult>) -> Out {
     }
 }
 
-defsubr! { name = "mod", gnu = "data.c:3448", effect = Reads,
+defsubr! { name = "mod", gnu = "data.c:3448", effect = Pure,
 fn modulo(cx, x: Value, y: Value) {
     let (a, b) = (number(cx, x)?, number(cx, y)?);
     if let (Some(a), Some(b)) = (a.integer(), b.integer()) {
@@ -140,7 +140,7 @@ fn integer_or_marker<'a>(cx: &'a Leaf<'_>, v: Value) -> std::result::Result<IntR
     cx.numeric_operand(v)?.and_then(NumRef::integer).ok_or_else(|| Fault::Wrong("integer-or-marker-p", v))
 }
 
-defsubr! { name = "%", gnu = "data.c:3438", effect = Reads,
+defsubr! { name = "%", gnu = "data.c:3438", effect = Pure,
 fn rem(cx, x: Value, y: Value) {
     let (a, b) = (integer_or_marker(cx, x)?, integer_or_marker(cx, y)?);
     let r = integer_remainder(a, b, RemainderSign::Dividend);

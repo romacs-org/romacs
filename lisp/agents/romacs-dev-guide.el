@@ -33,6 +33,8 @@
 
 (defconst romacs-dev-guide--effects
   '((pure . "depends on its arguments alone")
+    (settings . "depends on its arguments, and on what a session sets for text, printing and file names")
+    (calls . "writes nothing, but calls a function it is given")
     (reads . "reads the machine's state, writes none")
     (mutates-args . "writes what it is given, nothing else")
     (global . "writes the machine's state"))
