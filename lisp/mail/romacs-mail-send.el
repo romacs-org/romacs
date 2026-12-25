@@ -179,19 +179,24 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
     ('forward (list 'mail-sent "Forward" "Mail-Forward"))
     (_ (list 'mail-draft "Compose" "Mail-Compose"))))
 
+(defun romacs-mail-send--separator-position ()
+  "Where the `mail-header-separator' line of this draft starts, or nil."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
+        (match-beginning 0)))))
+
 (defun romacs-mail-send--live-subject ()
   "Return the current buffer's `Subject' header value, or nil."
   (save-excursion
     (save-restriction
       (widen)
       (goto-char (point-min))
-      (let ((sep (save-excursion
-                   (if (search-forward (concat "\n" mail-header-separator) nil t)
-                       (match-beginning 0)
-                     (point-max)))))
-        (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" sep t)
-          (let ((val (string-trim (match-string-no-properties 1))))
-            (and (not (string-empty-p val)) val)))))))
+      (when (re-search-forward "^Subject:[ \t]*\\(.*\\)$" (romacs-mail-send--separator-position) t)
+        (let ((val (string-trim (match-string-no-properties 1))))
+          (and (not (string-empty-p val)) val))))))
 
 (defun romacs-mail-send--header-line ()
   "Build a Romacs Mail header line for the current compose buffer."
@@ -220,15 +225,11 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (if (and (overlayp romacs-mail-send--sep-overlay)
            (overlay-buffer romacs-mail-send--sep-overlay))
       romacs-mail-send--sep-overlay
-    (save-excursion
-      (save-restriction
-        (widen)
-        (goto-char (point-min))
-        (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
-          (setq romacs-mail-send--sep-overlay
-                (make-overlay (match-beginning 0) (match-end 0) nil t nil))
-          (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
-          romacs-mail-send--sep-overlay)))))
+    (when-let* ((start (romacs-mail-send--separator-position)))
+      (setq romacs-mail-send--sep-overlay
+            (make-overlay start (+ start (length mail-header-separator)) nil t nil))
+      (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
+      romacs-mail-send--sep-overlay)))
 
 (defun romacs-mail-send--decorate-separator ()
   "Show `mail-header-separator' as a rule across the text area, of any width.
@@ -254,10 +255,7 @@ in place of text a stretch is not drawn, but its characters, with gaps."
       (save-restriction
         (widen)
         (goto-char (point-min))
-        (let* ((sep (if (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
-                        (match-beginning 0) (point-max)))
-               (beg nil) (end nil) (count 0))
-          (goto-char (point-min))
+        (let ((sep (romacs-mail-send--separator-position)) (beg nil) (end nil) (count 0))
           (while (re-search-forward "^\\(?:In-Reply-To\\|References\\):.*\\(?:\n[ \t]+.*\\)*" sep t)
             (setq beg (or beg (match-beginning 0))
                   end (match-end 0)
@@ -286,8 +284,8 @@ in place of text a stretch is not drawn, but its characters, with gaps."
     (save-excursion
       (save-restriction
         (widen)
-        (goto-char (point-min))
-        (when (re-search-forward (concat "^" (regexp-quote mail-header-separator) "$") nil t)
+        (when-let* ((separator (romacs-mail-send--separator-position)))
+          (goto-char separator)
           (forward-line 1)
           (while (not (eobp))
             (if (not (looking-at-p "[ \t]*>[ \t]*>"))

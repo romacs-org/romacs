@@ -103,20 +103,23 @@ including empty input when ALLOW-EMPTY is non-nil."
     (delete "" (mapcar (lambda (tag) (string-trim tag "[+-]+" ""))
                        (completing-read-multiple prompt candidates nil nil nil 'romacs-mail-tag-history)))))
 
-(defun romacs-mail-read-tag-changes (prompt)
-  "Read tag changes with PROMPT: `+tag' adds, `-tag' removes, a bare tag adds.
-Return (ADD . REMOVE)."
-  (let* ((crm-separator "[ \t]+")
-         (tags (romacs-mail-known-tags))
-         (add nil) (remove nil))
-    (dolist (token (completing-read-multiple
-                    prompt (append (mapcar (lambda (tag) (concat "+" tag)) tags)
-                                   (mapcar (lambda (tag) (concat "-" tag)) tags))
-                    nil nil nil 'romacs-mail-tag-history))
-      (cond ((string-prefix-p "-" token) (push (substring token 1) remove))
-            ((string-prefix-p "+" token) (push (substring token 1) add))
-            ((not (string-empty-p token)) (push token add))))
+(defun romacs-mail-tag-changes (tokens)
+  "The changes TOKENS name, (ADD . REMOVE): `+tag' adds, `-tag' removes, a
+bare tag adds."
+  (let ((add nil) (remove nil))
+    (dolist (token tokens)
+      (if (string-prefix-p "-" token) (push (substring token 1) remove)
+        (push (string-remove-prefix "+" token) add)))
     (cons (delete "" (nreverse add)) (delete "" (nreverse remove)))))
+
+(defun romacs-mail-read-tag-changes (prompt)
+  "Read changes with PROMPT, as `romacs-mail-tag-changes' gives them."
+  (let ((crm-separator "[ \t]+") (tags (romacs-mail-known-tags)))
+    (romacs-mail-tag-changes
+     (completing-read-multiple
+      prompt (append (mapcar (lambda (tag) (concat "+" tag)) tags)
+                     (mapcar (lambda (tag) (concat "-" tag)) tags))
+      nil nil nil 'romacs-mail-tag-history))))
 
 ;;; Tagging
 
