@@ -306,8 +306,10 @@ fn a_reduced_click_survives_a_filter_without_rewriting_the_record() {
 /// macro being defined, newest first. The collector moves at every entry.
 #[test]
 fn a_greek_key_is_its_latin_one_only_where_nothing_takes_it() {
+    /// The character typed, its Latin one, and whether Ctrl is held.
+    type Key = (char, char, bool);
     // CELL(Plain): the keys to deliver, no Lisp values.
-    struct Queue(std::collections::VecDeque<(char, char, bool)>);
+    struct Queue(std::collections::VecDeque<Key>);
     impl crate::HostInput for Queue {
         fn input_pending(&mut self) -> bool { !self.0.is_empty() }
         fn redisplay(&mut self, _: crate::HostFrame) -> Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
@@ -325,7 +327,7 @@ fn a_greek_key_is_its_latin_one_only_where_nothing_takes_it() {
     let chi = ('χ', 'x', true);
     let (beta, nu) = (('β', 'b', false), ('ν', 'n', false));
     let suppressed = "(define-key map \"ν\" 'self-insert-command) (define-key map [remap self-insert-command] 'undefined)";
-    let rows: [(&str, Vec<(char, char, bool)>, &str); 9] = [
+    let rows: [(&str, Vec<Key>, &str); 9] = [
         // Half way through a prefix, and the user's own Greek binding.
         ("(define-key map [24 ?b] 'latin)", vec![chi, beta], "([24 98] latin \"C-χ β\" (98 24))"),
         ("(define-key map [24 ?b] 'latin) (define-key map [24 ?β] 'greek)", vec![chi, beta], "([24 946] greek \"C-χ β\" (946 24))"),
