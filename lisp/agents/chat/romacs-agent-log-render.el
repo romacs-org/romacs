@@ -27,6 +27,7 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
+(require 'romacs-agent-log-steps)
 (require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
@@ -509,6 +510,7 @@ on RET."
 
 (defun romacs-agent-log-draw (session event)
   "Draw SESSION's EVENT in the current chat."
+  (romacs-agent-log-steps-turn event)
   (pcase (plist-get event :type)
     ('input (romacs-agent-log--prompt event))
     ('attachments (romacs-agent-log--attachments event))
@@ -529,6 +531,7 @@ on RET."
     ('attributed (romacs-agent-log--attributed event))
     ('answered (romacs-agent-log--answered event))
     ('plan (romacs-agent-log--plan session event))
+    ('steps (romacs-agent-log-steps-draw event))
     ('done (romacs-agent-log--done session event))
     ('error (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "error")) 'romacs-agent-log-denied))
     ('unstarted (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "never started"))

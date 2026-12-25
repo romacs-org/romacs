@@ -55,6 +55,23 @@ When VERSION is non-nil, include a \"jsonrpc\" field."
     (when version (puthash "jsonrpc" version obj))
     obj))
 
+;;; Step lists
+
+(defun romacs-agent-driver-steps (items key &optional note)
+  "The `steps' event of ITEMS, a harness's list of the turn's steps, in a
+list, or nil when it names none.  ITEMS is a vector of JSON objects, each
+step's words under KEY.  NOTE is what the harness says of the list."
+  (when-let* (((vectorp items))
+              (steps (cl-loop for item across items
+                              for text = (and (hash-table-p item) (gethash key item))
+                              when (stringp text)
+                              collect (list :text text
+                                            :status (pcase (gethash "status" item)
+                                                      ((or "completed" "done") "done")
+                                                      ((or "in_progress" "inProgress") "doing")
+                                                      (_ "todo"))))))
+    (list (list :type 'steps :steps steps :note (and (stringp note) (not (string-blank-p note)) note)))))
+
 ;;; Approvals, owed lines, and modes
 
 (defun romacs-agent-driver-approval-id (run wire)
