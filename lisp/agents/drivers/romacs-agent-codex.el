@@ -26,7 +26,6 @@
 (require 'romacs-agent-codex-title)
 (require 'romacs-agent-codex-decode)
 (require 'romacs-agent-codex-tools)
-(require 'romacs-agent-glyphs)
 
 (defcustom romacs-agent-codex-service-tier nil
   "The service tier Codex's turns run on, or nil to leave it to Codex.
@@ -376,11 +375,7 @@ steers): each (TEXT IMAGES), oldest first."
     ("serverRequest/resolved"
      (let ((id (romacs-agent-driver-approval-id (plist-get (romacs-agent-driver-state session) :run)
                                                (gethash "requestId" params))))
-       (list :resolved (and (gethash id (romacs-agent-approvals session)) id))))
-    ("turn/plan/updated"
-     (list :marks (list (cons "completed" (romacs-agent-glyph 'ok))
-                        (cons "inProgress" (romacs-agent-glyph 'step-doing))
-                        (cons 'default (romacs-agent-glyph 'step-todo)))))))
+       (list :resolved (and (gethash id (romacs-agent-approvals session)) id))))))
 
 (defun romacs-agent--codex-exec-context (session line)
   "Read the values needed for an older Codex exec LINE."

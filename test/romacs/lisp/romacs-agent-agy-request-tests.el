@@ -393,5 +393,18 @@
         (should (string-match-p "unconfirmed" (buffer-string)))
         (should (eq (romacs-agent-state session) 'idle))))))
 
+(ert-deftest romacs-agent-agy-mcp-call-draws-as-its-tool ()
+  ;; Antigravity calls every MCP tool through `call_mcp_tool': its row is
+  ;; the tool's own, as in every harness's chat.
+  (let ((read (lambda (args) (json-parse-string (format "{\"name\":\"call_mcp_tool\",\"args\":%s}" args)
+                                                :object-type 'hash-table))))
+    (pcase-let ((`(,name ,input)
+                 (romacs-agent--agy-tool
+                  (funcall read "{\"ServerName\":\"romacs\",\"ToolName\":\"romacs_task_watch\",\"Arguments\":{\"unit\":\"check-1\"}}"))))
+      (should (equal name "mcp__romacs__romacs_task_watch"))
+      (should (string-suffix-p " watch check-1" (romacs-agent-log--call-row (romacs-agent-rows-name name) input))))
+    ;; What names no tool is shown as it came.
+    (should (equal (car (romacs-agent--agy-tool (funcall read "{\"ToolName\":\"x\"}"))) "call_mcp_tool"))))
+
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here

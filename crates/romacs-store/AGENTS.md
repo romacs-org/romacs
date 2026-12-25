@@ -22,8 +22,8 @@ data, edited by ops.
   one it is given, and other buffers' places are parked as anchors.
 - Edits and property changes stay inside the place's narrowing (GNU
   signals `args-out-of-range`); markers and overlays may lie outside it.
-- Overlays: geometry and typed fields (`evaporate`, `invisible`) the VM
-  lowers, a treap per owner. A query or edit costs O(owners + (1 + k)
+- Overlays: geometry and typed fields (`evaporate`, `invisible`) a
+  snapshot restores, a treap per owner; the VM reads its own plists. A query or edit costs O(owners + (1 + k)
   log o): k found, or moved plus the empty ones where it deletes; an
   empty evaporating overlay goes at once.
 - `set-buffer-multibyte`: O(1) keeping bytes, else O(n + m log m).

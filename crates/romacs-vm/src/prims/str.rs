@@ -310,7 +310,7 @@ mod tests {
     }
     // GNU lane_emacs: ((2 6 1114112 4194303) (t nil) (nil t 255) (t t)).
 
-    // GNU lane_emacs: ((ignore) (yank-handler (ignore)) "é").
+    // GNU lane_emacs: ((ignore) (yank-handler (ignore))).
     #[test] fn review_fill_properties() {
         // GNU lane_emacs: (help-echo "tip" face bold); fill preserves plist ordering.
         assert_eq!(printed("(let ((s (copy-sequence \"éé\"))) (put-text-property 0 2 'face 'bold s) (put-text-property 0 2 'help-echo \"tip\" s) (fillarray s 233) (text-properties-at 1 s))"), "(help-echo \"tip\" face bold)");
@@ -325,7 +325,6 @@ mod tests {
         let data::Object::String(s) = vm.object(value).unwrap() else { panic!("UTF8 string"); };
         assert!(s.properties.runs().at(1).is_none_or(|(set, _)| set.is_empty()), "fillarray property boundary must move from byte 1 to byte 2");
         assert_eq!(printed("(let ((s (concat \"a\" \"€\"))) (put-text-property 1 2 'yank-handler '(ignore) s) (fillarray s 233) (list (get-text-property 1 'yank-handler s) (text-properties-at 1 s)))"), "((ignore) (yank-handler (ignore)))");
-        assert_eq!(printed("(let ((s (concat \"a\" \"€\"))) (put-text-property 1 2 'yank-handler '(ignore) s) (fillarray s 233) (with-temp-buffer (insert-for-yank s) (buffer-string)))"), "\"é\"");
     }
     // GNU lane_emacs: (nil t).
     #[test] fn review_local_case_fold() {

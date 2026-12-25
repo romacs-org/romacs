@@ -534,15 +534,15 @@ fn world(store: Option<PathBuf>, dir: &Path, preload: Option<&str>) -> Option<Wo
     }
 }
 
+/// The batch world's frame: GNU batch's initial terminal frame, 80 columns
+/// by 25 lines of 1x1 characters (ledger/divergences VM2-WIN5).
+const GEOMETRY: &str = "geometry 80 25 1 1";
+
 /// What keys a batch world beside the executable: the batch chain over
 /// the GNU Lisp in DIR, on GNU batch's initial terminal frame, from this
 /// executable's path (the family `prune` bounds). No environment: the
 /// chain up to the dump point reads none of the user's directories or
 /// locale, and what else of the environment it reads its records bind.
-/// The batch world's frame: GNU batch's initial terminal frame, 80 columns
-/// by 25 lines of 1x1 characters (ledger/divergences VM2-WIN5).
-const GEOMETRY: &str = "geometry 80 25 1 1";
-
 pub(crate) fn recipe(dir: &Path) -> Vec<String> {
     let exe = std::env::current_exe().map_or_else(|e| e.to_string(), |p| p.display().to_string());
     vec!["consumer romacs-vm-gui".into(), "launch batch".into(), format!("exe {exe}"), GEOMETRY.into(),

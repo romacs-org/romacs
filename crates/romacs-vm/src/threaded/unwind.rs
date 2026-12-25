@@ -532,7 +532,7 @@ pub(super) fn closure_arity_error(e: &mut Engine<'_>, function: usize, argc: usi
 /// `void-function`; any other non-function object (a string, a number, a
 /// vector, a cons that is not a lambda list) is `invalid-function`.
 #[cold]
-pub(super) fn uncallable_condition(_e: &mut Engine<'_>, target: Value) -> &'static str {
+pub(super) fn uncallable_condition(target: Value) -> &'static str {
     if target == Value::UNBOUND || target == Value::NIL || target == Value::TRUE {
         return "void-function";
     }

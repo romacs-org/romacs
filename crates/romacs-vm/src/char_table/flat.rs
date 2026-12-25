@@ -313,17 +313,10 @@ mod tests {
     use super::*;
     use crate::char_table::reads;
 
-    /// CHECK's value.
-    fn undisturbed<T>(vm: &mut Vm, mut check: impl FnMut(&mut Vm) -> T) -> T {
-        check(vm)
-    }
-
     /// Whether each of TABLES has a view once each was to be given one.
     fn flattened(vm: &mut Vm, tables: &[Value]) -> Vec<bool> {
-        undisturbed(vm, |vm| {
-            for &table in tables { vm.flatten_table(table); }
-            tables.iter().map(|&table| vm.flat_table(table).is_some()).collect()
-        })
+        for &table in tables { vm.flatten_table(table); }
+        tables.iter().map(|&table| vm.flat_table(table).is_some()).collect()
     }
 
     /// A view gives `char_table_get` of every character read through it:
@@ -358,16 +351,13 @@ mod tests {
             codes.extend([0x3ff, 0x400, 0xffff, 0x10000, 0x10001, 0x3f_ff7f, 0x3f_ff80, CharTable::LEN - 1]);
             codes.extend((0..400).map(|_| next(CharTable::LEN)));
             codes.extend((0..200).map(|_| next(0x3000)));
-            let flat = undisturbed(&mut vm, |vm| {
-                vm.flatten_table(table);
-                let reader = vm.char_table_reader(table);
-                for &code in &codes {
-                    assert_eq!(reader.get(u32::try_from(code).unwrap()), vm.char_table_get(table, code), "round {round}, character {code}");
-                }
-                assert!(reader.get(u32::try_from(CharTable::LEN).unwrap()).is_err());
-                reader.flat.is_some()
-            });
-            assert!(flat, "round {round}: a plain table reads flat");
+            vm.flatten_table(table);
+            let reader = vm.char_table_reader(table);
+            for &code in &codes {
+                assert_eq!(reader.get(u32::try_from(code).unwrap()), vm.char_table_get(table, code), "round {round}, character {code}");
+            }
+            assert!(reader.get(u32::try_from(CharTable::LEN).unwrap()).is_err());
+            assert!(reader.flat.is_some(), "round {round}: a plain table reads flat");
         }
     }
 
@@ -380,12 +370,9 @@ mod tests {
         fields[4] = Value::integer(8).unwrap();
         let table = vm.char_table_from_literal(&fields).unwrap();
         assert_eq!(flattened(&mut vm, &[table]), [true]);
-        let read = undisturbed(&mut vm, |vm| {
-            vm.flatten_table(table);
-            let reader = vm.char_table_reader(table);
-            [65, 128, 255, 65536].map(|code| (reader.get(code), vm.char_table_get(table, code as usize)))
-        });
-        for (flat, plain) in read { assert_eq!(flat, plain); }
+        vm.flatten_table(table);
+        let reader = vm.char_table_reader(table);
+        for code in [65, 128, 255, 65536] { assert_eq!(reader.get(code), vm.char_table_get(table, code as usize)); }
     }
 
     /// A page is read once for all its characters, a table's parents
@@ -395,18 +382,15 @@ mod tests {
         let mut vm = Vm::new();
         let table = vm.eval_source_raw("(let ((p (make-char-table nil)) (c (make-char-table nil)))
               (set-char-table-range p '(900 . 1200) 'parent) (aset c 945 'own) (set-char-table-parent c p) c)").unwrap();
-        let (read, descents) = undisturbed(&mut vm, |vm| {
-            vm.flat_tables.forget();
-            vm.flatten_table(table);
-            let before = reads();
-            let reader = vm.char_table_reader(table);
-            let read = [945, 946, 1000, 899].map(|code| vm.display(reader.get(code).unwrap()).unwrap());
-            for code in 768..1024 { reader.get(code).unwrap(); }
-            let after = reads();
-            (read, [after[0] - before[0], after[1] - before[1]])
-        });
+        vm.flat_tables.forget();
+        vm.flatten_table(table);
+        let before = reads();
+        let reader = vm.char_table_reader(table);
+        let read = [945, 946, 1000, 899].map(|code| vm.display(reader.get(code).unwrap()).unwrap());
+        for code in 768..1024 { reader.get(code).unwrap(); }
+        let after = reads();
         assert_eq!(read, ["own", "parent", "parent", "nil"]);
-        assert_eq!(descents, [0, 2], "no character alone; one page, of the table and of its parent");
+        assert_eq!([after[0] - before[0], after[1] - before[1]], [0, 2], "no character alone; one page, of the table and of its parent");
         let uniprop = vm.eval_source_raw("(progn (put 'char-code-property-table 'char-table-extra-slots 5)
               (make-char-table 'char-code-property-table))").unwrap();
         assert_eq!(flattened(&mut vm, &[uniprop, Value::NIL]), [false, false]);
@@ -422,19 +406,13 @@ mod tests {
             table.set_range(0, CharTable::LEN - 1, Value::integer(i64::try_from(i).unwrap()).unwrap()).unwrap();
             vm.allocate_object(data::Object::CharTable(Box::new(table)))
         }).collect();
-        let (kept, oldest) = undisturbed(&mut vm, |vm| {
-            for &table in &tables { vm.flatten_table(table); }
-            (vm.flat_tables.views.len(), vm.flat_table(tables[0]).is_some())
-        });
-        assert_eq!((kept, oldest), (VIEWS, false));
+        for &table in &tables { vm.flatten_table(table); }
+        assert_eq!((vm.flat_tables.views.len(), vm.flat_table(tables[0]).is_some()), (VIEWS, false));
         let last = *tables.last().unwrap();
-        let (pages, read) = undisturbed(&mut vm, |vm| {
-            vm.flatten_table(last);
-            let reader = vm.char_table_reader(last);
-            let read: Vec<Value> = (0..2 * PAGES).map(|page| reader.get(u32::try_from(1000 + page * PAGE).unwrap()).unwrap()).collect();
-            (vm.flat_table(last).map(|view| view.pages.get()), read)
-        });
-        assert_eq!(pages, Some(PAGES));
+        vm.flatten_table(last);
+        let reader = vm.char_table_reader(last);
+        let read: Vec<Value> = (0..2 * PAGES).map(|page| reader.get(u32::try_from(1000 + page * PAGE).unwrap()).unwrap()).collect();
+        assert_eq!(vm.flat_table(last).map(|view| view.pages.get()), Some(PAGES));
         assert!(read.iter().all(|&value| value == Value::integer(i64::try_from(3 * VIEWS - 1).unwrap()).unwrap()));
     }
 
@@ -461,24 +439,21 @@ mod tests {
         let child = vm.allocate_object(data::Object::CharTable(Box::new(child)));
         assert_eq!(vm.char_table_get(child, 256), Ok(int(2)));
         assert!(vm.char_table_get(child, 257).is_err(), "the fixture's parent is malformed past ASCII");
-        let read = |vm: &mut Vm, fill: bool| undisturbed(vm, |vm| {
+        let read = |vm: &mut Vm, fill: bool| {
             vm.flatten_table(child);
             let reader = vm.char_table_reader(child);
             if fill { for page in 0..PAGES { reader.get(u32::try_from(65536 + page * PAGE).unwrap()).unwrap(); } }
             let pages = vm.flat_table(child).map(|view| view.pages.get());
             ([65, 256, 256, 257].map(|code| reader.get(code)), pages)
-        });
+        };
         let expected = [Ok(int(5)), Ok(int(2)), Ok(int(2)), vm.char_table_get(child, 257)];
         assert_eq!(read(&mut vm, false), (expected.clone(), Some(0)), "before the cap");
         assert_eq!(read(&mut vm, true), (expected.clone(), Some(PAGES)), "past the cap");
-        let replaced = undisturbed(&mut vm, |vm| {
-            for _ in 0..VIEWS {
-                let other = vm.allocate_object(data::Object::CharTable(Box::new(CharTable::new(Value::NIL))));
-                vm.flatten_table(other);
-            }
-            vm.flat_table(child).is_none()
-        });
-        assert!(replaced, "eight other tables read replace the child's view");
+        for _ in 0..VIEWS {
+            let other = vm.allocate_object(data::Object::CharTable(Box::new(CharTable::new(Value::NIL))));
+            vm.flatten_table(other);
+        }
+        assert!(vm.flat_table(child).is_none(), "eight other tables read replace the child's view");
         assert_eq!(read(&mut vm, false), (expected, Some(0)), "after the view was replaced");
     }
 
@@ -492,7 +467,7 @@ mod tests {
         let (a, b, c) = (table(&vm, "flat-a"), table(&vm, "flat-b"), table(&vm, "flat-c"));
         assert_eq!(flattened(&mut vm, &[a, b, c]), [true, true, true]);
         vm.eval_source_raw("(aset flat-b 65 3)").unwrap();
-        assert!(undisturbed(&mut vm, |vm| vm.flatten_table(a)), "a write to another table keeps a view");
+        assert!(vm.flatten_table(a), "a write to another table keeps a view");
         assert!(!vm.flat_tables.views.iter().any(|view| view.table == b || view.table == c), "a write drops the table's view and its children's");
         assert_eq!(flattened(&mut vm, &[c]), [true]);
         assert_eq!(vm.char_table_reader(c).get(65).unwrap().integer_value(), Some(3));

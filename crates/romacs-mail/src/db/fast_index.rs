@@ -1,7 +1,7 @@
 //! The index's non-text facts in memory, by message id: thread, excluded
 //! tags, date, and a set of messages per tag and per folder; and each
 //! thread's newest date.  Every predicate but full text is a set
-//! operation here (`query::eval`), never a read of `messages`, whose wide
+//! operation here (`db::eval`), never a read of `messages`, whose wide
 //! rows make random reads the cost of a composite query.
 
 use crate::db::bitset::Bitset;
@@ -406,12 +406,6 @@ impl FastIndex {
                 out.or(&self.excl_sets[bit]);
             }
         }
-        let extra = mask & !0x7;
-        if extra != 0 {
-            for i in self.live.iter().filter(|&i| self.msg_excl[i] & extra != 0) {
-                out.insert(i);
-            }
-        }
         out
     }
 
@@ -424,11 +418,6 @@ impl FastIndex {
             if mask & (1 << bit) != 0 {
                 set.and_not(&self.excl_sets[bit]);
             }
-        }
-        let extra = mask & !0x7;
-        if extra != 0 {
-            let rest = self.excluded(extra);
-            set.and_not(&rest);
         }
     }
 

@@ -242,13 +242,6 @@ impl<V: Value> PropSet<V> {
         Self { props: Some(props), mask }
     }
 
-    /// The 64-bit presence mask of keys in this set.
-    #[must_use]
-    #[inline]
-    pub fn mask(&self) -> u64 {
-        self.mask
-    }
-
     /// The properties, newest first.
     #[must_use]
     #[inline]
@@ -362,7 +355,7 @@ impl<V: Value> PropSet<V> {
     }
 
     /// The first property whose typed value F picks.
-    pub fn find_typed<T>(&self, f: impl Fn(&Typed) -> Option<T>) -> Option<T> {
+    pub(crate) fn find_typed<T>(&self, f: impl Fn(&Typed) -> Option<T>) -> Option<T> {
         self.props().iter().find_map(|p| f(&p.typed))
     }
 
@@ -377,40 +370,6 @@ impl<V: Value> PropSet<V> {
             }
         })
     }
-
-    /// The `invisible` value the set holds.
-    #[must_use]
-    pub fn invisible(&self) -> Option<InvisibleKey> {
-        self.find_typed(|t| {
-            if let Typed::Invisible(i) = t {
-                Some(*i)
-            } else {
-                None
-            }
-        })
-    }
-
-    /// The `display` value the set holds.
-    #[must_use]
-    pub fn display(&self) -> Option<DisplayKey> {
-        self.find_typed(|t| {
-            if let Typed::Display(d) = t {
-                Some(*d)
-            } else {
-                None
-            }
-        })
-    }
-
-    /// Whether the text is read-only or hooked: the core sends a key there
-    /// to Lisp (design section 3).
-    #[must_use]
-    pub fn guarded(&self) -> bool {
-        self.props()
-            .iter()
-            .any(|p| matches!(p.typed, Typed::ReadOnly | Typed::Hooks))
-    }
-
 }
 
 /// Classify a subtree summary when searching for bytes where KEY fails PRED.
@@ -445,7 +404,7 @@ impl<V: Value> crate::runs::Runs<PropSet<V>> {
     /// Directional monoid search: first (`Forward`) or end-of-last (`Backward`) byte
     /// in RANGE where KEY does not satisfy PRED, returning `(hit, node_visits)`.
     #[must_use]
-    pub fn prop_unlike_by_counted(
+    pub(crate) fn prop_unlike_by_counted(
         &self,
         dir: crate::runs::Dir,
         range: std::ops::Range<usize>,

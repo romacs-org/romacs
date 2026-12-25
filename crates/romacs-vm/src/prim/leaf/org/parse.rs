@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use super::ast::HeadlineSpec;
+use super::ast::{HeadlineSpec, section_element};
 use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_END, SLOT_PARENT,
     SLOT_POST_BLANK, SliceView, first_non_blank_in,
@@ -12,8 +12,9 @@ use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::OrgPoll;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, line_bounds, parse_headline, skip_indent, trim_end_ws,
+    Element, ElementKind, GreaterBlockKind, Mode, line_bounds, skip_indent, trim_end_ws,
 };
+use crate::org::headline::parse_headline;
 use crate::org::scanner::{RangeStart, parse_elements_in_range};
 use crate::org::scanner_cache::ScanCache;
 use crate::prim::{Fault, Leaf};
@@ -63,7 +64,7 @@ impl Leaf<'_> {
         let (beg_c, end_c) = self.validate_region(beg, end)?;
         let gran = self.decode_granularity(granularity)?;
         let cfg = self.org_decode_config(config, false)?;
-        let syms = OrgSyms::resolve(self);
+        let syms = OrgSyms::resolve(self, buffer, granularity);
         let (store_text, doc_len, beg_b, end_b) = match self.vm.object_if(buffer) {
             Some(data::Object::Buffer(b)) => {
                 let text = b.store_text().clone();
@@ -77,7 +78,7 @@ impl Leaf<'_> {
         };
         let headings = self.org_collect_parse_headings(buffer, beg_b..end_b, doc_len)?;
         let mut mapper = ByteCharMapper::new(&store_text);
-        let root = self.org_build_org_data_node(buffer, &store_text, &mut mapper, &syms, &cfg)?;
+        let root = self.org_build_org_data_node(&store_text, &mut mapper, &syms, &cfg, granularity)?;
         let mut pctx = ParseCtx { buffer, text: &store_text, syms, cfg: &cfg, gran, nodes_built: 0 };
         self.org_assemble_tree(&mut pctx, &mut mapper, beg_b..end_b, &headings, root)
     }
@@ -103,9 +104,12 @@ impl Leaf<'_> {
         for (idx, h) in headings.iter().enumerate() {
             self.org_parse_poll(&mut pctx.nodes_built)?;
             self.org_pop_stack_to(&mut stack, &mut root_kids, h.level)?;
-            let parent = stack.last().map_or(root, |&(_, p, _)| p);
+            let (parent, mode) = match stack.last() {
+                Some((_, parent, kids)) => (*parent, if kids.is_empty() { pctx.syms.section } else { Value::NIL }),
+                None => (root, if root_kids.is_empty() { pctx.syms.sym_first_section } else { Value::NIL }),
+            };
             let next_h = headings.get(idx + 1).map_or(region.end, |n| n.beg).min(h.end);
-            let Some((hl_node, kids)) = self.org_parse_heading_entry(pctx, mapper, h, region.end, next_h, parent)? else {
+            let Some((hl_node, kids)) = self.org_parse_heading_entry(pctx, mapper, h, region.end, next_h, (parent, mode))? else {
                 return Ok(pctx.syms.fallback);
             };
             stack.push((h.level, hl_node, kids));
@@ -142,7 +146,7 @@ impl Leaf<'_> {
         h: &HeadingSpan,
         region_end: usize,
         next_h: usize,
-        parent: Value,
+        (parent, mode): (Value, Value),
     ) -> R<Option<(Value, Vec<Value>)>> {
         let clamped_end = h.end.min(region_end);
         let line = read_byte_slice(pctx.text, h.beg..h.line_end.min(region_end), None)?;
@@ -156,8 +160,9 @@ impl Leaf<'_> {
             hl: &hl, line: &line, peek: &peek, after_line: after,
             subtree_end: clamped_end, next_heading_beg: next_h, parent,
             parse_title_objects: pctx.gran == Granularity::Object,
+            mode, granularity: pctx.syms.granularity,
         };
-        let hl_node = self.org_build_headline_node(pctx.buffer, pctx.text, mapper, &pctx.syms, pctx.cfg, &hl_spec)?;
+        let hl_node = self.org_build_headline_node(pctx.text, mapper, &pctx.syms, pctx.cfg, &hl_spec)?;
         if hl_node == pctx.syms.fallback {
             return Ok(None);
         }
@@ -224,16 +229,8 @@ impl Leaf<'_> {
         let Some(sec_beg) = first_nb else {
             return Ok(SectionResult::Empty);
         };
-        let sec_elem = Element {
-            kind: ElementKind::Section,
-            begin: sec_beg,
-            end: range.end,
-            post_affiliated: sec_beg,
-            contents_begin: Some(sec_beg),
-            contents_end: Some(range.end),
-            post_blank: 0,
-            affiliated: Vec::new(),
-        };
+        let mode = if start == RangeStart::Document { Mode::FirstSection } else { Mode::Section };
+        let sec_elem = section_element(sec_beg..range.end, mode);
         let view = SliceView::new(&slice, range.start);
         let Some(sec_node) = self.org_build_element_node(view, mapper, &pctx.syms, &sec_elem, parent, Value::NIL)? else {
             return Ok(SectionResult::Fallback);

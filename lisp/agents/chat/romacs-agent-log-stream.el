@@ -44,13 +44,17 @@ if none ended, and the start of a line after them."
 (defun romacs-agent-log--thinking-marks (body opens)
   "BODY, thinking, in its face, each paragraph after its first opened with
 the mark, its first too if it OPENS one: none reads as the answer."
-  (propertize (let* ((mark (concat (romacs-agent-glyph 'thinking) " "))
-                     (hang (romacs-agent-glyph-hang mark)))
-                (concat (if opens mark "")
-                        ;; A paragraph's later lines hang under its first's words.
-                        (replace-regexp-in-string "\n\n?" (lambda (breaks) (concat breaks (if (= (length breaks) 2) mark hang)))
-                                                  body t t)))
-              'face 'romacs-agent-log-thinking))
+  (let* ((icon (romacs-agent-glyph 'thinking)) (mark (concat icon " "))
+         (hang (romacs-agent-glyph-hang mark)) (at (if opens (list 0)))
+         (text (concat (if opens mark "")
+                       ;; A paragraph's later lines hang under its first's words.
+                       (replace-regexp-in-string "\n\n?" (lambda (breaks) (concat breaks (if (= (length breaks) 2) mark hang)))
+                                                 body t t)))
+         (start 0))
+    (while (setq start (string-search "\n\n" text start)) (push (cl-incf start 2) at))
+    (setq text (propertize text 'face 'romacs-agent-log-thinking))
+    (dolist (from at text)
+      (put-text-property from (+ from (length icon)) 'face 'romacs-agent-log-thinking-mark text))))
 
 (defun romacs-agent-log--stream-chunk (kind first held body)
   "What BODY, a stream's text of KIND, puts at its end after HELD line

@@ -169,13 +169,13 @@ impl Vm {
             return Some((condition, data));
         }
         let key_error = match (p, error) {
-            (Op::Format | Op::Message, "floating-point overflow") => return Some((self.intern("overflow-error"), Value::NIL)),
-            (Op::Format | Op::Message, crate::eval_data::PRINT_SECRET) => return Some((self.intern("print-secret"), Value::NIL)),
+            (Op::Format, "floating-point overflow") => return Some((self.intern("overflow-error"), Value::NIL)),
+            (Op::Format, crate::eval_data::PRINT_SECRET) => return Some((self.intern("print-secret"), Value::NIL)),
             (Op::Featurep, "featurep subfeature fault") => {
                 let fault = self.feature_subfeature_matches(x, y).err()?;
                 return Some(self.fault(fault));
             }
-            (Op::LookupKey | Op::UseLocalMap, "keymap required") => Some(("keymapp", x)),
+            (Op::UseLocalMap, "keymap required") => Some(("keymapp", x)),
             (Op::DefineKey, "character range end must be a character") => Some(("characterp", primitive::key_range_end(self, y)?)),
             _ => None,
         };

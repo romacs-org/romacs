@@ -367,9 +367,9 @@ comment and string syntax, its summaries made by one parse to the end."
     (cons (list 't3 :settings file)
           (cl-loop for i below n collect (cons (format "claude-lisp-%d" i) (format "/tmp/claude-config-%d" i))))))
 
-;; T3's thread titles: a store of N threads read cold, read again after
-;; its file changed (as its write-ahead log does), and kept (the read
-;; skipped, 200 lookups).
+;; T3's thread titles: a store of N threads read again after its file
+;; changed (as its write-ahead log does), and kept (the read skipped, 200
+;; lookups).
 (defun scaling--t3-store (n)
   (scaling--agent)
   (require 'romacs-agent-t3)

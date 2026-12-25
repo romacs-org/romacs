@@ -12,8 +12,6 @@ pub enum PropertyKind {
     Number,
     /// A number the registry refuses outside `0.0..=1.0`.
     UnitInterval,
-    /// A duration, carried to Lisp as seconds.
-    Seconds,
     /// One of a fixed set of symbols.
     Symbol(&'static [&'static str]),
 }
@@ -35,9 +33,6 @@ impl EffectProperty for f32 {
 }
 impl EffectProperty for u32 {
     const KIND: PropertyKind = PropertyKind::Number;
-}
-impl EffectProperty for std::time::Duration {
-    const KIND: PropertyKind = PropertyKind::Seconds;
 }
 /// The legal names of a symbol-valued property, straight from the enum.
 ///

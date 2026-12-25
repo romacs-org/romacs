@@ -352,7 +352,7 @@ impl Vm {
     /// reader Values survive an executor safepoint: the compiler roots literals.
     ///
     /// This call may mark/compact even after a short request or error.
-    /// Only the returned `Value` is rewritten for the embedder. Other raw heap
+    /// Only the returned `Value` is rewritten for the caller. Other raw heap
     /// `Value`s held by the caller must not be reused after this call. Short
     /// requests previously rarely collected; that was not a lifetime guarantee.
     /// Use `compile` and `execute_rooted` with mutable roots to retain such values.

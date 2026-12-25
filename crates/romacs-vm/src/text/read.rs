@@ -367,19 +367,8 @@ impl TextBody {
         }
         Ok(ByteOffset(self.cursor.borrow_mut().byte_of_char(self.store.text(), c.0)))
     }
-    /// The byte N characters from byte FROM when `|N|` is small; None falls
-    /// back to `char_of_byte`/`byte_of_char`.
-    #[inline]
-    pub fn step_chars(&self, from: ByteOffset, n: i64) -> Option<ByteOffset> {
-        if n.unsigned_abs() > 16 || self.is_ascii() {
-            return None;
-        }
-        self.cursor
-            .borrow_mut()
-            .step_chars(self.store.text(), from.0, n)
-            .map(ByteOffset)
-    }
-    /// Faster mutable variant for `point_reads::move_multibyte` (caller already checked `!is_ascii()`).
+    /// The byte N characters from byte FROM of non-ASCII text when `|N|` is
+    /// small; None falls back to `char_of_byte`/`byte_of_char`.
     #[inline]
     pub(crate) fn step_chars_mut(&mut self, from: ByteOffset, n: i64) -> Option<ByteOffset> {
         if n.unsigned_abs() > 16 {

@@ -9,7 +9,6 @@ use winit::window::{
     ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequest, ImeRequestData, Window,
 };
 
-use crate::render_thread::state::ImeCursorArea;
 use romacs_display_protocol::{DeviceScale, SurfaceState};
 
 /// Whether a window is created to show what is behind it: on macOS only once
@@ -98,77 +97,40 @@ impl GuiFrameNativeWindowState {
     /// Bring the present surface to `surface_config`'s geometry after a
     /// window resize, encoding the backend quirk in one place: GL's
     /// emulated swapchain needs a rebuilt window surface, every other
-    /// backend reconfigures the existing one.  Returns true when the
-    /// surface object was replaced.
+    /// backend reconfigures the existing one.
     pub(in crate::render_thread) fn surface_configure_or_rebuild(
         &mut self,
         device: &wgpu::Device,
         instance: &wgpu::Instance,
-    ) -> bool {
-        let Some(surface) = self.surface.as_mut() else { return false };
-        let mut replaced = false;
+    ) {
+        let Some(surface) = self.surface.as_mut() else { return };
         if self.surface_backend == wgpu::Backend::Gl {
             match instance.create_surface(self.window.clone()) {
-                Ok(new) => {
-                    *surface = new;
-                    replaced = true;
-                }
+                Ok(new) => *surface = new,
                 // A stale surface is better than losing the present path.
                 Err(error) => tracing::warn!("surface rebuild after resize failed: {error:?}"),
             }
         }
         surface.configure(device, &self.surface_config);
-        replaced
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::render_thread) struct NativeTextInputPolicy {
-    pub(in crate::render_thread) ime_allowed_on_create: bool,
-    pub(in crate::render_thread) initial_cursor_area: ImeCursorArea,
-}
-
-impl NativeTextInputPolicy {
-    pub(in crate::render_thread) fn for_gui_frame() -> Self {
-        Self {
-            ime_allowed_on_create: true,
-            initial_cursor_area: ImeCursorArea {
-                x: 0,
-                y: 0,
-                width: 1,
-                height: 1,
-            },
-        }
-    }
-
-    pub(in crate::render_thread) fn apply_to_window(self, window: &dyn Window) {
-        let request = if self.ime_allowed_on_create {
-            // Enabling declares the capabilities the IME may drive from here
-            // on, so the initial cursor area rides along with the request that
-            // enables the cursor-area capability instead of trailing it.
-            let capabilities = ImeCapabilities::new()
-                .with_hint_and_purpose()
-                .with_cursor_area();
-            let data = ImeRequestData::default()
-                .with_hint_and_purpose(ImeHint::NONE, ImePurpose::Normal)
-                .with_cursor_area(
-                    PhysicalPosition::new(
-                        f64::from(self.initial_cursor_area.x),
-                        f64::from(self.initial_cursor_area.y),
-                    )
-                    .into(),
-                    PhysicalSize::new(
-                        f64::from(self.initial_cursor_area.width),
-                        f64::from(self.initial_cursor_area.height),
-                    )
-                    .into(),
-                );
-            let enable = ImeEnableRequest::new(capabilities, data)
-                .expect("every requested IME capability carries its initial value");
-            ImeRequest::Enable(enable)
-        } else {
-            ImeRequest::Disable
-        };
-        let _ = window.request_ime_update(request);
-    }
+/// Enable text input on WINDOW, just made, with a placeholder cursor area.
+///
+/// Enabling declares the capabilities the IME may drive from here on, so the
+/// initial cursor area rides along with the request that enables the
+/// cursor-area capability instead of trailing it.
+pub(in crate::render_thread) fn enable_text_input(window: &dyn Window) {
+    let capabilities = ImeCapabilities::new()
+        .with_hint_and_purpose()
+        .with_cursor_area();
+    let data = ImeRequestData::default()
+        .with_hint_and_purpose(ImeHint::NONE, ImePurpose::Normal)
+        .with_cursor_area(
+            PhysicalPosition::new(0.0, 0.0).into(),
+            PhysicalSize::new(1.0, 1.0).into(),
+        );
+    let enable = ImeEnableRequest::new(capabilities, data)
+        .expect("every requested IME capability carries its initial value");
+    let _ = window.request_ime_update(ImeRequest::Enable(enable));
 }

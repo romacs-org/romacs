@@ -269,25 +269,27 @@ fn prefix_aliases_explicit_limits_and_empty_end_overlay() {
     assert_eq!(h.eval(&format!("(car (window-text-pixel-size nil 1 2 {}))", expected + column)), expected.to_string());
 }
 
-#[test]
-fn single_row_ranges_use_logical_advances_even_when_scrolled() {
-    for width in [460, 900] {
-        let mut h = hosted_with(Some((width, 450)));
-        for (dir, body) in [("right-to-left", "אבג"), ("left-to-right", "abc")] {
-            h.eval(&format!(r#"(progn (erase-buffer) (setq auto-hscroll-mode nil)
-                (set (make-local-variable 'line-prefix) ">")
-                (set (make-local-variable 'bidi-paragraph-direction) '{dir})
-                (insert "{body}") (goto-char 1) (set-window-start nil 1) (set-window-hscroll nil 0))"#));
-            let expected = h.eval("(- (car (window-text-pixel-size nil 1 4)) (car (window-text-pixel-size nil 1 2)))");
-            assert!(expected.parse::<i32>().unwrap() > 0);
-            for scroll in [0, 2] {
-                h.eval(&format!("(set-window-hscroll nil {scroll})"));
-                assert_eq!(h.eval("(car (window-text-pixel-size nil 2 2))"), "0", "{dir} {width} {scroll}");
-                assert_eq!(h.eval("(car (window-text-pixel-size nil 2 4))"), expected, "{dir} {width} {scroll}");
-            }
+fn single_row_ranges_use_logical_advances(width: u32) {
+    let mut h = hosted_with(Some((width, 450)));
+    for (dir, body) in [("right-to-left", "אבג"), ("left-to-right", "abc")] {
+        h.eval(&format!(r#"(progn (erase-buffer) (setq auto-hscroll-mode nil)
+            (set (make-local-variable 'line-prefix) ">")
+            (set (make-local-variable 'bidi-paragraph-direction) '{dir})
+            (insert "{body}") (goto-char 1) (set-window-start nil 1) (set-window-hscroll nil 0))"#));
+        let expected = h.eval("(- (car (window-text-pixel-size nil 1 4)) (car (window-text-pixel-size nil 1 2)))");
+        assert!(expected.parse::<i32>().unwrap() > 0);
+        for scroll in [0, 2] {
+            h.eval(&format!("(set-window-hscroll nil {scroll})"));
+            assert_eq!(h.eval("(car (window-text-pixel-size nil 2 2))"), "0", "{dir} {width} {scroll}");
+            assert_eq!(h.eval("(car (window-text-pixel-size nil 2 4))"), expected, "{dir} {width} {scroll}");
         }
     }
 }
+
+#[test]
+fn single_row_ranges_use_logical_advances_even_when_scrolled() { single_row_ranges_use_logical_advances(460); }
+#[test]
+fn single_row_ranges_use_logical_advances_in_a_wide_window() { single_row_ranges_use_logical_advances(900); }
 
 #[test]
 fn a_head_only_prefix_still_breaks_a_range_starting_later() {
