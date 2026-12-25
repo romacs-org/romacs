@@ -35,7 +35,7 @@ The rule, by path:
   assets/)
       every test of packages that name that file or a parent or scan its
       corpus, and of their dependents. Runtime Lisp goes to the Lisp tier too.
-  documentation (except test/gnu/ and ledger/*.org), tools/tests/,
+  documentation (except ledger/*.org), tools/tests/,
   standalone benchmark suites under crates/romacs-vm-gui/harness/{perfbench,bench,keypath}/
       nothing.
   anything else (the workspace's manifests, the toolchain, the test tools)
@@ -211,7 +211,7 @@ RUNTIME = ('lisp', 'etc')
 # The CEF release tools (tools/cef/) are checked by their Python tests alone
 # (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
-    r'^(?!test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
+    r'^(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
     r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
     r'|.*\.md$|(?!ledger/).*\.org$)')
 
@@ -253,6 +253,8 @@ QUICK_TOOLS = {
     'tools/lib/stage_usage.py': ('test_stage_usage', 'gate_test'),
     'tools/lib/cached_cc.py': ('test_cached_cc', 'gate_test'),
     'tools/lib/agents_md.py': ('test_agents_md',),
+    'tools/lib/ert_report.py': ('test_ert_report', 'test_module_ert'),
+    'tools/lib/romacs-real-ert-reporter.el': ('test_module_ert',),
     'tools/lib/ert_index.py': ('test_impact', 'test_module_ert'),
     'tools/lib/git_changes.py': ('test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),
     'tools/lib/impact.py': ('test_impact', 'test_gate_changed', 'test_dev_check', 'test_gate_evidence', 'test_quick_selection'),
@@ -275,7 +277,6 @@ QUICK_LAYOUT = (
 QUICK_INVENTORIES = {
     'agents': re.compile(r'(?:^|/)AGENTS\.md$'),
     'epoch': re.compile(r'^etc/romacs-runtime-epoch\.d/'),
-    'gaps': re.compile(r'^(?:lisp/.*\.el$|ledger/defun-gaps/)'),
 }
 # Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
@@ -312,7 +313,6 @@ SOURCE_ERT = {source: tuple(f'test/romacs/lisp/{name}' for name in names) for so
     VM + 'prim/leaf/value_order.rs': ('value-order-tests.el',),
     VM + 'prims/fileio.rs': ('draft-files-tests.el',),
     VM + 'prims/filesave.rs': ('draft-files-tests.el',),
-    'test/gnu/tools/world-digest.el': ('world-digest-tests.el',),
     'doc/themes.org': ('romacs-theme-author-tests.el',),
 }.items()}
 
@@ -392,7 +392,7 @@ def related_suites(path, named, helpers, info, readers, refs):
 
 # What the map places by where a path was, though it is gone: compiled and
 # crate sources, and the data trees the tests read whole.
-GONE_IN_PLACE = re.compile(rf'{NATIVE.pattern}|{QUIET.pattern}|^crates/[^/]+/src/|^(?:etc|ledger|assets|test/gnu)/|^lisp/.*(?<!\.el)$')
+GONE_IN_PLACE = re.compile(rf'{NATIVE.pattern}|{QUIET.pattern}|^crates/[^/]+/src/|^(?:etc|ledger|assets)/|^lisp/.*(?<!\.el)$')
 
 
 def users_of(gone, root):
@@ -406,7 +406,7 @@ def users_of(gone, root):
     elif path.suffix == '.py':
         terms += [rf'^ *(import|from) +([[:alnum:]_, ]+, *)?{stem}($|[^[:alnum:]_])', rf"'{stem}'"]
     command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
-               '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger', 'test/gnu/baseline'))]
+               '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger'))]
     done = subprocess.run(command, cwd=root, capture_output=True, text=True)
     if done.returncode > 1:
         raise RuntimeError(f'git grep: {done.stderr.strip()}')
@@ -445,16 +445,11 @@ def settle_deleted(paths, root):
     return kept, deleted, unused
 
 
-# The GNU runner's own code. python_contract.rs runs the Python suites that judge it.
-GNU_RUNNER = re.compile(r'^test/gnu/(?:[^/]+\.py|harness/.+\.el)$')
-
-
 def quick_paths(paths):
     """Run host-dependent Python suites through the tests which supply their
-    binaries, and the GNU runner's own code through its contract tests too."""
+    binaries."""
     import python_tests
-    contract = {python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']} if any(map(GNU_RUNNER.match, paths)) else set()
-    return contract.union(python_tests.ELSEWHERE.get(path, path) for path in paths)
+    return {python_tests.ELSEWHERE.get(path, path) for path in paths}
 
 
 def python_files(paths, quick=False):
@@ -570,10 +565,8 @@ def harness_rust_tests(changed, root):
                    for m in modules if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
 
 
-# python_contract.rs exercises the GNU runner over its tree. The SVG extent
-# test walks these directories recursively. Neither lists the individual inputs.
+# The SVG extent test walks these directories recursively and lists no input.
 CORPUS_READERS = {
-    'romacs-gnu-tests': re.compile(r'^test/gnu/'),
     'romacs-imaging': re.compile(r'^(?:etc|assets|crates/romacs-display-runtime/icons)/.*\.svg$'),
 }
 

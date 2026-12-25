@@ -88,8 +88,6 @@
 
 ;;; Code:
 
-(require 'cc-mode)
-
 (defgroup c-macro nil
   "Expand C macros in a region."
   :group 'c)

@@ -35,6 +35,8 @@
   (require 'romacs-lint-callback (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-complexity.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-complexity (and file (file-exists-p file) file)))
+(let ((file (and load-file-name (expand-file-name "romacs-lint-guard.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-guard (and file (file-exists-p file) file)))
 (let ((file (and load-file-name (expand-file-name "romacs-lint-read.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-read (and file (file-exists-p file) file)))
 
@@ -460,6 +462,7 @@ Prompt navigation and emulator internals need a separate fallback.")))
 (defun romacs-lint-modules-check-call (form known own emit &optional live)
   "Check FORM with guard facts KNOWN, definitions OWN and LIVE signatures via EMIT."
   (romacs-lint-callback-check form own emit live)
+  (romacs-lint-guard-check form own emit)
   (romacs-lint-modules-process-buffer form known own emit)
   (romacs-lint-modules-worker-call form own emit)
   (pcase form
