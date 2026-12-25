@@ -33,9 +33,10 @@
     (with-temp-buffer
       (insert (make-string 100000 ?λ))
       (garbage-collect)
-      (let* ((before (bytes)) (job (freeze (list 'job (buffer-snapshot)))))
-        (should (equal (snapshot-string (nth 1 job)) (buffer-string)))
-        (should (< 0 (- (bytes) before) 300000))))))
+      (let* ((before (bytes)) (snapshot (buffer-snapshot)) (job (freeze (list 'job snapshot))))
+        (should (< 0 (- (bytes) before) 300000))
+        ;; Both used here: a collection before the count frees neither.
+        (should (equal (snapshot-string (nth 1 job)) (snapshot-string snapshot)))))))
 
 (ert-deftest buffer-snapshot-worker-reads-the-text-of-the-call ()
   (let ((isolate-boot 'source) (isolate-zygotes nil) (value (list 'old)))
