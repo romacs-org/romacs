@@ -253,8 +253,6 @@ mod surface;
 mod tails;
 mod prim;
 mod point_reads;
-mod completion_generation;
-pub use completion_generation::advance_completion_generation;
 
 #[derive(Clone, romacs_snapshot::Snapshot)]
 struct Closure {

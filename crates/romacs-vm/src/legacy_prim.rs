@@ -33,17 +33,17 @@ impl Primitive {
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
             | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
             | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight | Op::RemoveOverlays
-            | Op::Bignump => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::Bignump | Op::Eval | Op::Provide => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
             | Op::DefvarBoundp | Op::DefvarSetDefault | Op::DefvarFileLocal | Op::Fboundp | Op::Set
             | Op::Makunbound | Op::MakeLocalVariable => Vm::variable_primitive,
-            Op::Provide | Op::Featurep => feature,
+            Op::Featurep => feature,
             Op::CacheStats | Op::CacheClear | Op::CacheEntries => |vm, p, _, n| vm.cache_primitive(p, n),
             Op::ProcessLines => |vm, _, start, n| vm.process_lines(start, n),
             Op::Apply | Op::Throw | Op::Signal => |_, _, _, _| Err("primitive requires executor adapter".into()),
-            Op::Load | Op::Require | Op::Eval | Op::Macroexpand | Op::AutoloadDoLoad | Op::ReadHostEvent
+            Op::Load | Op::Require | Op::Macroexpand | Op::AutoloadDoLoad | Op::ReadHostEvent
             | Op::FormatModeLine | Op::EvalToplevel => borrowed,
             p if crate::hash::is_hash_primitive(p) => Vm::hash_primitive_result,
             p if crate::regexp::is_regexp_primitive(p) => Vm::regexp_primitive_result,
@@ -118,10 +118,10 @@ fn string_as_unibyte<const ENGINE: bool>(vm: &mut Vm, _: Op, start: usize, n: us
     vm.string_as_unibyte::<ENGINE>(vm.mutator.stack[start])
 }
 
-fn feature(vm: &mut Vm, p: Op, start: usize, n: usize) -> Result<Value> {
+fn feature(vm: &mut Vm, _: Op, start: usize, n: usize) -> Result<Value> {
     match vm.mutator.stack[start..start + n] {
-        [feature] => vm.feature_primitive(p, &[feature]),
-        [feature, subfeature] => vm.feature_primitive(p, &[feature, subfeature]),
+        [feature] => vm.feature_primitive(&[feature]),
+        [feature, subfeature] => vm.feature_primitive(&[feature, subfeature]),
         _ => Err("wrong primitive arity".into()),
     }
 }

@@ -59,7 +59,7 @@ pub(crate) use clock::{live_run_time, note_collection_time, thread_instructions}
 
 pub use env::{
     BUILD_TREES, EnvList, LAUNCH_COLOURS, LAUNCH_MARKERS, RUNTIME_RECORD, SOURCE_LINK, env_snapshot, getenv, has_marker, inherited_env, lisp_env,
-    one_test_process, own_arguments, per_process_env, runtime_lisp, runtime_root, source_directory, take_marker,
+    one_test_process, per_process_env, runtime_lisp, runtime_root, source_directory, take_marker,
 };
 pub(crate) use env::{RUNTIME_EPOCH, found_runtime};
 

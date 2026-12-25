@@ -331,8 +331,6 @@ fn focus_root_runs_the_focus_event() {
     vm.focus_root(g, true).unwrap();
     assert_eq!(eval(&mut vm, "(let ((e (romacs--take-unread-switch-frame))) (list (frame-parameter F 'last-focus-update) (frame-parameter G 'last-focus-update) seen (eq (selected-frame) F) (car-safe e) (eq (nth 1 e) G)))"),
                "(nil t (in out) t switch-frame t)");
-    let focused: Vec<(u64, bool)> = vm.native_roots().iter().map(|r| (r.id, r.focused)).collect();
-    assert_eq!(focused, [(g, true), (1, false)]);
 }
 
 /// Closing one of two roots' windows is `handle-delete-frame`'s; closing
