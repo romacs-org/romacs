@@ -17,15 +17,17 @@ thread_local! {
 }
 
 /// Make a fresh directory named for NAME in `TMPDIR` and point VM's HOME,
-/// XDG directories and runtime directory (mode 0700) under it, ahead of
-/// any others a `getenv` would find. Returns that HOME, which lasts as long
-/// as the calling thread.
+/// XDG directories, runtime directory (mode 0700) and temporary directory
+/// under it, ahead of any others a `getenv` would find: a session no test
+/// ends as an exit does leaves Org's temporary directories behind. Returns
+/// that HOME, which lasts as long as the calling thread.
 pub fn private_home(vm: &mut romacs_vm::Vm, name: &str) -> PathBuf {
     let temp = fast_tempdir::fast_tempdir(&format!("romacs-home-{name}-"));
     let home = temp.path().to_path_buf();
     HOMES.with_borrow_mut(|homes| homes.push(temp));
     let entries = [("HOME", home.clone()), ("XDG_CONFIG_HOME", home.join("config")), ("XDG_CACHE_HOME", home.join("cache")),
-                   ("XDG_DATA_HOME", home.join("data")), ("XDG_STATE_HOME", home.join("state")), ("XDG_RUNTIME_DIR", home.join("run"))]
+                   ("XDG_DATA_HOME", home.join("data")), ("XDG_STATE_HOME", home.join("state")), ("XDG_RUNTIME_DIR", home.join("run")),
+                   ("TMPDIR", home.join("tmp"))]
         .map(|(variable, path)| {
             std::fs::create_dir_all(&path).unwrap();
             serde_json::to_string(&format!("{variable}={}", path.display())).unwrap()
