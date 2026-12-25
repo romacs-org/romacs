@@ -1,6 +1,7 @@
 use crate::thread_comm::ClipboardCommand;
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
+use romacs_display_protocol::Selection;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use winit::event_loop::OwnedDisplayHandle;
@@ -26,13 +27,14 @@ const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 
 trait ClipboardBackend: Send {
-    fn set_text(&mut self, text: Option<&str>) -> Result<(), String>;
+    fn set_text(&mut self, selection: Selection, text: Option<&str>) -> Result<(), String>;
 
-    /// The clipboard's text, by DEADLINE wherever the platform's own read can be
+    /// SELECTION's text, by DEADLINE wherever the platform's own read can be
     /// bounded: the worker is serial, so a longer wait expires the requests
     /// behind it.
     fn text(
         &mut self,
+        selection: Selection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String>;
 
@@ -204,15 +206,15 @@ fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: &Receiver<Servic
 fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand) -> (u64, crate::thread_comm::Reply) {
     use crate::thread_comm::Reply;
     match command {
-        ClipboardCommand::SetText { text, request, .. } => {
-            let result = backend.set_text(text.as_deref());
+        ClipboardCommand::SetText { selection, text, request, .. } => {
+            let result = backend.set_text(selection, text.as_deref());
             if let Err(err) = &result {
                 tracing::warn!("clipboard set failed: {err}");
             }
             (request, Reply::Done(result))
         }
-        ClipboardCommand::GetText { expires_at, request } => {
-            let result = read_text(backend, expires_at);
+        ClipboardCommand::GetText { selection, expires_at, request } => {
+            let result = read_text(backend, selection, expires_at);
             if let Err(err) = &result {
                 tracing::warn!("clipboard read failed: {err}");
             }
@@ -239,13 +241,14 @@ fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand
     }
 }
 
-/// The clipboard's text on BACKEND, or `None` when it holds none.  The two
+/// SELECTION's text on BACKEND, or `None` when it holds none.  The two
 /// absence reasons stay inside the runtime (see `text_policy`).
 fn read_text(
     backend: &mut dyn ClipboardBackend,
+    selection: Selection,
     deadline: Instant,
 ) -> Result<Option<String>, String> {
-    let text = backend.text(deadline)?.into_option();
+    let text = backend.text(selection, deadline)?.into_option();
     // CLOCK: a read cut off by its deadline did not show that there is no text.
     if text.is_none() && Instant::now() >= deadline {
         return Err("clipboard text read timed out".to_owned());
@@ -285,6 +288,9 @@ struct ArboardClipboard {
     /// Text, offers and images on X11, connected on first use.
     #[cfg(target_os = "linux")]
     x11: Option<x11_selection::X11SelectionReader>,
+    /// This session's primary selection, where the system has none.
+    #[cfg(not(target_os = "linux"))]
+    primary: Option<String>,
 }
 
 impl ArboardClipboard {
@@ -294,6 +300,8 @@ impl ArboardClipboard {
                 clipboard,
                 #[cfg(target_os = "linux")]
                 x11: None,
+                #[cfg(not(target_os = "linux"))]
+                primary: None,
             })
             .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
     }
@@ -331,27 +339,45 @@ impl ArboardClipboard {
     }
 }
 
-/// arboard's portable calls address the system clipboard, which is
-/// `LinuxClipboardKind::Clipboard` on Linux.
 impl ClipboardBackend for ArboardClipboard {
-    fn set_text(&mut self, text: Option<&str>) -> Result<(), String> {
-        match text {
-            Some(text) => self.clipboard.set_text(text.to_owned()),
-            None => self.clipboard.clear(),
+    fn set_text(&mut self, selection: Selection, text: Option<&str>) -> Result<(), String> {
+        std::cfg_select! {
+            target_os = "linux" => {{
+                use arboard::{ClearExtLinux as _, LinuxClipboardKind, SetExtLinux as _};
+                let kind = match selection {
+                    Selection::Clipboard => LinuxClipboardKind::Clipboard,
+                    Selection::Primary => LinuxClipboardKind::Primary,
+                };
+                match text {
+                    Some(text) => self.clipboard.set().clipboard(kind).text(text.to_owned()),
+                    None => self.clipboard.clear_with().clipboard(kind),
+                }
+            }}
+            _ => {
+                match (selection, text) {
+                    (Selection::Primary, text) => { self.primary = text.map(str::to_owned); Ok(()) }
+                    (Selection::Clipboard, Some(text)) => self.clipboard.set_text(text.to_owned()),
+                    (Selection::Clipboard, None) => self.clipboard.clear(),
+                }
+            }
         }
         .map_err(|err| err.to_string())
     }
 
     fn text(
         &mut self,
+        selection: Selection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
         std::cfg_select! {
             // arboard waits for an X11 owner as long as it likes.
-            target_os = "linux" => { self.with_x11(|reader| reader.read_text(deadline)) }
+            target_os = "linux" => { self.with_x11(|reader| reader.read_text(selection, deadline)) }
             _ => {
                 let _ = deadline;
-                Self::text_result(self.clipboard.get_text())
+                match selection {
+                    Selection::Clipboard => Self::text_result(self.clipboard.get_text()),
+                    Selection::Primary => Ok(self.primary.clone().map_or(text_policy::TextRead::Indeterminate, text_policy::TextRead::Text)),
+                }
             }
         }
     }
@@ -442,10 +468,13 @@ impl WaylandClipboard {
     /// Text where the compositor has no data-control.  smithay-clipboard's read
     /// takes no deadline, so it is made on a thread of its own, which keeps
     /// that clipboard when the owner does not answer in time.
-    fn library_text(&mut self, deadline: Instant) -> Result<text_policy::TextRead, String> {
+    fn library_text(&mut self, selection: Selection, deadline: Instant) -> Result<text_policy::TextRead, String> {
         let clipboard = self.library()?;
         let (clipboard, read) = before(deadline, move || {
-            let read = clipboard.get().load();
+            let read = match selection {
+                Selection::Clipboard => clipboard.get().load(),
+                Selection::Primary => clipboard.get().load_primary(),
+            };
             (clipboard, read)
         })?;
         self.clipboard = Some(clipboard);
@@ -482,6 +511,7 @@ impl WaylandClipboard {
 impl ClipboardBackend for WaylandClipboard {
     fn set_text(
         &mut self,
+        selection: Selection,
         text: Option<&str>,
     ) -> Result<(), String> {
         let Some(text) = text else {
@@ -493,18 +523,22 @@ impl ClipboardBackend for WaylandClipboard {
         let clipboard = self.library()?;
         // smithay-clipboard queues ownership requests to its protocol worker;
         // success here means accepted by that API, not compositor confirmation.
-        clipboard.get().store(text.to_owned());
+        match selection {
+            Selection::Clipboard => clipboard.get().store(text.to_owned()),
+            Selection::Primary => clipboard.get().store_primary(text.to_owned()),
+        }
         self.clipboard = Some(clipboard);
         Ok(())
     }
 
     fn text(
         &mut self,
+        selection: Selection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
         match self.data_control_reader() {
-            Some(reader) => reader.read_text(deadline),
-            None => self.library_text(deadline),
+            Some(reader) => reader.read_text(selection, deadline),
+            None => self.library_text(selection, deadline),
         }
     }
 

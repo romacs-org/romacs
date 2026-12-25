@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""The desktop's selections with a real pointer and real owners, on a private compositor.
+
+The other program is `wl-copy', stopped (SIGSTOP) where an owner has to keep
+its text to itself, and `wl-paste' reads what Romacs offers.
+
+  offers    a drag offers its text to other programs
+  keeps     their later selection survives the end of ours
+  pastes    a middle click pastes theirs, point after it
+  meanwhile what is typed while the owner is slow stays after the paste
+  silent    an owner that never answers pastes nothing, says so, and holds
+            up neither the keys nor the next read
+  gone      a paste whose buffer was killed goes nowhere
+  yank      C-g ends the wait of a C-y at once
+
+usage: primary_live.py --romacs BIN --output DIR
+"""
+import argparse
+import base64
+import json
+from pathlib import Path
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+import agent_runner
+import parity_live
+from server_live import Server, VirtualPointer, until
+
+LEFT, MIDDLE = 0x110, 0x112
+SETUP = r"""(run-at-time 0 nil (lambda ()
+  (switch-to-buffer "work") (erase-buffer) (insert "alpha beta gamma\nsecond line\n") (goto-char (point-min))
+  (delete-other-windows) (setq mouse-yank-at-point nil interprogram-paste-function #'romacs-clipboard-selection-value)
+  (kill-new "from the ring")))"""
+PLACE = r"""(with-selected-window (get-buffer-window "work" t)
+  (let ((xy (posn-x-y (posn-at-point %s))) (edges (window-body-pixel-edges)))
+    (list (+ (car edges) (car xy) 1) (+ (cadr edges) (cdr xy) 8))))"""
+
+STATE = r"""(list (with-current-buffer "*Messages*" (buffer-substring (max 1 (- (point-max) 300)) (point-max)))
+  (and (get-buffer "work") (with-current-buffer "work" (list (buffer-string) (point) (mark t) mark-active))) (buffer-name (window-buffer)))"""
+
+
+class Desk:
+    """The session, its pointer and the programs beside it."""
+
+    def __init__(self, server):
+        self.server, self.pointer, self.owners = server, VirtualPointer(server.env), []
+
+    def fresh(self):
+        self.server.eval(SETUP)
+        until(lambda: self.text() == 'alpha beta gamma\nsecond line\n', 10, 'the text')
+
+    def text(self):
+        text = self.server.eval('(with-current-buffer "work" (base64-encode-string (encode-coding-string (buffer-string) (quote utf-8)) t))')
+        return base64.b64decode(text.strip('"')).decode()
+
+    def said(self, words):
+        return until(lambda: self.server.eval(f'(with-current-buffer "*Messages*" (save-excursion (goto-char (point-max)) (and (search-backward "{words}" nil t) t)))') == 't',
+                     10, f'{words!r} said')
+
+    def button(self, button, down):
+        self.pointer.send(5, 2, struct.pack('<III', int(time.time() * 1000) & 0xffffffff, button, down))
+        self.pointer.send(5, 4)
+        time.sleep(.05)
+
+    def at(self, position):
+        self.pointer.move(*map(int, self.server.eval(PLACE % position).strip('()').split()))
+        time.sleep(.05)
+
+    def click(self, button, position):
+        self.at(position)
+        self.button(button, 1)
+        self.button(button, 0)
+
+    def drag(self, start, end):
+        self.at(start)
+        self.button(LEFT, 1)
+        for position in range(start + 1, end + 1):
+            self.at(position)
+        self.button(LEFT, 0)
+
+    def own(self, text, *which):
+        """Another program owns TEXT, WHICH being --primary or nothing."""
+        owner = subprocess.Popen(['wl-copy', '--foreground', '--type', 'text/plain;charset=utf-8', *which, text],
+                                 env=self.server.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.owners.append(owner)
+        until(lambda: self.others(*which) == text, 10, f'{text!r} owned')
+        return owner
+
+    def others(self, *which):
+        """What another program would paste."""
+        try:
+            done = subprocess.run(['wl-paste', '--no-newline', *which], env=self.server.env, capture_output=True, text=True, timeout=.5)
+        except subprocess.TimeoutExpired:  # a stopped owner's
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    def close(self):
+        for owner in self.owners:
+            for sent in (signal.SIGCONT, signal.SIGTERM):
+                if owner.poll() is None:
+                    owner.send_signal(sent)
+            owner.wait(5)
+
+
+def offers(desk):
+    desk.fresh()
+    desk.drag(7, 11)
+    return until(lambda: desk.others('--primary') == 'beta', 10, 'beta offered')
+
+
+def keeps(desk):
+    desk.own('θεωρία', '--primary')
+    desk.click(LEFT, 3)
+    time.sleep(.5)
+    return desk.server.eval('(with-current-buffer "work" (region-active-p))') == 'nil' and desk.others('--primary') == 'θεωρία'
+
+
+def pastes(desk):
+    desk.click(MIDDLE, 7)
+    until(lambda: desk.text().startswith('alpha θεωρίαbeta'), 10, 'the paste')
+    return desk.server.eval('(with-current-buffer "work" (list (window-point (get-buffer-window)) (mark t)))') == '(13 7)'
+
+
+def meanwhile(desk):
+    desk.fresh()
+    owner = desk.own('slow ', '--primary')
+    owner.send_signal(signal.SIGSTOP)
+    desk.click(MIDDLE, 7)
+    desk.server.keys('xyz')
+    until(lambda: desk.text().startswith('alpha xyzbeta'), 1, 'the keys typed at once')
+    owner.send_signal(signal.SIGCONT)
+    return until(lambda: desk.text().startswith('alpha slow xyzbeta'), 10, 'the paste before them')
+
+
+def silent(desk):
+    desk.fresh()
+    desk.server.eval('(with-current-buffer "*Messages*" (let ((inhibit-read-only t)) (erase-buffer)))')
+    owner = desk.own('never', '--primary')
+    owner.send_signal(signal.SIGSTOP)
+    desk.click(MIDDLE, 7)
+    desk.server.keys('k')
+    until(lambda: desk.text().startswith('alpha kbeta'), 1, 'the key typed at once')
+    desk.said('Nothing pasted')
+    if 'never' in desk.text():
+        return False
+    desk.own('next ', '--primary')
+    desk.click(MIDDLE, 1)
+    return until(lambda: desk.text().startswith('next alpha kbeta'), 10, 'the next paste')
+
+
+def gone(desk):
+    desk.fresh()
+    owner = desk.own('lost', '--primary')
+    owner.send_signal(signal.SIGSTOP)
+    desk.click(MIDDLE, 7)
+    print('killed', desk.server.eval('(list (kill-buffer "work") (get-buffer "work"))'), flush=True)
+    owner.send_signal(signal.SIGCONT)
+    desk.said('Its buffer is gone')
+    return desk.server.eval('(seq-some (lambda (b) (with-current-buffer b (save-excursion (goto-char 1) (and (not (string-search "*" (buffer-name))) (search-forward "lost" nil t))))) (buffer-list))') == 'nil'
+
+
+def yank(desk):
+    desk.fresh()
+    owner = desk.own('never')
+    owner.send_signal(signal.SIGSTOP)
+    desk.server.eval('(progn (defun yank-timed () (interactive) (let ((from (float-time))) (condition-case nil (progn (call-interactively (function yank)) (setq yank-ended (list (quote yanked) (- (float-time) from)))) (quit (setq yank-ended (list (quote quit) (- (float-time) from))))))) (setq yank-ended nil) (global-set-key [f5] (function yank-timed)))')
+    desk.server.keys('-k', 'F5')
+    time.sleep(.2)
+    desk.server.keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
+    ended = until(lambda: (lambda answer: answer != 'nil' and answer)(desk.server.eval('yank-ended')), 10, 'the yank ended')
+    print('yank', ended, flush=True)
+    how, seconds = ended.strip('()').split()
+    return how == 'quit' and float(seconds) < .9 and desk.text() == 'alpha beta gamma\nsecond line\n'
+
+
+def journey(args, out):
+    server = Server(args, out, 'ps')
+    desk = None
+    try:
+        server.client('-n', str(server.file('a.txt')))
+        server.keyboard_ready()
+        desk = Desk(server)
+        steps = (offers, keeps, pastes, meanwhile, silent, gone, yank)
+        results = {}
+        for step in steps:
+            if args.only and step.__name__ not in args.only:
+                continue
+            try:
+                results[step.__name__] = bool(step(desk))
+            except Exception as error:  # a step's failure is its result
+                results[step.__name__] = repr(error)
+            if results[step.__name__] is not True:
+                print(step.__name__, server.eval(STATE), repr(desk.others('--primary')), flush=True)
+        return {**results, 'ok': all(value is True for value in results.values())}
+    finally:
+        if desk:
+            desk.close()
+        server.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--romacs', required=True)
+    parser.add_argument('--output', required=True)
+    parser.add_argument('--only', nargs='*')
+    parser.add_argument('--tools', default=parity_live.TOOLS)
+    args = parser.parse_args()
+    out = Path(args.output)
+    out.mkdir(parents=True, exist_ok=False)
+    try:
+        results = {'primary': journey(args, out)}
+    except Exception as error:  # the journey's failure is its result
+        results = {'primary': {'ok': False, 'error': repr(error)}}
+    print('primary', json.dumps(results['primary'], ensure_ascii=False), flush=True)
+    return 0 if agent_runner.report(results)['status'] == 'PASS' else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

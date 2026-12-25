@@ -2,23 +2,26 @@
 
 use super::PaintSender;
 use crate::thread_comm::{ClipboardCommand, RenderCommand, Reply};
+use romacs_display_protocol::Selection;
+
+const OFFER_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 impl PaintSender {
-    /// Ask the display worker for CLIPBOARD text, given up at `EXPIRES_AT`.
+    /// Ask the display worker for SELECTION's text, given up at `EXPIRES_AT`.
     /// Nobody waits here: ANSWER is called on the bridge's thread, or dropped
     /// when the display goes. Missing text gives `Ok(None)`, while an empty
     /// string is a successful text reply.
     ///
     /// # Errors
     /// The request cannot be queued.
-    pub fn read_clipboard_text(&self, expires_at: std::time::Instant,
+    pub fn read_selection_text(&self, selection: Selection, expires_at: std::time::Instant,
                                answer: Box<dyn FnOnce(Result<Option<String>, String>) + Send>) -> Result<(), String> {
-        romacs_display_protocol::call_count::count("sender.read_clipboard_text");
+        romacs_display_protocol::call_count::count("sender.read_selection_text");
         let answer = move |reply| answer(match reply {
             Reply::Text(text) => text,
             other => Err(format!("clipboard read answered {other:?}")),
         });
-        self.clipboard_ask(|request| ClipboardCommand::GetText { expires_at, request }, Box::new(answer))
+        self.clipboard_ask(|request| ClipboardCommand::GetText { selection, expires_at, request }, Box::new(answer))
     }
 
     /// The MIME types the CLIPBOARD owner offers, as the display names them
@@ -62,6 +65,21 @@ impl PaintSender {
         )
     }
 
+    /// Offer TEXT as this session's PRIMARY selection. Nobody waits for it: a
+    /// worker busy for `OFFER_LIMIT` never does it.
+    ///
+    /// # Errors
+    /// The request cannot be queued.
+    pub fn offer_primary(&self, text: &str) -> Result<(), String> {
+        romacs_display_protocol::call_count::count("sender.offer_primary");
+        // CLOCK: an offer the worker comes to later is of a selection long gone.
+        let expires_at = std::time::Instant::now() + OFFER_LIMIT;
+        self.clipboard_ask(
+            |request| ClipboardCommand::SetText { selection: Selection::Primary, text: Some(text.to_owned()), expires_at, request },
+            Box::new(|_| {}),
+        )
+    }
+
     /// Publish owned CLIPBOARD text through the same worker. A timeout is not
     /// a background-command result or proof of cancellation: native work that
     /// already started may finish later; queued expired requests are rejected.
@@ -72,6 +90,7 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.set_clipboard_text");
         self.clipboard_request(
             |expires_at, request| ClipboardCommand::SetText {
+                selection: Selection::Clipboard,
                 text: Some(text.to_owned()),
                 expires_at,
                 request,

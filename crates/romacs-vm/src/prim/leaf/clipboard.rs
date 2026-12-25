@@ -2,6 +2,7 @@ use super::job_wait::Parked;
 use super::{Fault, Leaf, Value};
 use crate::prim::{Next, Out, Step};
 use crate::worker_jobs::{JobTickets, Ticket};
+use romacs_display_protocol::Selection;
 use std::time::Duration;
 
 /// How long another program has to hand its text over.
@@ -41,15 +42,16 @@ impl Leaf<'_> {
         })
     }
 
-    pub(crate) fn clipboard_text(&mut self) -> Next {
+    pub(crate) fn clipboard_text(&mut self, primary: Value) -> Next {
+        let selection = if primary == Value::NIL { Selection::Clipboard } else { Selection::Primary };
         // CLOCK: the owner's time to answer, which the host's read ends at too.
         let deadline = crate::host::monotonic() + READ_LIMIT;
         let (ticket, promise) = Ticket::promised(
             deadline,
-            || Err("The program that owns the clipboard did not answer".into()),
-            || Err("The display closed while reading the clipboard".into()),
+            || Err("The program that owns the selection did not answer".into()),
+            || Err("The display closed while reading the selection".into()),
         ).map_err(|error| Fault::Error(format!("{}: {error}", Read::WAITING)))?;
-        self.with_clipboard(|host| host.read_clipboard_text(deadline, Box::new(move |text| promise.keep(text))))?;
+        self.with_clipboard(|host| host.read_selection_text(selection, deadline, Box::new(move |text| promise.keep(text))))?;
         self.job_park(ticket, &[])
     }
 
@@ -58,6 +60,12 @@ impl Leaf<'_> {
         // display transport, never a Value or a borrow into the VM heap.
         let text = self.string_text(text)?;
         self.with_clipboard(|host| host.set_clipboard_text(&text))?;
+        Ok(Value::NIL)
+    }
+
+    pub(crate) fn primary_offer(&mut self, text: Value) -> Out {
+        let text = self.string_text(text)?;
+        self.with_clipboard(|host| host.offer_primary(&text))?;
         Ok(Value::NIL)
     }
 

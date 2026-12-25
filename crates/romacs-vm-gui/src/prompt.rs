@@ -556,8 +556,12 @@ impl GuiHost {
 }
 
 impl HostInput for GuiHost {
-    fn read_clipboard_text(&mut self, deadline: Instant, answer: romacs_vm::ClipboardAnswer) -> Result<(), String> {
-        self.sender.read_clipboard_text(deadline, answer)
+    fn read_selection_text(&mut self, selection: romacs_display_protocol::Selection, deadline: Instant, answer: romacs_vm::ClipboardAnswer) -> Result<(), String> {
+        self.sender.read_selection_text(selection, deadline, answer)
+    }
+
+    fn offer_primary(&mut self, text: &str) -> Result<(), String> {
+        self.sender.offer_primary(text)
     }
 
     fn set_clipboard_text(&mut self, text: &str) -> Result<(), String> {

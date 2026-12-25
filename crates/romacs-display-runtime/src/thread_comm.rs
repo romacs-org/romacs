@@ -16,7 +16,7 @@ mod input_delivery;
 use input_delivery::pointer_delivery;
 pub(crate) use input_delivery::is_lossy_input_event;
 pub use input_delivery::{InputCutoff, input_generation, is_discardable_user_input, user_input_root};
-use romacs_display_protocol::ImageId;
+use romacs_display_protocol::{ImageId, Selection};
 pub use romacs_display_protocol::VisualConfig;
 
 /// Frame-local logical coordinates shared by one pointer action and its
@@ -361,11 +361,13 @@ pub(crate) enum ConfigCommand {
 #[derive(Debug)]
 pub(crate) enum ClipboardCommand {
     SetText {
+        selection: Selection,
         text: Option<String>,
         expires_at: Instant,
         request: u64,
     },
     GetText {
+        selection: Selection,
         expires_at: Instant,
         request: u64,
     },

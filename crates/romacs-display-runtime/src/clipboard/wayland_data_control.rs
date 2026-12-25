@@ -1,4 +1,4 @@
-//! CLIPBOARD reads through the `ext-data-control-v1` protocol: text, offer
+//! Selection reads through the `ext-data-control-v1` protocol: text, offer
 //! probes and images.  Each ends at its deadline, which smithay-clipboard's
 //! text read, all it has, does not.
 //!
@@ -20,6 +20,7 @@ use super::bounded_read::read_to_end_before;
 use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
 use super::text_policy::{TextMime, TextRead};
 use crate::wayland_guest::Guest;
+use romacs_display_protocol::Selection;
 
 use std::io::ErrorKind;
 use std::os::fd::AsFd;
@@ -40,7 +41,8 @@ use wayland_protocols::ext::data_control::v1::client::{
 struct ReaderState {
     /// Every offer introduced while the per-read device existed.
     offers: Vec<ext_data_control_offer_v1::ExtDataControlOfferV1>,
-    selection: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
+    clipboard: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
+    primary: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
 }
 
 #[derive(Default)]
@@ -72,9 +74,9 @@ impl Dispatch<ext_data_control_device_v1::ExtDataControlDeviceV1, ()> for Reader
     ) {
         match event {
             ext_data_control_device_v1::Event::DataOffer { id } => state.offers.push(id),
-            ext_data_control_device_v1::Event::Selection { id } => state.selection = id,
-            // PRIMARY offers are collected in `offers` and destroyed with
-            // them; `finished` leaves no selection, which reads as empty.
+            ext_data_control_device_v1::Event::Selection { id } => state.clipboard = id,
+            ext_data_control_device_v1::Event::PrimarySelection { id } => state.primary = id,
+            // `finished` leaves no selection, which reads as empty.
             _ => {}
         }
     }
@@ -147,10 +149,10 @@ impl DataControlReader {
         }))
     }
 
-    /// The current CLIPBOARD selection as text, abandoned at DEADLINE,
+    /// SELECTION as text, abandoned at DEADLINE,
     /// keeping "no owner" distinct from "an owner with no readable text type".
-    pub(super) fn read_text(&mut self, deadline: Instant) -> Result<TextRead, String> {
-        self.with_selection(|reader, selection| {
+    pub(super) fn read_text(&mut self, selection: Selection, deadline: Instant) -> Result<TextRead, String> {
+        self.with_selection(selection, |reader, selection| {
             let Some(offer) = selection else {
                 return Ok(TextRead::NoSelection);
             };
@@ -167,7 +169,7 @@ impl DataControlReader {
     /// The MIME types the CLIPBOARD owner offers, legacy text targets named
     /// as MIME; empty without an owner.
     pub(super) fn offer(&mut self) -> Result<ClipboardOffer, String> {
-        self.with_selection(|_, selection| {
+        self.with_selection(Selection::Clipboard, |_, selection| {
             let mimes = selection.map(offer_mimes).unwrap_or_default();
             Ok(ClipboardOffer::from_targets(&mimes))
         })
@@ -180,7 +182,7 @@ impl DataControlReader {
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        self.with_selection(|reader, selection| {
+        self.with_selection(Selection::Clipboard, |reader, selection| {
             let Some(offer) = selection else {
                 return Ok(ImageRead::NotOffered);
             };
@@ -191,10 +193,11 @@ impl DataControlReader {
         })
     }
 
-    /// Run READ on the selection a fresh per-read device receives, then
+    /// Run READ on the SELECTION a fresh per-read device receives, then
     /// destroy every object the compositor gave that device.
     fn with_selection<T>(
         &mut self,
+        selection: Selection,
         read: impl FnOnce(
             &Self,
             Option<&ext_data_control_offer_v1::ExtDataControlOfferV1>,
@@ -209,7 +212,10 @@ impl DataControlReader {
             .queue
             .roundtrip(&mut state)
             .map_err(|err| format!("data-control roundtrip: {err}"))
-            .and_then(|_| read(self, state.selection.as_ref()));
+            .and_then(|_| read(self, match selection {
+                Selection::Clipboard => state.clipboard.as_ref(),
+                Selection::Primary => state.primary.as_ref(),
+            }));
         // Collect offers announced during the transfer so they are destroyed
         // too; anything still in flight is ignored once the device is gone.
         let _ = self.queue.dispatch_pending(&mut state);

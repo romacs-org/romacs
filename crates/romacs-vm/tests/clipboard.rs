@@ -1,5 +1,6 @@
 //! Native clipboard text, offer and image bridge (`romacs--clipboard-text`,
 //! `romacs--clipboard-offers`, `romacs--clipboard-image`) through `HostInput`.
+use romacs_display_protocol::Selection;
 use romacs_core::{Step, TurnId, Wait, Woke};
 use romacs_vm::host_calls::{self, Side};
 use romacs_vm::{ClipboardAnswer, HostEvent, HostFrame, HostInput, QuitSignal, Vm, WindowEnd};
@@ -30,7 +31,7 @@ impl HostInput for StubClipboard {
     fn redisplay(&mut self, _: HostFrame<'_>) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
     fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> { Err("no events".into()) }
 
-    fn read_clipboard_text(&mut self, _: std::time::Instant, answer: ClipboardAnswer) -> Result<(), String> {
+    fn read_selection_text(&mut self, _: Selection, _: std::time::Instant, answer: ClipboardAnswer) -> Result<(), String> {
         self.state.borrow_mut().asked.push(answer);
         Ok(())
     }
@@ -297,7 +298,7 @@ fn a_text_read_parks_until_its_answer_or_a_quit() {
     assert_eq!(ended(&|answer| { answer(Ok(Some("καλημέρα".into()))); None }), "\"καλημέρα\"");
     assert_eq!(ended(&|answer| { answer(Ok(None)); None }), "nil");
     assert_eq!(ended(&|answer| { answer(Err("no focus".into())); None }), "\"no focus\"");
-    assert_eq!(ended(&|answer| { drop(answer); None }), "\"The display closed while reading the clipboard\"");
+    assert_eq!(ended(&|answer| { drop(answer); None }), "\"The display closed while reading the selection\"");
     let kept = RefCell::new(None);
     assert_eq!(ended(&|answer| { *kept.borrow_mut() = Some(answer); Some(Woke::Quit) }), "quit");
     kept.take().expect("kept")(Ok(Some("late".into())));
@@ -310,7 +311,7 @@ fn a_text_read_parks_until_its_answer_or_a_quit() {
 fn a_text_read_nobody_answers_ends_at_its_deadline() {
     let (mut vm, state) = vm_with_clipboard(State::default());
     let began = std::time::Instant::now();
-    assert_eq!(eval(&mut vm, "(condition-case e (romacs--clipboard-text) (error e))"), "(error \"The program that owns the clipboard did not answer\")");
+    assert_eq!(eval(&mut vm, "(condition-case e (romacs--clipboard-text) (error e))"), "(error \"The program that owns the selection did not answer\")");
     assert!(began.elapsed() >= Duration::from_secs(1));
     assert_eq!(state.borrow().asked.len(), 1);
 }

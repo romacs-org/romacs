@@ -577,11 +577,9 @@ When EXITED is non-nil, treat the session as exited without re-querying."
 
 (defun romacs-term--paste (text origin)
   "Send TEXT to ORIGIN's view after running `yank-transform-functions'."
-  (let ((functions (and (boundp 'yank-transform-functions) yank-transform-functions)))
-    (while functions
-      (setq text (funcall (car functions) text)
-            functions (cdr functions)))
-    (romacs--term-paste (romacs-term--snap origin) text)))
+  (dolist (function (and (boundp 'yank-transform-functions) yank-transform-functions))
+    (setq text (funcall function text)))
+  (romacs--term-paste (romacs-term--snap origin) text))
 
 (defun romacs-term-yank (&optional arg)
   "Send the most recent kill (or ARGth kill) to the terminal."
@@ -591,10 +589,14 @@ When EXITED is non-nil, treat the session as exited without re-querying."
                         origin)))
 
 (defun romacs-term-mouse-yank-primary (_event)
-  "Send the primary selection to the terminal clicked on."
+  "Send the primary selection to the terminal clicked on, once its owner answers."
   (interactive "@e" romacs-term-mode)
   (let ((origin (romacs-term--input-origin)))
-    (romacs-term--paste (gui-get-primary-selection) origin)))
+    (romacs-primary-ask
+     (lambda (text)
+       (unless (and (window-live-p (car origin)) (eq (window-buffer (car origin)) (cadr origin)))
+         (user-error "Its terminal is gone"))
+       (with-selected-window (car origin) (romacs-term--paste text origin))))))
 
 (defun romacs-term-yank-pop ()
   "Choose a kill from the kill ring and send it to the terminal."
