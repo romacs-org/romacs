@@ -7,17 +7,17 @@
 ;; the agent did in answer.  Who each block is reads by shape and colour,
 ;; before any word:
 ;;
-;; - the user's message opens a round: a bubble as wide as its words, in
-;;   the theme's accent, after the prompt mark;
+;; - the user's message opens a round, in the theme's accent, a short one
+;;   large, as a heading;
 ;; - a message from elsewhere (another session's, a delegated task's
 ;;   result, a background task's notice) opens one too, but is not the
 ;;   user: a card with a rail, in its sender's own hue, from its head, ←
 ;;   and whom it is from, to its first lines;
 ;; - the agent's work keeps its rows; its reply is the text as it is.
 ;; A round opens after a blank line more than its parts have between
-;; them: air, not a rule.  A bubble and a card are each one `romacs-block'
-;; however long, never a face run on each of their lines, which every
-;; redraw of the chat would pay for.
+;; them: air, not a rule.  A card is one `romacs-block' however long, never
+;; a face run on each of its lines, which every redraw of the chat would
+;; pay for.
 ;; When a round ends, the agent's words before its last are dimmed: its
 ;; answer stands out by what recedes, as in T3 Code's timeline (design:
 ;; the chat lane's rounds-design.md).
@@ -45,18 +45,20 @@
   :type 'natnum
   :group 'romacs-agent)
 
+(defconst romacs-agent-log-rounds--short 160
+  "The characters of a prompt that is short, when it is one line.")
+
+(defun romacs-agent-log-rounds-you-face (text)
+  "The face of prompt TEXT, by the text alone: one redrawn is the same."
+  (if (or (> (length text) romacs-agent-log-rounds--short) (string-search "\n" text))
+      'romacs-agent-log-prompt
+    'romacs-agent-log-prompt-short))
+
 (defun romacs-agent-log-rounds-you (text)
-  "Open a round with TEXT, its prompt mark and body, in a bubble."
+  "Open a round with TEXT, its prompt mark and body.
+It stands a blank line further off than paragraphs do."
   (romacs-agent-log-rounds-end)
-  (let* ((body (string-trim-left text "\n+"))
-         ;; A blank line more than between paragraphs, and at the top of the
-         ;; chat room for the bubble's edge.
-         (bubble (romacs-ui-bubble body :look 'accent))
-         ;; Its lines hang from its words, past its mark.
-         (hang "    ")
-         (_ (put-text-property 0 (length bubble) 'wrap-prefix hang bubble))
-         (_ (put-text-property (1+ (string-search "\n" bubble)) (length bubble) 'line-prefix hang bubble))
-         (text (concat "\n" (substring text 0 (- (length text) (length body))) bubble "\n")))
+  (let ((text (concat "\n" text "\n\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
 

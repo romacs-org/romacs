@@ -1079,7 +1079,7 @@ whether that is the chat's end."
     (goto-char romacs-agent-log--end)
     (romacs-agent-log-previous-prompt 1)
     (should (equal (romacs-agent-log-turns-here) 7))
-    (should (equal (romacs-agent-log-turns-text 7) "❯ second"))
+    (should (equal (romacs-agent-log-turns-text 7) "second"))
     ;; Rolled back to before it: from there on dimmed, and said.
     (draw :type 'rolled-back :to 7 :turns 1 :prompt "second" :files t)
     (should (memq 'romacs-agent-log-note (ensure-list (get-text-property (text-property-any (point-min) romacs-agent-log--end 'romacs-agent-log-turn 7) 'face))))

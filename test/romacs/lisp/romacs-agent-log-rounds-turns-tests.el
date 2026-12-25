@@ -74,5 +74,31 @@
         (should (romacs-agent-log-rounds-turns-tests--receded-p "Looking into it"))
         (should-not (romacs-agent-log-rounds-turns-tests--receded-p "The answer"))))))
 
+(defun romacs-agent-log-rounds-turns-tests--prompts (harness earlier events)
+  "What the chat of a HARNESS session shows of EVENTS, as an EARLIER page if so."
+  (let ((session (romacs-agent--make :id "S" :harness harness :state 'running
+                                     :tools (make-hash-table :test #'equal)
+                                     :streamed (make-hash-table :test #'equal))))
+    (with-temp-buffer
+      (romacs-agent-log-mode)
+      (setq romacs-agent-log--session session
+            romacs-agent-log--end (point-min-marker)
+            romacs-agent-log--input (point-min-marker))
+      (set-marker-insertion-type romacs-agent-log--end t)
+      (let ((draw (lambda () (dolist (event events) (romacs-agent-log-draw session event)))))
+        (if earlier (romacs-agent-log--draw-above session nil draw) (funcall draw)))
+      (string-trim (buffer-substring (point-min) romacs-agent-log--end)))))
+
+(ert-deftest romacs-agent-log-rounds-a-prompt-paged-in-is-the-live-one ()
+  ;; Its size and marks go by its text, never by when or where it is drawn.
+  (dolist (harness '(claude codex agy))
+    (dolist (text (list "short" (make-string 160 ?a) (make-string 161 ?a) "two\nlines"))
+      (let* ((events (list (list :type 'input :text text :request 1 :seq 1)))
+             (live (romacs-agent-log-rounds-turns-tests--prompts harness nil events)))
+        (should (equal-including-properties live (romacs-agent-log-rounds-turns-tests--prompts harness t events)))
+        (should (eq (get-text-property (1- (length live)) 'face live)
+                    (if (member text (list "short" (make-string 160 ?a)))
+                        'romacs-agent-log-prompt-short 'romacs-agent-log-prompt)))))))
+
 (provide 'romacs-agent-log-rounds-turns-tests)
 ;;; romacs-agent-log-rounds-turns-tests.el ends here

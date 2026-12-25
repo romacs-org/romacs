@@ -67,6 +67,7 @@ them inherits."
     (should (eq (get-text-property 1 'invisible) 'fold))))
 
 (ert-deftest romacs-agent-eye-the-user-has-one-prompt-mark ()
+  ;; In the text for who reads the buffer, neither shown nor copied.
   (let ((session (romacs-agent--make :id "E" :harness 'claude :state 'running
                                      :tools (make-hash-table :test #'equal)
                                      :streamed (make-hash-table :test #'equal))))
@@ -80,10 +81,12 @@ them inherits."
       (goto-char (1+ (point-min)))
       (should (looking-at "❯ first line\nsecond line"))
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
+      (should (invisible-p (point)))
+      (should-not (invisible-p (+ 2 (point))))
       (forward-line)
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt (get-text-property (point) 'face)))
       (should (equal (string-trim (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))
-                     "❯ first line\nsecond line")))))
+                     "first line\nsecond line")))))
 
 (ert-deftest romacs-agent-eye-a-message-from-elsewhere-previews-as-it-reads ()
   ;; Its first lines that say something, without their Markdown marks.
@@ -285,14 +288,14 @@ them inherits."
     (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
                    "💭 First thought.\n\n💭 Second thought.\n\n💭 Third.\n"))))
 
-(ert-deftest romacs-agent-eye-copy-keeps-the-prompt-mark ()
+(ert-deftest romacs-agent-eye-copy-leaves-the-prompt-mark-out ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "keep **this**" :request 1)
     (goto-char (point-min))
     (search-forward "keep")
     (let ((kill-ring nil))
       (romacs-agent-log-copy)
-      (should (equal (car kill-ring) "❯ keep **this**")))))
+      (should (equal (car kill-ring) "keep **this**")))))
 
 (ert-deftest romacs-agent-eye-copy-takes-a-reply-whole ()
   ;; From inside its text, w copies the reply from its first character.

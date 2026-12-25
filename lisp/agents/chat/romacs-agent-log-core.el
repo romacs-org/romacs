@@ -63,12 +63,14 @@ all reasoning; `hide' hides reasoning blocks completely."
 
 ;;; Faces
 
-(defface romacs-agent-log-prompt '((t :inherit bold))
-  "A message the user sent.")
+(defface romacs-agent-log-prompt '((t :inherit romacs-layer-glow))
+  "A message the user sent, in the theme's accent.")
+(defface romacs-agent-log-prompt-short '((t :inherit romacs-agent-log-prompt :height 1.25))
+  "A short message the user sent, large as the heading of what answers it.")
 (defface romacs-agent-compose-sending '((t :inherit shadow))
   "The composer's prompt while its draft is sent, until its session answers.")
 (defface romacs-agent-log-prompt-mark '((t :inherit (romacs-working-waiting bold)))
-  "The mark before a message the user sent.")
+  "The mark before a message the user sent, in the text but not shown.")
 (defface romacs-agent-log-thinking '((t :inherit (shadow italic)))
   "What the agent thinks.")
 (defface romacs-agent-log-tool '((t :inherit shadow))
