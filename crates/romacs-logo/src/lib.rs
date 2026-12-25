@@ -43,7 +43,6 @@ impl View {
     }
 }
 
-#[expect(clippy::cast_precision_loss, reason = "The display sends u32 cell counts, with at most four dots per axis per cell")]
 fn coordinate(index: usize) -> f64 {
     index as f64
 }
@@ -335,7 +334,6 @@ fn lit(colour: u32, light: f64) -> u32 {
 }
 
 /// A fixed pseudo-random number in [0, 1) for PARTICLE's facet SALT.
-#[expect(clippy::cast_precision_loss, reason = "The top 53 bits of the hash and the power-of-two divisor fit f64 exactly")]
 fn hash(particle: usize, salt: u64) -> f64 {
     let mut x = (particle as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ salt.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     x ^= x >> 31;

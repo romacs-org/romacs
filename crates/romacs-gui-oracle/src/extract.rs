@@ -97,10 +97,6 @@ struct Obs {
     alpha: Vec<f32>,
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "pixel counts use the precision of the observed coverage and correlation scores"
-)]
 fn pixel_count(n: usize) -> f32 {
     n as f32
 }

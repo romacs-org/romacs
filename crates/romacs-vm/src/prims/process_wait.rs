@@ -161,7 +161,6 @@ fn accept_process_output(cx; optional process: Value, seconds: Value, millisec: 
 /// when both are given.
 fn accept_seconds(cx: &Leaf<'_>, seconds: Value, millisec: Value) -> Faulty<Option<f64>> {
     let integer = |v: Value| v.integer_value().ok_or_else(|| Fault::Wrong("fixnump", v));
-    #[expect(clippy::cast_precision_loss, reason = "milliseconds as Lisp's float seconds")]
     let to_seconds = |n: i64| n as f64;
     if millisec != Value::NIL {
         let millis = to_seconds(integer(millisec)?) / 1000.0;
@@ -319,7 +318,6 @@ fn before_select(cx: &mut Leaf<'_>, mut wait: Wait) -> Faulty<Flow> {
 /// its answer taken from what woke it (`polled`). One already past its
 /// deadline polls in place.
 fn select(cx: &mut Leaf<'_>, wait: Wait) -> Faulty<Flow> {
-    #[expect(clippy::cast_precision_loss, reason = "a wait's seconds, as Lisp's float")]
     let seconds = wait.timeout as f64 / 1e6;
     let just_this = wait.just != 0;
     // A named wait reserves its process's output and shares its wake

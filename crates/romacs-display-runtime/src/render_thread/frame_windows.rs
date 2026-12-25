@@ -59,7 +59,6 @@ fn request_ime_cursor_area(window: &dyn Window, position: Position, size: Size) 
 /// The native window is either still to be made ([`FrameLifecycle::Pending`],
 /// holding what it is made with) or live ([`FrameLifecycle::Active`]); the
 /// input state the window keeps across that edge lives here, once.
-#[expect(clippy::struct_excessive_bools, reason = "pointer capture, cursor hiding, IME and minimization are independent native window properties")]
 pub(crate) struct GuiFrameWindowState {
     pub(super) lifecycle: FrameLifecycle,
     pub(super) scene: super::state::SceneDraw,

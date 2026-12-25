@@ -226,7 +226,6 @@ fn row_display_time(
 }
 
 /// Convert a `(sec, nsec)` stamp to floating-point Unix seconds.
-#[expect(clippy::cast_precision_loss, reason = "Unix epoch timestamps fit in f64 with sub-microsecond precision")]
 fn stamp_secs(stamp: Stamp) -> f64 {
     stamp.0 as f64 + (stamp.1 as f64) * 1e-9
 }

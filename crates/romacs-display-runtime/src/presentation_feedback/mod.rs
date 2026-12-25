@@ -14,15 +14,10 @@ mod none {
 
     impl PresentationObserver {
         pub(crate) fn new() -> Self { Self }
-        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn attach(&mut self, _: winit::event_loop::OwnedDisplayHandle) {}
-        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn before_present(&mut self, _: &dyn winit::window::Window, _: u64, _: romacs_display_protocol::PresentationId, _: (u32, u32), _: f64) {}
-        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn dispatch_deadline(&mut self, _: EventTime) -> Option<EventTime> { None }
-        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn dispatch_pending(&mut self) {}
-        #[expect(clippy::unused_self, reason = "matches Linux's Wayland presentation observer")]
         pub(crate) fn shutdown(&mut self) {}
     }
 }

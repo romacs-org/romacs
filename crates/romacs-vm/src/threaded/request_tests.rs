@@ -8,7 +8,6 @@ use super::*;
 const N: u32 = 20_000;
 
 /// This thread's instructions for RUN, which does something N times, per time.
-#[expect(clippy::cast_precision_loss, reason = "a count far below 2^52")]
 fn per_time(run: impl FnOnce()) -> f64 {
     let before = crate::host::thread_instructions().expect("an instruction counter");
     run();

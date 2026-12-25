@@ -491,14 +491,11 @@ pub fn camera_views_cancellable(
     if base_vis == 0 {
         return Ok(Vec::new());
     }
-    #[expect(clippy::cast_precision_loss, reason = "point counts are at most ~512")]
     let min_vis = CAMERA_KEEP * (base_vis as f64);
-    #[expect(clippy::cast_precision_loss, reason = "point counts are at most ~512")]
     let min_framed = CAMERA_KEEP * (base_framed as f64);
     let mut kept = Vec::new();
     for candidate in candidates {
         let (vis, framed) = camera_visibility_cancellable(&occluders, candidate, points, cancelled)?;
-        #[expect(clippy::cast_precision_loss, reason = "point counts are at most ~512")]
         if vis > 0 && (vis as f64) >= min_vis && (framed as f64) >= min_framed {
             kept.push(candidate);
         }

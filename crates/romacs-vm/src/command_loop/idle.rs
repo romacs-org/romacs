@@ -129,7 +129,6 @@ fn idle_seconds(vm: &Vm) -> Option<f64> {
 }
 
 /// VALUE, a number, as float seconds; None for anything else.
-#[expect(clippy::cast_precision_loss, reason = "seconds as Lisp compares them")]
 fn seconds(vm: &mut Vm, value: Value) -> Option<f64> {
     if let Some(n) = value.integer_value() { return Some(n as f64); }
     let cx = Leaf::new(vm);
@@ -187,7 +186,6 @@ fn auto_save_delay_at(vm: &mut Vm, events: i64, last: i64) -> Done<Option<f64>> 
         level += 1;
         size -= size >> 2;
     }
-    #[expect(clippy::cast_precision_loss, reason = "seconds, as keyboard.el's integer division gave them")]
     Ok(Some(((level.max(4) * timeout) / 4) as f64))
 }
 
@@ -200,7 +198,6 @@ fn collect_due(vm: &mut Vm, in_lisp: bool) -> Option<f64> {
     // The heap's arithmetic first: the clock, the delay and the input polls
     // only once it is enough.
     let factor = var(vm, Known::RomacsGcIdleFactor).integer_value().filter(|&f| f >= 0)?;
-    #[expect(clippy::cast_precision_loss, reason = "a small factor")]
     if !vm.collection_share_over(factor as f64, in_lisp) { return None; }
     let idle = idle_seconds(vm)?;
     let delay = number(vm, Known::RomacsGcIdleDelay)?;

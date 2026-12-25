@@ -129,7 +129,6 @@ fn host_command(cx: &mut Leaf<'_>) -> Next {
     if !is_installed(cx)? { return install(cx, host_command_installed, vec![]); }
     Ok(host_step(cx))
 }
-#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
 fn host_command_installed(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     Ok(host_step(cx))
 }
@@ -159,7 +158,6 @@ fn host_step(cx: &mut Leaf<'_>) -> Step {
     Step::Protected { f, args: Vec::new(), protect: &HOST_COMMAND, saved }
 }
 /// The step signalled ERROR, `(condition . data)`: the prologue reports it.
-#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
 fn host_failed(cx: &mut Leaf<'_>, error: Value, _: &[Value]) -> Next {
     let f = cx.known_symbol(Known::RomacsCommandLoopPrologue);
     let kind = cx.known_symbol(Known::Error);
@@ -171,7 +169,6 @@ fn host_failed(cx: &mut Leaf<'_>, error: Value, _: &[Value]) -> Next {
 }
 /// A throw to `top-level`, from the step or its report: the prologue's
 /// `top-level` turn, outside the catch.
-#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
 fn host_thrown(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let f = cx.known_symbol(Known::RomacsCommandLoopPrologue);
     let top = cx.known_symbol(Known::TopLevel);
