@@ -1,7 +1,7 @@
 //! Fringes and the tab bar as the GUI host paints them (GNU fringe.c,
 //! xdisp.c `display_tab_bar`), on a 10-pixel cell.
 
-use crate::{catalog_reload::own_test, support};
+use crate::{own_test, support};
 use romacs_display_protocol::{BoxVerticalEdges, FrameGlyph, Px, frame_glyphs::{FringeSide, GlyphRowRole}};
 use romacs_layout_input::{BandMarks, BitmapAlign, Face, FaceHandle, FaceRun, FrameSnapshot, FringeBitmap, Indicators, LineWrap,
     PaneHeaderSnapshot, PaneHeaders, Pill, Segment, TabBarSnapshot, TextSlice, WindowChrome, WindowSnapshot};

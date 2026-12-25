@@ -40,8 +40,9 @@ alone. A crate no unit test can judge runs its test files in their place.
 ## Rust
 
 Use `--lib` for library tests, `--bin NAME` for a binary's unit tests and
-`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm and
-romacs-vm-gui use `--test all -- FILE::` instead. These examples run one
+`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm,
+romacs-vm-gui and any crate with a `tests/all.rs`, such as romacs-layout, use
+`--test all -- FILE::` instead. These examples run one
 layout test, check the heap boundary and list matching cases.
 
 ```sh

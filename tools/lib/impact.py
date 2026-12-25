@@ -26,6 +26,9 @@ The rule, by path:
   crates/P/tests/support/S.rs
       the test files that name S (`#[path]', `include!'), directly or through
       another support file; every test of P when none does.
+  crates/P/tests/all.rs, and any helper under tests/ where P has that list
+      every test target of P (`all` and those apart). So does another crate's
+      helper which the list or such a helper names.
   any other Rust file of a crate (a folded target's main.rs, an example)
       every test of the package and its dependents.
   any other file under a crate (fixtures, harness scripts)
@@ -116,6 +119,8 @@ def selected_nonincremental(entries, answer):
         file = f'{package}::{target}'
         if file in answer.get('leave', ()):
             return False
+        if binary in answer['files']:
+            return True
         return answer['everything'] or package in answer['packages'] or (bool(target) and file in answer['files'])
 
     return tuple(entry for entry in entries if reached(*entry))
@@ -503,12 +508,12 @@ def workspace(metadata):
 
 
 def test_file(binary, root):
-    """Nextest filter for the tests of the test file BINARY, `PACKAGE::FILE`:
-    its own target or, in a package of ROOT that folds its files, its module in
-    the target that holds it (test_modules.py). Nextest refuses a filter naming
-    a binary no package has, as a folded file's own would be."""
+    """Nextest filter for the tests of BINARY, `PACKAGE::FILE`: a whole test
+    target of that name or, for a file that a package of ROOT folds, its module
+    in the target that holds it (test_modules.py). Nextest refuses a filter
+    naming a binary no package has, as a folded file's own would be."""
     package, file = binary.split('::')
-    if package not in test_modules.folding(root) or file in test_modules.alone(root, package):
+    if package not in test_modules.folding(root) or file in test_modules.test_targets(root, package):
         return f'binary_id({binary})'
     folded = ' | '.join(f'binary_id({package}::{target})' for target in test_modules.folded_targets(package))
     return f'(({folded}) & test(/^{file}::/))'
@@ -537,18 +542,10 @@ def includers(support, sources, tests_dir):
 
 def cross_includers(support, sources, tests_dir, by_dir):
     """Cross-crate Rust files outside TESTS_DIR that include SUPPORT via a path
-    naming `PACKAGE/tests/support/NAME.rs`: returns `(package, test_stem_or_None)` pairs."""
+    naming `PACKAGE/tests/support/NAME.rs`."""
     qualified = support.split('/', 1)[1] if '/' in support else support
-    found = set()
-    for path, text in sources.items():
-        if path.startswith(tests_dir) or qualified not in text:
-            continue
-        owner, owner_dir = owner_of(path, by_dir)
-        if not owner:
-            continue
-        test = re.fullmatch(r'tests/([^/]+)\.rs', path[len(owner_dir) + 1:])
-        found.add((owner, test.group(1) if test else None))
-    return found
+    return sorted(path for path, text in sources.items()
+                  if not path.startswith(tests_dir) and qualified in text and owner_of(path, by_dir)[0])
 
 
 def harness_importers(changed, root, *, exclude=()):
@@ -649,6 +646,31 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for name in (package,) if landing or direct else sorted(reach[package]):
             packages.setdefault(name, why if name == package else f'depends on {package} ({why})')
 
+    by_hand = test_modules.listed(root)
+
+    def every_target(package, why):
+        for target in test_modules.test_targets(root, package):
+            files.setdefault(f'{package}::{target}', why)
+
+    def user_of(user, why):
+        """Reach what the Rust file USER is compiled into: a test file, the
+        targets a listed package's helpers are shared by, or its whole package."""
+        package, home = owner_of(user, by_dir)
+        rest = user[len(home) + 1:]
+        if test := re.fullmatch(r'tests/([^/]+)\.rs', rest):
+            files.setdefault(f'{package}::{test[1]}', why)
+        elif package in by_hand and rest.startswith('tests/'):
+            every_target(package, why)
+        else:
+            whole(package, why)
+
+    def other_crates(helper, home):
+        """Reach the other crates' files that include HELPER of the package at HOME."""
+        nonlocal sources
+        sources = sources or rust_sources(root, dirs)
+        for user in cross_includers(helper, sources, f'{home}/tests/', by_dir):
+            user_of(user, f'includes {helper}')
+
     @functools.cache
     def readers():
         nonlocal sources
@@ -681,10 +703,13 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         top = path.split('/', 1)[0]
         if package:
             rest = path[len(pdir) + 1:]
-            if rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
+            if package in by_hand and re.fullmatch(r'tests/(?:all\.rs|support/.+|.+/[^/]+\.rs)', rest):
+                every_target(package, f'{rest} changed')
+                other_crates(path, pdir)
+            elif rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
-            elif rest in ('tests/all.rs', 'tests/all/standalone.txt') and package in test_modules.folding(root):
+            elif rest == 'tests/all/standalone.txt' and package in test_modules.PACKAGES:
                 packages.setdefault(package, f'{rest} changed')
             elif re.fullmatch(r'tests/[^/]+\.rs', rest):
                 stem = pathlib.PurePosixPath(rest).stem
@@ -695,12 +720,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 users = includers(path, sources, f'{pdir}/tests/')
                 for user in sorted(users):
                     files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
-                cross = cross_includers(path, sources, f'{pdir}/tests/', by_dir)
-                for user_package, user_file in sorted(cross, key=lambda pair: (pair[0], pair[1] or '')):
-                    if user_file:
-                        files.setdefault(f'{user_package}::{user_file}', f'includes {path}')
-                    else:
-                        whole(user_package, f'includes {path}')
+                other_crates(path, pdir)
                 if not users:
                     whole(package, f'{rest}: no test file names it')
             else:
@@ -713,12 +733,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 for harness in sorted(used):
                     harnesses.setdefault(harness, f'{path} changed')
                 for user in named:
-                    user_package, user_dir = owner_of(user, by_dir)
-                    test = re.fullmatch(r'tests/([^/]+)\.rs', user[len(user_dir) + 1:])
-                    if test:
-                        files.setdefault(f'{user_package}::{test[1]}', f'names {name}')
-                    else:
-                        whole(user_package, f'{user} names {name}')
+                    user_of(user, f'{user} names {name}')
                 if not named and not used and not (matched_rule and path.startswith(HARNESS_DIR)):
                     whole(package, f'{rest}: nothing names it')
         elif top in DATA and '/' in path:
@@ -844,7 +859,7 @@ def quick_files(root, package, targets, names, bootstrap=False):
     flags, terms = [], []
     for target, held in sorted(homes.items()):
         flags += ['--test', target]
-        modules = f" & test(/^({'|'.join(held)})::/)" if held != [target] else ''
+        modules = f" & test(/^({'|'.join(held)})::/)" if target not in held else ''
         terms.append(f'binary_id(={package}::{target}){modules}')
     if bootstrap:
         for name, test in test_modules.FRONTIERS.get(package, {}).items():

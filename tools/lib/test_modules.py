@@ -23,7 +23,8 @@ crates/romacs-vm-test-build holds the same rule.
 Any other package folds by hand: its `tests/all.rs` declares each file (`mod
 FILE;`), its manifest turns `autotests` off and declares `all` there. A file
 that cannot be a module is another `[[test]]` of that manifest. `undeclared`
-names a file in neither, which no build would compile.
+names a file in neither, which no build would compile, or in both, and any line
+of the list that is not of LIST_LINE, so that what it reads is what Rust reads.
 
 In a package of PACKAGES a file that cannot be a module is named in
 `tests/all/standalone.txt`, one `FILE: reason` a line. It stays a target of
@@ -66,6 +67,15 @@ FRONTIERS = {'romacs-vm': {
 }}
 
 
+# A line of a handwritten list: a blank or a line comment, `#[cfg(...)]`, `mod
+# NAME;` on its own line or after that, or the path of another crate's helper.
+LIST_LINE = re.compile(r'''(?://.*
+    | (?P<helper>\#\[path\ =\ "(?:\.\./)+[\w-]+/tests/support/\w+\.rs"\])
+    | \#\[cfg\([^]]*\)\]
+    | (?:\#\[cfg\([^]]*\)\]\s*)?(?:pub\ )?mod\ (?P<module>\w+);(?:\s*//.*)?
+    )?''', re.X)
+
+
 def listed(root):
     """{package: its directory} of the packages whose `tests/all.rs` lists its modules."""
     homes = (path.parents[1] for path in sorted(Path(root).glob('crates/*/tests/all.rs')))
@@ -97,8 +107,20 @@ def declared(contents):
 
 
 def listed_modules(source):
-    """The modules a handwritten list's SOURCE declares."""
-    return re.findall(r'^(?:pub )?mod (\w+);', source, re.M)
+    """(the test files a handwritten list's SOURCE declares, its lines that are
+    none of LIST_LINE). A module after a helper's path is that helper."""
+    held, odd, helper = set(), [], False
+    for line in map(str.strip, source.splitlines()):
+        match = LIST_LINE.fullmatch(line)
+        if not match:
+            odd.append(line)
+        elif match['helper']:
+            helper = True
+        elif match['module']:
+            if not helper:
+                held.add(match['module'])
+            helper = False
+    return held, odd
 
 
 def standalone(text):
@@ -147,10 +169,24 @@ def alone(root, name):
     return standalone((Path(root) / PACKAGES[name] / 'tests' / ALL / 'standalone.txt').read_text())
 
 
+def misfolded(root, name):
+    """The lines of the package NAME's handwritten list that are none, and the
+    test files no target holds or two do, one line each."""
+    tests = Path(root) / folding(root)[name] / 'tests'
+    held, odd = listed_modules((tests / 'all.rs').read_text())
+    apart = alone(root, name).keys()
+    return ([f'{name}: tests/all.rs has `{line}`, which is no line of a list; fix: write `mod FILE;`, after `#[cfg(...)]` at most'
+             for line in odd]
+            + [f'{name}: no target holds tests/{file}.rs; fix: add `mod {file};` to tests/all.rs'
+               for file in test_files(tests) if file not in held | apart]
+            + [f'{name}: tests/{file}.rs is both a test target and a module of `all`; fix: keep its `[[test]]` or its `mod {file};`'
+               for file in sorted(held & apart)])
+
+
 def undeclared(root, name):
     """Why the manifest of the package NAME under ROOT does not declare exactly
-    its folded targets, its standalone files and its FRONTIERS, and which test
-    files a handwritten list leaves out, one line each."""
+    its folded targets, its standalone files and its FRONTIERS, one line each,
+    and what is wrong with a handwritten list (`misfolded`)."""
     contents = manifest(root, name)
     main = 'tests/{}/main.rs' if name in PACKAGES else 'tests/{}.rs'
     wanted = {**{target: main.format(target) for target in folded_targets(name)},
@@ -158,10 +194,7 @@ def undeclared(root, name):
     targets = declared(contents)
     found = [] if contents['package'].get('autotests') is False else [f'{name}: its Cargo.toml lacks `autotests = false`']
     if name not in PACKAGES:
-        tests = Path(root) / folding(root)[name] / 'tests'
-        held = {*listed_modules((tests / 'all.rs').read_text()), *alone(root, name)}
-        found += [f'{name}: no target holds tests/{file}.rs; fix: add `mod {file};` to tests/all.rs'
-                  for file in test_files(tests) if file not in held]
+        found += misfolded(root, name)
     found += [f'{name}: its Cargo.toml declares the test target {target}, which no list names'
               for target in sorted(targets.keys() - wanted.keys())]
     found += [f'{name}: its Cargo.toml lacks the test target {target}' for target in sorted(wanted.keys() - targets.keys())]
@@ -181,6 +214,11 @@ def package(root, name):
     return folded, apart
 
 
+def test_targets(root, name):
+    """Every test target of the package NAME that holds its files."""
+    return [*folded_targets(name), *sorted(alone(root, name))]
+
+
 def targets(root, name, files=None):
     """Build just the targets holding FILES, or the full set for an unknown file."""
     folded, alone = package(root, name)
@@ -189,8 +227,7 @@ def targets(root, name, files=None):
         return [arg for target in targets for arg in ('--test', target)]
     if name not in PACKAGES:  # --lib refuses a package with no library.
         return ['--tests']
-    return ['--lib', '--bins'] + [arg for target in (*FOLDED[name], *sorted(alone))
-                                  for arg in ('--test', target)]
+    return ['--lib', '--bins'] + [arg for target in test_targets(root, name) for arg in ('--test', target)]
 
 
 def equal(inventory, name, folded, alone):
@@ -212,7 +249,9 @@ def equal(inventory, name, folded, alone):
         for test, case in suites[target].items():
             file, inside, rest = test.partition('::')
             if inside:
-                held.setdefault(file, {})[rest] = case['ignored']
+                # A handwritten list declares its helpers beside the files.
+                if file in held or name in PACKAGES:
+                    held.setdefault(file, {})[rest] = case['ignored']
         for file, tests in sorted(held.items()):
             if folded.get(file) != target:
                 found.append(f'{name}: {file} is a module of `{target}`, not so by its file')

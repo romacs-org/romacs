@@ -4,6 +4,8 @@
 //! `tools/lib/test_modules.py` holds to the directory.
 
 pub mod support;
+#[path = "../../romacs-vm/tests/support/own_test.rs"]
+mod own_test;
 
 mod blocks;
 mod catalog_reload;
