@@ -8,8 +8,8 @@
 ;; header block with ref tags, section headings with diffstat totals,
 ;; log-style commit and stash rows, and worktree rows.  Faces inherit
 ;; theme faces and icons flow through `romacs-icon' on the `vc' surface;
-;; tags' fitting and the rule under the header are lisp/ui/romacs-ui.el's,
-;; a ref's tag vc-ref-tag.el's.
+;; the rule under the header is lisp/ui/romacs-ui.el's, the refs' tags and
+;; their fitting are vc-ref-tag.el's.
 
 ;;; Code:
 
@@ -88,14 +88,15 @@
          (gap (make-string (max 0 (- width (string-width cut))) ?\s)))
     (if (eq align 'right) (concat gap cut) (concat cut gap))))
 
-(defun vc-status-render--tags (refs &optional exclude)
-  "REFS, each (KIND . NAME), as a list of tags with a space after each,
-without a remote's HEAD and the refs in EXCLUDE.  A name alone does not
-say which ref it is: a branch and a tag may share it."
-  (cl-loop for (kind . name) in (vc-ref-tag-order refs)
-           unless (or (and (eq kind 'remote) (string-suffix-p "/HEAD" name))
-                      (member (cons kind name) exclude))
-           collect (concat (vc-ref-tag kind name) " ")))
+(defun vc-status-render--tags (refs subject room &optional exclude)
+  "REFS, each (KIND . NAME), as tags beside SUBJECT in ROOM columns, without
+a remote's HEAD and the refs in EXCLUDE.  A name alone does not say which
+ref it is: a branch and a tag may share it."
+  (vc-ref-tag-fit
+   (seq-remove (lambda (ref) (or (and (eq (car ref) 'remote) (string-suffix-p "/HEAD" (cdr ref)))
+                                 (member ref exclude)))
+               refs)
+   (max 0 (- room (min (string-width subject) 24)))))
 
 (defun vc-status-render--age (time now)
   "The cell that ends a row, `vc-change-age-cell' of TIME and NOW, and a space
@@ -247,11 +248,7 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (oid (plist-get data :oid))
          (head (plist-get data :head))
-         (extra (vc-status-render--tags
-                 (plist-get head :refs)
-                 ;; Not what the block's own rows name: an upstream may be a local branch.
-                 `((current . ,branch) (head . "HEAD") (remote . ,(plist-get data :upstream))
-                   (branch . ,(plist-get data :upstream)))))
+         (upstream (plist-get data :upstream))
          (short (and oid (propertize (or (plist-get head :short) (vc-change-short oid)) 'face 'vc-change-id)))
          (age (vc-status-render--age (plist-get head :time) now))
          (subject (or (plist-get data :subject) ""))
@@ -263,7 +260,10 @@ scanning DATA's files."
          (used (+ hash-col (if short (+ (string-width short) 2) 0)))
          (age-w (string-width age))
          (body-w (max 16 (- width used age-w)))
-         (tags-text (romacs-ui-fit-chips extra (max 0 (- body-w (min (string-width subject) 24)))))
+         ;; Not what the block's own rows name: an upstream may be a local branch.
+         (tags-text (vc-status-render--tags
+                     (plist-get head :refs) subject body-w
+                     `((current . ,branch) (head . "HEAD") (remote . ,upstream) (branch . ,upstream))))
          (body (if oid
                    (vc-status-render--pad
                     (concat tags-text (vc-status-render--truncate subject (max 12 (- body-w (string-width tags-text)))))
@@ -402,8 +402,7 @@ it, ruled to the edge: a function of whether the section is open, for
          (tail-w (+ (if show-author (+ 2 author-w) 0) (string-width age)))
          (id-w (max 7 (string-width short)))
          (body-w (max 16 (- width 2 id-w 2 tail-w)))
-         (tags (vc-status-render--tags (plist-get commit :refs)))
-         (tags-text (romacs-ui-fit-chips tags (max 0 (- body-w (min (string-width subject) 24)))))
+         (tags-text (vc-status-render--tags (plist-get commit :refs) subject body-w))
          (subj-w (max 8 (- body-w (string-width tags-text)))))
     (concat "  "
             (propertize (vc-status-render--pad short id-w) 'face 'vc-change-id)

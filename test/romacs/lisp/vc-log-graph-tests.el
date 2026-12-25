@@ -131,6 +131,21 @@
   (let ((text (aref (vc-log-graph-row 0 (list :graph "*" :id "c" :short "c" :time 0 :refs '((tag . "v1")) :subject "s") 0) 2)))
     (should (string-search "v1" text))))
 
+;;; A commit's many refs
+
+(ert-deftest vc-ref-tag-fit-makes-only-the-tags-that-show ()
+  (let ((refs (mapcar (lambda (i) (cons 'branch (format "topic-%03d" i))) (number-sequence 0 199)))
+        (tag (symbol-function 'vc-ref-tag)) (made 0))
+    (cl-letf (((symbol-function 'vc-ref-tag) (lambda (&rest args) (cl-incf made) (apply tag args))))
+      (cl-flet ((shown (text) (seq-count (lambda (word) (string-prefix-p "topic-" word)) (split-string text))))
+        (let ((text (aref (vc-log-graph-row 0 (list :graph "*" :id "c" :short "c" :time 0 :refs refs :subject "s") 0 60) 2)))
+          (should (> (shown text) 1))
+          (should (string-match "\\+\\([0-9]+\\) s\\'" text))
+          (should (= (+ (string-to-number (match-string 1 text)) (shown text)) 200))
+          (should (< made 10)))
+        ;; With room for all of them, all of them.
+        (should (= (shown (vc-ref-tag-fit refs nil)) 200))))))
+
 ;;; The feed
 
 (defun vc-log-graph-tests--line (i)

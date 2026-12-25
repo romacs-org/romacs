@@ -127,26 +127,6 @@ in its lanes' faces, the commit's mark in its own: LIMIT columns of it
             (apply #'concat (nreverse pieces))
             (if (> (length graph) to) ellipsis ""))))
 
-(defun vc-log-graph--tag (ref &optional width)
-  "REF, (KIND . NAME), as a tag, and a space after, in WIDTH columns if given."
-  (concat (vc-ref-tag (car ref) (cdr ref) (and width (1- width))) " "))
-
-(defun vc-log-graph--fit-tags (refs room)
-  "REFS as tags in ROOM columns (nil: any): the first that fit whole, else
-the first cut to fit, then how many did not."
-  (let ((tags (mapcar #'vc-log-graph--tag refs)))
-    (if (or (null room) (<= (apply #'+ (mapcar #'string-width tags)) room))
-        (apply #'concat tags)
-      (let ((kept nil) (used 0) (left (- room 4)))
-        (while (and tags (<= (+ used (string-width (car tags))) left))
-          (setq used (+ used (string-width (car tags))))
-          (push (pop tags) kept))
-        (when (and (null kept) tags (>= left 12))
-          (pop tags)
-          (push (vc-log-graph--tag (car refs) left) kept))
-        (concat (apply #'concat (nreverse kept))
-                (if tags (propertize (format "+%d " (length tags)) 'face 'vc-log-graph-hint) ""))))))
-
 (defun vc-log-graph--graph-limit (width)
   "The columns a graph takes in a text cell WIDTH columns wide (nil: any)."
   (if width (min vc-log-graph-graph-width (max 1 (/ width 4))) vc-log-graph-graph-width))
@@ -157,7 +137,7 @@ any): tags are left out before the subject is cut, past
 `vc-log-graph--subject-room'."
   (let ((room (and width (- width (string-width graph) 1
                             (min (string-width subject) vc-log-graph--subject-room)))))
-    (concat graph " " (vc-log-graph--fit-tags refs room) subject)))
+    (concat graph " " (vc-ref-tag-fit refs room) subject)))
 
 (defun vc-log-graph-row (index record now &optional width)
   "RECORD, line INDEX of a log read at NOW (seconds), as a list row laid
@@ -168,7 +148,7 @@ ref's name, for filters, tags shown or not."
   (let ((graph (vc-log-graph--graph (plist-get record :graph) (vc-log-graph--graph-limit width))))
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
-                (vc-log-graph--text graph (vc-ref-tag-order (plist-get record :refs)) (plist-get record :subject) width)
+                (vc-log-graph--text graph (plist-get record :refs) (plist-get record :subject) width)
                 (plist-get record :author) (vc-change-age-cell (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))

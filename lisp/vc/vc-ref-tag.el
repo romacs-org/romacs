@@ -11,6 +11,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'seq)
 (require 'romacs-icons-roles)
 (require 'romacs-truncate)
@@ -50,8 +51,27 @@ drawn: in a header line."
 
 (defun vc-ref-tag-order (refs)
   "REFS, each (KIND . NAME), in the order their tags show, kind by kind."
-  (mapcan (lambda (look) (seq-filter (lambda (ref) (eq (car ref) (car look))) refs))
-          vc-ref-tag--looks))
+  (and refs ; Most commits have none.
+       (mapcan (lambda (look) (seq-filter (lambda (ref) (eq (car ref) (car look))) refs))
+               vc-ref-tag--looks)))
+
+(defun vc-ref-tag-fit (refs room)
+  "REFS as tags, a space after each, in ROOM columns (nil: any): the first
+that fit whole, else the first cut to fit, then how many are left out.
+Tags past ROOM are never made: a commit may have hundreds."
+  (let* ((refs (vc-ref-tag-order refs)) (left refs) (tags nil) (used 0))
+    (while (and left (or (null room) (<= used room)))
+      (push (concat (vc-ref-tag (caar left) (cdar left)) " ") tags)
+      (cl-incf used (string-width (car tags)))
+      (pop left))
+    (if (or (null room) (<= used room)) (apply #'concat (nreverse tags))
+      (while (and tags (> used (- room 4))) ; The count takes four.
+        (cl-decf used (string-width (pop tags))))
+      (when (and (null tags) (>= room 16))
+        (push (concat (vc-ref-tag (caar refs) (cdar refs) (- room 5)) " ") tags))
+      (let ((out (- (length refs) (length tags))))
+        (when (> out 0) (push (propertize (format "+%d " out) 'face 'romacs-ui-rule-label) tags)))
+      (apply #'concat (nreverse tags)))))
 
 (provide 'vc-ref-tag)
 ;;; vc-ref-tag.el ends here
