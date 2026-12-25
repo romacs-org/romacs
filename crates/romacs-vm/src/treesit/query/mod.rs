@@ -172,7 +172,7 @@ mod tests {
             .find(|grammar| grammar.name == "json")
             .expect("bundled JSON");
         let language = tree_sitter::Language::new(json.language);
-        let mut parser = tree_sitter::Parser::new();
+        let mut parser = crate::treesit::native::runtime_parser();
         parser.set_language(&language).expect("JSON grammar");
         let tree = parser.parse(source, None).expect("JSON tree");
         (language, tree)

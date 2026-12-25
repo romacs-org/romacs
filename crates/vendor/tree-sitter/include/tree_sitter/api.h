@@ -89,6 +89,8 @@ typedef struct TSParseState {
   void *payload;
   uint32_t current_byte_offset;
   bool has_error;
+  // The text is read to its end; the parser only balances its finished tree.
+  bool balancing;
 } TSParseState;
 
 typedef struct TSParseOptions {
