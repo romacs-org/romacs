@@ -24,6 +24,27 @@
 (require 'romacs-agent-log-tables)
 (require 'romacs-markdown)
 
+(defface romacs-agent-log-prose '((t))
+  "What a chat reads in.  Give it a family, or let it inherit
+`variable-pitch', for proportional words in the chats opened from then on:
+code, tables, tool rows and the cards keep the frame's font.")
+
+(defconst romacs-agent-log-faces--fixed
+  '(romacs-markdown-code romacs-markdown-code-block romacs-markdown-table romacs-markdown-html
+    romacs-agent-log-tool romacs-agent-log-tool-failed romacs-agent-log-output romacs-agent-log-denied
+    romacs-agent-log-rule romacs-ui-card-note)
+  "The faces whose text keeps the frame's font whatever prose reads in.")
+
+(defun romacs-agent-log-faces-set-prose ()
+  "Give the current chat `romacs-agent-log-prose''s family, if it has one.
+It goes under all text as the default's: a reply streams without a face."
+  (unless (eq (face-attribute 'romacs-agent-log-prose :family nil t) 'unspecified)
+    (let ((family (face-attribute 'default :family)))
+      (setq romacs-agent-log--chrome-face (list :family family))
+      (face-remap-add-relative 'default 'romacs-agent-log-prose)
+      (dolist (face romacs-agent-log-faces--fixed)
+        (face-remap-add-relative face :family family)))))
+
 (defvar-local romacs-agent-log-faces--current nil
   "Where the streaming reply's faces may next change, a marker: the start
 of a top-level block, before which its faces are final; nil for its

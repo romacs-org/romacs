@@ -89,6 +89,24 @@
       (should (= (how-many "allowed by you" (point-min) (point-max)) 1))
       (should (string-suffix-p "my draft" shown)))))
 
+;; Defect: code and tables in the prose's family no longer line up.
+(ert-deftest romacs-agent-log-cards-prose-takes-a-family-and-code-does-not ()
+  (let ((frame-family (face-attribute 'default :family)))
+    (cl-flet ((families (face) (cl-loop for spec in (cdr (assq face face-remapping-alist))
+                                        when (plist-get (ensure-list spec) :family) collect it)))
+      (romacs-agent-log-cards-tests--with (should-not face-remapping-alist)
+        (should-not (get-text-property 0 'face (romacs-agent-log--separator-field "x"))))
+      (unwind-protect
+          (progn
+            (set-face-attribute 'romacs-agent-log-prose nil :family "Some Serif")
+            (romacs-agent-log-cards-tests--with
+              (should (memq 'romacs-agent-log-prose (assq 'default face-remapping-alist)))
+              (dolist (face '(romacs-markdown-code romacs-markdown-code-block romacs-markdown-table romacs-agent-log-tool))
+                (should (equal (families face) (list frame-family))))
+              ;; The cards, whose words have no face of their own.
+              (should (equal (plist-get (get-text-property 0 'face (romacs-agent-log--separator-field "x")) :family) frame-family))))
+        (set-face-attribute 'romacs-agent-log-prose nil :family 'unspecified)))))
+
 ;; Defect: words drawn again took the box of the code they end with.
 (ert-deftest romacs-agent-log-cards-box-only-the-code-of-an-arrival ()
   ;; Also once showing links as written draws its words again.

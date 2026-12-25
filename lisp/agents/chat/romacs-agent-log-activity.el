@@ -327,8 +327,15 @@ Dead or stale entries are pruned."
         (remhash buffer romacs-agent-log-activity--buffers))
       live)))
 
+(defvar-local romacs-agent-log--chrome-face nil
+  "What keeps the text around a chat's prose in the frame's font, nil while
+the prose reads in it too (`romacs-agent-log-faces-set-prose').")
+
 (defun romacs-agent-log--separator-field (text)
   "TEXT as read-only chrome, including its boundary with the composer."
+  (when romacs-agent-log--chrome-face
+    (setq text (copy-sequence text))
+    (add-face-text-property 0 (length text) romacs-agent-log--chrome-face t text))
   (propertize (romacs-agent-log--sealed text) 'field 'romacs-agent-log-separator))
 
 (defun romacs-agent-log-activity--close ()

@@ -776,8 +776,8 @@ On the transcript's text:
   (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-rounds-refresh nil t)
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
               romacs-agent-log--thinking-applied nil)
-  (setq-local scroll-conservatively 101)
-  (setq-local header-line-format "")
+  (setq-local scroll-conservatively 101 header-line-format "")
+  (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)
   (setq-local warm-restart-unsaved-data-function #'romacs-agent-log--draft-saved)
   (setq-local pending-undo-list nil undo-in-region nil)
