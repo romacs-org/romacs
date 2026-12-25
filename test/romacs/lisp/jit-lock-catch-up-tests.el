@@ -8,6 +8,7 @@
 (require 'cl-lib)
 (require 'font-lock)
 (require 'jit-lock)
+(require 'paren)
 
 (defvar jit-lock-catch-up-tests--clock 0.0)
 
@@ -80,6 +81,27 @@
     (font-lock-ensure 1 (point-max))
     (should-not (text-property-not-all 1 (point-max) 'fontified t))
     (should (eq (get-text-property 90004 'face) 'font-lock-string-face))))
+
+(ert-deftest jit-lock-catch-up-show-paren-asks-again ()
+  "In far cold text it holds nothing up, and shows the match in the end."
+  (jit-lock-catch-up-tests--in 100000
+    (let ((show-paren-mode t) (rounds 0))
+      (goto-char 90001)
+      (insert "(a)")
+      (unwind-protect
+          (progn
+            (should (<= (jit-lock-catch-up-tests--took #'show-paren-function) 5))
+            (should-not (overlay-buffer show-paren--overlay))
+            (while (memq show-paren--again-timer timer-list)
+              (cl-incf rounds)
+              (cancel-timer show-paren--again-timer)
+              ;; The last slice is near, so read whole.
+              (should (<= (jit-lock-catch-up-tests--took #'show-paren-function) 33)))
+            (should (< 5 rounds 80))
+            (should (equal (overlay-start show-paren--overlay) 90001)))
+        (when show-paren--again-timer (cancel-timer show-paren--again-timer))
+        (delete-overlay show-paren--overlay)
+        (delete-overlay show-paren--overlay-1)))))
 
 (provide 'jit-lock-catch-up-tests)
 ;;; jit-lock-catch-up-tests.el ends here

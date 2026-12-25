@@ -32,6 +32,8 @@
 
 ;;; Code:
 
+(require 'jit-lock-catch-up)
+
 (defgroup paren-showing nil
   "Showing (un)matching of parens and expressions."
   :prefix "show-paren-"
@@ -128,6 +130,8 @@ If set to nil (the default), always highlight parens wherever they are."
   :version "31.1")
 
 (defvar show-paren--idle-timer nil)
+(defvar show-paren--again-timer nil
+  "The timer that asks again when the text before point was not read in time.")
 (defvar-local show-paren--last-run nil
   "What the last run here that showed a paren saw, from `show-paren--run-key'.")
 (defvar show-paren--overlay
@@ -456,14 +460,24 @@ scroll, which no key holds."
                  (or (eq (overlay-buffer show-paren--overlay) (current-buffer))
                      (eq (overlay-buffer show-paren--overlay-1) (current-buffer))))
       ;; In cold text finding the match first propertizes all before it.
-      ;; Give way to arriving input and to C-g then, and go on from there
-      ;; on the next idle.
+      ;; Give way to arriving input and to C-g then, and to timers and
+      ;; processes: go on from there on the next idle, or a little later.
       (let ((data 'interrupted))
         (while-no-input
           (setq data (and near (show-paren--enabled-p)
-                          (funcall show-paren-data-function))))
-        (unless (eq data 'interrupted)
-          (show-paren--show data key))))))
+                          (jit-lock--in-time (point) 'late
+                            (funcall show-paren-data-function)))))
+        (pcase data
+          ('interrupted nil)
+          ('late (show-paren--ask-again))
+          (_ (show-paren--show data key)))))))
+
+(defun show-paren--ask-again ()
+  "Run `show-paren-function' once more after `show-paren-delay'."
+  (when show-paren--again-timer
+    (cancel-timer show-paren--again-timer))
+  (setq show-paren--again-timer
+        (run-with-timer show-paren-delay nil #'show-paren-function)))
 
 (defun show-paren--show (data key)
   "Highlight DATA, from `show-paren-data-function', for the run KEY."
