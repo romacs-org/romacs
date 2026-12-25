@@ -135,6 +135,7 @@ for a name Romacs Icons lacks."
     (library-manual "nf-md-notebook_outline" "ⓘ" "I")
     (library-web "nf-md-web" "⊕" "W")
     (library-done "nf-md-check" "✓" "+")
+    (library-current "nf-md-play" "▸" ">")
     (library-video "nf-md-play_circle_outline" "▷" "V")
     ;; What agents do and wait for; the symbols are one column, as icons are.
     (agent-thinking "nf-oct-light_bulb" "∴" "~") (agent-message "nf-oct-mail" "✉︎" ">")

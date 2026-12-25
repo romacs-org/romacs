@@ -13,6 +13,7 @@
 
 (require 'romacs-browser)
 (require 'romacs-key-hint)
+(require 'xdg)
 
 (declare-function romacs-browser-page-state "prims/browser.rs" (id))
 
@@ -37,12 +38,7 @@ falling back to `~/.local/state/romacs/browser.log'."
   (let ((override (getenv "ROMACS_BROWSER_LOG")))
     (if (and override (not (string-empty-p override)))
         (expand-file-name override)
-      (let ((state (getenv "XDG_STATE_HOME")))
-        (expand-file-name
-         "romacs/browser.log"
-         (if (and state (not (string-empty-p state)))
-             state
-           (expand-file-name "~/.local/state")))))))
+      (expand-file-name "romacs/browser.log" (xdg-state-home)))))
 
 (defun romacs-browser-log--single-line (text)
   "Collapse line breaks in TEXT into single spaces and trim outer whitespace."

@@ -20,7 +20,6 @@ impl LineStats {
     }
     /// Count a line of LENGTH bytes, its mean as GNU updates it (Knuth's
     /// recurrence), so floats agree to the last digit.
-    #[expect(clippy::cast_precision_loss, reason = "GNU's mean is a double over the same counts")]
     fn close(&mut self, length: usize) {
         self.longest = self.longest.max(length);
         self.lines += 1;

@@ -45,7 +45,7 @@ made it and the rest of its subject."
   (let ((deadline (+ (float-time) 20)))
     (with-current-buffer buffer
       (while (and (< (float-time) deadline)
-                  (or vc-reflog--stop romacs-list-rows--ticket romacs-list-rows--due (romacs-list-rows--wants)))
+                  (or vc-reflog--reading romacs-list-rows--ticket romacs-list-rows--due (romacs-list-rows--wants)))
         (accept-process-output nil 0.02)
         (romacs-list-rows-grow)))))
 
@@ -85,7 +85,7 @@ a hard reset dropped; point on the entry of that commit."
       (vc-reflog-refresh)
       (should-not vc-reflog--error)
       (should (= (length vc-reflog--rows) rows))
-      (should vc-reflog--stop)
+      (should vc-reflog--reading)
       (vc-reflog-tests--settle (current-buffer))
       (should-not vc-reflog--error)
       (should (= (length vc-reflog--rows) rows)))))

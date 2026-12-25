@@ -468,19 +468,16 @@ impl RenderApp {
     }
 
     /// No kind of event has modifiers of its own.
-    #[expect(clippy::unused_self, reason = "macOS's twin reads the keyboard state the app holds")]
     pub(super) fn kind_modifiers(&self, _kind: EventKind) -> Option<u32> {
         None
     }
 
     /// The modifier each modifier key's edge stands for.
-    #[expect(clippy::unused_self, reason = "macOS's twin reads the keyboard state the app holds")]
     pub(super) fn edge_families(&self) -> EdgeFamilies {
         MODIFIER_KEYS
     }
 
     /// No chord is the system's.
-    #[expect(clippy::unused_self, reason = "macOS's twin reads the keyboard state the app holds")]
     pub(super) fn key_is_the_systems(&self, _logical: &Key) -> bool {
         false
     }

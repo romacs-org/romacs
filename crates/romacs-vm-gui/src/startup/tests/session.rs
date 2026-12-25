@@ -189,7 +189,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
     assert_eq!(keys, JOURNEY_KEYS.map(|(_, command)| command));
     // The startup screen's one window; C-x 2, C-x 3 split, C-x o moves,
     // C-x 1 leaves one; C-x C-e evaluates; all with GNU's window.el loaded.
-    // romacs' bundled Lisp follows GNU's installed load-path.
+    // Bundled packages follow lisp/'s own directories on the load path.
     assert_eq!(bundled, "t", "lisp/packages/gnosis not on load-path after loadup");
     assert_eq!(live, ["1", "2", "3", "3", "1", r#""3 (#o3, #x3, ?\\C-c)""#, "1"], "{ran:?}");
     assert!(ran.iter().all(|r| !r.contains("SIGNAL")), "{ran:?}");

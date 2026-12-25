@@ -30,7 +30,6 @@ pub enum TerminalAttachStatus {
 }
 
 /// Small protocol state for input routing; independent of transcript materialization.
-#[expect(clippy::struct_excessive_bools, reason = "flat terminal wire state flags")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TerminalInputState {
     pub running: bool,

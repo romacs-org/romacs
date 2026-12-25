@@ -13,10 +13,9 @@ use definitions::CHAIN_LISP;
 pub use arguments::{StartupOption, lisp_string, visit_at_startup};
 pub use definitions::install_session_definitions;
 pub use phases::{Phases, begin_phases, mark_phase};
-use runtime::load_path_after_gnu;
 pub use runtime::{
     LOADUP_BOOTSTRAP, bundled_autoloads, bundled_load_path, cache_dir, lisp_dir, lisp_root, lisp_subdirs_recipe,
-    loadup_bootstrap, own_lisp, runtime_load_path, runtime_of,
+    loadup_bootstrap, runtime_of,
 };
 
 /// What the launch did, for the status line and the log.
@@ -40,9 +39,8 @@ impl Started {
 }
 
 /// `--loadup`'s GNU Lisp (and `--loadup-report`'s): the batch package
-/// runner's chain, one file for both, on the path that runner gives it:
-/// GNU's installed load-path, then the bundled Lisp the chain's own Romacs
-/// layers come from.
+/// runner's chain, one file for both, on the path that runner gives it
+/// ([`bundled_load_path`]).
 ///
 /// # Errors
 /// Fails if the tree or search path is unavailable, the bootstrap driver
@@ -52,18 +50,17 @@ pub fn drive_loadup(vm: &mut Vm, dir: &std::path::Path) -> Result<crate::loadup:
     drive_chain(vm, dir, &bundled_load_path(dir)?)
 }
 
-/// [`drive_loadup`] with the canonical DIR, whose [`bundled_load_path`] is OWN.
-fn drive_chain(vm: &mut Vm, dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<crate::loadup::Loadup, String> {
-    let path = load_path_after_gnu(dir, own)?;
+/// [`drive_loadup`] with the canonical DIR, whose [`bundled_load_path`] is PATH.
+fn drive_chain(vm: &mut Vm, dir: &std::path::Path, path: &[std::path::PathBuf]) -> Result<crate::loadup::Loadup, String> {
     // GNU preloads in batch (`temacs --batch -l loadup`), and so does the
     // batch runner: files.el, startup.el and others decide by
     // `noninteractive' while they load.  The interactive session begins
     // after the chain (lisp/session/romacs-gui-loadup.el).
     vm.eval_source("(setq noninteractive t)")?;
-    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(dir, own)?, &path)?;
+    let loadup = crate::loadup::drive_bootstrap(vm, &loadup_bootstrap(dir, path)?, path)?;
     // A file of the chain that signalled, which the chain goes on past
     // where GNU's dump would stop, is noted as one of Romacs's Lisp is.
-    for failure in chain_failures(vm, &loadup, &path) {
+    for failure in chain_failures(vm, &loadup, path) {
         note_lisp_error(vm, &failure)?;
     }
     Ok(loadup)

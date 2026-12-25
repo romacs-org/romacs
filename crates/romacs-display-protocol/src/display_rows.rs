@@ -226,7 +226,6 @@ impl RowFilm {
 
 /// What a frozen row holds, so a frame asks it without a look at its glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools, reason = "independent facts a frame asks of a row, one each")]
 pub struct RowFlags {
     pub images: bool,
     pub surfaces: bool,

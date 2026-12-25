@@ -1,6 +1,8 @@
 //! Without `XDG_RUNTIME_DIR`, `--server NAME` looks for the socket under
 //! `$TMPDIR/romacsUID` on Linux and `/tmp/romacsUID` on macOS.
 //! Answer inspection requests at the endpoint beside the server socket.
+#![forbid(unsafe_code)]
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixListener;

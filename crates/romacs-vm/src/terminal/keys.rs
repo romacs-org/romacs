@@ -37,7 +37,6 @@ pub(crate) enum Base<'a> {
 }
 
 /// An event's base and its modifiers.
-#[expect(clippy::struct_excessive_bools, reason = "distinct keyboard modifier flags")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyEvent<'a> {
     pub base: Base<'a>,

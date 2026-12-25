@@ -358,8 +358,7 @@ restored, unseen."
         (vc-status-tests--git root "worktree" "remove" (expand-file-name "../other" root))
         (vc-desktop-tests--after-status 'vc-status-worktrees--list
           (vc-desktop-tests--show view)
-          (while (vc-change-busy-p) (accept-process-output nil 0.02))
-          (should held)
+          (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
           ;; Its rows are to come: nothing is given up yet.
           (should (romacs-desktop-view-recipe))
           (release))

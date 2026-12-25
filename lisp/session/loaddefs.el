@@ -28593,6 +28593,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 (register-definition-prefixes "vc-git-visit" '("vc-git-visit-"))
 
 
+;;; Generated autoloads from ../vc/vc-icon.el
+
+(register-definition-prefixes "vc-icon" '("vc-icon"))
+
+
 ;;; Generated autoloads from ../vc/vc-log-bisect.el
 
 (register-definition-prefixes "vc-log-bisect" '("vc-log-graph-"))
@@ -28748,6 +28753,11 @@ for backends without `region-history-stream'.
 (register-definition-prefixes "vc-region-history" '("vc-region-history-"))
 
 
+;;; Generated autoloads from ../vc/vc-request.el
+
+(register-definition-prefixes "vc-request" '("vc-request"))
+
+
 ;;; Generated autoloads from ../vc/vc-review.el
 
 (autoload 'vc-review "vc-review"
@@ -28796,6 +28806,11 @@ DIRECTORY, of a directory read), else run `vc-dir' as a command.
 ;;; Generated autoloads from ../vc/vc-status-worktrees.el
 
 (register-definition-prefixes "vc-status-worktrees" '("vc-"))
+
+
+;;; Generated autoloads from ../vc/vc-worktree-rows.el
+
+(register-definition-prefixes "vc-worktree-rows" '("vc-worktree-"))
 
 
 ;;; Generated autoloads from ../languages/vera-mode.el

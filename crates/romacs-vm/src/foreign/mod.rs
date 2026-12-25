@@ -211,7 +211,6 @@ fn single(x: f64) -> f32 {
     x as f32
 }
 
-#[expect(clippy::cast_precision_loss, reason = "an integer past 2^53 rounds, as GNU's float does")]
 fn real(n: i128) -> f64 {
     n as f64
 }

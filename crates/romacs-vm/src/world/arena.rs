@@ -303,7 +303,6 @@ impl<L: Lock> LockedOn<L> {
     /// ARENA's header and the words of its blocks, for as long as this
     /// borrow of the lock lasts.
     #[inline]
-    #[expect(clippy::unused_self, reason = "the borrow of the lock is what bounds the view")]
     fn view(&mut self, arena: Published) -> Heap<'_> {
         // UNSAFE(an arena is memory this module maps at an address it chooses; no type owns it)
         // SAFETY: a slot publishes only an arena mapped read-write for
@@ -456,7 +455,6 @@ impl Heap<'_> {
     /// block's link or a word of a free run's head.
     // UNSAFE(a checked free-list read costs 1.6% instructions:u on a source boot, measured; see above)
     #[inline]
-    #[expect(clippy::unused_self, reason = "a heap's borrow is what holds the lock across the read")]
     unsafe fn link(&self, at: usize) -> usize {
         // UNSAFE(the arena's free-list words are memory no type owns; see `Heap`)
         // SAFETY: by the contract, AT's word lies in the arena, mapped
@@ -472,7 +470,6 @@ impl Heap<'_> {
     /// header, which no caller holds.
     // UNSAFE(a checked free-list write costs as `link`'s read does, measured; see `link`)
     #[inline]
-    #[expect(clippy::unused_self, reason = "a heap's borrow is what holds the lock across the write")]
     unsafe fn set_link(&mut self, at: usize, value: usize) {
         // UNSAFE(the arena's free-list words are memory no type owns; see `Heap`)
         // SAFETY: by the contract, AT's word lies in the arena, mapped
