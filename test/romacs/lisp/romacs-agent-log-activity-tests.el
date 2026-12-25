@@ -461,7 +461,7 @@ the chat's card and in its actions menu, whose rows are its summary's data."
                                              (list card (romacs-agent-menu--worker-label nth))))))
           (should (equal (says) '(((nil "Working") (nil "Working")) ((nil "Working") (nil "Working")))))
           (setq now 90.0)
-          (setf (romacs-agent-last-time b) 89.0)
+          (romacs-agent--raise b '(:type delta :message "m" :text "more" :time 89.0))
           (should (equal (says) '(((t "Quiet") (t "Quiet")) ((nil "Working") (nil "Working")))))
           ;; Of one this process has not loaded, its row says when.
           (remhash "aaa" romacs-agent--sessions)

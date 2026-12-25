@@ -94,11 +94,13 @@ background: no subagent, no thread, shown (not :hidden), running."
 
 (defun romacs-agent-log-activity--heard (row)
   "When worker ROW last told of itself, or nil: most of a harness never do.
-A summary's row names a thread by :id, and keeps the time it was made at."
-  (if-let* ((id (romacs-agent-log-threads-id row)))
-      (if-let* ((session (or (plist-get row :session) (romacs-agent-loaded id)))) (romacs-agent-last-time session)
-        (plist-get row :time))
-    (plist-get row :heard)))
+A summary's row names a thread by :id, and its :time is only as late as the
+row, so the thread's own summary says it."
+  (if-let* ((session (plist-get row :session))) (romacs-agent-last-time session)
+    (if-let* ((id (plist-get row :id)))
+        (if-let* ((summary (romacs-agent-summary id romacs-agent-log--source))) (romacs-agent-summary-last-time summary)
+          (plist-get row :time))
+      (plist-get row :heard))))
 
 (defun romacs-agent-log-activity--silent-p (row)
   "Whether worker ROW, at work, told of itself before and has not lately."
