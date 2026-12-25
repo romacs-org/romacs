@@ -69,6 +69,13 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (declare-function org-element--default-syntax-p "org-element" ())
 (declare-function org-element-type "org-element-ast" (node &optional anonymous))
 (declare-function org-element-begin "org-element" (node))
+(declare-function org-element-map "org-element" (data types fun &optional info first-match no-recursion with-affiliated no-undefer))
+(declare-function org-element-parent "org-element-ast" (node))
+(declare-function org-element-put-property "org-element-ast" (node property value))
+(declare-function org-element-restriction "org-element" (element))
+(declare-function org-element-type-p "org-element-ast" (node types))
+(declare-function org-element--parse-elements "org-element" (beg end mode structure granularity visible-only acc))
+(declare-function org-element--parse-objects "org-element" (beg end acc restriction &optional parent))
 (declare-function org-element-properties-resolve "org-element-ast" (node &optional force-undefer))
 (declare-function org-element-property "org-element-ast" (property node &optional dflt force-undefer))
 
@@ -205,23 +212,60 @@ Return `fallback' when CACHED-ONLY or ineligible."
             (when (eq (car-safe child) 'headline)
               (push child stack))))))))
 
+(defun org-romacs-engine--whole-lines-p ()
+  "Return non-nil unless narrowing cuts a line.
+What is left of that line can read as another element, even as a headline."
+  (let ((beg (point-min)) (end (point-max)))
+    (org-with-wide-buffer
+     (and (progn (goto-char beg) (bolp))
+          (progn (goto-char end) (or (bolp) (eolp)))))))
+
+(defun org-romacs-engine--fill-hole (granularity keep-deferred node beg end)
+  "Give NODE its contents, in BEG..END, from the Lisp parser at GRANULARITY.
+A section lacks its elements, a headline the objects of its title and any
+other node its objects.  Resolve deferred properties unless KEEP-DEFERRED."
+  (let* ((type (org-element-type node))
+         (filled
+          (pcase type
+            ('section
+             (org-element--parse-elements
+              beg end
+              (if (org-element-type-p (org-element-parent node) 'headline)
+                  'planning
+                'top-comment)
+              nil granularity nil node))
+            ('headline
+             (let ((title (org-element--parse-objects
+                           beg end nil (org-element-restriction type) node)))
+               (org-element-put-property node :title title)
+               title))
+            (_ (org-element--parse-objects
+                beg end node (org-element-restriction type))))))
+    (unless keep-deferred
+      (org-element-map filled t
+        (lambda (el) (org-element-properties-resolve el t)) nil nil nil t))))
+
 ;;;###autoload
 (defun org-romacs-engine--parse-buffer (granularity visible-only keep-deferred)
   "Native fast path for `org-element-parse-buffer' at GRANULARITY.
-Return `fallback' when VISIBLE-ONLY or ineligible; KEEP-DEFERRED keeps thunks."
+Return `fallback' when VISIBLE-ONLY or ineligible; KEEP-DEFERRED keeps thunks.
+What only Lisp reads right, the Lisp parser fills in."
   (if (or visible-only
           (not (org-romacs-engine--active-p))
+          (not (org-romacs-engine--whole-lines-p))
           (and (memq granularity '(nil object))
                (or (org-romacs-engine--link-abbrev-p)
                    (bound-and-true-p org-target-link-regexp))))
       'fallback
-    (let ((res (romacs-org--parse-region
-                (point-min) (point-max) granularity (org-romacs-engine--config))))
-      (if (eq res 'fallback)
-          'fallback
-        (unless keep-deferred
-          (org-romacs-engine--resolve-deferred res))
-        res))))
+    (pcase-let ((`(,tree . ,holes)
+                 (romacs-org--parse-region
+                  (point-min) (point-max) granularity (org-romacs-engine--config)))
+                (gc-cons-threshold #x40000000))
+      (dolist (hole holes)
+        (apply #'org-romacs-engine--fill-hole granularity keep-deferred hole))
+      (unless keep-deferred
+        (org-romacs-engine--resolve-deferred tree))
+      tree)))
 
 ;;;; O(log N) Heading Navigation Wiring
 

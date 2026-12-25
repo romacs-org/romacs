@@ -36,7 +36,6 @@ pub(super) struct HeadlineSpec<'a> {
     /// Its `:mode` and `:granularity`, both nil unless a whole parse read it.
     pub(super) mode: Value,
     pub(super) granularity: Value,
-    pub(super) parse_title_objects: bool,
 }
 
 /// Indexed metadata for one enclosing ancestor headline.
@@ -131,16 +130,7 @@ impl Leaf<'_> {
     ) -> R<Value> {
         let (parray, pre_blank) = self.org_headline_parray(text, mapper, syms, cfg, spec)?;
         let extra = self.org_headline_extra(syms, cfg, spec, pre_blank)?;
-        let node = self.org_make_node(syms, syms.headline, parray, &extra, Value::NIL);
-        let title_bytes = sub_slice(spec.line, spec.hl.stars.start, &spec.hl.title);
-        if spec.parse_title_objects && !title_bytes.is_empty() {
-            let view = SliceView::new(title_bytes, spec.hl.title.start);
-            let Some(title_objs) = self.org_parse_objects_list(syms.buffer, text, view, mapper, syms, cfg, node)? else {
-                return Ok(syms.fallback);
-            };
-            self.org_set_plist_prop(node, syms.k_title, title_objs)?;
-        }
-        Ok(node)
+        Ok(self.org_make_node(syms, syms.headline, parray, &extra, Value::NIL))
     }
 
     fn org_headline_parray(
@@ -540,11 +530,9 @@ impl Leaf<'_> {
         let peek = read_byte_slice(text, after..peek_end, None)?;
         let hl_spec = HeadlineSpec {
             hl: &hl, line: &line, peek: &peek, after_line: after,
-            subtree_end: a.sub_end, next_heading_beg: a.next_h, parent, parse_title_objects: false,
-            mode: Value::NIL, granularity: Value::NIL,
+            subtree_end: a.sub_end, next_heading_beg: a.next_h, parent, mode: Value::NIL, granularity: Value::NIL,
         };
-        let node = self.org_build_headline_node(text, mapper, syms, cfg, &hl_spec)?;
-        Ok((node != syms.fallback).then_some(node))
+        Ok(Some(self.org_build_headline_node(text, mapper, syms, cfg, &hl_spec)?))
     }
 
     #[expect(clippy::too_many_arguments, reason = "Internal section descent threads view, mapper, symbols, config, and parent")]

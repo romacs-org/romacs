@@ -147,17 +147,17 @@ fn org_element_at_context_at_and_parse_region() {
                (goto-char (point-min))
                (search-forward "| *c1")
                (let ((tbl (romacs-org--element-at (line-beginning-position) nil))
-                     (tree-hl (romacs-org--parse-region (point-min) (point-max) 'headline nil))
-                     (tree-fb (romacs-org--parse-region (point-min) (point-max) 'object nil)))
+                     (tree-hl (car (romacs-org--parse-region (point-min) (point-max) 'headline nil)))
+                     (holed (romacs-org--parse-region (point-min) (point-max) 'object nil)))
                  (set-buffer (get-buffer-create " *org-ast-clean*"))
                  (erase-buffer)
                  (insert "* H1\nPara *bold*.\n#+begin_src rust\nfn f(){{}}\n#+end_src\n")
-                 (let ((tree-obj (romacs-org--parse-region (point-min) (point-max) 'object nil)))
+                 (let ((tree-obj (car (romacs-org--parse-region (point-min) (point-max) 'object nil))))
                    (list (car para) (car ctx) (car ctx-par) (car tbl)
                          (car tree-hl) (length (cdr (cdr tree-hl)))
-                         tree-fb (car tree-obj))))))"#
+                         (car (car holed)) (mapcar (lambda (hole) (car (car hole))) (cdr holed)) (car tree-obj))))))"#
     );
-    assert_eq!(eval(&mut vm, &code), "(paragraph italic bold table org-data 2 fallback org-data)");
+    assert_eq!(eval(&mut vm, &code), "(paragraph italic bold table org-data 2 org-data (section) org-data)");
 }
 
 #[test]
@@ -210,7 +210,7 @@ fn org_primitives_survive_gc_compaction() {
                           (buffer-undo-list t))
                       (romacs-org--fontify-region (point-min) (point-max) nil))
                     (let ((hl (romacs-org--headlines nil nil nil nil 'nodes nil))
-                          (tree (romacs-org--parse-region (point-min) (point-max) 'object nil))
+                          (tree (car (romacs-org--parse-region (point-min) (point-max) 'object nil)))
                           (el (romacs-org--element-at (point-max) nil)))
                       (list (length hl) (car tree) (length (cdr (cdr tree))) (car el))))"#;
     assert_eq!(eval(&mut vm, code), "(20 org-data 20 paragraph)");
@@ -272,7 +272,7 @@ fn org_nested_special_blocks_and_export_snippet_linear() {
              (goto-char (point-min))
              (search-forward "*bold*")
              (let* ((el (romacs-org--element-at (match-beginning 0) nil))
-                    (tree (romacs-org--parse-region (point-min) (point-max) 'object nil))
+                    (tree (car (romacs-org--parse-region (point-min) (point-max) 'object nil)))
                     (face (get-text-property (match-beginning 0) 'face)))
                (set-buffer (get-buffer-create " *org-at-spam*"))
                (erase-buffer)
@@ -294,7 +294,7 @@ fn org_multibyte_boundaries_and_long_headline_context() {
                     (set-buffer (get-buffer-create " *org-mb-256*"))
                     (erase-buffer)
                     (insert "* H\n" (make-string 255 ?a) "é\n")
-                    (let ((tree (romacs-org--parse-region (point-min) (point-max) 'headline nil)))
+                    (let ((tree (car (romacs-org--parse-region (point-min) (point-max) 'headline nil))))
                       ;; Headline > 5000 bytes with *bold* at the end.
                       (set-buffer (get-buffer-create " *org-long-hl*"))
                       (erase-buffer)
@@ -374,7 +374,7 @@ fn org_r2_nested_links_inline_src_call_and_heading_nav_next() {
              (insert "z")
              (let ((i 0)) (while (< i 100) (insert "]]") (setq i (1+ i))))
              (insert "\n")
-             (let* ((tree (romacs-org--parse-region (point-min) (point-max) 'object nil))
+             (let* ((tree (car (romacs-org--parse-region (point-min) (point-max) 'object nil)))
                     (para (car (cdr (cdr (car (cdr (cdr tree)))))))
                     (lnk (car (cdr (cdr para))))
                     (kid (car (cdr (cdr lnk)))))

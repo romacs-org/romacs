@@ -46,8 +46,14 @@
      "text\n\\begin{eq}\nx\n\\END{eq}\ntext\n"
      "- a\n  \\begin{eq}\nout\n  \\end{eq}\nmore\n"
      "[fn:1] a\n#+begin_quote\nx\n\n\n#+begin_src sh\n#+end_quote\n\n\nq\n#+end_src\n"
-     "*http://a.bc* \\foo{*b*} $a$ b\n"))
-  "Texts the native engine must leave to the Lisp parser.")
+     "*http://a.bc* \\foo{*b*} $a$ b\n"
+     "a_\\foo *b*\n"
+     ".[fn:[cite:@k]--src_sh[:a b]{ls}\n@@html:<]]b\n@@html:c@@ *d*\n"
+     "{{{src_sh[:a b]{ls}\ncall_f({{{m(a)}}}) *d*\n"
+     "{{{m(a}}} *b* c)}}} *d*\n"
+     "][http://a.b:[fn::$>>] *c*\n"
+     "#+caption[a] b]: c\n#+results[a[]: r\n\n"))
+  "Texts that hold something only the Lisp parser reads right.")
 
 (ert-deftest perf-org-native-block-and-object-parity ()
   "Blocks with and without switches, and line breaks, read as Lisp reads them."

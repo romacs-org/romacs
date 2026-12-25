@@ -84,7 +84,7 @@ Say too whether PARENT is the very node it names as its parent."
 
 (defun perf-org-native--parse (text granularity native)
   "Parse TEXT at GRANULARITY, with the NATIVE engine or without.
-Return the facts of the tree, and whether the engine built it."
+Return the facts of the tree, and whether the engine built all of it."
   (let ((org-romacs-native-engine native)
         (org-element-use-cache nil)
         (inhibit-message t))
@@ -92,8 +92,35 @@ Return the facts of the tree, and whether the engine built it."
       (insert text)
       (org-mode)
       (cons (perf-org-native--tree-sig (org-element-parse-buffer granularity))
-            (not (eq (org-romacs-engine--parse-buffer granularity nil nil)
-                     'fallback))))))
+            (null (cdr (romacs-org--parse-region (point-min) (point-max) granularity
+                                                 (org-romacs-engine--config))))))))
+
+(defun perf-org-native--deferred (tree)
+  "Return each type and property of TREE whose value is still deferred."
+  (let (left)
+    (org-element-map tree t
+      (lambda (node)
+        (org-element-properties-mapc
+         (lambda (property value)
+           (when (org-element-deferred-p value)
+             (push (cons (org-element-type node t) property) left)))
+         node))
+      nil nil nil t t)
+    left))
+
+(defun perf-org-native--parse-difference (granularity keep-deferred)
+  "Return what the engine and Lisp read differently in this buffer, or nil.
+Both parse it at GRANULARITY with KEEP-DEFERRED.  Without it neither may
+leave a deferred value, whose buffer can be gone when it is read."
+  (let* ((parse (lambda (native)
+                  (let* ((org-romacs-native-engine native)
+                         (tree (org-element-parse-buffer granularity nil keep-deferred)))
+                    (cons (unless keep-deferred (perf-org-native--deferred tree))
+                          (perf-org-native--tree-sig tree)))))
+         (native (funcall parse t))
+         (lisp (funcall parse nil)))
+    (unless (equal native lisp)
+      (list granularity keep-deferred native lisp))))
 
 (provide 'perf-org-native-test-support)
 ;;; perf-org-native-test-support.el ends here

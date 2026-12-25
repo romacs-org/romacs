@@ -1,4 +1,8 @@
 //! Pure-Rust iterative full/region Org AST builder (`romacs-org--parse-region`).
+//!
+//! Where only the Lisp parser reads the text right it leaves a hole: a node in
+//! its place in the tree, without its contents, for Lisp to fill.  Text with
+//! objects is one, and so is the section of any other element.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
@@ -27,12 +31,6 @@ enum Granularity {
     Object,
 }
 
-enum SectionResult {
-    Fallback,
-    Empty,
-    Built(Value),
-}
-
 struct ParseCtx<'a> {
     buffer: Value,
     text: &'a romacs_store::Text,
@@ -40,6 +38,8 @@ struct ParseCtx<'a> {
     cfg: &'a OrgPrimConfig,
     gran: Granularity,
     nodes_built: usize,
+    /// `(NODE BEG END)` for each node whose contents Lisp has to parse.
+    holes: Vec<Value>,
 }
 
 struct HeadingSpan {
@@ -51,7 +51,8 @@ struct HeadingSpan {
 
 impl Leaf<'_> {
     /// `(romacs-org--parse-region BEG END GRANULARITY CONFIG)`: build an
-    /// `org-data` tree directly in Rust over `[beg, end)`.
+    /// `org-data` tree over `[beg, end)` and return `(TREE . HOLES)`, each hole
+    /// being `(NODE BEG END)`.
     pub(crate) fn org_parse_region(
         &mut self,
         beg: Value,
@@ -78,8 +79,10 @@ impl Leaf<'_> {
         let headings = self.org_collect_parse_headings(buffer, beg_b..end_b, doc_len)?;
         let mut mapper = ByteCharMapper::new(&store_text);
         let root = self.org_build_org_data_node(&store_text, &mut mapper, &syms, &cfg, granularity)?;
-        let mut pctx = ParseCtx { buffer, text: &store_text, syms, cfg: &cfg, gran, nodes_built: 0 };
-        self.org_assemble_tree(&mut pctx, &mut mapper, beg_b..end_b, &headings, root)
+        let mut pctx = ParseCtx { buffer, text: &store_text, syms, cfg: &cfg, gran, nodes_built: 0, holes: Vec::new() };
+        self.org_assemble_tree(&mut pctx, &mut mapper, beg_b..end_b, &headings, root)?;
+        let holes = pctx.holes.into_iter().rev().fold(Value::NIL, |tail, hole| self.cons(hole, tail));
+        Ok(self.cons(root, holes))
     }
 
     fn org_assemble_tree(
@@ -89,15 +92,11 @@ impl Leaf<'_> {
         region: Range<usize>,
         headings: &[HeadingSpan],
         root: Value,
-    ) -> R<Value> {
+    ) -> R<()> {
         let mut root_kids: Vec<Value> = Vec::new();
         let first_h = headings.first().map_or(region.end, |h| h.beg);
         if pctx.gran != Granularity::Headline && region.start < first_h {
-            match self.org_parse_section(pctx, mapper, region.start..first_h, RangeStart::Document, root)? {
-                SectionResult::Fallback => return Ok(pctx.syms.fallback),
-                SectionResult::Empty => {}
-                SectionResult::Built(sec) => root_kids.push(sec),
-            }
+            root_kids.extend(self.org_parse_section(pctx, mapper, region.start..first_h, RangeStart::Document, root)?);
         }
         let mut stack: Vec<(u8, Value, Vec<Value>)> = Vec::new();
         for (idx, h) in headings.iter().enumerate() {
@@ -108,15 +107,12 @@ impl Leaf<'_> {
                 None => (root, if root_kids.is_empty() { pctx.syms.sym_first_section } else { Value::NIL }),
             };
             let next_h = headings.get(idx + 1).map_or(region.end, |n| n.beg).min(h.end);
-            let Some((hl_node, kids)) = self.org_parse_heading_entry(pctx, mapper, h, region.end, next_h, (parent, mode))? else {
-                return Ok(pctx.syms.fallback);
-            };
+            let (hl_node, kids) = self.org_parse_heading_entry(pctx, mapper, h, region.end, next_h, (parent, mode))?;
             stack.push((h.level, hl_node, kids));
         }
         self.org_pop_stack_to(&mut stack, &mut root_kids, 0)?;
         let root_list = root_kids.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a));
-        self.org_set_node_children(root, root_list)?;
-        Ok(root)
+        self.org_set_node_children(root, root_list)
     }
 
     fn org_pop_stack_to(
@@ -146,34 +142,38 @@ impl Leaf<'_> {
         region_end: usize,
         next_h: usize,
         (parent, mode): (Value, Value),
-    ) -> R<Option<(Value, Vec<Value>)>> {
+    ) -> R<(Value, Vec<Value>)> {
         let clamped_end = h.end.min(region_end);
         let line = read_byte_slice(pctx.text, h.beg..h.line_end.min(region_end), None)?;
         let Some(hl) = parse_headline(&line, h.beg, &pctx.cfg.org) else {
-            return Ok(None);
+            return Err(Fault::Error("romacs-org: the region cuts a headline".into()));
         };
-        let after = (h.line_end + 1).min(clamped_end);
-        let peek_end = align_byte_ceil(pctx.text, after.saturating_add(256).min(clamped_end));
+        let after = (h.line_end + 1).min(h.end);
+        // Lisp reads planning and properties also past the end of a narrowing.
+        let peek_end = align_byte_ceil(pctx.text, after.saturating_add(256).min(h.end));
         let peek = read_byte_slice(pctx.text, after..peek_end, None)?;
         let hl_spec = HeadlineSpec {
             hl: &hl, line: &line, peek: &peek, after_line: after,
             subtree_end: clamped_end, next_heading_beg: next_h, parent,
-            parse_title_objects: pctx.gran == Granularity::Object,
             mode, granularity: pctx.syms.granularity,
         };
         let hl_node = self.org_build_headline_node(pctx.text, mapper, &pctx.syms, pctx.cfg, &hl_spec)?;
-        if hl_node == pctx.syms.fallback {
-            return Ok(None);
+        if pctx.gran == Granularity::Object {
+            let title = (hl.title.start - h.beg)..(hl.title.end - h.beg);
+            let objects = if title.is_empty() {
+                Some(self.org_empty_title(&pctx.syms, line[title.start - 1])?)
+            } else {
+                self.org_parse_objects_or_hole(pctx, mapper, SliceView::new(&line[title], hl.title.start), hl_node)?
+            };
+            if let Some(objects) = objects {
+                self.org_set_plist_prop(hl_node, pctx.syms.k_title, objects)?;
+            }
         }
         let mut kids = Vec::new();
         if pctx.gran != Granularity::Headline && after < next_h {
-            match self.org_parse_section(pctx, mapper, after..next_h, RangeStart::Headline, hl_node)? {
-                SectionResult::Fallback => return Ok(None),
-                SectionResult::Empty => {}
-                SectionResult::Built(sec) => kids.push(sec),
-            }
+            kids.extend(self.org_parse_section(pctx, mapper, after..next_h, RangeStart::Headline, hl_node)?);
         }
-        Ok(Some((hl_node, kids)))
+        Ok((hl_node, kids))
     }
 
     fn org_parse_poll(&mut self, count: &mut usize) -> R<()> {
@@ -208,6 +208,47 @@ impl Leaf<'_> {
         Ok(out)
     }
 
+    /// The objects of an empty title after `before`, an empty text after a blank,
+    /// as in Lisp.
+    fn org_empty_title(&mut self, syms: &OrgSyms, before: u8) -> R<Value> {
+        if !matches!(before, b' ' | b'\t') {
+            return Ok(Value::NIL);
+        }
+        let text = self.org_plain_text(b"", syms.k_parent, Value::NIL)?;
+        Ok(self.cons(text, Value::NIL))
+    }
+
+    /// Leave the contents of `node`, which lie in `range`, to Lisp.
+    fn org_leave_hole(
+        &mut self,
+        pctx: &mut ParseCtx<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        node: Value,
+        range: Range<usize>,
+    ) -> R<()> {
+        let beg = Value::integer(mapper.char_of_byte(range.start)).map_err(Fault::Error)?;
+        let end = Value::integer(mapper.char_of_byte(range.end)).map_err(Fault::Error)?;
+        let hole = [node, beg, end].into_iter().rev().fold(Value::NIL, |tail, field| self.cons(field, tail));
+        pctx.holes.push(hole);
+        Ok(())
+    }
+
+    /// Parse the objects of `view`, children of `node`, or leave them to Lisp.
+    fn org_parse_objects_or_hole(
+        &mut self,
+        pctx: &mut ParseCtx<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        view: SliceView<'_>,
+        node: Value,
+    ) -> R<Option<Value>> {
+        let objects = self.org_parse_objects_list(pctx.buffer, pctx.text, view, mapper, &pctx.syms, pctx.cfg, node)?;
+        if objects.is_none() {
+            self.org_leave_hole(pctx, mapper, node, view.base..view.base + view.bytes.len())?;
+        }
+        Ok(objects)
+    }
+
+    /// Build the section in `range`, or nothing where that is blank.
     fn org_parse_section(
         &mut self,
         pctx: &mut ParseCtx<'_>,
@@ -215,7 +256,7 @@ impl Leaf<'_> {
         range: Range<usize>,
         start: RangeStart,
         parent: Value,
-    ) -> R<SectionResult> {
+    ) -> R<Option<Value>> {
         let stop = self.vm.native_stop();
         let slice = match read_byte_slice(pctx.text, range.clone(), Some(&stop)) {
             Ok(s) => s,
@@ -226,14 +267,15 @@ impl Leaf<'_> {
         };
         let (first_nb, _) = first_non_blank_in(&slice, range.start, range.end);
         let Some(sec_beg) = first_nb else {
-            return Ok(SectionResult::Empty);
+            return Ok(None);
         };
         let mode = if start == RangeStart::Document { Mode::FirstSection } else { Mode::Section };
         let sec_elem = section_element(sec_beg..range.end, mode);
         let view = SliceView::new(&slice, range.start);
         let Some(sec_node) = self.org_build_element_node(view, mapper, &pctx.syms, &sec_elem, parent, Value::NIL)? else {
-            return Ok(SectionResult::Fallback);
+            return Err(Fault::Error("romacs-org: a section always has a node".into()));
         };
+        let holes_before = pctx.holes.len();
         let mut cache = ScanCache::default();
         let mut poll = OrgPoll::new(Some(&stop));
         let Ok(elems) = parse_elements_in_range(
@@ -243,9 +285,11 @@ impl Leaf<'_> {
         };
         let built = self.org_populate_iterative(pctx, view, mapper, &mut cache, elems, sec_node)?;
         if !built || cache.is_handed_over() {
-            return Ok(SectionResult::Fallback);
+            // Lisp parses the holes inside along with the rest.
+            pctx.holes.truncate(holes_before);
+            self.org_leave_hole(pctx, mapper, sec_node, sec_beg..range.end)?;
         }
-        Ok(SectionResult::Built(sec_node))
+        Ok(Some(sec_node))
     }
 
     /// Populate all nested container children iteratively with an explicit heap
@@ -300,9 +344,7 @@ impl Leaf<'_> {
             ElementKind::PropertyDrawer { properties } => work.push((node, properties)),
             ElementKind::Table { rows, .. } => work.push((node, rows)),
             ElementKind::TableRow { is_rule: false } if pctx.gran == Granularity::Object => {
-                let Some(kids) = self.org_parse_table_cells(pctx, view, mapper, &elem, node)? else {
-                    return Ok(false);
-                };
+                let kids = self.org_parse_table_cells(pctx, view, mapper, &elem, node)?;
                 self.org_set_node_children(node, kids)?;
             }
             ElementKind::GreaterBlock { kind: GreaterBlockKind::Verse, .. } | ElementKind::Paragraph => {
@@ -310,7 +352,10 @@ impl Leaf<'_> {
                     && let Some((cb, ce)) = contents
                     && cb < ce
                 {
-                    return self.org_attach_object_children(pctx, view, mapper, cb..ce, node);
+                    let text = SliceView::new(view.sub(&(cb..ce)), cb);
+                    if let Some(kids) = self.org_parse_objects_or_hole(pctx, mapper, text, node)? {
+                        self.org_set_node_children(node, kids)?;
+                    }
                 }
             }
             ElementKind::Drawer { .. } | ElementKind::GreaterBlock { .. } | ElementKind::DynamicBlock { .. } => {
@@ -333,22 +378,6 @@ impl Leaf<'_> {
         Ok(true)
     }
 
-    fn org_attach_object_children(
-        &mut self,
-        pctx: &ParseCtx<'_>,
-        view: SliceView<'_>,
-        mapper: &mut ByteCharMapper<'_>,
-        range: Range<usize>,
-        node: Value,
-    ) -> R<bool> {
-        let sub = SliceView::new(view.sub(&range), range.start);
-        let Some(kids) = self.org_parse_objects_list(pctx.buffer, pctx.text, sub, mapper, &pctx.syms, pctx.cfg, node)? else {
-            return Ok(false);
-        };
-        self.org_set_node_children(node, kids)?;
-        Ok(true)
-    }
-
     fn org_parse_table_cells(
         &mut self,
         pctx: &mut ParseCtx<'_>,
@@ -356,12 +385,12 @@ impl Leaf<'_> {
         mapper: &mut ByteCharMapper<'_>,
         row: &Element,
         row_node: Value,
-    ) -> R<Option<Value>> {
+    ) -> R<Value> {
         let raw = view.sub(&(row.begin..row.end));
         let (line_end, _) = line_bounds(raw, 0);
         let trimmed = trim_end_ws(&raw[..line_end]);
         let Some(first_pipe) = memchr::memchr(b'|', trimmed) else {
-            return Ok(Some(Value::NIL));
+            return Ok(Value::NIL);
         };
         let mut cells = Vec::new();
         let mut cur = first_pipe + 1;
@@ -381,26 +410,19 @@ impl Leaf<'_> {
             p[SLOT_END] = Value::integer(mapper.char_of_byte(row.begin + rel_end)).map_err(Fault::Error)?;
             p[SLOT_POST_BLANK] = Value::integer(0).map_err(Fault::Error)?;
             p[SLOT_PARENT] = row_node;
-            if content.is_empty() {
-                p[SLOT_CONTENTS_BEGIN] = Value::NIL;
-                p[SLOT_CONTENTS_END] = Value::NIL;
-                cells.push(self.org_make_node(&pctx.syms, pctx.syms.table_cell, p, &[], Value::NIL));
-            } else {
-                let cb = row.begin + cur + lead;
-                let ce = cb + content.len();
-                p[SLOT_CONTENTS_BEGIN] = Value::integer(mapper.char_of_byte(cb)).map_err(Fault::Error)?;
-                p[SLOT_CONTENTS_END] = Value::integer(mapper.char_of_byte(ce)).map_err(Fault::Error)?;
-                let cell_node = self.org_make_node(&pctx.syms, pctx.syms.table_cell, p, &[], Value::NIL);
-                let sub = SliceView::new(content, cb);
-                let Some(kids) = self.org_parse_objects_list(pctx.buffer, pctx.text, sub, mapper, &pctx.syms, pctx.cfg, cell_node)? else {
-                    return Ok(None);
-                };
-                self.org_set_node_children(cell_node, kids)?;
-                cells.push(cell_node);
+            let cb = row.begin + cur + lead;
+            p[SLOT_CONTENTS_BEGIN] = Value::integer(mapper.char_of_byte(cb)).map_err(Fault::Error)?;
+            p[SLOT_CONTENTS_END] = Value::integer(mapper.char_of_byte(cb + content.len())).map_err(Fault::Error)?;
+            let cell = self.org_make_node(&pctx.syms, pctx.syms.table_cell, p, &[], Value::NIL);
+            if !content.is_empty()
+                && let Some(kids) = self.org_parse_objects_or_hole(pctx, mapper, SliceView::new(content, cb), cell)?
+            {
+                self.org_set_node_children(cell, kids)?;
             }
+            cells.push(cell);
             cur = rel_end;
         }
-        Ok(Some(cells.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a))))
+        Ok(cells.into_iter().rev().fold(Value::NIL, |a, v| self.cons(v, a)))
     }
 
     fn decode_granularity(&mut self, gran: Value) -> R<Granularity> {

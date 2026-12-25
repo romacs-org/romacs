@@ -571,8 +571,7 @@ impl Leaf<'_> {
         };
         let spec = HeadlineSpec {
             hl: &hl, line: &line, peek: &peek, after_line,
-            subtree_end: h.end, next_heading_beg: h.next_heading_beg, parent, parse_title_objects: false,
-            mode: Value::NIL, granularity: Value::NIL,
+            subtree_end: h.end, next_heading_beg: h.next_heading_beg, parent, mode: Value::NIL, granularity: Value::NIL,
         };
         Ok(Some(self.org_build_headline_node(text, mapper, syms, cfg, &spec)?))
     }
