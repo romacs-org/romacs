@@ -473,7 +473,10 @@ impl<'a> ChunkSearch<'a> {
 
 /// Zero-copy `romacs_core::bidi::BidiText` adapter over a `romacs_store::Text`.
 struct StoreBidiText<'a> {
-    replacement: &'a dyn Fn(usize) -> Option<usize>,
+    /// The end of the object a display property puts for the text at a
+    /// byte, where the buffer has any such property.
+    replacement: Option<&'a dyn Fn(usize) -> Option<usize>>,
+    quit: &'a dyn Fn() -> bool,
     text: &'a Text,
     low: usize,
     high: usize,
@@ -484,7 +487,7 @@ struct StoreBidiText<'a> {
 impl ChunkSearch<'_> {
     /// Bidi probes use offsets relative to the accessible text. Keep a
     /// separate cursor for the reader while the matcher visits chunks.
-    pub(super) fn with_bidi<T>(&mut self, queries: &[Query<'_>], replacement: &dyn Fn(usize) -> Option<usize>,
+    pub(super) fn with_bidi<T>(&mut self, queries: &[Query<'_>], replacement: Option<&dyn Fn(usize) -> Option<usize>>,
         body: impl FnOnce(&dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> T {
         let Accessible { text, low, high, point, .. } = self.of;
         self.of.point = point.clamp(low, high);
@@ -499,7 +502,7 @@ impl ChunkSearch<'_> {
             // As in GNU, a match given up is none.
             answer.ok().flatten().map(|found| found.end - (low + at))
         };
-        let view = StoreBidiText { replacement, text, low, high, cursor: RefCell::new(text.cursor()) };
+        let view = StoreBidiText { replacement, quit: queries[0].quit, text, low, high, cursor: RefCell::new(text.cursor()) };
         body(&view, point.clamp(low, high) - low, &mut looks)
     }
 }
@@ -519,7 +522,7 @@ impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
     fn char_at(&self, pos: usize) -> Option<(char, usize)> {
         let abs = self.low + pos;
         if abs >= self.high { return None; }
-        if let Some(end) = (self.replacement)(abs) && end > abs {
+        if let Some(end) = self.replacement.and_then(|end| end(abs)) && end > abs {
             return Some(('\u{fffc}', end.min(self.high) - abs));
         }
         self.cursor.borrow_mut().char_at(abs)
@@ -533,5 +536,12 @@ impl romacs_core::bidi::BidiText for StoreBidiText<'_> {
     }
     fn chars_in(&self, start: usize, end: usize) -> usize {
         if start >= end { 0 } else { self.text.char_of_byte(self.low + end) - self.text.char_of_byte(self.low + start) }
+    }
+    fn opens_ltr(&self, lines: Range<usize>) -> bool {
+        #[cfg(test)]
+        if crate::display::bidi::tests::SEARCH.get() { return false; }
+        let (lines, more) = (self.low + lines.start..self.low + lines.end, |_| !(self.quit)());
+        // An object can hide the letter that settles a line.
+        if self.replacement.is_none() { self.text.opens_ltr(lines, more) } else { self.text.free_of_rtl(lines, more) }
     }
 }
