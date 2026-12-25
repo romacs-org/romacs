@@ -16,7 +16,7 @@ use super::elements::{
     parse_property_line, parse_src_header, skip_indent, split_first_word, trim_end_ws, trimmed_range,
 };
 use super::headline::{headline_level, parse_headline};
-use super::handoff::needs_lisp;
+use super::handoff::{has_returned_blank, needs_lisp};
 use super::scanner_cache::{ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
 use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
@@ -173,6 +173,9 @@ pub(crate) fn element_chain_at_in_polled(
     cfg: &Config,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Vec<Element>, OrgInterrupted> {
+    if has_returned_blank(bytes) {
+        return Ok(Vec::new());
+    }
     let mut cache = ScanCache::default();
     let mut chain = Vec::new();
     let elems = parse_elements_in_range(bytes, base, 0..bytes.len(), start, cfg, &mut cache, poll)?;

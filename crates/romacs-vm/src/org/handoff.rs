@@ -4,7 +4,7 @@
 //! [`super::scanner_cache::ScanCache::hand_over`] gives up its whole section.
 #![forbid(unsafe_code)]
 
-use super::elements::{is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
+use super::elements::{is_blank_line, is_clock_line, line_bounds, skip_indent, starts_with_ignore_ascii_case, trim_end_ws};
 use super::{OrgInterrupted, OrgPoll};
 
 /// Whether only the Lisp parser reads `line` right: a border of a `table.el`
@@ -16,6 +16,15 @@ pub(super) fn needs_lisp(line: &[u8]) -> bool {
         Some(b'c' | b'C') => starts_with_ignore_ascii_case(rest, b"clock:") && !(is_clock_line(line) && is_plain_clock(rest)),
         _ => false,
     }
+}
+
+/// Whether a line of `bytes` is blank but for a carriage return, which Lisp
+/// takes for text inside an element and for a blank line below it.
+pub(super) fn has_returned_blank(bytes: &[u8]) -> bool {
+    memchr::memchr_iter(b'\r', bytes).any(|at| {
+        let begin = memchr::memrchr(b'\n', &bytes[..at]).map_or(0, |newline| newline + 1);
+        is_blank_line(&bytes[begin..line_bounds(bytes, at).0])
+    })
 }
 
 /// Whether `bytes` has an `#+end` without its colon, which closes a dynamic

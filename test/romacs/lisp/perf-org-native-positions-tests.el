@@ -31,7 +31,7 @@
   '("CLOCK: x\n" "text\nCLOCK:\nmore\n" "clock: [2024-01-01 Mon 10:00]\n"
     "CLOCK: [2024-01-01 Mon 10:00]--[2024-01-01 Mon 11:30]\n"
     "+--+--+\n| a | b |\n+--+--+\n" "text\n+--+\nmore\n"
-    "#+begin: x\nq\n#+end\n" "#+begin: x\nq\n#+end\nz\n#+end:\n")
+    "a\n \r\nb\n" "#+begin: x\nq\n#+end\n" "#+begin: x\nq\n#+end\nz\n#+end:\n")
   "Texts whose section the Lisp parser must read, all but its headline.")
 
 (defun perf-org-native--answers-p (pos)
