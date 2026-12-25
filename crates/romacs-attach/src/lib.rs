@@ -5,6 +5,6 @@
 //! content-addressed and written by atomic rename.
 
 pub mod prepare;
-pub mod store;
-pub mod strip;
+mod store;
+mod strip;
 pub mod sweep;
