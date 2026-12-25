@@ -76,27 +76,24 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// Load `resources.json` from `cache_dir` if present, else from `resources_path`
-/// and cache it in `cache_dir/resources.json`.
+/// The scriptlet catalogue: the file at `resources_path`, copied to
+/// `cache_dir/resources.json`, whose copy serves a start given no path.
 ///
 /// # Errors
-/// Returns an error if reading or caching the resource file fails.
+/// Returns an error if the file cannot be read.
 pub fn load_resources_text(
     cache_dir: &Path,
     resources_path: Option<&Path>,
 ) -> Result<Option<String>, String> {
     let cached = cache_dir.join("resources.json");
-    if cached.is_file() {
-        let text = fs::read_to_string(&cached)
-            .map_err(|err| format!("read {}: {err}", cached.display()))?;
-        return Ok(Some(text));
-    }
-    let Some(source) = resources_path.filter(|p| p.is_file()) else {
-        return Ok(None);
+    let read = |path: &Path| fs::read_to_string(path).map_err(|err| format!("read {}: {err}", path.display()));
+    let Some(source) = resources_path.filter(|path| path.is_file()) else {
+        return cached.is_file().then(|| read(&cached)).transpose();
     };
-    let text = fs::read_to_string(source)
-        .map_err(|err| format!("read {}: {err}", source.display()))?;
-    let _ = atomic_write(&cached, text.as_bytes());
+    let text = read(source)?;
+    if fs::read(&cached).ok().as_deref() != Some(text.as_bytes()) {
+        let _ = atomic_write(&cached, text.as_bytes());
+    }
     Ok(Some(text))
 }
 
@@ -215,6 +212,20 @@ mod tests {
         let cos_res = restored.url_cosmetic_resources("https://example.com/");
         assert!(cos_res.hide_selectors.contains(".ad"));
         assert!(cos_res.injected_script.contains("probe"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An update of Romacs brings a new catalogue; the copy of the old one
+    /// must not stand in its way.
+    #[test]
+    fn a_new_resource_catalogue_replaces_the_cached_copy() {
+        let dir = temp_dir("catalogue");
+        let (cache, source) = (dir.join("cache"), dir.join("bundled.json"));
+        for catalogue in ["[1]", "[2]"] {
+            fs::write(&source, catalogue).expect("write the catalogue");
+            assert_eq!(load_resources_text(&cache, Some(&source)).expect("load").as_deref(), Some(catalogue));
+            assert_eq!(load_resources_text(&cache, None).expect("load").as_deref(), Some(catalogue), "with no path");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 
