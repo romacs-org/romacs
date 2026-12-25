@@ -12,6 +12,7 @@
 
 (require 'cl-lib)
 (require 'vc-git)
+(require 'vc-git-environment)
 
 (defconst vc-git--change-diff '("diff" "--no-ext-diff" "--no-color" "-M" "--src-prefix=a/" "--dst-prefix=b/")
   "The diff command every change runs, whatever the user's configuration.")
@@ -58,13 +59,6 @@ standard error's buffer, whole once PIPE, its standard error, is read."
     (unwind-protect (vc-git--async-answer process out err callback okstatus)
       (vc-git--async-discard (list pipe) (list out err)))))
 
-(defconst vc-git--redirecting-variables
-  '("GIT_DIR" "GIT_COMMON_DIR" "GIT_WORK_TREE" "GIT_INDEX_FILE" "GIT_OBJECT_DIRECTORY"
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES" "GIT_NAMESPACE")
-  "Variables that turn git from the repository it runs in to another one.
-A Romacs started by a git hook inherits them.  As entries of
-`process-environment', names alone, they unset themselves.")
-
 (defconst vc-git--query-environment
   ;; Paths are paths, never pathspec patterns: `[id].tsx' is not `i.tsx'.
   '("GIT_OPTIONAL_LOCKS=0" "GIT_LITERAL_PATHSPECS=1")
@@ -82,7 +76,7 @@ A Romacs started by a git hook inherits them.  As entries of
                                       (environment vc-git--query-environment))
   "Start git as `vc-git--async' does, with its arguments; return its process."
   (let* ((default-directory (file-name-as-directory root))
-         (process-environment (append environment vc-git--redirecting-variables process-environment))
+         (process-environment (append environment vc-git-redirecting-variables process-environment))
          (out (generate-new-buffer " *vc-git-change*" t))
          (err (unless joined (generate-new-buffer " *vc-git-change-error*" t)))
          (stderr nil) (process nil))
@@ -122,7 +116,7 @@ on git's standard input before this returns;
 :joined, non-nil for the standard error in the output, in order;
 :environment, entries as in `process-environment' that win over it, in
 place of `vc-git--query-environment'.  Only there can a variable of
-`vc-git--redirecting-variables' be given: the inherited ones never count."
+`vc-git-redirecting-variables' be given: the inherited ones never count."
   (let ((process (apply #'vc-git--async-process root args callback options)))
     (lambda ()
       (when (process-live-p process) (delete-process process))

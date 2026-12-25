@@ -55,6 +55,24 @@
        (delete-directory repo t)
        (delete-directory dir t))))
 
+(ert-deftest romacs-agent-diff-a-checkpoint-is-in-its-own-repository ()
+  "Whatever repository Romacs inherits, the checkpoint's tree is the project's."
+  (romacs-agent-diff-tests--with
+    (let ((other (make-temp-file "romacs-diff-other-" t)))
+      (unwind-protect
+          (progn
+            (romacs-agent-diff-tests--git other "init" "-q")
+            (dolist (variable '("GIT_COMMON_DIR=%s/.git" "GIT_OBJECT_DIRECTORY=%s/.git/objects"))
+              (write-region variable nil (expand-file-name "a.txt" repo) nil 'silent)
+              (let ((tree (with-temp-buffer
+                            (let ((process-environment (cons (format variable other) process-environment)))
+                              (call-process "sh" nil '(t nil) nil "-c" romacs-agent-diff--script
+                                            "sh" repo (expand-file-name "index" dir)))
+                            (goto-char (point-min))
+                            (buffer-substring (point) (pos-eol)))))
+                (should (equal (romacs-agent-diff-tests--git repo "cat-file" "-t" tree) "tree\n")))))
+        (delete-directory other t)))))
+
 (ert-deftest romacs-agent-diff-a-turn-s-change ()
   (romacs-agent-diff-tests--with
     (let ((status (romacs-agent-diff-tests--git repo "status" "--porcelain")))

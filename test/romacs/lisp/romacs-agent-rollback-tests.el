@@ -17,7 +17,7 @@
 (defun romacs-agent-rollback-tests--git (directory &rest args)
   (with-temp-buffer
     (let ((default-directory (file-name-as-directory directory))
-          (process-environment (append romacs-agent-git-variables process-environment)))
+          (process-environment (append vc-git-redirecting-variables process-environment)))
       (unless (zerop (apply #'call-process "git" nil t nil args)) (error "git %S: %s" args (buffer-string)))
       (string-trim (buffer-string)))))
 

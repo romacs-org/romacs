@@ -26,6 +26,7 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-core)
+(require 'vc-git-environment)
 
 (declare-function vc-change-show "vc-change" (root base target &optional title))
 
@@ -35,14 +36,14 @@ project, for `romacs-agent-diff-turn'."
   :type 'boolean :group 'romacs-agent)
 
 (defconst romacs-agent-diff--script
-  "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  (concat vc-git-environment-unset "
 cd \"$1\" && root=$(git rev-parse --show-toplevel) && cd \"$root\" || exit 1
 real=$(git rev-parse --path-format=absolute --git-path index)
 cp -p \"$real\" \"$2\" 2>/dev/null || rm -f \"$2\"
 GIT_INDEX_FILE=\"$2\" git add -A >/dev/null 2>&1 && tree=$(GIT_INDEX_FILE=\"$2\" git write-tree)
 status=$?
 rm -f \"$2\"
-[ $status -eq 0 ] && printf '%s\\n%s\\n' \"$tree\" \"$root\""
+[ $status -eq 0 ] && printf '%s\\n%s\\n' \"$tree\" \"$root\"")
   "A checkpoint of the project at $1, through the private index $2: its
 tree and root, a line each.  The index starts as a copy of the user's,
 only for its cached file stats, keeping its time: git trusts a cached stat
