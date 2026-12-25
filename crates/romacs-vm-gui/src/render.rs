@@ -317,7 +317,7 @@ pub(super) fn paint(engine: &mut romacs_layout::LayoutEngine, vm: &mut Vm, paint
 /// redisplay finds on screen (`prompt::Shared::unchanged`).
 pub(super) fn record_painted(shared: &mut prompt::Shared, shown: Shown) -> Shown {
     let frame = &shown.frame;
-    shared.panels.painted(&frame.snapshot, shown.presentation);
+    shared.roots.panels.painted(&frame.snapshot, shown.presentation);
     shared.painted = Some((std::rc::Rc::clone(&frame.snapshot), frame.selected, shown.presentation, std::rc::Rc::clone(&shown.ends), frame.animations.clone()));
     shown
 }

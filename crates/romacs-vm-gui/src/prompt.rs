@@ -68,8 +68,6 @@ pub struct Shared {
     /// animations: an unchanged redisplay answers these again
     /// (`Shared::unchanged`), and pointer input is routed over the frame.
     pub painted: Option<Painted>,
-    /// Since when each floating panel shows what it does.
-    pub panels: crate::panels::Panels,
     /// A server session's window (`romacs--native-window`), None in a
     /// session that is its window.
     pub server: Option<ServerWindow>,
@@ -429,7 +427,7 @@ fn next_event(shared: &std::cell::RefCell<Shared>, input: &crossbeam_channel::Re
         let (classified, frame) = {
             let shared = shared.borrow();
             let painted = pointer_snapshot(&shared, &event);
-            (classify(&event, painted, shared.held).map(|read| shared.panels.dated(&event, read)), event_frame_of(&event, painted))
+            (classify(&event, painted, shared.held).map(|read| shared.roots.panels.dated(&event, read)), event_frame_of(&event, painted))
         };
         if let Some(classified) = classified {
             if let HostEvent::NativeKey(_, ingress) = &classified {
@@ -688,7 +686,7 @@ impl HostInput for GuiHost {
         let presentation = crate::next_presentation(&self.shared)?;
         let snapshot = Rc::new(snapshot);
         let crate::render::PromptPaint { ends, tab_bar, .. } = crate::render::paint_prompt(&mut self.engine.borrow_mut(), &self.sender, &self.images, presentation, (None, &snapshot))?;
-        self.shared.borrow_mut().panels.painted(&snapshot, presentation);
+        self.shared.borrow_mut().roots.panels.painted(&snapshot, presentation);
         Ok(self.shared.borrow_mut().roots.prompt_peer(snapshot, presentation, ends, tab_bar, accepted))
     }
 
@@ -728,7 +726,7 @@ impl HostInput for GuiHost {
             shared.in_flight = (!drawn).then_some((presentation, since));
             if drawn { shared.settled = Some(presentation); shared.first_paint(); }
             shared.roots.clear_peer(frame.frame.id);
-            shared.panels.painted(&snapshot, presentation);
+            shared.roots.panels.painted(&snapshot, presentation);
             shared.painted = Some((snapshot, Some(frame.selected), presentation, Rc::from(ends.as_slice()), frame.text_animations.clone()));
             drawn
         };
