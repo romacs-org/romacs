@@ -507,7 +507,7 @@ fn tab_bar_click(shown: &Shown, event: &InputEvent) -> Option<String> {
     if position.target_frame_id != shown.frame.snapshot.id || position.y < 0.0 || position.y >= height || !(1..=3).contains(button) { return None; }
     let column = shown.tab_bar.iter().position(|&(x, width)| position.x >= x && position.x < x + width).unwrap_or(shown.tab_bar.len());
     let kind = if *pressed { "down-mouse" } else { "mouse" };
-    Some(format!("(romacs--tab-bar-click {column} '{kind}-{button})"))
+    Some(format!("(romacs--host-turn 'romacs--tab-bar-click {column} '{kind}-{button})"))
 }
 
 /// Keep a native key's delivery until the command loop reads it, which

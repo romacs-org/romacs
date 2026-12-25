@@ -21,10 +21,10 @@ pub struct NativeRoot {
 
 /// frame.el's `handle-focus-in` or `handle-focus-out`, through
 /// `special-event-map`, as a host focus event runs them.
-const FOCUS: &str = "(lambda (frame focused) (romacs--run-special-event (list (if focused 'focus-in 'focus-out) frame)))";
+const FOCUS: &str = "(lambda (frame focused) (romacs--host-turn 'romacs--run-special-event (list (if focused 'focus-in 'focus-out) frame)))";
 
 /// frame.el's `handle-delete-frame`, through `special-event-map`.
-const CLOSE: &str = "(lambda (frame) (romacs--run-special-event (list 'delete-frame (list frame))))";
+const CLOSE: &str = "(lambda (frame) (romacs--host-turn 'romacs--run-special-event (list 'delete-frame (list frame))))";
 
 impl Vm {
     /// The selected frame's top-level frame's id, 1 before the frames exist.
@@ -130,7 +130,7 @@ impl Vm {
     pub fn window_failed(&mut self, id: u64) -> Result<()> {
         let event = self.window_failure_event(id)?;
         // REENTRY(call_prepared_source_raw, clean): only the rooted argument is live
-        self.call_prepared_source_raw("(lambda (event) (romacs--run-special-event event))", &[event]).map(drop)
+        self.call_prepared_source_raw("(lambda (event) (romacs--host-turn 'romacs--run-special-event event))", &[event]).map(drop)
     }
 
     /// As in `gui_consider_frame_title`, count other native windows, even
