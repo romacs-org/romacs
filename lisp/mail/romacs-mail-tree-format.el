@@ -224,7 +224,7 @@ SHOW-UNREAD puts the unread dot here when there is no room for the graph."
             (setq start (max (1+ start) (match-end 0))))))
       text)))
 
-(defun romacs-mail-tree--columns-for (narrow &optional _searching)
+(defun romacs-mail-tree--columns-for (narrow)
   "Return the tree's display columns for NARROW or wide layout."
   (if narrow romacs-mail-tree--narrow-columns romacs-mail-tree--columns))
 

@@ -109,7 +109,6 @@
                    (format-time-string "%Y-%m-%d" (seconds-to-time (- now (* 400 86400))))))
     (should (eq (romacs-mail-tag-face "inbox") 'romacs-mail-tag-inbox))
     (should (eq (romacs-mail-tag-face "custom-x") (romacs-mail-tag-face "custom-x")))
-    (should (string-match-p "A" (substring-no-properties (romacs-mail-sender-chip "Alice <alice@example.com>"))))
     (should (eq (lookup-key romacs-mail-home-mode-map "?") #'romacs-mail-home-help))
     (should (eq (lookup-key romacs-mail-search-mode-map "?") #'romacs-mail-search-help))
     (should (eq (lookup-key romacs-mail-show-mode-map "?") #'romacs-mail-show-help))))

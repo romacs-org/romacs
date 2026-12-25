@@ -115,15 +115,11 @@ Returns a plist (:today :tomorrow :yesterday :year-start :year-end)."
         (setq romacs-mail--date-cache (cons minute ctx))
         ctx))))
 
-(defun romacs-mail-relative-date (unix-seconds &optional ctx-or-now)
-  "Format UNIX-SECONDS relative to CTX-OR-NOW.
-CTX-OR-NOW may be a plist from `romacs-mail-date-context', Unix seconds,
-or nil for a minute-cached current context."
+(defun romacs-mail-relative-date (unix-seconds &optional ctx)
+  "Format UNIX-SECONDS relative to CTX, a `romacs-mail-date-context', else now."
   (if (not (numberp unix-seconds))
       ""
-    (let* ((ctx (cond ((consp ctx-or-now) ctx-or-now)
-                      ((numberp ctx-or-now) (romacs-mail-date-context ctx-or-now))
-                      (t (romacs-mail--current-date-context))))
+    (let* ((ctx (or ctx (romacs-mail--current-date-context)))
            (today (plist-get ctx :today))
            (tomorrow (plist-get ctx :tomorrow))
            (yesterday (plist-get ctx :yesterday)))
@@ -479,13 +475,6 @@ else the one they prefer."
            (or (gethash from romacs-mail-author-palette)
                (gethash (romacs-mail--author-key from) romacs-mail-author-palette)))
       (aref romacs-mail-author-faces (romacs-mail--author-slot (romacs-mail--author-key from)))))
-
-(defun romacs-mail-sender-chip (from &optional face)
-  "Return a single-initial badge for sender FROM, in their colour or FACE."
-  (let* ((clean (string-trim (replace-regexp-in-string "[\"'<>]" "" (or from ""))))
-         (letter (if (string-empty-p clean) "?" (upcase (substring clean 0 1)))))
-    (propertize (concat " " letter " ")
-                'face (list (or face (romacs-mail-author-face from)) 'romacs-mail-avatar))))
 
 ;;; Theme changes
 
