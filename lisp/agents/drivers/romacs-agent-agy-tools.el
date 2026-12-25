@@ -50,8 +50,9 @@
 (defun romacs-agent--agy-subagent-title (args)
   "Display title for an `invoke_subagent' call from ARGS."
   (or (romacs-agent--agy-non-blank (gethash "Role" args))
-      (when-let* ((prompt (romacs-agent--agy-non-blank (gethash "Prompt" args))))
-        (romacs-first-line prompt 60))
+      (let* ((prompt (gethash "Prompt" args))
+             (line (if (stringp prompt) (romacs-first-line prompt 60) "")))
+        (unless (string-empty-p line) line))
       (romacs-agent--agy-non-blank (gethash "TypeName" args))
       "subagent"))
 

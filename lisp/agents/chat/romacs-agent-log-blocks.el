@@ -529,8 +529,10 @@ show)."
 (defun romacs-agent-log--live-line (line)
   "Fit the latest progress update in LINE, retaining a pending CRLF's text."
   (when (string-search "\r" line)
-    (setq line (string-trim-right line "\r+")
-          line (substring line (string-match-p "[^\r]*\\'" line))))
+    (setq line (with-work-buffer
+                 (insert line)
+                 (skip-chars-backward "\r")
+                 (buffer-substring (point) (progn (skip-chars-backward "^\r") (point))))))
   (romacs-truncate line romacs-agent-log-output-width))
 
 (defun romacs-agent-log--live-place (pos live under growth)

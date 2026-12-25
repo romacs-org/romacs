@@ -90,8 +90,10 @@ ellipsis (the error is whole in *Messages*)."
         (let* ((error (format "%s" (or (plist-get state :error) "failed")))
                (words-room (min (string-width words) (max (/ room 2) (- room (string-width error)))))
                (words (romacs-truncate words words-room)))
-          (concat glyph words "  "
-                  (propertize (romacs-truncate error (- room (string-width words))) 'face 'romacs-progress-view-failed)))
+          (romacs-truncate (concat glyph words "  "
+                                   (propertize (romacs-truncate error (- room (string-width words)))
+                                               'face 'romacs-progress-view-failed))
+                           width))
       (let* ((counts (and (natnump done) (natnump of) (format "  %d/%d" done of)))
              (bar (max 4 (min romacs-progress-view--bar (- room (length counts) 6))))
              (lit (if (and counts (> of 0))

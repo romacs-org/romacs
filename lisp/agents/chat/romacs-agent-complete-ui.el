@@ -25,7 +25,7 @@
 
 (defun romacs-agent-complete-ui--cell (text width)
   "TEXT on one line of exactly WIDTH columns."
-  (romacs-truncate (substring-no-properties (romacs-one-line text width)) width ?\s))
+  (romacs-truncate (replace-regexp-in-string "[\n\r\t]+" " " (substring-no-properties (or text ""))) width ?\s))
 
 (defun romacs-agent-complete-ui--lines (rows index columns count)
   "Format COUNT visible ROWS around INDEX in COLUMNS cells."
