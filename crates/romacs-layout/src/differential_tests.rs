@@ -11,7 +11,7 @@ mod scroll;
 use crate::{LayoutEngine, test_fonts::face};
 use romacs_display_protocol::Color;
 use romacs_layout_input::{BandStretches, BoxLine, CursorKinds, Decor, Extend, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, Stretch, StretchWidth, TextSlice,
+    FrameChrome, FrameSnapshot, Hscroll, InlineImage, LineNumbers, LineWrap, NoFont, PlacedWindowSnapshot, Prefix, PrefixRun, Spacing, Stretch, StretchWidth, TextSlice,
     TreeConnector, TreeNodeKind, UnderlineRules, WindowChrome, WindowSnapshot};
 
 /// N, a test's small count or byte, as `u32`.
@@ -164,10 +164,12 @@ pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let chrome = if rng.chance(40) { WindowChrome { left_fringe: 8, right_fringe: 8, ..WindowChrome::default() } } else { WindowChrome::default() };
     let band = |rng: &mut Rng| rng.chance(30).then(|| TextSlice { utf8: "-:--  band  (Mode)".into(), face_runs: vec![], raw: vec![], extends: vec![] });
     let (mode_line, header_line) = (band(rng), band(rng));
+    let spacing = *rng.pick(&[(0, 0), (2, 1), (9, 8), (0, 5)]);
+    let spacing = Spacing { above: spacing.0, below: spacing.1 };
     WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
         text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
         vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces: faces.into(), tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
-        cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
+        cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], spacing, blocks: vec![], films: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
 }
 
 pub(super) fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
@@ -219,6 +221,11 @@ fn generated_windows_lay_out_as_whole() {
             if seed.is_multiple_of(4) {
                 let space = std::sync::Arc::new(Prefix::Space(StretchWidth::Sized { width: 50, height: 50, ascent: Some(100) }));
                 window.prefixes.push(PrefixRun { bytes: 0..window.text.utf8.len(), line: Some(space.clone()), wrap: Some(space) });
+            }
+            if seed % 4 == 1 {
+                // Joined letters are shaped, the ASCII ones are not.
+                let mark = |text: &str, face| Some(std::sync::Arc::new(Prefix::Text(text.chars().map(|ch| (ch, FaceHandle(face))).collect())));
+                window.prefixes.push(PrefixRun { bytes: 0..window.text.utf8.len(), line: mark("سلام ", 1), wrap: mark("> ", 2) });
             }
             window
         }).collect();

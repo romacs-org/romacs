@@ -467,6 +467,7 @@ impl Vm {
         let (tab_width, wrap, hscroll) = (self.buffer_tab_width(buffer)?, self.window_line_wrap(window, buffer)?, self.window_hscroll_px(window, buffer)?);
         self.font_alternative_state()?;
         let (fontsets, no_font) = (self.fontset_state(), self.no_font_display());
+        let spacing = self.window_spacing(window, buffer)?;
         let result = self.with_layout_bidi(window, buffer, |vm, policy, base| {
             let borrowed_faces = direct.map(|(t, _)| vm.face_table(t).faces_borrow());
             let owned_faces = shown.map(|s| s.published_faces(vm));
@@ -479,7 +480,7 @@ impl Vm {
                 bidi: match shown { Some(s) => s.bidi(policy, base), None => policy },
                 window_id, width: opts.width.unwrap_or(width), body_height: opts.body_height.unwrap_or(px::of(height)),
                 vscroll_px: opts.vscroll_px.unwrap_or(vscroll), hscroll, wrap, tab_width, left_fringe, right_fringe,
-                line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), faces, start_byte, point_byte: opts.point_byte,
+                line_glyphs, line_numbers: shown.and_then(ShownText::line_numbers), spacing, faces, start_byte, point_byte: opts.point_byte,
                 font_selection: vm.display_state.font_selection_order,
                 font_alternatives: &vm.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
             };
@@ -572,7 +573,7 @@ impl Vm {
             vscroll_px: snapshot.vscroll_px, hscroll: snapshot.hscroll, wrap: snapshot.wrap,
             tab_width: snapshot.tab_width, left_fringe: snapshot.chrome.left_fringe,
             right_fringe: snapshot.chrome.right_fringe, line_glyphs: snapshot.chrome.line_glyphs,
-            line_numbers: snapshot.line_numbers.as_ref(), faces: &snapshot.faces,
+            line_numbers: snapshot.line_numbers.as_ref(), spacing: snapshot.spacing, faces: &snapshot.faces,
             start_byte: Some(snapshot.start_byte), point_byte: Some(snapshot.point_byte), font_selection: self.display_state.font_selection_order,
             font_alternatives: &self.display_state.font_alternatives, fontsets: &fontsets, no_font: &no_font,
         };

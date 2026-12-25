@@ -37,7 +37,7 @@ impl CtxHold {
             bidi: romacs_layout_input::BidiPolicy::default(),
             window_id: 1, width, body_height, vscroll_px: 0, hscroll, wrap, tab_width: 8,
             left_fringe: 8, right_fringe: 8, line_glyphs: [None; 2],
-            line_numbers: self.line_numbers.as_ref(), faces: &self.faces, start_byte: None, point_byte: None,
+            line_numbers: self.line_numbers.as_ref(), spacing: romacs_layout_input::Spacing::default(), faces: &self.faces, start_byte: None, point_byte: None,
             font_selection: FontSelectionState::default(), font_alternatives: &self.alts,
             fontsets: &self.fontsets, no_font: &self.no_font,
         }

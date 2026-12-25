@@ -40,7 +40,7 @@ impl<'a> Walk<'a> {
             box_through(&snapshot.faces, &snapshot.text, index, end, true, self.ink.box_open)
         } else { BoxStep::NONE };
         self.ink.box_open = step.open;
-        let (ascent, height) = cell.rise;
+        let (ascent, height) = super::roomy(snapshot, cell.rise);
         Character { byte, ch, index, id, shown: Shown::Composed { end, advance: cell.width }, span: Some(&cell.span),
                     stretch: None, ascent, height, step, opening }
     }
@@ -68,7 +68,7 @@ impl<'a> Walk<'a> {
             let end = match item.shown { Shown::Composed { end, .. } => end, _ => byte + ch.len_utf8() };
             let rule = self.mode == LineWrap::Truncate && item.stretch.is_some_and(|s| s.rule.is_some());
             let width = tree::rule_fit(self.width(frame, &item), self.pen.x, rule.then_some(self.last_x + self.pen.shift));
-            let (ascent, height, ..) = self.chrome.metrics[item.index];
+            let (ascent, height, ..) = self.metrics[item.index];
             let mixed = (item.ascent, item.height) != (ascent, height);
             cells.push(Cell { byte, end, width, height: item.height, ascent: item.baseline(), mixed, open, first });
             self.pen.x += width;
@@ -115,7 +115,7 @@ impl Walk<'_> {
         let pen = &mut self.pen;
         if pen.x > pen.x0 { pen.continued += if tab { self.last_x } else { pen.x }; }
         let top = if pen.drawing { pen.y + pen.height } else { -px::of(snapshot.vscroll_px) };
-        pen.reset(self.chrome.gutter(byte).0, top, self.chrome.metrics[0].1);
+        pen.reset(self.chrome.gutter(byte).0, top, self.metrics[0].1);
         pen.continuation = true;
         pen.drawing = drawing;
         if drawing { pen.start = byte; }
@@ -181,7 +181,7 @@ impl Walk<'_> {
         let pen = &self.pen;
         let screen = self.screen(raw);
         let visible = self.in_view(screen, width);
-        let nominal = self.chrome.metrics[0].2;
+        let nominal = self.metrics[0].2;
         let rtl = self.direction == Some(true);
         let (scrolled, cut) = (pen.shift > 0.0, pen.cut.is_some());
         let mut width = if visible { width } else { nominal };
@@ -201,6 +201,7 @@ impl Walk<'_> {
             truncated_left: if rtl { cut } else { scrolled },
             truncated_right: if rtl { scrolled } else { cut },
         });
+        self.cursor.own = false;
         self.cursor.rect = Some((x, pen.y, width, pen.height, ascent, glyph.filter(|_| visible), cell_rtl));
     }
 
@@ -208,7 +209,7 @@ impl Walk<'_> {
               (cells, origin): (&[Cell], f32), range: Range<usize>) -> Result<(), String> {
         let rtl = script.levels.rtl();
         let area = self.chrome.area;
-        let (ascent, height, nominal, _) = self.chrome.metrics[0];
+        let (ascent, height, nominal, _) = self.metrics[0];
         let (advance, open) = (self.pen.x, self.ink.box_open);
         let left = if rtl { area.width - (advance - self.pen.x0) } else { origin };
         let continued = range.end < script.start + text.len();
@@ -242,7 +243,7 @@ impl Walk<'_> {
                 (false, true) => advance,
                 (false, false) => self.last_x,
             };
-            glyph(frame, self.special, area.x + at, area.y + self.pen.y, self.chrome.metrics[0], FaceId::new(self.chrome.face_base));
+            glyph(frame, self.special, area.x + at, area.y + self.pen.y, self.metrics[0], FaceId::new(self.chrome.face_base));
         }
         Ok(())
     }
@@ -268,6 +269,7 @@ impl Walk<'_> {
             let byte = cell.byte.checked_sub(self.pen.start).and_then(|b| u32::try_from(b).ok());
             let glyph = shows_glyphs(&item.shown).then_some(CharCell { x: screen, width: cursor, byte });
             self.visual_point(raw, cursor, item.ascent, glyph, false, cell_rtl);
+            self.cursor.own = super::own_height(&item.shown);
         }
     }
 }

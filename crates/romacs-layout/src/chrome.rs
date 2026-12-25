@@ -2,6 +2,7 @@
 //! Both layout passes supply their own geometry and realised faces.
 
 use crate::fringe::{self, RowMarks};
+use crate::window::spaced;
 use crate::{CursorRect, Glyphless, Metrics, add_cursor, advance, bars, box_step, color, edges,
             glyph_of, pane_headers, px, set_glyph_box_edges, settle_row};
 use romacs_display_protocol::frame_glyphs::{GlyphRowRole, StretchLook};
@@ -27,7 +28,7 @@ impl Chrome<'_> {
         let (ox, oy, body_height) = (self.area.x, self.area.y, self.area.height);
         let snapshot = self.snapshot;
         fringe::paint(frame, snapshot, rows, marks, &fringe::Area {
-            ox, oy, body_height, line: self.metrics[0].1, text_len: snapshot.text.utf8.len(), reached_end, face_base: self.face_base,
+            ox, oy, body_height, line: spaced(snapshot.spacing, self.metrics[0]).1, text_len: snapshot.text.utf8.len(), reached_end, face_base: self.face_base,
         })?;
         self.line_numbers(frame, rows);
         add_cursor(frame, snapshot, (ox, oy, body_height), cursor, rect);
@@ -66,7 +67,7 @@ impl Chrome<'_> {
             let (gutter, label, current) = self.gutter(row.start);
             let index = if current { numbers.current.0 } else { numbers.face.0 };
             let id = FaceId::new(self.face_base + index);
-            let (ascent, height, cell, _) = self.metrics[index as usize];
+            let (ascent, height, cell, _) = spaced(self.snapshot.spacing, self.metrics[index as usize]);
             let blanks = if label.is_none() { px::cells(gutter / cell) } else { 0 };
             let mut at = 0.0;
             for ch in label.unwrap_or_default().chars().chain(std::iter::repeat_n(' ', blanks)) {
