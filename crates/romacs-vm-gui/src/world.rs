@@ -28,6 +28,7 @@ use crate::{cli, loading, startup};
 use romacs_vm::Vm;
 use romacs_vm::world::store::{Launch, World};
 use serde_json::json;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// What a GUI world carries beside its VM: the chain's report.
@@ -79,17 +80,34 @@ pub(super) fn boot(store: cli::Store) -> Boot {
     Boot { restored, isolate_world, store_problem, writable: world }
 }
 
+/// Whether VALUE, of `ROMACS_NO_OWN_PAGES`, turns off keeping the program and
+/// the image in memory: a harness runs many short sessions beside each other,
+/// where a private copy of both in each costs more than a page read back.
+fn own_pages_disabled(value: Option<&OsStr>) -> bool {
+    value.is_some_and(|value| !value.is_empty() && value != "0" && value != "off")
+}
+
 /// What a session does with its world once its first frame shows: keep the
-/// program and the image in memory, then prune the store it can write.
+/// program and the image in memory unless `ROMACS_NO_OWN_PAGES` says not to,
+/// then prune the store it can write.
 pub(super) fn settle(writable: Option<World>) {
-    std::thread::spawn(move || {
-        let _ = crate::own_code::own_code();
-        let _ = romacs_vm::world::arena::own_image();
+    drop(settle_handle(writable));
+}
+
+/// `settle`'s thread, or None when it has nothing to do.
+fn settle_handle(writable: Option<World>) -> Option<std::thread::JoinHandle<()>> {
+    let own = !own_pages_disabled(std::env::var_os("ROMACS_NO_OWN_PAGES").as_deref());
+    if !own && writable.is_none() { return None; }
+    Some(std::thread::spawn(move || {
+        if own {
+            let _ = crate::own_code::own_code();
+            let _ = romacs_vm::world::arena::own_image();
+        }
         if let Some(current) = writable
             && let Ok(deleted) = current.prune() && !deleted.is_empty() {
             romacs_vm::host::event_line("romacs-world", &json!({"event": "pruned", "worlds": deleted}));
         }
-    });
+    }))
 }
 
 /// Reinitialize the image before touching any Lisp object in it.
@@ -458,6 +476,89 @@ fn build_world(dir: &std::path::Path) -> Result<(Vm, Carry, serde_json::Value), 
 mod tests {
     use crate::test_world::{Boot, editor};
     use super::*;
+
+    #[test]
+    fn only_a_set_value_other_than_0_or_off_disables_own_pages() {
+        for (value, disabled) in [(None, false), (Some(""), false), (Some("0"), false), (Some("off"), false), (Some("1"), true)] {
+            assert_eq!(own_pages_disabled(value.map(OsStr::new)), disabled, "{value:?}");
+        }
+    }
+
+    /// Whether every page of this program's code and constants, and of the
+    /// image it maps, is this process's own (in memory or in swap).
+    #[cfg(target_os = "linux")]
+    fn owned() -> (bool, bool) {
+        use romacs_vm::world::arena;
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        let (mut code, mut image) = ((0, 0), 0);
+        let mut of = "";
+        let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+        for line in smaps.lines() {
+            let mut fields = line.split_whitespace();
+            let (name, second) = (fields.next().unwrap(), fields.next().unwrap_or(""));
+            if !name.ends_with(':') {
+                of = if line.contains(".rwi") { "image" } else if line.ends_with(&exe) && !second.contains('w') { "code" } else { "" };
+                continue;
+            }
+            let bytes = || second.parse::<usize>().unwrap() * 1024;
+            match (of, name) {
+                ("code", "Size:") => code.1 += bytes(),
+                ("code", "Anonymous:" | "Swap:") => code.0 += bytes(),
+                ("image", "Anonymous:" | "Swap:") => image += bytes(),
+                _ => {}
+            }
+        }
+        // The free runs the image gave back stay holes (`own_image`).
+        let released = arena::image_census().unwrap().runs_released;
+        assert!(code.1 > 1 << 20, "no program in {smaps}");
+        (code.0 == code.1, image + released >= arena::mapped_image().unwrap().len)
+    }
+
+    /// Each value needs a process of its own: this test run again, mapping a
+    /// world's image as a restored session does.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_session_owns_its_program_and_image_unless_told_not_to() {
+        const CHILD: &str = "ROMACS_SETTLE_TEST_CHILD";
+        const NAME: &str = "world::tests::a_session_owns_its_program_and_image_unless_told_not_to";
+        let Some(owns) = std::env::var_os(CHILD) else {
+            for (value, owns) in [(None, "yes"), (Some("1"), "no")] {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                child.args(["--exact", NAME, "--nocapture"]).env(CHILD, owns)
+                    .env("NEXTEST_EXECUTION_MODE", "process-per-test")
+                    .env_remove("ROMACS_WORLD").env_remove("ROMACS_NO_OWN_PAGES");
+                if let Some(value) = value { child.env("ROMACS_NO_OWN_PAGES", value); }
+                let output = child.output().unwrap();
+                let text = String::from_utf8_lossy(&output.stdout);
+                assert!(output.status.success() && text.contains("test result: ok. 1 passed"),
+                        "{value:?}: {text}{}", String::from_utf8_lossy(&output.stderr));
+            }
+            return;
+        };
+        std::thread::Builder::new().stack_size(64 << 20)
+            .spawn(|| std::mem::forget(crate::test_world::chain(Boot::LOADUP))).unwrap().join().unwrap();
+        assert_eq!(owned(), (false, false), "before the session settles");
+        let owns = owns == "yes";
+        let settling = settle_handle(None);
+        assert_eq!(settling.is_some(), owns, "a session with nothing to do starts no thread");
+        if let Some(thread) = settling { thread.join().unwrap(); }
+        if !owns { settling_prunes_a_stale_world(); }
+        assert_eq!(owned(), (owns, owns));
+    }
+
+    /// A session with a store it can write deletes a world unused for a week.
+    #[cfg(target_os = "linux")]
+    fn settling_prunes_a_stale_world() {
+        let dir = tempfile::tempdir().unwrap();
+        let world = World::new(dir.path().join("worlds"), vec!["consumer settle test".into()]).unwrap();
+        let week_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(8 * 24);
+        let stale = ["rwi", "json", "log", "lock"].map(|suffix| world.store.join(format!("{}.{suffix}", "e".repeat(64))));
+        for path in &stale {
+            std::fs::File::create(path).unwrap().set_modified(week_ago).unwrap();
+        }
+        settle_handle(Some(world)).expect("a store to prune").join().unwrap();
+        assert!(stale.iter().all(|path| !path.exists()), "a stale world stayed");
+    }
 
     /// Either half of a launch font alone keeps the default face's other.
     #[test]

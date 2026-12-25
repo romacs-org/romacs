@@ -10,6 +10,8 @@
 #
 #   tools/agent-env          print the directory, start its build if missing
 #   tools/agent-env --wait   build it here, and fail when that fails
+#
+# etc/fonts/fonts.conf beside the printed bin directory has the pinned fonts.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -28,7 +30,11 @@ build() {
 }
 
 case ${1:-} in
---wait) build >&2 ;;
+--wait)
+  [ -x "$link/bin/cargo" ] || command -v nix >/dev/null ||
+    { echo "romacs: no Nix here to build the pinned tools" >&2; exit 1; }
+  build >&2
+  ;;
 --build)
   # One build for the agents that start together; its log is its own.
   build --nonblock
