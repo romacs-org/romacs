@@ -270,7 +270,7 @@ Uses local hardening when decrypted HTML must be used, else daemon RPC `html'."
      (lambda (result err)
        (if err
            (romacs-mail--notify
-            (format "HTML view failed: %s" (or (and (hash-table-p err) (gethash "message" err)) "error"))
+            (format "HTML view failed: %s" (romacs-mail-error-text err))
             'error)
          (when-let* ((path (and (hash-table-p result) (gethash "path" result))))
            (funcall callback path (gethash "tmp_dir" result))))))))

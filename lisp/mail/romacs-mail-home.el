@@ -439,7 +439,7 @@ Each window keeps its own search or tag, else goes where point does."
       (let ((query (plist-get entry :query)))
         (romacs-mail-view-request
          "count" (romacs-agent-rpc-object "query" query
-                                          "utc_offset" (or (car (current-time-zone)) 0))
+                                          "utc_offset" (romacs-mail-utc-offset))
          (lambda (result err)
            (when (and (not err) (hash-table-p result))
              (let ((n (gethash "count" result)))
@@ -454,7 +454,7 @@ Each window keeps its own search or tag, else goes where point does."
    (lambda (result err)
      (cond (err (romacs-mail-home--replace-span
                  'romacs-mail-home-summary t
-                 (propertize (format "unavailable: %s" (or (gethash "message" err) "unknown error")) 'face 'error)))
+                 (propertize (format "unavailable: %s" (romacs-mail-error-text err)) 'face 'error)))
            ((hash-table-p result)
             (romacs-mail--take-status result))))))
 

@@ -655,7 +655,7 @@ still runs without, also fails a send whose Sent copy alone failed."
               ;; The first four never reached a daemon that takes them.
               (not (or (member kind '("unavailable" "withdrawn" "outdated" "upgrading"))
                        (romacs-mail-find-capable-p "sent_copy_error"))))
-      (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
+      (romacs-mail-send-unconfirmed-text (romacs-mail-error-text err)))))
 
 (defun romacs-mail-send-forget-failed (&optional buffer)
   "Forget the failed send whose reopened draft is BUFFER, or the current one.
@@ -665,7 +665,7 @@ The draft is sent anew, so its first message is not to be resent."
 
 (defun romacs-mail-send--failed (failed err)
   "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
-  (let* ((reason (or (gethash "message" err) "unknown error"))
+  (let* ((reason (romacs-mail-error-text err))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (replied-id (plist-get failed :replied-id)))
     ;; Opening the draft can wait, and another message fail meanwhile.

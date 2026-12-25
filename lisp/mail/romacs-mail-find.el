@@ -20,6 +20,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-mail)
+(require 'romacs-quantity)
 
 (declare-function romacs-complete-refresh "romacs-complete" (minibuffer))
 (declare-function romacs-list-columns "romacs-list" (buffer))
@@ -151,31 +152,18 @@ then MINIBUFFER's completions are shown again."
 
 ;;; The completion table
 
-(defun romacs-mail-find--match-face ()
-  "The face completion marks typed text in: mail's one match face."
-  'romacs-mail-match)
-
-(defun romacs-mail-find--mark (text typed)
-  "TEXT with each place TYPED is in it, case folded, in the completion
-match face."
-  (let ((text (copy-sequence text)) (case-fold-search t) (start 0))
-    (unless (string-empty-p typed)
-      (while (string-match (regexp-quote typed) text start)
-        (add-face-text-property (match-beginning 0) (match-end 0) (romacs-mail-find--match-face) nil text)
-        (setq start (match-end 0))))
-    text))
-
 (defun romacs-mail-find--people-rows (cands names typed)
   "CANDS as (CANDIDATE PREFIX SUFFIX) rows: a person's name first, in the
 text's face, padded so their addresses line up, then the candidate
 dimmed; TYPED marked in both.  NAMES maps a candidate to its name."
-  (let ((width (apply #'max 0 (mapcar (lambda (c) (string-width (gethash c names ""))) cands))))
+  (let ((width (apply #'max 0 (mapcar (lambda (c) (string-width (gethash c names ""))) cands)))
+        (terms (and (not (string-empty-p typed)) (list typed))))
     (mapcar (lambda (cand)
               (let ((name (gethash cand names "")))
                 (if (= width 0)
                     (list cand "" "")
-                  (list (romacs-mail-find--mark (propertize cand 'face 'completions-annotations) typed)
-                        (concat (romacs-mail-find--mark name typed)
+                  (list (romacs-mail-highlight (propertize cand 'face 'completions-annotations) terms)
+                        (concat (romacs-mail-highlight name terms)
                                 (make-string (+ 2 (- width (string-width name))) ?\s))
                         ""))))
             cands)))
@@ -269,7 +257,7 @@ the window it filters, none of its rows covered, and no candidate count:
 
 (defun romacs-mail-find-status (text &optional minibuffer)
   "Show TEXT before MINIBUFFER's prompt (the current buffer's by default):
-what the query typed so far finds, as `romacs-mail-find-count' says it,
+what the query typed so far finds, as `romacs-counted' says it,
 or \"...\" while that is asked."
   (let ((minibuffer (or minibuffer (current-buffer))))
     (when (buffer-live-p minibuffer)
@@ -280,10 +268,6 @@ or \"...\" while that is asked."
         (overlay-put romacs-mail-find--status 'before-string
                      (if (string-empty-p text) ""
                        (concat (propertize text 'face 'romacs-mail-count) "  ")))))))
-
-(defun romacs-mail-find-count (n one many)
-  "N things, ONE or MANY of them: \"1 thread\", \"12 threads\"."
-  (format "%d %s" n (if (= n 1) one many)))
 
 (defun romacs-mail-find-combine-query (base filter)
   "Combine BASE query and optional FILTER into the effective mail query."
@@ -351,7 +335,7 @@ MATCHES is how many messages match, or a string to say in its place."
          (add-count (lambda (text)
                       (if matches
                           (let ((cnt (if (stringp matches) (concat " " matches)
-                                     (propertize (concat " " (romacs-mail-find-count matches "match" "matches"))
+                                     (propertize (concat " " (romacs-counted matches "match" "matches"))
                                                  'face 'romacs-mail-count))))
                             (if (<= (+ (string-width text) (string-width cnt)) budget)
                                 (concat text cnt)
@@ -392,13 +376,6 @@ MATCHES is how many messages match, or a string to say in its place."
               (setq lo mid)
             (setq hi (1- mid)))))
       (concat (substring text 0 lo) "…"))))
-
-(defun romacs-mail-find-sender-name (from)
-  "The name of FROM (`Name <address>'), else its address."
-  (if (string-match "\\`\\s-*\"?\\([^\"<]*?\\)\"?\\s-*<\\([^>]*\\)>" from)
-      (let ((name (match-string 1 from)))
-        (if (string-empty-p name) (match-string 2 from) name))
-    (string-trim from)))
 
 (defun romacs-mail-find-first-name (authors)
   "The first word of the first of AUTHORS (as the daemon joins them)."

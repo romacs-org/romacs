@@ -64,7 +64,7 @@ Then run `romacs-mail-tags-functions', and call DONE, if given, with the
 error or nil."
   (setq romacs-mail--tags-stale nil)
   (romacs-mail-request
-   "tags" (romacs-agent-rpc-object "utc_offset" (or (car (current-time-zone)) 0))
+   "tags" (romacs-agent-rpc-object "utc_offset" (romacs-mail-utc-offset))
    (lambda (result err)
      (if (or err (not (hash-table-p result)))
          (setq romacs-mail--tags-stale t)
@@ -444,7 +444,7 @@ has a number, `a.png (2)', when one before it is named so too."
    (lambda (_res err)
      (when err
        (romacs-mail--notify
-        (format "Sync failed: %s" (or (gethash "message" err) "error")) 'error)))))
+        (format "Sync failed: %s" (romacs-mail-error-text err)) 'error)))))
 
 (provide 'romacs-mail-commands)
 ;;; romacs-mail-commands.el ends here

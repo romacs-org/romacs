@@ -279,9 +279,9 @@ mail QUERY does not name."
 DONE is called with how many messages changed."
   (romacs-mail-request
    "tag" (apply #'romacs-agent-rpc-object
-                "utc_offset" (or (car (current-time-zone)) 0) "add" (vconcat add) "remove" (vconcat remove) which)
+                "utc_offset" (romacs-mail-utc-offset) "add" (vconcat add) "remove" (vconcat remove) which)
    (lambda (result err)
-     (cond (err (romacs-mail--notify (format "Tag failed: %s" (or (gethash "message" err) "error")) 'error))
+     (cond (err (romacs-mail--notify (format "Tag failed: %s" (romacs-mail-error-text err)) 'error))
            (done (funcall done (gethash "messages" result)))))))
 
 ;;; Daemon connection and RPC
