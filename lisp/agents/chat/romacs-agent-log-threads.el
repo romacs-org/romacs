@@ -127,12 +127,9 @@ something."
 
 ;;; The card's lines
 
-(defconst romacs-agent-log-threads--state-columns 15
-  "The columns of the longest state, but a limit's time, `--timed-columns'.")
-(defconst romacs-agent-log-threads--timed-columns 18
-  "The columns a state has when a limit says until when.")
-(defconst romacs-agent-log-threads--model-gap 3
-  "The columns between a state and a model.")
+(defconst romacs-agent-log-threads--state-columns 8
+  "The columns a title leaves for a state at least: what one at work says
+changes as it falls quiet, and its title stays.")
 (defconst romacs-agent-log-threads--title-column 5
   "Where titles start: after the card's edge, a mark and a space.")
 
@@ -149,27 +146,22 @@ something."
   "Thread ROW's title."
   (or (plist-get row :title) "Delegated thread"))
 
-(defun romacs-agent-log-threads-columns (rows width &optional over)
-  "The columns of the states and of the models of ROWS, those shown, on a
-card WIDTH columns wide: (STATE MODEL), MODEL nil for none.  Models show
-where every title and state fits beside them, else a limit's time does, and
-titles are cut last.  The states of a round that is OVER change no more:
-they have what the longest takes, the others what any would."
-  (cl-flet ((widest (text) (cl-loop for row in rows maximize (string-width (or (funcall text row) "")))))
-    ;; Two columns are free before a state and at the edge.
-    (let* ((room (- width romacs-agent-log-threads--title-column 2 2))
-           (title (or (widest #'romacs-agent-log-threads--title) 0))
-           (model (or (widest #'romacs-agent-log-threads-model) 0))
-           (plain (if over (or (widest #'romacs-agent-log-threads-label) 0) romacs-agent-log-threads--state-columns))
-           (states (if (cl-some (lambda (row) (> (length (romacs-agent-log-threads-label row)) plain)) rows)
-                       (list romacs-agent-log-threads--timed-columns plain)
-                     (list plain))))
-      (or (and (> model 0)
-               (cl-loop for state in states when (<= (+ title state romacs-agent-log-threads--model-gap model) room) return (list state model)))
-          (list (or (cl-loop for state in states when (<= (+ title state) room) return state)
-                    ;; A title keeps eight columns.
-                    (max 1 (min plain (- room 8))))
-                nil)))))
+(defun romacs-agent-log-threads--line-room (width)
+  "The columns a title and a state share on a card WIDTH columns wide: two
+are free between them and two at the edge."
+  (max 2 (- width romacs-agent-log-threads--title-column 4)))
+
+(defun romacs-agent-log-threads-row (mark title state kept width)
+  "A worker's line on a card WIDTH columns wide: MARK, two columns, TITLE,
+and STATE at the card's right edge.  TITLE leaves KEPT columns for STATE,
+which has all that TITLE does not take."
+  (let* ((room (romacs-agent-log-threads--line-room width))
+         ;; A title keeps eight columns.
+         (title (romacs-agent-log-threads-clip title (max 1 (- room (max 1 (min kept (- room 8)))))))
+         (state (romacs-agent-log-threads-clip state (- room (string-width title)))))
+    (concat mark (propertize " " 'display `(space :align-to ,romacs-agent-log-threads--title-column))
+            (propertize title 'romacs-agent-log-thread-title t)
+            (propertize " " 'display `(space :align-to (- right ,(+ 2 (string-width state))))) state)))
 
 (defun romacs-agent-log-threads--card (&rest parts)
   "One line of the threads' card, of `romacs-ui-card's PARTS."
@@ -182,11 +174,18 @@ or failed."
         ((romacs-agent-log-threads-failed-p row) 'romacs-agent-error)
         (t 'romacs-ui-card-note)))
 
+(defun romacs-agent-log-threads-doing (words quiet)
+  "WORDS for what a worker at work does, dim once it is QUIET."
+  (if quiet (propertize words 'face 'romacs-ui-card-note) words))
+
 (defun romacs-agent-log-threads--state (row mark columns)
-  "What thread ROW, marked with MARK, does, in COLUMNS."
-  (let ((label (if (eq (romacs-agent-log-threads-key row) 'watching) "Waits for a job" (romacs-agent-log-threads-label row mark))))
-    (when (and (eq (romacs-agent-log-threads-key row) 'limited) (> (length label) columns)) (setq label "Limit"))
-    (propertize (romacs-agent-log-threads-clip label columns) 'face (romacs-agent-log-threads--face row))))
+  "What thread ROW, marked with MARK, does.  At its limit it says until when
+if that fits COLUMNS."
+  (let* ((key (romacs-agent-log-threads-key row))
+         (label (if (eq key 'watching) "Waits for a job" (romacs-agent-log-threads-label row mark)))
+         (label (if (and (eq key 'limited) (> (length label) columns)) "Limit" label)))
+    (if (eq key 'working) (romacs-agent-log-threads-doing label (and mark (romacs-working-mark-silent-p mark)))
+      (propertize label 'face (romacs-agent-log-threads--face row)))))
 
 (defun romacs-agent-log-threads--mark (row)
   "The mark of thread ROW, not at work."
@@ -194,20 +193,13 @@ or failed."
     (propertize (romacs-agent-glyph (pcase face ('romacs-agent-approval 'chip-you) ('romacs-agent-error 'failure) (_ 'chip-rests)))
                 'face face)))
 
-(defun romacs-agent-log-threads-line (row mark columns width)
-  "Thread ROW's line on a card WIDTH columns wide, after MARK, two columns,
-if it is at work.  Its state and model stand at stops from the card's right
-edge, in COLUMNS (`romacs-agent-log-threads-columns')."
-  (pcase-let* ((`(,state ,model) columns)
-               (state-at (+ 2 state (if model (+ romacs-agent-log-threads--model-gap model) 0))) (at romacs-agent-log-threads--title-column))
-    (cl-flet ((stop (at) (propertize " " 'display `(space :align-to (- right ,at)))))
-      (romacs-agent-log-threads--card
-       :head (concat (or mark (romacs-agent-log-threads--mark row)) (propertize " " 'display `(space :align-to ,at))
-                     (propertize (romacs-agent-log-threads-clip (romacs-agent-log-threads--title row) (max 1 (- width state-at at 2)))
-                                 'romacs-agent-log-thread-title t)
-                     (stop state-at) (romacs-agent-log-threads--state row mark state)
-                     (when-let* ((name (and model (romacs-agent-log-threads-model row))))
-                       (concat (stop (+ 2 model)) (propertize name 'face 'romacs-ui-card-note))))))))
+(defun romacs-agent-log-threads-line (row mark width)
+  "Thread ROW's line on a card WIDTH columns wide, after MARK if it is at work."
+  (let* ((title (romacs-agent-log-threads--title row))
+         (state (romacs-agent-log-threads--state row mark (- (romacs-agent-log-threads--line-room width) (string-width title)))))
+    (romacs-agent-log-threads--card
+     :head (romacs-agent-log-threads-row (or mark (romacs-agent-log-threads--mark row)) title state
+                                         (max romacs-agent-log-threads--state-columns (string-width state)) width))))
 
 ;;; The round
 

@@ -238,23 +238,25 @@ and a list handed out stays as it was.  None is made for who does not ask."
       (cl-labels ((line () (save-excursion
                              (goto-char (point-min))
                              (search-forward "aaa")
-                             (buffer-substring-no-properties (match-beginning 0) (line-end-position))))
+                             ;; The model is for whoever points at it.
+                             (should (looking-at-p " Working$"))
+                             (substring-no-properties (get-text-property (point) 'help-echo))))
                   (hear (&rest event)
                     (romacs-agent--apply-event a event)
                     (romacs-agent-ui--on-event a event)
                     (flush)))
         ;; Nothing stands in for a model no one has named yet.
-        (should (equal (line) "aaa Working"))
+        (should (equal (line) "aaa · Working"))
         (dolist (case '((claude "claude-opus-5-6" "opus-5-6")
                         (codex "gpt-6.3-astra" "gpt-6.3-astra")
                         (agy "gemini-4-neon" "gemini-4-neon")))
           (setf (romacs-agent-harness a) (car case))
           (hear :type 'session :harness-session "native" :model (nth 1 case))
-          (should (equal (line) (concat "aaa Working " (nth 2 case)))))
+          (should (equal (line) (concat "aaa · Working · " (nth 2 case)))))
         ;; A model changed in the middle of a turn, no new run to say so.
         (setf (romacs-agent-harness a) 'claude)
         (hear :type 'selection :from '(:model "claude-opus-5-6") :to '(:model "claude-sonnet-5-6"))
-        (should (equal (line) "aaa Working sonnet-5-6"))
+        (should (equal (line) "aaa · Working · sonnet-5-6"))
         ;; The menu's line keeps its last column free.
         (let* ((row (seq-find (lambda (row) (equal (plist-get row :title) "aaa"))
                               (mapcar (lambda (row) (romacs-agent-summary--worker row nil)) (romacs-agent-children-rows session))))
@@ -263,15 +265,11 @@ and a list handed out stays as it was.  None is made for who does not ask."
           (should (string-suffix-p "aaa · Working" (romacs-agent-log-activity-delegated-line row all))))
         ;; On its harness's default, the model left is not said to run still.
         (hear :type 'selection :from '(:model "claude-sonnet-5-6") :to nil)
-        (should (equal (line) "aaa Working"))
+        (should (equal (line) "aaa · Working"))
         ;; The model asked for stands until the harness names its own.
         (setf (romacs-agent-options a) (list :parent "L" :model "claude-haiku-5-5"))
         (hear :type 'run)
-        (should (equal (line) "aaa Working haiku-5-5"))
-        ;; Short of room, the model goes, not the title or the state.
-        (let ((romacs-agent-log-row-width 24))
-          (cl-letf (((symbol-function 'romacs-agent-log-activity--card-width) #'identity)) (flush))
-          (should (equal (line) "aaa Working")))))))
+        (should (equal (line) "aaa · Working · haiku-5-5"))))))
 
 (ert-deftest romacs-agent-log-activity-ranks-at-the-next-parent-batch ()
   (romacs-agent-log-activity-tests--siblings

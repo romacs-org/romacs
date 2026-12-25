@@ -57,8 +57,6 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
   "The `cursor-type' to have again off a thread's row, in a list, or nil.")
 (defvar-local romacs-agent-log-activity--card nil
   "How many columns wide the threads' card is.")
-(defvar-local romacs-agent-log-activity--columns nil
-  "The columns the states and models on that card have.")
 (defvar-local romacs-agent-log-activity--format nil
   "The card's width, truncation style, the key bindings used in job hover
 text, and when the round began.")
@@ -136,21 +134,23 @@ MODEL comes last, and only where all of it fits in what these leave."
                         'help-echo (string-join (delq nil (list title activity model)) " · ")
                         'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
+(defconst romacs-agent-log-activity--doing-columns 15
+  "The columns a harness worker's title leaves for what it does, which
+changes all the time.")
+
 (defun romacs-agent-log-activity--worker-line (row)
   "Draw harness worker ROW on its group's card: its mark, its title, and
-in the last two fifths of the card what it does."
-  (let* ((at romacs-agent-log-threads--title-column) (width romacs-agent-log-activity--card)
-         (room (max 1 (/ (* 3 (- width at 2)) 5))) (group (romacs-agent-log-activity--group row))
+what it does at the right edge."
+  (let* ((group (romacs-agent-log-activity--group row)) (quiet (romacs-agent-log-activity--silent-p row))
          (title (or (plist-get row :title) (cadr (assq group romacs-agent-log-activity--kinds))))
-         (doing (romacs-agent-log-threads-clip (or (plist-get row :activity-row) (plist-get row :activity) "Working")
-                                               (max 1 (- width at room 4)))))
-    (add-face-text-property 0 (length doing) 'romacs-ui-card-note t doing)
-    (cl-flet ((stop (at) (propertize " " 'display `(space :align-to ,at))))
-      (propertize (romacs-ui-card
-                   nil :id group
-                   :head (concat (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note) (stop at)
-                                 (romacs-agent-log-threads-clip title room) (stop (+ at room 2)) doing))
-                  'help-echo (concat title " · " (or (plist-get row :activity) "Working"))))))
+         (doing (or (plist-get row :activity-row) (plist-get row :activity) (if quiet "Quiet" "Working"))))
+    (propertize (romacs-ui-card
+                 nil :id group
+                 :head (romacs-agent-log-threads-row
+                        (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note) title
+                        (romacs-agent-log-threads-doing doing quiet)
+                        romacs-agent-log-activity--doing-columns romacs-agent-log-activity--card))
+                'help-echo (concat title " · " (or (plist-get row :activity) "Working")))))
 
 (defun romacs-agent-log-activity--slot (row)
   "Draw the state of thread ROW, with a fixed gap before the icon."
@@ -217,9 +217,7 @@ the TITLE of one without any and what ONE is called where they are counted.")
   "The line of the threads' card for ROW."
   (let* ((mark (and (eq (romacs-agent-log-threads-key row) 'working)
                     (romacs-agent-log-activity--mark row 2 'romacs-ui-card-note)))
-         (line (romacs-agent-log-threads-line
-                row mark
-                romacs-agent-log-activity--columns romacs-agent-log-activity--card))
+         (line (romacs-agent-log-threads-line row mark romacs-agent-log-activity--card))
          (unit (plist-get row :unit)))
     (when unit
       (add-text-properties 0 (length line) (list 'romacs-agent-log-job-unit unit) line))
@@ -436,15 +434,9 @@ Dead or stale entries are pruned."
   (list (romacs-agent-log-activity--id row)
         (romacs-agent-log--separator-field (romacs-agent-log-activity--line-text row)) row))
 
-(defun romacs-agent-log-activity--card-columns (threads)
-  "The columns of the rows THREADS show, on their card as wide as it is."
-  (romacs-agent-log-threads-columns (romacs-agent-log-threads-shown threads) romacs-agent-log-activity--card
-                                    (romacs-agent-log-threads-over-p threads)))
-
 (defun romacs-agent-log-activity--thread-entries (threads)
   "What THREADS say on their card, if there are any."
   (when (> (romacs-agent-log-threads-total threads) 0)
-    (setq romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads))
     (let ((more (romacs-agent-log-threads-more threads romacs-agent-log-activity--card)))
       `((Threads ,(romacs-agent-log--separator-field
                    (romacs-agent-log-activity--counted (romacs-agent-log-threads-head threads))))
@@ -572,8 +564,7 @@ What a thread does draws its own line alone.  The view opens at AT."
           ('moved (setq moved t) (when node (romacs-agent-log-activity--remove ewoc node)))
           ('counted (setq moved t))
           (_ (when node (push (cons node row) drawn))))))
-    (if (or moved
-            (and drawn (not (equal romacs-agent-log-activity--columns (romacs-agent-log-activity--card-columns threads)))))
+    (if moved
         (romacs-agent-log-activity--reconcile
          (romacs-agent-log-activity--thread-entries threads) #'romacs-agent-log-activity--of-threads-p at)
       (pcase-dolist (`(,node . ,row) drawn) (romacs-agent-log-activity--redraw node row)))))

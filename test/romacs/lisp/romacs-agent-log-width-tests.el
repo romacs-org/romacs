@@ -176,13 +176,13 @@
     (setf (romacs-agent-crew session)
           (romacs-agent-crew-fill
            (romacs-agent-crew--make)
-           (list (list :id "w" :title "Worker" :key 'working :harness 'claude :model "claude-opus-5-6"))))
-    (cl-flet ((model-at (cols)
+           (list (list :id "w" :title "A worker with a title half a card long" :key 'working))))
+    (cl-flet ((whole-at (cols)
                 (set-frame-width (selected-frame) cols)
                 (romacs--run-window-change-functions)
-                (save-excursion (goto-char (point-min)) (and (search-forward "opus-5-6" nil t) t))))
+                (save-excursion (goto-char (point-min)) (and (search-forward "half a card long" nil t) t))))
       (romacs-agent-log--activity-refresh)
-      (should (equal (mapcar #'model-at '(80 39 80)) '(t nil t))))))
+      (should (equal (mapcar #'whole-at '(80 39 80)) '(t nil t))))))
 
 (defun romacs-agent-log-width-tests--divider ()
   "Return the divider line with its properties."
