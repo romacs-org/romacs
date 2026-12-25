@@ -5,7 +5,7 @@ use crate::model::MailError;
 use rustc_hash::{FxHashMap, FxHashSet};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use rustix::io::Errno;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::BuildHasher;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -439,7 +439,7 @@ pub fn resolve_sent_folder(root: &Path, account_maildir: &str, sent_folder: &str
 /// Atomically write a sent message copy into `sent_dir/cur/<unique>:2,S` via `tmp/`.
 ///
 /// # Errors
-/// Returns `MailError::Io` if creating Maildir subdirs, writing, or renaming fails.
+/// Returns `MailError::Io` if creating Maildir subdirs, writing, renaming or syncing fails.
 pub fn write_sent_maildir_copy(sent_dir: &Path, raw: &[u8]) -> Result<PathBuf, MailError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -452,7 +452,9 @@ pub fn write_sent_maildir_copy(sent_dir: &Path, raw: &[u8]) -> Result<PathBuf, M
         std::process::id(),
         seq,
     );
-    Ok(deliver(sent_dir, &unique, "S", raw)?)
+    let path = deliver(sent_dir, &unique, "S", raw)?;
+    sync_names(std::slice::from_ref(&path))?;
+    Ok(path)
 }
 
 /// A message written and fsynced in `tmp/`, waiting to be renamed into `cur/` or `new/`.
@@ -529,6 +531,23 @@ pub fn stage_delivery(
 pub fn deliver(dir: &Path, base: &str, flags: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let mut staged = stage_delivery(dir, base, flags, bytes)?;
     staged.publish()
+}
+
+/// Make the names of `files` survive a power cut, as their contents do: what
+/// is noted of them elsewhere can reach the disk before their directories.
+///
+/// # Errors
+/// I/O errors from opening or syncing a directory; a file system that syncs
+/// none is no error.
+pub fn sync_names(files: &[PathBuf]) -> std::io::Result<()> {
+    let dirs: BTreeSet<&Path> = files.iter().filter_map(|file| file.parent()).collect();
+    for dir in dirs {
+        match std::fs::File::open(dir)?.sync_all() {
+            Err(err) if matches!(err.kind(), ErrorKind::InvalidInput | ErrorKind::Unsupported) => {}
+            done => done?,
+        }
+    }
+    Ok(())
 }
 
 /// List the message files in a Maildir's `new/` and `cur/`, and whether both
