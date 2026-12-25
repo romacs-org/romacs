@@ -162,7 +162,6 @@ impl RenderApp {
 
     /// Reconcile each window's cursor and IME anchor with its scene.
     pub(super) fn refresh_frame_state(&mut self) {
-        self.frame_windows.tick_top_level_child_frames();
         for window in self.frame_windows.windows.values_mut() {
             if Self::sync_render_cursor(&mut window.render) {
                 window.sync_ime_cursor_area();

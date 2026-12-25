@@ -244,7 +244,7 @@ fn two_native_roots_keep_independent_scenes_and_lifetimes() {
     app.ingest_paint(paint(9, Color::RED).into());
     app.handle_window(WindowCommand::RealizeFrame {
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
-        visual: None, adopt_primary: false, request: Some(12),
+        adopt_primary: false, request: Some(12),
     });
     assert!(app.frame_windows.get(2).is_some(), "a second native root has its own pending window");
     assert!(app.frame_windows.take_answers().is_empty());
@@ -272,7 +272,7 @@ fn failed_peer_wakes_the_reader_without_closing_the_session() {
     app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
     app.handle_window(WindowCommand::RealizeFrame {
         frame: FrameRef::Frame(2), title: "other".into(), width: 800, height: 600,
-        visual: None, adopt_primary: false, request: Some(12),
+        adopt_primary: false, request: Some(12),
     });
     app.failed_window(2, "cannot create peer surface");
     assert!(app.frame_windows.get(1).is_some());
@@ -296,7 +296,7 @@ fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_clos
         .collect::<Vec<_>>();
     let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame {
         frame: FrameRef::Frame(id), title: "window".into(), width: 800, height: 600,
-        visual: None, adopt_primary: id == 1, request: None,
+        adopt_primary: id == 1, request: None,
     });
     let destroy = |app: &mut RenderApp, id| app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(id) });
     for id in 1..=4 { realize(&mut app, id); }

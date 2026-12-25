@@ -39,7 +39,7 @@ impl WgpuRenderer {
         self.caches.image.evict_over_budget()
     }
 
-    // =========== Shader surfaces (docs/display-engine/SHADER_SURFACES.md) ===========
+    // =========== Shader surfaces ===========
 
     /// Create a shader surface from user WGSL. The composite bind group uses
     /// the image cache's layout/sampler so the inline-media phase can draw it
@@ -52,15 +52,11 @@ impl WgpuRenderer {
     pub fn create_shader_surface(
         &mut self,
         id: u32,
-        language: crate::shader_surface::SurfaceShaderLanguage,
         user_source: &str,
         uniforms: &[crate::shader_surface::SurfaceUniformInit],
         width: u32,
         height: u32,
-        animate: bool,
-        fps: Option<u32>,
         channel0: Option<u32>,
-        recreatable: bool,
         scene_scale: Option<f32>,
     ) -> Result<(), String> {
         let layout = self.caches.image.bind_group_layout();
@@ -71,20 +67,17 @@ impl WgpuRenderer {
             sampler,
             self.surface_format,
             id,
-            language,
             user_source,
             uniforms,
             width,
             height,
             scene_scale.unwrap_or(self.scale_factor),
-            animate,
-            fps,
             channel0,
         )?;
         if scene_scale.is_some() {
             self.caches.surface.pin_scene_input(id);
         }
-        self.register_surface_bytes(id, width_px, height_px, recreatable);
+        self.register_surface_bytes(id, width_px, height_px, false);
         Ok(())
     }
 
@@ -155,8 +148,7 @@ impl WgpuRenderer {
         self.caches.surface.get(id).is_some()
     }
 
-    /// Whether any shader surface exists, so a pointer path can skip searching
-    /// a frame's glyphs for one when the answer could only be "none".
+    /// Whether the renderer holds a surface of any kind.
     #[must_use]
     pub fn has_shader_surfaces(&self) -> bool {
         !self.caches.surface.is_empty()
@@ -168,38 +160,6 @@ impl WgpuRenderer {
     #[must_use]
     pub fn surface_geometry(&self, id: u32) -> Option<(romacs_display_protocol::SurfaceFit, (u32, u32))> {
         self.caches.surface.get(id).map(crate::shader_surface_cache::CachedShaderSurface::geometry)
-    }
-
-    /// Route the pointer's hover position over a surface glyph into its
-    /// `iMouse.xy`. `u`/`v` are that position normalized inside the composited
-    /// quad (top-left origin); click state (`zw`) is untouched.
-    ///
-    /// Which surface is under the pointer, and where inside it, is resolved by
-    /// the compositor from the projection that placed the panes — the renderer
-    /// receives the answer rather than recomputing it from a pointer position
-    /// whose coordinate space it cannot check.
-    pub fn surface_mouse_hover(&mut self, id: u32, u: f32, v: f32) {
-        self.caches.surface.set_mouse_uv(id, u, v);
-    }
-
-    /// Route a button press over a surface glyph into its `iMouse.zw`
-    /// (Shadertoy click state). `u`/`v` are the press position normalized
-    /// inside the composited quad (top-left origin), mapped like hover's
-    /// `surface_mouse_hover`; zw stay positive until `surface_mouse_release`.
-    pub fn surface_mouse_press(&mut self, id: u32, u: f32, v: f32) {
-        self.caches.surface.set_mouse_press_uv(id, u, v);
-    }
-
-    /// End the click on whichever surface is pressed (negates its
-    /// `iMouse.zw`). Safe to call on every button release.
-    pub fn surface_mouse_release(&mut self) {
-        self.caches.surface.set_mouse_release();
-    }
-
-    /// Surface ID's `iMouse`, as its shader reads it.
-    #[must_use]
-    pub fn surface_mouse(&self, id: u32) -> Option<[f32; 4]> {
-        self.caches.surface.mouse(id)
     }
 
     /// The surfaces composited since the last call, or `None` when no
@@ -237,10 +197,7 @@ impl WgpuRenderer {
     /// Render pending shader-surface passes (call each frame before the main
     /// pass samples the surface textures).
     pub fn process_shader_surfaces(&mut self) {
-        let sample = self.frame_sample;
-        self.caches
-            .surface
-            .render_pending(&self.device, &self.queue, sample);
+        self.caches.surface.render_pending(&self.device, &self.queue);
     }
 
     /// One process-wide shader demand, before applying each monitor's ceiling.

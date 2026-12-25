@@ -69,7 +69,7 @@ surface, and one on the picture names the texture point under it.
   top-left, cropped where the picture is larger, short where it is
   smaller.  =contain= draws the largest rectangle of the picture's aspect
   centered in the box.  =fill= stretches it over the whole box.  Omitted
-  or =nil=: =native= for a stream's surface, =fill= for a shader's, a
+  or =nil=: =native= for a stream's surface, =fill= for a
   model's or a document's.
 - =:aspect= a positive number, width over height, that =contain= keeps
   instead of the texture's: a 256x224 console picture shown 4:3 is

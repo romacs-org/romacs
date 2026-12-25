@@ -420,7 +420,7 @@ impl WgpuRenderer {
         fringe_bitmap(out, Rect::new(*x + dx, *y + dy, *width, *height), &face.fg, bitmap);
     }
 
-    /// Draw rounded background VERTICES at OPACITY, as `draw_background_rects`.
+    /// Draw rounded background VERTICES at OPACITY.
     pub(super) fn draw_background_rounded_rects(&mut self, ctx: &mut FramePassCtx<'_, '_>, vertices: &[RoundedRectVertex], opacity: f32) {
         let mut vertices = vertices.to_vec();
         for vertex in &mut vertices {

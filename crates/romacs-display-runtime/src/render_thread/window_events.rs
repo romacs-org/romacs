@@ -208,7 +208,7 @@ impl RenderApp {
         if focused { self.want_monitors(); }
         if !focused { self.forget_held_keys(); }
         if !focused && let Some(window) = self.frame_windows.get_by_winit_mut(window_id) {
-            window.render.cancel_pointer_interaction();
+            window.render.clear_pointer_hover();
         }
         // GNU whole-frame active/inactive alpha follows native focus,
         // including a loss with no evaluator content change.
