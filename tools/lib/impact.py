@@ -277,7 +277,6 @@ QUICK_LAYOUT = (
 QUICK_INVENTORIES = {
     'agents': re.compile(r'(?:^|/)AGENTS\.md$'),
     'epoch': re.compile(r'^etc/romacs-runtime-epoch\.d/'),
-    'gaps': re.compile(r'^(?:lisp/.*\.el$|ledger/defun-gaps/)'),
 }
 # Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
