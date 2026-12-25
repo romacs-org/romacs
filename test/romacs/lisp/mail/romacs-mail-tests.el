@@ -1244,7 +1244,7 @@ the one that took its number has its own.")
           (puthash 1 'none romacs-mail-search--hits)
           (puthash 2 'none romacs-mail-search--hits)
           ;; A search typed and not yet answered is not asked again.
-          (setq romacs-mail-search--pending "from:alice and")
+          (setq romacs-mail-search--pending (list "from:alice and"))
           (romacs-mail-search--on-changed (romacs-agent-rpc-object "threads" [1]))
           (should-not (gethash 1 romacs-mail-search--hits))
           (should (eq (gethash 2 romacs-mail-search--hits) 'none))
@@ -1256,7 +1256,7 @@ the one that took its number has its own.")
           (should-not (romacs-mail-tests--wait (lambda () (= (length search-calls) 5)) 0.3))
           ;; A first search, no rows yet, waits the same way.
           (setq romacs-mail-search--source nil
-                romacs-mail-search--pending "from:alice")
+                romacs-mail-search--pending (list "from:alice"))
           (romacs-mail-search--on-changed (romacs-agent-rpc-object "threads" [1]))
           (should romacs-mail-search--changed))))))
 
@@ -2649,7 +2649,7 @@ filters, and a delayed tree refresh does not resurrect cleared match dimming."
         ;; S5: `g' while `L' clear is in flight refreshes the pending clear, not the old filter.
         (setq hold t held-replies nil fake-requests nil)
         (romacs-mail-search-clear-filter)
-        (should (equal romacs-mail-search--pending "tag:emacs-devel-very-long-mailing-list-name"))
+        (should (equal romacs-mail-search--pending (list "tag:emacs-devel-very-long-mailing-list-name")))
         (setq hold nil)
         (romacs-mail-search-refresh)
         (should (romacs-mail-tests--wait
