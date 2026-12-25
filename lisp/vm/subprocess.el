@@ -54,15 +54,17 @@
   (let ((mess nil))
     (if (eq process 'message) (setq mess t process nil))
     (setq process (romacs--get-process process))
-    (if (memq (process-type process) '(network serial pipe))
-        (progn
-          (romacs--proc-kill-for-delete process)
-          (romacs--proc-set process 'status '(exit 0))
-          (romacs--proc-tick process)
-          (romacs--status-notify process nil))
-      (if (romacs--proc-kill-for-delete process)
-          (romacs--status-notify process nil)))
-    (romacs--proc-remove process)
+    ;; Another process's sentinel can run in here, and leave by a quit.
+    (unwind-protect
+        (if (memq (process-type process) '(network serial pipe))
+            (progn
+              (romacs--proc-kill-for-delete process)
+              (romacs--proc-set process 'status '(exit 0))
+              (romacs--proc-tick process)
+              (romacs--status-notify process nil))
+          (if (romacs--proc-kill-for-delete process)
+              (romacs--status-notify process nil)))
+      (romacs--proc-remove process))
     (if mess (message "Deleted process"))
     nil))
 

@@ -83,5 +83,18 @@
       (delete-process server)
       (delete-file socket))))
 
+(ert-deftest subprocess-delete-forgets-the-process-though-another-sentinel-quits ()
+  (with-temp-buffer
+    (let ((pipe (make-pipe-process :name "pipe" :buffer (current-buffer) :noquery t :sentinel #'ignore))
+          (other (make-pipe-process :name "other" :buffer (current-buffer) :noquery t
+                                    :sentinel (lambda (&rest _) (signal 'quit nil)))))
+      ;; OTHER ends, and nothing has heard of it yet.
+      (romacs--proc-set other 'status '(exit 0))
+      (romacs--proc-tick other)
+      (should (eq 'quit (condition-case nil (delete-process pipe) (quit 'quit))))
+      (should-not (memq pipe (process-list)))
+      (set-process-sentinel other #'ignore)
+      (delete-process other))))
+
 (provide 'subprocess-tests)
 ;;; subprocess-tests.el ends here
