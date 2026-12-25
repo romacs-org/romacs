@@ -53,6 +53,7 @@ pub(super) extern "C" fn calloc(count: usize, each: usize) -> *mut c_void {
 }
 /// # Safety
 /// AT is null or a live block of `malloc`, `calloc` or `realloc`.
+// UNSAFE(the runtime calls it through a C pointer, with a block of its own)
 pub(super) unsafe extern "C" fn realloc(at: *mut c_void, wanted: usize) -> *mut c_void {
     HELD.with(|held| held.set(held.get() - size(at)));
     // SAFETY: the runtime passes null or a live block of `malloc`'s.
@@ -61,6 +62,7 @@ pub(super) unsafe extern "C" fn realloc(at: *mut c_void, wanted: usize) -> *mut 
 }
 /// # Safety
 /// AT is null or a live block of `malloc`, `calloc` or `realloc`.
+// UNSAFE(the runtime calls it through a C pointer, with a block of its own)
 pub(super) unsafe extern "C" fn free(at: *mut c_void) {
     HELD.with(|held| held.set(held.get() - size(at)));
     // SAFETY: the runtime passes null or a live block of `malloc`'s.
