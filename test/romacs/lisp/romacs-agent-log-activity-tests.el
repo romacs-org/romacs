@@ -297,6 +297,37 @@
         (romacs-agent-ui--children-flush)
         (should (equal (boxes) `((,one "first" t) (,two "second" nil))))))))
 
+(ert-deftest romacs-agent-log-activity-rests-point-on-a-title-by-any-key ()
+  "Not after a click or in a search, and there it stays when the mark changes."
+  (romacs-agent-log-activity-tests--siblings
+    (cl-flet ((go (id column event)
+                (goto-char (point-max))
+                (run-hooks 'post-command-hook)
+                (goto-char (point-min))
+                (text-property-search-forward 'romacs-agent-log-delegated-thread id #'equal)
+                (forward-line -1)
+                (forward-char column)
+                (let ((last-command-event event)) (run-hooks 'post-command-hook))
+                (buffer-substring-no-properties (point) (min (pos-eol) (+ (point) 3))))
+              (state (child state)
+                (setf (romacs-agent-state child) state)
+                (romacs-agent-ui--track-children child '(:type changed))
+                (romacs-agent-ui--parent-changed child)
+                (romacs-agent-ui--children-flush)))
+      (should (equal (go "aaa" 0 'down) "aaa"))
+      (should (equal (go "bbb" 5 'down) "bbb"))
+      (state b 'waiting-approval)
+      (should (looking-at-p "bbb"))
+      (state b 'running)
+      (should (looking-at-p "bbb"))
+      ;; On the row already, a key moves as it does anywhere.
+      (goto-char (pos-bol))
+      (run-hooks 'post-command-hook)
+      (should (bolp))
+      (let ((click `(mouse-1 ,(posn-at-point))))
+        (should-not (equal (go "aaa" 0 click) "aaa")))
+      (let ((isearch-mode t)) (should-not (equal (go "aaa" 0 'down) "aaa"))))))
+
 (ert-deftest romacs-agent-log-activity-unwinds-every-thread-that-falls-silent ()
   "Rows redrawn in one tick, one under the other, all come to what they are."
   (let ((now 3.0) (romacs-working--turning nil) (romacs-working--turner nil) (romacs-agent-log--ticker nil))

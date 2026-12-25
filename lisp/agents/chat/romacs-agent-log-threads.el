@@ -203,7 +203,8 @@ edge, in COLUMNS (`romacs-agent-log-threads-columns')."
     (cl-flet ((stop (at) (propertize " " 'display `(space :align-to (- right ,at)))))
       (romacs-agent-log-threads--card
        :head (concat (or mark (romacs-agent-log-threads--mark row)) (propertize " " 'display `(space :align-to ,at))
-                     (romacs-agent-log-threads-clip (romacs-agent-log-threads--title row) (max 1 (- width state-at at 2)))
+                     (propertize (romacs-agent-log-threads-clip (romacs-agent-log-threads--title row) (max 1 (- width state-at at 2)))
+                                 'romacs-agent-log-thread-title t)
                      (stop state-at) (romacs-agent-log-threads--state row mark state)
                      (when-let* ((name (and model (romacs-agent-log-threads-model row))))
                        (concat (stop (+ 2 model)) (propertize name 'face 'romacs-ui-card-note))))))))
