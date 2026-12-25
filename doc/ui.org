@@ -698,7 +698,9 @@ switch recolours the boxes.  A malformed value draws nothing.
 A box with =:motion selection= is a window's one selected thing.  On an
 overlay it does not hide the row's own card: it lies over that card's
 fill, under its edge, its rail and the chips in it.  Text in its =:face='s
-background, as =hl-line= gives it, shows the box and the tags on it.
+background, as =hl-line= gives it, shows the box and the tags on it.  Text on
+it is drawn lighter or darker than its face by what keeps the contrast it has
+on a row that is not selected, whichever face that is.
 
 When the box goes to another row it is there, whole, in the key's own
 frame.  The box it was stays on the row it left and fades in 90 ms, from

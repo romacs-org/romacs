@@ -71,6 +71,36 @@ pub(super) fn base_behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -
     (bg == base || selected()).then_some(base)
 }
 
+/// FG, the ink of GLYPH, as it draws over BOXES that show in place of its
+/// background, in a window with the background BASE: it stands off a
+/// selection's fill as far as it does off what that covers, so that no text
+/// reads worse on the row at point. A tag's stands on the tag.
+pub(super) fn ink(boxes: &[&TextBlock], glyph: &FrameGlyph, fg: Color, base: Option<Color>) -> Color {
+    let Some(base) = base else { return fg };
+    let filled = || behind(boxes, glyph).filter_map(|block| Some((block, block.fill?)));
+    let Some((selection, on)) = filled().find(|(block, _)| block.selected.is_some()) else { return fg };
+    if filled().any(|(block, _)| block.depth > selection.depth) { return fg; }
+    let under = filled().filter(|(block, _)| block.selected.is_none()).last().map_or(base, |(_, fill)| fill);
+    as_far_off(fg, under, on)
+}
+
+/// FG, lighter or darker by what keeps the contrast on ON it has on UNDER,
+/// as far as there is any, in its own hue while that goes; as it is, where
+/// ON gives it more.
+fn as_far_off(fg: Color, under: Color, on: Color) -> Color {
+    let light = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b;
+    // Contrast is a ratio of these (WCAG's).
+    let [ink, under, on] = [fg, under, on].map(|color| light(color) + 0.05);
+    let (had, wanted) = (light(fg), ink * on / under - 0.05);
+    let most = fg.r.max(fg.g).max(fg.b);
+    if most <= 0.0 || (ink > under) != (wanted > had) { return fg; }
+    let times = (wanted / had).clamp(0.0, 1.0 / most);
+    // What a full channel leaves to go is white's to add.
+    let white = ((wanted - had * times) / (1.0 - had * times).max(f32::EPSILON)).clamp(0.0, 1.0);
+    let moved = |level: f32| { let level = level * times; level + (1.0 - level) * white };
+    Color { r: moved(fg.r), g: moved(fg.g), b: moved(fg.b), a: fg.a }
+}
+
 /// Whether GLYPH paints none of BG, its background: BOXES show in its place
 /// (`base_behind`), or, with none behind it, it is FRAME's, which the frame
 /// clears to.

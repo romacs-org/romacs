@@ -411,6 +411,35 @@ fn a_tag_shows_on_a_highlighted_row() {
     for shown in [&lit, &selected, &lit] { rows_equal_whole(&mut h, &mut rows, shown, 1.0, false, "a tag"); }
 }
 
+/// Text on the row at point reads as it does off it, whatever its face: a
+/// quiet one, lighter there on a dark theme, darker on a light one, in its
+/// own hue. On a tag of that row, and on another box, it is as it is.
+#[test]
+fn text_keeps_its_contrast_on_the_row_at_point() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    // The text's own ink: what its lines, a pixel high over each cell, draw in.
+    let mut drawn = |ground: Color, text: Color, boxes: &[TextBlock]| {
+        let boxes: Vec<_> = boxes.iter().map(|block| TextBlock { base: ground, ..*block }).collect();
+        let mut shown = frame(1.0, &["MMMM"], &boxes);
+        shown.background = ground;
+        shown.set_face_with_font(FaceId::new(0), text, Some(ground), "monospace", 400, false, 9.0, 0, None, 0, None, 1, None);
+        let [r, g, b] = colours(&mut h, &shown, 1.0, &[(12, 0)])[0];
+        Color::from_pixel(u32::from_be_bytes([0, r, g, b]))
+    };
+    for (ground, on, text) in [(0x12_1212, 0x2F_2F2F, 0xB0_6A10), (0xEB_EBEB, 0xCC_CCCC, 0x7F_7F7F)] {
+        let [ground, on, text] = [ground, on, text].map(Color::from_pixel);
+        let row = TextBlock { fill: Some(on), ..block(Rect::new(4.0, 0.0, 80.0, ROW)) };
+        let point = TextBlock { selected: POINT, ..row };
+        let tag = TextBlock { depth: 1, ..row };
+        let [plain, boxed, selected, tagged] = [&[][..], &[row], &[point], &[point, tag]].map(|boxes| drawn(ground, text, boxes));
+        assert_eq!((boxed, tagged), (plain, plain));
+        let light = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b + 0.05;
+        let kept = (light(selected) / light(on)) / (light(plain) / light(ground));
+        assert!((kept - 1.0).abs() < 0.03, "{plain:?} on {ground:?} is {selected:?} on {on:?}");
+        assert!((selected.g / selected.r - plain.g / plain.r).abs() < 0.03, "{plain:?} is {selected:?}");
+    }
+}
+
 #[test]
 fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };

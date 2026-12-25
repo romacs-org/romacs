@@ -152,7 +152,7 @@ impl WgpuRenderer {
         Self::push_border(&mut out.borders, glyph, params.offset);
         let Some(role) = glyph.row_role() else { return };
         let pass = usize::from(role.is_chrome());
-        Self::push_lines(&mut out.lines[pass], params, glyph);
+        Self::push_lines(&mut out.lines[pass], params, row.1, glyph);
         match glyph {
             FrameGlyph::Stretch { .. } => out.marks[pass].extend(Mark::of(params, self.scale_factor, glyph)),
             FrameGlyph::Image { .. } | FrameGlyph::Surface { .. } => out.media.extend(Media::of(glyph, params.offset)),
