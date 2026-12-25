@@ -167,14 +167,14 @@ current one in words."
 
 (defun romacs-attach-tray-row (columns height)
   "The tray as one row of COLUMNS, HEIGHT pixels tall: the chips that fit
-beside the current one in words at its right end, the others counted."
+beside `romacs-attach--told' at its right end, the others counted."
   (let* ((cell (string-pixel-width "0"))
          (limit (min (length romacs-attach-items) romacs-attach-tray-max-chips))
          (row (lambda ()
                 (romacs-attach--chips
                  limit (lambda (entry number lit) (romacs-attach--card-chip entry number lit height)) "   ")))
          (chips (funcall row))
-         ;; Chips of images look alike: the current one's name always shows.
+         ;; Chips of images look alike: the words for them always have room.
          (room (- columns (min 24 (/ columns 3))))
          (width nil))
     (while (and (> (setq width (ceiling (string-pixel-width chips) cell)) room) (> limit 1))
