@@ -1,5 +1,6 @@
 //! Search compilation execution, result materialization, thread count, and page reads.
 
+use crate::db::bitset::Bitset;
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
@@ -72,9 +73,7 @@ pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`.
-/// With `limit`, only the newest `limit` threads are materialized and
-/// `total` says how many match: a live search's list as one types.
+/// [`search_matching`], without the messages.
 ///
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db` on failure.
@@ -86,16 +85,36 @@ pub fn execute_search(
     search_id: i64,
     limit: Option<usize>,
 ) -> Result<SearchReply, MailError> {
+    search_matching(conn, fast, query, clock, search_id, limit).map(|(reply, _)| reply)
+}
+
+/// Compile `query`, materializing into `search_results` when needed, and return `{from, where, args}`,
+/// with the messages that match when that was asked of the index in memory.
+/// With `limit`, only the newest `limit` threads are materialized and
+/// `total` says how many match: a live search's list as one types.
+///
+/// # Errors
+/// Returns `MailError::Query` or `MailError::Db` on failure.
+pub fn search_matching(
+    conn: &mut Connection,
+    fast: Option<&FastIndex>,
+    query: &str,
+    clock: Clock,
+    search_id: i64,
+    limit: Option<usize>,
+) -> Result<(SearchReply, Option<Bitset>), MailError> {
     let compiled = compile_search(query, clock.now, clock.utc_offset)?;
     if let CompiledSearch::Direct(reply) = compiled {
-        return Ok(reply);
+        return Ok((reply, None));
     }
     let expr = parse_for(conn, query, clock)?;
+    let mut matched = None;
     let total = match (fast, compiled) {
         (Some(fi), _) => {
             let messages = eval::matching(fi, conn, &expr, clock, true)?;
             let (threads, total) = fi.newest_threads(&messages, limit);
             insert_threads(conn, search_id, &threads)?;
+            matched = Some(messages);
             (limit.is_some()).then(|| i64::try_from(total).unwrap_or(i64::MAX))
         }
         (None, CompiledSearch::FtsFast { fts_match, excl_mask }) => {
@@ -108,7 +127,7 @@ pub fn execute_search(
         }
         (None, CompiledSearch::Direct(_)) => None,
     };
-    Ok(SearchReply {
+    let reply = SearchReply {
         mail: first_message_of("search_result_rows"),
         thread: THREAD_OF.into(),
         from: "search_result_rows".into(),
@@ -117,7 +136,9 @@ pub fn execute_search(
         search: Some(search_id),
         total,
         terms: expr.text_terms(),
-    })
+        answer: None,
+    };
+    Ok((reply, matched))
 }
 
 /// Replace slot `search_id` with `threads`, (newest, id) in list order.

@@ -124,6 +124,7 @@ fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
             search: None,
             total: None,
             terms: Vec::new(),
+            answer: None,
         }),
         Expr::Term(Term::Tag(tag)) if !EXCLUDED_TAGS.contains(&tag.as_str()) => Some(SearchReply {
             mail: first_message_of("thread_tag_rows"),
@@ -134,6 +135,7 @@ fn try_direct_search(expr: &Expr) -> Option<SearchReply> {
             search: None,
             total: None,
             terms: Vec::new(),
+            answer: None,
         }),
         _ => None,
     }

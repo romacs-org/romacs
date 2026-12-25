@@ -1,5 +1,6 @@
 //! Tag mutation in `SQLite` and Maildir flag mirroring (honoring `readonly`).
 
+use crate::db::bitset::Bitset;
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::db::name::refuse_several;
@@ -103,12 +104,7 @@ pub fn apply_tags_with_index(
     let expr = parse_for(conn, edit.query, edit.clock)?;
     refuse_several(conn, &expr)?;
     let targets = if let Some(fi) = fast {
-        let matched = eval::matching(fi, conn, &expr, edit.clock, edit.shown)?;
-        matched
-            .iter()
-            .filter(|&id| fi.is_live(id))
-            .filter_map(|id| i64::try_from(id).ok().map(|mid| (mid, fi.thread_of(id))))
-            .collect()
+        numbered(fi, &eval::matching(fi, conn, &expr, edit.clock, edit.shown)?)
     } else {
         let (msg_where, args) = compile_message_where(
             edit.query,
@@ -119,6 +115,14 @@ pub fn apply_tags_with_index(
         find_matching_messages(conn, &msg_where, &args)?
     };
     apply_tags_to(conn, targets, edit.add, edit.remove, edit.readonly)
+}
+
+/// The `(message, thread)` numbers of the mail of `set` that is there.
+pub(crate) fn numbered(fi: &FastIndex, set: &Bitset) -> Vec<(i64, i64)> {
+    set.iter()
+        .filter(|&id| fi.is_live(id))
+        .filter_map(|id| i64::try_from(id).ok().map(|mid| (mid, fi.thread_of(id))))
+        .collect()
 }
 
 /// Apply `add` and `remove` tags to the given `(message, thread)` ids, mirroring

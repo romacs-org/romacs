@@ -240,6 +240,9 @@ pub struct SearchReply {
     /// The query's text terms, for showing why a message matched (`Expr::text_terms`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terms: Vec<String>,
+    /// Names this answer to `tag`, while the daemon keeps what mail it was of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
 }
 
 /// One row from the threads relation.

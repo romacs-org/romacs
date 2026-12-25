@@ -51,10 +51,13 @@ impl SharedState {
             self.reload_index(conn);
         } else if !threads.is_empty()
             && let Ok(mut index) = self.fast_index.write()
-            && index.refresh_threads(conn, threads).is_err()
-            && let Ok(read) = FastIndex::load(conn)
         {
-            *index = read;
+            if index.refresh_threads(conn, threads).is_err()
+                && let Ok(read) = FastIndex::load(conn)
+            {
+                *index = read;
+            }
+            self.answers.forget_gone(conn);
         }
     }
 
@@ -63,6 +66,7 @@ impl SharedState {
             && let Ok(mut index) = self.fast_index.write()
         {
             *index = read;
+            self.answers.forget_gone(conn);
         }
     }
 }

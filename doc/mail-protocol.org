@@ -172,7 +172,7 @@ gives it until one retired for it, so that two editors with different
 programs do not take turns.  =retire= true asks in any case.
 
 ** search ={query, replace?, utc_offset?, limit?}=
-→ ={"from":S,"mail":S,"thread":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?}=:
+→ ={"from":S,"mail":S,"thread":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?,"answer":S}=:
 pass =from=, =where= and =args= to =romacs-rows-sql=.  =thread= is SQL
 for the =id= of the thread that the mail named by its one =?= is in now: a
 list keeps its place by it.  With =limit=,
@@ -189,6 +189,8 @@ that slot (switching a materialized view to a direct query drops it);
 the daemon clears =search_results= on startup.  On =changed=, Lisp
 re-runs =search= with =replace= for materialized views and calls
 =romacs-rows-changed= for direct views.  Query errors are =kind= =query=.
+=answer= names this answer to =tag=.  The daemon keeps which messages it
+was of for the last 64 answers, at most 4 of one slot or direct query.
 
 Query language, the notmuch subset: =tag:T= =from:A= =to:A= =subject:W=
 =date:R= (=today=, =yesterday=, =7d..=, =7d..today=, =2026-11-01..2026-12-01=)
@@ -344,13 +346,18 @@ http:= with =allow_remote_media=; =script-src 'none'=, or ='unsafe-inline'
 data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 =block_forms=.
 
-** tag ={query, add:[...], remove:[...]}=
+** tag ={query | answer, add:[...], remove:[...]}=
 → ={"messages":N}=, how many messages changed.  The query is the language
 above, without the spam/deleted/muted exclusion; Lisp sends
 =thread:"NAME"= or =id:"NAME"= for one row, as =change=.  A blank or missing query is an error, and
 all mail is =*=.  =change= in place of =query=, here and in =search=, is a
 query with no =*= anywhere and no name that no mail has (=not_found=), else
 an error: the agents' =mail_tag= sends it, and a command on what is at point.
+With =answer=, from =search=, the change reaches only mail that answer was
+of: all messages it matched, or with =change= or =query= too, what that
+matches now of the mail there was then.  So mail that came after a list
+was shown keeps its tags.  An answer no longer kept is an error (=invalid=)
+and changes nothing.
 The change stands when the spam filter cannot learn from it: an =error=
 event says so.  =unread=, =flagged=, =replied= and
 =deleted= are kept in the Maildir flags too (S unset, F, R, T), by renaming

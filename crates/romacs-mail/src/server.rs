@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+mod answers;
 mod find;
 mod identity;
 mod parts;
@@ -43,6 +44,8 @@ mod retire;
 mod waiting;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod answer_tests;
 mod writer;
 
 const TREE_PAYLOAD: usize = MAX_LINE_BYTES - 4096;
@@ -100,9 +103,17 @@ struct SearchCmd {
     reply: Reply<SearchReply>,
 }
 
+/// The mail a `tag` is for.
+enum Which {
+    /// What this matches now.
+    Query(String),
+    /// Of the answer to a search, by its name.
+    Shown(String, answers::Part),
+}
+
 struct TagCmd {
-    query: String,
-    /// Only what a search shows: less the default exclusions.
+    which: Which,
+    /// Of a query, only what a search shows: less the default exclusions.
     shown: bool,
     add: Vec<String>,
     remove: Vec<String>,
@@ -119,6 +130,7 @@ struct SharedState {
     index_status: Mutex<IndexStatus>,
     last_status_emit: Mutex<Option<Instant>>,
     fast_index: RwLock<FastIndex>,
+    answers: answers::Answers,
     /// No new clients.
     closing: AtomicBool,
     /// Nor any more commands for the writer.
@@ -173,6 +185,7 @@ impl SharedState {
             index_status: Mutex::new(IndexStatus { messages, threads, indexing: None }),
             last_status_emit: Mutex::new(None),
             fast_index: RwLock::new(fast_index),
+            answers: answers::Answers::new(),
             closing: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
             retirement: Retirement::new(),
@@ -328,6 +341,7 @@ pub fn start_server_with_rescan(
 fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<(Connection, MailConfig, FastIndex), MailError> {
     let conn = open_writer_telling(path, upgrading)?;
     clear_search_results(&conn)?;
+    conn.execute_batch(answers::NOTE_GONE)?;
     let config = load_config(&conn)?.unwrap_or_default();
     let fast_index = FastIndex::load(&conn)?;
     Ok((conn, config, fast_index))
@@ -489,7 +503,7 @@ impl Client {
                 Ok(json!({ "retiring": shared.retirement.asks(params) }))
             }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => self.query(params).and_then(|query| handle_search(query, params, shared)),
+            "search" => self.query(params).and_then(|query| self.search(query, params)),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -499,7 +513,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
+            "tag" => self.which(params).and_then(|which| handle_tag(which, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -549,6 +563,37 @@ impl Client {
         }
         self.with_reader(|conn| refuse_gone(conn, &expr))?;
         Ok(change)
+    }
+
+    /// The mail a `tag` with `params` is for.
+    fn which(&self, params: &Value) -> Result<Which, MailError> {
+        let answer = match &params["answer"] {
+            Value::Null => return self.query(params).map(|query| Which::Query(query.to_owned())),
+            answer => answer.as_str().ok_or_else(|| MailError::Invalid(format!("answer is not a name: {answer}")))?,
+        };
+        let part = if params["query"].is_null() && params["change"].is_null() {
+            answers::Part::Matched
+        } else {
+            answers::Part::Within(self.query(params)?.to_owned())
+        };
+        Ok(Which::Shown(answer.to_owned(), part))
+    }
+
+    fn search(&self, query: &str, params: &Value) -> Result<Value, MailError> {
+        let shared = &self.shared;
+        let replace = params["replace"].as_i64();
+        let clock = clock(params);
+        let result = if let CompiledSearch::Direct(mut reply) = compile_search(query, clock.now, clock.utc_offset)? {
+            if let Some(old) = replace {
+                let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
+            }
+            reply.answer = Some(self.with_reader(|conn| answers::keep_direct(shared, conn, query, clock))?);
+            reply
+        } else {
+            let (query, limit) = (query.to_owned(), limit(params));
+            shared.write(|reply| WriteCmd::MaterializeSearch(SearchCmd { query, clock, replace, limit, reply }))?
+        };
+        Ok(serde_json::to_value(result)?)
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
@@ -661,36 +706,12 @@ fn keep_sent_copy(
     Ok(())
 }
 
-fn handle_search(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let replace = params.get("replace").and_then(Value::as_i64);
-    let clock = clock(params);
-    let result = if let CompiledSearch::Direct(reply) =
-        compile_search(query, clock.now, clock.utc_offset)?
-    {
-        if let Some(old) = replace {
-            let _ = shared.writer_tx.send(WriteCmd::DropSearch(old));
-        }
-        reply
-    } else {
-        shared.write(|reply| {
-            WriteCmd::MaterializeSearch(SearchCmd {
-                query: query.to_owned(),
-                clock,
-                replace,
-                limit: limit(params),
-                reply,
-            })
-        })?
-    };
-    Ok(serde_json::to_value(result)?)
-}
-
-fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
+fn handle_tag(which: Which, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
     let count = shared.write(|reply| {
         WriteCmd::Tag(TagCmd {
-            query: query.to_owned(),
+            which,
             shown: params["shown"] == true,
             add,
             remove,
