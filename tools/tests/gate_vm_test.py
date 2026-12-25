@@ -170,6 +170,18 @@ class Scheduling(unittest.TestCase):
             self.assertIn(name, group['filter'])
         self.assertIn(f'& not ({gate.BATCH})', group['filter'])
 
+    def test_the_checkout_and_the_gate_share_threads_and_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            gate.nextest_options(pathlib.Path(tmp))
+            written = gate.tomllib.loads((pathlib.Path(tmp) / 'nextest.toml').read_text())
+        checkout = gate.tomllib.loads((ROOT / '.config/nextest.toml').read_text())
+        for config in (written, checkout):
+            self.assertEqual(config['profile']['default']['test-threads'], 8)
+            self.assertEqual(config['test-groups'], {'graphics': {'max-threads': 4}, 'browser': {'max-threads': 2}})
+            self.assertIn({'filter': 'binary_id(/^romacs-browser::helper$/)', 'test-group': 'browser'},
+                          config['profile']['default']['overrides'])
+        self.assertEqual(written['profile']['default']['overrides'], checkout['profile']['default']['overrides'])
+
     def test_every_scaling_shard_has_its_time_threads_and_priority(self):
         # The names scaling.rs defines, against every rule that names them: a
         # rule that misses one leaves it 300 s, one thread or the graphics limit.
@@ -194,7 +206,7 @@ class Scheduling(unittest.TestCase):
                         if alone and re.search(alone[1], name):
                             found = {**rule, **found}
                     self.assertEqual((found['slow-timeout']['period'], found['threads-required']), ('3600s', 2))
-                    self.assertEqual(found.get('priority'), 50 if where == 'gate' else None)
+                    self.assertEqual(found.get('priority'), 50)
 
     def test_headless_sessions_and_timers_bypass_graphics(self):
         rules = re.findall(r'binary_id\((?:/([^/]+)/|=([^)]+))\) & test\(/([^/]+)/\)', gate.BATCH)

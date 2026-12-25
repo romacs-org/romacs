@@ -6,7 +6,7 @@ nextest-version = "0.9.137"
 # the run is started in.
 
 [profile.default]
-test-threads = 24
+test-threads = 8
 
 slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
 
@@ -53,3 +53,25 @@ threads-required = 4
 [[profile.default.overrides]]
 filter = 'test(/(^|::)every_file_of_the_lisp_tree_compiles_but_the_known_failures$/)'
 success-output = "final"
+
+# Tests that may open a display or a GPU device, four at a time. The audited
+# headless modules (BATCH in tools/gate) take any thread, the scaling shards
+# first. tools/gate writes the same groups, with --display-threads as the limit.
+[test-groups.graphics]
+max-threads = 4
+
+[[profile.default.overrides]]
+filter = 'package(/^(romacs-display-protocol|romacs-display-runtime|romacs-face|romacs-font|romacs-gui-oracle|romacs-layout|romacs-layout-input|romacs-renderer-wgpu|romacs-test-fonts|romacs-vm-gui)$/) & not (binary_id(/^romacs-gui-oracle::oracle$/) | (binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | (binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets_[0-3]$|(batch_command_line|compile_(lisp_exit|parent)|gnu_completion|installed_source_directory|isolates_gnu|late_special_eval|lisp_tree_compiles|loadup_errors_shown|locale_startup|module_ert|oob_defaults|world_build|compiled_lisp_(copied_inputs|identity|install|no_world|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/)) | (binary_id(=romacs-vm-gui::bin/romacs-vm-gui) & test(/^timers::/)))'
+test-group = "graphics"
+
+[[profile.default.overrides]]
+filter = 'test(/^scaling::batch_probes_scale_within_their_budgets_[0-3]$/)'
+priority = 50
+
+# Each of these starts a whole browser, with processes of its own.
+[test-groups.browser]
+max-threads = 2
+
+[[profile.default.overrides]]
+filter = 'binary_id(/^romacs-browser::helper$/)'
+test-group = "browser"

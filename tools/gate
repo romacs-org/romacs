@@ -634,9 +634,8 @@ def full_workers(threads, expr, repeat):
     return {'vm': threads['vm'] - 2, 'display': threads['display'] + 2}
 
 
-def display_group(limit):
-    if limit is None:
-        return ''
+def test_groups(limit):
+    """At most LIMIT graphics tests at once, and two that start a browser."""
     packages = '|'.join(sorted(DISPLAY_PACKAGES))
     return (f'[test-groups.graphics]\nmax-threads = {limit}\n'
             '[[profile.default.overrides]]\n'
@@ -644,10 +643,15 @@ def display_group(limit):
             'test-group = "graphics"\n'
             '[[profile.default.overrides]]\n'
             "filter = 'test(/^scaling::batch_probes_scale_within_their_budgets_[0-3]$/)'\n"
-            'priority = 50\n')
+            'priority = 50\n'
+            '[test-groups.browser]\nmax-threads = 2\n'
+            '[[profile.default.overrides]]\n'
+            "filter = 'binary_id(/^romacs-browser::helper$/)'\n"
+            'test-group = "browser"\n')
 
 
 def nextest_options(run_dir, display_limit=None):
+    display_limit = 4 if display_limit is None else display_limit
     config = run_dir / 'nextest.toml'
     # The frozen gate mirrors .config/nextest.toml without reading the checkout.
     def timeout(seconds):
@@ -658,7 +662,7 @@ def nextest_options(run_dir, display_limit=None):
 
     tree = 'every_file_of_the_lisp_tree_compiles_but_the_known_failures'
     install = 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
-    config.write_text('[profile.default]\n' + timeout(300)
+    config.write_text('[profile.default]\ntest-threads = 8\n' + timeout(300)
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
                                  '|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
@@ -666,7 +670,7 @@ def nextest_options(run_dir, display_limit=None):
                       + override(f'({tree}|{install})', 1800)
                       + 'threads-required = 4\n[[profile.default.overrides]]\n'
                       + f"filter = 'test(/(^|::){tree}$/)'\n"
-                      + 'success-output = "final"\n' + display_group(display_limit))
+                      + 'success-output = "final"\n' + test_groups(display_limit))
     return ['cargo', 'nextest', '--config-file', str(config), '--user-config-file', 'none']
 
 
@@ -807,8 +811,7 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1, mode='
     (run_dir / 'failure-reason.txt').unlink(missing_ok=True)
     try:
         workers = full_workers(threads, expr, repeat) if run else threads
-        limit = threads['display'] if workers != threads else None
-        nextest, flags = nextest_options(run_dir, limit), cargo_flags(src)
+        nextest, flags = nextest_options(run_dir, threads.get('display')), cargo_flags(src)
         metadata_path = run_dir / 'cargo-metadata.json'
         with metadata_path.open('w') as f:
             sh('cargo', 'metadata', '--format-version', '1', *flags, stdout=f, env=env(src), cwd=src)
