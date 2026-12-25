@@ -469,5 +469,25 @@ Nord's frost cyan on info.")
     (dolist (pair '((flymake-error . flymake-warning) (flymake-error-echo . flymake-warning-echo)))
       (should (romacs-ui-faces--apart-p (funcall hue (cdr pair)) (list (funcall hue (car pair))) 30)))))
 
+(ert-deftest romacs-ui-a-list-s-row-is-neutral-without-a-theme ()
+  "With no theme `hl-line' shows `highlight', a bright green: a list's row
+takes the glass instead, and follows `hl-line' once that has its own colour."
+  (let* ((form '(progn
+                  (require 'romacs-ui-faces) (require 'romacs-list) (require 'hl-line)
+                  (mapc #'disable-theme custom-enabled-themes)
+                  (pcase-dolist (`(,face . ,colour) '((default . "#ffffff") (romacs-layer-glass . "#ebebeb") (highlight . "#b4eeb4")))
+                    (set-face-background face colour))
+                  (set-face-foreground 'default "#000000")
+                  (cl-flet ((row () (romacs-ui-faces-refresh)
+                              (romacs-ui-faces--hue (romacs-color-hex (face-background 'romacs-list-row nil t)) 0.02)))
+                    (let ((stock (row)))
+                      (set-face-background 'hl-line "#cfe3ff")
+                      (prin1 (list stock (and (row) t) (face-background 'highlight)))))))
+         (out (with-temp-buffer
+                (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                              "-Q" "--batch" "--eval" (prin1-to-string form))
+                (buffer-string))))
+    (should (equal out "(nil t \"#b4eeb4\")"))))
+
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here
