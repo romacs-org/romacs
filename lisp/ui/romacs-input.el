@@ -133,6 +133,46 @@
         (romacs-input-destroy s)))))
 (put 'romacs-input--owner-killed 'permanent-local-hook t)
 
+(defvar-local romacs-input--own-context nil
+  "This owner's `next-screen-context-lines' before an input covered some
+of its rows, (LOCAL . VALUE), LOCAL nil for a value not its own.")
+
+(defun romacs-input--covered-rows (session)
+  "How many of its owner's rows SESSION's input, or its pill, covers."
+  (let* ((window (romacs-input-session-window session))
+         (shown (and (window-live-p window) (eq (window-buffer window) (romacs-input-session-owner session))))
+         (frame (cond ((not shown) nil)
+                      ((romacs-input-visible-p session) (romacs-input-session-frame session))
+                      ((romacs-input-pill-visible-p session) (romacs-input-session-pill-frame session)))))
+    (if frame
+        (ceiling (+ (frame-pixel-height frame) (romacs-input-session-bottom-inset session))
+                 (romacs--line-height window))
+      0)))
+
+(defun romacs-input--sync-paging (session)
+  "Have a page through SESSION's owner keep the rows its input covers too:
+paging, a reader sees every line above the input."
+  (when (buffer-live-p (romacs-input-session-owner session))
+    (with-current-buffer (romacs-input-session-owner session)
+      (let ((rows (romacs-input--covered-rows session)))
+        (cond ((> rows 0)
+               (unless romacs-input--own-context
+                 (setq romacs-input--own-context
+                       (cons (local-variable-p 'next-screen-context-lines) next-screen-context-lines)))
+               (setq-local next-screen-context-lines
+                           (+ rows (if (car romacs-input--own-context) (cdr romacs-input--own-context)
+                                     (default-value 'next-screen-context-lines)))))
+              (romacs-input--own-context
+               (if (car romacs-input--own-context)
+                   (setq next-screen-context-lines (cdr romacs-input--own-context))
+                 (kill-local-variable 'next-screen-context-lines))
+               (setq romacs-input--own-context nil)))))))
+
+(defun romacs-input--owner-zoomed ()
+  "The current buffer's rows are of another height: count those covered anew."
+  (dolist (session romacs-input--sessions)
+    (when (eq (romacs-input-session-owner session) (current-buffer)) (romacs-input--sync-paging session))))
+
 (cl-defun romacs-input-create
     (&key owner buffer (min-lines 1) (max-lines 10)
           (align 'center) (side-inset 16) (bottom-inset 22) (top-inset 12)
@@ -151,7 +191,8 @@
     (romacs-input--attach-buffer session)
     (when (buffer-live-p owner)
       (with-current-buffer owner
-        (add-hook 'kill-buffer-hook #'romacs-input--owner-killed nil t)))
+        (add-hook 'kill-buffer-hook #'romacs-input--owner-killed nil t)
+        (add-hook 'text-scale-mode-hook #'romacs-input--owner-zoomed nil t)))
     session))
 
 (defun romacs-input-buffer-session (&optional buffer)
@@ -283,6 +324,7 @@ BUFFER defaults to the current buffer."
           (if (and (romacs-input-active-p) win (romacs-input--pill-fits-p win session))
               (romacs-input--pill-show session win label rim)
             (romacs-input--pill-hide session))))
+      (romacs-input--sync-paging session)
       (romacs-input--sync-hooks))))
 
 (defun romacs-input-refresh-header (session)
@@ -368,7 +410,8 @@ BUFFER defaults to the current buffer."
         (setf (romacs-input-session-frame session) frame)
         (when (frame-live-p frame)
           (set-window-margins (frame-root-window frame) 1 1)
-          (with-current-buffer buf (run-hooks 'romacs-input-after-fit-hook))))
+          (with-current-buffer buf (run-hooks 'romacs-input-after-fit-hook)))
+        (romacs-input--sync-paging session))
       (if (> (plist-get geom :header) 0)
           (romacs-input-refresh-header session)
         (with-current-buffer buf (setq-local header-line-format nil))))
@@ -458,6 +501,7 @@ When INITIAL-TEXT is a character or string, insert it at the end of BUFFER."
       (setf (romacs-input-session-pill-buffer session) nil
             (romacs-input-session-frame session) nil
             (romacs-input-session-pill-frame session) nil)
+      (romacs-input--sync-paging session)
       (when return-p
         (romacs-floater-return-focus root win (romacs-input-session-owner session)))
       (romacs-input--sync-hooks))))

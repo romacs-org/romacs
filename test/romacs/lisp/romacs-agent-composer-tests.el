@@ -100,6 +100,7 @@
                     ((symbol-function 'romacs-layer-show) (lambda (&rest _) 'comp-frame))
                     ((symbol-function 'frame-live-p) (lambda (f) (or (eq f 'comp-frame) (framep f))))
                     ((symbol-function 'frame-visible-p) (lambda (f) (eq f 'comp-frame)))
+                    ((symbol-function 'frame-pixel-height) (lambda (&rest _) 60))
                     ((symbol-function 'set-window-margins) #'ignore)
                     ((symbol-function 'frame-root-window)
                      (lambda (&optional f) (if (eq f 'comp-frame) comp-win (funcall frame-root-window f)))))
