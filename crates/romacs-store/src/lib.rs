@@ -30,14 +30,14 @@ mod persist;
 mod piece_io;
 mod positions;
 pub mod props;
-pub mod recode;
+mod recode;
 pub mod runs;
 mod spans;
 pub mod text;
 mod tree;
 
 pub use anchors::{AnchorId, Bias};
-pub use apply::{Delta, PropChange, Removed};
+pub use apply::Delta;
 pub use buffer::{Buffer, Error, Place};
 pub use chunk::{CHUNK_BYTES, Slice};
 pub use cursor::ReadCursor;

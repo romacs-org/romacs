@@ -27,7 +27,7 @@ pub enum Recode {
 impl Recode {
     /// Whether the text is multibyte after it.
     #[must_use]
-    pub fn multibyte(self) -> bool {
+    pub(crate) fn multibyte(self) -> bool {
         self != Recode::Unibyte
     }
 }
