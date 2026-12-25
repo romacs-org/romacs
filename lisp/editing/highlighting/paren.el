@@ -473,11 +473,14 @@ scroll, which no key holds."
           (_ (show-paren--show data key)))))))
 
 (defun show-paren--ask-again ()
-  "Run `show-paren-function' once more after `show-paren-delay'."
+  "Run `show-paren-function' once more, after `show-paren-delay' at most.
+Each run reads some text itself, unless the catch-up for redisplay does."
   (when show-paren--again-timer
     (cancel-timer show-paren--again-timer))
+  (jit-lock--carry-state)
   (setq show-paren--again-timer
-        (run-with-timer show-paren-delay nil #'show-paren-function)))
+        (run-with-timer (if jit-lock--catch-up-timer show-paren-delay 0)
+                        nil #'show-paren-function)))
 
 (defun show-paren--show (data key)
   "Highlight DATA, from `show-paren-data-function', for the run KEY."

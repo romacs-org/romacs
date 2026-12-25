@@ -74,8 +74,12 @@ Then let redisplay fontify that, or wait for the next round."
            (let ((syntax-propertize-deadline (+ (float-time) jit-lock-budget)))
              (syntax-propertize end))
            nil)
-    ;; The parse state goes along, or the last round would read it all.
-    (save-excursion (syntax-ppss (min syntax-propertize--done (point-max))))))
+    (jit-lock--carry-state)))
+
+(defun jit-lock--carry-state ()
+  "Take the parse state along to where the text is read.
+Otherwise the last round would parse it all."
+  (save-excursion (syntax-ppss (min syntax-propertize--done (point-max)))))
 
 (defun jit-lock--deferred-end ()
   "The last window end over text marked `defer', or nil if no window shows any."
