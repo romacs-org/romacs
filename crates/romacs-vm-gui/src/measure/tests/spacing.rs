@@ -372,8 +372,8 @@ fn a_composer_takes_room_in_its_own_window_alone() {
 fn an_input_is_as_high_as_its_spaced_draft() {
     let mut h = windowed();
     h.eval(r#"(progn (require 'romacs-input) (defvar draft (generate-new-buffer " *draft*"))
-        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :header-fn (lambda (_) "Model")))
-        (with-current-buffer draft (setq-local line-spacing 0.2)))"#);
+        (with-current-buffer draft (setq-local line-spacing 0.2))
+        (defvar session (romacs-input-create :owner (current-buffer) :buffer draft :header-fn (lambda (_) "Model"))))"#);
     let line = i64::from(h.vm.canonical_cell().0);
     for lines in 1..=6_i64 {
         h.eval(&format!(r#"(with-current-buffer draft (erase-buffer) (insert (mapconcat #'identity (make-list {lines} "word") "\n"))
@@ -384,5 +384,9 @@ fn an_input_is_as_high_as_its_spaced_draft() {
         let row: i64 = h.eval("(with-current-buffer draft (romacs-input--row-height (selected-frame)))").parse().unwrap();
         assert!(row > line && drawn > lines * row, "{lines}: {drawn}, a row {row} of {line}");
         assert!((line + drawn..=line + drawn + 4).contains(&high), "{lines}: {high} for {drawn} under a line of {line}");
-    }
+    }    // One that says none is not spaced, whatever text one reads is.
+    let row = h.eval(r#"(progn (setq-default line-spacing 0.5)
+        (defvar plain (romacs-input-create :owner (current-buffer) :buffer (generate-new-buffer " *plain*")))
+        (with-current-buffer (romacs-input-session-buffer plain) (romacs-input--row-height (selected-frame))))"#);
+    assert_eq!(row, line.to_string());
 }

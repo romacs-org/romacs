@@ -391,19 +391,18 @@
         (backward-char 1)
         (romacs-agent-log-open)
         (should (equal opened "https://real.test")))))
-  ;; S2 R2: incoming preview resolves reference defined beyond 4096-char cutoff.
+  ;; A preview's reference defined past it opens nothing: what defines it may
+  ;; be an example's.  The whole message, which the picker reads, can tell.
   (romacs-agent-log-links-tests--with 80
-    (let ((big (concat "See [guide][r].\n\n" (make-string 4200 ?a) "\n\n[r]: https://right.example\n")))
-      (draw :type 'arrival :from "Peer" :state "message" :text big :full big)
+    (let ((big (concat "See [guide][r].\n\n" (make-string 4200 ?a) "\n\n```\n[r]: https://wrong.example\n```\n\n[r]: https://right.example\n")))
+      (draw :type 'arrival :from "Peer" :state "message" :text big)
       (goto-char (point-min))
-      (should-not (search-forward "[guide][r]" nil t))
-      (goto-char (point-min))
-      (search-forward "guide")
+      (search-forward "[guide")
       (backward-char 1)
-      (let (opened)
-        (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
-          (romacs-agent-log-open)
-          (should (equal opened "https://right.example"))))))
+      (should-not (romacs-agent-log-links-at (point)))
+      (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (ert-fail (list "opened" url)))))
+        (ignore-errors (romacs-agent-log-open)))
+      (should (equal (romacs-agent-log-links--collect-span (point-min) romacs-agent-log--end) '(("guide" . "https://right.example"))))))
   ;; S6 R2: narrowed picker on a link-free second reply does not offer reply 1's link.
   (romacs-agent-log-links-tests--with 80
     (reply "First [one](https://one.example).\n")

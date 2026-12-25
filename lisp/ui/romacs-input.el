@@ -71,6 +71,8 @@
               ((buffer-live-p buf)))
     (with-current-buffer buf
       (setq-local romacs-input--session session)
+      ;; Its rows are spaced by its own value alone (`romacs-layer--own-spacing').
+      (unless (and line-spacing (local-variable-p 'line-spacing)) (setq-local line-spacing 0))
       (let ((ov (make-overlay (point-min) (point-min) nil t nil)))
         (setf (romacs-input-session-start-ov session) ov)
         (romacs-input-sync-placeholder buf ov (romacs-input-session-placeholder session)))

@@ -33,7 +33,7 @@ code, tables, tool rows and the cards keep the frame's font.")
 (defconst romacs-agent-log-faces--fixed
   '(romacs-markdown-code romacs-markdown-code-block romacs-markdown-table romacs-markdown-html
     romacs-agent-log-tool romacs-agent-log-tool-failed romacs-agent-log-output romacs-agent-log-denied
-    romacs-agent-log-rule romacs-ui-card-note)
+    romacs-agent-log-rule romacs-ui-rule romacs-ui-card-note romacs-ui-card-key)
   "The faces whose text keeps the frame's font whatever prose reads in.")
 
 (defun romacs-agent-log-faces-set-prose ()
