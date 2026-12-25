@@ -752,7 +752,7 @@ A new command is one of these, or goes there with its reason."
                    '("held"))))
         (call-interactively #'romacs-mail-add-tag))
       (should-not (romacs-mail-identity-tests--tagged "held"))
-      (should (romacs-mail-place-tests--said-p "Tag failed: no mail has the Message-ID <two@example.org>")))))
+      (should (romacs-mail-place-tests--said-p "The list has changed; press g and look again")))))
 
 (ert-deftest romacs-mail-place-a-command-that-changes-nothing-says-so ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
