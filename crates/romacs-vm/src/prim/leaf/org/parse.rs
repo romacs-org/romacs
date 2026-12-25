@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::ast::{HeadlineSpec, section_element};
+use super::ast::{HeadlineSpec, defers_title, section_element};
 use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_END, SLOT_PARENT,
     SLOT_POST_BLANK, SliceView, first_non_blank_in,
@@ -64,7 +64,7 @@ impl Leaf<'_> {
         let (beg_c, end_c) = self.validate_region(beg, end)?;
         let gran = self.decode_granularity(granularity)?;
         let cfg = self.org_decode_config(config, false)?;
-        let syms = OrgSyms::resolve(self, buffer, granularity);
+        let syms = OrgSyms { keep_deferred: cfg.keep_deferred, ..OrgSyms::resolve(self, buffer, granularity) };
         let (store_text, doc_len, beg_b, end_b) = match self.vm.object_if(buffer) {
             Some(data::Object::Buffer(b)) => {
                 let text = b.store_text().clone();
@@ -158,16 +158,9 @@ impl Leaf<'_> {
             mode, granularity: pctx.syms.granularity,
         };
         let hl_node = self.org_build_headline_node(pctx.text, mapper, &pctx.syms, pctx.cfg, &hl_spec)?;
-        if pctx.gran == Granularity::Object {
-            let title = (hl.title.start - h.beg)..(hl.title.end - h.beg);
-            let objects = if title.is_empty() {
-                Some(self.org_empty_title(&pctx.syms, line[title.start - 1])?)
-            } else {
-                self.org_parse_objects_or_hole(pctx, mapper, SliceView::new(&line[title], hl.title.start), hl_node)?
-            };
-            if let Some(objects) = objects {
-                self.org_set_plist_prop(hl_node, pctx.syms.k_title, objects)?;
-            }
+        if pctx.gran == Granularity::Object && !defers_title(pctx.cfg, &hl_spec) {
+            let title = SliceView::new(&line[(hl.title.start - h.beg)..(hl.title.end - h.beg)], hl.title.start);
+            self.org_parse_title(pctx, mapper, title, hl_node)?;
         }
         let mut kids = Vec::new();
         if pctx.gran != Granularity::Headline && after < next_h {
@@ -208,14 +201,23 @@ impl Leaf<'_> {
         Ok(out)
     }
 
-    /// The objects of an empty title after `before`, an empty text after a blank,
-    /// as in Lisp.
-    fn org_empty_title(&mut self, syms: &OrgSyms, before: u8) -> R<Value> {
-        if !matches!(before, b' ' | b'\t') {
-            return Ok(Value::NIL);
+    /// Parse the objects of a headline's title, or leave the title to Lisp.
+    fn org_parse_title(
+        &mut self,
+        pctx: &ParseCtx<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        title: SliceView<'_>,
+        node: Value,
+    ) -> R<()> {
+        let objects = if title.bytes.is_empty() {
+            None
+        } else {
+            self.org_parse_objects_list(pctx.buffer, pctx.text, title, mapper, &pctx.syms, pctx.cfg, node)?
+        };
+        match objects {
+            Some(objects) => self.org_set_plist_prop(node, pctx.syms.k_title, objects),
+            None => self.org_defer_title(&pctx.syms, pctx.cfg, node),
         }
-        let text = self.org_plain_text(b"", syms.k_parent, Value::NIL)?;
-        Ok(self.cons(text, Value::NIL))
     }
 
     /// Leave the contents of `node`, which lie in `range`, to Lisp.

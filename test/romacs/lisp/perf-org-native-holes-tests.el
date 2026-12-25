@@ -15,7 +15,9 @@
 
 (defconst perf-org-native--titles
   ["Plain" "TODO [#A] With *bold* :tag:" "$5 and $6" "At <2024-01-01 Mon> \\alpha" "" "DONE"
-   "COMMENT x_1 :a:b:" "[1/2] http://a.bc/x*y* z" "Ελληνικά /πλάγια/ ^{b}" ":t:"]
+   "COMMENT x_1 :a:b:" "[1/2] http://a.bc/x*y* z" "Ελληνικά /πλάγια/ ^{b}" ":t:"
+   "x [#A] COMMENT h" "TODO x [#b] y :t:" "[#A] [#B] two" "COMMENT [#1] y" "[#C]x" "a [#64] b [#99]"
+   "=code= $x$ and [#A]" "$5 $6 ~a~" "[#A] COMMENT" "COMMENT DONE z" "todo comment x" "TODO  [#A]  COMMENT  w  :a:" "x :a: y :b:" "TODO TODO"]
   "Titles, plain and odd.")
 
 (defconst perf-org-native--openers
@@ -41,12 +43,22 @@
   "Return one of the vector CHOICES."
   (aref choices (random (length choices))))
 
+(defun perf-org-native--recase (text)
+  "Return TEXT, sometimes with its keywords and block names in another case."
+  (let ((case-fold-search t)
+        (recase (perf-org-native--pick [identity identity upcase downcase capitalize])))
+    (replace-regexp-in-string
+     "#\\+[a-z_]+\\|:[a-z]+:\\|\\\\\\(?:begin\\|end\\){[a-z]+}\\|\\<[a-z]+:\\( \\|$\\)"
+     recase text t t)))
+
 (defun perf-org-native--random-document (headings)
   "Return a document of about HEADINGS nested sections of mixed pieces."
   (let ((body (lambda ()
-                (apply #'concat (perf-org-native--pick perf-org-native--openers)
-                       (mapcar (lambda (_) (perf-org-native--pick perf-org-native--chunks))
-                               (make-list (random 6) nil))))))
+                (apply #'concat
+                       (mapcar #'perf-org-native--recase
+                               (cons (perf-org-native--pick perf-org-native--openers)
+                                     (mapcar (lambda (_) (perf-org-native--pick perf-org-native--chunks))
+                                             (make-list (random 6) nil))))))))
     (concat (funcall body)
             (mapconcat (lambda (_)
                          (format "\n%s %s\n%s" (make-string (1+ (random 4)) ?*)
@@ -92,7 +104,7 @@ Look at a random part of it if NARROW."
       (should (eq 'fallback (org-romacs-engine--parse-buffer nil nil nil))))))
 
 (ert-deftest perf-org-native-holes-are-small ()
-  "Odd text costs its own paragraph, cell or title, and an odd element its section."
+  "Odd text costs its own paragraph or cell, and an odd element its section."
   (with-temp-buffer
     (insert "* A $1 $2\nplain\n\nodd $1 $2\n\n| a | $1 $2 |\n* B\nplain\n* C\n- list\n** D\nplain\n")
     (org-mode)
@@ -101,7 +113,7 @@ Look at a random part of it if NARROW."
                                    (buffer-substring (nth 1 hole) (nth 2 hole))))
                            (cdr (romacs-org--parse-region (point-min) (point-max) 'object
                                                           (org-romacs-engine--config))))
-                   '((headline "A $1 $2") (paragraph "odd $1 $2\n") (table-cell "$1 $2")
+                   '((paragraph "odd $1 $2\n") (table-cell "$1 $2")
                      (section "- list\n"))))))
 
 (provide 'perf-org-native-holes-tests)

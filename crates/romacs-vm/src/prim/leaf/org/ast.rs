@@ -16,7 +16,7 @@ use super::window::{
 use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, HeadlineData, Mode, is_blank_line, is_comment_line, is_drawer_end,
+    Element, ElementKind, GreaterBlockKind, HeadlineData, Mode, find_subslice, is_blank_line, is_comment_line, is_drawer_end,
     is_planning_line, line_bounds, parse_drawer_open, parse_headline, parse_property_line, skip_indent,
 };
 use crate::org::scanner::{RangeStart, element_chain_at_in_polled};
@@ -145,7 +145,7 @@ impl Leaf<'_> {
         let (pre_blank, post_blank) = if cb_byte.is_some() { (blanks, 0) } else { (0, blanks) };
         let beg_char = mapper.char_of_byte(spec.hl.stars.start);
         let end_char = mapper.char_of_byte(spec.subtree_end);
-        let needs_deferred = cb_byte.is_some_and(|cb| may_have_meta(spec, cb));
+        let needs_deferred = cfg.keep_deferred || may_have_meta(spec, cb_byte);
         let cbc = cb_byte.map(|cb| mapper.char_of_byte(cb));
         let robust = cbc.and_then(|cbc| headline_robust(cbc, end_char, needs_deferred));
         let int = |at: Option<i64>| at.map_or(Ok(Value::NIL), Value::integer).map_err(Fault::Error);
@@ -168,6 +168,7 @@ impl Leaf<'_> {
         Ok((p, pre_blank))
     }
 
+    /// The properties of a headline beyond the standard ones.
     fn org_headline_extra(
         &mut self,
         syms: &OrgSyms,
@@ -175,6 +176,28 @@ impl Leaf<'_> {
         spec: &HeadlineSpec<'_>,
         pre_blank: usize,
     ) -> R<[(Value, Value); 11]> {
+        let values = if defers_title(cfg, spec) {
+            [cfg.title_deferred; 10]
+        } else {
+            self.org_title_values(syms, cfg, spec)?
+        };
+        let keys = syms.title_keys();
+        let pre_v = Value::integer(i64::try_from(pre_blank).unwrap_or(0)).map_err(Fault::Error)?;
+        Ok(std::array::from_fn(|i| if i < keys.len() { (keys[i], values[i]) } else { (syms.k_pre_blank, pre_v) }))
+    }
+
+    /// Leave what the line of the headline `node` says to Lisp.
+    pub(super) fn org_defer_title(&mut self, syms: &OrgSyms, cfg: &OrgPrimConfig, node: Value) -> R<()> {
+        if cfg.title_deferred != Value::NIL {
+            for key in syms.title_keys() {
+                self.org_set_plist_prop(node, key, cfg.title_deferred)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The values of [`OrgSyms::title_keys`], with the title as plain text.
+    fn org_title_values(&mut self, syms: &OrgSyms, cfg: &OrgPrimConfig, spec: &HeadlineSpec<'_>) -> R<[Value; 10]> {
         let hl = spec.hl;
         let base = hl.stars.start;
         let title_bytes = sub_slice(spec.line, base, &hl.title);
@@ -202,19 +225,10 @@ impl Leaf<'_> {
         }
         let fn_sec = cfg.footnote_section.as_deref().is_some_and(|s| s.as_bytes() == title_bytes);
         let lvl_v = Value::integer(i64::from(hl.level)).map_err(Fault::Error)?;
-        let pre_v = Value::integer(i64::try_from(pre_blank).unwrap_or(0)).map_err(Fault::Error)?;
+        let as_bool = |yes: bool| if yes { Value::TRUE } else { Value::NIL };
         Ok([
-            (syms.k_raw_value, raw_val),
-            (syms.k_title, raw_val),
-            (syms.k_level, lvl_v),
-            (syms.k_priority, prio_val),
-            (syms.k_tags, tags_list),
-            (syms.k_todo_keyword, todo_kw),
-            (syms.k_todo_type, todo_type),
-            (syms.k_pre_blank, pre_v),
-            (syms.k_footnote_section_p, if fn_sec { Value::TRUE } else { Value::NIL }),
-            (syms.k_archivedp, if archived { Value::TRUE } else { Value::NIL }),
-            (syms.k_commentedp, if hl.commented.is_some() { Value::TRUE } else { Value::NIL }),
+            raw_val, raw_val, lvl_v, prio_val, tags_list, todo_kw, todo_type,
+            as_bool(fn_sec), as_bool(archived), as_bool(hl.commented.is_some()),
         ])
     }
 
@@ -275,7 +289,7 @@ impl Leaf<'_> {
             ElementKind::TableRow { is_rule } => {
                 self.org_build_table_row(view, mapper, syms, elem, *is_rule, p, children)?
             }
-            _ => return Ok(self.org_build_block_element(view, syms, elem, p, children)),
+            _ => return self.org_build_block_element(view, mapper, syms, elem, p, children),
         };
         Ok(Some(node))
     }
@@ -344,54 +358,56 @@ impl Leaf<'_> {
     fn org_build_code_block(
         &mut self,
         view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
         syms: &OrgSyms,
-        kind: &ElementKind,
+        elem: &Element,
         p: [Value; STD_LEN],
-    ) -> Option<Value> {
-        let (node_type, language, switches, parameters, value) = match kind {
+    ) -> R<Option<Value>> {
+        let (node_type, language, switches, parameters, value) = match &elem.kind {
             ElementKind::SrcBlock { language, switches, parameters, value, .. } => {
                 (syms.src_block, language.as_ref(), switches, parameters.as_ref(), value)
             }
             ElementKind::ExampleBlock { switches, value } => (syms.example_block, None, switches, None, value),
-            _ => return None,
+            _ => return Ok(None),
         };
         let glued = parameters.is_some_and(|r| matches!(view.sub(r).first(), Some(b'-' | b'+')));
         let tabbed = language.is_some_and(|r| tab_before(view, r.start));
         if switches.is_some() || glued || tabbed || has_comma_escape(view.sub(value)) {
-            return None;
+            return Ok(None);
         }
         let extra = [
             (syms.k_language, opt_str(self, view, language)),
             (syms.k_switches, Value::NIL),
             (syms.k_parameters, opt_str(self, view, parameters)),
-            (syms.k_value, self.make_string(view.sub(value).to_vec(), true)),
+            (syms.k_value, self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?),
             (syms.k_preserve_indent, Value::NIL),
             (syms.k_retain_labels, Value::TRUE),
             (syms.k_use_labels, Value::TRUE),
         ];
-        Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL))
+        Ok(Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL)))
     }
 
     fn org_build_block_element(
         &mut self,
         view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
         syms: &OrgSyms,
         elem: &Element,
         p: [Value; STD_LEN],
         children: Value,
-    ) -> Option<Value> {
-        match &elem.kind {
+    ) -> R<Option<Value>> {
+        Ok(match &elem.kind {
             ElementKind::SrcBlock { .. } | ElementKind::ExampleBlock { .. } => {
-                self.org_build_code_block(view, syms, &elem.kind, p)
+                self.org_build_code_block(view, mapper, syms, elem, p)?
             }
             ElementKind::ExportBlock { backend, value } => {
                 let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
                 let bk_v = self.make_string(bk, true);
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
+                let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?;
                 Some(self.org_make_node(syms, syms.export_block, p, &[(syms.k_type, bk_v), (syms.k_value, val_v)], Value::NIL))
             }
             ElementKind::CommentBlock { value } => {
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
+                let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_substring)?;
                 Some(self.org_make_node(syms, syms.comment_block, p, &[(syms.k_value, val_v)], Value::NIL))
             }
             ElementKind::GreaterBlock { kind, .. } if *kind != GreaterBlockKind::Verse && opens_blank(view, elem) => None,
@@ -412,7 +428,27 @@ impl Leaf<'_> {
                 Some(self.org_make_node(syms, syms.dynamic_block, p, &[(syms.k_block_name, n), (syms.k_arguments, a)], children))
             }
             _ => None,
+        })
+    }
+
+    /// The text in `range` of a node from `begin` on, or what has Lisp read it
+    /// with `reader` when wanted.
+    pub(super) fn org_buffer_value(
+        &mut self,
+        view: SliceView<'_>,
+        mapper: &mut ByteCharMapper<'_>,
+        syms: &OrgSyms,
+        begin: usize,
+        range: &Range<usize>,
+        reader: Value,
+    ) -> R<Value> {
+        if !syms.keep_deferred {
+            return Ok(self.make_string(view.sub(range).to_vec(), true));
         }
+        let [begin, from, to] = [begin, range.start, range.end].map(|at| mapper.char_of_byte(at));
+        let offsets = [Value::integer(from - begin).map_err(Fault::Error)?, Value::integer(to - begin).map_err(Fault::Error)?];
+        let args = self.list(&offsets);
+        Ok(self.vector(&[syms.sym_deferred, reader, args, Value::TRUE]))
     }
 
     /// `(romacs-org--element-at POS &optional CONFIG)`: O(log N) section lookup +
@@ -752,11 +788,22 @@ const fn headline_robust(begin: i64, end: i64, deferred: bool) -> Option<(i64, i
     if begin + 2 < end { Some((begin + 2, end)) } else { None }
 }
 
-/// Whether the contents at `cb` may open with planning or a property drawer.
-fn may_have_meta(spec: &HeadlineSpec<'_>, cb: usize) -> bool {
-    let first = spec.peek.get(cb - spec.after_line..).unwrap_or_default();
-    let cut = spec.after_line + spec.peek.len() < spec.subtree_end && !first.contains(&b'\n');
-    cut || peek_has_meta(first)
+/// Whether planning or a property drawer may stand right below the headline,
+/// where Lisp sees them even past a narrowing, or open its contents at `cb`.
+fn may_have_meta(spec: &HeadlineSpec<'_>, cb: Option<usize>) -> bool {
+    peek_has_meta(spec.peek)
+        || cb.is_some_and(|cb| {
+            let first = spec.peek.get(cb - spec.after_line..).unwrap_or_default();
+            let cut = spec.after_line + spec.peek.len() < spec.subtree_end && !first.contains(&b'\n');
+            cut || peek_has_meta(first)
+        })
+}
+
+/// Whether Lisp reads the headline's line: when asked to, and where the first
+/// priority stands apart from its usual place.
+pub(super) fn defers_title(cfg: &OrgPrimConfig, spec: &HeadlineSpec<'_>) -> bool {
+    cfg.title_deferred != Value::NIL
+        && (cfg.keep_deferred || (spec.hl.priority.is_none() && find_subslice(spec.line, b"[#").is_some()))
 }
 
 fn peek_has_meta(peek: &[u8]) -> bool {

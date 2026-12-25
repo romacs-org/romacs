@@ -56,6 +56,8 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (defvar org-element--cache-size)
 (defvar org-element--cache-sync-requests)
 (defvar org-element--headline-deferred)
+(defvar org-element--headline-parse-title-parse)
+(defvar org-element--headline-parse-title-raw)
 (defvar org-element--get-global-node-properties)
 
 (declare-function romacs-org--fontify-region "org.rs" (beg end config))
@@ -71,7 +73,6 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (declare-function org-element-begin "org-element" (node))
 (declare-function org-element-map "org-element" (data types fun &optional info first-match no-recursion with-affiliated no-undefer))
 (declare-function org-element-parent "org-element-ast" (node))
-(declare-function org-element-put-property "org-element-ast" (node property value))
 (declare-function org-element-restriction "org-element" (element))
 (declare-function org-element-type-p "org-element-ast" (node types))
 (declare-function org-element--parse-elements "org-element" (beg end mode structure granularity visible-only acc))
@@ -110,8 +111,10 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
               128 0)
           (if (bound-and-true-p org-display--active) 256 0)))
 
-(defun org-romacs-engine--config (&optional for-fontify pure-abbrevs)
-  "Build the 11-slot CONFIG vector for `romacs-org--*' primitives."
+(defun org-romacs-engine--config (&optional for-fontify pure-abbrevs parse-titles keep-deferred)
+  "Build the 13-slot CONFIG vector for `romacs-org--*' primitives.
+PARSE-TITLES says that Lisp, where it reads a headline, parses the
+objects of its title.  KEEP-DEFERRED leaves deferred what Lisp does."
   (vector (bound-and-true-p org-not-done-keywords)
           (bound-and-true-p org-done-keywords)
           (and (fboundp 'org-link-types) (org-link-types))
@@ -125,7 +128,11 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
                org-element--headline-deferred)
           pure-abbrevs
           (and (boundp 'org-element--get-global-node-properties)
-               org-element--get-global-node-properties)))
+               org-element--get-global-node-properties)
+          (if parse-titles
+              (bound-and-true-p org-element--headline-parse-title-parse)
+            (bound-and-true-p org-element--headline-parse-title-raw))
+          keep-deferred))
 
 ;;;; Zero-Hook Typing Guard
 
@@ -200,14 +207,23 @@ Return `fallback' when CACHED-ONLY or ineligible."
           'fallback
         res))))
 
+(defun org-romacs-engine--resolve-all (data)
+  "Resolve the deferred properties of every node in DATA in place."
+  (org-element-map data t
+    (lambda (node) (org-element-properties-resolve node t)) nil nil nil t))
+
 (defun org-romacs-engine--resolve-deferred (node)
-  "Resolve any deferred `org-data' and `headline' properties in NODE in place."
+  "Resolve any deferred `org-data' and `headline' properties in NODE in place.
+The objects of a title that only Lisp reads come with deferred ones."
   (let ((stack (list node)))
     (while stack
       (let* ((cur (pop stack))
              (type (car-safe cur)))
         (when (memq type '(org-data headline))
-          (org-element-properties-resolve cur t)
+          (let ((lisp-title (vectorp (plist-get (nth 1 cur) :title))))
+            (org-element-properties-resolve cur t)
+            (when lisp-title
+              (org-romacs-engine--resolve-all (org-element-property :title cur))))
           (dolist (child (cddr cur))
             (when (eq (car-safe child) 'headline)
               (push child stack))))))))
@@ -222,28 +238,21 @@ What is left of that line can read as another element, even as a headline."
 
 (defun org-romacs-engine--fill-hole (granularity keep-deferred node beg end)
   "Give NODE its contents, in BEG..END, from the Lisp parser at GRANULARITY.
-A section lacks its elements, a headline the objects of its title and any
-other node its objects.  Resolve deferred properties unless KEEP-DEFERRED."
+A section lacks its elements, any other node its objects.  Resolve
+deferred properties unless KEEP-DEFERRED."
   (let* ((type (org-element-type node))
          (filled
-          (pcase type
-            ('section
-             (org-element--parse-elements
-              beg end
-              (if (org-element-type-p (org-element-parent node) 'headline)
-                  'planning
-                'top-comment)
-              nil granularity nil node))
-            ('headline
-             (let ((title (org-element--parse-objects
-                           beg end nil (org-element-restriction type) node)))
-               (org-element-put-property node :title title)
-               title))
-            (_ (org-element--parse-objects
-                beg end node (org-element-restriction type))))))
+          (if (eq type 'section)
+              (org-element--parse-elements
+               beg end
+               (if (org-element-type-p (org-element-parent node) 'headline)
+                   'planning
+                 'top-comment)
+               nil granularity nil node)
+            (org-element--parse-objects
+             beg end node (org-element-restriction type)))))
     (unless keep-deferred
-      (org-element-map filled t
-        (lambda (el) (org-element-properties-resolve el t)) nil nil nil t))))
+      (org-romacs-engine--resolve-all filled))))
 
 ;;;###autoload
 (defun org-romacs-engine--parse-buffer (granularity visible-only keep-deferred)
@@ -259,7 +268,9 @@ What only Lisp reads right, the Lisp parser fills in."
       'fallback
     (pcase-let ((`(,tree . ,holes)
                  (romacs-org--parse-region
-                  (point-min) (point-max) granularity (org-romacs-engine--config)))
+                  (point-min) (point-max) granularity
+                  (org-romacs-engine--config
+                   nil nil (memq granularity '(nil object)) keep-deferred)))
                 (gc-cons-threshold #x40000000))
       (dolist (hole holes)
         (apply #'org-romacs-engine--fill-hole granularity keep-deferred hole))

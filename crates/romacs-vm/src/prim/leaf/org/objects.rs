@@ -340,7 +340,8 @@ impl Leaf<'_> {
     ) -> R<Value> {
         if matches!(kind, EmphasisKind::Code | EmphasisKind::Verbatim) {
             let sym = if kind == EmphasisKind::Code { syms.code } else { syms.verbatim };
-            let val = self.make_string(view.sub(contents).to_vec(), true);
+            // The marker is one byte.
+            let val = self.org_buffer_value(view, mapper, syms, contents.start - 1, contents, syms.sym_substring)?;
             return Ok(self.org_make_node(syms, sym, p, &[(syms.k_value, val)], Value::NIL));
         }
         let sym = match kind {

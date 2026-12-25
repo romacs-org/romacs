@@ -15,6 +15,9 @@
 ;; `:parent' by identity in a tree and by the ancestors' facts at point, and
 ;; `:buffer' by whether it is the buffer read.  The element cache is off, as
 ;; Lisp notes its own state on the nodes in it.
+(defvar perf-org-native--raw nil
+  "Non-nil to take properties as they are, deferred ones unread.")
+
 (defun perf-org-native--fact (node property value)
   "Return VALUE of PROPERTY of NODE in terms both readings share."
   (cond ((bufferp value) (if (eq value (current-buffer)) 'this-buffer 'another))
@@ -26,11 +29,17 @@
 (defun perf-org-native--facts (node)
   "Return the type of NODE and every property but its parent.
 A property with the value nil counts as absent, as it does for readers."
-  (let (facts)
+  (let ((facts (when perf-org-native--raw
+                 ;; The walk below makes Lisp read `:deferred', which moves the bounds.
+                 (list (cons :before-reading
+                             (mapcar (lambda (property) (org-element-property-raw property node))
+                                     '(:deferred :robust-begin :robust-end)))))))
     (org-element-properties-mapc
-     (lambda (property _value)
+     (lambda (property value)
        (unless (eq property :parent)
-         (when-let* ((value (org-element-property property node)))
+         (when-let* ((value (if perf-org-native--raw
+                                (unless (eq value 'org-element-ast--nil) value)
+                              (org-element-property property node))))
            (push (list property (perf-org-native--fact node property value)) facts))))
      node)
     (cons (org-element-type node)
@@ -110,12 +119,15 @@ Return the facts of the tree, and whether the engine built all of it."
 
 (defun perf-org-native--parse-difference (granularity keep-deferred)
   "Return what the engine and Lisp read differently in this buffer, or nil.
-Both parse it at GRANULARITY with KEEP-DEFERRED.  Without it neither may
+Both parse it at GRANULARITY with KEEP-DEFERRED.  With it both must defer
+the same values, compared before any is read.  Without it neither may
 leave a deferred value, whose buffer can be gone when it is read."
   (let* ((parse (lambda (native)
                   (let* ((org-romacs-native-engine native)
                          (tree (org-element-parse-buffer granularity nil keep-deferred)))
-                    (cons (unless keep-deferred (perf-org-native--deferred tree))
+                    (cons (if keep-deferred
+                              (let ((perf-org-native--raw t)) (perf-org-native--tree-sig tree))
+                            (perf-org-native--deferred tree))
                           (perf-org-native--tree-sig tree)))))
          (native (funcall parse t))
          (lisp (funcall parse nil)))
