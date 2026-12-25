@@ -14,6 +14,8 @@ windows, their text and the panels are what they were.
   card      a click on a completion's row accepts it
   menu      a click on a keymap opens it there; its release is no click, one
             outside or ESC only closes it, and a row's is the rest of the keys
+  calendar  a click picks its day; a slip and a click off the days do not
+  board     a click on a thread in the drawer opens it; a slip does not
   message   a click on a message, or on a prefix's keys, is nobody's; one
             through an evaluation's result is the text's
 
@@ -67,6 +69,8 @@ SETUP = r"""(progn
   (global-set-key [f6] (lambda () (interactive)
     (romacs-agent-ask-open panel-chat "ask" '(("Which way?" :options ("Tail" "Virtual") :no-other t)) nil
                            (lambda (chosen &rest _) (push chosen panel-ran)))))
+  (setq calendar-pick-function (lambda (date) (push date panel-ran)))
+  (global-set-key [f3] (lambda () (interactive) (calendar) (calendar-goto-date '(12 3 2026))))
   (global-set-key [f7] (lambda () (interactive) (keymap-popup panel-page-map)))
   (global-set-key [f8] (lambda () (interactive) (romacs-agent-show panel-chat)))
   (global-set-key [f9] (lambda () (interactive) (romacs-ui-floating-badge "A message" :body "told in passing")))
@@ -197,6 +201,31 @@ def page(p):
     return until(lambda: p.ran() == '(second)', 10, 'the row run')
 
 
+def calendar(p):
+    name = 'Calendar'
+    p.key('F3')
+    p.shows(name)
+    day, other = p.at(name, '15'), p.at(name, '16')
+    p.untouched((LEFT, day, other), (LEFT, day, p.at(None, 'work line 02')), (RIGHT, day), (MIDDLE, day),
+                (LEFT, p.at(name, '2026')))
+    p.drag(day)
+    p.hidden(name)
+    if p.ran() != '((12 15 2026))':
+        raise AssertionError(f'the day picked: {p.ran()}')
+    return True
+
+
+def board(p):
+    name = 'agents'
+    beside = p.at(None, 'some words')[0] + 700, p.at(None, 'work line 02')[1]
+    p.server.eval('(progn (run-at-time 0 nil (lambda () (romacs-agents))) t)')
+    p.shows(name)
+    row = p.at(name, 'clicks')
+    p.untouched((LEFT, row, beside), (RIGHT, row), (MIDDLE, row))
+    p.drag(row)
+    return until(lambda: 'clicks' in p.server.eval('(buffer-name (window-buffer))'), 10, 'the thread opened')
+
+
 COMPOSER = 'agent-composer'
 TYPED = f"""(with-current-buffer (window-buffer (frame-root-window (panel-frame "{COMPOSER}")))
   (list (buffer-substring-no-properties (point-min) (point-max)) (point) (and mark-active (mark)) track-mouse))"""
@@ -288,7 +317,7 @@ def menu(p):
     return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
 
 
-STEPS = (picker, question, page, message, composer, card, menu)
+STEPS = (picker, question, page, calendar, board, message, composer, card, menu)
 
 
 def journey(args, out):
