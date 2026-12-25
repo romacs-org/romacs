@@ -356,6 +356,20 @@ before their zygotes."
                          (nreverse resolved))
     nil))
 
+(defun romacs--isolate-end-session ()
+  "Kill every isolate already asked to end, as `kill-emacs' ends the
+session, waiting for none: SIGKILL, its subprocess groups SIGHUP.  No
+deadline runs after this, and one that does not run (stopped, say) would
+outlive the session.  A live one ends itself when its spawner is gone."
+  (let ((inhibit-quit t))
+    (dolist (isolate romacs--isolates)
+      (unless (eq (romacs--isolate-get isolate :state) 'live)
+        (let ((id (romacs--isolate-id isolate)))
+          (condition-case nil
+              (progn (romacs--isolate-signal id 9)
+                     (romacs--isolate-signal-children id))
+            (error nil)))))))
+
 (defun romacs--isolate-shutdown-order ()
   "The live isolates in the order a shutdown ends them: job children first,
 before their zygotes, then the rest: no job is left for a zygote's death to

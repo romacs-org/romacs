@@ -5,7 +5,8 @@ use super::{Fault, Leaf, Next, Step, Value};
 // it (the command loop's Lisp half, prims/keyboard.rs), interactively
 // through `run-hook-query-error-with-timeout', which asks whether to go on
 // after an error; then shut_down_emacs auto-saves and unlocks the files,
-// and the session host ends the process with ARG's exit code. With no
+// the retired isolates still there are killed, and the session host ends
+// the process with ARG's exit code. With no
 // session host the VM is embedded in a process it does not own, so it
 // refuses; RESTART is refused too.
 defsubr! { name = "kill-emacs", gnu = "emacs.c:2953", effect = Global,
@@ -54,9 +55,17 @@ fn unlock_all_files(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 }
 
 fn unlock_next(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
-    let Some((&truename, _)) = saved[1..].split_first() else { return exit(cx, Value::NIL, saved) };
+    let Some((&truename, _)) = saved[1..].split_first() else { return end_isolates(cx, saved) };
     let rest: Vec<Value> = std::iter::once(saved[0]).chain(saved[2..].iter().copied()).collect();
     Ok(Step::Call { f: cx.intern("unlock-file"), args: vec![truename], then: unlock_next, saved: rest })
+}
+
+/// The retired isolates' end (isolate-delivery.el), which waits for none:
+/// last, since a turn that ran at a wait above may have retired one.
+fn end_isolates(cx: &mut Leaf<'_>, saved: &[Value]) -> Next {
+    let f = cx.intern("romacs--isolate-end-session");
+    if cx.symbol_function(f)? == Value::NIL { return exit(cx, Value::NIL, saved); }
+    Ok(Step::Call { f, args: vec![], then: exit, saved: saved.to_vec() })
 }
 
 /// `Fkill_emacs`'s exit code: an integer ARG's, else success.
