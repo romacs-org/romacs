@@ -495,6 +495,44 @@
                   (setq romacs-term-handle nil romacs-term-session nil)))
             (ignore-errors (romacs-keeper-close handle 9))))))))
 
+;; After a crash every shell left running comes back in a buffer of its
+;; own: two of one name, one whose helper was stopped and continued, and
+;; for one this build cannot read, the reason.
+(ert-deftest keeper-every-orphan-terminal-comes-back-or-says-why ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-keeper-enabled t) (session 0) (buffers nil)
+           (orphan (lambda (version)
+                     (let ((handle (plist-get (romacs-keeper-spawn "terminal" version '("/bin/sh" "-c" "sleep 30")
+                                                                   :environment '("PATH=/usr/bin:/bin") :metadata "*twin*")
+                                              :handle)))
+                       (romacs-keeper-release handle)
+                       handle)))
+           (handles (list (funcall orphan romacs-term-keep-protocol-version)
+                          (funcall orphan romacs-term-keep-protocol-version)))
+           (unread (funcall orphan (1+ romacs-term-keep-protocol-version))))
+      (dolist (step '((19 . stopped) (18 . continued)))
+        (romacs-keeper-signal (car handles) (car step))
+        (let ((deadline (+ (float-time) 10)))
+          (while (not (eq (car (plist-get (romacs-keeper-test--row (car handles)) :status)) (cdr step)))
+            (when (> (float-time) deadline) (error "The helper is not %s" (cdr step)))
+            (sleep-for 0.02))))
+      (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) (cl-incf session)))
+                ((symbol-function 'romacs--term-close) #'ignore)
+                ((symbol-function 'romacs--term-running-p) #'ignore)
+                ((symbol-function 'romacs-term--bound) #'ignore))
+        (unwind-protect
+            (progn
+              (setq buffers (romacs-term-adopt-orphans))
+              (should (equal (mapcar (lambda (buffer) (buffer-local-value 'romacs-term-handle buffer)) buffers)
+                             (append handles '(nil))))
+              (should (string-match-p "protocol version" (with-current-buffer (nth 2 buffers) (buffer-string))))
+              (dolist (handle (cons unread handles))
+                (should-not (memq (car (plist-get (romacs-keeper-test--row handle) :status)) '(exited signaled)))))
+          (mapc #'kill-buffer buffers)
+          (romacs-keeper-close unread 9))))))
+
 (ert-deftest keeper-reattach-verdicts ()
   (require 'romacs-term-keep)
   (let ((row (lambda (version &rest status) (list :handle 1 :version version :status status)))

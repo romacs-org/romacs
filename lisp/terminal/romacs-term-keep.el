@@ -363,34 +363,47 @@ Its resume command (OSC 7577) waits for `romacs-term-resume'; nothing runs it."
         (funcall attach)))
     buffer))
 
+(defun romacs-term-keep--adopt-orphan (row)
+  "Reattach the terminal in the keeper's ROW in a new buffer, and return that.
+It takes over no buffer of the same name: that one may hold another
+terminal, or say why one did not come back."
+  (with-current-buffer (generate-new-buffer (decode-coding-string (plist-get row :metadata) 'utf-8))
+    (romacs-term--prepare default-directory)
+    (condition-case err
+        (romacs-term--reattach (list :handle (plist-get row :handle)
+                                     :incarnation (plist-get romacs-keeper-attachment :incarnation)
+                                     :columns 80 :rows 24))
+      (error
+       (unless romacs-term-session (romacs-term--ended (error-message-string err) 'error))))
+    (current-buffer)))
+
+(defun romacs-term-keep--say-adopted (buffers)
+  "Tell which of BUFFERS, made for orphans, have their terminal and which not."
+  (let ((names (lambda (buffers) (mapconcat #'buffer-name buffers ", ")))
+        (lost (seq-remove (lambda (buffer) (buffer-local-value 'romacs-term-session buffer)) buffers)))
+    (when-let* ((back (seq-difference buffers lost)))
+      (message "Terminals brought back: %s" (funcall names back)))
+    (when lost
+      (romacs-term--say-error (format "Terminals that did not come back: %s" (funcall names lost))))))
+
 ;;;###autoload
 (defun romacs-term-adopt-orphans ()
-  "Reattach any running orphan terminals left in the keeper by an earlier session."
+  "Reattach the terminals an earlier session left running in the keeper.
+Each gets a buffer of its own, which says why if it did not come back.
+Return the buffers."
   (interactive)
   (let ((buffers nil))
     (when (and romacs-keeper-enabled
                (or (romacs-keeper-attached-p) (file-exists-p (romacs-keeper-socket)))
                (romacs-term--keeper))
       (dolist (row (romacs-keeper-handles))
-        (when (and (equal (plist-get row :kind) "terminal")
-                   (not (plist-get row :owner-alive))
-                   (memq (car (plist-get row :status)) '(exited signaled)))
-          (ignore-errors (romacs-keeper-close (plist-get row :handle))))
-        (let ((name (decode-coding-string (plist-get row :metadata) 'utf-8)))
-          (when (and (equal (plist-get row :kind) "terminal")
-                     (not (plist-get row :owner-alive))
-                     (equal (plist-get row :status) '(running))
-                     (not (string-empty-p name))
-                     (not (and (get-buffer name) (buffer-local-value 'romacs-term-session (get-buffer name)))))
-            (with-current-buffer (get-buffer-create name)
-              (romacs-term--prepare default-directory)
-              (romacs-term--reattach (list :handle (plist-get row :handle)
-                                           :incarnation (plist-get romacs-keeper-attachment :incarnation)
-                                           :columns 80 :rows 24))
-              (push (current-buffer) buffers)))))
-      (when buffers
-        (message "Terminals brought back: %s" (mapconcat #'buffer-name buffers ", "))))
-    (nreverse buffers)))
+        (when (and (equal (plist-get row :kind) "terminal") (not (plist-get row :owner-alive)))
+          (if (romacs-term-keep--dead-p row)
+              (ignore-errors (romacs-keeper-close (plist-get row :handle)))
+            (push (romacs-term-keep--adopt-orphan row) buffers))))
+      (setq buffers (nreverse buffers))
+      (romacs-term-keep--say-adopted buffers))
+    buffers))
 
 ;;;###autoload
 (defun romacs-term--adopt-saying-why ()
