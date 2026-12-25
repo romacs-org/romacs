@@ -71,15 +71,21 @@ the text shown is taken for the next one's; nil after them all."
            else if (and (< past 0) (or (null before) (< start before))) do (setq before start next there)
            finally return (or ended next)))
 
+(defun romacs-agent-log-tables--cell-p (offset pieces side)
+  "Whether a cell's text is at OFFSET on SIDE of PIECES: 0 a grid, 1 its source."
+  (cl-loop for i below (length pieces) by 3
+           thereis (< -1 (- offset (aref pieces (+ i side))) (aref pieces (+ i 2)))))
+
 (defun romacs-agent-log-tables--place (offset old new)
   "The offset in NEW, a table's grid or source, of the text OFFSET is at in OLD.
-A line's start goes to its text's line's start."
+A line's start with no text at it goes to its text's line's start."
   (let* ((from (nth 6 (get-text-property 0 'romacs-agent-log-table old)))
          (to (nth 6 (get-text-property 0 'romacs-agent-log-table new)))
          (source (if from (romacs-agent-log-tables--across offset from 0 1) offset))
          (at (or (and source (if to (romacs-agent-log-tables--across source to 1 0) source))
                  (length new))))
-    (when (eq (aref old (1- offset)) ?\n)
+    (when (and (eq (aref old (1- offset)) ?\n)
+               (not (romacs-agent-log-tables--cell-p offset (or from to) (if from 0 1))))
       (while (and (> at 0) (/= (aref new (1- at)) ?\n)) (cl-decf at)))
     at))
 
@@ -103,6 +109,7 @@ Point, the markers and the overlays within stay at the words they are at."
                           ((>= at end) (+ at (- (length grid) (length old))))
                           (t (+ beg (romacs-agent-log-tables--place (- at beg) old grid))))))
            (point (funcall place (point)))
+           (windows (cl-remove-if-not (lambda (window) (< beg (window-start window) end)) (get-buffer-window-list nil nil t)))
            (overlays (mapcar (lambda (overlay)
                                (list overlay (funcall place (overlay-start overlay)) (funcall place (overlay-end overlay))))
                              (overlays-in beg end)))
@@ -111,6 +118,10 @@ Point, the markers and the overlays within stay at the words they are at."
       (insert grid)
       (pcase-dolist (`(,marker . ,at) markers) (set-marker marker (funcall place at)))
       (pcase-dolist (`(,overlay ,start ,stop) overlays) (move-overlay overlay start stop))
+      ;; A window begins with a line, not at a word within it.
+      (dolist (window windows)
+        (goto-char (window-start window))
+        (set-window-start window (pos-bol) t))
       (goto-char point))))
 
 (defun romacs-agent-log-tables--put (beg end grid)

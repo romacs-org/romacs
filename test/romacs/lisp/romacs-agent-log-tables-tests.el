@@ -196,11 +196,9 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
           (setq end (+ beg (romacs-agent-log-tables--put beg end text)))
           (should (equal (buffer-substring-no-properties beg end) (substring-no-properties text)))
           (pcase-dolist (`(,word . ,place) places)
-            ;; A word a grid's line starts with goes to its source's line's start.
-            (goto-char place)
-            (should (looking-at-p (concat "\\(?:| \\)?" word))))
+            (should (equal (buffer-substring-no-properties place (+ place (length word))) word)))
           (dolist (overlay overlays)
-            (should (member (string-remove-prefix "| " (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay)))
+            (should (member (buffer-substring-no-properties (overlay-start overlay) (overlay-end overlay))
                             (mapcar #'car places)))))))))
 
 (ert-deftest romacs-agent-log-tables-each-character-has-its-place-in-source-and-grid ()
@@ -210,11 +208,9 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
     (let ((narrow (romacs-agent-log-tables--grid source 20)) (wide (romacs-agent-log-tables--grid source 90)))
       (cl-loop for (old new) in (list (list source narrow) (list narrow wide) (list wide narrow) (list narrow source))
                do (cl-loop for at from 1 below (length old)
-                           ;; What the source alone has goes to the text after
-                           ;; it, and a line's start to its text's line's.
+                           ;; What the source alone has goes to the text after it.
                            for char = (aref old at)
-                           unless (or (eq (aref old (1- at)) ?\n) (memq char '(?\s ?\n))
-                                      (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
+                           unless (or (memq char '(?\s ?\n)) (and (eq old source) (memq char '(?| ?- ?: ?* ?`))))
                            do (should (eq char (aref new (romacs-agent-log-tables--place at old new)))))))))
 
 (ert-deftest romacs-agent-log-tables-a-table-has-a-line-under-its-header-and-no-box ()
@@ -556,6 +552,22 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (should (/= (window-start right) right-start))
         (should (= (window-start right) (car (romacs-agent-log-tables-tests--grid-near "second-grid"))))
         (should (= (window-point right) (romacs-agent-log-tables-tests--at "second-grid")))))))
+
+(ert-deftest romacs-agent-log-tables-refit-keeps-the-word-a-wrapped-line-starts-with ()
+  ;; Point, a marker and a selection stay on it.  A window that began with
+  ;; its line begins with the line it is on now, never inside one.
+  (romacs-agent-log-tables-tests--with 20
+    (reply "| Name |\n|---|\n| alpha bravissimo charlie delta echo |\n\nAfter.")
+    (goto-char (romacs-agent-log-tables-tests--at "charlie"))
+    (should (bolp))
+    (let ((held (copy-marker (point))) (chosen (make-overlay (point) (+ (point) 7))))
+      (set-window-start nil (point))
+      (setq width 80)
+      (romacs-agent-log-tables-refit)
+      (should-not (bolp))
+      (dolist (at (list (point) held (overlay-start chosen))) (should (= at (romacs-agent-log-tables-tests--at "charlie"))))
+      (should (equal (buffer-substring-no-properties (overlay-start chosen) (overlay-end chosen)) "charlie"))
+      (should (= (window-start) (pos-bol))))))
 
 (ert-deftest romacs-agent-log-tables-refit-keeps-stream-draft-and-undo ()
   (romacs-agent-log-tables-tests--with 80
