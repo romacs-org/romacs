@@ -16,7 +16,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-faces)
 (require 'romacs-agent-log-stream)
-(require 'romacs-ui-card)
+(require 'romacs-markdown)
 (require 'romacs-markdown-links)
 (require 'romacs-quantity)
 (require 'romacs-truncate)
@@ -491,18 +491,22 @@ of it (`romacs-agent-rows-ended'), after its mark."
                   (error (message "The row of %s failed: %s" name (error-message-string err)) nil))))
     (when ended (romacs-agent-log--replace-tool-row block ended))))
 
-(defun romacs-agent-log--sent-card (block words full)
-  "Draw WORDS, what BLOCK's call sent another session, in an outlined
-bubble under its row; RET on it shows FULL."
+(defun romacs-agent-log--sent-words (block words full)
+  "Quote the first lines of WORDS, what BLOCK's call sent another session,
+as they read, dim under its row; RET on them shows FULL."
   (pcase-let* ((depth (romacs-agent-log-call-depth block))
                (indent "  ")
+               (part (substring words 0 (min (length words) 4096)))
                (`(,shown . ,count) (let ((romacs-agent-log-output-width romacs-agent-log-message-width))
-                                     (romacs-agent-log--lines words romacs-agent-log-output-lines)))
-               (more (romacs-agent-log--more count romacs-agent-log-output-lines words))
-               (text (replace-regexp-in-string "^" indent (concat shown (and more (concat "\n" more)))))
-               (nested (concat (romacs-agent-log--card-indent depth) indent))
-               (card (romacs-ui-bubble (propertize text 'wrap-prefix nested) :look 'muted :column (length nested))))
-    (romacs-agent-log--put (romacs-agent-log--indent (concat (propertize card 'romacs-agent-log-full full) "\n") depth) block)))
+                                     (romacs-agent-log--lines (romacs-markdown-plain-string part) romacs-agent-log-output-lines)))
+               (more (romacs-agent-log--more (and (= (length part) (length words)) count) romacs-agent-log-output-lines words))
+               (text (replace-regexp-in-string "^" indent (concat shown (and more (concat "\n" more))) t t)))
+    (add-face-text-property 0 (length text) 'romacs-agent-log-other t text)
+    (romacs-agent-log--put
+     (romacs-agent-log--indent
+      (concat (propertize text 'romacs-agent-log-full full 'wrap-prefix (concat (romacs-agent-log--card-indent depth) indent)) "\n")
+      depth)
+     block)))
 
 (defun romacs-agent-log--failure (output)
   "A failed call's OUTPUT as its error says it, normalized by its driver."
@@ -670,7 +674,7 @@ RET on it shows all."
                                    block))
         (romacs-agent-log--ended-row block output)
         (when-let* ((sent (romacs-agent-rows-sent (romacs-agent-log-call-name block) (car full))))
-          (romacs-agent-log--sent-card block sent full))))
+          (romacs-agent-log--sent-words block sent full))))
     (if (romacs-agent-log--goes-on-p block)
         (setf (romacs-agent-log-call-ended block) t)
       (romacs-agent-log--close-block block))))

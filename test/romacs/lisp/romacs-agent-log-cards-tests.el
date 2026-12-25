@@ -141,15 +141,17 @@
       (should (memq 'romacs-ui-error (ensure-list (mark-over "two")))))))
 
 (ert-deftest romacs-agent-log-cards-show-what-was-sent ()
-  ;; The words another session got, whichever harness's tool sent them.
+  ;; The words another session got as they read, no box, whichever harness's
+  ;; tool sent them.
   (dolist (tool '("mcp__romacs__romacs_task_send" "SendMessage" "Message subagent"))
     (romacs-agent-log-cards-tests--with
-      (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are you on it?" "to" "b")))
+      (draw :type 'tool :state 'started :id "t" :name tool :input #s(hash-table test equal data ("message" "Are **you** on it?" "to" "b")))
       (should-not (string-search "Are you on it?" (shown)))
       (draw :type 'tool :state 'completed :id "t" :output "{}")
       (goto-char (point-min))
       (search-forward "Are you on it?")
-      (should (get-text-property (match-beginning 0) 'romacs-block)))))
+      (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
+      (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face)))))))
 
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here
