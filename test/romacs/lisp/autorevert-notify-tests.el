@@ -10,6 +10,7 @@
 (require 'ert)
 (require 'autorevert)
 (require 'filenotify)
+(require 'cl-lib)
 
 (defun autorevert-notify-tests--visit (directory)
   "Visit a new file in the new DIRECTORY, and return its buffer."
@@ -604,5 +605,23 @@ polling only the buffer it cannot watch."
         (with-current-buffer buf (auto-revert-mode -1))
         (kill-buffer buf))
       (delete-directory root t))))
+
+(ert-deftest autorevert-notify-tests-live-image-adoption-forgets-the-session ()
+  "A worker of a live image keeps nothing its libraries held for the session."
+  (require 'romacs-agent-service)
+  (let ((timer-list nil) (timer-idle-list nil) (kill-emacs-hook nil) (romacs--special-events nil)
+        (romacs--isolate-zygotes (make-hash-table))
+        (romacs--isolate-zygote-images (make-hash-table))
+        (held '(romacs--isolates romacs--isolate-inbox romacs--isolate-waiting romacs--isolate-deferred
+                romacs--isolate-forks romacs--inotify-watch-list file-notify--pending-rename
+                auto-revert--polled auto-revert--queue-timer auto-revert-remaining-buffers
+                romacs-agent-service--listeners romacs-agent-service--peers)))
+    (puthash 'live t romacs--isolate-zygotes)
+    (puthash 'live 1 romacs--isolate-zygote-images)
+    (cl-progv held (make-list (length held) '(session))
+      (romacs--live-image-adopted)
+      (should-not (seq-filter #'symbol-value held))
+      (should (= 0 (hash-table-count romacs--isolate-zygotes)))
+      (should (= 0 (hash-table-count romacs--isolate-zygote-images))))))
 
 ;;; autorevert-notify-tests.el ends here
