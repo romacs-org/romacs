@@ -287,8 +287,10 @@ there are of each state, each entry counted once."
     (_ '("✓ done" success))))
 
 (defun romacs-live--insert-origin (report outcome)
-  "Insert REPORT's counts and where it came from, as its OUTCOME has them."
-  (insert (if (memq outcome '(current planned)) "" (concat (romacs-live--counts report) "  "))
+  "Insert how long REPORT's update took and where it came from, and for a
+failed OUTCOME what that means.  Its rows and the session's tag have the
+counts."
+  (insert (if-let* ((ms (plist-get report :ms))) (format "%d ms " ms) "")
           (propertize (format "from %s" (or (plist-get report :label) "the source")) 'face 'romacs-live-dim) "\n")
   (when (eq outcome 'failed)
     (insert "Forms before the error ran, so some of its changes took effect; the rows list the file's changes.\n")))
