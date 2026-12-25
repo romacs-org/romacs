@@ -11,7 +11,7 @@ use super::syms::{
     SLOT_ROBUST_END, STD_LEN, SliceView, first_non_blank_in,
 };
 use super::window::{
-    bounded_section_window, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
+    bounded_section_window, find_first_non_blank, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
 };
 use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
@@ -75,7 +75,11 @@ impl Leaf<'_> {
     ) -> R<Value> {
         let stop = self.vm.native_stop();
         let len = text.len_bytes();
-        let peek = read_byte_slice(text, 0..align_byte_ceil(text, len.min(4096)), Some(&stop))?;
+        let mut peek = read_byte_slice(text, 0..align_byte_ceil(text, len.min(4096)), Some(&stop))?;
+        if peek.len() < len && first_non_blank_in(&peek, 0, len).0.is_none() {
+            let first = find_first_non_blank(text, peek.len(), len, Some(&stop))?.unwrap_or(len);
+            peek = read_byte_slice(text, 0..align_byte_ceil(text, len.min(first + 4096)), Some(&stop))?;
+        }
         let (cb_byte, pre_blank) = first_non_blank_in(&peek, 0, len);
         let beg_c = Value::integer(mapper.char_of_byte(0)).map_err(Fault::Error)?;
         let end_c = Value::integer(mapper.char_of_byte(len)).map_err(Fault::Error)?;
@@ -457,7 +461,8 @@ impl Leaf<'_> {
         cfg: &OrgPrimConfig,
         parent: Value,
     ) -> R<Value> {
-        let mode = if start == RangeStart::Document { Mode::FirstSection } else { Mode::Section };
+        let below_heading = self.pair(parent).is_some_and(|(kind, _)| kind == syms.headline);
+        let mode = if below_heading { Mode::Section } else { Mode::FirstSection };
         let sec_elem = section_element(sec_range, mode);
         let Some(sec_node) = self.org_build_element_node(view, mapper, syms, &sec_elem, parent, Value::NIL)? else {
             return Ok(syms.fallback);

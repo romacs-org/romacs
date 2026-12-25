@@ -184,18 +184,24 @@ objects of its title.  KEEP-DEFERRED leaves deferred what Lisp does."
 (defun org-romacs-engine--at-point (epom cached-only)
   "Native fast path for `org-element-at-point' at EPOM.
 Return `fallback' when CACHED-ONLY or ineligible."
-  (if (or cached-only
-          (not (org-romacs-engine--active-p))
-          (not (org-romacs-engine--cache-empty-p)))
-      'fallback
-    (let ((pos (or epom (point))))
-      (if (or (< pos (point-min)) (> pos (point-max)))
-          'fallback
-        (romacs-org--element-at pos (org-romacs-engine--config))))))
+  (let ((pos (or epom (point))))
+    (if (or cached-only
+            (< pos (point-min))
+            (> pos (point-max)))
+        'fallback
+      ;; A node read in an indirect buffer belongs to the base buffer.
+      (org-with-base-buffer nil
+        (if (and (org-romacs-engine--active-p)
+                 (org-romacs-engine--cache-empty-p))
+            (romacs-org--element-at pos (org-romacs-engine--config))
+          'fallback)))))
 
 ;;;###autoload
 (defun org-romacs-engine--context (element)
   "Native fast path for `org-element-context'; return `fallback' if ineligible."
+  (unless (or element (null (buffer-base-buffer)))
+    ;; Its element is the base buffer's, the object at point is this one's.
+    (setq element (org-element-at-point)))
   (if (or (not (org-romacs-engine--active-p))
           (bound-and-true-p org-target-link-regexp)
           (not (org-romacs-engine--cache-empty-p)))
