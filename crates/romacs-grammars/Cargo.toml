@@ -28,5 +28,12 @@ tree-sitter-toml-ng = "=0.7.0"
 tree-sitter-typescript = "=0.23.2"
 tree-sitter-yaml = "=0.7.0"
 
+[build-dependencies]
+cc = "1"
+
+[dev-dependencies]
+rustix = { workspace = true, features = ["process"] }
+tree-sitter = "=0.27.0"
+
 [lints]
 workspace = true
