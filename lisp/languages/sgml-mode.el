@@ -1647,6 +1647,21 @@ the current start-tag or the current comment or the current cdata, ..."
 (defvar sgml-whitespace-sensitive-tags nil
   "List of tags where the contents shouldn't be reindented.")
 
+(defun sgml--whitespace-sensitive-p ()
+  "Return non-nil if point is in one of `sgml-whitespace-sensitive-tags'."
+  (when sgml-whitespace-sensitive-tags
+    (let ((case-fold-search t))
+      (save-excursion
+        ;; `sgml-get-context' parses every earlier sibling, so first search
+        ;; for the text any tag it could answer with must start with.
+        (and (save-excursion
+               (re-search-backward
+                (concat "</?" (regexp-opt sgml-whitespace-sensitive-tags)) nil t))
+             (cl-some (lambda (tag)
+                        (assoc-string (sgml-tag-name tag)
+                                      sgml-whitespace-sensitive-tags t))
+                      (sgml-get-context)))))))
+
 (defun sgml-calculate-indent (&optional lcon)
   "Calculate the column to which this line should be indented.
 LCON is the lexical context, if any."
@@ -1660,11 +1675,7 @@ LCON is the lexical context, if any."
 
   (pcase-exhaustive (car lcon)
 
-    ((or (guard (let ((case-fold-search t))
-              (cl-find (concat "\\`" (regexp-opt sgml-whitespace-sensitive-tags) "\\'")
-                       (save-excursion (sgml-get-context))
-                       :test #'string-match-p
-                       :key #'sgml-tag-name)))
+    ((or (guard (sgml--whitespace-sensitive-p))
          ;; We don't know how to indent it.  Let's be honest about it.
          'pi 'cdata)
      nil)
@@ -1750,18 +1761,6 @@ LCON is the lexical context, if any."
 	      (skip-chars-forward " \t\n")
 	      (< (point) here) (sgml-at-indentation-p))
 	 (current-column))
-	;; ;; If the parsing failed, try to recover.
-	;; ((and (null context) (bobp)
-	;; 	(not (eq (char-after here) ?<)))
-	;;  (goto-char here)
-	;;  (if (and (looking-at "--[ \t\n]*>")
-	;; 	    (re-search-backward "<!--" nil t))
-	;;      ;; No wonder parsing failed: we're in a comment.
-	;;      (sgml-calculate-indent (prog2 (goto-char (match-end 0))
-	;; 				  (sgml-lexical-context)
-	;; 				(goto-char here)))
-	;;    ;; We have no clue what's going on, let's be honest about it.
-	;;    nil))
 	;; Otherwise, just follow the rules.
 	(t
 	 (goto-char there)
