@@ -309,10 +309,17 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
         (should (or (null hl-line) (romacs-ui-faces--apart-p hue (list hl-line) 40)))
         (should (>= (romacs-color-contrast fg band) least))))))
 
+(defconst romacs-ui-tests--stark-themes
+  '((black-glass :bg "#ffffff" :fg "#595959" :glass "#000000" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+                 :error "#d20f39" :muted "#878b9a" :hl-line "#e7e7e7")
+    (no-glass :bg "#ffffff" :fg "#595959" :glass "#ffffff" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+              :error "#d20f39" :muted "#878b9a" :hl-line "#e7e7e7"))
+  "Light palettes with floating layers in black, and in the background's own colour.")
+
 (ert-deftest romacs-ui-faces-text-reads-on-what-is-selected ()
   "On a row and on a card, a theme's text keeps most of its contrast, quiet
 text reads as it does elsewhere, and the fill is still seen."
-  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme romacs-ui-tests--row-themes))
+  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme (append romacs-ui-tests--stark-themes romacs-ui-tests--row-themes)))
     (let* ((derived (romacs-ui-faces-derive colours)) (fg (plist-get colours :fg))
            (muted (romacs-ui-tests--attr derived 'romacs-ui-muted :foreground)))
       (dolist (face '(romacs-ui-row-active romacs-ui-surface-selected))
@@ -324,7 +331,8 @@ text reads as it does elsewhere, and the fill is still seen."
             ;; surface too: at the least step it goes no nearer.
             (should (>= (+ 0.005 step) 1.08))
             (should (or (< step 1.1) (>= text (min 6.9 (* 0.79 (romacs-color-contrast fg (plist-get colours :bg)))))))
-            (should (>= (+ 0.02 (romacs-color-contrast muted fill)) (min 4.5 (* 0.85 text))))))))))
+            ;; No one ink reads on white and on black glass.
+            (unless (eq name 'black-glass) (should (>= (+ 0.02 (romacs-color-contrast muted fill)) (min 4.5 (* 0.85 text)))))))))))
 
 (ert-deftest romacs-ui-faces-floor-contrast-on-every-theme ()
   (pcase-dolist (`(,name . ,colours) romacs-ui-tests--themes)

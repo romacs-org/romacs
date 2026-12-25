@@ -502,14 +502,16 @@ fill of what is selected, where that is not enough anyway.")
 that leaves of the text: below it the outline alone would say it.")
 
 (defun romacs-ui-faces--under-text (fill behind colours)
-  "FILL, of what is selected on BEHIND, no further off that than COLOURS'
-text still reads on it (`romacs-ui-faces--selected-share'), but always
-a `romacs-ui-faces--selected-step'."
+  "FILL, of what is selected on BEHIND, or as little nearer that as has
+COLOURS' text read on it (`romacs-ui-faces--selected-share'), but always
+a `romacs-ui-faces--selected-step' off it.  A fill the text reads better
+on than on BEHIND, as a light theme's, goes nearer the background instead."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (back 0.0) (under fill)
+         (to (if (> (romacs-color-contrast fg behind) (romacs-color-contrast fg fill)) behind bg))
          (floor (romacs-ui-faces--selected-floor bg fg 7.0)))
     (while (and (< (romacs-color-contrast fg under) floor) (< back 1.0))
       (setq back (+ back 0.02))
-      (let ((nearer (romacs-color-mix fill behind back)))
+      (let ((nearer (romacs-color-mix fill to back)))
         (if (< (romacs-color-contrast nearer behind) romacs-ui-faces--selected-step) (setq back 1.0)
           (setq under nearer))))
     under))
@@ -518,12 +520,14 @@ a `romacs-ui-faces--selected-step'."
   "The fill of the box at point from COLOURS.
 A card in TONE takes more of it, so that it stands out among its like and
 still says its state; a plain one is lifted, on a light theme by most of
-the way to the background."
-  (let* ((bg (plist-get colours :bg)) (glass (or (plist-get colours :glass) bg)))
+the way to the background, where that is seen."
+  (let* ((bg (plist-get colours :bg)) (glass (or (plist-get colours :glass) bg)) (lifted (romacs-color-mix bg glass 0.12)))
     (cond (tone (let ((ink (romacs-ui-faces--tone colours tone)))
                   (romacs-color-mix (romacs-ui-faces--card colours ink) ink 0.1)))
-          ((romacs-ui-faces-light-p bg) (romacs-color-mix bg glass 0.12))
-          (t (romacs-ui-faces--under-text (romacs-ui-faces-surface glass (plist-get colours :fg)) glass colours)))))
+          (t (romacs-ui-faces--under-text
+              (if (and (romacs-ui-faces-light-p bg) (>= (romacs-color-contrast lifted glass) romacs-ui-faces--selected-step)) lifted
+                (romacs-ui-faces-surface glass (plist-get colours :fg)))
+              glass colours)))))
 
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone
