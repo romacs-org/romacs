@@ -153,5 +153,32 @@
       (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
       (should (memq 'romacs-agent-log-other (ensure-list (get-text-property (match-beginning 0) 'face)))))))
 
+;; Defect: read past the narrowing, the end of the transcript signalled and
+;; the event was never drawn.
+(ert-deftest romacs-agent-log-cards-live-events-are-drawn-past-a-narrowing ()
+  (let ((bash #s(hash-table test equal data ("command" "ls"))) whole)
+    (dolist (narrowed '(nil t))
+      (romacs-agent-log-cards-tests--with
+        (draw :type 'input :text "Go on")
+        (draw :type 'delta :text "I look.")
+        (draw :type 'tool :state 'started :id "a" :name "Bash" :input bash)
+        (when narrowed (narrow-to-region (point-min) (+ (point-min) 3)))
+        (dolist (event `((:type tool :state completed :id "a" :output "one\ntwo")
+                         (:type tool :state started :id "b" :name "Agent")
+                         (:type thinking :text "First thought" :parent "b")
+                         (:type thinking :text " goes on.\nAnd more.\n" :parent "b")
+                         (:type delta :text "Found it.\n" :parent "b")
+                         (:type tool :state completed :id "b" :output "ok")
+                         (:type tool :state failed :id "gone" :name "Bash" :output "no such file")
+                         (:type thinking :text "So that is it.")
+                         (:type message-end)
+                         (:type delta :text "Done.")
+                         (:type done :duration 9)
+                         (:type arrival :from "peer" :text "See [a](https://e.org).")
+                         (:type error :text "lost")))
+          (apply #'draw event))
+        (when narrowed (should (= (- (point-max) (point-min)) 3)) (widen))
+        (if narrowed (should (equal (shown) whole)) (setq whole (shown)))))))
+
 (provide 'romacs-agent-log-cards-tests)
 ;;; romacs-agent-log-cards-tests.el ends here

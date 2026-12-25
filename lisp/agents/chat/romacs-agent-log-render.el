@@ -465,12 +465,6 @@ and an exit a per-turn driver's turn did not mean is said."
   (unless (and (romacs-agent--per-turn-p session) (eql (plist-get event :status) 0))
     (romacs-agent-log--note event (format "harness exited (%s)" (plist-get event :status)))))
 
-(defun romacs-agent-log--selection-label (selection)
-  "SELECTION, a model and effort, as a note says it."
-  (mapconcat #'identity (or (delq nil (list (plist-get selection :model) (plist-get selection :effort)))
-                            '("harness's own"))
-             " · "))
-
 (defun romacs-agent-log--unknown (event)
   "Draw EVENT, what Romacs does not read of its harness: named, its whole
 on RET."
@@ -485,21 +479,6 @@ on RET."
                                         'romacs-agent-log-full (cons nil (if (stringp raw) raw (romacs-agent-log--json raw))))
                             'romacs-agent-log-note)))
 
-(defun romacs-agent-log--selection-text (event)
-  "Describe model/effort selection change EVENT as a transcript note."
-  (format "%s → %s"
-          (romacs-agent-log--selection-label (plist-get event :from))
-          (romacs-agent-log--selection-label (plist-get event :to))))
-
-(defun romacs-agent-log--renewed-text (event)
-  "Describe conversation renewal EVENT as a transcript note."
-  (if-let* ((provider (plist-get event :provider)))
-      (format "switched to %s: a new conversation, briefed on this one" provider)
-    (if (equal (plist-get event :why) "clear")
-        "cleared: a new conversation"
-      (format "renewed: a new conversation%s"
-              (if-let* ((why (plist-get event :why))) (format " (%s)" why) "")))))
-
 (defun romacs-agent-log--attachments (event)
   "Draw each file in EVENT as an openable transcript entry."
   (dolist (item (plist-get event :attachments))
@@ -511,7 +490,13 @@ on RET."
                               'romacs-agent-log-image-link))))
 
 (defun romacs-agent-log-draw (session event)
-  "Draw SESSION's EVENT in the current chat."
+  "Draw SESSION's EVENT in the current chat, wherever the user narrowed it."
+  (save-restriction
+    (widen)
+    (romacs-agent-log--draw-event session event)))
+
+(defun romacs-agent-log--draw-event (session event)
+  "Draw SESSION's EVENT in the current chat, all of it in reach."
   (pcase (plist-get event :type)
     ('input (romacs-agent-log--prompt event))
     ('attachments (romacs-agent-log--attachments event))
