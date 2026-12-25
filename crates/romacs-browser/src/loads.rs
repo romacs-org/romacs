@@ -270,9 +270,12 @@ impl Loads {
         if *stopping { self.give_up() } else { None }
     }
 
-    /// The page's address changed FROM one TO another. A navigation straight
-    /// to a fragment has no document start: it ends here.
+    /// The page's address changed FROM one TO another. The document's own
+    /// change of it (a script's `history.replaceState`) goes with it. A
+    /// navigation straight to a fragment has no document start: it ends
+    /// here.
     pub fn address(&mut self, from: &str, to: &str) -> Option<End> {
+        if self.started_url.as_deref() == Some(from) { self.started_url = Some(to.to_owned()); }
         let within = to.contains('#') && to.split('#').next() == from.split('#').next();
         let asked = matches!(&self.waiting, Some(Request { target: Target::Address(asked), .. }) if asked.contains('#'));
         if within && asked { self.moved_within(to) } else { None }
@@ -558,6 +561,15 @@ mod tests {
         // CEF has its own words for the fragment.
         loads.navigate(3, &format!("{A}#a b"));
         assert_eq!(loads.address(&part, &format!("{A}#a%20b")), Some(finished(0, 3, true)));
+    }
+
+    #[test]
+    fn a_document_that_changes_its_address_as_it_loads_ends_all_the_same() {
+        let (mut loads, own) = (at_a(), "https://b.test/own");
+        loads.navigate(2, B);
+        loads.started(B);
+        assert_eq!((loads.address(A, B), loads.address(B, own)), (None, None));
+        assert_eq!(loads.finished(own, 200), Some(finished(200, 2, true)));
     }
 
     #[test]
