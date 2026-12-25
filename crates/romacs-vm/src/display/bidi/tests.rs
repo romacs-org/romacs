@@ -4,7 +4,7 @@ use romacs_layout_input::TextView;
 
 thread_local! {
     /// Search for the paragraph each time, as if no text answered at once.
-    pub(crate) static SEARCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static SEARCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn setup(source: &str) -> (Vm, Value, Value) {
@@ -135,12 +135,13 @@ struct Edits { dice: u64, pieces: [&'static str; 5] }
 impl Edits {
     fn new(seed: u64) -> Self {
         let mut edits = Self { dice: 0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed), pieces: ["\n"; 5] };
-        if seed.is_multiple_of(3) {
+        match seed % 4 {
             // A letter inside an isolate settles nothing for what follows it,
             // which a next line without a letter of its own shows.
-            edits.pieces = ["\n1", "α", "ש", "\u{2066}α\u{2069}", "\u{2066}"];
-        } else {
-            for at in 1..5 { edits.pieces[at] = edits.pick(&PIECES); }
+            0 => edits.pieces = ["\n1", "α", "ש", "\u{2066}α\u{2069}", "\u{2066}"],
+            // An object over a newline leaves an isolate open past it.
+            1 => edits.pieces = ["\n", "α", "α\u{2069}ש", "\u{2066}", "\u{2066}\n"],
+            _ => for at in 1..5 { edits.pieces[at] = edits.pick(&PIECES); },
         }
         edits
     }
@@ -162,13 +163,15 @@ impl Edits {
     fn next(&mut self) -> String {
         let (a, b) = (self.below(1000), self.below(4));
         let at = format!("(let* ((a (+ (point-min) (% {a} (1+ (- (point-max) (point-min)))))) (b (min (point-max) (+ a {b}))))");
-        match self.below(12) {
+        match self.below(13) {
             0 => format!("{at} (delete-region a b))"),
             1..4 => format!("{at} (put-text-property a b 'display {}))", self.pick(&["\"xyz\"", "\"ש\"", "'(space :width 1)", "nil"])),
             4 => format!("{at} (overlay-put (make-overlay a b) 'before-string \"ש\"))"),
             5 => format!("{at} (narrow-to-region a (point-max)))"),
             6 => "(widen)".into(),
-            7 => format!("(setq bidi-paragraph-start-re {})", self.pick(&["nil", "nil", "\"^1\""])),
+            7 => format!("(setq bidi-paragraph-{} {})", self.pick(&["start-re", "separate-re"]), self.pick(&["nil", "\"^1\"", "\"ש\"", "\"α\""])),
+            12 => format!("(save-excursion (goto-char (point-min)) (if (re-search-forward \"\\n\" nil t {})
+                (put-text-property (1- (point)) (point) 'display \" \")))", b + 1),
             8 if a < 200 => format!("{at} (goto-char a) (insert \"\\377\"))"),
             _ => format!("{at} (goto-char a) (insert {:?}))", self.text()).replace("\\u{", "\\N{U+"),
         }
@@ -191,10 +194,38 @@ fn directions(vm: &mut Vm, window: Value, buffer: Value) -> (Vec<bool>, String) 
 }
 
 #[test]
+fn a_pattern_or_an_object_inside_a_line_is_searched_for() {
+    let rtl = |vm: &mut Vm, point: usize| {
+        let answer = vm.eval_source(&format!("(progn (goto-char {point}) (current-bidi-paragraph-direction))"));
+        answer.unwrap().display().unwrap() == "right-to-left"
+    };
+    let (mut vm, ..) = setup(r#"(progn (insert "aא") (setq bidi-paragraph-start-re "א"))"#);
+    assert!(rtl(&mut vm, 2));
+    let (mut vm, ..) = setup(r#"(progn (insert "\u2066\nA\u2069א") (put-text-property 2 3 'display " "))"#);
+    assert!(rtl(&mut vm, 3));
+}
+
+#[test]
+fn a_command_scans_no_ascii_text() {
+    const LEN: usize = 300_000;
+    let (mut vm, _, buffer) = setup(&format!("(dotimes (_ {}) (insert \"a\\n\"))", LEN / 2));
+    assert_eq!(vm.eval_source("(current-bidi-paragraph-direction)").unwrap().display().unwrap(), "left-to-right");
+    let unread = std::cell::Cell::new(0);
+    let count = |n| {
+        unread.set(unread.get() + n);
+        true
+    };
+    assert!(vm.shown_text(buffer).unwrap().store_text().free_of_rtl(0..LEN, count));
+    assert_eq!(unread.get(), LEN);
+}
+
+#[test]
 fn the_shortcut_gives_every_line_the_direction_a_search_gives() {
     let (mut answered, mut turned) = (0, 0);
     for seed in 1..=150 {
         let (mut vm, window, buffer) = setup("(insert \"α\")");
+        // A paragraph that starts inside a line.
+        if seed % 4 == 2 { vm.eval_source_raw("(setq bidi-paragraph-start-re \"ש\")").unwrap(); }
         let mut edits = Edits::new(seed);
         for step in 0..14 {
             let edit = edits.next();

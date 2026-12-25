@@ -32,9 +32,6 @@ impl StringMatcher {
     }
 }
 
-/// The end of the object a display property puts for the text at a byte.
-pub(crate) type ObjectEnd<'a> = &'a dyn Fn(&Vm, usize) -> Option<usize>;
-
 impl Vm {
     /// PATTERNS (strings) to compile once each with TRANSLATION and test
     /// strings with [`Self::string_matcher_matches`]. None while
@@ -229,7 +226,7 @@ impl Vm {
     /// If a quit stops a match, what BODY made of it gives way to it; unless
     /// it QUITS, none does.
     pub(crate) fn with_buffer_looking_at<T>(&mut self, quits: bool, patterns: &[OwnedStr],
-        replacement: Option<ObjectEnd<'_>>,
+        replacement: impl Fn(&Self, usize) -> Option<usize>,
         body: impl FnOnce(&Self, &dyn romacs_core::bidi::BidiText, usize, &mut dyn FnMut(usize, usize) -> Option<usize>) -> T) -> std::result::Result<T, prim::Fault> {
         let _held = (!quits).then(super::quit::Held::new);
         let run = |vm: &mut Self| -> SearchResult<T> {
@@ -245,8 +242,7 @@ impl Vm {
             let queries = ids.iter()
                 .map(|&id| Ok(chunked::Query { pat: vm.mutator_rest.regexp_cache.pattern(id)?, facts: Some(&facts), quit: &quit }))
                 .collect::<SearchResult<Vec<_>>>()?;
-            let replacement = replacement.map(|end| |at| end(vm, at));
-            let result = chunked::ChunkSearch::new(text).with_bidi(&queries, replacement.as_ref().map(|end| end as _), |text, point, looks| body(vm, text, point, looks));
+            let result = chunked::ChunkSearch::new(text).with_bidi(&queries, &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
             let due = armed.end();
             vm.regexp_quit(due)?;
             Ok(result)

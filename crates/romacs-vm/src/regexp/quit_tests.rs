@@ -80,7 +80,7 @@ fn a_quit_in_one_look_stops_a_bidi_walks_later_ones() {
         vm.regexp_input(pattern).ok().unwrap()
     });
     let mut seen = Vec::new();
-    let mut walk = |vm: &mut Vm| vm.with_buffer_looking_at(true, &patterns, None, |_, _, _, looks| {
+    let mut walk = |vm: &mut Vm| vm.with_buffer_looking_at(true, &patterns, |_, _| None, |_, _, _, looks| {
         seen.push([(1, 0), (0, 0), (1, 0), (1, 5)].map(|(index, at)| looks(index, at)));
     });
     assert!(walk(&mut vm).is_ok());

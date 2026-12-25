@@ -12,6 +12,14 @@ fn pattern(default: &str) -> OwnedStr {
     OwnedStr { bytes: default.as_bytes().to_vec(), chars: default.len(), multibyte: true }
 }
 
+/// Whether text may answer without a search: always, but where a test
+/// compares the two.
+fn quick() -> bool {
+    #[cfg(test)]
+    if tests::SEARCH.get() { return false; }
+    true
+}
+
 impl Vm {
     fn paragraph_pattern(&mut self, name: &str, default: &str) -> std::result::Result<OwnedStr, Fault> {
         let slot = self.slot(name);
@@ -36,14 +44,20 @@ impl Vm {
             pattern(bidi::TRAILING_BLANK_RE),
         ];
         let buffer = self.buffer_cell();
-        let bounds = self.text(buffer).map_err(Fault::Error)?.accessible();
+        let text = self.text(buffer).map_err(Fault::Error)?;
+        let (bounds, ascii) = (text.accessible(), quick() && text.store_text().is_ascii());
         let (low, high) = (bounds.start.0, bounds.end.0);
         let display = self.known_symbol(Known::Display);
         // Never walk all overlays to decide whether to inspect one
         // character. The owner mask already rules out unrelated overlays.
         let plain = self.keys_overlay_mask(buffer, &[Key::DISPLAY]) == 0
             && self.char_property_absent(buffer, display, low..high);
+        // A pattern of the user's own may start a paragraph inside a line,
+        // and an object hide the newline that ends one.
+        let by_line = quick() && plain && patterns[0].bytes == bidi::START_RE.as_bytes()
+            && patterns[1].bytes == bidi::SEPARATE_RE.as_bytes();
         let replacement = |vm: &Self, at| {
+            if plain { return None; }
             let (spec, _) = vm.char_property_at_byte(buffer, at, display, window).ok()?;
             if !vm.bidi_object(spec) { return None; }
             Some(vm.next_property_boundary(buffer, ByteOffset(at), ByteOffset(high)).ok()?.0)
@@ -51,9 +65,10 @@ impl Vm {
         // Layout quits only where a caller raises what a poll leaves; its
         // drawing goes on, as GNU's.
         let quits = window.is_none() || self.mutator.native_quit;
-        self.with_buffer_looking_at(quits, &patterns, (!plain).then_some(&replacement), |vm, text, point, looks| {
-            let mut paragraphs = Paragraphs::default();
+        self.with_buffer_looking_at(quits, &patterns, replacement, |vm, text, point, looks| {
+            let mut paragraphs = if by_line { Paragraphs::by_line() } else { Paragraphs::default() };
             let resolve = RefCell::new(|at: usize| {
+                if ascii { return false; }
                 let byte = at.clamp(low, high) - low;
                 let start = if window.is_some() { text.line_start(byte) } else { byte };
                 paragraphs.at(text, start, &mut |re, pos| looks(re as usize, pos)) == Direction::RightToLeft
@@ -100,10 +115,8 @@ impl Vm {
     /// chunk it touches. Raw bytes leave it unanswered.
     fn free_of_rtl(&self, buffer: Value) -> Result<bool> {
         let text = self.shown_text(buffer)?;
-        #[cfg(test)]
-        if tests::SEARCH.get() { return Ok(text.is_ascii()); }
         let accessible = text.accessible();
-        Ok(text.is_ascii() || text.store_text()
+        Ok(text.is_ascii() || quick() && text.store_text()
             .free_of_rtl(accessible.start.0..accessible.end.0, |_| !self.native_stop().due()))
     }
 

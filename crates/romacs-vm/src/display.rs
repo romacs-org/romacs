@@ -19,7 +19,7 @@ mod display_check;
 mod shown_rows;
 mod display_trigger;
 mod bands;
-pub(crate) mod bidi;
+mod bidi;
 mod blocks;
 mod faces;
 mod films;
