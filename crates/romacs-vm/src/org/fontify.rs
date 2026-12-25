@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use super::elements::{
     AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, HeadlineData, ListItem, PlanningData,
-    is_blank_line, line_bounds, skip_indent,
+    line_bounds, skip_indent,
 };
 use super::fontify_runs::{
     FaceKind, FontifyResult, LinkSpan, NO_LINK, RawSpan, RunFlags, SrcBlockSpan, coalesce_ordered,
