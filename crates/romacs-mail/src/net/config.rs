@@ -184,7 +184,7 @@ mod tests {
         let cfg: crate::model::MailConfig = serde_json::from_str(json).expect("valid protocol json");
         assert_eq!(cfg.root, "~/Mail");
         assert!(!cfg.readonly);
-        let accounts = cfg.parsed_accounts();
+        let accounts: Vec<_> = cfg.parsed_accounts().collect::<Result<_, _>>().expect("the account parses");
         assert_eq!(accounts.len(), 1);
         let acc = &accounts[0];
         assert_eq!(acc.name, "Work");
