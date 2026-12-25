@@ -6,10 +6,11 @@ use std::ops::Range;
 
 use super::elements::{
     CheckboxState, Element, ElementKind, ListItem, ListKind, find_balanced, find_balanced_bracket,
-    find_subslice, headline_level, indent_column, is_blank_line, is_table_line, is_table_rule, line_bounds,
+    find_subslice, indent_column, is_blank_line, is_table_line, is_table_rule, line_bounds,
     parse_affiliated_keyword, parse_footnote_def_start, parse_list_item_start, skip_indent,
     starts_with_ignore_ascii_case, trim_end_ws,
 };
+use super::headline::headline_level;
 use super::scanner::{LineCtx, consume_blank_lines, parse_paragraph, plain_elem, scan_planning_timestamp};
 use super::scanner_cache::{ScanCache, skip_block_or_drawer};
 use super::{OrgInterrupted, OrgPoll};
