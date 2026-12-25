@@ -118,12 +118,7 @@ This value is repeated for each further nested element.
 Used only when `json-encoding-pretty-print' is non-nil.")
 
 (defvar json--print-indentation-prefix "\n"
-  "String used to start indentation during encoding.
-Used only when `json-encoding-pretty-print' is non-nil.")
-
-(defvar json--print-indentation-depth 0
-  "Current indentation level during encoding.
-Dictates repetitions of `json-encoding-default-indentation'.
+  "Newline and indentation that start a line at the current nesting.
 Used only when `json-encoding-pretty-print' is non-nil.")
 
 (defvar json--print-keyval-separator ":"
@@ -208,18 +203,18 @@ This macro sets up appropriate variable bindings for
 `json-encoding-pretty-print' is non-nil."
   (declare (debug t) (indent 0))
   `(let ((json--print-indentation-prefix
-          (if json-encoding-pretty-print json--print-indentation-prefix ""))
-         (json--print-keyval-separator (if json-encoding-pretty-print ": " ":"))
-         (json--print-indentation-depth (1+ json--print-indentation-depth)))
+          (if json-encoding-pretty-print
+              (concat json--print-indentation-prefix
+                      json-encoding-default-indentation)
+            ""))
+         (json--print-keyval-separator (if json-encoding-pretty-print ": " ":")))
      ,@body))
 
 (defun json--print-indentation ()
   "Insert the current indentation for JSON encoding at point.
 Has no effect if `json-encoding-pretty-print' is nil."
   (when json-encoding-pretty-print
-    (insert json--print-indentation-prefix)
-    (dotimes (_ json--print-indentation-depth)
-      (insert json-encoding-default-indentation))))
+    (insert json--print-indentation-prefix)))
 
 ;; Reader utilities
 
@@ -455,23 +450,29 @@ Return nil if KEYWORD is not recognized as a JSON keyword."
 
 ;; String encoding
 
+(defun json--escape-char (match)
+  "Return the JSON escape for the one-character string MATCH."
+  (let* ((char (aref match 0))
+         (special (car (rassq char json-special-chars))))
+    ;; Without a short escape, use the \uNNNN form.
+    (if special (string ?\\ special) (format "\\u%04x" char))))
+
 (defun json--print-string (string &optional from)
   "Insert a JSON representation of STRING at point.
 FROM is the index of STRING to start from and defaults to 0."
-  (insert ?\")
-  (goto-char (prog1 (point) (princ string)))
-  (and from (delete-char from))
-  ;; Escape only quotation mark, backslash, and the control
-  ;; characters U+0000 to U+001F (RFC 4627, ECMA-404).
-  (while (re-search-forward (rx (in ?\" ?\\ cntrl)) nil 'move)
-    (let ((char (preceding-char)))
-      (delete-char -1)
-      (insert ?\\ (or
-                   ;; Special JSON character (\n, \r, etc.).
-                   (car (rassq char json-special-chars))
-                   ;; Fallback: UCS code point in \uNNNN form.
-                   (format "u%04x" char)))))
-  (insert ?\")
+  (let ((text (substring-no-properties
+               ;; As `princ' prints it: a raw byte of unibyte text in octal.
+               (if (multibyte-string-p string) string
+                 (prin1-to-string string t))
+               from))
+        ;; Escape only quotation mark, backslash, and the control
+        ;; characters U+0000 to U+001F (RFC 4627, ECMA-404).
+        (special (rx (in ?\" ?\\ cntrl))))
+    (insert ?\"
+            (if (string-match-p special text)
+                (replace-regexp-in-string special #'json--escape-char text t t)
+              text)
+            ?\"))
   string)
 
 (defun json-encode-string (string)
@@ -788,6 +789,21 @@ The function `json-pretty-print' uses `replace-region-contents'
 \(which see) passing the value of this variable as argument
 MAX-SECS.")
 
+(defun json--read-to-print (strings)
+  "Read the JSON value at point so that it prints as it was written.
+Leave point right after it.
+Its objects keep their order and every key.  Their keys are strings if
+STRINGS is non-nil, as a sort predicate or a key with a raw byte needs,
+and else keywords, which `json-read' reads much faster."
+  (let ((json-object-type (if strings 'alist 'plist))
+        (json-key-type (if strings 'string 'keyword))
+        ;; A list of plists would print as an object.
+        (json-array-type 'vector))
+    (prog1 (json-read)
+      ;; `json-read' goes past the blanks after a number or keyword, and
+      ;; without them it would run into the next value.
+      (skip-chars-backward "\t\n\r "))))
+
 (defun json-pretty-print (begin end &optional minimize)
   "Pretty-print selected region.
 With prefix argument MINIMIZE, minimize it instead."
@@ -795,19 +811,16 @@ With prefix argument MINIMIZE, minimize it instead."
   (let ((json-encoding-pretty-print (null minimize))
         ;; Distinguish an empty object from 'null'.
         (json-null :json-null)
-        ;; Ensure that ordering is maintained.
-        (json-object-type 'alist)
-        ;; Ensure that keys survive roundtrip (bug#24252, bug#42545).
-        (json-key-type 'string)
         (orig-buf (current-buffer)))
-    ;; Strategy: Repeatedly `json-read' from the original buffer and
+    ;; Strategy: Repeatedly read a value from the original buffer and
     ;; write the pretty-printed snippet to a temporary buffer.
     ;; Use `replace-region-contents' to swap the original
     ;; region with the contents of the temporary buffer so that point,
     ;; marks, etc. are kept.
-    ;; Stop as soon as we get an error from `json-read'.
+    ;; Stop as soon as we get an error from reading.
     (with-temp-buffer
-      (let ((tmp-buf (current-buffer)))
+      (let ((tmp-buf (current-buffer))
+            (strings json-encoding-object-sort-predicate))
         ;; This apparently affords decent performance gains in `json--print'.
         (setq-local inhibit-modification-hooks t)
         (set-buffer orig-buf)
@@ -815,24 +828,28 @@ With prefix argument MINIMIZE, minimize it instead."
           (save-restriction
             (narrow-to-region begin end)
             (goto-char begin)
+            ;; A name with a raw byte is no keyword.
+            (unless strings
+              (setq strings (save-excursion
+                              (re-search-forward "[\x3fff80-\x3fffff]" nil t))))
             (while
                 (progn
-                  (skip-chars-forward " \t\n")
+                  (json-skip-whitespace)
                   (condition-case nil
                       (let ((beg (point))
-                            (json (json-read))
+                            (json (json--read-to-print strings))
                             (standard-output tmp-buf))
                         (with-current-buffer tmp-buf
                           (erase-buffer) (json--print json))
                         (replace-region-contents
                          beg (point) tmp-buf
                          json-pretty-print-max-secs
-                         ;; FIXME: What's a good value here?  Can we use
-                         ;; something better, e.g., by deriving a value
-                         ;; from the size of the region?
-                         64)
+                         ;; Compared with 64, this leaves about as much of a
+                         ;; minified text in place, and a little less of a
+                         ;; reindented one, for half the work or less.
+                         16)
                         'keep-going)
-                    ;; EOF is expected because we json-read until we hit
+                    ;; EOF is expected because we read until we hit
                     ;; the end of the narrow region.
                     (json-end-of-file nil))))))))))
 
