@@ -179,8 +179,10 @@ newer press of the button keeps its release, and any button closes one."
              (menu (define-keymap "<more>" `(menu-item "More" ,(define-keymap "<paste>" `(menu-item "Paste" ignore :enable (eq (current-buffer) ,here)))))))
         (should (equal (romacs-panel-click-tests--choose (lambda (_) (list 'right ?\r)) menu) '(more paste)))
         ;; Its place is gone: so is the menu.
+        (setq here (get-buffer-create "*scratch*"))
         (should-not (romacs-panel-click-tests--choose
-                     (lambda (_) (set-window-buffer nil (get-buffer-create "*scratch*")) (list 'right ?\r)) menu))))))
+                     (lambda (_) (set-window-buffer nil here) (list 'right ?\r))
+                     (define-keymap "<more>" `(menu-item "More" ,(define-keymap "<paste>" '(menu-item "Paste" ignore))))))))))
 
 (ert-deftest romacs-panel-click-a-macro-gets-the-choice ()
   "Not the way to it through the menu; and nothing of a menu closed."

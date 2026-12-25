@@ -185,7 +185,12 @@ taking keys, and `home', the window the user was in."
         (should-not chosen)
         ;; The rows changed under the button.
         (mouse 'down-mouse-1 6)
-        (with-current-buffer menu (save-excursion (goto-char 1) (insert "new\n")))
+        (with-current-buffer menu (save-excursion (goto-char 9) (insert "new\n")))
+        (mouse 'mouse-1 6)
+        (should-not chosen)
+        ;; Another row is the selected one.
+        (mouse 'down-mouse-1 6)
+        (set-window-point window 1)
         (mouse 'mouse-1 6)
         (should-not chosen)
         ;; Off the rows, and with another button.

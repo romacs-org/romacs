@@ -63,6 +63,7 @@ shown and `entered' counts what RET ran."
     ;; Rows still shown for candidates that are gone.
     (setq romacs-complete--candidates (make-vector 20 "candidate"))
     (mouse 'down-mouse-1 2)
+    (mouse 'mouse-1 2)
     (should (= entered 0))))
 
 (ert-deftest romacs-complete-mouse-wheel-scrolls-and-keeps-the-selection-shown ()

@@ -79,12 +79,7 @@ list of what stands for its rows, `eql' as long as they stay."
   (let* ((name (symbol-name (car event))) (at (string-search "down-" name)))
     (setq romacs--gesture
           (cons (intern (concat (substring name 0 at) (substring name (+ at 5))))
-                (cons (romacs--gesture-buffer event) (cons row shown))))))
-
-(defun romacs--gesture-buffer (event)
-  "The buffer of the panel EVENT is on, or nil."
-  (let ((window (posn-window (event-start event))))
-    (and (window-live-p window) (window-buffer window))))
+                (cons (window-buffer (posn-window (event-start event))) (cons row shown))))))
 
 (defun romacs-gesture-shows-p (shown)
   "Whether a button is down on a row of a panel that showed SHOWN then and
@@ -100,7 +95,6 @@ SELECTED is the panel's selected row and SHOWN what it shows
 \(`romacs-gesture-hold'): a click chooses the row it pressed, while that
 is the selected one and no other rows came."
   (prog1 (and row (eq (car event) (car romacs--gesture))
-              (eq (romacs--gesture-buffer event) (nth 1 romacs--gesture))
               (equal row (nth 2 romacs--gesture)) (equal row selected)
               (romacs-gesture-shows-p shown))
     (setq romacs--gesture nil)))
