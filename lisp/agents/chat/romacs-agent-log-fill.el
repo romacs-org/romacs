@@ -75,12 +75,21 @@
 
 ;;; A live host's ring
 
+(defun romacs-agent-log--active-missing-p (entry log-path active-id)
+  "Whether missing segment ENTRY names the live ring's active segment."
+  (and (eq (plist-get entry :kind) 'missing)
+       (let ((id (plist-get entry :id)))
+         (or (and active-id (equal id active-id))
+             (and (stringp log-path) id (string-suffix-p id (file-name-base log-path)))))))
+
 (defun romacs-agent-log--ring-plan (session meta)
   "SESSION's segment plan up to where the ring META describes begins."
-  (romacs-agent-log--bound-plan
-   (romacs-agent-history-segment-plan session t)
-   (romacs-agent--value (gethash "logPath" meta)) (romacs-agent--value (gethash "logEnd" meta))
-   (romacs-agent-harness-session session)))
+  (let ((plan (romacs-agent-history-segment-plan session t))
+        (path (romacs-agent--value (gethash "logPath" meta))))
+    ;; Only the original tail can stand for the live segment.
+    (when (romacs-agent-log--active-missing-p (car (last plan)) path (romacs-agent-harness-session session))
+      (setq plan (butlast plan)))
+    (romacs-agent-history-bound-plan plan path (romacs-agent--value (gethash "logEnd" meta)))))
 
 (defun romacs-agent-log--draw-ring-tail (session snap running)
   "Draw SNAP, the last of SESSION's ring, whose turn is RUNNING; what is

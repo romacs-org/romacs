@@ -446,37 +446,6 @@ above even when HANDLE is nil.  Releases HANDLE on non-local exit."
               (dolist (seg after) (romacs-agent-log--draw-missing-segment seg))
               (or events t))))))))
 
-(defun romacs-agent-log--active-missing-p (entry log-path active-id)
-  "Whether missing segment ENTRY names the live ring's active segment."
-  (and (eq (plist-get entry :kind) 'missing)
-       (let ((id (plist-get entry :id)))
-         (or (and active-id (equal id active-id))
-             (and (stringp log-path) id (string-suffix-p id (file-name-base log-path)))))))
-
-(defun romacs-agent-log--bound-paths (paths log-path log-end)
-  "Bound only the entry matching LOG-PATH in PATHS to byte offset LOG-END."
-  (let ((out nil))
-    (dolist (p paths)
-      (if (romacs-agent--same-path-p p log-path)
-          (when (> log-end 0) (push (cons p log-end) out))
-        (push p out)))
-    (nreverse out)))
-
-(defun romacs-agent-log--bound-plan (plan log-path log-end &optional active-id)
-  "Bound only LOG-PATH in segment PLAN to byte offset LOG-END.
-Earlier segments stay whole.  When LOG-PATH is missing from disk, drops a
-trailing missing placeholder for the active live ring segment."
-  (when plan
-    (let ((out nil) (tail (car (last plan))))
-      (dolist (seg plan)
-        (cond
-         ((and (eq (plist-get seg :kind) 'paged) (integerp log-end) (stringp log-path))
-          (when-let* ((paths (romacs-agent-log--bound-paths (plist-get seg :paths) log-path log-end)))
-            (push (plist-put (copy-sequence seg) :paths paths) out)))
-         ((and (eq seg tail) (romacs-agent-log--active-missing-p seg log-path active-id)))
-         (t (push seg out))))
-      (nreverse out))))
-
 (defun romacs-agent-log--replay-ring (session records &optional keep-stream window)
   "Replay ring RECORDS into the current chat for SESSION; one that is an
 event (a `large' record's) is drawn as it is.

@@ -30,6 +30,13 @@
 (defvar romacs-agent-service-ring-tests--at nil
   "Where the session read is kept (:dir).")
 
+(defun romacs-agent-service-ring-tests--ops ()
+  "Callbacks for a live Claude session."
+  (list :unit-budget 1000000 :live-peer-p (lambda (_) t) :epoch (lambda (_) 1)
+        :adapter (lambda (_) "claude")
+        :bounded (lambda (events _) (romacs-agent-service--bounded events))
+        :token (lambda (_ _) "tok")))
+
 (defun romacs-agent-service-ring-tests--with (records last fn &optional journal turn-seq)
   "Call FN with a function that reads a page (UPTO COUNT), or what follows
 a seq (UPTO COUNT AFTER), the reply given, of a session at seq LAST whose ring holds what the function RECORDS
@@ -39,10 +46,7 @@ says it holds begins."
   (let* ((root (make-temp-file "rsv-ring-" t)) (dir (expand-file-name "s1" root))
          (log (expand-file-name "native.jsonl" root)) (turn romacs-agent-service-ring-tests--log)
          (session (romacs-agent--make :id "s1" :dir dir :harness 'claude :provider "claude" :cwd root :seq last))
-         (ops (list :unit-budget 1000000 :live-peer-p (lambda (_) t) :epoch (lambda (_) 1)
-                    :adapter (lambda (_) "claude")
-                    :bounded (lambda (events _) (romacs-agent-service--bounded events))
-                    :token (lambda (_ _) "tok"))))
+         (ops (romacs-agent-service-ring-tests--ops)))
     (unwind-protect
         (progn
           (make-directory dir t)
@@ -78,6 +82,57 @@ says it holds begins."
 (defun romacs-agent-service-ring-tests--seqs (reply)
   "The seqs of REPLY's units."
   (mapcar (lambda (unit) (gethash "seq" unit)) (gethash "units" reply)))
+
+(defun romacs-agent-service-ring-tests--texts (reply)
+  "Texts from REPLY in page order, including any repeats."
+  (should (eq (gethash "reset" reply) :false))
+  (cl-loop for unit across (gethash "units" reply)
+           append (cl-loop for event across (gethash "events" unit)
+                           for text = (gethash "text" event)
+                           when (stringp text) collect text)))
+
+(defun romacs-agent-service-ring-tests--check-pages (session meta held)
+  "Read SESSION where the ring holds HELD after the cutoff in META."
+  (cl-letf (((symbol-function 'romacs-agent--live-host-p) (lambda (_) t))
+            ((symbol-function 'romacs-agent--ring-host-p) (lambda (_) t))
+            ((symbol-function 'romacs-agent--request-ring)
+             (romacs-agent-test-ring
+              (lambda (query)
+                (list :meta meta :records (unless (plist-get query :meta-only) held))))))
+    (cl-flet ((read-page (upto)
+                (romacs-agent-test-history-read nil (romacs-agent-service-ring-tests--ops) session upto nil 3 4000)))
+      (should (equal (romacs-agent-service-ring-tests--texts (read-page 3)) '("ring 1" "ring 2" "ring 3")))
+      (let* ((romacs-agent-history-page '(1 262144 4194304))
+             (page (read-page 3))
+             (from (gethash "from" page)))
+        (should (equal (romacs-agent-service-ring-tests--texts page) '("ring 2" "ring 3")))
+        (should (< from 0))
+        (setq held nil meta (romacs-mcp--object "ring" t "seq" 3))
+        (let ((earlier (read-page (1- from))))
+          (should (equal (romacs-agent-service-ring-tests--texts earlier) '("ring 1")))
+          (should (eq (gethash "from" earlier) :null)))))))
+
+(ert-deftest romacs-agent-service-ring-across-two-logs ()
+  "Read all three prompts once, even when only the ring covers the new file."
+  (let* ((root (make-temp-file "rsv-segments-" t))
+         (session (romacs-agent--make :id "s1" :dir root :harness 'claude :cwd "/tmp" :seq 3))
+         (first (expand-file-name "projects/-tmp/a.jsonl" root))
+         (active (expand-file-name "projects/-tmp/b.jsonl" root))
+         (records (romacs-agent-service-ring-tests--records 1 3))
+         (lines (mapcar (lambda (r) (concat (json-serialize (gethash "in" r)) "\n")) records)))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory first) t)
+          (romacs-agent--set-segments
+           session (mapcar (lambda (id) (list :harness 'claude :config-dir root :id id)) '("a" "b")))
+          (dolist (split '(1 2))
+            (write-region (apply #'concat (take split lines)) nil first nil 'silent)
+            (write-region (apply #'concat (nthcdr split lines)) nil active nil 'silent)
+            (romacs-agent-service-ring-tests--check-pages
+             session (romacs-mcp--object "ring" t "seq" 3 "firstSeq" 3 "heldSeq" 3 "logPath" active
+                                         "logEnd" (if (= split 1) (string-bytes (nth 1 lines)) 0))
+             (last records))))
+      (delete-directory root t))))
 
 (ert-deftest romacs-agent-service-ring-idle-host-serves-its-logs ()
   "An idle host holds no records: a long session opens on its log's end."
