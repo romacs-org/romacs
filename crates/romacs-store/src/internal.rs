@@ -50,7 +50,7 @@ pub fn decode(bytes: &[u8]) -> Option<(u32, usize)> {
 /// `multibyte_length` checks it without raw-byte heads (`C0`, `C1`): 0 when
 /// BYTES start none. What `set-buffer-multibyte` `t` reads as one character.
 #[must_use]
-pub fn sequence_len(bytes: &[u8]) -> usize {
+pub(crate) fn sequence_len(bytes: &[u8]) -> usize {
     let cont = |n: usize| {
         bytes
             .get(1..n)

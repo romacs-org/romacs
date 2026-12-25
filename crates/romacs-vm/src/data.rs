@@ -76,8 +76,6 @@ impl super::gc::Consed {
 #[derive(Clone, romacs_snapshot::Snapshot)]
 pub(super) enum Object {
     // GC_CLASS(Free)
-    SyntaxTable(std::collections::BTreeMap<u32, romacs_regex::SyntaxClass>),
-    // GC_CLASS(Free)
     Float(f64),
     // GC_CLASS(Free)
     Bignum(Bignum),
@@ -185,7 +183,7 @@ impl Object {
             Object::Backing(_) => Some("a frozen backing"),
             // The terminal's device is the terminal host's, which a VM at
             // rest holds none of; the object is its parameters.
-            Object::Terminal(_) | Object::SyntaxTable(_) | Object::Float(_) | Object::Bignum(_) | Object::Window(_) | Object::Frame(_)
+            Object::Terminal(_) | Object::Float(_) | Object::Bignum(_) | Object::Window(_) | Object::Frame(_)
             | Object::WindowConfiguration(_) | Object::String(_) | Object::RawString(_) | Object::Vector(_)
             | Object::BoolVector(_) | Object::Record(_) | Object::CharTable(_) | Object::SubCharTable(_)
             | Object::Buffer(_) | Object::Marker(_) | Object::Overlay(_) | Object::Bytes(_)

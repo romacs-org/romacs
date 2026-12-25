@@ -46,8 +46,7 @@ macro_rules! display_id_type {
 display_id_type!(DisplayFrameId, u64);
 display_id_type!(DisplayWindowId, i64);
 display_id_type!(ImageId, u32);
-// Shader surface: a compositor-rendered texture created from Elisp
-// (`docs/display-engine/SHADER_SURFACES.md`).
+// Surface: a texture the compositor holds and draws like a glyph.
 display_id_type!(SurfaceId, u32);
 // Realized face id, scoped to the owning frame's face table. Basic faces
 // occupy 0..20; dynamic faces are allocated above that.
@@ -464,20 +463,6 @@ pub enum CursorLookStyle {
     Plain,
     #[default]
     Soft,
-}
-
-// ---------------------------------------------------------------------------
-// Easing (t in 0.0..=1.0, returns 0.0..=1.0)
-// ---------------------------------------------------------------------------
-
-/// Ease-out exponential: `1 − 2^(−10t)` — sharp deceleration.
-#[must_use]
-pub fn ease_out_expo(t: f32) -> f32 {
-    if t >= 1.0 {
-        1.0
-    } else {
-        1.0 - 2f32.powf(-10.0 * t)
-    }
 }
 
 #[cfg(test)]

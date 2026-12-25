@@ -35,7 +35,7 @@
 
 (defconst romacs-idioms-test--libraries
   '(romacs-agent-ui romacs-agent-board romacs-agent-history romacs-attach romacs-model
-    romacs-shader-playground romacs-shaders romacs-surface romacs-mcp romacs-pass)
+    romacs-surface romacs-mcp romacs-pass)
   "The libraries with keymaps a session does not load by itself.")
 
 (defconst romacs-idioms-test--anywhere
@@ -51,9 +51,7 @@
   "Commands a Romacs keymap binds that apply anywhere, each (COMMAND REASON).")
 
 (defconst romacs-idioms-test--literal-keys
-  '(("romacs-shader-playground.el" "mouse-2, RET: jump to this line in the playground"
-     "GNU's own wording for a button's help-echo, shown in a tooltip, which has no faces")
-    ("romacs-agent-browser.el" "the keys, in `kbd' notation (RET, TAB, <down>)"
+  '(("romacs-agent-browser.el" "the keys, in `kbd' notation (RET, TAB, <down>)"
      "MCP browser_act tool validation message showing the key syntax"))
   "Key names kept as text, each (FILE TEXT REASON).")
 

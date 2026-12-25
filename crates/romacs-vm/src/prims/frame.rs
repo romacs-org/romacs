@@ -150,7 +150,7 @@ fn capped(n: u64) -> u32 {
 /// `tab-bar-lines` its tab bar; `romacs-pane-header` its panes' headers, `pill` or `strip`, else
 /// none (VM2-PANE-HEADER), and `romacs-pane-header-header-line` where their header lines go;
 /// `fullscreen` its native window's state. Other parameters, and every parameter of a frame
-/// without a window system, are only stored; but an owner's frames, laid out for its master's display, take their fringes.
+/// without a window system, are only stored.
 fn handle_frame_parameter(cx: &mut Leaf<'_>, frame: Value, key: Value, value: Value) -> std::result::Result<(), Fault> {
     if cx.kind(key) != leaf::Kind::Symbol { return Ok(()); }
     let fringe = [cx.intern("left-fringe"), cx.intern("right-fringe")].iter().position(|&k| k == key);
@@ -230,7 +230,7 @@ defsubr! { name = "modify-frame-parameters", gnu = "frame.c:4243", effect = Glob
 fn modify_frame_parameters(cx, frame: Value, alist: Value) {
     // list_length validates ALIST, Fcar and Fcdr split each element, then
     // entries are stored in reverse order, each before its handler runs.
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     let mut elements = Vec::new();
     let mut seen = HashSet::default();
     let mut tail = alist;
@@ -458,7 +458,7 @@ fn delete_after_hook(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     // The hook may have deleted the frame already.
     if cx.windows().frame_live_p(frame) == Value::NIL { return Ok(Step::Done(Value::NIL)); }
     if cx.windows().is_child_frame(frame)? {
-        cx.windows().delete_frame(frame, force)?;
+        cx.windows().delete_child_frame(frame)?;
         return run_frame_hook(cx, "after-delete-frame-functions", frame, super::RETURN_NIL, vec![]);
     }
     check_top_deletable(cx, frame, force)?;

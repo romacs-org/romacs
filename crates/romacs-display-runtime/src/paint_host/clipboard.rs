@@ -1,7 +1,7 @@
 //! Clipboard requests share a deadline with the display worker.
 
 use super::PaintSender;
-use crate::thread_comm::{ClipboardCommand, ClipboardSelection, RenderCommand, Reply};
+use crate::thread_comm::{ClipboardCommand, RenderCommand, Reply};
 
 impl PaintSender {
     /// Ask the display worker for CLIPBOARD text. Only the evaluator waits,
@@ -13,7 +13,7 @@ impl PaintSender {
     pub fn clipboard_text(&self) -> Result<Option<String>, String> {
         romacs_display_protocol::call_count::count("sender.clipboard_text");
         self.clipboard_request(
-            |expires_at, request| ClipboardCommand::GetText { selection: ClipboardSelection::Clipboard, expires_at, request },
+            |expires_at, request| ClipboardCommand::GetText { expires_at, request },
             |reply| match reply {
                 Reply::Text(text) => text,
                 other => Err(format!("clipboard read answered {other:?}")),
@@ -30,7 +30,7 @@ impl PaintSender {
     pub fn clipboard_offers(&self) -> Result<Vec<String>, String> {
         romacs_display_protocol::call_count::count("sender.clipboard_offers");
         self.clipboard_request(
-            |expires_at, request| ClipboardCommand::Offers { selection: ClipboardSelection::Clipboard, expires_at, request },
+            |expires_at, request| ClipboardCommand::Offers { expires_at, request },
             |reply| match reply {
                 Reply::Offers(offers) => offers,
                 other => Err(format!("clipboard offer probe answered {other:?}")),
@@ -50,7 +50,6 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.clipboard_image");
         self.clipboard_request(
             |expires_at, request| ClipboardCommand::ReadImage {
-                selection: ClipboardSelection::Clipboard,
                 mime: mime.to_owned(),
                 max_bytes: crate::clipboard::MAX_IMAGE_BYTES,
                 expires_at,
@@ -73,7 +72,6 @@ impl PaintSender {
         romacs_display_protocol::call_count::count("sender.set_clipboard_text");
         self.clipboard_request(
             |expires_at, request| ClipboardCommand::SetText {
-                selection: ClipboardSelection::Clipboard,
                 text: Some(text.to_owned()),
                 expires_at,
                 request,

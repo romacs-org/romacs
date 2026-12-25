@@ -13,3 +13,6 @@ doctest = false
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

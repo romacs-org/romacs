@@ -16,7 +16,7 @@ use imap_parse::StatusKind;
 pub use allowlist::{ALLOW_RCPT_ENV, Refused, allow_recipients};
 pub use auth::{lookup_netrc, match_pass_entry, pass_show, resolve_password};
 pub use config::{
-    AccountConfig, ConfigureParams, ImapConfig, SecretString, SmtpConfig, SyncMode, TlsMode,
+    AccountConfig, ImapConfig, SecretString, SmtpConfig, SyncMode, TlsMode,
 };
 pub use imap::{FlagOp, ImapClient, TimeoutControl};
 pub use imap_parse::{

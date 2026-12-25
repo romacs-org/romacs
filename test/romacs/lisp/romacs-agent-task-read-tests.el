@@ -118,6 +118,13 @@ streaming.")
       (should (equal (plist-get tool :status) "completed"))
       (should (equal (plist-get tool :text) "a\nb")))
     (should (equal (plist-get (nth 3 activity) :title) "compacted"))
+    ;; A turn's step list reads as text.
+    (should (equal (plist-get (car (romacs-agent-task-read-items
+                                    '((:type steps :steps ((:text "look" :status "done") (:text "patch" :status "doing"))
+                                             :note "Tests first" :seq 1))
+                                    "activity"))
+                              :text)
+                   "Tests first\n[done] look\n[doing] patch"))
     ;; An item's id is its record's place: the same in either view.
     (should (equal (mapcar (lambda (item) (plist-get item :id)) messages)
                    '("user:s1" "assistant:s2" "assistant:s9" "message:s10" "assistant:s11")))

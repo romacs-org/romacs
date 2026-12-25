@@ -1,5 +1,4 @@
-//! Frame-scheduling evidence counters (Stage 0 of the frame scheduling plan,
-//! docs/plans/2026-07-11-cross-platform-frame-scheduling-and-animation-architecture.md).
+//! Frame-scheduling evidence counters.
 //!
 //! Process-wide monotonic counters incremented from the render thread's
 //! scheduling and presentation hot points. They change no policy; they exist

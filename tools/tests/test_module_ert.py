@@ -25,6 +25,8 @@ class ModuleERT(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.binary = built_host(ROOT)
+        # The real host's worlds, built once. A fake host gets an empty store.
+        cls.store = cls.enterClassContext(tempfile.TemporaryDirectory(prefix='romacs-ert-store-'))
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -48,7 +50,8 @@ class ModuleERT(unittest.TestCase):
         # (romacs#54).
         file_timeout, run_timeout = ('300', 600) if make else ('120', 240)
         env.update(MODULE='', SELECTOR='t', TEST_FILES='', EMACS_TEST_TIMEOUT=file_timeout,
-                   ROMACS_TEST_BINARY=str(binary or self.binary), ROMACS_TEST_STORE=str(self.home / 'store'))
+                   ROMACS_TEST_BINARY=str(binary or self.binary),
+                   ROMACS_TEST_STORE=str(self.home / 'store') if binary else self.store)
         if make:
             command = ['make', '--no-print-directory', 'check-gnosis-agent-romacs', *args]
         else:
@@ -215,7 +218,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
         native = 'test/packages/keymap-popup/keymap-popup-native-tests.el'
         batch = 'test/romacs/lisp/frame-batch-tests.el'
         command = [sys.executable, '-IB', 'tools/test-ert', '--related', native,
-                   '--related', batch, '--binary', str(self.binary), '--store', str(self.home)]
+                   '--related', batch, '--binary', str(self.binary), '--store', self.store]
         env = dict(os.environ, MODULE='', TEST_FILES='')
         for selector in ('t', '"^frame-batch-"'):
             with self.subTest(selector=selector):
@@ -228,7 +231,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
     def test_only_imported_results_do_not_cover_an_edited_suite(self):
         suite = 'test/romacs/lisp/romacs-buffer-switch-parity-tests.el'
         command = [sys.executable, '-IB', 'tools/test-ert', '--binary', str(self.binary),
-                   '--store', str(self.home), '--selector', 'romacs-buffer-switch-dedicated-nil']
+                   '--store', self.store, '--selector', 'romacs-buffer-switch-dedicated-nil']
         for mode, status in [('--file', 0), ('--related', 2)]:
             with self.subTest(mode=mode):
                 result = subprocess.run([*command, mode, suite], cwd=ROOT, timeout=120,
@@ -326,7 +329,7 @@ with open({str(record)!r}, 'a') as runs:
 (ert-deftest fixture-expensive () :tags '(:expensive-test) (should nil))
 (ert-deftest fixture-unstable () :tags '(:unstable) (should nil))
 """)
-        env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary))
+        env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary), ROMACS_TEST_STORE=self.store)
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--file', str(self.fixture)]
         result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -346,13 +349,8 @@ with open({str(record)!r}, 'a') as runs:
 
     def test_each_file_runs_in_its_own_process(self):
         first = self.home / 'first.el'
-        first.write_text("""(require 'ert)
-(setq fixture-leak t)
-(ert-deftest fixture-first () (should t))
-""")
-        self.fixture.write_text("""(require 'ert)
-(ert-deftest fixture-second () (should-not (boundp 'fixture-leak)))
-""")
+        first.write_text("(require 'ert)\n(setq fixture-leak t)\n(ert-deftest fixture-first () (should t))\n")
+        self.fixture.write_text("(require 'ert)\n(ert-deftest fixture-second () (should-not (boundp 'fixture-leak)))\n")
         result = self.invoke('--file', str(first))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('files=2 selected=2 started=2 completed=2 passed=2', result.stdout)
@@ -493,12 +491,15 @@ signal.pause()
         env = os.environ.copy()
         env.pop('XDG_RUNTIME_DIR', None)
         env.pop('ROMACS_TEST_RUNTIME_ROOT', None)
+        env.pop('ROMACS_WORLD', None)
         owned = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='rte-', dir='/tmp')))
         form = '''(let ((directory (romacs-test-socket-directory "rte-direct-")))
                      (unwind-protect
                          (princ (file-name-directory directory))
                        (delete-directory directory)))'''
-        command = [self.binary, '-Q', '--batch', '-l', str(support), '--eval', form]
+        host = [self.binary, '--world-store', self.store + '/worlds', '--world-preload', 'ert']
+        subprocess.run([*host, '--world-build', '--batch'], env=env, check=True, capture_output=True, timeout=240)
+        command = [*host, '-Q', '--batch', '-l', str(support), '--eval', form]
         roots = ((Path('/tmp'), {}), (owned, {'ROMACS_TEST_RUNTIME_ROOT': str(owned)}))
         for xdg in ({}, {'XDG_RUNTIME_DIR': str(self.home)}):
             for expected, runtime in roots:
@@ -514,9 +515,7 @@ signal.pause()
 
     def test_a_selector_that_empties_one_file_is_not_a_failure(self):
         other = self.home / 'other.el'
-        other.write_text("""(require 'ert)
-(ert-deftest other-pass () (should t))
-""")
+        other.write_text("(require 'ert)\n(ert-deftest other-pass () (should t))\n")
         result = self.invoke('--file', str(other), '--selector', '"^other-pass$"')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('EMPTY', result.stdout)
@@ -593,12 +592,13 @@ signal.pause()
             return submit(pool, fn, path, *args)
 
         with patch.object(executor, 'submit', record), patch.dict(
-                run.__globals__, prepared_store=lambda *a: (None, [], 'fixture'),
-                run_suite=lambda path, *a: path, report=lambda path, logs: reported.append(path)):
+                run.__globals__, prepared_store=lambda *a: nullcontext((None, [], 'fixture')),
+                run_suite=lambda path, *a: dict(path=path, status='pass'),
+                report=lambda result, logs: reported.append(result['path'])):
             results = run(args, files, self.binary, [], lambda: False)
         self.assertEqual(submitted, [files[1], files[2], files[0]])
         self.assertEqual(reported, files)
-        self.assertEqual(results, files)
+        self.assertEqual([result['path'] for result in results], files)
 
     def test_interrupted_run_keeps_started_files_and_no_success_summary(self):
         first, ready, logs = self.home / 'first.el', self.home / 'ready', self.home / 'logs'
@@ -611,7 +611,7 @@ signal.pause()
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--binary', str(self.binary),
                    '--file', str(first), '--file', str(self.fixture), '--file', str(queued),
                    '--selector', 't', '--jobs', '1',
-                   '--store', str(self.home / 'store'), '--logs', str(logs), '--timeout', '120']
+                   '--store', self.store, '--logs', str(logs), '--timeout', '120']
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as runner:
             try:
                 deadline = time.monotonic() + 90
@@ -783,10 +783,90 @@ if {builds!r} and '--world-build' in sys.argv:
         with patch.dict(os.environ, ROMACS_WORLD_STORE=str(self.home / 'outer')):
             result = self.invoke(binary=fake)
         self.assertIn('ERT batch world: none', result.stdout)
+        self.assertIn('ERT WARNING: every file booted from source (exit 0: no world built)', result.stderr)
         *_, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(run[:2], ['-Q', '--batch'])
         self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
                          'no store, none inherited from the runner')
+
+    def swept_store(self):
+        """A shared store a cleanup took the marker of, its images left."""
+        shared = self.home / 'swept' / 'worlds'
+        shared.mkdir(parents=True, mode=0o700)
+        (shared / ('a' * 64 + '.rwi')).write_text('image')
+        return shared
+
+    def test_a_refused_store_is_replaced_for_the_run_and_left_alone(self):
+        shared, logs = self.swept_store(), self.home / 'logs'
+        with patch.dict(os.environ, ROMACS_DIAGNOSTICS='1'):
+            result = self.invoke('--selector', 'fixture-pass', '--store', str(shared.parent), '--logs', str(logs))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ERT batch world: prepared', result.stdout)
+        self.assertRegex(result.stderr, rf'(?s)WARNING: .*{shared}.*is no world store.*; fix: .*move that directory away')
+        log, = logs.iterdir()
+        booted = [json.loads(line.partition(': ')[2]) for line in log.read_text().splitlines()
+                  if line.startswith('romacs-world: ') and '"mode"' in line]
+        self.assertEqual([boot['mode'] for boot in booted], ['restored'], 'the suite itself, not only its preparation')
+        store = Path(booted[0]['store'])
+        self.assertEqual((store.name, store.parent.parent), ('worlds', shared.parent), 'beside the shared store')
+        self.assertNotEqual(store, shared)
+        self.assertEqual([p.name for p in shared.parent.iterdir()], ['worlds'], 'the run removed its own store')
+        self.assertEqual([p.name for p in shared.iterdir()], ['a' * 64 + '.rwi'])
+
+    def failing_host(self, shared, own='pass'):
+        """A host that dies of SIGSEGV on the store SHARED, runs the Python OWN on any other,
+        and records each store a world is asked of."""
+        host, record = self.home / 'failing-host', self.home / 'stores'
+        host.write_text(f'''#!{sys.executable}
+import os, pathlib, resource, signal, sys
+if '--world-build' in sys.argv:
+    store = pathlib.Path(sys.argv[sys.argv.index('--world-store') + 1])
+    with open({str(record)!r}, 'a') as stores:
+        stores.write(f'{{store}}\\n')
+    if store == pathlib.Path({str(shared)!r}):
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        os.kill(os.getpid(), signal.SIGSEGV)
+    {own}
+    (store / 'w.rwi').write_text('')
+''')
+        host.chmod(0o700)
+        return host, lambda: [Path(line) for line in record.read_text().splitlines() if line != str(shared)]
+
+    def test_a_crash_on_the_shared_store_is_no_refusal_of_it(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared)
+        result = self.invoke('--store', str(shared.parent), binary=host)
+        self.assertIn('ERT batch world: prepared', result.stdout)
+        self.assertIn(f'made no world in {shared}: exit -11: ', result.stderr)
+        self.assertNotIn('move that directory', result.stderr)
+        self.assertEqual({store.parent.parent for store in own_stores()}, {shared.parent})
+
+    def test_both_failures_are_told_when_the_runs_own_store_fails_too(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared, own="sys.exit('no room for it')")
+        result = self.invoke('--store', str(shared.parent), binary=host)
+        for output in (result.stdout, result.stderr):
+            self.assertIn('from source', output)
+            self.assertIn('exit -11: ', output)
+            self.assertIn('; and in a store of its own, exit 1: no room for it', output)
+        self.assertNotIn('move that directory', result.stderr)
+        self.assertTrue(own_stores())
+        self.assertEqual([p.name for p in shared.parent.iterdir()], ['worlds'])
+
+    @unittest.skipIf(os.geteuid() == 0, 'root writes anywhere')
+    def test_the_runs_own_store_is_in_its_scratch_when_the_shared_disk_is_read_only(self):
+        shared = self.swept_store()
+        host, own_stores = self.failing_host(shared)
+        shared.parent.chmod(0o500)
+        self.addCleanup(shared.parent.chmod, 0o700)
+        scratch = self.home / 'scratch'
+        scratch.mkdir()
+        with patch.dict(os.environ, TMPDIR=str(scratch)):
+            result = self.invoke('--store', str(shared.parent), binary=host)
+        self.assertIn('ERT batch world: prepared', result.stdout, result.stderr)
+        self.assertTrue(own_stores())
+        self.assertTrue(all(store.is_relative_to(scratch) for store in own_stores()))
+        self.assertEqual(list(scratch.iterdir()), [], 'nothing is left')
 
     def test_timeout_kills_the_process_group(self):
         fake = self.home / 'hanging-host'

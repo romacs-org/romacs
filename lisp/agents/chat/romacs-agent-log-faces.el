@@ -254,6 +254,17 @@ have failed, a line under it that says why."
         (delete-region body at)
         (insert line)))))
 
+(defun romacs-agent-log--bare-headings (start at)
+  "Take the asterisks off reasoning headings, bold lines of START..AT."
+  (let ((heading (format "^\\(?:%s\\|[ \t]*\\)\\(\\*\\*\\)[^*\n]+\\(\\*\\*\\)$"
+                         (regexp-quote (concat (romacs-agent-glyph 'thinking) " ")))))
+    (romacs-agent-log--writing
+      (save-excursion
+        (goto-char start)
+        (while (re-search-forward heading at t)
+          (delete-region (match-beginning 2) (match-end 2))
+          (delete-region (match-beginning 1) (match-end 1)))))))
+
 (defun romacs-agent-log--close-stream (&optional discard)
   "Close the current stream and release its markers.
 Finish rendering a reply's Markdown unless DISCARD is non-nil."
@@ -263,7 +274,8 @@ Finish rendering a reply's Markdown unless DISCARD is non-nil."
                 (at (romacs-agent-log-stream-at stream)))
       (if discard (romacs-agent-log-faces-drop)
         (when (eq (romacs-agent-log-stream-kind stream) 'thinking)
-          (romacs-agent-log--compact-headings start at))
+          (romacs-agent-log--compact-headings start at)
+          (romacs-agent-log--bare-headings start at))
         (when (eq (romacs-agent-log-stream-kind stream) 'text)
           (romacs-agent-log-faces-end start at)
           (romacs-agent-log-tables-draw start at)))

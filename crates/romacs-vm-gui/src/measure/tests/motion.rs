@@ -540,11 +540,11 @@ fn non_plain_upward_jump_wrapped_boundary() {
 #[test]
 fn next_line_near_the_bottom_over_tall_and_wrapped_rows() {
     crate::evaluator::on_evaluator(|| {
-        let mut vm = Vm::new();
+        let (mut vm, loadup) = crate::test_world::chain(Boot::LOADUP);
         vm.set_frame_geometry(600, 410, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "next-line-near-bottom");
-        crate::startup::initialize_loadup(&mut vm, None).unwrap();
+        crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
         vm.set_layout_host(Some(Box::new(Host { engine })));
         vm.eval_source(r#"(progn (switch-to-buffer (get-buffer-create "notes.org"))

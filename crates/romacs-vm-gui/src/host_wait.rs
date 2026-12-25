@@ -42,11 +42,6 @@ impl HostWake {
             let _ = signal.try_send(());
         })
     }
-
-    /// Consume any pending wake token.
-    pub fn drain(&self) {
-        while self.ready.try_recv().is_ok() {}
-    }
 }
 
 /// What woke [`wait`].

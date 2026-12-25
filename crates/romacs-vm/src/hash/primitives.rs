@@ -47,7 +47,7 @@ impl Vm {
         }
     }
     fn hash_other_primitive(&mut self, p: Primitive, start: usize, n: usize) -> Hashed<Value> {
-        use Primitive::{Clrhash, DefineHashTableTest, HashKeyAt, HashNext, HashTableContainsP, HashTableP, HashValueAt, MakeHashTable};
+        use Primitive::{Clrhash, DefineHashTableTest, HashTableP, MakeHashTable};
         let (min, max) = p.arity();
         if n < min || max.is_some_and(|max| n > max) {
             return Err(HashFault::Arity(p, n));
@@ -59,7 +59,6 @@ impl Vm {
                 self.make_hash_table(options)
             }
             HashTableP => Ok(Value::from_bool(self.table(args[0]).is_ok())),
-            HashTableContainsP => Ok(Value::from_bool(self.table_lookup(args[1], args[0], |_, _| ())?.found.is_some())),
             Clrhash => {
                 let v = args[0];
                 self.table(v)?;
@@ -75,7 +74,6 @@ impl Vm {
                     .map_err(HashFault::Internal)?;
                 Ok(value)
             }
-            HashNext | HashKeyAt | HashValueAt => Err(HashFault::Error("Retired maphash cursor", None)),
             _ => self.hash_table_property(p, args[0]),
         }
     }
@@ -99,13 +97,6 @@ impl Vm {
             Op::CopyHashTable => {
                 let copy = table.clone();
                 Ok(self.allocate_object(data::Object::HashTable(Box::new(copy))))
-            }
-            Op::HashTableKeys | Op::HashTableValues => {
-                // subr-x pushes in maphash order, so the result is reversed.
-                let items: Vec<_> = table.entries().rev()
-                    .map(|(_, k, v)| if p == Op::HashTableKeys { k } else { v })
-                    .collect();
-                Ok(self.list_value(&items))
             }
             _ => unreachable!("hash primitive dispatch"),
         }

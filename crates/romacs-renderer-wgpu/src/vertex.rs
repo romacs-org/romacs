@@ -60,7 +60,7 @@ impl SolidRect for RectInstance {
     }
 }
 
-/// Vertex for textured quads (images, video, webkit).
+/// Vertex for textured quads (images, surfaces).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct TextureVertex {

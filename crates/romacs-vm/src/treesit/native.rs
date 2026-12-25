@@ -426,9 +426,9 @@ impl Parser {
     /// The same, given up past BUDGET of the parser's progress checks, one
     /// each hundred parser operations, which it spends: Err then, the
     /// parser reset.
-    pub(crate) fn parse_within(&mut self, old: Option<&Tree>, source: &dyn Source, budget: &mut u32)
+    pub(crate) fn parse_within(&mut self, old: &Tree, source: &dyn Source, budget: &mut u32)
                                -> Result<Option<Tree>, Halt> {
-        self.parse_checked(old, source, Bound::of(source.len()), || match budget.checked_sub(1) {
+        self.parse_checked(Some(old), source, Bound::of(source.len()), || match budget.checked_sub(1) {
             Some(left) => { *budget = left; false }
             None => true,
         })

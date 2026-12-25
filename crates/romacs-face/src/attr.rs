@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::datum::{BoundedDatum, Datum, float_to_lisp};
+use crate::datum::{BoundedDatum, Datum};
 
 /// The sixteen attributes GNU's `face-attribute-name-alist` reports, in its
 /// order. `:inherit` is not an attribute here: it is the face graph's edge
@@ -85,7 +85,7 @@ impl Attribute {
 /// A face height: absolute decipoints, or a scale of whatever it merges onto.
 ///
 /// GNU also accepts a function of the underlying height. A function is code,
-/// not data, so it cannot live in an immutable face; see ledger/divergences.
+/// not data, so it cannot live in an immutable face.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub enum Height {
@@ -113,7 +113,7 @@ impl Height {
     }
 }
 
-/// A specified attribute value. [`validate`] checks which variants each
+/// A specified attribute value. `validate` checks which variants each
 /// attribute accepts when reading a face spec.
 #[derive(Clone, Debug, PartialEq, romacs_snapshot::Snapshot)]
 pub enum Value {
@@ -128,29 +128,6 @@ pub enum Value {
     Int(i64),
     /// A structured underline or box plist, or a stipple bitmap spec.
     Structured(BoundedDatum),
-}
-
-impl Value {
-    pub fn to_datum(&self) -> Datum {
-        match self {
-            Value::Str(s) => Datum::Str(s.clone()),
-            // Never `nil' or `t': no font table lists either.
-            Value::Symbol(s) => Datum::Symbol(s.clone()),
-            Value::Height(Height::Absolute(i)) | Value::Int(i) => Datum::Int(*i),
-            Value::Height(Height::Relative(f)) => Datum::Float(*f),
-            Value::Bool(true) => Datum::T,
-            Value::Bool(false) => Datum::Nil,
-            Value::Structured(d) => (**d).clone(),
-        }
-    }
-
-    #[must_use]
-    pub fn to_lisp(&self) -> String {
-        match self {
-            Value::Height(Height::Relative(f)) => float_to_lisp(*f),
-            other => other.to_datum().to_lisp(),
-        }
-    }
 }
 
 /// One attribute slot of a face record.
@@ -174,15 +151,6 @@ impl Slot {
                 Slot::Set(Value::Height(h.merge(Some(*u))))
             }
             (s, _) => s.clone(),
-        }
-    }
-
-    #[must_use]
-    pub fn to_lisp(&self) -> String {
-        match self {
-            Slot::Unspecified => "unspecified".into(),
-            Slot::Reset => "reset".into(),
-            Slot::Set(v) => v.to_lisp(),
         }
     }
 }
@@ -308,11 +276,7 @@ const SLANTS: &[&str] = &[
 /// Returns [`AttrError`] for an unsupported value. Absolute heights must be
 /// positive. A scale must yield at least one decipoint from ten and is
 /// invalid on the default face.
-pub fn validate(face: &str, attr: Attribute, value: &BoundedDatum) -> Result<Slot, AttrError> {
-    validate_raw(face, attr, value)
-}
-
-pub(crate) fn validate_raw(face: &str, attr: Attribute, value: &Datum) -> Result<Slot, AttrError> {
+pub(crate) fn validate(face: &str, attr: Attribute, value: &Datum) -> Result<Slot, AttrError> {
     use Attribute as A;
     match value.as_symbol() {
         Some("unspecified") => return Ok(Slot::Unspecified),

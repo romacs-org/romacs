@@ -11,7 +11,7 @@ fn startup_keeps_bootstrap_geometry_and_applies_server_titles_immediately() {
         for cmd in [
             WindowCommand::RealizeFrame {
                 frame, width: 640, height: 480, title: "adopted".into(),
-                visual: None, adopt_primary: true, request: Some(11),
+                adopt_primary: true, request: Some(11),
             },
             WindowCommand::SetWindowTitle { frame, title: "updated".into() },
         ] {

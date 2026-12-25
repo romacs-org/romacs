@@ -67,8 +67,6 @@ fn first_write_warns_waiting_and_late_editors_until_repaired() {
             "--ring",
             "--input",
             input.to_str().unwrap(),
-            "--input-tag",
-            "7",
             "--",
             "cat",
         ]
@@ -92,7 +90,7 @@ fn first_write_warns_waiting_and_late_editors_until_repaired() {
     let _host = writer.join().unwrap().unwrap();
     assert!(!input.exists());
     for editor in [&mut early, &mut late, &mut waiting_editor(&socket)] {
-        assert_eq!(receive(editor)["in"]["romacsRequest"], 7);
+        assert_eq!(receive(editor)["in"]["prompt"], "first");
         assert!(receive(editor)["attached"].is_number());
     }
     std::fs::remove_dir_all(dir).unwrap();

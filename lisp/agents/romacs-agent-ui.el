@@ -96,7 +96,6 @@ fork), said by no one: the quietest row.")
       (romacs-agent-log--activity-refresh)))
   (romacs-agent-ui--headers-remake))
 
-(add-hook 'romacs-icons-refresh-hook #'romacs-agent-ui--glyphs-changed)
 (add-hook 'after-setting-font-hook #'romacs-agent-ui--glyphs-changed)
 (add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-ui--glyphs-changed)
 

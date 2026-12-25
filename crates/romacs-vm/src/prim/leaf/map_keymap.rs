@@ -18,7 +18,6 @@ impl Leaf<'_> {
             if eq { return Ok(a == b); }
             self.equal(a, b).map_err(|e| match e {
                 crate::hash::HashFault::Wrong(p, v) => Fault::Wrong(p, v),
-                crate::hash::HashFault::Error("circular-list", Some(v)) => Fault::Circular(v),
                 crate::hash::HashFault::Error(m, _) => Fault::Error(m.into()),
                 _ => Fault::Error("equal failed".into()),
             })

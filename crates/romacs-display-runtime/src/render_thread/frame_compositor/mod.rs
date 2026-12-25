@@ -6,9 +6,7 @@
 //! presentations, and media surfaces.
 //!
 //! GNU-compatible editor state stays authoritative and changes atomically;
-//! nothing here mutates window geometry or re-runs Lisp. See
-//! `tmp/romacs-temporal-presentation-architecture.md` for the target
-//! ownership model this module is being grown into.
+//! nothing here mutates window geometry or re-runs Lisp.
 
 use std::collections::{HashMap, HashSet};
 

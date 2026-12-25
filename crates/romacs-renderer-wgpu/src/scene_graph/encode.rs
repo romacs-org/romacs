@@ -76,7 +76,6 @@ impl Uploaded {
         pipelines: &Pipelines,
         texture: &TargetTexture,
         clear: Color,
-        timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
         let uniforms = Uniforms::new(texture.size.map(px::of), 1.0);
         queue.write_buffer(&texture.uniforms, 0, bytemuck::bytes_of(&uniforms));
@@ -92,7 +91,7 @@ impl Uploaded {
                 depth_slice: None,
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: timestamps,
+            timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
         });

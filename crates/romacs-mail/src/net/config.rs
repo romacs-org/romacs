@@ -2,18 +2,6 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Top-level `configure` request payload from `doc/mail-protocol.org`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ConfigureParams {
-    pub root: String,
-    #[serde(default)]
-    pub ignore: Vec<String>,
-    #[serde(default)]
-    pub readonly: bool,
-    #[serde(default)]
-    pub accounts: Vec<AccountConfig>,
-}
-
 /// One configured mail account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountConfig {
@@ -193,11 +181,12 @@ mod tests {
                 }
             ]
         }"#;
-        let cfg: ConfigureParams = serde_json::from_str(json).expect("valid protocol json");
+        let cfg: crate::model::MailConfig = serde_json::from_str(json).expect("valid protocol json");
         assert_eq!(cfg.root, "~/Mail");
         assert!(!cfg.readonly);
-        assert_eq!(cfg.accounts.len(), 1);
-        let acc = &cfg.accounts[0];
+        let accounts: Vec<_> = cfg.parsed_accounts().collect::<Result<_, _>>().expect("the account parses");
+        assert_eq!(accounts.len(), 1);
+        let acc = &accounts[0];
         assert_eq!(acc.name, "Work");
         assert_eq!(acc.display.as_deref(), Some("Me"));
         let smtp = acc.smtp.as_ref().expect("smtp present");

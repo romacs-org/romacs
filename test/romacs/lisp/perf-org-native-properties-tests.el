@@ -71,6 +71,80 @@
     (should (equal (car native)
                    (car (perf-org-native--parse "* A x\\\\\nb\n" 'object nil))))))
 
+(ert-deftest perf-org-native-entry-put-in-the-nodes-buffer ()
+  "A property set through a node goes to the entry it was read from."
+  (dolist (read (list #'org-element-at-point #'org-element-context
+                      (lambda () (org-element-map (org-element-parse-buffer) 'bold #'identity nil t))))
+    (with-temp-buffer
+      (insert "* Source\nsome *bold* text\n")
+      (org-mode)
+      (search-backward "bold")
+      (let ((node (let ((org-romacs-native-engine t)) (funcall read))))
+        (with-temp-buffer
+          (insert "* Other\ntext\n")
+          (org-mode)
+          (org-entry-put node "KEY" "value")
+          (should (equal (buffer-string) "* Other\ntext\n")))
+        (should (equal (org-entry-get (point-min) "KEY") "value"))))))
+
+(ert-deftest perf-org-native-entry-put-after-the-indirect-buffer ()
+  "A node read in an indirect buffer outlives it, as its text does."
+  (with-temp-buffer
+    (insert "* A\n*text*\n* B\nmore\n")
+    (org-mode)
+    (let* ((org-element-use-cache nil)
+           (view (make-indirect-buffer (current-buffer) " *org-view*" t))
+           (read (lambda (native)
+                   (let ((org-romacs-native-engine native))
+                     (with-current-buffer view
+                       (goto-char 8)
+                       (org-element-context)))))
+           (node (funcall read t)))
+      (with-current-buffer view
+        (should (equal (perf-org-native--elem-sig node)
+                       (perf-org-native--elem-sig (funcall read nil)))))
+      (kill-buffer view)
+      (org-entry-put (org-element-lineage node 'paragraph) "KEY" "value")
+      (should (equal (org-entry-get 1 "KEY") "value")))))
+
+(ert-deftest perf-org-native-deferred-parse-leaves-bounds ()
+  "A parse that keeps what is deferred gives Lisp's bounds, not yet narrowed."
+  (dolist (text '("* H\nabc\n" "* H\nSCHEDULED: <2024-01-01 Mon>\nabc\n" "* H\n** I\nabc\n* J\n"))
+    (with-temp-buffer
+      (insert text)
+      (org-mode)
+      (dolist (granularity '(headline element nil))
+        (should (equal (perf-org-native--standard-facts granularity 'defer t)
+                       (perf-org-native--standard-facts granularity 'defer nil)))))))
+
+(ert-deftest perf-org-native-heading-at-point-reads-on-demand ()
+  "A heading's node finds what the entry gained after the node was read."
+  (let ((org-element-use-cache nil))
+    (dolist (native '(t nil))
+      (with-temp-buffer
+        (insert "* H\nabc\n")
+        (org-mode)
+        (let* ((org-romacs-native-engine native)
+               (node (org-element-at-point 1)))
+          (should (equal (list (org-element-property :robust-begin node)
+                               (org-element-property :robust-end node))
+                         '(7 9)))
+          (org-entry-put 1 "KEY" "value")
+          (should (equal (org-element-property :KEY node) "value")))))))
+
+(ert-deftest perf-org-native-far-from-the-top ()
+  "What stands far below the top of a long text knows how the text begins."
+  (dolist (text (list (concat (make-string 5000 ?\n) "text\n")
+                      (concat (mapconcat #'identity (make-list 7000 "some words\n\n\n")) "late\n")))
+    (with-temp-buffer
+      (insert text)
+      (org-mode)
+      (let* ((org-element-use-cache nil)
+             (read (lambda (native)
+                     (let ((org-romacs-native-engine native))
+                       (perf-org-native--elem-sig (org-element-at-point (point-max)))))))
+        (should (equal (funcall read t) (funcall read nil)))))))
+
 (ert-deftest perf-org-native-refuses-other-syntax ()
   "The native engine leaves a buffer alone whose syntax settings are not the default."
   (with-temp-buffer

@@ -79,20 +79,20 @@ fn fixnum_constants_and_predicates() {
         "S109 GNU fixnum constants"
     );
     for n in BOUNDS {
-        let source = format!("(list (integerp {n}) (fixnump {n}) (bignump {n}))");
+        let source = format!("(list (integerp {n}) (fixnump {n}))");
         let actual = eval_display(&mut vm, &source);
         assert_eq!(
             actual,
-            Ok("(t t nil)".into()),
+            Ok("(t t)".into()),
             "S109 integer predicates {n}"
         );
     }
     for source in ["nil", "t", "1.0", "\"1\"", "'(1)", "[1]"] {
-        let source = format!("(list (integerp {source}) (fixnump {source}) (bignump {source}))");
+        let source = format!("(list (integerp {source}) (fixnump {source}))");
         let actual = eval_display(&mut vm, &source);
         assert_eq!(
             actual,
-            Ok("(nil nil nil)".into()),
+            Ok("(nil nil)".into()),
             "S109 noninteger predicates"
         );
     }

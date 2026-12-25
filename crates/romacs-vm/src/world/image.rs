@@ -272,7 +272,7 @@ fn image_fields<T: super::safe::SnapshotSafe + super::safe::Schema>(vm: AtRest, 
 /// the save arena: made at rest (`Vm::rest_copy`), its generations settled
 /// as a world's are (the minors' books it carries) but keeping its slots'
 /// write generations, and boxed as the image's root for KEY, with no carry.
-/// The fields to write it with (`arena::write_save`). What a world is
+/// The fields to write it with (`arena::write_live`). What a world is
 /// checked for the copy holds by its making: its pass began on a VM at rest
 /// (`Vm::copy_at_rest`), what a world holds at rest it makes anew
 /// (`#[snapshot(at_rest)]`, `#[snapshot(fresh)]`), its tables are dense

@@ -349,14 +349,6 @@ impl RemoteManager {
         }
     }
 
-    pub fn project_files(&self, remote: &RemotePath, ignores: Vec<String>, max_entries: u32, quit: &mut Quit<'_>) -> Result<Vec<String>, RpcError> {
-        let conn = self.get_or_connect(remote, quit)?;
-        match conn.ask(Request::ProjectFiles { root: remote.localname.clone(), ignores, max_entries }, quit)? {
-            Response::TextList(files) => Ok(files),
-            other => Err(RpcError::new(ErrorCode::Io, format!("unexpected project_files reply: {other:?}"))),
-        }
-    }
-
     pub fn grep(&self, remote: &RemotePath, pattern: String, case_insensitive: bool, max_matches: u32, quit: &mut Quit<'_>) -> Result<Vec<GrepMatch>, RpcError> {
         let conn = self.get_or_connect(remote, quit)?;
         match conn.ask(Request::Grep { root: remote.localname.clone(), pattern, case_insensitive, max_matches }, quit)? {
