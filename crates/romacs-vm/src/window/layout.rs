@@ -310,16 +310,8 @@ impl Vm {
         let native = self.top_geometry(frame)?;
         let Some((frame_width, frame_height)) = self.host_inner(frame, native.width, native.height) else { return Ok(None) };
         if cell.line == 0 || cell.column == 0 || frame_height < 2 * cell.line { return Ok(None); }
-        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome {
-            inner_width: frame_width,
-            inner_height: frame_height,
-            cell,
-            prev_line: self.window_state.line,
-            mini_lines: 1,
-            mini_reserved: native.mini_reserved,
-            hosted_mini: self.minibuffer_host(frame).is_some(),
-            tab_bar_lines: self.tab_bar_lines(frame),
-        });
+        let chrome = self.top_frame_chrome(frame, frame_width, frame_height, cell)?;
+        let bands = window_geometry::plan_top_frame_bands(TopFrameChrome { mini_lines: 1, ..chrome });
         let mut geometry = vec![];
         let root = self.frame(frame)?.root;
         if self.plan_window_geometry(root, bands.root_rect, (bands.growth.0, 0), cell, &mut geometry).is_err() {
