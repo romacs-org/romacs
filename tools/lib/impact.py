@@ -247,6 +247,7 @@ QUICK_TOOLS = {
     'tools/lib/nonincremental_harnesses.txt': ('test_nonincremental_harnesses',),
     'tools/lib/smells.py': ('test_smells', 'test_smells_functions'),
     'tools/lib/source_census.py': ('test_smells', 'test_smells_functions'),
+    'tools/lib/state_census.py': ('test_smells_functions',),
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),

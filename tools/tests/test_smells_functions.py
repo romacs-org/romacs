@@ -126,5 +126,81 @@ class CheckFunctionsTest(RepoTest):
             self.assertEqual(self.held(), ([], [OWN_LISP, OWN_RUST]))
 
 
+def static(name, held='Mutex<u8>'):
+    return f'static {name}: {held} = make();\n'
+
+
+def struct(name, fields, types=('u8', 'bool', 'String')):
+    return f'struct {name} {{\n' + ''.join(f'    pub f{n}: {types[n % len(types)]},\n' for n in range(fields)) + '}\n'
+
+
+def defstruct(name, slots):
+    return f'(cl-defstruct ({name} (:copier nil))\n  "Doc."\n' + ''.join(f'  (s{n} nil)\n' for n in range(slots)) + ')\n'
+
+
+class StateTest(RepoTest):
+    """No change adds a mutable static, or a struct over the limit, or a field to one."""
+
+    def rust(self, *parts, path=OWN_RUST):
+        self.write(path, ''.join(parts))
+
+    def assert_rises(self, *starts):
+        found = self.check()[0]
+        self.assertEqual(len(found), len(starts), found)
+        for line, start in zip(found, starts):
+            self.assertTrue(line.startswith(start) and '; fix: ' in line, line)
+
+    def test_a_new_mutable_static_fails_wherever_the_cell_is(self):
+        self.write('crates/a/src/held.rs', 'pub struct Held { log: Mutex<u8> }\npub type Shared = RwLock<u8>;\n')
+        self.commit()
+        for new in (static('NEW'), 'static mut NEW: u8 = 0;\n', static('NEW', 'OnceLock<Mutex<u8>>'),
+                    static('NEW', 'OnceLock<held::Held>'), static('NEW', 'Shared'), static('NEW', '[AtomicU8; 2]'),
+                    'thread_local! {\n    ' + static('NEW', 'RefCell<Option<String>>') + '}\n',
+                    'fn f() {\n    ' + static('NEW', 'Cell<u8>') + '}\n'):
+            with self.subTest(new):
+                self.rust(new)
+                self.assert_rises('mutable_statics: 1 in non-test Rust, above the 0 of the merge-base; '
+                                  'new: NEW (crates/a/src/lib.rs:')
+
+    def test_what_is_read_only_declared_or_a_tests_is_no_mutable_static(self):
+        self.rust(static('TABLE', 'LazyLock<Vec<u8>>'), static('MADE', 'OnceLock<HashMap<&\'static str, Cellar>>'),
+                  '// SMELL(mutable-static): the handler of a signal reads it\n', static('FLAG', 'AtomicBool'),
+                  '#[cfg(test)]\nmod tests {\n', static('SEEN'), '}\n// static OLD: Mutex<u8>\n')
+        self.write('crates/romacs-allocator/src/lib.rs', static('HEAP'))
+        self.assert_rises()
+
+    def test_a_mutable_static_renamed_or_moved_is_no_rise(self):
+        self.rust(static('A'), static('B'))
+        self.commit()
+        self.rust(static('RENAMED'))
+        self.rust(static('B'), path='crates/b/src/lib.rs')
+        self.assert_rises()
+        self.rust(static('B'), static('C'), path='crates/b/src/lib.rs')
+        self.assert_rises('mutable_statics: 3 in non-test Rust, above the 2 of the merge-base; new: '
+                          'RENAMED (crates/a/src/lib.rs:1), C (crates/b/src/lib.rs:2)')
+
+    def test_a_struct_over_the_limit_may_not_be_new_or_grow(self):
+        self.rust(struct('Wide', 20), struct('Near', 15))
+        self.write(OWN_LISP, defstruct('romacs-wide', 20) + defstruct('romacs-near', 15))
+        self.commit()
+        self.rust(struct('Wide', 21), struct('Near', 16))
+        self.write(OWN_LISP, defstruct('romacs-wide', 21) + defstruct('romacs-near', 16))
+        self.assert_rises('wide_structs: crates/a/src/lib.rs:1: Wide grew to 21 fields from 20',
+                          'wide_structs: lisp/agents/romacs-a.el:1: romacs-wide grew to 21 fields from 20',
+                          'wide_structs: crates/a/src/lib.rs:24: Near is new at 16 fields, over 15',
+                          'wide_structs: lisp/agents/romacs-a.el:25: romacs-near is new at 16 fields, over 15')
+
+    def test_a_struct_that_shrinks_moves_declares_itself_or_is_a_table_passes(self):
+        self.rust(struct('Wide', 20), struct('Moved', 20))
+        self.commit()
+        self.rust(struct('Wide', 19), struct('Table', 40, ('usize', 'Option<usize>')),
+                  '// SMELL(wide-struct): one row of the database\n#[derive(Clone)]\npub(crate) ', struct('Row', 30),
+                  'struct Near {\n    #[cfg(test)]\n    probe: u8,\n    map: HashMap<u8, (u8, u8)>,\n',
+                  struct('X', 14).split('\n', 1)[1])
+        self.rust(struct('Moved', 20), path='crates/b/src/lib.rs')
+        self.write(OWN_LISP, ';; SMELL(wide-struct): one row of the index\n' + defstruct('romacs-row', 30))
+        self.assert_rises()
+
+
 if __name__ == '__main__':
     unittest.main()
