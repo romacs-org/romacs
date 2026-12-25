@@ -6,6 +6,7 @@ use crate::db::name::refuse_gone;
 use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
 use crate::db::search::{clear_search_results, execute_count};
 use crate::db::tags::{folders, tag_counts};
+use crate::lock;
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
 use crate::model::{
     AccountStatus, IndexStatus, MAX_LINE_BYTES, MailConfig, MailError, SearchReply, StatusPayload,
@@ -192,11 +193,8 @@ impl SharedState {
             .map_err(|_| MailError::Internal("writer dropped reply".into()))?
     }
 
-    fn config(&self) -> Result<MailConfig, MailError> {
-        self.config
-            .lock()
-            .map(|cfg| cfg.clone())
-            .map_err(|_| MailError::Internal("config lock poisoned".into()))
+    fn config(&self) -> MailConfig {
+        lock::hold(&self.config).clone()
     }
 
     /// Queue at most one incremental local Maildir rescan pass on the writer thread.
@@ -207,32 +205,24 @@ impl SharedState {
     }
 
     fn snapshot_status(&self) -> StatusPayload {
-        let accounts = self
-            .config
-            .lock()
-            .map(|c| {
-                c.account_names()
-                    .into_iter()
-                    .map(|name| {
-                        self.sync.status(&name).unwrap_or(AccountStatus {
-                            name,
-                            state: "idle".into(),
-                            error: None,
-                            last: None,
-                        })
-                    })
-                    .collect()
+        let accounts = lock::hold(&self.config)
+            .account_names()
+            .into_iter()
+            .map(|name| {
+                self.sync.status(&name).unwrap_or(AccountStatus {
+                    name,
+                    state: "idle".into(),
+                    error: None,
+                    last: None,
+                })
             })
-            .unwrap_or_default();
+            .collect();
         StatusPayload { accounts, index: self.index_status().clone() }
     }
 
     fn broadcast(&self, line: &str) {
-        let Ok(mut guard) = self.clients.lock() else {
-            return;
-        };
         // Never drop a live client on a full event queue; drop the redundant event instead.
-        guard.retain(|tx| {
+        lock::hold(&self.clients).retain(|tx| {
             !matches!(
                 tx.try_send(line.to_owned()),
                 Err(TrySendError::Disconnected(_))
@@ -241,16 +231,14 @@ impl SharedState {
     }
 
     fn emit_status(&self, force: bool) {
-        let should_emit = self.last_status_emit.lock().is_ok_and(|mut last| {
-            let now = Instant::now();
-            if force || last.is_none_or(|t| now.duration_since(t) >= STATUS_THROTTLE) {
-                *last = Some(now);
-                true
-            } else {
-                false
-            }
-        });
-        if should_emit {
+        let now = Instant::now();
+        let mut last = lock::hold(&self.last_status_emit);
+        let due = force || last.is_none_or(|t| now.duration_since(t) >= STATUS_THROTTLE);
+        if due {
+            *last = Some(now);
+        }
+        drop(last);
+        if due {
             let payload = self.snapshot_status();
             if let Ok(val) = serde_json::to_value(payload) {
                 self.broadcast(&format_event_line("status", &val));
@@ -389,9 +377,7 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         banner.push('\n');
         let _ = out.send(banner);
     }
-    if let Ok(mut clients) = shared.clients.lock() {
-        clients.push(out.clone());
-    }
+    lock::hold(&shared.clients).push(out.clone());
     let writer = thread::spawn(move || client_write_loop(writer_stream, &rx));
     let reader = open_reader(&shared.paths.index_path).ok();
     let client = Client {
@@ -402,9 +388,7 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         jobs: RefCell::default(),
     };
     client.serve(stream);
-    if let Ok(mut clients) = client.shared.clients.lock() {
-        clients.retain(|other| !other.same_channel(&client.out));
-    }
+    lock::hold(&client.shared.clients).retain(|other| !other.same_channel(&client.out));
     for job in client.jobs.take() {
         let _ = job.join();
     }
@@ -557,21 +541,16 @@ impl Client {
     fn count(&self, params: &Value) -> Result<Value, MailError> {
         let query = req_str(params, "query")?;
         let count = self.with_reader(|conn| {
-            execute_count(
-                conn,
-                self.shared.fast_index.read().ok().as_deref(),
-                query,
-                clock(params),
-            )
+            execute_count(conn, Some(&*lock::read(&self.shared.fast_index)?), query, clock(params))
         })?;
         Ok(json!({ "count": count }))
     }
 
     fn tags(&self, params: &Value) -> Result<Value, MailError> {
         self.with_reader(|conn| {
-            let index = self.shared.fast_index.read().ok();
+            let index = lock::read(&self.shared.fast_index)?;
             let clock = clock(params);
-            let tags = tag_counts(conn, index.as_deref(), clock.now, clock.utc_offset)?;
+            let tags = tag_counts(conn, Some(&index), clock.now, clock.utc_offset)?;
             drop(index);
             Ok(json!({ "tags": tags, "folders": folders(conn)? }))
         })
@@ -615,7 +594,7 @@ fn clock(params: &Value) -> Clock {
 fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let path_str = req_str(params, "path")?;
     let from = req_str(params, "from")?;
-    let cfg = shared.config()?;
+    let cfg = shared.config();
     let account = cfg.find_account_by_from(from)?;
     let spool = Path::new(path_str);
     let raw = std::fs::read(spool)
@@ -717,7 +696,7 @@ fn handle_sync(params: &Value, shared: &SharedState) -> Result<Value, MailError>
         other => return Err(MailError::Invalid(format!("account is not a name: {other}"))),
     };
     if params["dry_run"] == true {
-        let cfg = shared.config().unwrap_or_default();
+        let cfg = shared.config();
         let reports = dry_run_accounts(&cfg, &shared.paths.index_path, account)?;
         return Ok(json!({ "accounts": reports }));
     }

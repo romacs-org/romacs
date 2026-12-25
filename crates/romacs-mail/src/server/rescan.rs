@@ -5,10 +5,11 @@ use super::{SharedState, WriteCmd};
 use crate::db::fast_index::FastIndex;
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
+use crate::lock;
 use crate::model::{IndexStatus, IndexingProgress, MailConfig, MailError};
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{MutexGuard, PoisonError, RwLockWriteGuard};
+use std::sync::MutexGuard;
 use std::time::Duration;
 
 /// Read current `(messages, threads)` row counts from `conn`.
@@ -19,7 +20,7 @@ pub(super) fn read_counts(conn: &Connection) -> Result<(i64, i64), MailError> {
 
 impl SharedState {
     pub(super) fn index_status(&self) -> MutexGuard<'_, IndexStatus> {
-        self.index_status.lock().unwrap_or_else(PoisonError::into_inner)
+        lock::hold(&self.index_status)
     }
 
     /// Take the committed changes of `threads`, or of all with `None`, into the
@@ -46,7 +47,7 @@ impl SharedState {
             return self.reload_index(conn);
         }
         if !threads.is_empty() {
-            let mut index = self.index_mut()?;
+            let mut index = lock::write(&self.fast_index)?;
             if index.refresh_threads(conn, threads).is_err() {
                 *index = FastIndex::load(conn)?;
             }
@@ -56,12 +57,8 @@ impl SharedState {
 
     fn reload_index(&self, conn: &Connection) -> Result<(), MailError> {
         let read = FastIndex::load(conn)?;
-        *self.index_mut()? = read;
+        *lock::write(&self.fast_index)? = read;
         Ok(())
-    }
-
-    fn index_mut(&self) -> Result<RwLockWriteGuard<'_, FastIndex>, MailError> {
-        self.fast_index.write().map_err(|_| MailError::Internal("index lock poisoned".into()))
     }
 }
 

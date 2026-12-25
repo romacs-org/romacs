@@ -5,6 +5,7 @@ use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
 use crate::db::tag::{TagEdit, apply_tags_with_index};
+use crate::lock;
 use crate::model::{MailConfig, MailError};
 use crate::sync::store::{CommitOutcome, SyncCommit, apply_commit_with_partial};
 use crossbeam_channel::{Receiver, RecvTimeoutError};
@@ -58,7 +59,7 @@ impl Writer {
     }
 
     fn rescan(&mut self, quiet: bool) {
-        let config = self.shared.config().unwrap_or_default();
+        let config = self.shared.config();
         if !config.root.is_empty() {
             rescan::run_index_pass(&mut self.conn, &config, &self.shared, quiet, &mut self.index_failure);
         }
@@ -97,14 +98,8 @@ impl Writer {
             self.next_search_id += 1;
             id
         });
-        let result = execute_search(
-            &mut self.conn,
-            self.shared.fast_index.read().ok().as_deref(),
-            &cmd.query,
-            cmd.clock,
-            id,
-            cmd.limit,
-        );
+        let result = lock::read(&self.shared.fast_index)
+            .and_then(|index| execute_search(&mut self.conn, Some(&index), &cmd.query, cmd.clock, id, cmd.limit));
         let _ = cmd.reply.send(result);
     }
 
@@ -113,9 +108,7 @@ impl Writer {
             let _ = reply.send(Err(err));
             return;
         }
-        if let Ok(mut current) = self.shared.config.lock() {
-            *current = config.clone();
-        }
+        *lock::hold(&self.shared.config) = config.clone();
         self.shared.sync.configure(config);
         let _ = reply.send(Ok(()));
         if !config.root.is_empty() {
@@ -130,13 +123,10 @@ impl Writer {
             add: &cmd.add,
             remove: &cmd.remove,
             clock: cmd.clock,
-            readonly: self.shared.config.lock().is_ok_and(|c| c.readonly),
+            readonly: lock::hold(&self.shared.config).readonly,
         };
-        let result = apply_tags_with_index(
-            &mut self.conn,
-            self.shared.fast_index.read().ok().as_deref(),
-            &edit,
-        );
+        let result = lock::read(&self.shared.fast_index)
+            .and_then(|index| apply_tags_with_index(&mut self.conn, Some(&index), &edit));
         match result {
             Ok(tags) => {
                 // Tags add no message and no thread: the counts stay.
@@ -173,7 +163,7 @@ impl Writer {
     }
 
     fn sync_commit(&mut self, commit: &mut SyncCommit) -> Result<CommitOutcome, MailError> {
-        let cfg = self.shared.config().unwrap_or_default();
+        let cfg = self.shared.config();
         let (out, result) = apply_commit_with_partial(&mut self.conn, &cfg, commit);
         // A failed pass can still have published a prefix.
         if !out.changed_threads.is_empty() {
