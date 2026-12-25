@@ -38,7 +38,8 @@
 ;; - `case-fold-search', which every match reads;
 ;; - a marker lost as its file is renamed, moved or split;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
-;; - a value that `plist-put' stores in a local plist, changed through the plist.
+;; - a value that `plist-put' stores in a local plist, changed through the plist;
+;; - a string or a table in what `copy-tree' copies, which stays shared.
 
 ;;; Code:
 
@@ -464,11 +465,11 @@ that VALUE names."
            finally return (cons causes names)))
 
 (defconst romacs-lint-pure--reach
-  '((setcar . 0) (setcdr . 0) (aset . 0.5) (fillarray . 0.5) (nreverse . 1) (plist-put . 1) (nconc . 1) (delq . 1)
-    (delete . 1) (ntake . 1) (sort . 1) (match-data . 1) (romacs--timer-delete . 1) (romacs--timer-insert . 1)
-    (romacs--theme-setting-delete . 1) (romacs--eieio-slot-set . 0.5) (romacs-records-reshape . 2.5) (romacs--nconc-list . 3))
+  '((nreverse . 1) (plist-put . 1) (nconc . 1) (delq . 1) (delete . 1) (ntake . 1) (sort . 1) (match-data . 1)
+    (romacs--timer-delete . 1) (romacs--timer-insert . 1) (romacs--theme-setting-delete . 1)
+    (romacs-records-reshape . 2) (romacs--nconc-list . 3))
   "The place, as in `romacs-lint-fresh', that a primitive changes.
-Any other changes a string, a table or the like, and Lisp a list.")
+Any other changes the object, and Lisp a list's conses.")
 
 (defun romacs-lint-pure--change-causes (name names arguments scope function run)
   "The causes in what the call of NAME on ARGUMENTS in SCOPE changes.
@@ -476,7 +477,7 @@ NAMES are the functions it is told to call.  FUNCTION, of RUN, calls it."
   (append
    (cl-loop for value in (romacs-lint-pure--changed name arguments run)
             append (romacs-lint-pure--value-causes
-                    name value (alist-get name romacs-lint-pure--reach (if (romacs-lint-pure--class name) 0.75 1))
+                    name value (alist-get name romacs-lint-pure--reach (if (romacs-lint-pure--class name) 0 1))
                     scope function run))
    (and (memq name '(mapcan cl-mapcan))
         (romacs-lint-pure--value-causes name (cons 'mapcar arguments) 3 scope function run))

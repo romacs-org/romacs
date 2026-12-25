@@ -15,10 +15,6 @@
 ;; that the code holds, or t where nobody can tell.  A value without origins was
 ;; made here.
 ;;
-;; A place is whole for a cons, a half more for a vector or a record, and three
-;; quarters more for a string, a table and the like.  `copy-tree' copies the
-;; first, the second when asked, and never the third.
-;;
 ;; Not seen: that two variables hold one value, when each took it from a place
 ;; of its own.  What is stored through one is not known to be in the other.
 
@@ -119,7 +115,7 @@ it then, but for those SEEN."
       (pcase-let ((`[,form ,scope ,place] (pop pending)))
         (if (> place romacs-lint-fresh--deepest) (puthash t t origins)
           (pcase-dolist (`(,leaf . ,scope) (romacs-lint-fresh--values form scope code))
-            (unless (memql place (gethash leaf seen))
+            (unless (memq place (gethash leaf seen))
               (push place (gethash leaf seen))
               (dolist (step (romacs-lint-fresh--leaf leaf scope place code))
                 (if (vectorp step) (push step pending) (puthash step t origins))))))))
@@ -145,8 +141,8 @@ OF gives the step to an argument at a place.  CODE is as in
     (let ((held (and (> place 1) (- place 2))))
       (cond
        ((or (memq head romacs-lint-fresh--makers) (and (eq head 'format) (cdr arguments))) nil)
-       ((eq head 'copy-tree)
-        (and (> (mod place 1) (if (member (nth 1 arguments) '(nil 'nil)) 0 0.5)) (funcall of (car arguments) place)))
+       ;; Unless asked, it leaves vectors and records alone.
+       ((eq head 'copy-tree) (and (member (nth 1 arguments) '(nil 'nil)) (list t)))
        ((eq head 'cons)
         (append (and held (funcall of (car arguments) held)) (and (> place 0) (funcall of (cadr arguments) place))))
        ((memq head '(list vector record)) (and held (all arguments held)))
