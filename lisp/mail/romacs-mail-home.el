@@ -41,6 +41,9 @@
 (defvar-local romacs-mail-home--counts nil
   "Hash table mapping saved-search query strings to integer counts or nil.")
 
+(defvar-local romacs-mail-home--stale nil
+  "Non-nil when mail changed since the counts and tags were last asked for.")
+
 (defvar-local romacs-mail-home--filling nil
   "The newest fill of this restored view, whose tags alone settle it.")
 
@@ -460,12 +463,25 @@ Each window keeps its own search or tag, else goes where point does."
   (when-let* ((buf (romacs-mail-home--live)))
     (with-current-buffer buf (romacs-mail-home--update-status))))
 
+(defun romacs-mail-home--fetch-mail (&optional done)
+  "Ask for the counts and the tags.
+Then call DONE, if given, with the error or nil."
+  (setq romacs-mail-home--stale nil)
+  (romacs-mail-home--fetch-counts)
+  (romacs-mail-tags-refresh done))
+
+(defun romacs-mail-home--freshen (&rest _)
+  "Ask for the counts and tags again if mail changed and the home view shows."
+  (when-let* ((buf (romacs-mail-home--live))
+              ((buffer-local-value 'romacs-mail-home--stale buf))
+              ((get-buffer-window buf 'visible)))
+    (with-current-buffer buf (romacs-mail-home--fetch-mail))))
+
 (defun romacs-mail-home--on-changed (_params)
-  "Refresh saved-search counts when the home buffer is visible."
-  (when-let* ((buf (romacs-mail-home--live)) ((get-buffer-window buf 'visible)))
-    (with-current-buffer buf
-      (romacs-mail-home--fetch-counts)
-      (romacs-mail-tags-refresh))))
+  "Have the home view ask again: once for a burst of changes, or when shown."
+  (when-let* ((buf (romacs-mail-home--live)))
+    (with-current-buffer buf (setq romacs-mail-home--stale t))
+    (when (get-buffer-window buf 'visible) (run-at-time 0 nil #'romacs-mail-home--freshen))))
 
 (defun romacs-mail-home--on-reconnect ()
   "Refresh the live home buffer after the daemon reconnects."
@@ -519,8 +535,7 @@ Each window keeps its own search or tag, else goes where point does."
   "Ask for all the home view shows, the tags last.
 Then call DONE, if given, with the error or nil."
   (romacs-mail-home--fetch-status)
-  (romacs-mail-home--fetch-counts)
-  (romacs-mail-tags-refresh done))
+  (romacs-mail-home--fetch-mail done))
 
 (defun romacs-mail-home-next-item ()
   "Move to the next saved search or tag."
@@ -582,6 +597,7 @@ Then call DONE, if given, with the error or nil."
               hl-line-face 'romacs-list-row
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (hl-line-mode 1)
+  (add-hook 'window-buffer-change-functions #'romacs-mail-home--freshen nil t)
   (add-hook 'kill-buffer-hook #'romacs-mail-home--stop-working nil t)
   (add-hook 'change-major-mode-hook #'romacs-mail-home--stop-working nil t))
 

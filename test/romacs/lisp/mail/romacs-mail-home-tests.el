@@ -71,5 +71,50 @@
         (should (romacs-mail-tests--wait (lambda () (not (romacs-mail-awaiting-p "count")))))
         (should (equal '(30 40) (mapcar (lambda (query) (gethash query romacs-mail-home--counts)) '("tag:a" "tag:b"))))))))
 
+(defun romacs-mail-home-tests--show (buffer)
+  "Show BUFFER in the selected window, as redisplay notices it."
+  (set-window-buffer (selected-window) buffer)
+  (romacs--run-window-change-functions))
+
+(ert-deftest romacs-mail-home-asks-again-once-shown-or-after-a-burst ()
+  "Mail that changes while the view is covered is counted when it shows, and
+several changes at once are one round of counts and tags."
+  (let ((romacs-mail-saved-searches '((:name "Inbox" :query "tag:inbox") (:name "All" :query "*")))
+        (changed (romacs-agent-rpc-object "threads" [1])))
+    (romacs-mail-tests--with-daemon #'romacs-mail-tests--default-handler
+      (cl-flet ((asked () (list (cl-count "count" fake-requests :key #'car :test #'equal)
+                                (cl-count "tags" fake-requests :key #'car :test #'equal)))
+                (rest-a-while () (romacs-mail-tests--wait #'ignore 0.15)))
+        (save-window-excursion
+          (delete-other-windows)
+          (romacs-mail)
+          (romacs--run-window-change-functions)
+          (should (romacs-mail-tests--wait (lambda () (equal (asked) '(2 1)))))
+          (let ((home (current-buffer)))
+            ;; Shown, a burst.
+            (dotimes (_ 3) (run-hook-with-args 'romacs-mail-changed-functions changed))
+            (rest-a-while)
+            (should (equal (asked) '(4 2)))
+            ;; Covered, nothing; shown again, one round.
+            (romacs-mail-home-tests--show (get-buffer-create "*scratch*"))
+            (dotimes (_ 2) (run-hook-with-args 'romacs-mail-changed-functions changed))
+            (rest-a-while)
+            (should (equal (asked) '(4 2)))
+            (romacs-mail-home-tests--show home)
+            (rest-a-while)
+            (should (equal (asked) '(6 3)))
+            ;; Nothing changed.
+            (romacs-mail-home-tests--show (get-buffer "*scratch*"))
+            (romacs-mail-home-tests--show home)
+            (rest-a-while)
+            (should (equal (asked) '(6 3)))
+            ;; The command asks by itself, not twice.
+            (romacs-mail-home-tests--show (get-buffer "*scratch*"))
+            (run-hook-with-args 'romacs-mail-changed-functions changed)
+            (romacs-mail)
+            (romacs--run-window-change-functions)
+            (rest-a-while)
+            (should (equal (asked) '(8 4)))))))))
+
 (provide 'romacs-mail-home-tests)
 ;;; romacs-mail-home-tests.el ends here
