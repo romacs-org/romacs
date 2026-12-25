@@ -71,6 +71,17 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(next(u for u in result['packages'] if u['unit'] == 'pkg')['passed'])
 
 
+class PlanTest(unittest.TestCase):
+    def test_obsolete_gnu_key_is_rejected(self):
+        for spec in (
+            {'ext': {'gnu': ['lisp/foo-tests.el']}},
+            {'ext': {'gnu': ['lisp/foo-tests.el'], 'tests': ['t.el'], 'require': 'ext'}},
+            {'ext': {'gnu': []}},
+        ):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, 'obsolete "gnu"'):
+                compat_ert.plan(ROOT, spec)
+
+
 class OutcomesTest(unittest.TestCase):
     def test_protocol_rows_and_missing_results(self):
         output = '\n'.join([

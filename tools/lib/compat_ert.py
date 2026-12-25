@@ -13,7 +13,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 import time
 
 PREFIX = 'ERT-SCOREBOARD '
@@ -52,6 +51,8 @@ def plan(tree, external):
         units[name] = dict(kind='module', files=[str(f) for f in files])
         groups[()].update(files)
     for name, spec in external.items():
+        if 'gnu' in spec:
+            raise ValueError(f'{name}: obsolete "gnu" suite key is no longer supported')
         unit = dict(kind='external', files=[], load=spec.get('load', []),
                     require=spec.get('require'))
         if spec.get('tests'):
