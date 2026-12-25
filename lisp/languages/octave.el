@@ -41,9 +41,6 @@
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :group 'languages)
 
-(define-obsolete-function-alias 'octave-submit-bug-report
-  'romacs-report-bug "24.4")
-
 (define-abbrev-table 'octave-abbrev-table nil
   "Abbrev table for Octave's reserved words.
 Used in `octave-mode' and `inferior-octave-mode' buffers.")
@@ -660,9 +657,6 @@ mode, include \"-q\" and \"--traditional\"."
   :type '(repeat string)
   :version "24.4")
 
-(define-obsolete-variable-alias 'inferior-octave-startup-hook
-  'inferior-octave-mode-hook "24.4")
-
 (defcustom inferior-octave-mode-hook nil
   "Hook to be run when Inferior Octave mode is started."
   :type 'hook)
@@ -1235,9 +1229,6 @@ within a single-quoted string."
        (insert " " octave-continuation-string))))
   (apply orig args)
   (indent-according-to-mode))
-
-(define-obsolete-function-alias
-  'octave-indent-defun 'prog-indent-sexp "24.4")
 
 
 ;;; Motion

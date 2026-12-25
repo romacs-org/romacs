@@ -676,9 +676,6 @@ The type returned can be `comment', `string' or `paren'."
           (when python-2-support
             python-font-lock-builtin-exceptions-python2)))
 
-(define-obsolete-variable-alias 'python--prettify-symbols-alist
-  'python-prettify-symbols-alist "26.1")
-
 (defvar python-prettify-symbols-alist
   '(("lambda"  . ?λ)
     ("and" . ?∧)
@@ -2580,9 +2577,6 @@ It should not contain a caret (^) at the beginning."
 It should not contain a caret (^) at the beginning."
   :type 'regexp)
 
-(define-obsolete-variable-alias
-  'python-shell-enable-font-lock 'python-shell-font-lock-enable "25.1")
-
 (defcustom python-shell-font-lock-enable t
   "Should syntax highlighting be enabled in the Python shell buffer?
 Restart the Python shell after changing this variable for it to take effect."
@@ -2632,9 +2626,6 @@ plan to ensure a particular set of paths to all Python shell
 executed through tramp connections."
   :version "25.1"
   :type '(repeat string))
-
-(define-obsolete-variable-alias
-  'python-shell-virtualenv-path 'python-shell-virtualenv-root "25.1")
 
 (defcustom python-shell-virtualenv-root nil
   "Path to virtualenv root.
@@ -3120,11 +3111,6 @@ banner and the initial prompt are received separately."
      python-shell--prompt-calculated-input-regexp)
     (rx eos))
    output))
-
-(define-obsolete-function-alias
-  'python-comint-output-filter-function
-  #'ansi-color-filter-apply
-  "25.1")
 
 (defun python-comint-postoutput-scroll-to-bottom (output)
   "Faster version of `comint-postoutput-scroll-to-bottom'.
@@ -4251,18 +4237,6 @@ def __PYTHON_EL_wrap_completer():
   :type 'string
   :version "31.1")
 
-(define-obsolete-variable-alias
-  'python-shell-completion-module-string-code
-  'python-shell-completion-string-code
-  "24.4"
-  "Completion string code must also autocomplete modules.")
-
-(define-obsolete-variable-alias
-  'python-shell-completion-pdb-string-code
-  'python-shell-completion-string-code
-  "25.1"
-  "Completion string code must work for (i)pdb.")
-
 (defcustom python-shell-completion-native-disabled-interpreters
   ;; PyPy's readline cannot handle some escape sequences yet.
   '("pypy")
@@ -4675,11 +4649,6 @@ using that one instead of current buffer's process."
               (lambda (c) (concat " " (nth 3 (assoc c cands))))
               :company-docsig
               (lambda (c) (nth 4 (assoc c cands)))))))))
-
-(define-obsolete-function-alias
-  'python-shell-completion-complete-at-point
-  #'python-shell-completion-at-point
-  "25.1")
 
 (defun python-shell-completion-complete-or-indent ()
   "Complete or indent depending on the context.
@@ -6088,10 +6057,6 @@ parent defun name."
                     (point)))
        (python-info-statement-ends-block-p)))
 
-(define-obsolete-function-alias
-  'python-info-closing-block
-  #'python-info-dedenter-opening-block-position "24.4")
-
 (defun python-info-dedenter-opening-block-position ()
   "Return the point of the closest block the current line closes.
 Returns nil if point is not on a dedenter statement or no opening
@@ -6168,10 +6133,6 @@ likely an invalid python file."
                   (throw 'exit nil)))))
           ;; sort by closer
           (nreverse opening-blocks))))))
-
-(define-obsolete-function-alias
-  'python-info-closing-block-message
-  #'python-info-dedenter-opening-block-message "24.4")
 
 (defun python-info-dedenter-opening-block-message  ()
   "Message the first line of the block the current statement closes."

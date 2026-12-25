@@ -70,10 +70,6 @@
       (setq form `(cons ,(car args) ,form)))
     form))
 
-;;;###autoload
-(define-obsolete-function-alias 'cl--compiler-macro-cXXr
-  #'internal--compiler-macro-cXXr "25.1")
-
 ;;; Some predicates for analyzing Lisp forms.
 ;; These are used by various
 ;; macro expanders to optimize the results in certain common cases.
