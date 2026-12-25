@@ -73,7 +73,6 @@
   "Return non-nil when FILENAME is a remote file name."
   (and romacs-remote-mode
        (stringp filename)
-       (fboundp 'romacs--remote-file-p)
        (romacs--remote-file-p filename)))
 
 (defun romacs-remote-parse (filename)

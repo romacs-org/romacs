@@ -15,6 +15,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-service-core)
 (require 'romacs-service-socket)
 
@@ -104,9 +105,8 @@ the service leaves the mode, instead of :stop).  A mode's library adds it;
          (prog (romacs-service-spec-program spec))
          (opt-val (romacs-service--option-value (romacs-service-spec-program-option spec)))
          (path-match (and (stringp prog) (executable-find prog)))
-         (xdg-home (or (getenv "XDG_DATA_HOME") (expand-file-name "~/.local/share")))
-         (xdg-dirs (split-string (or (getenv "XDG_DATA_DIRS") "/usr/local/share:/usr/share") ":" t))
-         (candidates (romacs-service-core-program-candidates spec opt-val path-match (cons xdg-home xdg-dirs))))
+         (candidates (romacs-service-core-program-candidates
+                      spec opt-val path-match (cons (xdg-data-home) (xdg-data-dirs)))))
     (cl-find-if #'file-executable-p candidates)))
 
 ;;; Registry
@@ -385,15 +385,14 @@ transport effects via `step-seq'."
   (when-let* ((stop (romacs-service--supervisor svc :stop))) (funcall stop svc)))
 
 (defun romacs-service--child-live-p (svc)
-  "Return non-nil when SVC's child process runs; delete and forget a dead one."
-  (let ((child (romacs-service-child-process svc)))
-    (cond ((and (processp child) (process-live-p child)) t)
-          (child (setf (romacs-service-child-process svc) nil)
-                 (when (processp child) (delete-process child))
-                 nil))))
+  "Return non-nil when SVC's child process runs."
+  (when-let* ((child (romacs-service-child-process svc)))
+    (and (process-live-p child) t)))
 
 (defun romacs-service--child-start (svc argv)
-  "Start ARGV as SVC's child process, ended with this editor."
+  "Start ARGV as SVC's child process, ended with this editor.
+A child that ended before its sentinel ran is let go of first."
+  (romacs-service--child-stop svc)
   (setf (romacs-service-child-process svc)
         (make-process
          :name (format "romacs-service-%s-proc" (romacs-service-spec-name (romacs-service-spec svc)))
