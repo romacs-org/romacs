@@ -184,11 +184,11 @@ Its lines are long: what wraps stands two columns further in than the line
 it goes on from, so a line's start still shows."
   (let* ((card (romacs-ui-card (string-trim-right body) :head head))
          (pad (get-text-property 0 'wrap-prefix card))
-         (beg (progn (insert "\n") (point))))
-    (insert card)
+         (beg (progn (insert "\n") (point)))
+         (end (progn (insert card) (point))))
     (save-excursion
       (goto-char beg)
-      (while (not (eobp))
+      (while (< (point) end)
         (put-text-property (point) (pos-bol 2) 'wrap-prefix
                            (concat pad (make-string (+ 2 (current-indentation)) ?\s)))
         (forward-line 1)))))

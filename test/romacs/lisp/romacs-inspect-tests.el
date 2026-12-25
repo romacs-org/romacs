@@ -62,6 +62,15 @@
             (should (search-forward "#13  poll" nil t)))
         (when (get-buffer "*Romacs Inspect*") (kill-buffer "*Romacs Inspect*"))))))
 
+(ert-deftest romacs-inspect-a-card-leaves-the-text-after-it-alone ()
+  (with-temp-buffer
+    (insert "after\n")
+    (goto-char (point-min))
+    (romacs-inspect--insert-card "Head" "body\n")
+    (goto-char (point-min))
+    (should (get-text-property (search-forward "body") 'wrap-prefix))
+    (should-not (get-text-property (- (search-forward "after") 2) 'wrap-prefix))))
+
 (ert-deftest romacs-inspect-refresh-puts-every-window-on-the-title ()
   "Also a window that is not selected, whose point an erased buffer resets."
   (let ((romacs-usage-log-file nil))
