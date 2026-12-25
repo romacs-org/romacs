@@ -316,7 +316,8 @@ Once all ended the first line counts those that are done."
 
 (defun romacs-agent-log-threads-more (threads width)
   "The last line of THREADS' card, WIDTH columns wide, for those without a
-row: how many of each kind.  Nil for none."
+row: how many of each kind.  Nil for none.  Those that wait for something
+else are held up: the first line has who waits for the user."
   (when-let* ((hidden (romacs-agent-log-threads--hidden threads)))
     (romacs-agent-log-threads--card
      :airy t
@@ -324,7 +325,7 @@ row: how many of each kind.  Nil for none."
                      (romacs-agent-log-threads-clip
                       (concat (format "%d more: " (apply #'+ (mapcar #'cdr hidden)))
                               (mapconcat (pcase-lambda (`(,kind . ,n))
-                                           (let ((words (format "%d %s" n kind)))
+                                           (let ((words (format "%d %s" n (if (eq kind 'waiting) "held up" kind))))
                                              (if (eq kind 'failed) (propertize words 'face 'romacs-agent-error) words)))
                                          hidden ", "))
                       (max 1 (- width romacs-agent-log-threads--title-column 2)))))))
