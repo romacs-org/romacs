@@ -1,5 +1,5 @@
 //! The bound against the shipped grammars: Kotlin's parses `endless` for ever.
-use super::native::{Chunk, Language, Parser, Source};
+use super::native::{Chunk, Language, Parser, Source, Tree};
 use super::bound::Halt;
 use std::cell::Cell;
 use std::sync::{Arc, Weak};
@@ -23,11 +23,16 @@ impl Source for Text {
 
 /// How TEXT's parse in the grammar NAME ends, and the reads it took.
 fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, usize) {
+    let (end, reads) = tree(name, text, wanted);
+    (end.map(|tree| tree.is_some()), reads)
+}
+/// The end of that parse itself.
+fn tree(name: &str, text: String, wanted: &Weak<()>) -> (Result<Option<Tree>, Halt>, usize) {
     let grammar = romacs_grammars::BUNDLED.iter().find(|grammar| grammar.name == name).expect("a bundled grammar");
     let mut parser = Parser::new();
     assert!(parser.set_language(&Language::from_function(grammar.language)));
     let text = Text { text, reads: Cell::new(0) };
-    let end = parser.parse(None, &text, wanted).map(|tree| tree.is_some());
+    let end = parser.parse(None, &text, wanted);
     (end, text.reads.get())
 }
 
@@ -67,6 +72,21 @@ fn a_long_honest_parse_ends_by_itself_or_when_unwanted() {
     assert_eq!(parse("json", dense(), &asked).0, Ok(true));
     drop(wanted);
     assert_eq!(parse("json", dense(), &asked).0, Err(Halt::Stopped));
+}
+
+/// A key in a large text replaces its tree: freeing the old one, node by
+/// node, is not the evaluator's. A small one is, sooner than handed over.
+#[test]
+fn a_large_tree_is_freed_on_another_thread() {
+    let wanted = Arc::new(());
+    let freed = |digits: usize| {
+        let (tree, _) = tree("json", format!("[{}1]", "1,".repeat(digits)), &Arc::downgrade(&wanted));
+        let held = super::memory::held();
+        drop(tree.unwrap().unwrap());
+        held - super::memory::held()
+    };
+    assert!(freed(100) > 0, "a small tree is freed here");
+    assert_eq!(freed(60_000), 0, "a large tree is freed here");
 }
 
 /// A window at the end of a megabyte whose last part is endless, as after

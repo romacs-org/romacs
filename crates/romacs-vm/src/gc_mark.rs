@@ -15,7 +15,7 @@ mod pools;
 mod trace;
 
 pub use pools::{forbid_threads, set_workers};
-pub(crate) use pools::{ArenaSettle, mark_threads, threads, trim_after_graves};
+pub(crate) use pools::{ArenaSettle, drop_elsewhere, mark_threads, threads, trim_after_graves};
 use pools::{on_dropper, pool};
 use super::{Arc, Closure, Function, Value, VariableRedirect, Vm, data, threaded};
 use crate::gc::{Dead, traced};
