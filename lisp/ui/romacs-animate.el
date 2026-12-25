@@ -122,7 +122,6 @@ unless the environment variable ROMACS_LAYER_ANIMATION is 1
 \=(`romacs--display-animates').  While the display cannot say, its last
 answer stands."
   (and (not noninteractive)
-       (fboundp 'romacs--display-animates)
        (let ((animates (romacs--display-animates)))
          (unless (eq animates 'unknown) (setq romacs-animate--display animates))
          (eq romacs-animate--display t))))
@@ -337,7 +336,7 @@ date, and run the Lisp clock if a Lisp-drawn animation moves.  On
     (romacs-animate--watch (romacs-animate--any-shown-p shown))
     ;; Until its first paint the window does not know its adapter.
     (when (and romacs-animate--animations (not romacs-animate--retry)
-               (fboundp 'romacs--display-animates) (eq (romacs--display-animates) 'unknown))
+               (eq (romacs--display-animates) 'unknown))
       (setq romacs-animate--retry
             (run-at-time 0.25 nil (lambda () (setq romacs-animate--retry nil) (romacs-animate--wake)))))))
 
