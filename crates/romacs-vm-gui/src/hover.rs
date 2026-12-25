@@ -43,7 +43,7 @@ impl Hover {
         let id = waits.next_id();
         (self.seen, self.last, self.turn) = (place, Some(now), Some(id));
         romacs_display_protocol::call_count::count("hover.look");
-        let step = vm.run_pointer_turn(id)?;
+        let step = vm.run_pointer_turn(id, place)?;
         let changed = step.is_some();
         if let Some(Step::Waiting(wait)) = step { waits.park_lisp(id, wait); }
         Ok((changed, None))
@@ -71,5 +71,20 @@ mod tests {
         (hover.seen, hover.last) = (place(3), Some(at(50)));
         assert_eq!(hover.due(place(3), at(5000)), None, "a resting pointer");
         assert_eq!(hover.due(None, at(5000)), Some(Duration::ZERO), "leaving the frame");
+    }
+
+    /// Lisp looks at the place the host's look was due for, not at where the
+    /// pointer went meanwhile: that place gets a look of its own.
+    #[test]
+    fn lisp_looks_at_the_place_the_host_found() {
+        let (mut vm, mut waits, mut hover) = (Vm::new(), TurnWaits::default(), Hover::default());
+        vm.eval_source("(defun romacs--pointer-look (over) (setq looked (list over (eq (car over) (selected-frame)))))").unwrap();
+        let frame = vm.eval_source("(frame-id)").unwrap().display().unwrap().parse().unwrap();
+        for (place, seen) in [(Some((frame, (3, 4))), "(3 . 4)"), (Some((frame, (30, 40))), "(30 . 40)"), (None, "nil")] {
+            hover.last = None;
+            assert_eq!(hover.turn(&mut vm, &mut waits, place, Instant::now()), Ok((true, None)));
+            assert_eq!(vm.eval_source("(cdr (car looked))").unwrap().display().unwrap(), seen);
+            assert_eq!(vm.eval_source("(car (cdr looked))").unwrap().is_t(), place.is_some());
+        }
     }
 }

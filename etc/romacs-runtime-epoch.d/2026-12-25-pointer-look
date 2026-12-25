@@ -1,1 +1,1 @@
-The host calls romacs--pointer-look when the pointer came to another place; romacs--pointer-over gives the frame under it.
+The host calls romacs--pointer-look with the place the pointer came to, (FRAME X . Y); romacs--pointer-over gives the latest.

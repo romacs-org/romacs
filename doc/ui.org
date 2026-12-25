@@ -216,7 +216,9 @@ header (=lisp/ui/romacs-pane-header.el=), top-right message toasts
 (=lisp/ui/romacs-tip.el=) shows the =help-echo= of what the pointer is over
 (=lisp/ui/romacs-hover.el=) after =tooltip-delay=.  It takes no focus and no
 click: what is under it does.  Give text that can be clicked a =help-echo=; a
-function there is called only when the pointer comes to its stretch.
+function there is called only when the pointer comes to its stretch.  It may
+wait but not ask (=inhibit-interaction=), and what it returns after a command
+ran or its window changed is not shown.
 
 ** Unified pane headers (=romacs-pane-header=)
 

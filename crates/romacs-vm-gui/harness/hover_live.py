@@ -9,7 +9,10 @@ host's look, the text's `help-echo' and its tip.
   burst    motions faster than looks end in the help of the place they stop at
   rest     a resting pointer is looked at no more, nor is a function in a
            `help-echo' called again within its text
-  failing  a function that fails leaves the next help to show
+  failing  a function, a handler or a look that fails leaves the next help to show
+  asking   a function that asks gets no key: the key typed goes where one types
+  waiting  a function that waits holds nothing up; overtaken by a key or another
+           buffer in its window it shows nothing, else its help
   key      a key hides the tip and is read; focus stays where it was
   click    a click on the tip reaches the text under it
   leave    the pointer leaving the window hides the tip
@@ -29,13 +32,18 @@ from server_live import Server, VirtualPointer, until
 
 # Its own turn: what a client's `-e' shows does not outlast it.
 SETUP = r"""(run-at-time 0 nil (lambda ()
-  (setq hover-looks 0 hover-calls 0)
-  (advice-add 'romacs--pointer-look :before (lambda () (setq hover-looks (1+ hover-looks))))
+  (setq hover-looks 0 hover-calls 0 hover-asked nil hover-waits nil)
+  (defun hover-broken-look (_) (error "Broken look"))
+  (advice-add 'romacs--pointer-look :before (lambda (_) (setq hover-looks (1+ hover-looks))))
   (switch-to-buffer "hover") (erase-buffer)
   (insert (propertize "plain help here" 'help-echo "Plain help") "\n\n"
           (propertize "function help here" 'help-echo
                       (lambda (&rest _) (setq hover-calls (1+ hover-calls)) (format "Call %d" hover-calls)))
-          "\n\n" (propertize "failing help here" 'help-echo (lambda (&rest _) (error "Broken help"))) "\n")
+          "\n\n" (propertize "failing help here" 'help-echo (lambda (&rest _) (error "Broken help"))) "\n\n"
+          (propertize "asking help here" 'help-echo (lambda (&rest _) (setq hover-asked t) (format "%s" (read-char "Ask: ")))) "\n\n"
+          (propertize "waiting help here" 'help-echo
+                      (lambda (&rest _) (setq hover-waits t) (call-process "sleep" nil nil nil "1") (setq hover-waits nil) "Late help"))
+          "\n")
   (goto-char (point-min))))"""
 SHOWN = '(and (get-buffer-window "hover" t) t)'
 PLACE = r"""(with-selected-window (get-buffer-window "hover" t)
@@ -114,8 +122,53 @@ def rest(hover):
 def failing(hover):
     hover.pointer.move(*hover.place('(+ (point-min) 37)'))
     hover.hidden()
+    for broken in ("(setq show-help-function (lambda (_) (error \"Broken handler\")))",
+                   "(advice-add 'romacs-hover--at :override #'hover-broken-look)"):
+        hover.server.eval(f'(progn (setq hover-shows show-help-function) {broken})')
+        hover.pointer.move(*hover.place(1))
+        time.sleep(0.3)
+        hover.pointer.move(*hover.place(1 + 4))
+        time.sleep(0.3)
+        hover.server.eval("(progn (setq show-help-function hover-shows) (advice-remove 'romacs-hover--at #'hover-broken-look))")
+        hover.pointer.move(*hover.place(1 + 2))
+        hover.shows('Plain help')
     hover.pointer.move(*hover.place(1))
     return hover.shows('Plain help')
+
+
+def asking(hover):
+    text = '(with-current-buffer "hover" (buffer-substring-no-properties 1 3))'
+    hover.pointer.move(*hover.place('(+ (point-min) 56)'))
+    until(lambda: hover.server.eval('hover-asked') == 't', 10, 'the function called')
+    time.sleep(0.2)
+    hover.server.keys('z')
+    until(lambda: hover.server.eval(text) == '"zp"', 10, 'the key typed in the text')
+    hover.server.eval('(with-current-buffer "hover" (delete-region 1 2))')
+    return hover.server.eval(text) == '"pl"'
+
+
+def waiting(hover):
+    late = hover.place('(+ (point-min) 74)')
+
+    def overtaken(overtake):
+        hover.pointer.move(*hover.place('(+ (point-min) 40)'))
+        hover.hidden()
+        hover.pointer.move(*late)
+        until(lambda: hover.server.eval('hover-waits') == 't', 10, 'the function waiting')
+        overtake()
+        for _ in range(25):  # its second, then the tip's delay
+            if hover.tip() == 'Late help':
+                return True
+            time.sleep(0.1)
+        return False
+    if not overtaken(lambda: None):
+        raise AssertionError('a wait nothing overtook showed nothing')
+    if overtaken(lambda: hover.server.keys('-k', 'Right')):
+        raise AssertionError('shown after a command')
+    if overtaken(lambda: hover.server.eval('(set-window-buffer (get-buffer-window "hover" t) "*Messages*")')):
+        raise AssertionError('shown over another buffer')
+    hover.server.eval('(set-window-buffer (selected-window) "hover")')
+    return hover.server.eval('(with-current-buffer "hover" (set-window-point nil 1) (goto-char 1))') == '1'
 
 
 def key(hover):
@@ -153,7 +206,7 @@ def journey(args, out):
         server.eval(SETUP)
         until(lambda: server.eval(SHOWN) == 't', 10, 'the text on screen')
         hover = Hover(server)
-        results = {step.__name__: bool(step(hover)) for step in (spacing, burst, rest, failing, key, click, leave)}
+        results = {step.__name__: bool(step(hover)) for step in (spacing, burst, rest, failing, asking, waiting, key, click, leave)}
         return {**results, 'ok': all(results.values())}
     finally:
         server.close()
