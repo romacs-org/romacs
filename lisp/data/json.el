@@ -789,20 +789,16 @@ The function `json-pretty-print' uses `replace-region-contents'
 \(which see) passing the value of this variable as argument
 MAX-SECS.")
 
-(defun json--read-ordered ()
-  "Read the JSON value at point, each object as a plist in its own order.
-Its keywords, printed without their colon, keep every key as it was."
-  (let ((start (point)))
-    (condition-case nil
-        (json-parse-buffer :object-type 'plist
-                           :null-object json-null :false-object json-false)
-      ;; `json-read' takes some text the native reader rejects, such as a
-      ;; comma after the last element.
-      (json-error
-       (goto-char start)
-       (let ((json-object-type 'plist)
-             (json-key-type 'keyword))
-         (json-read))))))
+(defun json--read-to-print (strings)
+  "Read the JSON value at point so that it prints as it was written.
+Its objects keep their order and every key.  Their keys are strings if
+STRINGS is non-nil, as a sort predicate expects, and else keywords,
+which `json-read' reads much faster."
+  (let ((json-object-type (if strings 'alist 'plist))
+        (json-key-type (if strings 'string 'keyword))
+        ;; A list of plists would print as an object.
+        (json-array-type 'vector))
+    (json-read)))
 
 (defun json-pretty-print (begin end &optional minimize)
   "Pretty-print selected region.
@@ -819,7 +815,8 @@ With prefix argument MINIMIZE, minimize it instead."
     ;; marks, etc. are kept.
     ;; Stop as soon as we get an error from reading.
     (with-temp-buffer
-      (let ((tmp-buf (current-buffer)))
+      (let ((tmp-buf (current-buffer))
+            (sorts json-encoding-object-sort-predicate))
         ;; This apparently affords decent performance gains in `json--print'.
         (setq-local inhibit-modification-hooks t)
         (set-buffer orig-buf)
@@ -832,7 +829,7 @@ With prefix argument MINIMIZE, minimize it instead."
                   (skip-chars-forward " \t\n")
                   (condition-case nil
                       (let ((beg (point))
-                            (json (json--read-ordered))
+                            (json (json--read-to-print sorts))
                             (standard-output tmp-buf))
                         (with-current-buffer tmp-buf
                           (erase-buffer) (json--print json))
