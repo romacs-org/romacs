@@ -279,10 +279,7 @@ def lint_command(root, files, base, binary):
 def lint(root, names, trunk, binary):
     """(STATUS, SUMMARY, FINDINGS) of the lint on the Lisp among the changed paths NAMES:
     what the branch adds since its merge-base with TRUNK, the base the paths were taken from."""
-    try:
-        base = git_changes.merge_base(root, trunk)
-    except ValueError as exc:
-        return 'SKIP', 'the Lisp was not linted', [str(exc)]
+    base = git_changes.merge_base(root, trunk)
     files = lisp_files(names, root, moved_unchanged(root, base))
     if not files:
         return 'ok', 'no runtime Lisp file changed', []
@@ -773,7 +770,11 @@ def main():
     tool_env.prepare_shell(ROOT)
     head = git(ROOT, 'rev-parse', 'HEAD').stdout if args.gate_run else None
     trunk = git_changes.trunk(ROOT, args.trunk)
-    names = git_changes.changed(ROOT, trunk)
+    try:
+        names = git_changes.changed(ROOT, trunk)
+    except ValueError as exc:
+        print(f'dev-check: {exc}', file=sys.stderr)
+        return 2
     if args.quick:
         return quick(ROOT, names, trunk, args.binary, args.threads)
     stages = [('forecast', *forecast(ROOT, trunk)), ('generated', *generated(ROOT)), ('agents', *agents(ROOT)),
