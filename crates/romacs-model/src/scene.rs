@@ -425,3 +425,6 @@ impl ModelScene {
         self.meshes.iter().map(|m| m.triangles.len()).sum()
     }
 }
+
+#[cfg(test)]
+mod tests;

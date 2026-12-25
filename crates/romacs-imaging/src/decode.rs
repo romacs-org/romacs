@@ -705,3 +705,7 @@ impl Decode {
 #[cfg(test)]
 #[path = "decode/tests/decode_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "decode/tests/chain_test.rs"]
+mod chain_tests;

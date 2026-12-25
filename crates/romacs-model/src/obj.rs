@@ -647,3 +647,6 @@ impl ObjParser {
         self.tick(1, cancelled)
     }
 }
+
+#[cfg(test)]
+mod tests;
