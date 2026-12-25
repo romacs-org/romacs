@@ -740,7 +740,7 @@ fn a_release_ends_only_its_own_button() {
         PointerAction as Display, PointerPosition, PointerTarget, PositionedPointerInput,
     };
     let mut vm = editor((800, 600, 20, 10), "prompt");
-    let painted = crate::render::frame(&mut vm, false, 800, 600).unwrap();
+    let painted = crate::render::frame(&mut vm, 800, 600).unwrap();
     let root = painted.snapshot.id;
     let shared = RefCell::new(Shared::default());
     crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
