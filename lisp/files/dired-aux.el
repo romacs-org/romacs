@@ -1984,36 +1984,7 @@ only the marked files, or none if no files are marked."
   (dired-map-over-marks-check #'dired-compress arg 'compress t))
 
 
-;;; Commands for Emacs Lisp files - load and byte compile
-
-(defun dired-byte-compile ()
-  ;; Return nil for success, offending file name else.
-  (let* ((filename (dired-get-filename))
-	 elc-file buffer-read-only failure)
-    (condition-case err
-	(save-excursion (byte-compile-file filename))
-      (error
-       (setq failure err)))
-    (setq elc-file (byte-compile-dest-file filename))
-    (or (file-exists-p elc-file)
-	(setq failure t))
-    (if failure
-	(progn
-	  (dired-log "Byte compile error for %s:\n%s\n" filename failure)
-	  (dired-make-relative filename))
-      (dired-remove-file elc-file)
-      (forward-line)			; insert .elc after its .el file
-      (dired-add-file elc-file)
-      nil)))
-
-;;;###autoload
-(defun dired-do-byte-compile (&optional arg)
-  "Byte compile marked (or next ARG) Lisp files.
-
-When called from Lisp, if ARG is the symbol `marked', byte-compile
-only the marked files, or none if no files are marked."
-  (interactive "P" dired-mode)
-  (dired-map-over-marks-check #'dired-byte-compile arg 'byte-compile t))
+;;; Commands for Lisp files - load
 
 (defun dired-load ()
   ;; Return nil for success, offending file name else.

@@ -17,9 +17,6 @@
                '((browse-url-emacs . browse-url-in-buffer)
                  (browse-url-text-emacs . browse-url-in-terminal)
                  (emacs-init-time . romacs-init-time)
-                 (emacs-lisp-byte-compile . romacs-lisp-byte-compile)
-                 (emacs-lisp-byte-compile-and-load
-                  . romacs-lisp-byte-compile-and-load)
                  (emacs-lisp-macroexpand . romacs-lisp-macroexpand)
                  (emacs-lisp-mode . romacs-lisp-mode)
                  (emacs-lock-mode . romacs-lock-mode)
@@ -33,8 +30,6 @@
 (dolist (old '(emacs-build-description
                emacs-lisp-compilation-mode
                emacs-lisp-compilation-recompile
-               emacs-lisp-native-compile
-               emacs-lisp-native-compile-and-load
                emacs-version
                inferior-emacs-lisp-mode
                kill-emacs

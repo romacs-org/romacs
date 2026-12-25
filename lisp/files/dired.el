@@ -2507,7 +2507,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
   "~"       #'dired-flag-backup-files
   ;; Upper case keys (except !) for operating on the marked files
   "A"       #'dired-do-find-regexp
-  "B"       #'dired-do-byte-compile
   "C"       #'dired-do-copy
   "D"       #'dired-do-delete
   "E"       #'dired-do-open
@@ -2804,8 +2803,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
      :help "Ask for print command and print marked files"]
     ["Compress" dired-do-compress
      :help "Compress/uncompress marked files"]
-    ["Byte-compile" dired-do-byte-compile
-     :help "Byte-compile marked Lisp files"]
     ["Load" dired-do-load
      :help "Load marked Lisp files"]
     ["Change Timestamp..." dired-do-touch
