@@ -245,11 +245,14 @@ impl Vm {
     /// `prepare_menu_bars`'s call of `pre-redisplay-function`, with the windows
     /// to redisplay. Lisp runs only when it would do something: never for
     /// nil or `ignore`, nor for `simple.el`'s default while no window's
-    /// buffer has work on `pre-redisplay-functions`. Whether Lisp ran.
+    /// buffer has work on `pre-redisplay-functions`. Whether Lisp ran. A quit
+    /// it signals ends here, as in GNU's `safe_call`, never the session.
     pub(crate) fn run_pre_redisplay(&mut self) -> Result<bool> {
         let Some(windows) = self.pre_redisplay_call()? else { return Ok(false) };
         // REENTRY(call_prepared_source_propagating, clean): WINDOWS is only the call's argument; its value is discarded, and frame_snapshot holds no Value across it
-        self.call_prepared_source_propagating("(lambda (windows) (and (fboundp 'romacs--pre-redisplay) (romacs--pre-redisplay windows)))", &[windows])?;
+        self.call_prepared_source_propagating("(lambda (windows) (and (fboundp 'romacs--pre-redisplay)
+            (condition-case nil (romacs--pre-redisplay windows)
+              (quit (message \"Quit during redisplay\")))))", &[windows])?;
         Ok(true)
     }
     /// The windows argument `romacs--pre-redisplay` takes now, when it has

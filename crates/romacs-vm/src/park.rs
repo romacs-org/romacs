@@ -102,7 +102,7 @@ impl Vm {
         let outer = self.mutator.quit.busy_state();
         let outcome = self.run_parkable(id, "(and (fboundp 'romacs--run-window-change-functions)
                                              (condition-case err (romacs--host-turn 'romacs--run-window-change-functions)
-                                               (error (message \"Error in window change functions: %S\" err))))");
+                                               ((error quit) (message \"Error in window change functions: %S\" err))))");
         let wait = self.settle_turn(id, outer)?;
         // REENTRY(finish_request, collector): its value is not kept
         if wait.is_none() { self.finish_request(outcome)?; }
