@@ -308,8 +308,10 @@ connection, is answered on catching up."
   (eq (nth 2 romacs-agent--write-group) 'echoed))
 
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
-  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.
-REQUEST becomes nil on uncertain delivery or `echoed' on confirmation.")
+  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN ROUND), newest first.
+REQUEST becomes nil on uncertain delivery or `echoed' on confirmation.
+ROUND is when the session's round began before the group, and when the
+group began one, or nil: (BEFORE . BEGAN).")
 
 (defvar romacs-agent--recover-writes-function nil
   "Function of SESSION reconciling outstanding writes after replay.")
@@ -326,7 +328,8 @@ Its echo may arrive before the send returns."
     (setq romacs-agent--write-group
           (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
                 (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
-                (plist-get (romacs-agent-driver-state session) :turn-open)))
+                (plist-get (romacs-agent-driver-state session) :turn-open)
+                (list (romacs-agent-round-at session))))
     (push romacs-agent--write-group (gethash session romacs-agent--unconfirmed))
     (condition-case err (process-send-string connection line)
       (error
@@ -348,6 +351,10 @@ line cut short as it went.  Only proof of non-delivery permits a retry."
       (unless (and (process-get (cadr group) 'ring-host)
                    (not (eq (cadr group) (romacs-agent-connection (car romacs-agent--writing)))))
         (setf (nth 2 group) nil)))
+    ;; Now, not when its observers run: they can wait past a thread's end.
+    (when-let* ((began (romacs-agent-round-begin (car romacs-agent--writing) (cdr romacs-agent--writing)))
+                (group romacs-agent--write-group))
+      (setcdr (nth 5 group) began))
     (dolist (part (cdr romacs-agent--writing))
       (setf (romacs-agent-item-held part) 'written)
       (romacs-agent--draft-written (romacs-agent-item-id part))

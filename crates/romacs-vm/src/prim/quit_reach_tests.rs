@@ -292,6 +292,54 @@ fn tree_sitter_parse_and_query_quit() {
     reaches("treesit-query-capture", &parsed, "(list root '((comment) @c))", "t");
 }
 
+/// Each walk of a tree quits midway, and a stop that is no quit loses
+/// neither its place nor a node: over a wide node's children, to its last
+/// one past all the others, and past unnamed ones to a named one.
+#[test]
+fn tree_sitter_walks_quit_midway_and_go_on_from_their_place() {
+    let (mut vm, signal) = busy_vm();
+    let numbers = "(progn (insert \"int a[] = {\") (dotimes (i 30000) (insert (number-to-string i) \", \")) (insert \"};\")
+                          (setq root (treesit-parser-root-node (treesit-parser-create 'c))
+                                first (treesit-search-subtree root \"number_literal\")
+                                last (treesit-search-subtree root \"number_literal\" t)
+                                walk-made nil)
+                          (set-buffer (get-buffer-create \"unnamed\"))
+                          (insert (make-string 6000 ?\\)))
+                          (setq unnamed (treesit-parser-root-node (treesit-parser-create 'c))
+                                first-unnamed (treesit-search-subtree unnamed \")\" nil t)
+                                last-unnamed (treesit-search-subtree unnamed \")\" t t)))";
+    eval(&mut vm, numbers);
+    let made = vm.slot("walk-made");
+    for (name, args, result) in [
+        ("treesit-subtree-stat", "(list root)", "(nth 2 walk-made)"),
+        ("treesit-search-subtree", "(list root \"\\\\`;\" nil t)", "(treesit-node-start walk-made)"),
+        ("treesit-search-subtree", "(list root \"number_literal\" t)", "(treesit-node-start walk-made)"),
+        ("treesit-search-forward", "(list first \"\\\\`;\" nil t)", "(treesit-node-start walk-made)"),
+        ("treesit-search-forward", "(list last \"primitive_type\" t)", "(treesit-node-start walk-made)"),
+        ("treesit-search-forward", "(list first-unnamed \"number_literal\")", "(null walk-made)"),
+        ("treesit-search-forward", "(list last-unnamed \"number_literal\" t)", "(null walk-made)"),
+        ("romacs--treesit-subtree-exceeds", "(list root 1000000 1000000)", "(null walk-made)"),
+        ("treesit-induce-sparse-tree", "(list root \"number_literal\")", "(length walk-made)"),
+    ] {
+        let run = |vm: &mut Vm, stop: usize| {
+            let call = prepare(vm, name, args);
+            let (outcome, polls) = crate::quit::query_polls::count_once(stop, || invoke(vm, call));
+            let value = outcome.unwrap_or_else(|_| panic!("{name} on {args} ends with a value"));
+            vm.assign_variable(made, value).unwrap();
+            (eval(vm, result), polls)
+        };
+        let (whole, polls) = run(&mut vm, usize::MAX);
+        assert_ne!(whole, Value::NIL, "{name} on {args}");
+        assert!(polls > 2, "{name} on {args}: {polls} polls");
+        assert_eq!(run(&mut vm, 2).0, whole, "{name} on {args}, stopped at its second poll");
+
+        let call = prepare(&mut vm, name, args);
+        let (outcome, _) = crate::quit::query_polls::press(&signal, 2, || invoke(&mut vm, call));
+        assert!(quit_signalled(&mut vm, &outcome), "{name} on {args}: no quit at its second poll");
+        vm.mutator.quit_unwinding = false;
+    }
+}
+
 /// Coding conversion stops between the chunks of its passes, before the
 /// new string is made: a long non-ASCII encode, and a decode that carriage
 /// returns keep off its fast path.

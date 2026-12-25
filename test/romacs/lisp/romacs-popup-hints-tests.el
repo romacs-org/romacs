@@ -173,5 +173,19 @@
     (let ((truncate-string-ellipsis "..."))
       (should (equal (romacs-popup--hint-lines '("abc") 2 1 #'string-width) '("ab"))))))
 
+(ert-deftest romacs-popup-hints-stay-in-their-window ()
+  "Hints that fill their lines leave room for the menu's own padding, so
+their last keys are not cut at the window's edge."
+  (let ((map (make-sparse-keymap)) (window (selected-window)) columns)
+    (dotimes (i 26) (define-key map (string (+ ?a i)) (intern (format "romacs-popup-hints-tests--to-%d" i))))
+    (cl-letf (((symbol-function 'romacs-popup-show) (lambda (&rest args) (setq columns (plist-get (cddr args) :columns)))))
+      (romacs-popup-hints-tests--with (romacs-popup--hints-show map))
+      (setq romacs-popup--hints-shown nil)
+      (romacs-popup--hints-follow-hooks nil))
+    (should (> columns 10))
+    (should (<= (+ (* columns (frame-char-width))
+                   (* 2 (+ romacs-layer-margin (plist-get (alist-get 'hints romacs-popup-look) :padding))))
+                (window-body-width window t)))))
+
 (provide 'romacs-popup-hints-tests)
 ;;; romacs-popup-hints-tests.el ends here

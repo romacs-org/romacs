@@ -22,8 +22,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// A VM on Romacs's loadup chain (`tests/advised_commands.rs`'s), with the
-/// bundled grammars and a `user-emacs-directory` of its own.
+/// A VM on Romacs's loadup chain, with the bundled grammars and a `user-emacs-directory` of its own.
 fn bootstrapped(user: &Path) -> Vm {
     grammars::register();
     let root = root();

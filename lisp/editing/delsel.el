@@ -255,7 +255,6 @@ so it does not work when `delete-selection-save-to-register' is nil."
 	     (when (and (string= (buffer-substring-no-properties
 				  (point) (mark))
 				 (car kill-ring))
-			(fboundp 'mouse-region-match)
 			(mouse-region-match))
 	       (current-kill 1))
              (let ((pos (copy-marker (region-beginning))))

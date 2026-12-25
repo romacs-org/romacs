@@ -10,11 +10,13 @@
 (require 'cl-lib)
 
 ;; Agent diagnostics read Romacs's table of absent functions.  Load it
-;; without leaving its replacements for GNU's own primitives installed.
-;; Generating a native trampoline for the second needs the first.
+;; without leaving its replacements for GNU's own functions installed.
+;; Generating a native trampoline needs `make-byte-code' and `native-compile'.
 (let ((native-comp-enable-subr-trampolines nil))
   (cl-letf (((symbol-function 'make-byte-code))
-            ((symbol-function 'make-terminal-frame)))
+            ((symbol-function 'make-terminal-frame))
+            ((symbol-function 'native-compile))
+            ((symbol-function 'native-compile-async)))
     (require 'romacs-absent)))
 
 (defun agent-stream--compile ()

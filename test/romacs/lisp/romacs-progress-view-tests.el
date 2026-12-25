@@ -43,7 +43,9 @@ counts stay whole."
     (dolist (width '(24 50 80))
       (let ((line (romacs-progress-view--line 'restore (list :status 'failed :name name :error name) width)))
         (should (<= (string-width line) width))
-        (should (string-match-p "…  x" line))))))
+        (should (string-match-p "…  x" line))))
+    (dotimes (width 6)
+      (should (<= (string-width (romacs-progress-view--line 'restore '(:status failed :error "boom") width)) width)))))
 
 (ert-deftest romacs-progress-view-shows-a-slow-step-only ()
   "The card comes up for a step still running after the delay, whether the

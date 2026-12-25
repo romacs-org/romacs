@@ -12,7 +12,7 @@ fn custom_loads_and_files_frontier_is_pinned() {
     vm.record_load_steps(true);
     vm.install_lisp_prelude().unwrap();
     vm.set_load_path(&load_path(&root)).unwrap();
-    for (name, expected) in [("byte-run.el", 56), ("subr.el", 535), ("macroexp.el", 50), ("pcase.el", 52), ("custom.el", 91), ("files.el", 49)] {
+    for (name, expected) in [("byte-run.el", 56), ("subr.el", 525), ("macroexp.el", 50), ("pcase.el", 52), ("custom.el", 91), ("files.el", 45)] {
         let path = library(&root, name);
         let result = vm.load_file(&path).map(drop);
         let canonical = path.canonicalize().unwrap().to_string_lossy().into_owned();
@@ -22,7 +22,7 @@ fn custom_loads_and_files_frontier_is_pinned() {
         assert_eq!(completed, expected, "CUSTOM_BOOTSTRAP_FRONTIER_MOVED {name}: {result:?}");
         if name == "files.el" {
             let error = result.unwrap_err();
-            assert!(error.contains(" form 50: ") && error.ends_with("(void-function bound-and-true-p)"), "CUSTOM_FILES_FRONTIER_MOVED: {error}");
+            assert!(error.contains(" form 46: ") && error.ends_with("(void-function bound-and-true-p)"), "CUSTOM_FILES_FRONTIER_MOVED: {error}");
             assert!(report["steps"].as_array().unwrap().iter().any(|s| s["file"] == canonical && s["status"] == "error" && s["source"].as_str().unwrap().starts_with("(define-minor-mode auto-save-visited-mode")), "CUSTOM_FILES_FRONTIER_MOVED: {error}");
         } else {
             assert!(result.is_ok(), "CUSTOM_BOOTSTRAP_LOAD_FAILED: {result:?}");

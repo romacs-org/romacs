@@ -100,123 +100,24 @@
 
 
 ;;; Emacs < 31 compatibility
-(if (fboundp 'completion-table-with-metadata)
-    (defalias 'org-completion-table-with-metadata #'completion-table-with-metadata)
-  (defun org-completion-table-with-metadata (table metadata)
-    "Return new completion TABLE with METADATA.
-METADATA should be an alist of completion metadata.  See
-`completion-metadata' for a list of supported metadata."
-    (lambda (string pred action)
-      (if (eq action 'metadata)
-          `(metadata . ,metadata)
-        (complete-with-action action table string pred)))))
+(defalias 'org-completion-table-with-metadata #'completion-table-with-metadata)
 
 
 ;;; Emacs < 29 compatibility
 
-(if (fboundp 'display-buffer-full-frame)
-    (defalias 'org-display-buffer-full-frame #'display-buffer-full-frame)
-  (defun org-display-buffer-full-frame (buffer alist)
-    "Display BUFFER in the current frame, taking the entire frame.
-ALIST is an association list of action symbols and values.  See
-Info node `(elisp) Buffer Display Action Alists' for details of
-such alists.
+(defalias 'org-display-buffer-full-frame #'display-buffer-full-frame)
 
-This is an action function for buffer display, see Info
-node `(elisp) Buffer Display Action Functions'.  It should be
-called only by `display-buffer' or a function directly or
-indirectly called by the latter."
-    (when-let* ((window (or (display-buffer-reuse-window buffer alist)
-                            (display-buffer-same-window buffer alist)
-                            (display-buffer-pop-up-window buffer alist)
-                            (display-buffer-use-some-window buffer alist))))
-      (delete-other-windows window)
-      window)))
+(defalias 'org-file-has-changed-p #'file-has-changed-p)
 
-(defvar org-file-has-changed-p--hash-table (make-hash-table :test #'equal)
-  "Internal variable used by `org-file-has-changed-p'.")
-
-(if (fboundp 'file-has-changed-p)
-    (defalias 'org-file-has-changed-p #'file-has-changed-p)
-  (defun org-file-has-changed-p (file &optional tag)
-    "Return non-nil if FILE has changed.
-The size and modification time of FILE are compared to the size
-and modification time of the same FILE during a previous
-invocation of `org-file-has-changed-p'.  Thus, the first invocation
-of `org-file-has-changed-p' always returns non-nil when FILE exists.
-The optional argument TAG, which must be a symbol, can be used to
-limit the comparison to invocations with identical tags; it can be
-the symbol of the calling function, for example."
-    (let* ((file (directory-file-name (expand-file-name file)))
-           (remote-file-name-inhibit-cache t)
-           (fileattr (file-attributes file 'integer))
-	   (attr (and fileattr
-                      (cons (file-attribute-size fileattr)
-		            (file-attribute-modification-time fileattr))))
-	   (sym (concat (symbol-name tag) "@" file))
-	   (cachedattr (gethash sym org-file-has-changed-p--hash-table)))
-      (when (not (equal attr cachedattr))
-        (puthash sym attr org-file-has-changed-p--hash-table)))))
-
-(if (fboundp 'string-equal-ignore-case)
-    (defalias 'org-string-equal-ignore-case #'string-equal-ignore-case)
-  ;; From Emacs subr.el.
-  (defun org-string-equal-ignore-case (string1 string2)
-    "Like `string-equal', but case-insensitive.
-Upper-case and lower-case letters are treated as equal.
-Unibyte strings are converted to multibyte for comparison."
-    (eq t (compare-strings string1 0 nil string2 0 nil t))))
+(defalias 'org-string-equal-ignore-case #'string-equal-ignore-case)
 
 (defun org-buffer-text-pixel-width ()
   "Return pixel width of text in current buffer.
-This function uses `buffer-text-pixel-size', when available, and falls
-back to `window-text-pixel-size' otherwise."
-  (if (fboundp 'buffer-text-pixel-size)
-      (car (buffer-text-pixel-size nil nil t))
-    (if (get-buffer-window (current-buffer))
-        ;; FIXME: 10000 because `most-positive-fixnum' ain't working
-        ;; (tests failing) and this call will be removed after we drop
-        ;; Emacs 28 support anyway.
-        (car (window-text-pixel-size
-              nil (point-min) (point-max) 10000))
-      (let ((dedicatedp (window-dedicated-p))
-            (oldbuffer (window-buffer)))
-        (unwind-protect
-            (progn
-              ;; Do not throw error in dedicated windows.
-              (set-window-dedicated-p nil nil)
-              (set-window-buffer nil (current-buffer))
-              (car (window-text-pixel-size
-                    nil (point-min) (point-max) 10000)))
-          (set-window-buffer nil oldbuffer)
-          (set-window-dedicated-p nil dedicatedp))))))
+This function uses `buffer-text-pixel-size'."
+  (car (buffer-text-pixel-size nil nil t)))
 
 
-(if (fboundp 'with-undo-amalgamate)
-    (defalias 'org-with-undo-amalgamate 'with-undo-amalgamate)
-  ;; Copied from Emacs source.
-  (defmacro org-with-undo-amalgamate (&rest body)
-    "Like `progn' but perform BODY with amalgamated undo barriers.
-
-This allows multiple operations to be undone in a single step.
-When undo is disabled this behaves like `progn'."
-    (declare (indent 0) (debug t))
-    (let ((handle (make-symbol "--change-group-handle--")))
-      `(let ((,handle (prepare-change-group))
-             ;; Don't truncate any undo data in the middle of this,
-             ;; otherwise Emacs might truncate part of the resulting
-             ;; undo step: we want to mimic the behavior we'd get if the
-             ;; undo-boundaries were never added in the first place.
-             (undo-outer-limit nil)
-             (undo-limit most-positive-fixnum)
-             (undo-strong-limit most-positive-fixnum))
-         (unwind-protect
-             (progn
-               (activate-change-group ,handle)
-               ,@body)
-           (progn
-             (accept-change-group ,handle)
-             (undo-amalgamate-change-group ,handle)))))))
+(defalias 'org-with-undo-amalgamate 'with-undo-amalgamate)
 
 
 ;;; Emacs < 28.1 compatibility
@@ -229,65 +130,13 @@ When undo is disabled this behaves like `progn'."
 Ignore optional argument."
     (get-buffer-create buffer-or-name)))
 
-(if (fboundp 'file-name-concat)
-    (defalias 'org-file-name-concat #'file-name-concat)
-  (defun org-file-name-concat (directory &rest components)
-    "Append COMPONENTS to DIRECTORY and return the resulting string.
+(defalias 'org-file-name-concat #'file-name-concat)
 
-Elements in COMPONENTS must be a string or nil.
-DIRECTORY or the non-final elements in COMPONENTS may or may not end
-with a slash -- if they don't end with a slash, a slash will be
-inserted before concatenating."
-    (save-match-data
-      (mapconcat
-       #'identity
-       (delq nil
-             (mapcar
-              (lambda (str)
-                (when (and str (not (seq-empty-p str))
-                           (string-match "\\(.+?\\)/?$" str))
-                  (match-string 1 str)))
-              (cons directory components)))
-       "/"))))
+(defalias 'org-directory-empty-p #'directory-empty-p)
 
-(if (fboundp 'directory-empty-p)
-    (defalias 'org-directory-empty-p #'directory-empty-p)
-  (defun org-directory-empty-p (dir)
-    "Return t if DIR names an existing directory containing no other files."
-    (and (file-directory-p dir)
-         (null (directory-files dir nil directory-files-no-dot-files-regexp t)))))
+(defalias 'org-string-clean-whitespace #'string-clean-whitespace)
 
-(if (fboundp 'string-clean-whitespace)
-    (defalias 'org-string-clean-whitespace #'string-clean-whitespace)
-  ;; From Emacs subr-x.el.
-  (defun org-string-clean-whitespace (string)
-    "Clean up whitespace in STRING.
-All sequences of whitespaces in STRING are collapsed into a
-single space character, and leading/trailing whitespace is
-removed."
-    (let ((blank "[[:blank:]\r\n]+"))
-      (string-trim (replace-regexp-in-string blank " " string t t)
-                   blank blank))))
-
-(if (fboundp 'format-prompt)
-    (defalias 'org-format-prompt #'format-prompt)
-  ;; From Emacs minibuffer.el, inlining
-  ;; `minibuffer-default-prompt-format' value and replacing `length<'
-  ;; (both new in Emacs 28.1).
-  (defun org-format-prompt (prompt default &rest format-args)
-    "Compatibility substitute for `format-prompt'."
-    (concat
-     (if (null format-args)
-         prompt
-       (apply #'format prompt format-args))
-     (and default
-          (or (not (stringp default))
-              (> (length default) 0))
-          (format " (default %s)"
-                  (if (consp default)
-                      (car default)
-                    default)))
-     ": ")))
+(defalias 'org-format-prompt #'format-prompt)
 
 (if (fboundp 'list-of-strings-p)
     (defalias 'org-list-of-strings-p #'list-of-strings-p)
@@ -303,182 +152,49 @@ removed."
 
 ;;; Emacs < 27.1 compatibility
 
-(if (version< emacs-version "29")
-    ;; A stub when `combine-change-calls' was not yet there or had
-    ;; critical bugs (see Emacs bug#60467).
-    (defmacro org-combine-change-calls (_beg _end &rest body)
-      (declare (debug (form form def-body)) (indent 2))
-      `(progn ,@body))
-  (defalias 'org-combine-change-calls 'combine-change-calls))
+(defalias 'org-combine-change-calls 'combine-change-calls)
 
-;; `flatten-tree' was added in Emacs 27.1.
-(if (fboundp 'flatten-tree)
-    (defalias 'org--flatten-tree #'flatten-tree)
-  ;; The implementation is taken from Emacs subr.el 8664ba18c7c5.
-  (defun org--flatten-tree (tree)
-    "Return a \"flattened\" copy of TREE.
-
-A `flatten-tree' polyfill."
-    (let (elems)
-      (while (consp tree)
-        (let ((elem (pop tree)))
-          (while (consp elem)
-            (push (cdr elem) tree)
-            (setq elem (car elem)))
-          (if elem (push elem elems))))
-      (if tree (push tree elems))
-      (nreverse elems))))
+(defalias 'org--flatten-tree #'flatten-tree)
 
 (with-no-warnings ; `replace-buffer-contents' is obsolete in Emacs 31
-  (cond
-   ((version< emacs-version "27.1")
-    (defsubst org-replace-buffer-contents (source &optional _max-secs _max-costs)
-      (replace-buffer-contents source)))
-   ((version< emacs-version "31")
-    (defalias 'org-replace-buffer-contents #'replace-buffer-contents))
-   (t
-    (defsubst org-replace-buffer-contents (source &optional max-secs max-costs)
-      (replace-region-contents (point-min) (point-max) source max-secs max-costs)))))
+  (defsubst org-replace-buffer-contents (source &optional max-secs max-costs)
+    (replace-region-contents (point-min) (point-max) source max-secs max-costs)))
 
-(unless (fboundp 'proper-list-p)
-  ;; `proper-list-p' was added in Emacs 27.1.  The function below is
-  ;; taken from Emacs subr.el 200195e824b^.
-  (defun proper-list-p (object)
-    "Return OBJECT's length if it is a proper list, nil otherwise.
-A proper list is neither circular nor dotted (i.e., its last cdr
-is nil)."
-    (and (listp object) (ignore-errors (length object)))))
-
-(if (fboundp 'xor)
-    ;; `xor' was added in Emacs 27.1.
-    (defalias 'org-xor #'xor)
-  (defsubst org-xor (a b)
-    "Exclusive `or'."
-    (if a (not b) b)))
+(defalias 'org-xor #'xor)
 
 (unless (fboundp 'pcomplete-uniquify-list)
   ;; The misspelled variant was made obsolete in Emacs 27.1
   (defalias 'pcomplete-uniquify-list 'pcomplete-uniqify-list))
 
-(if (fboundp 'time-convert)
-    (progn
-      (defsubst org-time-convert-to-integer (time)
-	(time-convert time 'integer))
-      (defsubst org-time-convert-to-list (time)
-	(time-convert time 'list)))
-  (defun org-time-convert-to-integer (time)
-    (floor (float-time time)))
-  (defun org-time-convert-to-list (time)
-    (seconds-to-time (float-time time))))
+(defsubst org-time-convert-to-integer (time)
+  (time-convert time 'integer))
+(defsubst org-time-convert-to-list (time)
+  (time-convert time 'list))
 
-;; `newline-and-indent' did not take a numeric argument before 27.1.
-(if (version< emacs-version "27")
-    (defsubst org-newline-and-indent (&optional _arg)
-      (newline-and-indent))
-  (defalias 'org-newline-and-indent #'newline-and-indent))
+(defalias 'org-newline-and-indent #'newline-and-indent)
 
 (defun org--set-faces-extend (faces extend-p)
   "Set the :extend attribute of FACES to EXTEND-P."
-  (when (fboundp 'set-face-extend)
-    (mapc (lambda (f) (set-face-extend f extend-p)) faces)))
+  (mapc (lambda (f) (set-face-extend f extend-p)) faces))
 
-(if (fboundp 'string-distance)
-    (defalias 'org-string-distance 'string-distance)
-  (defun org-string-distance (s1 s2)
-    "Return the edit (levenshtein) distance between strings S1 S2."
-    (let* ((l1 (length s1))
-	   (l2 (length s2))
-	   (dist (vconcat (mapcar (lambda (_) (make-vector (1+ l2) nil))
-				  (number-sequence 1 (1+ l1)))))
-	   (in (lambda (i j) (aref (aref dist i) j))))
-      (setf (aref (aref dist 0) 0) 0)
-      (dolist (j (number-sequence 1 l2))
-        (setf (aref (aref dist 0) j) j))
-      (dolist (i (number-sequence 1 l1))
-        (setf (aref (aref dist i) 0) i)
-        (dolist (j (number-sequence 1 l2))
-	  (setf (aref (aref dist i) j)
-	        (min
-	         (1+ (funcall in (1- i) j))
-	         (1+ (funcall in i (1- j)))
-	         (+ (if (equal (aref s1 (1- i)) (aref s2 (1- j))) 0 1)
-		    (funcall in (1- i) (1- j)))))))
-      (funcall in l1 l2))))
+(defalias 'org-string-distance 'string-distance)
 
 (define-obsolete-function-alias 'org-babel-edit-distance 'org-string-distance
   "9.5")
 
-(unless (fboundp 'with-connection-local-variables)
-  ;; Added in Emacs 27: commit:21f54feee8, 2019-03-09.
-  ;; Redefining it using the old function `with-connection-local-profiles'.
-  (defmacro with-connection-local-variables (&rest body)
-    "Apply connection-local variables according to `default-directory'.
-Execute BODY, and unwind connection-local variables."
-    (declare (debug t))
-    `(with-connection-local-profiles (connection-local-get-profiles nil)
-       ,@body)))
-
-;; assoc-delete-all missing from 26.1
-(if (fboundp 'assoc-delete-all)
-    (defalias 'org-assoc-delete-all 'assoc-delete-all)
-  ;; from compat/compat-27.el
-  (defun org-assoc-delete-all (key alist &optional test)
-    "Delete all matching key from alist, default test equal"
-    (unless test (setq test #'equal))
-    (while (and (consp (car alist))
-		(funcall test (caar alist) key))
-      (setq alist (cdr alist)))
-    (let ((tail alist) tail-cdr)
-      (while (setq tail-cdr (cdr tail))
-	(if (and (consp (car tail-cdr))
-		 (funcall test (caar tail-cdr) key))
-            (setcdr tail (cdr tail-cdr))
-          (setq tail tail-cdr))))
-    alist))
+(defalias 'org-assoc-delete-all 'assoc-delete-all)
 
 
 ;;; Emacs < 26.1 compatibility
 
-(if (fboundp 'line-number-display-width)
-    (defalias 'org-line-number-display-width 'line-number-display-width)
-  (defun org-line-number-display-width (&rest _) 0))
+(defalias 'org-line-number-display-width 'line-number-display-width)
 
-(if (fboundp 'buffer-hash)
-    (defalias 'org-buffer-hash 'buffer-hash)
-  (defun org-buffer-hash () (md5 (current-buffer))))
-
-(unless (fboundp 'file-attribute-modification-time)
-  (defsubst file-attribute-modification-time (attributes)
-    "The modification time in ATTRIBUTES returned by `file-attributes'.
-This is the time of the last change to the file's contents, and
-is a Lisp timestamp in the same style as `current-time'."
-    (nth 5 attributes)))
-
-(unless (fboundp 'file-attribute-size)
-  (defsubst file-attribute-size (attributes)
-    "The size (in bytes) in ATTRIBUTES returned by `file-attributes'.
-This is a floating point number if the size is too large for an integer."
-    (nth 7 attributes)))
+(defalias 'org-buffer-hash 'buffer-hash)
 
 
 ;;; Obsolete aliases (remove them after the next major release).
 
 ;;;; XEmacs compatibility, now removed.
-(define-obsolete-function-alias 'org-activate-mark 'activate-mark "9.0")
-(define-obsolete-function-alias 'org-add-hook 'add-hook "9.0")
-(define-obsolete-function-alias 'org-bound-and-true-p 'bound-and-true-p "9.0")
-(define-obsolete-function-alias 'org-decompose-region 'decompose-region "9.0")
-(define-obsolete-function-alias 'org-defvaralias 'defvaralias "9.0")
-(define-obsolete-function-alias 'org-detach-overlay 'delete-overlay "9.0")
-(define-obsolete-function-alias 'org-file-equal-p 'file-equal-p "9.0")
-(define-obsolete-function-alias 'org-float-time 'float-time "9.0")
-(define-obsolete-function-alias 'org-indent-line-to 'indent-line-to "9.0")
-(define-obsolete-function-alias 'org-indent-to-column 'indent-to-column "9.0")
-(define-obsolete-function-alias 'org-looking-at-p 'looking-at-p "9.0")
-(define-obsolete-function-alias 'org-looking-back 'looking-back "9.0")
-(define-obsolete-function-alias 'org-match-string-no-properties 'match-string-no-properties "9.0")
-(define-obsolete-function-alias 'org-propertize 'propertize "9.0")
-(define-obsolete-function-alias 'org-select-frame-set-input-focus 'select-frame-set-input-focus "9.0")
 (define-obsolete-function-alias 'org-file-remote-p 'file-remote-p "9.2")
 
 (define-obsolete-function-alias 'org-show-context 'org-fold-show-context "9.6")
@@ -493,14 +209,6 @@ This is a floating point number if the size is too large for an integer."
   s)
 
 ;;;; Functions from cl-lib that Org used to have its own implementation of.
-(define-obsolete-function-alias 'org-count 'cl-count "9.0")
-(define-obsolete-function-alias 'org-every 'cl-every "9.0")
-(define-obsolete-function-alias 'org-find-if 'cl-find-if "9.0")
-(define-obsolete-function-alias 'org-reduce 'cl-reduce "9.0")
-(define-obsolete-function-alias 'org-remove-if 'cl-remove-if "9.0")
-(define-obsolete-function-alias 'org-remove-if-not 'cl-remove-if-not "9.0")
-(define-obsolete-function-alias 'org-some 'cl-some "9.0")
-(define-obsolete-function-alias 'org-floor* 'cl-floor "9.0")
 
 (defun org-sublist (list start end)
   "Return a section of LIST, from START to END.
@@ -521,14 +229,6 @@ Counting starts at 1."
 
 ;;;; Functions available since Emacs 24.3
 (define-obsolete-function-alias 'org-buffer-narrowed-p 'buffer-narrowed-p "9.0")
-(define-obsolete-function-alias 'org-called-interactively-p 'called-interactively-p "9.0")
-(define-obsolete-function-alias 'org-char-to-string 'char-to-string "9.0")
-(define-obsolete-function-alias 'org-delete-directory 'delete-directory "9.0")
-(define-obsolete-function-alias 'org-format-seconds 'format-seconds "9.0")
-(define-obsolete-function-alias 'org-link-escape-browser 'url-encode-url "9.0")
-(define-obsolete-function-alias 'org-no-warnings 'with-no-warnings "9.0")
-(define-obsolete-function-alias 'org-number-sequence 'number-sequence "9.0")
-(define-obsolete-function-alias 'org-pop-to-buffer-same-window 'pop-to-buffer-same-window "9.0")
 (define-obsolete-function-alias 'org-string-match-p 'string-match-p "9.0")
 
 ;;;; Functions and variables from previous releases now obsolete.
@@ -544,26 +244,13 @@ Counting starts at 1."
   'org-export-before-processing-functions "Org 9.6")
 (define-obsolete-variable-alias 'org-export-before-parsing-hook
   'org-export-before-parsing-functions "Org 9.6")
-(define-obsolete-function-alias 'org-element-remove-indentation
-  'org-remove-indentation "9.0")
 (define-obsolete-variable-alias 'org-latex-create-formula-image-program
   'org-preview-latex-default-process "9.0")
 (define-obsolete-variable-alias 'org-latex-preview-ltxpng-directory
   'org-preview-latex-image-directory "9.0")
 (define-obsolete-variable-alias 'org-latex-listings
   'org-latex-src-block-backend "9.6")
-(define-obsolete-function-alias 'org-table-p 'org-at-table-p "9.0")
 (define-obsolete-function-alias 'org-on-heading-p 'org-at-heading-p "9.0")
-(define-obsolete-function-alias 'org-at-regexp-p 'org-in-regexp "8.3")
-(define-obsolete-function-alias 'org-image-file-name-regexp
-  'image-file-name-regexp "9.0")
-(define-obsolete-function-alias 'org-completing-read-no-i
-  'completing-read "9.0")
-(define-obsolete-function-alias 'org-icompleting-read
-  'completing-read "9.0")
-(define-obsolete-function-alias 'org-iread-file-name 'read-file-name "9.0")
-(define-obsolete-function-alias 'org-days-to-time
-  'org-timestamp-to-now "8.2")
 (define-obsolete-variable-alias 'org-agenda-ignore-drawer-properties
   'org-agenda-ignore-properties "9.0")
 (define-obsolete-function-alias 'org-preview-latex-fragment
@@ -576,29 +263,14 @@ Counting starts at 1."
 (define-obsolete-variable-alias 'org-export-htmlized-org-css-url
   'org-org-htmlized-css-url "8.2")
 (define-obsolete-function-alias 'org-list-parse-list 'org-list-to-lisp "9.0")
-(define-obsolete-function-alias 'org-agenda-todayp
-  'org-agenda-today-p "9.0")
-(define-obsolete-function-alias 'org-babel-examplize-region
-  'org-babel-examplify-region "9.0")
 (define-obsolete-variable-alias 'org-babel-capitalize-example-region-markers
   'org-babel-uppercase-example-markers "9.1")
 
-(define-obsolete-function-alias 'org-babel-trim 'org-trim "9.0")
 (define-obsolete-variable-alias 'org-html-style 'org-html-head "24.4")
-(define-obsolete-function-alias 'org-insert-columns-dblock
-  'org-columns-insert-dblock "9.0")
 (define-obsolete-variable-alias 'org-export-babel-evaluate
   'org-export-use-babel "9.1")
-(define-obsolete-function-alias 'org-activate-bracket-links
-  'org-activate-links "9.0")
-(define-obsolete-function-alias 'org-activate-plain-links 'ignore "9.0")
-(define-obsolete-function-alias 'org-activate-angle-links 'ignore "9.0")
-(define-obsolete-function-alias 'org-remove-double-quotes 'org-strip-quotes "9.0")
 (define-obsolete-function-alias 'org-get-indentation
   'current-indentation "9.2")
-(define-obsolete-function-alias 'org-capture-member 'org-capture-get "9.2")
-(define-obsolete-function-alias 'org-remove-from-invisibility-spec
-  'remove-from-invisibility-spec "9.2")
 
 (define-obsolete-variable-alias 'org-effort-durations 'org-duration-units
   "9.2")
@@ -923,12 +595,6 @@ use of this function is for the stuck project list."
       (setq skip (re-search-forward org-agenda-skip-regexp end t)))
     (and skip entry-end)))
 
-(define-obsolete-function-alias 'org-minutes-to-clocksum-string
-  'org-duration-from-minutes "9.1")
-
-(define-obsolete-function-alias 'org-hh:mm-string-to-minutes
-  'org-duration-to-minutes "9.1")
-
 (define-obsolete-function-alias 'org-duration-string-to-minutes
   'org-duration-to-minutes "9.1")
 
@@ -943,9 +609,6 @@ use of this function is for the stuck project list."
 
 (make-obsolete-variable 'org-time-clocksum-use-effort-durations
                         "set `org-duration-units' instead." "9.1")
-
-(define-obsolete-function-alias 'org-babel-number-p
-  'org-babel--string-to-number "9.0")
 
 (define-obsolete-variable-alias 'org-usenet-links-prefer-google
   'org-gnus-prefer-web-links "9.1")
@@ -995,9 +658,6 @@ use of this function is for the stuck project list."
 (define-obsolete-function-alias 'org-file-complete-link
   'org-link-complete-file "9.3")
 
-(define-obsolete-function-alias 'org-email-link-description
-  'org-link-email-description "9.3")
-
 (define-obsolete-function-alias 'org-make-link-string
   'org-link-make-string "9.3")
 
@@ -1006,15 +666,6 @@ use of this function is for the stuck project list."
 
 (define-obsolete-function-alias 'org-add-link-props
   'org-link-add-props "9.3")
-
-(define-obsolete-function-alias 'org-make-org-heading-search-string
-  'org-link-heading-search-string "9.3")
-
-(define-obsolete-function-alias 'org-make-link-regexps
-  'org-link-make-regexps "9.3")
-
-(define-obsolete-function-alias 'org-property-global-value
-  'org-property-global-or-keyword-value "9.3")
 
 (make-obsolete-variable 'org-file-properties 'org-keyword-properties "9.3")
 
@@ -1035,9 +686,6 @@ use of this function is for the stuck project list."
 
 (define-obsolete-function-alias 'org-open-link-from-string
   'org-link-open-from-string "9.3")
-
-(define-obsolete-function-alias 'org-add-angle-brackets
-  'org-link-add-angle-brackets "9.3")
 
 (declare-function org-link-preview--remove-overlay "ol"
                   (ov after beg end &optional len))
@@ -1100,7 +748,7 @@ buffer boundaries with possible narrowing."
   (when (display-graphic-p)
     (when refresh
       (org-link-preview-clear beg end)
-      (when (fboundp 'clear-image-cache) (clear-image-cache)))
+      (clear-image-cache))
     (let ((end (or end (point-max))))
       (org-with-point-at (or beg (point-min))
 	(let* ((case-fold-search t)
@@ -1334,9 +982,6 @@ context.  See the individual commands for more information."
 	   (debug (body)))
   `(with-silent-modifications ,@body))
 
-(define-obsolete-function-alias 'org-babel-strip-quotes
-  'org-strip-quotes "9.2")
-
 (define-obsolete-variable-alias 'org-sort-agenda-notime-is-late
   'org-agenda-sort-notime-is-late "9.4")
 
@@ -1545,17 +1190,14 @@ context.  See the individual commands for more information."
 ;;; Miscellaneous functions
 
 (defun org-get-x-clipboard (value)
-  "Get the value of the X or Windows clipboard."
-  (cond ((and (eq window-system 'x)
-              (fboundp 'gui-get-selection)) ;Silence byte-compiler.
+  "Get the value of the X clipboard."
+  (cond ((eq window-system 'x)
          (org-no-properties
           (ignore-errors
             (or (gui-get-selection value 'UTF8_STRING)
                 (gui-get-selection value 'COMPOUND_TEXT)
                 (gui-get-selection value 'STRING)
-                (gui-get-selection value 'TEXT)))))
-        ((and (eq window-system 'w32) (fboundp 'w32-get-clipboard-data))
-         (w32-get-clipboard-data))))
+                (gui-get-selection value 'TEXT)))))))
 
 
 ;;; Region compatibility
@@ -1609,12 +1251,7 @@ Pass COLUMN and FORCE to `move-to-column'."
   (apply 'kill-new string args))
 
 ;; `file-local-name' was added in Emacs 26.1.
-(defalias 'org-babel-local-file-name
-  (if (fboundp 'file-local-name)
-      'file-local-name
-    (lambda (file)
-      "Return the local name component of FILE."
-      (or (file-remote-p file 'localname) file))))
+(defalias 'org-babel-local-file-name 'file-local-name)
 
 ;;;###autoload
 (defmacro org-check-version ()
@@ -1950,13 +1587,9 @@ key."
 ;; Folding in outline-mode is not compatible with org-mode folding
 ;; anymore. Working around to avoid breakage of external packages
 ;; assuming the compatibility.
-(define-advice outline-flag-region (:around (oldfun from to flag &rest extra) fix-for-org-fold)
-  "Run `org-fold-region' when in org-mode."
-  (if (derived-mode-p 'org-mode)
-      (org-fold-region (max from (point-min)) (min to (point-max)) flag 'headline)
-    ;; Apply EXTRA to avoid breakages if advised function definition
-    ;; changes.
-    (apply oldfun from to flag extra)))
+(defun org--outline-flag-region (from to flag)
+  "Fold FROM to TO as FLAG says, for `outline-flag-region' in Org buffers."
+  (org-fold-region (max from (point-min)) (min to (point-max)) flag 'headline))
 
 (define-advice outline-next-visible-heading (:around (oldfun arg &rest extra) fix-for-org-fold)
   "Run `org-next-visible-heading' when in org-mode."
@@ -2022,26 +1655,6 @@ key."
 (make-obsolete-variable 'org-speed-commands-user
                         "configure `org-speed-commands' instead." "9.5")
 (provide 'org-compat)
-
-;;;; yank-media
-;; Emacs 29's pgtk port has a bug where it might fail to return the
-;; right TARGET.  Install a workaround for Emacs <=29 since the fix
-;; went to Emacs 30.  See bug#72254.
-;; Org bug report link: https://list.orgmode.org/orgmode/87ed7kttoa.fsf@k-7.ch
-;; This should be removed once we drop Emacs 29 support.
-(when (and (fboundp 'pgtk-get-selection-internal)
-           (<= emacs-major-version 29))
-  ;; Only define the method if it hasn't been previously defined.
-  (unless (cl-find-method 'gui-backend-get-selection nil
-                          '((eql 'CLIPBOARD) (eql 'TARGETS)
-                            ((&context . window-system) eql 'pgtk)))
-    (cl-defmethod gui-backend-get-selection ((selection-symbol (eql 'CLIPBOARD))
-                                             (target-type (eql 'TARGETS))
-                                             &context (window-system pgtk))
-      (let ((sel (pgtk-get-selection-internal selection-symbol target-type)))
-        (if (vectorp sel)
-            sel
-          (vector sel))))))
 
 ;; Local variables:
 ;; generated-autoload-file: "org-loaddefs.el"

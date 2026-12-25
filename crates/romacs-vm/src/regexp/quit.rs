@@ -64,7 +64,7 @@ impl ArmedQuit<'_> {
     fn inspect(&self) {
         let vm = self.vm;
         let generation = crate::host::inspect_generation();
-        let json = crate::inspect::snapshot_names(&vm.mutator.backtrace, &vm.mutator_rest.frames, &vm.symbol_names, "regexp");
+        let json = crate::inspect::snapshot_names(vm.site_leaf_function(), &vm.mutator.backtrace, &vm.mutator_rest.frames, &vm.symbol_names, "regexp");
         crate::host::inspect_publish(generation, json);
     }
 

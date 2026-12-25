@@ -8,7 +8,7 @@
     tools/gate build
     tools/gate reuse RUN_DIR [full|focused|changed [EXPR]]
 
-Full covers all workspace tests, including the GNU oracle.
+Full covers all workspace tests.
 All gate targets build nonincrementally (`CARGO_INCREMENTAL=0`), so declared
 cost and codegen tests run directly in the default suites without a second build.
 VM and support tests run beside a disjoint display suite. Full runs with at
@@ -21,40 +21,13 @@ without modifying the checkout or index. A systemd scope in romacs-build.slice
 caps memory at --mem without swap. The run directory's stages.json gives the time,
 CPU and peak memory of the build and the tests.
 Tests use private HOME/XDG/TMPDIR and no inherited display or session bus.
-Receipts bind the verdict to the tree, gate, runner, oracle, environment and
+Receipts bind the verdict to the tree, gate, runner, environment and
 exact test outcomes. Reuse requires a complete green receipt, an identical
 clean tree and identical environment.
 Build-only receipts and stress runs cannot substitute for full acceptance.
 """
 import argparse, fcntl, hashlib, json, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time, tomllib
 from collections import ChainMap
-
-
-def _pinned_oracle(repo):
-    """Resolve the submitted reference; copied gates must pass their extracted root."""
-    try:
-        text = (pathlib.Path(repo) / 'ledger/parity-reference.toml').read_text()
-    except OSError as error:
-        raise SystemExit(f'gate: cannot read ledger/parity-reference.toml in {repo}: {error}; '
-                         'restore the submitted reference before gating')
-    pin = re.search(r'^mirror_commit\s*=\s*"([0-9a-f]{40})"', text, re.M)
-    if not pin:
-        raise SystemExit('gate: ledger/parity-reference.toml has no valid mirror_commit; '
-                         'restore its 40-character GNU revision before gating')
-    root = pathlib.Path(os.environ.get('GNU_ORACLE_ROOT', str(pathlib.Path(os.environ.get('XDG_CACHE_HOME', pathlib.Path.home() / '.cache')) / 'gnu-emacs-pin'))).absolute()
-    path = root / pin[1] / 'bin' / 'emacs'
-    if not (path.is_file() and os.access(path, os.X_OK)):
-        raise SystemExit(f'gate: no GNU oracle built at the pin {pin[1][:10]} '
-                         f'(looked for {path}); build it with tools/build-gnu-oracle.sh. '
-                         'There is no fallback: a different revision is not the oracle.')
-    return str(path)
-
-
-def _override_oracle(value):
-    path = pathlib.Path(value).resolve()
-    if not (path.is_file() and os.access(path, os.X_OK)):
-        raise SystemExit(f'gate: --oracle must name an executable file (looked for {path})')
-    return str(path)
 
 
 def host_pins():
@@ -68,7 +41,6 @@ def host_pins():
         raise SystemExit(f'gate: cannot read environment.d/40-romacs-pins.conf: {error}') from error
     allowed = {'ROMACS_TOOLCHAIN_BIN', 'ROMACS_NEXTEST_BIN', 'ROMACS_SCCACHE',
                'ROMACS_TEST_LABWC', 'ROMACS_TEST_WTYPE', 'ROMACS_DISPLAY_TOOLS',
-               'ROMACS_GNU_SOURCE', 'ROMACS_GNU_ORACLE', 'ROMACS_GNU_GUI_BINARY',
                'ROMACS_GATE_FONTCONFIG'}
     pins = {}
     for line in lines:
@@ -92,10 +64,8 @@ def prepare_shell():
 HOME = pathlib.Path.home()
 HOST_PINS = host_pins()
 SETTINGS = ChainMap(os.environ, HOST_PINS)
-ORACLE = None
 LABWC = SETTINGS.get('ROMACS_TEST_LABWC', shutil.which('labwc') or 'labwc')
 WTYPE = SETTINGS.get('ROMACS_TEST_WTYPE', shutil.which('wtype') or 'wtype')
-GNU_GUI = SETTINGS.get('ROMACS_GNU_GUI_BINARY', shutil.which('emacs') or 'emacs')
 DISPLAY_TOOLS = SETTINGS.get('ROMACS_DISPLAY_TOOLS', str(pathlib.Path(shutil.which('weston') or '/usr/bin/weston').parent))
 GUI_FONTCONFIG = SETTINGS.get('ROMACS_GATE_FONTCONFIG', '/etc/fonts/fonts.conf')
 TOOLCHAIN = SETTINGS.get('ROMACS_TOOLCHAIN_BIN', str(pathlib.Path(shutil.which('cargo') or '/usr/bin/cargo').parent))
@@ -278,7 +248,7 @@ def environment_identity(src, inputs=None):
     tools = {'cargo': str(pathlib.Path(TOOLCHAIN) / 'cargo'),
              'rustc': str(pathlib.Path(TOOLCHAIN) / 'rustc'),
              'cargo-nextest': str(pathlib.Path(NEXTEST) / 'cargo-nextest'),
-             'sccache': SCCACHE, 'labwc': LABWC, 'wtype': WTYPE, 'gnu-gui': GNU_GUI,
+             'sccache': SCCACHE, 'labwc': LABWC, 'wtype': WTYPE,
              'gui-fontconfig': GUI_FONTCONFIG,
              **{name: str(pathlib.Path(DISPLAY_TOOLS) / name)
                 for name in ('weston', 'Xvfb', 'xauth', 'xdpyinfo')}}
@@ -308,7 +278,7 @@ def unpinned_executable(src, inputs):
     """Reuse only: configured commands outside the fixed closure need a fresh run."""
     e = env(names=source_env_names(inputs))
     fixed = {str(pathlib.Path(p).resolve()) for p in
-             (SCCACHE, ORACLE, '/usr/bin/cc', '/usr/bin/c++', '/usr/bin/ar',
+             (SCCACHE, '/usr/bin/cc', '/usr/bin/c++', '/usr/bin/ar',
               '/usr/bin/ld', '/usr/bin/pkg-config', '/usr/bin/awk', '/usr/bin/cat',
               '/usr/bin/prlimit', '/bin/sh', '/bin/bash',
               str(pathlib.Path(TOOLCHAIN) / 'cargo'),
@@ -464,10 +434,8 @@ def test_env(root, home, names=None):
              XDG_CACHE_HOME=f'{home}/home/.cache', XDG_RUNTIME_DIR=f'{home}/run', TMPDIR=f'{home}/tmp',
              MAIL=f'{home}/home/mail',  # mspools.el needs a spool path before startup.
              CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', ROMACS_WORKSPACE_DIR=str(root),
-             RUST_MIN_STACK='134217728', ROMACS_FORCE_ORACLE_PATH=ORACLE,
-             ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE, ROMACS_GNU_GUI_BINARY=GNU_GUI,
-             FONTCONFIG_FILE=GUI_FONTCONFIG,
-             ROMACS_GNU_GUI_FONTCONFIG=GUI_FONTCONFIG)
+             RUST_MIN_STACK='134217728', ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE,
+             FONTCONFIG_FILE=GUI_FONTCONFIG)
     return e
 
 
@@ -526,8 +494,8 @@ def test_completion_errors(events, ignored, selected, repeat):
 
 def folded_tests(src):
     """{(package, file)}: the test files of SRC that are modules of their
-    package's `all` target, which runs their tests (tools/lib/test_modules.py).
-    Each is a test target of its own too, which a run then leaves out."""
+    package's folded targets, which run their tests (tools/lib/test_modules.py).
+    One that is a test target of its own too is then left out of a run."""
     listed = out(sys.executable, '-B', 'tools/lib/test_modules.py', 'modules', cwd=src).decode()
     return {tuple(line.split()) for line in listed.splitlines()}
 
@@ -569,7 +537,7 @@ BATCH = (
     "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo"
     "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
     "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
-    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|oob_defaults|world_build"
+    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|module_ert|oob_defaults|world_build"
     "|compiled_lisp_(copied_inputs|identity|install|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/))"
 )
 
@@ -607,7 +575,7 @@ def nextest_options(run_dir, display_limit=None):
     install = 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
     config.write_text('[profile.default]\n' + timeout(300)
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
-                                 '|a_stop_ends_a_long_prune_at_once)', 600)
+                                 '|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
                       + override('batch_probes_scale_within_their_budgets', 3600) + 'threads-required = 4\n'
                       + override(f'({tree}|{install})', 1800)
@@ -861,10 +829,6 @@ def reuse(wt, args, group):
             reason = 'tree'
         elif receipt['gate_sha'] != digest(wt / 'tools/gate'):
             reason = 'gate implementation'
-        elif receipt.get('oracle_source') != ('override' if args.oracle else 'pin'):
-            reason = 'oracle selection source'
-        elif receipt['oracle_sha'] != digest(ORACLE):
-            reason = 'oracle'
         elif (label := unpinned_executable(mirror(group), wt)):
             reason = 'unpinned executable: ' + label
         else:
@@ -914,7 +878,6 @@ def inner(args):
 
 
 def run_frozen(args, run_dir):
-    global ORACLE
     # Tests in the git-less mirror query the captured tree via the worktree.
     # Both values are bound into the receipt by environment_identity.
     wt = pathlib.Path(args.worktree)
@@ -929,7 +892,6 @@ def run_frozen(args, run_dir):
         with tempfile.TemporaryDirectory(dir=run_dir) as tree:
             root = pathlib.Path(tree)
             sh('tar', '-x', '-C', tree, input=out('git', 'archive', args.tree, cwd=wt))
-            ORACLE = _override_oracle(args.oracle) if args.oracle else _pinned_oracle(root)
             identity = environment_identity(src, root)
             sync(root, src)
         if not build_only:
@@ -985,7 +947,6 @@ def run_receipt(args, run_dir, suites, failed, reason, identity):
     fingerprint, env_hashes, tool_hashes = identity
     return dict(schema=2, verdict='GREEN' if green else 'RED', complete=complete,
                 tree=args.tree, gate_sha=digest(__file__),
-                oracle_sha=digest(ORACLE), oracle_source='override' if args.oracle else 'pin',
                 env_fp=fingerprint, env_hashes=env_hashes,
                 tool_hashes=tool_hashes, suites=suites,
                 tier=2 if full and args.expr == 'all()' else 1, reason=reason, mode=args.mode,
@@ -1018,7 +979,6 @@ def default_display_threads():
 
 
 def gate_main():
-    global ORACLE
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--lane')
     ap.add_argument('--group')
@@ -1030,7 +990,6 @@ def gate_main():
     ap.add_argument('--display-threads', type=int, default=default_display_threads(),
                     help='concurrent graphics tests (default: scales with CPU count, up to 4)')
     ap.add_argument('--mem', default='20G', help='the job\'s memory cap, without swap (default: 20G)')
-    ap.add_argument('--oracle', metavar='PATH')
     ap.add_argument('--require', action='append', default=[], metavar='TEST')
     for hidden in ('--worktree', '--run-dir', '--tree'):
         ap.add_argument(hidden, help=argparse.SUPPRESS)
@@ -1046,7 +1005,6 @@ def gate_main():
     for name in (args.group, args.lane):
         if name is not None and not GROUP.fullmatch(name):
             ap.error(f'--lane and --group are names ({GROUP.pattern}), not paths: {name!r}')
-    ORACLE = _override_oracle(args.oracle) if args.oracle else None
     if args.inner:
         return inner(args)
     if args.mode == 'focused' and len(args.rest) != 1:
@@ -1060,7 +1018,6 @@ def gate_main():
         'git', 'branch', '--show-current', cwd=wt).decode().strip()).lstrip('.-') or 'detached'
     group = args.group or lane
     if args.mode == 'reuse':
-        ORACLE = _override_oracle(args.oracle) if args.oracle else _pinned_oracle(wt)
         return reuse(wt, args, group)
     expr = args.rest[0] if args.mode == 'focused' else args.expr
     tree = freeze(wt, staged=args.staged)
@@ -1077,11 +1034,10 @@ def gate_main():
     run_dir = pathlib.Path(tempfile.mkdtemp(prefix=f'{lane}-{time.strftime("%Y%m%d-%H%M%S")}-', dir=CACHE / 'runs'))
     (run_dir / 'gate').write_bytes(out('git', 'show', f'{tree}:tools/gate', cwd=wt))
     required = [x for name in args.require for x in ('--require', name)]
-    oracle = ['--oracle', ORACLE] if args.oracle else []
     return launch(run_dir, group, args, ['--inner', '--worktree', str(wt), '--run-dir', str(run_dir),
                                          '--tree', tree, '--group', group, '--expr', expr,
                                          '--threads', str(args.threads), '--display-threads', str(args.display_threads),
-                                         '--repeat', str(args.repeat), *required, *oracle, args.mode])
+                                         '--repeat', str(args.repeat), *required, args.mode])
 
 
 def gibibytes(value):

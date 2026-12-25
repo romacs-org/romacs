@@ -36,11 +36,6 @@
 ;; environment, customize the user options `wallpaper-command' and
 ;; `wallpaper-command-args'.
 ;;
-;; On MS-Windows, it uses the `w32-set-wallpaper' function, and on
-;; Haiku the `haiku-set-wallpaper' function, neither of which relies
-;; on any external commands.  The value of `wallpaper-command' and
-;; `wallpaper-command-args' are ignored on such systems.
-;;
 ;; On macOS, the "osascript" command is used.  You might need to
 ;; disable the option "Change picture" in the "Desktop & Screensaver"
 ;; preferences for this to work (this was seen with macOS 10.13).
@@ -67,13 +62,7 @@
            (concat "wallpaper-debug: " (car args))
            (cdr args))))
 
-(defvar wallpaper-set-function
-  (cond ((fboundp 'w32-set-wallpaper)
-         #'w32-set-wallpaper)
-        ((and (fboundp 'haiku-set-wallpaper)
-              (featurep 'haiku))
-         'haiku-set-wallpaper)
-        (#'wallpaper-default-set-function))
+(defvar wallpaper-set-function #'wallpaper-default-set-function
   "Function used by `wallpaper-set' to set the wallpaper.
 The function takes one argument, FILE, which is the file name of
 the image file to set the wallpaper to.")
@@ -334,10 +323,7 @@ If you set this to any supported command using customize or
 `setopt', the user option `wallpaper-command-args' is
 automatically updated to match.  If you need to change this to an
 unsupported command, you will want to manually customize
-`wallpaper-command-args' to match.
-
-The value of this variable is ignored on MS-Windows and Haiku
-systems, where a native API is used instead."
+`wallpaper-command-args' to match."
   :type
   '(choice
     (radio
@@ -386,10 +372,7 @@ In each command line argument, these specifiers will be replaced:
   %M   name of the monitor (e.g., \"0\" or \"LVDS\")
 
 If `wallpaper-set' is run from a TTY frame, instead prompt for a
-height and width to use for %h and %w.
-
-The value of this variable is ignored on MS-Windows and Haiku
-systems, where a native API is used instead."
+height and width to use for %h and %w."
   :type '(choice (repeat string)
                  function)
   :group 'image
@@ -561,10 +544,7 @@ This is the default function for `wallpaper-set-function'."
 On Linux and other Unix-like systems, this relies on an
 external command.  Which command to use is automatically detected
 in most cases, but can be manually customized with the user
-options `wallpaper-command' and `wallpaper-command-args'.
-
-On MS-Windows and Haiku systems, no external command is needed,
-so the value of `wallpaper-commands' is ignored."
+options `wallpaper-command' and `wallpaper-command-args'."
   (interactive
    (let ((default (wallpaper--get-default-file)))
      (list (read-file-name (format-prompt "Set desktop background to" default)

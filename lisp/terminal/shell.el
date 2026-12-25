@@ -155,9 +155,7 @@ shell buffer.  The value may depend on the operating system or shell."
   :group 'shell)
 
 (defcustom shell-file-name-chars
-  (if (memq system-type '(ms-dos windows-nt cygwin))
-      "~/A-Za-z0-9_^$!#%&{}@`'.,:()-"
-    "[]~/A-Za-z0-9+@:_.$#%,={}-")
+  "[]~/A-Za-z0-9+@:_.$#%,={}-"
   "String of characters valid in a file name.
 This variable is used to initialize `comint-file-name-chars' in the
 shell buffer.  The value may depend on the operating system or shell."
@@ -165,9 +163,7 @@ shell buffer.  The value may depend on the operating system or shell."
   :group 'shell)
 
 (defcustom shell-file-name-quote-list
-  (if (memq system-type '(ms-dos windows-nt))
-      nil
-    (append shell-delimiter-argument-list '(?\s ?$ ?\* ?\! ?\" ?\' ?\` ?\# ?\\)))
+  (append shell-delimiter-argument-list '(?\s ?$ ?\* ?\! ?\" ?\' ?\` ?\# ?\\))
   "List of characters to quote when in a file name.
 This variable is used to initialize `comint-file-name-quote-list' in the
 shell buffer.  The value may depend on the operating system or shell."
@@ -241,11 +237,7 @@ This mirrors the optional behavior of tcsh."
   :type 'regexp
   :group 'shell-directories)
 
-(defcustom shell-chdrive-regexp
-  (if (memq system-type '(ms-dos windows-nt))
-      ; NetWare allows the five chars between upper and lower alphabetics.
-      "[]a-zA-Z^_`[\\]:"
-    nil)
+(defcustom shell-chdrive-regexp nil
   "If non-nil, is regexp used to track drive changes."
   :type '(choice regexp
 		 (const nil))
@@ -446,8 +438,6 @@ can be determined, a default according to the shell type is used."
               "[\"']"
               "\\|\\$\\(?:\\([[:alpha:]][[:alnum:]]*\\)"
               "\\|{\\(?1:[^{}]+\\)}\\)"
-              (when (memq system-type '(ms-dos windows-nt))
-                "\\|%\\(?1:[^\\/]*\\)%")
               (when comint-file-name-quote-list
                 "\\|\\\\\\(.\\)")))
          (qupos nil)
@@ -622,9 +612,6 @@ Shell buffers.  It implements `shell-completion-execonly' for
 
 (defvar sh-shell-file)
 
-(declare-function w32-application-type "w32proc.c"
-                  (program) t)
-
 (define-derived-mode shell-mode comint-mode "Shell"
   "Major mode for interacting with an inferior shell.
 \\<shell-mode-map>
@@ -781,11 +768,6 @@ command."
 		  ((string-equal shell "ksh") "echo $PWD ~-")
 		  ;; Bypass any aliases.  TODO all shells could use this.
 		  ((string-equal shell "bash") "command dirs")
-		  ((and (string-equal shell "bash.exe")
-                        (eq system-type 'windows-nt)
-                        (eq (w32-application-type (executable-find "bash.exe"))
-                            'msys))
-                   "command pwd -W")
 		  ((string-equal shell "zsh") "dirs -l")
 		  (t "dirs")))
       ;; Bypass a bug in certain versions of bash.
@@ -1400,19 +1382,16 @@ Returns t if successful."
          (start (if (zerop (length filename)) (point) (match-beginning 0)))
          (end (if (zerop (length filename)) (point) (match-end 0)))
 	 (filenondir (file-name-nondirectory filename))
-	 (path-dirs
-	  ;; Ignore `exec-directory', the last entry in `exec-path'.
-          (append (cdr (reverse (exec-path)))
-	          (if (and (memq system-type '(windows-nt ms-dos))
-                           (not (file-remote-p default-directory)))
-                      '("."))))
+	 ;; Ignore `exec-directory', the last entry in `exec-path'.
+	 (path-dirs (cdr (reverse (exec-path))))
 	 (cwd (file-name-as-directory (expand-file-name default-directory)))
 	 (ignored-extensions
 	  (and comint-completion-fignore
                (mapconcat (lambda (x) (concat (regexp-quote x) "\\'"))
 			  comint-completion-fignore "\\|")))
 	 (dir "") (comps-in-dir ())
-	 (file "") (abs-file-name "") (completions ()))
+	 (file "") (abs-file-name "") (completions ())
+	 (seen (make-hash-table :test #'equal)))
     ;; Go thru each dir in the search path, finding completions.
     (while path-dirs
       (setq dir (file-name-as-directory (comint-directory (or (car path-dirs) ".")))
@@ -1427,14 +1406,15 @@ Returns t if successful."
       (while comps-in-dir
 	(setq file (car comps-in-dir)
 	      abs-file-name (concat dir file))
-	(if (and (not (member file completions))
+	(when (and (not (gethash file seen))
 		 (not (and ignored-extensions
 			   (string-match ignored-extensions file)))
 		 (or (string-equal dir cwd)
 		     (not (file-directory-p abs-file-name)))
 		 (or (null shell-completion-execonly)
 		     (file-executable-p abs-file-name)))
-	    (setq completions (cons file completions)))
+	  (puthash file t seen)
+	  (push file completions))
 	(setq comps-in-dir (cdr comps-in-dir)))
       (setq path-dirs (cdr path-dirs)))
     ;; OK, we've got a list of completions.

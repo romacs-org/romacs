@@ -266,7 +266,7 @@
   ;; Details RET shows: a Romacs tool's answer as words, never JSON.
   (should (equal (romacs-agent-rows-details "romacs_buffer_read" nil
                                             "{\"name\":\"notes\",\"size\":12,\"lines\":[\"a\",\"b\"],\"rows\":[{\"x\":1}]}")
-                 "name  notes\nsize  12\nlines  a, b\nrows  1 items"))
+                 "name  notes\nsize  12\nlines  a, b\nrows  1 item"))
   (should-not (romacs-agent-rows-details "Read" nil "text")))
 
 (ert-deftest romacs-agent-rows-subagent-tools ()

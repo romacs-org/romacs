@@ -237,6 +237,10 @@ fn restore_state_needs_pcase_dolist_in_the_bare_prelude() {
 // three: 530/530 (586).  Yanks without boxes add two: 532/532 (588).
 // What finds where a trim starts adds one: 533/533 (589).
 // Keeping films out of typed and yanked text adds two: 535/535 (591).
+// GNU's native compiler, Android and Windows branches go: 523/523 (579), and
+// files stops at the same form, now its 46th.
+// The commands that refuse a key at a y-or-n or a one-character prompt say so
+// by a property each, for its Latin letter to be tried: 525/525 (581).
 // Sequential macroexp and pcase then complete; files needs custom's defgroup.
 fn subr_cold_frontier_is_pinned() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -261,11 +265,11 @@ fn subr_cold_frontier_is_pinned() {
         Err(error) => error.as_str(),
     };
     eprintln!("subr frontier measured: completed={completed}, total={}, failure={failure}", report["completed_forms"]);
-    assert_eq!(completed, 535, "subr frontier moved; re-measure, do not edit blindly: {failure}");
+    assert_eq!(completed, 525, "subr frontier moved; re-measure, do not edit blindly: {failure}");
     assert!(outcome.is_ok(), "{failure}");
-    assert_eq!(report["completed_forms"], 591, "{failure}");
+    assert_eq!(report["completed_forms"], 581, "{failure}");
     assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
-    for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 49)] {
+    for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 45)] {
         let path = library(&root, name);
         let result = vm.load_file(&path).map(drop);
         let canonical = path.canonicalize().unwrap().to_string_lossy().into_owned();
@@ -277,7 +281,7 @@ fn subr_cold_frontier_is_pinned() {
             let error = result.unwrap_err();
             // The form count is unchanged. The unresolved head now
             // signals before its argument, as it does in interpreted Lisp.
-            assert!(error.contains(" form 50: ") && error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
+            assert!(error.contains(" form 46: ") && error.ends_with("(void-function bound-and-true-p)"), "FILES_MACRO_FRONTIER_MOVED {error}");
             assert!(report["steps"].as_array().unwrap().iter().any(|s| s["file"] == canonical && s["status"] == "error" && s["source"].as_str().unwrap().starts_with("(define-minor-mode auto-save-visited-mode")), "FILES_MACRO_FRONTIER_MOVED {error}");
             // Native defgroup is a compiler form, not a callable function cell.
             assert_eq!(vm.eval_source("(fboundp 'defgroup)").unwrap().display().unwrap(), "nil", "FILES_DEFGROUP_ATTRIBUTION_CHANGED");

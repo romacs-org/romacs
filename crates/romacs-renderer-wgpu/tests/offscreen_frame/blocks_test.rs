@@ -3,7 +3,7 @@
 //! whole does, while the boxes grow, move, recolour and go.
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
-use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
+use romacs_display_protocol::frame_glyphs::{RoundBox, Selected, StretchLook, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
@@ -19,9 +19,10 @@ const EDGE: Color = Color::rgb(0.0, 1.0, 0.0);
 const RAIL: Color = Color::rgb(1.0, 0.0, 0.0);
 const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
+const POINT: Option<Selected> = Some(Selected { row: 2, buffer: None });
 
 fn block(bounds: Rect) -> TextBlock {
-    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None }
+    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, selected: None }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
@@ -378,6 +379,65 @@ fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
         whole(&mut h, shown, 1.0, false);
         assert_eq!(call_count::of(cost::ROW_BOX_PICKS) - before, 1, "{what}, drawn whole");
         rows_equal_whole(&mut h, &mut RowCache::default(), shown, 1.0, false, what);
+    }
+}
+
+/// The box a selection left lies on its row's card, under its rail and the
+/// chips in it, and the fill of a selection that meets it over its own.
+#[test]
+fn a_glow_lies_on_its_card_and_under_the_selection() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let card = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) };
+    let chip = TextBlock { depth: 1, fill: Some(BASE), ..block(Rect::new(40.0, 5.0, 10.0, 10.0)) };
+    let selected = TextBlock { fill: Some(RAIL), selected: POINT, ..block(Rect::new(10.0, 18.0, 60.0, 20.0)) };
+    let shown = frame(1.0, &BLANK, &[card, chip, selected]);
+    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 18), (20, 30)];
+    h.renderer.afterglow = vec![TextBlock { fill: Some(BAND), edge: Some(BASE), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) }];
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, BASE, BAND, BASE, RAIL, RAIL].map(rgb));
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, RAIL, RAIL].map(rgb), "of one pass alone");
+}
+
+/// A list's row at point is highlighted by a face and by a box of the same
+/// colour: a tag in it shows, before and after the row is selected.
+#[test]
+fn a_tag_shows_on_a_highlighted_row() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let tag = TextBlock { depth: 1, edge: Some(EDGE), ..block(Rect::new(72.0, 11.0, 12.0, 8.0)) };
+    let row = |selected| TextBlock { fill: Some(BAND), selected, ..block(Rect::new(4.0, 10.0, 88.0, ROW)) };
+    let [lit, selected] = [None, POINT].map(|selected| frame(1.0, &TEXT, &[row(selected), tag]));
+    assert_eq!(colours(&mut h, &selected, 1.0, &[(71, 15), (72, 15), (78, 15), (88, 15)]), [BAND, EDGE, FILL, BAND].map(rgb));
+    assert_eq!(colours(&mut h, &lit, 1.0, &[(78, 15)]), [BAND].map(rgb), "another box says nothing of the face");
+    let mut rows = RowCache::default();
+    for shown in [&lit, &selected, &lit] { rows_equal_whole(&mut h, &mut rows, shown, 1.0, false, "a tag"); }
+}
+
+/// Text on the row at point reads as it does off it, whatever its face: a
+/// quiet one, lighter there on a dark theme, darker on a light one. It keeps
+/// its hue, and a colour as bright as that goes stays as it is. On a tag of that row, and on another box, it is as it is.
+#[test]
+fn text_keeps_its_contrast_on_the_row_at_point() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    // The text's own ink: what its lines, a pixel high over each cell, draw in.
+    let mut drawn = |ground: Color, text: Color, boxes: &[TextBlock]| {
+        let boxes: Vec<_> = boxes.iter().map(|block| TextBlock { base: ground, ..*block }).collect();
+        let mut shown = frame(1.0, &["MMMM"], &boxes);
+        shown.background = ground;
+        shown.set_face_with_font(FaceId::new(0), text, Some(ground), "monospace", 400, false, 9.0, 0, None, 0, None, 1, None);
+        let [r, g, b] = colours(&mut h, &shown, 1.0, &[(12, 0)])[0];
+        Color::from_pixel(u32::from_be_bytes([0, r, g, b]))
+    };
+    for (ground, on, text) in [(0x12_1212, 0x2F_2F2F, 0xB0_6A10), (0xEB_EBEB, 0xCC_CCCC, 0x7F_7F7F), (0x12_1212, 0x2F_2F2F, 0xFF_B40B)] {
+        let [ground, on, text] = [ground, on, text].map(Color::from_pixel);
+        let row = TextBlock { fill: Some(on), ..block(Rect::new(4.0, 0.0, 80.0, ROW)) };
+        let point = TextBlock { selected: POINT, ..row };
+        let tag = TextBlock { depth: 1, ..row };
+        let [plain, boxed, selected, tagged] = [&[][..], &[row], &[point], &[point, tag]].map(|boxes| drawn(ground, text, boxes));
+        assert_eq!((boxed, tagged), (plain, plain));
+        if text.r >= 1.0 { assert_eq!(selected, plain, "no paler"); continue; }
+        let light = |color: Color| 0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b + 0.05;
+        let kept = (light(selected) / light(on)) / (light(plain) / light(ground));
+        assert!((kept - 1.0).abs() < 0.03, "{plain:?} on {ground:?} is {selected:?} on {on:?}");
+        assert!((selected.g / selected.r - plain.g / plain.r).abs() < 0.03, "{plain:?} is {selected:?}");
     }
 }
 

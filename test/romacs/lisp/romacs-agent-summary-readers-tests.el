@@ -19,7 +19,7 @@
     (working :state running :activity "Read" :turn-start 90 :last-time 99)
     (approval :state waiting-approval :driver-state (:asks ("approve")) :last-time 98)
     (question :state waiting-approval :driver-state (:asks ("choose") :questions ("choose")) :last-time 97)
-    (workers :children-rows ((:key working :title "Native worker" :subagent t)) :last-time 96)
+    (workers :crew ((:key working :tool "native" :title "Native worker" :subagent t)) :last-time 96)
     (watching :last-time 95)
     (failed :failed t :done-seq 9 :last-time 94)
     (cancelled :cancelled t :failed t :done-seq 9 :last-time 93)
@@ -46,6 +46,8 @@
 (defun romacs-agent-summary-readers--install ()
   (make-directory (romacs-agent--state-root) t)
   (pcase-dolist (`(,name . ,fields) romacs-agent-summary-readers--fixtures)
+    (when-let* ((rows (plist-get fields :crew)))
+      (setq fields (plist-put (copy-sequence fields) :crew (romacs-agent-crew-fill (romacs-agent-crew--make) rows))))
     (let* ((id (symbol-name name))
            (session (apply #'romacs-agent--make
                            (append fields (list :id id :title id :harness 'claude :provider "work"
@@ -284,7 +286,9 @@
                                                       romacs-agent-summary-readers--golden-labels)
     (let ((parent (gethash "parent" romacs-agent--sessions))
           (worker (gethash "working" romacs-agent--sessions)))
-      (push (romacs-agent-ui--child-row worker) (romacs-agent-children-rows parent))
+      (setf (romacs-agent-crew parent)
+            (romacs-agent-crew-fill (romacs-agent-crew--make)
+                                    (mapcar #'romacs-agent-ui--child-row (list worker (gethash "child" romacs-agent--sessions)))))
       (romacs-agent--summary-stale "parent")
       (romacs-agent-summary-readers--views
        parent romacs-agent-log-local
@@ -347,7 +351,9 @@
        (lambda ()
          (should (string-match-p "child" (romacs-agent-menu--worker-label 0)))
          (should (equal (aref (romacs-agent-menu--slots) 0) "child"))
-         (push (romacs-agent-ui--child-row other) (romacs-agent-children-rows parent))
+         ;; One that started before it takes its place.
+         (setf (romacs-agent-created other) 1.0)
+         (romacs-agent-crew-change (romacs-agent-crew parent) (list (cons '(session . "working") (romacs-agent-ui--child-row other))))
          (romacs-agent--summary-stale "parent")
          (should (equal (romacs-agent-menu--workers) '("working" "child")))
          (cl-letf (((symbol-function 'romacs-agent-show)
@@ -375,7 +381,7 @@
     (let ((parent (gethash "parent" romacs-agent--sessions))
           (child (gethash "child" romacs-agent--sessions))
           (worker (gethash "working" romacs-agent--sessions)))
-      (setf (romacs-agent-children-rows parent) (mapcar #'romacs-agent-ui--child-row (list worker child)))
+      (setf (romacs-agent-crew parent) (romacs-agent-crew-fill (romacs-agent-crew--make) (mapcar #'romacs-agent-ui--child-row (list worker child))))
       (romacs-agent-summary-readers--views
        parent romacs-agent-log-local
        (lambda ()
@@ -395,8 +401,8 @@
           (worker (gethash "working" romacs-agent--sessions))
           shown)
       (setf (romacs-agent-settled-seq child) (romacs-agent-done-seq child)
-            (romacs-agent-children-rows parent)
-            (mapcar #'romacs-agent-ui--child-row (list worker child)))
+            (romacs-agent-crew parent)
+            (romacs-agent-crew-fill (romacs-agent-crew--make) (mapcar #'romacs-agent-ui--child-row (list worker child))))
       (romacs-agent--summary-stale "parent")
       (romacs-agent-summary-readers--views
        parent romacs-agent-log-local

@@ -2196,9 +2196,7 @@ function `byte-compile-dest-file' (which see).
 The value is non-nil if there were no errors, nil if errors.
 If the file sets the file variable `no-byte-compile', it is not
 compiled, any existing output file is removed, and the return
-value is `no-byte-compile'.
-
-See also `emacs-lisp-byte-compile-and-load'."
+value is `no-byte-compile'."
   (declare (advertised-calling-convention (filename) "28.1"))
   (interactive
    (let ((file buffer-file-name)

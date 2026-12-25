@@ -26,6 +26,18 @@ pub struct TextBlock {
     /// The round box a square one lies in: what is past its corners, or on
     /// its outline, shows none of this one's fill.
     pub within: Option<RoundBox>,
+    /// What it marks as selected: a window has one such box, and with two
+    /// none glows.
+    pub selected: Option<Selected>,
+}
+
+/// The row or tile of a buffer that a box marks as selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selected {
+    /// A number that tells it from the others there.
+    pub row: u64,
+    /// The buffer, by the id its windows have; none in the minibuffer.
+    pub buffer: Option<u64>,
 }
 
 /// A box with round corners, and whether an outline goes round it.

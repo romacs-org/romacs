@@ -324,10 +324,6 @@ nil means your home directory."
   :type '(choice (const :tag "Home directory" nil)
 		 directory))
 
-(defvar mailcap-poor-system-types
-  '(ms-dos windows-nt)
-  "Systems that don't have a Unix-like directory hierarchy.")
-
 ;;;
 ;;; Utility functions
 ;;;
@@ -404,10 +400,6 @@ MAILCAPS if set; otherwise (on Unix) use the path from RFC 1524, plus
      (path nil)
      ((getenv "MAILCAPS")
       (setq path (getenv "MAILCAPS")))
-     ((memq system-type mailcap-poor-system-types)
-      (setq path '(("~/.mailcap" user)
-                   ("~/mail.cap" user)
-                   ("~/etc/mail.cap" user))))
      (t
       (setq path
 	    ;; This is per RFC 1524, specifically with /usr before
@@ -989,8 +981,6 @@ If FORCE, re-parse even if already parsed."
     (cond
      (path nil)
      ((getenv "MIMETYPES") (setq path (getenv "MIMETYPES")))
-     ((memq system-type mailcap-poor-system-types)
-      (setq path '("~/mime.typ" "~/etc/mime.typ")))
      (t (setq path
 	      ;; mime.types seems to be the normal name, definitely so
 	      ;; on current GNUish systems.  The search order follows

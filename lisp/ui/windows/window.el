@@ -480,6 +480,31 @@ Anything less might crash Romacs.")
   (* window-safe-min-width
      (frame-char-size (window-normalize-window window) t)))
 
+(defcustom romacs-measure nil
+  "The most columns a window showing this buffer gives its lines.
+A wider window centres the text and leaves the rest empty beside its
+margins, which keep the widths they were given.  `window-width' and
+`window-body-width' count the text's columns, `window-total-width' the
+whole window's.  Nil gives lines the whole window.  A mode sets it in
+its buffer, `(setq-local romacs-measure 72)'."
+  :type '(choice (const :tag "Whole window" nil) (natnum :tag "Columns"))
+  :safe (lambda (value) (or (null value) (natnump value)))
+  :local t
+  :group 'windows)
+
+(defun window-measure-room (&optional window)
+  "Return the pixels `romacs-measure' leaves empty beside WINDOW's text.
+WINDOW must be a live window and defaults to the selected one.  Zero
+when its buffer has no measure or the window is no wider than that.
+Code that divides or resizes windows adds it to `window-body-width',
+which counts only the text."
+  (setq window (window-normalize-window window t))
+  (with-current-buffer (window-buffer window)
+    (if romacs-measure
+        (- (let ((romacs-measure nil)) (window-body-width window t))
+           (window-body-width window t))
+      0)))
+
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.
 The value has to accommodate two text columns as well as margins,
@@ -1478,7 +1503,8 @@ Other values of PRESERVE are reserved for future use."
   (setq window (window-normalize-window window t))
   (let* ((parameter (window-parameter window 'window-preserved-size))
 	 (width (if horizontal
-                     (and preserve (window-body-width window t))
+                     (and preserve (+ (window-body-width window t)
+                                      (window-measure-room window)))
                    (nth 1 parameter)))
 	 (height (if horizontal
                       (nth 2 parameter)
@@ -1503,7 +1529,8 @@ Optional argument HORIZONTAL non-nil means to return non-nil when
 the width of WINDOW shall be preserved."
   (let ((size (window-preserved-size window horizontal)))
     (and (numberp size)
-	 (= size (window-body-size window horizontal t)))))
+	 (= size (+ (window-body-size window horizontal t)
+		    (if horizontal (window-measure-room window) 0))))))
 
 (defun window-safe-min-size (&optional window horizontal pixelwise)
   "Return safe minimum size of WINDOW.
@@ -2785,14 +2812,7 @@ as small) as possible, but don't signal an error."
     (let* ((frame (window-frame window))
 	   (root (frame-root-window frame))
 	   (height (window-pixel-height window))
-           ;; Take line-spacing into account if the line-spacing is
-           ;; configured as a cons cell with above > 0 to prevent
-           ;; mini-window jiggling.
-           (ls (or (buffer-local-value 'line-spacing (window-buffer window))
-		   (frame-parameter frame 'line-spacing)))
-           (min-height (+ (if (and (consp ls) (> (car ls) 0))
-                              (window-default-line-height window)
-                            (frame-char-height frame))
+           (min-height (+ (frame-char-height frame)
                           (- height (window-body-height window t))))
            (max-delta (- (window-pixel-height root)
 	                 (window-min-size root nil nil t))))
@@ -6871,11 +6891,14 @@ not resized by this function."
   (unless (eq window-1 window-2)
     (let* ((height (memq size '(t height)))
            (width (memq size '(t width)))
+           (text-width (lambda (window)
+                         (+ (window-text-width window t)
+                            (window-measure-room window))))
            (state-1 (window-state-get window-1))
-           (width-1 (and width (window-text-width window-1 t)))
+           (width-1 (and width (funcall text-width window-1)))
            (height-1 (and height (window-text-height window-1 t)))
            (state-2 (window-state-get window-2))
-           (width-2 (and width (window-text-width window-2 t)))
+           (width-2 (and width (funcall text-width window-2)))
            (height-2 (and height (window-text-height window-2 t)))
            old preserved)
       ;; Swap basic states.
@@ -6903,9 +6926,9 @@ not resized by this function."
                 (overlay-put overlay 'window window-1)))))))
       ;; Try to swap window sizes.
       (when size
-        (unless (= (setq old (window-text-width window-1 t)) width-2)
+        (unless (= (setq old (funcall text-width window-1)) width-2)
           (window-resize-no-error window-1 (- width-2 old) t t t))
-        (unless (= (setq old (window-text-width window-2 t)) width-1)
+        (unless (= (setq old (funcall text-width window-2)) width-1)
           (setq preserved (window-preserved-size window-1 t))
           (window-preserve-size window-1 t t)
           (window-resize-no-error window-2 (- width-1 old) t t t)
@@ -7468,7 +7491,8 @@ hold:
 	       ;; sense nowadays.  This can be done more intuitively by
 	       ;; setting up `split-width-threshold' appropriately.
 	       (numberp split-width-threshold)
-	       (>= (window-width window)
+	       (>= (+ (window-width window)
+		      (/ (window-measure-room window) (frame-char-width)))
 		   (max split-width-threshold
 			(* 2 (max window-min-width 2)))))
 	;; A window can be split vertically when its height is not
@@ -7774,7 +7798,8 @@ Return WINDOW if BUFFER and WINDOW are live."
           (if (eq (car size) 'body-chars)
 	      (let ((width (+ (frame-text-width frame)
                               (* (frame-char-width frame) (cadr size))
-                              (- (window-body-width window t))))
+                              (- (window-body-width window t))
+                              (- (window-measure-room window))))
                     (height (+ (frame-text-height frame)
                                (* (frame-char-height frame) (cddr size))
                                (- (window-body-height window t)))))
@@ -7842,7 +7867,8 @@ Return WINDOW if BUFFER and WINDOW are live."
           (setq resize-temp-buffer-window-inhibit 'horizontal))
          ((and (consp width) (eq (car width) 'body-columns))
 	  (let* ((delta (- (* (frame-char-width frame) (cdr width))
-                           (window-body-width window t))))
+                           (window-body-width window t)
+                           (window-measure-room window))))
 	    (and (window--resizable-p window delta t 'safe nil nil nil t)
 		 (window-combined-p window t)
 	         (window-resize window delta t 'safe t)))
@@ -9175,7 +9201,10 @@ return the selected window."
 	  (if (or (eq window (selected-window))
                   (and min-width
                        (or (and (numberp min-width)
-                                (< (window-width window) min-width))
+                                (< (+ (window-width window)
+                                      (/ (window-measure-room window)
+                                         (frame-char-width (window-frame window))))
+                                   min-width))
                            (and (eq min-width 'full-width)
                                 (not (window-full-width-p window)))))
                   (and min-height
@@ -9902,19 +9931,7 @@ WINDOW must be a live window and defaults to the selected one.
 The return value includes any line spacing defined for WINDOW's
 buffer or frame and accounts for any remapping of the default
 face on WINDOW's frame."
-  (let* ((window (window-normalize-window window t))
-	 (font-height (window-default-font-height window))
-	 (frame (window-frame window))
-	 (buffer (window-buffer window))
-	 (space-height
-	  (or (and (display-graphic-p frame)
-		   (total-line-spacing (or (buffer-local-value 'line-spacing buffer)
-		                           (frame-parameter frame 'line-spacing))))
-	      0)))
-    (+ font-height
-       (if (floatp space-height)
-           (truncate (* (frame-char-height frame) space-height))
-         space-height))))
+  (romacs--line-height (window-normalize-window window t)))
 
 ;;; Resizing windows and frames to fit their contents exactly.
 (defcustom fit-window-to-buffer-horizontally nil
@@ -10117,7 +10134,8 @@ for `fit-frame-to-buffer'."
            (text-width (frame-text-width frame))
            (text-height (frame-text-height frame))
            ;; WINDOW's body size.
-           (body-width (window-body-width window t))
+           (body-width (+ (window-body-width window t)
+                          (window-measure-room window)))
            (body-height (window-body-height window t))
            ;; The difference between FRAME's outer size and WINDOW's
            ;; body size.
@@ -10427,7 +10445,8 @@ accessible position."
 			       (* (window-body-height window pixelwise)
 				  (if pixelwise 1 char-height))))
                          (- (* total-width (if pixelwise 1 char-width))
-                            (window-body-width window t)))))
+                            (window-body-width window t)
+                            (window-measure-room window)))))
 	  (unless pixelwise
 	    (setq width (/ (+ width char-width -1) char-width)))
           (setq width (max min-width (min max-width width)))

@@ -100,6 +100,7 @@
 (require 'org-table)
 (require 'org-fold)
 (require 'org-romacs-engine nil t)
+(require 'org-romacs-engine-fontify nil t)
 (defvar org-romacs-native-engine)
 (defvar org-romacs-engine--read-only-cache-map)
 (require 'org-cycle)
@@ -1418,16 +1419,6 @@ The system \"open\" is known as a default, but we use X11 applications
 for some files for which the OS does not have a good default.
 See `org-file-apps'.")
 
-(defconst org-file-apps-windowsnt
-  (list '(remote . emacs)
-	(cons 'system (lambda (file _path)
-			(with-no-warnings (w32-shell-execute "open" file))))
-	(cons t (lambda (file _path)
-		  (with-no-warnings (w32-shell-execute "open" file)))))
-  "Default file applications on a Windows NT system.
-The system \"open\" is used for most files.
-See `org-file-apps'.")
-
 (defcustom org-file-apps
   '((auto-mode . emacs)
     (directory . emacs)
@@ -1524,7 +1515,6 @@ Possible values for the command are:
 
 For more examples, see the system specific constants
 `org-file-apps-macos'
-`org-file-apps-windowsnt'
 `org-file-apps-gnu'."
   :group 'org
   :package-version '(Org . "9.4")
@@ -5077,8 +5067,6 @@ This is for getting out of special buffers like capture.")
 
 ;; Other stuff we need.
 (require 'time-date)
-(when (< emacs-major-version 28)  ; preloaded in Emacs 28
-  (require 'easymenu))
 
 (require 'org-entities)
 (require 'org-faces)
@@ -5158,6 +5146,7 @@ The following commands are available:
     (org-install-agenda-files-menu))
   (setq-local outline-regexp org-outline-regexp)
   (setq-local outline-level 'org-outline-level)
+  (setq-local outline-flag-region-function #'org--outline-flag-region)
   ;; Initialize cache.
   (org-element-cache-reset)
   (when (and org-element-cache-persistent
@@ -5348,9 +5337,8 @@ The following commands are available:
     (dolist (c org-emphasis-alist st)
       (modify-syntax-entry (string-to-char (car c)) "w p" st))))
 
-(when (fboundp 'abbrev-table-put)
-  (abbrev-table-put org-mode-abbrev-table
-		    :parents (list text-mode-abbrev-table)))
+(abbrev-table-put org-mode-abbrev-table
+		  :parents (list text-mode-abbrev-table))
 
 (defun org-find-invisible-foreground ()
   (let ((candidates (remove
@@ -8420,7 +8408,6 @@ This is saved in case the need arises to restore it.")
   "Return the default applications for this operating system."
   (pcase system-type
     (`darwin org-file-apps-macos)
-    (`windows-nt org-file-apps-windowsnt)
     (_ org-file-apps-gnu)))
 
 (defun org--file-apps-entry-locator-p (entry)
@@ -16400,7 +16387,7 @@ PROCESSING-TYPE is the conversion method to use, as a symbol.
 
 Some of the options can be changed using the variable
 `org-format-latex-options', which see."
-  (when (and overlays (fboundp 'clear-image-cache)) (clear-image-cache))
+  (when overlays (clear-image-cache))
   (unless (eq processing-type 'verbatim)
     (let* ((math-regexp "\\$\\|\\\\[([]\\|^[ \t]*\\\\begin{[A-Za-z0-9*]+}")
 	   (cnt 0)
@@ -17781,18 +17768,17 @@ this numeric value."
 (defun org-copy-visible (beg end)
   "Copy the visible parts of the region."
   (interactive "r")
-  (let ((result ""))
+  (let ((parts nil))
     (while (/= beg end)
-      (while (org-invisible-p beg)
-	(setq beg (org-fold-next-visibility-change beg end)))
       (let ((next (org-fold-next-visibility-change beg end)))
-	(setq result (concat result (buffer-substring beg next)))
+	(unless (org-invisible-p beg)
+	  (push (buffer-substring beg next) parts))
 	(setq beg next)))
     ;; Prevent Emacs from adding full selected text to `kill-ring'
     ;; when `select-enable-primary' is non-nil.  This special value of
     ;; `deactivate-mark' only works since Emacs 29.
     (setq deactivate-mark 'dont-save)
-    (kill-new result)
+    (kill-new (string-join (nreverse parts)))
     (message "Visible strings have been copied to the kill ring.")))
 
 (defun org-copy-special ()
@@ -18220,17 +18206,7 @@ ignoring region."
         ;; Join all but headline.
         (save-excursion
           (save-match-data
-            (if (version<= "27" emacs-version)
-                (delete-indentation nil (line-beginning-position 2) end)
-              ;; FIXME: Emacs 26.  `delete-indentation' does not yet
-              ;; accept BEG/END arguments.
-              (save-restriction
-                (narrow-to-region beg end)
-                (goto-char beg)
-                (forward-line 2)
-                (while (< (point) (point-max))
-                  (delete-indentation)
-                  (forward-line 1))))))
+            (delete-indentation nil (line-beginning-position 2) end)))
         (setq string (org-trim (delete-and-extract-region (line-end-position) (line-end-position 2))))
 	(goto-char (or (match-end 4)
 		       (match-beginning 5)
@@ -18242,17 +18218,7 @@ ignoring region."
 	 ((not tags-column))		;no tags
 	 (org-auto-align-tags (org-align-tags))
 	 (t (org--align-tags-here tags-column)))) ;preserve tags column
-    (if (version<= "27" emacs-version)
-        (funcall-interactively #'delete-indentation arg beg end)
-      ;; FIXME: Emacs 26.  `delete-indentation' does not yet
-      ;; accept BEG/END arguments.
-      (save-restriction
-        (narrow-to-region beg end)
-        (goto-char beg)
-        (forward-line 1)
-        (while (< (point) (point-max))
-          (delete-indentation)
-          (forward-line 1))))))
+    (funcall-interactively #'delete-indentation arg beg end)))
 
 (defun org-open-line (n)
   "Insert a new row in tables, call `open-line' elsewhere.
@@ -20533,9 +20499,7 @@ it has a `diary' type."
 ;;; Yank media handler and DND
 (defun org-setup-yank-dnd-handlers ()
   "Setup the `yank-media' and DND handlers for buffer."
-  (let ((handler (if (>= emacs-major-version 30)
-                     #'org--dnd-multi-local-file-handler
-                   #'org--dnd-local-file-handler)))
+  (let ((handler #'org--dnd-multi-local-file-handler))
     (setq-local dnd-protocol-alist
                 (append
                  (list (cons "^file:///" handler)
@@ -20596,7 +20560,6 @@ It is saved as per `org-yank-image-save-method'.  The name for the
 image is prompted and the extension is automatically added to the
 end."
   (cl-assert (fboundp 'mailcap-mime-type-to-extension)) ; Emacs >=29
-  (cl-assert (fboundp 'file-name-with-extension)) ; Emacs >=28
   (let* ((ext (symbol-name
                (with-no-warnings ; Suppress warning in Emacs <29
                  (mailcap-mime-type-to-extension mimetype))))
@@ -20713,10 +20676,7 @@ When nil, use `org-attach-method'."
 PROMPT is the prompt string.  CHOICES is a list of choices.  Each
 choice is a list of (key description value).  VALUE from the selected
 choice is returned."
-  (if (null (and
-             ;; Emacs <=28 does not have `use-dialog-box-p'.
-             (fboundp 'use-dialog-box-p)
-             (use-dialog-box-p)))
+  (if (null (use-dialog-box-p))
       (progn
         (setq choices
               (mapcar

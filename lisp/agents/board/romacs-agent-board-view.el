@@ -28,6 +28,7 @@
 (require 'romacs-agent-board-order)
 (require 'romacs-list)
 (require 'romacs-popup)
+(require 'romacs-quantity)
 
 ;;; Faces and options
 
@@ -353,6 +354,25 @@ Each row is a plist of :kind (`thread', `history' or `more'),
                                (and (> working 0) (propertize (format "%d working" working) 'face 'romacs-popup-also))))))
     (and said (string-join said (propertize " · " 'face 'romacs-popup-also)))))
 
+(defun romacs-agent-board--calm-p (rows)
+  "Whether ROWS, the whole board's and all read, hold nothing for the user."
+  (and rows
+       (not (or romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project
+                (romacs-agent-board--reading-p)))
+       (cl-notany #'romacs-agent-board--needs-you-p rows)))
+
+(defun romacs-agent-board--summary (width rows)
+  "What the header of ROWS says at its right, WIDTH columns wide."
+  (let* (;; Those the store holds past the ones drawn count too.
+         (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
+                   romacs-agent-board--more-sessions))
+         (said (or (romacs-agent-board--at-work rows)
+                   (propertize (romacs-counted count "session") 'face 'romacs-popup-also))))
+    ;; A narrow board has no room for it beside its name.
+    (if (and (>= width 48) (romacs-agent-board--calm-p rows))
+        (concat (propertize "nothing needs you · " 'face 'romacs-popup-also) said)
+      said)))
+
 (defun romacs-agent-board--header (width rows)
   "Name the view and count its ROWS on one line WIDTH columns wide."
   (let* ((machine (and (not (eq romacs-agent-board--drawn-source 'drawing))
@@ -367,11 +387,7 @@ Each row is a plist of :kind (`thread', `history' or `more'),
                             (propertize (concat "  / " (string-join romacs-agent-board--words " ")) 'face 'romacs-agent-board-filter)
                           "")
                         (if (romacs-agent-board--reading-p) (propertize "  reading…" 'face 'romacs-agent-dim) "")))
-         ;; Those the store holds past the ones drawn count too.
-         (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
-                   romacs-agent-board--more-sessions))
-         (right (or (romacs-agent-board--at-work rows)
-                    (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
+         (right (romacs-agent-board--summary width rows)))
     (concat (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)
             ;; Air under it, which stays as the rows scroll below.
             (propertize " " 'face 'romacs-agent-board-header-air 'display '(space :width 1)))))

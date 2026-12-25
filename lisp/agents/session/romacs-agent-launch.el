@@ -17,6 +17,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-project-environment)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
@@ -325,7 +326,8 @@ began: the error then reaches that caller too."
                                   (romacs-agent-harness-session session)))
   (romacs-agent--write-json
    (expand-file-name "manifest.json" (romacs-agent-dir session))
-   (romacs-mcp--object "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
+   (apply #'romacs-mcp--object
+                       "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
                        "provider" (romacs-agent-provider session)
                        "configDir" (or (romacs-agent-config-dir session) :null)
                        "cwd" (romacs-agent-cwd session) "title" (romacs-agent-title session)
@@ -344,7 +346,7 @@ began: the error then reaches that caller too."
                        "segments" (if (romacs-agent-segments session)
                                       (romacs-agent--segments-object (romacs-agent-segments session))
                                     :null)
-                       "created" (float-time) "argv" (vconcat argv)
+                       "argv" (vconcat argv)
                        "toolCatalog" (romacs-mcp-tool-catalog)
                        "unit" (or (romacs-agent-unit session) :null)
                        "options" (romacs-agent--options-object (romacs-agent-options session))
@@ -353,7 +355,9 @@ began: the error then reaches that caller too."
                        "settledSeq" (or (romacs-agent-settled-seq session) :null)
                        ;; Read by builds before `romacs-agent--host-socket', a
                        ;; rollback to one among them.
-                       "hostSocket" (romacs-agent-host-socket session))))
+                       "hostSocket" (romacs-agent-host-socket session)
+                       ;; Last: kept over a relaunch, which writes all this anew.
+                       (romacs-agent-round-fields session))))
 
 (defun romacs-agent--before-launch (session)
   "Make SESSION ready for its supervisor's launch (`romacs-agent--launch')."
@@ -393,10 +397,7 @@ tasks keep a journal.  Keep the ring for one with earlier ring history."
   (unless (or (romacs-agent--per-turn-p session)
               (and (plist-get (romacs-agent-options session) :parent)
                    (or (zerop (romacs-agent-seq session))
-                       ;; A notes host above a ring starts past sequence one.
-                       (when-let* ((dir (romacs-agent-dir session))
-                                   (journal (expand-file-name "journal.jsonl" dir)))
-                         (eql 1 (ignore-error file-missing (romacs-agent-events--first-seq journal)))))))
+                       (romacs-agent-events-journal-whole-p session))))
     (let ((log-fn (romacs-agent--harness-get session :log-path)))
       (or (and log-fn (funcall log-fn session))
           (and (romacs-agent--harness-get session :ring) t)))))
@@ -417,12 +418,15 @@ harnesses, its journal otherwise, numbered on from its last seq
             (and images (list "--input-images" (json-serialize (vconcat images))))
             (cons "--" argv))))
 
-(defun romacs-agent--launch-unit (unit command)
-  "Return non-nil if the user manager started COMMAND as UNIT."
+(defun romacs-agent--launch-unit (unit command environment)
+  "Return non-nil if the user manager started COMMAND as UNIT in ENVIRONMENT."
   (let* ((coding-system-for-write 'utf-8-unix)
-         ;; Name these before clearing the editor's environment.
-         (dropped (romacs-agent--dropped-variables))
-         (process-environment (romacs-agent--harness-environment)))
+         ;; Name these before clearing the editor's environment.  The user
+         ;; manager may hold any of them, one the project unsets too.
+         (dropped (append (romacs-agent--dropped-variables)
+                          (mapcar (lambda (entry) (car (split-string entry "="))) process-environment)))
+         (process-environment environment)
+         (dropped (seq-remove #'getenv (delete-dups dropped))))
     (zerop
      (apply #'call-process "systemd-run" nil nil nil
             ;; The kernel kills a tool that runs out of memory: its call
@@ -435,6 +439,16 @@ harnesses, its journal otherwise, numbered on from its last seq
                     (romacs-agent--environment-arguments)
                     (cons "--" command))))))
 
+(defun romacs-agent--launch-environment (session)
+  "The environment SESSION's supervisor gets, its project's.
+Signal when the user stopped it while that was read: there was no
+supervisor to stop yet, and none is to start."
+  (let* ((cancelled (romacs-agent-cancelled session))
+         (environment (romacs-agent--project-environment (romacs-agent--harness-environment))))
+    (when (or (romacs-agent-stopped session) (and (romacs-agent-cancelled session) (not cancelled)))
+      (error "Session %s was stopped before it started" (romacs-agent-title session)))
+    environment))
+
 (defun romacs-agent--launch (session argv &optional input images)
   "Run SESSION's supervisor with harness ARGV, as a user unit when a user
 manager answers, else detached.  INPUT is a file the supervisor gives the
@@ -445,21 +459,22 @@ to it."
          (tracking (romacs-agent--session-host-tracking session))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
          (default-directory (file-name-as-directory (romacs-agent-cwd session)))
+         (environment (romacs-agent--launch-environment session))
          ;; Read before the new supervisor writes its own status.
          (last (romacs-agent--last-seq session)))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
     (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
     ;; the supervisor reads UTF-8.  The harness gets the editor's
-    ;; environment but for the editor's own launch variables.
+    ;; environment but for the editor's own launch variables, and its project's.
     (if (and (memq tracking '(unit unit-or-setsid))
              (progn (romacs-agent--end-unit-stop unit t)
-                    (romacs-agent--launch-unit unit command)))
+                    (romacs-agent--launch-unit unit command environment)))
         (setf (romacs-agent-unit session) unit)
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
-            (process-environment (romacs-agent--harness-environment)))
+            (process-environment environment))
         (if (eq tracking 'unit-or-setsid)
             (apply #'call-process "setsid" nil 0 nil "--fork" command)
           (apply #'call-process (car command) nil 0 nil (cdr command))))

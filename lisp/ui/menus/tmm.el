@@ -50,11 +50,7 @@
   "Text-mode emulation of looking and choosing from a menubar.
 See the documentation for `tmm-prompt'.
 X-POSITION, if non-nil, specifies a horizontal position within the menu bar;
-we make that menu bar item (the one at that position) the default choice.
-
-Note that \\[menu-bar-open] by default drops down TTY menus; if you want it
-to invoke `tmm-menubar' instead, customize the variable
-`tty-menu-open-use-tmm' to a non-nil value."
+we make that menu bar item (the one at that position) the default choice."
   (interactive)
   (run-hooks 'menu-bar-update-hook)
   (if isearch-mode

@@ -1,4 +1,4 @@
-;;; buffer-snapshot.el --- Frozen snapshots of a buffer, for worker isolates  -*- lexical-binding: t -*-
+;;; buffer-snapshot.el --- Snapshots of a buffer, for worker isolates  -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -6,20 +6,21 @@
 ;;; Commentary:
 
 ;; The buffer snapshots worker isolates compute from (vm-concurrency
-;; design §3.6, §4.4): frozen values (`freeze'), so they cross to a
-;; worker as any job argument does (lisp/vm/isolate.el).  Not in GNU
-;; (ledger/divergences VM2-ISOLATE).
+;; design §3.6, §4.4).  They cross to a worker as any job argument does
+;; (lisp/vm/isolate.el).  Not in GNU (ledger/divergences VM2-ISOLATE).
 
 ;;; Code:
 
-;; A snapshot (design §3.6, §4.4) is a frozen record of a buffer's
-;; accessible text and what a worker needs to treat it as that buffer:
+;; A snapshot (design §3.6, §4.4) is a record of a buffer's accessible
+;; text and what a worker needs to treat it as that buffer:
 ;; [buffer-snapshot NAME TEXT BEGIN TICK CHARS-TICK POINT FILE DIRECTORY
-;; MODE LOCALS GENERATION].  The text is copied (raw bytes included: it
-;; is the buffer's own string); a worker gets a buffer of its own over it
-;; with `with-snapshot-buffer'.  Positions in a snapshot are 1-based from
-;; its first character; the owner's position of that character is
-;; `snapshot-begin'.
+;; MODE LOCALS GENERATION].  The text is copied, raw bytes included, so no
+;; later edit reaches it.  Sending freezes the whole job: freezing the text
+;; here too would encode it twice.  Only values the buffer still shares,
+;; of text properties and locals, are frozen here.  A worker gets a buffer
+;; of its own over the text with `with-snapshot-buffer'.  Positions in a
+;; snapshot are 1-based from its first character; the owner's position of
+;; that character is `snapshot-begin'.
 
 (defvar romacs--snapshot-generations 0 "The last snapshot generation this VM issued.")
 
@@ -39,7 +40,7 @@ only while it is the same.  Not permanent, so a major mode's
       (setq buffer-snapshot-generation (setq romacs--snapshot-generations (1+ romacs--snapshot-generations)))))
 
 (defun buffer-snapshot (&optional buffer &rest keys)
-  "A frozen snapshot of BUFFER's accessible text.  KEYS: :properties t
+  "A snapshot of BUFFER's accessible text, a copy.  KEYS: :properties t
 also copies the text properties; :locals, a list of variables, records
 BUFFER's values of those that are buffer-local and freezable."
   (with-current-buffer (or buffer (current-buffer))
@@ -47,19 +48,20 @@ BUFFER's values of those that are buffer-local and freezable."
       (dolist (variable (plist-get keys :locals))
         (when (local-variable-p variable)
           (let ((value (symbol-value variable)))
-            (when (condition-case nil (progn (freeze value) t) (error nil))
-              (push (cons variable value) locals)))))
-      (freeze (record 'buffer-snapshot (buffer-name)
-                      (if (plist-get keys :properties)
-                          (buffer-substring (point-min) (point-max))
-                        (buffer-substring-no-properties (point-min) (point-max)))
-                      (point-min) (buffer-modified-tick) (buffer-chars-modified-tick)
-                      (- (point) (point-min) -1) buffer-file-name default-directory
-                      major-mode (nreverse locals) (romacs--snapshot-generation))))))
+            (condition-case nil
+                (push (cons variable (freeze value)) locals)
+              (error nil)))))
+      (record 'buffer-snapshot (buffer-name)
+              (if (plist-get keys :properties)
+                  (freeze (buffer-substring (point-min) (point-max)))
+                (buffer-substring-no-properties (point-min) (point-max)))
+              (point-min) (buffer-modified-tick) (buffer-chars-modified-tick)
+              (- (point) (point-min) -1) buffer-file-name default-directory
+              major-mode (nreverse locals) (romacs--snapshot-generation)))))
 
 (defun buffer-snapshot-p (object) "Non-nil for a buffer snapshot." (eq (type-of object) 'buffer-snapshot))
 (defun snapshot-buffer-name (snapshot) "The name of SNAPSHOT's buffer." (aref snapshot 1))
-(defun snapshot-string (snapshot) "SNAPSHOT's text, frozen." (aref snapshot 2))
+(defun snapshot-string (snapshot) "SNAPSHOT's text." (aref snapshot 2))
 (defun snapshot-begin (snapshot) "The owner's position of SNAPSHOT's first character." (aref snapshot 3))
 (defun snapshot-tick (snapshot) "The buffer's `buffer-modified-tick' at SNAPSHOT." (aref snapshot 4))
 (defun snapshot-chars-tick (snapshot) "The buffer's `buffer-chars-modified-tick' at SNAPSHOT." (aref snapshot 5))

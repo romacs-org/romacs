@@ -1511,6 +1511,25 @@ harness, else nil."
           (should-not (file-exists-p (romacs-agent--state-root))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-history-an-import-that-fails-leaves-no-child ()
+  ;; Its parent's list would keep a task that no session is.
+  (let* ((root (make-temp-file "romacs-import-" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root) process-environment))
+         (transcript (expand-file-name "t.jsonl" root))
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--children (make-hash-table :test #'equal))
+         (romacs-agent--requests (make-hash-table :test #'equal)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--argv) (lambda (&rest _) (error "No harness"))))
+          (write-region "{}\n" nil transcript nil 'silent)
+          (should-error (romacs-agent--import-create "a1" 'claude "t1" transcript root "t" "claude" nil
+                                                     '(:parent "p" :request "r")))
+          (should-not (gethash "a1" romacs-agent--sessions))
+          (should-not (gethash "p" romacs-agent--children))
+          (should-not (gethash '("p" . "r") romacs-agent--requests))
+          (should-not (file-exists-p (expand-file-name "a1" (romacs-agent--state-root)))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-history-a-harness-defined-in-a-file-is-scanned-from-it ()
   ;; A harness an init or a package defines: its file is kept, and the
   ;; process that writes the transcripts' rows loads it, so its
@@ -1545,6 +1564,24 @@ harness, else nil."
             (should (equal (plist-get item :title) "custom prompt"))
             (should (equal (romacs-agent-history-events 'history-test item)
                            '(((:type input :text "custom prompt")))))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-history-calls-a-finder-with-its-two-arguments ()
+  "A harness defined elsewhere finds by directory and id: its session's
+chat opens and it resumes with that."
+  (let ((file (make-temp-file "romacs-history-" nil ".jsonl" "{}\n"))
+        (romacs-agent--drivers romacs-agent--drivers)
+        (romacs-agent--driver-table (copy-hash-table romacs-agent--driver-table))
+        (romacs-agent--driver-generation romacs-agent--driver-generation))
+    (unwind-protect
+        (let ((session (romacs-agent--make :id "s" :harness 'history-test :harness-session "custom" :cwd "/tmp")))
+          (romacs-agent-define-harness 'history-test :config-default "/tmp"
+                                       :history (list :find (lambda (_dir id) (and (equal id "custom") file))
+                                                      :page-events #'ignore))
+          (should (equal (plist-get (romacs-agent-history--resolve-segment session '(:harness history-test :id "custom"))
+                                    :path)
+                         file))
+          (should (romacs-agent--conversation-p session)))
       (delete-file file))))
 
 (ert-deftest romacs-agent-history-a-scan-loads-harnesses-with-what-they-require ()

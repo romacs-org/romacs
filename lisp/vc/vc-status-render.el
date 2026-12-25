@@ -5,10 +5,11 @@
 ;;; Commentary:
 ;; Pure formatting of a repository's status buffer (`vc-status.el'):
 ;; the persistent header line (no key hints), the aligned Magit-style
-;; header block with ref chips, section headings with diffstat totals,
+;; header block with ref tags, section headings with diffstat totals,
 ;; log-style commit and stash rows, and worktree rows.  Faces inherit
 ;; theme faces and icons flow through `romacs-icon' on the `vc' surface;
-;; chips, their fitting and the rule under the header are lisp/ui/romacs-ui.el's.
+;; the rule under the header is lisp/ui/romacs-ui.el's, the refs' tags and
+;; their fitting are vc-ref-tag.el's.
 
 ;;; Code:
 
@@ -18,6 +19,7 @@
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
+(require 'vc-ref-tag)
 
 (defgroup vc-status nil
   "A repository's status: what to stage and commit."
@@ -35,59 +37,17 @@
 (defface vc-status-clean '((t :inherit romacs-ui-success))
   "The indicator that the working tree has no uncommitted changes.")
 
-(defface vc-status-pill-head '((t :inherit (bold font-lock-constant-face romacs-ui-pill)))
-  "The header pill of the checked-out branch.")
-
-(defface vc-status-pill-remote '((t :inherit (font-lock-type-face romacs-ui-pill)))
-  "The header pill of the upstream branch.")
-
-(defface vc-status-pill-tag '((t :inherit (font-lock-string-face romacs-ui-pill)))
-  "The header pill of the nearest tag.")
-
-(defface vc-status-pill-detached '((t :inherit (bold warning romacs-ui-pill)))
-  "The header pill of a detached HEAD.")
-
-(defface vc-status-pill-ref '((t :inherit (shadow romacs-ui-pill)))
-  "A muted header pill.")
-
-(defface vc-status-chip-head '((t :inherit (bold font-lock-constant-face) :box (:line-width (-1 . -1))))
-  "The chip of the checked-out branch in commit rows.")
-
-(defface vc-status-chip-branch '((t :inherit font-lock-constant-face :box (:line-width (-1 . -1))))
-  "A local branch's chip in commit rows.")
-
-(defface vc-status-chip-remote '((t :inherit font-lock-type-face :box (:line-width (-1 . -1))))
-  "A remote branch's chip in commit rows.")
-
-(defface vc-status-chip-tag '((t :inherit font-lock-string-face :box (:line-width (-1 . -1))))
-  "A tag's chip in commit rows.")
-
-(defface vc-status-chip-ref '((t :inherit shadow :box (:line-width (-1 . -1))))
-  "Any other ref's chip in commit rows.")
-
-(defface vc-status-chip-detached '((t :inherit (bold warning) :box (:line-width (-1 . -1))))
-  "The chip of a detached HEAD in commit rows.")
-
 (defface vc-status-ahead '((t :inherit romacs-ui-success))
   "Commits ahead of upstream or trunk.")
 
 (defface vc-status-behind '((t :inherit romacs-ui-warning))
   "Commits behind upstream or trunk.")
 
-(defface vc-status-author '((t :inherit romacs-ui-muted))
-  "A commit author in a status commit row.")
-
-(defface vc-status-age '((t :inherit romacs-ui-muted))
-  "A commit or stash age in a status row.")
-
 (defface vc-status-stash '((t :inherit font-lock-type-face))
   "A stash reference name such as stash@{0}.")
 
 (defface vc-status-worktree-path '((t :inherit font-lock-type-face :weight semi-bold))
   "A worktree directory name in a status buffer.")
-
-(defface vc-status-worktree-branch '((t :inherit font-lock-constant-face))
-  "A worktree's branch name in the worktrees section.")
 
 (defface vc-status-worktree-owner '((t :inherit font-lock-variable-name-face))
   "An agent owning a worktree in a status buffer.")
@@ -98,22 +58,13 @@
 (defface vc-status-worktree-untracked '((t :inherit vc-locally-added-state))
   "The mark of a worktree whose only uncommitted files are untracked.")
 
-(defface vc-status-worktree-settled '((t :inherit shadow))
+(defface vc-status-worktree-settled '((t :inherit romacs-ui-muted))
   "A settled worktree row.")
 
 ;;;; Helpers
 
 (defconst vc-status-render--label-width 10
   "Column width of header block labels.")
-
-(defconst vc-status-render--chip-specs
-  '((current vc-status-chip-head vc-branch)
-    (head vc-status-chip-detached commit)
-    (branch vc-status-chip-branch vc-branch)
-    (remote vc-status-chip-remote vc-branch)
-    (tag vc-status-chip-tag tag)
-    (other vc-status-chip-ref nil))
-  "Ref chip styles in display order: (KIND FACE ICON-ROLE).")
 
 (defun vc-status-render--icon (role &optional face)
   "Return ROLE's icon in FACE when VC icons are enabled, else nil."
@@ -137,20 +88,25 @@
          (gap (make-string (max 0 (- width (string-width cut))) ?\s)))
     (if (eq align 'right) (concat gap cut) (concat cut gap))))
 
-(defun vc-status-render--chip (name face &optional role)
-  "Format NAME as a ref chip or pill in FACE with optional ROLE icon."
-  (romacs-ui-chip name :face face :icon (vc-status-render--icon role)))
+(defun vc-status-render--tags (refs subject room &optional exclude)
+  "REFS, each (KIND . NAME), as tags beside SUBJECT in ROOM columns, without
+a remote's HEAD and the refs in EXCLUDE.  A name alone does not say which
+ref it is: a branch and a tag may share it."
+  (vc-ref-tag-fit
+   (seq-remove (lambda (ref) (or (and (eq (car ref) 'remote) (string-suffix-p "/HEAD" (cdr ref)))
+                                 (member ref exclude)))
+               refs)
+   (max 0 (- room (min (string-width subject) 24)))))
 
-(defun vc-status-render--chips (refs &optional exclude)
-  "Format REFS, each (KIND . NAME), as a list of chips skipping EXCLUDE."
-  (mapcan (pcase-lambda (`(,kind ,face ,role))
-            (mapcan (lambda (ref)
-                      (when (and (eq (car ref) kind)
-                                 (not (and (eq kind 'remote) (string-suffix-p "/HEAD" (cdr ref))))
-                                 (not (member (cdr ref) exclude)))
-                        (list (concat (vc-status-render--chip (cdr ref) face role) " "))))
-                    refs))
-          vc-status-render--chip-specs))
+(defun vc-status-render--age (time now)
+  "The cell that ends a row: how long before NOW its TIME was, or \"\".
+It ends at the window's edge, not after a count of columns: a subject in
+another script may be drawn wider than its columns."
+  (let ((age (vc-change-age time now)))
+    (if (string-empty-p age) ""
+      (concat (propertize (make-string (max 2 (- 6 (string-width age))) ?\s)
+                          'display `(space :align-to (- right ,(string-width age))))
+              (propertize age 'face 'vc-change-time)))))
 
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
@@ -166,7 +122,8 @@
   (propertize (vc-status-render--pad name vc-status-render--label-width) 'face 'vc-status-label))
 
 (defun vc-status-render--escape-ml (text)
-  "Escape percent signs in TEXT for `header-line-format'."
+  "Escape percent signs in TEXT for `header-line-format', before it has
+faces: what is replaced loses them."
   (string-replace "%" "%%" text))
 
 ;;;; Header line (persistent, zero key hints)
@@ -242,16 +199,15 @@ scanning DATA's files."
          (wt (vc-status-render--worktrees-summary worktrees))
          (parts (delq nil
                       (list (concat (vc-status-render--icon-space 'worktree 'vc-status-worktree-path)
-                                    (propertize (abbreviate-file-name (directory-file-name (or root "")))
+                                    (propertize (vc-status-render--escape-ml (abbreviate-file-name (directory-file-name (or root ""))))
                                                 'face 'vc-status-worktree-path))
                             (when data
-                              (concat (vc-status-render--icon-space 'vc-branch (if branch 'vc-change-ref 'warning))
-                                      (propertize (or branch "detached") 'face (if branch 'vc-change-ref 'warning))
+                              (concat (if branch (vc-ref-tag-words 'current (vc-status-render--escape-ml branch)) (vc-ref-tag-words 'head "detached"))
                                       (unless (string-empty-p ab) (concat " " ab))))
                             (unless (string-empty-p tree) (string-trim-left tree))
                             wt
                             (when busy-p (propertize "..." 'face 'vc-status-label))))))
-    (vc-status-render--escape-ml (concat " " (string-join parts "   ")))))
+    (concat " " (string-join parts "   "))))
 
 ;;;; Header block (Magit-style, zero key hints)
 
@@ -274,19 +230,21 @@ scanning DATA's files."
                    (file-name-as-directory (file-truename (expand-file-name root))))
       main)))
 
+(defun vc-status-render--head-tag (data)
+  "What DATA's worktree has checked out, a branch or a lone commit, as a tag."
+  (if-let* ((branch (plist-get data :branch))) (vc-ref-tag 'current branch)
+    (vc-ref-tag 'head "detached")))
+
 (defun vc-status-render--header-cols (root data)
-  "Compute shared (:pill :dist) column widths for header rows of ROOT and DATA."
-  (let* ((branch (plist-get data :branch))
-         (head-pill (if branch
-                        (vc-status-render--chip branch 'vc-status-pill-head 'vc-branch)
-                      (vc-status-render--chip "detached" 'vc-status-pill-detached 'commit)))
+  "Compute shared (:tag :dist) column widths for header rows of ROOT and DATA."
+  (let* ((head-tag (vc-status-render--head-tag data))
          (up (plist-get data :upstream))
-         (up-pill (and up (vc-status-render--chip up 'vc-status-pill-remote 'vc-branch)))
-         (tag-pill (and (vc-status-render--tag-visible-p data) (vc-status-render--tag-pill data)))
+         (up-tag (and up (vc-ref-tag 'remote up)))
+         (near-tag (and (vc-status-render--tag-visible-p data) (vc-status-render--nearest-tag data)))
          (linked (and (vc-status-render--linked-main root data)
-                      (vc-status-render--chip "linked" 'vc-status-pill-ref 'worktree)))
+                      (vc-ref-tag 'worktree "linked")))
          (ab (and up (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))))
-    (list :pill (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-pill up-pill tag-pill linked)))))
+    (list :tag (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-tag up-tag near-tag linked)))))
           :dist (if ab (string-width ab) 0))))
 
 (defun vc-status-render--head-row (data cols now width)
@@ -294,33 +252,28 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (oid (plist-get data :oid))
          (head (plist-get data :head))
-         (chip (if branch
-                   (vc-status-render--chip branch 'vc-status-pill-head 'vc-branch)
-                 (vc-status-render--chip "detached" 'vc-status-pill-detached 'commit)))
-         (extra (vc-status-render--chips
-                 (plist-get head :refs)
-                 (delq nil (list branch "HEAD" (plist-get data :upstream)))))
+         (upstream (plist-get data :upstream))
          (short (and oid (propertize (or (plist-get head :short) (vc-change-short oid)) 'face 'vc-change-id)))
-         (age (vc-change-age (plist-get head :time) now))
+         (age (vc-status-render--age (plist-get head :time) now))
          (subject (or (plist-get data :subject) ""))
          (dist-w (plist-get cols :dist))
-         (hash-col (+ vc-status-render--label-width (plist-get cols :pill) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
-         (prefix (concat (vc-status-render--label "Head") chip
+         (hash-col (+ vc-status-render--label-width (plist-get cols :tag) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
+         (prefix (concat (vc-status-render--label "Head") (vc-status-render--head-tag data)
                          (vc-status-render--align hash-col)
                          (if short (concat short "  ") "")))
          (used (+ hash-col (if short (+ (string-width short) 2) 0)))
-         (age-w (if (string-empty-p age) 0 6))
+         (age-w (string-width age))
          (body-w (max 16 (- width used age-w)))
-         (chips-text (romacs-ui-fit-chips extra (max 0 (- body-w (min (string-width subject) 24)))))
+         ;; Not what the block's own rows name: an upstream may be a local branch.
+         (tags-text (vc-status-render--tags
+                     (plist-get head :refs) subject body-w
+                     `((current . ,branch) (head . "HEAD") (remote . ,upstream) (branch . ,upstream))))
          (body (if oid
                    (vc-status-render--pad
-                    (concat chips-text (vc-status-render--truncate subject (max 12 (- body-w (string-width chips-text)))))
+                    (concat tags-text (vc-status-render--truncate subject (max 12 (- body-w (string-width tags-text)))))
                     body-w)
                  (propertize "no commit yet" 'face 'vc-status-label))))
-    (concat prefix body
-            (unless (string-empty-p age)
-              (concat "  " (propertize (vc-status-render--pad age 4 'right) 'face 'vc-status-age)))
-            "\n")))
+    (concat prefix body age "\n")))
 
 (defun vc-status-render--upstream-row (data cols width)
   "Render the Upstream row of DATA aligned to COLS within WIDTH columns, or nil."
@@ -330,11 +283,11 @@ scanning DATA's files."
            (short (and commit (propertize (or (plist-get commit :short)
                                               (vc-change-short (plist-get commit :id)))
                                           'face 'vc-change-id)))
-           (dist-col (+ vc-status-render--label-width (plist-get cols :pill) 2))
+           (dist-col (+ vc-status-render--label-width (plist-get cols :tag) 2))
            (dist-w (plist-get cols :dist))
            (hash-col (+ dist-col (if (> dist-w 0) (+ dist-w 2) 0)))
            (prefix (concat (vc-status-render--label "Upstream")
-                           (vc-status-render--chip upstream 'vc-status-pill-remote 'vc-branch)
+                           (vc-ref-tag 'remote upstream)
                            (unless (string-empty-p ab)
                              (concat (vc-status-render--align dist-col) ab))
                            (when short
@@ -345,26 +298,26 @@ scanning DATA's files."
               (if subject (vc-status-render--truncate subject (max 16 (- width used))) "")
               "\n"))))
 
-(defun vc-status-render--tag-pill (data)
-  "DATA's nearest tag as a pill, then its distance `+N' when HEAD is past it."
+(defun vc-status-render--nearest-tag (data)
+  "DATA's nearest tag as a tag, then its distance `+N' when HEAD is past it."
   (let* ((tag (plist-get data :tag))
          (distance (or (plist-get tag :distance) 0)))
-    (concat (vc-status-render--chip (plist-get tag :name) 'vc-status-pill-tag 'tag)
-            (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-status-age) ""))))
+    (concat (vc-ref-tag 'tag (plist-get tag :name))
+            (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-change-time) ""))))
 
 (defun vc-status-render--tag-row (data)
   "Render the Tag row of DATA when a reachable tag exists."
   (when (vc-status-render--tag-visible-p data)
-    (concat (vc-status-render--label "Tag") (vc-status-render--tag-pill data) "\n")))
+    (concat (vc-status-render--label "Tag") (vc-status-render--nearest-tag data) "\n")))
 
 (defun vc-status-render--linked-row (root data cols owner)
   "Render the Worktree row when ROOT is a linked worktree of DATA's main root."
   (when-let* ((main (vc-status-render--linked-main root data)))
     (let* ((dist-w (plist-get cols :dist))
-           (info-col (+ vc-status-render--label-width (plist-get cols :pill)
+           (info-col (+ vc-status-render--label-width (plist-get cols :tag)
                         (if (> dist-w 0) (+ 2 dist-w) 0) 2)))
       (concat (vc-status-render--label "Worktree")
-              (vc-status-render--chip "linked" 'vc-status-pill-ref 'worktree)
+              (vc-ref-tag 'worktree "linked")
               (vc-status-render--align info-col)
               (when owner
                 (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
@@ -446,39 +399,34 @@ it, ruled to the edge: a function of whether the section is open, for
   "Render COMMIT, a rich commit plist, at NOW within WIDTH columns."
   (let* ((short (or (plist-get commit :short) (vc-change-short (or (plist-get commit :id) ""))))
          (author (or (plist-get commit :author) ""))
-         (age (vc-change-age (plist-get commit :time) now))
+         (age (vc-status-render--age (plist-get commit :time) now))
          (subject (or (plist-get commit :subject) ""))
          (show-author (and (>= width 68) (not (string-empty-p author))))
          (author-w (if show-author (min 15 (max 10 (/ width 7))) 0))
-         (age-w (if (string-empty-p age) 0 4))
-         (tail-w (+ (if show-author (+ 2 author-w) 0) (if (> age-w 0) (+ 2 age-w) 0)))
+         (tail-w (+ (if show-author (+ 2 author-w) 0) (string-width age)))
          (id-w (max 7 (string-width short)))
          (body-w (max 16 (- width 2 id-w 2 tail-w)))
-         (chips (vc-status-render--chips (plist-get commit :refs)))
-         (chips-text (romacs-ui-fit-chips chips (max 0 (- body-w (min (string-width subject) 24)))))
-         (subj-w (max 8 (- body-w (string-width chips-text)))))
+         (tags-text (vc-status-render--tags (plist-get commit :refs) subject body-w))
+         (subj-w (max 8 (- body-w (string-width tags-text)))))
     (concat "  "
             (propertize (vc-status-render--pad short id-w) 'face 'vc-change-id)
             "  "
-            (vc-status-render--pad (concat chips-text (vc-status-render--truncate subject subj-w)) body-w)
+            (vc-status-render--pad (concat tags-text (vc-status-render--truncate subject subj-w)) body-w)
             (when show-author
-              (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-status-author)))
-            (when (> age-w 0)
-              (concat "  " (propertize (vc-status-render--pad age age-w 'right) 'face 'vc-status-age))))))
+              (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-change-author)))
+            age)))
 
 (defun vc-status-render-stash (stash now width)
   "Render STASH, a (:name :id :time :subject) plist, at NOW within WIDTH columns."
   (let* ((name (or (plist-get stash :name) ""))
-         (age (vc-change-age (plist-get stash :time) now))
-         (age-w (if (string-empty-p age) 0 4))
+         (age (vc-status-render--age (plist-get stash :time) now))
          (name-w (max 9 (string-width name)))
-         (subj-w (max 16 (- width 2 name-w 2 (if (> age-w 0) (+ 2 age-w) 0)))))
+         (subj-w (max 16 (- width 2 name-w 2 (string-width age)))))
     (concat "  "
             (propertize (vc-status-render--pad name name-w) 'face 'vc-status-stash)
             "  "
             (vc-status-render--pad (or (plist-get stash :subject) "") subj-w)
-            (when (> age-w 0)
-              (concat "  " (propertize (vc-status-render--pad age age-w 'right) 'face 'vc-status-age))))))
+            age)))
 
 ;;;; Worktree rows
 
@@ -489,17 +437,15 @@ it, ruled to the edge: a function of whether the section is open, for
                                (propertize "*" 'face 'vc-status-worktree-dirty))
                            'help-echo "Modified tracked files"))
     ('untracked (propertize "+" 'face 'vc-status-worktree-untracked 'help-echo "Untracked files"))
-    ('unknown (propertize "?" 'face 'vc-status-age 'help-echo "Worktree state unknown"))
+    ('unknown (propertize "?" 'face 'vc-change-time 'help-echo "Worktree state unknown"))
     (_ " ")))
 
-(defun vc-status-render--wt-where (row settled)
-  "Return the branch or detached commit label of worktree ROW."
-  (if-let* ((branch (plist-get row :branch)))
-      (let ((face (if settled 'vc-status-worktree-settled 'vc-status-worktree-branch)))
-        (concat (vc-status-render--icon-space 'vc-branch face)
-                (propertize branch 'face face)))
+(defun vc-status-render--wt-where (row &optional width)
+  "What worktree ROW has checked out, its branch or a lone commit, as a tag
+in at most WIDTH columns."
+  (if-let* ((branch (plist-get row :branch))) (vc-ref-tag 'branch branch width)
     (let ((head (vc-change-short (or (plist-get row :head) ""))))
-      (propertize (if (string-empty-p head) "detached" head) 'face 'warning))))
+      (vc-ref-tag 'commit (if (string-empty-p head) "detached" head) width))))
 
 (defun vc-status-render--wt-counts (row)
   "Return the ahead/behind badge of worktree ROW, or `≡' when even."
@@ -507,13 +453,13 @@ it, ruled to the edge: a function of whether the section is open, for
         (behind (plist-get row :behind)))
     (cond ((not (numberp ahead)) "")
           ((and (zerop ahead) (zerop (or behind 0)))
-           (propertize "≡" 'face 'vc-status-age))
+           (propertize "≡" 'face 'vc-change-time))
           (t (vc-status-render--ab ahead behind)))))
 
 (defun vc-status-render--wt-progress (row)
   "Return the review progress badge of worktree ROW, or nil."
   (when-let* ((prog (plist-get row :progress)))
-    (let ((face (if (= (car prog) (cdr prog)) 'vc-status-ahead 'vc-status-age)))
+    (let ((face (if (= (car prog) (cdr prog)) 'vc-status-ahead 'vc-change-time)))
       (concat (vc-status-render--icon-space 'check face)
               (propertize (format "%d/%d" (car prog) (cdr prog)) 'face face)))))
 
@@ -530,17 +476,13 @@ it, ruled to the edge: a function of whether the section is open, for
                                                            (directory-file-name (or (plist-get r :path) "")))))
                                           rows)))
          (max-branch (apply #'max 8 (mapcar (lambda (r)
-                                              (string-width (vc-status-render--wt-where r (plist-get r :settled))))
+                                              (string-width (vc-status-render--wt-where r)))
                                             rows)))
          (max-counts (apply #'max 1 (mapcar (lambda (r) (string-width (vc-status-render--wt-counts r))) rows)))
          (name-w (min max-name (max 10 (/ width 6))))
          (branch-w (min max-branch (max 12 (/ width 4))))
          (owner-w (if has-owner (min 22 (max 12 (/ width 5))) 0)))
     (list :name name-w :branch branch-w :counts max-counts :owner owner-w)))
-
-(defun vc-status-render--wt-chip-cell (row settled width)
-  "Format ROW's branch label padded to WIDTH columns."
-  (vc-status-render--pad (vc-status-render--wt-where row settled) width))
 
 (defun vc-status-render-worktree (row now width &optional col-widths)
   "Render worktree ROW at NOW within WIDTH columns using COL-WIDTHS."
@@ -552,10 +494,10 @@ it, ruled to the edge: a function of whether the section is open, for
          (icon (vc-status-render--icon-space 'worktree
                                              (if settled 'vc-status-worktree-settled 'vc-status-worktree-path)))
          (dirty (vc-status-render--wt-dirty row))
-         (where (vc-status-render--wt-chip-cell row settled (plist-get cols :branch)))
+         (where (vc-status-render--pad (vc-status-render--wt-where row (plist-get cols :branch)) (plist-get cols :branch)))
          (counts (vc-status-render--pad (vc-status-render--wt-counts row) (plist-get cols :counts) 'right))
          (prog (vc-status-render--wt-progress row))
-         (age (vc-change-age (plist-get row :time) now))
+         (age (vc-status-render--age (plist-get row :time) now))
          (owner-w (if owner (plist-get cols :owner) 0))
          (owner-tag (when (> owner-w 0)
                       (let ((badge (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
@@ -568,14 +510,13 @@ it, ruled to the edge: a function of whether the section is open, for
                                    'help-echo (abbreviate-file-name (or path "")))
                        "  " where "  " counts
                        (when prog (concat "  " prog))))
-         (tail-w (+ (if owner-tag (+ 2 owner-w) 0) (if (string-empty-p age) 0 6)))
+         (tail-w (+ (if owner-tag (+ 2 owner-w) 0) (string-width age)))
          (subj-w (max 12 (- width (string-width left) 2 tail-w)))
          (subject (propertize (vc-status-render--pad (or (plist-get row :subject) "") subj-w)
                               'face (if settled 'vc-status-worktree-settled 'default))))
     (concat left "  " subject
             (when owner-tag (concat "  " owner-tag))
-            (unless (string-empty-p age)
-              (concat "  " (propertize (vc-status-render--pad age 4 'right) 'face 'vc-status-age))))))
+            age)))
 
 (provide 'vc-status-render)
 ;;; vc-status-render.el ends here

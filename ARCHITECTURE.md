@@ -105,8 +105,7 @@ Follow a row from left to right. Links to tests open the examples.
 ### Tests and tools
 
 - [Test commands](doc/testing.md) cover [Romacs ERT](test/romacs/lisp/),
-  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
-  [`romacs-gnu-tests`](crates/romacs-gnu-tests/src/main.rs).
+  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/).
 - [`romacs-infra`](crates/romacs-infra/src/lib.rs) isolates display tests.
   [`romacs-gui-oracle`](crates/romacs-gui-oracle/src/lib.rs) checks captures
   with [`romacs-test-fonts`](crates/romacs-test-fonts/src/lib.rs) fixtures.
@@ -130,13 +129,14 @@ Each top-level entry, and what it holds:
   `crates/vendor/` (outside the workspace and our censuses); `lisp/`:
   Romacs's and GNU's Lisp; `etc/`: runtime data; `assets/`: fonts, icons,
   branding; `test/`: the test suites; `tools/`: commands and their modules;
-  `ledger/`: decisions checks enforce; `doc/`: documentation; `nix/`:
-  packaging; `lean/`: the Lake project for the Lean specs, whose sources sit
-  beside their crate in `crates/romacs-display-runtime/lean/` and
-  `crates/romacs-layout/lean/`.
+  `ledger/`: how far GNU's Lisp changes have been read; `doc/`:
+  documentation; `nix/`: packaging; `lean/`: the Lake project for the Lean
+  specs, whose sources sit beside their crate in
+  `crates/romacs-display-runtime/lean/` and `crates/romacs-layout/lean/`.
 - `Cargo.toml` and `Cargo.lock`: the workspace; `.cargo/`: Cargo and
   cargo-deny configuration; `.config/`: nextest; `rust-toolchain.toml`.
-- `flake.nix` and `flake.lock`: the toolchain and packages.
+- `flake.nix` and `flake.lock`: the toolchain and packages; `.envrc`: its
+  tools on PATH through direnv, by `tools/agent-env`.
 - `Makefile`: the gates and Lisp checks; `.github/`: CI.
 - `.dir-locals.el`: the repository's Emacs directory-local settings.
 - `.gitattributes`, `.gitignore`, `README.md`, `CONTRIBUTING.org`, `AGENTS.md`,
@@ -155,8 +155,6 @@ not.
   `romacs-face`, `romacs-font`, `romacs-model` and `romacs-regex` depend on
   no evaluator. Only `romacs-layout` has one among its dev-dependencies, for
   tests that lay out what a real VM publishes.
-- `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
-  its declared exclusions; `tools/check-derived` verifies it.
 
 ## Cross-cutting concerns
 

@@ -280,11 +280,11 @@ fn classic_chrome_is_todays_geometry() {
     CLASSIC.set(false);
 }
 
-/// A divider width change keeps every allocation and changes bodies, so
-/// the next redisplay runs `window-size-change-functions`, and the one
-/// after it none.
+/// A divider's width and a buffer's `romacs-measure` keep every allocation
+/// and change bodies, so the next redisplay runs
+/// `window-size-change-functions`, and the one after it none.
 #[test]
-fn a_divider_change_runs_the_size_change_functions() {
+fn a_divider_or_measure_change_runs_the_size_change_functions() {
     let mut vm = gnu_session();
     vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();
     eval(&mut vm, "(progn (split-window-right) (setq probe-log nil))");
@@ -296,7 +296,11 @@ fn a_divider_change_runs_the_size_change_functions() {
         eval(&mut vm, &format!("(push '{mark} probe-log)"));
     }
     vm.frame_snapshot(1216, 876).unwrap();
-    assert_eq!(eval(&mut vm, "(reverse probe-log)"), "(size right size bottom)");
+    eval(&mut vm, "(setq-local romacs-measure 40)");
+    vm.frame_snapshot(1216, 876).unwrap();
+    eval(&mut vm, "(push 'measure probe-log)");
+    vm.frame_snapshot(1216, 876).unwrap();
+    assert_eq!(eval(&mut vm, "(reverse probe-log)"), "(size right size bottom size measure)");
 }
 
 /// A border the split windows cannot fit inside is refused and the frame
@@ -401,7 +405,13 @@ fn a_style_reaches_the_snapshot() {
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style nil)");
     assert_eq!(style(&mut vm), flat);
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25])");
-    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25] });
+    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25], ..flat });
+    // The eighth, what a selection leaves, is a word of its own.
+    assert!(flat.afterglow);
+    for (word, glows) in [("nil", false), ("glow", true)] {
+        eval(&mut vm, &format!("(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25 {word}])"));
+        assert_eq!(style(&mut vm).afterglow, glows, "{word}");
+    }
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [6 24])");
     assert_eq!(style(&mut vm), flat);
 }

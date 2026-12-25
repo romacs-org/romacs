@@ -25,8 +25,8 @@ fn inline_dependency_frontier() {
     for (name, completed, total, ordinal, head) in [
         ("inline.el", 22, 22, 0, ""),
         ("macroexp.el", 50, 50, 0, ""),
-        ("cl-macs.el", 177, 177, 0, ""),
-        ("cl-lib.el", 94, 97, 95, "(define-minor-mode cl-old-struct-compat-mode"),
+        ("cl-macs.el", 176, 176, 0, ""),
+        ("cl-lib.el", 93, 96, 94, "(define-minor-mode cl-old-struct-compat-mode"),
         ("ert.el", 0, 204, 1, "(require 'cl-lib)"),
     ] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()

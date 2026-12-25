@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-layer)
 (require 'romacs-theme)
+(require 'romacs-truncate)
 
 (defgroup romacs-popup nil
   "Romacs's floating menus."
@@ -323,7 +324,7 @@ definition order, by character code in full maps and newest last in sparse maps.
              (when (string-prefix-p prefix name) (setq name (substring name (length prefix)))))))
         ((functionp binding)
          (let ((doc (ignore-errors (documentation binding t))))
-           (if (and doc (not (string-empty-p doc))) (car (split-string doc "\n")) "function")))))
+           (if (and doc (not (string-empty-p doc))) (romacs-first-line doc) "function")))))
 
 (defun romacs-popup--hint-entries (map)
   "Return one (KEY . LABEL) per binding in MAP's definition order."
@@ -517,13 +518,14 @@ ranks just after C-SPC, the key that types it."
     (setq a (cdr a) b (cdr b)))
   (and a (if (numberp (car a)) (< (car a) (car b)) (string-version-lessp (car a) (car b)))))
 
-(defun romacs-popup--key-event (key)
-  "The event KEY, a key sequence's description as which-key sorts it
-\(`C-x a', a range `C-x a .. z'), ends with (a range's first): its
-`romacs-popup-event' property, else read; nil when it names none."
-  (or (and (> (length key) 0) (get-text-property 0 'romacs-popup-event key))
+(defun romacs-popup--key-rank (key)
+  "The rank of the event KEY, a key sequence's description as which-key
+sorts it (`C-x a', a range `C-x a .. z'), ends with (a range's first): its
+`romacs-popup-rank' property, which spares a sort ranking a key at each
+comparison, else read; nil when it names none."
+  (or (and (> (length key) 0) (get-text-property 0 'romacs-popup-rank key))
       (let ((keys (ignore-errors (key-parse (replace-regexp-in-string "\\(?: \\.\\. \\|\\.\\.\\)\\S-+\\'" "" key)))))
-        (and (> (length keys) 0) (aref keys (1- (length keys)))))))
+        (and (> (length keys) 0) (romacs-popup--event-rank (aref keys (1- (length keys))))))))
 
 (defun romacs-popup-key-order (a b)
   "Whether which-key binding A, (KEY . DESCRIPTION), sorts before B: by
@@ -531,9 +533,9 @@ key, unmodified keys first, then C-, M-, C-M- and the rest; within each,
 letters (lower case before upper), digits, punctuation, then named keys
 \(`romacs-popup--event-rank').  A value for `which-key-sort-order', and
 Romacs's: the option orders a key-hint card's rows."
-  (let ((ea (romacs-popup--key-event (car a))) (eb (romacs-popup--key-event (car b))))
-    (cond ((and ea eb) (romacs-popup--rank< (romacs-popup--event-rank ea) (romacs-popup--event-rank eb)))
-          ((or ea eb) (and ea t))
+  (let ((ra (romacs-popup--key-rank (car a))) (rb (romacs-popup--key-rank (car b))))
+    (cond ((and ra rb) (romacs-popup--rank< ra rb))
+          ((or ra rb) (and ra t))
           (t (string< (car a) (car b))))))
 
 (defconst romacs-popup--merged-key-width 18

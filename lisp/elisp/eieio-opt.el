@@ -79,9 +79,6 @@ Argument CH-PREFIX is another character prefix to display."
 ;; Called via help-fns-describe-function-functions.
 (declare-function help-fns-short-filename "help-fns" (filename))
 
-;;;###autoload
-(define-obsolete-function-alias 'eieio-help-class 'cl--describe-class "25.1")
-
 (defun eieio-build-class-alist (&optional class instantiable-only buildlist)
   "Return an alist of all currently active classes for completion purposes.
 Optional argument CLASS is the class to start with.

@@ -204,46 +204,81 @@ Assume BACKEND is `md'."
 
 ;;; Internal functions
 
+(defun org-md--toc-keyword-headlines (keyword info)
+  "Return the headlines a table of contents at KEYWORD refers to, or nil.
+INFO is a plist used as a communication channel."
+  (let ((case-fold-search t)
+	(value (org-element-property :value keyword)))
+    (when (and (equal "TOC" (org-element-property :key keyword))
+	       (string-match-p "\\<headlines\\>" value))
+      (org-export-collect-headlines
+       info
+       (and (string-match "\\<[0-9]+\\>" value)
+	    (string-to-number (match-string 0 value)))
+       (and (string-match-p "\\<local\\>" value) keyword)))))
+
+(defun org-md--toc-headlines (info)
+  "Return a hash table of the headlines tables of contents refer to.
+INFO is a plist used as a communication channel."
+  (let ((referred (make-hash-table :test #'eq)))
+    (when (plist-get info :with-toc)
+      (dolist (headline (org-export-collect-headlines
+			 info (plist-get info :with-toc)))
+	(puthash headline t referred)))
+    ;; A table of contents in the text counts for the headlines below the
+    ;; one whose first section holds it.
+    (org-element-map (plist-get info :parse-tree) 'keyword
+      (lambda (keyword)
+	(when-let* ((headlines (org-md--toc-keyword-headlines keyword info))
+		    (section (org-element-lineage keyword 'section))
+		    (holder (org-element-parent section))
+		    ((eq section (car (org-element-contents holder)))))
+	  (dolist (headline headlines)
+	    (when (memq holder (org-element-lineage headline))
+	      (puthash headline t referred)))))
+      info)
+    referred))
+
+(defun org-md--link-headline (link info)
+  "Return the headline LINK refers to by its id, or nil for a broken link.
+INFO is a plist used as a communication channel."
+  (condition-case nil
+      (org-export-resolve-id-link link info)
+    (org-link-broken nil)))
+
+(defun org-md--linked-headlines (info)
+  "Return a hash table whose keys include every headline a link refers to.
+INFO is a plist used as a communication channel."
+  (let ((linked (make-hash-table :test #'eq)))
+    (org-element-map (plist-get info :parse-tree) 'link
+      (lambda (link) (puthash (org-md--link-headline link info) t linked))
+      info)
+    linked))
+
+(defun org-md--linked-p (headline info)
+  "Non-nil when a link refers to HEADLINE.
+INFO is a plist used as a communication channel."
+  ;; The first question looks for this headline alone: with a filter on
+  ;; headlines, what is kept is dropped before there is a second one.
+  (let ((first nil))
+    (org-export-memo info 'org-md--links-asked (lambda () (setq first t)))
+    (if first
+	(org-element-map (plist-get info :parse-tree) 'link
+	  (lambda (link) (eq headline (org-md--link-headline link info)))
+	  info t)
+      (gethash headline
+	       (org-export-memo info 'org-md--linked-headlines
+				(lambda () (org-md--linked-headlines info)))))))
+
 (defun org-md--headline-referred-p (headline info)
   "Non-nil when HEADLINE is being referred to.
 INFO is a plist used as a communication channel.  Links and table
 of contents can refer to headlines."
-  (unless (org-element-property :footnote-section-p headline)
-    (or
-     ;; Global table of contents includes HEADLINE.
-     (and (plist-get info :with-toc)
-	  (memq headline
-		(org-export-collect-headlines info (plist-get info :with-toc))))
-     ;; A local table of contents includes HEADLINE.
-     (cl-some
-      (lambda (h)
-	(let ((section (car (org-element-contents h))))
-	  (and
-	   (org-element-type-p section 'section)
-	   (org-element-map section 'keyword
-	     (lambda (keyword)
-	       (when (equal "TOC" (org-element-property :key keyword))
-		 (let ((case-fold-search t)
-		       (value (org-element-property :value keyword)))
-		   (and (string-match-p "\\<headlines\\>" value)
-			(let ((n (and
-				  (string-match "\\<[0-9]+\\>" value)
-				  (string-to-number (match-string 0 value))))
-			      (local? (string-match-p "\\<local\\>" value)))
-			  (memq headline
-				(org-export-collect-headlines
-				 info n (and local? keyword))))))))
-	     info t))))
-      (org-element-lineage headline))
-     ;; A link refers internally to HEADLINE.
-     (org-element-map (plist-get info :parse-tree) 'link
-       (lambda (link)
-	 (equal headline
-                ;; Ignore broken links.
-                (condition-case nil
-                    (org-export-resolve-id-link link info)
-                  (org-link-broken nil))))
-       info t))))
+  (and (not (org-element-property :footnote-section-p headline))
+       (or (gethash headline
+		    (org-export-memo info 'org-md--toc-headlines
+				     (lambda () (org-md--toc-headlines info))))
+	   (org-md--linked-p headline info))))
 
 (defun org-md--headline-title (style level title &optional anchor tags)
   "Generate a headline title in the preferred Markdown headline style.
@@ -459,20 +494,23 @@ as a communication channel."
 
 ;;;; Item
 
+(defun org-md--item-number (item info)
+  "Return the number of ITEM in its list.
+INFO is a plist used as a communication channel."
+  (let* ((struct (org-element-property :structure item))
+	 (lists (org-export-memo info 'org-md--item-numbers
+				 (lambda () (make-hash-table :test #'eq))))
+	 (numbers (or (gethash struct lists)
+		      (puthash struct (org-list-item-numbers struct) lists))))
+    (gethash (org-element-property :begin item) numbers 1)))
+
 (defun org-md-item (item contents info)
   "Transcode ITEM element into Markdown format.
 CONTENTS is the item contents.  INFO is a plist used as
 a communication channel."
   (let* ((type (org-element-property :type (org-element-parent item)))
-	 (struct (org-element-property :structure item))
 	 (bullet (if (not (eq type 'ordered)) "-"
-		   (concat (number-to-string
-			    (car (last (org-list-get-item-number
-					(org-element-property :begin item)
-					struct
-					(org-list-prevs-alist struct)
-					(org-list-parents-alist struct)))))
-			   "."))))
+		   (format "%d." (org-md--item-number item info)))))
     (concat bullet
 	    (make-string (max 1 (- 4 (length bullet))) ? )
 	    (pcase (org-element-property :checkbox item)

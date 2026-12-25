@@ -9,6 +9,8 @@
 ;;; Code:
 
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-kept)
@@ -787,7 +789,7 @@ middle of a turn: a restart that owes its parent that end tells it alone."
   "A session's unit does not stop when the kernel kills one of its processes."
   (let ((romacs-agent-unit-properties '("MemoryMax=8G")) (given nil))
     (cl-letf (((symbol-function 'call-process) (lambda (_program &rest args) (setq given args) 0)))
-      (should (romacs-agent--launch-unit "romacs-agent-test" '("true"))))
+      (should (romacs-agent--launch-unit "romacs-agent-test" '("true") process-environment)))
     (should (member "--property=OOMPolicy=continue" given))
     ;; A user's own comes later, and wins.
     (should (member "--property=MemoryMax=8G" (member "--property=OOMPolicy=continue" given)))))

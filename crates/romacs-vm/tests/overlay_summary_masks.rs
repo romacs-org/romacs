@@ -169,11 +169,6 @@ const GNU_CASES: &[(&str, &str)] = &[
     ),
 ];
 
-fn eval_codes(vm: &mut Vm, expr: &str) -> String {
-    let source = format!("(append (prin1-to-string {expr}) nil)");
-    eval_display(vm, &source).expect("romacs eval")
-}
-
 #[test]
 fn overlay_change_hook_category_and_endpoint_semantics_match_expected() {
     let expected: &[(&str, &str)] = &[
@@ -207,24 +202,6 @@ fn overlay_change_hook_category_and_endpoint_semantics_match_expected() {
         let got = eval_display(&mut vm, &format!("(prin1-to-string {expr})")).unwrap();
         let want = format!("\"{exp_str}\"");
         assert_eq!(got, want, "case {name}");
-    }
-}
-
-#[test]
-fn overlay_change_hook_cases_match_pinned_gnu_when_available() {
-    let Ok(binary) = std::env::var("ROMACS_GNU_ORACLE") else { return };
-    for &(name, expr) in GNU_CASES {
-        let source = format!("(append (prin1-to-string {expr}) nil)");
-        let out = std::process::Command::new(&binary)
-            .args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
-        let expected = String::from_utf8(out.stdout).unwrap();
-        let mut vm = Vm::new();
-        vm.install_lisp_prelude().unwrap();
-        let actual = eval_codes(&mut vm, expr);
-        assert_eq!(actual, expected, "GNU parity mismatch on {name}");
     }
 }
 

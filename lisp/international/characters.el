@@ -1725,20 +1725,7 @@ the value of the variable with `setq'."
 	(optimize-char-table table)
 	(set-char-table-parent table char-width-table)
         (let ((tbl (make-char-table nil))
-              (ambiguous-is-wide
-               (and cjk-ambiguous-chars-are-wide
-                    ;; MS-Windows Terminal forces all ambiguous
-                    ;; characters to be narrow, even in CJK locales,
-                    ;; assuming the fonts it uses were left at their
-                    ;; defaults.
-                    (not (and (eq system-type 'windows-nt)
-                              ;; 'window-system' might be nil when this
-                              ;; code is called from startup.el, as part
-                              ;; of 'set-locale-environment', so we must
-                              ;; test 'initial-window-system' instead.
-                              (null initial-window-system)
-                              (boundp 'w32--terminal-is-conhost)
-                              (null w32--terminal-is-conhost))))))
+              (ambiguous-is-wide cjk-ambiguous-chars-are-wide))
           (map-char-table
            (lambda (range _val)
              (set-char-table-range

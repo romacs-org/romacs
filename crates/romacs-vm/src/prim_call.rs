@@ -68,11 +68,24 @@ fn adapter(p: Primitive) -> Adapter {
 
 /// Audited: these run no Lisp (a table's test is native: Romacs has no Lisp
 /// test functions), read no frame and do not collect.
+///
+/// The matches at one place qualify by what each does while it runs, not by
+/// being searches (`regexp::frame_tests` holds them to it):
+/// - What they allocate (a condition's data, a pattern compiled, a flat
+///   syntax table, the match data) only allocates: a collection waits for the
+///   engine's next poll or a Lisp entry, and neither comes before they return.
+/// - They leave point alone, so no write claim makes the turn wait.
+///   `re-search-forward` and its kin move it, and keep their frame.
+/// - A C-g, input or a debug event ends the match, and its escape is raised
+///   once the frame is recorded, as an error is.
+/// - An inspection reads the call from its site
+///   (`Vm::site_leaf_function`), as the matcher cannot record a frame.
 fn flags(p: Primitive) -> u8 {
-    use Primitive::{Aref, Assq, BufferSubstring, Get, Gethash, HashTableCount, MatchString, Puthash, Remhash, SymbolValue};
+    use Primitive::{Aref, Assq, BufferSubstring, Get, Gethash, HashTableCount, LookingAt, MatchString,
+        PosixLookingAt, PosixStringMatch, Puthash, Remhash, StringMatch, SymbolValue};
     match p {
         Gethash | Puthash | Remhash | HashTableCount | SymbolValue | Aref | Assq | Get
-        | BufferSubstring | MatchString => NO_ACTIVATION,
+        | BufferSubstring | MatchString | LookingAt | StringMatch | PosixLookingAt | PosixStringMatch => NO_ACTIVATION,
         _ => 0,
     }
 }

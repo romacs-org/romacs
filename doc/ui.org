@@ -203,7 +203,7 @@ uniform introspection (=romacs-layers=, =romacs-floater-info=):
 | =panel=   | Modal key menu (=keymap-popup=, =which-key= pages)   | Centred above the minibuffer  | 8 / 10 px    | No (caller's active keymap)          |
 | =palette= | Centred prompt or picker (=romacs-complete=, ask)  | Centred or explicit pixel top | 8 / 10 px    | No (minibuffer or =take-keys=)         |
 | =cursor=  | Short inline chip after point (=romacs-eval-chip=) | =(at WINDOW POS)=               | 6 / 4 px     | No                                   |
-| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 6 / 4 px     | No                                   |
+| =hints=   | Transient-map keys or search matches             | =(window-bottom WINDOW)=        | 8 / 10 px    | No                                   |
 | =card=    | Content-sized anchored card (prefix card, cal)   | Explicit pixel corner/anchor  | 8 / 12 px    | No (optional =take-keys=)              |
 | =viewer=  | Centred media or file preview (=romacs-attach=)    | Centred on root frame         | 10 / 12 px   | No (=take-keys=)                       |
 | =drawer=  | Full-height docked side panel                    | =(drawer left|right)=           | 10 / 12 px   | No (=take-keys=)                       |
@@ -598,8 +598,42 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-fit-chips=       | Chips fitted to a width, the overflow as =+N=                        |
 | =romacs-ui-hue-face=        | A stable hue of the 8-hue Oklch wheel for a key (authors, tags)      |
 | =romacs-ui-kv-block=        | Aligned key-value header lines (VC's header block)                   |
-| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
+| =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count tag, meta, trailing hairline        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
+
+** Room between rows (=line-spacing=)
+
+=(setq-local line-spacing 0.12)= gives a buffer's rows an eighth of a line
+more, half of it above the text and half below, an odd pixel above.  A
+whole number is pixels, a pair the room above and below.  A fraction is of
+the buffer's own default row, so it follows a zoom.  A row gets two lines
+of room at most.  A buffer without a value takes its frame's =line-spacing=
+parameter.  Menus, cards and toasts do not: only a value set in their own
+buffer gives them room, and =romacs-layer-show= sizes them by it.
+
+The room is part of the font's ascent and height, so whatever a row draws
+(backgrounds, the region, boxes, rules, a click) reaches across it and
+neighbouring rows leave no gap.  The cursor alone is as tall as the text.  An
+image, and a space with a =:height=, keep their own height:
+=default-line-height= is the height of a row with its room.
+
+The =line-spacing= and =line-height= text properties do nothing.  The
+mini-window, terminals and batch have no room.
+
+** Reading width (=romacs-measure=)
+
+A page of prose sets =(setq-local romacs-measure 72)= in its buffer.  A window
+with more room keeps its lines within that many columns and centres them, to
+the pixel.  A click in the room left over at either side places point or
+selects on the row beside it and does nothing else: the row's links, buttons
+and keymaps do not reach there.  =window-margins= still answers the widths the
+window was given.
+=window-width= counts the text's columns, =window-total-width= the whole
+window's.  Code that divides or resizes windows adds =window-measure-room=,
+the pixels left over, to the text's width.  Mode line and pane header span
+the window.  Splits and resizes need no code: each window works its place out
+from its own width.  Batch has no reader and no measure.
+=romacs-markdown-view-mode= reads in 80 columns.
 
 ** Rules
 
@@ -629,11 +663,13 @@ the words alone.
 - =romacs-ui-card= takes a body and =:look=, a tone of
   =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
   =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
-  =:footer= a muted last line.  =:outline= draws the edge alone.
+  =:footer= a muted last line.  =:outline= draws the edge alone, =:airy=
+  parts the first and last lines from the rows between them by some pixels.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
-- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
-  mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-tag= is a small one within a line of buffer text, as a section
+  heading's count.  Header and mode lines draw no boxes: a badge there is a
+  pill or a chip.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.
@@ -671,11 +707,45 @@ these, the outermost first and at most four, for a box inside a box.
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:motion=      | =selection=: the box of the selected row or tile, which leaves a glow (below); any other value says nothing |
 | =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
 switch recolours the boxes.  A malformed value draws nothing.
+
+*** The afterglow of a selection
+
+A box with =:motion selection= is a window's one selected thing.  On an
+overlay it does not hide the row's own card: it lies over that card's
+fill, under its edge, its rail and the chips in it.  Text in its =:face='s
+background, as =hl-line= gives it, shows the box and the tags on it.  Text on
+it is drawn lighter or darker than its face, in its own hue, by what keeps the
+contrast it has on a row that is not selected, or as near that as the hue goes.
+
+When the box goes to another row it is there, whole, in the key's own
+frame.  The box it was stays on the row it left and fades in 90 ms, from
+about a quarter of its fill and a sixth of the way to its outline as the eye
+sees that: nothing moves, and a held key never shows a row late.  Each window
+has one such glow at most, of the last row that was drawn as selected.  There
+is none while a list scrolls by under a box that stays in its place, where the
+row's text is gone or reads otherwise, in a buffer the window did not show, or
+with =romacs-animation= off.  One that glows as the theme changes fades out in
+its old colour.  A list may mark its selected row with signs, not letters or
+digits, in the first eight columns.  On a card with a fill of its own, which
+says its state, the outline alone glows.
+
+=romacs-list= gives every list's row at point such a box, and a picker's
+layer the row its =romacs-layer-selection= parameter names.  A list's box is
+square, for text right at the window's side, and round as a picker's once
+=romacs-list-inset= has its text stand in from there.  Any other view of
+rows calls =romacs-list-select-setup= once in its buffer, with a function that
+gives the bounds and the box of the row at point, or nil where there is none.
+The box then follows point in each window showing the view, and costs next to
+nothing off a row.  =romacs-ui-selection= is the box itself, for an overlay of
+the view's own, as of a tile (=:extent inline=), with an =:id= of its own for
+each.  =:motion-selection= in the theme's style is =glow=, the default, or nil,
+and =romacs-style-overrides= wins over it.
 
 ** Faces
 
@@ -727,6 +797,11 @@ red.
   =romacs-ui-surface-selected-TONE= for =romacs-ui-selected-tones=
   (=romacs-ui-selected-face= picks by tone): a plain box lifted, a tone's
   card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
+  The plain one, and a list's row at point (=romacs-ui-row-active=), step off
+  the background only as far as the text on them keeps 7:1, or 80% of what it
+  has on a low-contrast theme's background.  A plain box is still seen on
+  what it lies on, a drawer's lighter surface too: 1.08:1 at least.  Marked
+  rows stay calmer than the row at point, and muted text is floored on both.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 
@@ -779,6 +854,62 @@ mode from =romacs-tree-mode=, draw the roots with =romacs-tree-draw= and
 when it first opens, at once or when they come.  A node found empty becomes
 a leaf.
 
+** Films: small looping pictures in text (=define-film=)
+
+=lisp/ui/romacs-film.el=.  For a small mark many rows show at once.  Define
+the picture once and mark text with the property =romacs-film=:
+
+#+begin_src emacs-lisp
+(define-film 'my-blink :columns 1
+  :frames '((400 "0ff0" "ffff" "0ff0") (400 "    " "0ff0" "    ")))
+(insert (propertize "●" 'romacs-film 'my-blink 'face 'success))
+#+end_src
+
+- A mark is its text.  Nothing is registered, started or stopped, and it
+  scrolls, folds, moves and goes with its line.
+- Each character one column wide shows one column of the film in its face's
+  colour.  The text itself is what is copied, searched and read, and what
+  shows where films do not.
+- All marks of one film show the same picture, so a tick writes that picture
+  once, whatever their number.  What is off screen or never changes costs
+  nothing.
+- A window without the focus and a reader who wants less motion
+  (=romacs-motion-reduced=) see its =:still= frame.
+- Leave a film for what is happening now.  What waits, failed or is done is
+  still text.
+
+A film need not be drawn by hand: its frames are a list any Lisp makes.  This
+one is a glider of Conway's Game of Life that crosses four columns, on a ring
+twelve cells wide and six high, where it is back after 48 generations:
+
+#+begin_src emacs-lisp
+(defun my-next (cells)
+  "The generation after CELLS, each an (X . Y) of the ring."
+  (let ((near (make-hash-table :test #'equal)))
+    (pcase-dolist (`(,x . ,y) cells)
+      (dolist (step '((-1 . -1) (0 . -1) (1 . -1) (-1 . 0) (1 . 0) (-1 . 1) (0 . 1) (1 . 1)))
+        (cl-incf (gethash (cons (mod (+ x (car step)) 12) (mod (+ y (cdr step)) 6)) near 0))))
+    (cl-loop for cell being the hash-keys of near using (hash-values count)
+             when (or (= count 3) (and (= count 2) (member cell cells))) collect cell)))
+
+(defun my-drawing (cells)
+  "CELLS as a frame of 36 by 18 samples: two inked and one bare for each."
+  (cons 133 (cl-loop for y below 18 collect
+                     (cl-loop for x below 36 concat
+                              (if (and (< (% x 3) 2) (< (% y 3) 2) (member (cons (/ x 3) (/ y 3)) cells)) "f" " ")))))
+
+(define-film 'my-glider :columns 4
+  :frames (cl-loop for cells = '((1 . 0) (2 . 1) (0 . 2) (1 . 2) (2 . 2)) then (my-next cells)
+                   repeat 48 collect (my-drawing cells)))
+(insert (propertize "life" 'romacs-film 'my-glider 'face 'success))
+#+end_src
+
+=romacs-working-mark= is the mark of a row at work, two or four columns wide:
+a thread of two strands that turns, and with SILENT one that lies loose, when
+nothing was heard of the work for a while.  Call
+=romacs-working-turn= on a mark that changed from one to the other and it
+unwinds, or is wound.  A chat's subagents and threads use it.
+
 * Kit consumers
 
 - *Gnosis:* =gnosis-insert-separator= is a =romacs-ui-rule= in
@@ -810,7 +941,7 @@ a leaf.
     Leave the table to return to the formatted view.
   - Heading markers show folded sections and the active heading.  Move
     into emphasized text to see its delimiters.
-- *VC status:* header pills inherit =romacs-ui-pill=; ref chips through =romacs-ui-chip=,
+- *VC status:* refs are =romacs-ui-tag=s (=lisp/vc/vc-ref-tag.el=), with
   =romacs-ui-fit-chips=, a hairline between the header block and the
   sections, and =romacs-ui-section-heading= headings; clean, ahead and
   behind take the success and warning states, authors the muted text.
@@ -823,8 +954,9 @@ a leaf.
   a list's empty text: the agents board's "All settled" carries it.  The
   board shows a session in one line: a dot in its state's colour, its title,
   and small at the right what it does and since when.  What needs you is on
-  top whatever its project, on the only cards there are: the warning surface
-  while it waits, the error surface when it failed or never started.  Below,
+  top whatever its project: what asks and what failed or never started, on
+  the only cards there are (the warning and the error surface), then what
+  ended and is still unread.  The header says when nothing does.  Below,
   each project has a bold heading and folds; its counts show once it is
   folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the

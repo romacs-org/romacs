@@ -111,12 +111,10 @@ is modified outside the Customize interface."
       (format "Return list of %s statements assigning to the block's \
 variables."
 	      name))
-    (funcall (if (fboundp 'defvar-1) #'defvar-1 #'set) ;Emacs-29
-             (intern (concat "org-babel-default-header-args:" name))
-             org-babel-default-header-args:shell)
-    (funcall (if (fboundp 'defvar-1) #'defvar-1 #'set) ;Emacs-29
-             (intern (concat "org-babel-header-args:" name))
-             org-babel-header-args:shell)))
+    (defvar-1 (intern (concat "org-babel-default-header-args:" name))
+              org-babel-default-header-args:shell)
+    (defvar-1 (intern (concat "org-babel-header-args:" name))
+              org-babel-header-args:shell)))
 
 (defcustom org-babel-shell-names
   '("sh" "bash" "zsh" "fish" "csh" "ash" "dash" "ksh" "mksh" "posh")
@@ -279,10 +277,7 @@ var of the same value."
   "String to indicate that evaluation has completed.")
 (defvar org-babel-sh-eoe-output "org_babel_sh_eoe"
   "String to indicate that evaluation has completed.")
-(defvar org-babel-sh-prompt
-  ;; FIXME: Emacs 27 CI fails non-interactively.  Play it safe and
-  ;; keep the old prompt until we drop Emacs 27 support.
-  (if (version< emacs-version "28") "org_babel_sh_prompt> " "𒆸﻿ ")
+(defvar org-babel-sh-prompt "𒆸﻿ "
   "String to set prompt in session shell.")
 
 (defvar-local org-babel-sh--prompt-initialized nil

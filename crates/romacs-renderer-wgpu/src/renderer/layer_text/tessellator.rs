@@ -241,7 +241,6 @@ impl TextTessellator<'_, '_> {
         let cell = Rect::new(x + self.params.offset.0, y + self.params.offset.1, *width, *height);
         // A film keeps to the text area: nothing of it hangs over.
         let paint = FilmPaint {
-            owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
             clips: [paint.strict, paint.ink_clip],
             paint: (paint.fg, paint.bg),
             boxed: (!paint.boxes.is_empty()).then_some(paint.base),
@@ -263,6 +262,8 @@ impl TextTessellator<'_, '_> {
             _ => self.glyph_face_cache.insert((face_id, self.params.frame_glyphs.resolved_face(face_id))).1,
         };
         let (offset, sf) = (self.params.offset, self.renderer.scale_factor);
+        let base = super::super::blocks::base_behind(boxes, glyph, rf.bg);
+        let fg = super::super::blocks::ink(boxes, glyph, rf.fg, base);
         // Snap glyph origins, where they land in the target, to whole
         // physical pixels: the atlas key must be position-invariant or
         // scrolling re-rasterizes every glyph.
@@ -275,10 +276,10 @@ impl TextTessellator<'_, '_> {
             origin: (px::signed(i64::from(x_int)), px::signed(i64::from(y_int))),
             strict: moved(*clip_rect, offset),
             ink_clip: moved(glyph.ink_clip(), offset),
-            fg: coverage_foreground_color(rf.fg, rf.fg.a),
+            fg: coverage_foreground_color(fg, fg.a),
             bg: coverage_background_color(rf.bg),
-            boxes: if super::super::blocks::behind(boxes, glyph, rf.bg) { boxes } else { &[] },
-            base: rf.bg,
+            boxes: if base.is_some() { boxes } else { &[] },
+            base: base.unwrap_or(rf.bg),
         })
     }
 

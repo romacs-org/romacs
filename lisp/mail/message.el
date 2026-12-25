@@ -3297,7 +3297,6 @@ Like `text-mode', but with these additional commands:
   (push-mark)
   (message-position-on-field "Summary" "Subject"))
 
-(define-obsolete-function-alias 'message-goto-body-1 #'message-goto-body "27.1")
 (defun message-goto-body (&optional interactive)
   "Move point to the beginning of the message body.
 Returns point."
@@ -5849,9 +5848,7 @@ In posting styles use `(\"Expires\" (make-expires-date 30))'."
 	    (random base))))
   (let ((tm (time-convert nil 'integer)))
     (concat
-     (if (or (eq system-type 'ms-dos)
-	     ;; message-number-base36 doesn't handle bigints.
-	     (floatp (user-uid)))
+     (if (floatp (user-uid))
 	 (let ((user (downcase (user-login-name))))
 	   (while (string-match "[^a-z0-9_]" user)
 	     (aset user (match-beginning 0) ?_))
@@ -8361,8 +8358,6 @@ The following arguments may contain lists of values."
 	    (goto-char (point-min))))
 	(funcall ask question))
     (funcall ask question)))
-
-(define-obsolete-function-alias 'message-flatten-list #'flatten-tree "27.1")
 
 (defun message-generate-new-buffer-clone-locals (name &optional varstr)
   "Create and return a buffer with name based on NAME using `generate-new-buffer'.

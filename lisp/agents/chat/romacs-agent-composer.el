@@ -27,6 +27,7 @@
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer-slash)
+(require 'romacs-quantity)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
@@ -220,7 +221,7 @@ ending in HINT, a `romacs-key-hint' template, or the default resume hint."
              (lead (if slash
                        (propertize (concat "/" (car slash))
                                    'face (or (plist-get spec :face) 'romacs-agent-composer-draft-pill))
-                     (propertize (format "draft (%d chars)" count)
+                     (propertize (format "draft (%s)" (romacs-counted count "char"))
                                  'face 'romacs-agent-composer-draft-pill))))
         (concat " " (romacs-agent-composer--mark 'romacs-agent-composer-pill-mark) " " lead
                 (romacs-input-format-hint

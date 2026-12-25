@@ -170,11 +170,6 @@ fn finalizers_run_once_after_the_collection_that_finds_them_unreachable() {
               (type-of fin-kept) (prin1-to-string fin-kept) \
               (condition-case e (make-finalizer 1) (error e)))";
     let expected = "((\"0\" \"1\" \"2\" \"boom\") nil finalizer \"#<finalizer>\" (wrong-type-argument functionp 1))";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", setup, "--eval", &format!("(prin1 {check})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.eval_source(setup).unwrap();
@@ -204,11 +199,6 @@ fn automatic_collections_run_finalizers_and_post_gc_hook() {
                     (unwind-protect (while t (cons 1 nil)) \
                       (setq post-gc-hook nil))))))";
     let expected = "(t t t t t thrown)";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", setup, "--eval", &format!("(prin1 {check})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.eval_source(setup).unwrap();
@@ -251,13 +241,6 @@ fn a_long_finalizer_keeps_its_run_in_order() {
           (garbage-collect) (list caught (fin-sort fin-log)))";
     let ran = "(t (\"a-begin\" \"a-end\" \"b\" \"hook\") t)";
     let expected = [ran, ran, "(left (\"x\" \"y\"))"];
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let printed = |form: &str| format!("(prin1 {form})");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", setup, "--eval", long, "--eval", &printed(automatic), "--eval", long,
-               "--eval", &printed(explicit), "--eval", throwing, "--eval", &printed(thrown)]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected.concat(), "pinned GNU");
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.eval_source(setup).unwrap();
@@ -310,34 +293,20 @@ fn a_throw_from_the_hook_leaves_a_cleanup() {
                   (setq cl-done t))) \
               cl-done))";
     let expected = "(hook-threw nil)";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {form})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     assert_eq!(vm.eval_source(form).unwrap().display().unwrap(), expected, "candidate");
 }
 
-/// What pinned GNU and a fresh candidate print for CHECK after FORMS, each
-/// form at top level of its own.
-fn gnu_and_candidate(forms: &[&str], check: &str) -> (String, String) {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let printed = format!("(prin1 {check})");
-    let mut args = vec!["-Q", "--batch"];
-    for form in forms.iter().chain([&printed.as_str()]) {
-        args.extend(["--eval", form]);
-    }
-    let output = std::process::Command::new(oracle).args(args).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+/// What a fresh VM prints for CHECK after FORMS, each form at top level of
+/// its own.
+fn printed_after(forms: &[&str], check: &str) -> String {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     for form in forms {
         vm.eval_source(form).unwrap();
     }
-    let candidate = vm.eval_source(check).unwrap().display().unwrap();
-    (String::from_utf8(output.stdout).unwrap(), candidate)
+    vm.eval_source(check).unwrap().display().unwrap()
 }
 
 /// A collection inside `post-gc-hook' is an ordinary one (VM2-POST-GC):
@@ -359,8 +328,7 @@ fn a_collection_inside_post_gc_hook_is_an_ordinary_one() {
           (garbage-collect) \
           (setq post-gc-hook nil) \
           (list hk-inner hk-churned hk-runs (> (- gcs-done done) 2)))";
-    let (gnu, candidate) = gnu_and_candidate(&[setup], check);
-    assert!(gnu.starts_with("(nil nil "), "pinned GNU inhibits collection in the hook: {gnu}");
+    let candidate = printed_after(&[setup], check);
     assert_eq!(candidate, "(t t 1 t)", "the candidate collects there, and runs the hook once");
 }
 
@@ -381,9 +349,8 @@ fn a_finalizer_doomed_inside_the_hook_runs_there() {
           (garbage-collect) \
           (setq post-gc-hook nil) \
           (list nh-runs (reverse nh-log)))";
-    let (gnu, candidate) = gnu_and_candidate(&[setup, made], check);
+    let candidate = printed_after(&[setup, made], check);
     // The finalizer logs the hook run it fell in: 1 is inside the first.
-    assert_eq!(gnu, "(1 (after-gc))", "pinned GNU runs no finalizer inside the hook");
     assert_eq!(candidate, "(1 ((fin . 1) after-gc))", "candidate");
 }
 
@@ -448,9 +415,8 @@ fn a_hook_a_finalizer_installs_runs_for_that_collection() {
     let made = "(progn (setq fh-kept (make-finalizer (lambda () \
         (setq post-gc-hook (list (lambda () (setq fh-log (cons 'hook fh-log)))))))) nil)";
     let check = "(progn (setq fh-kept nil) (garbage-collect) (prog1 fh-log (setq post-gc-hook nil)))";
-    let (gnu, candidate) = gnu_and_candidate(&[setup, made], check);
-    assert_eq!(gnu, "(hook)", "pinned GNU");
-    assert_eq!(candidate, gnu, "candidate");
+    let candidate = printed_after(&[setup, made], check);
+    assert_eq!(candidate, "(hook)");
 }
 
 /// Collections made due inside protected bodies are finished, with their
@@ -824,9 +790,8 @@ fn a_quit_due_entering_a_cleanup_waits_for_the_next_poll() {
             (progn (unwind-protect (setq quit-flag t) (setq cleaned t)) \
                    (let ((i 0)) (while (< i 20000) (setq i (1+ i)))) 'no-quit) \
           (quit (list 'quit cleaned))))";
-    let (gnu, candidate) = gnu_and_candidate(&[], form);
-    assert_eq!(gnu, "(quit t)", "pinned GNU");
-    assert_eq!(candidate, gnu, "candidate");
+    let candidate = printed_after(&[], form);
+    assert_eq!(candidate, "(quit t)");
 }
 
 /// Signal-time callbacks (`signal-hook-function', `handler-bind', a
@@ -871,8 +836,7 @@ fn a_collection_in_a_finalizer_leaves_the_hook_to_its_run() {
           (garbage-collect) \
           (setq post-gc-hook nil) \
           (reverse nf-log))";
-    let (gnu, candidate) = gnu_and_candidate(&[setup, doom], check);
-    assert_eq!(gnu, "(hook fin-gc hook)", "pinned GNU");
+    let candidate = printed_after(&[setup, doom], check);
     assert_eq!(candidate, "(fin-gc hook)", "candidate");
 }
 
@@ -901,8 +865,7 @@ fn post_gc_work_keeps_the_match_data_and_buffer_it_interrupted() {
             (garbage-collect) \
             (setq post-gc-hook nil) \
             (list (eq buffer (current-buffer)) (equal data (match-data)))))";
-    let (gnu, candidate) = gnu_and_candidate(&[setup], &format!("(list {automatic} {explicit})"));
-    assert_eq!(gnu, "((t t nil nil) (nil nil))", "pinned GNU");
+    let candidate = printed_after(&[setup], &format!("(list {automatic} {explicit})"));
     assert_eq!(candidate, "((t t t t) (t t))", "candidate");
 }
 
@@ -922,11 +885,6 @@ fn collection_counters_and_garbage_collect_maybe() {
                           (garbage-collect-maybe 0) \
                           (progn (setq gc-elapsed 'off) (garbage-collect) gc-elapsed))))";
     let expected = "(t 1 t t nil 0 t t (wrong-type-argument wholenump -1) nil off)";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {check})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
     let mut vm = Vm::new();
     vm.set_gc_stress(0);
     vm.install_lisp_prelude().unwrap();

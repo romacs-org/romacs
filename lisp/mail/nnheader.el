@@ -77,31 +77,13 @@ Integer values will in effect be rounded up to the nearest multiple of
   :group 'gnus-article-various		; FIXME?
   :type 'integer)
 
-(defvar nnheader-read-timeout
-  (if (memq system-type '(windows-nt cygwin))
-      ;; http://thread.gmane.org/v9655t3pjo.fsf@marauder.physik.uni-ulm.de [dead link]
-      ;;
-      ;; IIRC, values lower than 1.0 didn't/don't work on Windows/DOS.
-      ;;
-      ;; There should probably be a runtime test to determine the timing
-      ;; resolution, or a primitive to report it.  I don't know off-hand
-      ;; what's possible.  Perhaps better, maybe the Windows/DOS primitive
-      ;; could round up non-zero timeouts to a minimum of 1.0?
-      1.0
-    ;; 2008-05-19 change by Larsi:
-    ;; Change the default timeout from 0.1 seconds to 0.01 seconds.  This will
-    ;; make nntp and pop3 article retrieval faster in some cases, but might
-    ;; make CPU usage larger.  If this has any bad side effects, we might
-    ;; revert this change.
-    0.01)
+(defvar nnheader-read-timeout 0.01
   ;; When changing this variable, consider changing `pop3-read-timeout' as
   ;; well.
   "How long nntp should wait between checking for the end of output.
 Shorter values mean quicker response, but are more CPU intensive.")
 
-(defcustom nnheader-file-name-translation-alist
-  (if (memq system-type '(windows-nt cygwin))
-      (mapcar (lambda (c) (cons c ?_)) '(?: ?* ?\" ?< ?> ??)))
+(defcustom nnheader-file-name-translation-alist nil
   "Alist that says how to translate characters in file names.
 For instance, if \":\" is invalid as a file character in file names
 on your system, you could say something like:
@@ -708,7 +690,7 @@ the line could be found."
     (string-match nnheader-numerical-short-files file)
     (string-to-number (match-string 0 file))))
 
-(defvar nnheader-directory-files-is-safe (not (eq system-type 'windows-nt))
+(defvar nnheader-directory-files-is-safe t
   "If non-nil, Gnus believes `directory-files' is safe.
 It has been reported numerous times that `directory-files' fails with
 an alarming frequency on NFS mounted file systems.  If it is nil,
@@ -1012,10 +994,6 @@ See `find-file-noselect' for the arguments."
 (defun nnheader-strip-cr ()
   "Strip all \\r's from the current buffer."
   (nnheader-skeleton-replace "\r"))
-
-(define-obsolete-function-alias 'nnheader-cancel-timer 'cancel-timer "27.1")
-(define-obsolete-function-alias 'nnheader-cancel-function-timers
-  'cancel-function-timers "27.1")
 
 ;; When changing this function, consider changing `pop3-accept-process-output'
 ;; as well.

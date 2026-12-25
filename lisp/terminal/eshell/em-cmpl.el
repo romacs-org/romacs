@@ -153,7 +153,7 @@ to writing a completion function."
   :type (get 'pcomplete-remote-file-ignore 'custom-type)
   :version "30.1")
 
-(defcustom eshell-cmpl-ignore-case (eshell-under-windows-p)
+(defcustom eshell-cmpl-ignore-case nil
   (eshell-cmpl--custom-variable-docstring 'completion-ignore-case)
   :type (get 'completion-ignore-case 'custom-type))
 
@@ -295,9 +295,7 @@ to writing a completion function."
 		       (eq (aref cmd 0) eshell-explicit-command-char))
 		  (substring cmd 1)
 		cmd))
-    (if (eshell-under-windows-p)
-	(file-name-sans-extension cmd)
-      cmd)))
+    cmd))
 
 (defun eshell-completion-help ()
   (interactive)
@@ -515,8 +513,6 @@ to writing a completion function."
 				    (null completions)))
 			   (all-completions filename obarray #'functionp))
 		      completions)))))))))
-
-(define-obsolete-function-alias 'eshell-pcomplete #'completion-at-point "27.1")
 
 (provide 'em-cmpl)
 ;;; em-cmpl.el ends here

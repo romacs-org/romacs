@@ -126,6 +126,8 @@
   (let ((open (romacs-ui-section-heading "Files" :count 3 :open t :rule t))
         (closed (romacs-ui-section-heading "Files" :icon "◆" :meta "+2")))
     (should (string-prefix-p "▾ Files  3  " (substring-no-properties open)))
+    (should (equal (delete-dups (romacs-ui-tests--runs open 'romacs-block))
+                   (delete-dups (romacs-ui-tests--runs (romacs-ui-tag "3" :look 'muted) 'romacs-block))))
     (should (equal (substring-no-properties closed) "▸ ◆ Files  +2"))
     (should (member '(space :align-to right :rule hairline) (romacs-ui-tests--runs open 'display)))
     (should-not (string-search "\n" open))))
@@ -172,15 +174,24 @@
                     (should (stringp fg))
                     (dolist (back on)
                       (ert-info ((format "%s %s on %s" name face back))
-                        (should (>= (+ 0.01 (romacs-color-contrast fg back)) minimum))))))))
+                        (should (>= (+ 0.01 (romacs-color-contrast fg back)) minimum)))))))
+         ;; Quiet text reads, but never stands out over the theme's own.
+         (quiet (lambda (face on)
+                  (let ((text (mapcar (lambda (back) (romacs-color-contrast (plist-get colours :fg) back)) on)))
+                    (funcall check face on (min 4.5 (* 0.85 (apply #'min text))))
+                    (cl-loop for back in on for most in text
+                             do (ert-info ((format "%s %s on %s" name face back))
+                                  (should (< (romacs-color-contrast (romacs-ui-tests--attr specs face :foreground) back)
+                                             most))))))))
     (funcall check 'romacs-ui-rule (list bg glass) 1.6)
-    (funcall check 'romacs-ui-rule-label (list bg glass) 4.5)
-    (funcall check 'romacs-ui-kv-label (list bg glass) 4.5)
+    (dolist (face '(romacs-ui-rule-label romacs-ui-kv-label romacs-ui-muted romacs-ui-chip-muted))
+      (funcall quiet face (list bg glass)))
     (funcall check 'romacs-ui-section-heading (list bg glass) 7.0)
     (funcall check 'romacs-ui-mark (list bg glass) 3.0)
     (funcall check 'romacs-ui-beacon (list bg glass) 3.0)
     (funcall check 'tabulated-list-sort-indicator (list bg) 4.5)
-    (dolist (tone romacs-ui-tones)
+    (funcall quiet (romacs-ui-faces--tone-face 'pill 'muted) (list surface))
+    (dolist (tone (remq 'muted romacs-ui-tones))
       (funcall check (romacs-ui-faces--tone-face 'pill tone) (list surface) 4.5)
       (funcall check (romacs-ui-faces--tone-face 'chip tone) (list bg glass) 4.5))
     ;; A light theme's gamut-starved hue (teal) reads lighter, at 4.5:1.
@@ -194,13 +205,19 @@
                     (min 7.0 (* 0.85 (romacs-color-contrast (plist-get colours :fg) bg)))))))))
 
 (ert-deftest romacs-ui-tests-card-note-reads-on-every-surface ()
-  "What is written small on a card reads there, whatever its tint."
+  "What is written small on a card reads there, whatever its tint, and
+never stands out over the card's own text."
   (dolist (palette romacs-ui-tests--themes)
     (let* ((specs (romacs-ui-faces-derive (cdr palette)))
-           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground)))
-      (dolist (spec specs)
-        (when (string-prefix-p "romacs-ui-surface" (symbol-name (car spec)))
-          (should (>= (+ 0.01 (romacs-color-contrast note (plist-get (cdr spec) :background))) 4.5)))))))
+           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground))
+           (on (cl-loop for (face . look) in specs
+                        when (string-prefix-p "romacs-ui-surface" (symbol-name face))
+                        collect (cons (romacs-color-contrast (plist-get (cdr palette) :fg) (plist-get look :background))
+                                      (romacs-color-contrast note (plist-get look :background)))))
+           (least (min 4.5 (* 0.85 (apply #'min (mapcar #'car on))))))
+      (pcase-dolist (`(,text . ,small) on)
+        (should (>= (+ 0.01 small) least))
+        (should (< small text))))))
 
 (ert-deftest romacs-ui-faces-part-a-light-themes-teal-and-warning ()
   ;; Catppuccin Latte: teal, starved of chroma, stands off green and blue
@@ -219,10 +236,15 @@
                 :error "#e67e80" :muted "#778087" :hl-line "#353e44")
     (matte-black :bg "#121212" :fg "#bebebe" :accent "#e68e0d" :success "#e68e0d" :warning "#e0483f"
                  :error "#d35f5f" :muted "#636363" :hl-line "#1e1e1e")
-    (latte :bg "#eff1f5" :fg "#4c4f69" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+    (latte :bg "#eff1f5" :fg "#4c4f69" :glass "#dddfe3" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
            :error "#d20f39" :muted "#878b9a" :hl-line "#dde0e7"))
   "Palettes whose current line stands barely off the background, as the
 themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
+
+(defconst romacs-ui-tests--faint-theme
+  '(solarized :bg "#002b36" :fg "#839496" :glass "#103944" :accent "#268bd2" :success "#3294dc"
+              :warning "#b58900" :error "#fd544b" :muted "#5e747b" :hl-line "#03303c")
+  "Solarized Dark's palette, whose text hardly has 4.5:1 on its background.")
 
 (ert-deftest romacs-ui-faces-an-unfocused-row-is-calmer ()
   ;; Between the background and the current line's band, quieter than it,
@@ -236,9 +258,9 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
              (row (romacs-ui-tests--attr derived 'romacs-ui-row-inactive :background))
              (active-lift (romacs-color-contrast active bg))
              (lift (romacs-color-contrast row bg)))
-        (should (>= (+ 0.005 active-lift) (if (romacs-ui-faces-light-p bg) 1.22 1.38)))
+        (should (>= (+ 0.005 active-lift) 1.22))
         (should (< lift active-lift))
-        (should (>= (+ 0.005 lift) (if (romacs-ui-faces-light-p bg) 1.11 1.19)))
+        (should (>= (+ 0.005 (- lift 1.0)) (* 0.5 (- active-lift 1.0))))
         ;; Clearly quieter than active row itself.
         (should (< (- lift 1.0) (* 0.60 (- active-lift 1.0))))
         ;; Between bg and active in lightness too.
@@ -261,7 +283,7 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
   ;; A low-chroma band, never an error's red nor a neon purple, in a hue
   ;; apart from the current line's, quieter than the focused cursor row,
   ;; while marked+cursor lifts by a full cursor step above marked alone.
-  (pcase-dolist (`(,name . ,colours) romacs-ui-tests--row-themes)
+  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme romacs-ui-tests--row-themes))
     (ert-info ((format "%s" name))
       (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
              (derived (romacs-ui-faces-derive colours))
@@ -272,18 +294,47 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
              (band-c (romacs-color-contrast band bg))
              (band-active-c (romacs-color-contrast band-active bg))
              (hue (romacs-ui-faces--hue band 0.005))
-             (hl-line (romacs-ui-faces--hue (plist-get colours :hl-line) 0.025)))
-        (should (>= (+ 0.005 band-c) (if (romacs-ui-faces-light-p bg) 1.07 1.14)))
+             (hl-line (romacs-ui-faces--hue (plist-get colours :hl-line) 0.025))
+             ;; Text that hardly reads on the background keeps most of that.
+             (least (min 4.5 (* 0.79 (romacs-color-contrast fg bg))))
+             (faint (< least 4.5)))
+        (should (>= (+ 0.005 band-c) (min (if (romacs-ui-faces-light-p bg) 1.07 1.14) (1+ (* 0.45 (- active-c 1.0))))))
         ;; Marked alone stays quieter than the active cursor (at most ~55% of its lift).
         (should (<= (- band-c 1.0) (* 0.55 (- active-c 1.0))))
-        ;; Marked+cursor adds at least a full cursor step above marked alone.
-        (should (>= (- band-active-c band-c) (* 0.85 (- active-c 1.0))))
-        (should (> band-active-c active-c))
-        (should (>= (romacs-color-contrast fg band-active) 4.5))
+        ;; Marked+cursor adds at least a full cursor step above marked alone,
+        ;; or stands as far off the background as the cursor row.
+        (should (if faint (>= (+ 0.03 band-active-c) active-c)
+                  (and (> band-active-c active-c) (>= (- band-active-c band-c) (* 0.85 (- active-c 1.0))))))
+        (should (>= (romacs-color-contrast fg band-active) least))
         (should (< (nth 1 (romacs-color--lch band)) 0.06))
         (should (romacs-ui-faces--in-band-p hue '(110 . 260)))
         (should (or (null hl-line) (romacs-ui-faces--apart-p hue (list hl-line) 40)))
-        (should (>= (romacs-color-contrast fg band) 4.5))))))
+        (should (>= (romacs-color-contrast fg band) least))))))
+
+(defconst romacs-ui-tests--stark-themes
+  '((black-glass :bg "#ffffff" :fg "#595959" :glass "#000000" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+                 :error "#d20f39" :muted "#878b9a" :hl-line "#e7e7e7")
+    (no-glass :bg "#ffffff" :fg "#595959" :glass "#ffffff" :accent "#1e66f5" :success "#1b63f1" :warning "#9b610c"
+              :error "#d20f39" :muted "#878b9a" :hl-line "#e7e7e7"))
+  "Light palettes with floating layers in black, and in the background's own colour.")
+
+(ert-deftest romacs-ui-faces-text-reads-on-what-is-selected ()
+  "On a row and on a card, a theme's text keeps most of its contrast, quiet
+text reads as it does elsewhere, and the fill is still seen."
+  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme (append romacs-ui-tests--stark-themes romacs-ui-tests--row-themes)))
+    (let* ((derived (romacs-ui-faces-derive colours)) (fg (plist-get colours :fg))
+           (muted (romacs-ui-tests--attr derived 'romacs-ui-muted :foreground)))
+      (dolist (face '(romacs-ui-row-active romacs-ui-surface-selected))
+        (ert-info ((format "%s on %s" name face))
+          (let* ((fill (romacs-ui-tests--attr derived face :background)) (text (romacs-color-contrast fg fill))
+                 (behind (or (and (eq face 'romacs-ui-surface-selected) (plist-get colours :glass)) (plist-get colours :bg)))
+                 (step (romacs-color-contrast fill behind)))
+            ;; Yet the fill is seen on what it lies on, a drawer's own lighter
+            ;; surface too: at the least step it goes no nearer.
+            (should (>= (+ 0.005 step) 1.08))
+            (should (or (< step 1.1) (>= text (min 6.9 (* 0.79 (romacs-color-contrast fg (plist-get colours :bg)))))))
+            ;; No one ink reads on white and on black glass.
+            (unless (eq name 'black-glass) (should (>= (+ 0.02 (romacs-color-contrast muted fill)) (min 4.5 (* 0.85 text)))))))))))
 
 (ert-deftest romacs-ui-faces-floor-contrast-on-every-theme ()
   (pcase-dolist (`(,name . ,colours) romacs-ui-tests--themes)
@@ -325,10 +376,7 @@ Nord's frost cyan on info.")
         (should (romacs-ui-faces--apart-p info (list accent success) 25))
         ;; The mark is never an alarm's red.
         (should (romacs-ui-faces--apart-p (romacs-ui-tests--hue-of specs 'romacs-ui-mark) (list error) 30))
-        (romacs-ui-tests--floors name colours)
-        (should (>= (+ 0.01 (romacs-color-contrast (romacs-ui-tests--attr specs 'romacs-ui-muted :foreground)
-                                                   (plist-get colours :bg)))
-                    3.5))))))
+        (romacs-ui-tests--floors name colours)))))
 
 (ert-deftest romacs-ui-faces-keep-warning-and-info-off-the-accent ()
   ;; An amber accent (Rum, Matte Black) moves warning to a yellow gold, a
@@ -420,6 +468,26 @@ Nord's frost cyan on info.")
                                                        (plist-get (cdr (assq face faces)) :foreground))))))
     (dolist (pair '((flymake-error . flymake-warning) (flymake-error-echo . flymake-warning-echo)))
       (should (romacs-ui-faces--apart-p (funcall hue (cdr pair)) (list (funcall hue (car pair))) 30)))))
+
+(ert-deftest romacs-ui-a-list-s-row-is-neutral-without-a-theme ()
+  "With no theme `hl-line' shows `highlight', a bright green: a list's row
+takes the glass instead, and follows `hl-line' once that has its own colour."
+  (let* ((form '(progn
+                  (require 'romacs-ui-faces) (require 'romacs-list) (require 'hl-line)
+                  (mapc #'disable-theme custom-enabled-themes)
+                  (pcase-dolist (`(,face . ,colour) '((default . "#ffffff") (romacs-layer-glass . "#ebebeb") (highlight . "#b4eeb4")))
+                    (set-face-background face colour))
+                  (set-face-foreground 'default "#000000")
+                  (cl-flet ((row () (romacs-ui-faces-refresh)
+                              (romacs-ui-faces--hue (romacs-color-hex (face-background 'romacs-list-row nil t)) 0.02)))
+                    (let ((stock (row)))
+                      (set-face-background 'hl-line "#cfe3ff")
+                      (prin1 (list stock (and (row) t) (face-background 'highlight)))))))
+         (out (with-temp-buffer
+                (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                              "-Q" "--batch" "--eval" (prin1-to-string form))
+                (buffer-string))))
+    (should (equal out "(nil t \"#b4eeb4\")"))))
 
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here

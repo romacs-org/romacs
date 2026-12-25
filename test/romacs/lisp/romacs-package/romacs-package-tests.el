@@ -12,7 +12,7 @@
 (require 'romacs-package)
 
 (defconst romacs-package-tests--archive
-  (expand-file-name "../../../../test/gnu/test/lisp/emacs-lisp/package-resources/"
+  (expand-file-name "package-resources/"
                     (file-name-directory (or load-file-name buffer-file-name))))
 
 (defmacro romacs-package-tests--with-archive (&rest body)
@@ -49,6 +49,25 @@
                      (insert-file-contents (romacs-package--selected-file))
                      (read (current-buffer)))
                    package-selected-packages))))
+
+(ert-deftest romacs-package-an-interrupted-save-keeps-the-selection ()
+  "A write cut short leaves the list saved before, whole."
+  (let* ((package-user-dir (make-temp-file "romacs-package-save-" t)) (after-init-time t)
+         (package-selected-packages nil) (write (symbol-function 'write-region)))
+    (unwind-protect
+        (progn
+          (romacs-package--save-selected '(one two))
+          (cl-letf (((symbol-function 'write-region)
+                     (lambda (start end file &rest rest)
+                       (when (and (null end) (null start)) (setq start (point-min) end (min 3 (point-max))))
+                       (apply write start end file rest)
+                       (unless (equal start "") (error "Cut short")))))
+            (should-error (romacs-package--save-selected '(one two three))))
+          (setq package-selected-packages nil)
+          (romacs-package--read-selected)
+          (should (equal package-selected-packages '(one two)))
+          (should (equal (directory-files package-user-dir nil "selected") '("selected-packages.eld"))))
+      (delete-directory package-user-dir t))))
 
 (ert-deftest romacs-package-installs-in-a-worker ()
   "A worker installs; the session takes the result in when it ends.

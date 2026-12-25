@@ -1,5 +1,0 @@
-## Observable by a package
-
-| # | mechanism | GNU | romacs | why |
-|---|---|---|---|---|
-| VM2-KEYMAPLISP1 | A circular menu wrapper signals in `keymap--get-keyelt` | `get_keyelt` (`src/keymap.c:678`) follows a circular `(STRING . DEFN)` or `menu-item` wrapper forever, and with it `keymap--get-keyelt`, `accessible-keymaps` and `where-is-internal`, which unwrap each binding they walk | The three are subrs as in GNU (`crates/romacs-vm/src/where_is.rs`), their walk native: values, order, shadowing, remapping, the cycle rule of `accessible-keymaps`, meta-prefix folding, string prefixes, `:filter` application and the reverse-map cache match pinned GNU (`tests/where_is_native.rs`, `tests/journey_primitives.rs`). A wrapper that leads back to itself signals `(error "Circular menu item")` instead of looping | **Package-observable only on malformed data:** a keymap binding whose wrapper is circular hangs GNU and signals here | <!-- symbols: accessible-keymaps, keymap--get-keyelt, where-is-internal -->

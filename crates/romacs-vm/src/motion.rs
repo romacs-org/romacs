@@ -11,7 +11,7 @@ use crate::layout_view::QueryOpts;
 use crate::text::Newlines;
 use crate::{Result, Value, Vm};
 use romacs_display_protocol::px;
-use romacs_layout_input::{Goal, LineWrap, Query, Reply, Visibility};
+use romacs_layout_input::{Goal, LineWrap, Query, Reply, SpanRows, Visibility};
 
 /// Exact row requests (recenter) and a screen budget differ when
 /// individual rows are taller than the default face.
@@ -284,6 +284,12 @@ impl Vm {
 
     /// `window-end` with UPDATE over paint's rows: first byte at or below BODY pixels, or ZV.
     pub(crate) fn rows_window_end(&mut self, window: Value, top: usize, body: u32) -> Result<Option<usize>> {
+        Ok(self.window_rows_down(window, top, body)?.map(|(end, _)| end))
+    }
+
+    /// The rows of WINDOW's buffer from TOP down through BODY pixels, as
+    /// painted, and the byte they end at.
+    pub(crate) fn window_rows_down(&mut self, window: Value, top: usize, body: u32) -> Result<Option<(usize, SpanRows)>> {
         if !self.ui.has_layout() { return Ok(None); }
         self.with_window_buffer(window, |vm, buffer| {
             let zv = vm.shown_text(buffer)?.accessible().end.0;
@@ -291,7 +297,7 @@ impl Vm {
             let opts = QueryOpts { body_height: Some(limit), ..ZERO_VSCROLL };
             if vm.is_plain_for_query(window, buffer)? {
                 let q = Query::RowsBetween { row_start: true, from: top, to: zv, y_limit: Some(limit) };
-                return Ok(match vm.query_plain(window, buffer, opts, q)? { Some(Reply::RowsBetween(s)) => Some(s.end), _ => None });
+                return Ok(match vm.query_plain(window, buffer, opts, q)? { Some(Reply::RowsBetween(s)) => Some((s.end, s)), _ => None });
             }
             let from = vm.visible_line_start(window, buffer, top)?;
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
@@ -303,7 +309,12 @@ impl Vm {
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 if to >= zv || span.height >= limit {
-                    return Ok(Some(if span.end >= shown.text.utf8.len() && to >= zv { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }));
+                    // Hidden text at the end is in the window where the row
+                    // it is on is: the last one, or an empty one after it.
+                    let last = shown.text.utf8.len();
+                    let ends = to >= zv && span.end >= last && (span.height < limit || !shown.text.utf8.ends_with('\n')
+                        || span.rows.last().is_some_and(|row| row.start >= last));
+                    return Ok(Some((if ends { zv } else { shown_row_start(&shown, vm.shown_text(buffer)?, top, span.end) }, span)));
                 }
                 vm.native_poll_text()?;
                 lines = lines.saturating_mul(2);

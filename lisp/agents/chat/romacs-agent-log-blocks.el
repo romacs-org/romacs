@@ -18,6 +18,8 @@
 (require 'romacs-agent-log-faces)
 (require 'romacs-agent-log-stream)
 (require 'romacs-markdown-links)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 ;;; Streaming and reasoning
 
@@ -384,7 +386,7 @@ decoration, its run tagged `romacs-agent-log-prose' by message."
                ;; A character is a column at least: read no more of a line
                ;; than its width needs, and one more for the ellipsis.
                (romacs-agent-rows-glimpse (or text "") limit (1+ romacs-agent-log-output-width) " \t\n\r")))
-    (cons (mapconcat (lambda (line) (truncate-string-to-width line romacs-agent-log-output-width nil nil (truncate-string-ellipsis)))
+    (cons (mapconcat (lambda (line) (romacs-truncate line romacs-agent-log-output-width))
                      lines "\n")
           count)))
 
@@ -428,9 +430,7 @@ renderer's, else its name and a brief.  FAILED leaves the fallback mark off."
                     ;; One line of it, its own description when it gives
                     ;; one: RET shows all of it.
                     (let* ((described (gethash "description" input))
-                           (brief (truncate-string-to-width
-                                   (car (split-string (if (stringp described) described (romacs-agent-rows--brief input)) "\n"))
-                                   48 nil nil (truncate-string-ellipsis))))
+                           (brief (romacs-first-line (if (stringp described) described (romacs-agent-rows--brief input)) 48)))
                       (cond ((string-empty-p brief) "")
                             ((stringp described) (concat " " brief))
                             (t (concat "(" brief ")"))))))))
@@ -529,11 +529,11 @@ show)."
 (defun romacs-agent-log--live-line (line)
   "Fit the latest progress update in LINE, retaining a pending CRLF's text."
   (when (string-search "\r" line)
-    (setq line (string-trim-right line "\r+")
-          line (substring line (string-match-p "[^\r]*\\'" line))))
-  (let ((ellipsis (truncate-string-ellipsis)))
-    (truncate-string-to-width line romacs-agent-log-output-width nil nil
-                              (and (<= (string-width ellipsis) romacs-agent-log-output-width) ellipsis))))
+    (setq line (with-work-buffer
+                 (insert line)
+                 (skip-chars-backward "\r")
+                 (buffer-substring (point) (progn (skip-chars-backward "^\r") (point))))))
+  (romacs-truncate line romacs-agent-log-output-width))
 
 (defun romacs-agent-log--live-place (pos live under growth)
   "Where POS in LIVE..UNDER will be after GROWTH more lines, from the end."
@@ -556,7 +556,7 @@ show)."
          (hang (romacs-agent-glyph-hang prefix))
          (header (if (> total (length shown))
                      (format "running: %d lines so far, the last %d\n" total (length shown))
-                   (format "running: %d line%s so far\n" total (if (= total 1) "" "s")))))
+                   (format "running: %s so far\n" (romacs-counted total "line")))))
     (romacs-agent-log--indent
      (concat (propertize (concat prefix header) 'face 'romacs-agent-log-note)
              (propertize (concat hang (string-join shown (concat "\n" hang)) "\n") 'face 'romacs-agent-log-output))

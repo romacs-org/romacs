@@ -545,6 +545,42 @@ Check the current row, the previous one and the next row."
                            (string-width (if (stringp nt) nt (car nt)))))
                        tabulated-list--near-rows)))
 
+;;; Romacs: each window keeps its row through a print
+
+(defun tabulated-list--places ()
+  "What a print keeps of the windows showing the list, for each
+\(WINDOW ID LINE COLUMN ABOVE): its point's, and the lines it shows above."
+  (mapcar (lambda (window)
+            (save-excursion
+              (goto-char (window-point window))
+              (list window (tabulated-list-get-id) (line-number-at-pos) (current-column)
+                    (count-lines (min (window-start window) (pos-bol)) (pos-bol)))))
+          (romacs-list-windows (current-buffer))))
+
+(defun tabulated-list--find (id)
+  "Where the entry named ID starts, or nil."
+  (when id
+    (save-excursion
+      (goto-char (point-min))
+      (when-let* ((match (text-property-search-forward 'tabulated-list-id id #'equal)))
+        (prop-match-beginning match)))))
+
+(defun tabulated-list--restore (places)
+  "Show each window's entry again after a print, where it was in the window.
+PLACES is as `tabulated-list--places' gave it.  An entry that is gone
+leaves its line.  The selected window's point is the print's to move."
+  (pcase-dolist (`(,window ,id ,line ,column ,above) places)
+    (save-excursion
+      (unless (eq window (selected-window))
+        (if-let* ((at (tabulated-list--find id))) (goto-char at)
+          (goto-char (point-min))
+          (forward-line (1- line)))
+        (when (and (eobp) (not (bobp))) (forward-line -1))
+        (move-to-column column)
+        (set-window-point window (point)))
+      (forward-line (- above))
+      (set-window-start window (pos-bol) t))))
+
 (defun tabulated-list-print (&optional remember-pos update)
   "Populate the current Tabulated List mode buffer.
 This sorts the `tabulated-list-entries' list if sorting is
@@ -555,7 +591,8 @@ If `tabulated-list-groups' is non-nil, each group of entries
 is printed and sorted separately.
 
 Optional argument REMEMBER-POS, if non-nil, means to move point
-to the entry with the same ID element as the current line.
+to the entry with the same ID element as the current line, and
+likewise the point of each window showing the list.
 
 Non-nil UPDATE argument means to use an alternative printing
 method which is faster if most entries haven't changed since the
@@ -571,10 +608,10 @@ changing `tabulated-list-sort-key'."
 		     (funcall tabulated-list-entries)
 		   tabulated-list-entries))
         (sorter (tabulated-list--get-sorter))
-        entry-id saved-pt saved-col)
-    (and remember-pos
-	 (setq entry-id (tabulated-list-get-id))
-	 (setq saved-col (current-column)))
+        (entry-id (and remember-pos (tabulated-list-get-id)))
+        (saved-col (current-column))
+        (places (and remember-pos (tabulated-list--places)))
+        saved-pt)
     ;; Sort the entries, if necessary.
     (when sorter
       (if groups
@@ -619,6 +656,7 @@ changing `tabulated-list-sort-key'."
 	       (progn (goto-char saved-pt)
 		      (move-to-column saved-col))
 	     (goto-char (point-min)))
+      (tabulated-list--restore places)
       ;; No command follows a print that none made: the row it left point on.
       (romacs-list-highlight))))
 

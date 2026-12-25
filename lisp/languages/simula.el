@@ -1550,9 +1550,6 @@ If not nil and not t, move to limit of search and return nil."
 
 ;; obsolete
 
-(define-obsolete-function-alias 'simula-submit-bug-report
-  #'romacs-report-bug "24.4")
-
 (defun simula-popup-menu (_e)
   "Pops up the SIMULA menu."
   (declare (obsolete simula-mode-menu "28.1"))

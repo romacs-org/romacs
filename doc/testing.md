@@ -4,9 +4,9 @@ Run from the repository root in the prepared environment. The
 [root instructions](../AGENTS.md) cover working on a branch and landing it.
 
 Romacs owes GNU Emacs no match: a test states what Romacs, its packages and
-agents need. Some older tests still start GNU or compare with its recorded
-answers. They are being removed, so add none and do not repair one to keep the
-match.
+agents need. No test starts GNU. Some older ones still compare with its
+recorded answers. They are being removed, so add none and do not repair one to
+keep the match.
 
 ## Choose a check
 
@@ -40,13 +40,14 @@ alone. A crate no unit test can judge runs its test files in their place.
 ## Rust
 
 Use `--lib` for library tests, `--bin NAME` for a binary's unit tests and
-`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. These examples run one
+`--test FILE` for `crates/PACKAGE/tests/FILE.rs`. In romacs-vm and
+romacs-vm-gui use `--test all -- FILE::` instead. These examples run one
 layout test, check the heap boundary and list matching cases.
 
 ```sh
 cargo test --profile gate --locked --offline -p romacs-layout --lib -- \
   differential_tests::a_rejected_header_cannot_erase_the_last_valid_header --exact
-cargo test --profile gate --locked --offline -p romacs-vm --test heap_boundary
+cargo test --profile gate --locked --offline -p romacs-vm --test all -- heap_boundary::
 python3 tools/dev-loop romacs-vm --test all -E 'test(heap_boundary)' --list
 ```
 
@@ -71,15 +72,16 @@ name its JUnit file or a gate run's directory. State one above the test as
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
 `CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Both `dev-fast` and
 `stage` rebuild incrementally. Use `--profile stage` for tests too slow in
-`dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
+`dev-fast`, such as compute-heavy loading tests: it compiles as
 `gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
 which only a `--profile gate` build judges. Landing does not run them, so run
 those your change affects before submitting.
 
-In romacs-vm and romacs-vm-gui the gate builds groups of integration files
-together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,
-or in the VM's `gnu` target if it boots GNU Lisp. Each package's
-`tests/all/standalone.txt` lists exceptions and reasons. A self-invoking VM
+In romacs-vm and romacs-vm-gui integration files build together
+(`autotests = false`). A test from `tests/FILE.rs` is `FILE::TEST_NAME` in
+`all`, or in the VM's `gnu` target if it boots GNU Lisp. Each package's
+`tests/all/standalone.txt` lists exceptions and reasons, and its `Cargo.toml`
+declares a target for each. A self-invoking VM
 test uses [own_test.rs](../crates/romacs-vm/tests/support/own_test.rs).
 Run `python3 tools/lib/test_modules.py targets PACKAGE` for the Cargo flags.
 
@@ -141,11 +143,10 @@ Check new lint findings with
   to `tools/test-ert` to keep individual logs. Its summary names each test
   that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
-- Check the runner with `make check-runner` and the GNU report parser with
-  `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
-- To exercise GNU's own ERT files through Romacs use
-  `python3 test/gnu/run.py run --harness real --bootstrap ert --ert-adapter romacs-batch --bin BINARY --out OUTPUT FILE ...`.
-  The mini harness, real ERT and Romacs tests have different coverage.
+- Check the runner with `make check-runner`, which needs a built Romacs as the
+  ERT command does. The gate runs that suite through
+  `crates/romacs-vm-gui/tests/module_ert.rs`. Check the ERT report parser with
+  `python3 -m unittest discover -s tools/tests -p test_ert_report.py`.
 
 ## Resources and evidence
 
@@ -156,8 +157,7 @@ directory records the wall and CPU time and the peak memory of the build and of
 the tests, up to the stop if one came. Use
 `python3 tools/gate focused 'EXPR'` for a Nextest filter and
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
-and binds receipts to it. Use `--staged` to check just the index. Supply the
-pinned executable with `--oracle` if needed.
+and binds receipts to it. Use `--staged` to check just the index.
 
 Keep graphics serial with `--display-threads 1`. A full run with at least four
 VM workers lends two to batch work in the display suite. Count compiler
@@ -185,10 +185,8 @@ python3 tools/gate --display-threads 1 full
 python3 tools/dev-check --gate-run DIR
 ```
 
-Keep the same checkout and environment. If the gate used `--group NAME`
-or `--oracle PATH`, pass `--gate-group NAME` or `--oracle PATH` respectively.
-For example, `make gate-full` normally forwards a set `ROMACS_GNU_ORACLE`
-as an explicit override. Leave `EMACS_TEST_TIMEOUT` unset for both commands
+Keep the same checkout and environment. If the gate used `--group NAME`,
+pass `--gate-group NAME`. Leave `EMACS_TEST_TIMEOUT` unset for both commands
 or provide the same value to both. For lint use `--binary HOST` to avoid changing
 `ROMACS_TEST_BINARY` between commands.
 
@@ -204,6 +202,11 @@ For scaling run
 Choose `--mode batch` or `--mode gui` and `--only NAME ...`. With a frame-pointer
 build, `--record` captures call graphs for overruns. The gate's `scaling`
 test runs the batch probes.
+
+For the keys of a layout that writes no Latin letters run
+`python3 crates/romacs-vm-gui/harness/layout_keys_live.py --binary BINARY --output OUTPUT`
+and again with `--display x11`. It types a real `us,gr` keyboard and needs
+`xkbcli` and `Xwayland`.
 
 Lisp that reads state, waits and then writes it can lose what another turn
 wrote meanwhile. Add its two operations as a pair to

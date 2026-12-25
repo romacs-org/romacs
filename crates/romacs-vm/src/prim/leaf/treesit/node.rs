@@ -183,10 +183,13 @@ impl Leaf<'_> {
     pub(crate) fn ts_node_parser(&mut self, node: Value) -> Out {
         Ok(self.ts_node(node)?.parser)
     }
+    fn ts_stat(&mut self, node: native::Node, limit: Option<(i64, i64)>) -> R<native::Stat> {
+        self.quittable(|cx| cx.unless_stopped(|stop| native::subtree_stat(node, limit, stop).ok()))
+    }
     /// treesit-subtree-stat: (MAX-DEPTH MAX-WIDTH COUNT) of NODE's subtree.
     pub(crate) fn ts_subtree_stat(&mut self, node: Value) -> Out {
         let ts_node = self.ts_node(node)?.node;
-        let stat = native::subtree_stat(ts_node, None);
+        let stat = self.ts_stat(ts_node, None)?;
         Ok(self.list(&[Value::expect_fixnum(stat.depth), Value::expect_fixnum(stat.width), Value::expect_fixnum(stat.count)]))
     }
     /// `romacs--treesit-subtree-exceeds`: whether NODE's subtree is deeper
@@ -196,7 +199,7 @@ impl Leaf<'_> {
     pub(crate) fn ts_subtree_exceeds(&mut self, node: Value, depth: Value, width: Value) -> Out {
         let ts_node = self.ts_node(node)?.node;
         let (depth, width) = (self.ts_depth(depth)?, self.ts_depth(width)?);
-        let stat = native::subtree_stat(ts_node, Some((depth, width)));
+        let stat = self.ts_stat(ts_node, Some((depth, width)))?;
         Ok(Value::from_bool(stat.depth > depth || stat.width > width))
     }
 }

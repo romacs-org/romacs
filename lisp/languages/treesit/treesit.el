@@ -4349,22 +4349,113 @@ Uncategorized leaves have a marker instead of a submenu."
         (setcdr entry (apply #'append (nreverse chunks)))))
     (nreverse result)))
 
+(defun treesit--expand-words (form)
+  "The strings FORM stands for.
+FORM is a sequence of strings and of forms like it; | is between two
+alternatives."
+  (let (done (words (list "")))
+    (dolist (item form (append done words))
+      (if (eq item '|)
+          (setq done (append done words)
+                words (list ""))
+        (let ((tails (if (stringp item) (list item) (treesit--expand-words item))))
+          (setq words (mapcan (lambda (word)
+                                (mapcar (lambda (tail) (concat word tail)) tails))
+                              words)))))))
+
+(defun treesit--regexp-words (regexp)
+  "The words REGEXP matches, or nil unless it is no more than a list of words.
+A predicate that is no string, as `treesit-thing-settings' describes, is none.
+Such a REGEXP is anchored at both ends and holds literals, groups and
+alternatives."
+  (when (and (stringp regexp)
+             (string-match "\\`\\(?:\\\\`\\|\\^\\)\\(\\(?:[a-zA-Z0-9_]\\|\\\\(\\(?:\\?:\\)?\\|\\\\[|)]\\)+\\)\\(?:\\\\'\\|\\$\\)\\'"
+                           regexp))
+    (let ((body (match-string 1 regexp)) form)
+      (dolist (rule '(("[a-zA-Z0-9_]+" . "\"\\&\"") ("\\\\(\\(?:\\?:\\)?" . " (")
+                      ("\\\\)" . ")") ("\\\\|" . " | ")))
+        (setq body (replace-regexp-in-string (car rule) (cdr rule) body t)))
+      (setq form (car (read-from-string (format "(%s)" body))))
+      ;; An alternative outside any group escapes the anchors.
+      (unless (memq '| form) (treesit--expand-words form)))))
+
+(defun treesit--regexp-kinds (lang regexp)
+  "The kinds of nodes of LANG that REGEXP matches, as symbols.
+Return nil when a query for them may not find the same nodes as REGEXP:
+it is no list of words, or one is no kind of LANG's or a token too."
+  (cl-flet ((known (query kind)
+              (ignore-errors
+                (treesit--compile-query-with-cache lang (format query kind)))))
+    (let ((kinds (treesit--regexp-words regexp)))
+      (when (seq-every-p (lambda (kind) (and (known "(%s) @it" kind)
+                                             (not (known "\"%s\" @it" kind))))
+                         kinds)
+        (mapcar #'intern kinds)))))
+
+(defun treesit--capture-kinds (node kinds)
+  "The nodes under NODE whose type is one of KINDS, in document order.
+Each is a vector [KIND NODE START END]."
+  (when kinds
+    (let ((query (format "[%s]" (mapconcat (lambda (kind) (format "(%s) @%s" kind kind))
+                                           kinds " "))))
+      (delq nil
+            (mapcar (pcase-lambda (`(,kind . ,found))
+                      ;; A supertype is captured under its own name.
+                      (when (string= kind (treesit-node-type found))
+                        (vector kind found (treesit-node-start found)
+                                (treesit-node-end found))))
+                    (treesit-query-capture
+                     node (treesit--compile-query-with-cache
+                           (treesit-node-language node) query)))))))
+
+(defun treesit--captures-sparse-tree (captures kinds)
+  "The tree `treesit-induce-sparse-tree' makes of the CAPTURES of KINDS.
+CAPTURES are as `treesit--capture-kinds' returns them."
+  (let* ((root (list nil))
+         (open (list (cons most-positive-fixnum root)))) ; (END . TREE), inner first
+    (cl-flet ((close-innermost ()
+                (let ((tree (cdr (pop open))))
+                  (setcdr tree (nreverse (cdr tree))))))
+      (dolist (capture captures)
+        (when (memq (aref capture 0) kinds)
+          (while (>= (aref capture 2) (caar open)) (close-innermost))
+          (let ((tree (list (aref capture 1))))
+            (push tree (cddar open))
+            (push (cons (aref capture 3) tree) open))))
+      (while open (close-innermost)))
+    (and (cdr root) root)))
+
+(defun treesit--sparse-trees (node regexps)
+  "An alist from each of REGEXPS to its sparse tree under NODE.
+One query finds the nodes of all that are lists of kinds, but not where one
+is empty: its place alone does not tell the end of a node from after it."
+  (let* ((lang (treesit-node-language node))
+         (rows (mapcar (lambda (regexp)
+                         (cons regexp (treesit--regexp-kinds lang regexp)))
+                       (seq-uniq regexps)))
+         (captures (treesit--capture-kinds
+                    node (seq-uniq (seq-mapcat #'cdr rows))))
+         (query (seq-every-p (lambda (capture) (< (aref capture 2) (aref capture 3)))
+                             captures)))
+    (mapcar (pcase-lambda (`(,regexp . ,kinds))
+              (cons regexp (if (and kinds query)
+                               (treesit--captures-sparse-tree captures kinds)
+                             (treesit-induce-sparse-tree node regexp))))
+            rows)))
+
 (defun treesit--generate-simple-imenu (node settings)
   "Return an Imenu index for NODE with SETTINGS.
 
 NODE usually should be a root node of a parser.  SETTINGS is described
 by `treesit-simple-imenu-settings'."
-  (mapcan (lambda (setting)
-            (pcase-let ((`(,category ,regexp ,pred ,name-fn)
-                         setting))
-              (when-let* ((tree (treesit-induce-sparse-tree
-                                 node regexp))
-                          (index (treesit--simple-imenu-1
-                                  tree pred name-fn)))
+  (let ((trees (treesit--sparse-trees node (mapcar #'cadr settings))))
+    (mapcan (pcase-lambda (`(,category ,regexp ,pred ,name-fn))
+              (when-let* ((tree (cdr (assoc regexp trees)))
+                          (index (treesit--simple-imenu-1 tree pred name-fn)))
                 (if category
                     (list (cons category index))
-                  index))))
-          settings))
+                  index)))
+            settings)))
 
 (defun treesit-simple-imenu ()
   "Return an Imenu index for the current buffer."
@@ -4517,6 +4608,36 @@ For BOUND, MOVE, BACKWARD, LOOKING-AT, see the descriptions in
             nil)
         (when move (goto-char (or bound (if backward (point-min) (point-max)))))
         nil))))
+
+;; The predicate is one regexp or the one made of Imenu's settings, which still
+;; judges each node found: a setting may have a filter.
+(defun treesit--outline-headings ()
+  "List what `treesit-outline-search' finds from the start of the buffer.
+Return t unless a heading is a node of certain kinds in the buffer's only
+parser."
+  (let* ((pred (and (not treesit-aggregated-outline-predicate)
+                    treesit-outline-predicate))
+         (imenu (eq pred #'treesit-outline-predicate--from-imenu))
+         (regexps (if imenu (mapcar #'cadr treesit-simple-imenu-settings)
+                    (and (stringp pred) (list pred))))
+         (root (and regexps treesit-primary-parser
+                    (progn (treesit--pre-redisplay)
+                           (treesit-parser-root-node treesit-primary-parser))))
+         (lang (and root (null (cdr (treesit-parser-list nil nil t)))
+                    (treesit-node-language root)))
+         (kinds (and lang (mapcar (lambda (regexp) (treesit--regexp-kinds lang regexp))
+                                  regexps))))
+    (if (or (null kinds) (memq nil kinds))
+        t
+      ;; The search goes on from the end of a heading's line.
+      (delete-consecutive-dups
+       (cl-loop for found in (treesit--capture-kinds
+                              root (seq-uniq (apply #'append kinds)))
+                when (or (not imenu) (funcall pred (aref found 1)))
+                collect (progn (goto-char (aref found 2)) (pos-bol)))))))
+
+(put 'treesit-outline-search 'outline-headings
+     (cons (symbol-function 'treesit-outline-search) #'treesit--outline-headings))
 
 (defun treesit-outline-level ()
   "Return the depth of the current outline heading."
@@ -4705,10 +4826,7 @@ instead of emitting a warning."
     ;; Check for each condition and set MSG.
     (catch 'term
       (when (not (treesit-available-p))
-        (setq msg (if (fboundp 'treesit-node-p)
-                      ;; Windows loads tree-sitter dynamically.
-                      "tree-sitter library is not available or failed to load"
-                    "Romacs is not compiled with tree-sitter library"))
+        (setq msg "tree-sitter library is not available or failed to load")
         (throw 'term nil))
       (when (> (position-bytes (max (point-min) (1- (point-max))))
                treesit-max-buffer-size)
@@ -5793,17 +5911,11 @@ If anything goes wrong, this function signals an `treesit-error'."
       (apply #'treesit--call-process-signal
              (if (file-exists-p "scanner.cc") c++ cc)
              nil t nil
-             (if (eq system-type 'cygwin)
-                 `("-shared" "-Wl,-dynamicbase"
-                   ,@(directory-files
-                      default-directory nil
-                      (rx bos (+ anychar) ".o" eos))
-                   "-o" ,lib-name)
-               `("-fPIC" "-shared"
-                 ,@(directory-files
-                    default-directory nil
-                    (rx bos (+ anychar) ".o" eos))
-                 "-o" ,lib-name)))
+             `("-fPIC" "-shared"
+               ,@(directory-files
+                  default-directory nil
+                  (rx bos (+ anychar) ".o" eos))
+               "-o" ,lib-name))
       ;; Copy out.
       (unless (file-exists-p out-dir)
         (make-directory out-dir t))

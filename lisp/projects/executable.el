@@ -135,27 +135,6 @@ See `compilation-error-regexp-alist'.")
 ;; The C function openp slightly modified would do the trick fine
 (defvaralias 'executable-binary-suffixes 'exec-suffixes)
 
-;;;###autoload
-(defun executable-command-find-posix-p (&optional program)
-  "Check if PROGRAM handles arguments Posix-style.
-If PROGRAM is non-nil, use that instead of \"find\"."
-  ;;  Pick file to search from location we know
-  (let* ((dir (file-truename data-directory))
-         (file (car (directory-files dir nil "\\`[^.]"))))
-    (with-temp-buffer
-      (call-process (or program "find")
-                    nil
-                    (current-buffer)
-                    nil
-                    dir
-                    "-name"
-                    file
-                    "-maxdepth"
-                    "1")
-        (goto-char (point-min))
-        (if (search-forward file nil t)
-            t))))
-
 (defun executable-chmod ()
   "This gets called after saving a file to assure that it be executable.
 You can set the absolute or relative mode in variable `executable-chmod' for

@@ -4,6 +4,7 @@
 
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, TextBlock};
+use romacs_display_protocol::types::Rect;
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
@@ -84,11 +85,11 @@ impl Tessellated {
     }
 
     /// Add its films to FILMS, as those of SEGMENT, DY further down in the
-    /// target of PLACE, painted by PAINT as `Inverse` tells.
+    /// target of PLACE, over CURSOR (`PlacedFilms::add`).
     pub(in crate::renderer) fn place_films<'f>(&self, films: &mut PlacedFilms, place: (&FrameParams<'f>, f32), (segment, dy): (&Segment<'f>, f32),
-                                               paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+                                               cursor: Option<(Rect, CoveragePaint)>) {
         for (pass, text) in self.text.iter().enumerate() {
-            for mark in text.films() { films.add(pass, &mark.moved(dy, paint), segment, place); }
+            for mark in text.films() { films.add(pass, &mark.moved(dy), segment, place, cursor); }
         }
     }
 
@@ -98,7 +99,7 @@ impl Tessellated {
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
-            boxes: BoxLayers::of(params),
+            boxes: BoxLayers::of(&params.frame_glyphs.blocks, params),
             windows: u32::try_from(windows).unwrap_or(u32::MAX),
             fringes,
             overlay_backgrounds,
@@ -151,7 +152,7 @@ impl WgpuRenderer {
         Self::push_border(&mut out.borders, glyph, params.offset);
         let Some(role) = glyph.row_role() else { return };
         let pass = usize::from(role.is_chrome());
-        Self::push_lines(&mut out.lines[pass], params, glyph);
+        Self::push_lines(&mut out.lines[pass], params, row.1, glyph);
         match glyph {
             FrameGlyph::Stretch { .. } => out.marks[pass].extend(Mark::of(params, self.scale_factor, glyph)),
             FrameGlyph::Image { .. } | FrameGlyph::Surface { .. } => out.media.extend(Media::of(glyph, params.offset)),

@@ -15,6 +15,7 @@
 (require 'romacs-agent-record)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-quantity)
 
 (defun romacs-agent--harness-of (name)
   "The harness an instance NAME names by its leading word."
@@ -436,7 +437,7 @@ it cannot be asked) to ANSWER."
   "Format one `(NAME . OUTCOME)' entry of `romacs-agent-refresh-models'."
   (format "%s: %s" (propertize (car result) 'face 'bold)
           (pcase (cdr result)
-            (`(:models ,rows) (format "%d models" (length rows)))
+            (`(:models ,rows) (romacs-counted (length rows) "model"))
             (`(:error ,why) (format "not asked: %s" why))
             (_ "not asked"))))
 

@@ -75,17 +75,40 @@ impl Vm {
     pub(crate) fn char_property_at_byte_masked(
         &self, buffer: Value, byte: usize, property: Value, window: Option<Value>, mask: Option<u64>,
     ) -> Result<(Value, Value)> {
+        self.char_property_at_byte_from(buffer, byte, property, window, mask, |_| true)
+    }
+
+    /// The same, from the overlays whose own value COUNTS.
+    pub(crate) fn char_property_at_byte_from(
+        &self, buffer: Value, byte: usize, property: Value, window: Option<Value>, mask: Option<u64>, counts: impl Fn(Value) -> bool,
+    ) -> Result<(Value, Value)> {
         let mask = mask.unwrap_or_else(|| self.overlay_query_mask_for(buffer, property));
         let buffer = self.text(buffer)?;
         let text = buffer.overlay_text().ok_or("unibyte buffer not mirrored")?;
         let hit = self.overlay_hit(text, Query::At(byte), mask, |overlay, _| {
             if window.is_some_and(|w| !self.overlay_applies_to(overlay, w)) { return Ok(Value::NIL); }
-            self.overlay_get(overlay, property)
+            let value = self.overlay_get(overlay, property)?;
+            Ok(if counts(value) { value } else { Value::NIL })
         })?;
         if let Some(hit) = hit { return Ok(hit); }
         let at = if buffer.multibyte() { ByteOffset(byte) } else { ByteOffset(text.char_of_byte(ByteOffset(byte))?.0) };
         let place = PropertyText::Buffer(buffer).place_at_byte(&self.store_pool, at)?;
         Ok((self.annotation_resolve(&place, property)?, Value::NIL))
+    }
+
+    /// Each value PROPERTY has in an overlay, of those of MASK, that applies
+    /// to WINDOW and meets BYTES of BUFFER, and the bytes it covers.
+    pub(crate) fn overlay_values_in(&self, buffer: Value, bytes: Range<usize>, property: Value, window: Value, mask: u64) -> Result<Vec<(Value, Range<usize>)>> {
+        let text = self.text(buffer)?.overlay_text().ok_or("unibyte buffer not mirrored")?;
+        let mut found = vec![];
+        if mask == 0 { return Ok(found); }
+        text.visit_owned_masked(Query::In(bytes), mask, |overlay, span| {
+            if !self.overlay_applies_to(overlay, window) { return Ok(()); }
+            let value = self.overlay_get(overlay, property)?;
+            if value != Value::NIL { found.push((value, span)); }
+            Ok(())
+        })?;
+        Ok(found)
     }
 
     /// The highest non-nil value and the overlay that supplied it. Reuse

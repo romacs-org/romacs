@@ -787,12 +787,8 @@ the C sources, too."
             (insert high-usage "\n"))
           (fill-region fill-begin (point))
           (when-let* (help-display-function-type
-                      (res (comp-function-type-spec function))
-                      (type-spec (car res))
-                      (kind (cdr res)))
-            (insert (if (eq kind 'inferred)
-                        "\nInferred type:\n  "
-                      "\nDeclared type:\n  "))
+                      (type-spec (car (comp-function-type-spec function))))
+            (insert "\nDeclared type:\n  ")
             (with-demoted-errors "%S"
               (let ((beg (point)))
                 (pp type-spec (current-buffer))

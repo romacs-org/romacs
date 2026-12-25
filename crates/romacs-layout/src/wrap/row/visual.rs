@@ -44,7 +44,7 @@ impl Walk<'_> {
             let (how, restart) = if row.pen.x > row.pen.x0 {
                 (Started::Forced, self.continuation(&row.pen))
             } else { (Started::InPlace, row.pen.state) };
-            row.begin(how, restart, self.x0_at(at), self.line.faces[0].metrics.1);
+            row.begin(how, restart, self.x0_at(at), self.default_metrics().1);
             self.start_prefix(&mut row, &mut ask);
         }
         let visual = self.arrange(levels, &mut row.pen, self.line.len())?;
@@ -62,7 +62,7 @@ impl Walk<'_> {
         }
         let keep_stops = ask.keep_stops;
         let coverage = self.paint_visual(&visual, &mut row, &mut ask, next.is_some())?;
-        let mut result = row.finish(self.line, next, ask);
+        let mut result = row.finish((self.line, self.context.spacing), next, ask);
         if let Walked::Row { row, unsettled: false, .. } = &mut result {
             row.spans = Some(coverage.spans().into());
             if keep_stops { row.stops = Some(Rc::new(visual.stops(row.continued)?)); }

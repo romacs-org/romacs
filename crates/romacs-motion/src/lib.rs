@@ -6,14 +6,17 @@
 //! many copies it has, and [`Cast::play`] says what each shows at a time and
 //! when that next changes.
 //!
+//! What moves along a curve takes one of [`curve`].
+//!
 //! Nothing here reads a clock, draws, or knows a buffer.
 
 mod cast;
+pub mod curve;
 mod film;
 mod grid;
 mod print;
 
-pub use cast::{Cast, Play, Showing};
+pub use cast::{Cast, Change, Play, Showing};
 pub use film::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal};
 pub use grid::Grid;
 pub use print::Print;

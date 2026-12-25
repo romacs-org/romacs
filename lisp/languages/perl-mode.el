@@ -32,10 +32,6 @@
 ;; #!/usr/bin/perl --	 # -*-Perl-*-
 ;; With arguments to perl:
 ;; #!/usr/bin/perl -P-	 # -*-Perl-*-
-;; To handle files included with do 'filename.pl';, add something like
-;; (setq auto-mode-alist (append (list (cons "\\.pl\\'" 'perl-mode))
-;;                               auto-mode-alist))
-;; to your init file; otherwise the .pl suffix defaults to prolog-mode.
 
 ;; This code is based on the 18.53 version c-mode.el, with extensive
 ;; rewriting.  Most of the features of c-mode survived intact.
@@ -60,26 +56,8 @@
 ;; Known problems (these are all caused by limitations in the Emacs Lisp
 ;; parsing routine (parse-partial-sexp), which was not designed for such
 ;; a rich language; writing a more suitable parser would be a big job):
-;; 2)  The globbing syntax <pattern> is not recognized, so special
+;; -  The globbing syntax <pattern> is not recognized, so special
 ;;       characters in the pattern string must be backslashed.
-;;
-;; Here are some ugly tricks to bypass some of these problems:  the perl
-;; expression /`/ (that's a back-tick) usually evaluates harmlessly,
-;; but will trick perl-mode into starting a quoted string, which
-;; can be ended with another /`/.  Assuming you have no embedded
-;; back-ticks, this can used to help solve problem 3:
-;;
-;;     /`/; $ugly = q?"'$?; /`/;
-;;
-;; The same trick can be used for problem 6 as in:
-;;     /{/; while (<${glob_me}>)
-;; but a simpler solution is to add a space between the $ and the {:
-;;     while (<$ {glob_me}>)
-;;
-;; Problem 7 is even worse, but this 'fix' does work :-(
-;;     $DB'stop#'
-;;         [$DB'line#'
-;;          ] =~ s/;9$//;
 
 ;;; Code:
 
@@ -223,12 +201,28 @@
             "\\|\\(^\\)\\)[ \t\n]*"))
 
   (defconst perl--format-regexp "^[ \t]*format.*=[ \t]*\\(\n\\)"
-  "Regexp to match the start of a format declaration."))
+  "Regexp to match the start of a format declaration.")
+
+  (defconst perl--quote-operator-regexp
+    "\\(^\\|[?:.,;=|&!~({[ \t]\\|=>\\)\\([msy]\\|q[qxrw]?\\|tr\\)\\>"
+    "Regexp matching what may be a quote-like operator and what it follows."))
+
+(defun perl--goto-operator-before ()
+  "Move back to a quote-like operator with only blanks between it and point.
+Its delimiter follows point, so text propertized to here has yet to read it."
+  (let ((start (point)))
+    (skip-chars-backward " \t\n")
+    (goto-char (if (and (< (point) start)
+                        (looking-back perl--quote-operator-regexp (- (point) 4)))
+                   (match-beginning 0)
+                 start))))
 
 (defun perl-syntax-propertize-function (start end)
   (let ((case-fold-search nil))
     (goto-char start)
     (perl-syntax-propertize-special-constructs end)
+    (when (= (point) start)
+      (perl--goto-operator-before))
     (funcall
      (syntax-propertize-rules
       ;; Turn POD into b-style comments.  Place the cut rule first since it's
@@ -297,13 +291,17 @@
                                       (member (buffer-substring (point) end)
                                               perl--syntax-exp-intro-keywords)))
                                (bobp)
+                               ;; As in `perl--syntax-exp-intro-regexp'.
                                (memq (char-before)
-                                     '(?? ?: ?. ?, ?\; ?= ?! ?~ ?\( ?\[))))))
+                                     '(?? ?: ?. ?, ?\; ?| ?& ?* ?= ?! ?~ ?\( ?{ ?\[))
+                               (save-match-data
+                                 (looking-back "=>\\|[^-+][-+]" (- (point) 2)))))))
                nil ;; A division sign instead of a regexp-match.
              (put-text-property (match-beginning 2) (match-end 2)
                                 'syntax-table (string-to-syntax "\""))
              (perl-syntax-propertize-special-constructs end)))))
-      ("\\(^\\|[?:.,;=|&!~({[ \t]\\|=>\\)\\([msy]\\|q[qxrw]?\\|tr\\)\\>\\(?:\\s-\\|\n\\)*\\(?:\\([^])}>= \n\t]\\)\\|\\(?3:=\\)[^>]\\)"
+      ((concat perl--quote-operator-regexp
+               "\\(?:\\s-\\|\n\\)*\\(?:\\([^])}>= \n\t]\\)\\|\\(?3:=\\)[^>]\\)")
        ;; Nasty cases:
        ;; /foo/m  $a->m  $#m $m @m %m
        ;; \s (appears often in regexps).
@@ -311,33 +309,37 @@
        ;; y => 3
        ;; sub tr {...}
        (3 (ignore
-           (if (save-excursion (goto-char (match-beginning 0))
-                               (forward-word-strictly -1)
-                               (looking-at-p "sub[ \t\n]"))
-               ;; This is defining a function.
-               nil
-             (unless (nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
-               ;; Don't add this syntax-table property if
-               ;; within a string, which would misbehave in cases such as
-               ;; $a = "foo y \"toto\" bar" where we'd end up changing the
-               ;; syntax of the backslash and hence de-escaping the embedded
-               ;; double quote.
-               (let* ((b3 (match-beginning 3))
-                      (c (char-after b3)))
-                 (put-text-property
-                  b3 (match-end 3) 'syntax-table
-                  (cond
-                   ((assoc c perl-quote-like-pairs)
-                    (string-to-syntax "|"))
-                   ;; If the separator is a normal quote and the operation
-                   ;; only takes a single arg, then there's nothing
-                   ;; special to do.
-                   ((and (memq c '(?\" ?\'))
-                         (memq (char-after (match-beginning 2)) '(?m ?q)))
-                    nil)
-                   (t
-                    (string-to-syntax "\"")))))
-               (perl-syntax-propertize-special-constructs end))))))
+           (cond
+            ((nth 8 (save-excursion (syntax-ppss (match-beginning 1))))
+             ;; What follows the word is no delimiter, but may be a `=cut'.
+             (goto-char (match-end 2)))
+            ((save-excursion (goto-char (match-beginning 0))
+                             (forward-word-strictly -1)
+                             (looking-at-p "sub[ \t\n]"))
+             ;; This is defining a function.
+             nil)
+            (t
+             ;; Don't add this syntax-table property if
+             ;; within a string, which would misbehave in cases such as
+             ;; $a = "foo y \"toto\" bar" where we'd end up changing the
+             ;; syntax of the backslash and hence de-escaping the embedded
+             ;; double quote.
+             (let* ((b3 (match-beginning 3))
+                    (c (char-after b3)))
+               (put-text-property
+                b3 (match-end 3) 'syntax-table
+                (cond
+                 ((assoc c perl-quote-like-pairs)
+                  (string-to-syntax "|"))
+                 ;; If the separator is a normal quote and the operation
+                 ;; only takes a single arg, then there's nothing
+                 ;; special to do.
+                 ((and (memq c '(?\" ?\'))
+                       (memq (char-after (match-beginning 2)) '(?m ?q)))
+                  nil)
+                 (t
+                  (string-to-syntax "\"")))))
+             (perl-syntax-propertize-special-constructs end))))))
       ;; Here documents.
       ((concat
         "\\(?:"
@@ -472,29 +474,33 @@
 			  t)
                       ;; In case of error, make sure we don't move backward.
 		      (scan-error (goto-char startpos) nil))
-		  (not (or (nth 8 (parse-partial-sexp
-				   ;; Since we don't know if point is within
-				   ;; the first or the second arg, we have to
-				   ;; start from the beginning.
-				   (if twoargs (1+ (nth 8 state)) (point))
-				   limit nil nil state 'syntax-table))
-			   ;; If we have a self-paired opener and a twoargs
-			   ;; command, the form is s/../../ so we have to skip
-			   ;; a second time.
-			   ;; In the case of s{...}{...}, we only handle the
-			   ;; first part here and the next below.
-			   (when (and twoargs (not close))
-			     (setq middle (point))
-			     (nth 8 (parse-partial-sexp
-				     (point) limit
-				     nil nil state 'syntax-table)))))))
+		  ;; ST alone delimits, not what an earlier pass has put.
+		  (not (let ((parse-sexp-lookup-properties nil))
+			 (or (nth 8 (parse-partial-sexp
+				     ;; Since we don't know if point is within
+				     ;; the first or the second arg, we have to
+				     ;; start from the beginning.
+				     (if twoargs (1+ (nth 8 state)) (point))
+				     limit nil nil state 'syntax-table))
+			     ;; If we have a self-paired opener and a twoargs
+			     ;; command, the form is s/../../ so we have to skip
+			     ;; a second time.
+			     ;; In the case of s{...}{...}, we only handle the
+			     ;; first part here and the next below.
+			     (when (and twoargs (not close))
+			       (setq middle (point))
+			       ;; At once: past LIMIT it would seem the end.
+			       (when (memq char '(?\" ?\'))
+				 (put-text-property (1- middle) middle
+						    'syntax-table '(1)))
+			       (nth 8 (parse-partial-sexp
+				       (point) limit
+				       nil nil state 'syntax-table))))))))
 	  ;; Point is now right after the arg(s).
 	  (when (eq (char-before (1- (point))) ?$)
 	    (put-text-property (- (point) 2) (1- (point))
 			       'syntax-table '(1)))
-	  (if (and middle (memq char '(?\" ?\')))
-	      (put-text-property (1- middle) middle
-			     'syntax-table '(1))
+	  (unless (and middle (memq char '(?\" ?\')))
 	    (put-text-property (1- (point)) (point)
 			       'syntax-table
 			       (if close
@@ -843,17 +849,6 @@ If at end-of-line, and not in a comment or a quote, correct the indentation."
   (self-insert-command (prefix-numeric-value arg)))
 (make-obsolete 'perl-electric-terminator 'electric-indent-mode "24.4")
 
-;; not used anymore, but may be useful someday:
-;;(defun perl-inside-parens-p ()
-;;  (condition-case ()
-;;      (save-excursion
-;;	(save-restriction
-;;	  (narrow-to-region (point)
-;;			    (perl-beginning-of-function))
-;;	  (goto-char (point-max))
-;;	  (= (char-after (or (scan-lists (point) -1 1) (point-min))) ?\()))
-;;    (error nil)))
-
 (defun perl-indent-command (&optional arg)
   "Indent Perl code in the active region or current line.
 In Transient Mark mode, when the region is active, reindent the region.

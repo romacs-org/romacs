@@ -3536,17 +3536,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "romacs-gnu-tests"
-version = "0.3.0"
-dependencies = [
- "romacs-layout",
- "romacs-layout-input",
- "romacs-vm",
- "rustix",
- "serde_json",
-]
-
-[[package]]
 name = "romacs-grammars"
 version = "0.3.0"
 dependencies = [
@@ -3840,6 +3829,7 @@ dependencies = [
  "kurbo",
  "proptest",
  "romacs-display-protocol",
+ "romacs-motion",
  "taffy",
 ]
 

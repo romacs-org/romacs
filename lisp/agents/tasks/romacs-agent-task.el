@@ -30,12 +30,13 @@
     ("all" "You are woken once every task you delegated with wake all has ended. Continue independent work or end your turn. Do not poll.")
     (_ "Its end wakes you with its result. Continue independent work or end your turn. Do not poll.")))
 
-(defun romacs-agent-tools--task (summary)
+(defun romacs-agent-tools--task (summary &optional brief)
   "The session SUMMARY says (`romacs-agent-summary') as a task record, with
 what it does now (`romacs-agent-task-read-progress') and had of its parent's
 messages (`romacs-agent-task-read-messages'); one still running says what to
 do next, and one whose plan offer waits on its user says so (planOffered).
-Its turns are null while not counted (`romacs-agent-tools--count-turns')."
+Its turns are null while not counted (`romacs-agent-tools--count-turns').
+With BRIEF, its workers are left out."
   (let* ((null (lambda (v) (or v :null)))
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
@@ -65,7 +66,7 @@ Its turns are null while not counted (`romacs-agent-tools--count-turns')."
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
     (when-let* ((reason (romacs-agent-summary-failure-reason summary)))
       (puthash "failureReason" reason task))
-    (dolist (more (list (romacs-agent-task-read-progress summary) (romacs-agent-task-read-messages summary)))
+    (dolist (more (list (romacs-agent-task-read-progress summary brief) (romacs-agent-task-read-messages summary)))
       (maphash (lambda (key value) (puthash key value task)) more))
     task))
 
@@ -135,7 +136,7 @@ result's length, never that result again (it would repeat into the
 caller's context each time).  RESULT, a result the caller has not had
 yet, goes with it when given.  The whole record is romacs_task_status's."
   (let* ((summary (romacs-agent-summary (romacs-agent-id session)))
-         (task (romacs-agent-tools--task summary)) (ack (romacs-mcp--object)))
+         (task (romacs-agent-tools--task summary t)) (ack (romacs-mcp--object)))
     (dolist (key romacs-agent-tools--ack-keys)
       (when-let* ((value (gethash key task))) (puthash key value ack)))
     ;; A limit's text is the turn's reply: its result again.

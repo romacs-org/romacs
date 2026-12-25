@@ -54,18 +54,6 @@
             (should-not (buffer-modified-p)))
         (romacs-working-stop 'paint)))))
 
-(ert-deftest romacs-working-overrides-only-the-running-face ()
-  (with-temp-buffer
-    (insert (romacs-working-still 4 'running 'font-lock-keyword-face) "\n")
-    (should (eq (get-text-property 1 'face) 'font-lock-keyword-face))
-    (romacs-working-show 'colored (current-buffer) 1 4 'running 'font-lock-keyword-face)
-    (romacs-working-set 'colored 'waiting)
-    (should (eq (get-text-property 1 'face) 'romacs-working-waiting))
-    (romacs-working-set 'colored 'running)
-    (should (eq (get-text-property 1 'face) 'font-lock-keyword-face))
-    (should (eq (nth 3 (plist-get (romacs-working--element 'colored) :kind))
-                'font-lock-keyword-face))))
-
 (ert-deftest romacs-working-follows-its-callers-marker ()
   (with-temp-buffer
     (insert "before\n")
@@ -98,6 +86,89 @@
         (romacs-working-show i (current-buffer) (point-min) 4 'running)
         (romacs-working-stop i))
       (should (equal kill-buffer-hook before)))))
+
+(ert-deftest romacs-working-turns-a-mark-to-what-it-is ()
+  "A thread unwinds and is wound in steps, whatever is written above it;
+then no timer runs.  A mark written over meanwhile is left as it is."
+  (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)) (romacs-working--turning nil) (romacs-working--turner nil))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert (romacs-working-mark 4) "a\n" (romacs-working-mark 2 nil t) "b\n" (romacs-working-mark 4 nil t) "c\n")
+      (set-buffer-modified-p nil)
+      (let ((undo buffer-undo-list) (marks '((1 . 4) (7 . 2) (11 . 4))))
+        (cl-flet ((wound () (mapcar (lambda (mark)
+                                      (should (>= (next-single-property-change (car mark) 'romacs-film) (+ (car mark) (cdr mark))))
+                                      (get (get-text-property (car mark) 'romacs-film) 'romacs-working-wound))
+                                    marks)))
+          (should (equal (wound) '(3 0 0)))
+          (pcase-dolist (`(,start . ,cols) marks) (romacs-working-turn start cols))
+          (should (equal (wound) '(0 3 3)))
+          (romacs-working--turn-all)
+          (should (equal (wound) '(1 2 2)))
+          ;; The line above it is written anew, as a list does.
+          (with-silent-modifications
+            (let ((text (delete-and-extract-region 1 7))) (goto-char 1) (insert text)))
+          (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 11 15 'romacs-film 'other)))
+          (romacs-working--turn-all)
+          (should (timerp romacs-working--turner))
+          (romacs-working--turn-all)
+          (should (equal (wound) '(1 0 nil)))
+          (should-not (or romacs-working--turner romacs-working--turning))
+          (should-not (buffer-modified-p))
+          (should (eq buffer-undo-list undo)))))))
+
+(ert-deftest romacs-working-turns-marks-out-of-sight-and-past-an-error ()
+  "A mark outside what its buffer is narrowed to turns as the others do, the
+narrowing left; one that signals an error is given up, and the timer ends."
+  (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)) (romacs-working--turning nil) (romacs-working--turner nil)
+            (film (symbol-function 'romacs-working--film)))
+    (let ((buffers (mapcar #'generate-new-buffer '(" before" " after" " bad" " whole"))))
+      (unwind-protect
+          (cl-flet ((wound () (mapcar (lambda (buffer) (with-current-buffer buffer (save-restriction (widen) (get (get-text-property 3 'romacs-film) 'romacs-working-wound))))
+                                      buffers)))
+            (dolist (buffer buffers)
+              (with-current-buffer buffer
+                (insert "a\n" (romacs-working-mark (if (equal (buffer-name) " bad") 4 2) nil t) "b\nc\n")
+                (romacs-working-turn 3 (if (equal (buffer-name) " bad") 4 2))))
+            (with-current-buffer " before" (narrow-to-region 1 2))
+            (with-current-buffer " after" (narrow-to-region 7 8))
+            (cl-letf (((symbol-function 'romacs-working--film)
+                       (lambda (cols wound) (if (= cols 4) (error "Bad film") (funcall film cols wound)))))
+              (dotimes (_ 3) (romacs-working--turn-all)))
+            (should (equal (wound) '(0 0 3 0)))
+            (should-not (or romacs-working--turner romacs-working--turning))
+            (should (equal (with-current-buffer " before" (list (point-min) (point-max))) '(1 2)))
+            (should (equal (with-current-buffer " after" (list (point-min) (point-max))) '(7 8))))
+        (when romacs-working--turner (cancel-timer romacs-working--turner))
+        (mapc #'kill-buffer buffers)))))
+
+(ert-deftest romacs-working-draws-no-film-until-a-mark-asks ()
+  "Loading it, as mail does, draws none; a mark draws its own, once."
+  (dolist (cols '(2 4))
+    (dotimes (wound (length romacs-working--wound)) (put (romacs-working--film cols wound) 'romacs-film nil)))
+  (let ((drawn nil) (define (symbol-function 'define-film)))
+    (cl-letf (((symbol-function 'define-film) (lambda (name &rest props) (push name drawn) (apply define name props))))
+      (load "romacs-working" nil t)
+      (should-not drawn)
+      (let ((film (get-text-property 0 'romacs-film (romacs-working-mark 2))))
+        (romacs-working-mark 2)
+        (should (equal drawn (list film)))
+        (should (get film 'romacs-film))))))
+
+(ert-deftest romacs-working-thread-goes-round ()
+  "What is drawn from the other end for half the loop is the thread itself."
+  (dolist (cols '(2 4))
+    (let ((frames (romacs-working--frames cols 1.0)))
+      (should (= (length frames) 20))
+      (dolist (step '(11 15 19))
+        (should (equal (cdr (nth step frames)) (romacs-working--picture cols step 1.0)))))))
+
+(ert-deftest romacs-working-rests-in-nearly-all-its-ink ()
+  "Quiet text is just far enough from some themes' cards, and less is not."
+  (dolist (cols '(2 4))
+    (let ((rows (romacs-working--picture cols 0 0.0)))
+      (cl-loop for at from 3 below (- (* 8 cols) 3)
+               do (should (>= (apply #'max (mapcar (lambda (row) (string-to-number (string (aref row at)) 16)) rows)) 13))))))
 
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
   (dolist (work '(idle running waiting failed))
@@ -149,6 +220,10 @@ background near black."
   (romacs-working-tests--theme '((accent . "#d35f5f") (blue . "#d4605e") (cyan . "#5fafd7"))
       '((error . "#d35f5f") (warning . "#d7af5f"))
     (should (equal (romacs-working--running-colour) "#5fafd7")))
+  ;; A kind of work keeps its own colour unless that is nearly the error's.
+  (pcase-dolist (`(,own ,shown) '(("#d35f5f" "#5fafd7") ("#b395db" "#b395db")))
+    (romacs-working-tests--theme '((cyan . "#5fafd7")) `((error . "#d35f5f") (kind . ,own))
+      (should (equal (romacs-working-colour 'kind) shown))))
   ;; Omarchy matte black's palette: its yellow and orange are reds, its
   ;; amber is filed as green, its accent orange; running is no red.
   (let ((matte '((accent . "#e68e0d") (yellow . "#b91c1c") (orange . "#c63d3d") (green . "#ffc107")

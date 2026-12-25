@@ -48,6 +48,7 @@
 (require 'vc-change-root)
 (require 'romacs-desktop-view)
 (require 'vc-commit)
+(require 'romacs-quantity)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
 
@@ -85,6 +86,12 @@
 
 (defface vc-change-ref '((t :inherit font-lock-constant-face))
   "A revision's name in a change view's header.")
+
+(defface vc-change-author '((t :inherit romacs-ui-muted))
+  "A commit's author in a row of a log or a status.")
+
+(defface vc-change-time '((t :inherit romacs-ui-muted))
+  "How long ago a commit or a stash was made, in a row of a log or a status.")
 
 (defface vc-change-id '((t :inherit romacs-ui-muted))
   "A revision's short object name in a change view.")
@@ -224,17 +231,8 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   "ID, a full object name, shortened for showing."
   (if (> (length id) 12) (substring id 0 7) id))
 
-(defun vc-change-age (time now)
-  "How long before NOW (seconds) TIME is, compactly: 5m, 3h, 2d, 6w, 4mo, 2y."
-  (if (not (numberp time)) ""
-    (let ((s (max 0 (- now time))))
-      (cond ((< s 60) "now")
-            ((< s 3600) (format "%dm" (/ s 60)))
-            ((< s 86400) (format "%dh" (/ s 3600)))
-            ((< s (* 14 86400)) (format "%dd" (/ s 86400)))
-            ((< s (* 60 86400)) (format "%dw" (/ s (* 7 86400))))
-            ((< s (* 365 86400)) (format "%dmo" (/ s (* 30 86400))))
-            (t (format "%dy" (/ s (* 365 86400))))))))
+;; For the status and log views, until they call it by its own name.
+(defalias 'vc-change-age #'romacs-age)
 
 (defun vc-change--endpoint-label (endpoint id)
   "ENDPOINT as the header shows it, ID its full object name if known."

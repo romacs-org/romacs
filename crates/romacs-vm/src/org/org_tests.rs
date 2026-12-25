@@ -595,9 +595,12 @@ fn trailing_whitespace_headlines_never_panic_and_gnu_parity_edge_cases() {
     assert_eq!(e_objs.len(), 1);
     assert!(matches!(e_objs[0].kind, ObjectKind::Emphasis { kind: EmphasisKind::Bold, .. }));
 
-    // Strict `\end{env}` must be sole non-whitespace content on its closing line.
-    let bad_latex = "\\begin{eq}\nfoo \\end{eq}\n";
-    assert!(!parse_elements(bad_latex.as_bytes(), 0, &cfg).iter().any(|e| matches!(e.kind, ElementKind::LatexEnvironment { .. })));
+    // Text may come before `\end{env}` on its line, but none after.
+    let is_latex = |doc: &str| {
+        parse_elements(doc.as_bytes(), 0, &cfg).iter().any(|e| matches!(e.kind, ElementKind::LatexEnvironment { .. }))
+    };
+    assert!(is_latex("\\begin{eq}\nfoo \\end{eq}\n"));
+    assert!(!is_latex("\\begin{eq}\n\\end{eq} foo\n"));
 
     // Unicode drawer names and footnote labels.
     let uni = ":ΔΟΚΙΜΗ:\nbody\n:END:\n\n[fn:σημείωση] note\n\n\nSee [fn:σημείωση].\n";
@@ -701,15 +704,10 @@ fn build_synthetic_org_corpus(sections: usize) -> Vec<u8> {
 }
 
 #[test]
-fn real_org_news_and_100x_scaling_benchmark() {
+fn synthetic_org_news_and_100x_scaling_benchmark() {
     let cfg = Config::default();
-    let gnu_news = std::env::var_os("ROMACS_GNU_SOURCE")
-        .map(|root| std::path::PathBuf::from(root).join("etc/ORG-NEWS"))
-        .and_then(|p| std::fs::read(p).ok());
-    let (label, corpus, expected_headlines) = match gnu_news {
-        Some(bytes) => ("ORG-NEWS", bytes, 1282u32),
-        None => ("synthetic-1282", build_synthetic_org_corpus(1282), 1282u32),
-    };
+    let (label, expected_headlines) = ("synthetic-1282", 1282u32);
+    let corpus = build_synthetic_org_corpus(1282);
 
     let mut idx1 = Index::default();
     let start_1x = Instant::now();

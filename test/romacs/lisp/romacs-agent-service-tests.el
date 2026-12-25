@@ -1523,9 +1523,19 @@ connected the way a machine is, and the one the board shows."
             (cl-flet ((board (source)
                         (let ((romacs-agent-board-source source) (buffer (romacs-agent-board--buffer)))
                           (romacs-agent-board--render buffer 100)
-                          (funcall text buffer))))
+                          (funcall text buffer)))
+                      ;; What each thread is about shows on its title's hover.
+                      (hover (source)
+                        (let ((romacs-agent-board-source source))
+                          (with-current-buffer (romacs-agent-board--buffer)
+                            (romacs-agent-board--render (current-buffer) 100)
+                            (goto-char (point-min))
+                            (cl-loop for match = (text-property-search-forward 'romacs-agent-board-title t t)
+                                     while match
+                                     collect (get-text-property (prop-match-beginning match) 'help-echo))))))
               (should (string-search "stored" (board source)))
-              (should (string-search "answer 3" (board source)))
+              (should (string-search "answer 3" (string-join (hover source) "\n")))
+              (should (equal (hover source) (hover romacs-agent-log-local)))
               (should (equal (board source) (board romacs-agent-log-local)))
               ;; Running a tool: what it runs and how long, as drawn here.
               (setf (romacs-agent-state session) 'running (romacs-agent-activity session) "Grep"
@@ -1536,7 +1546,7 @@ connected the way a machine is, and the one the board shows."
               (should (wait (equal (gethash "activity" (gethash id (romacs-agent-client-rows (romacs-agent-remote-client source))))
                                    "Grep")))
               (should (string-search "Grep" (board source)))
-              (should (string-search "Count the lines" (board source)))
+              (should (string-search "Count the lines" (string-join (hover source) "\n")))
               (should (equal (board source) (board romacs-agent-log-local)))
               ;; Shown, not acted on: no command of this editor's reaches it,
               ;; nor once the board's source is this editor's again, until
@@ -2627,7 +2637,16 @@ connected the way a machine is, and the one the board shows."
                     (should (string-search "reply 3" all-text))
                     ;; Non-live transcript `after' triggers reset.
                     (should (cdr (romacs-agent-service-tests--history
-                                  client id (romacs-agent-rpc-object "upto" 500 "after" 490))))))))))
+                                  client id (romacs-agent-rpc-object "upto" 500 "after" 490))))
+                    ;; A notes host's journal, empty or of one late note, hides none of it.
+                    (let ((whole (car (romacs-agent-service-tests--history
+                                       client id (romacs-agent-rpc-object "upto" 500 "turns" 3)))))
+                      (should whole)
+                      (dolist (journal (list "" (romacs-agent-service-tests--line
+                                                 500 "note" (romacs-mcp--object "type" "plan" "on" t))))
+                        (write-region journal nil (expand-file-name "journal.jsonl" dir) nil 'silent)
+                        (should (equal whole (car (romacs-agent-service-tests--history
+                                                   client id (romacs-agent-rpc-object "upto" 500 "turns" 3)))))))))))))
       (romacs-agent-service-stop)
       (when (cdr romacs-agent-store--db) (ignore-errors (sqlite-close (cdr romacs-agent-store--db))))
       (delete-directory root t))))

@@ -27,13 +27,26 @@ is incomplete, never passed), else 0.
 Installed hosts use the checkout's Lisp for checkout files and base copies
 unless ROMACS_RUNTIME_ROOT or ROMACS_LISP_DIR is set. They can restore their
 batch world when the Lisp tree matches.
+
+Booting that Lisp from source costs a machine far more than its lint, so the
+run first builds the tree's batch world, unless an earlier run did, and each
+machine restores it. The world stays in tools/test-ert's store
+(ROMACS_TEST_STORE, else $XDG_CACHE_HOME/romacs/test-ert), and is built again
+when Lisp it holds changes. With no world every machine boots from source.
+
+What the module rules need of the whole tree is read once for the run too, and
+handed to each machine. Beside the worlds is what the last run read, by each
+file's text, so only changed files are read again. Without it every machine
+reads the tree itself.
 """
 import argparse
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,6 +72,22 @@ def merge_base(root, trunk):
     return found.stdout.strip() if found.returncode == 0 else None
 
 
+def installed(binary):
+    """Whether BINARY has a runtime of its own beside it."""
+    return ((binary.parent.parent / 'share/romacs/lisp').is_dir()
+            or (binary.parent / (binary.name + '.worlds')).is_dir())
+
+
+def lisp_dir(binary, checkout):
+    """The ROMACS_LISP_DIR to give BINARY, or None to leave runtime discovery
+    to it. Lint prepends the checkout to load-path, even for a base copy, so a
+    CHECKOUT file's host starts with those same libraries."""
+    given = os.environ.get('ROMACS_LISP_DIR')
+    if given or 'ROMACS_RUNTIME_ROOT' in os.environ or (installed(binary) and not checkout):
+        return given
+    return str(ROOT / 'lisp')
+
+
 def environment(binary, home, *, checkout=False):
     """Give the host a private HOME and the Lisp tree it will search."""
     env = {k: v for k, v in os.environ.items() if k not in SCRUBBED}
@@ -67,13 +96,72 @@ def environment(binary, home, *, checkout=False):
         directory = home / key.lower()
         directory.mkdir()
         env[key] = str(directory)
-    # Lint prepends the checkout to load-path, even for a base copy. Start
-    # with those same libraries, leaving runtime discovery to the host.
-    installed = ((binary.parent.parent / 'share/romacs/lisp').is_dir()
-                 or (binary.parent / (binary.name + '.worlds')).is_dir())
-    if (checkout or not installed) and 'ROMACS_RUNTIME_ROOT' not in env:
-        env.setdefault('ROMACS_LISP_DIR', str(ROOT / 'lisp'))
+    if lisp := lisp_dir(binary, checkout):
+        env['ROMACS_LISP_DIR'] = lisp
     return env
+
+
+def store():
+    """tools/test-ert's store, whose worlds/ has the batch worlds."""
+    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+    return Path(os.environ.get('ROMACS_TEST_STORE') or cache / 'romacs/test-ert').expanduser().resolve()
+
+
+def run_host(binary, command, timeout, home, worlds=None, checkout=True):
+    """Run BINARY with COMMAND in the private HOME, its working directory too.
+    It restores its world from the store WORLDS, which has that of the
+    checkout's Lisp: named for other Lisp, a store would keep an installed host
+    from its own world."""
+    restore = ['--world-store', str(worlds)] if worlds and lisp_dir(binary, checkout) == lisp_dir(binary, True) else []
+    return subprocess.run([str(binary), *restore, *command], env=environment(binary, Path(home), checkout=checkout),
+                          cwd=home, capture_output=True, text=True, errors='replace', timeout=timeout)
+
+
+def prepare(binary, command, timeout, worlds=None):
+    """Run BINARY with COMMAND to prepare the run: why it did not do it, or None."""
+    with tempfile.TemporaryDirectory(prefix='romacs-lint-') as home:
+        try:
+            if worlds:
+                worlds.mkdir(parents=True, exist_ok=True)
+            done = run_host(binary, command, timeout, home, worlds)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return str(error)
+    return f'exit {done.returncode}: {done.stderr.strip()[-300:]}' if done.returncode else None
+
+
+def prepared_world(binary, files, worlds, timeout):
+    """Whether the store WORLDS has the batch world of this checkout's Lisp,
+    built unless it is there. No world when none of FILES is linted on that Lisp."""
+    if installed(binary) and not any(file.is_relative_to(ROOT) for file in files):
+        return False
+    if why := prepare(binary, ['--world-build', '--batch'], timeout, worlds):
+        print(f'no batch world ({why}); each machine boots from source', file=sys.stderr)
+    return not why
+
+
+def prepared_nodes(binary, files, kept, into, timeout, worlds=None):
+    """Whether the file INTO has what the module rules need of the tree
+    (romacs-lint-modules-graph.el), written now. Nothing is when those rules
+    judge none of FILES. KEPT has what the last run wrote."""
+    layout = lisp_layout.layout(ROOT)
+    if not any(file.is_relative_to(ROOT) and lisp_layout.is_own_lisp(layout, file.relative_to(ROOT)) for file in files):
+        return False
+    command = ['-Q', '--batch', '-l', str(lisp_layout.library(ROOT, 'romacs-lint-modules-graph')),
+               '-f', 'romacs-lint-modules-nodes-batch', str(ROOT), str(into), str(kept)]
+    if why := prepare(binary, command, timeout, worlds):
+        print(f'no index of the tree ({why}); each machine reads the tree', file=sys.stderr)
+        return False
+    copy = kept.with_name(f'{kept.name}.{os.getpid()}')
+    try:
+        # At once, for another run may read KEPT meanwhile.
+        shutil.copyfile(into, copy)
+        os.replace(copy, kept)
+    except OSError as error:
+        print(f'the index of the tree is not kept ({error}); the next run reads the tree again', file=sys.stderr)
+    finally:
+        with suppress(OSError):
+            copy.unlink()
+    return True
 
 
 def findings(output):
@@ -186,20 +274,20 @@ def named_from(line, home, root):
     return path + line[len(found['file']):]
 
 
-def lint(binary, options, file, timeout, root=ROOT):
+def lint(binary, options, file, timeout, root=ROOT, worlds=None):
     """Run the host's lint on FILE with OPTIONS in a private home, its working
     directory too: (STATUS, OUTPUT, ERRORS), each finding's file given from
     ROOT. The lint loads the file it judges, which may be the lint itself in
     another version, so the launcher, not the Lisp, says where a file is.
     STATUS is None unless the lint ran to its closing line: a host that did
     not start, a file that ended the host as it loaded, a timeout. CAUSE says
-    which, as `timeout' or `exit N', or is None when the lint finished."""
-    command = [str(binary), '-Q', '--batch', '-l', str(lisp_layout.library(ROOT, 'romacs-lint')), '-f', 'romacs-lint-batch']
+    which, as `timeout' or `exit N', or is None when the lint finished.
+    The machine restores its world from the store WORLDS (`run_host')."""
+    command = ['-Q', '--batch', '-l', str(lisp_layout.library(ROOT, 'romacs-lint')), '-f', 'romacs-lint-batch']
     with tempfile.TemporaryDirectory(prefix='romacs-lint-') as home:
         try:
-            env = environment(binary, Path(home), checkout=Path(file).is_relative_to(root))
-            done = subprocess.run([*command, *options, str(file)], env=env, cwd=home,
-                                  capture_output=True, text=True, errors='replace', timeout=timeout)
+            done = run_host(binary, [*command, *options, str(file)], timeout, home, worlds,
+                            checkout=Path(file).is_relative_to(root))
         except subprocess.TimeoutExpired:
             return None, '', f'no result within {timeout:g}s\n', 'timeout'
     finished = done.returncode in (0, 1) and COMPLETE.search(done.stdout)
@@ -209,15 +297,15 @@ def lint(binary, options, file, timeout, root=ROOT):
             None if finished else f'exit {done.returncode}')
 
 
-def lint_each(binary, options, files, timeout, roots=None, jobs=4):
-    """Lint each of FILES in a machine of its own, with the lint's OPTIONS:
+def lint_each(binary, options, files, timeout, roots=None, jobs=4, worlds=None):
+    """Lint each of FILES in a machine of its own, its world from WORLDS, with the lint's OPTIONS:
     (RESULTS, ERRORS), one per file in order: its findings with each file
     given from the file's root in ROOTS, all ROOT by default, or, when that file's lint gave no result, its cause
     (`timeout' or `exit N', see `lint')."""
     if not files:
         return [], ''
     with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(files)))) as pool:
-        runs = list(pool.map(lambda file, root: lint(binary, options, file, timeout, root),
+        runs = list(pool.map(lambda file, root: lint(binary, options, file, timeout, root, worlds),
                              files, roots or [ROOT] * len(files)))
     errors = ''.join(errors for _, _, errors, _ in runs)
     return [findings(output) if cause is None else cause for _, output, _, cause in runs], errors
@@ -268,6 +356,27 @@ def base_files(root, base, files, into):
     return written
 
 
+def lint_run(binary, files, base, compare, timeout):
+    """(RESULTS, ERRORS, BASED, BASE_ERRORS) of FILES, as `lint_each' gives
+    them, and with COMPARE of their text at BASE, BASED by name, else None.
+    What every machine needs is prepared once."""
+    kept = store()
+    worlds = kept / 'worlds'
+    if not prepared_world(binary, files, worlds, timeout):
+        worlds = None
+    with tempfile.TemporaryDirectory(prefix='romacs-lint-run-') as directory:
+        nodes = Path(directory) / 'nodes.eld'
+        shared = ['--nodes', str(nodes)] if prepared_nodes(binary, files, kept / 'lint-nodes.eld', nodes, timeout, worlds) else []
+        results, errors = lint_each(binary, [*shared, *(['--base', base] if base else [])], files, timeout, worlds=worlds)
+        # No result for any file here: nothing the base could change, so no base run.
+        if not base or not compare or all(failed(found) for found in results):
+            return results, errors, None, ''
+        had = base_files(ROOT, base, files, Path(directory))
+        before, base_errors = lint_each(binary, [*shared, '--root', str(ROOT)], [home / n for n, home in had],
+                                        timeout, [home for _, home in had], worlds=worlds)
+        return results, errors, dict(zip((n for n, _ in had), before)), base_errors
+
+
 def style_only(files):
     """Review raw sizes, including inherited libraries and standalone extensions."""
     import lisp_functions
@@ -312,16 +421,8 @@ def main():
     # A file named twice is one file: its findings and the base's compare once.
     files = list(dict.fromkeys(path.resolve() for path in args.files))
     base = args.base or merge_base(ROOT, os.environ.get('ROMACS_BASE', 'beta'))
-    results, errors = lint_each(binary, ['--base', base] if base else [], files, args.timeout)
     names = [name(path) for path in files]
-    based = None
-    # No result for any file here: nothing the base could change, so no base run.
-    if base and not args.all and not all(failed(found) for found in results):
-        with tempfile.TemporaryDirectory(prefix='romacs-lint-base-') as directory:
-            had = base_files(ROOT, base, files, Path(directory))
-            before, base_errors = lint_each(binary, ['--root', str(ROOT)], [home / n for n, home in had],
-                                            args.timeout, [home for _, home in had])
-        based = dict(zip((n for n, _ in had), before))
+    results, errors, based, base_errors = lint_run(binary, files, base, not args.all, args.timeout)
     shown, older, quiet, broken, unbased = judged(names, results, based)
     causes = dict(zip(names, results))
     if broken:

@@ -9,13 +9,13 @@ use crate::fringe::{self, RowMarks};
 use crate::line::{LineText, LineView, Lines};
 use crate::rows::{Cache, drawn};
 use crate::faces::Faces;
-use crate::wrap::{Ask, Clip, Context, Mode, Pointed, Restart, Row as Wrapped, Started, Walk, Walked, settled_cursor};
+use crate::wrap::{Ask, Clip, Context, Mode, Pointed, Restart, Row as Wrapped, Started, Walk, Walked};
 use crate::{CursorRect, Metrics, add_cursor, frozen, ink, px};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
 use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
-use romacs_layout_input::{FaceHandle, Hscroll, LineNumbers, LineWrap, PointPlace, Row, TextSlice, WindowEnd, WindowSnapshot};
+use romacs_layout_input::{FaceHandle, Hscroll, LineNumbers, LineWrap, PointPlace, Row, Spacing, TextSlice, WindowEnd, WindowSnapshot};
 
 /// What a layout works with beside its snapshot: the lines kept, the
 /// faces realised, and the fonts.
@@ -214,12 +214,13 @@ pub(crate) struct WrapGeom {
     dollar: f32,
     pub(crate) tab_width: u32,
     pub(crate) numbers_cell: f32,
+    spacing: Spacing,
 }
 
 impl WrapGeom {
     #[expect(clippy::too_many_arguments, reason = "shared window wrap geometry computed once per pass")]
     pub(crate) fn new(
-        width: u32, wrap: LineWrap, hscroll: Hscroll, tab_width: u32,
+        width: u32, wrap: LineWrap, hscroll: Hscroll, (tab_width, spacing): (u32, Spacing),
         fringes: [u32; 2], line_glyphs: [Option<char>; 2], numbers_cell: f32,
         default: &faces::Realized, kept: &mut Kept,
     ) -> Self {
@@ -231,7 +232,7 @@ impl WrapGeom {
         let special_width = if glyphs_mark.contains(&true) { default.advance(special, kept.faces, kept.fonts) } else { 0.0 };
         let left_glyph = truncation.unwrap_or('$');
         let dollar = if glyphs_mark.contains(&true) { default.advance(left_glyph, kept.faces, kept.fonts) } else { 0.0 };
-        Self { width: px::of(width), truncate, word, special, left_glyph, glyphs_mark, special_width, dollar, tab_width, numbers_cell }
+        Self { width: px::of(width), truncate, word, special, left_glyph, glyphs_mark, special_width, dollar, tab_width, numbers_cell, spacing }
     }
 
     /// Each missing fringe costs space on its own physical side. A
@@ -251,7 +252,7 @@ impl WrapGeom {
             last_x: self.width, glyphs_mark: false, special: self.special,
             left_glyph: self.left_glyph, dollar: 0.0, tab_width: self.tab_width,
             x0: gutter(line_numbers, self.numbers_cell, line_start).0,
-            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, ghosts,
+            number_cell: self.numbers_cell, numbered: line_numbers.is_some(), shift, spacing: self.spacing, ghosts,
         }, false)
     }
 }
@@ -382,7 +383,7 @@ fn geometry(pass: &mut Pass, published: Option<&[Metrics]>, kept: &mut Kept) -> 
         None => 0.0,
     };
     let geom = WrapGeom::new(
-        snapshot.width, snapshot.wrap, snapshot.hscroll, snapshot.tab_width,
+        snapshot.width, snapshot.wrap, snapshot.hscroll, (snapshot.tab_width, snapshot.spacing),
         [snapshot.chrome.left_fringe, snapshot.chrome.right_fringe], snapshot.chrome.line_glyphs,
         numbers_cell, &default, kept,
     );
@@ -407,7 +408,8 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let (layout, header, default) = geometry(&mut pass, published.as_ref().map(|p| p.metrics.as_slice()), kept)?;
     let (oy, body_height) = (top + header, layout.body_height);
     let window = DisplayWindowId::new(i64::try_from(snapshot.id).map_err(|e| e.to_string())?);
-    let mut view = rows(snapshot, &layout, &mut pass, default, published.is_some(), kept)?;
+    let spaced = spaced(snapshot.spacing, default);
+    let mut view = rows(snapshot, &layout, &mut pass, spaced, published.is_some(), kept)?;
     view.end.origin_y = oy;
     let (frame, next_face) = match paint {
         Paint::No => return Ok(view.end),
@@ -433,13 +435,19 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
         let cut = if rtl { (cut.1, cut.0) } else { cut };
         if let Some(row) = placed.row.ops { frozen::place(frame, (row, pass.slots(&placed.seen)), (origin, cut.0, cut.1), &placing, kept.fonts); }
         if let Some(x) = placed.scroll_mark {
-            crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, metrics[0], FaceId::new(face_base));
+            crate::glyph(frame, layout.geom.left_glyph, ox + x, oy + placed.y, spaced, FaceId::new(face_base));
         }
     }
     let chrome = crate::chrome::Chrome { snapshot, window, area, face_base, metrics: &metrics, glyphless: &glyphless };
     let above = chrome.paint(frame, &view.end.rows, &view.marks, view.reached_end, (cursor, view.cursor), (top, header))?;
     *next_face = next.max(above);
     Ok(view.end)
+}
+
+/// The metrics of a face with SPACING.
+pub(crate) fn spaced(spacing: Spacing, (ascent, height, cell, space): Metrics) -> Metrics {
+    let (ascent, height) = spacing.pad((ascent, height));
+    (ascent, height, cell, space)
 }
 
 /// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
@@ -737,7 +745,7 @@ fn rows(snapshot: &WindowSnapshot, frame: &Frame, pass: &mut Pass, default: Metr
                 let mark = if last { RowMarks::last(continuation, scrolled, row.truncated) } else { RowMarks::wrapped(continuation) };
                 marks.push(mark.directed(seen.rtl));
                 if let Some(pointed) = pointed {
-                    let (dy, height) = row.settled.map_or((0.0, pointed.rect.2), |ascent| settled_cursor(pointed.rect, ascent, row_height));
+                    let (dy, height) = pointed.cursor(&row);
                     cursor = Some((pointed.rect.0, y + dy, pointed.rect.1, height, pointed.rect.3, pointed.cell, pointed.rtl));
                 }
                 if paint { placed.push(shown.placed(row, y, last && scrolled && y + default.1 > 0.0)); }

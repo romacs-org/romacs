@@ -117,8 +117,8 @@ Interactively, open the chat without sending an initial prompt."
 (defun romacs-agent--create (&rest fields)
   "A new session of FIELDS (`romacs-agent--make''s, :id among them),
 known, with its private directory."
-  (let* ((id (plist-get fields :id))
-         (session (apply #'romacs-agent--make
+  (let* ((id (plist-get fields :id)) (now (float-time))
+         (session (apply #'romacs-agent--make :created now :round-at now
                          :dir (expand-file-name id (romacs-agent--state-root))
                          :host-socket (romacs-agent--host-socket id)
                          fields)))
@@ -176,9 +176,7 @@ THREAD itself as their id."
           session)
       ;; Failed before: no session, no request naming it, and no directory claiming one.
       (when dir
-        (remhash id romacs-agent--sessions)
-        (when (plist-get options :request)
-          (remhash (cons (plist-get options :parent) (plist-get options :request)) romacs-agent--requests))
+        (when session (romacs-agent--unpublish session))
         (delete-directory dir t)))))
 
 (defun romacs-agent-import (harness thread transcript cwd title provider config-dir &optional options)
