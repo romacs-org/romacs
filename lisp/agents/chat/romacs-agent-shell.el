@@ -150,10 +150,10 @@ With COMPACT, omit routine shell setup and the string's shell wrapper."
      ((string-match (rx string-start "tools/worktree-prune --apply " (group (+ (any alnum "_./~-")))) command)
       (concat "Prune worktree " (file-name-nondirectory (match-string 1 command)))))))
 
-(defun romacs-agent-shell-title (input &optional style)
+(defun romacs-agent-shell-title (input)
   "Describe shell INPUT for a tool row or worker activity.
 Use a known action, a script heading, a description for a long command,
-or the command itself, passing just that command through STYLE if given."
+or the command itself."
   (let* ((raw (gethash "command" input))
          (command (romacs-agent-shell-command raw t))
          (description (gethash "description" input))
@@ -171,7 +171,6 @@ or the command itself, passing just that command through STYLE if given."
                     (and (stringp raw) (< (length raw) 65536) (string-search "export " raw)))
                 (romacs-agent-shell--action command)))
           ((string-empty-p command) "Running a command")
-          (style (funcall style command))
           (t command))))
 
 (provide 'romacs-agent-shell)

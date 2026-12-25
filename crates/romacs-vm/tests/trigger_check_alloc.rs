@@ -1,14 +1,10 @@
-//! One-test process: the redisplay trigger's check allocates nothing. A
+//! The redisplay trigger's check allocates nothing. A
 //! check runs after every timer and process filter; an allocation in it
 //! costs what the allocator's state makes it cost at that moment, so the
 //! check's cost moves with whatever else the process did (`display_stages`'
 //! `trigger_instructions`).
 use romacs_vm::{Staleness, Vm};
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::{Counting, measure};
-#[global_allocator]
-static A: Counting = Counting;
+use crate::counting_alloc::measure;
 
 /// A frame showing a buffer of lines, published and accepted.
 const SHOWN: &str = "(progn (setq mode-line-format nil)

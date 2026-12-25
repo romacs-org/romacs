@@ -42,19 +42,18 @@ colour, which no theme's syntax faces can make read as an error.")
 
 ;;; Messages and delegations
 
-(defface romacs-agent-delegate '((t :inherit romacs-working-running))
-  "Face of a delegated task's title: the theme's colour for work, never a
-syntax face's, which a theme may draw as red as an error.")
-(defface romacs-agent-message '((t :inherit romacs-working-running))
-  "The other session on a message's row: its sender, or the one it goes
-to; the theme's colour for work, never a syntax face's.")
+(defface romacs-agent-delegate '((t :inherit default :weight bold))
+  "Face of a delegated task's title: the text's own, as what an agent says
+is.  The theme's accent is the user's, and the mark before it has a colour.")
+(defface romacs-agent-message '((t :inherit romacs-agent-delegate))
+  "The other session on a message's row: its sender, or the one it goes to.")
 (defface romacs-agent-ui-sent '((t :inherit shadow :slant italic))
   "A message this chat sent another thread: set apart from words for the
 user.")
 
 ;;; Header faces
 
-(defface romacs-agent-model '((t :inherit font-lock-type-face))
+(defface romacs-agent-model '((t))
   "The model in a chat's header.")
 (defface romacs-agent-model-next '((t :inherit romacs-agent-model :slant italic))
   "The model a session switches to once its turn ends.")
@@ -67,7 +66,7 @@ user.")
 (defface romacs-agent-effort-low '((t :inherit (romacs-agent-effort success))) "Effort low.")
 (defface romacs-agent-effort-medium '((t :inherit (romacs-agent-effort font-lock-constant-face))) "Effort medium.")
 (defface romacs-agent-effort-high '((t :inherit romacs-agent-effort)) "Effort high.")
-(defface romacs-agent-effort-xhigh '((t :inherit (romacs-agent-effort warning))) "Effort xhigh.")
+(defface romacs-agent-effort-xhigh '((t :inherit romacs-agent-effort)) "Effort xhigh.")
 (defface romacs-agent-effort-max '((t :inherit (romacs-agent-effort error))) "Effort max.")
 (defface romacs-agent-effort-ultra '((t :inherit (romacs-agent-effort error) :underline t)) "Effort ultra.")
 (defface romacs-agent-context '((t :inherit font-lock-number-face))
@@ -82,8 +81,6 @@ user.")
   "A chat's header: its harness edits files unasked, and asks the rest.")
 (defface romacs-agent-mode-plan '((t :inherit font-lock-keyword-face :weight bold))
   "A chat's header: its harness plans and changes nothing.")
-(defface romacs-agent-mode-unknown '((t :inherit shadow))
-  "A chat's header: its harness's permission mode not known.")
 (defface romacs-agent-speed '((t :weight normal)) "A faster service tier reported by a harness.")
 
 ;;; A session's permission mode
@@ -103,7 +100,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
   (pcase kind
     ('bypass 'romacs-agent-mode-bypass) ('auto 'romacs-agent-mode-auto)
     ('ask 'romacs-agent-mode-ask) ('edits 'romacs-agent-mode-edits)
-    ('plan 'romacs-agent-mode-plan) (_ 'romacs-agent-mode-unknown)))
+    ('plan 'romacs-agent-mode-plan)))
 
 ;;; A state's mark
 
@@ -173,12 +170,12 @@ each character, but the joiners and variation selectors between them."
     (and glyph (romacs-agent-ui--glyph glyph word face))))
 
 (defun romacs-agent-ui--count (state count &optional one)
-  "COUNT of what is in STATE: its glyph and the count, else the count and
-its word, ONE for a single one if given."
+  "COUNT of what is in STATE: its glyph and the count, or with none to draw
+the count and its word, ONE for a single one if given."
   (pcase-let* ((`(,_ ,glyph ,word ,face) state)
-               (shown (romacs-agent-ui--glyph glyph word face))
+               (drawn (and glyph (not (equal (substring-no-properties (romacs-agent-ui--glyph glyph word face)) word))))
                (word (downcase (or (and (= count 1) one) word))))
-    (propertize (if (equal (substring-no-properties shown) (nth 2 state)) (format "%d %s" count word)
+    (propertize (if (not drawn) (format "%d %s" count word)
                   (format "%s %d" (romacs-agent-glyph glyph) count))
                 'face face 'help-echo (format "%d %s" count word))))
 

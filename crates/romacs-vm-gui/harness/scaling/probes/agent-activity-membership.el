@@ -16,7 +16,7 @@
           (romacs-agent-ui--children-flush))
   :cleanup (with-current-buffer (cadr it)
              (goto-char (point-min))
-             (unless (and (search-forward (format "Subagents (%d)" n) nil t)
+             (unless (and (search-forward (format "%d subagents" n) nil t)
                           (search-forward (format "worker-%d " (1- (/ n 2))) nil t)
                           (zerop (forward-line 1)) (search-forward "Extra" (line-end-position) t)
                           (zerop (forward-line 1))

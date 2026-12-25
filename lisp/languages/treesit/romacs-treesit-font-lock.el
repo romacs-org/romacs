@@ -66,19 +66,29 @@ settings or their enable flags changed."
                                   (nreverse runs)))))))
     (cddr romacs-treesit--font-lock-runs)))
 
+(defun romacs-treesit--root-nodes (start end)
+  "The root of each parser that sees the text from START to END.
+An error when the primary parser has none; another one is left out."
+  (when treesit-primary-parser (treesit-parser-root-node treesit-primary-parser))
+  (delq nil (mapcar (lambda (parser)
+                      (condition-case nil (treesit-parser-root-node parser)
+                        (treesit-parse-error nil)))
+                    (append (treesit-local-parsers-on start end) (treesit-parser-list)))))
+
 (defun treesit-font-lock-fontify-region (start end &optional loudly)
   "Fontify the region between START and END.
+Text whose primary parser has no tree is a `treesit-parse-error', its
+faces left as they are.
 If LOUDLY is non-nil, display some debugging information."
   (when (or loudly treesit--font-lock-verbose)
     (message "Fontifying region: %s-%s" start end))
   (treesit-update-ranges start end)
-  (font-lock-unfontify-region start end)
-  (let* ((root-nodes (mapcar #'treesit-parser-root-node
-                             (append (treesit-local-parsers-on start end) (treesit-parser-list))))
+  (let* ((root-nodes (romacs-treesit--root-nodes start end))
          (expand treesit--font-lock-query-expand-range)
          (query-start (max (- start (car expand)) (point-min)))
          (query-end (min (+ end (cdr expand)) (point-max)))
          (region (cons start end)))
+    (font-lock-unfontify-region start end)
     ;; GNU's deterministic choice of "fast mode" (bug#60691, bug#60223),
     ;; its tree walk stopped as soon as it decides.
     (when (and treesit-font-lock-settings (eq treesit--font-lock-fast-mode 'unspecified))

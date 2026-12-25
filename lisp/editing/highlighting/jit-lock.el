@@ -450,6 +450,12 @@ Defaults to the whole buffer.  END can be out of bounds."
                  ((`(,tight-beg ,tight-end ,loose-beg ,_loose-end)
                    (condition-case err
                        (jit-lock--run-functions start next)
+                     ;; Its text has no tree until it changes: it keeps
+                     ;; what faces it has, and is fontified once it has one.
+                     (treesit-parse-error
+                      (put-text-property start next 'fontified nil)
+                      (setq end next)
+                      (list start next start next))
                      ;; If the user quits (which shouldn't happen in normal
                      ;; on-the-fly jit-locking), make sure the fontification
                      ;; will be performed before displaying the block again.
@@ -581,6 +587,8 @@ non-nil in a repeated invocation of this function."
 	(if (buffer-live-p buffer)
 	    (with-current-buffer buffer
 	      (if (and jit-lock-mode
+		       ;; Text with no tree to give now is not waited for.
+		       (not (romacs--treesit-parsing-p))
 		       (setq start (jit-lock-stealth-chunk-start (point))))
 		  ;; Fontify one block of at most `jit-lock-chunk-size'
 		  ;; characters.

@@ -121,6 +121,17 @@ selected frame's top-level frame), if it has one there."
 (defvar romacs-layer--display-table nil
   "`romacs-layer-display-table', once made.")
 
+(defun romacs-layer-make-display-table (&rest slots)
+  "A display table with SLOTS, the index of an extra slot and its value, ….
+Made as disp-table.el's `make-display-table' makes one, without loading that
+file: it gives `standard-display-table' a value and so every window a display
+table to look through, its plain text too."
+  (unless (get 'display-table 'char-table-extra-slots)
+    (put 'display-table 'char-table-extra-slots 18))
+  (let ((table (make-char-table 'display-table nil)))
+    (while slots (set-char-table-extra-slot table (pop slots) (pop slots)))
+    table))
+
 (defun romacs-layer-display-table ()
   "The display table Romacs's own text surfaces show: a truncated line
 ends in `›' and a continued row in a blank, where a window without
@@ -128,15 +139,8 @@ fringes, as every layer is, shows `$' and `\\'.  The window
 keeps one column for that glyph, so it must be one cell in the frame's
 font: Iosevka's own `…' is two."
   (or romacs-layer--display-table
-      ;; Made as disp-table.el's `make-display-table' makes one, without
-      ;; loading that file, which gives `standard-display-table' a value
-      ;; and so every window a display table to look through.
-      (progn (unless (get 'display-table 'char-table-extra-slots)
-               (put 'display-table 'char-table-extra-slots 18))
-             (let ((table (make-char-table 'display-table nil)))
-               (set-char-table-extra-slot table 0 ?›)
-               (set-char-table-extra-slot table 1 ?\s)
-               (setq romacs-layer--display-table table)))))
+      ;; The marks of a truncated and of a continued line.
+      (setq romacs-layer--display-table (romacs-layer-make-display-table 0 ?› 1 ?\s))))
 
 (defun romacs-layer-wrap-words (&optional buffer)
   "Make BUFFER (the current buffer) wrap its lines at words, as prose,
@@ -271,13 +275,13 @@ frame's value, meant for text one reads, would push their last rows out."
 (defun romacs-layer--placement (position columns lines border &optional root spacing)
   "Where POSITION puts a layer of COLUMNS by LINES with BORDER pixels on ROOT:
 \(LEFT TOP WIDTH HEIGHT), outer position and text size in pixels.  Each of
-LINES is SPACING pixels taller than the frame's."
+LINES, whole or not, is SPACING pixels taller than the frame's."
   (let* ((root (romacs-layer--position-root position root))
          (cw (frame-char-width root)) (ch (frame-char-height root))
          (inset (frame-internal-border-width root))
          (frame-width (- (frame-text-width root) (* 2 border)))
-         (width (and columns (min (* columns cw) frame-width)))
-         (height (and lines (* lines (+ ch (or spacing 0)))))
+         (width (and columns (min (round (* columns cw)) frame-width)))
+         (height (and lines (round (* lines (+ ch (or spacing 0))))))
          (outer-height (and height (+ height (* 2 border)))))
     (pcase position
       ('bottom
@@ -332,8 +336,8 @@ POSITION is `bottom', `float' (centred, a margin above the bottom),
 `center', `point', (drawer left|right), (at WINDOW POS),
 \(window-bottom WINDOW ...) or (window-bottom-center WINDOW ...),
 `romacs-layer-position' by default; nil, showing nothing, when POS is
-not shown in WINDOW.  COLUMNS and LINES size it, by default to BUFFER's
-text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
+not shown in WINDOW.  COLUMNS and LINES, whole or not, size it, by default
+to BUFFER's text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
 ROOT overrides the parent top-level frame; window-bearing positions derive
 it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the

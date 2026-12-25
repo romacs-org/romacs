@@ -6,17 +6,17 @@
 use std::ops::Range;
 
 use super::elements::{
-    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, ListItem, PlanningData, line_bounds,
-    skip_indent,
+    AffiliatedKeyword, Element, ElementKind, GreaterBlockKind, PlanningData, line_bounds, skip_indent,
 };
 use super::headline::HeadlineData;
 use super::fontify_runs::{
     FaceKind, FontifyResult, LinkSpan, NO_LINK, RawSpan, RunFlags, SrcBlockSpan, coalesce_ordered,
     flatten_overlapping,
 };
+use super::list_rows::{ListRows, checkbox_state, item_contents, leading_paragraph_end, parse_item_elements, siblings};
 use super::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_polled};
 use super::presentation::{PresentationSpan, block_span, properties_span};
-use super::scanner::{RangeStart, ends_paragraph, parse_elements_in_range};
+use super::scanner::{RangeStart, parse_elements_in_range};
 use super::scanner_cache::ScanCache;
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -69,11 +69,12 @@ pub(crate) fn fontify_runs_in_polled(
     ctx.finish()
 }
 
+#[expect(clippy::large_enum_variant, reason = "Most work is an element; a box would cost each an allocation")]
 enum FontifyWork {
     Range { range: Range<usize>, depth: u16, start: RangeStart },
     Elem { elem: Element, depth: u16 },
-    ListItem { item: ListItem, depth: u16 },
-    ItemBody { range: Range<usize>, depth: u16 },
+    ListItem { rows: ListRows, index: usize, limit: usize, depth: u16 },
+    ItemBody { range: Range<usize>, rows: Option<ListRows>, depth: u16 },
     Span { range: Range<usize>, depth: u16, face: FaceKind, flags: RunFlags },
 }
 
@@ -106,32 +107,37 @@ impl EmitCtx<'_, '_, '_> {
                     self.expand_range(range, depth, start)?;
                 }
                 FontifyWork::Elem { elem, depth } => self.emit_element(elem, depth)?,
-                FontifyWork::ListItem { item, depth } => self.emit_list_item(item, depth),
-                FontifyWork::ItemBody { range, depth } => self.emit_item_body(range, depth)?,
+                FontifyWork::ListItem { rows, index, limit, depth } => self.emit_list_item(rows, index, limit, depth),
+                FontifyWork::ItemBody { range, rows, depth } => self.emit_item_body(range, rows, depth)?,
                 FontifyWork::Span { range, depth, face, flags } => self.push(range, depth, face, flags),
             }
         }
         Ok(())
     }
 
+    /// Whether any of `range`, which must be in the text at hand, gets colours.
+    fn shows(&self, range: &Range<usize>) -> bool {
+        !range.is_empty()
+            && range.start >= self.base
+            && range.end <= self.base + self.bytes.len()
+            && range.end > self.clip.start
+            && range.start < self.clip.end
+    }
+
     fn expand_range(&mut self, range: Range<usize>, depth: u16, start: RangeStart) -> Result<(), OrgInterrupted> {
-        if range.start >= range.end
-            || range.start < self.base
-            || range.end > self.base + self.bytes.len()
-            || range.end <= self.clip.start
-            || range.start >= self.clip.end
-        {
+        if !self.shows(&range) {
             return Ok(());
         }
         let rel = (range.start - self.base)..(range.end - self.base);
         let elems = parse_elements_in_range(
             self.bytes, self.base, rel, start, self.cfg, &mut self.cache, self.poll,
         )?;
-        self.work.reserve(elems.len());
-        for elem in elems.into_iter().rev() {
-            self.work.push(FontifyWork::Elem { elem, depth });
-        }
+        self.push_elements(elems, depth);
         Ok(())
+    }
+
+    fn push_elements(&mut self, elems: Vec<Element>, depth: u16) {
+        self.work.extend(elems.into_iter().rev().map(|elem| FontifyWork::Elem { elem, depth }));
     }
 
     #[inline]
@@ -185,22 +191,17 @@ impl EmitCtx<'_, '_, '_> {
             ElementKind::Comment { value } => self.push(value, depth, FaceKind::Comment, RunFlags::NONE),
             ElementKind::FixedWidth { value } => self.push(value, depth, FaceKind::Code, RunFlags::NONE),
             ElementKind::Table { rows, tblfm } => self.emit_table(&rows, &tblfm, depth)?,
-            ElementKind::PlainList { items, .. } => self.enqueue_list_items(items, depth),
+            ElementKind::PlainList { rows, first, .. } => {
+                self.work.push(FontifyWork::ListItem { rows, index: first, limit: contents.map_or(end, |(_, limit)| limit), depth });
+            }
             ElementKind::FootnoteDefinition { label } => self.emit_footnote_def(post_aff, end, contents, label, depth),
             ElementKind::LatexEnvironment { value, .. } => self.emit_latex_env(value, depth)?,
             ElementKind::Clock { timestamp, .. } => self.emit_clock(post_aff, end, timestamp, depth),
             ElementKind::DiarySexp { value } => self.push(value, depth, FaceKind::Date, RunFlags::NONE),
             ElementKind::Paragraph => if let Some((cb, ce)) = contents { self.emit_inline_objects(cb..ce, depth.saturating_add(1))?; },
-            ElementKind::HorizontalRule | ElementKind::Section | ElementKind::NodeProperty { .. } | ElementKind::TableRow { .. } => {}
+            ElementKind::HorizontalRule | ElementKind::Section | ElementKind::Item { .. } | ElementKind::NodeProperty { .. } | ElementKind::TableRow { .. } => {}
         }
         Ok(())
-    }
-
-    fn enqueue_list_items(&mut self, items: Vec<ListItem>, depth: u16) {
-        self.work.reserve(items.len());
-        for item in items.into_iter().rev() {
-            self.work.push(FontifyWork::ListItem { item, depth });
-        }
     }
 
     fn emit_affiliated(&mut self, aff: &AffiliatedKeyword, depth: u16) {
@@ -462,11 +463,25 @@ impl EmitCtx<'_, '_, '_> {
         Ok(())
     }
 
-    fn emit_list_item(&mut self, item: ListItem, depth: u16) {
-        if let Some((cb_range, _)) = item.checkbox {
+    /// Colour an item and leave the next one to the work list.
+    fn emit_list_item(&mut self, rows: ListRows, index: usize, limit: usize, depth: u16) {
+        let row = &rows[index];
+        if row.begin >= self.clip.end {
+            return;
+        }
+        if let Some(next) = siblings(&rows, index).nth(1) {
+            self.work.push(FontifyWork::ListItem { rows: rows.clone(), index: next, limit, depth });
+        }
+        if row.end <= self.clip.start {
+            return;
+        }
+        let is_box = |range: &Range<usize>| {
+            checkbox_state(&self.bytes[(range.start - self.base)..(range.end - self.base)]).is_some()
+        };
+        if let Some(cb_range) = row.checkbox.clone().filter(is_box) {
             self.push(cb_range, depth.saturating_add(1), FaceKind::Checkbox, RunFlags::NONE);
         }
-        if let Some(tag) = item.tag {
+        if let Some(tag) = row.tag.clone() {
             let mut tag_end = tag.end;
             if tag_end >= self.base && tag_end <= self.base + self.bytes.len() {
                 let after = &self.bytes[(tag_end - self.base)..];
@@ -477,8 +492,14 @@ impl EmitCtx<'_, '_, '_> {
             }
             self.push(tag.start..tag_end, depth.saturating_add(1), FaceKind::ListDt, RunFlags::NONE);
         }
-        if let Some((cb, ce)) = item.contents_begin.zip(item.contents_end) {
-            self.work.push(FontifyWork::ItemBody { range: cb..ce, depth: depth.saturating_add(2) });
+        let contents = item_contents(self.bytes, self.base, row, limit);
+        // Markup can start in the tag and end after it, so both are read as one text.
+        let text = match &row.tag {
+            Some(tag) => Some(tag.start..contents.map_or(tag.end, |contents| contents.end)),
+            None => contents,
+        };
+        if let Some(range) = text {
+            self.work.push(FontifyWork::ItemBody { range, rows: Some(rows), depth: depth.saturating_add(2) });
         }
     }
 
@@ -494,41 +515,27 @@ impl EmitCtx<'_, '_, '_> {
         let flags = RunFlags::MOUSE_CLICKABLE.union(RunFlags::FONT_LOCK_MULTILINE).union(RunFlags::FOOTNOTE_DEF);
         self.push(marker, depth.saturating_add(1), FaceKind::Footnote, flags);
         if let Some((cb, ce)) = contents {
-            self.work.push(FontifyWork::ItemBody { range: cb..ce, depth: depth.saturating_add(2) });
+            self.work.push(FontifyWork::ItemBody { range: cb..ce, rows: None, depth: depth.saturating_add(2) });
         }
     }
 
-    fn emit_item_body(&mut self, range: Range<usize>, depth: u16) -> Result<(), OrgInterrupted> {
-        if range.start >= range.end
-            || range.start < self.base
-            || range.end > self.base + self.bytes.len()
-            || range.end <= self.clip.start
-            || range.start >= self.clip.end
-        {
+    fn emit_item_body(
+        &mut self,
+        range: Range<usize>,
+        rows: Option<ListRows>,
+        depth: u16,
+    ) -> Result<(), OrgInterrupted> {
+        if !self.shows(&range) {
             return Ok(());
         }
-        let rel_start = range.start - self.base;
-        let rel_end = range.end - self.base;
-        if rel_start == 0 || self.bytes[rel_start - 1] == b'\n' {
-            self.work.push(FontifyWork::Range { range, depth, start: RangeStart::Body });
-            return Ok(());
+        let mut rel = (range.start - self.base)..(range.end - self.base);
+        if let Some(text_end) = leading_paragraph_end(self.bytes, &rel, &mut self.cache, self.poll)? {
+            self.emit_inline_objects(range.start..(self.base + text_end), depth)?;
+            rel.start = text_end;
         }
-        let (_, first_next) = line_bounds(&self.bytes[..rel_end], rel_start);
-        if first_next >= rel_end {
-            return self.emit_inline_objects(range, depth);
-        }
-        let mut cur = first_next;
-        while cur < rel_end {
-            self.poll.tick()?;
-            let (lend, lnext) = line_bounds(&self.bytes[..rel_end], cur);
-            let line = &self.bytes[cur..lend];
-            if ends_paragraph(self.bytes, line, lnext, rel_end, &mut self.cache, self.poll)? { break; }
-            cur = lnext;
-        }
-        let first_para_end = self.base + cur;
-        self.emit_inline_objects(range.start..first_para_end, depth)?;
-        if first_para_end < range.end {
-            self.work.push(FontifyWork::Range { range: first_para_end..range.end, depth, start: RangeStart::Body });
+        if !rel.is_empty() {
+            let elems = parse_item_elements(self.bytes, self.base, rel, rows, self.cfg, &mut self.cache, self.poll)?;
+            self.push_elements(elems, depth);
         }
         Ok(())
     }

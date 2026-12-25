@@ -467,15 +467,17 @@ to read all."
     (and (eql version (car changes)) (cdr changes))))
 
 (defconst romacs-agent-ui--worker-kinds
-  '(((approval question) approval "Need you" romacs-agent-approval "Needs you")
+  '(((approval question) chip-you "Need you" romacs-agent-approval "Needs you")
     (failed failure "Failed" romacs-agent-error)
-    (subagents delegate "Working" romacs-agent-running)
-    (threads threads "Threads live" romacs-agent-running "Thread live"))
+    (subagents nil "Subagents" romacs-agent-dim "Subagent" "sub")
+    (threads nil "Threads live" romacs-agent-dim "Thread live" "thr"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE ONE), KIND a list for those that count together, GLYPH its mark's
-role (`romacs-agent-glyph-alist'), ONE the word for a single one if
-another: what wants the user, then its harness's own subagents running,
-then its delegated threads still live.")
+FACE ONE SHORT), KIND a list for those that count together, ONE the word
+for a single one if another, SHORT the word where there is little room,
+GLYPH its mark's role (`romacs-agent-glyph-alist') if it has one: what
+wants the user, by the mark of the threads' card, then, in words as quiet
+as that card's, its harness's own subagents running and its delegated
+threads still live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."
@@ -491,14 +493,19 @@ then its delegated threads still live.")
 (defun romacs-agent-ui--workers-summary (crew)
   "CREW as its session's header's counts by kind
 \(`romacs-agent-ui--worker-kinds'), or nil when none counts.  Hovering
-lists them (`romacs-agent-ui--workers-told')."
-  (when-let* ((parts (cl-loop for kind in romacs-agent-ui--worker-kinds
-                              for count = (cl-loop for one in (ensure-list (car kind))
-                                                       sum (romacs-agent-crew-count crew one))
-                              when (> count 0) collect (romacs-agent-ui--count kind count (nth 4 kind))))
-              (text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim))))
-    (add-text-properties 0 (length text) '(help-echo romacs-agent-ui--workers-told) text)
-    text))
+lists them (`romacs-agent-ui--workers-told').  Its `romacs-agent-ui-short'
+says the same in fewer columns."
+  (when-let* ((counts (cl-loop for kind in romacs-agent-ui--worker-kinds
+                               for count = (cl-loop for one in (ensure-list (car kind))
+                                                sum (romacs-agent-crew-count crew one))
+                               when (> count 0) collect (cons kind count))))
+    (cl-flet ((say (count)
+                (let ((text (mapconcat count counts (propertize " · " 'face 'romacs-agent-dim))))
+                  (propertize text 'help-echo #'romacs-agent-ui--workers-told))))
+      (propertize (say (pcase-lambda (`(,kind . ,count)) (romacs-agent-ui--count kind count (nth 4 kind))))
+                  'romacs-agent-ui-short
+                  (say (pcase-lambda (`((,key ,glyph ,word ,face ,_ ,short) . ,count))
+                         (romacs-agent-ui--count (list key glyph (or short word) face) count)))))))
 
 (defvar romacs-agent-ui--turn-starts (make-hash-table :test #'eq :weakness 'key)
   "Each session's last turn start seen live: (TIME . DONE-SEQ), the turn

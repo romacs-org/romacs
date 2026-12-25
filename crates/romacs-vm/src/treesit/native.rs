@@ -15,6 +15,8 @@ mod query_oracle;
 
 pub(super) use tree_sitter::{InputEdit, Point};
 use ffi::TSNode;
+use super::bound::{Bound, Halt, Progress, Reads};
+use super::memory;
 pub(crate) use super::query::{GrammarGraphs, Match, PredicateStep, Query};
 
 pub(crate) const ABI_VERSION: u32 = ffi::TREE_SITTER_LANGUAGE_VERSION;
@@ -318,6 +320,8 @@ impl AsRef<[u8]> for Chunk<'_> {
 /// end (GNU `treesit_read_buffer`).
 pub(crate) trait Source {
     fn read(&self, offset: usize) -> Chunk<'_>;
+    /// The bytes it has.
+    fn len(&self) -> usize;
 }
 
 thread_local! {
@@ -348,9 +352,26 @@ pub fn parses_in_process() -> usize {
 /// whose runtime parser stays in its source's process. A dead parser has no
 /// language, includes nothing and parses nothing.
 pub(crate) struct Parser(Option<tree_sitter::Parser>);
+/// Give the runtime the allocator that counts (`super::memory`), once a
+/// process.
+fn count_memory() {
+    static SET: std::sync::Once = std::sync::Once::new();
+    let counting = tree_sitter::Allocator { malloc: memory::malloc, calloc: memory::calloc, realloc: memory::realloc, free: memory::free };
+    // SAFETY: the four are libc's own, which the runtime uses unless told,
+    // so a block from before is theirs too, and `Once` lets one thread set
+    // them before it or another makes a parser (`runtime_parser`).
+    // UNSAFE(the runtime takes its allocator as C functions)
+    SET.call_once(|| unsafe { tree_sitter::set_allocator(Some(counting)) });
+}
+/// A parser of the runtime's own, whose memory counts: the one way to make
+/// one.
+pub(super) fn runtime_parser() -> tree_sitter::Parser {
+    count_memory();
+    tree_sitter::Parser::new()
+}
 impl Parser {
     pub(crate) fn new() -> Self {
-        Self(Some(tree_sitter::Parser::new()))
+        Self(Some(runtime_parser()))
     }
     /// A parser with no runtime parser, which parses nothing.
     pub(crate) fn dead() -> Self {
@@ -382,51 +403,68 @@ impl Parser {
             matches!(parser.included_ranges()[..], [range] if range.start_byte == 0 && range.end_byte >= length as usize)
         })
     }
-    /// `ts_parser_parse` of SOURCE, reusing OLD's unchanged subtrees.
-    pub(crate) fn parse(&mut self, old: Option<&Tree>, source: &dyn Source) -> Option<Tree> {
-        self.parse_until(old, source, &crate::quit::NativeStop::never()).expect("never stopped")
+    /// `ts_parser_parse` of SOURCE, reusing OLD's unchanged subtrees, for as
+    /// long as someone holds WANTED: what a thread parses.
+    pub(crate) fn parse(&mut self, old: Option<&Tree>, source: &dyn Source, wanted: &std::sync::Weak<()>) -> Result<Option<Tree>, Halt> {
+        self.parse_checked(old, source, Bound::of(source.len()), || wanted.strong_count() == 0)
     }
-    /// `parse`, asking STOP as it goes (the runtime's progress callback):
+    /// The first parse of rows a frame waits for: given up sooner.
+    pub(crate) fn parse_in_view(&mut self, source: &dyn Source) -> Result<Option<Tree>, Halt> {
+        self.parse_checked(None, source, Bound::in_view(source.len()), || false)
+    }
+    /// The same, asking STOP as it goes (the runtime's progress callback):
     /// Err once STOP stopped it, the parser reset so that the next parse
     /// starts afresh rather than resuming this one.
     pub(crate) fn parse_until(&mut self, old: Option<&Tree>, source: &dyn Source, stop: &crate::quit::NativeStop)
-                              -> Result<Option<Tree>, crate::quit::Stopped> {
-        let mut calls = 0u32;
-        self.parse_checked(old, source, stop.armed(), || {
+                              -> Result<Option<Tree>, Halt> {
+        let (armed, mut calls) = (stop.armed(), 0u32);
+        self.parse_checked(old, source, Bound::of(source.len()), || {
             calls = calls.wrapping_add(1);
-            calls.is_multiple_of(64) && stop.due()
+            armed && calls.is_multiple_of(64) && stop.due()
         })
     }
-    /// `parse`, given up past BUDGET of the parser's progress checks, one
+    /// The same, given up past BUDGET of the parser's progress checks, one
     /// each hundred parser operations, which it spends: Err then, the
     /// parser reset.
     pub(crate) fn parse_within(&mut self, old: &Tree, source: &dyn Source, budget: &mut u32)
-                               -> Result<Option<Tree>, crate::quit::Stopped> {
-        self.parse_checked(Some(old), source, true, || match budget.checked_sub(1) {
+                               -> Result<Option<Tree>, Halt> {
+        self.parse_checked(Some(old), source, Bound::of(source.len()), || match budget.checked_sub(1) {
             Some(left) => { *budget = left; false }
             None => true,
         })
     }
-    /// The parse, counting its progress checks and asking STOP at each
-    /// when ARMED.
-    fn parse_checked(&mut self, old: Option<&Tree>, source: &dyn Source, armed: bool, mut stop: impl FnMut() -> bool)
-                     -> Result<Option<Tree>, crate::quit::Stopped> {
+    /// The parse, asking STOP and BOUND at each of its progress checks;
+    /// given up, the parser is reset, which frees what the parse built.
+    fn parse_checked(&mut self, old: Option<&Tree>, source: &dyn Source, bound: Bound, mut stop: impl FnMut() -> bool)
+                     -> Result<Option<Tree>, Halt> {
         PARSES.with(|n| n.set(n.get() + 1));
         PARSES_IN_PROCESS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let (mut stopped, mut checks) = (false, 0u32);
-        let mut progress = |_: &tree_sitter::ParseState| {
-            checks = checks.saturating_add(1);
-            stopped = armed && stop();
-            if stopped { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
+        let Some(parser) = &mut self.0 else { return Ok(None) };
+        let (reads, over) = (Reads::default(), std::cell::Cell::new(false));
+        let mut read = |offset, _| {
+            // Past its bound the text ends here, so that the token does too.
+            if !reads.begin(offset, bound) {
+                over.set(true);
+                return Chunk::Text(&[]);
+            }
+            let chunk = source.read(offset);
+            reads.gave(offset, chunk.as_ref().len());
+            chunk
+        };
+        let mut run = Progress::new(bound, memory::held());
+        let (mut stopped, mut within) = (false, true);
+        let mut progress = |state: &tree_sitter::ParseState| {
+            within = run.check(runtime_field(state.current_byte_offset()), state.balancing(), &reads, memory::held());
+            stopped = stop();
+            if stopped || !within { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
         };
         let options = tree_sitter::ParseOptions::new().progress_callback(&mut progress);
-        let Some(parser) = &mut self.0 else { return Ok(None) };
-        let tree = parser.parse_with_options(&mut |offset, _| source.read(offset), old.map(|old| &old.inner), Some(options));
-        if stopped {
-            parser.reset();
-            return Err(crate::quit::Stopped);
+        let tree = parser.parse_with_options(&mut read, old.map(|old| &old.inner), Some(options));
+        if !stopped && within && !over.get() {
+            return Ok(tree.map(|tree| Tree::new(tree, old.is_none(), if old.is_some() { run.checks() } else { 0 })));
         }
-        Ok(tree.map(|tree| Tree::new(tree, old.is_none(), if old.is_some() { checks } else { 0 })))
+        parser.reset();
+        Err(if stopped { Halt::Stopped } else { Halt::Refused(run.refused()) })
     }
 }
 

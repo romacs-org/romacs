@@ -553,7 +553,7 @@ EXPECTED, when given with identical text, supplies the original faces."
                           (romacs-agent-fill-skip-tests--claude-text-message "msg-b" reply))))
     (romacs-agent-fill-skip-tests--check-live-window
      store records "msg-b" "\"type\":\"input_json_delta\""
-     (concat "  $ ls · index.el\n\n" (apply #'concat reply) "\n"))))
+     (concat "$ ls · index.el\n\n" (apply #'concat reply) "\n"))))
 
 (romacs-agent-fill-skip-tests--case live-window-second-block (harness store claude)
   (let* ((first '("First report: " "the index is readable."))

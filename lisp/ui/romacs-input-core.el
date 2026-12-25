@@ -87,7 +87,7 @@
   (romacs-faces-derive 'romacs-input-badge
                        (list :inherit 'romacs-input-surface :weight 'bold :foreground badge))
   (romacs-faces-derive 'romacs-input-key
-                       (list :inherit 'romacs-input-surface :weight 'semibold :foreground key))
+                       (list :weight 'semibold :foreground key))
   (romacs-faces-derive 'romacs-input-hint (list :inherit 'romacs-input-surface :foreground hint))
   (romacs-faces-derive 'romacs-input-placeholder
                        (list :inherit '(italic romacs-input-surface) :foreground ph)))
@@ -146,12 +146,16 @@ a scrolled window measures its lines unwrapped."
     (or (seq-find (lambda (other) (zerop (window-hscroll other))) (window-list (window-frame window) 'nomini))
         window)))
 
+(defun romacs-input--row-height (frame)
+  "The pixels a row of the current buffer takes on FRAME, its spacing and all."
+  (+ (frame-char-height frame) (romacs--line-height nil 'spacing)))
+
 (defun romacs-input--measure-rows (columns limit window)
   "The rows the current buffer takes in WINDOW wrapped to COLUMNS, at most LIMIT,
 as the layout that draws it lays it out: overlays, images and all."
   (let* ((window (romacs-input--unscrolled-window window))
          (frame (window-frame window))
-         (line (frame-char-height frame))
+         (line (romacs-input--row-height frame))
          ;; The input wraps, however narrow the window it is over.
          (truncate-partial-width-windows nil)
          ;; It only marks where rows end, and plain text is read in place.
@@ -186,9 +190,12 @@ COLUMNS, from 1 to LIMIT."
                   &key min-columns max-columns (side-inset 16) (bottom-inset 22)
                   (top-inset 12) (header-lines 0) window)
   "Compute window-clamped floating input geometry for TEXT over WINDOW.
-Returns a plist (:columns COLS :lines TOTAL :body BODY :header HEADER
-:fits FITS :too-small SMALL).  Fits both width and height inside
-WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
+Returns a plist (:columns COLS :width WIDTH :lines TOTAL :body BODY
+:header HEADER :fits FITS :too-small SMALL).  WIDTH is in pixels: all the
+room there is, or that of MAX-COLUMNS.  HEADER-LINES need not be whole: a
+header is as high as its text, a row of CHAR-HEIGHT may be more.  Fits both
+width and height inside WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER
+before counting rows."
   (let* ((cw (max 1 char-width))
          (ch (max 1 char-height))
          (avail-w (- window-width (* 2 side-inset) (* 2 border)))
@@ -196,19 +203,20 @@ WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
          (win-cols (/ avail-w cw))
          (avail-rows (/ avail-h ch))
          (hdr (if (>= avail-rows (+ header-lines 1)) header-lines 0))
-         (room-body (max 0 (- avail-rows hdr)))
+         (room-body (max 0 (floor (- avail-rows hdr))))
          (too-small (or (< room-body 1) (< avail-w (* 8 cw))))
          (cols (let ((base (if max-columns (min max-columns win-cols) win-cols)))
-                 (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base)))))
+                 (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base))))
+         (width (if (= cols win-cols) avail-w (* cols cw))))
     (if too-small
-        (list :columns cols :lines 1 :body 1 :header 0 :fits nil :too-small t)
+        (list :columns cols :width width :lines 1 :body 1 :header 0 :fits nil :too-small t)
       (let* ((eff-max (max 1 (min max-lines room-body)))
              (eff-min (min (max 1 min-lines) eff-max))
              (wrap-cols (max 1 (- cols 3)))
              (limit (1+ eff-max))
              (wrapped (romacs-input--text-rows (or text "") wrap-cols limit window))
              (body (max eff-min (min eff-max wrapped))))
-        (list :columns cols :lines (+ hdr body) :body body :header hdr
+        (list :columns cols :width width :lines (+ hdr body) :body body :header hdr
               :fits (<= wrapped eff-max) :too-small nil)))))
 
 (defun romacs-input--accent-keys (hint)
@@ -285,8 +293,9 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
         (or (romacs-color-hex (face-foreground 'romacs-input-badge nil t))
             (romacs-color-hex (face-foreground 'romacs-input-surface nil t)))))))
 
-(defun romacs-input--frame-parameters (&optional rim)
-  "Child-frame parameters for an open focusable floating input with RIM."
+(defun romacs-input--frame-parameters (&optional rim below)
+  "Child-frame parameters for an open focusable floating input with RIM.
+The page under it ends at its top edge: none shows in the BELOW pixels under it."
   (let ((edge (or rim 'romacs-layer-glow))
         (cursor (romacs-input--cursor-color)))
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
@@ -295,6 +304,7 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
           `((romacs-layer-outline-face . ,edge)
             (romacs-layer-glow-face . ,edge)))
       ,@(when cursor `((cursor-color . ,cursor)))
+      (romacs-layer-ground . ,below)
       (romacs-popup-kind . input)
       (romacs-layer-interaction . focusable)
       (no-accept-focus . nil)

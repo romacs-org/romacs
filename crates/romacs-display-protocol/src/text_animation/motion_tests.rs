@@ -116,11 +116,15 @@ fn an_overlay_starts_at_its_anchors_column_on_its_placed_row() {
     assert_eq!((placed.rise, placed.row_byte), (Some((100.0, 16.0)), Some(0)));
     let mut anchored = placed.clone();
     anchored.row_byte = Some(3);
-    let (rect, clip, row_height) = anchored.anchored_block(&frame).unwrap();
+    let (rect, clip, strike) = anchored.anchored_block(&frame).unwrap();
     assert_eq!(rect, Rect::new(24.0, 100.0, 16.0, 16.0));
-    assert_eq!((clip, row_height), (Some(Rect::new(0.0, 0.0, 400.0, 300.0)), 16.0));
-    let overlay = anchored.overlay((rect, clip, row_height), 0.25, false);
+    assert_eq!((clip, strike), (Some(Rect::new(0.0, 0.0, 400.0, 300.0)), 8.0));
+    let overlay = anchored.overlay((rect, clip, strike), 0.25, false);
     assert_eq!((overlay.rect, overlay.moved, overlay.still), (rect, 0.25, false));
+    // Its line falls where its face strikes a stretch beside it through.
+    let mut taller = frame.clone();
+    taller.faces.insert(FaceId::new(0), crate::face::Face { font_ascent: 9, ..crate::face::Face::new(FaceId::new(0)) });
+    assert_eq!(anchored.anchored_block(&taller).map(|block| block.2.to_bits()), Some(6.0f32.to_bits()));
     // Another window's frame or a row elsewhere: none.
     assert_eq!(TextAnimation { window: 2, ..anchored.clone() }.anchored_block(&frame), None);
     assert_eq!(TextAnimation { rise: Some((140.0, 16.0)), ..anchored }.anchored_block(&frame), None);

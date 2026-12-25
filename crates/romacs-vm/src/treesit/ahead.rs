@@ -12,12 +12,13 @@
 //! gives. Anything that asks for the tree sooner waits for the thread, which
 //! is no longer than parsing itself.
 
+use super::bound::{Halt, Refused};
 use super::{Change, Core, EarlySlot, Finished, Reader, native, note_early_landed};
 use crate::text::{FrozenText, TextBody};
 use crate::{Value, Vm, data};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// The most edits a tree catches up with after its parse; more, and the
@@ -37,14 +38,17 @@ pub(crate) struct Ahead {
     visible: (i64, i64),
     changes: Vec<Change>,
     result: Receipt<Landed>,
+    /// The thread parses for as long as a parser riding it holds this.
+    wanted: Arc<()>,
 }
 
 /// `Send`, as a `Vm` moving to another thread needs its parsers' reparses to be.
 const _: fn() = || { fn send<T: Send>() {} send::<Ahead>(); };
 
 /// What the thread sends: the tree, with how it differs from the parser's
-/// previous published tree published on it, when it had one.
-type Landed = native::Tree;
+/// previous published tree published on it, when it had one, or that the
+/// text has none.
+type Landed = Result<native::Tree, Refused>;
 
 /// Where the thread sends one parser's copy of its result.
 type Subscriber = mpsc::Sender<Option<Landed>>;
@@ -56,6 +60,15 @@ pub(super) enum Receipt<T> {
         receiver: mpsc::Receiver<Option<T>>,
     },
     Ready(Option<T>),
+}
+
+/// A parse's end as its thread sends it, the tree through DONE.
+pub(super) fn parsed<T>(end: Result<Option<native::Tree>, Halt>, done: impl FnOnce(native::Tree) -> T) -> Option<Result<T, Refused>> {
+    match end {
+        Ok(tree) => tree.map(|tree| Ok(done(tree))),
+        Err(Halt::Refused(refused)) => Some(Err(refused)),
+        Err(Halt::Stopped) => None,
+    }
 }
 
 impl<T> Receipt<T> {
@@ -92,6 +105,7 @@ impl View {
 /// starter's once the round has ended (it drops JOIN).
 struct Started {
     view: View,
+    wanted: Arc<()>,
     join: mpsc::Sender<Subscriber>,
 }
 
@@ -116,6 +130,8 @@ impl Ahead {
     /// where the round's twins join it.
     fn start(slot: EarlySlot, job: Job, text: FrozenText, revision: Option<native::Revision>,
              wake: crate::process_jobs::Wake) -> Option<(Self, mpsc::Sender<Subscriber>)> {
+        let wanted = Arc::new(());
+        let asked = Arc::downgrade(&wanted);
         let (sender, receiver) = mpsc::channel();
         let (join, joins) = mpsc::channel::<Subscriber>();
         let visible = job.visible;
@@ -127,7 +143,7 @@ impl Ahead {
             let mut parser = native::Parser::new();
             let tree = (parser.set_language(&job.language) && parser.set_included_ranges(&job.ranges)).then(|| {
                 let reader = Reader::new(Some(&text), visible);
-                parser.parse(behind.as_ref().or(old.as_ref()), &reader).map(|mut new| {
+                parsed(parser.parse(behind.as_ref().or(old.as_ref()), &reader, &asked), |mut new| {
                     // A first parse has no old tree to differ from.
                     if let (Some(old), Some(revision)) = (old.as_ref(), revision) {
                         let changed = new.changed_since(old);
@@ -149,19 +165,28 @@ impl Ahead {
             // gone since leaves the others theirs. The round ends without
             // waiting on this thread, and the starter's tree follows.
             for subscriber in joins {
-                let _ = subscriber.send(tree.as_ref().map(native::Tree::duplicate));
+                let _ = subscriber.send(tree.as_ref().map(|tree| tree.as_ref().map(native::Tree::duplicate).map_err(|refused| *refused)));
             }
             let _ = sender.send(tree);
             note_early_landed();
             wake();
         }).ok()?;
-        Some((Self { visible, changes: Vec::new(), result: Receipt::Waiting { receiver } }, join))
+        Some((Self { visible, changes: Vec::new(), result: Receipt::Waiting { receiver }, wanted }, join))
     }
     /// A reparse the evaluator ran before the frame that asks for it
     /// (`Vm::treesit_parse_now`): landed, its tree over the text as it
     /// stands in VISIBLE.
     fn landed(visible: (i64, i64), tree: native::Tree) -> Self {
-        Self { visible, changes: Vec::new(), result: Receipt::Ready(Some(tree)) }
+        Self { visible, changes: Vec::new(), result: Receipt::Ready(Some(Ok(tree))), wanted: Arc::new(()) }
+    }
+    /// The refusal of the text as it stands, when that is what landed, and
+    /// the region it is for.
+    pub(crate) fn refused(&mut self) -> Option<((i64, i64), Refused)> {
+        let current = self.current();
+        match self.result {
+            Receipt::Ready(Some(Err(refused))) if current => Some((self.visible, refused)),
+            _ => None,
+        }
     }
     /// Whether the result is in and the text unchanged since the parse
     /// began: its tree is the parser's next as it is.
@@ -189,7 +214,7 @@ impl Ahead {
     /// any (such a tree is an old one, nearer the text than the parser's
     /// own).
     pub(crate) fn finish(self, text: &TextBody) -> Option<Finished> {
-        let Receipt::Ready(Some(tree)) = self.result else { return None };
+        let Receipt::Ready(Some(Ok(tree))) = self.result else { return None };
         Core::replay(self.visible, tree, &self.changes, text)
     }
 }
@@ -252,6 +277,27 @@ impl Vm {
             .and_then(|text| text.treesit.early.as_mut())
             .is_some_and(super::Early::pending))
     }
+    /// Whether BUFFER's primary parser was refused a tree of the text it
+    /// sees: another one's refusal leaves BUFFER its faces.
+    pub(crate) fn treesit_refused(&mut self, buffer: Value) -> crate::Result<bool> {
+        if self.treesit_text_of(buffer)?.is_none_or(|text| text.treesit.parsers.is_empty()) {
+            return Ok(false);
+        }
+        let slot = self.slot("treesit-primary-parser");
+        let primary = self.value_in_buffer_or_nil(slot, buffer)?;
+        self.treesit_parser_refused(primary)
+    }
+    /// Whether PARSER was refused a tree of its buffer's accessible text now,
+    /// or of all of it, which Font Lock widens to.
+    fn treesit_parser_refused(&mut self, parser: Value) -> crate::Result<bool> {
+        let Some(data::Object::Treesit(object)) = self.object_if(parser) else { return Ok(false) };
+        let super::Object::Parser(p) = &**object else { return Ok(false) };
+        let (core, own) = (p.core.clone(), p.buffer);
+        let Some(region) = self.treesit_view(own)? else { return Ok(false) };
+        let whole = self.treesit_text_of(own)?.map_or(region, |text| (1, i64::try_from(text.len_bytes()).unwrap_or(i64::MAX).saturating_add(1)));
+        let mut c = core.borrow_mut();
+        Ok(c.refusal(region).or_else(|| c.refusal(whole)).is_some())
+    }
     /// Whether a parser of BUFFER's text has a tree.
     pub(crate) fn treesit_has_tree(&mut self, buffer: Value) -> crate::Result<bool> {
         Ok(self.treesit_cores(buffer)?.iter().any(|(_, core)| core.borrow().tree.is_some()))
@@ -286,6 +332,11 @@ impl Vm {
         let mut state = State::None;
         let mut started = (cores.len() > 1).then(Vec::new);
         for (parser, core) in cores.iter().cloned() {
+            // The text it sees has no tree, until an edit.
+            if self.treesit_parser_refused(parser)? {
+                core.borrow_mut().waiting_slot = false;
+                continue;
+            }
             // A shared text's treeless parser parses when asked: no thread
             // starts its first parse, it waits for none, and a first parse
             // already on one (started before the text was shared) defers
@@ -341,6 +392,18 @@ impl Vm {
         }
         Ok(own)
     }
+    /// BUFFER is about to be killed: nothing takes the trees its threads
+    /// parse, so they stop. The early parse is its base's when it has one.
+    pub(crate) fn treesit_stop_threads(&mut self, buffer: Value) -> crate::Result<()> {
+        for (_, core, _) in self.treesit_own_parsers(buffer)? {
+            core.borrow_mut().ahead = None;
+        }
+        if let data::Object::Buffer(text) = self.object_mut(buffer)?
+            && text.base == Value::NIL {
+            text.treesit.early = None;
+        }
+        Ok(())
+    }
     /// Whether a parser of BUFFER's own is still to reparse, its reparse
     /// landed or not: `treesit--pre-redisplay` would take it, with the
     /// ranges it changed.
@@ -348,7 +411,7 @@ impl Vm {
         let shared = self.treesit_shared(buffer)?;
         Ok(self.treesit_own_parsers(buffer)?.iter().any(|(_, core, _)| {
             let c = core.borrow();
-            c.need_reparse && c.can_parse_ahead(shared)
+            c.due() && c.can_parse_ahead(shared)
         }))
     }
     /// Parse BUFFER's text for its small edit here, before the frame that
@@ -364,7 +427,7 @@ impl Vm {
     pub(crate) fn treesit_parse_now(&mut self, buffer: Value, mut budget: u32) -> crate::Result<bool> {
         let mut parsed: Vec<(View, native::Tree)> = Vec::new();
         for (native, core, within) in self.treesit_own_parsers(buffer)? {
-            if !core.borrow().need_reparse || core.borrow_mut().ahead.as_mut().is_some_and(Ahead::current) {
+            if !core.borrow().due() || core.borrow_mut().ahead.as_mut().is_some_and(Ahead::current) {
                 continue;
             }
             let Some(old) = self.treesit_parse_base(buffer, &core, within, budget)? else { return Ok(false) };
@@ -496,7 +559,7 @@ impl Vm {
             // A thread gone (it panicked) takes no subscriber: parse alone.
             if first.join.send(sender).is_ok() {
                 let result = Receipt::Waiting { receiver };
-                core.ahead = Some(Ahead { visible: view.visible, changes: Vec::new(), result });
+                core.ahead = Some(Ahead { visible: view.visible, changes: Vec::new(), result, wanted: first.wanted.clone() });
                 core.waiting_slot = false;
                 return true;
             }
@@ -510,7 +573,7 @@ impl Vm {
             core.waiting_slot = core.tree.is_none();
             return false;
         };
-        let sharing = started.filter(|started| started.len() < super::EARLY_LIMIT)
+        let sharing = started.filter(|started| started.len() < super::early::EARLY_LIMIT)
             .map(|started| (started, view.clone()));
         let job = Job { language: view.language, ranges: view.ranges, old, behind, visible: view.visible };
         let ahead = Ahead::start(slot, job, text.frozen(), revision, wake);
@@ -519,10 +582,10 @@ impl Vm {
             core.ahead = None;
             return false;
         };
-        core.ahead = Some(ahead);
         if let Some((started, view)) = sharing {
-            started.push(Started { view, join });
+            started.push(Started { view, wanted: ahead.wanted.clone(), join });
         }
+        core.ahead = Some(ahead);
         true
     }
 }

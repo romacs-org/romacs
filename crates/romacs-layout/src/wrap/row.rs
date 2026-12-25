@@ -167,7 +167,9 @@ impl Walk<'_> {
             if ask.point == Some(item.byte) { row.truncated_point(context, self.line.faces[0].metrics.2, item.ascent); }
         } else {
             let panned = matches!(item.shown, Shown::Image(image) if image.image != 0) && right > pen.x0 + context.shift;
-            let visible = visible && (panned || context.in_from_left(pen.x0, pen.x, width));
+            // A space with a height of its own counts there without a width.
+            let sized = item.shown.own_height() && Px(pen.x) == Px(pen.x0 + context.shift);
+            let visible = visible && (panned || sized || context.in_from_left(pen.x0, pen.x, width));
             self.paint(row, item, width, visible, ask);
             row.pen.has_glyph |= !matches!(item.shown, Shown::Stretch(_)) || width > 0.0;
         }

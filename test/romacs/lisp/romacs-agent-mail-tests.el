@@ -213,6 +213,11 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
     (unless ok (ert-fail answer))
     answer))
 
+(defun romacs-agent-mail-tests--tag (&rest args)
+  "The answer of `mail_tag' to ARGS with the `seen' of a dry run of them."
+  (apply #'romacs-agent-mail-tests--ok "mail_tag" "seen"
+         (gethash "seen" (apply #'romacs-agent-mail-tests--ok "mail_tag" "dry_run" t args)) args))
+
 (defun romacs-agent-mail-tests--error (name &rest args)
   "The error of the tool NAME for ARGS."
   (pcase-let ((`(,ok . ,answer) (romacs-agent-mail-tests--call name (apply #'romacs-mcp--object args))))
@@ -230,28 +235,28 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
       (should (equal "Re: Plans" (gethash "subject" (aref (gethash "messages" (romacs-agent-mail-tests--ok "mail_read" "message" reply)) 0))))
       (romacs-agent-mail-tests--ok "mail_tag" "message" reply "action" "flag")
       (should (equal '("reply") (romacs-mail-identity-tests--tagged "flagged")))
-      (romacs-agent-mail-tests--ok "mail_tag" "thread" thread "action" "delete")
+      (romacs-agent-mail-tests--tag "thread" thread "action" "delete")
       (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "deleted"))))))
 
 (ert-deftest romacs-agent-mail-names-no-mail-has-say-what-to-do ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (dolist (call '(("mail_read" "thread" "gone@example.org") ("mail_attachment" "message" "gone@example.org")
-                    ("mail_tag" "thread" "gone@example.org" "action" "delete")
+                    ("mail_tag" "thread" "gone@example.org" "action" "delete" "seen" "1.0000000000000001")
                     ("mail_tag" "message" "gone@example.org" "action" "delete" "dry_run" t)
-                    ("mail_tag" "threads" ["gone@example.org" "<start@example.org>"] "action" "delete")))
+                    ("mail_tag" "threads" ["gone@example.org" "<start@example.org>"] "action" "delete" "seen" "1.0000000000000001")))
       (should (string-match-p "no mail has the Message-ID <gone@example.org>" (apply #'romacs-agent-mail-tests--error call))))
     (dolist (call '(("mail_read" "thread" 1) ("mail_read" "message" 1) ("mail_attachment" "message" 1) ("mail_draft" "mode" "reply" "message" 1)
                     ("mail_tag" "thread" 1 "action" "delete") ("mail_tag" "threads" [1] "action" "delete")))
       (should (string-match-p "not a number, which may be other mail by now: search again"
                               (apply #'romacs-agent-mail-tests--error call))))
     ;; Nor by a query of the agent's own.
-    (should (string-match-p "search again" (romacs-agent-mail-tests--error "mail_tag" "query" "thread:1" "action" "delete")))
+    (should (string-match-p "search again" (romacs-agent-mail-tests--error "mail_tag" "query" "thread:1" "action" "delete" "seen" "1.0000000000000001")))
     (should-not (romacs-mail-identity-tests--tagged "deleted"))))
 
 (ert-deftest romacs-agent-mail-a-name-strangers-wrote-is-one-mail ()
   (romacs-mail-identity-tests--with '(("100" "a\" or id:\"private" "Odd") ("001" "private" "Private"))
     (let ((name (gethash "thread" (aref (gethash "threads" (romacs-agent-mail-tests--ok "mail_search" "subject" "odd")) 0))))
-      (romacs-agent-mail-tests--ok "mail_tag" "thread" name "action" "delete")
+      (romacs-agent-mail-tests--tag "thread" name "action" "delete")
       (romacs-agent-mail-tests--ok "mail_tag" "message" name "action" "flag")
       (dolist (tag '("deleted" "flagged"))
         (should (equal '("a\" or id:\"private") (romacs-mail-identity-tests--tagged tag)))))))
@@ -318,18 +323,18 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
     (should (string-prefix-p "account " (romacs-agent-mail-tests--error "mail_sync" "account" " ")))
     (should (string-prefix-p "draft " (romacs-agent-mail-tests--error "mail_send" "draft" " " "to" "allowed@example.org" "dry_run" t)))
     (should (string-prefix-p "message " (romacs-agent-mail-tests--error "mail_send" "mode" "reply" "message" " " "thread" "start@example.org" "dry_run" t)))
-    (romacs-agent-mail-tests--ok "mail_tag" "action" "flag" "query" "subject:plans")
+    (romacs-agent-mail-tests--tag "action" "flag" "query" "subject:plans")
     (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "flagged")))))
 
 (ert-deftest romacs-agent-mail-an-upgrade-is-no-broken-daemon ()
   "Each tool says what goes on, and that nothing was done."
   (romacs-mail-identity-tests--upgrading
     (dolist (call '(("mail_status") ("mail_search" "query" "plans") ("mail_read" "thread" "start@example.org")
-                    ("mail_tag" "thread" "start@example.org" "action" "delete") ("mail_contacts" "query" "a")))
+                    ("mail_tag" "thread" "start@example.org" "action" "delete" "seen" "1.0000000000000001") ("mail_contacts" "query" "a")))
       (should (equal (concat romacs-mail--upgrading " (upgrading)") (apply #'romacs-agent-mail-tests--error call))))
     ;; Also the first question of all.
     (romacs-mail-disconnect)
-    (should (string-search "being upgraded" (romacs-agent-mail-tests--error "mail_tag" "thread" "start@example.org" "action" "delete")))
+    (should (string-search "being upgraded" (romacs-agent-mail-tests--error "mail_tag" "thread" "start@example.org" "action" "delete" "seen" "1.0000000000000001")))
     (go)
     (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
     (should-not (romacs-mail-identity-tests--tagged "deleted"))))
@@ -377,11 +382,52 @@ is read only when there is none."
 (ert-deftest romacs-agent-mail-a-dry-run-is-of-what-would-change ()
   "Deleted mail that is named is changed, and a dry run says so."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
-    (romacs-agent-mail-tests--ok "mail_tag" "thread" "start@example.org" "action" "delete")
+    (romacs-agent-mail-tests--tag "thread" "start@example.org" "action" "delete")
     (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "deleted")))
-    (cl-flet ((undelete (&rest more) (apply #'romacs-agent-mail-tests--ok "mail_tag" "thread" "start@example.org" "remove" ["deleted"] more)))
-      (should (= 1 (gethash "matching_threads" (undelete "dry_run" t))))
-      (should (= 2 (gethash "messages_changed" (undelete)))))))
+    (let ((args '("thread" "start@example.org" "remove" ["deleted"])))
+      (should (= 1 (gethash "matching_threads" (apply #'romacs-agent-mail-tests--ok "mail_tag" "dry_run" t args))))
+      (should (= 2 (gethash "messages_changed" (apply #'romacs-agent-mail-tests--tag args)))))))
+
+(ert-deftest romacs-agent-mail-a-dry-run-says-it-shows-the-first-of-more ()
+  (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
+    (index (cl-loop for n from 0 below 11
+                    collect (let ((n (number-to-string n))) (list (concat "9" n) (concat "more" n) (concat "More " n)))))
+    (let ((some (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "query" "subject:more" "dry_run" t))
+          (all (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "query" "subject:plans" "dry_run" t)))
+      (should (= 11 (gethash "matching_threads" some) (gethash "matching_messages" some)))
+      (should (length= (gethash "preview" some) 10))
+      (should (string-search "Only the newest 10 of 11 matching threads" (gethash "note" some)))
+      (should (equal '(1 2) (list (gethash "matching_threads" all) (gethash "matching_messages" all))))
+      (should-not (stringp (gethash "note" all))))))
+
+(ert-deftest romacs-agent-mail-a-change-of-what-was-seen-is-of-no-late-mail ()
+  "`seen' of a search's threads, one or several, and of a dry run."
+  (romacs-mail-identity-tests--with (append romacs-mail-identity-tests--theirs romacs-mail-identity-tests--mine)
+    (cl-flet ((tag (&rest args) (apply #'romacs-agent-mail-tests--ok "mail_tag" "add" ["kept"] args))
+              (refused (&rest args)
+                (should (string-search "nothing was changed" (apply #'romacs-agent-mail-tests--error "mail_tag" "add" ["kept"] args)))
+                (should-not (romacs-mail-identity-tests--tagged "kept"))))
+      (let* ((threads (append (gethash "threads" (romacs-agent-mail-tests--ok "mail_search" "query" "*")) nil))
+             (names (vconcat (mapcar (lambda (thread) (gethash "thread" thread)) threads)))
+             (seen (vconcat (mapcar (lambda (thread) (gethash "seen" thread)) threads)))
+             (dry (gethash "seen" (tag "query" "subject:plans" "dry_run" t))))
+        (should (= 2 (length threads)))
+        (should (= 3 (gethash "messages_changed" (tag "threads" names "seen" seen))))
+        (should (= 3 (gethash "messages_changed" (romacs-agent-mail-tests--ok "mail_tag" "remove" ["kept"] "threads" names "seen" seen))))
+        ;; A thread's deleted mail is of what a change of the thread reaches.
+        (romacs-agent-mail-tests--ok "mail_tag" "action" "delete" "message" "start@example.org")
+        (let ((whole (gethash "seen" (tag "threads" names "dry_run" t))))
+          (should (= 3 (gethash "messages_changed" (romacs-agent-mail-tests--ok "mail_tag" "add" ["whole"] "threads" names "seen" whole)))))
+        (index '(("200" "late" "Re: Plans" "In-Reply-To: <reply@example.org>")))
+        (refused "threads" names "seen" seen)
+        (refused "query" "subject:plans" "seen" dry)
+        (refused "threads" names "seen" "2 mails")
+        ;; Not said, it is asked for; messages by name need none.
+        (dolist (target `(("threads" ,names) ("thread" ,(aref names 0)) ("query" "subject:plans")))
+          (should (string-search "pass its seen" (apply #'romacs-agent-mail-tests--error "mail_tag" "add" ["kept"] target)))
+          (should-not (romacs-mail-identity-tests--tagged "kept")))
+        (tag "messages" ["start@example.org" "reply@example.org"])
+        (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "kept")))))))
 
 (ert-deftest romacs-agent-mail-brackets-are-nothing-only-for-a-name ()
   (romacs-agent-mail--refuse-blank (romacs-mcp--object "subject" "<>" "text" "<") '("subject" "text" "message"))
@@ -453,13 +499,12 @@ is read only when there is none."
                     (should-not (car (with-syntax-table emacs-lisp-mode-syntax-table
                                        (romacs-agent-mail-tests--call
                                         "mail_tag" (apply #'romacs-mcp--object "action" "delete"
-                                                          (append args (and dry '("dry_run" t)))))))))))
+                                                          (append args (if dry '("dry_run" t) '("seen" "1.0000000000000001")))))))))))
               (should (equal before (files)))
               ;; Mail that is named, also by what it is not, and a `*' in quotes.
               (dolist (args '(("query" "not tag:x and subject:invoice*") ("query" "\"a * b\"") ("unread" :false)))
                 (ert-info ((format "%S" args))
-                  (should (car (romacs-agent-mail-tests--call
-                                "mail_tag" (apply #'romacs-mcp--object "add" "kept" args)))))))))
+                  (should (apply #'romacs-agent-mail-tests--tag "add" "kept" args)))))))
       (delete-directory mail-root t))))
 
 (ert-deftest romacs-agent-mail-e2e-status-search-read-attachment-contacts-tag ()
@@ -485,7 +530,7 @@ is read only when there is none."
               (should ok)
               (should (eql (gethash "total" sr) 1))
               (let* ((thr (aref (gethash "threads" sr) 0))
-                     (tid (gethash "thread" thr)))
+                     (tid (gethash "thread" thr)) (seen nil))
                 (should (equal (gethash "subject" thr) "Q4 Invoice Review"))
                 (should (eq (gethash "has_attachment" thr) t))
                 (should (equal "am-reply-1@example.org" (romacs-mail-message-id (gethash "message" (gethash "hit" thr)))))
@@ -556,11 +601,12 @@ is read only when there is none."
                               (romacs-mcp--object "thread" tid "action" "archive" "dry_run" t))))
                   (should ok6)
                   (should (eq (gethash "dry_run" dry) t))
+                  (setq seen (gethash "seen" dry))
                   (should (eql (gethash "matching_threads" dry) 1)))
                 (pcase-let ((`(,ok7 . ,tg)
                              (romacs-agent-mail-tests--call
                               "mail_tag"
-                              (romacs-mcp--object "thread" tid "action" "archive"))))
+                              (romacs-mcp--object "thread" tid "action" "archive" "seen" seen))))
                   (should ok7)
                   (should (> (gethash "messages_changed" tg) 0)))
                 (pcase-let ((`(,ok8 . ,cnt)
@@ -803,7 +849,7 @@ BODY sees `written', the methods of the requests written, newest first,
   (dolist (how '(nil timeout cancel))
     (romacs-agent-mail-tests--with-written nil
       (romacs-agent-mail-tests--with-clock late
-        (let ((tag (romacs-agent-mail--tag (romacs-mcp--object "thread" "one@example.org" "action" "archive")))
+        (let ((tag (romacs-agent-mail--tag (romacs-mcp--object "message" "one@example.org" "action" "archive")))
               (sync (romacs-agent-mail--sync (romacs-mcp--object "account" "Work")))
               (draft (romacs-agent-mail--draft (romacs-mcp--object "mode" "reply" "thread" "one@example.org"))))
           (when (eq how 'timeout) (setq late 3600))

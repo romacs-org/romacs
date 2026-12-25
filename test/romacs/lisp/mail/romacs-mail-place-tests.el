@@ -90,7 +90,11 @@ mail more or, a list, from a new index with each other's numbers."
                      (delete-file (car (directory-files-recursively
                                         root (concat "\\`" (pcase gone ("one" "100") ("two" "160") ("start" "100") (_ "101"))))))
                      (index nil)
-                     (romacs-mail-place-tests--settled buffer 1)))
+                     (romacs-mail-place-tests--settled buffer 1)
+                     ;; The daemon is done before it says what changed: a list shows the mail lost till then.
+                     (when list
+                       (with-current-buffer buffer
+                         (romacs-mail-place-tests--drawn (lambda () (not (string-search (capitalize gone) (buffer-string)))))))))
            (ignore one two #'redraw #'lose)
            ,@body)))))
 
@@ -129,7 +133,7 @@ Return whether it was said."
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (let* ((thread (romacs-mail-identity-tests--open "subject:plans"))
            (windows (romacs-mail-place-tests--two thread "reply" "start")))
-      (romacs-mail-tag-thread (romacs-mail-identity-tests--name "start") '("zzz") nil)
+      (romacs-mail-tag-named (romacs-mail-term 'thread (romacs-mail-identity-tests--name "start")) '("zzz") nil)
       (romacs-mail-place-tests--shows thread "zzz")
       (should (equal '("reply" "start") (mapcar #'romacs-mail-place-tests--id windows)))
       (should (bolp))
@@ -752,7 +756,7 @@ A new command is one of these, or goes there with its reason."
                    '("held"))))
         (call-interactively #'romacs-mail-add-tag))
       (should-not (romacs-mail-identity-tests--tagged "held"))
-      (should (romacs-mail-place-tests--said-p "Tag failed: no mail has the Message-ID <two@example.org>")))))
+      (should (romacs-mail-place-tests--said-p "The list has changed; press g and look again")))))
 
 (ert-deftest romacs-mail-place-a-command-that-changes-nothing-says-so ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine

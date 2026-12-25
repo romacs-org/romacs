@@ -505,6 +505,25 @@ fn a_focused_child_frame_takes_the_focus_edge_from_the_panes() {
     assert_eq!(chrome(&mut vm).selected, w2);
 }
 
+/// The pane a focused layer belongs to keeps its colours: its own window
+/// or that of the layer it is over. A layer of the whole frame has none.
+#[test]
+fn the_pane_under_a_focused_layer_is_lit() {
+    let (mut vm, w2) = split_session();
+    assert_eq!(chrome(&mut vm).lit, w2);
+    eval(&mut vm, "(progn (setq c (romacs--create-frame `((parent-frame . ,root) (width . 30) (height . 8)))
+                                d (romacs--create-frame `((parent-frame . ,root) (width . 30) (height . 2))))
+                          (select-frame-set-input-focus c))");
+    assert_eq!(chrome(&mut vm).lit, 0, "a layer of the whole frame");
+    eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,w1)))");
+    let shown = chrome(&mut vm);
+    assert!(shown.lit != 0 && shown.lit != w2 && shown.selected == 0, "the pane under it, though another was selected last");
+    eval(&mut vm, "(progn (modify-frame-parameters d `((romacs-layer-anchor . ,(frame-selected-window c)))) (select-frame-set-input-focus d))");
+    assert_eq!(chrome(&mut vm).lit, shown.lit, "through the layer it is over");
+    eval(&mut vm, "(modify-frame-parameters c `((romacs-layer-anchor . ,(frame-selected-window d))))");
+    assert_eq!(chrome(&mut vm).lit, 0, "layers over one another");
+}
+
 /// A prompt in the minibuffer a child frame hosts has the focus: no pane
 /// shows the edge until it is given back.
 #[test]

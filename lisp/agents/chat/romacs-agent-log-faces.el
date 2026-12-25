@@ -22,7 +22,29 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-tables)
+(require 'romacs-agent-log-thinking)
 (require 'romacs-markdown)
+
+(defface romacs-agent-log-prose '((t))
+  "What a chat reads in.  Give it a family, or let it inherit
+`variable-pitch', for proportional words in the chats opened from then on:
+code, tables, tool rows and the cards keep the frame's font.")
+
+(defconst romacs-agent-log-faces--fixed
+  '(romacs-markdown-code romacs-markdown-code-block romacs-markdown-table romacs-markdown-html
+    romacs-agent-log-tool romacs-agent-log-tool-failed romacs-agent-log-output romacs-agent-log-denied
+    romacs-agent-log-rule romacs-ui-rule romacs-ui-card-note romacs-ui-card-key)
+  "The faces whose text keeps the frame's font whatever prose reads in.")
+
+(defun romacs-agent-log-faces-set-prose ()
+  "Give the current chat `romacs-agent-log-prose''s family, if it has one.
+It goes under all text as the default's: a reply streams without a face."
+  (unless (eq (face-attribute 'romacs-agent-log-prose :family nil t) 'unspecified)
+    (let ((family (face-attribute 'default :family)))
+      (romacs-agent-log--keep-chrome-family family)
+      (face-remap-add-relative 'default 'romacs-agent-log-prose)
+      (dolist (face romacs-agent-log-faces--fixed)
+        (face-remap-add-relative face :family family)))))
 
 (defvar-local romacs-agent-log-faces--current nil
   "Where the streaming reply's faces may next change, a marker: the start
@@ -162,7 +184,7 @@ at its end."
 change no face: plain characters (no Markdown opens, closes or escapes
 with them, nor a dot that starts a host name), starting at a word's
 boundary, after text with no face, on a line a paragraph already held
-when last faced (a letter first, under four spaces), outside a reply
+when last faced (a letter first), outside a reply
 read whole for its link definitions, with code known by its face.  It
 is faced as it is, and the reply's faces end there.  Most of a stream
 is that."
@@ -175,9 +197,10 @@ is that."
              (and (not (string-match-p "[^[:alnum:] ,.;'?!\"-]" new))
                   (not (string-match-p "\\.[[:alnum:]]" new))
                   (or (eq (char-before end) ?\s) (eq (aref new 0) ?\s))))
-           ;; Its line a paragraph's already: its letter faced before.
+           ;; Its line a paragraph's already: its letter faced before.  What
+           ;; wraps of an indented one starts under its text.
            (save-excursion (goto-char end) (forward-line 0)
-                           (and (looking-at " \\{0,3\\}[[:alpha:]]") (<= (match-end 0) end)))
+                           (and (looking-at "[[:alpha:]]") (<= (match-end 0) end)))
            ;; Code is known by its face: none, no telling.
            (alist-get 'code-block romacs-markdown-faces)
            (progn (set-marker end at) t)))))
@@ -237,7 +260,7 @@ have failed, a line under it that says why."
                           collect (match-string 1 part))))
     (when titles
       (let ((line (string-join titles " → ")))
-        (when (<= (+ (string-width mark) (string-width line)) romacs-agent-log-thinking-width)
+        (when (<= (+ (string-width mark) (string-width line)) (romacs-agent-log--page-width))
           line)))))
 
 (defun romacs-agent-log--compact-headings (start at)
@@ -245,14 +268,15 @@ have failed, a line under it that says why."
   (when-let* ((mark (concat (romacs-agent-glyph 'thinking) " "))
               (body (+ start (length mark)))
               ((and (< body at) (eq (char-after body) ?*)
-                    (< (- at start) (* 3 romacs-agent-log-thinking-width))))
+                    (< (- at start) (* 3 (romacs-agent-log--page-width)))))
               (line (romacs-agent-log--heading-line (buffer-substring-no-properties body at) mark)))
     (set-text-properties 0 (length line) (text-properties-at (1- body)) line)
     (romacs-agent-log--writing
       (save-excursion
         (goto-char body)
         (delete-region body at)
-        (insert line)))))
+        (insert line)))
+    (romacs-agent-log--fold-thought (marker-position start) (marker-position at) (romacs-agent-log-fit-known-width))))
 
 (defun romacs-agent-log--bare-headings (start at)
   "Take the asterisks off reasoning headings, bold lines of START..AT."

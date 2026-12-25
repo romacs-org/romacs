@@ -3,7 +3,7 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of};
+use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of, messages_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -91,11 +91,13 @@ pub fn execute_search(
         return Ok(reply);
     }
     let expr = parse_for(conn, query, clock)?;
+    let mut seen = None;
     let total = match (fast, compiled) {
         (Some(fi), _) => {
             let messages = eval::matching(fi, conn, &expr, clock, true)?;
             let (threads, total) = fi.newest_threads(&messages, limit);
             insert_threads(conn, search_id, &threads)?;
+            seen = (threads.len() == total).then(|| fi.seen(&messages));
             (limit.is_some()).then(|| i64::try_from(total).unwrap_or(i64::MAX))
         }
         (None, CompiledSearch::FtsFast { fts_match, excl_mask }) => {
@@ -110,14 +112,25 @@ pub fn execute_search(
     };
     Ok(SearchReply {
         mail: first_message_of("search_result_rows"),
+        mails: messages_of("search_result_rows"),
         thread: THREAD_OF.into(),
         from: "search_result_rows".into(),
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],
         search: Some(search_id),
         total,
+        seen,
         terms: expr.text_terms(),
     })
+}
+
+/// Which messages a search for `query` matches, as `SearchReply` has it.
+///
+/// # Errors
+/// Returns `MailError::Query` or `MailError::Db` on failure.
+pub fn seen_by(conn: &Connection, fast: &FastIndex, query: &str, clock: Clock) -> Result<String, MailError> {
+    let expr = parse_for(conn, query, clock)?;
+    Ok(fast.seen(&eval::matching(fast, conn, &expr, clock, true)?))
 }
 
 /// Replace slot `search_id` with `threads`, (newest, id) in list order.
