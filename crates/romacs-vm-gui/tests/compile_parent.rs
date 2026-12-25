@@ -1,7 +1,10 @@
 //! A compile process ends with the process that started it, and so does the
 //! compile it waits for in turn: neither outlives a session that was killed.
+#[path = "../../romacs-vm/tests/support/disk_tempdir.rs"]
+mod disk_tempdir;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+use disk_tempdir::disk_tempdir;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -25,8 +28,8 @@ fn process(path: &Path) -> Option<(u32, u64)> {
 #[test]
 fn a_nested_compile_ends_with_the_killed_session() {
     use std::os::unix::fs::DirBuilderExt;
-    let root = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-compile-parent-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
+    let temp = disk_tempdir("compile-parent-");
+    let root = temp.path().to_path_buf();
     let (store, lib) = (root.join("store"), root.join("lib"));
     compiled_store::seed(&store);
     for dir in ["home", "tmp", "worlds-2"] {
@@ -66,5 +69,4 @@ fn a_nested_compile_ends_with_the_killed_session() {
     let [Some(outer), Some(inner)] = compiles else { panic!("both compiles run: {compiles:?}") };
     assert_ne!(outer, inner, "a compile of its own");
     assert!(ended, "the compiles outlived the session: {compiles:?}");
-    let _ = std::fs::remove_dir_all(&root);
 }
