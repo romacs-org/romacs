@@ -574,20 +574,23 @@ a value (vc-change-hunk.el) that outlives the section."
                            (forward-line 1)))
                        lines)))))
 
-(defun vc-change--as-listed-p (entry root)
-  "Whether ENTRY's file in ROOT is the very one listed, where that was noted."
+(defun vc-change--as-listed-p (entry root &optional again)
+  "Whether ENTRY's file in ROOT is the very one listed, where that was noted.
+AGAIN, right before its delete, one listed with several names may have lost
+some and so have another change time: deleting the others did that."
   (or (not (plist-member entry :identity))
       (let ((listed (plist-get entry :identity))
             (now (vc-change--file-identity (file-attributes (vc-change-path (plist-get entry :file) root)))))
-        (equal listed (if (car listed) now (cons nil (cdr now)))))))
+        (or (equal listed now)
+            (and again (> (or (car listed) 0) 1) (equal (cddr listed) (cddr now)))))))
 
-(defun vc-change-check-disk (entry &optional hunk)
+(defun vc-change-check-disk (entry &optional hunk again)
   "Refuse to change ENTRY's file on disk unless it is as the view listed it
-\(`vc-change--as-listed-p') and, with HUNK (`vc-change-read-hunk'),
+\(`vc-change--as-listed-p', with AGAIN) and, with HUNK (`vc-change-read-hunk'),
 has its target lines where it says: elsewhere, the backend may take an
 identical block out instead."
   (let ((root (vc-change-root (vc-change--entry-change entry))))
-    (unless (and (vc-change--as-listed-p entry root)
+    (unless (and (vc-change--as-listed-p entry root again)
                  (or (null hunk)
                      (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get hunk :new)
                                             (vc-change--hunk-new-lines hunk))))
@@ -832,9 +835,9 @@ time and ENTRY's counts.  Marks are stored: another form drops them all."
 
 (defun vc-change--file-identity (attributes)
   "Which very file has ATTRIBUTES, to check before destroying it: another put
-in its place can keep its size and time.  The change time comes first, nil
-for a file of several names: deleting one changes it for the others."
-  (list (and (eql (file-attribute-link-number attributes) 1) (file-attribute-status-change-time attributes))
+in its place can keep its size and time.  How many names it has and its
+change time come first (`vc-change--as-listed-p')."
+  (list (file-attribute-link-number attributes) (file-attribute-status-change-time attributes)
         (file-attribute-type attributes) (file-attribute-inode-number attributes)
         (file-attribute-size attributes) (file-attribute-modification-time attributes)))
 

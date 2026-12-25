@@ -778,6 +778,16 @@ that holds the git whose command line has the word `hold' names, until
     (dolist (file '("d/c" "d/e")) (vc-status-tests--write root file "old\n"))
     (vc-status-tests--open root)
     (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
+    ;; New content under the old size and time, in a file of two names.
+    (let* ((path (expand-file-name "d/a" root)) (time (file-attribute-modification-time (file-attributes path))))
+      (should (string-search "d/a changed"
+                             (or (vc-status-tests--do #'vc-status-discard
+                                                      (lambda ()
+                                                        (vc-status-tests--write root "d/a" "new\n")
+                                                        (set-file-times path time)))
+                                 "deleted")))
+      (should (equal (vc-status-tests--read root "d/b") "new\n")))
+    (goto-char (romacs-section-start (vc-status-tests--file 'untracked "d/")))
     (let ((delete (symbol-function 'delete-file)))
       (cl-letf (((symbol-function 'delete-file)
                  (lambda (&rest args)

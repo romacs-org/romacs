@@ -533,12 +533,12 @@ argument), the Untracked section's too.  Conflicts are left alone."
 (defun vc-status--delete-files (entries root)
   "Delete ENTRIES' files under ROOT, all checked first and each again right
 before its own delete.  One refused or failing then says what is gone."
-  (let ((check (lambda (entry) (vc-change-check-disk entry) (vc-change-unlinked-path (plist-get entry :file) root)))
+  (let ((check (lambda (entry &optional again) (vc-change-check-disk entry nil again) (vc-change-unlinked-path (plist-get entry :file) root)))
         (gone 0))
     (mapc check entries)
     (condition-case err
         (dolist (entry entries)
-          (let ((path (funcall check entry)))
+          (let ((path (funcall check entry t)))
             (when (or (file-symlink-p path) (file-regular-p path)) (delete-file path delete-by-moving-to-trash)))
           (cl-incf gone))
       (t (error "%s (deleted %d of %d, kept the rest)" (error-message-string err) gone (length entries))))))
