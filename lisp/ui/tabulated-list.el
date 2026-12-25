@@ -594,7 +594,8 @@ be removed from entries that haven't changed (see
 `tabulated-list-put-tag').  Don't use this immediately after
 changing `tabulated-list-sort-key'."
   ;; These functions may wait: the places are those after them.
-  (let ((groups (if (functionp tabulated-list-groups)
+  (let* ((inhibit-read-only t)
+         (groups (if (functionp tabulated-list-groups)
 		    (funcall tabulated-list-groups)
 		  tabulated-list-groups))
 	(entries (if (functionp tabulated-list-entries)
@@ -610,8 +611,7 @@ changing `tabulated-list-sort-key'."
 (defun tabulated-list--print (groups entries remember-pos update)
   "`tabulated-list-print' of GROUPS or ENTRIES, REMEMBER-POS and UPDATE its own.
 It leaves the windows' places and the highlight to that."
-  (let ((inhibit-read-only t)
-        (sorter (tabulated-list--get-sorter))
+  (let ((sorter (tabulated-list--get-sorter))
         (entry-id (and remember-pos (tabulated-list-get-id)))
         (saved-col (current-column))
         saved-pt)
