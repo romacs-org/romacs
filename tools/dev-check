@@ -62,6 +62,7 @@ Nix, comes from PATH, then from the host's defaults in
 environment.d/40-romacs-pins.conf, which tools/gate reads.
 """
 import argparse
+import atexit
 import json
 from collections import Counter
 import functools
@@ -378,8 +379,19 @@ def agent_pins(profile):
 
 
 def chosen_directories(env):
-    """The directories ENV names for cargo and cargo-nextest, one that also has the
-    other's program after one that has only its own, so neither hides the other."""
+    """The directories ENV names for cargo and cargo-nextest. When an explicit
+    ROMACS_NEXTEST_BIN could collide with ROMACS_TOOLCHAIN_BIN (or shadow cargo
+    from a later directory), expose its cargo-nextest through a private shim
+    directory first on PATH so each explicit override resolves independently."""
+    rust, nextest = env.get('ROMACS_TOOLCHAIN_BIN'), env.get('ROMACS_NEXTEST_BIN')
+    if nextest and nextest != rust:
+        nextest_exe = Path(nextest) / 'cargo-nextest'
+        conflict = (rust and executable(Path(rust) / 'cargo-nextest')) or executable(Path(nextest) / 'cargo')
+        if conflict and executable(nextest_exe):
+            shim = tempfile.mkdtemp(prefix='romacs-nextest-')
+            atexit.register(shutil.rmtree, shim, ignore_errors=True)
+            (Path(shim) / 'cargo-nextest').symlink_to(nextest_exe.resolve())
+            return [shim, *(d for d in (rust,) if d)]
     named = [(env[name], other) for name, other in (('ROMACS_TOOLCHAIN_BIN', 'cargo-nextest'), ('ROMACS_NEXTEST_BIN', 'cargo'))
              if env.get(name)]
     return [directory for directory, _ in sorted(named, key=lambda item: executable(Path(item[0]) / item[1]))]

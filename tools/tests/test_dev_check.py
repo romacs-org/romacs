@@ -225,7 +225,7 @@ class Toolchain(unittest.TestCase):
              patch.object(check, 'gate', check.load_gate):
             check.prepare_shell(self.root)
             path = check.toolchain_path(os.environ)
-            return path and tuple(shutil.which(tool, path=path) for tool in ('cargo', 'cargo-nextest')), dict(os.environ)
+            return path and tuple(str(Path(shutil.which(tool, path=path)).resolve()) for tool in ('cargo', 'cargo-nextest')), dict(os.environ)
 
     def profile(self, *programs):
         """A profile of the flake's with PROGRAMS and the fonts, and the agent-env that names it."""
@@ -240,7 +240,7 @@ class Toolchain(unittest.TestCase):
         return tools, f'[ "$1" = --wait ] && echo {tools}'
 
     def found(self, cargo, nextest):
-        return str(self.root / cargo / 'cargo'), str(self.root / nextest / 'cargo-nextest')
+        return str((self.root / cargo / 'cargo').resolve()), str((self.root / nextest / 'cargo-nextest').resolve())
 
     def test_a_stripped_shell_has_the_flakes_tools(self):
         tools, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
@@ -253,15 +253,21 @@ class Toolchain(unittest.TestCase):
 
     def test_the_callers_settings_win_over_the_flake_and_path(self):
         _, ready = self.profile('cargo', 'rustc', 'cargo-nextest', 'labwc')
-        rust, nextest, both = (str(self.root / name) for name in ('rust', 'nextest', 'both'))
+        other_both = self.root / 'other-both'
+        other_both.mkdir(exist_ok=True)
+        for tool in ('cargo', 'cargo-nextest'):
+            shutil.copy(self.root / 'both' / tool, other_both / tool)
+        rust, nextest, both, other = (str(self.root / name) for name in ('rust', 'nextest', 'both', 'other-both'))
         flake = 'profile/bin'
         for agent_env, rest in ((ready, flake), ('exit 1', 'both')):
             for named, expected in (
                     ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': nextest}, ('rust', 'nextest')),
                     ({'ROMACS_TOOLCHAIN_BIN': rust}, ('rust', rest)),
                     ({'ROMACS_NEXTEST_BIN': nextest}, (rest, 'nextest')),
+                    ({'ROMACS_NEXTEST_BIN': other}, (rest, 'other-both')),
                     ({'ROMACS_TOOLCHAIN_BIN': both, 'ROMACS_NEXTEST_BIN': nextest}, ('both', 'nextest')),
-                    ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': both}, ('rust', 'both'))):
+                    ({'ROMACS_TOOLCHAIN_BIN': rust, 'ROMACS_NEXTEST_BIN': both}, ('rust', 'both')),
+                    ({'ROMACS_TOOLCHAIN_BIN': both, 'ROMACS_NEXTEST_BIN': other}, ('both', 'other-both'))):
                 with self.subTest(rest=rest, named=named):
                     found, env = self.stripped(agent_env, PATH=both, ROMACS_TEST_LABWC='/chosen', **named)
                     self.assertEqual(found, self.found(*expected))
