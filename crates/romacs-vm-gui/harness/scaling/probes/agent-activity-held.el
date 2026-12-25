@@ -1,8 +1,9 @@
 ;;; agent-activity-held.el --- scaling probe  -*- lexical-binding: t -*-
 
-;; One delegated task of N heard of, while the end of the coordinator that
-;; delegated them is held for them: whether they hold it still is asked of
-;; the one that did last, whatever the number of the others.
+;; Four delegated tasks of N heard of, each in a batch of its own, while the
+;; end of the coordinator that delegated them is held for them: whether they
+;; hold it still is asked of the one that did last, whatever the number of
+;; the others.
 (scaling-probe agent-activity-held :n 256 :k 16 :budget 0.05
   :setup (progn
            (scaling--agent)
@@ -20,14 +21,14 @@
                (romacs-agent-ui--flush-rows (list coordinator))
                (puthash coordinator (list 1 "delegated" nil) romacs-agent-tools--held)
                (romacs-agent-tools--release-held coordinator)
-               (let ((it (cons coordinator (nth (/ n 2) tasks))))
+               (let ((it (cons coordinator (mapcar (lambda (eighth) (nth (/ (* eighth n) 8) tasks)) '(1 3 5 7)))))
                  ;; One event first: what only the first loads is not counted.
                  (funcall (plist-get (scaling--probe 'agent-activity-held) :body) n it)
                  it))))
-  :body (progn
-          (romacs-agent--raise (cdr it) (list :type 'title :title "Checking images" :time 2.0))
+  :body (dolist (task (cdr it))
+          (romacs-agent--raise task (list :type 'title :title "Checking images" :time 2.0))
           (romacs-agent-ui--children-flush)
           (romacs-agent-tools--release-held (car it)))
   :cleanup (unless (and (gethash (car it) romacs-agent-tools--held)
-                        (equal (romacs-agent-title (cdr it)) "Checking images"))
-             (error "The coordinator's end was let go, or its task not heard")))
+                        (seq-every-p (lambda (task) (equal (romacs-agent-title task) "Checking images")) (cdr it)))
+             (error "The coordinator's end was let go, or a task not heard")))
