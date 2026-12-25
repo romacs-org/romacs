@@ -126,6 +126,9 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
             String::from_utf8_lossy(&linked.stderr));
     let manifest = store.join(format!("{}.json", prepared["key"].as_str().unwrap()));
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    // The agent sessions' library is in the world, so what follows holds of it too.
+    let agents = tree.join("lisp/agents/romacs-agent.el").canonicalize().unwrap();
+    assert!(manifest["records"].to_string().contains(agents.to_str().unwrap()), "the world lacks the agent library");
     // The login name stays bound, as the batch world's does; the rest of the
     // builder's environment does not.
     let personal = |name: &str| ["HOME", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");

@@ -10,8 +10,9 @@
 
 (require 'cl-lib)
 (require 'json)
-(require 'server)
 (require 'romacs-agent-rpc)
+
+(defvar server-name)                    ; server.el, which a listener loads
 
 (defgroup romacs-mcp nil
   "Native owner-controlled MCP endpoint."

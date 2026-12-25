@@ -11,7 +11,7 @@ mod runtime;
 use arguments::{take_queued, visit_startup_files};
 use definitions::CHAIN_LISP;
 pub use arguments::{StartupOption, lisp_string, visit_at_startup};
-pub use definitions::install_session_definitions;
+pub use definitions::{install_session_definitions, preload_libraries};
 pub use phases::{Phases, begin_phases, mark_phase};
 use runtime::load_path_after_gnu;
 pub use runtime::{

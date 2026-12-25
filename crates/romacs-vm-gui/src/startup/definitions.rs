@@ -55,6 +55,11 @@ const SESSION_DEFINITIONS: [(Option<&str>, &[&str]); 7] = [
 /// `romacs-delete-selection-before-command` (`command_loop/dispatch.rs`).
 const EDITING_LISP: [&str; 3] = ["romacs-editing", "romacs-project", "romacs-treesit"];
 
+/// Libraries a launch's world holds ahead of their first use, which a source
+/// boot loads when something asks: the agent sessions, which most sessions
+/// load in their first second. They and what they require only define.
+const PRELOADED_LISP: [&str; 1] = ["romacs-agent"];
+
 const FONTIFY_LISP: [&str; 3] = ["romacs-fontify-setup", "romacs-fontify-worker", "romacs-fontify"];
 
 /// Every file of Romacs's Lisp a `--loadup` launch loads from its tree but
@@ -89,5 +94,16 @@ pub fn install_session_definitions(vm: &mut Vm, dir: &std::path::Path) -> Result
         load_lisp(vm, &own, "romacs-gui-loadup")?;
     }
     mark_phase("session-definitions");
+    Ok(())
+}
+
+/// Load [`PRELOADED_LISP`] into a launch's world, after
+/// [`install_session_definitions`].
+///
+/// # Errors
+/// Returns an error if the VM cannot record a library error.
+pub fn preload_libraries(vm: &mut Vm, dir: &std::path::Path) -> Result<(), String> {
+    let own = bundled_load_path(dir)?;
+    for name in PRELOADED_LISP { load_lisp(vm, &own, name)?; }
     Ok(())
 }
