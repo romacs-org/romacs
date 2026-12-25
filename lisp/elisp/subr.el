@@ -3703,7 +3703,7 @@ causes it to evaluate `help-form' and display the result."
           ;; Display the on screen keyboard if it exists.
           (frame-toggle-on-screen-keyboard (selected-frame) nil)
 	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (read-key prompt)))
+		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
 	  (and show-help (buffer-live-p (get-buffer helpbuf))
 	       (kill-buffer helpbuf))
 	  (cond
@@ -3849,6 +3849,7 @@ an error message."
     (discard-input)
     (minibuffer-message "Wrong answer")
     (sit-for 2)))
+(put 'read-char-from-minibuffer-insert-other 'romacs-refuses-key t)
 
 ;; Defined in textconv.c.
 (defvar overriding-text-conversion-style)
@@ -3997,6 +3998,7 @@ Also discard all previous input in the minibuffer."
     (discard-input)
     (minibuffer-message "Please answer y or n")
     (sit-for 2)))
+(put 'y-or-n-p-insert-other 'romacs-refuses-key t)
 
 (defvar y-or-n-p-use-read-key nil
   "Use `read-key' when reading answers to \"y or n\" questions by `y-or-n-p'.
@@ -4112,7 +4114,8 @@ like) while `y-or-n-p' is running)."
                                             (concat "Please answer y or n.  "
                                                     prompt))
                                           'face 'minibuffer-prompt)))))
-            (setq answer (lookup-key query-replace-map (vector key) t))
+            (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
+                  answer (lookup-key query-replace-map (vector key) t))
             (cond
              ((memq answer '(skip act)) nil)
              ((eq answer 'recenter)

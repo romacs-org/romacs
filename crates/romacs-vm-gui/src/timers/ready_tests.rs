@@ -151,7 +151,10 @@ impl romacs_vm::HostInput for Waiting {
 
 /// What the keys EVENTS and a ripe timer did, last first: x's command is BODY,
 /// and y's translation to x reads a key of its own.
-fn order(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
+fn order(events: Vec<romacs_vm::HostEvent>, body: &'static str) -> String {
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || order_here(events, body)).unwrap().join().unwrap()
+}
+fn order_here(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
     let (mut vm, _) = due_collection("timers-waiting-key", &format!(
         "(defun tick () (run-with-timer 0 nil (lambda () (push 'timer seen))))
          (global-set-key \"x\" (lambda () (interactive) {body} (push 'key seen)))
@@ -166,21 +169,39 @@ fn order(events: Vec<romacs_vm::HostEvent>, body: &str) -> String {
     vm.eval_source("seen").unwrap().display().unwrap()
 }
 
+const X: romacs_vm::HostEvent = romacs_vm::HostEvent::Key(romacs_vm::CommandEvent::Character(120));
+
 /// A timer the key's own command ran could not park: a slow file call in it
-/// held the key up. An event that is no input keeps the key first, input
-/// that yields nothing holds no timer up, and neither does a command's own
-/// read or recursive edit, which no host loop serves while keys keep coming.
+/// held the key up.
 #[test]
 fn a_commands_waiting_key_is_read_before_a_ripe_timer_runs() {
-    use romacs_vm::HostEvent::{Focus, Key, Timeout};
-    std::thread::Builder::new().stack_size(64 << 20).spawn(|| {
-        let x = || Key(romacs_vm::CommandEvent::Character(120));
-        assert_eq!(order(vec![x()], ""), "(timer key)");
-        assert_eq!(order(vec![Focus(true), x()], ""), "(timer key)");
-        assert_eq!(order(vec![Timeout, x()], ""), "(key timer)");
-        assert_eq!(order(vec![x(), x()], "(tick) (read-event)"), "(key timer)");
-        assert_eq!(order(vec![x(), x()], "(if (= (recursion-depth) 0) (progn (tick) (recursive-edit))
-            (push 'inner seen) (exit-recursive-edit))"), "(key inner timer)");
-        assert_eq!(order(vec![Key(romacs_vm::CommandEvent::Character(121)), x()], "(ignore)"), "(key read timer)");
-    }).unwrap().join().unwrap();
+    assert_eq!(order(vec![X], ""), "(timer key)");
+}
+
+/// An event that is no input keeps the key first.
+#[test]
+fn a_key_behind_a_focus_event_is_read_before_a_ripe_timer_runs() {
+    assert_eq!(order(vec![romacs_vm::HostEvent::Focus(true), X], ""), "(timer key)");
+}
+
+/// Input that yields nothing holds no timer up, and neither does a command's
+/// own read or recursive edit, which no host loop serves while keys keep
+/// coming.
+#[test]
+fn input_that_yields_nothing_holds_no_timer_up() {
+    assert_eq!(order(vec![romacs_vm::HostEvent::Timeout, X], ""), "(key timer)");
+}
+#[test]
+fn a_commands_own_read_holds_no_timer_up() {
+    assert_eq!(order(vec![X, X], "(tick) (read-event)"), "(key timer)");
+}
+#[test]
+fn a_recursive_edit_holds_no_timer_up() {
+    assert_eq!(order(vec![X, X], "(if (= (recursion-depth) 0) (progn (tick) (recursive-edit))
+        (push 'inner seen) (exit-recursive-edit))"), "(key inner timer)");
+}
+#[test]
+fn a_key_translations_read_holds_no_timer_up() {
+    let y = romacs_vm::HostEvent::Key(romacs_vm::CommandEvent::Character(121));
+    assert_eq!(order(vec![y, X], "(ignore)"), "(key read timer)");
 }

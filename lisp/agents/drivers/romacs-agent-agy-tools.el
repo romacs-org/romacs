@@ -136,6 +136,16 @@
     (puthash "file_path" (or (romacs-agent--value (gethash "Path" args)) "") input)
     input))
 
+(defun romacs-agent--agy-mcp-tool (args)
+  "The (NAME INPUT) of the MCP tool `call_mcp_tool' calls with ARGS, named
+as every harness's chat knows it."
+  (let ((server (romacs-agent--agy-non-blank (gethash "ServerName" args)))
+        (tool (romacs-agent--agy-non-blank (gethash "ToolName" args)))
+        (input (gethash "Arguments" args)))
+    (if (and server tool)
+        (list (format "mcp__%s__%s" server tool) (if (hash-table-p input) input (romacs-mcp--object)))
+      (list "call_mcp_tool" args))))
+
 (defun romacs-agent--agy-tool (update &optional subagents retired resolved-name)
   "Return (NAME INPUT) for ACP tool_call/tool_call_update UPDATE.
 SUBAGENTS and RETIRED are the driver state's active and completed subagent
@@ -167,6 +177,7 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
       ("send_message" (list "Message subagent" (romacs-agent--agy-tool-message-input args subagents retired)))
       ("manage_subagents" (list "Manage subagents" (romacs-agent--agy-tool-manage-input args)))
       ("define_subagent" (list "Define subagent" (romacs-agent--agy-tool-define-input args)))
+      ("call_mcp_tool" (romacs-agent--agy-mcp-tool args))
       (_ (list name args)))))
 
 (defun romacs-agent--agy-content-text (content)
@@ -196,22 +207,6 @@ lists, when available.  RESOLVED-NAME overrides name/title extraction."
           (romacs-agent--json raw)))
      (content (romacs-agent--agy-content-text content))
      (t ""))))
-
-(defun romacs-agent--agy-update-steps-entries (args)
-  "Convert `update_steps' ARGS into an ACP plan entries vector, or nil."
-  (when-let* ((steps (and (hash-table-p args) (romacs-agent--value (gethash "steps" args))))
-              ((vectorp steps))
-              ((> (length steps) 0)))
-    (let ((entries
-           (cl-loop for step across steps
-                    when (and (hash-table-p step) (stringp (romacs-agent--value (gethash "title" step))))
-                    collect (let ((st (romacs-agent--value (gethash "status" step))))
-                              (romacs-mcp--object
-                               "content" (romacs-agent--value (gethash "title" step))
-                               "status" (cond ((equal st "done") "completed")
-                                              ((stringp st) st)
-                                              (t "pending")))))))
-      (when entries (vconcat entries)))))
 
 (defun romacs-agent--agy-tool-has-input-p (update)
   "Whether ACP tool_call/tool_call_update UPDATE carries input arguments."

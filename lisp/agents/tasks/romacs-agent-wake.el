@@ -451,7 +451,7 @@ its parent's end held while it worked may go now
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--delegate-gone)
 
 (defconst romacs-agent-tools--streaming-events
-  '(delta thinking tool tool-output record-state usage cache rate-limit message-end handshake)
+  '(delta thinking tool tool-output steps record-state usage cache rate-limit message-end handshake)
   "The events of a turn under way, which never end a task's work.")
 
 (defun romacs-agent-tools--released (session event)

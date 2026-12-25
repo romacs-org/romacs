@@ -558,6 +558,27 @@ class Select(unittest.TestCase):
     def test_a_support_file_no_test_names_reaches_its_whole_package(self):
         self.assertIn('romacs-vm', self.select('crates/romacs-vm/tests/support/orphan.rs')['packages'])
 
+    def test_a_support_file_included_across_crates_reaches_its_consumer(self):
+        src_consumer = self.root / 'crates/romacs-vm-gui/src/measure_twin.rs'
+        test_consumer = self.root / 'crates/romacs-vm-gui/tests/twin_user.rs'
+        orphan_consumer = self.root / 'crates/romacs-vm-gui/tests/orphan_user.rs'
+        src_consumer.write_text('#[path = "../../../romacs-vm/tests/support/twin.rs"]\nmod twin;\n')
+        test_consumer.write_text('#[path = "../../../romacs-vm/tests/support/twin.rs"]\nmod twin;\n')
+        orphan_consumer.write_text('#[path = "../../../romacs-vm/tests/support/orphan.rs"]\nmod orphan;\n')
+        for path in (src_consumer, test_consumer, orphan_consumer):
+            self.addCleanup(path.unlink)
+        for kwargs in ({}, {'direct': True}, {'landing': True}):
+            found = self.select('crates/romacs-vm/tests/support/twin.rs', **kwargs)
+            self.assertIn('romacs-vm-gui', found['packages'], kwargs)
+        # No local test names orphan.rs: a cross-crate consumer must not drop the owning-package fallback.
+        orphan = self.select('crates/romacs-vm/tests/support/orphan.rs')
+        self.assertIn('romacs-vm', orphan['packages'])
+        self.assertIn('romacs-vm-gui', orphan['packages'])
+        self.assertIn('romacs-vm-gui::orphan_user', orphan['files'])
+        # Real workspace check: transitive cross-crate support helper still reaches romacs-brand & romacs-face.
+        real = impact.select(['crates/romacs-compile-fail/tests/support/compiler.rs'], ROOT, impact.metadata_of(ROOT))
+        self.assertTrue({'romacs-compile-fail', 'romacs-brand', 'romacs-face'} <= set(real['packages']))
+
     def test_runs_give_one_run_a_package_with_its_own_terms(self):
         runs = impact.runs(self.select('crates/romacs-vm-gui/src/main.rs', 'crates/romacs-vm/tests/quit_async.rs'), self.root)
         found = {package: (flags, terms) for package, flags, terms in runs}

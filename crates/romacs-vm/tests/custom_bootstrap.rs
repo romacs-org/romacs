@@ -12,7 +12,7 @@ fn custom_loads_and_files_frontier_is_pinned() {
     vm.record_load_steps(true);
     vm.install_lisp_prelude().unwrap();
     vm.set_load_path(&load_path(&root)).unwrap();
-    for (name, expected) in [("byte-run.el", 56), ("subr.el", 523), ("macroexp.el", 50), ("pcase.el", 52), ("custom.el", 91), ("files.el", 45)] {
+    for (name, expected) in [("byte-run.el", 56), ("subr.el", 525), ("macroexp.el", 50), ("pcase.el", 52), ("custom.el", 91), ("files.el", 45)] {
         let path = library(&root, name);
         let result = vm.load_file(&path).map(drop);
         let canonical = path.canonicalize().unwrap().to_string_lossy().into_owned();

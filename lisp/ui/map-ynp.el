@@ -40,6 +40,38 @@
 
 (defvar overriding-text-conversion-style)
 
+(defun romacs-refusing-command (function)
+  "A command that runs FUNCTION, an interactive function, to refuse a key.
+A key of a layout that writes no Latin letters is tried as the Latin
+letter of the same key before a command with the property
+`romacs-refuses-key' runs."
+  (let ((command (make-symbol "refuse-key")))
+    (fset command function)
+    (put command 'romacs-refuses-key t)
+    command))
+
+(defvar romacs--kbd-macro-events)
+(defun romacs-latin-if-taken (key takes-p)
+  "KEY, just read, or the Latin letter of the same key where only that is taken.
+TAKES-P is called with a key and says whether the reader takes it."
+  (let ((latin (and (not (funcall takes-p key)) (romacs-latin-key key))))
+    (if (and latin (funcall takes-p latin)) latin key)))
+
+(defun romacs-record-keys-as (typed taken)
+  "In a keyboard macro being defined, let the keys TAKEN replace TYPED.
+Both are lists as long, and TYPED the last keys read."
+  (let ((count (length typed)))
+    (when (and defining-kbd-macro (not (equal typed taken))
+               (equal (take count romacs--kbd-macro-events) (reverse typed)))
+      (setq romacs--kbd-macro-events
+            (append (reverse taken) (nthcdr count romacs--kbd-macro-events))))))
+
+(defun romacs-key-or-latin (key takes-p)
+  "`romacs-latin-if-taken' of KEY and TAKES-P, for a keyboard macro too."
+  (let ((taken (romacs-latin-if-taken key takes-p)))
+    (romacs-record-keys-as (list key) (list taken))
+    taken))
+
 (defun map-y-or-n-p (prompter actor list &optional help action-alist
 			      no-cursor-in-echo-area)
   "Ask a boolean question per PROMPTER for each object in LIST, then call ACTOR.
@@ -216,7 +248,10 @@ The function's value is the number of actions taken."
                                       (let ((map (make-sparse-keymap)))
                                         (define-key map [?\e ?\e ?\e] #'keyboard-escape-quit)
                                         map))
-                                     (setq chars (read-key-sequence-vector full-prompt)))
+                                     (setq chars (read-key-sequence-vector full-prompt))
+                                     (when (length= chars 1)
+                                       (setq chars (vector (romacs-key-or-latin
+                                                            (aref chars 0) (lambda (key) (lookup-key map (vector key))))))))
                                  (use-global-map old-global-map)))
                              (when (member chars '([?\C-g] [?\C-\[ ?\C-\[ ?\C-\[]))
                                (signal 'quit nil)))
@@ -259,7 +294,7 @@ The function's value is the number of actions taken."
                             (enable-recursive-minibuffers t)
                             (overriding-text-conversion-style nil))
                        (set-keymap-parent remap minibuffer-local-map)
-                       (define-key remap [remap self-insert-command] cmd-help)
+                       (define-key remap [remap self-insert-command] (romacs-refusing-command cmd-help))
                        (cl--map-keymap-recursively
                         (lambda (key _cmd)
                           (define-key remap key cmd-char))
@@ -471,12 +506,13 @@ When `use-dialog-box' is t, pop up a dialog window to get user input."
                                  (insert (nth 0 a))
                                  (exit-minibuffer))))
                            (define-key map [remap self-insert-command]
-                             (lambda ()
-                               (interactive)
-                               (delete-minibuffer-contents)
-                               (beep)
-                               (message message)
-                               (sit-for 2)))
+                             (romacs-refusing-command
+                              (lambda ()
+                                (interactive)
+                                (delete-minibuffer-contents)
+                                (beep)
+                                (message message)
+                                (sit-for 2))))
                            map)
                          read-answer-map--memoize))))
          answer)
