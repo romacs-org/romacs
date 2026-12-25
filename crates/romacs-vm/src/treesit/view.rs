@@ -143,17 +143,17 @@ impl Vm {
         }
         let parsers = text.treesit.parsers.clone();
         let frozen = text.frozen();
+        // As it is now: what a parser without a tree saw last follows no
+        // edit, and a tree of another region is parsed again when asked for.
+        let Some(visible) = self.treesit_view(buffer)? else { return Ok(None) };
+        let Ok(length) = u32::try_from(visible.1 - visible.0) else { return Ok(None) };
         let (mut lent, mut given_up) = (Vec::new(), false);
         for (parser, core) in parsers {
             let Some(data::Object::Treesit(object)) = self.object_if(parser) else { continue };
             let super::Object::Parser(p) = &**object else { continue };
-            let native = p.native.clone();
-            let visible = core.borrow().visible;
-            let Ok(length) = u32::try_from(visible.1 - visible.0) else { continue };
-            let Some(language) = native.borrow().language() else { continue };
-            if !native.borrow().sees_all(length) {
-                continue;
-            }
+            // A killed indirect buffer's parser stays with the text.
+            if p.buffer != buffer || !p.native.borrow().sees_all(length) { continue; }
+            let Some(language) = p.native.borrow().language() else { continue };
             let region = super::input::offsets(visible);
             let shown = (start.max(region.0), end.min(region.1));
             let tree = match parse(&frozen, &language, region, shown) {
@@ -164,11 +164,9 @@ impl Vm {
                     continue;
                 }
             };
-            {
-                let mut c = core.borrow_mut();
-                c.tree = Some(tree);
-                c.need_reparse = false;
-            }
+            let mut c = core.borrow_mut();
+            (c.tree, c.visible, c.need_reparse) = (Some(tree), visible, false);
+            drop(c);
             lent.push(core);
         }
         if let Some(text) = self.treesit_text_of(buffer)? {
@@ -232,5 +230,56 @@ mod tests {
         let (from, to) = bounds(&frozen(&text), (0, text.len()), (start, start + 4), (BEFORE, AFTER));
         assert_eq!(&text[from..from + 3], "int");
         assert_eq!(to, text.len());
+    }
+
+    /// The current buffer's view of bytes 60..120 lent, ASK evaluated while
+    /// it is, and the parses both took here.
+    fn asked(vm: &mut Vm, ask: &str) -> (Option<String>, usize) {
+        let before = native::parses_on_this_thread();
+        let buffer = vm.eval_source_raw("(current-buffer)").unwrap();
+        let answer = vm.treesit_view_begin(buffer, 60, 120).unwrap().map(|view| {
+            let answer = vm.eval_source(ask).unwrap().display().unwrap();
+            Vm::treesit_view_end(view);
+            answer
+        });
+        (answer, native::parses_on_this_thread() - before)
+    }
+
+    /// A letter typed before a text's first parse lands: what fontifies from
+    /// the view's tree asks for the parser's root, and must get that tree,
+    /// not a parse of the whole text by the evaluator. Afterwards the parser
+    /// has no tree, and parses the whole for itself.
+    #[test]
+    fn a_view_after_an_edit_is_all_its_frame_parses() {
+        let root = "(progn (treesit-parser-root-node view-parser) t)";
+        let whole = "(let ((root (treesit-parser-root-node view-parser))) \
+            (and (= (treesit-node-start root) (point-min)) (= (treesit-node-end root) (point-max))))";
+        for (name, before, edit) in [
+            ("the whole text", "nil", "(insert \"val z = 1\n\")"),
+            ("narrowed", "(narrow-to-region 41 400)", "(progn (goto-char 100) (insert \" \"))"),
+            ("narrowed since", "nil", "(narrow-to-region 41 400)"),
+            ("before the region", "(narrow-to-region 41 400)", "(save-restriction (widen) (goto-char 1) (insert \"\n\"))"),
+        ] {
+            let mut vm = super::super::bound_tests::kotlin_vm();
+            let text = "fun f(a: Int): Int {\n    return a + 1\n}\n".repeat(20);
+            vm.eval_source(&format!("(progn (insert {text:?}) {before} (setq view-parser (treesit-parser-create 'kotlin)))")).unwrap();
+            assert_eq!(asked(&mut vm, root), (Some("t".into()), 1), "{name}: the first frame");
+            vm.eval_source(edit).unwrap();
+            assert_eq!(asked(&mut vm, root), (Some("t".into()), 1), "{name}: the edit's frame");
+            assert_eq!(vm.eval_source(whole).unwrap().display().unwrap(), "t", "{name}: the whole tree");
+            assert_eq!(asked(&mut vm, root), (None, 0), "{name}: it has its tree");
+        }
+    }
+
+    /// A text an indirect buffer shares takes no view; once that buffer is
+    /// killed, its parser, which stays with the text, costs no parse.
+    #[test]
+    fn a_view_is_for_the_buffers_own_parsers() {
+        let mut vm = super::super::bound_tests::kotlin_vm();
+        vm.eval_source("(progn (insert (make-string 200 ?\\n) \"val z = 1\") (setq view-parser (treesit-parser-create 'kotlin)) \
+            (with-current-buffer (make-indirect-buffer (current-buffer) \"view-indirect\") (treesit-parser-create 'kotlin)))").unwrap();
+        assert_eq!(asked(&mut vm, "t"), (None, 0));
+        vm.eval_source("(kill-buffer \"view-indirect\")").unwrap();
+        assert_eq!(asked(&mut vm, "t"), (Some("t".into()), 1));
     }
 }

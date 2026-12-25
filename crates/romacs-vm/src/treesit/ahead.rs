@@ -469,7 +469,7 @@ impl Vm {
         Ok(behind.or_else(|| core.borrow().tree.as_ref().map(native::Tree::duplicate)))
     }
     /// BUFFER's accessible region now, as a parser's view: 1-based bytes.
-    fn treesit_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
+    pub(super) fn treesit_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
         Ok(match self.object(buffer)? {
             data::Object::Buffer(b) => Some(super::visible_bytes(b)),
             _ => None,

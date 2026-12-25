@@ -31,6 +31,17 @@ fn parse(name: &str, text: String, wanted: &Weak<()>) -> (Result<bool, Halt>, us
     (end, text.reads.get())
 }
 
+/// A VM with the bundled Kotlin grammar.
+pub(super) fn kotlin_vm() -> crate::Vm {
+    let kotlin = romacs_grammars::BUNDLED.iter().find(|g| g.name == "kotlin").expect("a bundled grammar");
+    crate::register_bundled_grammars(vec![crate::BundledGrammar {
+        name: kotlin.name, language: kotlin.language, url: kotlin.url, commit: kotlin.commit,
+    }]);
+    let mut vm = crate::Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm
+}
+
 fn endless() -> String {
     format!("\"\"{{e\nr\n#ofte,\n{}", "    val a = b(c)\n".repeat(20))
 }
@@ -66,12 +77,7 @@ fn a_long_honest_parse_ends_by_itself_or_when_unwanted() {
 /// remembers keeps the next one from them.
 #[test]
 fn a_view_given_up_is_not_tried_again() {
-    let kotlin = romacs_grammars::BUNDLED.iter().find(|g| g.name == "kotlin").expect("a bundled grammar");
-    crate::register_bundled_grammars(vec![crate::BundledGrammar {
-        name: kotlin.name, language: kotlin.language, url: kotlin.url, commit: kotlin.commit,
-    }]);
-    let mut vm = crate::Vm::new();
-    vm.install_lisp_prelude().unwrap();
+    let mut vm = kotlin_vm();
     vm.eval_source(&format!("(progn (insert {:?}) (treesit-parser-create 'kotlin))", endless())).unwrap();
     let tries = |vm: &mut crate::Vm, start, end| {
         let buffer = vm.eval_source_raw("(current-buffer)").unwrap();
