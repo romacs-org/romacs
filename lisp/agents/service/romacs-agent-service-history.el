@@ -288,22 +288,6 @@ Returns `reset', `empty', or (FROM-SEQ START-BYTE REPORT-FROM)."
 
 ;;; Ring host and native harness transcript backend
 
-(defun romacs-agent-service-history--bound-paths (paths log-path log-end)
-  "Bound only the entry matching LOG-PATH in PATHS to byte offset LOG-END."
-  (cl-loop for p in paths
-           if (romacs-agent--same-path-p p log-path)
-           when (> log-end 0) collect (cons p log-end)
-           else collect p))
-
-(defun romacs-agent-service-history--bound-plan (plan log-path log-end)
-  "Bound only LOG-PATH in segment PLAN to byte offset LOG-END."
-  (when plan
-    (cl-loop for seg in plan
-             if (and (eq (plist-get seg :kind) 'paged) (integerp log-end) (stringp log-path))
-             for paths = (romacs-agent-service-history--bound-paths (plist-get seg :paths) log-path log-end)
-             when paths collect (plist-put (copy-sequence seg) :paths paths)
-             else collect seg)))
-
 (defun romacs-agent-service-history--indexed-runs (plan)
   "Annotate `paged' segments of PLAN with cumulative virtual byte ranges."
   (let ((offset 0) (runs nil))
@@ -447,7 +431,7 @@ An error in THEN is what RESPOND is given."
 at the logs' end: where its ring's records begin, by its META, if any."
   (let* ((earlier (< upto 0))
          (plan (if meta
-                   (romacs-agent-service-history--bound-plan
+                   (romacs-agent-history-bound-plan
                     (romacs-agent-history-segment-plan session t)
                     (romacs-agent--value (gethash "logPath" meta))
                     (romacs-agent--value (gethash "logEnd" meta)))

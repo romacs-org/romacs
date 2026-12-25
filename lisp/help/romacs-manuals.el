@@ -50,18 +50,8 @@ A QUIET one lists its manuals only when filtered.")
 
 (defun romacs-manuals--romacs ()
   "The tutorial and the Romacs manual's main sections, as rows."
-  (let* ((text (romacs-manual--text)) (sections (romacs-manual--sections text)) (start 0) rows)
-    (while (string-match "^\\* \\(.+\\)$" text start)
-      (let ((title (match-string 1 text)))
-        (setq start (match-end 0))
-        (push (romacs-manuals-read-row 'romacs title title nil (romacs-manuals--about (cdr (assoc title sections)))) rows)))
-    (vconcat (list (romacs-manuals-read-row 'romacs nil "Tutorial" nil "Learn the everyday keys by using them"))
-             (nreverse rows))))
-
-(defun romacs-manuals--about (body)
-  "The first sentence of BODY, a section, as plain text."
-  (let ((line (replace-regexp-in-string "=\\([^=]+\\)=\\|~\\([^~ ]+\\)~" "\\1\\2" (string-replace "\n" " " body))))
-    (substring line 0 (string-match-p "\\.\\(?: \\|\\'\\)" line))))
+  (vconcat (cl-loop for (title . about) in (romacs-manual-contents) for section = nil then title
+                    collect (romacs-manuals-read-row 'romacs section title nil about))))
 
 ;;;; Rows
 

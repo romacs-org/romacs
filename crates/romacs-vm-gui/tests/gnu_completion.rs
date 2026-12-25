@@ -477,6 +477,8 @@ fn chrome_colours_follow_the_theme() {
             (romacs-layer-toast \"toast\")
             (let ((hex (lambda (face background)
                          (romacs-chrome--hex (if background (face-background face nil t) (face-foreground face nil t))))))
+              ;; Every other layer's selected row is the panel's.
+              (cl-assert (equal (funcall hex 'romacs-layer-selection t) (funcall hex 'romacs-complete-current t)) t)
               (format \"%S %S %S %S\" custom-enabled-themes (funcall hex 'default t)
                       (funcall hex 'romacs-complete-current t) (funcall hex 'romacs-complete-match nil))))").unwrap();
         let hex = |c: Option<[u8; 3]>| c.map_or("nil".into(), |[r, g, b]| format!("\"#{r:02x}{g:02x}{b:02x}\""));

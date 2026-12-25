@@ -53,7 +53,7 @@ fn a_character_cut_where_a_scan_pauses_is_read_whole() {
     // Raw bytes as Emacs holds them, each what the character begins with.
     for (raw, wide) in [(&b"\xC1\x83"[..], "é"), (b"\xC1\xA2", "\u{20ac}"), (b"\xC1\xA3", "\u{3042}"), (b"\xC1\xB0", "\u{1f600}")] {
         for source in [wide, &format!("{wide}\\w*z"), &format!("\\w?{wide}\\=")] {
-            let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+            let pattern = regex_compile(&busy(source), false).expect("compiles");
             for between in (1..12).chain(4070..4100) {
                 let mut text = [b"a".repeat(20), raw.to_vec(), b"a".repeat(between)].concat();
                 let at = text.len();
@@ -78,7 +78,7 @@ fn a_character_cut_where_a_scan_pauses_is_read_whole() {
 #[test]
 fn a_mark_after_a_quiet_run_is_seen() {
     for (source, letter) in [(r"\<foo", "w"), (r"\bfoo", "w"), (r"\_<foo", "_"), (r"\Bfoo", "w"), ("^foo", "\n")] {
-        let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+        let pattern = regex_compile(&busy(source), false).expect("compiles");
         for (quiet, run) in (4..16).flat_map(|quiet| (1..20).map(move |run| (quiet, run))) {
             // From `a` on it is scanned, and each step of the run known by then.
             let text = format!("a {letter} {letter}{letter} {}{}foo foo", " ".repeat(quiet), letter.repeat(run));
@@ -116,7 +116,7 @@ fn a_character_is_asked_about_in_each_table() {
         let text = format!("aa{}", letter.repeat(198 / letter.len()));
         // The last byte of the first of the two characters.
         for (source, last) in [(r"\sw\s.", 39), (r"\s.\s-", 47), (r"\s-\s_", 7), (r"\s_\sw", 31), (r"\s.\s_", usize::MAX)] {
-            let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+            let pattern = regex_compile(&busy(source), false).expect("compiles");
             for states in [None, Some(0)] {
                 let at = Some(last).filter(|&last| last < 200).map(|last| last + 1 - letter.len());
                 assert_eq!(found(&pattern, text.as_bytes(), (200, 200, 0), &Many, (Some(0), states)), at, "{source} on {letter} {states:?}");
@@ -131,7 +131,7 @@ fn a_character_is_asked_about_in_each_table() {
 fn characters_alike_in_part_are_told_apart() {
     for (one, other) in [('é', 'ө'), ('é', 'ǩ'), ('é', '\u{2e9}'), ('é', '\u{10e9}'), ('é', '\u{100e9}'), ('\u{100e9}', '\u{4e9}')] {
         for (one, other) in [(one, other), (other, one)] {
-            let pattern = regex_compile(&busy(&format!("[{other}\n]z")), false, false).expect("compiles");
+            let pattern = regex_compile(&busy(&format!("[{other}\n]z")), false).expect("compiles");
             let before = format!("{one}z").repeat(3);
             let text = format!("{before}{other}z");
             assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(before.len()), "{one} {other}");
@@ -147,7 +147,7 @@ fn many_pages_are_told_apart() {
     let known: String = std::iter::once('a').chain(letters.iter().copied()).collect();
     let text: String = known.chars().chain(letters.iter().flat_map(|&letter| [letter, 'z'])).collect();
     for (n, letter) in letters.iter().enumerate() {
-        let pattern = regex_compile(&busy(&format!("[{letter}\n]z")), false, false).expect("compiles");
+        let pattern = regex_compile(&busy(&format!("[{letter}\n]z")), false).expect("compiles");
         assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(known.len() + 4 * n), "{letter}");
     }
 }
@@ -158,7 +158,7 @@ fn many_pages_are_told_apart() {
 fn a_start_between_two_halves_is_asked_about() {
     let n = 5000;
     for letter in ["x", "é"] {
-        let pattern = regex_compile(&busy(&format!("{letter}b*;")), false, false).expect("compiles");
+        let pattern = regex_compile(&busy(&format!("{letter}b*;")), false).expect("compiles");
         for before in n - 6..n + 6 {
             let text = format!("{}{letter}{};cc", "a".repeat(before), "b".repeat(2 * n - before));
             assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), Some(before), "{letter} after {before}");
@@ -171,7 +171,7 @@ fn a_start_between_two_halves_is_asked_about() {
 #[test]
 fn a_half_that_needs_more_text_leaves_the_others() {
     let text = format!("x{}by{}\n", "a".repeat(5000), "a".repeat(2500));
-    let pattern = regex_compile("x[^\n]*!\\|by", false, false).expect("compiles");
+    let pattern = regex_compile("x[^\n]*!\\|by", false).expect("compiles");
     let mut search = Search::default();
     search.matcher().allowance = Some(0);
     let window = |stop| Window { text: &text.as_bytes()[..stop], stop, more: stop < text.len(), base: 0, facts: None, mark: 0, quit: &|| false };
@@ -184,7 +184,7 @@ fn a_half_that_needs_more_text_leaves_the_others() {
 #[test]
 fn no_start_is_looked_for_past_the_stop() {
     let text = [b"a".repeat(20), b"c".repeat(300), b"\n".to_vec(), b"c".repeat(99)].concat();
-    let pattern = regex_compile(&busy("b\\|$"), false, false).expect("compiles");
+    let pattern = regex_compile(&busy("b\\|$"), false).expect("compiles");
     for states in [None, Some(0)] {
         assert_eq!(first(&pattern, &text, 400, 320, states), Some(320), "{states:?}");
         assert_eq!(first(&pattern, &text, 400, 330, states), Some(320), "{states:?}");
@@ -203,14 +203,14 @@ fn a_scan_that_asks_much_hears_a_quit() {
     let text: String = ('\u{6000}'..).take(60).collect();
     // With as many instructions as there may be, and then a long literal.
     for source in [classes.join(r"\|"), places + &long] {
-        let pattern = regex_compile(&busy(&source), false, false).expect("compiles");
+        let pattern = regex_compile(&busy(&source), false).expect("compiles");
         assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), None);
     }
 }
 
 /// The work of a search of TEXT, with a scan or not.
 fn work(source: &str, text: &str, forward: bool, states: Option<usize>) -> u64 {
-    let pattern = regex_compile(source, false, false).expect("compiles");
+    let pattern = regex_compile(source, false).expect("compiles");
     let (start, range) = if forward { (0, text.len().cast_signed()) } else { (text.len(), -text.len().cast_signed()) };
     lab(|lab| lab.states = states, || {
         assert!(matches!(find_within(&pattern, text.as_bytes(), start, range, (text.len(), false), &Standard, 0), Ok(Some(_))));
@@ -249,7 +249,7 @@ fn the_way_to_a_start_far_on_is_scanned() {
 /// window, not where the scan began.
 #[test]
 fn a_quiet_text_lets_the_window_move_on() {
-    let pattern = regex_compile(&busy("bb"), false, false).expect("compiles");
+    let pattern = regex_compile(&busy("bb"), false).expect("compiles");
     // A path is under way at the end, or there would be no more to ask for.
     let text = "aac é".repeat(4000) + "aa";
     let mut search = Search::default();

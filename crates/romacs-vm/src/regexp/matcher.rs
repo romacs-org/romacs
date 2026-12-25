@@ -100,7 +100,7 @@ impl Vm {
             Some(id) if self.mutator_rest.regexp_cache.pattern(id).is_ok() => id,
             _ => {
                 let id = self.regexp_input(*source)
-                    .and_then(|pattern| self.regexp_pattern(&pattern, false, matcher.key, || matcher.translation.clone()))
+                    .and_then(|pattern| self.regexp_pattern(&pattern, matcher.key, || matcher.translation.clone()))
                     .map_err(|fault| self.regexp_fault(fault))?;
                 *slot = Some(id);
                 id
@@ -151,7 +151,7 @@ impl Vm {
     pub(crate) fn file_name_pattern_cached(&self, pattern: Value) -> bool {
         let Some(view) = self.unexpanded_pattern(pattern) else { return false };
         self.file_name_patterns.find(view).and_then(|slot| self.file_name_patterns.plain(slot)).is_some()
-            || self.mutator_rest.regexp_cache.find_plain(view, false, Translation::None).is_some()
+            || self.mutator_rest.regexp_cache.find_plain(view, Translation::None).is_some()
     }
 
     /// PATTERN as `find-file-name-handler` would keep it, for a search on
@@ -181,7 +181,7 @@ impl Vm {
     pub(crate) fn string_match_no_data(&mut self, pattern: Value, string: Value, key: Translation,
                                        translation: Option<regex::CaseTranslation>) -> std::result::Result<Option<usize>, prim::Fault> {
         if self.str_view(string).is_none() { return Err(prim::Fault::Wrong("stringp", string)); }
-        let pattern = match self.regexp_hit(pattern, false, key, None) {
+        let pattern = match self.regexp_hit(pattern, key, None) {
             Some((id, false)) => NativePattern::Cached(id, None),
             _ => self.string_pattern(pattern, string, key, translation)?,
         };
@@ -195,7 +195,7 @@ impl Vm {
             let pattern = vm.regexp_input(pattern)?;
             vm.regexp_subject(string)?;
             let source = vm.regexp_syntax(Some(string))?;
-            let id = vm.regexp_pattern(&pattern, false, key, || translation)?;
+            let id = vm.regexp_pattern(&pattern, key, || translation)?;
             Ok(NativePattern::Cached(id, Some(source)))
         };
         run(self).map_err(|fault| self.regexp_fault(fault))
@@ -232,7 +232,7 @@ impl Vm {
         let run = |vm: &mut Self| -> SearchResult<T> {
             if !vm.current_text()?.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let source = vm.regexp_syntax(None)?;
-            let ids = patterns.iter().map(|p| vm.regexp_compiled(p, true, false, false)).collect::<SearchResult<Vec<_>>>()?;
+            let ids = patterns.iter().map(|p| vm.regexp_compiled(p, true, false)).collect::<SearchResult<Vec<_>>>()?;
             let index = vm.buffer_index()?;
             let text = vm.text_at(index)?;
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
@@ -262,7 +262,7 @@ impl Vm {
                 Some((buffer, base)) => vm.regexp_buffer_syntax(buffer, base)?,
                 None => vm.regexp_syntax(None)?,
             };
-            let id = vm.regexp_pattern(&pattern, false, Translation::None, || None)?;
+            let id = vm.regexp_pattern(&pattern, Translation::None, || None)?;
             vm.mutator_rest.regexp_cache.aim(id, multibyte)?;
             let armed = vm.arm_regexp_quit();
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
@@ -294,7 +294,7 @@ impl Vm {
         let run = |vm: &mut Self| -> SearchResult<Option<usize>> {
             let pattern = vm.regexp_input(pattern)?;
             let source = vm.regexp_syntax(Some(string))?;
-            let id = vm.regexp_pattern(&pattern, false, Translation::None, || None)?;
+            let id = vm.regexp_pattern(&pattern, Translation::None, || None)?;
             let multibyte = vm.regexp_subject(string)?.multibyte;
             vm.mutator_rest.regexp_cache.aim(id, multibyte)?;
             let armed = vm.arm_regexp_quit();

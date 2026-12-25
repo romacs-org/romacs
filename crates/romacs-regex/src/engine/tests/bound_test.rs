@@ -41,7 +41,7 @@ pub(super) fn texts(size: usize) -> [String; 4] {
 
 /// What a search over TEXT did, and whether it gave up.
 fn run(pattern: &str, text: &str, forward: bool, allowance: Option<u64>) -> (Lab, bool) {
-    let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
+    let compiled = regex_compile(pattern, false).expect("pattern compiles");
     let size = text.len().cast_signed();
     let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
     let (answer, done) = lab(|lab| lab.allowance = allowance, || {
@@ -155,7 +155,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
         (counts(900), None), (counts(1100), Some("with its counts written out")),
         (nested(100), None), (nested(200), Some("up: the pattern is too large")),
     ] {
-        let compiled = regex_compile(&pattern, false, false).expect("pattern compiles");
+        let compiled = regex_compile(&pattern, false).expect("pattern compiles");
         for (start, range) in [(0, 40), (40, -40)] {
             let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), start, range, &Standard, 0, false));
             let said = gave_up(&answer);
@@ -168,7 +168,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
 /// A search over a tentative end does no more than one over the whole text.
 #[test]
 fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
-    let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
+    let compiled = regex_compile("a*a*a*;", false).expect("pattern compiles");
     let text = "a".repeat(131_072);
     let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &Standard, 0, true));
     assert_eq!(found, Err(Stop::More(0)));
@@ -259,7 +259,7 @@ fn a_program_of_many_states_keeps_to_the_limit() {
 /// error says so.
 #[test]
 fn a_back_reference_gives_up_and_says_why() {
-    let compiled = regex_compile(r"\(a*\)*\1b", false, false).expect("pattern compiles");
+    let compiled = regex_compile(r"\(a*\)*\1b", false).expect("pattern compiles");
     let text = "a".repeat(3000);
     let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &Standard, 0, false));
     assert!(done.work < 1 << 29);

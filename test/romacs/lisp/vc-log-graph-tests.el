@@ -462,7 +462,7 @@ TARGET) once its files are listed, and the files."
               (deadline (+ (float-time) 20)))
           (unwind-protect
               (with-current-buffer inspector
-                (while (and (or (null vc-commit--info) vc-commit--stop) (< (float-time) deadline))
+                (while (and (or (null vc-commit--info) vc-commit--reading) (< (float-time) deadline))
                   (accept-process-output nil 0.02))
                 (should (derived-mode-p 'vc-commit-mode))
                 (should (string-match-p "second commit" (buffer-string)))
@@ -629,9 +629,7 @@ TARGET) once its files are listed, and the files."
       (let ((first (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (pos-bol) (pos-eol)))))
         (should-not (string-match-p "commit 119" first)))
       ;; The mark waits for the row the jump left; popping it goes there.
-      (let ((this-command 'set-mark-command) (current-prefix-arg '(4)))
-        (run-hooks 'pre-command-hook))
-      (goto-char (mark t))
+      (let ((current-prefix-arg nil)) (execute-kbd-macro (kbd "C-u C-SPC")))
       (should (string-match-p "commit 119 " (buffer-substring-no-properties (pos-bol) (pos-eol))))
       (vc-log-graph-refresh)
       (vc-log-graph-last)

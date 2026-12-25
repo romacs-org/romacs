@@ -272,22 +272,29 @@ own check, so what it approves is what it reads."
           (load-theme theme nil t))
       (fset 'custom-theme-load-confirm confirm))))
 
+(defun romacs-theme-preview--apply (theme)
+  "Enable THEME, a candidate, keeping every face as it was before the first."
+  (unless romacs-theme-preview--faces
+    (setq romacs-theme-preview--faces (romacs-theme-preview--saved-faces)
+          romacs-theme-preview--specs
+          (mapcar (lambda (face) (cons face (get face 'face-defface-spec))) (face-list))))
+  (setq romacs-theme-preview--candidate theme)
+  (enable-theme theme))
+
 (defun romacs-theme-preview--show (theme)
   "Show THEME as `load-theme' would over the themes the preview began
 with; with THEME nil, or one that may not be read, only those.  A theme
-loads over those themes, which it may read."
-  (romacs-theme-preview--settle)
-  (when theme
-    (condition-case failure
-        (progn
-          (unless (get theme 'theme-settings) (romacs-theme-preview--load theme))
-          (unless romacs-theme-preview--faces
-            (setq romacs-theme-preview--faces (romacs-theme-preview--saved-faces)
-                  romacs-theme-preview--specs
-                  (mapcar (lambda (face) (cons face (get face 'face-defface-spec))) (face-list))))
-          (setq romacs-theme-preview--candidate theme)
-          (enable-theme theme))
-      (error (minibuffer-message "Not shown: %s" (error-message-string failure))))))
+loads over those themes, which it may read; else faces are derived once."
+  (condition-case failure
+      (progn
+        (when (and theme (not (get theme 'theme-settings)))
+          (romacs-theme-preview--settle)
+          (romacs-theme-preview--load theme))
+        (romacs-custom--settle
+         (lambda ()
+           (romacs-theme-preview--settle)
+           (when theme (romacs-theme-preview--apply theme)))))
+    (error (minibuffer-message "Not shown: %s" (error-message-string failure)))))
 
 (defun romacs-theme-preview--restore-faces ()
   "Every face as it stood, whose local edits no spec holds, and its

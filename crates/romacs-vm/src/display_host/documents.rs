@@ -11,7 +11,7 @@ impl Vm {
         let kind = self.intern("romacs-document");
         let id = Value::expect_fixnum(id);
         let ty = self.intern(event.kind());
-        let mut items = Vec::with_capacity(3);
+        let mut items = Vec::with_capacity(4);
         match event {
             DocumentEvent::Ready { pages } => items.push((":pages", Value::expect_fixnum(*pages))),
             DocumentEvent::Failed { error, password } => {
@@ -22,6 +22,7 @@ impl Vm {
                 items.push((":page", Value::expect_fixnum(place.page)));
                 items.push((":top", self.allocate_float(f64::from(place.top))));
                 items.push((":scale", self.allocate_float(f64::from(place.scale))));
+                items.push((":goto", place.goto.map_or(Value::NIL, Value::expect_fixnum)));
             }
             DocumentEvent::Link { page, y, uri } => {
                 items.push((":page", page.map_or(Value::NIL, Value::expect_fixnum)));
@@ -58,6 +59,19 @@ impl Vm {
 mod tests {
     use super::{DocumentEvent, Vm};
     use crate::handle::Local;
+
+    #[test]
+    fn moved_distinguishes_layout_jump_and_scroll() {
+        use romacs_display_protocol::document::DocumentPlace;
+
+        let mut vm = Vm::new();
+        for (goto, expected) in [(Some(0), "0"), (Some(7), "7"), (None, "nil")] {
+            let moved = DocumentEvent::Moved(DocumentPlace { page: 1, top: 0.5, scale: 1.5, goto });
+            let value = vm.document_event_value(3, &moved);
+            assert_eq!(Local::new(&vm, value).display().unwrap(),
+                format!("(romacs-document 3 moved (:page 1 :top 0.5 :scale 1.5 :goto {expected}))"));
+        }
+    }
 
     #[test]
     fn document_events_preserve_unicode_rectangle_order_and_missing_link_fields() {

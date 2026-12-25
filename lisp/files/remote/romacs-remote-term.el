@@ -22,6 +22,7 @@
 (require 'romacs-remote)
 (require 'romacs-service-socket)
 (require 'tabulated-list)
+(require 'xdg)
 
 (declare-function romacs-select-buffer "romacs-buffer-switch" (buffer &optional norecord))
 
@@ -64,7 +65,7 @@ A fetch's answer fills the buffer only while it is still the latest.")
 Its directory is this user's own, as theirs is (`runtime_dir' in daemon.rs)."
   (format "ControlPath=%s/ssh-%%C"
           (romacs-service-ensure-private-dir
-           (if-let* ((runtime (getenv "XDG_RUNTIME_DIR")))
+           (if-let* ((runtime (xdg-runtime-dir)))
                (expand-file-name "romacs" runtime)
              (format "%s/romacs-remote-%d"
                      ;; Darwin's /tmp is a symlink, which the check refuses.

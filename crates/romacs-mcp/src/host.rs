@@ -44,10 +44,15 @@
 //! just before it exited: its exit settles every request `written` would
 //! have, as an answer no longer waiting on the harness.  Nothing is
 //! journaled after the exit.
+//!
+//! `--clear-sockets DIR SOCKET...` runs no host: it removes each SOCKET that
+//! the host of the session kept in DIR left as it was killed, but one killed
+//! at work: its socket tells the next server of a turn cut short.
 #![forbid(unsafe_code)]
 
 mod host_append;
 use host_append::Host;
+mod host_clear;
 mod host_ring;
 
 use serde_json::{Value as Json, json};
@@ -59,7 +64,7 @@ use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)";
+const USAGE: &str = "usage: romacs-agent-host --dir DIR --socket SOCKET [--input FILE] [--input-images JSON] [--note JSON] [--seq-floor N] [--ring [--log PATH]] (-- PROGRAM [ARG...] | --notes-only)\n       romacs-agent-host --clear-sockets [DIR SOCKET]...";
 
 struct Config {
     dir: PathBuf,
@@ -519,12 +524,16 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
 /// notes-only one, a run ending) holds it for no longer.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+fn open_lock(dir: &Path) -> std::io::Result<File> {
+    OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("host.lock"))
+}
+
 /// The session's lock, held for the host's life: one host writes a
 /// session's records at a time.  Its file is opened close-on-exec, so no
 /// child holds it.
 fn lock_session(dir: &Path) -> Result<File, String> {
     let path = dir.join("host.lock");
-    let file = OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = open_lock(dir).map_err(|e| format!("{}: {e}", path.display()))?;
     let end = std::time::Instant::now() + LOCK_WAIT;
     loop {
         match file.try_lock() {
@@ -767,7 +776,10 @@ fn wait_while_kept(child: &mut std::process::Child, dir: &Path) -> Result<std::p
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let code = parse(args).and_then(|config| run(&config)).unwrap_or_else(|error| {
+    let code = match args.split_first() {
+        Some((first, pairs)) if first == "--clear-sockets" => host_clear::clear_sockets(pairs),
+        _ => parse(args).and_then(|config| run(&config)),
+    }.unwrap_or_else(|error| {
         eprintln!("romacs-agent-host: {error}");
         1
     });

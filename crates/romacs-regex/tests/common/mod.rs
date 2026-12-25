@@ -13,7 +13,6 @@ pub enum Case {
     Groups,
     Anchored,
     Sparse,
-    Longest,
     Branches(bool),
     Refbib(bool),
 }
@@ -39,7 +38,6 @@ impl Case {
             Self::Groups => (r"\(a?\)".repeat(250) + &"a?".repeat(8000) + "[;,]", "a".repeat(64)),
             Self::Anchored => (r"\(?:^\|a\)*[;,]".into(), "a".repeat(1_100_000)),
             Self::Sparse => (SPARSE.into(), "x".repeat(1 << 20) + &"a".repeat(4096)),
-            Self::Longest => (r"\(a\)\|\(\(?:a\|aa\)*[bd]\)\|\(a+\)".into(), "a".repeat(8192)),
             Self::Branches(hit) => (BRANCHES.into(), "ab".repeat(1 << 19) + if hit { "c" } else { "" }),
             Self::Refbib(hit) => (REFBIB.into(), "a\nbb".repeat(1 << 18) + if hit { "\txy" } else { "\txy " }),
         }

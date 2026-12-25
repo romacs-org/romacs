@@ -19,6 +19,12 @@
 
 ;;; Pure core tests
 
+(ert-deftest romacs-service-socket-dir-ignores-a-relative-runtime-directory ()
+  "The mail daemon (schema.rs) listens in the default directory then."
+  (with-environment-variables (("XDG_RUNTIME_DIR" "run"))
+    (let (romacs-service-socket-directory)
+      (should (equal (romacs-service-socket-dir) (romacs-service-core-socket-dir nil (user-uid)))))))
+
 (ert-deftest romacs-service-core-socket-discovery ()
   "Socket path resolution obeys user option > env > default private dir."
   (let ((spec (romacs-service-core-make-spec 'jabber '(:socket-env "ROMACS_JABBER_SOCKET"))))

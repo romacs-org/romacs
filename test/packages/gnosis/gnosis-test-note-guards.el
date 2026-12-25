@@ -3,7 +3,7 @@
 ;; Copyright (C) 2026 Free Software Foundation, Inc.
 
 ;;; Commentary:
-;; Journal entries, tags, the note index and library notes: nothing written is
+;; Journal entries, tags and the note index: nothing written is
 ;; lost, doubled or put into another note, and a no changes nothing.
 
 ;;; Code:
@@ -11,8 +11,6 @@
 (require 'ert)
 (require 'gnosis-test-helpers)
 (require 'gnosis-journal)
-(require 'gnosis-library)
-(require 'gnosis-library-cite)
 
 (defmacro gnosis-test-notes--with-vault (&rest body)
   "Run BODY in a fresh vault, killing only the buffers of its files."
@@ -165,40 +163,6 @@
           (should (equal '(user-error "Aborted: duplicate filename")
                          (should-error (gnosis-nodes-insert nil)))))
         (should (equal "" (buffer-string)))))))
-
-;;; Library notes
-
-(ert-deftest gnosis-notes-library-note-survives-moving-and-relocating ()
-  (gnosis-test-notes--with-vault
-    (let* ((first (gnosis-test-notes--write "../a.pdf" "a"))
-           (moved (gnosis-test-notes--write "../odd\\1name.pdf" "b"))
-           (source (gnosis-library-add first '(:title "Καρδιά")))
-           (id (plist-get source :id))
-           (note (expand-file-name "heart.org" gnosis-nodes-dir)))
-      (rename-file (plist-get source :node-file) note)
-      (gnosis-nodes-db-sync t)
-      (let ((text (gnosis-test-notes--text note)))
-        (gnosis-library-relocate id moved)
-        (should (equal moved (plist-get (gnosis-library-source id) :file)))
-        (should (equal text (string-replace (abbreviate-file-name moved)
-                                            (abbreviate-file-name first)
-                                            (gnosis-test-notes--text note))))))))
-
-(ert-deftest gnosis-notes-two-sources-with-one-name-are-cited-apart ()
-  (gnosis-test-notes--with-vault
-    (let ((ids (mapcar (lambda (name)
-                         (plist-get (gnosis-library-add
-                                     (gnosis-test-notes--write (concat "../" name) name)
-                                     '(:title "Anatomy"))
-                                    :id))
-                       '("a.pdf" "b.pdf"))))
-      (dolist (id ids)
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (_prompt labels &rest _)
-                     (seq-find (lambda (label) (string-search id label))
-                               (mapcar #'car labels) "Anatomy")))
-                  ((symbol-function 'read-number) (lambda (&rest _) 3)))
-          (should (equal (list id 3) (gnosis-library-cite-read))))))))
 
 (provide 'gnosis-test-note-guards)
 ;;; gnosis-test-note-guards.el ends here
