@@ -381,19 +381,21 @@ Its base name when no directory holds it."
   "Drop the load-history entries of PATH's other copies than KEEP, so one
 entry says what the session has of it: PREVIOUS, the name it was loaded
 by before, and any other copy of the build's or the ledger's."
-  (setq load-history
-        (cl-remove-if (lambda (entry)
-                        (let ((file (car-safe entry)))
-                          (and (stringp file) (not (equal file keep))
-                               (equal (or (and (equal file previous) path)
-                                          (car (rassoc file romacs-live--retired))
-                                          (romacs-live--relative file roots)
-                                          (let ((e (cl-find-if (lambda (e) (equal (plist-get e :file) file))
-                                                               (plist-get romacs-live-ledger :entries))))
-                                            (plist-get e :path))
-                                          file)
-                                      path))))
-                      load-history)))
+  (let ((stored (make-hash-table :test #'equal)))
+    ;; Two paths can share a file, the first one's.
+    (dolist (entry (reverse (plist-get romacs-live-ledger :entries)))
+      (puthash (plist-get entry :file) (plist-get entry :path) stored))
+    (setq load-history
+          (cl-remove-if (lambda (entry)
+                          (let ((file (car-safe entry)))
+                            (and (stringp file) (not (equal file keep))
+                                 (equal (or (and (equal file previous) path)
+                                            (car (rassoc file romacs-live--retired))
+                                            (romacs-live--relative file roots)
+                                            (gethash file stored)
+                                            file)
+                                        path))))
+                        load-history))))
 
 (defun romacs-live--set-entry (entry)
   "Put ENTRY in the ledger in place of PATH's, or drop PATH's when ENTRY

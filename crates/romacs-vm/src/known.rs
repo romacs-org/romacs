@@ -501,6 +501,7 @@ known! {
     ThinSpace = "thin-space",
     UseDefaultFontForSymbols = "use-default-font-for-symbols",
     RomacsPaneChrome = "romacs-pane-chrome",
+    RomacsMeasure = "romacs-measure",
     Display = "display",
     BufferInvisibilitySpec = "buffer-invisibility-spec",
     Invisible = "invisible",

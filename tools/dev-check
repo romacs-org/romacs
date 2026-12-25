@@ -37,8 +37,9 @@
               (tools/check-macos), when the change touches Rust or its build.
               Nothing else before a hosted Mac compiles it.
   loaddefs    lisp/'s loaddefs files are what tools/lisp-loaddefs makes of the tree,
-              when the change touches a .el under lisp/ or etc/themes. It runs the
-              pinned GNU binary; without one the stage cannot run.
+              when the change touches a .el under lisp/ or etc/themes. It runs a
+              Romacs: --binary, else $ROMACS_TEST_BINARY, else this tree's
+              newest build; without one the stage cannot run.
   tests       the Rust tests the change can reach, by tools/lib/impact.py (the
               packages and test files it selects, and the structural rules when
               any Rust test is reached), run on this tree into CARGO_TARGET_DIR.
@@ -318,20 +319,20 @@ def macos(root, names):
 
 # The loaddefs files.
 
-def loaddefs(root, names):
+def loaddefs(root, names, binary):
     """(STATUS, SUMMARY, FINDINGS) of tools/lisp-loaddefs --check, for a change that can move them."""
     touched = [n for n in names if (n.startswith('lisp/') and n.endswith('.el')) or n.startswith('etc/themes/')]
     if not touched:
         return 'ok', 'no Lisp or theme file changed', []
-    done = subprocess.run([sys.executable, '-B', str(root / 'tools/lisp-loaddefs'), '--check'], cwd=root,
-                          capture_output=True, text=True)
+    command = [sys.executable, '-B', str(root / 'tools/lisp-loaddefs'), '--check', *(['--binary', binary] if binary else [])]
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True)
     if done.returncode == 0:
         return 'ok', 'the loaddefs files are current', []
     findings = [line for line in done.stdout.splitlines() if line.startswith('lisp/')]
     if findings:
         return 'FAIL', f'{len(findings)} loaddefs file(s) out of date', findings
     why = (done.stderr.strip().splitlines() or ['no output'])[-1]
-    return 'SKIP', 'tools/lisp-loaddefs could not run', [f'{why}; fix: set ROMACS_GNU_ORACLE to the pinned GNU binary']
+    return 'SKIP', 'tools/lisp-loaddefs could not run', [f'{why}; fix: build romacs-vm-gui or pass --binary']
 
 
 
@@ -564,9 +565,11 @@ def failed_runs(log, spent):
     return 'FAIL', f'{len(failed)} test(s) failed of what the change reaches{built} ({spent})', findings
 
 
-def python_stage(root, files):
+def python_stage(root, files, host=None):
+    """Run the Python suites FILES, on HOST where they drive a Romacs."""
     command = [sys.executable, '-B', 'tools/lib/python_tests.py', *files]
-    done = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    env = {**os.environ, 'ROMACS_TEST_BINARY': str(Path(host).resolve())} if host else None
+    done = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True)
     status = {0: 'ok', 1: 'FAIL'}.get(done.returncode, 'SKIP')
     return status, done.stdout.strip() or 'Python runner did not finish', done.stderr.splitlines()
 
@@ -599,7 +602,7 @@ def quick_host(root):
     Return (HOST, FINDINGS): lint and ERT against an older editor would judge other Rust."""
     build = [companion_build([(HOST, [], '')], 'stage'),
              ['cargo', 'build', '--profile', 'stage', '--locked', '--offline', '-p', HOST, '--bin', HOST]]
-    print('quick: building the editor for lint and ERT', flush=True)
+    print('quick: building the editor', flush=True)
     failed, log, spent = run_builds(root, [(build, {'CARGO_INCREMENTAL': '1'})], 'editor')
     if failed:
         return None, [f'{error}; fix: make it compile' for error in build_errors(log.read_text(errors='replace'))] or [f'fix: read {log}']
@@ -645,18 +648,35 @@ def quick_ert(root, paths, binary):
     return 'ok', 'focused suites', []
 
 
-def quick_lisp(root, paths, trunk, binary, native):
-    """The lint and ERT stages of PATHS, on BINARY or this tree's own editor: always
-    its own after a NATIVE change, which an editor built before may lack."""
+def quick_hosted(root, paths, suites, trunk, binary, native):
+    """The stages that drive an editor: lint and ERT of the Lisp PATHS and the Python
+    SUITES a Rust test owns. On BINARY or this tree's own editor: always its own
+    after a NATIVE change, which an editor built before may lack."""
     given = binary or os.environ.get('ROMACS_TEST_BINARY')
     if given and native:
         print(f'quick: native source changed, so not on {given}', flush=True)
     if native or not given:
         binary, findings = quick_host(root)
         if findings:
-            return [('ert', 'FAIL', 'the editor did not build', findings)]
+            return [('editor', 'FAIL', 'the editor did not build', findings)]
     stages = [('lint', *lint(root, paths, trunk, binary))] if lisp_files(paths, root) else []
-    return [*stages, ('ert', *quick_ert(root, paths, binary))]
+    if paths:
+        stages.append(('ert', *quick_ert(root, paths, binary)))
+    if suites:
+        stages.append(('runner', *python_stage(root, suites, binary or given)))
+    return stages
+
+
+def quick_suites(root, changed, deleted):
+    """(FILES, HOSTED, NAMES) of CHANGED and DELETED: the Python suites to run alone, those
+    that drive an editor, and what is left to the other stages. A HOSTED suite runs here on
+    the edit loop's editor, so its Rust test does not run it again; a change to that test
+    itself leaves the suite to it."""
+    names = impact.quick_paths(changed)
+    files = [f for f in impact.python_files(changed | names | deleted, quick=True) if (root / f).is_file()]
+    owners = {f: python_tests.ELSEWHERE[f] for f in files if f in python_tests.ELSEWHERE}
+    hosted = [f for f, owner in owners.items() if owner not in changed]
+    return [f for f in files if f not in owners], hosted, names - {owners[f] for f in hosted}
 
 
 def quick(root, names, trunk, binary, threads):
@@ -666,16 +686,15 @@ def quick(root, names, trunk, binary, threads):
     names, deleted, unused = impact.settle_deleted(names, root)
     for path in unused:
         print(f'quick: deleted, nothing else uses it: {path}', flush=True)
-    names = impact.quick_paths(names)
-    files = [f for f in impact.python_files(names | deleted, quick=True) if (root / f).is_file()]
+    files, hosted, names = quick_suites(root, names, deleted)
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
     inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
     stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names | deleted))
     ert = impact.quick_ert(names)
-    if ert:
-        stages.extend(quick_lisp(root, ert, trunk, binary, native))
+    if ert or hosted:
+        stages.extend(quick_hosted(root, ert, hosted, trunk, binary, native))
     other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
@@ -711,8 +730,6 @@ def verified_receipt(root, args):
     command = [sys.executable, '-B', 'tools/gate']
     if args.gate_group is not None:
         command.extend(['--group', args.gate_group])
-    if args.oracle is not None:
-        command.extend(['--oracle', args.oracle])
     with tempfile.TemporaryDirectory() as snapshot:
         (Path(snapshot) / 'receipt.json').write_bytes(data)
         done = subprocess.run([*command, 'reuse', snapshot, 'full'], cwd=root,
@@ -758,13 +775,12 @@ def main():
     parser.add_argument('--threads', type=positive, default=8, help="test workers of the tests stage; one for a display package, but not for the editor's unit tests with --quick")
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
-    parser.add_argument('--oracle', help='explicit oracle used by --gate-run (default: gate pin)')
     parser.add_argument('--binary', help='the Romacs for lint and focused ERT; default $ROMACS_TEST_BINARY, else with --quick an incremental build of this tree, without it the gate build')
     args = parser.parse_args()
-    if '' in (args.gate_group, args.oracle):
-        parser.error('--gate-group and --oracle cannot be empty')
-    if (args.gate_group or args.oracle) and not args.gate_run:
-        parser.error('--gate-group and --oracle require --gate-run')
+    if args.gate_group == '':
+        parser.error('--gate-group cannot be empty')
+    if args.gate_group and not args.gate_run:
+        parser.error('--gate-group requires --gate-run')
     gate().prepare_shell()
     head = git(ROOT, 'rev-parse', 'HEAD').stdout if args.gate_run else None
     trunk = git_changes.trunk(ROOT, args.trunk)
@@ -774,7 +790,7 @@ def main():
     stages = [('forecast', *forecast(ROOT, trunk)), ('generated', *generated(ROOT)), ('agents', *agents(ROOT)),
               ('gaps', *gaps(ROOT)), ('git-tests', *gate_git_roots(ROOT)),
               ('functions', *functions(ROOT, trunk)), ('epoch', *epoch(ROOT)),
-              ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names)),
+              ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names, args.binary)),
               ('macos', *macos(ROOT, names))]
     if not args.no_tests:
         files = impact.python_files(names)

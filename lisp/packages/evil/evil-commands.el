@@ -4500,7 +4500,9 @@ The \"!\" argument means to sort in reverse order."
   "Set the current window's width or height to NEW-SIZE.
 If HORIZONTAL is non-nil the width of the window is changed,
 otherwise its height is changed."
-  (let ((count (- new-size (if horizontal (window-width) (window-height)))))
+  (let ((count (- new-size (if horizontal
+                                (+ (window-width) (/ (window-measure-room) (frame-char-width)))
+                              (window-height)))))
     (enlarge-window count horizontal)))
 
 (defun evil-move-window (side)

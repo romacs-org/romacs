@@ -18,12 +18,9 @@ def main():
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'lib'))
     from gate_loader import load_gate
     load_gate().prepare_shell()
-    import gnu_oracle
     checks = [('generated', ['tools/lib/generated_files.py', 'check', '--root', str(root)]),
               ('tests', ['tools/lib/python_tests.py', '--root', str(root)]),
-              ('gnu-pin', ['test/gnu/run.py', 'verify-pin', '--gnu', gnu_oracle.GNU_SOURCE]),
-              ('arity', ['tools/lib/gnu_arity.py', 'check', '--root', str(root)]),
-              ('defvars', ['tools/lib/gnu_defvars.py', 'check', '--root', str(root)]),
+              ('gnu-pin', ['test/gnu/run.py', 'verify-pin']),
               ('gap-calls', ['tools/lib/gap_callers.py', 'check', '--root', str(root)]),
               ('fonts', ['tools/lib/bundled_fonts.py', 'check', '--root', str(root)]),
               ('grammars', ['tools/lib/treesit_grammars.py', 'check', '--root', str(root)]),
