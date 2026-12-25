@@ -5,9 +5,9 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 ## Boundary
 
 - `lisp/library/library-store.el` owns the database, scans, rows, ids and tags.
-- `lisp/library/library.el`, on top of it, has places, opening, visits and links.
-- `lisp/library/library-scan.el` is all that touches the disks items are on. It runs
-  in a worker, takes and returns plain data and writes nothing.
+- `lisp/library/library.el`, on top of it, has places, opening, visits and links, and
+  `lisp/library/library-parts.el` the files in an item: what they are called, which are done.
+- `lisp/library/library-scan.el`, in a worker, alone touches the items' disks, and writes nothing.
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
   and values, what completes it, and `library-types`.
 - `lisp/library/library-ui.el` is the screen, the other `library-ui` files its text.
