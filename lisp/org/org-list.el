@@ -1406,7 +1406,8 @@ This function modifies STRUCT."
 	 ;;
 	 ;; Otherwise, the item was simply shifted by SIZE-OFFSET.
 	 ((and split-line-p (not beforep) (>= p pos) (<= p item-end-no-blank))
-	  (let ((offset (- pos item ind (length bullet) (length after-bullet))))
+	  (let ((offset (- pos item ind (length bullet)
+			   (if box (1+ (length box)) 0) (length after-bullet))))
 	    (setcar e (- p offset))
 	    (setcar (nthcdr 6 e) (- end offset))))
 	 (t

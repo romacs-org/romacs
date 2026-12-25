@@ -33,5 +33,11 @@
                   "1. a\n   1. b\n\n   text\n2. c\n" "\n\n   " nil)
                  "1. a\n   1. b\n2. \n\n   text\n3. c\n")))
 
+(ert-deftest org-list-insert-checkbox-above-a-sublist ()
+  "Splitting an item adds one checkbox, to the new item."
+  (should (equal (org-list-insert-tests--split
+                  "  - long text\n      - [ ] b\n    - [X] c\n" "long" t)
+                 "  - long\n  - [ ] text\n    - [ ] b\n  - [X] c\n")))
+
 (provide 'org-list-insert-tests)
 ;;; org-list-insert-tests.el ends here
