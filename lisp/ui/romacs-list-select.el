@@ -18,7 +18,7 @@
 (require 'cl-lib)
 
 (declare-function hl-line-highlight "hl-line" ())
-(declare-function romacs-ui-band "romacs-ui-card" (id face))
+(declare-function romacs-ui-band "romacs-ui-card" (id face &optional round))
 (declare-function romacs-ui-selection "romacs-ui-card" (block))
 (defvar hl-line-overlay)
 (defvar hl-line-face)
@@ -145,6 +145,16 @@ Uses a whole-row selection overlay instead of single-line `hl-line-mode'.")
   "A function of the row at point giving the `romacs-block' drawn behind
 it in a multi-line list, or nil for `hl-line-face' across its lines.")
 
+(defvar-local romacs-list--inset nil
+  "The pixels a list's text stands in from the window's side, or nil.
+With them the box of its row at point has round corners, as a picker's:
+these would cut into text right beside them.  Set by `romacs-list-inset'.")
+
+(defun romacs-list-inset (pixels)
+  "Have this list's text stand PIXELS in from its window's side."
+  (setq romacs-list--inset pixels
+        line-prefix (propertize " " 'display `(space :width (,pixels)))))
+
 (defun romacs-list--row-at (position)
   "The row whose line POSITION is on, as its properties there say, or nil.
 A line of a source's row (romacs-list-rows.el) holds the row itself, and
@@ -183,7 +193,7 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
 (defun romacs-list--band (row face)
   "The box of ROW shown in FACE: where FACE's background is the text's, the
 box shows in its place, under the row's tags.  Nil off a row."
-  (when row (romacs-ui-band (plist-get row :id) face)))
+  (when row (romacs-ui-band (plist-get row :id) face romacs-list--inset)))
 
 (defun romacs-list--selected-row (focused)
   "The list's row at point, as `romacs-list-select-setup' asks for it.

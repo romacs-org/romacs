@@ -715,7 +715,9 @@ digits, in the first eight columns.  On a card with a fill of its own, which
 says its state, the outline alone glows.
 
 =romacs-list= gives every list's row at point such a box, and a picker's
-layer the row its =romacs-layer-selection= parameter names.  Any other view of
+layer the row its =romacs-layer-selection= parameter names.  A list's box is
+square, for text right at the window's side, and round as a picker's once
+=romacs-list-inset= has its text stand in from there.  Any other view of
 rows calls =romacs-list-select-setup= once in its buffer, with a function that
 gives the bounds and the box of the row at point, or nil where there is none.
 The box then follows point in each window showing the view, and costs next to

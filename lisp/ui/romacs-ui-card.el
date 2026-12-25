@@ -11,7 +11,7 @@
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
 ;;   `romacs-ui-row-box'  a row of a list, or a section's heading
-;;   `romacs-ui-band'     a row's whole lines, square
+;;   `romacs-ui-band'     a row's whole lines, square or as a layer's
 ;;   `romacs-ui-selection' either, as the selected one: it moves
 ;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
 ;;                       and `romacs-ui-box-shown-code' in a view
@@ -32,6 +32,7 @@
 ;;; Code:
 
 (require 'romacs-ui)
+(autoload 'romacs-style-token "romacs-chrome")
 
 (defconst romacs-ui-card--pad "  "
   "What a card's lines stand in from its box's left edge.")
@@ -165,10 +166,11 @@ with a blank line, which its box leaves out."
         (below (if card -8 0)))
     `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
 
-(defun romacs-ui-band (id face)
+(defun romacs-ui-band (id face &optional round)
   "The `romacs-block' of the row ID as FACE's background across its lines
-shows it: from side to side, with no edge and no corners."
-  (list 'romacs-block :id id :face face :radius 0))
+shows it: from side to side, with no edge, and corners only when ROUND,
+as a layer's row has them, for text that stands in from its side."
+  (list 'romacs-block :id id :face face :radius (if round (romacs-style-token :radius-band) 0)))
 
 (defun romacs-ui-selection (block)
   "BLOCK, a row's box or a tile's (`:extent inline'), as the selected one's.
