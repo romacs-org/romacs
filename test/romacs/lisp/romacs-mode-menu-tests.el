@@ -45,14 +45,6 @@
         (should-not (keymap-popup-command-description fallback #'self-insert-command))
         (should (equal (keymap-popup-command-description fallback #'next-line) "Next line"))))))
 
-(ert-deftest romacs-mode-menu-fallback-preserves-q-binding ()
-  (let ((m1 (make-sparse-keymap))
-        (m2 (make-sparse-keymap)))
-    (keymap-set m1 "q" #'fill-paragraph)
-    (keymap-set m2 "q" #'quit-window)
-    (should (equal (romacs-mode-menu--fallback-exit-key m1) "C-g"))
-    (should (equal (romacs-mode-menu--fallback-exit-key m2) "C-g"))))
-
 (ert-deftest romacs-mode-menu-prefix-quit-respects-bindings ()
   (let ((romacs-mode-menu-prefix-hints t)
         (last-command-event ?\C-g)

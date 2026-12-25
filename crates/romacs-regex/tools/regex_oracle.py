@@ -8,8 +8,7 @@ table -- and in a fresh `regex_probe` process (this crate's
 and subject with the same tables.  Both print GNU's `(match-data t)` in
 character positions, `nil`, or `overflow` for "Stack overflow in regexp
 matcher"; the strings are compared whole.  Where GNU's fail stack overflows
-the crate answers, so those cases record GNU's `overflow` and expect `nil`
-(ledger/divergences/RX1.md).
+the crate answers, so those cases record GNU's `overflow` and expect `nil`.
 
 The pathological families are sized so GNU finishes (its time is recorded,
 never claimed): GNU's backtracker is exponential on them, so a little larger
@@ -215,7 +214,7 @@ def reference(gnu, case, home):
 def probe_line(case):
     hexed = lambda text: text.encode("utf-8").hex()  # noqa: E731
     return "\t".join([hexed(case["re"]), hexed(case["s"]), str(case["start"]),
-                      "1" if case["fold"] else "0", "0"]) + "\n"
+                      "1" if case["fold"] else "0"]) + "\n"
 
 
 def subject_of(row):

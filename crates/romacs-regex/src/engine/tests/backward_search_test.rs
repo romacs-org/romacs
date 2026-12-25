@@ -15,7 +15,7 @@ const COMMENT_END: &str = "\\(?:[ \t]*\\(\\s>\\|\n\\)\\)\\=";
 #[test]
 fn backward_point_limit_needs_an_end_at_point_and_a_longest_match() {
     let limit = |source: &str, origin: usize, limit: usize, point: usize| {
-        regex_compile(source, false, false).unwrap().backward_point_limit(origin, limit, point)
+        regex_compile(source, false).unwrap().backward_point_limit(origin, limit, point)
     };
     let point = 130_000;
     assert_eq!(limit(COMMENT_END, point, 0, point), Some(point - 5));
@@ -47,12 +47,8 @@ fn backward_point_limit_keeps_the_rightmost_match_and_captures() {
         let mut text = vec![b'x'; 80];
         text.extend_from_slice(tail);
         let point = text.len();
-        for (posix, fold, multibyte) in [
-            (false, false, true),
-            (true, true, true),
-            (false, true, false),
-        ] {
-            let mut pattern = regex_compile(source, posix, fold).unwrap();
+        for (fold, multibyte) in [(false, true), (true, true), (true, false)] {
+            let mut pattern = regex_compile(source, fold).unwrap();
             pattern.set_target_multibyte(multibyte);
             let low = pattern
                 .backward_point_limit(point, 0, point)
@@ -72,7 +68,7 @@ fn backward_point_limit_reads_syntax_properties() {
     text.extend_from_slice(b" \t!");
     let point = text.len();
     let syntax = OverrideAt { pos: point - 1, class: SyntaxClass::EndComment };
-    let pattern = regex_compile(COMMENT_END, false, true).unwrap();
+    let pattern = regex_compile(COMMENT_END, true).unwrap();
     let low = pattern.backward_point_limit(point, 0, point).unwrap();
     let search = |low: usize| re_search(&pattern, &text, point, -(point - low).cast_signed(), &syntax, point);
     let found = search(low);
@@ -95,7 +91,7 @@ fn a_backward_search_agrees_with_every_start() {
         ("\\(ab\\|a\\)*c", "ababacabab"),
     ];
     for (src, text) in cases {
-        let pat = regex_compile(src, false, false).unwrap();
+        let pat = regex_compile(src, false).unwrap();
         let bytes = text.as_bytes();
         for start in 0..=bytes.len() {
             for len in [0, 3, start] {
@@ -113,7 +109,7 @@ fn a_bounded_search_agrees_with_exhaustive_re_match() {
     let text = b"xx\n  (foo) foobar aaab\n(bar baz) foobar\n";
     for src in patterns {
         for fold in [false, true] {
-            let pat = regex_compile(src, false, fold).unwrap();
+            let pat = regex_compile(src, fold).unwrap();
             for stop in [0, 12, 24, text.len()] {
                 for start in [0, stop / 2, stop] {
                     for lo in [0, start / 2, start] {
@@ -144,7 +140,7 @@ fn a_bounded_search_agrees_with_exhaustive_re_match() {
 
 #[test]
 fn bounded_literal_extends_past_last_candidate() {
-    let pat = regex_compile("foobar", false, false).unwrap();
+    let pat = regex_compile("foobar", false).unwrap();
     let text = b"xxfoobar";
     // Exercise both the cached required byte and the literal scanners.
     for (start, range) in [(1, 1), (2, -2), (2, 0)] {
@@ -196,7 +192,7 @@ fn backward_syntax_lead_honors_property_right_at_start() {
         class: SyntaxClass::Word,
     };
     for src in ["\\sw", "^\\sw"] {
-        let pat = regex_compile(src, false, false).unwrap();
+        let pat = regex_compile(src, false).unwrap();
         let found = find_within(
             &pat,
             bytes,
@@ -222,7 +218,7 @@ fn backward_syntax_lead_honors_property_right_at_start() {
 /// A backward search tries only where its literal starts.
 #[test]
 fn a_backward_literal_is_tried_where_it_is() {
-    let pattern = regex_compile("defmacro", false, false).unwrap();
+    let pattern = regex_compile("defmacro", false).unwrap();
     let text = format!("(defmacro one) {}", "(defun d) ".repeat(40));
     let search = || re_search(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0);
     let (found, tried) = attempts(search);

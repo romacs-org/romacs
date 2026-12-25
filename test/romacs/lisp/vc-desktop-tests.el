@@ -248,7 +248,7 @@ restored, unseen."
   "However taking the answer ends, the view keeps its recipe and its key."
   (vc-desktop-tests--with-repo
     (dolist (condition '(error quit))
-      (pcase-dolist (`(,fn . ,step) '((status . vc-status--fingerprint) (change-resolve . vc-change--read-marks)
+      (pcase-dolist (`(,fn . ,step) '((status . vc-status--facts) (change-resolve . vc-change--read-marks)
                                       (log-graph . vc-log-graph--feed-land)))
         (let ((view (vc-desktop-tests--restored root fn)) (ended nil))
           (cl-letf* ((call (symbol-function 'vc-call-backend))
@@ -358,8 +358,7 @@ restored, unseen."
         (vc-status-tests--git root "worktree" "remove" (expand-file-name "../other" root))
         (vc-desktop-tests--after-status 'vc-status-worktrees--list
           (vc-desktop-tests--show view)
-          (while (vc-change-busy-p) (accept-process-output nil 0.02))
-          (should held)
+          (while (or (vc-change-busy-p) (null held)) (accept-process-output nil 0.02))
           ;; Its rows are to come: nothing is given up yet.
           (should (romacs-desktop-view-recipe))
           (release))

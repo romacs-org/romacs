@@ -173,7 +173,7 @@ pub enum Fact {
     /// Where the pointer is over FRAME's window, in logical pixels: what a
     /// display answers GNU's `mouse_position_hook` with.  Nothing once the
     /// pointer left that window.
-    PointerOver { frame: u64, at: Option<(i32, i32)> },
+    PointerOver { frame: u64, at: Option<crate::input_bridge::PointerPlace> },
     /// FRAME's window is now WIDTH by HEIGHT logical pixels: its resize,
     /// told as a fact too, for a painter that draws before the evaluator
     /// reads input (the launch screen).

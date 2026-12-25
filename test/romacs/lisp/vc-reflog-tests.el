@@ -45,7 +45,7 @@ made it and the rest of its subject."
   (let ((deadline (+ (float-time) 20)))
     (with-current-buffer buffer
       (while (and (< (float-time) deadline)
-                  (or vc-reflog--stop romacs-list-rows--ticket romacs-list-rows--due (romacs-list-rows--wants)))
+                  (or vc-reflog--reading romacs-list-rows--ticket romacs-list-rows--due (romacs-list-rows--wants)))
         (accept-process-output nil 0.02)
         (romacs-list-rows-grow)))))
 
@@ -76,6 +76,19 @@ a hard reset dropped; point on the entry of that commit."
     (let ((hints (substring-no-properties (romacs-key-hints vc-reflog--hints))))
       (should (string-match-p "b branch from here" hints))
       (should (string-match-p "X reset here" hints)))))
+
+(ert-deftest vc-reflog-refreshed-while-read-keeps-its-rows ()
+  "A read stopped by a newer one says nothing: git killed is no failure."
+  (vc-reflog-tests--with-lost-commit
+    (let ((rows (length vc-reflog--rows)))
+      (vc-reflog-refresh)
+      (vc-reflog-refresh)
+      (should-not vc-reflog--error)
+      (should (= (length vc-reflog--rows) rows))
+      (should vc-reflog--reading)
+      (vc-reflog-tests--settle (current-buffer))
+      (should-not vc-reflog--error)
+      (should (= (length vc-reflog--rows) rows)))))
 
 (ert-deftest vc-reflog-shows-an-entry-s-change ()
   "An entry shows as its commit's change from its parent."

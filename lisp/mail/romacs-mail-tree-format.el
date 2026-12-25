@@ -212,19 +212,7 @@ SHOW-UNREAD puts the unread dot here when there is no room for the graph."
     (romacs-ui-state-slots
      (if narrow (list (or hit unread mark)) (list (or unread mark) hit)))))
 
-(defun romacs-mail-tree--highlight (text terms)
-  "Return TEXT with each of TERMS in it in `romacs-mail-match'."
-  (if (null terms)
-      text
-    (let ((text (copy-sequence text)) (case-fold-search t))
-      (dolist (term terms)
-        (let ((start 0))
-          (while (string-match (regexp-quote term) text start)
-            (add-face-text-property (match-beginning 0) (match-end 0) 'romacs-mail-match nil text)
-            (setq start (max (1+ start) (match-end 0))))))
-      text)))
-
-(defun romacs-mail-tree--columns-for (narrow &optional _searching)
+(defun romacs-mail-tree--columns-for (narrow)
   "Return the tree's display columns for NARROW or wide layout."
   (if narrow romacs-mail-tree--narrow-columns romacs-mail-tree--columns))
 
@@ -292,7 +280,7 @@ and CONTEXT (dimmed when shown only as an ancestor of a match)."
          (name (romacs-mail-tree--name row))
          (display (romacs-mail-truncate-width (if narrow (car (split-string name)) name) author-w))
          (face (if (and unread (not context)) (list 'bold author) author))
-         (styled (romacs-mail-tree--highlight (propertize display 'face face) (plist-get ctx :terms))))
+         (styled (romacs-mail-highlight (propertize display 'face face) (plist-get ctx :terms))))
     (if (not char-px)
         styled
       (let* ((target-px (* (romacs-mail-tree--graph-col narrow) char-px))
@@ -323,8 +311,7 @@ Use UNREAD for the subject face and CTX for search terms and the root."
                      (not (equal (gethash "id" row) (plist-get ctx :root))))
             (let* ((subject (or (gethash "subject" row) ""))
                    (title (if (string-empty-p subject) "(no subject)" subject)))
-              (concat (romacs-mail-tree--highlight (romacs-mail-find-subject title unread)
-                                                   (plist-get ctx :terms))
+              (concat (romacs-mail-highlight (romacs-mail-find-subject title unread) (plist-get ctx :terms))
                       (propertize " · " 'face 'romacs-mail-muted))))))
 
 (defun romacs-mail-tree--format-thread (row ctx lead graph tags context)
@@ -334,8 +321,8 @@ Count GRAPH by its drawn width and omit tag chips on CONTEXT rows."
          (found (plist-get ctx :found))
          (hit (and found (romacs-mail-find-hit-text (gethash (gethash "id" row) found) face)))
          (snippet (unless hit
-                    (romacs-mail-tree--highlight (propertize (or (gethash "snippet" row) "") 'face face)
-                                                 (plist-get ctx :terms))))
+                    (romacs-mail-highlight (propertize (or (gethash "snippet" row) "") 'face face)
+                                           (plist-get ctx :terms))))
          (chips (unless context
                   (romacs-mail-format-tags-bounded
                    tags (append romacs-mail-tree--state-tags (plist-get ctx :common))

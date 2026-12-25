@@ -160,28 +160,29 @@ Keep its state for resumption when SUSPEND is non-nil."
 (defun romacs-search--update ()
   "Follow Isearch to its new state, on `isearch-update-post-hook'."
   (when-let* ((session romacs-search--session)
-              ((romacs-search--session-p))
-              ((not (romacs-search--restarting-p session))))
-    (romacs-search--cancel session)
-    (let ((start (romacs-search--landed)) (current (romacs-search--current session)))
-      ;; An update that searched for nothing has the match's old positions.
-      (when (and start current (eq (car isearch-cmds) (romacs-search-session-state session)))
-        (setq start current))
-      (romacs-search--here session start)
-      (if (null start)
-          (romacs-search--forget session)
-        (romacs-search--follow session start))
-      (romacs-search--refresh session)
-      (when start (romacs-search--later session)))))
+              ((romacs-search--session-p)))
+    (pcase (romacs-search-session-resumed session)
+      ;; Isearch, starting SESSION again, has yet to search for its string.
+      ('restart (setf (romacs-search-session-resumed session) 'search))
+      ;; Its state may be the one before, though the search of it is another.
+      ('search (setf (romacs-search-session-resumed session) nil)
+               (remhash (car isearch-cmds) (romacs-search-session-found session))
+               (romacs-search--follow-state session))
+      (_ (romacs-search--follow-state session)))))
 
-(defun romacs-search--restarting-p (session)
-  "Whether Isearch, starting SESSION again, has yet to search for its string.
-Its state may be the one before, though the search of it is another."
-  (pcase (romacs-search-session-resumed session)
-    ('restart (setf (romacs-search-session-resumed session) 'search))
-    ('search (setf (romacs-search-session-resumed session) nil)
-             (remhash (car isearch-cmds) (romacs-search-session-found session))
-             nil)))
+(defun romacs-search--follow-state (session)
+  "Bring SESSION to where Isearch's state has it: its match, set and floater."
+  (romacs-search--cancel session)
+  (let ((start (romacs-search--landed)) (current (romacs-search--current session)))
+    ;; An update that searched for nothing has the match's old positions.
+    (when (and start current (eq (car isearch-cmds) (romacs-search-session-state session)))
+      (setq start current))
+    (romacs-search--here session start)
+    (if (null start)
+        (romacs-search--forget session)
+      (romacs-search--follow session start))
+    (romacs-search--refresh session)
+    (when start (romacs-search--later session))))
 
 ;; The last search's kind is Isearch's to know only while it searches; a
 ;; state it goes back to was found as it was then.
@@ -244,6 +245,8 @@ Keep a narrowed match if it still qualifies and no move is pending."
   (unless (romacs-search--sync-p)
     (romacs-search--renew session)
     (if (not (romacs-search--wanted-p session)) (romacs-search--hide session)
+      ;; Once shown it stays, however few matches it comes to.
+      (setf (romacs-search-session-active session) t)
       (romacs-search--fill session)
       (when (romacs-search-session-set session)
         (setf (romacs-search-session-drawn session) (float-time))
@@ -274,8 +277,7 @@ Keep a narrowed match if it still qualifies and no move is pending."
   (and (romacs-search-session-set session) (romacs-search--live-p session)
        (or (romacs-search-session-active session)
            (and (eq romacs-search-floater 'always) (not defining-kbd-macro)
-                (> (romacs-search-set-count (romacs-search-session-set session)) 1)
-                (setf (romacs-search-session-active session) t)))))
+                (> (romacs-search-set-count (romacs-search-session-set session)) 1)))))
 
 (defun romacs-search--fill (session)
   "Find what SESSION's rows need now, a moment at most."
