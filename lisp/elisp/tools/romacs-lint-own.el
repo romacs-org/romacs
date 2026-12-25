@@ -48,14 +48,16 @@ Not one that may be missing, nor one only a compiler loads."
 
 (defun romacs-lint-own--environment (form)
   "What is wrong with FORM when it reads an XDG base directory itself.
-The first files of the bootstrap have only `getenv-internal', and no xdg.el."
+The first files of the bootstrap have only `getenv-internal', and no xdg.el.
+XDG_RUNTIME_DIR is left out: a native peer that reads it must find the same
+sockets, and several take any value."
   (pcase form
     (`(getenv ,(and name (pred stringp)
                     (rx bos "XDG_" (or (seq (or "CONFIG" "CACHE" "DATA" "STATE") "_HOME")
                                        (seq (or "CONFIG" "DATA") "_DIRS"))
                         eos))
               . ,_)
-     (format "reads $%s itself, and an empty or relative value counts as unset; fix: call `%s' of xdg.el"
+     (format "reads $%s itself, and an empty or relative value counts as unset; fix: require `xdg' and call `%s'"
              name (string-replace "_" "-" (downcase name))))))
 
 ;;;; Predicates

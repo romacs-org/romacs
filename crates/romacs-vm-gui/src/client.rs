@@ -116,7 +116,8 @@ fn runtime_dir() -> PathBuf {
 }
 
 fn state_home(home: &Path) -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME").map_or_else(|| home.join(".local/state"), PathBuf::from)
+    std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".local/state"))
 }
 
 pub fn socket_path(name: &str) -> PathBuf {
