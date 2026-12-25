@@ -377,7 +377,7 @@ what they list."
 
 (defun romacs-agent-summary--loaded (&optional parent)
   "The loaded sessions as the registry holds them, or when given PARENT's
-children alone (`romacs-agent--children'), newest first."
+children alone (`romacs-agent--children', not to be changed), newest first."
   (if parent (gethash parent romacs-agent--children) (hash-table-values romacs-agent--sessions)))
 
 (defun romacs-agent-summary--listed (sessions rows)

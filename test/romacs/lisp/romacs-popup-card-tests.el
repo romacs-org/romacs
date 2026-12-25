@@ -18,9 +18,20 @@ naming no key goes last."
   (should (equal (mapcar #'car (sort (list (cons "C-x C-f" "") (cons "REM" "") (cons "C-x C-<left>" "") (cons "C-x a .. z" "")
                                            (cons "C-x <left>" "") (cons "C-x TAB" "") (cons "C-x M-x" "") (cons "C-x 0 .. 9" ""))
                                      #'romacs-popup-key-order))
-                 '("C-x a .. z" "C-x 0 .. 9" "C-x TAB" "C-x <left>" "C-x C-f" "C-x C-<left>" "C-x M-x" "REM")))
-  ;; A card's key carries its rank: no parsing.
-  (should (equal (romacs-popup--key-rank (propertize "x" 'romacs-popup-rank '(4))) '(4))))
+                 '("C-x a .. z" "C-x 0 .. 9" "C-x TAB" "C-x <left>" "C-x C-f" "C-x C-<left>" "C-x M-x" "REM"))))
+
+(ert-deftest romacs-popup-card-keys-are-ranked-as-events ()
+  "A card's rows sort by the events they have, no description parsed."
+  (require 'which-key)
+  (let ((map (make-sparse-keymap)) (old (current-global-map)) (which-key-sort-order #'romacs-popup-key-order) (parsed nil))
+    (pcase-dolist (`(,event ,command) '((?b forward-char) (?\C-a backward-char) (left next-line) (?a previous-line)))
+      (define-key map (vector 'f12 event) command))
+    (unwind-protect
+        (cl-letf (((symbol-function 'key-parse) (lambda (key) (push key parsed) nil)))
+          (use-global-map map)
+          (should (equal (mapcar #'car (romacs-popup--card-entries [f12])) '("a" "b" "left" "C-a")))
+          (should-not parsed))
+      (use-global-map old))))
 
 (ert-deftest romacs-popup-card-a-command-remapped-to-a-function ()
   "With `which-key-compute-remaps', a command remapped to a function
