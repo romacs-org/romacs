@@ -19,6 +19,10 @@
       packages = {
         default = romacs;
         inherit romacs;
+        agent-tools = import ../agent-tools.nix {
+          inherit lib pkgs;
+          rustToolchain = pkgs.rust-romacs;
+        };
       };
 
       apps = {

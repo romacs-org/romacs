@@ -30,7 +30,7 @@ class GraphicsGroup(unittest.TestCase):
             self.assertTrue(batch('romacs-vm-gui', module), module)
             self.assertFalse(batch('romacs-vm-gui::all', module), module)
         for module in ('lisp_tree_compiles', 'compiled_lisp_install', 'compiled_lisp_store',
-                       'world_build', 'batch_command_line', 'oob_defaults', 'isolates_gnu', 'gnu_completion'):
+                       'world_build', 'batch_command_line', 'module_ert', 'oob_defaults', 'isolates_gnu', 'gnu_completion'):
             self.assertTrue(batch('romacs-vm-gui::all', module), module)
             self.assertFalse(batch('romacs-vm-gui', module), module)
         for binary in ('romacs-vm-gui', 'romacs-vm-gui::all'):
@@ -107,7 +107,7 @@ class NonincrementalGate(unittest.TestCase):
         self.git('commit', '-qm', 'fixture')
         args = Namespace(worktree=str(self.src), run_dir=str(self.run_dir), group='fixture',
                          tree=self.git('rev-parse', 'HEAD^{tree}'), mode=mode,
-                         expr=expr, oracle='/bin/true', threads=1, display_threads=1, repeat=1, require=[])
+                         expr=expr, threads=1, display_threads=1, repeat=1, require=[])
         rc = GATE['inner'](args)
         return rc, json.loads((self.run_dir / 'receipt.json').read_text())
 

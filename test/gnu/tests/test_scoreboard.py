@@ -1,4 +1,4 @@
-"""Real ERT CLI and fidelity contracts; native execution lives in test_ert_report."""
+"""Real ERT CLI and fidelity contracts."""
 import contextlib
 import io
 import pathlib
