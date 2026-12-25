@@ -693,6 +693,28 @@ the one that took its number has its own.")
                           (read-file-name "Save to: " nil nil nil (romacs-mail-attachment-name name)))
                          (concat dir leaf))))))))
 
+(ert-deftest romacs-mail-save-attachment-tells-parts-of-one-name-apart ()
+  "The part asked for is the one chosen, and a name that looks numbered is its own."
+  (let* ((msg (romacs-agent-rpc-object
+               "id" 1 "mail" "m1@example.org" "attachments"
+               (vconcat (seq-map-indexed (lambda (name i) (romacs-agent-rpc-object "name" name "part" (+ i 2)))
+                                         '("a.png" "a.png" "a.png (2)")))))
+         (offered nil) (asked nil) (names nil))
+    (cl-letf (((symbol-function 'romacs-mail--with-message) (lambda (fn &rest _) (funcall fn msg)))
+              ((symbol-function 'read-file-name)
+               (lambda (_prompt &optional _dir _default _match initial &rest _) (push initial names) "/nowhere/a"))
+              ((symbol-function 'romacs-mail-request)
+               (lambda (_method params &rest _) (push (gethash "part" params) asked))))
+      (dotimes (i 3)
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt table &rest _)
+                     (setq offered (all-completions "" table))
+                     (nth i offered))))
+          (romacs-mail-save-attachment))))
+    (should (equal offered (delete-dups (copy-sequence offered))))
+    (should (equal (reverse asked) '(2 3 4)))
+    (should (equal (reverse names) '("a.png" "a.png" "a.png (2)")))))
+
 (ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
   (ert-with-temp-directory root
     :suffix "-rmail"

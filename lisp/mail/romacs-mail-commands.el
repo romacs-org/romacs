@@ -365,18 +365,26 @@ Refuse a directory of the attachment's own name, unless DEST ends in a slash."
     (when (file-directory-p file) (user-error "%s is a directory: save to another file" file))
     file))
 
+(defun romacs-mail-attachment-choices (atts)
+  "ATTS as ((LABEL . ATT) ...), no two labels alike: each one's name, which
+has a number, `a.png (2)', when one before it is named so too."
+  (let ((names (mapcar (lambda (att) (gethash "name" att)) atts)) (choices nil))
+    (dolist (att atts (nreverse choices))
+      (let* ((name (gethash "name" att)) (label name) (n 1))
+        (while (or (assoc label choices) (and (> n 1) (member label names)))
+          (setq n (1+ n) label (format "%s (%d)" name n)))
+        (push (cons label att) choices)))))
+
 (defun romacs-mail-save-attachment ()
   "Save one of the message's attachments, chosen by name, to a file."
   (interactive)
   (romacs-mail--with-message
    (lambda (msg)
-     (let* ((atts (append (gethash "attachments" msg) nil))
-            (names (mapcar (lambda (att) (gethash "name" att)) atts))
-            (name (cond ((null atts) (user-error "No attachment"))
-                        ((null (cdr atts)) (car names))
-                        (t (completing-read "Save attachment: " names nil t))))
-            (att (nth (cl-position name names :test #'equal) atts))
-            (name (romacs-mail-attachment-name name))
+     (let* ((choices (romacs-mail-attachment-choices (append (gethash "attachments" msg) nil)))
+            (att (cond ((null choices) (user-error "No attachment"))
+                       ((null (cdr choices)) (cdar choices))
+                       (t (cdr (assoc (completing-read "Save attachment: " choices nil t) choices)))))
+            (name (romacs-mail-attachment-name (gethash "name" att)))
             (file (romacs-mail-attachment-file
                    name (read-file-name "Save to: " nil nil nil name))))
        (romacs-mail-request-part
