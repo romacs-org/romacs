@@ -33,6 +33,32 @@ They are the Lisp of a tree of their own, each below a first line."
                                                 (format "%d %s: %s" line level (car (split-string text "; fix: ")))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-lint-own-tests-declared-library ()
+  "A library the file loads needs no declaration, one that may be missing does."
+  (should (equal (romacs-lint-own-tests--said
+                  "says nothing"
+                  '("lisp/ui/romacs-owntest-lib.el"
+                    "(defun romacs-owntest-lib-one () \"One.\" 1)" "(defun romacs-owntest-lib-two () \"Two.\" 2)"
+                    "(provide 'romacs-owntest-lib)")
+                  '("lisp/ui/romacs-owntest-user.el"
+                    "(require 'romacs-owntest-lib)" "(require 'ring nil t)" "(eval-when-compile (require 'avl-tree))"
+                    "(declare-function romacs-owntest-lib-one \"romacs-owntest-lib\" ())"
+                    "(declare-function ring-empty-p \"ring\" (ring))"
+                    "(declare-function avl-tree-empty \"avl-tree\" (tree))"
+                    "(declare-function sqlite-open \"crates/romacs-vm/src/prims/sqlite.rs\" (&optional file))"
+                    "(declare-function range-remove \"range\" (range1 range2))"))
+                 '(("romacs-owntest-user" "5 warning: `declare-function' of `romacs-owntest-lib-one' says nothing: the file requires `romacs-owntest-lib' as it loads")))))
+
+(ert-deftest romacs-lint-own-tests-environment ()
+  "Only xdg.el reads a base directory; the bootstrap has no xdg.el yet."
+  (should (equal (romacs-lint-own-tests--said
+                  "reads \\$"
+                  '("lisp/ui/romacs-owntest-xdg.el"
+                    "(defun romacs-owntest-state () \"State.\" (or (getenv \"XDG_STATE_HOME\") \"~/.local/state\"))"
+                    "(defun romacs-owntest-early () \"Early.\" (getenv-internal \"XDG_CONFIG_HOME\"))"
+                    "(defun romacs-owntest-desktop () \"Desktop.\" (getenv \"XDG_CURRENT_DESKTOP\"))"))
+                 '(("romacs-owntest-xdg" "2 warning: reads $XDG_STATE_HOME itself, and an empty or relative value counts as unset")))))
+
 (ert-deftest romacs-lint-own-tests-private-write ()
   "A private variable is written by its own file only, however it is written.
 Reading one, binding one around a call and setting a hook are not writes."
@@ -58,6 +84,58 @@ Reading one, binding one around a call and setting a hook are not writes."
                           collect (list "romacs-owntest-state-view"
                                         (format "%d warning: in romacs-owntest-view-%s: writes `romacs-owntest--%s', private to lisp/ui/romacs-owntest-state.el"
                                                 line function name))))))
+
+(ert-deftest romacs-lint-own-tests-predicate ()
+  "A predicate writes nothing but a memo, and a declaration covers one."
+  (should (equal (romacs-lint-own-tests--said
+                  "a predicate writes"
+                  '("lisp/ui/romacs-owntest-asks.el"
+                    "(defvar romacs-owntest--seen nil)"
+                    "(defvar romacs-owntest--memo nil)"
+                    "(defvar romacs-owntest--table (make-hash-table))"
+                    "(defun romacs-owntest-seen-p (x) \"Seen X.\" (prog1 (memq x romacs-owntest--seen) (push x romacs-owntest--seen)))"
+                    ";; Asks."
+                    ";; SMELL(impure-predicate): romacs-owntest--memo, the last answer"
+                    "(defun romacs-owntest-both-p (x) \"Both X.\" (setq romacs-owntest--memo x romacs-owntest--seen x))"
+                    "(defun romacs-owntest-argument-p (x) \"Argument X.\" (setcar x nil))"
+                    "(defun romacs-owntest-pure-p (xs) \"Pure XS.\""
+                    "  (let ((n 0) (table (make-hash-table)))"
+                    "    (dolist (x xs) (setq n (1+ n)) (puthash x n table))"
+                    "    (setq xs (cdr xs))"
+                    "    (with-memoization (gethash xs romacs-owntest--table) n)))"))
+                 '(("romacs-owntest-asks" "5 warning: in romacs-owntest-seen-p: a predicate writes `romacs-owntest--seen'")
+                   ("romacs-owntest-asks" "8 warning: in romacs-owntest-both-p: a predicate writes `romacs-owntest--seen'")
+                   ("romacs-owntest-asks" "9 warning: in romacs-owntest-argument-p: a predicate writes `x'")))))
+
+(ert-deftest romacs-lint-own-tests-guard-of-host ()
+  "A guard is settled once the generation of hosts began with its primitive.
+A younger one may be missing from a host that runs this Lisp."
+  (let ((root (file-name-as-directory (make-temp-file "romacs-lint-host-" t))))
+    (unwind-protect
+        (cl-flet ((commit (path text)
+                    (let ((file (expand-file-name path root)))
+                      (make-directory (file-name-directory file) t)
+                      (with-temp-file file (insert text)))
+                    (dolist (arguments '(("add" "-A") ("-c" "user.name=t" "-c" "user.email=t@t" "-c" "commit.gpgsign=false"
+                                                       "commit" "-q" "-m" "x")))
+                      (should (zerop (apply #'call-process "git" nil nil nil "-C" root arguments)))))
+                  (hints ()
+                    (mapcar #'car (romacs-lint-own-findings
+                                   '((1 . (defun a () (when (fboundp 'romacs--subr-effect) (pcase 1 (_ (fboundp 'romacs--rust-definition))))))
+                                     (2 . (fboundp 'romacs-lint-own-findings))
+                                     (3 . (fboundp 'romacs-owntest-none)))
+                                   "" root)))
+                  (site (name) (nth 2 (romacs--rust-definition (symbol-function name) nil))))
+          (should-not (hints))
+          (should (zerop (call-process "git" nil nil nil "init" "-q" root)))
+          (commit "crates/romacs-vm/src/prims/subr.rs" (site 'romacs--subr-effect))
+          (should-not (hints))
+          (commit "etc/romacs-runtime-epoch.d/2026-01-01-a" "x")
+          (commit "crates/romacs-vm/src/prims/subr.rs" (concat (site 'romacs--subr-effect) "\n" (site 'romacs--rust-definition)))
+          (should (equal (hints) '(1)))
+          (commit "etc/romacs-runtime-epoch.d/2026-01-02-b" "x")
+          (should (equal (hints) '(1 1))))
+      (delete-directory root t))))
 
 (provide 'romacs-lint-own-tests)
 ;;; romacs-lint-own-tests.el ends here
