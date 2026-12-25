@@ -163,6 +163,22 @@ file name handlers, so a report that reads as a remote name stays inert."
     (romacs-term--run-hook buffer "status" 'romacs-term-status-change-functions
                            old romacs-term-program-status)))
 
+(defun romacs-term--set-progress (buffer progress)
+  "Make PROGRESS BUFFER's progress and run the progress hook."
+  (let ((old romacs-term-progress))
+    (setq romacs-term-progress progress)
+    (when (fboundp 'force-mode-line-update) (force-mode-line-update))
+    (romacs-term--run-hook buffer "progress" 'romacs-term-progress-change-functions
+                           old romacs-term-progress)))
+
+(defun romacs-term--end-activity (buffer)
+  "Drop what BUFFER's exited program said of work it can no longer do.
+An error it reported stays, and so does that it was done."
+  (when (and romacs-term-progress (not (eq (plist-get romacs-term-progress :state) 'error)))
+    (romacs-term--set-progress buffer nil))
+  (when (memq (plist-get romacs-term-program-status :state) '(working blocked))
+    (romacs-term--set-status buffer nil)))
+
 (defun romacs-term--resume-line (resume)
   "Return the command line RESUME, an OSC 7577 plist, asks for, or nil."
   (or (plist-get resume :command)
@@ -175,11 +191,7 @@ file name handlers, so a report that reads as a remote name stays inert."
   (when (plist-member props :status)
     (romacs-term--set-status buffer (plist-get props :status)))
   (when (plist-member props :progress)
-    (let ((old romacs-term-progress))
-      (setq romacs-term-progress (plist-get props :progress))
-      (when (fboundp 'force-mode-line-update) (force-mode-line-update))
-      (romacs-term--run-hook buffer "progress" 'romacs-term-progress-change-functions
-                             old romacs-term-progress)))
+    (romacs-term--set-progress buffer (plist-get props :progress)))
   (when (plist-member props :resume)
     (let ((resume (plist-get props :resume)))
       (setq romacs-term-resume-command (romacs-term--resume-line resume)
@@ -191,6 +203,7 @@ file name handlers, so a report that reads as a remote name stays inert."
     (romacs-term--run-hook buffer "notification" 'romacs-term-notification-functions (car note) (cdr note)))
   (when (plist-get props :output)
     (romacs-term--run-hook buffer "output" 'romacs-term-output-hook))
+  (when (plist-get props :exited) (romacs-term--end-activity buffer))
   (when (and (plist-get props :exited) (romacs-term--live-session-p buffer))
     (condition-case err (romacs-term-check-exit t)
       (error (message "Terminal exit hook error: %s" (error-message-string err))))))
