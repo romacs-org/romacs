@@ -102,8 +102,8 @@ default spec, so a theme's or the user's own spec still wins."
       (let ((colour (and colour (romacs-color-legible colour nil 3.0))))
         (face-spec-set face (if colour `((t :foreground ,colour)) `((t :inherit ,from))) 'face-defface-spec)))))
 
-(add-hook 'enable-theme-functions #'romacs-agent-limits--derive)
-(add-hook 'disable-theme-functions #'romacs-agent-limits--derive)
+;; After the working thread's faces and the kit's, which it reads.
+(add-hook 'romacs-chrome-faces-functions #'romacs-agent-limits--derive 90)
 (romacs-agent-limits--derive)
 
 ;;; Drawing a window: pure
