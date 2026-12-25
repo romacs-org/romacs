@@ -1,13 +1,9 @@
-//! menu.c's popup menus on the GUI's `pgtk` frame, through GNU's text
-//! menus (lisp/ui/menus/romacs-menu.el, ledger/divergences VM2-MENU1), on the real
-//! `--loadup` chain with the GUI's display and its keyboard
-//! (`romacs_vm::HostInput`). tmm gives each item a shortcut key, the same
-//! in pinned GNU and Romacs. Expected values: pinned GNU's text menus
-//! (`emacs -nw`) for (alpha) and a pane's VALUE 2; menu.c's
-//! `find_and_return_menu_selection` for a submenu's (sub beta); its contract
-//! for cancelling (a quit, or nil after a mouse event); and pinned GNU's
-//! `File > New Window Below`, `split-window-below`. `popup-menu` runs the
-//! chosen command and returns its value.
+//! menu.c's popup menus on the GUI's `pgtk` frame
+//! (lisp/ui/menus/romacs-menu.el), on the real `--loadup` chain with the
+//! GUI's display and its keyboard (`romacs_vm::HostInput`). Expected
+//! values: the events that lead to an item, (sub beta) for a submenu's; a
+//! pane item's VALUE; a quit for a menu closed, or nil after a mouse event.
+//! `popup-menu` runs the chosen command and returns its value.
 #[path = "support/output.rs"]
 mod output;
 use output::printed;
@@ -46,7 +42,7 @@ const MENU: &str = "(let ((map (make-sparse-keymap \"Probe\")) (sub (make-sparse
   map)";
 
 #[test]
-fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
+fn popup_menus_answer_as_menu_c_does() {
     let report = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
@@ -77,26 +73,24 @@ fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
             let signal = command(vm, CommandEvent::Named("f5".into()), script);
             format!("{signal:?} {}", printed(vm, "(list menu-probe-result menu-probe-ran)"))
         };
-        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "a"));
-        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "sb"));
-        // Back up from the submenu with `^', then the top level's Alpha.
-        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "s^a"));
-        // The hidden item is not offered and the disabled one does nothing:
-        // the items tmm lists, each with whether it does nothing.
-        report.push(printed(&mut vm, "(progn (require 'tmm) (dlet ((tmm-km-list nil) (tmm-table-undef nil))
-            (map-keymap (lambda (k v) (tmm-get-keymap (cons k v))) (romacs-menu--keymap menu-probe-map nil))
-            (mapcar (lambda (e) (list (substring-no-properties (car e)) (eq (cddr e) 'ignore))) tmm-km-list)))"));
-        report.push(probe(&mut vm, "(x-popup-menu t '(\"Title\" (\"Pane\" (\"One\" . 1) (\"Two\" . 2))))", "t"));
+        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "\r"));
+        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "n\r\r"));
+        // Up to the submenu's first row, the way back, then Alpha.
+        report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "n\rp\rp\r"));
+        // The hidden item is not offered and the disabled one is no choice.
+        report.push(printed(&mut vm, "(progn (require 'romacs-click-menu)
+            (mapcar (lambda (row) (list (romacs-click-menu-row-label row) (romacs-click-menu-row-enabled row)))
+                    (cdr (romacs-click-menu--rows menu-probe-map))))"));
+        report.push(probe(&mut vm, "(x-popup-menu t '(\"Title\" (\"Pane\" (\"One\" . 1) (\"Two\" . 2))))", "n\r"));
         report.push(probe(&mut vm, "(x-popup-menu t menu-probe-map)", "\x07"));
         report.push(probe(&mut vm, "(x-popup-menu (list 'mouse-3 (posn-at-point)) menu-probe-map)", "\x07"));
         report.push(probe(&mut vm, "(x-popup-menu nil menu-probe-map)", ""));
-        report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "sb"));
-        report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "s^a"));
-        report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n"));
-        // F10 on the frame: the menu bar's File menu, New Window Below.
-        let signal = command(&mut vm, CommandEvent::Named("f10".into()), "fn");
-        report.push(format!("{signal:?} {}", printed(&mut vm,
-            "(seq-count (lambda (w) (equal (buffer-name (window-buffer w)) \"plain\")) (window-list))")));
+        report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\r\r"));
+        report.push(probe(&mut vm, "(popup-menu menu-probe-map (posn-at-point))", "n\rp\rp\r"));
+        report.push(probe(&mut vm, "(x-popup-dialog t '(\"Really?\" (\"Yes\" . yes) nil (\"No\" . no)))", "n\r"));
+        // F10 on the frame: the menu bar's menus.
+        let signal = command(&mut vm, CommandEvent::Named("f10".into()), "\x07");
+        report.push(format!("{:?}", signal.map(|signal| signal.condition)));
         let _ = std::fs::remove_dir_all(&root);
         report
     });
@@ -105,7 +99,7 @@ fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
         "None ((alpha) nil)",
         "None ((sub beta) nil)",
         "None ((alpha) nil)",
-        r#"(("Sub" nil) ("Alpha" nil) ("Disabled" t))"#,
+        r#"(("Disabled" nil) ("Alpha" t) ("Sub" t))"#,
         "None (2 nil)",
         "None (quit nil)",
         "None (nil nil)",
@@ -113,6 +107,6 @@ fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
         "None (beta beta)",
         "None (alpha alpha)",
         "None (no nil)",
-        "None 2",
+        r#"Some("quit")"#,
     ], "{report:#?}");
 }

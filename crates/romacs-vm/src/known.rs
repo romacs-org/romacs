@@ -193,6 +193,7 @@ known! {
     HelpChar = "help-char",
     HelpEventList = "help-event-list",
     PrefixHelpCommand = "prefix-help-command",
+    RomacsClickMenu = "romacs-click-menu",
     MinorModeOverridingMapAlist = "minor-mode-overriding-map-alist",
     MinorModeMapAlist = "minor-mode-map-alist",
     EmulationModeMapAlists = "emulation-mode-map-alists",

@@ -12,6 +12,8 @@ windows, their text and the panels are what they were.
   page      a key menu's row runs its command; a click outside only ends it
   composer  a click puts point there; a drag selects, and ends outside
   card      a click on a completion's row accepts it
+  menu      a click on a keymap opens it there; its release is no click, one
+            outside or ESC only closes it, and a row's is the rest of the keys
   message   a click on a message, or on a prefix's keys, is nobody's; one
             through an evaluation's result is the text's
 
@@ -259,7 +261,34 @@ def message(p):
     return True
 
 
-STEPS = (picker, question, page, message, composer, card)
+def menu(p):
+    name = 'click-menu'
+    p.server.eval("""(progn (context-menu-mode 1)
+      (global-set-key [tab-line mouse-1] (lambda () (interactive) (push 'header panel-ran))))""")
+    place, before = p.at(None, 'work line 02'), p.state()
+    outside = place[0] + 600, place[1]
+    top = int(p.server.eval('(cadr (window-pixel-edges (get-buffer-window "work")))'))
+
+    def opened():
+        p.drag(place, button=RIGHT)
+        p.shows(name)
+    for how, close in (('beside', lambda: p.drag(outside)), ('header', lambda: p.drag((60, top + 14))),
+                       ('right', lambda: p.drag(outside, button=RIGHT)), ('escape', lambda: p.key('Escape'))):
+        opened()
+        close()
+        p.hidden(name)
+        if p.state() != before:
+            raise AssertionError(f'{how}: the menu closed, and {p.state()} was {before}')
+    opened()
+    p.untouched((LEFT, p.at(name, 'Paste'), p.at(name, 'Select')), (LEFT, p.at(name, 'Paste'), outside))
+    p.drag(p.at(name, 'Select'))
+    p.drag(p.at(name, 'All'))
+    p.hidden(name)
+    p.server.eval('(context-menu-mode -1)')
+    return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
+
+
+STEPS = (picker, question, page, message, composer, card, menu)
 
 
 def journey(args, out):

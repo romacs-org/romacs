@@ -1,1 +1,2 @@
-A pointer's host event names the floating panel it is on.
+A pointer's host event names the floating panel it is on, and a click
+bound to a keymap runs `romacs-click-menu'.

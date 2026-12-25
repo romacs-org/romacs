@@ -399,6 +399,14 @@ used up (`romacs-floater-spend-click')."
         (romacs-floater--menu-mouse event window)
       (romacs-floater--menu-type keys window))))
 
+(defun romacs-floater-read-keys (buffer)
+  "Read and run keys for the menu showing BUFFER, which takes them, until it
+ends: for a caller that waits for its answer."
+  (unwind-protect
+      (while (and (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-window))
+        (romacs-floater--menu-key (read-key-sequence-vector nil)))
+    (when (eq buffer romacs-floater--keys-buffer) (romacs-floater--keys-done))))
+
 (defun romacs-floater--menu-type (keys window)
   "Run KEYS, typed, in the menu taking keys, shown in WINDOW, or hide it
 and requeue them unrecorded."

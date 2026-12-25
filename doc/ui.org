@@ -321,6 +321,9 @@ override =romacs-pane-header= (=auto=, =embed=, =below= / =t=, =replace=,
 - While a menu takes keys, a click outside closes it and is used up
   (=romacs-floater-spend-click=).  Outside a picker, a click leaves the picker
   as it is.
+- A click bound to a keymap shows it as a menu at the click
+  (=romacs-click-menu=), and what is chosen goes on as the rest of the key
+  sequence.  =x-popup-menu= shows its menus the same way.
 
 * Visual and interaction invariants
 
