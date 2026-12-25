@@ -61,23 +61,57 @@
         (should (equal (romacs-remote-ui-tests--id) '(connections "ssh:d")))
         (should (equal (romacs-remote-ui-tests--id other) '(ssh "ssh:y")))))))
 
-(ert-deftest romacs-remote-ui-keys-never-reach-another-host ()
-  "A host gone from under point leaves no other one to `D' and `x'."
-  (romacs-remote-ui-tests--with (list "ssh:a" "ssh:b" "ssh:c") (list "x")
+(ert-deftest romacs-remote-ui-gone-host-leaves-its-neighbour ()
+  "A host gone from under point hands it to the next of its section, else
+the one before, else the nearest other host, in every window."
+  (romacs-remote-ui-tests--with (list "ssh:a" "ssh:b" "ssh:c") (list "x" "y")
     (let ((other (split-window)))
       (set-window-buffer other (current-buffer))
       (dolist (window (list (selected-window) other))
         (set-window-point window (save-excursion (romacs-list-goto '(connections "ssh:b")) (point))))
-      (execute-kbd-macro "x")
-      (should (equal romacs-remote-ui-tests--did '("ssh:b")))
-      (dolist (window (list (selected-window) other))
-        (with-selected-window window
-          (dolist (command '(romacs-remote-ui-deploy romacs-remote-ui-disconnect romacs-remote-ui-open))
-            (should-error (call-interactively command) :type 'user-error))))
-      (should (equal romacs-remote-ui-tests--did '("ssh:b")))
-      ;; Motion goes on from there.
-      (execute-kbd-macro "nD")
-      (should (equal (car romacs-remote-ui-tests--did) "/ssh:a:/home/me")))))
+      (dolist (step '(("ssh:b" connections "ssh:c") ("ssh:c" connections "ssh:a") ("ssh:a" ssh "ssh:x")))
+        (execute-kbd-macro "x")
+        (should (equal (car romacs-remote-ui-tests--did) (car step)))
+        (dolist (window (list (selected-window) other))
+          (should (equal (romacs-remote-ui-tests--id window) (cdr step)))))
+      ;; None is left: no key acts.
+      (setq romacs-remote-ui-tests--hosts nil romacs-remote-ui-tests--did nil)
+      (execute-kbd-macro "g")
+      (dolist (command '(romacs-remote-ui-deploy romacs-remote-ui-disconnect romacs-remote-ui-open))
+        (should-error (call-interactively command) :type 'user-error))
+      (should-not romacs-remote-ui-tests--did)
+      (setq romacs-remote-ui-tests--hosts (list "z"))
+      (execute-kbd-macro "g")
+      (should (equal (romacs-remote-ui-tests--id) '(ssh "ssh:z"))))))
+
+(ert-deftest romacs-remote-ui-columns-go-whole ()
+  "Names start at one column in every section, two columns part any two
+fields, and a narrower line loses whole columns, never a part of one."
+  (let* ((peers (list (list :name "far" :ip "100.64.0.7" :os "linux" :online t :relay "fra")
+                      (list :name "Αθήνα-with-a-name-longer-than-its-room" :ip "100.64.0.18" :os "android"
+                            :online nil :relay "")))
+         (rows (romacs-remote--rows (list (romacs-remote-ui-tests--connection "ssh:a")) peers '("a") ""))
+         (whole '("100.64.0.7" "linux" "relay:fra" "ssh" "native" "rtt" "0.84" "ms" "rpcs" "3" "cache" "50%"
+                  "far" "ssh:a" "●"))
+         (shown (lambda (width)
+                  (let ((romacs-remote--layout (romacs-remote--lay-out rows width)))
+                    (mapcar (lambda (id)
+                              (let ((line (substring-no-properties
+                                           (romacs-remote--line (seq-find (lambda (row) (equal (car id) (nth 1 (plist-get row :id)))) rows)
+                                                                width))))
+                                (should (<= (string-width (string-trim-right line)) width))
+                                (should (string-prefix-p (cdr id) (substring line 4)))
+                                (string-trim line)))
+                            '(("ssh:a" . "ssh:a") ("tailscale:far" . "far")))))))
+    (dolist (width (number-sequence 24 100))
+      (dolist (line (funcall shown width))
+        (dolist (word (split-string line)) (should (member word whole)))))
+    (pcase-let ((`(,connection ,peer) (funcall shown 100)))
+      (should (string-match-p "  ssh  native  rtt 0.84 ms  rpcs 3  cache 50%\\'" connection))
+      (should (string-match-p "  100.64.0.7   linux    relay:fra\\'" peer)))
+    ;; What goes first: the cache, the calls, the route.
+    (should (string-match-p "rpcs 3\\'" (car (funcall shown 61))))
+    (should (string-match-p "linux\\'" (cadr (funcall shown 50))))))
 
 (ert-deftest romacs-remote-ui-motion-stops-on-hosts-alone ()
   (romacs-remote-ui-tests--with (list "ssh:a") (list "x")
@@ -94,7 +128,7 @@
 asks again, and takes the newest request's answer alone."
   (romacs-remote-ui-tests--with nil nil
     (let ((first (pop romacs-remote-ui-tests--asked)))
-      (should (string-search "asking tailscale" (buffer-string)))
+      (should (string-search "Asking Tailscale" (buffer-string)))
       (funcall first (romacs-remote-ui-tests--peers "p1" "p2") t)
       ;; The first host there is takes point.
       (should (equal (romacs-remote-ui-tests--id) '(tailscale "tailscale:p1" "100.64.0.1")))
