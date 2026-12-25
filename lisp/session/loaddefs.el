@@ -17091,6 +17091,7 @@ remaining elements should be a keyword list accepted by
 gnutls-boot (as returned by `gnutls-boot-parameters').
 
 (fn NAME BUFFER HOST SERVICE &rest PARAMETERS)")
+(define-obsolete-function-alias 'open-protocol-stream #'open-network-stream "26.1")
 (register-definition-prefixes "network-stream" '("network-stream-"))
 
 
@@ -25777,6 +25778,7 @@ if the result is before the start.
 TIME should be either a time value or a date-time string.
 
 (fn TIME)")
+(define-obsolete-function-alias 'subtract-time #'time-subtract "26.1")
 (autoload 'date-to-day "time-date"
 "Return the absolute date of DATE, a date-time string.
 The absolute date is the number of days elapsed since the imaginary
