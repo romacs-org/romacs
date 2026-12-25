@@ -5,7 +5,7 @@
 
 ;;; Commentary:
 ;; Text-only chat row renderers for the `gnosis_*' MCP tools that
-;; romacs-agent-gnosis.el and romacs-agent-gnosis-library.el register:
+;; romacs-agent-gnosis.el registers:
 ;; a one-line head per call, and a plain-text body from its JSON result.
 ;; They are defined once `romacs-agent-rows' loads, and never load Gnosis.
 
@@ -16,7 +16,6 @@
 (declare-function romacs-agent-rows--json "romacs-agent-rows-output" (output))
 (declare-function romacs-agent-rows--dim "romacs-agent-rows-output" (text))
 (declare-function romacs-agent-rows--field "romacs-agent-rows-output" (table key))
-(declare-function romacs-agent-rows--get "romacs-agent-rows-output" (table key))
 
 (defun romacs-agent-gnosis--row-head (domain input &optional detail)
   "Format one-line text-only row for Gnosis DOMAIN, INPUT, and optional DETAIL."
@@ -101,29 +100,11 @@
   "Render ended row for Gnosis DOMAIN with INPUT and OUTPUT."
   (let* ((rec (romacs-agent-rows--json output))
          (detail (and rec (or (cl-some (lambda (k) (let ((v (gethash k rec))) (and (vectorp v) (format "%d %s" (length v) k))))
-                                       '("nodes" "items" "scenes" "targets" "hits" "sources"))
+                                       '("nodes" "items" "scenes" "targets"))
                               (romacs-agent-rows--field rec "status")
                               (and (eq (gethash "busy" rec) t) "busy")
                               (and (eq (gethash "available" rec) t) "available")))))
     (romacs-agent-gnosis--row-head domain input detail)))
-
-(defun romacs-agent-gnosis--row-hit (hit)
-  "Format one `gnosis_library' search HIT as a page and its snippet."
-  (let ((page (romacs-agent-rows--get hit "page")))
-    (format "%s p.%s  %s" (or (romacs-agent-rows--field hit "id") "?")
-            (or (romacs-agent-rows--field hit "label") (and page (format "%s" page)) "?")
-            (truncate-string-to-width (string-trim (or (romacs-agent-rows--field hit "snippet") "")) 72 nil nil "…"))))
-
-(defun romacs-agent-gnosis--row-library-body (_input output)
-  "Render plain-text `:body' for `gnosis_library' OUTPUT: its hits or sources."
-  (when-let* ((rec (romacs-agent-rows--json output)))
-    (cond
-     ((vectorp (gethash "hits" rec)) (mapconcat #'romacs-agent-gnosis--row-hit (gethash "hits" rec) "\n"))
-     ((vectorp (gethash "sources" rec))
-      (mapconcat (lambda (s) (truncate-string-to-width (or (romacs-agent-rows--field s "title")
-                                                           (romacs-agent-rows--field s "id") "")
-                                                       80 nil nil "…"))
-                 (gethash "sources" rec) "\n")))))
 
 (defun romacs-agent-gnosis--register-rows ()
   "Register text-only chat row renderers for every `gnosis_*' MCP tool."
@@ -136,7 +117,6 @@
                           (when-let* ((qs (and (hash-table-p in) (gethash "questions" in))) ((vectorp qs)))
                             (mapconcat (lambda (q) (or (romacs-agent-rows--field q "question") "")) qs "\n")))))
                   ("gnosis_content" "content" "text" ,(lambda (_ out) (romacs-agent-gnosis--row-list-body out '("items"))))
-                  ("gnosis_library" "library" "text" ,#'romacs-agent-gnosis--row-library-body)
                   ("gnosis_model" "model" "target" ,(lambda (_ out) (romacs-agent-gnosis--row-list-body out '("scenes" "targets" "viewers"))))))
     (pcase-let ((`(,tool ,dom ,fld ,body) spec))
       (romacs-agent-rows-define tool

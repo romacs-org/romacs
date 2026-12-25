@@ -74,7 +74,7 @@
   describe-mode "Describe mode"
   describe-bindings "List bindings"
   :group "Docs & Info"
-  romacs-manuals "All manuals"
+  library-info-dispatch "Library & manuals"
   romacs-manual "Romacs manual"
   romacs-tutorial "Tutorial"
   info-display-manual "Info manual by name"

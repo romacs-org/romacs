@@ -79,8 +79,11 @@ fn org_context_at(cx, pos: Value; optional element: Value, config: Value) {
     cx.quittable(|cx| cx.org_context_at(pos, element, config))
 }}
 
-// Parse [BEG, END) of the current multibyte Org buffer into an `org-data'
-// AST tree directly in Rust.  GRANULARITY is `headline', `greater-element',
+// Parse [BEG, END) of the current multibyte Org buffer and return (TREE . HOLES).
+// TREE is an `org-data' node.  Each hole is (NODE BEG END): NODE is in TREE
+// without its contents, in BEG..END, which only the Lisp parser reads right.
+// A section lacks its elements, a headline the objects of its title, any other
+// node its objects.  GRANULARITY is `headline', `greater-element',
 // `element', or `object' (default when nil).  Optional CONFIG supplies
 // buffer-local Org syntax options.
 defsubr! { name = "romacs-org--parse-region", gnu = "romacs:org", effect = Global,
