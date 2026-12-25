@@ -17,7 +17,7 @@ pub const MAX_MODEL_TRIANGLES: usize = 2_000_000;
 pub const MAX_MODEL_VERTICES: usize = 2_000_000;
 
 /// Triangles or vertices handled between two cancellation polls.
-pub const CHECK_EVERY: usize = 1 << 16;
+const CHECK_EVERY: usize = 1 << 16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneError {
@@ -330,7 +330,7 @@ impl ModelScene {
         Self::new_cancellable(meshes, &|| false)
     }
 
-    /// [`ModelScene::new`], polling `cancelled` every [`CHECK_EVERY`] items.
+    /// [`ModelScene::new`], polling `cancelled` every `CHECK_EVERY` items.
     ///
     /// # Errors
     /// Returns [`SceneError`] on validation failure or cancellation.

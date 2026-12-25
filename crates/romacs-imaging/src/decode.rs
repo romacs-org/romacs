@@ -31,8 +31,7 @@ pub const MAX_TEXTURE_SIZE: u32 = 4096;
 /// This is a GPU constraint only — GNU's `:max-width`/`:max-height` are applied
 /// by `ImageSizeSpec::desired`, which knows the native size and so can keep the
 /// aspect ratio against the right numbers.
-#[must_use]
-pub fn constrain_dimensions(width: u32, height: u32) -> (u32, u32) {
+fn constrain_dimensions(width: u32, height: u32) -> (u32, u32) {
     let mut width = width;
     let mut height = height;
     let width_limit = MAX_TEXTURE_SIZE;
@@ -267,7 +266,7 @@ pub fn rgb16_to_rgb8(rgb: [u16; 3]) -> [u8; 3] {
 /// source, rather than alpha values introduced by interpolation. The renderer
 /// may store each variant in RGBA, but storage must not collapse clipping masks
 /// and continuous alpha into one semantic state.
-pub fn apply_mask_policy(
+fn apply_mask_policy(
     rgba: &mut [u8],
     dimensions: (u32, u32),
     policy: ImageMaskPolicy,
@@ -482,7 +481,7 @@ impl SemanticImageDecoder {
 /// checks its own signature and reports its own decoder's message, so the
 /// reason is recovered here from the two facts that survive: which source was
 /// asked for, and what its bytes turned out to be.
-pub enum DecodeFailureSource {
+enum DecodeFailureSource {
     /// A `:file` source, named by the path a load command was given.
     File { path: String },
     /// A `:data` source, whose bytes are already in hand.
@@ -490,8 +489,7 @@ pub enum DecodeFailureSource {
 }
 
 impl DecodeFailureSource {
-    #[must_use]
-    pub fn diagnostic(&self, identity: &ImageLoadIdentity) -> ImageDiagnostic {
+    fn diagnostic(&self, identity: &ImageLoadIdentity) -> ImageDiagnostic {
         // A source that arrived without a specification has no declared type
         // and no printed spec, so there is no GNU sentence that is true of it.
         if identity.is_unspecified() {
@@ -511,8 +509,7 @@ impl DecodeFailureSource {
         }
     }
 
-    #[must_use]
-    pub fn from_bytes(identity: &ImageLoadIdentity, data: &[u8]) -> ImageDiagnostic {
+    fn from_bytes(identity: &ImageLoadIdentity, data: &[u8]) -> ImageDiagnostic {
         if image::guess_format(data).is_err() {
             return identity.wrong_format();
         }
@@ -544,7 +541,7 @@ pub struct Decode;
 impl Decode {
     /// Decode image data with size constraints
     #[allow(clippy::too_many_arguments)]
-    pub fn decode_data(
+    fn decode_data(
         data: impl AsRef<[u8]>,
         size: ImageSizeSpec,
         rotation: ImageRotation,

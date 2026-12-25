@@ -24,7 +24,7 @@ pub const READ_CHUNK: usize = 1 << 20;
 
 /// Bytes parsed between two cancellation polls, however they split into
 /// lines and words.
-pub const SCAN_WINDOW: usize = READ_CHUNK;
+const SCAN_WINDOW: usize = READ_CHUNK;
 
 /// Lines, words or triangles handled between two cancellation polls.
 const CHECK_EVERY: usize = 1 << 16;
@@ -33,7 +33,7 @@ const CHECK_EVERY: usize = 1 << 16;
 const QUOTED_BYTES: usize = 32;
 
 /// Significant digits a number keeps: 768 covers every binary64 halfway point.
-pub const MAX_SIGNIFICANT: usize = 800;
+const MAX_SIGNIFICANT: usize = 800;
 
 /// Exponent ceiling where magnitude over- or underflows for any mantissa.
 const MAX_EXPONENT: i64 = 1_000_000_000_000;
@@ -273,7 +273,8 @@ impl NumberWord {
 ///
 /// # Errors
 /// Returns [`ObjError::BadNumber`] or [`ObjError::NumberOutOfBounds`].
-pub fn parse_number(text: &str, line: usize) -> Result<f64, ObjError> {
+#[cfg(test)]
+pub(crate) fn parse_number(text: &str, line: usize) -> Result<f64, ObjError> {
     let mut word = NumberWord::default();
     for &byte in text.as_bytes() {
         word.push(byte);
@@ -367,7 +368,7 @@ pub fn parse_obj(bytes: &[u8], limits: ObjLimits) -> Result<ObjMesh, ObjError> {
 ///
 /// # Errors
 /// Returns [`ObjError::Cancelled`] when `cancelled` fires, or a parse/limit error.
-pub fn parse_obj_cancellable(
+fn parse_obj_cancellable(
     bytes: &[u8],
     limits: ObjLimits,
     cancelled: &dyn Fn() -> bool,
@@ -439,7 +440,7 @@ impl ObjParser {
         Ok(())
     }
 
-    /// Parse `chunk`, polling `cancelled` every [`SCAN_WINDOW`] bytes.
+    /// Parse `chunk`, polling `cancelled` every `SCAN_WINDOW` bytes.
     ///
     /// # Errors
     /// Returns [`ObjError`] on syntax, UTF-8, limit, or cancellation failure.
