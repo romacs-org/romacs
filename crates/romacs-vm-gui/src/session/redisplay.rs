@@ -129,7 +129,7 @@ impl CommandLoop<'_> {
         let auto_save = retired || self.view.presentation.in_flight().is_none()
             || self.view.presentation.stalled(presentation::render_stall());
         // A held button's motion is its drag's, not a look's.
-        let over = (!host.borrow().held.any()).then(|| sender.pointer_over());
+        let over = (!host.borrow().held.any() && self.hover.moved(|| sender.pointer_moved())).then(|| sender.pointer_over());
         let lent = self.view.lend();
         // Timers run non-command Lisp: the first C-g queues as an
         // ordinary key (like GNU's inhibit-quit), and a second C-g

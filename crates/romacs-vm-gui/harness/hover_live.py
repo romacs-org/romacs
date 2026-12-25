@@ -9,11 +9,12 @@ host's look, the text's `help-echo' and its tip.
   burst    motions faster than looks end in the help of the place they stop at
   rest     a resting pointer is looked at no more, nor is a function in a
            `help-echo' called again within its text
-  failing  a function, a handler or a look that fails leaves the next help to show
+  failing  a handler or a look that fails is told once however far the pointer
+           moves on its text, and leaves the next help to show
   asking   a function that asks gets no key: the key typed goes where one types
   waiting  a function that waits holds nothing up; overtaken by a key or another
            buffer in its window it shows nothing, else its help
-  key      a key hides the tip and is read; focus stays where it was
+  key      a key hides the tip that shows and is read; focus stays where it was
   click    a click on the tip reaches the text under it
   leave    the pointer leaving the window hides the tip
 
@@ -53,6 +54,10 @@ TIP = r"""(let (tip) (dolist (frame (frame-list) tip)
   (when (and (frame-parameter frame 'tooltip) (frame-visible-p frame))
     (setq tip (with-current-buffer (window-buffer (frame-root-window frame))
                 (buffer-substring-no-properties (point-min) (point-max)))))))"""
+TOLD = r"""(with-current-buffer "*Messages*" (save-excursion (goto-char 1)
+  (let ((told 0)) (while (search-forward "%s" nil t)
+      (setq told (+ told (if (looking-at ".*\\[\\([0-9]+\\) times\\]") (string-to-number (match-string 1)) 1))))
+    (list told (> hover-looks 3)))))"""
 ROWS = r'''(let (rows) (dolist (frame (frame-list) rows)
   (when (and (frame-parameter frame 'tooltip) (frame-visible-p frame))
     (setq rows (/ (float (frame-text-height frame)) (frame-char-height frame))))))'''
@@ -122,13 +127,17 @@ def rest(hover):
 def failing(hover):
     hover.pointer.move(*hover.place('(+ (point-min) 37)'))
     hover.hidden()
-    for broken in ("(setq show-help-function (lambda (_) (error \"Broken handler\")))",
-                   "(advice-add 'romacs-hover--at :override #'hover-broken-look)"):
-        hover.server.eval(f'(progn (setq hover-shows show-help-function) {broken})')
-        hover.pointer.move(*hover.place(1))
-        time.sleep(0.3)
-        hover.pointer.move(*hover.place(1 + 4))
-        time.sleep(0.3)
+    for error, broken in (('Broken handler', '(setq show-help-function (lambda (_) (error "Broken handler")))'),
+                          ('Broken look', "(advice-add 'romacs-hover--at :override #'hover-broken-look)")):
+        # The blank second line: no look stands for the handler to fail in hiding.
+        hover.pointer.move(*hover.place('(+ (point-min) 16)'))
+        until(lambda: hover.server.eval('romacs-hover--look') == 'nil', 10, 'no look')
+        hover.server.eval(f'(progn (setq hover-shows show-help-function hover-looks 0) {broken})')
+        for position in (1, 5, 3, 8):
+            hover.pointer.move(*hover.place(position))
+            time.sleep(0.2)
+        if hover.server.eval(TOLD % error) != '(1 t)':
+            raise AssertionError(f'{error} told (times, looked on): {hover.server.eval(TOLD % error)}')
         hover.server.eval("(progn (setq show-help-function hover-shows) (advice-remove 'romacs-hover--at #'hover-broken-look))")
         hover.pointer.move(*hover.place(1 + 2))
         hover.shows('Plain help')
@@ -172,6 +181,8 @@ def waiting(hover):
 
 
 def key(hover):
+    hover.pointer.move(*hover.place('(+ (point-min) 5)'))
+    hover.shows('Plain help')
     hover.server.eval('(setq hover-window (selected-window))')
     hover.server.keys('-k', 'Right')
     hover.hidden()

@@ -530,6 +530,10 @@ impl PaintSender {
         self.facts.pointer()?.1.frame
     }
 
+    /// Whether the pointer moved since the last call, however far.
+    #[must_use]
+    pub fn pointer_moved(&self) -> bool { self.facts.pointer_moved() }
+
     /// What the render thread saw of native key repeat since the last take.
     #[must_use]
     pub fn take_key_repeats(&self) -> romacs_display_protocol::key_repeat_log::KeyRepeatCounts {

@@ -14,6 +14,7 @@ use crate::thread_comm::{Fact, InputCutoff, InputEvent};
 use crossbeam_channel::{Receiver, Sender};
 use romacs_display_protocol::key_repeat_log::{KeyRepeatCounts, KeyRepeatLog};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -81,6 +82,8 @@ pub(crate) type Answer = Box<dyn FnOnce(crate::thread_comm::Reply) + Send>;
 #[derive(Default)]
 pub(crate) struct Facts {
     state: Mutex<State>,
+    /// `State::pointer` changed since `pointer_moved` last said so.
+    pointer_moved: AtomicBool,
     /// The requests waiting for their replies, by id.
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
@@ -190,7 +193,9 @@ impl Facts {
             if let Some(answer) = answer { answer(reply); }
             return;
         }
+        let moved = matches!(fact, Fact::PointerOver { .. });
         let notice = apply(&mut self.state(), fact);
+        if moved { self.pointer_moved.store(true, Ordering::Release); }
         if let Notice::Rendered(_) = notice { self.rendered.notify_all(); }
         if matches!(notice, Notice::Rendered(_) | Notice::Lost | Notice::Left)
             && let Some(wake) = self.wake.get()
@@ -227,6 +232,12 @@ impl Facts {
     }
 
     pub(crate) fn pointer(&self) -> Option<(u64, PointerPlace)> { self.state().pointer }
+
+    /// Whether the pointer moved since the last call: without a lock, for the
+    /// evaluator's every idle pass.
+    pub(crate) fn pointer_moved(&self) -> bool {
+        self.pointer_moved.load(Ordering::Relaxed) && self.pointer_moved.swap(false, Ordering::Acquire)
+    }
 
     pub(crate) fn monitors(&self) -> Vec<romacs_display_protocol::Monitor> { self.state().monitors.clone() }
 
@@ -463,11 +474,14 @@ mod tests {
     #[test]
     fn the_pointer_is_over_the_window_it_entered_last() {
         let kept = Facts::default();
+        assert!(!kept.pointer_moved());
         kept.take(Fact::PointerOver { frame: 1, at: Some(place(3, 4)) });
         kept.take(Fact::PointerOver { frame: 2, at: Some(place(5, 6)) });
+        assert_eq!((kept.pointer_moved(), kept.pointer_moved()), (true, false), "said once");
         kept.take(Fact::PointerOver { frame: 1, at: None });
         assert_eq!(kept.pointer(), Some((2, place(5, 6))), "a late leave of the first window");
         kept.take(Fact::PointerOver { frame: 2, at: None });
+        assert!(kept.pointer_moved(), "leaving is a move too");
         assert_eq!(kept.pointer(), None);
     }
 
