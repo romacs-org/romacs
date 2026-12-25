@@ -660,13 +660,11 @@ FILES), and said in the echo area when called interactively."
 
 (defun romacs-checkpoint-restart-under-way-p ()
   "Non-nil when this session restores a planned restart's image: the
-server has one to adopt, `--restore' started it, or its restore ran or waits."
+server has one to adopt, `--restore' started it, or its restore ran or runs."
   (or romacs-checkpoint--inhibit-recovery
       (member "--restore" command-line-args)
       (bound-and-true-p warm-restart-last-report)
-      (cl-some (lambda (timer) (let ((f (timer--function timer)))
-                                 (and (symbolp f) (string-prefix-p "warm-restart--" (symbol-name f)))))
-               timer-list)
+      (eq (bound-and-true-p warm-restart--operation) 'restore)
       (and (bound-and-true-p romacs-server-name)
            (warm-restart--pending-image romacs-server-name))))
 
