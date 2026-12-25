@@ -2201,22 +2201,31 @@ Make backspaces delete the previous character."
 	(set-marker delete-end nil))
       (widen))))
 
+(defconst comint--prompt-faces '(comint-highlight-prompt)
+  "The `font-lock-face' of prompt text that has no other face.
+The same list everywhere, so that a search by `eq' knows it.")
+
 (defun comint--highlight-prompt (start end)
   "Make START..END, the output since the last newline, the last prompt.
 Move `comint-highlight-prompt' there from the prompt before it."
-  ;; Output that lengthens an unfinished line lengthens the prompt: only
-  ;; what is new needs the face.
-  (let* ((grows (and comint-last-prompt
-                     (= start (car comint-last-prompt))))
-         (plain-start (if grows (cdr comint-last-prompt) start)))
-    (when (and comint-last-prompt (not grows))
-      ;; There might be some keywords here waiting for
-      ;; fontification, so no `with-silent-modifications'.
-      (font-lock--remove-face-from-text-property
-       (car comint-last-prompt) (cdr comint-last-prompt)
-       'font-lock-face 'comint-highlight-prompt))
-    (font-lock-append-text-property plain-start end
-                                    'font-lock-face 'comint-highlight-prompt)
+  (let ((from start))
+    (when comint-last-prompt
+      (pcase-let ((`(,old-start . ,old-end) comint-last-prompt))
+        (when (= start old-start)
+          ;; Output that lengthens an unfinished line leads here with most of
+          ;; the line highlighted: to take the face away and put it back
+          ;; would change nothing, at the cost of the line for every piece.
+          (let ((common (min end old-end)))
+            (setq from (or (text-property-not-all
+                            start common 'font-lock-face comint--prompt-faces)
+                           common))))
+        ;; There might be some keywords here waiting for
+        ;; fontification, so no `with-silent-modifications'.
+        (font-lock--remove-face-from-text-property
+         (if (= start old-start) from old-start) old-end
+         'font-lock-face 'comint-highlight-prompt)))
+    (font-lock-append-text-property from end
+                                    'font-lock-face comint--prompt-faces)
     (setq comint-last-prompt
           (cons (copy-marker start) (copy-marker end)))))
 
