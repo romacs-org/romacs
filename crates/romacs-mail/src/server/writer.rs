@@ -136,7 +136,9 @@ impl Writer {
         );
         match result {
             Ok(tags) => {
-                self.shared.refresh_index(&self.conn, &tags.changed_threads);
+                // Tags add no message and no thread: the counts stay.
+                let all = self.shared.index_status().threads;
+                self.shared.refresh_index(&self.conn, &tags.changed_threads, all);
                 let _ = cmd.reply.send(Ok(tags.messages_changed));
                 if !tags.changed_threads.is_empty() {
                     self.shared.emit_changed(&tags.changed_threads);
@@ -159,8 +161,7 @@ impl Writer {
             if !commit.new_files.is_empty() || !commit.staged_files.is_empty() {
                 self.shared.find.refresh_book(&self.shared.paths.index_path);
             }
-            self.shared.refresh_index(&self.conn, &out.changed_threads);
-            self.shared.refresh_counts(&self.conn);
+            self.shared.publish_index(&self.conn, Some(&out.changed_threads));
             self.shared.emit_status(false);
             self.shared.emit_changed(&out.changed_threads);
         }
@@ -170,9 +171,8 @@ impl Writer {
     fn index_sent_file(&mut self, path: &Path, folder: &str, reply: &Reply<()>) {
         match index_sent_file(&mut self.conn, path, folder) {
             Ok(threads) => {
-                self.shared.refresh_counts(&self.conn);
+                self.shared.publish_index(&self.conn, Some(&threads));
                 if !threads.is_empty() {
-                    self.shared.refresh_index(&self.conn, &threads);
                     self.shared.find.refresh_book(&self.shared.paths.index_path);
                 }
                 let _ = reply.send(Ok(()));
