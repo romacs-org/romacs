@@ -37,21 +37,26 @@
     (rust-ts-mode . "fn z() {\n}\nfn y() {} fn x() {}\n"))
   "Sources with definitions in one another and side by side.")
 
+(defun treesit-imenu-tests--folds ()
+  "What hiding the bodies of this buffer hides: (START . END) in order."
+  (outline-show-all)
+  (outline-hide-body)
+  (sort (mapcar (lambda (o) (cons (overlay-start o) (overlay-end o)))
+                (seq-filter (lambda (o) (eq (overlay-get o 'invisible) 'outline))
+                            (overlays-in (point-min) (point-max))))
+        :key #'car))
+
 (defun treesit-imenu-tests--index (mode source)
   "The index and the outline folds of SOURCE in MODE."
   (with-temp-buffer
     (insert source)
     (funcall mode)
     (outline-minor-mode 1)
-    (outline-hide-body)
     (list (cl-labels ((plain (x) (cond ((consp x) (cons (plain (car x)) (plain (cdr x))))
                                        ((markerp x) (marker-position x))
                                        (t x))))
             (plain (treesit-simple-imenu)))
-          (sort (mapcar (lambda (o) (cons (overlay-start o) (overlay-end o)))
-                        (seq-filter (lambda (o) (eq (overlay-get o 'invisible) 'outline))
-                                    (overlays-in (point-min) (point-max))))
-                :key #'car))))
+          (treesit-imenu-tests--folds))))
 
 (ert-deftest treesit-imenu-query-finds-what-the-walk-finds ()
   "Both give the same entries, nesting and folds."
@@ -91,5 +96,54 @@
       (rust-ts-mode)
       (should (equal (seq-take (funcall (outline--headings-function)) 3)
                      '(1 9 21))))))
+
+(ert-deftest treesit-imenu-takes-every-kind-of-predicate ()
+  "A setting's predicate may be anything `treesit-induce-sparse-tree' takes."
+  (with-temp-buffer
+    (insert "package p\nfunc f() {}\ntype T struct{}\n")
+    (go-ts-mode)
+    (setq-local treesit-thing-settings '((go (made "\\`function_declaration\\'"))))
+    (let ((name (lambda (_) "it")) (kind "\\`function_declaration\\'"))
+      (dolist (predicate (list kind 'made (cons kind #'treesit-node-p)
+                               (lambda (node) (equal (treesit-node-type node)
+                                                     "function_declaration"))
+                               `(or ,kind "\\`none\\'")
+                               `(and ,kind ,kind)
+                               `(and ,kind (not "\\`none\\'"))))
+        (setq-local treesit-simple-imenu-settings `(("F" ,predicate nil ,name)))
+        (should (equal (mapcar (lambda (entry) (marker-position (cdr entry)))
+                               (cdr (assoc "F" (treesit-simple-imenu))))
+                       '(11)))))))
+
+(ert-deftest treesit-imenu-outline-hears-embedded-parsers ()
+  "A heading of C in a string of Python stays visible."
+  (with-temp-buffer
+    (insert "x = \"\"\"\nint f(void) {\n  return 1;\n}\n\"\"\"\ndef g():\n  pass\n")
+    (python-ts-mode)
+    (setq-local treesit-range-settings
+                (treesit-range-rules :embed 'c :host 'python :local t
+                                     '((string_content) @c)))
+    (treesit-update-ranges)
+    (outline-minor-mode 1)
+    ;; Both languages know this kind.
+    (setq-local treesit-outline-predicate "\\`function_definition\\'"
+                outline-search-function #'treesit-outline-search)
+    (should (equal (mapcar #'car (treesit-imenu-tests--folds))
+                   (mapcar (lambda (heading)
+                             (goto-char (point-min))
+                             (search-forward heading))
+                           '("(void) {" "g():"))))))
+
+(ert-deftest treesit-imenu-keeps-an-empty-node-in-its-parent ()
+  "A function without a body holds an empty block, at its own end."
+  (with-temp-buffer
+    (insert "def f():\n")
+    (let* ((root (treesit-parser-root-node (treesit-parser-create 'python)))
+           (regexp "\\`\\(?:function_definition\\|block\\)\\'")
+           (tree (cdr (assoc regexp (treesit--sparse-trees root (list regexp)))))
+           (function (cadr tree)))
+      (should (treesit--regexp-kinds 'python regexp))
+      (should (equal (treesit-node-type (car function)) "function_definition"))
+      (should (equal (treesit-node-type (caadr function)) "block")))))
 
 ;;; treesit-imenu-tests.el ends here

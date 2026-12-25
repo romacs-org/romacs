@@ -4365,10 +4365,12 @@ alternatives."
 
 (defun treesit--regexp-words (regexp)
   "The words REGEXP matches, or nil unless it is no more than a list of words.
+A predicate that is no string, as `treesit-thing-settings' describes, is none.
 Such a REGEXP is anchored at both ends and holds literals, groups and
 alternatives."
-  (when (string-match "\\`\\(?:\\\\`\\|\\^\\)\\(\\(?:[a-zA-Z0-9_]\\|\\\\(\\(?:\\?:\\)?\\|\\\\[|)]\\)+\\)\\(?:\\\\'\\|\\$\\)\\'"
-                      regexp)
+  (when (and (stringp regexp)
+             (string-match "\\`\\(?:\\\\`\\|\\^\\)\\(\\(?:[a-zA-Z0-9_]\\|\\\\(\\(?:\\?:\\)?\\|\\\\[|)]\\)+\\)\\(?:\\\\'\\|\\$\\)\\'"
+                           regexp))
     (let ((body (match-string 1 regexp)) form)
       (dolist (rule '(("[a-zA-Z0-9_]+" . "\"\\&\"") ("\\\\(\\(?:\\?:\\)?" . " (")
                       ("\\\\)" . ")") ("\\\\|" . " | ")))
@@ -4425,15 +4427,18 @@ CAPTURES are as `treesit--capture-kinds' returns them."
 
 (defun treesit--sparse-trees (node regexps)
   "An alist from each of REGEXPS to its sparse tree under NODE.
-One query finds the nodes of all that are lists of kinds."
+One query finds the nodes of all that are lists of kinds, but not where one
+is empty: its place alone does not tell the end of a node from after it."
   (let* ((lang (treesit-node-language node))
          (rows (mapcar (lambda (regexp)
                          (cons regexp (treesit--regexp-kinds lang regexp)))
                        (seq-uniq regexps)))
          (captures (treesit--capture-kinds
-                    node (seq-uniq (seq-mapcat #'cdr rows)))))
+                    node (seq-uniq (seq-mapcat #'cdr rows))))
+         (query (seq-every-p (lambda (capture) (< (aref capture 2) (aref capture 3)))
+                             captures)))
     (mapcar (pcase-lambda (`(,regexp . ,kinds))
-              (cons regexp (if kinds
+              (cons regexp (if (and kinds query)
                                (treesit--captures-sparse-tree captures kinds)
                              (treesit-induce-sparse-tree node regexp))))
             rows)))
@@ -4607,7 +4612,7 @@ For BOUND, MOVE, BACKWARD, LOOKING-AT, see the descriptions in
 (defun treesit--outline-headings ()
   "List what `treesit-outline-search' finds from the start of the buffer.
 Return t unless a heading is a node of certain kinds, one to a line, in the
-only parser of its language."
+buffer's only parser."
   (let* ((regexp (and (not treesit-aggregated-outline-predicate)
                       (stringp treesit-outline-predicate)
                       treesit-outline-predicate))
@@ -4615,7 +4620,7 @@ only parser of its language."
                     (progn (treesit--pre-redisplay)
                            (treesit-parser-root-node treesit-primary-parser))))
          (lang (and root (treesit-node-language root)))
-         (kinds (and lang (null (cdr (treesit-parser-list nil lang t)))
+         (kinds (and lang (null (cdr (treesit-parser-list nil nil t)))
                      (treesit--regexp-kinds lang regexp)))
          (starts (mapcar (lambda (capture)
                            (goto-char (aref capture 2))
