@@ -239,6 +239,11 @@ never stands out over the card's own text."
   "Palettes whose current line stands barely off the background, as the
 themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
 
+(defconst romacs-ui-tests--faint-theme
+  '(solarized :bg "#002b36" :fg "#839496" :glass "#103944" :accent "#268bd2" :success "#3294dc"
+              :warning "#b58900" :error "#fd544b" :muted "#5e747b" :hl-line "#03303c")
+  "Solarized Dark's palette, whose text hardly has 4.5:1 on its background.")
+
 (ert-deftest romacs-ui-faces-an-unfocused-row-is-calmer ()
   ;; Between the background and the current line's band, quieter than it,
   ;; yet standing off the background; with no band, not derived, so it
@@ -251,9 +256,9 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
              (row (romacs-ui-tests--attr derived 'romacs-ui-row-inactive :background))
              (active-lift (romacs-color-contrast active bg))
              (lift (romacs-color-contrast row bg)))
-        (should (>= (+ 0.005 active-lift) (if (romacs-ui-faces-light-p bg) 1.22 1.38)))
+        (should (>= (+ 0.005 active-lift) 1.22))
         (should (< lift active-lift))
-        (should (>= (+ 0.005 lift) (if (romacs-ui-faces-light-p bg) 1.11 1.19)))
+        (should (>= (+ 0.005 (- lift 1.0)) (* 0.5 (- active-lift 1.0))))
         ;; Clearly quieter than active row itself.
         (should (< (- lift 1.0) (* 0.60 (- active-lift 1.0))))
         ;; Between bg and active in lightness too.
@@ -276,7 +281,7 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
   ;; A low-chroma band, never an error's red nor a neon purple, in a hue
   ;; apart from the current line's, quieter than the focused cursor row,
   ;; while marked+cursor lifts by a full cursor step above marked alone.
-  (pcase-dolist (`(,name . ,colours) romacs-ui-tests--row-themes)
+  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme romacs-ui-tests--row-themes))
     (ert-info ((format "%s" name))
       (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
              (derived (romacs-ui-faces-derive colours))
@@ -287,18 +292,34 @@ themes Rum, Everforest, Matte Black and Catppuccin Latte realise them.")
              (band-c (romacs-color-contrast band bg))
              (band-active-c (romacs-color-contrast band-active bg))
              (hue (romacs-ui-faces--hue band 0.005))
-             (hl-line (romacs-ui-faces--hue (plist-get colours :hl-line) 0.025)))
-        (should (>= (+ 0.005 band-c) (if (romacs-ui-faces-light-p bg) 1.07 1.14)))
+             (hl-line (romacs-ui-faces--hue (plist-get colours :hl-line) 0.025))
+             ;; Text that hardly reads on the background keeps most of that.
+             (least (min 4.5 (* 0.79 (romacs-color-contrast fg bg))))
+             (faint (< least 4.5)))
+        (should (>= (+ 0.005 band-c) (min (if (romacs-ui-faces-light-p bg) 1.07 1.14) (1+ (* 0.45 (- active-c 1.0))))))
         ;; Marked alone stays quieter than the active cursor (at most ~55% of its lift).
         (should (<= (- band-c 1.0) (* 0.55 (- active-c 1.0))))
-        ;; Marked+cursor adds at least a full cursor step above marked alone.
-        (should (>= (- band-active-c band-c) (* 0.85 (- active-c 1.0))))
-        (should (> band-active-c active-c))
-        (should (>= (romacs-color-contrast fg band-active) 4.5))
+        ;; Marked+cursor adds at least a full cursor step above marked alone,
+        ;; or stands as far off the background as the cursor row.
+        (should (if faint (>= (+ 0.03 band-active-c) active-c)
+                  (and (> band-active-c active-c) (>= (- band-active-c band-c) (* 0.85 (- active-c 1.0))))))
+        (should (>= (romacs-color-contrast fg band-active) least))
         (should (< (nth 1 (romacs-color--lch band)) 0.06))
         (should (romacs-ui-faces--in-band-p hue '(110 . 260)))
         (should (or (null hl-line) (romacs-ui-faces--apart-p hue (list hl-line) 40)))
-        (should (>= (romacs-color-contrast fg band) 4.5))))))
+        (should (>= (romacs-color-contrast fg band) least))))))
+
+(ert-deftest romacs-ui-faces-text-reads-on-what-is-selected ()
+  "On a row and on a card, a theme's text keeps most of its contrast, and
+quiet text reads as it does elsewhere."
+  (pcase-dolist (`(,name . ,colours) (cons romacs-ui-tests--faint-theme romacs-ui-tests--row-themes))
+    (let* ((derived (romacs-ui-faces-derive colours)) (fg (plist-get colours :fg))
+           (muted (romacs-ui-tests--attr derived 'romacs-ui-muted :foreground)))
+      (dolist (face '(romacs-ui-row-active romacs-ui-surface-selected))
+        (ert-info ((format "%s on %s" name face))
+          (let* ((fill (romacs-ui-tests--attr derived face :background)) (text (romacs-color-contrast fg fill)))
+            (should (>= text (min 6.9 (* 0.79 (romacs-color-contrast fg (plist-get colours :bg))))))
+            (should (>= (+ 0.02 (romacs-color-contrast muted fill)) (min 4.5 (* 0.85 text))))))))))
 
 (ert-deftest romacs-ui-faces-floor-contrast-on-every-theme ()
   (pcase-dolist (`(,name . ,colours) romacs-ui-tests--themes)

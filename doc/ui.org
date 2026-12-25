@@ -766,6 +766,10 @@ red.
   =romacs-ui-surface-selected-TONE= for =romacs-ui-selected-tones=
   (=romacs-ui-selected-face= picks by tone): a plain box lifted, a tone's
   card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
+  The plain one, and a list's row at point (=romacs-ui-row-active=), step off
+  the background only as far as the text on them keeps 7:1, or 80% of what it
+  has on a low-contrast theme's background; marked rows stay calmer than that,
+  and muted text is floored on both.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 

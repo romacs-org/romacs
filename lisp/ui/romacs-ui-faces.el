@@ -489,6 +489,24 @@ the text a step toward the background, quiet on each of them."
                                                (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
         surfaces))
 
+(defconst romacs-ui-faces--selected-share 0.8
+  "How much of its contrast on the background a theme's text keeps on the
+fill of what is selected, where that is not enough anyway.")
+
+(defun romacs-ui-faces--selected-floor (bg fg most)
+  "The least contrast of FG, the text on BG, on what is selected, up to MOST."
+  (min most (* romacs-ui-faces--selected-share (romacs-color-contrast fg bg))))
+
+(defun romacs-ui-faces--under-text (fill colours)
+  "FILL, of what is selected, no further off COLOURS' background than their
+text still reads on it (`romacs-ui-faces--selected-share')."
+  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (back 0.0) (under fill)
+         (floor (romacs-ui-faces--selected-floor bg fg 7.0)))
+    (while (and (< (romacs-color-contrast fg under) floor) (< back 1.0))
+      (setq back (+ back 0.02)
+            under (romacs-color-mix fill bg back)))
+    under))
+
 (defun romacs-ui-faces--selected-fill (colours tone)
   "The fill of the box at point from COLOURS.
 A card in TONE takes more of it, so that it stands out among its like and
@@ -498,7 +516,7 @@ the way to the background."
     (cond (tone (let ((ink (romacs-ui-faces--tone colours tone)))
                   (romacs-color-mix (romacs-ui-faces--card colours ink) ink 0.1)))
           ((romacs-ui-faces-light-p bg) (romacs-color-mix bg glass 0.12))
-          (t (romacs-ui-faces-surface glass (plist-get colours :fg))))))
+          (t (romacs-ui-faces--under-text (romacs-ui-faces-surface glass (plist-get colours :fg)) colours)))))
 
 (defun romacs-ui-faces--selected (colours)
   "The attributes of the box at point from COLOURS, plain and in each tone
@@ -535,9 +553,12 @@ of `romacs-ui-selected-tones': outlined near the text's own colour."
          (on (list bg glass)))
     `(,@(mapcar (lambda (tone)
                   ;; On the background, on glass, and on a card of its own tone.
-                  (let ((card (romacs-ui-faces--card colours (romacs-ui-faces--tone colours tone))))
+                  ;; Quiet text is on what is selected too.
+                  (let ((card (romacs-ui-faces--card colours (romacs-ui-faces--tone colours tone)))
+                        (selected (and (eq tone 'muted)
+                                       (list (romacs-ui-faces--row-at-point colours) (romacs-ui-faces--selected-fill colours nil)))))
                     (list (intern (format "romacs-ui-%s" tone)) :foreground
-                          (romacs-ui-faces--tone-on colours tone (cons card on)))))
+                          (romacs-ui-faces--tone-on colours tone `(,card ,@selected ,@on)))))
                 romacs-ui-surface-tones)
       (romacs-ui-band :background ,(romacs-ui-faces--tint bg (romacs-ui-faces--tone colours 'info) fg) :extend t)
       (romacs-ui-kv-label :foreground ,(romacs-ui-faces--quiet (romacs-color-mix fg bg 0.42) colours on))
@@ -568,6 +589,12 @@ until it stands at least `romacs-ui-faces--active-lift' off BG."
               (setq high mid))))
         (romacs-color-mix band fg high)))))
 
+(defun romacs-ui-faces--row-at-point (colours)
+  "The band of a focused list's row at point from COLOURS, or nil for a
+theme that has none for the current line."
+  (when-let* ((hl-line (plist-get colours :hl-line)))
+    (romacs-ui-faces--under-text (romacs-ui-faces--row-active (plist-get colours :bg) hl-line (plist-get colours :fg)) colours)))
+
 (defun romacs-ui-faces--row-inactive (bg active)
   "The band of a row at point in an unfocused window: mixed from BG toward
 ACTIVE to half of ACTIVE's contrast lift off BG, so it is clearly calmer
@@ -597,7 +624,7 @@ unfocused marked row and an unmarked cursor row.")
   "A marked row's band in TONE's hue: stepped from BG's Oklch lightness
 at calm chroma (`romacs-ui-faces--marked-chroma') until it stands LIFTS
 \=(default `romacs-ui-faces--marked-lift') off BG, as long as FG still
-reads on it at 4.5:1."
+reads on it at 4.5:1, or a faint theme's as on any selected fill."
   (let* ((light (romacs-ui-faces-light-p bg))
          (lifts (or lifts romacs-ui-faces--marked-lift))
          (target (if light (cdr lifts) (car lifts)))
@@ -607,14 +634,21 @@ reads on it at 4.5:1."
          (rad (* (or hue 0) (/ float-pi 180)))
          (l (car (romacs-color-oklab bg)))
          (band (romacs-color-from-oklab (romacs-color--oklch l (if hue chroma 0) rad)))
+         (floor (romacs-ui-faces--selected-floor bg fg 4.5))
          (next nil))
     (while (and (< (romacs-color-contrast band bg) target)
                 (setq l (+ l step))
                 (<= 0.0 l 1.0)
                 (setq next (romacs-color-from-oklab (romacs-color--oklch l (if hue chroma 0) rad)))
-                (>= (romacs-color-contrast fg next) 4.5))
+                (>= (romacs-color-contrast fg next) floor))
       (setq band next))
     band))
+
+(defun romacs-ui-faces--marked-lifts (bg active)
+  "`romacs-ui-faces--marked-lift', or just under half the lift off BG of
+ACTIVE, the band of the row at point, where that is less."
+  (let ((most (if active (1+ (* 0.45 (1- (romacs-color-contrast active bg)))) 21.0)))
+    (cons (min most (car romacs-ui-faces--marked-lift)) (min most (cdr romacs-ui-faces--marked-lift)))))
 
 (defun romacs-ui-faces--marked-hue (colours)
   "The colour of COLOURS whose hue a marked row's band takes: info's, else
@@ -631,10 +665,10 @@ band (a near-neutral grey `hl-line' never blocks the cool info hue)."
 focused and unfocused row bands (`romacs-ui-row-active', `-inactive'),
 and marked-row bands (`romacs-ui-row-marked', `-marked-active',
 `-marked-indicator') in one hue apart from the current line's."
-  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (hl-line (plist-get colours :hl-line))
-         (active (and hl-line (romacs-ui-faces--row-active bg hl-line fg)))
+  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
+         (active (romacs-ui-faces--row-at-point colours))
          (mark-hue (romacs-ui-faces--marked-hue colours))
-         (mark-band (romacs-ui-faces--marked-band bg mark-hue fg))
+         (mark-band (romacs-ui-faces--marked-band bg mark-hue fg (romacs-ui-faces--marked-lifts bg active)))
          (mark-active (romacs-ui-faces--marked-band bg mark-hue fg romacs-ui-faces--marked-active-lift))
          (grounds (delq nil (list bg active mark-band mark-active))))
     `((tabulated-list-sort-indicator :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg) 4.5))
