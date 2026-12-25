@@ -3,6 +3,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'romacs-agent-board-view)
 
 (ert-deftest romacs-agent-board-view-counts-from-zero-for-a-future-turn ()
