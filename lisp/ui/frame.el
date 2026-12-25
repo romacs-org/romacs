@@ -236,22 +236,8 @@ form."
   "Return FRAME's last known focus state.
 If nil or omitted, FRAME defaults to the selected frame.
 
-Return nil if the frame is definitely known not be focused, t if
-the frame is known to be focused, and `unknown' if we don't know."
-  (let* ((frame (or frame (selected-frame)))
-         (tty-top-frame (tty-top-frame frame)))
-    (if (not tty-top-frame)
-        (frame-parameter frame 'last-focus-update)
-      ;; All tty frames are frame-visible-p if the terminal is
-      ;; visible, so check whether the frame is the top tty frame
-      ;; before checking visibility.
-      (cond ((not (eq tty-top-frame frame)) nil)
-            ((not (frame-visible-p frame)) nil)
-            (t (let ((tty-focus-state
-                      (terminal-parameter frame 'tty-focus-state)))
-                 (cond ((eq tty-focus-state 'focused) t)
-                       ((eq tty-focus-state 'defocused) nil)
-                       (t 'unknown))))))))
+Return t if the frame has the focus, nil if not."
+  (frame-parameter frame 'last-focus-update))
 
 (defvar after-focus-change-function #'ignore
   "Function called after frame focus may have changed.
@@ -308,7 +294,6 @@ Prefer `after-focus-change-function'.")
 Focus-in events are bound to this function; do not change this
 binding.  Focus-in events occur when a frame receives focus from
 the window system."
-  ;; N.B. tty focus goes down a different path; see xterm.el.
   (interactive "e")
   (unless (eq (car-safe event) 'focus-in)
     (error "handle-focus-in should handle focus-in events"))
@@ -324,7 +309,6 @@ the window system."
 Focus-out events are bound to this function; do not change this
 binding.  Focus-out events occur when a frame loses focus, but
 that's not the whole story: see `after-focus-change-function'."
-  ;; N.B. tty focus goes down a different path; see xterm.el.
   (interactive "e")
   (unless (eq (car event) 'focus-out)
     (error "handle-focus-out should handle focus-out events"))
@@ -431,39 +415,12 @@ there (in decreasing order of priority)."
 
     (when (and frame-notice-user-settings
 	       (null frame-initial-frame))
-      ;; This case happens when we don't have a window system.
       (let ((parms (frame-parameters)))
 	;; Don't change the frame names.
 	(setq parms (delq (assq 'name parms) parms))
 	;; Can't modify the minibuffer parameter, so don't try.
 	(setq parms (delq (assq 'minibuffer parms) parms))
-	(modify-frame-parameters
-	 nil
-	 (if initial-window-system
-	     parms
-	   (setq parms (append initial-frame-alist window-system-frame-alist
-			       default-frame-alist parms nil))
-	   ;; Don't enable tab-bar in daemon's initial frame.
-           ;; Use `frame-initial-p'?
-	   (when (and (daemonp) (eq (selected-frame) terminal-frame))
-	     (setq parms (delq (assq 'tab-bar-lines parms) parms)))
-	   parms))
-	(if (null initial-window-system)
-	    (let ((newparms (frame-parameters))
-		  (frame (selected-frame)))
-	      (tty-handle-reverse-video frame newparms)
-	      ;; tty-handle-reverse-video might change the frame's
-	      ;; color parameters, and we need to use the updated
-	      ;; value below.
-	      (setq newparms (frame-parameters))
-	      ;; If we changed the background color, we need to update
-	      ;; the background-mode parameter, and maybe some faces,
-	      ;; too.
-	      (when (assq 'background-color newparms)
-		(unless (or (assq 'background-mode initial-frame-alist)
-			    (assq 'background-mode default-frame-alist))
-		  (frame-set-background-mode frame))
-		(face-set-after-frame-default frame newparms))))))
+	(modify-frame-parameters nil parms)))
 
     ;; If the initial frame is still around, apply initial-frame-alist
     ;; and default-frame-alist to it.
@@ -1140,15 +1097,14 @@ current buffer even if it is hidden."
 (defun get-device-terminal (device)
   "Return the terminal corresponding to DEVICE.
 DEVICE can be a terminal, a frame, nil (meaning the selected frame's terminal),
-the name of an X display device (HOST.SERVER.SCREEN) or a tty device file."
+or the name of a display."
   (cond
    ((or (null device) (framep device))
     (frame-terminal device))
    ((stringp device)
     (let ((f (car (filtered-frame-list
                    (lambda (frame)
-                     (or (equal (frame-parameter frame 'display) device)
-                         (equal (frame-parameter frame 'tty) device)))))))
+                     (equal (frame-parameter frame 'display) device))))))
       (or f (error "Display %s does not exist" device))
       (frame-terminal f)))
    ((terminal-live-p device) device)
@@ -1158,9 +1114,7 @@ the name of an X display device (HOST.SERVER.SCREEN) or a tty device file."
 (defun frames-on-display-list (&optional device)
   "Return a list of all frames on DEVICE.
 
-DEVICE should be a terminal, a frame,
-or a name of an X display or tty (a string of the form
-HOST:SERVER.SCREEN).
+DEVICE should be a terminal, a frame, or the name of a display.
 
 If DEVICE is omitted or nil, it defaults to the selected
 frame's terminal device."
@@ -1285,18 +1239,9 @@ When `switch-to-buffer-obey-display-actions' is non-nil,
     (make-frame-visible)))
 
 (defun suspend-frame ()
-  "Do whatever is right to suspend the current frame.
-Calls `suspend-emacs' if invoked from the controlling tty device,
-`suspend-tty' from a secondary tty device, and
-`iconify-or-deiconify-frame' from a graphical frame."
+  "Iconify the selected frame, or show it again if it is iconified."
   (interactive)
-  (cond
-   ((display-multi-frame-p) (iconify-or-deiconify-frame))
-   ((eq (framep (selected-frame)) t)
-    (if (controlling-tty-p)
-        (suspend-emacs)
-      (suspend-tty)))
-   (t (suspend-emacs))))
+  (iconify-or-deiconify-frame))
 
 (defun frame-list-1 (&optional frame)
   "Return list of all live frames starting with FRAME.
@@ -1442,92 +1387,8 @@ e.g. (mapc \\='frame-set-background-mode (frame-list))."
 		  (attribute class &optional component subclass))
 
 ;; Only used if window-system is not null.
-(declare-function x-display-grayscale-p "xfns.c" (&optional terminal))
 
 (defvar inhibit-frame-set-background-mode nil)
-
-(defun frame--current-background-mode (frame)
-  (let* ((frame-default-bg-mode (frame-terminal-default-bg-mode frame))
-         (bg-color (frame-parameter frame 'background-color))
-         (tty-type (tty-type frame))
-         (default-bg-mode
-	   (if (or (window-system frame)
-		   (and tty-type
-			(string-match "^\\(xterm\\|rxvt\\|dtterm\\|eterm\\)"
-				      tty-type)))
-	       'light
-	     'dark)))
-    (cond (frame-default-bg-mode)
-	  ((equal bg-color "unspecified-fg") ; inverted colors
-	   (if (eq default-bg-mode 'light) 'dark 'light))
-	  ((not (color-values bg-color frame))
-	   default-bg-mode)
-	  ((color-dark-p (mapcar (lambda (c) (/ c 65535.0))
-	                         (color-values bg-color frame)))
-	   'dark)
-	  (t 'light))))
-
-(defun frame-set-background-mode (frame &optional keep-face-specs)
-  "Set up display-dependent faces on FRAME.
-Display-dependent faces are those which have different definitions
-according to the `background-mode' and `display-type' frame parameters.
-
-If optional arg KEEP-FACE-SPECS is non-nil, don't recalculate
-face specs for the new background mode."
-  (unless inhibit-frame-set-background-mode
-    (let* ((bg-mode
-	    (frame--current-background-mode frame))
-	   (display-type
-	    (cond ((null (window-system frame))
-		   (if (tty-display-color-p frame) 'color 'mono))
-		  ((display-color-p frame)
-		   'color)
-		  ((x-display-grayscale-p frame)
-		   'grayscale)
-		  (t 'mono)))
-	   (old-bg-mode
-	    (frame-parameter frame 'background-mode))
-	   (old-display-type
-	    (frame-parameter frame 'display-type)))
-
-      (unless (and (eq bg-mode old-bg-mode) (eq display-type old-display-type))
-	(let ((locally-modified-faces nil)
-	      ;; Prevent face-spec-recalc from calling this function
-	      ;; again, resulting in a loop (bug#911).
-	      (inhibit-frame-set-background-mode t)
-	      (params (list (cons 'background-mode bg-mode)
-			    (cons 'display-type display-type))))
-	  (if keep-face-specs
-	      (modify-frame-parameters frame params)
-	    ;; If we are recomputing face specs, first collect a list
-	    ;; of faces that don't match their face-specs.  These are
-	    ;; the faces modified on FRAME, and we avoid changing them
-	    ;; below.  Use a negative list to avoid consing (we assume
-	    ;; most faces are unmodified).
-	    (dolist (face (face-list))
-	      (and (not (get face 'face-override-spec))
-		   (not (and
-                         ;; If the face was not yet realized for the
-                         ;; frame, face-spec-match-p will signal an
-                         ;; error, so treat such a missing face as
-                         ;; having a mismatched spec; the call to
-                         ;; face-spec-recalc below will then realize
-                         ;; the face for the frame.  This happens
-                         ;; during startup with -rv on the command
-                         ;; line for the initial frame, because frames
-                         ;; are not recorded in the pdump file.
-                         (gethash face (frame--face-hash-table))
-                         (face-spec-match-p face
-                                            (face-user-default-spec face)
-                                            frame)))
-		   (push face locally-modified-faces)))
-	    ;; Now change to the new frame parameters
-	    (modify-frame-parameters frame params)
-	    ;; For all unmodified named faces, choose face specs
-	    ;; matching the new frame parameters.
-	    (dolist (face (face-list))
-	      (unless (memq face locally-modified-faces)
-		(face-spec-recalc face frame)))))))))
 
 (defun frame-terminal-default-bg-mode (frame)
   "Return the default background mode of FRAME.
@@ -2098,8 +1959,6 @@ live frame and defaults to the selected one."
 (declare-function x-frame-geometry "xfns.c" (&optional frame))
 (declare-function ns-frame-geometry "nsfns.m" (&optional frame))
 (declare-function pgtk-frame-geometry "pgtkfns.c" (&optional frame))
-(declare-function android-frame-geometry "androidfns.c" (&optional frame))
-(declare-function tty-frame-geometry "term.c" (&optional frame))
 
 (defun frame-geometry (&optional frame)
   "Return geometric attributes of FRAME.
@@ -2148,11 +2007,7 @@ and width values are in pixels.
      ((eq frame-type 'ns)
       (ns-frame-geometry frame))
      ((eq frame-type 'pgtk)
-      (pgtk-frame-geometry frame))
-     ((eq frame-type 'android)
-      (android-frame-geometry frame))
-     (t
-      (tty-frame-geometry frame)))))
+      (pgtk-frame-geometry frame)))))
 
 (defun frame--size-history (&optional frame)
   "Print history of resize operations for FRAME.
@@ -2258,16 +2113,13 @@ of frames like calls to map a frame or change its visibility."
 (declare-function x-frame-edges "xfns.c" (&optional frame type))
 (declare-function ns-frame-edges "nsfns.m" (&optional frame type))
 (declare-function pgtk-frame-edges "pgtkfns.c" (&optional frame type))
-(declare-function android-frame-edges "androidfns.c" (&optional frame type))
-(declare-function tty-frame-edges "term.c" (&optional frame type))
 
 (defun frame-edges (&optional frame type)
   "Return coordinates of FRAME's edges.
 FRAME must be a live frame and defaults to the selected one.  The
 list returned has the form (LEFT TOP RIGHT BOTTOM) where all
 values are in pixels relative to the origin - the position (0, 0)
-- of FRAME's display.  For terminal frames all values are
-relative to LEFT and TOP which are both zero.
+- of FRAME's display.
 
 Optional argument TYPE specifies the type of the edges.  TYPE
 `outer-edges' means to return the outer edges of FRAME.  TYPE
@@ -2282,16 +2134,11 @@ FRAME."
      ((eq frame-type 'ns)
       (ns-frame-edges frame type))
      ((eq frame-type 'pgtk)
-      (pgtk-frame-edges frame type))
-     ((eq frame-type 'android)
-      (android-frame-edges frame type))
-     (t
-      (tty-frame-edges frame type)))))
+      (pgtk-frame-edges frame type)))))
 
 (declare-function x-mouse-absolute-pixel-position "xfns.c")
 (declare-function ns-mouse-absolute-pixel-position "nsfns.m")
 (declare-function pgtk-mouse-absolute-pixel-position "pgtkfns.c")
-(declare-function android-mouse-absolute-pixel-position "androidfns.c")
 
 (defun mouse-absolute-pixel-position ()
   "Return absolute position of mouse cursor in pixels.
@@ -2306,16 +2153,12 @@ position (0, 0) of the selected frame's terminal."
       (ns-mouse-absolute-pixel-position))
      ((eq frame-type 'pgtk)
       (pgtk-mouse-absolute-pixel-position))
-     ((eq frame-type 'android)
-      (android-mouse-absolute-pixel-position))
      (t
       (cons 0 0)))))
 
 (declare-function pgtk-set-mouse-absolute-pixel-position "pgtkfns.c" (x y))
 (declare-function ns-set-mouse-absolute-pixel-position "nsfns.m" (x y))
 (declare-function x-set-mouse-absolute-pixel-position "xfns.c" (x y))
-(declare-function android-set-mouse-absolute-pixel-position
-                  "androidfns.c" (x y))
 
 (defun set-mouse-absolute-pixel-position (x y)
   "Move mouse pointer to absolute pixel position (X, Y).
@@ -2328,9 +2171,7 @@ position (0, 0) of the selected frame's terminal."
      ((eq frame-type 'ns)
       (ns-set-mouse-absolute-pixel-position x y))
      ((eq frame-type 'x)
-      (x-set-mouse-absolute-pixel-position x y))
-     ((eq frame-type 'android)
-      (android-set-mouse-absolute-pixel-position x y)))))
+      (x-set-mouse-absolute-pixel-position x y)))))
 
 (defun frame-monitor-attributes (&optional frame)
   "Return the attributes of the physical monitor dominating FRAME.
@@ -2424,8 +2265,6 @@ workarea attribute."
 (declare-function ns-frame-list-z-order "nsfns.m" (&optional display))
 ;; TODO: implement this on PGTK.
 ;; (declare-function pgtk-frame-list-z-order "pgtkfns.c" (&optional display))
-(declare-function android-frame-list-z-order "androidfns.c" (&optional display))
-(declare-function tty-frame-list-z-order "term.c" (&optional display))
 
 (defun frame-list-z-order (&optional display)
   "Return list of Romacs's frames, in Z (stacking) order.
@@ -2447,18 +2286,11 @@ Return nil if DISPLAY contains no frame."
      ((eq frame-type 'pgtk)
       ;; This is currently not supported on PGTK.
       ;; (pgtk-frame-list-z-order display)
-      nil)
-     ((eq frame-type 'android)
-      (android-frame-list-z-order display))
-     (t
-      (tty-frame-list-z-order display)))))
+      nil))))
 
 (declare-function x-frame-restack "xfns.c" (frame1 frame2 &optional above))
 (declare-function ns-frame-restack "nsfns.m" (frame1 frame2 &optional above))
 (declare-function pgtk-frame-restack "pgtkfns.c" (frame1 frame2 &optional above))
-(declare-function android-frame-restack "androidfns.c" (frame1 frame2
-                                                               &optional above))
-(declare-function tty-frame-restack "term.c" (frame1 frame2 &optional above))
 
 (defun frame-restack (frame1 frame2 &optional above)
   "Restack FRAME1 below FRAME2.
@@ -2488,11 +2320,7 @@ Some window managers may refuse to restack windows."
          ((eq frame-type 'ns)
           (ns-frame-restack frame1 frame2 above))
          ((eq frame-type 'pgtk)
-          (pgtk-frame-restack frame1 frame2 above))
-         ((eq frame-type 'android)
-          (android-frame-restack frame1 frame2 above))
-         (t
-          (tty-frame-restack frame1 frame2 above))))
+          (pgtk-frame-restack frame1 frame2 above))))
     (error "Cannot restack frames")))
 
 (defun frame-size-changed-p (&optional frame)
@@ -2590,6 +2418,7 @@ Any other value means consider all frames."
 
 ;;;; Frame/display capabilities.
 
+;; romacs-frame.el answers most of these from the display's one record.
 ;; These functions should make the features they test explicit in
 ;; their names, so that when capabilities or the corresponding Emacs
 ;; features change, it will be easy to find all the tests for such
@@ -2598,38 +2427,13 @@ Any other value means consider all frames."
 ;; https://lists.gnu.org/archive/html/bug-gnu-emacs/2019-04/msg00004.html
 ;; or in https://debbugs.gnu.org/cgi/bugreport.cgi?bug=35058#17.
 
-(declare-function android-detect-mouse "androidfns.c")
-
-(defun display-mouse-p (&optional display)
-  "Return non-nil if DISPLAY has a mouse available.
-DISPLAY can be a display name, a frame, or nil (meaning the selected
-frame's display)."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk))
-      t)    ;; We assume X, NeXTstep, and GTK *always* have a pointing device
-     ((eq frame-type 'android)
-      (android-detect-mouse)))))
-
 (defun display-popup-menus-p (&optional display)
   "Return non-nil if popup menus are supported on DISPLAY.
 DISPLAY can be a display name, a frame, or nil (meaning the selected
 frame's display).
 Support for popup menus requires that a suitable pointing device
 be available."
-  ;; Android menus work fine with touch screens as well, and one must
-  ;; be present.
-  (or (eq (framep-on-display display) 'android)
-      (display-mouse-p display)))
-
-(defun display-graphic-p (&optional display)
-  "Return non-nil if DISPLAY is a graphic display.
-Graphical displays are those which are capable of displaying several
-frames and several different fonts at once.  This is true for displays
-that use a window system such as X, and false for text-only terminals.
-DISPLAY can be a display name, a frame, or nil (meaning the selected
-frame's display)."
-  (not (null (memq (framep-on-display display) '(x ns pgtk android)))))
+  (display-mouse-p display))
 
 (defun display-images-p (&optional display)
   "Return non-nil if DISPLAY can display images.
@@ -2642,94 +2446,9 @@ frame's display)."
 (defalias 'display-multi-frame-p #'display-graphic-p)
 (defalias 'display-multi-font-p #'display-graphic-p)
 
-(defcustom tty-select-active-regions nil
-  "If non-nil, update PRIMARY window-system selection on text-mode frames.
-On a text-mode terminal that supports setSelection command, if
-this variable is non-nil, Romacs will set the PRIMARY selection
-from the active region, according to `select-active-regions'.
-This is currently supported only on xterm."
-  :group 'frames
-  :group 'killing
-  :version "29.1"
-  :type 'boolean)
-
-(defun display-selections-p (&optional display)
-  "Return non-nil if DISPLAY supports selections.
-A selection is a way to transfer text or other data between programs
-via special system buffers called `selection' or `clipboard'.
-DISPLAY can be a display name, a frame, or nil (meaning the selected
-frame's display)."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk))
-      t)
-     ((and tty-select-active-regions
-           (terminal-parameter nil 'xterm--set-selection))
-      t)
-     (t
-      nil))))
-
-(defun display-symbol-keys-p (&optional display)
-  "Return non-nil if DISPLAY supports symbol names as keys.
-This means that, for example, DISPLAY can differentiate between
-the keybinding RET and [return]."
-  (let ((frame-type (framep-on-display display)))
-    (memq frame-type '(x ns pgtk android))))
-
-(declare-function x-display-screens "xfns.c" (&optional terminal))
-
-(defun display-screens (&optional display)
-  "Return the number of screens associated with DISPLAY.
-DISPLAY should be either a frame or a display name (a string).
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-screens display))
-     (t
-      1))))
-
 (declare-function x-display-pixel-height "xfns.c" (&optional terminal))
-(declare-function tty-display-pixel-height "term.c" (&optional terminal))
-
-(defun display-pixel-height (&optional display)
-  "Return the height of DISPLAY's screen in pixels.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display.
-
-For character terminals, each character counts as a single pixel.
-
-For graphical terminals, note that on \"multi-monitor\" setups this
-refers to the pixel height for all physical monitors associated
-with DISPLAY.  To get information for each physical monitor, use
-`display-monitor-attributes-list'."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-pixel-height display))
-     (t
-      (tty-display-pixel-height display)))))
 
 (declare-function x-display-pixel-width "xfns.c" (&optional terminal))
-(declare-function tty-display-pixel-width "term.c" (&optional terminal))
-
-(defun display-pixel-width (&optional display)
-  "Return the width of DISPLAY's screen in pixels.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display.
-
-For character terminals, each character counts as a single pixel.
-
-For graphical terminals, note that on \"multi-monitor\" setups this
-refers to the pixel width for all physical monitors associated
-with DISPLAY.  To get information for each physical monitor, use
-`display-monitor-attributes-list'."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-pixel-width display))
-     (t
-      (tty-display-pixel-width display)))))
 
 (defcustom display-mm-dimensions-alist nil
   "Alist for specifying screen dimensions in millimeters.
@@ -2749,192 +2468,8 @@ not explicitly specified."
 				  (integer :tag "Height")))
   :group 'frames)
 
-(declare-function x-display-mm-height "xfns.c" (&optional terminal))
-
-(defun display-mm-height (&optional display)
-  "Return the height of DISPLAY's screen in millimeters.
-If the information is unavailable, this function returns nil.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display.
-
-You can override what the system thinks the result should be by
-adding an entry to `display-mm-dimensions-alist'.
-
-For graphical terminals, note that on \"multi-monitor\" setups this
-refers to the height in millimeters for all physical monitors
-associated with DISPLAY.  To get information for each physical
-monitor, use `display-monitor-attributes-list'."
-  (and (memq (framep-on-display display) '(x ns pgtk android))
-       (or (cddr (assoc (or display (frame-parameter nil 'display))
-			display-mm-dimensions-alist))
-	   (cddr (assoc t display-mm-dimensions-alist))
-	   (x-display-mm-height display))))
-
-(declare-function x-display-mm-width "xfns.c" (&optional terminal))
-
-(defun display-mm-width (&optional display)
-  "Return the width of DISPLAY's screen in millimeters.
-If the information is unavailable, this function returns nil.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display.
-
-You can override what the system thinks the result should be by
-adding an entry to `display-mm-dimensions-alist'.
-
-For graphical terminals, note that on \"multi-monitor\" setups this
-refers to the width in millimeters for all physical monitors
-associated with DISPLAY.  To get information for each physical
-monitor, use `display-monitor-attributes-list'."
-  (and (memq (framep-on-display display) '(x ns pgtk android))
-       (or (cadr (assoc (or display (frame-parameter nil 'display))
-			display-mm-dimensions-alist))
-	   (cadr (assoc t display-mm-dimensions-alist))
-	   (x-display-mm-width display))))
-
-(declare-function x-display-backing-store "xfns.c" (&optional terminal))
-
 ;; In NS port, the return value may be `buffered', `retained', or
 ;; `non-retained'.  See src/nsfns.m.
-(defun display-backing-store (&optional display)
-  "Return the backing store capability of DISPLAY's screen.
-The value may be `always', `when-mapped', `not-useful', or nil if
-the question is inapplicable to a certain kind of display.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-backing-store display))
-     (t
-      'not-useful))))
-
-(declare-function x-display-save-under "xfns.c" (&optional terminal))
-
-(defun display-save-under (&optional display)
-  "Return non-nil if DISPLAY's screen supports the SaveUnder feature.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-save-under display))
-     (t
-      'not-useful))))
-
-(declare-function x-display-planes "xfns.c" (&optional terminal))
-
-(defun display-planes (&optional display)
-  "Return the number of planes supported by DISPLAY.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-planes display))
-     (t 0))))
-
-(declare-function x-display-color-cells "xfns.c" (&optional terminal))
-
-(defun display-color-cells (&optional display)
-  "Return the number of color cells supported by DISPLAY.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-color-cells display))
-     (t
-      (tty-display-color-cells display)))))
-
-(declare-function x-display-visual-class "xfns.c" (&optional terminal))
-
-(defun display-visual-class (&optional display)
-  "Return the visual class of DISPLAY.
-The value is one of the symbols `static-gray', `gray-scale',
-`static-color', `pseudo-color', `true-color', or `direct-color'.
-DISPLAY can be a display name or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((memq frame-type '(x ns pgtk android))
-      (x-display-visual-class display))
-     ((and (eq frame-type t)
-	   (tty-display-color-p display))
-      'static-color)
-     (t
-      'static-gray))))
-
-(declare-function x-display-monitor-attributes-list "xfns.c"
-		  (&optional terminal))
-(declare-function ns-display-monitor-attributes-list "nsfns.m"
-		  (&optional terminal))
-(declare-function pgtk-display-monitor-attributes-list "pgtkfns.c"
-		  (&optional terminal))
-(declare-function android-display-monitor-attributes-list "androidfns.c"
-                  (&optional terminal))
-
-(defun display-monitor-attributes-list (&optional display)
-  "Return a list of physical monitor attributes on DISPLAY.
-DISPLAY can be a display name, a terminal name, or a frame.
-If DISPLAY is omitted or nil, it defaults to the selected frame's display.
-Each element of the list represents the attributes of a physical
-monitor.  The first element corresponds to the primary monitor.
-
-The attributes for a physical monitor are represented as an alist
-of attribute keys and values as follows:
-
- geometry -- Position and size in pixels in the form of (X Y WIDTH HEIGHT)
- workarea -- Position and size of the work area in pixels in the
-	     form of (X Y WIDTH HEIGHT)
- mm-size  -- Width and height in millimeters in the form of
- 	     (WIDTH HEIGHT)
- frames   -- List of frames dominated by the physical monitor
- scale-factor (*) -- Scale factor (float)
- name (*) -- Name of the physical monitor as a string
- source (*) -- Source of multi-monitor information as a string
-
-where X, Y, WIDTH, and HEIGHT are integers.  X and Y are coordinates
-of the top-left corner, and might be negative for monitors other than
-the primary one.  Keys labeled with (*) are optional.
-
-The \"work area\" is a measure of the \"usable\" display space.
-It may be less than the total screen size, owing to space taken up
-by window manager features (docks, taskbars, etc.).  The precise
-details depend on the platform and environment.
-
-The `source' attribute describes the source from which the
-information was obtained.  On X, this may be one of: \"Gdk\",
-\"XRandR 1.5\", \"XRandr\", \"Xinerama\", or \"fallback\".
-If it is \"fallback\", it means Romacs was built without GTK
-and without XrandR or Xinerama extensions, in which case the
-information about multiple physical monitors will be provided
-as if they all as a whole formed a single monitor.
-
-A frame is dominated by a physical monitor when either the
-largest area of the frame resides in the monitor, or the monitor
-is the closest to the frame if the frame does not intersect any
-physical monitors.  Every (non-tooltip) frame (including invisible ones)
-in a graphical display is dominated by exactly one physical
-monitor at a time, though it can span multiple (or no) physical
-monitors."
-  (let ((frame-type (framep-on-display display)))
-    (cond
-     ((eq frame-type 'x)
-      (x-display-monitor-attributes-list display))
-     ((eq frame-type 'ns)
-      (ns-display-monitor-attributes-list display))
-     ((eq frame-type 'pgtk)
-      (pgtk-display-monitor-attributes-list display))
-     ((eq frame-type 'android)
-      (android-display-monitor-attributes-list display))
-     (t
-      (let ((geometry (list 0 0 (display-pixel-width display)
-			    (display-pixel-height display))))
-	`(((geometry . ,geometry)
-	   (workarea . ,geometry)
-	   (mm-size . (,(display-mm-width display)
-		       ,(display-mm-height display)))
-	   (frames . ,(frames-on-display-list display)))))))))
 
 (declare-function pgtk-device-class "pgtk-win" (name))
 
@@ -3001,24 +2536,9 @@ symbols."
 
 ;;;; On-screen keyboard management.
 
-(declare-function android-toggle-on-screen-keyboard "androidfns.c")
-
-(defun frame-toggle-on-screen-keyboard (frame hide)
-  "Display or hide the on-screen keyboard.
-On systems with an on-screen keyboard, display the on screen
-keyboard on behalf of the frame FRAME if HIDE is nil.  Else, hide
-the on screen keyboard.
-
-Return whether or not the on screen keyboard may have been
-displayed; that is, return t on systems with an on screen
-keyboard, and nil on those without.
-
-FRAME must already have the input focus for this to work
- reliably."
-  (let ((frame-type (framep-on-display frame)))
-    (cond ((eq frame-type 'android)
-           (android-toggle-on-screen-keyboard frame hide) t)
-          (t nil))))
+(defun frame-toggle-on-screen-keyboard (_frame _hide)
+  "Return nil: Romacs runs on no system with an on-screen keyboard."
+  nil)
 
 
 ;;;; Frame geometry values
