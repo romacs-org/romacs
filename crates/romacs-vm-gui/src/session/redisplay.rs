@@ -130,12 +130,20 @@ impl CommandLoop<'_> {
         // prompt) as a command may, so it gets the same handoff.
         let auto_save = retired || self.view.presentation.in_flight().is_none()
             || self.view.presentation.stalled(presentation::render_stall());
+        // A held button's motion is its drag's, not a look's.
+        let over = (!host.borrow().held.any() && self.hover.moved(|| sender.pointer_moved())).then(|| sender.pointer_over());
         let lent = self.view.lend();
         // Timers run non-command Lisp: the first C-g queues as an
         // ordinary key (like GNU's inhibit-quit), and a second C-g
         // while the same pass is still running force-quits it.
         let Some(idle) = run_non_command(vm, host, lent, sender, |vm| {
-            timers::idle_turns(vm, &mut self.waits, auto_save)
+            let mut idle = timers::idle_turns(vm, &mut self.waits, auto_save)?;
+            if let Some(place) = over {
+                let (changed, next) = self.hover.turn(vm, &mut self.waits, place, Instant::now())?;
+                idle.ran |= changed;
+                idle.delay = timers::sooner(idle.delay, next);
+            }
+            Ok(idle)
         })? else {
             return shutdown_editor(vm, sender, exit::Exit::new("window-close", "", 0)).map(Some);
         };
