@@ -164,7 +164,7 @@ impl CommandLoop<'_> {
         Ok(self.wait(vm, idle.delay))
     }
 
-    /// A user signal `debug-on-event' names enters the debugger.
+    /// A user signal `debug-on-event` names enters the debugger.
     pub(super) fn debug_event(&mut self, vm: &mut Vm) -> Result<Option<exit::Exit>, String> {
         if !vm.debug_event_waiting() { return Ok(None); }
         let host = self.session.host;
