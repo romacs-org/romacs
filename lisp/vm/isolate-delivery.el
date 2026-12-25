@@ -213,7 +213,7 @@ The host can run other commands while this turn waits for the worker."
                                  (if romacs--isolate-next-deadline
                                      (max 0 (- romacs--isolate-next-deadline (float-time)))
                                    0.5)) t)
-      (when (fboundp 'romacs--timer-check) (romacs--timer-check))))
+      (romacs--timer-check)))
   (romacs--isolate-future-value future))
 
 (defun romacs--isolate-interrupt-generation (isolate generation &optional queued)
