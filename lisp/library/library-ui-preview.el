@@ -113,8 +113,9 @@ to say as well what there is not, so that every item takes as many lines."
 
 (defun library-ui-preview-card (lines)
   "LINES, `library-ui-preview-lines'', on a card."
-  (romacs-ui-card (string-join (cdr lines) "\n") :head (car lines) :look 'accent :quiet t :inset 2
-                  :id 'library-preview))
+  (library-ui--roomy
+   (romacs-ui-card (string-join (cdr lines) "\n") :head (car lines) :look 'accent :quiet t :inset 2
+                   :id 'library-preview)))
 
 ;;;; In a layer
 
@@ -128,8 +129,9 @@ to say as well what there is not, so that every item takes as many lines."
     (kill-buffer library-ui-preview--layer))
   (setq library-ui-preview--layer nil))
 
-(defconst library-ui-preview--air 14
-  "The pixels below the card in its layer: its box's own edge, then a gap.")
+(defconst library-ui-preview--air (+ 8 (* 2 library-ui--room))
+  "The pixels of the card's layer that no line has: a gap below the card, and
+the room in it.")
 
 (defconst library-ui-preview--edge 1 "The pixel left at the foot, of the window's own frame.")
 
@@ -170,7 +172,8 @@ its place."
          (row (library-ui-preview--row window y)))
     ;; Where the text has ended there is no row to keep whole.
     (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
-        row
+        ;; The room over a row is not the row: a card may cover that.
+        (cons (car row) (min y (cdr row)))
       (cons (if row (car row) (window-end window)) y))))
 
 (defun library-ui-preview--uncover (window from)
@@ -205,7 +208,8 @@ WINDOW's point and of no other row a part, as they are displayed now."
   "Share the room the card in the current buffer leaves in its place, over
 and under it.  No line is lower than one of text."
   (let* ((line (frame-char-height)) (inhibit-read-only t)
-         (slack (- (car (last library-ui-preview--put-at)) (* library-ui-preview--lines line))))
+         (slack (- (car (last library-ui-preview--put-at)) (* library-ui-preview--lines line)
+                   (* 2 library-ui--room))))
     (put-text-property (point-min) (1+ (point-min)) 'display
                        `(space :width (1) :height ,(max 1.0 (/ slack 2.0 line)) :ascent 58))))
 

@@ -238,8 +238,9 @@ WHOLE is `library-ui-preview-lines''s."
                  (library-ui--screen-query library-ui--now) (library-query text))
            (library-ui--held)))))
 
-(defun library-ui-filter ()
-  "Search the Library: what is found shows as it is typed.
+(defun library-ui-filter (&optional text)
+  "Search the Library, from TEXT or what is searched now: what is found
+shows as it is typed.
 Quitting shows what was shown, each window where it was, with what changed
 in the Library since."
   (interactive nil library-ui-mode)
@@ -247,7 +248,7 @@ in the Library since."
         (places (library-ui--places)) (done nil))
     (unwind-protect
         (let ((text (library-ui-search-read
-                     (library-ui--screen-text before)
+                     (or text (library-ui--screen-text before))
                      (lambda (text at)
                        (when (buffer-live-p screen)
                          (with-current-buffer screen (library-ui--typed text at)))))))
@@ -321,6 +322,7 @@ in the Library since."
   (pcase stop
     ('(search) (library-ui-filter))
     ('(type) (library-ui--show t))
+    ('(tags) (library-ui-filter "tag:"))
     (`(card . ,id) (library-open id))
     ('(manual . "Tutorial") (romacs-tutorial))
     (`(manual . ,title) (romacs-manual title))
@@ -400,7 +402,7 @@ Only tags given by hand can go, and it asks for those if there are any."
   "Look for what is new in `library-sources', in the background."
   (interactive nil library-ui-mode)
   (library-refresh)
-  (when (library-ui--empty-p) (library-ui--redraw))
+  (unless (library-ui--results-p) (library-ui--redraw))
   (message "Looking for what is new..."))
 
 ;;;; The mode
@@ -502,7 +504,8 @@ line: the name's icon, lock and box, and the gaps between them.")
              'library-ui-muted))))
 
 (defun library-ui--unshown (&rest _)
-  "Hide the layer of a screen that its window, or any, shows no more."
+  "Leave nothing of a screen that its window, or any, shows no more."
+  (library-ui-home-highlight)
   (cond ((not (get-buffer-window nil t)) (library-ui--tell nil))
         ((when-let* ((window (library-ui-preview-over))) (not (and (window-live-p window) (eq (window-buffer window) (current-buffer)))))
          (setq library-ui--told nil)
@@ -512,6 +515,7 @@ line: the name's icon, lock and box, and the gaps between them.")
   "What there is to read, watch and hear, found and opened where it was left.
 \\{library-ui-mode-map}"
   :interactive nil
+  (setq-local line-spacing library-ui--spacing)
   (setq library-ui--now (library-ui--screen))
   (setq-local romacs-list-multiline t
               romacs-list-selection-box #'library-ui-results-box

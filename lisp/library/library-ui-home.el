@@ -70,19 +70,6 @@
              name " " (library-ui--muted (library-ui--count count)))
      (cons 'type type) (format "Show the %s" (downcase name)))))
 
-(defun library-ui-home--aired (line)
-  "LINE, of chips, with air under it: each box drawn at the line's top."
-  (let ((bleed '(0 . (-4 . -12))) (at 0) (line (copy-sequence line)))
-    (while (< at (length line))
-      (let ((end (next-single-property-change at 'library-ui-stop line (length line))))
-        (dolist (name '(romacs-block library-ui-selected))
-          (when-let* ((box (get-text-property at name line)))
-            (put-text-property at end name
-                               (cons (car box) (plist-put (copy-sequence (cdr box)) :bleed bleed))
-                               line)))
-        (setq at end)))
-    (concat line (propertize " " 'display '(space :width (1) :height 1.4 :ascent 58)))))
-
 (defun library-ui-home--wrapped (chips room)
   "CHIPS on as many lines of ROOM columns as they take."
   (let ((lines nil) (line nil) (width 0))
@@ -92,11 +79,8 @@
         (setq line nil width 0))
       (push chip line)
       (cl-incf width (+ 2 (string-width chip))))
-    (setq lines (mapcar (lambda (line) (concat "  " (string-join line "  ")))
-                        (nreverse (cons (nreverse line) lines))))
-    (if (display-graphic-p)
-        (nconc (mapcar #'library-ui-home--aired (butlast lines)) (last lines))
-      lines)))
+    (mapcar (lambda (line) (concat "  " (string-join line "  ")))
+            (nreverse (cons (nreverse line) lines)))))
 
 (defun library-ui-home--types (facts width)
   "The lines of the types in FACTS, one where WIDTH has room for them."
@@ -113,17 +97,17 @@
 
 ;;;; What was read last
 
-(defun library-ui-home--card (item width)
-  "ITEM as a card of `romacs-ui-cards', WIDTH columns wide."
+(defun library-ui-home--card (item width bar)
+  "ITEM as a card of `romacs-ui-cards', WIDTH columns wide.
+BAR says that it has a line for how far it was read."
   (let ((icon (library-ui--icon (plist-get item :type) 'romacs-ui-accent))
         (title (plist-get item :title))
         (left (delq nil
                     (list (library-place-text item) (library-ui--ago (plist-get item :opened)))))
         (progress (library-progress item)))
-    (list :lines (list (concat icon (if (string-empty-p icon) "" " ")
-                               (propertize title 'face 'bold))
-                       (library-ui--muted (if left (string-join left " · ") " "))
-                       (if progress (romacs-ui-progress progress (max 8 (- width 4))) ""))
+    (list :lines `(,(concat icon (if (string-empty-p icon) "" " ") (propertize title 'face 'bold))
+                   ,(library-ui--muted (if left (string-join left " · ") " "))
+                   ,@(and bar (list (if progress (romacs-ui-progress progress (max 8 (- width 4))) ""))))
           :props (library-ui-home--props (cons 'card (plist-get item :id))
                                          (format "Open %s" title)))))
 
@@ -133,26 +117,30 @@
 
 (defun library-ui-home--cards (items width)
   "ITEMS on cards, side by side where WIDTH has room."
-  (let ((layout (romacs-ui-cards-layout (length items) width)))
-    (romacs-ui-cards (mapcar (lambda (item) (library-ui-home--card item (cdr layout))) items)
-                     :width width :id 'continue)))
+  (let ((card (cdr (romacs-ui-cards-layout (length items) width)))
+        (bar (seq-some #'library-progress items)))
+    (library-ui--roomy
+     (romacs-ui-cards (mapcar (lambda (item) (library-ui-home--card item card bar)) items)
+                      :width width :id 'continue))))
 
 ;;;; Columns
 
 (defun library-ui-home--columns-for (count width)
   "How many columns COUNT short texts take in WIDTH."
-  (max 1 (min 4 count (/ width 23))))
+  (max 1 (min 5 count (/ width 30))))
 
 (defun library-ui-home--column-width (columns width)
   "What each of COLUMNS equal columns of WIDTH holds, 2 being the margin."
   (- (/ (- width 2) columns) romacs-grid-gap))
 
 (defun library-ui-home--in-columns (cells columns width)
-  "The lines of CELLS, texts, down COLUMNS equal columns of WIDTH, then across."
-  (let* ((cell (library-ui-home--column-width columns width))
-         (cells (mapcar (lambda (text)
-                          (let ((text (romacs-truncate text cell)))
-                            (concat text (make-string (- cell (string-width text)) ?\s))))
+  "The lines of CELLS down COLUMNS equal columns of WIDTH, then across.
+Each is (TEXT ID HELP), the stop ID, and takes the whole of its column."
+  (let* ((room (library-ui-home--column-width columns width))
+         (cells (mapcar (pcase-lambda (`(,text ,id ,help))
+                          (let ((text (romacs-truncate text room)))
+                            (library-ui-home--entry
+                             (concat text (make-string (- room (string-width text)) ?\s)) id help)))
                         cells))
          (blocks (seq-partition cells (max 1 (ceiling (length cells) columns))))
          ;; The margin is the first column's: the others are aligned to theirs.
@@ -163,51 +151,54 @@
   "TEXT, plain, as the stop ID."
   (library-ui--stop (propertize text 'library-ui-selected
                                 (romacs-ui-box :id 'library-sel :face (romacs-ui-selected-face)
-                                               :edge t :radius 8 :extent 'inline :bleed '(5 . -1)))
+                                               :radius 6 :extent 'inline :bleed '(10 . 0)))
                     id help))
 
-(defun library-ui-home--tag-cells (tags room)
-  "TAGS, (NAME . COUNT), as cells of ROOM columns, each count after its name."
-  (mapcar (pcase-lambda (`(,tag . ,count))
+(defun library-ui-home--counted (names field room help)
+  "NAMES, (NAME . COUNT), as cells of ROOM columns, each count after its name.
+Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
+  (mapcar (pcase-lambda (`(,name . ,count))
             (let ((count (library-ui--count count)))
-              (library-ui-home--entry
-               (concat (romacs-truncate tag (max 8 (- room (length count) 2))) "  "
-                       (library-ui--muted count))
-               (cons 'tag tag) (format "Show what is tagged %s" tag))))
-          tags))
+              (list (concat (romacs-truncate name (max 8 (- room (length count) 2))) "  "
+                            (library-ui--muted count))
+                    (cons field name) (format help name))))
+          names))
 
 ;;;; All of it
 
 (defun library-ui-home--section (title note &rest lines)
   "LINES under TITLE, which NOTE follows, or \"\" when there are none."
   (if (null lines) ""
-    (concat "\n  " (propertize title 'face 'library-ui-heading) "  " (library-ui--muted note) "\n\n"
+    (concat (romacs-ui-block (concat "  " (propertize title 'face 'library-ui-heading) "  "
+                                     (library-ui--muted note) "\n")
+                             :id (list 'library-section title) :pad '(0 24 0 8))
             (mapconcat (lambda (line) (concat line "\n")) lines ""))))
+
+(defun library-ui-home--listed (title note cells columns width)
+  "CELLS in COLUMNS of WIDTH under TITLE and NOTE."
+  (if (null cells) ""
+    (apply #'library-ui-home--section title note (library-ui-home--in-columns cells columns width))))
 
 (defun library-ui-home--manual-lines (manuals columns width)
   "The lines of MANUALS, (TITLE . ABOUT) each, in COLUMNS of WIDTH."
-  (apply #'library-ui-home--section "Romacs manuals" (number-to-string (length manuals))
-         (library-ui-home--in-columns
-          (mapcar (pcase-lambda (`(,title . ,_))
-                    (library-ui-home--entry title (cons 'manual title) (format "Read %s" title)))
-                  manuals)
-          columns width)))
+  (library-ui-home--listed
+   "Romacs manuals" (number-to-string (length manuals))
+   (mapcar (pcase-lambda (`(,title . ,_)) (list title (cons 'manual title) (format "Read %s" title)))
+           manuals)
+   columns width))
 
-(defun library-ui-home--sources (facts width)
-  "A line of the sources in FACTS, nil when they are called as the types are."
-  (let ((names (cl-loop for (type . _) in (plist-get facts :types)
+(defun library-ui-home--sources (facts columns width)
+  "The sources in FACTS in COLUMNS of WIDTH, none when called as the types are."
+  (let ((sources (plist-get facts :sources))
+        (names (cl-loop for (type . _) in (plist-get facts :types)
                         nconc (list (library-type-get type :label)
                                     (library-type-get type :plural)))))
-    (unless (seq-every-p (pcase-lambda (`(,name . ,_)) (member-ignore-case name names))
-                         (plist-get facts :sources))
-      (romacs-truncate
-       (concat "  " (library-ui--muted "Sources: ")
-               (mapconcat (pcase-lambda (`(,name . ,count))
-                            (library-ui-home--entry
-                             (library-ui--muted (concat name " " (library-ui--count count)))
-                             (cons 'source name) (format "Show what is in %s" name)))
-                          (plist-get facts :sources) (library-ui--muted " · ")))
-       (- width 2)))))
+    (if (seq-every-p (pcase-lambda (`(,name . ,_)) (member-ignore-case name names)) sources) ""
+      (library-ui-home--listed
+       "Sources" (number-to-string (length sources))
+       (library-ui-home--counted sources 'source (library-ui-home--column-width columns width)
+                                 "Show what is in %s")
+       columns width))))
 
 (defun library-ui-home--empty ()
   "What the screen says of a Library with nothing in it, or nothing yet."
@@ -218,9 +209,10 @@
                        (concat "Add a folder to " (propertize "library-sources" 'face 'bold)
                                " and press \\[library-ui-refresh] to scan,"
                                " or press \\[library-ui-add] to add an item.")))))
-    (romacs-ui-card (romacs-key-hint (concat "\n" text "\n") 'library-ui-muted)
-                    :head (romacs-ui-card-head head :icon 'library) :inset 2
-                    :id 'library-empty)))
+    (library-ui--roomy
+     (romacs-ui-card (romacs-key-hint text 'library-ui-muted)
+                     :head (romacs-ui-card-head head :icon 'library) :inset 2
+                     :id 'library-empty))))
 
 (defun library-ui-home--example (facts)
   "A search to type, of a type and a short tag that FACTS has."
@@ -233,7 +225,8 @@
 (defun library-ui-home--top (facts width)
   "The search line of Home, the types in FACTS and what was read last."
   (let ((items (plist-get facts :items)))
-    (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)))
+    (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)) nil
+                                    (and (library-refreshing-p) "looking at your folders…"))
             (string-join (library-ui-home--types facts width) "\n") "\n"
             (if items
                 (library-ui-home--section
@@ -241,31 +234,38 @@
                  (string-trim-right (library-ui-home--cards items width) "\n"))
               ""))))
 
+(defconst library-ui-home--subject-rows 8
+  "The most rows of subjects Home shows: the first few, the rest are searched.")
+
 (defun library-ui-home--subjects (facts columns rows width)
   "As many tags of FACTS as ROWS lines of COLUMNS in WIDTH hold."
   (let* ((count (plist-get facts :tag-count))
          (shown (take (* columns rows) (plist-get facts :tags))) (more (- count (length shown))))
-    (if (null shown) ""
-      (apply #'library-ui-home--section "Subjects"
-             (concat (library-ui--count count)
-                     (if (> more 0) (format "  +%s more" (library-ui--count more)) ""))
-             (library-ui-home--in-columns
-              (library-ui-home--tag-cells shown (library-ui-home--column-width columns width))
-              columns width)))))
+    (library-ui-home--listed
+     "Subjects"
+     (concat (library-ui--count count)
+             (if (> more 0)
+                 (concat "  " (library-ui-home--entry (format "+%s more" (library-ui--count more))
+                                                      '(tags) "Search all subjects"))
+               ""))
+     (library-ui-home--counted shown 'tag (library-ui-home--column-width columns width)
+                               "Show what is tagged %s")
+     columns width)))
 
 (defun library-ui-home-text (facts width height)
   "Home, of FACTS, `library-ui-home-read''s, for a window WIDTH by HEIGHT."
   (pcase-let* (((map :total :tags :manuals) facts)
                (columns (library-ui-home--columns-for (max (length tags) (length manuals)) width))
-               (sources (library-ui-home--sources facts width))
+               (sources (library-ui-home--sources facts columns width))
                (top (if (= total 0) (concat "\n" (library-ui-home--empty))
                       (library-ui-home--top facts width)))
                (grid (library-ui-home--manual-lines manuals columns width))
-               (sources (if sources (concat "\n" sources "\n") ""))
-               ;; What the rest and a heading leave, six lines at least.
-               (rows (- height 3 (cl-count ?\n (concat top grid sources))))
-               (subjects (library-ui-home--subjects facts columns (max 6 rows) width)))
-    (concat top subjects grid sources)))
+               ;; What the rest leaves, but some at least: the search line and
+               ;; each of the four headings have about a line of room.
+               (rows (- height 7 (cl-count ?\n (concat top grid sources))))
+               (subjects (library-ui-home--subjects
+                          facts columns (max 5 (min library-ui-home--subject-rows rows)) width)))
+    (concat top subjects sources grid)))
 
 ;;;; Its stops
 
@@ -375,12 +375,13 @@ A stop that is no more is taken for the one where it was."
         (when (eq window (selected-window)) (goto-char at))))))
 
 (defun library-ui-home--box (at)
-  "The span of the stop AT and its box when selected: (BEG END BOX)."
+  "The span of the stop AT and its boxes when selected: (BEG END BOXES)."
   (let ((box (get-text-property at 'library-ui-selected))
         (id (get-text-property at 'library-ui-stop)))
-    (if box (list at (next-single-property-change at 'library-ui-stop nil (point-max)) box)
+    (if box (list at (next-single-property-change at 'library-ui-stop nil (point-max))
+                  box)
       ;; A card's lines are the other cards' too: their boxes are drawn anew.
-      (let ((boxes (get-text-property at 'romacs-block)))
+      (let ((boxes (library-ui--boxes at)))
         (list (or (previous-single-property-change (1+ at) 'romacs-block) (point-min))
               (next-single-property-change at 'romacs-block nil (point-max))
               (romacs-ui-cards-highlight boxes (cdr (library-ui-home--cell id))))))))

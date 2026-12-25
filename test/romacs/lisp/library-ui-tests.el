@@ -526,7 +526,7 @@ Idle timers run in no batch session by themselves."
   "The columns are part from each other by as little as a name is from that."
   (let* ((name "charts-and-sailing-directions-for-coastal-waters")
          (facts (list :tag-count 8 :tags (cl-loop for i below 8 collect (cons (format "%s-%d" name i) 120))))
-         (line (nth 3 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
+         (line (nth 1 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
     ;; Of 34 columns 5 part a name from what is next to it, and 3 are its count's.
     (should (string-match-p "\\`  charts-and-sailing-direct… +120 " (substring-no-properties line)))
     (should (= 4 (cl-count ?… line)))
@@ -553,6 +553,11 @@ over the results that come after it."
         (should (seq-set-equal-p (library-ui-tests--boxes) (list one two)))
         (should (length= (library-ui-tests--boxes) 2))
         (other-window 1))
+      ;; A window that shows another buffer takes its own away at once.
+      (romacs--run-window-change-functions)
+      (with-selected-window two (switch-to-buffer (get-buffer-create " *library-other*")))
+      (romacs--run-window-change-functions)
+      (should (equal (library-ui-tests--boxes) (list one)))
       (library-ui-tests--keys "/ type:book RET")
       (should (library-ui--results-p))
       (should-not (library-ui-tests--boxes)))))
@@ -595,8 +600,10 @@ over the results that come after it."
           (let ((first (library-ui-tests--selected)))
             (library-ui-tests--keys "l")
             (should-not (equal first (library-ui-tests--selected))))
-          (library-ui-tests--keys "G" "RET")
-          (should (string-search "in:Shelf" (buffer-string)))))
+          (library-ui-tests--keys "G")
+          (should (eq (car (library-ui-home-stop)) 'manual))
+          (should-not (text-property-not-all (next-single-char-property-change (point) 'library-ui-stop)
+                                             (point-max) 'library-ui-stop nil))))
     (romacs-set-editing-style 'emacs)))
 
 (ert-deftest library-ui-titles-are-links ()
@@ -607,7 +614,7 @@ over the results that come after it."
       (goto-char (point-min))
       (search-forward "Book 002")
       (should (mouse-on-link-p (1- (point))))
-      (should-not (mouse-on-link-p (point-min))))))
+      (should-not (mouse-on-link-p (pos-bol))))))
 
 ;;;; The preview
 

@@ -32,7 +32,7 @@
                  (const :tag "Emoji" emoji))
   :group 'library-ui)
 
-(defface library-ui-heading '((t :inherit romacs-ui-section-heading))
+(defface library-ui-heading '((t :inherit romacs-ui-section-heading :height 1.2))
   "Face for Library section headings."
   :group 'library-ui)
 
@@ -103,6 +103,31 @@
           ;; A type the user made has a file's.
           (t (or (and res (romacs-icon res face)) (romacs-icon sym face) (romacs-icon 'document face) "")))))
 
+;;;; Room
+
+(defconst library-ui--spacing 0.25 "What a row has more than its text, in rows (`line-spacing').")
+
+(defconst library-ui--room 12 "The pixels over the text of a card, and under it.")
+
+(defun library-ui--boxes (at &optional text)
+  "The boxes at AT in TEXT or the buffer, the outermost first."
+  (let ((boxes (get-text-property at 'romacs-block text)))
+    (if (eq (car boxes) 'romacs-block) (list boxes) boxes)))
+
+(defun library-ui--roomy (cards)
+  "CARDS, or rows of them, each with room over and under its text.
+The innermost box of a row has it, and so do those that are round it."
+  (let ((at 0) (end (length cards)))
+    (while (setq at (text-property-not-all at end 'romacs-block nil cards))
+      (let* ((next (next-single-property-change at 'romacs-block cards end))
+             (boxes (mapcar (lambda (box) (cons (car box) (plist-put (copy-sequence (cdr box)) :bleed '(0 . 0))))
+                            (library-ui--boxes at cards)))
+             (inner (car (last boxes))))
+        (setcdr inner (plist-put (cdr inner) :pad (cons 0 library-ui--room)))
+        (put-text-property at next 'romacs-block boxes cards)
+        (setq at next)))
+    cards))
+
 ;;;; Texts
 
 (defun library-ui-scale ()
@@ -116,8 +141,9 @@
     (max 16 (floor columns (library-ui-scale)))))
 
 (defun library-ui-height ()
-  "The lines the screen has: its tallest window's, 24 at least."
-  (seq-max (cons 24 (mapcar #'window-body-height (romacs-list-windows (current-buffer))))))
+  "The rows the screen has: its tallest window's, 24 at least."
+  (seq-max (cons 24 (mapcar (lambda (window) (/ (window-body-height window t) (default-line-height)))
+                            (romacs-list-windows (current-buffer))))))
 
 (defun library-ui--muted (text)
   "TEXT, muted."
