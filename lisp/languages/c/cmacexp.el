@@ -88,10 +88,6 @@
 
 ;;; Code:
 
-(require 'cc-mode)
-
-(defvar msdos-shells)
-
 (defgroup c-macro nil
   "Expand C macros in a region."
   :group 'c)
@@ -361,14 +357,7 @@ Optional arg DISPLAY non-nil means show messages in the echo area."
 	      (delete-region beg (point))))
 
 	  ;; If CPP got errors, show them at the beginning.
-	  ;; MS-DOS shells don't return the exit code of their children.
-	  ;; Look at the size of the error message file instead, but
-	  ;; don't punish those MS-DOS users who have a shell that does
-	  ;; return an error code.
-	  (or (and (or (not (boundp 'msdos-shells))
-		       (not (member (file-name-nondirectory shell-file-name)
-				    msdos-shells)))
-		   (eq exit-status 0))
+	  (or (eq exit-status 0)
 	      (zerop (file-attribute-size
 		      (file-attributes (expand-file-name tempname))))
 	      (progn

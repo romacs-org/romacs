@@ -504,6 +504,22 @@ fn a_write_to_a_table_a_property_names_reaches_a_warm_scan() {
     assert_eq!(vm.display(result).unwrap(), "(t 0 0 -1 error)");
 }
 
+/// A `syntax-table` property of nil, as CC Mode puts, names no table: a
+/// write to a table no text uses drops nothing read of its buffer.
+#[test]
+fn a_nil_syntax_property_names_no_table() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(WATCHED_TEXT).unwrap();
+    let result = vm.eval_source_raw(r#"(let ((dropped (lambda () (car (cdr (memq ':context-invalidations (romacs-syntax-summaries-stats)))))) before)
+      (put-text-property 12000 12001 'syntax-table nil)
+      (scan)
+      (setq before (funcall dropped))
+      (modify-syntax-entry ?a ")" (make-char-table 'syntax-table))
+      (list (scan) (- (funcall dropped) before)))"#).unwrap();
+    assert_eq!(vm.display(result).unwrap(), "(t 0)");
+}
+
 #[test]
 fn a_property_edit_changes_a_warm_unbounded_sexp_scan() {
     let mut vm = Vm::new();

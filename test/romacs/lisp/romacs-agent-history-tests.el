@@ -1566,6 +1566,24 @@ harness, else nil."
                            '(((:type input :text "custom prompt")))))))
       (delete-file file))))
 
+(ert-deftest romacs-agent-history-calls-a-finder-with-its-two-arguments ()
+  "A harness defined elsewhere finds by directory and id: its session's
+chat opens and it resumes with that."
+  (let ((file (make-temp-file "romacs-history-" nil ".jsonl" "{}\n"))
+        (romacs-agent--drivers romacs-agent--drivers)
+        (romacs-agent--driver-table (copy-hash-table romacs-agent--driver-table))
+        (romacs-agent--driver-generation romacs-agent--driver-generation))
+    (unwind-protect
+        (let ((session (romacs-agent--make :id "s" :harness 'history-test :harness-session "custom" :cwd "/tmp")))
+          (romacs-agent-define-harness 'history-test :config-default "/tmp"
+                                       :history (list :find (lambda (_dir id) (and (equal id "custom") file))
+                                                      :page-events #'ignore))
+          (should (equal (plist-get (romacs-agent-history--resolve-segment session '(:harness history-test :id "custom"))
+                                    :path)
+                         file))
+          (should (romacs-agent--conversation-p session)))
+      (delete-file file))))
+
 (ert-deftest romacs-agent-history-a-scan-loads-harnesses-with-what-they-require ()
   ;; The scan's process loads each harness's file with this editor's
   ;; `load-path', so a library it requires from elsewhere is found; one

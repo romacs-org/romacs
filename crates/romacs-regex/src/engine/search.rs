@@ -27,7 +27,7 @@ pub type Answer = Result<Option<Found>, Stop>;
 #[derive(Clone, Copy)]
 pub struct Window<'a> {
     pub text: &'a [u8],
-    /// Where a match must end by.
+    /// Where a match must end by: never within a character.
     pub stop: usize,
     /// Whether the text goes on past `stop`: a match that could depend on
     /// it is [`Stop::More`].
@@ -64,16 +64,18 @@ thread_local! {
 }
 
 impl Drop for Search {
+    #[inline]
     fn drop(&mut self) {
-        KEPT.set(self.matcher.take());
+        if let Some(mut matcher) = self.matcher.take() {
+            matcher.renew();
+            KEPT.set(Some(matcher));
+        }
     }
 }
 
 impl Default for Search {
     fn default() -> Self {
-        let mut matcher = KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()));
-        matcher.renew();
-        Self { matcher: Some(matcher) }
+        Self { matcher: Some(KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()))) }
     }
 }
 
@@ -158,7 +160,7 @@ impl Search {
         let found = if hopeless { None } else { scan.run(start, last, forward) };
         if found.is_none() { matcher.pass_over(last); }
         matcher.leave();
-        found.transpose()
+        found.unwrap_or(Ok(None))
     }
 }
 
@@ -181,25 +183,35 @@ struct Scan<'p, 'm> {
     end: usize,
 }
 
-/// A match, or why the search stops.
-type End = Result<Found, Stop>;
+/// What a search ends with before its last start.
+type End = Answer;
 
 impl Scan<'_, '_> {
     /// Every start from START to LAST, a stretch at a time.
     fn run(&mut self, mut start: usize, last: usize, forward: bool) -> Option<End> {
         loop {
+            let past = if forward { start > last } else { start < last };
+            if past { return None; }
             self.last = if forward { last.min(start.saturating_add(STARTS)) } else { last.max(start.saturating_sub(STARTS)) };
             let found = if forward { self.forward(start) } else { self.backward(start) };
+            if self.matcher.decided {
+                start = self.matcher.next_start(forward)?;
+                continue;
+            }
             if found.is_some() || self.last == last { return found; }
             if let Err(stop) = self.subject.poll() { return Some(Err(stop)); }
             start = if forward { self.last + 1 } else { self.last - 1 };
         }
     }
 
-    /// Try a match at POS. `None` goes on to the next start.
+    /// Try a match at POS. `None` goes on to the next start. If others have
+    /// been looked at with it, `run` goes on past them.
     #[inline]
     fn candidate(&mut self, pos: usize) -> Option<End> {
-        self.matcher.candidate(&self.subject, pos, self.end).transpose()
+        match self.matcher.candidate(&self.subject, pos, self.end) {
+            Ok(None) if !self.matcher.decided => None,
+            answer => Some(answer),
+        }
     }
 
     /// Whether POS is inside a character, where no match starts.

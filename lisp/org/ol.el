@@ -1017,9 +1017,7 @@ AFTER is true when this function is called post-change."
     ;; Clear image from cache to avoid image not updating upon
     ;; changing on disk.  See Emacs bug#59902.
     (when-let* ((disp (overlay-get ov 'display))
-                ((if (fboundp 'imagep)
-                     (imagep disp)
-                   (eq 'image (car-safe disp)))))
+                ((imagep disp)))
       (image-flush disp))
     (delete-overlay ov)))
 
@@ -2256,7 +2254,7 @@ Previews are generated from the specs in
           (setq org-link-preview--queue (delq spec org-link-preview--queue)))
         ;; Remove placed overlays between BEG and END
         (when-let* ((image (overlay-get ov 'display)))
-          (when (if (fboundp 'imagep) (imagep image) (eq 'image (car-safe image)))
+          (when (imagep image)
             (image-flush image)))
         (setq org-link-preview-overlays (delq ov org-link-preview-overlays))
         (delete-overlay ov)))
@@ -2403,13 +2401,11 @@ string\"."
           (completing-read "Shortdoc summary for functions in: "
                            (mapcar #'car shortdoc--groups))))
 
-;; FIXME: Remove the condition when we drop Emacs 27 support.
 ;;;; "shortdoc" link type
-(when (version<= "28.0.90" emacs-version)
-  (org-link-set-parameters "shortdoc"
-                           :follow #'org-link--open-shortdoc
-                           :store #'org-link--store-shortdoc
-                           :complete #'org-link--complete-shortdoc))
+(org-link-set-parameters "shortdoc"
+                         :follow #'org-link--open-shortdoc
+                         :store #'org-link--store-shortdoc
+                         :complete #'org-link--complete-shortdoc)
 
 ;;;; "http", "https", "mailto", "ftp", and "news" link types
 (dolist (scheme '("ftp" "http" "https" "mailto" "news"))

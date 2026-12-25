@@ -344,8 +344,7 @@ unbalanced, but hey...)"
      ((> jp (max unix win 3)) #'conf-javaprop-mode)
      ((> colon (max equal space)) #'conf-colon-mode)
      ((> space (max equal colon)) #'conf-space-mode)
-     ((or (> win unix) (and (= win unix) (eq system-type 'windows-nt)))
-      #'conf-windows-mode)
+     ((> win unix) #'conf-windows-mode)
      (t #'conf-unix-mode))))
 
 ;;;###autoload
@@ -374,7 +373,7 @@ If instead you start this mode with the generic `conf-mode'
 command, it will parse the buffer.  It will generally well
 identify the first four cases listed below.  If the buffer
 doesn't have enough contents to decide, this is identical to
-`conf-windows-mode' on Windows, elsewhere to `conf-unix-mode'.
+`conf-unix-mode'.
 See also `conf-space-mode', `conf-colon-mode', `conf-javaprop-mode',
 `conf-ppd-mode' and `conf-xdefaults-mode'.
 

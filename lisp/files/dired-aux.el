@@ -580,9 +580,6 @@ type \\<minibuffer-local-completion-map>\\[next-history-element] \
 to pull the file attributes
 of the file at point into the minibuffer."
   (interactive "P" dired-mode)
-  (if (and (memq system-type '(ms-dos windows-nt))
-           (not (file-remote-p default-directory)))
-      (error "chgrp not supported on this system"))
   (dired-do-chxxx "Group" "chgrp" 'chgrp arg))
 
 ;;;###autoload
@@ -593,9 +590,6 @@ type \\<minibuffer-local-completion-map>\\[next-history-element] \
 to pull the file attributes
 of the file at point into the minibuffer."
   (interactive "P" dired-mode)
-  (if (and (memq system-type '(ms-dos windows-nt))
-           (not (file-remote-p default-directory)))
-      (error "chown not supported on this system"))
   (dired-do-chxxx "Owner" dired-chown-program 'chown arg))
 
 ;;;###autoload
@@ -1026,28 +1020,16 @@ Also see the `dired-confirm-shell-command' variable."
 	 (command (if sequentially
 		      (substring command 0 (match-beginning 0))
 		    command))
-         (parallel-in-background
-          (and in-background (not sequentially) (not (eq system-type 'ms-dos))))
-         (w32-shell (and (fboundp 'w32-shell-dos-semantics)
-                         (w32-shell-dos-semantics)))
-         (file-remote (file-remote-p default-directory))
-         ;; The way to run a command in background in Windows shells
-         ;; is to use the START command.  The /B switch means not to
-         ;; create a new window for the command.
-         (cmd-prefix (if (and w32-shell (not file-remote)) "start /b " ""))
-         ;; Windows shells don't support chaining with ";", they use
-         ;; "&" instead.
-         (cmd-sep (if (and (or (not w32-shell) file-remote)
-			   (not parallel-in-background))
-		      "; " "& "))
+         (parallel-in-background (and in-background (not sequentially)))
+         (cmd-sep (if parallel-in-background "& " "; "))
 	 (stuff-it
 	  (if (dired--star-or-qmark-p command nil 'keep)
 	      (lambda (x)
-		(let ((retval (concat cmd-prefix command)))
+		(let ((retval command))
 		  (while (dired--star-or-qmark-p retval nil)
 		    (setq retval (replace-match x t t retval 2)))
 		  retval))
-	    (lambda (x) (concat cmd-prefix command dired-mark-separator x)))))
+	    (lambda (x) (concat command dired-mark-separator x)))))
     ;; If a file name starts with "-", add a "./" to avoid the command
     ;; interpreting it as a command line switch.
     (setq file-list (mapcar (lambda (file)
@@ -1069,9 +1051,7 @@ Also see the `dired-confirm-shell-command' variable."
                ;; the output of all the commands (Bug#23206).
                ;; Add 'wait' to force those POSIX shells to wait until
                ;; all commands finish.
-               (or (and parallel-in-background (not w32-shell)
-                        " & wait")
-                   "")))
+               (if parallel-in-background " & wait" "")))
       (t
        (let ((files (mapconcat #'shell-quote-argument
                                file-list dired-mark-separator)))
@@ -1081,9 +1061,7 @@ Also see the `dired-confirm-shell-command' variable."
           (funcall stuff-it files)
           ;; Be consistent in how we treat inputs to commands -- do
           ;; the same here as in the `on-each' case.
-          (if (and in-background (not w32-shell))
-              " & wait"
-            "")))))
+          (if in-background " & wait" "")))))
      (or (and in-background "& ")
          ""))))
 
@@ -1375,9 +1353,23 @@ that don't exist on many systems where other alternatives are available.
 
 See also `dired-guess-shell-alist-user'.")
 
+(defun dired--find-gnutar ()
+  "The name of the GNU tar program, or nil if there is none."
+  ;; The directory a Dired buffer shows may be gone, and no program starts there.
+  (let ((default-directory temporary-file-directory))
+    (seq-find (lambda (exe)
+                (with-temp-buffer
+                  (ignore-errors (call-process exe nil t nil "--version"))
+                  (re-search-backward "GNU tar" nil t)))
+              '("tar" "gtar"))))
+(put 'dired--find-gnutar 'romacs-lint-cost '(wait . "runs tar --version"))
+
 (defun dired-guess-default (files)
   "Return a shell command, or a list of commands, appropriate for FILES.
 See `dired-guess-shell-alist-user'."
+  ;; The commands evaluated below, the user's too, read the option.
+  (when (eq dired-guess-shell-gnutar 'unspecified)
+    (setq dired-guess-shell-gnutar (dired--find-gnutar)))
   (let* ((case-fold-search dired-guess-shell-case-fold-search)
          (programs
           (delete-dups
@@ -1524,10 +1516,6 @@ This excludes `dired-guess-shell-alist-user' and
     "xdg-open")
    ((memq system-type '(gnu/linux darwin))
     "open")
-   ((memq system-type '(windows-nt ms-dos))
-    "start")
-   ((eq system-type 'cygwin)
-    "cygstart")
    ((executable-find "run-mailcap")
     "run-mailcap"))
   "A shell command to open a file externally."
@@ -1539,28 +1527,14 @@ This excludes `dired-guess-shell-alist-user' and
   "Populate COMMANDS by the `open' command."
   (append (ensure-list shell-command-guess-open) commands))
 
-(declare-function w32-shell-execute "w32fns.c")
-
 ;;;###autoload
 (defun shell-command-do-open (files)
   "Open each of FILES using an external program.
 This \"opens\" the file(s) using the external command that is most
 appropriate for the file(s) according to the system conventions."
   (let ((command shell-command-guess-open))
-    (when (and (memq system-type '(windows-nt))
-               (equal command "start"))
-      (setq command "open"))
     (if command
         (cond
-         ((memq system-type '(ms-dos))
-          (dolist (file files)
-            (shell-command (concat command " " (shell-quote-argument file)))))
-         ((memq system-type '(windows-nt))
-          (dolist (file files)
-            (w32-shell-execute command (convert-standard-filename file))))
-         ((memq system-type '(cygwin))
-          (dolist (file files)
-            (call-process command nil nil nil file)))
          ((memq system-type '(darwin))
           (dolist (file files)
             (start-process (concat command " " file) nil command file)))
