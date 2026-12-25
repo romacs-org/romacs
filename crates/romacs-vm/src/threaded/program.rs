@@ -277,6 +277,16 @@ impl Program {
             }
         }
     }
+    /// The functions that the call sites of those OF picks last entered,
+    /// each to CALLEE.
+    pub(crate) fn entered(&self, of: impl Fn(usize) -> bool, mut callee: impl FnMut(usize)) {
+        let lowered = self.code.iter().enumerate().filter(|&(id, code)| !code.is_none() && of(id));
+        for inst in lowered.flat_map(|(_, code)| code.iter()) {
+            if let EntryTarget::Lowered(function) = self.entries[inst.site as usize].cached {
+                callee(function);
+            }
+        }
+    }
     pub(crate) fn release_entry(&mut self, id: usize) {
         drop_lowering(&mut self.code, &mut self.entries, &mut self.inline_bodies, &mut self.free_entries, id);
     }
