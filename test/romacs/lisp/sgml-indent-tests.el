@@ -23,14 +23,15 @@
                          "  <textarea\nrows=2>\n    d\n</textarea>\n"
                          "  <i>\n    e\n  </i>\n</div>\n"))))
 
-(defun sgml-indent-tests--calls (function mode text)
+(defun sgml-indent-tests--calls (function mode text &optional unfontified)
   "Count calls to FUNCTION, without arguments, to indent TEXT's last line.
-MODE is the major mode."
+MODE is the major mode.  With UNFONTIFIED leave font lock off."
   (with-temp-buffer
     (insert text)
     (funcall mode)
-    (font-lock-mode 1)
-    (font-lock-fontify-region (point-min) (point-max))
+    (unless unfontified
+      (font-lock-mode 1)
+      (font-lock-fontify-region (point-min) (point-max)))
     (goto-char (point-max))
     (forward-line -1)
     (let ((calls 0) (original (symbol-function function)))
@@ -51,18 +52,20 @@ MODE is the major mode."
   "Siblings after a closed or commented <pre> are not parsed one by one."
   (dolist (before '("<pre>old</pre>" "<prefix></prefix>" "<!-- <pre> -->"
                     "<textarea>a</textarea><PRE>\nb</pre>"))
-    (let ((calls (lambda (n)
-                   (sgml-indent-tests--calls
-                    'sgml-parse-tag-backward 'html-mode
-                    (concat "<div>\n" before "\n"
-                            (apply #'concat (make-list n "<p>text</p>\n"))
-                            "<b>x</b>\n")))))
-      (should (= (funcall calls 20) (funcall calls 80))))))
+    (dolist (unfontified '(nil t))
+      (let ((calls (lambda (n)
+                     (sgml-indent-tests--calls
+                      'sgml-parse-tag-backward 'html-mode
+                      (concat "<div>\n" before "\n"
+                              (apply #'concat (make-list n "<p>text</p>\n"))
+                              "<b>x</b>\n")
+                      unfontified))))
+        (should (= (funcall calls 20) (funcall calls 80)))))))
 
 (ert-deftest sgml-indent-tests-nameless-tag-around-line ()
   "A processing instruction after a bare < holds the line but has no name."
   (should (equal (sgml-indent-tests--reindent
-                  'html-mode "<pre>x</pre>\na < b\n<?php $c->d ?>\n")
-                 "<pre>x</pre>\na < b\n    <?php $c->d ?>\n")))
+                  'html-mode "<pre>\na < b\n<?php $c->d ?>\n")
+                 "<pre>\na < b\n    <?php $c->d ?>\n")))
 
 ;;; sgml-indent-tests.el ends here
