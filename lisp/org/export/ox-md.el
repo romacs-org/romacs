@@ -204,17 +204,6 @@ Assume BACKEND is `md'."
 
 ;;; Internal functions
 
-;; Kept on INFO only while the tree is transcoded: until then a filter may
-;; still change it.  A filter called later drops them again
-;; (`org-export--invalidate-transcoding-caches').
-(defun org-md--memo (info property build)
-  "Return PROPERTY of INFO, from BUILD the first time it is asked for."
-  (or (plist-get info property)
-      (let ((value (funcall build)))
-	(when (plist-get info :org-export--transcoding)
-	  (plist-put info property value))
-	value)))
-
 (defun org-md--toc-keyword-headlines (keyword info)
   "Return the headlines a table of contents at KEYWORD refers to, or nil.
 INFO is a plist used as a communication channel."
@@ -250,18 +239,36 @@ INFO is a plist used as a communication channel."
       info)
     referred))
 
+(defun org-md--link-headline (link info)
+  "Return the headline LINK refers to by its id, or nil for a broken link.
+INFO is a plist used as a communication channel."
+  (condition-case nil
+      (org-export-resolve-id-link link info)
+    (org-link-broken nil)))
+
 (defun org-md--linked-headlines (info)
   "Return a hash table whose keys include every headline a link refers to.
 INFO is a plist used as a communication channel."
-  (let ((referred (make-hash-table :test #'eq)))
+  (let ((linked (make-hash-table :test #'eq)))
     (org-element-map (plist-get info :parse-tree) 'link
-      (lambda (link)
-	;; Ignore broken links.
-	(condition-case nil
-	    (puthash (org-export-resolve-id-link link info) t referred)
-	  (org-link-broken nil)))
+      (lambda (link) (puthash (org-md--link-headline link info) t linked))
       info)
-    referred))
+    linked))
+
+(defun org-md--linked-p (headline info)
+  "Non-nil when a link refers to HEADLINE.
+INFO is a plist used as a communication channel."
+  ;; The first question looks for this headline alone: with a filter on
+  ;; headlines, what is kept is dropped before there is a second one.
+  (let ((first nil))
+    (org-export-memo info 'org-md--links-asked (lambda () (setq first t)))
+    (if first
+	(org-element-map (plist-get info :parse-tree) 'link
+	  (lambda (link) (eq headline (org-md--link-headline link info)))
+	  info t)
+      (gethash headline
+	       (org-export-memo info 'org-md--linked-headlines
+				(lambda () (org-md--linked-headlines info)))))))
 
 (defun org-md--headline-referred-p (headline info)
   "Non-nil when HEADLINE is being referred to.
@@ -269,11 +276,9 @@ INFO is a plist used as a communication channel.  Links and table
 of contents can refer to headlines."
   (and (not (org-element-property :footnote-section-p headline))
        (or (gethash headline
-		    (org-md--memo info :org-md--toc-headlines
-				  (lambda () (org-md--toc-headlines info))))
-	   (gethash headline
-		    (org-md--memo info :org-md--linked-headlines
-				  (lambda () (org-md--linked-headlines info)))))))
+		    (org-export-memo info 'org-md--toc-headlines
+				     (lambda () (org-md--toc-headlines info))))
+	   (org-md--linked-p headline info))))
 
 (defun org-md--headline-title (style level title &optional anchor tags)
   "Generate a headline title in the preferred Markdown headline style.
@@ -493,8 +498,8 @@ as a communication channel."
   "Return the number of ITEM in its list.
 INFO is a plist used as a communication channel."
   (let* ((struct (org-element-property :structure item))
-	 (lists (org-md--memo info :org-md--item-numbers
-			      (lambda () (make-hash-table :test #'eq))))
+	 (lists (org-export-memo info 'org-md--item-numbers
+				 (lambda () (make-hash-table :test #'eq))))
 	 (numbers (or (gethash struct lists)
 		      (puthash struct (org-list-item-numbers struct) lists))))
     (gethash (org-element-property :begin item) numbers 1)))
