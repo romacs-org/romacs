@@ -282,10 +282,6 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
                               (list (nth 0 e) (list (nth 1 e) (nth 4 e)))))
                           items))))))
 
-(defun romacs-mode-menu--fallback-exit-key (_map)
-  "Return the universal dismiss key (`C-g') for fallback menus."
-  "C-g")
-
 (defun romacs-mode-menu--fallback-keymap (&optional map)
   "Build a grouped menu from MAP or the current buffer's local map."
   (let* ((local (or map (current-local-map) (current-global-map)))
@@ -300,7 +296,7 @@ Returns records (KEY-STR LABEL PREFIX-P BUCKET BINDING)."
     (when specs
       (keymap-popup-attach map specs
                            :description (if (string-empty-p title) "Mode Menu" title)
-                           :exit-key (romacs-mode-menu--fallback-exit-key local)))
+                           :exit-key "C-g"))
     (and specs map)))
 
 (defun romacs-mode-menu--registered-minor ()
