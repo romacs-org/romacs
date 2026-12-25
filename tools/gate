@@ -518,7 +518,7 @@ def test_env(root, home, names=None):
              MAIL=f'{home}/home/mail',  # mspools.el needs a spool path before startup.
              CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', ROMACS_WORKSPACE_DIR=str(root),
              RUST_MIN_STACK='134217728', ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE,
-             FONTCONFIG_FILE=GUI_FONTCONFIG)
+             FONTCONFIG_FILE=GUI_FONTCONFIG, ROMACS_NO_OWN_PAGES='1')
     return e
 
 

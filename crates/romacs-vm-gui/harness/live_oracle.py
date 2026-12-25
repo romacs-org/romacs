@@ -234,7 +234,8 @@ HANG = 120
 
 # The environment every live session runs in, besides its own paths.
 SESSION_ENV = {'LANG': 'C.UTF-8', 'ROMACS_DIAGNOSTICS': '1', 'WLR_BACKENDS': 'headless', 'WLR_RENDERER': 'pixman',
-               'WLR_HEADLESS_OUTPUTS': '1', 'WLR_LIBINPUT_NO_DEVICES': '1', 'LIBSEAT_BACKEND': 'noop'}
+               'WLR_HEADLESS_OUTPUTS': '1', 'WLR_LIBINPUT_NO_DEVICES': '1', 'LIBSEAT_BACKEND': 'noop',
+               'ROMACS_NO_OWN_PAGES': '1'}
 # What a gate run sets that a session must keep (its Lisp, world and fonts).
 SESSION_PASSED = ('ROMACS_LISP_DIR', 'ROMACS_RUNTIME_ROOT', 'ROMACS_WORLD', 'ROMACS_GATE_FONTCONFIG')
 
