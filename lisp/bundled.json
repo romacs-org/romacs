@@ -155,6 +155,7 @@
     "lisp/vc/vc-change-syntax.el",
     "lisp/vc/vc-change.el",
     "lisp/vc/vc-commit.el",
+    "lisp/vc/vc-icon.el",
     "lisp/vc/vc-log-filter.el",
     "lisp/vc/vc-log-graph.el",
     "lisp/vc/vc-ops-bisect.el",
@@ -168,13 +169,15 @@
     "lisp/vc/vc-ref-tag.el",
     "lisp/vc/vc-reflog.el",
     "lisp/vc/vc-region-history.el",
+    "lisp/vc/vc-request.el",
     "lisp/vc/vc-review-probe.el",
     "lisp/vc/vc-review-view.el",
     "lisp/vc/vc-review.el",
     "lisp/vc/vc-status-commit.el",
     "lisp/vc/vc-status-render.el",
     "lisp/vc/vc-status-worktrees.el",
-    "lisp/vc/vc-status.el"
+    "lisp/vc/vc-status.el",
+    "lisp/vc/vc-worktree-rows.el"
   ],
   "files": [
     "lisp/text/markdown/markdown-mode.el",

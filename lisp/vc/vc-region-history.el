@@ -21,10 +21,11 @@
 (require 'vc)
 (require 'romacs-sections)
 (require 'romacs-ui)
-(require 'romacs-icons-roles)
+(require 'vc-icon)
 (require 'romacs-key-hint)
 (require 'vc-change)
 (require 'vc-commit)
+(require 'vc-request)
 (require 'romacs-quantity)
 
 (declare-function vc-blame-revision "vc-blame" (root revision file &optional line))
@@ -48,8 +49,7 @@
 (defvar-local vc-region-history--counts '(0 . 0) "(SHOWN . ARRIVED): how many commits the filter shows, of how many.")
 (defvar-local vc-region-history--filter nil "Active filter substring/regexp, or nil.")
 (defvar-local vc-region-history--hide-messages nil "Non-nil to hide commit message bodies.")
-(defvar-local vc-region-history--stop nil "Stopper for the in-flight history stream.")
-(defvar-local vc-region-history--generation 0 "Generation token dropping stale stream results.")
+(defvar-local vc-region-history--reading nil "The history's stream, while it runs (`vc-request').")
 (defvar-local vc-region-history--done nil "Non-nil once streaming finished.")
 (defvar-local vc-region-history--error nil "Error string from streaming, or nil.")
 
@@ -84,8 +84,7 @@
 
 (defun vc-region-history--header (file spec count total done error filter)
   "Format the top header block of a region history buffer."
-  (let* ((icon (and (romacs-icons-p 'vc) (romacs-icon 'commit)))
-         (pill (romacs-ui-pill (vc-region-history--spec-label spec) :tone 'accent))
+  (let* ((pill (romacs-ui-pill (vc-region-history--spec-label spec) :tone 'accent))
          (badge (and filter (romacs-ui-chip (format "filter: %s" filter) :tone 'info)))
          (status (cond
                   (error (propertize error 'face 'error))
@@ -100,7 +99,7 @@
                   (t
                    (propertize (romacs-counted count "commit")
                                'face 'shadow)))))
-    (concat (if icon (concat icon " ") "")
+    (concat (vc-icon-space 'commit)
             (propertize (or file "") 'face 'vc-change-title)
             "  " pill
             (if badge (concat "  " badge) "")
@@ -213,41 +212,24 @@
 
 ;;;; Streaming lifecycle
 
-(defun vc-region-history--stop ()
-  "Stop any in-flight history stream and bump the generation."
-  (let ((stop vc-region-history--stop))
-    (setq vc-region-history--stop nil
-          vc-region-history--generation (1+ vc-region-history--generation))
-    (vc-change-cancel stop)))
+(defun vc-region-history--ended (error)
+  "The stream ended, with ERROR or nil."
+  (setq vc-region-history--done t
+        vc-region-history--error error)
+  (vc-region-history--replace-header)
+  (force-mode-line-update))
 
 (defun vc-region-history-refresh ()
   "Re-stream this region or function history from the backend."
   (interactive nil vc-region-history-mode)
-  (vc-region-history--stop)
+  (vc-request-drop 'vc-region-history--reading)
   (setq vc-region-history--commits nil
         vc-region-history--done nil
         vc-region-history--error nil)
   (vc-region-history--render)
-  (let ((buffer (current-buffer))
-        (gen vc-region-history--generation))
-    (setq vc-region-history--stop
-          (vc-call-backend
-           vc-region-history--backend 'region-history-stream
-           vc-region-history--root vc-region-history--file vc-region-history--spec
-           (lambda (commit)
-             (when (and (buffer-live-p buffer)
-                        (eql gen (buffer-local-value 'vc-region-history--generation buffer)))
-               (with-current-buffer buffer
-                 (vc-region-history--append-commit commit))))
-           (lambda (error)
-             (when (and (buffer-live-p buffer)
-                        (eql gen (buffer-local-value 'vc-region-history--generation buffer)))
-               (with-current-buffer buffer
-                 (setq vc-region-history--stop nil
-                       vc-region-history--done t
-                       vc-region-history--error error)
-                 (vc-region-history--replace-header)
-                 (force-mode-line-update))))))))
+  (vc-request 'vc-region-history--reading (list #'vc-region-history--append-commit #'vc-region-history--ended)
+              vc-region-history--backend 'region-history-stream
+              vc-region-history--root vc-region-history--file vc-region-history--spec))
 
 ;;;; Interactive commands
 
@@ -348,9 +330,7 @@
   (setq-local header-line-format '((:eval (vc-region-history--header-line)))
               revert-buffer-function (lambda (&rest _) (vc-region-history-refresh))
               truncate-lines nil
-              word-wrap t)
-  (add-hook 'kill-buffer-hook #'vc-region-history--stop nil t)
-  (add-hook 'change-major-mode-hook #'vc-region-history--stop nil t))
+              word-wrap t))
 
 ;;;; Entry points
 

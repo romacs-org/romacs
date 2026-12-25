@@ -160,24 +160,18 @@ SPEC is `(:lines FROM . TO)' or `(:function NAME)'."
 SPEC is `(:lines FROM . TO)' (adjusted against local working-tree edits)
 or `(:function NAME)'.  ON-COMMIT receives each commit plist as it arrives;
 ON-DONE receives nil or an error string when finished."
-  (let ((current-stop nil)
-        (cancelled nil))
-    (pcase spec
-      (`(:lines ,lfrom . ,lto)
-       (setq current-stop
-             (vc-git--async
-              root (list "diff" "--no-ext-diff" "--no-color" "--unified=0" "HEAD" "--" file)
-              (lambda (out error)
-                (unless cancelled
-                  (let* ((diff-text (and out (not error) (with-current-buffer out (buffer-string))))
-                         (adj (vc-git--adjust-line-range diff-text lfrom lto)))
-                    (setq current-stop
-                          (vc-git--history-run-log root file (cons :lines adj) on-commit on-done))))))))
-      (_
-       (setq current-stop (vc-git--history-run-log root file spec on-commit on-done))))
-    (lambda ()
-      (setq cancelled t)
-      (when (functionp current-stop) (funcall current-stop)))))
+  (pcase spec
+    (`(:lines ,from . ,to)
+     (vc-git--steps
+      on-done
+      (lambda (run)
+        (funcall run #'vc-git--async
+                 root (list "diff" "--no-ext-diff" "--no-color" "--unified=0" "HEAD" "--" file)
+                 (lambda (out _error)
+                   (let ((text (and out (with-current-buffer out (buffer-string)))))
+                     (funcall run #'vc-git--history-run-log
+                              root file (cons :lines (vc-git--adjust-line-range text from to)) on-commit on-done)))))))
+    (_ (vc-git--history-run-log root file spec on-commit on-done))))
 
 (provide 'vc-git-history)
 ;;; vc-git-history.el ends here
