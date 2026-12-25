@@ -293,16 +293,23 @@ User bindings in `romacs-term-mode-map' and `romacs-term-alternate-map' stay."
 
 ;;;; Routing
 
+(defun romacs-term--mouse-on-p (state)
+  "Return non-nil when the program in terminal STATE asked for pointer reports."
+  (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0))
+
+(defun romacs-term--route-of (state)
+  "Return the input route symbol for terminal STATE (`romacs--term-state'), or nil."
+  (cond ((or (not (plist-get state :running)) (plist-get state :screen-pending)) nil)
+        ((not (plist-get state :following)) 'away)
+        ((plist-get state :alternate) (if (romacs-term--mouse-on-p state) 'alternate-mouse 'alternate))
+        ((romacs-term--mouse-on-p state) 'passthrough-mouse)
+        (t 'passthrough)))
+
 (defun romacs-term--route ()
   "Return the current buffer's input route symbol, or nil."
-  (when (and romacs-term-session (eq (window-buffer (selected-window)) (current-buffer))
-             (eq (current-local-map) romacs-term-mode-map))
-    (let* ((state (romacs--term-state romacs-term-session))
-           (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-      (cond ((not (and (plist-get state :running) (not (plist-get state :screen-pending)))) nil)
-            ((not (plist-get state :following)) 'away)
-            ((plist-get state :alternate) (if mouse 'alternate-mouse 'alternate))
-            (t (if mouse 'passthrough-mouse 'passthrough))))))
+  (and romacs-term-session (eq (window-buffer (selected-window)) (current-buffer))
+       (eq (current-local-map) romacs-term-mode-map)
+       (romacs-term--route-of (romacs--term-state romacs-term-session))))
 
 (defun romacs-term--select (latch on)
   "Apply or release LATCH's route local map only over `romacs-term-mode-map'."
@@ -402,17 +409,15 @@ When EXITED is non-nil, treat the session as exited without re-querying."
           ((string-match-p "mouse-3\\'" name) 2))))
 
 (defvar romacs-term--mouse-presses nil
-  "Active pointer presses keyed by VT base button: (BTN WIN BUF SESS GEN COL ROW).")
+  "Active pointer presses, one per VT base button.
+Each is a plist of the :button, its :window, :buffer and :session, the
+:screen-gen it was sent to and the :cell (COL . ROW) it was at.")
 
 (defun romacs-term--mouse-pop-press (button)
-  "Remove and return the recorded press entry for VT BUTTON, or nil."
-  (let ((found nil) (rest nil))
-    (dolist (entry romacs-term--mouse-presses)
-      (if (and (not found) (eql (car entry) button))
-          (setq found entry)
-        (setq rest (cons entry rest))))
-    (setq romacs-term--mouse-presses (nreverse rest))
-    found))
+  "Remove and return the recorded press for VT BUTTON, or nil."
+  (let ((press (seq-find (lambda (press) (eql (plist-get press :button) button)) romacs-term--mouse-presses)))
+    (setq romacs-term--mouse-presses (delq press romacs-term--mouse-presses))
+    press))
 
 (defun romacs-term--mouse-col-row (posn window)
   "Return 1-based terminal (COL . ROW) for pixel position POSN in WINDOW."
@@ -423,65 +428,60 @@ When EXITED is non-nil, treat the session as exited without re-querying."
     (cons (1+ (if (consp xy) (/ (max 0 (car xy)) cw) 0))
           (1+ (if (consp xy) (/ (max 0 (cdr xy)) ch) 0)))))
 
+(defun romacs-term--mouse-send (session event button cell pressed)
+  "Report EVENT's VT BUTTON, PRESSED or released, at CELL to SESSION."
+  (romacs--term-send-mouse session (+ button (romacs-term--mouse-mods event))
+                           (car cell) (cdr cell) pressed))
+
+(defun romacs-term--mouse-select (event)
+  "Select and return the window pointer EVENT starts in, or nil when it has none."
+  (let ((window (car-safe (car-safe (cdr-safe event)))))
+    (when (windowp window)
+      (unless (eq window (selected-window)) (select-window window))
+      window)))
+
 (defun romacs-term--mouse-press (event button)
   "Send mouse BUTTON press for EVENT and record its session and screen generation."
-  (let* ((posn (and (consp event) (car (cdr event))))
-         (window (and (consp posn) (car posn))))
-    (when (windowp window)
-      (when (not (eq window (selected-window))) (select-window window))
-      (let ((buffer (window-buffer window)))
-        (with-current-buffer buffer
-          (when romacs-term-session
-            (let* ((state (romacs--term-state romacs-term-session))
-                   (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-              (when mouse
-                (let* ((col-row (romacs-term--mouse-col-row posn window))
-                       (gen (plist-get state :screen-gen)))
-                  (romacs-term--mouse-pop-press button)
-                  (setq romacs-term--mouse-presses
-                        (cons (list button window buffer romacs-term-session gen
-                                    (car col-row) (cdr col-row))
-                              romacs-term--mouse-presses))
-                  (romacs--term-send-mouse
-                   romacs-term-session (+ button (romacs-term--mouse-mods event))
-                   (car col-row) (cdr col-row) t))))))))))
+  (when-let* ((window (romacs-term--mouse-select event))
+              (buffer (window-buffer window))
+              (session (buffer-local-value 'romacs-term-session buffer))
+              (state (romacs--term-state session))
+              ((romacs-term--mouse-on-p state))
+              (cell (romacs-term--mouse-col-row (cadr event) window)))
+    (romacs-term--mouse-pop-press button)
+    (push (list :button button :window window :buffer buffer :session session
+                :screen-gen (plist-get state :screen-gen) :cell cell)
+          romacs-term--mouse-presses)
+    (romacs-term--mouse-send session event button cell t)))
+
+(defun romacs-term--release-cell (press state cell)
+  "Return the cell at which to report the release of PRESS, or nil for no report.
+STATE is its session's now: a program that stopped asking, or a screen
+other than the press's, hears nothing.  CELL is where the button went up,
+or nil outside the press's window, which reports the press's own cell."
+  (and (romacs-term--mouse-on-p state)
+       (eql (plist-get state :screen-gen) (plist-get press :screen-gen))
+       (or cell (plist-get press :cell))))
 
 (defun romacs-term--mouse-release (event button)
   "Send mouse BUTTON release for EVENT to its press session and generation."
-  (let ((press (romacs-term--mouse-pop-press button)))
-    (when press
-      (let* ((window (nth 1 press))
-             (buffer (nth 2 press))
-             (session (nth 3 press))
-             (gen (nth 4 press))
-             (start-posn (and (consp event) (car (cdr event))))
-             (tail-posn (and (consp event) (consp (car (cdr (cdr event))))
-                             (car (cdr (cdr event)))))
-             (posn (or tail-posn start-posn)))
-        (when (and (buffer-live-p buffer)
-                   (eql (buffer-local-value 'romacs-term-session buffer) session))
-          (let* ((state (romacs--term-state session))
-                 (mouse (/= (logand (or (plist-get state :mouse-mode) 0) 7) 0)))
-            (when (and mouse (eql (plist-get state :screen-gen) gen))
-              (let ((col-row (if (and (consp posn) (eq (car posn) window))
-                                 (romacs-term--mouse-col-row posn window)
-                               (cons (nth 5 press) (nth 6 press)))))
-                (romacs--term-send-mouse
-                 session (+ button (romacs-term--mouse-mods event))
-                 (car col-row) (cdr col-row) nil)))))))))
+  (when-let* ((press (romacs-term--mouse-pop-press button))
+              (buffer (plist-get press :buffer))
+              (session (plist-get press :session))
+              ((buffer-live-p buffer))
+              ((eql (buffer-local-value 'romacs-term-session buffer) session)))
+    (let* ((window (plist-get press :window))
+           (posn (event-end event))
+           (cell (romacs-term--release-cell
+                  press (romacs--term-state session)
+                  (and (eq (car-safe posn) window) (romacs-term--mouse-col-row posn window)))))
+      (when cell (romacs-term--mouse-send session event button cell nil)))))
 
 (defun romacs-term--mouse-wheel-send (event button)
   "Send mouse wheel BUTTON report for pointer EVENT."
-  (let* ((posn (and (consp event) (car (cdr event))))
-         (window (and (consp posn) (car posn))))
-    (when (windowp window)
-      (when (not (eq window (selected-window))) (select-window window))
-      (with-current-buffer (window-buffer window)
-        (when romacs-term-session
-          (let ((col-row (romacs-term--mouse-col-row posn window)))
-            (romacs--term-send-mouse
-             romacs-term-session (+ button (romacs-term--mouse-mods event))
-             (car col-row) (cdr col-row) t)))))))
+  (when-let* ((window (romacs-term--mouse-select event))
+              (session (buffer-local-value 'romacs-term-session (window-buffer window))))
+    (romacs-term--mouse-send session event button (romacs-term--mouse-col-row (cadr event) window) t)))
 
 (defun romacs-term-mouse-down (event)
   "Send mouse button press EVENT to a terminal with mouse reporting enabled."
