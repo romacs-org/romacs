@@ -90,10 +90,11 @@
 
 (defun vc-status-render--tags (refs &optional exclude)
   "REFS, each (KIND . NAME), as a list of tags with a space after each,
-without a remote's HEAD and the names in EXCLUDE."
+without a remote's HEAD and the refs in EXCLUDE.  A name alone does not
+say which ref it is: a branch and a tag may share it."
   (cl-loop for (kind . name) in (vc-ref-tag-order refs)
            unless (or (and (eq kind 'remote) (string-suffix-p "/HEAD" name))
-                      (member name exclude))
+                      (member (cons kind name) exclude))
            collect (concat (vc-ref-tag kind name) " ")))
 
 (defun vc-status-render--age (time now)
@@ -248,7 +249,9 @@ scanning DATA's files."
          (head (plist-get data :head))
          (extra (vc-status-render--tags
                  (plist-get head :refs)
-                 (delq nil (list branch "HEAD" (plist-get data :upstream)))))
+                 ;; Not what the block's own rows name: an upstream may be a local branch.
+                 `((current . ,branch) (head . "HEAD") (remote . ,(plist-get data :upstream))
+                   (branch . ,(plist-get data :upstream)))))
          (short (and oid (propertize (or (plist-get head :short) (vc-change-short oid)) 'face 'vc-change-id)))
          (age (vc-status-render--age (plist-get head :time) now))
          (subject (or (plist-get data :subject) ""))
