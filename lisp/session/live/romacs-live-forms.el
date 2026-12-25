@@ -109,14 +109,25 @@ declared definer's (`romacs-live-forms--canonical')."
 (defun romacs-live-forms-definitions (forms)
   "FORMS (flattened) as (DEFINITIONS . OTHERS): DEFINITIONS an alist of
 keys (`romacs-live-forms-key') to their last form, in order; OTHERS the
-forms that define nothing, each keyed (other INDEX . FORM-HASH) by its
-place among them."
-  (let ((definitions nil) (others nil) (index 0))
+forms that define nothing, in order."
+  (let ((definitions nil) (others nil) (cells (make-hash-table :test #'equal)))
     (dolist (form (romacs-live-forms-flatten forms))
-      (if-let* ((key (romacs-live-forms-key form)))
-          (setf (alist-get key definitions nil nil #'equal) form)
-        (push (cons (list 'other (cl-incf index)) form) others)))
+      (let* ((key (romacs-live-forms-key form)) (cell (and key (gethash key cells))))
+        (cond ((null key) (push form others))
+              (cell (setcdr cell form))
+              (t (push (puthash key (cons key form) cells) definitions)))))
     (cons (nreverse definitions) (nreverse others))))
+
+(defun romacs-live-forms--table (alist)
+  "ALIST as a table of its keys, compared with `equal'."
+  (let ((table (make-hash-table :test #'equal :size (length alist))))
+    (pcase-dolist (`(,key . ,value) alist) (puthash key value table))
+    table))
+
+(defun romacs-live-forms--count-missing (forms others)
+  "How many of FORMS are `equal' to none of OTHERS."
+  (let ((known (romacs-live-forms--table (mapcar (lambda (form) (cons form t)) others))))
+    (cl-count-if-not (lambda (form) (gethash form known)) forms)))
 
 (defun romacs-live-forms-diff (old new)
   "How the forms NEW differ from OLD, definition by definition: a plist of
@@ -125,18 +136,18 @@ that define nothing and changed, are new or are gone) and `:unchanged'
 \(the number of definitions alike in both)."
   (pcase-let ((`(,old-defs . ,old-others) (romacs-live-forms-definitions old))
               (`(,new-defs . ,new-others) (romacs-live-forms-definitions new))
-              (added nil) (changed nil) (removed nil) (unchanged 0))
-    (pcase-dolist (`(,key . ,form) new-defs)
-      (let ((before (assoc key old-defs)))
-        (cond ((not before) (push key added))
-              ((equal (cdr before) form) (cl-incf unchanged))
-              (t (push key changed)))))
-    (pcase-dolist (`(,key . ,_) old-defs)
-      (unless (assoc key new-defs) (push key removed)))
-    (list :added (nreverse added) :changed (nreverse changed) :removed (nreverse removed)
-          :others (+ (cl-count-if-not (lambda (form) (member form (mapcar #'cdr old-others))) (mapcar #'cdr new-others))
-                     (cl-count-if-not (lambda (form) (member form (mapcar #'cdr new-others))) (mapcar #'cdr old-others)))
-          :unchanged unchanged)))
+              (added nil) (changed nil) (unchanged 0))
+    (let ((before (romacs-live-forms--table old-defs)) (after (romacs-live-forms--table new-defs)))
+      (pcase-dolist (`(,key . ,form) new-defs)
+        (pcase (gethash key before)
+          ('nil (push key added))
+          ((pred (equal form)) (cl-incf unchanged))
+          (_ (push key changed))))
+      (list :added (nreverse added) :changed (nreverse changed)
+            :removed (cl-loop for (key) in old-defs unless (gethash key after) collect key)
+            :others (+ (romacs-live-forms--count-missing new-others old-others)
+                       (romacs-live-forms--count-missing old-others new-others))
+            :unchanged unchanged))))
 
 (defun romacs-live-forms-macro-change-p (diff)
   "Whether DIFF changes a definition compiled code depends on: a macro,
