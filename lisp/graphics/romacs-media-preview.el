@@ -20,7 +20,9 @@
   '("mp4" "m4v" "mkv" "webm" "mov" "avi" "mpg" "mpeg" "ogv"
     "mp3" "m4a" "m4b" "flac" "wav" "ogg" "oga" "opus" "aac")
   "Lowercase extensions of local files to view in `romacs-media-mode'.
-Set to nil to play files only with `romacs-media-play'."
+Set to nil to play files only with `romacs-media-play'.
+Set it directly in the init file, not once the library loads: every
+visited file is checked against it before that."
   :type '(repeat string)
   :group 'romacs-media)
 

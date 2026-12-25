@@ -56,7 +56,9 @@
 ;;;###autoload
 (defcustom documents-extensions
   '("pdf" "xps" "oxps" "epub" "fb2" "mobi" "cbz")
-  "The extensions of files Romacs views as documents."
+  "The extensions of files Romacs views as documents.
+Set it directly in the init file, not once the library loads: every
+visited file is checked against it before that."
   :type '(repeat string))
 
 ;;;###autoload
