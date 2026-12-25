@@ -70,7 +70,7 @@ If that is LATE, not when it was opened again since."
   (with-sqlite-transaction (library--database)
     (library--do (concat "UPDATE items SET place = ?1, opened = ?2, digest = ifnull(digest, '') WHERE id = ?3"
                          (if late " AND (opened IS NULL OR opened < ?2)" ""))
-                 (prin1-to-string place) opened id)
+                 (prin1-to-string (library--part-again id place)) opened id)
     (library--write-part id place opened)))
 
 (defun library-save ()

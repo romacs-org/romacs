@@ -60,12 +60,12 @@ and TITLE empty where the name says none."
 
 (defun library-parts-all-named (parts)
   "PARTS, each (PART . `library-parts-named').
-Those that would read the same have the whole names of their files for titles."
+Those that would read the same have themselves for titles."
   (let ((names (mapcar (lambda (part) (cons part (library-parts-named part))) parts)) (seen (make-hash-table :test #'equal)))
     (dolist (name names) (cl-incf (gethash (cdr name) seen 0)))
     (mapcar (lambda (name)
               (if (= (gethash (cdr name) seen) 1) name
-                (list (car name) (cadr name) (caddr name) (file-name-nondirectory (car name)))))
+                (list (car name) (cadr name) (caddr name) (car name))))
             names)))
 
 ;;;; What is kept of them
@@ -95,6 +95,16 @@ DONE is when it was, and TIME and DURATION are seconds, or nil."
       (dolist (part parts)
         (library--do "INSERT INTO parts (id, part, done) VALUES (?1, ?2, ?3) ON CONFLICT (id, part) DO UPDATE SET done = excluded.done"
                      id part (unless undo (float-time)))))))
+
+(defun library--part-again (id place)
+  "PLACE, of the item ID, or if its part is still loading where that was left.
+One that is done begins again."
+  (let-alist place
+    (if (or .duration (null .part) (not (stringp .filename))) place
+      (pcase (library--select "SELECT time FROM parts WHERE id = ? AND part = ? AND done IS NULL AND time IS NOT NULL"
+                              id (string-remove-prefix library-scan-mark .filename))
+        (`((,time)) `((time . ,time) ,@(assq-delete-all 'time (copy-sequence place))))
+        (_ place)))))
 
 (defun library--write-part (id place saved)
   "Save PLACE, of the item ID, as its part's own, left at the time SAVED.

@@ -1044,8 +1044,8 @@ Each is a function that has it arrive."
                    ("Side 9/013.mp3" "Side 9" nil "013")))
     (should (equal (cons part said) (cons part (library-parts-named part)))))
   ;; Two that would read the same say what they are.
-  (should (equal (mapcar #'cadddr (library-parts-all-named '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "2 - End.mp4")))
-                 '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "End"))))
+  (should (equal (mapcar #'cadddr (library-parts-all-named '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "2 - End.mp4" "A/S01E01.mkv" "B/S01E01.mkv")))
+                 '("1 - Intro [English].mp4" "1 - Intro [Greek].mp4" "End" "A/S01E01.mkv" "B/S01E01.mkv"))))
 
 (ert-deftest library-parts-are-kept-each ()
   "Each keeps where it was left and is done once most of it played.
@@ -1073,8 +1073,11 @@ The player goes on by itself, and nothing is saved between."
           ;; It is still loading.
           (library-save)
           (should (equal (kept "1.mp4") '(nil 48.0 100.0)))
+          (should (equal (let-alist (plist-get (library-item id) :place) (list .filename .time)) (list (concat path "1.mp4") 48.0)))
           ;; Going there is not playing it.
           (plays 0 48) (plays 0 94) (plays 0 94)
+          (romacs-media--status '((index . 0) (time . 99) (duration . 100) (pause . t)))
+          (plays 0 94)
           (should-not (car (kept "1.mp4")))
           (plays 0 94.5) (plays 1 nil)
           (should (car (kept "1.mp4")))

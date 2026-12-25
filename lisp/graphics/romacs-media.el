@@ -85,7 +85,7 @@ A bookmark made here still is of the item that is left.")
     (romacs-media--track-at index)
     (romacs-media-bar-close)
     (romacs-media--show "Opening…"))
-  (romacs-media--timed (alist-get 'time status) (alist-get 'duration status))
+  (romacs-media--timed (alist-get 'time status) (alist-get 'duration status) (alist-get 'pause status))
   (let ((summary (romacs-media--summary status)))
     (unless (equal summary romacs-media--playback)
       (setq romacs-media--playback summary)
@@ -106,16 +106,17 @@ A bookmark made here still is of the item that is left.")
       (when (and text (not (equal text (buffer-string))))
         (romacs-media--show text))))))
 
-(defun romacs-media--timed (time duration)
-  "Note that TIME of DURATION has played, first going where it is to begin."
+(defun romacs-media--timed (time duration &optional paused)
+  "Note that TIME of DURATION has played, first going where it is to begin.
+Going on while PAUSED is no playing."
   (when (and time duration)
     (let ((before romacs-media--time))
       (if (not romacs-media--begin) (setq romacs-media--time time)
         (setq romacs-media--begin nil)
         (romacs-media-client-command "seek" (number-to-string romacs-media--time) "absolute"))
       (setq romacs-media--duration duration)
-      ;; It plays when it goes on a little.  Going there while paused does not.
-      (when (and (not romacs-media--played) (> duration 0) (< 0 (- romacs-media--time before) 10) (>= romacs-media--time (* 0.9 duration)))
+      ;; What plays goes on a little at a time.
+      (when (and (not (or romacs-media--played paused)) (> duration 0) (< 0 (- romacs-media--time before) 10) (>= romacs-media--time (* 0.9 duration)))
         (setq romacs-media--played t)
         (run-hook-with-args 'romacs-media-played-functions romacs-media--source)))))
 
