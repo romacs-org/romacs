@@ -28,4 +28,17 @@ file only a batch run loads registers none; one a session has still does."
   (should-not (romacs-bundled-autoloads-tests--prefixes "romacs-ert-batch"))
   (should (romacs-bundled-autoloads-tests--prefixes "romacs-buffer-switch")))
 
+;; Loading the viewers cost two thirds of a session's first file visit.
+(ert-deftest romacs-bundled-autoloads-viewers-load-for-their-files-only ()
+  "A visit asks each viewer about the file; one no viewer takes loads none."
+  (let ((file (make-temp-file "visit" nil ".txt" "Text\n")))
+    (unwind-protect
+        (progn
+          (should (memq 'documents-visit find-file-viewer-functions))
+          (should (memq 'romacs-media-visit find-file-viewer-functions))
+          (kill-buffer (find-file-noselect file))
+          (should-not (featurep 'documents))
+          (should-not (featurep 'romacs-media)))
+      (delete-file file))))
+
 ;;; romacs-bundled-autoloads-tests.el ends here
