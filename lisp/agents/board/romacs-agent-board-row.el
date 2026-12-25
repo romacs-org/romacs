@@ -277,7 +277,7 @@ project where no heading says it, or nil, and what it asks of the user or
 runs on."
   (let* ((tone (romacs-agent-board--tone row))
          (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--runs-on row)))))
-    (cons (when (or tone (romacs-agent-board--names-project-p))
+    (cons (when (or tone (romacs-agent-board--names-project-p row))
             (romacs-agent-board--small (concat (plist-get row :project) " · ") 'romacs-ui-card-note))
           (romacs-agent-board--small text (unless tone 'romacs-ui-card-note)))))
 
@@ -336,9 +336,11 @@ outline that point is here."
               'face 'romacs-ui-row-tall 'display `(space :align-to ,romacs-agent-board--text-column))
   "The columns before a second line, with air below it.")
 
-(defun romacs-agent-board--names-project-p ()
-  "Whether a thread's line names its project: Settled is by time alone."
-  (and romacs-agent-board--settled (not romacs-agent-board--project)))
+(defun romacs-agent-board--names-project-p (row)
+  "Whether ROW's line names its project, as neither heading nor header does:
+Settled is by time alone, and what needs the user is of every project."
+  (and (not romacs-agent-board--project)
+       (or romacs-agent-board--settled (eq (plist-get row :section) 'needs))))
 
 (defun romacs-agent-board--cell (function row width)
   "FUNCTION's small text of ROW at the right of WIDTH columns, asked again
@@ -381,7 +383,7 @@ it does at the right, where a tool that comes and goes moves nothing."
 
 (defconst romacs-agent-board--count-words
   '((:counts ("working" romacs-agent-running) ("limited" romacs-agent-limited) ("done" romacs-ui-card-note))
-    (:asks ("waiting" romacs-agent-approval) ("failed" romacs-agent-failed)))
+    (:asks ("waiting" romacs-agent-approval) ("failed" romacs-agent-failed) ("done" romacs-agent-done)))
   "What the counts of a section say, in which face: a project's `:counts',
 and `:asks', those of what needs the user.")
 

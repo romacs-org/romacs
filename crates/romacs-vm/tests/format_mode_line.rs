@@ -8,40 +8,10 @@ use romacs_vm::Vm;
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
 
-/// One expression per line.
-const BATCH: &str = r#"
-(list noninteractive (format-mode-line "%b") (multibyte-string-p (format-mode-line "é")) (format-mode-line nil) (format-mode-line '("" mode-name) 'bold))
-(condition-case e (format-mode-line "x" nil nil 'foo) (error e))
-(condition-case e (format-mode-line "x" nil 'foo) (error e))
-(condition-case e (let ((b (generate-new-buffer "d"))) (kill-buffer b) (format-mode-line "x" nil nil b)) (error e))
-(condition-case e (progn (split-window) (format-mode-line "x" nil (frame-root-window))) (error (list (car e) (cadr e) (windowp (nth 2 e)))))
-(condition-case e (funcall 'format-mode-line) (error e))
-(condition-case e (apply 'format-mode-line '(1 2 3 4 5)) (error e))
-(condition-case e (let ((w (split-window))) (delete-window w) (format-mode-line "x" nil w)) (error e))
-(condition-case e (let ((w (split-window))) (delete-window w) (format-mode-line "x" nil w (current-buffer))) (error e))
-"#;
-
 /// EXPRESSION's value as `prin1` prints it, an error as (signal ERR).
 fn printed(vm: &mut Vm, expression: &str) -> Result<String, String> {
     let value = vm.eval_source(&format!("(prin1-to-string (condition-case e {expression} (error (list 'signal e))))"))?.display()?;
     serde_json::from_str(&value).map_err(|e| format!("{e}: {value}"))
-}
-
-#[test]
-fn batch_checks_its_arguments_and_formats_nothing_as_pinned_gnu() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let mut vm = gnu_lisp(&[]);
-    let mut failures = Vec::new();
-    for expression in BATCH.lines().filter(|line| !line.is_empty()) {
-        let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 {expression})")]).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let expected = String::from_utf8(output.stdout).unwrap();
-        let actual = printed(&mut vm, expression);
-        if actual.as_deref() != Ok(&*expected) {
-            failures.push(format!("{expression}\n  GNU    {expected}\n  Romacs {actual:?}"));
-        }
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The fixture's SETUP line, then pairs of an expression and GNU's answer

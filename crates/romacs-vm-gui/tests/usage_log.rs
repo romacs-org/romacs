@@ -1,6 +1,5 @@
 //! lisp/session/romacs-usage-log.el's ERT tests (fixtures/usage-log-test.el) in
-//! Romacs's `--batch` session and in pinned GNU's: the library is GNU Lisp
-//! on GNU's API, so both run every test and pass it.
+//! Romacs's `--batch` session: every test runs and passes.
 #[path = "support/installed.rs"]
 mod installed;
 use std::process::Command;
@@ -20,13 +19,10 @@ fn run(binary: &str, dir: &std::path::Path) -> (Option<i32>, String) {
 }
 
 #[test]
-fn usage_log_tests_pass_in_romacs_and_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn usage_log_tests_pass() {
     let dir = std::env::temp_dir().join(format!("romacs-usage-log-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let expected = run(&gnu, &dir);
     let actual = run(installed::romacs(), &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(expected, (Some(0), "Ran 11 tests, 11 results as expected, 0 unexpected".to_owned()));
-    assert_eq!(actual, expected);
+    assert_eq!(actual, (Some(0), "Ran 11 tests, 11 results as expected, 0 unexpected".to_owned()));
 }

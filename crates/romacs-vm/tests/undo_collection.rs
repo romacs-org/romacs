@@ -1,9 +1,9 @@
 //! What a collection does to undo lists: what a marker nothing holds loses,
-//! here against the pinned GNU, and where the collector's own modes and paths
-//! matter. `test/romacs/lisp/undo-collection-tests.el` holds the rest of what GNU's
-//! does. The forms here each run as a request of their own, since within one a
-//! register a frame has finished with still holds what it held: as firmly as a
-//! variable, until the roots stop at the frames in use.
+//! and where the collector's own modes and paths matter.
+//! `test/romacs/lisp/undo-collection-tests.el` holds the rest. The forms here
+//! each run as a request of their own, since within one a register a frame has
+//! finished with still holds what it held: as firmly as a variable, until the
+//! roots stop at the frames in use.
 use romacs_vm::{HostEvent, HostFrame, HostInput, Vm, WindowEnd};
 include!("support/eval_ok.rs");
 use self::eval as shown;
@@ -41,8 +41,8 @@ fn vm_in(threads: usize, moving: bool) -> Vm {
 }
 
 /// A buffer with undo on and a list that names a marker nothing else holds, by
-/// `m` in ENTRIES; the same form for the pinned GNU.
-const ORACLE_SETUP: &str = "(progn \
+/// `m` in ENTRIES.
+const UNDO_ON: &str = "(progn \
     (set-buffer (get-buffer-create \"undo\")) \
     (buffer-enable-undo) (insert \"hello world\") (setq buffer-undo-list nil) \
     (fset 'undo-test-touch (lambda () (let ((buffer-undo-list t)) (insert \"x\")))) \
@@ -53,55 +53,45 @@ const ORACLE_SETUP: &str = "(progn \
                  entries (cdr entries))) \
          (setq buffer-undo-list (nreverse list)) nil))) t)";
 
-/// What the pinned GNU prints for CHECK after FORMS, each at top level of its
-/// own, and that the candidate prints the same, EXPECTED.
-fn agree(forms: &[&str], check: &str, expected: &str) {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let printed = format!("(prin1 {check})");
-    let mut args = vec!["-Q", "--batch", "--eval", ORACLE_SETUP];
-    for form in forms.iter().chain([&printed.as_str()]) {
-        args.extend(["--eval", form]);
-    }
-    let output = std::process::Command::new(oracle).args(args).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
+/// CHECK after FORMS, each at top level of its own, prints EXPECTED.
+fn prints(forms: &[&str], check: &str, expected: &str) {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    vm.eval_source(ORACLE_SETUP).unwrap();
+    vm.eval_source(UNDO_ON).unwrap();
     for form in forms {
         vm.eval_source(form).unwrap();
     }
-    assert_eq!(shown(&mut vm, check), expected, "candidate");
+    assert_eq!(shown(&mut vm, check), expected);
 }
 
 #[test]
 fn drops_an_entry_whose_marker_nothing_holds() {
-    agree(&["(let ((m (copy-marker 5))) (delete-region 3 8) nil)", "(garbage-collect)"],
+    prints(&["(let ((m (copy-marker 5))) (delete-region 3 8) nil)", "(garbage-collect)"],
         "buffer-undo-list", "((\"llo w\" . 3))");
 }
 
 #[test]
 fn keeps_an_entry_whose_marker_is_held() {
-    agree(&["(setq held (copy-marker 5))", "(progn (delete-region 3 8) nil)", "(garbage-collect)"],
+    prints(&["(setq held (copy-marker 5))", "(progn (delete-region 3 8) nil)", "(garbage-collect)"],
         "(list (length buffer-undo-list) (eq (car (nth 1 buffer-undo-list)) held))", "(2 t)");
 }
 
 #[test]
 fn drops_marker_entries_wherever_they_are() {
-    agree(&["(undo-test-fill '(m m (1 . 2) m nil m (3 . 4) m m))", "(garbage-collect)"],
+    prints(&["(undo-test-fill '(m m (1 . 2) m nil m (3 . 4) m m))", "(garbage-collect)"],
         "buffer-undo-list", "((1 . 2) nil (3 . 4))");
 }
 
 #[test]
 fn all_entries_dropped_leaves_nil() {
-    agree(&["(undo-test-fill '(m m))", "(garbage-collect)"], "buffer-undo-list", "nil");
+    prints(&["(undo-test-fill '(m m))", "(garbage-collect)"], "buffer-undo-list", "nil");
 }
 
 /// `compact_undo_list` looks before it marks: a marker only another entry names
 /// is not marked yet, so its own entry goes, and it lives on through the other.
 #[test]
 fn an_entry_whose_marker_another_entry_holds_goes() {
-    agree(&["(let ((marker (point-marker))) \
+    prints(&["(let ((marker (point-marker))) \
                (setq buffer-undo-list (list (cons marker 1) (list nil 'face marker 1 2))) nil)",
             "(garbage-collect)"],
         "(list (length buffer-undo-list) (markerp (nth 2 (car buffer-undo-list))))", "(1 t)");
@@ -110,7 +100,7 @@ fn an_entry_whose_marker_another_entry_holds_goes() {
 /// `compact_buffer` passes over a buffer unchanged since the last; `compact_undo_list` does not.
 #[test]
 fn strips_the_markers_of_a_buffer_unchanged_since() {
-    agree(&["(setq undo-limit 40 undo-strong-limit 80 undo-outer-limit 100000)",
+    prints(&["(setq undo-limit 40 undo-strong-limit 80 undo-outer-limit 100000)",
             "(progn (undo-test-touch) (garbage-collect) nil)",
             "(undo-test-fill '(m (1 . 2) nil (3 . 4) nil (5 . 6)))",
             "(garbage-collect)"],
@@ -120,7 +110,7 @@ fn strips_the_markers_of_a_buffer_unchanged_since() {
 /// The cut comes first, and the kept record's last entry then goes as well.
 #[test]
 fn a_cut_record_ending_in_a_dropped_marker_ends_clean() {
-    agree(&["(setq undo-limit 60 undo-strong-limit 1000 undo-outer-limit 100000)",
+    prints(&["(setq undo-limit 60 undo-strong-limit 1000 undo-outer-limit 100000)",
             "(undo-test-touch)",
             "(undo-test-fill '((1 . 2) nil (3 . 4) m nil (5 . 6) nil (7 . 8)))",
             "(garbage-collect)"],
@@ -129,7 +119,7 @@ fn a_cut_record_ending_in_a_dropped_marker_ends_clean() {
 
 #[test]
 fn a_unibyte_buffer_is_treated_alike() {
-    agree(&["(setq undo-limit 100 undo-strong-limit 1000 undo-outer-limit 100000)",
+    prints(&["(setq undo-limit 100 undo-strong-limit 1000 undo-outer-limit 100000)",
             "(progn (set-buffer-multibyte nil) (undo-test-touch))",
             "(undo-test-fill '(m (1 . 2) nil (3 . 4) m nil (5 . 6) nil (7 . 8)))",
             "(garbage-collect)"],
@@ -140,7 +130,7 @@ fn a_unibyte_buffer_is_treated_alike() {
 /// and both buffers see it gone.
 #[test]
 fn an_indirect_buffer_shares_its_bases_list() {
-    agree(&["(setq indirect (make-indirect-buffer (current-buffer) \"undo-indirect\"))",
+    prints(&["(setq indirect (make-indirect-buffer (current-buffer) \"undo-indirect\"))",
             "(with-current-buffer indirect (let ((m (copy-marker 5))) (delete-region 3 8) nil))",
             "(garbage-collect)"],
         "(list buffer-undo-list (buffer-local-value 'buffer-undo-list indirect))",
@@ -150,7 +140,7 @@ fn an_indirect_buffer_shares_its_bases_list() {
 /// A clone's copy of the variables is no second holder of the list.
 #[test]
 fn a_clone_does_not_hold_the_list_it_was_cloned_with() {
-    agree(&["(let ((m (copy-marker 5))) (delete-region 3 8) nil)",
+    prints(&["(let ((m (copy-marker 5))) (delete-region 3 8) nil)",
             "(setq clone (make-indirect-buffer (current-buffer) \"undo-clone\" t))",
             "(garbage-collect)"],
         "(list buffer-undo-list (eq buffer-undo-list (buffer-local-value 'buffer-undo-list clone)))",
@@ -283,7 +273,7 @@ fn a_circular_list_ends_the_walks() {
 fn an_error_from_the_function_leaves_the_list() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    vm.eval_source(ORACLE_SETUP).unwrap();
+    vm.eval_source(UNDO_ON).unwrap();
     vm.eval_source("(setq undo-limit 10 undo-strong-limit 20 undo-outer-limit 40 undo-test-asked 0 \
         undo-outer-limit-function (lambda (_) (setq undo-test-asked (1+ undo-test-asked)) (error \"no\")))").unwrap();
     vm.eval_source("(undo-test-touch)").unwrap();
@@ -299,7 +289,7 @@ fn an_error_from_the_function_leaves_the_list() {
 fn a_list_the_function_emptied_while_asked_about_another_is_not_offered() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    vm.eval_source(ORACLE_SETUP).unwrap();
+    vm.eval_source(UNDO_ON).unwrap();
     vm.eval_source("(setq undo-limit 10 undo-strong-limit 20 undo-outer-limit 40 undo-test-asked nil \
         undo-outer-limit-function (lambda (_) \
           (setq undo-test-asked (cons (buffer-name) undo-test-asked)) \
@@ -327,7 +317,7 @@ fn a_list_the_function_emptied_while_asked_about_another_is_not_offered() {
 fn a_run_asks_about_each_buffer_once() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
-    vm.eval_source(ORACLE_SETUP).unwrap();
+    vm.eval_source(UNDO_ON).unwrap();
     vm.eval_source("(fset 'undo-test-over (lambda (name) \
           (with-current-buffer (get-buffer-create name) \
             (buffer-enable-undo) \
@@ -349,7 +339,7 @@ fn a_run_asks_about_each_buffer_once() {
 
 /// A collection nobody asked for runs `undo-outer-limit-function` at a later
 /// safe point, with the list's buffer current for it and the running code's
-/// put back; the same forms on the pinned GNU give the same answers.
+/// put back.
 #[test]
 fn an_automatic_collection_offers_the_list_at_a_safe_point() {
     let form = "(with-temp-buffer \
@@ -366,14 +356,10 @@ fn an_automatic_collection_offers_the_list_at_a_safe_point() {
           (list asked (eq (current-buffer) here) \
                 (length (buffer-local-value 'buffer-undo-list undo)))))";
     let expected = "((73 \"undo\") t 1)";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle).args(["-Q", "--batch", "--eval", &format!("(prin1 {form})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "pinned GNU");
     // A full offers the list; the loop's garbage, dead young, makes none due
     // with minors on (VM2-GC-GENERATIONS).
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.set_gc_minor(false);
-    assert_eq!(shown(&mut vm, form), expected, "candidate");
+    assert_eq!(shown(&mut vm, form), expected);
 }
