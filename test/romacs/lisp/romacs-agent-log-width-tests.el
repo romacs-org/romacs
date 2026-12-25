@@ -205,7 +205,7 @@
                               (cl-some (lambda (line) (face-attribute face line nil t))
                                        '(:strike-through :underline :overline))
                               (equal (face-attribute face :foreground nil t)
-                                     (face-attribute 'romacs-agent-log-rule :foreground nil t))))
+                                     (face-attribute 'romacs-ui-rule :foreground nil t))))
                        faces)))))
 
 (defun romacs-agent-log-width-tests--check-state (work label face)
@@ -225,7 +225,7 @@
     (dotimes (i end)
       (let ((faces (ensure-list (get-text-property i 'face divider))))
         (if (eq work 'running)
-            (should (equal faces '(romacs-agent-log-rule)))
+            (should (equal faces '(romacs-ui-rule)))
           (should (memq 'romacs-agent-log-rule-line faces))
           (when (and accent (= i 1)) (should (memq accent faces))))))
     (if label

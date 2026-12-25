@@ -257,10 +257,18 @@ impl Vm {
         Ok(())
     }
 
+    /// The lines at WINDOW's foot under a layer of its own, which a page
+    /// keeps as it does its context: its parameter `romacs-covered-lines`.
+    fn covered_lines(&mut self, window: Value) -> Result<i64> {
+        let key = self.intern("romacs-covered-lines");
+        let lines = crate::window::Windows::new(self).parameter(window, key).map_err(|_| "no such window")?;
+        Ok(lines.integer_value().unwrap_or(0).max(0))
+    }
+
     fn scroll_window_in(&mut self, window: Value, buffer: Value, whole: bool, n: i64) -> Result<Option<Known>> {
         self.mirror_shown(buffer)?;
         let body_px = self.window_text_body_height(window)?;
-        let context = self.buffer_known(buffer, Known::NextScreenContextLines)?.integer_value().unwrap_or(2).max(0);
+        let context = self.buffer_known(buffer, Known::NextScreenContextLines)?.integer_value().unwrap_or(2).max(0) + self.covered_lines(window)?;
         let margin = self.scroll_margin_rows(window, body_px)?;
         let preserve = self.buffer_known(buffer, Known::ScrollPreserveScreenPosition)?;
         let (start_marker, vscroll) = { let w = self.window(window)?; (w.start, w.vscroll_px) };

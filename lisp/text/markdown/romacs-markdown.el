@@ -298,14 +298,13 @@ answer whether it was."
 (defun romacs-markdown--box (beg end left &optional hide marked)
   "Draw BEG..END, a shown code block's whole lines, on one box, its
 text LEFT columns in, MARKED or not.  With HIDE, its marks being
-hidden, a fence that says nothing takes no line."
+hidden, a fence that says nothing takes no line, nor does the last."
   (romacs-ui-box-shown-code beg end left marked)
   (when hide
     (let ((top (save-excursion (goto-char beg) (min end (1+ (pos-eol))))))
-      (if (romacs-markdown--hide-fence-line top)
-          (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end))
-        ;; Its name takes a row over the code, and what ends it one under it.
-        (unless marked (romacs-markdown--label-code beg top left))))))
+      (unless (or (romacs-markdown--hide-fence-line top) marked)
+        (romacs-markdown--label-code beg top left))
+      (when (and (< top end) (eq (char-before end) ?\n)) (romacs-markdown--hide-fence-line end)))))
 
 (defun romacs-markdown--label-code (beg end left)
   "Say the language of the code whose opening fence is BEG..END, a line, at

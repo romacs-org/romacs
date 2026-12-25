@@ -105,6 +105,10 @@ call's input, or nil for a plan, shown above it."
         (t (romacs-agent-log--keys 'romacs-agent-log-allow "allow" 'romacs-agent-log-allow-always "allow for this session"
                                    'romacs-agent-log-deny "deny"))))
 
+(defun romacs-agent-log--ask-row (event)
+  "The buttons that answer EVENT, a few pixels of the card under them."
+  (concat "  " (romacs-agent-log--ask-keys event) (propertize (romacs-ui-card-air 50) 'romacs-agent-log-air t)))
+
 (defun romacs-agent-log--ask-text (event)
   "The approval block of EVENT, a request: heading, why, what it asks, keys."
   (let ((why (plist-get event :description))
@@ -122,7 +126,7 @@ call's input, or nil for a plan, shown above it."
                 (concat "\n" (if (plist-get event :questions) text (propertize text 'romacs-agent-log-keys 'open)))))
             ;; Half a row over its buttons.
             (propertize (romacs-ui-card-air 50) 'romacs-agent-log-air t)
-            "\n" (propertize (concat "  " (romacs-agent-log--ask-keys event) "\n") 'romacs-agent-log-keys t))))
+            "\n" (propertize (concat (romacs-agent-log--ask-row event) "\n") 'romacs-agent-log-keys t))))
 
 (defun romacs-agent-log--ask-block (event)
   "Draw EVENT, a request, as a block its keys answer."
@@ -160,7 +164,7 @@ call's input, or nil for a plan, shown above it."
                      (event (list :questions (plist-get props 'romacs-agent-log-questions)
                                   :once-only (plist-get props 'romacs-agent-log-once-only)
                                   :plan (plist-get props 'romacs-agent-log-plan)))
-                     (row (romacs-ui-on-block (concat "  " (romacs-agent-log--ask-keys event))
+                     (row (romacs-ui-on-block (romacs-agent-log--ask-row event)
                                               (plist-get props 'romacs-block))))
                 (cl-remf props 'romacs-block)
                 ;; Keep the newline so point and window markers stay on this request.
@@ -611,7 +615,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
         (line 'romacs-agent-log-rule-line))
     (concat (if-let* ((cols (romacs-agent-log--track-width doing)))
                 ;; The sweep paints its own line at the row's midpoint.
-                (propertize (make-string cols ?\s) 'face 'romacs-agent-log-rule)
+                (propertize (make-string cols ?\s) 'face 'romacs-ui-rule)
               (when (or label accent)
                 ;; Stretches, as what a window extends is: text would take
                 ;; its line's height from a label's icon.
@@ -631,7 +635,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
               (start romacs-agent-log--divider)
               ((marker-position start)))
     (list :start start :cols cols :rows 1
-          :kind (list 'rule-sweep 0 'romacs-agent-log-rule
+          :kind (list 'rule-sweep 0 'romacs-ui-rule
                       (romacs-agent-log--accent romacs-agent-log--state) t))))
 
 (defun romacs-agent-log--stop-sweep ()
@@ -658,7 +662,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
                            (concat romacs-agent-log--jobs "\n"))))
          (old (- (if romacs-agent-log--floating (point-max) romacs-agent-log--input) start))
          (prompt (if romacs-agent-log--floating
-                     (concat rows (romacs-agent-log-foot-row))
+                     (concat rows romacs-agent-log-foot-row)
                    (concat rows (propertize (concat (romacs-agent-glyph 'composer) " ")
                                             'face (if romacs-agent-log--sending 'romacs-agent-compose-sending
                                                     'romacs-agent-log-prompt))))))
@@ -671,6 +675,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
     (set-marker romacs-agent-log--end end)
     (romacs-agent-log--sync-gap)
     (when romacs-agent-log--floating
+      (romacs-agent-log-foot-place)
       (romacs-agent-composer-refresh-header (current-buffer)))))
 
 (defun romacs-agent-log--activity-refresh (&optional _window)

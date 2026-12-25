@@ -108,6 +108,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-card-note '((t :inherit shadow))
   "Secondary text on a card: quieter than its words, legible on any tint.")
 
+(defface romacs-ui-card-key '((t :inherit romacs-layer-glow :weight semibold))
+  "A key that does something on a card: the accent, legible on any tint.")
+
 (defface romacs-ui-band '((t :extend t))
   "The band behind the one row at point among many, to the window's edge.")
 
@@ -410,10 +413,15 @@ the wave under each, and the glyph beside its text."
              collect `(,wave :underline (:style wave :color ,(romacs-ui-faces--on colour (list bg) 3.0)))
              collect `(,echo :foreground ,(romacs-ui-faces--on colour (list bg glass) 4.5)))))
 
+(defun romacs-ui-faces--hairline (colours)
+  "The colour of a rule from COLOURS, a table's too: a step toward the text."
+  (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)))
+    (romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg (plist-get colours :glass)) 1.6)))
+
 (defun romacs-ui-faces--rules (colours)
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
-    `((romacs-ui-rule :foreground ,(romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg glass) 1.6))
+    `((romacs-ui-rule :foreground ,(romacs-ui-faces--hairline colours))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--quiet (romacs-color-mix fg bg 0.4) colours (list bg glass))))))
 
@@ -481,13 +489,14 @@ its fill, and a hairline a third of the way to INK."
     (list :background fill :foreground (romacs-color-mix fill (or ink fg) (if ink 0.34 0.16)))))
 
 (defun romacs-ui-faces--with-note (colours surfaces)
-  "SURFACES, faces and their attributes, and COLOURS' `romacs-ui-card-note':
-the text a step toward the background, quiet on each of them."
-  (cons `(romacs-ui-card-note
-          :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35)
-                                               colours
-                                               (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
-        surfaces))
+  "SURFACES, faces and their attributes, and what COLOURS make of small
+text legible on each: `romacs-ui-card-note', the text a step toward the
+background, and `romacs-ui-card-key'."
+  (let ((on (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)))
+    `((romacs-ui-card-note
+       :foreground ,(romacs-ui-faces--quiet (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35) colours on))
+      (romacs-ui-card-key :weight semibold :foreground ,(romacs-ui-faces--on (plist-get colours :accent) on 4.5))
+      ,@surfaces)))
 
 (defconst romacs-ui-faces--selected-share 0.8
   "How much of its contrast on the background a theme's text keeps on the
@@ -545,9 +554,8 @@ of `romacs-ui-selected-tones': outlined near the text's own colour."
     (romacs-ui-faces--with-note
      colours
      `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
-       ,(let ((fill (romacs-ui-faces-surface (plist-get colours :bg) (plist-get colours :fg))))
-          (list 'romacs-ui-table-surface :background fill
-                :foreground (romacs-ui-faces--on (romacs-color-mix fill (plist-get colours :fg) 0.26) (list fill) 1.6)))
+       (romacs-ui-table-surface :background ,(romacs-ui-faces-surface (plist-get colours :bg) (plist-get colours :fg))
+                                :foreground ,(romacs-ui-faces--hairline colours))
       ,muted
       ,@(romacs-ui-faces--selected colours)
       ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)

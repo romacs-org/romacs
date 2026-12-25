@@ -26,64 +26,64 @@
   :group 'romacs-agent)
 
 (defconst romacs-agent-log-quote--width 280
-  "Columns of each line of a quote that show, where a long line wraps.")
+  "Columns of a quote's line that show, where a long line wraps.")
 
 (defconst romacs-agent-log-quote--read 4096
   "How many characters of a message are read for its quote.")
 
-(defconst romacs-agent-log-quote--defined 65536
-  "How many characters at a message's end are read for what its quote's
-links name: definitions stand there, whatever is between.")
+(defconst romacs-agent-log-quote--cut " <"
+  "What follows a message cut for its quote as it is parsed: nothing a link
+or its definition may end in or lead to.  One the cut runs through is
+then none, as what it leads to is not all there.")
 
-(defun romacs-agent-log-quote--labels (start)
-  "What the links in START, a message's, may name, written [so]."
-  (let ((labels nil) (at 0))
-    (while (string-match "\\[\\([^][\n]+\\)\\]\\(?:[^(:]\\|\\'\\)" start at)
-      (push (match-string 1 start) labels)
-      (setq at (match-end 1)))
-    (delete-dups labels)))
-
-(defun romacs-agent-log-quote--definitions (text start)
-  "The definitions at TEXT's end of what the links in START, its first
-part, name; nil for none."
-  (when-let* (((> (length text) (length start))) (labels (romacs-agent-log-quote--labels start)))
-    (let ((wanted (concat "^ \\{0,3\\}\\[" (regexp-opt labels t) "\\]:[ \t]*\n?.+"))
-          (case-fold-search t) (found nil)
-          (at (max (length start) (- (length text) romacs-agent-log-quote--defined))))
-      (while (string-match wanted text at)
-        (push (match-string 0 text) found)
-        (setq at (match-end 0)))
-      (and found (string-join (nreverse found) "\n")))))
+(defun romacs-agent-log-quote--start (text)
+  "What of TEXT is read for its quote: all, or its start, cut at a space
+when one is near."
+  (if (<= (length text) romacs-agent-log-quote--read) text
+    (let* ((end romacs-agent-log-quote--read)
+           (space (string-match-p "[ \t\n][^ \t\n]*\\'" (substring text (- end 256) end))))
+      (concat (substring text 0 (if space (+ (- end 256) space) end)) romacs-agent-log-quote--cut))))
 
 (defun romacs-agent-log-quote--plain (text links)
   "The first part of TEXT as it reads, one document: a span or a fence
-across its lines.  With LINKS, what those in it lead to is known."
-  (let ((start (substring text 0 (min (length text) romacs-agent-log-quote--read))))
-    (if links (romacs-markdown-plain-string-with-links start (romacs-agent-log-quote--definitions text start))
-      (romacs-markdown-plain-string start))))
+across its lines.  With LINKS, what those in it lead to is known, if that
+part says so itself."
+  (let ((start (romacs-agent-log-quote--start text)))
+    (string-remove-suffix romacs-agent-log-quote--cut
+                          (if links (romacs-markdown-plain-string-with-links start) (romacs-markdown-plain-string start)))))
 
 (defun romacs-agent-log-quote-body (text)
   "TEXT without the blank ends a quote could show: the last one of a long
 message is not read."
-  (if (<= (length text) romacs-agent-log-quote--defined) (string-trim text)
+  (if (<= (length text) romacs-agent-log-quote--read) (string-trim text)
     (let ((start (or (string-match-p "[^ \t\n\r]" text) 0)))
       (if (zerop start) text (substring text start)))))
+
+(defun romacs-agent-log-quote--shown (lines)
+  "The first of LINES, as many as a quote shows, and whether the last ends
+short of its line: (SHOWN . SHORT).  Only that one does, after a word."
+  (let ((shown nil) (short nil) (left romacs-agent-log-quote-lines))
+    (while (and lines (not short) (>= (cl-decf left) 0))
+      (let* ((line (pop lines)) (fits (romacs-truncate-words line romacs-agent-log-quote--width)))
+        (setq short (not (equal fits line)))
+        ;; What it leaves out is said below it, once.
+        (push (if short (string-remove-suffix (truncate-string-ellipsis) fits) fits) shown)))
+    (cons (nreverse shown) short)))
 
 (defun romacs-agent-log-quote (text &optional depth indent)
   "Quote the first nonempty lines of TEXT, a message, each after INDENT.
 A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) to draw it anew at."
-  (let* ((body (romacs-agent-log-quote-body text))
-         (links (or (string-search "[" body) (string-search "<" body)))
-         ;; A thematic break says nothing in a preview of a few lines.
-         (lines (seq-remove (lambda (line) (string-match-p "\\`\\([-*_]\\)\\(?:[ \t]*\\1\\)\\{2,\\}\\'" line))
-                            (split-string (romacs-agent-log-quote--plain body links) "\n" t "[ \t]*")))
-         (shown (seq-take lines romacs-agent-log-quote-lines))
-         ;; How many lines it leaves out, when all of it was read.
-         (more (and (<= (length body) romacs-agent-log-quote--read) (- (length lines) (length shown))))
-         (cut (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) romacs-agent-log-quote--width)) shown)))
-         (quote (concat (mapconcat (lambda (line) (concat indent (romacs-truncate line romacs-agent-log-quote--width))) shown "\n")
-                        (and cut (concat "\n" indent (romacs-agent-log--omission more))))))
+  (pcase-let* ((body (romacs-agent-log-quote-body text))
+               (links (or (string-search "[" body) (string-search "<" body)))
+               ;; A thematic break says nothing in a preview of a few lines.
+               (lines (seq-remove (lambda (line) (string-match-p "\\`\\([-*_]\\)\\(?:[ \t]*\\1\\)\\{2,\\}\\'" line))
+                                  (split-string (romacs-agent-log-quote--plain body links) "\n" t "[ \t]*")))
+               (`(,shown . ,short) (romacs-agent-log-quote--shown lines))
+               ;; How many lines it leaves out, when that is known.
+               (more (and (not short) (<= (length body) romacs-agent-log-quote--read) (- (length lines) (length shown))))
+               (quote (concat (mapconcat (lambda (line) (concat indent line)) shown "\n")
+                              (unless (eql more 0) (concat "\n" indent (romacs-agent-log--omission more))))))
     (add-face-text-property 0 (length quote) 'romacs-agent-log-other t quote)
     (if links
         (propertize quote 'romacs-agent-log-quoted (list body romacs-markdown-link-descriptive (or depth 0) indent))

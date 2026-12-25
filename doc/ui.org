@@ -558,10 +558,15 @@ Operations on a =romacs-input-session= struct:
   tracked so the pill reappears automatically when geometry permits.  When
   =PILL-FN= returns =nil=, hides the pill and clears pending-pill tracking
   (leaving any suspended-for-room tracking intact).
-- =COVER-FN=, called in =OWNER= with a number of pixels whenever how much of
-  its window the open input covers from its bottom edge changes, 0 once it
-  hides: a chat ends its page in one row as high
-  (=romacs-agent-log-foot-cover=), so that its last line stands clear.
+- =COVER-FN=, called in =OWNER= with =(WINDOW PIXELS)= whenever what the input
+  or its pill covers may have changed: the window it is over and how much of
+  it from its bottom edge, =nil= and 0 once it covers none.  A chat ends its
+  page in one row as high in that window alone (=romacs-agent-log-foot-cover=),
+  so that its last line stands clear.  Paging in =WINDOW= keeps the lines the
+  input covers there (the window parameter =romacs-covered-lines=); the
+  owner's other windows page and end as they do without an input.
+- A buffer's own =line-spacing= spaces its rows in the input, which grows by
+  them.  Under a header its first row starts with a few pixels of air.
 - =(romacs-input-refresh-header session)= — recomputes =header-line-format= and
   rim/glow frame parameters without full refit.
 - =(romacs-input-visible-p session)= / =(romacs-input-pill-visible-p session)= —

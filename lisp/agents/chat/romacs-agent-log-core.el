@@ -101,10 +101,10 @@ user's own spec still wins."
 (defface romacs-agent-log-queued '((t :inherit romacs-agent-log-note))
   "A message waiting for the turn under way to end.")
 (defface romacs-agent-log-rule '((t :inherit shadow))
-  "A turn's end, and the separator above the composer.")
+  "A turn's end, and what the separator above the composer says at rest.")
 (defface romacs-agent-log-background '((t :inherit success))
   "Work continuing between turns.")
-(defface romacs-agent-log-rule-line '((t :inherit romacs-agent-log-rule :strike-through t :extend t))
+(defface romacs-agent-log-rule-line '((t :inherit romacs-ui-rule :strike-through t :extend t))
   "The separator's rule: a line through its line's newline, extended to
 each window's right edge.  What a window extends is drawn in the faces
 that extend alone: the rule's colour is inherited, not merged.")
@@ -665,7 +665,7 @@ known to n and p."
 (defun romacs-agent-log--key (command &optional map)
   "COMMAND's key in MAP (the transcript's), as the composer's hints show one."
   (propertize (substitute-command-keys (format "\\<%s>\\[%s]" (or map 'romacs-agent-log-transcript-map) command))
-              'face 'romacs-input-key))
+              'face 'romacs-ui-card-key))
 
 (defvar romacs-agent-log--open-command nil
   "Command installed by the transcript to open the item at point.")
@@ -683,7 +683,7 @@ Offer to open the full text only when this view has that command."
                        (concat " " (romacs-counted lines "more line")))
                       (size (format " %s in all" size))
                       (t " more"))))
-    (propertize (concat "..." amount (when key (concat " · " key " shows all")))
+    (propertize (concat "…" amount (when key (concat " · " key " shows all")))
                 'face 'romacs-agent-log-note)))
 
 (defvar-local romacs-agent-log-navigation-predicate nil

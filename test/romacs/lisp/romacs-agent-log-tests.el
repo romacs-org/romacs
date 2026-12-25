@@ -2170,7 +2170,7 @@ none when dropped.")
       (draw :type 'input :text (concat "<romacs-message id=\"m-4\" kind=\"parent\" from=\"lead\">\n"
                                        (make-string (1+ romacs-agent-log-quote--width) ?x) "\n</romacs-message>\n"
                                        "Reply to this message with romacs_task_reply(messageId=\"m-4\", text=...).")))
-    (should (string-match-p "x+…\n\\.\\.\\. [^\n]* shows all" (romacs-agent-log-tests--transcript)))
+    (should (string-match-p "x+\n… [^\n]* shows all" (romacs-agent-log-tests--transcript)))
     (goto-char (point-min))
     (search-forward "Go on")
     (should (equal (filter-buffer-substring (line-beginning-position) (line-end-position)) "Go on"))))
@@ -2186,22 +2186,22 @@ none when dropped.")
         (romacs-agent-log-quote-lines 1)
         (incoming '(:text "a\nb")))
     (define-key romacs-agent-log-transcript-map "z" 'romacs-agent-log-open)
-    (should (string-suffix-p "... 1 more line · z shows all"
+    (should (string-suffix-p "… 1 more line · z shows all"
                              (romacs-agent-log-quote (plist-get incoming :text))))
     (let (romacs-agent-log--open-command)
-      (should (string-suffix-p "... 1 more line"
+      (should (string-suffix-p "… 1 more line"
                                (romacs-agent-log-quote (plist-get incoming :text)))))))
 
 (ert-deftest romacs-agent-log-preview-hints-require-the-open-command ()
   (let ((romacs-agent-log-transcript-map (make-sparse-keymap))
         (earlier (concat (romacs-agent-glyph 'earlier) " earlier turns")))
     (define-key romacs-agent-log-transcript-map "z" 'romacs-agent-log-open)
-    (should (equal (romacs-agent-log--more 4 2 "abc") "... 2 more lines · z shows all"))
+    (should (equal (romacs-agent-log--more 4 2 "abc") "… 2 more lines · z shows all"))
     (should (equal (romacs-agent-log--earlier-line 17) (concat earlier " · z shows them\n")))
     (let ((romacs-agent-log--open-command nil)
           (size (romacs-agent-rows-size "abc")))
-      (should (equal (romacs-agent-log--more 3 2 "abc") "... 1 more line"))
-      (should (equal (romacs-agent-log--more nil 2 "abc") (format "... %s in all" size)))
+      (should (equal (romacs-agent-log--more 3 2 "abc") "… 1 more line"))
+      (should (equal (romacs-agent-log--more nil 2 "abc") (format "… %s in all" size)))
       (let ((line (romacs-agent-log--earlier-line 17)))
         (should (equal line (concat earlier "\n")))
         (should (eq (get-text-property 0 'face line) 'romacs-agent-log-note))

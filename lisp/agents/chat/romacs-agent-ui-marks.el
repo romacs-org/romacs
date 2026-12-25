@@ -53,7 +53,7 @@ user.")
 
 ;;; Header faces
 
-(defface romacs-agent-model '((t :inherit font-lock-type-face))
+(defface romacs-agent-model '((t))
   "The model in a chat's header.")
 (defface romacs-agent-model-next '((t :inherit romacs-agent-model :slant italic))
   "The model a session switches to once its turn ends.")

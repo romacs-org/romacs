@@ -616,6 +616,8 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
         (with-current-buffer buf
           (romacs-agent-composer-mode)
           (setq-local romacs-agent-composer--chat chat
+                      ;; A draft's lines are as far apart as the page's.
+                      line-spacing (buffer-local-value 'line-spacing chat)
                       frame-title-format '(:eval (romacs-agent-composer--title))))
         (setq romacs-agent-log--composer buf)
         (add-hook 'kill-buffer-hook #'romacs-agent-composer--chat-killed nil t)

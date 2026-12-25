@@ -175,9 +175,8 @@ or failed."
         (t 'romacs-ui-card-note)))
 
 (defun romacs-agent-log-threads-doing (words quiet)
-  "WORDS for what a worker at work does, dim as the page's own notes once
-it is QUIET: a card's are too near its text in a light theme."
-  (if quiet (propertize words 'face 'romacs-agent-log-note) words))
+  "WORDS for what a worker at work does, dim once it is QUIET."
+  (if quiet (propertize words 'face 'romacs-ui-card-note) words))
 
 (defun romacs-agent-log-threads--state (row mark columns)
   "What thread ROW, marked with MARK, does.  At its limit it says until when

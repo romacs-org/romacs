@@ -323,7 +323,7 @@
             (let ((last-command-event ?h))
               (romacs-agent-log-type 1))
             (should (buffer-live-p romacs-agent-log--composer))
-            (let ((ov (romacs-input-session-placeholder-ov (romacs-agent-composer--session-of chat))))
+            (let ((ov (romacs-input-session-start-ov (romacs-agent-composer--session-of chat))))
               (with-current-buffer romacs-agent-log--composer
                 (should-not (overlay-get ov 'after-string))
                 ;; Exactly one session/placeholder overlay exists: no orphaned placeholder text.

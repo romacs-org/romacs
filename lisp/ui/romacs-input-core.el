@@ -146,12 +146,17 @@ a scrolled window measures its lines unwrapped."
     (or (seq-find (lambda (other) (zerop (window-hscroll other))) (window-list (window-frame window) 'nomini))
         window)))
 
+(defun romacs-input--row-height (frame)
+  "The pixels a row of the current buffer takes on FRAME, its spacing and all."
+  (+ (frame-char-height frame) (romacs--line-height nil 'spacing)))
+
 (defun romacs-input--measure-rows (columns limit window)
   "The rows the current buffer takes in WINDOW wrapped to COLUMNS, at most LIMIT,
-as the layout that draws it lays it out: overlays, images and all."
+as the layout that draws it lays it out: overlays, images and all.  They
+are not whole where something in it is no whole rows high."
   (let* ((window (romacs-input--unscrolled-window window))
          (frame (window-frame window))
-         (line (frame-char-height frame))
+         (line (romacs-input--row-height frame))
          ;; The input wraps, however narrow the window it is over.
          (truncate-partial-width-windows nil)
          ;; It only marks where rows end, and plain text is read in place.
@@ -160,8 +165,8 @@ as the layout that draws it lays it out: overlays, images and all."
                  ;; The layout reads on to the end of a line it can see.
                  (save-restriction
                    (narrow-to-region (point-min) end)
-                   (ceiling (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))
-                            (float line)))))
+                   (let ((height (cdr (buffer-text-pixel-size nil window (* columns (frame-char-width frame)) (* limit line)))))
+                     (if (zerop (% height line)) (/ height line) (/ height (float line)))))))
          ;; What fills the rows asked for, unless overlays shorten it.
          (enough (+ (point-min) (* 2 limit (1+ columns)))))
     (cond ((and (< enough (point-max)) (>= (funcall rows enough) limit)) limit)
@@ -188,8 +193,10 @@ COLUMNS, from 1 to LIMIT."
   "Compute window-clamped floating input geometry for TEXT over WINDOW.
 Returns a plist (:columns COLS :width WIDTH :lines TOTAL :body BODY
 :header HEADER :fits FITS :too-small SMALL).  WIDTH is in pixels: all the
-room there is, or that of MAX-COLUMNS.  Fits both width and height inside
-WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
+room there is, or that of MAX-COLUMNS.  HEADER-LINES need not be whole: a
+header is as high as its text, a row of CHAR-HEIGHT may be more.  Fits both
+width and height inside WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER
+before counting rows."
   (let* ((cw (max 1 char-width))
          (ch (max 1 char-height))
          (avail-w (- window-width (* 2 side-inset) (* 2 border)))
@@ -197,7 +204,7 @@ WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
          (win-cols (/ avail-w cw))
          (avail-rows (/ avail-h ch))
          (hdr (if (>= avail-rows (+ header-lines 1)) header-lines 0))
-         (room-body (max 0 (- avail-rows hdr)))
+         (room-body (max 0 (floor (- avail-rows hdr))))
          (too-small (or (< room-body 1) (< avail-w (* 8 cw))))
          (cols (let ((base (if max-columns (min max-columns win-cols) win-cols)))
                  (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base))))

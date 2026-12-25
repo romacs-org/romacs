@@ -73,16 +73,12 @@ Requires `romacs-markdown-link' invisibility from Rust on LBEG..LEND."
 
 ;;; Native link resolution
 
-(defun romacs-markdown-links-in-string (text &optional extra-defs)
+(defun romacs-markdown-links-in-string (text)
   "Return Markdown links in TEXT as a list of (BEG END LABEL DEST).
-BEG and END are 0-based character offsets into TEXT.  EXTRA-DEFS, when
-non-nil, is appended after a blank line to supply external reference
-definitions without shifting offsets in TEXT."
+BEG and END are 0-based character offsets into TEXT."
   (let ((len (length text)))
     (with-temp-buffer
       (insert text)
-      (when (and extra-defs (not (string-empty-p extra-defs)))
-        (insert "\n\n" extra-defs "\n"))
       (let ((limit (1+ len))
             (links (romacs-markdown--links (point-min) (point-max)))
             (out nil))
@@ -139,14 +135,13 @@ for a reference link the text outside its block may define."
 
 ;;; Render-time link identity for plain strings
 
-(defun romacs-markdown-plain-string-with-links (text &optional extra-defs)
+(defun romacs-markdown-plain-string-with-links (text)
   "Like `romacs-markdown-plain-string', tagging links with target metadata.
-Each link carries `romacs-markdown-link-target' as (LABEL . DEST).
-EXTRA-DEFS, when non-nil, supplies reference definitions not in TEXT."
+Each link carries `romacs-markdown-link-target' as (LABEL . DEST)."
   (let ((descriptive romacs-markdown-link-descriptive))
     (with-temp-buffer
       (insert text)
-      (let* ((cutoff (prog1 (point-max) (when extra-defs (insert "\n\n" extra-defs "\n"))))
+      (let* ((cutoff (point-max))
              (links (romacs-markdown--links (point-min) (point-max)))
              (codes (with-silent-modifications
                       (cddr (romacs-markdown--fontify-buffer (point-min) cutoff romacs-markdown-faces)))))
@@ -155,10 +150,9 @@ EXTRA-DEFS, when non-nil, supplies reference definitions not in TEXT."
         (romacs-markdown--bar-quotes (point-min) cutoff)
         (romacs-markdown--box-codes codes cutoff t)
         (pcase-dolist (`(,lbeg ,lend . ,dest) links)
-          (when (and (< lbeg cutoff) (not (string-empty-p dest)))
-            (let ((label (romacs-markdown--link-label-in-buf lbeg (min lend cutoff))))
-              (put-text-property lbeg (min lend cutoff)
-                                 'romacs-markdown-link-target (cons label dest)))))
+          (unless (string-empty-p dest)
+            (put-text-property lbeg lend 'romacs-markdown-link-target
+                               (cons (romacs-markdown--link-label-in-buf lbeg lend) dest))))
         (unless descriptive
           (romacs-markdown-clear-link-invisibility (point-min) cutoff))
         (let ((at (point-min))

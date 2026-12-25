@@ -24,7 +24,7 @@
   (min-lines 1) (max-lines 10) (align 'center)
   (side-inset 16) (bottom-inset 22) (top-inset 12)
   header-fn rim-fn pill-fn cover-fn placeholder on-pill-click
-  placeholder-ov dismiss-map last-geom last-rim pill-last-geom
+  start-ov dismiss-map last-geom last-rim pill-last-geom covered-window
   open-p pill-open-p pending-pill-p suspended-p destroyed-p)
 
 (defvar romacs-input--sessions nil
@@ -53,7 +53,7 @@
               ((not (romacs-input-session-destroyed-p session))))
     (romacs-input-sync-placeholder
      (current-buffer)
-     (romacs-input-session-placeholder-ov session)
+     (romacs-input-session-start-ov session)
      (romacs-input-session-placeholder session))
     (when (romacs-input-session-open-p session)
       (romacs-input-fit session (romacs-input-session-window session)))))
@@ -71,10 +71,9 @@
               ((buffer-live-p buf)))
     (with-current-buffer buf
       (setq-local romacs-input--session session)
-      (when-let* ((text (romacs-input-session-placeholder session)))
-        (let ((ov (make-overlay (point-min) (point-min) nil t nil)))
-          (setf (romacs-input-session-placeholder-ov session) ov)
-          (romacs-input-sync-placeholder buf ov text)))
+      (let ((ov (make-overlay (point-min) (point-min) nil t nil)))
+        (setf (romacs-input-session-start-ov session) ov)
+        (romacs-input-sync-placeholder buf ov (romacs-input-session-placeholder session)))
       (add-hook 'after-change-functions #'romacs-input--session-on-change 50 t)
       (add-hook 'kill-buffer-hook #'romacs-input--buffer-killed -50 t)
       (let ((local (current-local-map))
@@ -93,13 +92,13 @@
                         (cons entry minor-mode-overriding-map-alist))))))))
 
 (defun romacs-input--detach-buffer (session)
-  "Remove placeholder overlay, refit hook, and fallback dismiss keys from SESSION."
+  "Remove from SESSION's buffer what `romacs-input--attach-buffer' put there."
   (when-let* ((buf (romacs-input-session-buffer session))
               ((buffer-live-p buf)))
     (with-current-buffer buf
       (remove-hook 'after-change-functions #'romacs-input--session-on-change t)
       (remove-hook 'kill-buffer-hook #'romacs-input--buffer-killed t)
-      (when-let* ((ov (romacs-input-session-placeholder-ov session))
+      (when-let* ((ov (romacs-input-session-start-ov session))
                   ((overlayp ov)))
         (delete-overlay ov))
       (when-let* ((entry (romacs-input-session-dismiss-map session)))
@@ -107,7 +106,7 @@
                     (delq entry minor-mode-overriding-map-alist)))
       (when (eq romacs-input--session session)
         (setq-local romacs-input--session nil))))
-  (setf (romacs-input-session-placeholder-ov session) nil
+  (setf (romacs-input-session-start-ov session) nil
         (romacs-input-session-dismiss-map session) nil))
 
 (defun romacs-input--session-tracked-p (session)
@@ -133,10 +132,6 @@
         (romacs-input-destroy s)))))
 (put 'romacs-input--owner-killed 'permanent-local-hook t)
 
-(defvar-local romacs-input--own-context nil
-  "This owner's `next-screen-context-lines' before an input covered some
-of its rows, (LOCAL . VALUE), LOCAL nil for a value not its own.")
-
 (defun romacs-input--covered (session)
   "The pixels at the foot of its owner's window that SESSION's input, or
 its pill, covers."
@@ -148,25 +143,21 @@ its pill, covers."
     (if frame (+ (frame-pixel-height frame) (romacs-input-session-bottom-inset session)) 0)))
 
 (defun romacs-input--sync-covered (session)
-  "Tell SESSION's owner how much its input covers, and have a page through
-it keep those rows too: paging, a reader sees every line above the input."
-  (when (buffer-live-p (romacs-input-session-owner session))
-    (with-current-buffer (romacs-input-session-owner session)
-      (let* ((pixels (romacs-input--covered session))
-             (rows (if (zerop pixels) 0 (ceiling pixels (romacs--line-height (romacs-input-session-window session))))))
-        (when-let* ((cover (romacs-input-session-cover-fn session))) (funcall cover pixels))
-        (cond ((> rows 0)
-               (unless romacs-input--own-context
-                 (setq romacs-input--own-context
-                       (cons (local-variable-p 'next-screen-context-lines) next-screen-context-lines)))
-               (setq-local next-screen-context-lines
-                           (+ rows (if (car romacs-input--own-context) (cdr romacs-input--own-context)
-                                     (default-value 'next-screen-context-lines)))))
-              (romacs-input--own-context
-               (if (car romacs-input--own-context)
-                   (setq next-screen-context-lines (cdr romacs-input--own-context))
-                 (kill-local-variable 'next-screen-context-lines))
-               (setq romacs-input--own-context nil)))))))
+  "Say how much of its window SESSION's input covers: to paging there,
+which keeps the lines under the input, and to SESSION's owner.  A window
+the input left is as before."
+  (let* ((pixels (romacs-input--covered session))
+         (window (and (> pixels 0) (romacs-input-session-window session)))
+         (left (romacs-input-session-covered-window session)))
+    (when (and (window-live-p left) (not (eq left window)))
+      (set-window-parameter left 'romacs-covered-lines nil))
+    (setf (romacs-input-session-covered-window session) window)
+    (when window
+      (set-window-parameter window 'romacs-covered-lines
+                            (ceiling pixels (romacs--line-height window))))
+    (when-let* ((cover (romacs-input-session-cover-fn session))
+                (owner (romacs-input-session-owner session)) ((buffer-live-p owner)))
+      (with-current-buffer owner (funcall cover window pixels)))))
 
 (defun romacs-input--owner-zoomed ()
   "The current buffer's rows are of another height: count those covered anew."
@@ -179,8 +170,9 @@ it keep those rows too: paging, a reader sees every line above the input."
           header-fn rim-fn pill-fn cover-fn
           placeholder on-pill-click)
   "Create a floating input session anchored to OWNER for companion BUFFER.
-COVER-FN is called in OWNER with the pixels at the foot of its window that
-the input, or its pill, covers, whenever it is placed or hidden."
+COVER-FN is called in OWNER with the window the input, or its pill, covers
+the foot of and by how many pixels, whenever it is placed or hidden: nil and
+0 when it covers none."
   (let ((session (romacs-input--session-make
                   :owner owner :buffer buffer
                   :min-lines min-lines :max-lines max-lines
@@ -373,22 +365,37 @@ BUFFER defaults to the current buffer."
 (defun romacs-input--session-geometry (session win root)
   "Compute `romacs-input-geometry' for SESSION over WIN on ROOT."
   (let ((edges (window-edges win t nil t))
-        (border (if romacs-layer-glass (romacs-input--look :padding) 1)))
+        (border (if romacs-layer-glass (romacs-input--look :padding) 1))
+        (row (with-current-buffer (romacs-input-session-buffer session) (romacs-input--row-height root))))
     (cons edges
           (romacs-input-geometry
            (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
-           (frame-char-width root) (frame-char-height root) border
+           (frame-char-width root) row border
            (romacs-input-session-buffer session)
-           (romacs-input-session-min-lines session)
+           ;; An empty buffer measures nothing, not the air over its row either.
+           (+ (romacs-input-session-min-lines session) (if (romacs-input-session-header-fn session) 0.25 0))
            (romacs-input-session-max-lines session)
            :side-inset (romacs-input-session-side-inset session)
            :bottom-inset (romacs-input-session-bottom-inset session)
            :top-inset (romacs-input-session-top-inset session)
-           :header-lines (if (romacs-input-session-header-fn session) 1 0)
+           :header-lines (cond ((not (romacs-input-session-header-fn session)) 0)
+                               ((= row (frame-char-height root)) 1)
+                               (t (/ (frame-char-height root) (float row))))
            :window (romacs-input--measuring-window (romacs-input-session-frame session) win)))))
 
 (defvar-local romacs-input-after-fit-hook nil
   "Hook run in the input buffer after its floating frame is repositioned.")
+
+(defconst romacs-input--header-air (propertize " " 'display '(space :width (1) :height 1.1 :ascent 100))
+  "What the first row starts with under a header: a space that makes it a
+few pixels taller above, so the header's words are not its first line.")
+
+(defun romacs-input--sync-header (session shown)
+  "Show SESSION's header and the air under it when SHOWN, or neither."
+  (overlay-put (romacs-input-session-start-ov session) 'before-string
+               (and shown (romacs-input-session-header-fn session) romacs-input--header-air))
+  (if shown (romacs-input-refresh-header session)
+    (with-current-buffer (romacs-input-session-buffer session) (setq-local header-line-format nil))))
 
 (defun romacs-input--apply-fit (session win root edges geom force)
   "Show or update SESSION's frame over WIN on ROOT for EDGES and GEOM."
@@ -415,9 +422,7 @@ BUFFER defaults to the current buffer."
           (set-window-margins (frame-root-window frame) 1 1)
           (with-current-buffer buf (run-hooks 'romacs-input-after-fit-hook)))
         (romacs-input--sync-covered session))
-      (if (> (plist-get geom :header) 0)
-          (romacs-input-refresh-header session)
-        (with-current-buffer buf (setq-local header-line-format nil))))
+      (romacs-input--sync-header session (> (plist-get geom :header) 0)))
     (when (and (frame-live-p (romacs-input-session-frame session)) (plist-get geom :fits))
       (romacs-input--show-top (frame-root-window (romacs-input-session-frame session))))
     (romacs-input-session-frame session)))
@@ -539,7 +544,8 @@ When INITIAL-TEXT is a character or string, insert it at the end of BUFFER."
           ;; A chat no window shows has no pill to write.
           (if (or win (romacs-input-window-for s))
               (romacs-input-sync-pill s win)
-            (romacs-input--pill-hide s)))))))
+            (romacs-input--pill-hide s)))))
+      (unless (romacs-input-session-destroyed-p s) (romacs-input--sync-covered s))))
   (romacs-input--sync-hooks))
 
 (defun romacs-input--refresh-session-cursors (&rest _)

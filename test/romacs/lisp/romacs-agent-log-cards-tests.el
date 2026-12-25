@@ -207,15 +207,39 @@
     (should (= (buffer-size) (- (progn (widen) (point-max)) (point-min))))
     (should (string-match-p "9s\n\n\n?.*followup\n\n" (shown)))))
 
-;; Defect: all of a message was read for the few lines shown, so what one
-;; of them links to by name must be found without that.
-(ert-deftest romacs-agent-log-cards-a-quote-finds-what-its-links-name ()
-  (let* ((quote (romacs-agent-log-quote (concat "See [the plan][P 1] and [abc].\n\n" (make-string 9000 ?x)
-                                                "\n\n[other]: https://no.example\n[p 1]: https://plan.example\n[abc]:\n  <https://abc.example>\n")))
-         (target (lambda (words) (get-text-property (string-search words quote) 'romacs-markdown-link-target quote))))
-    (should (string-prefix-p "See the plan and abc.\n" (substring-no-properties quote)))
-    (should (equal (cdr (funcall target "the plan")) "https://plan.example"))
-    (should (equal (cdr (funcall target "abc")) "https://abc.example"))))
+;; Defect: a quote reads the start of a long message, and what a link there
+;; led to was looked up by name in the rest: in an example, or in half a URL.
+(ert-deftest romacs-agent-log-cards-a-quote-links-only-what-it-read ()
+  (cl-flet ((target (text words)
+              (let ((quote (romacs-agent-log-quote text)))
+                (cdr (get-text-property (string-search words quote) 'romacs-markdown-link-target quote))))
+            (up-to (end) (concat "See [plan][p] and [more][m].\n\n[m]: https://more.example\n\n"
+                                 (make-string (- romacs-agent-log-quote--read 57 (length end)) ?字) end)))
+    (let ((far (concat "See [plan][p].\n\n" (make-string 4600 ?字) "\n\n```\n[p]: https://wrong.example\n```\n\n[p]: https://right.example\n")))
+      (should-not (target far "plan"))
+      (should (string-prefix-p "See [plan][p].\n字" (substring-no-properties (romacs-agent-log-quote far)))))
+    (dolist (end '("\n\n[p]: https://example.org" "\n\n[p]: https://example.org/a "))
+      (let ((text (concat (up-to end) "/doc/plan.html")))
+        (should (= (string-search "/doc" text) romacs-agent-log-quote--read))
+        (should-not (target text "plan"))
+        (should (equal (target text "more") "https://more.example"))))
+    ;; Cut between its two halves, a link by another name is none by its own.
+    (let ((text (concat "[more][m]\n\n[m]: https://more.example\n\n" (make-string (- romacs-agent-log-quote--read 41) ?\n) "[m][p]\n\n[p]: https://plan.example")))
+      (should (= (string-search "[p]" text) romacs-agent-log-quote--read))
+      (should-not (member "m" (string-lines (romacs-agent-log-quote text)))))
+    ;; No space for longer than one is looked for.
+    (let ((text (concat (make-string 3600 ?字) "[plan](https://example.org/" (make-string 900 ?a) ")")))
+      (should-not (text-property-not-all 0 (length (romacs-agent-log-quote text)) 'romacs-markdown-link-target nil (romacs-agent-log-quote text))))))
+
+;; Defect: a message was cut inside a word wherever a line of it was long,
+;; so what followed read as damaged.
+(ert-deftest romacs-agent-log-cards-a-quote-is-cut-once-after-a-word ()
+  (let* ((long (mapconcat #'identity (make-list 60 "Ζωγραφίσατε") " "))
+         (lines (split-string (substring-no-properties (romacs-agent-log-quote (concat "First.\n\n" long "\n\nLast."))) "\n")))
+    (should (equal (car lines) "First."))
+    (should (string-suffix-p " Ζωγραφίσατε" (nth 1 lines)))
+    (should (string-prefix-p "… more" (nth 2 lines)))
+    (should-not (nthcdr 3 lines))))
 
 ;; Defect: a quote of what was sent kept links as they showed when it was
 ;; drawn, and a click on one found nothing.
