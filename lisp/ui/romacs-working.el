@@ -249,8 +249,9 @@ display's thirty in a second, six for the slow wave, or three on the way."
              collect (cons hold (romacs-working--picture cols stage (- (/ (* float-pi at) 2)) (/ (* float-pi at) 2))))))
 
 (defun romacs-working--film (cols stage)
-  "The film of a thread COLS columns long at STAGE, a number of `romacs-working--stages'.
-It is drawn when first asked for: much that loads this shows none."
+  "The film of a thread COLS columns long at STAGE.
+That is a number of `romacs-working--stages'.  It is drawn when first
+asked for: much that loads this shows none."
   (let ((film (intern (format "romacs-working-%d-%d" cols stage))))
     (unless (get film 'romacs-film)
       ;; Still, it shows the first: its strands cross in the middle.
