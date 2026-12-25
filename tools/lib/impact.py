@@ -689,12 +689,12 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 for user in sorted(users):
                     files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
                 cross = cross_includers(path, sources, f'{pdir}/tests/', by_dir)
-                for user_package, user_file in sorted(cross):
+                for user_package, user_file in sorted(cross, key=lambda pair: (pair[0], pair[1] or '')):
                     if user_file:
                         files.setdefault(f'{user_package}::{user_file}', f'includes {path}')
                     else:
                         whole(user_package, f'includes {path}')
-                if not users and not cross:
+                if not users:
                     whole(package, f'{rest}: no test file names it')
             elif rest == 'tests/all/standalone.txt' and package in test_modules.PACKAGES:
                 packages.setdefault(package, f'{rest} changed')
