@@ -51,6 +51,16 @@
             (buffer-string))
         (when right (delete-window right))))))
 
+(defun romacs-agent-log-width-tests--sans-threads (text)
+  "TEXT without the lines of threads, which alone fit the window."
+  (with-temp-buffer
+    (insert text)
+    (goto-char (point-min))
+    (setq-local inhibit-read-only t)
+    (while-let ((line (text-property-search-forward 'romacs-agent-log-delegated-thread)))
+      (delete-region (prop-match-beginning line) (prop-match-end line)))
+    (buffer-string)))
+
 (ert-deftest romacs-agent-log-width-text-and-properties-match-across-windows ()
   (romacs-agent-log-width-tests--shown
     (let* ((title (concat "Long worker title " (make-string 160 ?w)))
@@ -69,7 +79,8 @@
           (should (text-property-any 0 (length text) 'romacs-agent-log-queued queued text)))
         (cl-mapc (lambda (layout text)
                    (ert-info ((format "Window widths %S versus (40)" layout))
-                     (should (equal-including-properties (car snapshots) text))))
+                     (should (equal-including-properties (romacs-agent-log-width-tests--sans-threads (car snapshots))
+                                                         (romacs-agent-log-width-tests--sans-threads text)))))
                  (cdr layouts) (cdr snapshots))))))
 
 (ert-deftest romacs-agent-log-width-live-deltas-do-not-read-window-geometry ()
@@ -137,6 +148,17 @@
               (should (= (buffer-modified-tick) tick))))
         (remove-hook 'window-size-change-functions record-size t)
         (kill-buffer other)))))
+
+(ert-deftest romacs-agent-log-width-threads-fit-the-window-as-it-is-resized ()
+  (romacs-agent-log-width-tests--shown
+    (setf (romacs-agent-children-rows session)
+          (list (list :id "w" :title "Worker" :key 'working :harness 'claude :model "claude-opus-5-6")))
+    (cl-flet ((model-at (cols)
+                (set-frame-width (selected-frame) cols)
+                (romacs--run-window-change-functions)
+                (save-excursion (goto-char (point-min)) (and (search-forward "opus-5-6" nil t) t))))
+      (romacs-agent-log--activity-refresh)
+      (should (equal (mapcar #'model-at '(80 50 80)) '(t nil t))))))
 
 (defun romacs-agent-log-width-tests--divider ()
   "Return the divider line with its properties."

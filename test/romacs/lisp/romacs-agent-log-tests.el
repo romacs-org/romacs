@@ -336,17 +336,11 @@ them inherits."
         (romacs-agent-ui--summarize-children session)
         (romacs-agent-log--activity-refresh)
         (let* ((bounds (romacs-agent-log-activity-bounds))
-               (start (text-property-not-all (car bounds) (cdr bounds) 'romacs-agent-log-delegated-thread nil))
-               (mark (or (romacs-icon 'romacs) (romacs-agent-glyph 'romacs))))
+               (start (text-property-not-all (car bounds) (cdr bounds) 'romacs-agent-log-delegated-thread nil)))
           (should (= (cdr bounds) romacs-agent-log--divider))
           (should (equal (get-text-property start 'romacs-agent-log-delegated-thread) "worker"))
-          (should (string-search mark (buffer-substring-no-properties start (cdr bounds))))
-          (should (eq (get-text-property start 'face) 'romacs-agent-log-delegated-work))
-          (save-excursion
-            (goto-char start)
-            (search-forward "Review the patch" (line-end-position))
-            (should (eq (get-text-property (1- (point)) 'face) 'romacs-agent-log-delegated-title))
-            (should (eq (face-attribute 'romacs-agent-log-delegated-title :weight) 'bold)))
+          ;; At work it needs nothing of the user, and has no colour.
+          (should (eq (get-text-property start 'face) 'romacs-ui-card-note))
           (goto-char start)
           (should (eq (key-binding (kbd "RET")) 'romacs-agent-log-open))
           (cl-letf (((symbol-function 'romacs-agent-show)
@@ -359,8 +353,11 @@ them inherits."
         (romacs-agent-log--activity-refresh)
         (pcase-let ((`(,start . ,end) (romacs-agent-log-activity-bounds)))
           (should (string-search "Needs approval" (buffer-substring-no-properties start end)))
-          ;; Its mark is no fainter than those of threads at work.
-          (should (text-property-any start end 'face 'romacs-working-waiting)))
+          ;; Its mark and its words both say so.
+          (dolist (text '("◆" "Needs approval"))
+            (goto-char start)
+            (search-forward text end)
+            (should (eq (get-text-property (1- (point)) 'face) 'romacs-agent-approval))))
         (setf (romacs-agent-state child) 'idle
               (romacs-agent-settled-seq child) romacs-agent--inactive-settlement)
         (romacs-agent-ui--summarize-children session)

@@ -11,8 +11,9 @@
 ;;
 ;; `romacs-agent-log-threads-of' reads worker rows once.  From then on
 ;; `romacs-agent-log-threads-change' takes one row at a time, and the threads
-;; that ended cost it nothing, however many there are.  The view
-;; (romacs-agent-log-activity.el) draws what this says.
+;; that ended cost it nothing, however many there are.  Their lines make
+;; one card, each line a card of its own that joins the one above it: the
+;; view (romacs-agent-log-activity.el) writes only those that changed.
 
 ;;; Code:
 
@@ -20,6 +21,9 @@
 (require 'romacs-agent-core)
 (require 'romacs-agent-status)
 (require 'romacs-agent-selection)
+(require 'romacs-agent-glyphs)
+(require 'romacs-agent-ui-marks)
+(require 'romacs-ui-card)
 
 (defconst romacs-agent-log-threads-cap 8
   "How many threads have a row.  Those that need the user all have one.")
@@ -91,6 +95,57 @@ Within a day of NOW that is the hour, else the day."
               ((not (string-empty-p model))))
     (romacs-agent-ui--instance nil harness model nil)))
 
+;;; The card's lines
+
+(defconst romacs-agent-log-threads--columns '((90 18 18) (64 15 14))
+  "The columns of a line's state and model on a card at least so wide, as
+\(WIDTH STATE MODEL).  The first leaves the state room for a time.")
+
+(defun romacs-agent-log-threads-clip (text width)
+  "A single line of TEXT that fits WIDTH."
+  (let ((line (if (string-match-p "  \\|[^ -~]" text)
+                  (replace-regexp-in-string "[[:space:]]+" " " text)
+                text)))
+    ;; The caller can add a face to the result, even when it fits.
+    (if (<= (string-width line) width) (copy-sequence line)
+      (truncate-string-to-width line width nil nil (truncate-string-ellipsis)))))
+
+(defun romacs-agent-log-threads--card (&rest parts)
+  "One line of the threads' card, of `romacs-ui-card's PARTS."
+  (apply #'romacs-ui-card nil :id 'romacs-agent-log-threads parts))
+
+(defun romacs-agent-log-threads--state (row columns)
+  "What thread ROW does, in COLUMNS."
+  (let ((label (pcase (romacs-agent-log-threads-key row)
+                 ('watching "Waits for a job")
+                 ('limited (let ((until (romacs-agent-log-threads-label row))) (if (<= (length until) columns) until "Limit")))
+                 (_ (romacs-agent-log-threads-label row)))))
+    (propertize label 'face (if (romacs-agent-log-threads-asks-p row) 'romacs-agent-approval 'romacs-ui-card-note))))
+
+(defun romacs-agent-log-threads--mark (row)
+  "The mark of thread ROW, not at work."
+  (if (romacs-agent-log-threads-asks-p row) (propertize (romacs-agent-glyph 'chip-you) 'face 'romacs-agent-approval)
+    (propertize (romacs-agent-glyph 'chip-rests) 'face 'romacs-ui-card-note)))
+
+(defun romacs-agent-log-threads-line (row mark width)
+  "Thread ROW's line on a card WIDTH columns wide, after MARK, two columns,
+if it is at work.  Its state and model stand at stops from the card's right
+edge.  Short of room, the model goes first, and the title is cut last."
+  (pcase-let* ((`(,state ,model) (cdr (or (seq-find (lambda (stops) (>= width (car stops))) romacs-agent-log-threads--columns)
+                                          '(0 15 nil))))
+               ;; A card's lines stand in two columns from either edge.
+               (state-at (+ 2 state (if model (+ 2 model) 0))))
+    (cl-flet ((stop (at) (propertize " " 'display `(space :align-to (- right ,at)))))
+      (romacs-agent-log-threads--card
+       :head (concat (or mark (romacs-agent-log-threads--mark row))
+                     (propertize " " 'display '(space :align-to 5))
+                     (romacs-agent-log-threads-clip (or (plist-get row :title) "Delegated thread")
+                                                    (max 8 (- width state-at 5 2)))
+                     (stop state-at) (romacs-agent-log-threads--state row state)
+                     (when-let* ((name (and model (romacs-agent-log-threads-model row))))
+                       (concat (stop (+ 2 model))
+                               (propertize (romacs-agent-log-threads-clip name model) 'face 'romacs-ui-card-note))))))))
+
 ;;; The round
 
 (cl-defstruct (romacs-agent-log-threads (:constructor romacs-agent-log-threads--make) (:copier nil))
@@ -159,6 +214,28 @@ a new one.  Non-nil when that changed more than ROW's own line."
   "The rows THREADS show."
   (take (max romacs-agent-log-threads-cap (romacs-agent-log-threads-asking threads))
         (romacs-agent-log-threads-open threads)))
+
+;;; What the card says of all of them
+
+(defun romacs-agent-log-threads-head (threads)
+  "The first line of THREADS' card: how many, and who waits or how they ended."
+  (let ((total (romacs-agent-log-threads-total threads)) (asking (romacs-agent-log-threads-asking threads))
+        (failed (romacs-agent-log-threads-failed threads)))
+    (romacs-agent-log-threads--card
+     :head (romacs-ui-card-head (if (= total 1) "1 thread" (format "%d threads" total))
+                                :meta (cond ((> asking 0) (format "%d waiting on you" asking))
+                                            ((romacs-agent-log-threads-open threads) nil)
+                                            ((> failed 0) (format "%d failed" failed))
+                                            (t "all done"))))))
+
+(defun romacs-agent-log-threads-more (threads)
+  "The last line of THREADS' card, for those under way or ended without a
+row, or nil.  All ended, the first line says so."
+  (let* ((shown (length (romacs-agent-log-threads-shown threads))) (more (- (romacs-agent-log-threads-total threads) shown))
+         (failed (romacs-agent-log-threads-failed threads)))
+    (when (and (> shown 0) (> more 0))
+      (romacs-agent-log-threads--card
+       :footer (concat (format "%d more" more) (and (> failed 0) (format ", %d failed" failed)))))))
 
 (provide 'romacs-agent-log-threads)
 ;;; romacs-agent-log-threads.el ends here
