@@ -506,8 +506,34 @@ fn inspect_save(store: &Path, snapshot: &InspectSnapshot, live: &InspectStore) -
     for (_, path) in &saved[..surplus] {
         if live.stopped() { break; }
         let _ = std::fs::remove_file(path);
+        #[cfg(test)]
+        prune_pause::after_removal(live);
     }
     Ok(())
+}
+
+/// Hold the store's writer in a prune, for the test of a stop that finds it there.
+#[cfg(test)]
+pub(crate) mod prune_pause {
+    use super::{Duration, InspectStore, Mutex, inspect_lock};
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    static ARMED: Mutex<Option<Sender<()>>> = Mutex::new(None);
+
+    /// The next prune's first removal is told here, and the writer then
+    /// waits for its stop.
+    pub(crate) fn arm() -> Receiver<()> {
+        let (removed, told) = channel();
+        *inspect_lock(&ARMED) = Some(removed);
+        told
+    }
+
+    /// Return once STORE is stopped. The prune itself must then see the stop.
+    pub(super) fn after_removal(store: &InspectStore) {
+        let Some(removed) = inspect_lock(&ARMED).take() else { return };
+        let _ = removed.send(());
+        let _ = store.changed.wait_timeout_while(store.lock(), Duration::from_secs(30), |queue| !queue.stopped);
+    }
 }
 
 fn inspect_store_thread(directory: &Path, store: &InspectStore) {

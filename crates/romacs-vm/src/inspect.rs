@@ -374,31 +374,31 @@ pub(crate) mod tests {
 
     /// A stop finds the store's writer pruning a full store: the writer ends
     /// at its next file call rather than finish, and the store stays as the
-    /// stop left it.
+    /// stop left it. The writer is held after its first removal until the
+    /// stop, so the stop always comes in the middle of the prune.
     #[test]
     fn a_stop_ends_a_long_prune_at_once() {
+        const SAVED: usize = 40;
         use std::os::unix::fs::PermissionsExt;
         let _turn = inspection();
         let root = std::env::temp_dir().join(format!("romacs-inspect-prune-{}", std::process::id()));
         let store = root.join("debug");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for n in 0..20_000 { std::fs::write(store.join(format!("inspect-0-{n}.json")), "").unwrap(); }
+        for n in 0..SAVED { std::fs::write(store.join(format!("inspect-0-{n}.json")), "").unwrap(); }
+        let removed = crate::host::inspect_prune_pause::arm();
         crate::host::inspect_listen(root.to_str().unwrap(), store.to_str()).unwrap();
         let generation = crate::host::inspect_generation();
         crate::host::inspect_publish(generation, "{}".into());
+        removed.recv_timeout(std::time::Duration::from_secs(30)).expect("the writer never pruned");
         let saved = store.join(format!("inspect-{}-{generation}.json", std::process::id()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !saved.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         assert!(saved.exists(), "the snapshot was never saved");
         crate::host::inspect_stop();
+        // The new snapshot came, and one old file went before the stop.
         let count = || std::fs::read_dir(&store).unwrap().count();
-        let left = count();
+        assert_eq!(count(), SAVED, "the writer pruned on after the stop");
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert_eq!(count(), left, "the writer pruned after the stop");
-        assert!(left > 1_000, "the stop waited for the whole prune: {left} files left");
+        assert_eq!(count(), SAVED, "the writer pruned after the stop returned");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
