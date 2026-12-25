@@ -76,6 +76,11 @@
           (delete-char -1)
           (should (equal (caar (romacs-agent-complete-candidates)) "#1")))))))
 
+(ert-deftest romacs-agent-complete-reference-by-its-title ()
+  "A title is found without its accents, whatever the case."
+  (should (equal (romacs-agent-complete--filter '(("#7" "PR · Δοκιμή") ("#8" "PR · Other")) ?# "ΔΟΚΙΜΗ")
+                 '(("#7" "PR · Δοκιμή")))))
+
 (ert-deftest romacs-agent-complete-pending-path-guards-return ()
   (with-temp-buffer
     (setq-local romacs-agent-log--session (romacs-agent--make))

@@ -102,7 +102,7 @@ Alist of NAME (string without leading `/') to a plist:
         (cond ((string-prefix-p query (substring (car row) 1) t) (push row prefixes))
               ((or (member (car row) matches)
                    (and (eq trigger ?#) (not (nth 2 row))
-                        (string-search (downcase query) (downcase (cadr row)))))
+                        (string-search (romacs-search-fold query) (romacs-search-fold (cadr row)))))
                (push row others))))
       (nconc (nreverse prefixes) (nreverse others)))))
 
