@@ -161,8 +161,9 @@ RULED.  Each call is another row, so give one value to a whole row."
 
 (defun romacs-ui-ruled-row ()
   "The `romacs-block' of one row of a table that stands on no card: a
-hairline under it, as wide as its text.  Each call is another row."
-  (list 'romacs-block :radius 0 :extent 'fit :rule 'romacs-ui-table-surface))
+hairline under it, as wide as its text, midway between its letters and the
+next row's.  Each call is another row."
+  (list 'romacs-block :radius 0 :extent 'fit :bleed '(0 . (0 . 5)) :rule 'romacs-ui-table-surface))
 
 (defface romacs-ui-row-tall '((t :height 1.4))
   "The face of a space that makes its line taller below its text: the air
