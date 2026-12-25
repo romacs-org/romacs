@@ -14,8 +14,7 @@
 //!   same rounded-rect distance.
 //!
 //! The output textures hold linear premultiplied colour; a compositor samples
-//! them as premultiplied. Timestamps bracket every target's pass when the
-//! device has timestamp queries.
+//! them as premultiplied.
 
 mod batch;
 mod color;
@@ -24,10 +23,8 @@ mod paths;
 mod pipelines;
 mod rects;
 mod targets;
-mod timing;
 
 pub use romacs_scene::draw;
-pub(crate) use timing::TargetTiming;
 
 use crate::image_cache::ImageCache;
 use crate::shader_surface_cache::ShaderSurfaceCache;
@@ -113,7 +110,6 @@ pub struct ScenePass {
     paths: paths::PathCache,
     targets: targets::TargetPool,
     arenas: encode::Arenas,
-    timer: Option<timing::SceneTimer>,
     max_dimension: u32,
 }
 
@@ -123,7 +119,6 @@ impl ScenePass {
     #[must_use]
     pub fn new(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
         texture_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         Self {
@@ -131,7 +126,6 @@ impl ScenePass {
             paths: paths::PathCache::default(),
             targets: targets::TargetPool::default(),
             arenas: encode::Arenas::default(),
-            timer: timing::SceneTimer::new(device, queue),
             max_dimension: device.limits().max_texture_dimension_2d,
         }
     }
@@ -157,8 +151,7 @@ impl ScenePass {
         let sizes = targets::validate(list, scale, self.max_dimension)?;
         let mut stats = SceneStats::default();
         let tessellations = self.paths.tessellations;
-        let timer = self.timer.as_ref().filter(|t| t.begin(list.targets.len()));
-        for (index, (target, size)) in list.targets.iter().zip(sizes).enumerate() {
+        for (target, size) in list.targets.iter().zip(sizes) {
             let batch = build(target, size, scale, sources, &mut self.paths, &mut stats);
             stats.draws = stats.draws.saturating_add(draw_count(&batch.cmds));
             stats.vertices = stats.vertices
@@ -167,17 +160,11 @@ impl ScenePass {
             // All sampled targets precede this one, as validated above.
             let uploaded = encode::upload(device, queue, &mut self.arenas, &self.pipelines, &self.targets, sources, batch);
             let texture = self.targets.ensure(device, &self.pipelines.uniform_layout, target.id, size);
-            uploaded.encode(
-                queue, encoder, &self.pipelines, texture, target.clear,
-                timer.and_then(|t| t.writes(index)),
-            );
+            uploaded.encode(queue, encoder, &self.pipelines, texture, target.clear);
         }
         let live: FxHashSet<TargetId> = list.targets.iter().map(|t| t.id).collect();
         self.targets.retain(&live);
         self.paths.sweep();
-        if let Some(timer) = timer {
-            timer.resolve(encoder, list.targets.iter().map(|t| t.id).collect());
-        }
         stats.tessellations = self.paths.tessellations - tessellations;
         Ok(stats)
     }
@@ -186,16 +173,6 @@ impl ScenePass {
     /// until then its geometry stays where it was put.
     pub fn submitted(&mut self) {
         self.arenas.submitted();
-        if let Some(timer) = &self.timer {
-            timer.submitted();
-        }
-    }
-
-    /// GPU time per target of the latest timed render, once it is readable
-    /// (after the device has been polled past it).
-    #[must_use]
-    pub fn take_timings(&self) -> Option<Vec<TargetTiming>> {
-        self.timer.as_ref()?.take()
     }
 
     #[must_use]

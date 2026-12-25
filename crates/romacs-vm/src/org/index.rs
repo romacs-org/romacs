@@ -577,12 +577,6 @@ impl Index {
             None => self
                 .anchors
                 .find_next_where(0, |s| s.heading_count > 0, |a| a.is_headline())
-                .or_else(|| {
-                    self.anchors
-                        .get(0)
-                        .filter(|(_, a)| a.is_headline())
-                        .map(|(p, a)| (0, p, a))
-                })
                 .map_or(doc_len, |(_, pos, _)| pos),
         };
         let end = if search_after.is_none()

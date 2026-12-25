@@ -24,7 +24,6 @@ use kurbo::{Rect, Size};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole};
 use romacs_display_protocol::text_animation::{LogoColours, TextAnimation, TextAnimationKind};
 use romacs_display_protocol::types::{FaceId, Point, SurfaceId};
-use romacs_renderer_wgpu::shader_surface::SurfaceShaderLanguage;
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use romacs_scene::draw::{DrawList, Source};
 use romacs_scene::layout::{self, Measure, Solved};
@@ -345,8 +344,7 @@ impl PageScene {
             self.drawn = None;
             renderer.free_surface(mark);
             let (width, height) = landing::field_size();
-            let created = renderer.create_shader_surface(field, SurfaceShaderLanguage::Wgsl, landing::field_wgsl(),
-                                                          &[], width, height, false, None, None, false, Some(scale));
+            let created = renderer.create_shader_surface(field, landing::field_wgsl(), &[], width, height, None, Some(scale));
             if let Err(error) = created {
                 tracing::warn!("landing field surface: {error}");
                 self.failed = true;
@@ -364,9 +362,8 @@ impl PageScene {
             return true;
         }
         let uniforms = landing::surface_layout();
-        let created = renderer.create_shader_surface(mark, SurfaceShaderLanguage::Wgsl, landing::mark_wgsl(),
-                                                      &uniforms, size.0, size.1, false, None,
-                                                      Some(field), false, Some(scale));
+        let created = renderer.create_shader_surface(mark, landing::mark_wgsl(), &uniforms, size.0, size.1,
+                                                      Some(field), Some(scale));
         match created {
             Ok(()) => {
                 self.mark_size = Some(size);

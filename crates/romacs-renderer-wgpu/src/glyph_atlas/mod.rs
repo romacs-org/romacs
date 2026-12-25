@@ -286,7 +286,6 @@ pub struct WgpuGlyphAtlas {
     subpixel_order: FontconfigSubpixelOrder,
     pub(crate) cache_hits_this_frame: usize,
     pub(crate) cache_misses_this_frame: usize,
-    pub(crate) page_evictions_this_frame: usize,
     /// The frame's faces' font identities, and the glyphs' hashed since
     /// the last `count_font_identities`.
     font_identities: font_identity::FontIdentities,
@@ -382,7 +381,6 @@ impl WgpuGlyphAtlas {
             unresolved_face_warned: HashSet::new(),
             cache_hits_this_frame: 0,
             cache_misses_this_frame: 0,
-            page_evictions_this_frame: 0,
             font_identities: font_identity::FontIdentities::default(),
             pin_epoch: 0,
         }
@@ -712,7 +710,6 @@ impl WgpuGlyphAtlas {
         self.frame_number = self.frame_number.wrapping_add(1);
         self.cache_hits_this_frame = 0;
         self.cache_misses_this_frame = 0;
-        self.page_evictions_this_frame = 0;
         if self.pin_epoch != pin_epoch {
             self.pin_epoch = pin_epoch;
             self.atlas_pages.begin_frame();

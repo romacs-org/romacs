@@ -93,26 +93,12 @@ pub(super) fn changed_frame(vm: &mut Vm, shown: &Shown, next: Frame, presentatio
     Ok(None)
 }
 
-pub(super) fn frame(vm: &mut Vm, g1: bool, width: u32, height: u32) -> Result<Frame, String> {
-    let snapshot = snapshot(vm, g1, width, height)?;
+pub(super) fn frame(vm: &mut Vm, width: u32, height: u32) -> Result<Frame, String> {
+    let snapshot = vm.frame_snapshot(width, height)?;
     snapshot_dump::dump(&snapshot);
     let selected = selected_window::id(vm, &snapshot)?;
-    let animations = if g1 { vec![] } else { vm.text_animations()? };
+    let animations = vm.text_animations()?;
     Ok(Frame { snapshot: std::rc::Rc::new(snapshot), selected, animations })
-}
-
-fn snapshot(vm: &mut Vm, g1: bool, width: u32, height: u32) -> Result<romacs_layout_input::FrameSnapshot, String> {
-    if g1 {
-        // Preserve G1's explicitly full-height legacy selected-window fixture.
-        Ok(romacs_layout_input::FrameSnapshot { font_selection: vm.font_selection_state(),
-            font_alternatives: vm.font_alternative_state()?, fontsets: vm.fontset_state(), no_font: romacs_layout_input::NoFont::default(),
-            id: 1, width: 400, height: 300,
-            background_alpha: 1.0, children: vec![], tab_bar: None, chrome: romacs_layout_input::FrameChrome::default(), pane_headers: None, windows: vec![romacs_layout_input::PlacedWindowSnapshot {
-                buffer_id: None,
-                x: 0, y: 0, snapshot: vm.display_snapshot(400, 300)?.into(),
-            }],
-        })
-    } else { vm.frame_snapshot(width, height) }
 }
 
 fn activate(sender: &PaintSender, presentation: u64, host: &std::cell::RefCell<prompt::Shared>) -> Result<(), String> {

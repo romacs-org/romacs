@@ -383,20 +383,6 @@ fn mark_gone(id: u64, shared: &Mutex<Shared>, pending: &PendingSessions) {
     pending.mark(id);
 }
 
-/// This process's umask, for the helper's, from /proc/self/status.
-#[cfg(target_os = "linux")]
-fn umask() -> u32 {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Umask:").and_then(|m| u32::from_str_radix(m.trim(), 8).ok())))
-        .unwrap_or(0o022)
-}
-
-/// This process's umask, for the helper's: macOS has no /proc, so it is
-/// read as romacs-vm reads it there.
-#[cfg(target_os = "macos")]
-fn umask() -> u32 { romacs_vm::host::umask().unwrap_or(0o022) }
-
 fn reap(child: spawn::Child) {
     std::thread::spawn(move || {
         for _ in 0..40 {
@@ -511,19 +497,6 @@ impl Service {
         Ok(id)
     }
 
-    /// Ask the helper to send a fresh baseline revision.
-    ///
-    /// # Errors
-    /// Returns an error if SESSION is unknown or queueing the refresh fails.
-    pub fn refresh(&mut self, session: u64) -> Result<(), String> {
-        let session = self.session(session)?;
-        let mut shared = session.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        shared.unacked = None;
-        shared.pending = None;
-        drop(shared);
-        session.commands.send(kind::REFRESH, Vec::new())
-    }
-
     /// Current projected plain text of SESSION (for service-level diagnostics/tests).
     ///
     /// # Errors
@@ -550,7 +523,7 @@ impl TerminalHost for Service {
             argv: vec![self.program.as_os_str().as_bytes().to_vec(), b"--terminal-helper".to_vec(), shell.as_bytes().to_vec()],
             env,
             cwd: directory.as_bytes().to_vec(),
-            umask: umask(),
+            umask: romacs_vm::host::umask().unwrap_or(0o022),
             setsid: true,
             fds: vec![(0, End::Null), (1, End::Null), (2, End::Null), (3, End::Socket)],
             ..Spec::default()

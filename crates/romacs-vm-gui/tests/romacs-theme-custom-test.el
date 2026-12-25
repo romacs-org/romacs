@@ -424,8 +424,8 @@ put the themes and the mode back."
       (mapc #'disable-theme custom-enabled-themes)
       (dolist (theme (reverse enabled)) (enable-theme theme)))))
 
-(ert-deftest romacs-style-the-wire-is-numbers ()
-  (should (equal (romacs-style--wire romacs-style-flat) [8 4 18 6 0.55 14 0.35])))
+(ert-deftest romacs-style-the-wire-is-numbers-and-a-word ()
+  (should (equal (romacs-style--wire romacs-style-flat) [8 4 18 6 0.55 14 0.35 glow])))
 
 (ert-deftest romacs-style-classic-chrome-is-flat ()
   ;; No theme's or user's tokens reach GNU's look.

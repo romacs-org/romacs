@@ -5,12 +5,11 @@
 
 ;;; Commentary:
 
-;; Keep the native `window-child' for the host's window commands.
-;; Loading window.el replaces the public definition.
+;; What a GUI session sets up before the user's init: the launch faces and
+;; the questions asked on quitting.
 
 ;;; Code:
 
-(fset 'romacs-gui--window-child (symbol-function 'window-child))
 ;; As in bindings.el, allow a buffer's process indicator to use :eval.
 (put 'mode-line-process 'risky-local-variable t)
 ;; The default face's font: Iosevka at 14 points, which Romacs ships and

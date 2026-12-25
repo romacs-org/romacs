@@ -63,13 +63,11 @@ impl ImageSequenceId {
 
 /// Generation-qualified invalidation for the decoder-side sequence cache.
 ///
-/// `AllocatedThrough` is a high-water fence: decoder jobs already in flight
-/// for any older identity may finish for their caller, but cannot repopulate
-/// the cache after a global clear.
+/// A decoder job already in flight for a retired identity may finish for its
+/// caller, but cannot repopulate the cache.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum ImageSequenceRetirement {
     One(ImageSequenceId),
-    AllocatedThrough(ImageSequenceId),
 }
 
 /// GNU-compatible delay for the currently decoded animation frame.

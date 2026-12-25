@@ -21,23 +21,6 @@ fn name_build_tree(root: &Path, out: &Path) {
     }
 }
 
-/// The Romacs release, the workspace's `[workspace.package]` version, as
-/// `ROMACS_VERSION` for `romacs-version` (prims/sysname.rs): this crate
-/// keeps a version of its own.
-fn release_version(workspace: &Path) {
-    let manifest = workspace.join("Cargo.toml");
-    println!("cargo:rerun-if-changed={}", manifest.display());
-    let text = fs::read_to_string(&manifest)
-        .unwrap_or_else(|error| panic!("cannot read {}: {error}", manifest.display()));
-    let version = text
-        .split("[workspace.package]")
-        .nth(1)
-        .and_then(|section| section.lines().find_map(|line| line.trim().strip_prefix("version = ")))
-        .unwrap_or_else(|| panic!("{} names no [workspace.package] version", manifest.display()))
-        .trim_matches('"');
-    println!("cargo:rustc-env=ROMACS_VERSION={version}");
-}
-
 fn hash_inputs(root: &Path, files: &[PathBuf], hash: &mut Sha256) {
     println!("cargo:rerun-if-changed=src");
     for path in files {
@@ -64,7 +47,6 @@ fn hash_file(path: &Path, hash: &mut Sha256) {
 fn main() {
     let root = env::current_dir().unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    release_version(&root.join("../.."));
     name_build_tree(&root, &out);
     let files = rust_files(&root.join("src"));
     generate_primitives(&root, &out, &files);

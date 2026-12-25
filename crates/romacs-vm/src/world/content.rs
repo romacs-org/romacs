@@ -98,14 +98,6 @@ fn digest_object(object: &Object, pool: &StorePool, hasher: &mut Sha256, stack: 
             hasher.update([b'c']);
             char_table_content(table, hasher, stack)?;
         }
-        Object::SyntaxTable(entries) => {
-            hasher.update([b't']);
-            hasher.update(entries.len().to_le_bytes());
-            for (&at, &class) in entries {
-                hasher.update(at.to_le_bytes());
-                hasher.update([class as u8]);
-            }
-        }
         Object::HashTable(table) => hash_table_content(table, hasher, stack),
         other => return Err(object_kind(other)),
     }

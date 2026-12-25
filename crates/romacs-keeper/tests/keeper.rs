@@ -269,6 +269,8 @@ fn refused_requests_neither_leak_descriptors_nor_break_the_link() {
     assert_eq!(client.request(proto::kind::CLOSE, &0_u64.to_le_bytes(), &[]).unwrap_err(), "no handle 0");
     assert_eq!(client.request(proto::kind::CLOSE, &stored.handle.raw().to_le_bytes(), &[]).unwrap_err(), truncated);
     assert_eq!(client.signal(stored.handle, 0, false).unwrap_err(), "handle 2 has no child");
+    let large = vec![0; romacs_record::record::MAX_PAYLOAD as usize];
+    assert!(client.set_metadata(stored.handle, &large).unwrap_err().contains("over the"));
     assert_eq!(client.list().unwrap(), [stored]);
 }
 
