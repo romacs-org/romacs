@@ -1102,6 +1102,42 @@ that holds the git whose command line has the word `hold' names, until
               (should (string-match-p "Worktree.*linked.*Agent Coder"
                                       (buffer-substring-no-properties (point-min) (point-max)))))))))))
 
+;; A review asked for opens when git answers, whatever refreshes meanwhile.
+
+(ert-deftest vc-status-refresh-keeps-the-review-asked-for ()
+  (vc-status-tests--with-repo
+    (let ((tree (expand-file-name "wt" scratch)) (vc-review-owner-functions nil)
+          (answer nil) (stopped 0) (opened nil))
+      (vc-status-tests--git root "worktree" "add" "-q" "-b" "work" tree)
+      (vc-status-tests--write tree "a.txt" "edit\n")
+      (vc-status-tests--git tree "commit" "-q" "-am" "work")
+      (cl-letf (((symbol-function 'vc-git-change-merge-base)
+                 (lambda (_root _a _b callback)
+                   (setq answer callback)
+                   ;; As git does, killed: the answer comes from its stopper.
+                   (lambda () (cl-incf stopped) (funcall callback nil "git ended: signal 9"))))
+                ((symbol-function 'vc-change-show)
+                 (lambda (path base target &optional _title)
+                   (push (list path base target) opened)
+                   (get-buffer-create " *vc-status-tests review*"))))
+        (cl-flet ((ask ()
+                    (goto-char (romacs-section-start (car (romacs-section-children (vc-status-tests--section 'worktrees)))))
+                    (vc-status-visit)))
+          (with-current-buffer (vc-status-tests--open root)
+            (ask)
+            (vc-status-refresh)
+            (vc-status-tests--settle)
+            (should (= stopped 0))
+            (funcall answer "base" nil)
+            (should (equal opened (list (list tree "base" "work"))))
+            ;; Another review asked for, then the buffer killed: neither opens the first.
+            (ask)
+            (ask)
+            (should (= stopped 1))
+            (kill-buffer)
+            (should (= stopped 2)))
+          (should (= (length opened) 1)))))))
+
 ;; A refresh asks each worktree for its state again; the last answer shows
 ;; until the new one comes, and no longer.
 
