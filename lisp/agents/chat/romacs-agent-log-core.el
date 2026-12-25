@@ -27,27 +27,12 @@
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
 
-(defcustom romacs-agent-log-output-width 74
-  "How many columns of each line of a tool's output a chat shows under
-its call, a longer one cut with an ellipsis: with its indent a line fills
-the chat's column (`romacs-measure').  RET on it shows all of it."
-  :type 'natnum :group 'romacs-agent)
-
-(defcustom romacs-agent-log-row-width 80
-  "Maximum columns for a chat's tool, worker and queued message rows.
-A narrower window may wrap or truncate a row."
-  :type 'natnum :group 'romacs-agent)
-
-(defun romacs-agent-log--page-width ()
-  "The columns of the current chat's page."
-  (or romacs-measure 80))
-
 (defcustom romacs-agent-log-thinking-display 'summary
   "How agent reasoning is shown in a chat transcript.
 `summary' shows a short preview of each reasoning block (up to
-`romacs-agent-log-thinking-lines' lines and
-`romacs-agent-log-thinking-width' columns) with an ellipsis; `full' shows
-all reasoning; `hide' hides reasoning blocks completely."
+`romacs-agent-log-thinking-lines' lines, each cut to the chat's width)
+with an ellipsis; `full' shows all reasoning; `hide' hides reasoning
+blocks completely."
   :type '(choice (const :tag "Short summary" summary)
                  (const :tag "Full reasoning" full)
                  (const :tag "Hidden" hide))
@@ -55,10 +40,6 @@ all reasoning; `hide' hides reasoning blocks completely."
 
 (defcustom romacs-agent-log-thinking-lines 1
   "How many lines of a reasoning block show in `summary' display."
-  :type 'natnum :group 'romacs-agent)
-
-(defcustom romacs-agent-log-thinking-width 80
-  "Maximum columns of a line of a reasoning summary, its ellipsis too."
   :type 'natnum :group 'romacs-agent)
 
 ;;; Faces
@@ -222,8 +203,7 @@ Each entry holds an undo list cell, the old composer start and the delta.")
   (ended nil :documentation "Its output drawn while that work goes on.")
   (indent 0 :documentation "The characters occupied by a subagent's bars.")
   (task-ended nil :documentation "That work over before the call ended.")
-  (thinking-start nil :documentation "Marker where a subagent's open reasoning run began.")
-  (thinking-folded nil :documentation "Non-nil once that subagent reasoning run crossed its summary cutoff."))
+  (thinking-start nil :documentation "Marker where a subagent's open reasoning run began."))
 
 (defvar-local romacs-agent-log--blocks nil
   "The calls drawn open, a table of `romacs-agent-log-call' by id.")
@@ -262,8 +242,7 @@ lines held after its text, nil before its first; TAG, its run's
   "End BLOCK's open subagent reasoning run and release its start marker."
   (when-let* ((start (romacs-agent-log-call-thinking-start block)))
     (set-marker start nil))
-  (setf (romacs-agent-log-call-thinking-start block) nil
-        (romacs-agent-log-call-thinking-folded block) nil))
+  (setf (romacs-agent-log-call-thinking-start block) nil))
 
 (defun romacs-agent-log--close-block (block)
   "Close open call BLOCK, releasing its markers and registry entries."
@@ -285,7 +264,6 @@ lines held after its text, nil before its first; TAG, its run's
   (at nil :documentation "A marker where its next text goes, before its line's newline.")
   (held 0 :documentation "The line breaks it ended in so far, held until text follows:
 a message ends with no trail of blank lines.")
-  (thinking-folded nil :documentation "Non-nil once a thinking stream has crossed its summary cutoff.")
   (fence 'out :documentation "Where a text stream's text ends, as last read as Markdown: `out' of
 fenced code, in an open fence that many lists or quotes deep, or nil:
 not known, not read since what may open or close one."))

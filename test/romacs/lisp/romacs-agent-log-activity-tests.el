@@ -18,7 +18,7 @@
   (let* ((crew (romacs-agent-crew-fill (romacs-agent-crew--make) (romacs-agent-ui--worker-rows session)))
          (fresh (romacs-agent-children-rows (romacs-agent--make :crew crew)))
          (rows (romacs-agent-children-rows session))
-         (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width (romacs-agent-round-at session)))
+         (full (romacs-agent-test-activity-lines fresh (romacs-agent-log--page-width) (romacs-agent-round-at session)))
          (bounds (romacs-agent-log-activity-bounds)))
     (should (equal rows fresh))
     (should (equal (romacs-agent-summary-children-rows (romacs-agent-summary-held session))

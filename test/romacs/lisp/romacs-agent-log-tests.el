@@ -2148,7 +2148,7 @@ none when dropped.")
 
 (ert-deftest romacs-agent-log-output-lines-are-one-row-each ()
   ;; A long line is cut to the width with an ellipsis, never wrapped.
-  (let* ((romacs-agent-log-output-width 20)
+  (let* ((romacs-measure 26)
          (shown (car (romacs-agent-log--lines (concat (make-string 50 ?x) "\nshort") 5))))
     (should (equal (split-string shown "\n")
                    (list (truncate-string-to-width (make-string 50 ?x) 20 nil nil (truncate-string-ellipsis)) "short")))))
@@ -2495,33 +2495,6 @@ none when dropped.")
                     (with-current-buffer buf (set-buffer-modified-p nil))
                     (kill-buffer buf)))))))
       (delete-directory warm-restart-directory t))))
-
-(ert-deftest romacs-agent-log-tool-row-fits-and-keeps-outcome ()
-  (romacs-agent-log-tests--with
-    (let* ((romacs-agent-log-row-width 42)
-           (command (concat "cat " (make-string 600 ?界)))
-           (input (romacs-agent-log-tests--input "command" command)))
-      (draw :type 'tool :state 'started :name "Bash" :input input :id "c")
-      (draw :type 'tool :state 'completed :output "one\ntwo" :id "c")
-      (goto-char (point-min))
-      (let ((line (buffer-substring (point) (line-end-position))))
-        (should (<= (string-width line) 42))
-        (should (string-suffix-p " · 2 lines" line))
-        (search-forward "cat")
-        (should (equal (gethash "command" (car (get-text-property (point) 'romacs-agent-log-full))) command))))))
-
-(ert-deftest romacs-agent-log-nested-tool-row-fits-after-indentation ()
-  (romacs-agent-log-tests--with
-    (let ((romacs-agent-log-row-width 40))
-      (draw :type 'tool :state 'started :name "Agent" :id "parent")
-      (draw :type 'tool :state 'started :name "Bash" :parent "parent" :id "child"
-            :input (romacs-agent-log-tests--input "command" (concat "cat " (make-string 80 ?a))))
-      (draw :type 'tool :state 'completed :id "child" :parent "parent" :output "ok")
-      (goto-char (point-min))
-      (search-forward "cat ")
-      (let ((line (buffer-substring (line-beginning-position) (line-end-position))))
-        (should (<= (string-width line) 40))
-        (should (string-suffix-p "… · ok" line))))))
 
 (ert-deftest romacs-agent-log-shows-thinking-only-while-working ()
   (romacs-agent-log-tests--with

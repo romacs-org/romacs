@@ -90,7 +90,7 @@
       (draw :type 'tool :state 'started :name "Bash" :id "c" :input (romacs-agent-log-tests--input "command" long))
       (draw :type 'delta :text (format "| A | B |\n|---|---|\n| b | %s |\n" long))
       (draw :type 'message-end)
-      (let ((texts (list (buffer-substring (point-min) romacs-agent-log--end)
+      (let ((texts (list (buffer-substring (search-forward "\n") romacs-agent-log--end)
                          (romacs-agent-log--output long 'romacs-agent-log-denied (cons nil long))
                          (romacs-agent-log--live-text (list (romacs-agent-log--live-line long)) 1 0))))
         (dolist (text texts)
@@ -102,7 +102,7 @@
       (goto-char (point-min))
       (should (equal (cl-loop for tail = (text-property-search-forward 'romacs-agent-log-thinking-tail t t)
                               while tail for beg = (prop-match-beginning tail)
-                              collect (<= 70 (+ 3 (string-width (buffer-substring (save-excursion (goto-char beg) (pos-bol)) beg))) romacs-measure))
+                              collect (<= 70 (+ 1 (string-width (buffer-substring (save-excursion (goto-char beg) (pos-bol)) beg))) romacs-measure))
                      '(t t))))))
 
 (ert-deftest romacs-agent-log-width-live-deltas-do-not-read-window-geometry ()

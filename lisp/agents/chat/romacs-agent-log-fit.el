@@ -23,6 +23,26 @@
 (defvar-local romacs-agent-log-fit--timer nil
   "The idle timer for the next slice.")
 
+(defun romacs-agent-log-fit--set-page (option columns)
+  "Set OPTION, the width of a chat's page, to COLUMNS, in the chats there are
+too: a shown one is fitted now, another when a window shows it."
+  (set-default-toplevel-value option columns)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when romacs-agent-log--end
+        (setq-local romacs-measure columns)
+        (when (get-buffer-window buffer 'visible) (romacs-agent-log-fit))))))
+
+(defcustom romacs-agent-log-width 80
+  "The columns of a chat's page: its prose, tables, cards and composer
+take no more, and what a chat cuts, a tool's row or a thought, is cut to
+them.  A narrower window leaves fewer."
+  :type 'natnum :group 'romacs-agent :set #'romacs-agent-log-fit--set-page)
+
+(defun romacs-agent-log--page-width ()
+  "The columns of the current chat's page."
+  (or romacs-measure romacs-agent-log-width))
+
 (defun romacs-agent-log-fit--window-width ()
   "The narrowest window body width, or the last layout width when hidden."
   (if-let* ((windows (get-buffer-window-list nil nil t)))

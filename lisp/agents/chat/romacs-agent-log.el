@@ -455,25 +455,6 @@ the session."
       (progn (kill-new unit) (message "%s" unit))
     (user-error "No watched job at point")))
 
-(defun romacs-agent-log--thinking-bounds (pos)
-  "Return (BEG . END) of the single reasoning block around POS, or nil."
-  (when (get-text-property pos 'romacs-agent-log-thinking)
-    (let* ((limit (marker-position romacs-agent-log--end))
-           (run-beg (if (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-agent-log-thinking))
-                        (previous-single-property-change pos 'romacs-agent-log-thinking nil (point-min))
-                      pos))
-           (run-end (next-single-property-change pos 'romacs-agent-log-thinking nil limit))
-           (beg pos))
-      (while (and (> beg run-beg) (not (eq (get-text-property beg 'romacs-agent-log-entry) 'thinking)))
-        (let ((prev (previous-single-property-change beg 'romacs-agent-log-entry nil run-beg)))
-          (setq beg (if (and (> prev run-beg) (eq (get-text-property (1- prev) 'romacs-agent-log-entry) 'thinking))
-                        (1- prev) prev))))
-      (let* ((next-entry (next-single-property-change (min (1+ beg) run-end) 'romacs-agent-log-entry nil run-end))
-             (end (if (and next-entry (< next-entry run-end)
-                           (eq (get-text-property next-entry 'romacs-agent-log-entry) 'thinking))
-                      next-entry run-end)))
-        (cons beg end)))))
-
 (defun romacs-agent-log--toggle-thinking-here ()
   "Expand or collapse the reasoning block at point inline."
   (pcase-let* ((`(,beg . ,end) (or (romacs-agent-log--thinking-bounds (point))
@@ -763,7 +744,7 @@ it out."
 On the transcript's text:
 \\{romacs-agent-log-transcript-map}"
   :interactive nil
-  (setq-local truncate-lines nil word-wrap t romacs-measure 80 line-spacing 0.12
+  (setq-local truncate-lines nil word-wrap t romacs-measure romacs-agent-log-width line-spacing 0.12
               romacs-agent-log--floating (romacs-agent-composer-active-p))
   ;; Floating mode keeps the chat buffer a pure read-only transcript so
   ;; stray keys (C-j, S-RET, quoted-insert) never insert past `--input'.
@@ -775,7 +756,8 @@ On the transcript's text:
   (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-fit-again nil t)
   (add-hook 'romacs-markdown-link-display-hook #'romacs-agent-log-quote-refresh nil t)
   (setq-local romacs-agent-log--thinking-display romacs-agent-log-thinking-display
-              romacs-agent-log--thinking-applied nil)
+              romacs-agent-log--thinking-applied nil
+              buffer-display-table romacs-agent-log--display-table)
   (setq-local scroll-conservatively 101 header-line-format "")
   (romacs-agent-log-faces-set-prose)
   (setq-local desktop-save-buffer #'romacs-agent-log--desktop-save)

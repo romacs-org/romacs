@@ -22,6 +22,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-tables)
+(require 'romacs-agent-log-thinking)
 (require 'romacs-markdown)
 
 (defface romacs-agent-log-prose '((t))
@@ -258,7 +259,7 @@ have failed, a line under it that says why."
                           collect (match-string 1 part))))
     (when titles
       (let ((line (string-join titles " → ")))
-        (when (<= (+ (string-width mark) (string-width line)) romacs-agent-log-thinking-width)
+        (when (<= (+ (string-width mark) (string-width line)) (romacs-agent-log--page-width))
           line)))))
 
 (defun romacs-agent-log--compact-headings (start at)
@@ -266,14 +267,15 @@ have failed, a line under it that says why."
   (when-let* ((mark (concat (romacs-agent-glyph 'thinking) " "))
               (body (+ start (length mark)))
               ((and (< body at) (eq (char-after body) ?*)
-                    (< (- at start) (* 3 romacs-agent-log-thinking-width))))
+                    (< (- at start) (* 3 (romacs-agent-log--page-width)))))
               (line (romacs-agent-log--heading-line (buffer-substring-no-properties body at) mark)))
     (set-text-properties 0 (length line) (text-properties-at (1- body)) line)
     (romacs-agent-log--writing
       (save-excursion
         (goto-char body)
         (delete-region body at)
-        (insert line)))))
+        (insert line)))
+    (romacs-agent-log--fold-thought (marker-position start) (marker-position at) (romacs-agent-log-fit-known-width))))
 
 (defun romacs-agent-log--close-stream (&optional discard)
   "Close the current stream and release its markers.

@@ -699,7 +699,7 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
       (let ((prior (romacs-agent-log-activity-bounds))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
-          (romacs-agent-log-activity-set romacs-agent-log--session romacs-agent-log-row-width end)
+          (romacs-agent-log-activity-set romacs-agent-log--session (romacs-agent-log--page-width) end)
           (set-marker romacs-agent-log--end end))
         (when (romacs-agent-log-activity-bounds)
           (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
