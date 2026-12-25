@@ -2,11 +2,13 @@
 //! on startup, `configure`, `sync`, and periodically on the writer thread.
 
 use super::{SharedState, WriteCmd};
+use crate::db::fast_index::FastIndex;
 use crate::db::index::index_maildir;
 use crate::db::schema::open_reader;
-use crate::model::{IndexingProgress, MailConfig, MailError};
+use crate::model::{IndexStatus, IndexingProgress, MailConfig, MailError};
 use rusqlite::Connection;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// Read current `(messages, threads)` row counts from `conn`.
@@ -18,6 +20,51 @@ pub(super) fn read_counts(conn: &Connection) -> (i64, i64) {
         .query_row("SELECT COUNT(*) FROM threads", [], |r| r.get(0))
         .unwrap_or(0);
     (msgs, threads)
+}
+
+impl SharedState {
+    pub(super) fn index_status(&self) -> MutexGuard<'_, IndexStatus> {
+        self.index_status.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take the committed changes of `threads`, or of all with `None`, into the
+    /// index in memory, and only then say in the status that they are there:
+    /// a client that sees it asks the index next.  Returns how many messages
+    /// there are.
+    pub(super) fn publish_index(&self, conn: &Connection, threads: Option<&[i64]>) -> i64 {
+        let (messages, all) = read_counts(conn);
+        match threads {
+            Some(threads) => self.refresh_index(conn, threads, all),
+            None => self.reload_index(conn),
+        }
+        *self.index_status() = IndexStatus { messages, threads: all, indexing: None };
+        messages
+    }
+
+    /// Take the committed changes of `threads`, of `all` there are, into the
+    /// index in memory.  Each thread costs four lookups, so with many of them
+    /// reading every table once is cheaper, and holds up no reader.  What is
+    /// committed is so whatever goes wrong here: an index half refreshed is
+    /// read anew.
+    pub(super) fn refresh_index(&self, conn: &Connection, threads: &[i64], all: i64) {
+        if threads.len() > usize::try_from(all).unwrap_or(0) / 4 {
+            self.reload_index(conn);
+        } else if !threads.is_empty()
+            && let Ok(mut index) = self.fast_index.write()
+            && index.refresh_threads(conn, threads).is_err()
+            && let Ok(read) = FastIndex::load(conn)
+        {
+            *index = read;
+        }
+    }
+
+    fn reload_index(&self, conn: &Connection) {
+        if let Ok(read) = FastIndex::load(conn)
+            && let Ok(mut index) = self.fast_index.write()
+        {
+            *index = read;
+        }
+    }
 }
 
 /// How often the writer thread checks local Maildir mtimes for externally delivered mail.
@@ -39,23 +86,15 @@ pub(super) fn run_index_pass(
             return;
         }
         emitted_progress.store(true, Ordering::Relaxed);
-        if let Ok(mut g) = shared.indexing.lock() {
-            *g = Some(IndexingProgress { done, total });
-        }
+        shared.index_status().indexing = Some(IndexingProgress { done, total });
         shared.emit_status(false);
     });
-    if let Ok(mut g) = shared.indexing.lock() {
-        *g = None;
-    }
     let unchanged = res.as_ref().is_ok_and(|s| !s.rebuilt && s.changed_threads.is_empty());
     if unchanged && quiet && !emitted_progress.load(Ordering::Relaxed) {
         return;
     }
-    let msgs = shared.refresh_counts(conn);
-    match &res {
-        Ok(stats) if !stats.rebuilt => shared.refresh_index(conn, &stats.changed_threads),
-        _ => shared.reload_index(conn),
-    }
+    let changed = res.as_ref().ok().filter(|s| !s.rebuilt).map(|s| s.changed_threads.as_slice());
+    let msgs = shared.publish_index(conn, changed);
     shared.emit_status(true);
     if let Ok(stats) = res {
         publish_index_outcome(conn, &stats, msgs, shared);
@@ -301,5 +340,55 @@ mod tests {
         super::run_index_pass(&mut conn, &config, &shared, true);
         assert!(shared.fast_index.read().expect("index").has_tag(far, "mark"));
         same(&conn);
+    }
+
+    /// Whoever sees in the status that a pass is over asks the index next, so
+    /// it must have the mail by then.  A reader holds the pass where it takes
+    /// the mail in.
+    #[test]
+    fn a_pass_is_over_only_once_the_index_has_its_mail() {
+        use super::super::SharedState;
+        use crate::db::eval::Clock;
+        use crate::db::fast_index::FastIndex;
+        use crate::db::search::execute_count;
+        use crate::model::{MailConfig, StatusPayload};
+        use std::time::Instant;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cur = tmp.path().join("Mail/Inbox/cur");
+        std::fs::create_dir_all(&cur).expect("mkdir");
+        std::fs::write(cur.join("1:2,"), "Message-ID: <one@x.org>\nFrom: a@x.org\n\nbody\n").expect("write");
+        let paths = ServerPaths {
+            index_path: tmp.path().join("index.sqlite"),
+            socket_path: tmp.path().join("mail.sock"),
+            tmp_dir: tmp.path().join("tmp"),
+        };
+        let config = MailConfig { root: tmp.path().join("Mail").to_string_lossy().into_owned(), ..MailConfig::default() };
+        let mut conn = crate::db::schema::open_writer(&paths.index_path).expect("writer");
+        let reader = crate::db::schema::open_reader(&paths.index_path).expect("reader");
+        let (writer_tx, _writer_rx) = crossbeam_channel::unbounded();
+        let shared = SharedState::new(paths, writer_tx, config.clone(), (0, 0), FastIndex::default());
+        let found = |index: &FastIndex| {
+            execute_count(&reader, Some(index), "id:one@x.org", Clock { now: 0, utc_offset: 0 }).expect("count")
+        };
+        let over = |status: &StatusPayload| status.index.messages == 1 && status.index.indexing.is_none();
+
+        std::thread::scope(|scope| {
+            // Let go of before the scope waits for the pass, also on a panic.
+            let held = shared.fast_index.read().expect("index");
+            let pass = scope.spawn(|| super::run_index_pass(&mut conn, &config, &shared, false));
+            let end = Instant::now() + Duration::from_secs(20);
+            // No reader gets in any more once the pass waits to write.
+            while shared.fast_index.try_read().is_ok() {
+                assert!(Instant::now() < end, "the pass never came to the index");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let status = shared.snapshot_status();
+            let count = found(&held);
+            assert!(!over(&status) || count == 1, "{:?}, but a count finds {count}", status.index);
+            drop(held);
+            pass.join().expect("pass");
+        });
+        assert!(over(&shared.snapshot_status()));
+        assert_eq!(found(&shared.fast_index.read().expect("index")), 1);
     }
 }

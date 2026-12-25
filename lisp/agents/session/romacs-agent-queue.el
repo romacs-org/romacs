@@ -226,12 +226,12 @@ A ring may prune an input but never lowers its request counter."
 
 (defun romacs-agent--undo-write (session group)
   "Undo the tentative effects of SESSION's missing GROUP."
-  ;; Undo only this write's tentative opening, never a harness
-  ;; turn that started or ended while the message was missing.
+  ;; Only this write's tentative opening, no harness turn that started or ended while it was missing.
   (when (and (not (nth 4 group)) (eq (plist-get (romacs-agent-driver-state session) :turn-open) 'sent))
     (romacs-agent--apply-driver-state session '(:turn-open nil)))
   (when (and (nth 3 group) (not (romacs-agent-brief session)))
     (setf (romacs-agent-brief session) (nth 3 group)))
+  (when (nth 5 group) (romacs-agent--undo-round session (nth 5 group)))
   (dolist (item (car group))
     (setf (romacs-agent-item-held item) nil)
     (when-let* ((draft (gethash (romacs-agent-item-id item) romacs-agent--submit-drafts)))

@@ -3805,6 +3805,7 @@ dependencies = [
  "kurbo",
  "proptest",
  "romacs-display-protocol",
+ "romacs-motion",
  "taffy",
 ]
 

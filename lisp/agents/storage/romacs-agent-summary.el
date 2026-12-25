@@ -68,8 +68,9 @@ a copy without them (`romacs-agent-summary--plain')."
 asks for it at each draw, so a long one is cut, and no more of it read."
   (let ((reply (romacs-agent-summary-reply summary)))
     (when (and reply (string-match "[^ \t\n]" reply))
-      (let* ((start (match-beginning 0)) (most (min (length reply) (+ start 256))))
-        (substring reply start (min most (or (string-search "\n" reply start) most)))))))
+      (let* ((start (match-beginning 0))
+             (cut (substring reply start (min (length reply) (+ start 256)))))
+        (substring cut 0 (string-search "\n" cut))))))
 
 (defun romacs-agent-summary-alternatives (summary)
   "The enabled instances the session SUMMARY says could go on under, with
@@ -302,6 +303,7 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
           (romacs-agent-summary-children-rows summary)
           (romacs-agent-summary--workers (romacs-agent-children-rows session) (eq (romacs-agent-summary-state-key summary) 'settled))
+          (romacs-agent-summary-round-at summary) (romacs-agent-round-at session)
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-ask summary)
           (when-let* ((says (plist-get (romacs-agent-driver-state session) :ask-says))

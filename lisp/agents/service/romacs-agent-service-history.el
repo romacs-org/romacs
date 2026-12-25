@@ -553,7 +553,10 @@ Returns either a JSON-RPC reply hash-table or an async responder function."
       (romacs-agent-service-history--sqlite rpc ops session upto after turns records epoch))
      ((and (romacs-agent--live-host-p session) (romacs-agent--ring-host-p session))
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch))
-     ((and journal (file-readable-p journal) (not (file-directory-p journal)))
+     ((and journal (file-readable-p journal) (not (file-directory-p journal))
+           ;; Beside a ring host's logs it can be a few late notes, or empty.
+           (or (romacs-agent-events-journal-whole-p session)
+               (not (romacs-agent-history-segment-plan session))))
       (romacs-agent-service-history--journal rpc ops session journal upto after turns records epoch))
      (t
       (romacs-agent-service-history--transcript rpc ops session upto after records epoch)))))

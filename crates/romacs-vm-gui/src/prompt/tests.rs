@@ -1,4 +1,5 @@
 use crate::test_world::{Boot, editor, session};
+use crate::native::Held;
 use super::*;
 
 fn root_key(emacs_frame_id: u64, ch: char) -> InputEvent {
@@ -409,7 +410,7 @@ fn a_closed_frame_answers_every_later_read_at_once() {
     shared.pending.push_back(InputEvent::WindowClose { emacs_frame_id: 0 });
     shared.pending.push_back(InputEvent::WindowClose { emacs_frame_id: 0 });
     let Next::Event(event) = next_queued(&mut shared) else { panic!("queued event first") };
-    assert_eq!(classify(&event, None, false), Some(HostEvent::Closed));
+    assert_eq!(classify(&event, None, Held::default()), Some(HostEvent::Closed));
     shared.closed = true; // what GuiHost::note records for that event
     for _ in 0..3 {
         assert!(matches!(next_queued(&mut shared), Next::Closed), "a later read must not wait");
@@ -548,7 +549,7 @@ fn an_ignored_event_keeps_the_processes_watched() {
 fn focus_changes_reach_a_lisp_read() {
     for focused in [true, false] {
         let event = InputEvent::WindowFocus { focused, emacs_frame_id: 0 };
-        assert_eq!(classify(&event, None, false), Some(HostEvent::Focus(focused)));
+        assert_eq!(classify(&event, None, Held::default()), Some(HostEvent::Focus(focused)));
     }
 }
 
@@ -593,7 +594,7 @@ fn a_paint_with_none_selected_stays_on_screen() {
 #[test]
 fn model_events_reach_a_lisp_read() {
     let event = romacs_display_protocol::model::ModelEvent::Readiness { current: true, rev: 2, req: 1 };
-    assert_eq!(classify(&InputEvent::Model { id: 3, event: event.clone() }, None, false), Some(HostEvent::Model { id: 3, event }));
+    assert_eq!(classify(&InputEvent::Model { id: 3, event: event.clone() }, None, Held::default()), Some(HostEvent::Model { id: 3, event }));
 }
 
 /// A surface stream's end reaches a Lisp read as its special event, and
@@ -602,7 +603,7 @@ fn model_events_reach_a_lisp_read() {
 fn a_surface_stream_end_reaches_a_lisp_read() {
     let reason = romacs_display_protocol::SurfaceStreamEnd::Closed;
     let event = InputEvent::SurfaceStreamEnded { stream_id: 5, reason };
-    assert_eq!(classify(&event, None, false), Some(HostEvent::SurfaceStreamEnded { stream_id: 5, reason }));
+    assert_eq!(classify(&event, None, Held::default()), Some(HostEvent::SurfaceStreamEnded { stream_id: 5, reason }));
     assert!(special(&event) && surface_special(&event));
 }
 
@@ -722,13 +723,48 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
         x: 40, y: 50, modifiers: String::new(), action: PointerAction::Press(1),
     })));
     assert_eq!(shared.borrow().event_frame, Some(2));
-    assert!(shared.borrow().pressed);
+    assert!(shared.borrow().held.any());
     let release = next_event(&shared, &input, None, &native, Some(Duration::ZERO), &[]).unwrap();
     assert_eq!(release, HostEvent::Key(CommandEvent::Pointer(romacs_vm::PointerEvent {
         x: -1, y: -1, modifiers: String::new(), action: PointerAction::Release(1),
     })));
     assert_eq!(shared.borrow().event_frame, None);
-    assert!(!shared.borrow().pressed);
+    assert!(!shared.borrow().held.any());
+}
+
+/// The release of one of two held buttons leaves the other its motion and
+/// its release, even off the window.
+#[test]
+fn a_release_ends_only_its_own_button() {
+    use romacs_display_runtime::thread_comm::{
+        PointerAction as Display, PointerPosition, PointerTarget, PositionedPointerInput,
+    };
+    let mut vm = editor((800, 600, 20, 10), "prompt");
+    let painted = crate::render::frame(&mut vm, false, 800, 600).unwrap();
+    let root = painted.snapshot.id;
+    let shared = RefCell::new(Shared::default());
+    crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
+    let at = |target_frame_id, action| InputEvent::PositionedPointer(PositionedPointerInput {
+        position: PointerPosition { x: 40.0, y: 50.0, target_frame_id },
+        target: PointerTarget::Presented { presentation: 1 },
+        action,
+    });
+    let edge = |button, pressed| Display::Button { button, pressed, modifiers: 0 };
+    let motion = Display::Move { modifiers: 0 };
+    shared.borrow_mut().pending.extend([
+        at(root, motion), at(root, edge(1, true)), at(root, edge(3, true)), at(root, edge(3, false)),
+        at(root, motion), at(root + 9, edge(1, false)), at(root, motion), at(root, edge(2, false)),
+    ]);
+    let (_tx, input) = crossbeam_channel::unbounded();
+    let native = crossbeam_channel::never();
+    let read = std::iter::from_fn(|| match next_event(&shared, &input, None, &native, Some(Duration::ZERO), &[]) {
+        Ok(HostEvent::Key(CommandEvent::Pointer(event))) => Some(event.action),
+        _ => None,
+    });
+    assert_eq!(read.collect::<Vec<_>>(), [
+        PointerAction::Press(1), PointerAction::Press(3), PointerAction::Release(3),
+        PointerAction::Move, PointerAction::Release(1),
+    ]);
 }
 
 /// `pointer` follows the active on-screen frame's id.

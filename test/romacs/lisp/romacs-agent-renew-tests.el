@@ -358,9 +358,14 @@ are, unless `romacs-agent-renew-tests--in-journal'."
   ;; Another harness: the same session, its id and manifest, in a new
   ;; conversation of that harness, briefed; nothing asked of the old one.
   (romacs-agent-renew-tests--switching
-    (let ((id (romacs-agent-id session)))
+    (let ((id (romacs-agent-id session)) (began (romacs-agent-round-at session)))
       (should (eq (car (romacs-agent-renew-tests--switch session "codex" "m2")) :done))
       (should (= relaunched 1))
+      ;; Its round goes on, for a restart too, when its launch has written it.
+      (romacs-agent--manifest session nil)
+      (should (equal (list began began)
+                     (list (romacs-agent-round-at session)
+                           (gethash "roundAt" (romacs-agent-renew-tests--manifest session)))))
       (should (equal (romacs-agent-id session) id))
       (should (eq (romacs-agent-harness session) 'codex))
       (should (equal (romacs-agent-provider session) "codex"))

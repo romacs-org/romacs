@@ -436,17 +436,6 @@ impl WgpuRenderer {
         }
     }
 
-    /// Draw the frame's selection band (`romacs-layer-selection`), under the
-    /// text and over the row's own backgrounds, which share its colour.
-    pub(super) fn draw_selection_band(&mut self, ctx: &mut FramePassCtx<'_, '_>) {
-        let frame = ctx.params.frame_glyphs;
-        let Some(band) = frame.layer.selection else { return };
-        let (dx, dy) = ctx.params.offset;
-        let mut vertices = Vec::new();
-        add_rounded_rect(&mut vertices, band.x + dx, band.y + dy, band.width, band.height, 0.0, band.radius, &band.color);
-        self.draw_background_rounded_rects(ctx, &vertices, frame.background_alpha);
-    }
-
     /// FILL, a chrome row's rounded background, moved OFFSET: filled, and
     /// outlined 1 px over it where it has a border.
     pub(super) fn add_rounded_fill(vertices: &mut Vec<RoundedRectVertex>, fill: &romacs_display_protocol::RoundedFill, (x, y): (f32, f32)) {

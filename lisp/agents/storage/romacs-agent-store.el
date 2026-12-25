@@ -144,7 +144,7 @@ from the bytes before alone, or nil."
   "The `romacs-agent' record constructed from session ROW alone, its turns
 uncounted (`romacs-agent--turns-partial') when ROW says none."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native ,_ ,_ ,turns)
+                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native ,_ ,_ ,turns ,created ,ended)
                 row)
                (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown")))
                (session
@@ -153,7 +153,7 @@ uncounted (`romacs-agent--turns-partial') when ROW says none."
                  (append (and parent (list :parent parent)) (and effort (list :effort effort))
                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
                  (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
-                 offer native)))
+                 offer native created ended)))
     (if turns (setf (romacs-agent-turns session) turns)
       (puthash session 0 romacs-agent--turns-partial))
     session))

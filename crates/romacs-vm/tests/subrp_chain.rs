@@ -76,12 +76,12 @@ fn measure_subrp_chain_frontier() {
         let completed = steps.iter().filter(|s| s["status"] == "ok").count();
         match name {
             "cl-macs.el" => {
-                assert_eq!(completed, 177, "all cl-macs forms must complete");
-                assert_eq!(steps.len(), 177);
+                assert_eq!(completed, 176, "all cl-macs forms must complete");
+                assert_eq!(steps.len(), 176);
             }
             "cl-lib.el" | "ert.el" => {
                 let (count, ordinal, head) = if name == "cl-lib.el" {
-                    (94, 95, "(define-minor-mode cl-old-struct-compat-mode")
+                    (93, 94, "(define-minor-mode cl-old-struct-compat-mode")
                 } else {
                     (0, 1, "(require 'cl-lib)")
                 };

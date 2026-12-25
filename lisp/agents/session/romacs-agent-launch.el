@@ -326,7 +326,8 @@ began: the error then reaches that caller too."
                                   (romacs-agent-harness-session session)))
   (romacs-agent--write-json
    (expand-file-name "manifest.json" (romacs-agent-dir session))
-   (romacs-mcp--object "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
+   (apply #'romacs-mcp--object
+                       "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
                        "provider" (romacs-agent-provider session)
                        "configDir" (or (romacs-agent-config-dir session) :null)
                        "cwd" (romacs-agent-cwd session) "title" (romacs-agent-title session)
@@ -345,7 +346,7 @@ began: the error then reaches that caller too."
                        "segments" (if (romacs-agent-segments session)
                                       (romacs-agent--segments-object (romacs-agent-segments session))
                                     :null)
-                       "created" (float-time) "argv" (vconcat argv)
+                       "argv" (vconcat argv)
                        "toolCatalog" (romacs-mcp-tool-catalog)
                        "unit" (or (romacs-agent-unit session) :null)
                        "options" (romacs-agent--options-object (romacs-agent-options session))
@@ -354,7 +355,9 @@ began: the error then reaches that caller too."
                        "settledSeq" (or (romacs-agent-settled-seq session) :null)
                        ;; Read by builds before `romacs-agent--host-socket', a
                        ;; rollback to one among them.
-                       "hostSocket" (romacs-agent-host-socket session))))
+                       "hostSocket" (romacs-agent-host-socket session)
+                       ;; Last: kept over a relaunch, which writes all this anew.
+                       (romacs-agent-round-fields session))))
 
 (defun romacs-agent--before-launch (session)
   "Make SESSION ready for its supervisor's launch (`romacs-agent--launch')."
@@ -394,10 +397,7 @@ tasks keep a journal.  Keep the ring for one with earlier ring history."
   (unless (or (romacs-agent--per-turn-p session)
               (and (plist-get (romacs-agent-options session) :parent)
                    (or (zerop (romacs-agent-seq session))
-                       ;; A notes host above a ring starts past sequence one.
-                       (when-let* ((dir (romacs-agent-dir session))
-                                   (journal (expand-file-name "journal.jsonl" dir)))
-                         (eql 1 (ignore-error file-missing (romacs-agent-events--first-seq journal)))))))
+                       (romacs-agent-events-journal-whole-p session))))
     (let ((log-fn (romacs-agent--harness-get session :log-path)))
       (or (and log-fn (funcall log-fn session))
           (and (romacs-agent--harness-get session :ring) t)))))

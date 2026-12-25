@@ -38,41 +38,27 @@
 ;; loadup.el loads it before tabulated-list.el, whose mode derives from
 ;; it, while this directory is not yet on `load-path': what it uses from
 ;; here loads later, truncation as a list's mode starts, the banner and
-;; hl-line as they are first used.
+;; hl-line as they are first used.  The row at point is shown by
+;; romacs-list-select.el, which it loads first.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-ui)
+(require 'romacs-list-select)
 
 (declare-function romacs-truncate "romacs-truncate" (string width &optional padding))
 (declare-function romacs-working-still "romacs-working" (cols work))
 (declare-function romacs-working-show "romacs-working" (id buffer start cols &optional work))
 (declare-function romacs-working-stop "romacs-working" (id))
 (declare-function romacs-ui-mark-insert "romacs-ui-motion" (id &rest args))
-(declare-function hl-line-highlight "hl-line" ())
-(defvar hl-line-overlay)
 (defvar hl-line-face)
 (defvar hl-line-sticky-flag)
-(defvar hl-line-overlay-buffer)
 
 (defgroup romacs-list nil
   "Lists of rows, a line each."
   :group 'romacs)
-
-(defface romacs-list-row '((t :inherit (romacs-ui-row-active hl-line) :extend t))
-  "A list's row at point: the kit's focused row band (falling back on
-`hl-line'), its background alone, so each column keeps its own face.")
-
-(defface romacs-list-row-marked-active '((t :inherit (romacs-ui-row-marked-active romacs-list-row) :extend t))
-  "A marked row that is also the focused window's row at point: preserves
-the marked wash tint while lifting cleanly above unfocused marked rows.")
-
-(defface romacs-list-row-inactive '((t :inherit (romacs-ui-row-inactive romacs-list-row)))
-  "A list's row at point in an unfocused window, each window its own
-row: the kit's calmer band (`romacs-ui-row-inactive'), so a pane out of
-focus does not shout; the focused row's until the theme derives it.")
 
 (defface romacs-list-rule '((t :inherit romacs-ui-rule))
   "The rule before a list's group.")
@@ -112,14 +98,6 @@ follows a compact Romacs mark animated under that ID.")
 (defvar-local romacs-list-hint-function nil
   "The list's last line, a function of its width giving it, or nil for none.")
 
-(defvar-local romacs-list-multiline nil
-  "Non-nil when rows may span multiple lines.
-Uses a whole-row selection overlay instead of single-line `hl-line-mode'.")
-
-(defvar-local romacs-list-selection-box nil
-  "A function of the row at point giving the `romacs-block' drawn behind
-it in a multi-line list, or nil for `hl-line-face' across its lines.")
-
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner: the chat's working thread
 \(romacs-working.el), moving while the list has something live.")
@@ -139,24 +117,6 @@ again of, once a second.")
 (defvar-local romacs-list-level nil "The list's level, unless its mode keeps it elsewhere.")
 
 ;;; Rows in the buffer
-
-(defun romacs-list--row-at (position)
-  "The row whose line POSITION is on, as its properties there say, or nil.
-A line of a source's row (romacs-list-rows.el) holds the row itself, and
-what names it: the row is made a plist, its :cells the source's."
-  (let ((row (get-text-property position 'romacs-list-row)))
-    (if (and row (plist-member (text-properties-at position) 'romacs-list-id))
-        (list :id (get-text-property position 'romacs-list-id) :kind 'row :cells row)
-      row)))
-
-(defun romacs-list-row ()
-  "The row on point's line, or nil: anywhere on it, its newline too, as a
-mark put over its first columns (`tabulated-list-put-tag') carries none."
-  (let ((start (pos-bol)))
-    (or (romacs-list--row-at start)
-        (let* ((end (min (point-max) (1+ (pos-eol))))
-               (at (next-single-property-change start 'romacs-list-row nil end)))
-          (and (< at end) (romacs-list--row-at at))))))
 
 (defun romacs-list--find (id)
   "Where the line of the row named ID starts, or nil."
@@ -181,23 +141,6 @@ the one before: point and the window's start are on what the row says."
 (defun romacs-list-goto (id)
   "Move to the row named ID, when it shows; return where it starts."
   (when-let* ((at (romacs-list--find id))) (goto-char at)))
-
-(defun romacs-list-row-bounds (&optional position)
-  "Return (START . END) covering all lines of the row at POSITION, or nil."
-  (save-excursion
-    (when position (goto-char position))
-    (when-let* ((row (romacs-list-row)))
-      (let* ((bol (pos-bol))
-             (at (if (eq (romacs-list--row-at bol) row) bol
-                   (next-single-property-change bol 'romacs-list-row nil (min (point-max) (1+ (pos-eol))))))
-             (start (if (eq (get-text-property at 'romacs-list-row) row)
-                        (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min))
-                      bol))
-             (end (or (next-single-property-change at 'romacs-list-row) (point-max))))
-        (goto-char start)
-        (setq start (pos-bol))
-        (goto-char (max start (1- end)))
-        (cons start (min (point-max) (1+ (pos-eol))))))))
 
 (defun romacs-list-shown-rows ()
   "The rows the list shows, in order: each row once."
@@ -347,10 +290,6 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
 (defvar-local romacs-list-drawn-width nil
   "Width in columns of the last list draw in this buffer, or nil before drawing.")
 (defvar-local romacs-list--ticker nil "The timer asking the list's live cells again.")
-(defvar-local romacs-list--selection-ov nil "Whole-row selection overlay for multi-line lists.")
-(defvar-local romacs-list--inactive-ovs nil
-  "The row at point of each unfocused window showing the list, shown in
-that window alone: ((WINDOW . OVERLAY) ...).")
 
 (defun romacs-list--level ()
   "The list's level."
@@ -468,123 +407,6 @@ single-line lists keep emoji slack."
          (multi (buffer-local-value 'romacs-list-multiline buffer)))
     (max 1 (- raw (if multi 1 3)))))
 
-(defun romacs-list--clear-selection ()
-  "Remove the whole-row selection overlay in the current buffer."
-  (when (overlayp romacs-list--selection-ov) (delete-overlay romacs-list--selection-ov))
-  (setq romacs-list--selection-ov nil))
-
-(defun romacs-list--show-selected (overlay face)
-  "Give OVERLAY the look of the row at point: the list's
-`romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
-    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
-    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
-
-(defun romacs-list--sync-selection ()
-  "Update the multi-line row selection overlay at point, the only one its
-window shows: a command may run in a window selected for it alone, as a
-drawer's, and no window change function then says that it is."
-  (if-let* ((bounds (romacs-list-row-bounds)))
-      (progn
-        (if (overlayp romacs-list--selection-ov)
-            (move-overlay romacs-list--selection-ov (car bounds) (cdr bounds))
-          (setq romacs-list--selection-ov (make-overlay (car bounds) (cdr bounds) nil t nil)))
-        (romacs-list--show-selected romacs-list--selection-ov hl-line-face)
-        (overlay-put romacs-list--selection-ov 'window (selected-window))
-        (overlay-put romacs-list--selection-ov 'priority -50))
-    (romacs-list--clear-selection))
-  (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows)))
-  (force-mode-line-update))
-
-(defun romacs-list--window-row (window)
-  "Where the row at WINDOW's point is, (START . END): its line, or its
-lines in a multi-line list."
-  (save-excursion
-    (goto-char (window-point window))
-    (or (and romacs-list-multiline (romacs-list-row-bounds))
-        (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
-
-(defun romacs-list--inactive-overlay (window)
-  "The overlay of the row at point of WINDOW, unfocused, moved onto it."
-  (let ((overlay (or (cdr (assq window romacs-list--inactive-ovs)) (make-overlay 1 1)))
-        (row (romacs-list--window-row window)))
-    (move-overlay overlay (car row) (cdr row) (current-buffer))
-    (overlay-put overlay 'window window)
-    (overlay-put overlay 'priority -50)
-    (romacs-list--show-selected overlay (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
-    overlay))
-
-(defun romacs-list--highlights-p ()
-  "Whether the list highlights its rows at point: a list that turns
-`hl-line-mode' off draws its own (as mail's do), and gets none of ours."
-  (or (bound-and-true-p hl-line-mode) romacs-list-multiline))
-
-(defun romacs-list--other-windows ()
-  "The windows showing the list but the selected one."
-  (delq (selected-window) (get-buffer-window-list (current-buffer) nil t)))
-
-(defun romacs-list--unfocus (windows)
-  "Show the row at point of each of WINDOWS in `romacs-list-row-inactive',
-each in its own window, and of no other window; of none, when the list
-does not highlight (`romacs-list--highlights-p')."
-  (let* ((windows (and (romacs-list--highlights-p) windows))
-         (kept (mapcar (lambda (window) (cons window (romacs-list--inactive-overlay window))) windows)))
-    (dolist (pair romacs-list--inactive-ovs)
-      (unless (memq (car pair) windows) (delete-overlay (cdr pair))))
-    (setq romacs-list--inactive-ovs kept)))
-
-(defun romacs-list--sync-cursor-face ()
-  "Use `romacs-list-row-marked-active' on the focused cursor overlay when
-point is on a row marked with a `romacs-list-marked' overlay, else
-`romacs-list-row'."
-  (when (and (eq hl-line-face 'romacs-list-row)
-             (overlayp (bound-and-true-p hl-line-overlay)))
-    (let ((marked (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked))
-                            (overlays-at (pos-bol)))))
-      (overlay-put hl-line-overlay 'face
-                   (if marked 'romacs-list-row-marked-active 'romacs-list-row)))))
-
-(defun romacs-list--focus (&rest _)
-  "Show the row at point of the selected window in `hl-line-face', in it
-alone, highlighted anew when it shows the list, as no command may have
-moved it there, and the row at point of each other window showing the
-list in `romacs-list-row-inactive' (`romacs-list--unfocus').  A window
-change function, which runs in the list's buffer."
-  (dolist (overlay (list (bound-and-true-p hl-line-overlay) romacs-list--selection-ov))
-    (when (overlayp overlay) (overlay-put overlay 'window (selected-window))))
-  (when (eq (window-buffer (selected-window)) (current-buffer))
-    (cond (romacs-list-multiline (romacs-list--sync-selection))
-          ((bound-and-true-p hl-line-mode)
-           (hl-line-highlight)
-           (romacs-list--sync-cursor-face))))
-  (romacs-list--unfocus (romacs-list--other-windows)))
-
-(defun romacs-list--scrolled (window _start)
-  "Move the row at point of WINDOW, unfocused, with its point: scrolling
-another window (`scroll-other-window') moves it, and changes neither the
-selection nor a window's buffer.  A `window-scroll-functions' hook,
-which runs in WINDOW's buffer."
-  (unless (eq window (selected-window))
-    (with-current-buffer (window-buffer window)
-      (romacs-list--unfocus (romacs-list--other-windows)))))
-
-(defvar romacs-list-highlight-hook nil
-  "Run by `romacs-list-highlight', after each draw: a list that marks its
-row at point itself marks it again here, as a draw replaced its text.")
-
-(defun romacs-list-highlight ()
-  "Highlight the row at point now: hl-line moves it after a command, and a
-draw that no command made is followed by none.  Not from a buffer the
-selected window does not show, as the highlight follows that window: it
-would take the highlight from it (`romacs-list--focus'), but for a
-multi-line list's own, as its first window shows it.  The rows at point
-of the other windows showing the list are highlighted too.  Then run
-`romacs-list-highlight-hook'."
-  (when (and romacs-list-multiline (not (eq (window-buffer) (current-buffer))))
-    (romacs-list--sync-selection))
-  (romacs-list--focus)
-  (run-hooks 'romacs-list-highlight-hook))
-
 (defun romacs-list-render (buffer rows &optional width reuse)
   "Draw ROWS in BUFFER's list, WIDTH columns wide, by default as wide as
 its windows: each window showing it keeps the row at its point and at
@@ -656,10 +478,7 @@ while the list shows one; else stop."
 (defun romacs-list--stop ()
   "Stop the list's clock and banner: its buffer goes, or leaves the mode."
   (romacs-list--stop-ticker)
-  (romacs-list--stop-banner)
-  (romacs-list--clear-selection)
-  (mapc (lambda (pair) (delete-overlay (cdr pair))) romacs-list--inactive-ovs)
-  (setq romacs-list--inactive-ovs nil))
+  (romacs-list--stop-banner))
 
 ;;; Windows
 
@@ -738,18 +557,6 @@ up, on the row of the level it came from."
   "Draw the list again, its data read anew: its `revert-buffer-function'."
   (funcall romacs-list-redraw-function t))
 
-(defun romacs-list--highlight ()
-  "Highlight the row at point, in the face the mode chose.  A list made
-in a buffer the selected window does not show takes no highlight from
-the buffer it does show."
-  (if romacs-list-multiline
-      (add-hook 'post-command-hook #'romacs-list--sync-selection nil t)
-    (require 'hl-line)
-    (if (eq (window-buffer) (current-buffer))
-        (hl-line-mode 1)
-      (let ((hl-line-overlay-buffer nil)) (hl-line-mode 1)))
-    (add-hook 'post-command-hook #'romacs-list--sync-cursor-face 10 t)))
-
 (defvar-keymap romacs-list-mode-map
   :doc "Keys of a list, besides `special-mode''s."
   :suppress t
@@ -767,7 +574,7 @@ the buffer it does show."
   ;; Loaded now, its directory on `load-path': its cells cut through it.
   (require 'romacs-truncate)
   ;; The row at point is highlighted in the selected window alone; each
-  ;; other window showing the list gets its own (`romacs-list--focus').
+  ;; other window showing the list gets its own (`romacs-list--selected-row').
   ;; Hide the text cursor so row focus reads cleanly without slicing
   ;; through column-0 gutter marks (`romacs-cursor-shape-mode' respects nil).
   (setq-local truncate-lines t
@@ -780,11 +587,6 @@ the buffer it does show."
   (add-hook 'change-major-mode-after-body-hook #'romacs-list--highlight nil t)
   (add-hook 'window-buffer-change-functions #'romacs-list--shown-in nil t)
   (add-hook 'window-size-change-functions #'romacs-list--resized nil t)
-  ;; The row at point calms out of focus: as the selection moves, and as
-  ;; the list is shown in or taken from the selected window.
-  (add-hook 'window-selection-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-buffer-change-functions #'romacs-list--focus nil t)
-  (add-hook 'window-scroll-functions #'romacs-list--scrolled nil t)
   (add-hook 'kill-buffer-hook #'romacs-list--stop nil t)
   (add-hook 'change-major-mode-hook #'romacs-list--stop nil t))
 

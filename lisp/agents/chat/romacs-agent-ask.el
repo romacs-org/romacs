@@ -186,7 +186,7 @@ before it."
 
 (defun romacs-agent-ask--follow ()
   "Put the layer's selection, as the completion panel's, on the row the
-keys act on: its face, and the host's band over it."
+keys act on: its face, and the host's box under it."
   (unless (overlayp romacs-agent-ask--row)
     (setq romacs-agent-ask--row (make-overlay (point) (point)))
     (overlay-put romacs-agent-ask--row 'face 'romacs-agent-ask-row))

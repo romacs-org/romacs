@@ -462,6 +462,7 @@ impl GuiFrameRenderState {
         let mut frame = Arc::clone(self.compositor.current_frame.as_ref()?);
         // Every draw, so one that shows the settled colours owes no more.
         self.compositor.face_transitions.paint(&mut frame, sample.frame_time().into_instant());
+        self.compositor.afterglow.draw_at(sample.frame_time());
         self.compositor.text_animations.paint(&mut frame);
         Some(frame)
     }

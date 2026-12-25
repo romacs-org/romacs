@@ -240,7 +240,7 @@ ring (no `ring-reattach')."
   "A long journal of a host without cold summaries is folded near its end
 \(its run's startup, its last turns, its status) before attaching, so the
 attach replays from its tip, not from seq 1."
-  (romacs-agent-cold-tests--with (:pad 30000)
+  (romacs-agent-cold-tests--with (:pad 30000 :options (:parent "lead"))
     (romacs-agent-cold-tests--turns session '("one" "two" "three" "four" "five" "six" "seven" "eight"))
     (should (> (file-attribute-size (file-attributes (expand-file-name "journal.jsonl" dir))) 262144))
     (romacs-agent-cold-tests--legacy dir)
@@ -248,11 +248,14 @@ attach replays from its tip, not from seq 1."
           (froms (romacs-agent-cold-tests--attach-froms)))
       (romacs-agent-cold-tests--drop session)
       (romacs-agent-cold-tests--prefold-bounded dir)
+      (romacs-agent--manifest-put session "endedAt" 4000000000.0)
       (setq session (romacs-agent--load dir))
       (romacs-agent-cold-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "attach")
       (should (= (length (car froms)) 1))
       (should (>= (caar froms) (1- tip)))
       (should (= (romacs-agent-seq session) tip))
+      ;; Its older ends move no end noted later.
+      (should (= (romacs-agent-ended-at session) 4000000000.0))
       (should (= (romacs-agent-turns session) 8))
       (should (eq (romacs-agent-state session) 'idle))
       (should (romacs-agent--ready-p session)))))

@@ -313,6 +313,8 @@ impl Leaf<'_> {
             self.opt_str(row.imported_path.as_deref()),
             Value::integer(row.owed).map_err(Fault::Error)?,
             opt_i(row.turns)?,
+            opt_f(row.created, self),
+            opt_f(row.ended_at, self),
         ];
         Ok(self.vm.list_value(&fields))
     }

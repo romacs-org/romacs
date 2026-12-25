@@ -537,12 +537,15 @@ still has a socket."
 
 (defun romacs-agent-tools--cancel (arguments)
   "Cancel the task ARGUMENTS name and every task under it: all marked
-first, so none's end wakes a parent being cancelled, then each stopped."
+first, so none's end wakes a parent being cancelled, then each stopped.
+One cancelled before says so again with no time: it ended then."
   (romacs-mcp-check-instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
          (child (romacs-agent-tools--own (romacs-agent-tools--known (gethash "taskId" arguments))
                                          caller "cancel it"))
          (tree (romacs-agent-tools--subtree child))
+         (now (float-time))
+         (times (mapcar (lambda (task) (unless (romacs-agent-cancelled task) now)) tree))
          failure)
     (unless (eq child (romacs-agent-loaded (romacs-agent-id child)))
       (user-error "Task %s changed during cancellation. Try again" (romacs-agent-id child)))
@@ -554,9 +557,9 @@ first, so none's end wakes a parent being cancelled, then each stopped."
       (dolist (task tree)
         (attempt #'romacs-agent--clear-queue task)
         (attempt (lambda () (with-temp-file (expand-file-name "cancelled" (romacs-agent-dir task))))))
-      (dolist (task tree)
-        (attempt #'romacs-agent--raise task (list :type 'status :text "cancelled"))
-        (attempt #'romacs-agent-stop task)))
+      (cl-loop for task in tree for time in times
+               do (attempt #'romacs-agent--raise task (list :type 'status :text "cancelled" :time time))
+               (attempt #'romacs-agent-stop task)))
     (when failure (signal (car failure) (cdr failure)))
     (romacs-agent-tools--ack child)))
 

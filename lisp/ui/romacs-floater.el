@@ -51,7 +51,7 @@ selected while open (`romacs-input')."
   '((panel :radius 8 :padding 10 :interaction passive)
     (palette :radius 8 :padding 10 :interaction passive)
     (cursor :radius 6 :padding 4 :interaction passive)
-    (hints :radius 6 :padding 4 :interaction passive)
+    (hints :radius 8 :padding 10 :interaction passive)
     (card :radius 8 :padding 12 :interaction passive)
     (viewer :radius 10 :padding 12 :interaction passive)
     (drawer :radius 10 :padding 12 :interaction passive)

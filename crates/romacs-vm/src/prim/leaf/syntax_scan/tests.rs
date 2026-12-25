@@ -573,8 +573,8 @@ fn reads_per_character(source: &str) -> (usize, usize) {
 
 /// `scan-sexps` over a list that stops for `internal--syntax-propertize`
 /// at every chunk reads each character a constant number of times,
-/// however many stops it makes: what `electric-pair-mode` asks on every
-/// opener typed, after the edit left the rest of the buffer to propertize.
+/// however many stops it makes: what `C-M-f` asks of a long form after an
+/// edit left the rest of the buffer to propertize.
 #[test]
 fn a_propertized_list_scan_reads_each_character_a_few_times() {
     let source = format!(

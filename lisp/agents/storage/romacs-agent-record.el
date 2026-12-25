@@ -20,6 +20,10 @@
   "VALUE, with JSON null and false as nil."
   (unless (memq value '(:null :false)) value))
 
+(defun romacs-agent--time (value)
+  "VALUE, read from a file, when it is a time, else nil: it can be anything."
+  (and (numberp value) value))
+
 (defconst romacs-agent--failure-reason-limit 200
   "Maximum display columns kept for a turn's failure reason.")
 
@@ -64,7 +68,7 @@ preserves legacy `claudeSession' decoding."
                   :from (romacs-agent--message-sender-of from)
                   :in-reply-to (romacs-agent--value (gethash "inReplyTo" object))
                   :text (romacs-agent--value (gethash "text" object))
-                  :time (romacs-agent--value (gethash "t" object)))
+                  :time (romacs-agent--time (gethash "t" object)))
             (and (integerp (gethash "number" object)) (list :number (gethash "number" object)))
             (and (numberp (gethash "sent" object)) (list :sent (gethash "sent" object)))
             (and (hash-table-p wake)

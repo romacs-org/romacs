@@ -116,6 +116,8 @@
     "lisp/org/org-fold-fast.el",
     "lisp/org/org-presentation-agenda.el",
     "lisp/org/org-presentation-blocks.el",
+    "lisp/org/org-romacs-engine-fontify.el",
+    "lisp/org/org-romacs-engine-map.el",
     "lisp/org/org-romacs-engine.el",
     "lisp/org/org-romacs.el",
     "lisp/org/org-table-display-render.el",

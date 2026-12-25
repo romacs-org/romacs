@@ -48,8 +48,9 @@ impl RenderQualityPolicy {
         !self.software
     }
 
-    /// Whether what plays by itself moves, by the same rule as text that
-    /// changes face: else its still shows.
+    /// Whether what plays by itself moves, and the row a selection left glows,
+    /// by the same rule as text that changes face: else a still shows, and
+    /// no glow.
     pub(super) const fn plays_move(&self) -> bool { self.plays_move }
 
     /// How long text that changes face in place takes to settle; None where
