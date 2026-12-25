@@ -386,21 +386,7 @@ MENU-ITEM is a menu item to convert.  See info node `(elisp)Tool Bar'."
   nil)
 
 (defvar window-tool-bar--ignored-event-types
-  (let ((list (append
-               '(mouse-movement pinch
-                 wheel-down wheel-up wheel-left wheel-right)
-               ;; Prior to emacs 30, wheel events could also surface as
-               ;; mouse-<NUM> buttons.
-               (static-if (< emacs-major-version 30)
-                   (list
-                    mouse-wheel-down-event mouse-wheel-up-event
-                    mouse-wheel-left-event mouse-wheel-right-event
-                    (bound-and-true-p mouse-wheel-down-alternate-event)
-                    (bound-and-true-p mouse-wheel-up-alternate-event)
-                    (bound-and-true-p mouse-wheel-left-alternate-event)
-                    (bound-and-true-p mouse-wheel-right-alternate-event))
-                 nil))))
-    (delete-dups (delete nil list)))
+  '(mouse-movement pinch wheel-down wheel-up wheel-left wheel-right)
   "Cache for `window-tool-bar--last-command-triggers-refresh-p'.")
 
 (defun window-tool-bar--last-command-triggers-refresh-p ()
@@ -574,37 +560,8 @@ will always return the symbol text."
 (defun window-tool-bar--get-keymap ()
   "Return the tool bar keymap."
   (let ((tool-bar-always-show-default nil))
-    (if (and (version< emacs-version "30")
-             (eq 'text (window-tool-bar--style)))
-      ;; This code path is a less efficient workaround.
-      (window-tool-bar--make-keymap-1)
-    (keymap-global-lookup "<tool-bar>"))))
+    (keymap-global-lookup "<tool-bar>")))
 
-(declare-function image-mask-p "image.c" (spec &optional frame))
-
-(defun window-tool-bar--make-keymap-1 ()
-  "Patched copy of `tool-bar-make-keymap-1'."
-  (mapcar (lambda (bind)
-            (let (image-exp plist)
-              (when (and (eq (car-safe (cdr-safe bind)) 'menu-item)
-                         ;; For the format of menu-items, see node
-                         ;; `Extended Menu Items' in the Elisp manual.
-                         (setq plist (nthcdr (if (consp (nth 4 bind)) 5 4)
-                                             bind))
-                         (setq image-exp (plist-get plist :image))
-                         (consp image-exp)
-                         (not (eq (car image-exp) 'image))
-                         (fboundp (car image-exp)))
-                (let ((image (and (display-images-p)
-                                  (eval image-exp))))
-                  (unless (and image (image-mask-p image))
-                    (setq image (append image '(:mask heuristic))))
-                  (setq bind (copy-sequence bind)
-                        plist (nthcdr (if (consp (nth 4 bind)) 5 4)
-                                      bind))
-                  (plist-put plist :image image)))
-              bind))
-          tool-bar-map))
 
 (provide 'window-tool-bar)
 

@@ -73,9 +73,8 @@ like this: \"--option=value with spaces\"; you can use
 `combine-and-quote-strings' to produce the correct quoting of
 each option.
 
-On systems such as MS-DOS and MS-Windows, which use `ls' emulation in Lisp,
-some of the `ls' switches are not supported; see the doc string of
-`insert-directory' in `ls-lisp.el' for more details.
+The `ls' emulation in Lisp does not support some of the `ls' switches;
+see the doc string of `insert-directory' in `ls-lisp.el' for details.
 
 For remote Dired buffers, this option supports connection-local values."
   :type 'string
@@ -135,7 +134,6 @@ support this option.  Alternatively, you might want to use the built-in
 emulation of \"ls\", by using:
   (setq ls-lisp-use-insert-directory-program nil)
   (require \\='ls-lisp)
-This is used by default on MS Windows, which does not have an \"ls\" program.
 Note that `ls-lisp' does not support as many options as GNU ls, though."
   :group 'dired
   :type '(choice (const :tag
@@ -270,7 +268,7 @@ Dragging the mouse and then releasing it over the window of
 another program will result in that program opening or creating a
 copy of the file underneath the mouse pointer (or all marked
 files if it was marked).  This feature is supported only on X
-Windows, Haiku, and Nextstep (macOS or GNUstep).
+Windows and Nextstep (macOS or GNUstep).
 
 If the value is `link', then a symbolic link will be created to
 the file instead by the other program (usually a file manager).
@@ -475,21 +473,16 @@ REGEXP is matched case-sensitively."
   :type '(alist :key-type regexp :value-type (repeat sexp))
   :version "29.1")
 
-(defcustom dired-guess-shell-gnutar
-  (catch 'found
-    (dolist (exe '("tar" "gtar"))
-      (if (with-temp-buffer
-            (ignore-errors (call-process exe nil t nil "--version"))
-            (and (re-search-backward "GNU tar" nil t) t))
-          (throw 'found exe))))
+(defcustom dired-guess-shell-gnutar 'unspecified
   "If non-nil, name of GNU tar executable.
+The special value of `unspecified' means to look for GNU tar the first
+time a shell command is guessed, and save the result in this variable.
 \(E.g., \"tar\" or \"gtar\").  The `z' switch will be used with it for
 compressed or gzip'ed tar files.  If you don't have GNU tar, set this
 to nil: a pipe using `zcat' or `gunzip -c' will be used."
-  ;; Changed from system-type test to testing --version output.
-  ;; Maybe test --help for -z instead?
   :group 'dired-guess
-  :type '(choice (const :tag "Not GNU tar" nil)
+  :type '(choice (const :tag "Look for it when first needed" unspecified)
+                 (const :tag "Not GNU tar" nil)
                  (string :tag "Command name"))
   :version "29.1")
 
@@ -706,8 +699,7 @@ The non-nil value is the buffer containing the error message.")
   "Face name used for a part of a buffer that needs user attention.")
 
 (defface dired-perm-write
-  '((((type w32 pc)) :inherit default)  ;; These default to rw-rw-rw.
-    ;; Inherit from font-lock-comment-delimiter-face since with min-colors 8
+  '(;; Inherit from font-lock-comment-delimiter-face since with min-colors 8
     ;; font-lock-comment-face is not colored any more.
     (t (:inherit font-lock-comment-delimiter-face)))
   "Face used to highlight permissions of group- and world-writable files."
@@ -717,8 +709,7 @@ The non-nil value is the buffer containing the error message.")
   "Face name used for permissions of group- and world-writable files.")
 
 (defface dired-set-id
-  '((((type w32 pc)) :inherit default)  ;; These default to rw-rw-rw.
-    (t (:inherit font-lock-warning-face)))
+  '((t (:inherit font-lock-warning-face)))
   "Face used to highlight permissions of suid and guid files."
   :group 'dired-faces
   :version "27.1")
@@ -2004,10 +1995,7 @@ see `dired-use-ls-dired' for more details.")
           (point))
          ((eq dired-free-space 'first)
           (goto-char beg)
-          (when (and (looking-at
-                      (if (memq system-type '(windows-nt ms-dos))
-                          " *[A-Za-z]:/"
-                        " */"))
+          (when (and (looking-at " */")
                      (progn
                        (end-of-line)
                        (eq (char-after (1- (point))) ?:)))
@@ -2178,11 +2166,7 @@ mouse-2: visit this file in other window"
 (defun dired--make-directory-clickable ()
   (save-excursion
     (goto-char (point-min))
-    (while (re-search-forward
-            (if (memq system-type '(windows-nt ms-dos))
-                "^  \\([a-zA-Z]:/\\|//\\)"
-              "^  /")
-            nil t 1)
+    (while (re-search-forward "^  /" nil t 1)
       (let ((bound (line-end-position))
             (segment-start (point))
             (inhibit-read-only t)
@@ -2743,22 +2727,14 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Rename..." dired-do-rename-regexp
      :help "Rename marked files matching regexp"]
     ["Symlink..." dired-do-symlink-regexp
-     :visible (fboundp 'make-symbolic-link)
      :help "Make symbolic links for files matching regexp"]
     ["Relative Symlink..." dired-do-relsymlink-regexp
-     :visible (fboundp 'make-symbolic-link)
      :help "Make relative symbolic links for files matching regexp"]
     ["Hardlink..." dired-do-hardlink-regexp
      :help "Make hard links for files matching regexp"]
     ["Upcase" dired-upcase
-     :enable (or (not (fboundp 'msdos-long-file-names))
-                 (msdos-long-file-names))
      :help "Rename marked files to upper-case name"]
     ["Downcase" dired-downcase
-     ;; When running on plain MS-DOS, there's only one
-     ;; letter-case for file names.
-     :enable (or (not (fboundp 'msdos-long-file-names))
-                 (msdos-long-file-names))
      :help "Rename marked files to lower-case name"]
     "---"
     ["Mark From Image Tag..." image-dired-mark-tagged-files
@@ -2788,7 +2764,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Mark Directories" dired-mark-directories
      :help "Mark all directories except `.' and `..'"]
     ["Mark Symlinks" dired-mark-symlinks
-     :visible (fboundp 'make-symbolic-link)
      :help "Mark all symbolic links"]
     ["Unmark All" dired-unmark-all-marks]
     ["Change Marks..." dired-change-marks
@@ -2815,10 +2790,8 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Asynchronous Shell Command..." dired-do-async-shell-command
      :help "Run a shell command asynchronously on current or marked files"]
     ["Symlink to..." dired-do-symlink
-     :visible (fboundp 'make-symbolic-link)
      :help "Make symbolic links for current or marked files"]
     ["Relative Symlink to..." dired-do-relsymlink
-     :visible (fboundp 'make-symbolic-link)
      :help "Make relative symbolic links for current or marked files"]
     ["Hardlink to..." dired-do-hardlink
      :help "Make hard links for current or marked files"]
@@ -2835,10 +2808,8 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Change Mode..." dired-do-chmod
      :help "Change mode (attributes) of marked files"]
     ["Change Group..." dired-do-chgrp
-     :visible (not (memq system-type '(ms-dos windows-nt)))
      :help "Change the group of marked files"]
     ["Change Owner..." dired-do-chown
-     :visible (not (memq system-type '(ms-dos windows-nt)))
      :help "Change the owner of marked files"]
     ["Isearch Files..." dired-do-isearch
      :help "Incrementally search marked files for string"]
@@ -2874,6 +2845,7 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
   "Populate MENU with Dired mode commands at CLICK."
   (when (mouse-posn-property (event-start click) 'dired-filename)
     (keymap-set menu "<dired-separator>" menu-bar-separator)
+    (require 'dired-aux)
     (let* ((filename (save-excursion
                        (mouse-set-point click)
                        (dired-get-filename nil t)))
@@ -2898,13 +2870,7 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
                                          (interactive)
                                          (dired-do-async-shell-command
                                           ,command nil (list ,filename)))])
-                                   commands)))))
-          ,@(when (eq system-type 'windows-nt)
-              `(["Select system app"
-                 (lambda ()
-                   (interactive)
-                   (w32-shell-execute "openas" ,filename))
-                 :help "Choose one of the apps available on your system"]))))
+                                   commands)))))))
       (dolist (item (reverse (lookup-key easy-menu [menu-bar immediate])))
         (when (consp item)
           (define-key menu (vector (car item)) (cdr item))))))
@@ -3352,7 +3318,10 @@ when it decides whether to split the window horizontally or vertically."
 
 (defun dired-subdir-hidden-p (dir)
   (save-excursion
-    (dired-goto-subdir dir)
+    ;; Not `dired-goto-subdir': every first Dired would load dired-aux for it.
+    (when-let* ((elt (dired--subdir-named (file-name-as-directory dir))))
+      (goto-char (cdr elt))
+      (end-of-line))
     (dired--hidden-p)))
 
 (defun dired-subdir-min ()
@@ -3402,12 +3371,6 @@ Otherwise, an error occurs in these cases."
                 (while (string-match "\\(\\\\\\) " file start)
                   (setq file (replace-match rep nil t file 1)
                         start (+ shift (match-end 0))))))
-	  (when (eq system-type 'windows-nt)
-	    (save-match-data
-	      (let ((start 0))
-		(while (string-match "\\\\" file start)
-		  (aset file (match-beginning 0) ?/)
-		  (setq start (match-end 0))))))
           ;; Hence we don't need to worry about converting `\\' back to `\'.
           (setq file (read (concat "\"" file "\"")))))
     (and file (files--name-absolute-system-p file)

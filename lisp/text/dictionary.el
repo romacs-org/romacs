@@ -321,11 +321,7 @@ Otherwise, `dictionary-search' displays definitions in a *Dictionary* buffer."
   :version "30.1")
 
 (defface dictionary-word-definition-face
-  ;; w32 first, because 'supports' doesn't really tell whether the font
-  ;; family exists, and MS-Windows selects an ugly font as result.
-  '((((type w32))
-     (:font "Sans Serif"))
-    (((supports (:family "DejaVu Serif")))
+  '((((supports (:family "DejaVu Serif")))
      (:family "DejaVu Serif"))
     (((type x))
      (:font "Sans Serif"))

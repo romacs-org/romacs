@@ -279,23 +279,20 @@ forbidden in URL encoding.
 
 The resulting string in general requires decoding using an
 appropriate coding-system; see `decode-coding-string'."
-  (setq str (or str ""))
-  (let ((tmp "")
-	(case-fold-search t) start)
-    (while (setq start (string-match-p "%[0-9a-f][0-9a-f]" str))
-      (let* ((ch1 (url-unhex (elt str (+ start 1))))
-	     (code (+ (* 16 ch1)
-		      (url-unhex (elt str (+ start 2))))))
-	(setq tmp (concat
-		   tmp (substring str 0 start)
-		   (cond
-		    (allow-newlines
-		     (byte-to-string code))
-		    ((or (= code ?\n) (= code ?\r))
-		     " ")
-		    (t (byte-to-string code))))
-	      str (substring str (+ start 3)))))
-    (concat tmp str)))
+  (let ((case-fold-search t)
+        (str (or str ""))
+        (start 0)
+        parts escape)
+    (while (setq escape (string-match-p "%[0-9a-f][0-9a-f]" str start))
+      (push (substring str start escape) parts)
+      (setq start (+ escape 3))
+      (let ((code (string-to-number (substring str (1+ escape) start) 16)))
+        (push (if (and (memq code '(?\n ?\r)) (not allow-newlines))
+                  " "
+                (byte-to-string code))
+              parts)))
+    (push (substring str start) parts)
+    (apply #'concat (nreverse parts))))
 
 (defvar url-unreserved-chars
   '(?a ?b ?c ?d ?e ?f ?g ?h ?i ?j ?k ?l ?m ?n ?o ?p ?q ?r ?s ?t ?u ?v ?w ?x ?y ?z

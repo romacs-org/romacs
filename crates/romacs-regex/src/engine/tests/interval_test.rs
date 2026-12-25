@@ -159,7 +159,7 @@ fn clearing_many_slots_is_work() {
     let text = "x".repeat(4096);
     let pattern = regex_compile(&format!(r"\(x\).z{}", r"\(y\)".repeat(250)), false, false).expect("compiles");
     let slots = pattern.program.slots as u64;
-    let ((), done) = lab(|_| (), || {
+    let ((), done) = lab(|lab| lab.allowance = Some(u64::MAX), || {
         find(&pattern, text.as_bytes(), 0, 4096, &Standard, 0, false).expect("no match");
     });
     assert!(slots > 500 && done.work > 4000 * slots / 8, "{} for {slots} slots", done.work);

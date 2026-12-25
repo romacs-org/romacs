@@ -2862,17 +2862,6 @@ Return t if the buffer had changes, nil otherwise."
           (if revert-buffer-in-progress
               (clone-buffer
                (generate-new-buffer-name " *vc-diff-clone*") nil))))
-    ;; On MS-Windows and MS-DOS, Diff is likely to produce DOS-style
-    ;; EOLs, which will look ugly if (car files) happens to have Unix
-    ;; EOLs.  But for Git, we must force Unix EOLs in the diffs, since
-    ;; Git always produces Unix EOLs in the parts that didn't come
-    ;; from the file, and wants to see any CR characters when applying
-    ;; patches.
-    (if (and (memq system-type '(windows-nt ms-dos))
-             (not (eq (car vc-fileset) 'Git)))
-	(setq coding-system-for-read
-	      (coding-system-change-eol-conversion coding-system-for-read
-						   'dos)))
     (vc-setup-buffer buffer)
     (message "%s" (car messages))
     ;; Many backends don't handle well the case of a file that has been

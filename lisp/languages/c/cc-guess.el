@@ -236,10 +236,9 @@ So you can limit the region with `c-guess-region-max'."
 
 
 (defun c-guess-examine (start end accumulator)
-  (let ((reporter (when (fboundp 'make-progress-reporter)
-		    (make-progress-reporter "Examining Indentation "
-					    start
-					    end))))
+  (let ((reporter (make-progress-reporter "Examining Indentation "
+					  start
+					  end)))
     (save-excursion
       (goto-char start)
       (while (< (point) end)

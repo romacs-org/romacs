@@ -2627,9 +2627,23 @@ channel, as a plist.  It must return a string or nil.")
                  :org-export--crossrefs-ht
                  :org-export--ordinal-cache
                  :org-export--table-cache
-                 :org-export--sibling-cache))
+                 :org-export--sibling-cache
+                 :org-export--memo))
       (when (plist-get info k)
         (plist-put info k nil)))))
+
+(defun org-export-memo (info key build)
+  "Return what BUILD, a function of no argument, returns for KEY.
+It is kept on INFO for the next call with KEY while the tree is
+transcoded, and dropped whenever a filter runs: a filter may change the
+tree.  KEY is a symbol, by convention with the backend's prefix."
+  (if (not (plist-get info :org-export--transcoding))
+      (funcall build)
+    (let ((memo (or (plist-get info :org-export--memo)
+                    (let ((new (make-hash-table :test #'eq)))
+                      (plist-put info :org-export--memo new)
+                      new))))
+      (with-memoization (gethash key memo) (funcall build)))))
 
 (defun org-export-filter-apply-functions (filters value info)
   "Call every function in FILTERS.

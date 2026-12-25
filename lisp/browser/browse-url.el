@@ -47,7 +47,6 @@
 ;; browse-url-webpositive             WebPositive 1.2-alpha (Haiku R1/beta3)
 ;; browse-url-text-*                  Any text browser     0
 ;; browse-url-generic                 arbitrary
-;; browse-url-default-windows-browser MS-Windows browser
 ;; browse-url-default-macosx-browser  macOS browser
 ;; browse-url-xdg-open                freedesktop.org xdg-open
 ;; browse-url-kde                     KDE konqueror (kfm)
@@ -158,8 +157,6 @@
     (function-item :tag "Google Chrome" :value browse-url-chrome)
     (function-item :tag "Chromium" :value browse-url-chromium)
     (function-item :tag "GNOME Web (Epiphany)" :value  browse-url-epiphany)
-    ,@(when (eq system-type 'haiku)
-        (list '(function-item :tag "WebPositive" :value browse-url-webpositive)))
     (function-item :tag "Text browser in an xterm window"
 		   :value browse-url-text-xterm)
     (function-item :tag "Text browser in a window"
@@ -169,9 +166,6 @@
     (function-item :tag "Qutebrowser" :value browse-url-qutebrowser)
     (function-item :tag "Specified by `Browse Url Generic Program'"
                    :value browse-url-generic)
-    ,@(when (eq system-type 'windows-nt)
-        (list '(function-item :tag "Default Windows browser"
-                              :value browse-url-default-windows-browser)))
     ,@(when (eq system-type 'darwin)
         (list '(function-item :tag "Default macOS browser"
                               :value browse-url-default-macosx-browser)))
@@ -424,9 +418,6 @@ commands reverses the effect of this variable."
     ;; it in anonymous cases.  If it's not anonymous the next regexp
     ;; applies.
     ("^/\\([^:@/]+@\\)?\\([^:/]+\\):/*" . "ftp://\\1\\2/")
-    ,@(if (memq system-type '(windows-nt ms-dos))
-          '(("^\\([a-zA-Z]:\\)[\\/]" . "file:///\\1/")
-            ("^[\\/][\\/]+" . "file://")))
     ("^/+" . "file:///"))
   "An alist of (REGEXP . STRING) pairs used by `browse-url-of-file'.
 Any substring of a filename matching one of the REGEXPs is replaced by
@@ -768,10 +759,7 @@ interactively.  Turn the filename into a URL with function
   (run-hooks 'browse-url-of-file-hook))
 
 (defun browse-url--file-name-coding-system ()
-  (if (equal system-type 'windows-nt)
-      ;; W32 pretends that file names are UTF-8 encoded.
-      'utf-8
-    (or file-name-coding-system default-file-name-coding-system)))
+  (or file-name-coding-system default-file-name-coding-system))
 
 (defun browse-url-file-url (file)
   "Return the URL corresponding to FILE.
@@ -1027,40 +1015,6 @@ click but point is not changed."
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Browser-specific commands
 
-;; --- Default MS-Windows browser ---
-
-(defvar dos-windows-version)
-(declare-function w32-shell-execute "w32fns.c")    ;; Defined in C.
-
-(defun browse-url-default-windows-browser (url &optional _new-window)
-  "Invoke the MS-Windows system's default Web browser.
-The optional NEW-WINDOW argument is not used."
-  (interactive (browse-url-interactive-arg "URL: "))
-  (setq url (browse-url-encode-url url))
-  (cond ((eq system-type 'ms-dos)
-	 (if dos-windows-version
-	     (shell-command (concat "start " (shell-quote-argument url)))
-	   (error "Browsing URLs is not supported on this system")))
-	((eq system-type 'cygwin)
-	 (call-process "cygstart" nil nil nil url))
-	(t
-         (w32-shell-execute "open"
-                            ;; w32-shell-execute passes file:// URLs
-                            ;; to APIs that expect file names, so we
-                            ;; need to unhex any %nn encoded
-                            ;; characters in the URL.  We don't do
-                            ;; that for other URLs; in particular,
-                            ;; default Windows mail client barfs on
-                            ;; quotes in the MAILTO URLs, so we prefer
-                            ;; to leave the URL with its embedded %nn
-                            ;; encoding intact.
-                            (if (string-prefix-p "file://" url)
-                                (url-unhex-string url)
-                              url)))))
-
-(function-put 'browse-url-default-windows-browser 'browse-url-browser-kind
-              'external)
-
 (defun browse-url-default-macosx-browser (url &optional _new-window)
   "Invoke the macOS system's default Web browser.
 The optional NEW-WINDOW argument is not used."
@@ -1112,12 +1066,8 @@ When called non-interactively, optional second argument ARGS is used
 instead of `browse-url-new-window-flag'."
   (apply
    (cond
-    ((memq system-type '(windows-nt ms-dos cygwin))
-     'browse-url-default-windows-browser)
     ((memq system-type '(darwin))
      'browse-url-default-macosx-browser)
-    ((featurep 'haiku)
-     'browse-url-default-haiku-browser)
     ((eq system-type 'android)
      'browse-url-default-android-browser)
     ((and (eq (frame-parameter nil 'window-system) 'pgtk)
@@ -1484,11 +1434,6 @@ currently selected window instead."
         (let ((file (url-unhex-string (url-filename parsed))))
           (when-let* ((coding (browse-url--file-name-coding-system)))
             (setq file (decode-coding-string file 'utf-8)))
-          ;; The local-part of file: URLs on Windows is supposed to
-          ;; start with an extra slash.
-          (when (eq system-type 'windows-nt)
-            (setq file (replace-regexp-in-string
-                        "\\`/\\([a-z]:\\)" "\\1" file)))
           (funcall func file))
       (let ((file-name-handler-alist
              (cons (cons url-handler-regexp 'url-file-handler)

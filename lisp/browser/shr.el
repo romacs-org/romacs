@@ -393,8 +393,6 @@ It's called with the URL as the parameter, and should return the
 (defun shr-render-buffer (buffer)
   "Display the HTML rendering of the current buffer."
   (interactive (list (current-buffer)))
-  (or (fboundp 'libxml-parse-html-region)
-      (error "This function requires Romacs to be built with libxml2"))
   (pop-to-buffer "*html*")
   (erase-buffer)
   (shr-insert-document
@@ -406,8 +404,6 @@ It's called with the URL as the parameter, and should return the
 (defun shr-render-region (begin end &optional buffer)
   "Display the HTML rendering of the region between BEGIN and END."
   (interactive "r")
-  (unless (fboundp 'libxml-parse-html-region)
-    (error "This function requires Romacs to be built with libxml2"))
   (with-current-buffer (or buffer (current-buffer))
     (let ((dom (libxml-parse-html-region begin end)))
       (delete-region begin end)
@@ -416,9 +412,8 @@ It's called with the URL as the parameter, and should return the
 
 (defun shr--have-one-fringe-p ()
   "Return non-nil if we know at least one of the fringes has non-zero width."
-  (and (fboundp 'fringe-columns)
-       (or (not (zerop (fringe-columns 'right)))
-           (not (zerop (fringe-columns 'left))))))
+  (or (not (zerop (fringe-columns 'right)))
+      (not (zerop (fringe-columns 'left)))))
 
 (defun shr--window-width ()
   ;; Compute the width based on the window width.  We need to
@@ -1292,8 +1287,7 @@ You can specify the following optional properties:
   "Image type to use when displaying images.
 If Romacs has native image scaling support, that's used, but if
 not, `imagemagick' is preferred if it's present."
-  (if (or (and (fboundp 'image-transforms-p)
-	       (image-transforms-p))
+  (if (or (image-transforms-p)
 	  (not (fboundp 'imagemagick-types)))
       nil
     'imagemagick))

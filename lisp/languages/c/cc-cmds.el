@@ -369,8 +369,7 @@ left out."
   (interactive "P")
   (setq c-electric-flag (c-calculate-state arg c-electric-flag))
   (c-update-modeline)
-  (when (fboundp 'electric-indent-local-mode) ; Emacs 24.4 or later.
-    (electric-indent-local-mode (if c-electric-flag 1 0)))
+  (electric-indent-local-mode (if c-electric-flag 1 0))
   (c-keep-region-active))
 
 (defun c-toggle-comment-style (&optional arg)
@@ -892,7 +891,7 @@ settings of `c-cleanup-list' are done."
 		(old-blink-paren blink-paren-function)
 		blink-paren-function case-fold-search
 		(at-eol (looking-at "[ \t]*\\\\?$"))
-		(active-region (and (fboundp 'use-region-p) (use-region-p)))
+		(active-region (use-region-p))
 		got-pair-} electric-pair-deletion)
 
     (c-with-string-fences
@@ -1514,14 +1513,13 @@ and `c-syntactic-indentation' are both non-nil."
 
 (defun c-clear-stale-indent-to-body-abbrevs ()
   ;; Fill in this comment.  FIXME!!!
-  (when (fboundp 'abbrev-get)
-    (mapatoms (lambda (a)
-		(when (and (abbrev-get a ':system) ; Preserve a user's abbrev!
-			   (not (member (symbol-name a) c-std-abbrev-keywords))
-			   (not (member (symbol-name a)
-					c-cpp-indent-to-body-directives)))
-		  (unintern a local-abbrev-table)))
-	      local-abbrev-table)))
+  (mapatoms (lambda (a)
+	      (when (and (abbrev-get a ':system) ; Preserve a user's abbrev!
+			 (not (member (symbol-name a) c-std-abbrev-keywords))
+			 (not (member (symbol-name a)
+				      c-cpp-indent-to-body-directives)))
+		(unintern a local-abbrev-table)))
+	    local-abbrev-table))
 
 (defun c-toggle-cpp-indent-to-body (&optional arg)
   "Toggle the C preprocessor indent-to-body feature.
@@ -3777,10 +3775,6 @@ Otherwise reindent just the current line."
   (cond
    ;; Be silent
    ((not c-progress-interval))
-   ;; Start the progress update messages.  If this Emacs doesn't have
-   ;; a built-in timer, just be dumb about it.
-   ((not (fboundp 'current-time))
-    (message "Indenting region... (this may take a while)"))
    ;; If progress has already been initialized, do nothing. otherwise
    ;; initialize the counter with a vector of:
    ;;     [start end lastsec context]

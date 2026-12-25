@@ -837,12 +837,11 @@ The IGNORED argument is ignored."
           (and window-system
                ;; Implied by `window-system'.
                (fboundp 'x-list-fonts)
-               (fboundp 'fontset-list)
                ;; The final element in `fontset-list' is a default
                ;; (generic) one, so don't include that.
                (nconc (butlast (fontset-list))
                       (x-list-fonts "*"))))))
-  (or (and window-system (fboundp 'fontset-list))
+  (or window-system
       (error "No fonts being used"))
   (let ((xref-item (list #'describe-font fontname))
         font-info
@@ -902,7 +901,7 @@ The IGNORED argument is ignored."
 	  (if (stringp requested)
 	      (insert "\n    " requested)
 	    (let (family registry weight slant width adstyle)
-	      (if (and (fboundp 'fontp) (fontp requested))
+	      (if (fontp requested)
 		  (setq family (font-get requested :family)
 			registry (font-get requested :registry)
 			weight (font-get requested :weight)
@@ -998,7 +997,7 @@ the current buffer."
   "Display information about FONTSET.
 This shows which font is used for which character(s)."
   (interactive
-   (if (not (and window-system (fboundp 'fontset-list)))
+   (if (not window-system)
        (error "No fontsets being used")
      (let ((fontset-list (nconc
 			  (fontset-list)
@@ -1027,7 +1026,7 @@ With prefix arg, also list the fonts contained in each fontset;
 see the function `describe-fontset' for the format of the list."
   (interactive "P")
   (let ((help-buffer-under-preparation t))
-    (if (not (and window-system (fboundp 'fontset-list)))
+    (if (not window-system)
 	(error "No fontsets being used")
       (help-setup-xref (list #'list-fontsets arg)
 		       (called-interactively-p 'interactive))
@@ -1124,7 +1123,7 @@ system which uses fontsets)."
 	      "          Section 3.  Input methods\n"
 	      "          Section 4.  Coding systems\n"
 	      "          Section 5.  Character sets\n")
-      (if (and window-system (fboundp 'fontset-list))
+      (if window-system
 	  (insert "          Section 6.  Fontsets\n"))
       (insert "\n")
 
@@ -1166,7 +1165,7 @@ system which uses fontsets)."
       (list-character-sets-2)
       (insert "\n")
 
-      (when (and window-system (fboundp 'fontset-list))
+      (when window-system
 	;; This code duplicates most of list-fontsets.
 	(insert-section 6 "Fontsets")
 	(insert "Fontset-Name\t\t\t\t\t\t  WDxHT Style\n")
