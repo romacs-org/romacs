@@ -267,12 +267,9 @@ impl Vm {
         walk.push(self.cons_pair(map)?.1, false, false, Return::Event)?;
         walk.run(self)?.native("keymap menu filter must be evaluated (Romacs VM define-key does not)")
     }
-    /// KEY's binding in MAP for a caller that must not run Lisp: an error
-    /// when a menu item's filter would have to run.
-    pub(crate) fn key_lookup_native(&mut self, map: Value, key: Value, defaults: bool) -> Result<Value> {
-        self.key_walk(map, key, defaults)?.1.native(FILTER_ERROR)
-    }
-    /// `key_lookup_native` of the EVENTS (one or two), held off the heap.
+    /// The binding in MAP of EVENTS (one or two), held off the heap, for a
+    /// caller that must not run Lisp: an error when a menu item's filter
+    /// would have to run.
     pub(super) fn key_lookup_events(&mut self, map: Value, events: &[Value], defaults: bool) -> Result<Value> {
         self.key_walk_events(map, events, defaults)?.1.native(FILTER_ERROR)
     }
