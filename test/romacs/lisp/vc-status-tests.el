@@ -915,7 +915,7 @@ that holds the git whose command line has the word `hold' names, until
       (vc-status-tests--git root "commit" "-q" "--allow-empty" "-m" "elsewhere")
       (erase-buffer)
       (insert "reworded")
-      (cl-letf (((symbol-function 'vc-status--output) #'ignore))
+      (cl-letf (((symbol-function 'vc-ops-show-output) #'ignore))
         (log-edit-done)
         (vc-status-tests--commit-done status))
       (should (equal (vc-status-tests--git root "log" "--format=%s") "elsewhere\none\n")))))

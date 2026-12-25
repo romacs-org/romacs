@@ -231,9 +231,6 @@ CALLBACK runs in this buffer, unless it died or was refreshed since."
   "ID, a full object name, shortened for showing."
   (if (> (length id) 12) (substring id 0 7) id))
 
-;; For the status and log views, until they call it by its own name.
-(defalias 'vc-change-age #'romacs-age)
-
 (defun vc-change--endpoint-label (endpoint id)
   "ENDPOINT as the header shows it, ID its full object name if known."
   (pcase endpoint

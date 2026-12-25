@@ -16,6 +16,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-icons-roles)
+(require 'romacs-quantity)
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
@@ -102,7 +103,7 @@ ref it is: a branch and a tag may share it."
   "The cell that ends a row: how long before NOW its TIME was, or \"\".
 It ends at the window's edge, not after a count of columns: a subject in
 another script may be drawn wider than its columns."
-  (let ((age (vc-change-age time now)))
+  (let ((age (romacs-age time now)))
     (if (string-empty-p age) ""
       (concat (propertize (make-string (max 2 (- 6 (string-width age))) ?\s)
                           'display `(space :align-to (- right ,(string-width age))))

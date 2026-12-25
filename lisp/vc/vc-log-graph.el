@@ -39,6 +39,7 @@
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
 (require 'romacs-icons-roles)
+(require 'romacs-quantity)
 (require 'vc-change)
 (require 'vc-commit)
 (require 'vc-log-bisect)
@@ -149,7 +150,7 @@ ref's name, for filters, tags shown or not."
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
                 (vc-log-graph--text graph (plist-get record :refs) (plist-get record :subject) width)
-                (plist-get record :author) (vc-change-age (plist-get record :time) now) index record width
+                (plist-get record :author) (romacs-age (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))
 
