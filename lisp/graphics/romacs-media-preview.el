@@ -15,6 +15,7 @@
   "Audio and video playback."
   :group 'multimedia)
 
+;;;###autoload
 (defcustom romacs-media-extensions
   '("mp4" "m4v" "mkv" "webm" "mov" "avi" "mpg" "mpeg" "ogv"
     "mp3" "m4a" "m4b" "flac" "wav" "ogg" "oga" "opus" "aac")
