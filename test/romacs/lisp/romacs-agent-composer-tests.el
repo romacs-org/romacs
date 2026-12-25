@@ -152,7 +152,12 @@
     ;; Its glyph quiet, not in the bright title; the chat's own chip untouched.
     (should (eq (get-text-property (string-search "✦" header) 'face header) 'shadow))
     (should-not (get-text-property 0 'face chip))
-    (should (<= (string-width header) 89))))
+    (should (<= (string-width header) 89))
+    ;; At any width the hints give way before the chip loses a letter.
+    (should-not (romacs-agent-composer-tests--in-composer
+                 (cl-loop for width from 40 to 90
+                          unless (string-search "gemini-4-neon · high" (romacs-agent-composer--header session width nil nil nil nil nil chip))
+                          collect width)))))
 
 (ert-deftest romacs-agent-composer-queue-edit-hints-fit-the-local-bindings ()
   (with-temp-buffer

@@ -196,7 +196,7 @@ and the keys that fit."
          (meta (string-join (delq nil (list state status badge))
                             (propertize " · " 'face 'romacs-agent-composer-hint)))
          (left (if (string-empty-p meta) mark (concat mark "  " meta)))
-         (room (max 0 (- width (string-width left) 5)))
+         (room (max 0 (- width (string-width left) 7)))
          (right (if (bound-and-true-p romacs-agent-complete-ui--rows)
                     (romacs-input-format-hints
                      '((romacs-agent-complete-ui-choose . "choose")
