@@ -74,6 +74,7 @@ usage: scaling_live.py --binary PATH --output DIR [--only NAME ...]
 """
 import argparse
 import concurrent.futures
+import itertools
 import json
 import math
 import os
@@ -327,8 +328,21 @@ def make_home(home):
 
 def empty_home(home):
     """HOME as `make_home' made it, without what a session left in it."""
-    shutil.rmtree(home, ignore_errors=True)
+    if home.exists():
+        shutil.rmtree(home)
     make_home(home)
+
+
+def run_in_session_home(root, counter, binary, store, timeout, probe, n, offset):
+    """Run one batch session in its own fresh HOME under ROOT and remove it afterwards."""
+    own = root / f'session-{next(counter)}'
+    try:
+        make_home(own)
+        return batch(binary, own, f"(scaling-run '{probe['name']} {n} {offset})", timeout,
+                     world=True, store=store)[-1]
+    finally:
+        if own.exists():
+            shutil.rmtree(own)
 
 
 def prepare(binary, home, timeout, store=None, gui=True):
@@ -356,9 +370,12 @@ def median_run(results):
 
 def unsettled(row):
     """Whether ROW, measured at one heap offset, wants the others: it did not
-    pass, or not by CONFIRM_BAND.  One without an exponent (a refused session,
-    too little work) has nothing they could correct."""
-    return 'exponent' in row and (row['status'] != 'PASS' or row['exponent'] > row['budget'] - CONFIRM_BAND)
+    pass, or not strictly by CONFIRM_BAND.  One without an exponent (a refused
+    session, too little work) has nothing they could correct."""
+    if 'exponent' not in row:
+        return False
+    raw = exponent(row['work_n'], row['work_kn'], row['k'])
+    return row['status'] != 'PASS' or raw >= row['budget'] - CONFIRM_BAND
 
 
 def measured(probe, sizes):
@@ -566,23 +583,6 @@ def main():
         prepare(binary, discovery, args.timeout, store, gui=False)
         probes = [probe_entry(raw) for raw in
                   batch(binary, discovery, '(scaling-list)', args.timeout, store=store)]
-        for h in homes:
-            make_home(h)
-        if args.mode != 'batch':
-            with concurrent.futures.ThreadPoolExecutor(max_workers=len(homes)) as pool:
-                list(pool.map(lambda h: prepare(binary, h, args.timeout), homes))
-        free = queue.Queue()
-        for h in homes:
-            free.put(h)
-
-        def run_in_own_home(probe, n, offset):
-            own = free.get()
-            try:
-                return batch(binary, own, f"(scaling-run '{probe['name']} {n} {offset})", args.timeout,
-                             world=True, store=store)[-1]
-            finally:
-                empty_home(own)
-                free.put(own)
         if args.only is not None:
             unknown = set(args.only) - {p['name'] for p in probes}
             if unknown:
@@ -590,11 +590,18 @@ def main():
             probes = [p for p in probes if p['name'] in args.only]
         batch_probes = sharded([p for p in probes if not p['gui'] and args.mode != 'gui'], args.shard)
         gui_probes = sharded([p for p in probes if p['gui'] and args.mode != 'batch'], args.shard)
-        rows = run_batch_probes(run_in_own_home, batch_probes, args.jobs)
+        sessions = itertools.count()
+        rows = run_batch_probes(
+            lambda probe, n, offset: run_in_session_home(args.output, sessions, binary, store, args.timeout, probe, n, offset),
+            batch_probes, args.jobs)
         if gui_probes:
-            rows.update(run_gui_probes(binary, homes, gui_probes, args.timeout))
+            gui_homes = homes[:len(gui_probes)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(gui_homes)) as pool:
+                list(pool.map(lambda h: prepare(binary, h, args.timeout), gui_homes))
+            rows.update(run_gui_probes(binary, gui_homes, gui_probes, args.timeout))
         report['rows'] = [rows[p['name']] for p in batch_probes + gui_probes]
         if args.record:
+            make_home(home)
             for row in report['rows']:
                 if row['status'] != 'PASS' and not row.get('gui') and 'exponent' in row:
                     row['callgraph'] = record(binary, home, store, row, args.output, args.timeout)

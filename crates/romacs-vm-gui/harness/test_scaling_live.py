@@ -1,11 +1,13 @@
 """scaling_live.py's pure parts: exponents, verdicts, overrides and parsing."""
 import argparse
+import itertools
 import math
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import scaling_live as s
 
@@ -137,6 +139,12 @@ class BatchSessions(unittest.TestCase):
     def test_an_exponent_just_within_budget_is_confirmed(self):
         # The first offset says 1.17, the other two 1.3: over budget.
         row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.17)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        # Unrounded 1.1504 rounds to 1.150, yet sits at/above budget - CONFIRM_BAND (1.15): must confirm.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.1504)))
+        self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
+        # Exact boundary budget - CONFIRM_BAND (1.15) is also confirmed.
+        row, ran = self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** (1.3 if offset else 1.15)))
         self.assertEqual((row['status'], row['exponent'], ran), ('FAIL', 1.3, self.ALL))
         self.assertEqual(self.run_probe(lambda n, offset: round(10**7 * (n / 100) ** 1.14))[1], [(100, 0), (400, 0)])
 
@@ -290,6 +298,60 @@ class Home(unittest.TestCase):
             (home / 'state/romacs').mkdir()
             s.empty_home(home)
             self.assertEqual(sorted(p.name for p in home.rglob('*')), ['cache', 'config', 'data', 'run', 'state', 'tmp'])
+
+    def test_cleanup_failure_propagates_and_never_reuses_dirty_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            counter = itertools.count()
+            seen = []
+
+            def fake_batch(binary, own, form, timeout, **kw):
+                seen.append(own)
+                (own / 'tmp/dirty').write_text('x')
+                return [{'instructions': 10**7}]
+
+            with mock.patch.object(s, 'batch', side_effect=fake_batch), \
+                 mock.patch.object(s.shutil, 'rmtree', side_effect=OSError('busy')):
+                with self.assertRaisesRegex(OSError, 'busy'):
+                    s.run_in_session_home(root, counter, Path('bin'), root / 'store', 5, PROBE, 10, 0)
+            with mock.patch.object(s, 'batch', side_effect=fake_batch):
+                s.run_in_session_home(root, counter, Path('bin'), root / 'store', 5, PROBE, 10, 0)
+            self.assertEqual(len(seen), 2)
+            self.assertNotEqual(seen[0], seen[1])
+            self.assertTrue((seen[0] / 'tmp/dirty').exists())
+            self.assertFalse(seen[1].exists())
+
+    def test_gui_world_preparation_runs_after_batch_probes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / 'out'
+            order = []
+            probes = [{'name': 'b', 'n': 10, 'k': 4, 'budget': 1.25, 'gui': False},
+                      {'name': 'g', 'n': 10, 'k': 4, 'budget': 1.25, 'gui': True}]
+
+            def fake_prepare(binary, home, timeout, store=None, gui=True):
+                order.append(('prepare', gui, home.name))
+
+            def fake_batch(binary, home, form, timeout, **kw):
+                if form == '(scaling-list)':
+                    return probes
+                order.append(('batch', home.name))
+                return [{'instructions': 10**7}]
+
+            def fake_gui(binary, homes, gui_probes, timeout):
+                order.append(('gui', [h.name for h in homes]))
+                return {'g': {'name': 'g', 'n': 10, 'k': 4, 'budget': 1.25, 'known': None, 'gui': True, 'status': 'PASS'}}
+
+            argv = ['scaling_live.py', '--binary', '/bin/true', '--output', str(out), '--mode', 'all', '--jobs', '2']
+            with mock.patch.object(sys, 'argv', argv), \
+                 mock.patch.object(s, 'prepare', side_effect=fake_prepare), \
+                 mock.patch.object(s, 'batch', side_effect=fake_batch), \
+                 mock.patch.object(s, 'run_gui_probes', side_effect=fake_gui):
+                self.assertEqual(s.main(), 0)
+            batch_idx = max(i for i, item in enumerate(order) if item[0] == 'batch')
+            gui_prep_idx = order.index(('prepare', True, 'home-0'))
+            gui_run_idx = order.index(('gui', ['home-0']))
+            self.assertLess(batch_idx, gui_prep_idx)
+            self.assertLess(gui_prep_idx, gui_run_idx)
 
 
 class World(unittest.TestCase):

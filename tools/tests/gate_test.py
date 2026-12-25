@@ -1115,7 +1115,8 @@ sys.exit(g['main']())
         reviewer = self.root / 'reviewer'
         self.git('worktree', 'add', '--detach', str(reviewer), 'HEAD')
         self.wt = reviewer
-        self.assertEqual(self.reuse('focused', 'test(selected)', '--require', 'selected'), 0)
+        self.assertEqual(self.reuse('focused', 'package(romacs-vm) & test(selected)', '--require', 'selected'), 0)
+        self.assertEqual(self.reuse('focused', 'test(selected)', '--require', 'selected'), 1)
         for key, value in [('RUSTFLAGS', '-C opt-level=1'), ('CARGO_FOO', '1')]:
             with self.subTest(key=key), mock.patch.dict(os.environ, {key: value}):
                 self.assertEqual(self.reuse(), 1)

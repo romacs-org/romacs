@@ -22,15 +22,6 @@ fn scaling_harness_verdicts() {
     assert!(output.status.success() && !stderr.contains("skipped"), "SCALING_VERDICTS: {stderr}");
 }
 
-/// A run's homes and report, deleted however the test ends: they are in memory.
-#[cfg(target_os = "linux")]
-struct Scratch(std::path::PathBuf);
-
-#[cfg(target_os = "linux")]
-impl Drop for Scratch {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
-}
-
 /// Where a run's homes go, wherever TMPDIR is: mostly a tmpfs. Setups make
 /// thousands of small files, and sessions side by side waited for a busy btrfs
 /// up to ten times as long as they worked. Not /dev/shm: a session image
@@ -44,7 +35,11 @@ const SCRATCH_ROOT: &str = "/tmp";
 #[cfg(target_os = "linux")]
 fn batch_probes_pass(shard: u32) {
     const SHARDS: u32 = 4;
-    let out = Scratch(Path::new(SCRATCH_ROOT).join(format!("romacs-scaling-{}-{shard}", std::process::id())));
+    let scratch = tempfile::Builder::new()
+        .prefix(&format!("romacs-scaling-{shard}-"))
+        .tempdir_in(SCRATCH_ROOT)
+        .unwrap();
+    let out = scratch.path().join("out");
     let output = Command::new("python3")
         .arg("-B")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling_live.py"))
@@ -52,7 +47,7 @@ fn batch_probes_pass(shard: u32) {
         .args(["--shard", &format!("{shard}/{SHARDS}"), "--world-store"])
         .arg(Path::new(env!("CARGO_TARGET_TMPDIR")).join("romacs-scaling-worlds"))
         .arg("--output")
-        .arg(&out.0)
+        .arg(&out)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
         .output()

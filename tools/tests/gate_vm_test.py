@@ -94,12 +94,30 @@ class WorkspaceInventory(unittest.TestCase):
         names = ['romacs-vm', 'romacs-layout', 'romacs-gui-oracle']
         metadata = {'workspace_members': names, 'packages': [dict(id=n, name=n) for n in names]}
         self.assertEqual(gate.workspace_suites(metadata), {'vm': ['romacs-vm'], 'display': ['romacs-layout']})
-        for expr in ('package(romacs-gui-oracle)', gate.EVERY_CRATE):
-            self.assertEqual(gate.workspace_suites(metadata, expr)['display'], ['romacs-gui-oracle', 'romacs-layout'])
+        for scoped in ('package(romacs-vm)',
+                       'package(=romacs-vm) & test(selected)',
+                       'binary_id(=romacs-vm-gui::bin/romacs-vm-gui) | package(romacs-layout)',
+                       '(binary_id(romacs-vm::all) | binary_id(romacs-vm::gnu)) & test(/foo|bar/)'):
+            self.assertEqual(gate.workspace_suites(metadata, scoped)['display'], ['romacs-layout'], scoped)
+        for expr in ('package(romacs-gui-oracle)', gate.EVERY_CRATE,
+                     'test(=validates_omega_hello_on_gnu_and_romacs)',
+                     'binary(=oracle)', 'package(/gui-oracle$/)',
+                     'package(romacs-vm) & test(x) or package(romacs-gui-oracle)',
+                     'package(romacs-vm) + package(romacs-gui-oracle)'):
+            self.assertEqual(gate.workspace_suites(metadata, expr)['display'],
+                             ['romacs-gui-oracle', 'romacs-layout'], expr)
 
     def test_a_full_receipt_does_not_stand_for_the_capture_oracle(self):
         full = {'mode': 'full', 'expr': 'all()'}
-        self.assertTrue(gate.covers(full, 'focused', 'test(selected)'))
+        self.assertTrue(gate.covers(full, 'full', 'all()'))
+        self.assertTrue(gate.covers(full, 'focused', 'package(romacs-vm) & test(selected)'))
+        self.assertTrue(gate.covers(full, 'changed', 'binary_id(=romacs-vm-gui::bin/romacs-vm-gui)'))
+        for expr in ('package(romacs-gui-oracle)', gate.EVERY_CRATE,
+                     'test(=validates_omega_hello_on_gnu_and_romacs)',
+                     'binary(=oracle)', 'package(/gui-oracle$/)',
+                     'test(selected)',
+                     'package(romacs-vm) & test(x) or package(romacs-gui-oracle)'):
+            self.assertFalse(gate.covers(full, 'focused', expr), expr)
         oracle = 'package(romacs-gui-oracle)'
         self.assertFalse(gate.covers(full, 'changed', oracle))
         self.assertTrue(gate.covers({'mode': 'changed', 'expr': oracle}, 'changed', oracle))

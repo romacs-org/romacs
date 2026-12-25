@@ -109,14 +109,87 @@ def out(*cmd, cwd=None, env=None):
     return subprocess.run(cmd, check=True, cwd=cwd, env=env, stdout=subprocess.PIPE).stdout
 
 
+def _top_level(expr):
+    """(index, char) pairs at paren depth 0 outside regexes, or None if unbalanced."""
+    items, depth, regex, escaped, prev = [], 0, False, False, ''
+    for i, ch in enumerate(expr):
+        if regex:
+            escaped, regex = (False, True) if escaped else (ch == '\\', ch != '/')
+        elif ch == '/' and prev == '(':
+            regex = True
+        elif ch == '(':
+            if depth == 0:
+                items.append((i, ch))
+            depth += 1
+        elif ch == ')':
+            depth -= 1
+            if depth < 0:
+                return None
+            if depth == 0:
+                items.append((i, ch))
+        elif depth == 0:
+            items.append((i, ch))
+        if not ch.isspace():
+            prev = ch
+    return None if depth != 0 or regex else items
+
+
+def _strip_outer_parens(expr):
+    """Strip balanced parentheses that enclose the whole of EXPR."""
+    expr = expr.strip()
+    while expr.startswith('(') and expr.endswith(')'):
+        top = _top_level(expr)
+        if not top or top != [(0, '('), (len(expr) - 1, ')')]:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def _split_top(expr, top, op):
+    """Split EXPR at top-level positions of OP."""
+    cuts = [i for i, ch in top if ch == op]
+    return [expr[a:b].strip() for a, b in zip([0, *(i + 1 for i in cuts)], [*cuts, len(expr)])]
+
+
+def _branch_excludes_on_demand(branch):
+    """Whether one disjunct provably restricts its match to crates outside ON_DEMAND."""
+    branch = _strip_outer_parens(branch)
+    top = _top_level(branch)
+    text = '' if top is None else ''.join(ch for _, ch in top)
+    if not text or '+' in text or re.search(r'(?<![A-Za-z0-9_-])or(?![A-Za-z0-9_-])', text):
+        return False
+    nested = _split_top(branch, top, '|')
+    if len(nested) > 1:
+        return all(_branch_excludes_on_demand(part) for part in nested)
+    for term in _split_top(branch, top, '&'):
+        match = re.fullmatch(r'(?:package|binary_id)\(\s*=?([A-Za-z0-9_-]+)(?:::[A-Za-z0-9_./-]+)?\s*\)', term)
+        if match and match[1] not in ON_DEMAND:
+            return True
+        if term.startswith('(') and term.endswith(')') and _strip_outer_parens(term) != term and excludes_on_demand(term):
+            return True
+    return False
+
+
+def excludes_on_demand(expr):
+    """Whether EXPR provably cannot select any ON_DEMAND crate."""
+    expr = _strip_outer_parens(expr or '')
+    top = _top_level(expr)
+    text = '' if top is None else ''.join(ch for _, ch in top)
+    if not text or '+' in text or re.search(r'(?<![A-Za-z0-9_-])or(?![A-Za-z0-9_-])', text):
+        return False
+    return all(_branch_excludes_on_demand(b) for b in _split_top(expr, top, '|'))
+
+
 def workspace_suites(metadata, expr='all()'):
-    """The packages EXPR's run builds and tests, by suite: the whole workspace
-    but the ON_DEMAND crates EXPR does not name."""
+    """The packages EXPR's run builds and tests, by suite: the whole workspace,
+    leaving out ON_DEMAND crates only for full (`all()') or when EXPR provably
+    cannot select them."""
     members = set(metadata['workspace_members'])
     packages = {p['name'] for p in metadata['packages'] if p['id'] in members}
     if len(packages) != len(members) or 'romacs-vm' not in packages:
         raise ValueError('invalid Romacs workspace inventory')
-    packages -= {name for name in ON_DEMAND if name not in expr}
+    if expr == 'all()' or excludes_on_demand(expr):
+        packages -= ON_DEMAND
     return {suite: sorted(names) for suite, names in (
         ('vm', packages - DISPLAY_PACKAGES), ('display', packages & DISPLAY_PACKAGES)) if names}
 
@@ -823,9 +896,9 @@ def changed_checks(wt, tree, base='beta'):
 
 def covers(receipt, mode, expr):
     """Whether RECEIPT's run tested what MODE and EXPR select: the same, or
-    everything, when EXPR names no ON_DEMAND crate, which full leaves out."""
+    everything, when EXPR provably excludes every ON_DEMAND crate."""
     ran = receipt['mode'], receipt['expr']
-    return ran == (mode, expr) or (ran == ('full', 'all()') and not any(name in expr for name in ON_DEMAND))
+    return ran == (mode, expr) or (ran == ('full', 'all()') and excludes_on_demand(expr))
 
 
 def reuse(wt, args, group):
