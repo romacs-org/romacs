@@ -204,7 +204,6 @@ const HOST_TURN: Protect = Protect {
     unwound: None,
     frame: crate::step_call::CallFrame::Ordinary,
 };
-#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
 fn turn_thrown(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
     Ok(outer_level(cx, turn_left, &[]))
 }
