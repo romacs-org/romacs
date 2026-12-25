@@ -9,6 +9,8 @@
 
 ;;; Code:
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 
@@ -33,6 +35,10 @@
     (should-not (string-search unit header))
     (should (string-search unit (get-text-property at 'help-echo header)))))
 
+(defun romacs-agent-header-tests--hover (at header)
+  "What hovering AT in HEADER says in the selected window."
+  (funcall (get-text-property at 'help-echo header) (selected-window) header at))
+
 (ert-deftest romacs-agent-header-parent-worker-hover-has-the-unit ()
   (let* ((romacs-agent-glyphs nil)
          (romacs-agent-watch--watches (make-hash-table :test #'equal))
@@ -40,12 +46,15 @@
          (child (romacs-agent--make :id "child" :title "Worker" :harness 'claude :state 'idle
                                     :options '(:parent "parent"))))
     (puthash "child" (list (list :unit unit)) romacs-agent-watch--watches)
-    (let* ((workers (romacs-agent-ui--workers-summary (list (romacs-agent-ui--child-row child))))
-           (header (romacs-agent-ui--header-text (list :harness 'claude :state 'waiting :workers workers)))
-           (at (string-search workers header)))
-      (should at)
-      (should (equal (get-text-property at 'help-echo header)
-                     (concat "Worker: waiting: dev-check · " unit))))))
+    (with-temp-buffer
+      (let* ((crew (romacs-agent-crew-fill (romacs-agent-crew--make) (list (romacs-agent-ui--child-row child))))
+             (workers (romacs-agent-ui--workers-summary crew))
+             (header (romacs-agent-ui--header-text (list :harness 'claude :state 'waiting :workers workers)))
+             (at (string-search workers header)))
+        (setq-local romacs-agent-log--session (romacs-agent--make :id "parent" :crew crew))
+        (set-window-buffer nil (current-buffer))
+        (should at)
+        (should (equal (romacs-agent-header-tests--hover at header) (concat "Worker: waiting: dev-check · " unit)))))))
 
 (defmacro romacs-agent-header-tests--with (&rest body)
   "BODY in the chat of `session', registered and live, its header made;
@@ -122,7 +131,7 @@ string, an overlay."
             (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
               (unwind-protect
                   (progn (customize-set-variable 'romacs-agent-glyphs t)
-                         (should (string-search "📜  " (romacs-agent-header-tests--header))))
+                         (should (string-search "◇  " (romacs-agent-header-tests--header))))
                 (customize-set-variable 'romacs-agent-glyphs nil)))
             (should (string-search "History  " (romacs-agent-header-tests--header)))))
       (when (buffer-live-p buffer) (kill-buffer buffer))
@@ -406,16 +415,16 @@ string, an overlay."
       (romacs-agent-ui--children-flush)
       ;; Idle while a worker works: it waits on its workers.
       (should (string-search "Waiting on its workers  " (romacs-agent-header-tests--header)))
-      (should (string-search "  1 threads live  " (romacs-agent-header-tests--header)))
+      (should (string-search "  1 thread live  " (romacs-agent-header-tests--header)))
       ;; Glyphs turned on: the line and the state are said by them.
       (setf (romacs-agent-state session) 'running)
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t))
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list session))))
         (unwind-protect
             (progn (customize-set-variable 'romacs-agent-glyphs t)
-                   (should (string-suffix-p "✳ opus-5-5 · high  🛠️  bypass  🧵1  44%%" (romacs-agent-header-tests--header))))
+                   (should (string-suffix-p "✳ opus-5-5 · high  ●  bypass  ≡ 1  44%%" (romacs-agent-header-tests--header))))
           (customize-set-variable 'romacs-agent-glyphs nil))
-        (should (string-suffix-p "✳ opus-5-5 · high  Working  bypass  1 threads live  44%%" (romacs-agent-header-tests--header))))
+        (should (string-suffix-p "✳ opus-5-5 · high  Working  bypass  1 thread live  44%%" (romacs-agent-header-tests--header))))
       ;; A font set that cannot draw the harness's icon: its name.
       (cl-letf (((symbol-function 'char-displayable-p) #'ignore)
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list session))))
@@ -443,16 +452,23 @@ string, an overlay."
       (should (timerp romacs-agent-ui--children-timer))
       (flush))))
 
-(ert-deftest romacs-agent-header-refreshes-a-workers-tooltip-without-a-count-change ()
+(ert-deftest romacs-agent-header-hover-says-the-workers-as-they-are ()
+  "A new title with no new count writes no header, and hovering says it."
   (romacs-agent-header-tests--with
-    (dolist (worker '("First worker" "Next worker"))
-      (setf (romacs-agent-children-summary session)
-            (propertize "Workers" 'help-echo worker))
+    (let ((child (romacs-agent--make :id "w" :title "First title" :state 'running :last-time 1.0
+                                     :options (list :parent (romacs-agent-id session)))))
+      (set-window-buffer nil (current-buffer))
+      (puthash "w" child romacs-agent--sessions)
+      (romacs-agent--index child)
+      (romacs-agent-ui--summarize-children session)
       (romacs-agent-ui--header-refresh session)
-      (let ((at (string-search "Workers" header-line-format)))
-        (should at)
-        (should (equal (get-text-property at 'help-echo header-line-format)
-                       worker))))))
+      (let* ((header header-line-format) (at (text-property-any 0 (length header) 'help-echo #'romacs-agent-ui--workers-told header)))
+        (dolist (title '("First title" "Next title"))
+          (setf (romacs-agent-title child) title)
+          (romacs-agent-ui--make-rows session child)
+          (romacs-agent-ui--header-refresh session)
+          (should (eq header header-line-format))
+          (should (equal (romacs-agent-header-tests--hover at header) (concat title ": working"))))))))
 
 (ert-deftest romacs-agent-header-and-composer-resolve-their-own-switch-keys ()
   (romacs-agent-header-tests--with

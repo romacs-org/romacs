@@ -1,8 +1,9 @@
 //! Draw the measured characters of a row and settle its baseline.
 use super::{Character, Edges, Fill, Ink, LineText, Op, Shown, Walk, px};
 use crate::faces::Bound;
+use crate::window::spaced;
 use crate::{Glyphs, edges, relief_strips};
-use romacs_layout_input::InlineImage;
+use romacs_layout_input::{InlineImage, Spacing};
 use std::rc::Rc;
 
 /// One-pixel sides of a missing image or glyphless character's box.
@@ -25,7 +26,7 @@ impl Walk<'_> {
     /// Draw a continuation or truncation mark in the default face.
     pub(super) fn mark(&mut self, x: f32, ops: Option<&mut Vec<Op>>) {
         if self.context.glyphs_mark && let Some(ops) = ops {
-            let (ascent, height, ..) = self.line.faces[0].metrics;
+            let (ascent, height, ..) = self.default_metrics();
             let ch = self.context.special;
             ops.push(Op::Char { ch, x, y: 0.0, dy: 0.0, width: self.advance(0, ch), height, ascent,
                                 ink: Ink::Face(0), edges: Edges::Both, byte: None });
@@ -178,14 +179,15 @@ impl Walk<'_> {
 /// `produce_glyphs`'s row ascent is the largest of its glyphs' (a boxed
 /// glyph's grown by its box's top): each character and each stretch
 /// shorter than the row moves down by that ascent less its own (the
-/// ascent its face gives a stretch; IMAGES' for an image's slot and what
+/// ascent its face with SPACING gives a stretch; IMAGES' for an image's slot and what
 /// is in it, in glyph order): the row's new height and its ascent.
-pub(super) fn settle(ops: &mut [Op], height: f32, images: &[(usize, f32)], line: &LineText) -> (f32, f32) {
+pub(super) fn settle(ops: &mut [Op], height: f32, images: &[(usize, f32)], (line, spacing): (&LineText, Spacing)) -> (f32, f32) {
     let ascent_of = |at: usize, op: &Op| match images.binary_search_by_key(&at, |&(i, _)| i) {
         Ok(k) => Some(images[k].1),
         Err(_) => match op {
             Op::Char { ascent, .. } | Op::Composed { ascent, .. } | Op::Shaped { ascent, .. } => Some(*ascent),
-            Op::Stretch { height: h, ink: Ink::Face(slot), tree: None, .. } if *h < height => Some(line.faces[*slot as usize].metrics.0),
+            Op::Stretch { height: h, ink: Ink::Face(slot), tree: None, .. } if *h < height =>
+                Some(spaced(spacing, line.faces[*slot as usize].metrics).0),
             _ => None,
         },
     };

@@ -163,12 +163,8 @@ In this case, Ediff will use those frames to display these buffers."
    ;; this blocks queries from  window manager as to where to put
    ;; ediff's control frame. we put the frame outside the display,
    ;; so the initial frame won't jump all over the screen
-   (cons 'top  (if (fboundp 'display-pixel-height)
-		   (1+ (display-pixel-height))
-		 3000))
-   (cons 'left (if (fboundp 'display-pixel-width)
-		   (1+ (display-pixel-width))
-		 3000))
+   (cons 'top  (1+ (display-pixel-height)))
+   (cons 'left (1+ (display-pixel-width)))
    )
   "Frame parameters for displaying Ediff Control Panel.
 Used internally---not a user option.")
@@ -977,13 +973,6 @@ Create a new splittable frame if none is found."
 		  '(auto-raise . t))
 		adjusted-parameters))
 
-    ;; As a precaution, we call modify frame parameters twice, in
-    ;; order to make sure that at least once we do it for
-    ;; a non-iconified frame.  (It appears that in the Windows port of
-    ;; Emacs, one can't modify frame parameters of iconified frames.)
-    (if (eq system-type 'windows-nt)
-	(modify-frame-parameters ctl-frame adjusted-parameters))
-
     (goto-char (point-min))
 
     (modify-frame-parameters ctl-frame adjusted-parameters)
@@ -1103,8 +1092,6 @@ Saves the old frame parameters in `ediff-wide-display-orig-parameters'.
 The frame to be resized is kept in `ediff-wide-display-frame'.
 This function modifies only the left margin and the width of the display.
 It assumes that it is called from within the control buffer."
-  (if (not (fboundp 'display-pixel-width))
-      (user-error "Can't determine display width"))
   (let* ((frame-A (window-frame ediff-window-A))
 	 (frame-A-params (frame-parameters frame-A))
 	 (cw (frame-char-width frame-A))

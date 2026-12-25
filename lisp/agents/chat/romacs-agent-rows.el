@@ -39,6 +39,8 @@
 (require 'romacs-icons-roles)
 (require 'romacs-ui-card)
 (require 'romacs-lexical)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 (defvar romacs-agent-rows (make-hash-table :test #'equal)
   "Each tool's renderer, by the tool's name (`romacs-agent-rows-define').")
@@ -110,9 +112,9 @@ call's whole input or output."
 
 ;;; Pieces
 
-(defface romacs-agent-romacs-tool '((t :inherit romacs-working-running))
+(defface romacs-agent-romacs-tool '((t :inherit romacs-agent-log-note))
   "The mark of a call of Romacs's own tools, which tells them from a
-harness's: it keeps its colour as the row settles and dims.")
+harness's: quiet, so the icon of what it does leads.")
 
 (defun romacs-agent-rows--romacs (text)
   "TEXT behind Romacs's mark: its icon where it can be drawn, else its glyph."
@@ -172,7 +174,7 @@ state, dim after a dot; a history read later shows the call's moment."
 
 (defun romacs-agent-rows--message-to (title)
   "Draw the recipient TITLE of a message to another session or subagent."
-  (concat (romacs-agent-glyph-styled 'message) " → " (propertize title 'face 'romacs-agent-message)))
+  (concat (romacs-agent-glyph-styled 'message) " " (propertize title 'face 'romacs-agent-message)))
 
 (defun romacs-agent-rows--sent (title)
   "Draw a sent message once its recipient TITLE is known."
@@ -253,7 +255,7 @@ and its usage after it).  RET still shows all of it."
                                              (romacs-agent-rows--field input "subagent_type")))
          (report (romacs-agent-rows-report (or output "")))
          (record (romacs-agent-rows--json report))
-         (line (and (not record) (romacs-agent-rows--line report))))
+         (line (and (not record) (romacs-first-line report))))
     (cond ((and record (or (romacs-agent-rows--field record "state") (romacs-agent-rows--field record "status")))
            (concat base (romacs-agent-rows--started record)))
           ((and record (or (romacs-agent-rows--field record "conversationId")
@@ -261,7 +263,7 @@ and its usage after it).  RET still shows all of it."
            (concat base (romacs-agent-rows--dim " · started")))
           ((and (stringp line) (not (string-empty-p line)))
            (concat base (romacs-agent-rows--dim " · ")
-                   (truncate-string-to-width line 60 nil nil "…")))
+                   (romacs-truncate line 60)))
           (t base))))
 
 (dolist (name '("Agent" "Task"))
@@ -284,7 +286,7 @@ and its usage after it).  RET still shows all of it."
                   ((not (string-empty-p id))))
         (if (string-match-p "\\`[0-9a-fA-F]\\{8\\}-[0-9a-fA-F]\\{4\\}-" id)
             (substring id 0 8)
-          (truncate-string-to-width (romacs-agent-rows--line id) 36 nil nil "…")))
+          (romacs-first-line id 36)))
       "subagent"))
 
 (defun romacs-agent-rows--subagent-messaged (input output)
@@ -311,7 +313,7 @@ and its usage after it).  RET still shows all of it."
                  ("kill_all" (if past "stopped all subagents" "stop all subagents"))
                  ("kill" (format "%s %s" (if past "stopped" "stop")
                                  (if (and count (> count 1))
-                                     (romacs-agent-rows--plural count "subagent")
+                                     (romacs-counted count "subagent")
                                    "subagent")))
                  ("list" "list subagents")
                  (_ (format "%s subagents" action)))))
@@ -333,7 +335,7 @@ and its usage after it).  RET still shows all of it."
                   (propertize name 'face 'romacs-agent-delegate)
                   (if (and desc (not (string-empty-p (string-trim desc))))
                       (romacs-agent-rows--dim
-                       (concat " · " (truncate-string-to-width (romacs-agent-rows--line desc) 48 nil nil "…")))
+                       (concat " · " (romacs-first-line desc 48)))
                     ""))))
  :ended (lambda (input output)
           (let ((name (or (romacs-agent-rows--field input "name") "subagent")))
@@ -344,7 +346,7 @@ and its usage after it).  RET still shows all of it."
 ;;; Tasks: one line each
 
 (defconst romacs-agent-rows--status-glyphs
-  '(("running" . chip-working) ("you" . chip-you) ("waiting" . watching) ("completed" . ok) ("failed" . task-failed)
+  '(("running" . chip-working) ("you" . chip-you) ("waiting" . waiting) ("completed" . ok) ("failed" . task-failed)
     ("cancelled" . task-cancelled) ("idle" . task-idle) ("limited" . limited))
   "Each task status's mark in a list of tasks, by its role
 \(`romacs-agent-glyph-alist'): \"you\" for one waiting on its user.")
@@ -381,7 +383,7 @@ and its usage after it).  RET still shows all of it."
                                   for n = (cl-count status tasks :key (lambda (task) (gethash "status" task)) :test #'equal)
                                   when (> n 0) concat (format " · %d %s" n status))))
             (romacs-agent-rows--romacs
-             (concat (romacs-agent-glyph-styled 'tasks) " " (romacs-agent-rows--plural (length tasks) "task")
+             (concat (romacs-agent-glyph-styled 'tasks) " " (romacs-counted (length tasks) "task")
                      (romacs-agent-rows--dim counts)))))
  :body (lambda (_input output)
          (mapconcat #'romacs-agent-rows--task-line (romacs-agent-rows--records output "tasks") "\n")))
@@ -396,12 +398,12 @@ and its usage after it).  RET still shows all of it."
 (romacs-agent-rows-define
  "romacs_task_watch"
  :row (lambda (input)
-        (romacs-agent-rows--romacs (concat (concat (romacs-agent-glyph-styled 'tasks) (if (eq (gethash "stop" input) t) " stop watching " " watch "))
+        (romacs-agent-rows--romacs (concat (concat (romacs-agent-glyph-styled 'watching) (if (eq (gethash "stop" input) t) " stop watching " " watch "))
                                            (romacs-agent-rows--watched input))))
  :ended (lambda (input output)
           (let ((watching (romacs-agent-rows--get (romacs-agent-rows--json output) "watching")))
             (romacs-agent-rows--romacs
-             (concat (concat (romacs-agent-glyph-styled 'tasks) (if (eq (gethash "stop" input) t) " stopped watching " " watching ")) (romacs-agent-rows--watched input)
+             (concat (concat (romacs-agent-glyph-styled 'watching) (if (eq (gethash "stop" input) t) " stopped watching " " watching ")) (romacs-agent-rows--watched input)
                      (if (and (vectorp watching) (> (length watching) 1))
                          (romacs-agent-rows--dim (format " · %d watches" (length watching)))
                        "")))))
@@ -419,15 +421,15 @@ and its usage after it).  RET still shows all of it."
  "romacs_eval"
  :row (lambda (input)
         (romacs-agent-rows--romacs
-         (concat (romacs-agent-glyph-styled 'eval) " " (romacs-agent-rows-lisp
-                       (replace-regexp-in-string "[ \t\n]+" " " (string-trim (or (romacs-agent-rows--field input "code") "")))))))
+         (concat (romacs-agent-glyph-styled 'eval) " "
+                 (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") romacs-agent-rows--widest)))))
  ;; What it gave, after the form: the form whole, and the answer, RET.
  :ended (lambda (input output)
-          (let ((code (replace-regexp-in-string "[ \t\n]+" " " (string-trim (or (romacs-agent-rows--field input "code") "")))))
-            (romacs-agent-rows--romacs
-             (concat (romacs-agent-glyph-styled 'eval) " " (romacs-agent-rows-lisp (truncate-string-to-width code 60 nil nil "…"))
-                     (romacs-agent-rows--dim (concat " " (romacs-agent-glyph 'result) " "))
-                     (truncate-string-to-width (romacs-agent-rows--line output) 60 nil nil "…")))))
+          (romacs-agent-rows--romacs
+           (concat (romacs-agent-glyph-styled 'eval) " "
+                   (romacs-agent-rows-lisp (romacs-one-line (romacs-agent-rows--field input "code") 60))
+                   (romacs-agent-rows--dim (concat " " (romacs-agent-glyph 'result) " "))
+                   (romacs-first-line output 60))))
  :body (lambda (input _output) (romacs-agent-rows-lisp (string-trim (or (romacs-agent-rows--field input "code") "")))))
 
 ;;; Tables
@@ -454,9 +456,9 @@ and its usage after it).  RET still shows all of it."
                                             providers))))
             ;; How many instances and models; how many are on, when not all.
             (romacs-agent-rows--romacs
-             (concat (concat (romacs-agent-glyph-styled 'listing) " " (romacs-agent-rows--plural (length providers) "instance"))
+             (concat (concat (romacs-agent-glyph-styled 'listing) " " (romacs-counted (length providers) "instance"))
                      (romacs-agent-rows--dim
-                      (concat (format " · %s" (romacs-agent-rows--plural models "model"))
+                      (concat (format " · %s" (romacs-counted models "model"))
                               (if (= enabled (length providers)) "" (format " · %d enabled" enabled))))))))
  :body (lambda (_input output)
          (romacs-agent-rows--table
@@ -465,7 +467,7 @@ and its usage after it).  RET still shows all of it."
                       (list (romacs-agent-glyph-styled (if (eq (gethash "enabled" p) t) 'ok 'off))
                             (or (romacs-agent-rows--field p "providerInstanceId") "?")
                             (or (romacs-agent-rows--field p "harness") "")
-                            (format "%d models" (if (vectorp models) (length models) 0)))))
+                            (romacs-counted (and (vectorp models) (length models)) "model"))))
                   (romacs-agent-rows--records output "providers")))))
 
 (defun romacs-agent-rows--windows (account)
@@ -480,10 +482,10 @@ and its usage after it).  RET still shows all of it."
 
 (romacs-agent-rows-define
  "romacs_limits"
- :row (lambda (_input) (romacs-agent-rows--romacs (concat (romacs-agent-glyph-styled 'listing) " limits")))
+ :row (lambda (_input) (romacs-agent-rows--romacs (concat (romacs-agent-glyph-styled 'limits) " limits")))
  :ended (lambda (_input output)
           (romacs-agent-rows--romacs
-           (concat (romacs-agent-glyph-styled 'listing) " limits"
+           (concat (romacs-agent-glyph-styled 'limits) " limits"
                    (if-let* ((suggestion (romacs-agent-rows--field (car (romacs-agent-rows--records output "harnesses")) "suggestion")))
                        (romacs-agent-rows--dim (concat " · " suggestion))
                      ""))))
@@ -493,10 +495,10 @@ and its usage after it).  RET still shows all of it."
           (cl-loop for harness in (romacs-agent-rows--records output "harnesses")
                    append (cl-loop for account across (or (gethash "accounts" harness) [])
                                    when (hash-table-p account)
-                                   collect (list (romacs-agent-glyph (if (eq (gethash "pick" account) t) 'chip-working 'off))
+                                   collect (list (romacs-agent-glyph (if (eq (gethash "pick" account) t) 'picked 'off))
                                                  (or (romacs-agent-rows--field account "account") "?")
                                                  (romacs-agent-rows--windows account)
-                                                 (format "%s sessions" (or (gethash "sessions" account) 0))))))
+                                                 (romacs-counted (gethash "sessions" account) "session")))))
              "")))
 
 ;;; Romacs itself
@@ -612,7 +614,7 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
   "A skill row: scroll glyph, styled skill NAME, and optional dim DETAIL."
   (let ((label (if (and (stringp name) (not (string-blank-p name))) name "skill")))
     (concat (romacs-agent-glyph-styled 'skill) " "
-            (propertize label 'face 'romacs-agent-glyph-skill)
+            (propertize label 'face '(bold romacs-agent-glyph-skill))
             (if (and (stringp detail) (not (string-empty-p detail)))
                 (romacs-agent-rows--dim detail) ""))))
 
@@ -622,7 +624,7 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
                    (romacs-agent-rows--field input "name")))
          (args (romacs-agent-rows--field input "args"))
          (tail (and (stringp args) (not (string-blank-p args))
-                    (concat "  " (truncate-string-to-width (romacs-agent-rows--line args) 48 nil nil "…")))))
+                    (concat "  " (romacs-first-line args 48)))))
     (romacs-agent-rows--skill name tail)))
 
 (romacs-agent-rows-define
@@ -691,15 +693,15 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
   (lambda (input output)
     (let* ((count (romacs-agent-rows--count output))
            (line (and (= count 1) (equal unit "line") (romacs-agent-rows--field input "pattern")
-                      (romacs-agent-rows--line output)))
+                      (romacs-first-line output)))
            (hit (and line (string-match (rx string-start (+ (not ":")) ":" (? (+ digit) ":") (group (+ nonl))) line)
                      (string-trim (match-string 1 line)))))
       (concat (romacs-agent-rows--searched input)
               (romacs-agent-rows--dim
-               (concat " · " (if (and hit (<= 1 (string-width hit) 40)) hit (romacs-agent-rows--plural count unit))))))))
+               (concat " · " (if (and hit (<= 1 (string-width hit) 40)) hit (romacs-counted count unit))))))))
 
 (defun romacs-agent-rows--searched (input)
-  (let ((query (romacs-agent-rows--line (or (romacs-agent-rows--field input "pattern") ""))))
+  (let ((query (romacs-first-line (romacs-agent-rows--field input "pattern"))))
     (concat (romacs-agent-glyph-styled 'search) " " (propertize query 'face 'bold) (romacs-agent-rows--where input))))
 
 (romacs-agent-rows-define "Grep" :row #'romacs-agent-rows--searched :ended (romacs-agent-rows--found "line"))
@@ -713,7 +715,7 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
 
 (romacs-agent-rows-define
  "WebSearch"
- :row (lambda (input) (concat (romacs-agent-glyph-styled 'web-search) " " (romacs-agent-rows--line (or (romacs-agent-rows--field input "query") "")))))
+ :row (lambda (input) (concat (romacs-agent-glyph-styled 'web-search) " " (romacs-first-line (romacs-agent-rows--field input "query")))))
 
 (romacs-agent-rows-define
  "TodoWrite"
@@ -731,7 +733,7 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
   "An AskUserQuestion's row: its first question."
   (let ((questions (romacs-agent-rows--get input "questions")))
     (concat "? " (if (and (vectorp questions) (> (length questions) 0))
-                     (romacs-agent-rows--line (or (romacs-agent-rows--field (aref questions 0) "question") ""))
+                     (romacs-first-line (romacs-agent-rows--field (aref questions 0) "question"))
                    "a question"))))
 
 (romacs-agent-rows-define
@@ -759,17 +761,17 @@ of three, (COMMAND OUTPUT FORMAT), says FORMAT alone, its mark in it."
                  (unless (equal key "instance")
                    (let ((text (cond ((stringp value) value) ((numberp value) (number-to-string value))
                                      ((eq value t) key))))
-                     (when text (push (replace-regexp-in-string "[ \t\n]+" " " (string-trim text)) values)))))
+                     (when text (push (romacs-one-line text romacs-agent-rows--widest) values)))))
                input))
     (string-join (nreverse values) " · ")))
 
 (defun romacs-agent-rows--romacs-generic (name)
   "The renderer of a Romacs tool NAME with none of its own: its name, as
-words, and what it was given."
+words, after the mark of a call without one, and what it was given."
   (list :row (lambda (input)
                (let ((brief (romacs-agent-rows--brief input)))
                  (romacs-agent-rows--romacs
-                  (concat (string-replace "_" " " (string-remove-prefix "romacs_" name))
+                  (concat (romacs-agent-glyph 'tool) " " (string-replace "_" " " (string-remove-prefix "romacs_" name))
                           (if (string-empty-p brief) "" (romacs-agent-rows--dim (concat "  " brief)))))))
         :body (lambda (_input output) (romacs-agent-rows-words output))))
 

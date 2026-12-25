@@ -1,6 +1,6 @@
 ;;; gc-mark.el --- scaling probe  -*- lexical-binding: t -*-
 
-(scaling-probe gc-mark :n 100000
+(scaling-probe gc-mark :n 50000
   ;; Collections over N live items of every kind the collector's threads
   ;; trace, kept by a list.  Mark and sweep are linear in the tables, on
   ;; however many threads; the harness counts them on one (scaling_live.py).

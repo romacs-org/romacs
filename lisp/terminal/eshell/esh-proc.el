@@ -110,7 +110,7 @@ information, for example."
 
 ;;; Internal Variables:
 
-(defvar eshell-supports-asynchronous-processes (fboundp 'make-process)
+(defvar eshell-supports-asynchronous-processes t
   "Non-nil if Eshell can create asynchronous processes.")
 
 (defvar eshell-subjob-messages t
@@ -234,8 +234,7 @@ Wait until PROCESS(es) have completed execution.")
 
 (defun eshell/jobs ()
   "List processes, if there are any."
-  (and (fboundp 'process-list)
-       (process-list)
+  (and (process-list)
        (list-processes)))
 
 (defun eshell/kill (&rest args)
@@ -343,20 +342,6 @@ Used only on systems which do not support async subprocesses.")
     (when (file-remote-p default-directory)
       (push (concat "PATH=" real-path) process-environment)
       (setq tramp-remote-path (eshell-get-path t)))
-    ;; MS-Windows needs special setting of encoding/decoding, because
-    ;; (a) non-ASCII text in command-line arguments needs to be
-    ;; encoded in the system's codepage; and (b) because many Windows
-    ;; programs will always interpret any non-ASCII input as encoded
-    ;; in the system codepage.
-    (when (eq system-type 'windows-nt)
-      (or coding-system-for-read        ; Honor manual decoding settings
-          (setq coding-system-for-read
-                (coding-system-change-eol-conversion locale-coding-system
-                                                     'dos)))
-      (or coding-system-for-write       ; Honor manual encoding settings
-          (setq coding-system-for-write
-                (coding-system-change-eol-conversion locale-coding-system
-                                                     'unix))))
     (cond
      (eshell-supports-asynchronous-processes
       (unless (or ;; FIXME: It's not currently possible to use a
@@ -411,26 +396,25 @@ Used only on systems which do not support async subprocesses.")
           (process-put proc :eshell-stderr-live stderr-live)
           (process-put stderr-proc :eshell-stderr-live stderr-live)))
       (run-hook-with-args 'eshell-exec-hook proc)
-      (when (fboundp 'process-coding-system)
-	(let ((coding-systems (process-coding-system proc)))
-	  (setq decoding (car coding-systems)
-		encoding (cdr coding-systems)))
-	;; If `make-process' decided to use some coding system for
-	;; decoding data sent from the process and the coding system
-	;; doesn't specify EOL conversion, we had better convert CRLF
-	;; to LF.
-	(if (vectorp (coding-system-eol-type decoding))
-	    (setq decoding (coding-system-change-eol-conversion decoding 'dos)
-		  changed t))
-	;; Even if `make-process' left the coding system for encoding
-	;; data sent to the process undecided, we had better use the
-	;; same one as what we use for decoding.  But, we should
-	;; suppress EOL conversion.
-	(if (and decoding (not encoding))
-	    (setq encoding (coding-system-change-eol-conversion decoding 'unix)
-		  changed t))
-	(if changed
-	    (set-process-coding-system proc decoding encoding))))
+      (let ((coding-systems (process-coding-system proc)))
+	(setq decoding (car coding-systems)
+	      encoding (cdr coding-systems)))
+      ;; If `make-process' decided to use some coding system for
+      ;; decoding data sent from the process and the coding system
+      ;; doesn't specify EOL conversion, we had better convert CRLF
+      ;; to LF.
+      (if (vectorp (coding-system-eol-type decoding))
+	  (setq decoding (coding-system-change-eol-conversion decoding 'dos)
+		changed t))
+      ;; Even if `make-process' left the coding system for encoding
+      ;; data sent to the process undecided, we had better use the
+      ;; same one as what we use for decoding.  But, we should
+      ;; suppress EOL conversion.
+      (if (and decoding (not encoding))
+	  (setq encoding (coding-system-change-eol-conversion decoding 'unix)
+		changed t))
+      (if changed
+	  (set-process-coding-system proc decoding encoding)))
      (t
       ;; No async subprocesses...
       (let ((oldbuf (current-buffer))
@@ -531,12 +515,6 @@ output."
                     ;; "Forbidden reentrant call of Tramp".
                     ((process-get proc 'remote-pid)
                      (run-at-time 0 nil #'signal-process proc 'SIGPIPE))
-                    ;; MS-Windows doesn't support SIGPIPE, so send
-                    ;; SIGTERM there instead; this is reasonably close
-                    ;; to the right behavior, since the default action
-                    ;; for SIGPIPE is to terminate the process.
-                    ((eq system-type 'windows-nt)
-                     (signal-process proc 'SIGTERM))
                     (t
                      (signal-process proc 'SIGPIPE)))))))
           (process-put proc :eshell-busy nil))))))

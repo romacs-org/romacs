@@ -543,9 +543,6 @@ If N, return the Nth ancestor instead."
   (and buffer (buffer-live-p (setq buffer (get-buffer buffer)))
        buffer))
 
-(define-obsolete-function-alias 'gnus-buffer-exists-p
-  #'gnus-buffer-live-p "27.1")
-
 (defun gnus-horizontal-recenter ()
   "Recenter the current buffer horizontally."
   (if (< (current-column) (/ (window-width) 2))
@@ -920,10 +917,6 @@ ARG is passed to the first function."
        (with-current-buffer gnus-group-buffer
 	 (eq major-mode 'gnus-group-mode))))
 
-(define-obsolete-function-alias 'gnus-remove-if #'seq-remove "27.1")
-
-(define-obsolete-function-alias 'gnus-remove-if-not #'seq-filter "27.1")
-
 (defun gnus-grep-in-list (word list)
   "Find if a WORD matches any regular expression in the given LIST."
   (when (and word list)
@@ -1255,16 +1248,9 @@ Return nil otherwise."
   "Update the tool bar."
   (when (and (boundp 'tool-bar-mode)
 	     tool-bar-mode)
-    (let* ((args nil)
-	   (func (cond ((fboundp 'tool-bar-update)
-			'tool-bar-update)
-		       ((fboundp 'force-window-update)
-			'force-window-update)
-		       ((fboundp 'redraw-frame)
-			(setq args (list (selected-frame)))
-			'redraw-frame)
-		       (t 'ignore))))
-      (apply func args))))
+    (if (fboundp 'tool-bar-update)
+        (tool-bar-update)
+      (force-window-update))))
 
 ;; Fixme: This has only one use (in gnus-agent), which isn't worthwhile.
 (defmacro gnus-mapcar (function seq1 &rest seqs2_n)

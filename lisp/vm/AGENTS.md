@@ -15,7 +15,7 @@ executable.
   Lisp that still runs with the existing Rust needs no fragment.
 
 ## Tests
-- `cargo test -p romacs-vm --test vm_lisp_from_tree`: an edited file here is
+- `cargo test -p romacs-vm --test all -- vm_lisp_from_tree::`: an edited file here is
   what a VM runs, and a process with no tree is told why.
 
 ## Traps

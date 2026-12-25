@@ -5,7 +5,7 @@ use super::gap;
 use super::parse::MAX_LITERAL;
 use super::one_char::{Class, Fold, Kin, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
-use super::facts::Mark;
+use super::facts::{Behind, Mark};
 use super::syntax_lead::SyntaxLead;
 
 /// How a one-character loop leaves its run.
@@ -150,6 +150,15 @@ pub(crate) struct Program {
     pub(crate) alone: bool,
     /// Has a count above one.
     pub(crate) counted: bool,
+    /// A scan can tell something of it: it cannot match nothing just anywhere,
+    /// nor does it count the turns of a loop over more than a character, which
+    /// a set of paths does not know.
+    pub(crate) scans: bool,
+    /// What it asks of the character before a gap, and after it.
+    pub(crate) behind: Behind,
+    pub(crate) ahead: Behind,
+    /// Asks where the caller's mark is.
+    pub(crate) placed: bool,
     /// The slots a path keeps from one position to the next.
     pub(crate) kept: usize,
     pub(crate) backrefs: bool,
@@ -356,6 +365,7 @@ impl Program {
         let first = first_sets(&draft, fold);
         keep_all(&mut draft, &first);
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
+        let asks = |of: fn(Mark) -> Behind| draft.insts.iter().fold(Behind::default(), |all, inst| if let Inst::Assert(mark) = inst { all | of(*mark) } else { all });
         let captures = 2 * (draft.groups.min(super::parse::MAX_GROUP) + 1);
         let mut program = Self {
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
@@ -363,6 +373,10 @@ impl Program {
             scopes: scopes(&draft.insts, draft.slots),
             alone: false,
             counted: false,
+            scans: !has(|inst| matches!(inst, Inst::Inc { .. })) && (!draft.nullable || has(|inst| matches!(inst, Inst::Assert(_)))),
+            behind: asks(Mark::asks_behind),
+            ahead: asks(Mark::asks_ahead),
+            placed: has(|inst| matches!(inst, Inst::Assert(Mark::Placed))),
             written: 0,
             kept: 0,
             states: 0,

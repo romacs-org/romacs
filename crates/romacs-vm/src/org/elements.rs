@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use super::Config;
+use super::headline::HeadlineData;
 
 /// Kind of multi-line block/drawer tracked in the structural index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -59,21 +59,6 @@ pub(crate) struct AffiliatedKeyword {
     pub(crate) dual: bool,
 }
 
-/// Parsed fields of an Org headline line.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct HeadlineData {
-    pub(crate) level: u8,
-    pub(crate) pre_blank: usize,
-    pub(crate) stars: Range<usize>,
-    pub(crate) todo: Option<(Range<usize>, bool)>,
-    pub(crate) priority: Option<(Range<usize>, u8)>,
-    pub(crate) commented: Option<Range<usize>>,
-    pub(crate) title: Range<usize>,
-    pub(crate) tags: Option<Range<usize>>,
-    pub(crate) tag_ranges: Vec<Range<usize>>,
-    pub(crate) line_end: usize,
-}
-
 /// Planning line timestamps (`SCHEDULED:`, `DEADLINE:`, `CLOSED:`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PlanningData {
@@ -107,6 +92,22 @@ pub(crate) struct Element {
     pub(crate) contents_end: Option<usize>,
     pub(crate) post_blank: usize,
     pub(crate) affiliated: Vec<AffiliatedKeyword>,
+    pub(crate) mode: Mode,
+}
+
+/// What GNU expects of the next element (`org-element--next-mode`), which says
+/// whether a planning line or a `:PROPERTIES:` drawer may stand there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Mode {
+    #[default]
+    Body,
+    Planning,
+    /// Still `planning`, but below a blank line, where it admits neither.
+    PlanningApart,
+    PropertyDrawer,
+    TopComment,
+    FirstSection,
+    Section,
 }
 
 /// All 23 Org 9.x element kinds.
@@ -226,6 +227,11 @@ pub(crate) fn skip_indent(line: &[u8]) -> usize {
     i
 }
 
+/// The column where the text of `line` starts, with a tab stop every eight.
+pub(crate) fn indent_column(line: &[u8]) -> usize {
+    line[..skip_indent(line)].iter().fold(0, |col, &b| if b == b'\t' { (col / 8 + 1) * 8 } else { col + 1 })
+}
+
 /// Trim trailing ASCII spaces, tabs, and `\r`.
 #[inline]
 pub(crate) fn trim_end_ws(mut s: &[u8]) -> &[u8] {
@@ -251,143 +257,6 @@ pub(crate) fn starts_with_ignore_ascii_case(hay: &[u8], needle: &[u8]) -> bool {
     hay.len() >= needle.len() && hay[..needle.len()].eq_ignore_ascii_case(needle)
 }
 
-/// If `line` is an Org headline (`^\*+ `), return its star count clamped to `u8::MAX`.
-#[inline]
-pub(crate) fn headline_level(line: &[u8]) -> Option<u8> {
-    if line.first().copied() != Some(b'*') {
-        return None;
-    }
-    let mut stars = 1usize;
-    while stars < line.len() && line[stars] == b'*' {
-        stars += 1;
-    }
-    (stars < line.len() && line[stars] == b' ').then_some(u8::try_from(stars).unwrap_or(u8::MAX))
-}
-
-/// Parse an Org headline line into [`HeadlineData`].
-pub(crate) fn parse_headline(line: &[u8], line_start: usize, cfg: &Config) -> Option<HeadlineData> {
-    let level = headline_level(line)?;
-    let star_count = usize::from(level);
-    let stars = line_start..line_start + star_count;
-    let mut cur = star_count + skip_indent(&line[star_count..]);
-    let todo = parse_headline_todo(line, cur, line_start, cfg);
-    if let Some((ref r, _)) = todo {
-        cur = r.end - line_start;
-        cur += skip_indent(&line[cur..]);
-    }
-    let priority = parse_headline_priority(line, cur, line_start);
-    if let Some((ref r, _)) = priority {
-        cur = r.end - line_start;
-        if cur < line.len() && line[cur] == b' ' {
-            cur += 1;
-        }
-    }
-    let commented = parse_headline_comment(line, cur, line_start);
-    if let Some(ref r) = commented {
-        cur = r.end - line_start;
-        cur += skip_indent(&line[cur..]);
-    }
-    let (title_end_rel, tags, tag_ranges) = parse_headline_tags(line, cur, line_start);
-    let title_end_rel = title_end_rel.max(cur);
-    let title_start_rel = cur + skip_indent(&line[cur..title_end_rel]);
-    let trimmed_end = trim_end_ws(&line[title_start_rel..title_end_rel]).len() + title_start_rel;
-    Some(HeadlineData {
-        level,
-        pre_blank: 0,
-        stars,
-        todo,
-        priority,
-        commented,
-        title: (line_start + title_start_rel)..(line_start + trimmed_end),
-        tags,
-        tag_ranges,
-        line_end: line_start + line.len(),
-    })
-}
-
-fn parse_headline_todo(line: &[u8], cur: usize, base: usize, cfg: &Config) -> Option<(Range<usize>, bool)> {
-    let rest = &line[cur..];
-    if rest.is_empty() {
-        return None;
-    }
-    let word_end = rest.iter().position(|&b| b == b' ').unwrap_or(rest.len());
-    let word = &rest[..word_end];
-    if cfg.todo_keywords.iter().any(|k| k.as_bytes() == word) {
-        return Some(((base + cur)..(base + cur + word_end), false));
-    }
-    if cfg.done_keywords.iter().any(|k| k.as_bytes() == word) {
-        return Some(((base + cur)..(base + cur + word_end), true));
-    }
-    None
-}
-
-fn parse_headline_priority(line: &[u8], cur: usize, base: usize) -> Option<(Range<usize>, u8)> {
-    let rest = &line[cur..];
-    if rest.len() < 4 || rest[0] != b'[' || rest[1] != b'#' {
-        return None;
-    }
-    if rest[3] == b']' {
-        let val = match rest[2] {
-            b'A'..=b'Z' => rest[2],
-            b'0'..=b'9' => rest[2] - b'0',
-            _ => return None,
-        };
-        return Some(((base + cur)..(base + cur + 4), val));
-    }
-    if rest.len() >= 5 && rest[4] == b']' {
-        let val = match (rest[2], rest[3]) {
-            (b'1'..=b'5', b'0'..=b'9') | (b'6', b'0'..=b'4') => (rest[2] - b'0') * 10 + (rest[3] - b'0'),
-            _ => return None,
-        };
-        return Some(((base + cur)..(base + cur + 5), val));
-    }
-    None
-}
-
-fn parse_headline_comment(line: &[u8], cur: usize, base: usize) -> Option<Range<usize>> {
-    let rest = &line[cur..];
-    if rest.starts_with(b"COMMENT") && (rest.len() == 7 || rest[7] == b' ') {
-        return Some((base + cur)..(base + cur + 7));
-    }
-    None
-}
-
-fn parse_headline_tags(line: &[u8], title_start: usize, base: usize) -> (usize, Option<Range<usize>>, Vec<Range<usize>>) {
-    let trimmed = trim_end_ws(line);
-    let end = trimmed.len();
-    if end < title_start + 3 || trimmed[end - 1] != b':' {
-        return (end.max(title_start), None, Vec::new());
-    }
-    let mut i = end - 1;
-    let mut colon_positions = vec![i];
-    while i > title_start {
-        i -= 1;
-        let b = trimmed[i];
-        if b == b':' {
-            colon_positions.push(i);
-            if i > 0 && matches!(trimmed[i - 1], b' ' | b'\t') {
-                if i + 2 < end {
-                    colon_positions.reverse();
-                    let mut ranges = Vec::with_capacity(colon_positions.len() - 1);
-                    for pair in colon_positions.windows(2) {
-                        ranges.push((base + pair[0] + 1)..(base + pair[1]));
-                    }
-                    return (i, Some((base + i)..(base + end)), ranges);
-                }
-                break;
-            }
-        } else if !is_tag_byte(b) {
-            break;
-        }
-    }
-    (end, None, Vec::new())
-}
-
-#[inline]
-fn is_tag_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'@' | b'#' | b'%') || !b.is_ascii()
-}
-
 /// Match `^[ \t]*#+begin_<name> ...` or `^[ \t]*#+begin: ...` (case-insensitive).
 /// Returns `(kind, name_slice, rest_after_name)` where `name_slice` is empty for dynamic blocks.
 pub(crate) fn parse_block_open(line: &[u8]) -> Option<(IndexedBlockKind, &[u8], &[u8])> {
@@ -398,10 +267,7 @@ pub(crate) fn parse_block_open(line: &[u8]) -> Option<(IndexedBlockKind, &[u8], 
     }
     let after = &rest[7..];
     if let Some(after_colon) = after.strip_prefix(b":") {
-        if after_colon.is_empty() || matches!(after_colon[0], b' ' | b'\t') {
-            return Some((IndexedBlockKind::Dynamic, b"", after_colon));
-        }
-        return None;
+        return (!is_blank_line(after_colon)).then_some((IndexedBlockKind::Dynamic, &b""[..], after_colon));
     }
     let after_us = after.strip_prefix(b"_")?;
     let name_end = after_us.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(after_us.len());
@@ -462,7 +328,8 @@ pub(crate) fn is_word_ident(bytes: &[u8]) -> bool {
         .is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
 }
 
-/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$` (excluding `:END:`).
+/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
+/// if another follows.
 /// Returns `(name_without_colons, is_property_drawer)`.
 pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
     let trimmed = trim_end_ws(&line[skip_indent(line)..]);
@@ -470,10 +337,19 @@ pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
         return None;
     }
     let name = &trimmed[1..trimmed.len() - 1];
-    if name.eq_ignore_ascii_case(b"end") || !is_word_ident(name) {
+    if !is_word_ident(name) {
         return None;
     }
     Some((name, name.eq_ignore_ascii_case(b"properties")))
+}
+
+/// Match `[ \t]*:\S-+:\([ \t].*\)?`, a line of `org-property-drawer-re`, and
+/// return where its key and its untrimmed value start and the key's length.
+pub(crate) fn parse_property_line(line: &[u8]) -> Option<(usize, usize, usize)> {
+    let indent = skip_indent(line);
+    let rest = &line[indent..];
+    let word = rest.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(rest.len());
+    (word >= 3 && rest[0] == b':' && rest[word - 1] == b':').then(|| (indent + 1, word - 2, indent + word))
 }
 
 /// True when `line` is `^[ \t]*:END:[ \t]*$` (case-insensitive).
@@ -482,10 +358,10 @@ pub(crate) fn is_drawer_end(line: &[u8]) -> bool {
     trim_end_ws(&line[skip_indent(line)..]).eq_ignore_ascii_case(b":end:")
 }
 
-/// Match `^[ \t]*\begin{NAME}` and return `NAME`.
+/// Match `^[ \t]*\begin{NAME}` in any case and return `NAME`.
 pub(crate) fn parse_latex_env_open(line: &[u8]) -> Option<&[u8]> {
     let rest = &line[skip_indent(line)..];
-    let after = rest.strip_prefix(b"\\begin{")?;
+    let after = starts_with_ignore_ascii_case(rest, b"\\begin{").then(|| &rest[7..])?;
     let close = memchr::memchr(b'}', after)?;
     let name = &after[..close];
     if name.is_empty() || !name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'*') {
@@ -494,11 +370,19 @@ pub(crate) fn parse_latex_env_open(line: &[u8]) -> Option<&[u8]> {
     Some(name)
 }
 
-/// True when `line` is solely `\end{env}` with optional surrounding horizontal whitespace.
+/// True when `line` ends in `\end{env}` in any case, whatever comes before it.
 pub(crate) fn is_latex_env_close(line: &[u8], env: &[u8]) -> bool {
-    let trimmed = trim_end_ws(&line[skip_indent(line)..]);
-    let Some(after) = trimmed.strip_prefix(b"\\end{") else { return false };
-    after.len() == env.len() + 1 && &after[..env.len()] == env && after[env.len()] == b'}'
+    trim_end_ws(line).strip_suffix(b"}").is_some_and(|rest| {
+        rest.len().checked_sub(env.len()).is_some_and(|at| {
+            let (end, name) = rest.split_at(at);
+            name.eq_ignore_ascii_case(env) && holds_latex_end(&end[end.len().saturating_sub(5)..])
+        })
+    })
+}
+
+/// Whether `line` holds an `\end{` in any case.
+pub(crate) fn holds_latex_end(line: &[u8]) -> bool {
+    line.windows(5).any(|at| at.eq_ignore_ascii_case(b"\\end{"))
 }
 
 /// Match footnote definition at column 0: `^\[fn:[[:alnum:]_-]+\]`.
@@ -510,6 +394,11 @@ pub(crate) fn parse_footnote_def_start(line: &[u8]) -> Option<Range<usize>> {
     let label = &line[4..4 + close];
     is_word_ident(label).then_some(4..4 + close)
 }
+
+/// `org-element-affiliated-keywords` but the dual ones, old names included.
+const SINGLE_AFFILIATED: [&[u8]; 11] = [
+    b"data", b"header", b"headers", b"label", b"name", b"plot", b"resname", b"result", b"source", b"srcname", b"tblname",
+];
 
 /// Match `^[ \t]*#+KEY: VALUE` or dual `^[ \t]*#+KEY[OPT]: VALUE`.
 pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option<AffiliatedKeyword> {
@@ -527,10 +416,8 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     }
     let key_bytes = &after_hash[..key_end];
     let is_dual = key_bytes.eq_ignore_ascii_case(b"caption") || key_bytes.eq_ignore_ascii_case(b"results");
-    let is_single = key_bytes.eq_ignore_ascii_case(b"header")
-        || key_bytes.eq_ignore_ascii_case(b"name")
-        || key_bytes.eq_ignore_ascii_case(b"plot")
-        || starts_with_ignore_ascii_case(key_bytes, b"attr_");
+    let is_single = SINGLE_AFFILIATED.iter().any(|name| key_bytes.eq_ignore_ascii_case(name))
+        || is_attribute_key(key_bytes);
     if !is_dual && !is_single {
         return None;
     }
@@ -539,7 +426,8 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     let mut pos = key_end;
     let mut opt_value = None;
     if is_dual && after_hash.get(pos) == Some(&b'[') {
-        let close = find_balanced_bracket(after_hash, pos)?;
+        // Lisp runs to the last `]:` of the line, balanced or not.
+        let close = memchr::memmem::rfind(after_hash, b"]:").filter(|&at| at > pos)?;
         opt_value = Some((key_start + pos + 1)..(key_start + close));
         pos = close + 1;
     }
@@ -558,7 +446,15 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     })
 }
 
-/// Match `^[ \t]*#+KEY: VALUE` (general keyword).
+/// Match `ATTR_[-_A-Za-z0-9]+`.
+fn is_attribute_key(key: &[u8]) -> bool {
+    key.len() > 5
+        && starts_with_ignore_ascii_case(key, b"attr_")
+        && key.iter().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Match `^[ \t]*#+KEY: VALUE` (general keyword).  Lisp takes all up to the
+/// last colon of the first word for the key, `CALL` excepted.
 pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Range<usize>, Range<usize>)> {
     let indent = skip_indent(line);
     let rest = &line[indent..];
@@ -566,8 +462,9 @@ pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Rang
         return None;
     }
     let after = &rest[2..];
-    let colon = memchr::memchr(b':', after)?;
-    if colon == 0 || after[..colon].iter().any(u8::is_ascii_whitespace) {
+    let word = after.iter().position(u8::is_ascii_whitespace).unwrap_or(after.len());
+    let colon = if starts_with_ignore_ascii_case(after, b"call:") { 4 } else { memchr::memrchr(b':', &after[..word])? };
+    if colon == 0 {
         return None;
     }
     let key_start = line_start + indent + 2;
@@ -576,7 +473,7 @@ pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Rang
     Some((key_start..(key_start + colon), (key_start + val_rel)..(key_start + val_end.max(val_rel))))
 }
 
-/// Match a plain list item bullet line. Returns `(indent, kind, bullet_rel_range)`.
+/// Match a plain list item bullet line. Returns `(column, kind, bullet_rel_range)`.
 pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Range<usize>)> {
     let indent = skip_indent(line);
     let rest = &line[indent..];
@@ -586,12 +483,12 @@ pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Ran
     match rest[0] {
         b'-' | b'+' => {
             if rest.len() == 1 || matches!(rest[1], b' ' | b'\t') {
-                return Some((indent, ListKind::Unordered, indent..(indent + 1)));
+                return Some((indent_column(line), ListKind::Unordered, indent..(indent + 1)));
             }
         }
         b'*' if indent > 0 => {
             if rest.len() == 1 || matches!(rest[1], b' ' | b'\t') {
-                return Some((indent, ListKind::Unordered, indent..(indent + 1)));
+                return Some((indent_column(line), ListKind::Unordered, indent..(indent + 1)));
             }
         }
         b'0'..=b'9' => {
@@ -603,7 +500,7 @@ pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Ran
                 && matches!(rest[end], b'.' | b')')
                 && (end + 1 == rest.len() || matches!(rest[end + 1], b' ' | b'\t'))
             {
-                return Some((indent, ListKind::Ordered, indent..(indent + end + 1)));
+                return Some((indent_column(line), ListKind::Ordered, indent..(indent + end + 1)));
             }
         }
         _ => {}

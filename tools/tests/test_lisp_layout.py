@@ -216,7 +216,7 @@ class LispLayoutTests(unittest.TestCase):
         # One tree by what each library does: no lisp/gnu, no lisp/romacs.
         stale = re.compile(r'''(?:\}/lisp|\$(?:root|ROOT)/lisp|(?:ROOT|root)\s*/\s*['"]lisp|join\(\s*"lisp|"(?:\.\./)*lisp)'''
                            r'''/(?:gnu|romacs)(?![\w-])''')
-        for directory in ('tools', 'crates', 'test/gnu/tests'):
+        for directory in ('tools', 'crates'):
             for parent, children, files in os.walk(ROOT / directory):
                 children[:] = [name for name in children if name not in ('target', '__pycache__', 'vendor')]
                 for name in files:

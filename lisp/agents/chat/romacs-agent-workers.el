@@ -130,7 +130,7 @@ while SESSION replays, as its catching up does (`romacs-agent-ui--caught-up')."
           (romacs-agent-ui--put-unloaded-waiting id nil)
           (romacs-agent-ui--announce session))
       (let ((previous (gethash id romacs-agent-ui--unloaded-waiting))
-            (live (and (romacs-agent-ui--live-rows-p (romacs-agent-children-rows session)) t)))
+            (live (> (romacs-agent-crew-count (romacs-agent-crew session) 'live) 0)))
         (romacs-agent-ui--put-unloaded-waiting id live)
         (not (eq previous live))))))
 
@@ -414,132 +414,29 @@ its rows stay as they were until the next batch."
        session (and romacs-agent-ui--flushing (cdr (gethash session romacs-agent-ui--flushing))))
     (romacs-agent-store-unread (romacs-agent-ui--children-changed session))))
 
-(cl-defstruct (romacs-agent-ui--ranked (:constructor romacs-agent-ui--ranked-create))
-  rows by-worker counts change keep-header retimed)
-
-(defvar romacs-agent-ui--rankings (make-hash-table :test #'eq :weakness 'key)
-  "Each session's last ranked snapshot with its row index and counts.")
-
-(defun romacs-agent-ui--earlier (a b)
-  "Whether A ranks above B in the header and menu."
-  (let ((x (romacs-agent-ui--row-rank a)) (y (romacs-agent-ui--row-rank b)))
-    (if (= x y) (> (or (plist-get a :time) 0) (or (plist-get b :time) 0)) (< x y))))
-
 (defun romacs-agent-ui--task-entry (row)
   "The visible harness ROW with its state key."
   (when (and row (not (plist-get row :hidden)))
     (cl-list* :key (romacs-agent-ui--row-key row) row)))
 
-(defun romacs-agent-ui--tally (counts row delta)
-  "Add DELTA to the header COUNTS for ROW."
-  (dolist (kind (romacs-agent-ui--worker-kind row))
-    (puthash kind (+ (gethash kind counts 0) delta) counts)))
-
-(defun romacs-agent-ui--rank-workers (session)
-  "Read all of SESSION's workers after replay or a change to the group."
+(defun romacs-agent-ui--worker-rows (session)
+  "Read all of SESSION's workers: at first, after replay, or when the
+group changed."
   (let* ((stored (when-let* ((id (romacs-agent-id session))) (romacs-agent-index-unloaded-sessions id)))
          ;; Read loaded children after the stored ones, which may wait.
-         (rows (mapcar #'romacs-agent-ui--child-row (append (romacs-agent-children session) stored)))
-         (tasks (romacs-agent-subagents session))
-         (index (make-hash-table :test #'equal))
-         (counts (make-hash-table :test #'eq)))
-    (when tasks
-      (setq rows (nconc rows (delq nil (mapcar #'romacs-agent-ui--task-entry (hash-table-values tasks))))))
-    (dolist (row rows)
-      (puthash (or (plist-get row :tool) (cons 'session (romacs-agent-id (plist-get row :session)))) row index)
-      (romacs-agent-ui--tally counts row 1))
-    (romacs-agent-ui--ranked-create :rows (sort rows #'romacs-agent-ui--earlier) :by-worker index :counts counts)))
+         (rows (mapcar #'romacs-agent-ui--child-row (append (romacs-agent-children session) stored))))
+    (nconc rows (when-let* ((tasks (romacs-agent-subagents session)))
+                  (delq nil (mapcar #'romacs-agent-ui--task-entry (hash-table-values tasks)))))))
 
-(defun romacs-agent-ui-worker-position (rows row before)
-  "Insertion position of ROW among ROWS ordered by BEFORE, nil for a tie."
-  (if (or (null rows) (funcall before row (car rows))) 0
-    ;; Keep comparisons logarithmic.  Repeated nth on the snapshot list
-    ;; would walk a long prefix at every comparison.
-    (let ((lo 0) (hi (length rows)) (items (vconcat rows)))
-      (catch 'tie
-        (while (< lo hi)
-          (let* ((mid (/ (+ lo hi) 2)) (other (aref items mid)))
-            (cond ((funcall before row other) (setq hi mid))
-                  ((funcall before other row) (setq lo (1+ mid)))
-                  (t (throw 'tie nil)))))
-        lo))))
-
-(defun romacs-agent-ui--tied-position (session row rest)
-  "Place harness ROW in REST as the stable sort of SESSION would.
-Delegated workers precede tasks on a tie.  A task entry shares its
-tail with the table value, so only tied insertions need the table's
-order, and no sibling needs classifying again."
-  (let* ((tasks (hash-table-values (romacs-agent-subagents session)))
-         (later (cdr (memq (cddr row) tasks))))
-    (romacs-agent-ui-worker-position
-     rest row
-     (lambda (a b)
-       (or (romacs-agent-ui--earlier a b)
-           (and (not (romacs-agent-ui--earlier b a))
-                (if (eq a row)
-                    (and (plist-get b :tool) (memq (cddr b) later))
-                  (not (and (plist-get a :tool) (memq (cddr a) later))))))))))
-
-(defun romacs-agent-ui-thread-position (rows row)
-  "Place an updated thread ROW among ROWS as in the cold stable sort.
-Loaded children come in index order before stored children and tools.
-Only consult that index on an actual tie."
-  (or (romacs-agent-ui-worker-position rows row #'romacs-agent-ui--earlier)
-      (let* ((child (plist-get row :session))
-             (parent (plist-get (romacs-agent-options child) :parent))
-             (children (gethash parent romacs-agent--children)))
-        (romacs-agent-ui-worker-position
-         rows row
-         (lambda (a b)
-           (or (romacs-agent-ui--earlier a b)
-               (and (not (romacs-agent-ui--earlier b a))
-                    (if (eq a row)
-                        (not (memq child (memq (plist-get b :session) children)))
-                      (memq child (memq (plist-get a :session) children))))))))))
-
-(defun romacs-agent-ui--new-position (row old rows rest)
-  "Find ROW's position in REST after removing OLD from ROWS.
-Unchanged ranks retain their exact place among ties."
-  (if (and old (eq (plist-get old :key) (plist-get row :key))
-           (equal (plist-get old :time) (plist-get row :time)))
-      (- (length rows) (length (memq old rows)))
-    (if (plist-get row :session) (romacs-agent-ui-thread-position rest row)
-      (romacs-agent-ui-worker-position rest row #'romacs-agent-ui--earlier))))
-
-(defun romacs-agent-ui--rerank (session ranked worker)
-  "Replace one WORKER in SESSION's RANKED list, keeping old snapshots intact."
-  (let* ((task (stringp worker))
-         (key (if task worker (cons 'session (romacs-agent-id worker))))
-         (index (romacs-agent-ui--ranked-by-worker ranked))
-         (old (gethash key index))
-         (row (if task (romacs-agent-ui--task-entry (romacs-agent-ui-worker session worker))
-                (and (eq worker (plist-get old :session))
-                     (eq worker (romacs-agent-loaded (romacs-agent-id worker)))
-                     (equal (romacs-agent-id session) (plist-get (romacs-agent-options worker) :parent))
-                     (romacs-agent-ui--child-row worker))))
-         (rows (romacs-agent-ui--ranked-rows ranked))
-         (rest (cond ((eq old (car rows)) (cdr rows)) (old (remq old rows)) (t rows)))
-         (counts (romacs-agent-ui--ranked-counts ranked))
-         (at (if (and row rest)
-                 (or (romacs-agent-ui--new-position row old rows rest)
-                     (and task (romacs-agent-ui--tied-position session row rest)))
-               0)))
-    (when (and (or task row) at)
-      (let ((next (if (zerop at) (if row (cons row rest) rest)
-                    (romacs-agent-summary--insert-worker rest at row)))
-            (same (and old row (eq (plist-get old :key) (plist-get row :key))
-                       (eq (plist-get old :subagent) (plist-get row :subagent)))))
-        (romacs-agent-summary--splice-workers rows next old at row)
-        (unless same
-          (when old (romacs-agent-ui--tally counts old -1))
-          (when row (romacs-agent-ui--tally counts row 1)))
-        (if row (puthash key row index) (remhash key index))
-        ;; The leading task often reports repeatedly.  Its progress text
-        ;; appears in chat but never in the header hover list.
-        (romacs-agent-ui--ranked-create
-         :rows next :by-worker index :counts counts :change (list rows (cons old row))
-         :keep-header (and task same (zerop at) (eq old (car rows))
-                           (equal (plist-get old :title) (plist-get row :title))))))))
+(defun romacs-agent-ui--worker-news (session crew worker)
+  "What to say of WORKER in SESSION's CREW, as (KEY . ROW), or nil when
+only a full read tells: a delegated session not known there, or gone."
+  (if (stringp worker) (cons worker (romacs-agent-ui--task-entry (romacs-agent-ui-worker session worker)))
+    (let ((key (cons 'session (romacs-agent-id worker))))
+      (and (eq worker (plist-get (gethash key (romacs-agent-crew-rows crew)) :session))
+           (eq worker (romacs-agent-loaded (romacs-agent-id worker)))
+           (equal (romacs-agent-id session) (plist-get (romacs-agent-options worker) :parent))
+           (cons key (romacs-agent-ui--child-row worker))))))
 
 (defun romacs-agent-ui--note-time (child)
   "Remember a change to CHILD's sort key without waking its parent.
@@ -547,92 +444,61 @@ Even a stream increment can move the time.  As with a fresh sort, it
 only affects the order when the parent next publishes worker rows."
   (when-let* ((id (plist-get (romacs-agent-options child) :parent))
               (parent (romacs-agent-loaded id))
-              (ranked (gethash parent romacs-agent-ui--rankings))
+              (crew (romacs-agent-crew parent))
               ((not (romacs-agent--replaying-p child))))
-    (let ((pending (or (romacs-agent-ui--ranked-retimed ranked)
-                       (setf (romacs-agent-ui--ranked-retimed ranked) (make-hash-table :test #'eq)))))
-      (puthash child t pending))))
-
-(defun romacs-agent-ui--drain-times (session ranked worker pending)
-  "Fold PENDING children into SESSION's RANKED update for WORKER.
-Publish all changes together.  A lost child or an ambiguous order
-requires a fresh read, just like a change of membership."
-  (let* ((change (romacs-agent-ui--ranked-change ranked))
-         (updates (cdr change)))
-    (dolist (child (hash-table-keys pending))
-      (when (and ranked (not (eq worker child)))
-        (setq ranked (romacs-agent-ui--rerank session ranked child))
-        (when ranked
-          (push (cadr (romacs-agent-ui--ranked-change ranked)) updates))))
-    (when ranked
-      (setf (romacs-agent-ui--ranked-change ranked) (cons (car change) (nreverse updates)))
-      ranked)))
+    (puthash child t (romacs-agent-crew-pending crew))))
 
 (defun romacs-agent-ui--make-rows (session &optional worker)
-  "Publish SESSION's ranked workers and header, updating WORKER when possible."
-  (let* ((last (gethash session romacs-agent-ui--rankings))
-         (single (and last (or (stringp worker) (romacs-agent-p worker))
-                      (eq (romacs-agent-ui--ranked-rows last) (romacs-agent-children-rows session))
-                      (romacs-agent-ui--rerank session last worker)))
-         (pending (and single (romacs-agent-ui--ranked-retimed last)))
-         (ranked (or (if pending (romacs-agent-ui--drain-times session single worker pending) single)
-                     (romacs-agent-ui--rank-workers session)))
-         (rows (romacs-agent-ui--ranked-rows ranked)))
-    (puthash session ranked romacs-agent-ui--rankings)
-    (setf (romacs-agent-children-rows session) rows)
-    (unless (romacs-agent-ui--ranked-keep-header ranked)
-      (setf (romacs-agent-children-summary session)
-            (romacs-agent-ui--workers-summary rows (romacs-agent-ui--ranked-counts ranked))))
+  "Publish SESSION's workers and header: WORKER's row and those of the
+children heard of alone when these tell, else all."
+  (let* ((crew (or (romacs-agent-crew session) (setf (romacs-agent-crew session) (romacs-agent-crew--make))))
+         (news (and worker (> (romacs-agent-crew-version crew) 0)
+                    (mapcar (lambda (worker) (romacs-agent-ui--worker-news session crew worker))
+                            (cons worker (remq worker (hash-table-keys (romacs-agent-crew-pending crew))))))))
+    (when (if (and news (not (memq nil news))) (romacs-agent-crew-change crew news)
+            (romacs-agent-crew-fill crew (romacs-agent-ui--worker-rows session)))
+      (setf (romacs-agent-children-summary session) (romacs-agent-ui--workers-summary crew)))
     (romacs-agent--summary-stale (romacs-agent-id session))))
 
-(defun romacs-agent-ui-worker-change (session previous)
-  "Return SESSION's (OLD . NEW) row changes since PREVIOUS, or nil to rebuild."
-  (let* ((ranked (gethash session romacs-agent-ui--rankings))
-         (change (and ranked (romacs-agent-ui--ranked-change ranked))))
-    (and change (eq previous (car change))
-         (eq (romacs-agent-children-rows session) (romacs-agent-ui--ranked-rows ranked))
-         (cdr change))))
+(defun romacs-agent-ui-worker-change (session version)
+  "SESSION's (OLD . NEW) row changes since VERSION of its crew, or nil
+to read all."
+  (when-let* ((crew (romacs-agent-crew session)) (changes (romacs-agent-crew-changes crew)))
+    (and (eql version (car changes)) (cdr changes))))
 
 (defconst romacs-agent-ui--worker-kinds
-  '((approval approval "Needs approval" romacs-agent-approval)
-    (question question "Asks you" romacs-agent-approval)
+  '(((approval question) approval "Need you" romacs-agent-approval "Needs you")
     (failed failure "Failed" romacs-agent-error)
     (subagents delegate "Working" romacs-agent-running)
-    (threads threads "Threads live" romacs-agent-running))
+    (threads threads "Threads live" romacs-agent-running "Thread live"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE), GLYPH its mark's role (`romacs-agent-glyph-alist'): what wants
-the user, then its harness's own subagents running, then its delegated
-threads still live.")
+FACE ONE), KIND a list for those that count together, GLYPH its mark's
+role (`romacs-agent-glyph-alist'), ONE the word for a single one if
+another: what wants the user, then its harness's own subagents running,
+then its delegated threads still live.")
 
-(defun romacs-agent-ui--worker-kind (row)
-  "The kinds worker ROW counts as (`romacs-agent-ui--worker-kinds')."
-  (let ((key (plist-get row :key)))
-    (delq nil (list (and (memq key '(approval question failed)) key)
-                    (cond ((plist-get row :session) (and (memq key romacs-agent-ui--live-keys) 'threads))
-                          ;; A command the harness runs is no subagent.
-                          ((and (eq key 'working) (plist-get row :subagent)) 'subagents))))))
+(defun romacs-agent-ui--workers-told (window &rest _)
+  "Up to twenty workers of the chat in WINDOW by title and state."
+  (when-let* ((session (buffer-local-value 'romacs-agent-log--session (window-buffer window))))
+    (mapconcat (lambda (row)
+                 (let* ((key (plist-get row :key))
+                        (activity (and (eq key 'watching) (plist-get row :activity))))
+                   (format "%s: %s" (or (plist-get row :title) "task")
+                           (or (and activity (or (get-text-property 0 'help-echo activity) activity))
+                               (downcase (nth 2 (romacs-agent-ui--state-of key)))))))
+               (take 20 (romacs-agent-children-rows session)) "\n")))
 
-(defun romacs-agent-ui--workers-summary (rows &optional counts)
-  "ROWS, a session's workers ranked, as its header's counts by kind
-\(`romacs-agent-ui--worker-kinds'), or nil when none counts: hovering lists
-up to twenty workers by title and state.  Use COUNTS when already tallied."
-  (unless counts
-    (setq counts (make-hash-table :test #'eq))
-    (dolist (row rows) (romacs-agent-ui--tally counts row 1)))
-  (let ((parts (delq nil (mapcar (lambda (kind) (let ((count (gethash (car kind) counts 0)))
-                                                   (and (> count 0) (romacs-agent-ui--count kind count))))
-                                  romacs-agent-ui--worker-kinds))))
-    (when parts
-      (let ((text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim)))
-            (listing (mapconcat (lambda (row)
-                                  (let* ((key (plist-get row :key))
-                                         (activity (and (eq key 'watching) (plist-get row :activity))))
-                                    (format "%s: %s" (or (plist-get row :title) "task")
-                                            (or (and activity (or (get-text-property 0 'help-echo activity) activity))
-                                                (downcase (nth 2 (romacs-agent-ui--state-of key)))))))
-                                (seq-take rows 20) "\n")))
-        (add-text-properties 0 (length text) (list 'help-echo listing) text)
-        text))))
+(defun romacs-agent-ui--workers-summary (crew)
+  "CREW as its session's header's counts by kind
+\(`romacs-agent-ui--worker-kinds'), or nil when none counts.  Hovering
+lists them (`romacs-agent-ui--workers-told')."
+  (when-let* ((parts (cl-loop for kind in romacs-agent-ui--worker-kinds
+                              for count = (cl-loop for one in (ensure-list (car kind))
+                                                       sum (romacs-agent-crew-count crew one))
+                              when (> count 0) collect (romacs-agent-ui--count kind count (nth 4 kind))))
+              (text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim))))
+    (add-text-properties 0 (length text) '(help-echo romacs-agent-ui--workers-told) text)
+    text))
 
 (defvar romacs-agent-ui--turn-starts (make-hash-table :test #'eq :weakness 'key)
   "Each session's last turn start seen live: (TIME . DONE-SEQ), the turn

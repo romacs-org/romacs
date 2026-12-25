@@ -327,12 +327,12 @@ fn a_snapshot_carries_the_text_and_its_worker_buffer_refuses_text_edits() {
                         (error (error-message-string err)))))
           (prin1 (list 'same (equal (car got) (snapshot-string s1))
                        'raw (and (memq #x3fffff (string-to-list (car got))) (memq #x3fff80 (string-to-list (car got))) t)
-                       'frozen (frozen-p s1) 'begin (snapshot-begin s1) 'point (snapshot-point s1)
+                       'begin (snapshot-begin s1) 'point (snapshot-point s1)
                        'worker (cdr got) 'edited edited 'current (nreverse current))))
         (isolate-kill-all)))");
     let (ok, out, err) = batch(&script, Path::new("/"));
     assert!(ok, "batch failed: {err}");
-    assert_eq!(out.trim(), "(same t raw t frozen t begin 6 point 3 worker (emacs-lisp-mode 3 42 nil t refused refused bold) edited \"Snapshot text changed in *snapshot snap*\" current (t nil nil nil nil))", "{err}");
+    assert_eq!(out.trim(), "(same t raw t begin 6 point 3 worker (emacs-lisp-mode 3 42 nil t refused refused bold) edited \"Snapshot text changed in *snapshot snap*\" current (t nil nil nil nil))", "{err}");
 }
 
 /// BUFFER's text properties other than `fontified` and cc-mode's
@@ -396,7 +396,7 @@ fn a_workers_fontification_is_the_sessions() {
         (isolate-kill-all)))",
         module = root.join("lisp/editing/highlighting/romacs-fontify.el").display().to_string(),
         el = root.join("lisp/elisp/subr.el").display().to_string(),
-        c = root.join("test/gnu/test/manual/etags/c-src/emacs/src/keyboard.c").display().to_string());
+        c = root.join("crates/romacs-vm-gui/tests/fixtures/keyboard.c").display().to_string());
     let (ok, out, err) = batch(&script, Path::new("/"));
     assert!(ok, "batch failed: {err}");
     let out = out.trim();

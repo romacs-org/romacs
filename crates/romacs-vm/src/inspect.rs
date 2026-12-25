@@ -374,31 +374,37 @@ pub(crate) mod tests {
 
     /// A stop finds the store's writer pruning a full store: the writer ends
     /// at its next file call rather than finish, and the store stays as the
-    /// stop left it.
+    /// stop left it. The writer is held after its first removal until the
+    /// stop, so the stop always comes in the middle of the prune.
     #[test]
     fn a_stop_ends_a_long_prune_at_once() {
+        const SAVED: usize = 40;
         use std::os::unix::fs::PermissionsExt;
+        // A failure too stops the listener before the next test's turn.
+        struct Stop;
+        impl Drop for Stop {
+            fn drop(&mut self) { crate::host::inspect_stop(); }
+        }
         let _turn = inspection();
+        let _stop = Stop;
         let root = std::env::temp_dir().join(format!("romacs-inspect-prune-{}", std::process::id()));
         let store = root.join("debug");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
-        for n in 0..20_000 { std::fs::write(store.join(format!("inspect-0-{n}.json")), "").unwrap(); }
+        for n in 0..SAVED { std::fs::write(store.join(format!("inspect-0-{n}.json")), "").unwrap(); }
         crate::host::inspect_listen(root.to_str().unwrap(), store.to_str()).unwrap();
+        let (_armed, removed) = crate::host::inspect_prune_pause::arm();
         let generation = crate::host::inspect_generation();
         crate::host::inspect_publish(generation, "{}".into());
+        removed.recv_timeout(std::time::Duration::from_secs(30)).expect("the writer never pruned");
         let saved = store.join(format!("inspect-{}-{generation}.json", std::process::id()));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !saved.exists() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         assert!(saved.exists(), "the snapshot was never saved");
         crate::host::inspect_stop();
+        // The new snapshot came, and one old file went before the stop.
         let count = || std::fs::read_dir(&store).unwrap().count();
-        let left = count();
+        assert_eq!(count(), SAVED, "the writer pruned on after the stop");
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert_eq!(count(), left, "the writer pruned after the stop");
-        assert!(left > 1_000, "the stop waited for the whole prune: {left} files left");
+        assert_eq!(count(), SAVED, "the writer pruned after the stop returned");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -406,7 +412,9 @@ pub(crate) mod tests {
     /// inspection asked during the stretch is answered at the next poll, in
     /// the Lisp after it, while `stall_sample::current_native()` names the
     /// stuck primitive immediately (for both named calls and direct primitive
-    /// objects via `funcall`).
+    /// objects via `funcall`). The sampler asks once it sees the primitive
+    /// begin, and the stretch is measured in CPU time, which a loaded host
+    /// does not shorten: it outlasts the sample.
     // Linux's: the sampler reads the thread's state from /proc.
     #[cfg(target_os = "linux")]
     #[test]
@@ -416,9 +424,9 @@ pub(crate) mod tests {
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         let probe_iters = 500u64;
-        let t0 = std::time::Instant::now();
+        let t0 = crate::host::thread_cpu_time();
         vm.eval_source(&format!("(romacs-pbkdf2-hmac 'sha256 \"p\" \"s\" {probe_iters})")).unwrap();
-        let probe_us = u64::try_from(t0.elapsed().as_micros()).unwrap_or(u64::MAX).max(1);
+        let probe_us = u64::try_from(crate::host::thread_cpu_time().saturating_sub(t0).as_micros()).unwrap_or(u64::MAX).max(1);
         let iters = (probe_iters.saturating_mul(400_000) / probe_us).max(1_000);
         vm.eval_source(&format!("(progn
           (defun burn () (funcall (symbol-function 'romacs-pbkdf2-hmac) 'sha256 \"p\" \"s\" {iters}))
@@ -428,7 +436,11 @@ pub(crate) mod tests {
         crate::host::inspect_target();
         crate::host::stall_sample_watch().unwrap();
         let sampler = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(80));
+            let start = std::time::Instant::now();
+            while crate::stall_sample::current_native() != Some("romacs-pbkdf2-hmac") {
+                assert!(start.elapsed() < std::time::Duration::from_secs(30), "the primitive was never published");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             let generation = crate::host::inspect_raise();
             let state = crate::host::stall_sample_state();
             let native = crate::stall_sample::current_native();

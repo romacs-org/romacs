@@ -287,7 +287,7 @@ kept, not as the line is written.")
                             (:constructor romacs-agent--make-of-row
                                           (id dir harness provider model title cwd config-dir options state last-time
                                               cost input-seq done-seq seen-seq settled-seq failed permission-mode
-                                              context-used context-window plan-offer harness-session)))
+                                              context-used context-window plan-offer harness-session created ended-at)))
   "One agent session."
   id harness provider config-dir cwd dir host-socket connection (seq 0) (state 'starting)
   title model harness-session cost unit buffer
@@ -344,8 +344,8 @@ kept, not as the line is written.")
   ;; Whether the last line was a compaction's boundary: its summary is next.
   compacting
   ;; What runs under it, for its views: its harness's own subagents by tool
-  ;; id, then those and its delegated tasks as rows and as a line.
-  subagents children-rows children-summary
+  ;; id, then those and its delegated tasks (`romacs-agent-crew-rows') and as a line.
+  subagents crew children-summary
   ;; When its last turn ended at its instance's usage limit: the report,
   ;; a plist of :provider :text :window :resets.
   limited
@@ -360,12 +360,12 @@ kept, not as the line is written.")
   ;; written clears it.  And the seq of a renewal journaled that no run of
   ;; its harness has followed yet: until one does, messages wait.
   brief renewing
-  ;; What Romacs asked of it itself, when its last turn began with such a
-  ;; prompt (`romacs-agent--input''s OWN, e.g. a renewal's note): that
-  ;; turn's end is no one's answer.
+  ;; What Romacs asked of it itself, when its last turn began with such a prompt
+  ;; (`romacs-agent--input''s OWN, e.g. a renewal's note), whose end is no answer.
   own-turn
-  ;; Tool catalog of a restored supervisor, checked before its next turn.
-  restored-tools)
+  ;; Tool catalog of a restored supervisor, checked before its next turn; the
+  ;; times romacs-agent-round.el keeps of it.
+  restored-tools created ended-at round-at)
 
 (defvar romacs-agent--sessions (make-hash-table :test #'equal)
   "Session id to session.")
@@ -530,8 +530,9 @@ end, `romacs-agent-caught-up-functions', and is done once then."
 ;;;###autoload
 (progn
   (defun romacs-agent--state-root ()
-    "Return the root directory for persisted agent session state."
-    (expand-file-name "romacs/agents/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+    "The root of agent session state; a relative XDG_STATE_HOME counts as unset."
+    (let ((state (or (getenv "XDG_STATE_HOME") "")))
+      (expand-file-name "romacs/agents/" (if (string-prefix-p "/" state) state "~/.local/state"))))
 
   (defun romacs-agent--runtime-root ()
     "Return the runtime directory for live agent sockets."
@@ -559,7 +560,6 @@ end, `romacs-agent-caught-up-functions', and is done once then."
       (when (file-exists-p file) (delete-file file)))))
 
 (defun romacs-agent--short (id) (substring id 0 (min 8 (length id))))
-
 (defun romacs-agent--key (id)
   "ID's name for its supervisor's socket directory and unit: its short
 form, readable, and a digest of all of it, since ids made close together

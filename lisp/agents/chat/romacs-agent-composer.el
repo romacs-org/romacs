@@ -27,6 +27,7 @@
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
 (require 'romacs-agent-composer-slash)
+(require 'romacs-quantity)
 (autoload 'romacs-agent-complete-ui-setup "romacs-agent-complete-ui")
 
 (autoload 'romacs-agent-log--submit "romacs-agent-log-draft")
@@ -120,7 +121,7 @@ opens a floating glass child frame anchored at the chat window's bottom."
   "Glass rim & glow face reflecting SESSION, EDITING, and SLASH.
 Normal and `plan' chats share the theme's focus accent (`romacs-layer-glow')
 so the card and its collapsed pill keep one consistent rim color."
-  (cond (editing 'romacs-agent-glyph-mutate)
+  (cond (editing 'romacs-agent-glyph-warn)
         ((and slash (plist-get (cdddr slash) :rim)))
         ((when-let* ((kind (romacs-agent-composer--mode-kind session))
                      ((not (eq kind 'plan))))
@@ -138,11 +139,11 @@ so the card and its collapsed pill keep one consistent rim color."
 (defun romacs-agent-composer--status-label (running editing sending &optional fx)
   "Left-hand status label for RUNNING, EDITING, SENDING, FX, or nil when idle."
   (cond (sending
-         (propertize (concat (romacs-agent-glyph 'watching) " sending...")
+         (propertize (concat (romacs-agent-glyph 'waiting) " sending...")
                      'face 'romacs-agent-composer-hint))
         (editing
          (propertize (concat (romacs-agent-glyph 'queue-held) " editing queued")
-                     'face 'romacs-agent-glyph-mutate))
+                     'face 'romacs-agent-glyph-warn))
         ((when-let* ((fx)
                      (spec (romacs-agent-composer-slash-spec (plist-get fx :name)))
                      (fx-text (romacs-agent-composer--fx-status-text fx spec)))
@@ -220,7 +221,7 @@ ending in HINT, a `romacs-key-hint' template, or the default resume hint."
              (lead (if slash
                        (propertize (concat "/" (car slash))
                                    'face (or (plist-get spec :face) 'romacs-agent-composer-draft-pill))
-                     (propertize (format "draft (%d chars)" count)
+                     (propertize (format "draft (%s)" (romacs-counted count "char"))
                                  'face 'romacs-agent-composer-draft-pill))))
         (concat " " (romacs-agent-composer--mark 'romacs-agent-composer-pill-mark) " " lead
                 (romacs-input-format-hint

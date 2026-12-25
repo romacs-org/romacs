@@ -10,7 +10,10 @@ romacs-vm threaded::dispatch_tests::every_dispatch_is_a_jump  # disassembles thi
 romacs-vm threaded::register_tests::funcall_and_apply_tail_dispatch_has_bounded_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::named_calls_dispatch_in_constant_native_stack  # compares native stack bytes at polls
 romacs-vm threaded::register_tests::poll_depth_sees_native_nesting  # compares native frame sizes against a byte threshold
-romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_0  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_1  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_2  # batch editor instruction slopes and scaling exponents
+romacs-vm-gui::all scaling::batch_probes_scale_within_their_budgets_3  # batch editor instruction slopes and scaling exponents
 romacs-vm::all char_table_access::a_char_table_access_walks_only_its_path  # instruction budgets for char-table reads and writes
 romacs-vm::all eval_depth::a_file_of_20000_forms_loads_and_evaluates_as_a_buffer  # bounded stack across repeated readevalloop dispatch
 romacs-vm::all eval_depth::buffer_read_handlers_run_in_constant_native_stack  # buffer handlers must tail-dispatch
@@ -29,6 +32,16 @@ romacs-vm::all scanner::a_scan_costs_a_tenth_of_the_loop_in_gnus_native_code  # 
 romacs-vm::all traversal::arithmetic_tail_dispatch_has_bounded_native_stack  # arithmetic handler loops on a 256 KiB stack
 romacs-vm::all traversal::predicate_kernels_tail_dispatch_has_bounded_native_stack  # predicate handler loops on a 256 KiB stack
 romacs-vm::all traversal::traversal_tail_dispatch_has_bounded_native_stack  # cons handler loops on a 256 KiB stack
+romacs-vm::all vm_scaling::a_quadratic_loop_is_over_budget  # instruction exponent of a native loop
+romacs-vm::all vm_scaling::buffers_create_lookup_kill_scales_linearly  # instruction exponent across buffer counts
+romacs-vm::all vm_scaling::overlays_insert_and_query_scales_linearly  # instruction exponent across overlay counts
+romacs-vm::all vm_scaling::markers_insert_and_delete_scales_linearly  # instruction exponent across marker counts
+romacs-vm::all vm_scaling::text_properties_write_and_scan_scales_linearly  # instruction exponent across property runs
+romacs-vm::all vm_scaling::hash_table_eq_and_equal_scales_linearly  # instruction exponent across table sizes
+romacs-vm::all vm_scaling::obarray_intern_scales_linearly  # instruction exponent across symbol counts
+romacs-vm::all vm_scaling::syntax_summaries_edit_and_scan_scales_linearly  # instruction exponent across buffer sizes
+romacs-vm::all vm_scaling::gc_mark_and_free_lists_scale_linearly  # instruction exponent across live heap sizes
+romacs-vm::all vm_scaling::collection_log_scales_constantly  # instruction slope per kept collection record
 romacs-vm::primitive_call_cost a_cached_pattern_costs_no_copy_and_no_translation_table  # instruction budget for cached regexp calls
 romacs-vm::primitive_call_cost a_cold_list_scan_costs_what_the_plain_scan_does  # cold indexed scan versus plain scan instruction ratio
 romacs-vm::primitive_call_cost a_process_read_costs_its_bytes_and_makes_one_string  # instructions and strings per process read

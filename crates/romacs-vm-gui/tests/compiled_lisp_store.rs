@@ -25,6 +25,14 @@ const USER: &str = ";;; -*- lexical-binding: t -*-
 (provide 't-store-u)
 ";
 
+/// The variable that names a batch session's world store, and ROOT's compile
+/// world, a batch world like any other: a session given it restores that
+/// world, where one without boots from source, taking each file its boot
+/// loads from the compiled-Lisp store.
+fn world(root: &Path) -> (&'static str, String) {
+    ("ROMACS_WORLD_STORE", root.join("store/worlds-2").display().to_string())
+}
+
 /// A batch session in the fresh HOME ROOT/NAME with ENV over the store:
 /// what it prints.
 fn session(root: &Path, name: &str, env: &[(&str, &str)]) -> String {
@@ -74,6 +82,8 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     let home = root.join("store/home").display().to_string();
     let expected = |value: u8, path: &str| format!("({value} {home} {path} nil)");
 
+    let (store, worlds) = world(&root);
+    let world = (store, worlds.as_str());
     // Only the artifacts that are new, or published again, since BEFORE.
     let compiled = |before: &std::collections::BTreeMap<_, _>| -> usize {
         artifacts(&root).iter().filter(|(path, time)| before.get(*path) != Some(*time)).count()
@@ -87,10 +97,10 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
 
     // A macro dependency's source changed: it and its user compile again.
     std::fs::write(root.join("lib/t-store-m.el"), MACROS.replace("() 1)", "() 2)")).unwrap();
-    assert_eq!(session(&root, "c", &[]), expected(2, "/usr/bin:/bin"));
+    assert_eq!(session(&root, "c", &[world]), expected(2, "/usr/bin:/bin"));
     assert_eq!(compiled(&warm), 2);
     let warm = artifacts(&root);
-    assert_eq!(session(&root, "d", &[]), expected(2, "/usr/bin:/bin"));
+    assert_eq!(session(&root, "d", &[world]), expected(2, "/usr/bin:/bin"));
     assert_eq!(compiled(&warm), 0);
 
     // An inherited variable the compile read changed: its reader compiles again.
@@ -98,35 +108,66 @@ fn homes_share_compiled_lisp_and_real_inputs_invalidate_it() {
     assert_eq!(session(&root, "e", &[("PATH", path)]), expected(2, path));
     assert_eq!(compiled(&warm), 1);
     let warm = artifacts(&root);
-    assert_eq!(session(&root, "f", &[("PATH", path)]), expected(2, path));
+    assert_eq!(session(&root, "f", &[("PATH", path), world]), expected(2, path));
     assert_eq!(compiled(&warm), 0, "the PATH a compile read holds again");
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Prints a session's compiled-Lisp store placement and whether its boot took from that store.
+const PLACED: &str = "(let* ((stats (romacs-compiled-lisp-stats)) (placed (equal (plist-get stats :store) (getenv \"EXPECTED_LISP\")))) (prin1 (list 'placed placed (and placed (> (or (plist-get stats :taken) 0) 0)))))";
+
 /// `ROMACS_WORLD_STORE` places a batch session's worlds alone, here a store
 /// that is refused, so the session boots from source and starts no builder.
-/// `--world-store` places its compiled Lisp too, in `lisp/` beside them.
+/// `--world-store` places its compiled Lisp too, in `lisp/` beside them:
+/// it makes `lisp/` from scratch when absent, makes any missing subdirectories,
+/// and its boot takes what a seeded store holds.
 #[test]
 fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-placed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    for (name, flag) in [("environment", false), ("flag", true)] {
+    let seed = root.join("seed");
+    compiled_store::seed(&seed);
+    let cases = [
+        ("environment", false, false, "(placed nil nil)"),
+        ("flag-seeded", true, true, "(placed t t)"),
+        ("flag-absent", true, false, "(placed t nil)"),
+    ];
+    for (name, flag, seeded, expected) in cases {
         let (home, worlds) = (root.join(name).join("home"), root.join(name).join("stores/worlds"));
         std::fs::create_dir_all(home.join("tmp")).unwrap();
-        std::fs::create_dir_all(&worlds).unwrap();
-        std::fs::write(worlds.join("not-a-store"), "").unwrap();
+        let lisp = root.join(name).join("stores/lisp");
+        if seeded {
+            std::fs::create_dir_all(&worlds).unwrap();
+            std::fs::write(worlds.join("not-a-store"), "").unwrap();
+            compiled_store::seed(&lisp);
+            std::fs::remove_dir_all(lisp.join("home")).unwrap();
+        } else if flag {
+            // A prepared batch world with no sibling `lisp/`: restores without boot compiles
+            // while exercising `batch.rs` creating `lisp/` and `lisp/home/` from scratch.
+            std::fs::create_dir_all(worlds.parent().unwrap()).unwrap();
+            let copied = Command::new("cp").args(["-a", "--reflink=auto"])
+                .arg(seed.join("worlds-2")).arg(&worlds).status().unwrap();
+            assert!(copied.success(), "{name}: copying prepared batch world");
+            assert!(!lisp.exists(), "{name}: sibling lisp/ must start absent");
+        } else {
+            std::fs::create_dir_all(&worlds).unwrap();
+            std::fs::write(worlds.join("not-a-store"), "").unwrap();
+        }
         let mut command = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"));
         if flag { command.arg("--world-store").arg(&worlds); }
-        let output = command.args(["-Q", "--batch", "--eval", "(princ 'done)"])
+        let output = command.args(["-Q", "--batch", "--eval", PLACED])
             .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache")).env("TMPDIR", home.join("tmp")).env("LANG", "C.UTF-8")
             .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_WORLD_STORE", &worlds)
+            .env("EXPECTED_LISP", &lisp)
             .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
                   .filter_map(|name| Some((name, std::env::var_os(name)?))))
             .output().unwrap();
         assert!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(String::from_utf8_lossy(&output.stdout), "done", "{name}");
-        assert_eq!(root.join(name).join("stores/lisp").exists(), flag, "{name}");
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert_eq!(said, expected, "{name}: {said}");
+        assert_eq!(lisp.join("home").exists(), flag, "{name}");
+        assert_eq!(lisp.exists(), flag, "{name}");
     }
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -188,7 +229,7 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
                 .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("XDG_CONFIG_HOME", home.join("config"))
                 .env("XDG_CACHE_HOME", home.join("cache")).env("TMPDIR", home.join("tmp")).env("LANG", "C.UTF-8")
                 .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_COMPILED_LISP_STORE", root.join("store"))
-                .env("ROMACS_COMPILED_LISP_TRACE", "1")
+                .env("ROMACS_COMPILED_LISP_TRACE", "1").envs([world(&root)])
                 .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
                       .filter_map(|name| Some((name, std::env::var_os(name)?))))
                 .output().unwrap();
@@ -247,7 +288,7 @@ fn reload_session(root: &Path, setting: &str) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["-Q", "--batch", "-L"]).arg(&lib).arg("-L").arg(&current).args(["--eval", RELOAD])
         .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", root).env("TMPDIR", root.join("tmp")).env("LANG", "C.UTF-8")
-        .env("ROMACS_COMPILED_LISP", setting).env("ROMACS_COMPILED_LISP_STORE", root.join("store"))
+        .env("ROMACS_COMPILED_LISP", setting).env("ROMACS_COMPILED_LISP_STORE", root.join("store")).envs([world(root)])
         .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
             .filter_map(|name| Some((name, std::env::var_os(name)?))))
         .output().unwrap();

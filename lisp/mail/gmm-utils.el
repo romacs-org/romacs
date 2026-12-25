@@ -164,12 +164,8 @@ DEFAULT-MAP specifies the default key map for ICON-LIST."
 	      (cond ((eq command 'gmm-ignore)
 		     ;; The dummy `gmm-ignore', see `gmm-tool-bar-item'
 		     ;; widget.  Suppress tooltip by adding `:enable nil'.
-		     (if (fboundp 'tool-bar-local-item)
-			 (apply #'tool-bar-local-item icon nil nil
-				map :enable nil props)
-		       ;; (tool-bar-local-item ICON DEF KEY MAP &rest PROPS)
-		       ;; (tool-bar-add-item ICON DEF KEY &rest PROPS)
-		       (apply #'tool-bar-add-item icon nil nil :enable nil props)))
+		     (apply #'tool-bar-local-item icon nil nil
+			    map :enable nil props))
 		    ((equal fmap t) ;; Not a menu command
 		     (apply #'tool-bar-local-item
 			    icon command
@@ -207,9 +203,6 @@ If mode is nil, use `major-mode' of the current buffer."
        (intern (let ((mode (symbol-name major-mode)))
 		 (string-match "^\\(.+\\)-mode$" mode)
 		 (match-string 1 mode))))))
-
-(define-obsolete-function-alias 'gmm-format-time-string 'format-time-string
-  "26.1")
 
 (provide 'gmm-utils)
 

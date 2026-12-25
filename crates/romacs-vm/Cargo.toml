@@ -4,6 +4,87 @@ version.workspace = true
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Lexical Elisp reader, register compiler and runtime for romacs"
+autotests = false
+
+# Every test target. Any other file under tests/ is a module of `all` or `gnu`
+# (tools/lib/test_modules.py, which holds this list to its own).
+[[test]]
+name = "all"
+path = "tests/all/main.rs"
+
+[[test]]
+name = "gnu"
+path = "tests/gnu/main.rs"
+
+# The files of tests/all/standalone.txt.
+[[test]]
+name = "anchors_alloc"
+path = "tests/anchors_alloc.rs"
+
+[[test]]
+name = "apply_alloc"
+path = "tests/apply_alloc.rs"
+
+[[test]]
+name = "arena_settle"
+path = "tests/arena_settle.rs"
+
+[[test]]
+name = "insert_alloc"
+path = "tests/insert_alloc.rs"
+
+[[test]]
+name = "live_image"
+path = "tests/live_image.rs"
+
+[[test]]
+name = "o7m_budget_alloc"
+path = "tests/o7m_budget_alloc.rs"
+
+[[test]]
+name = "overlay_queries_alloc"
+path = "tests/overlay_queries_alloc.rs"
+
+[[test]]
+name = "primitive_call_cost"
+path = "tests/primitive_call_cost.rs"
+
+[[test]]
+name = "quit_wake"
+path = "tests/quit_wake.rs"
+
+[[test]]
+name = "success_allocations"
+path = "tests/success_allocations.rs"
+
+[[test]]
+name = "treesit_shared_graphs"
+path = "tests/treesit_shared_graphs.rs"
+
+[[test]]
+name = "trigger_check_alloc"
+path = "tests/trigger_check_alloc.rs"
+
+[[test]]
+name = "world_image"
+path = "tests/world_image.rs"
+
+[[test]]
+name = "world_lock"
+path = "tests/world_lock.rs"
+
+# Modules of `all` that `make quick` also builds alone for an edit of bootstrap Lisp.
+[[test]]
+name = "bootstrap_descriptors"
+path = "tests/bootstrap_descriptors.rs"
+
+[[test]]
+name = "custom_bootstrap"
+path = "tests/custom_bootstrap.rs"
+
+[[test]]
+name = "ert_require_chain"
+path = "tests/ert_require_chain.rs"
 
 # Deliberately isolated: no inherited evaluator or workspace build graph.
 [dependencies]

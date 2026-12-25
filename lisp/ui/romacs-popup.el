@@ -28,6 +28,12 @@
 (defvaralias 'romacs-popup-look 'romacs-floater-kinds
   "Each menu kind's look: corner radius and padding in pixels.")
 
+(defun romacs-popup--padding (kind)
+  "The pixels between a KIND menu's edge and its text."
+  (if romacs-layer-glass
+      (plist-get (alist-get kind romacs-popup-look) :padding)
+    (alist-get 'child-frame-border-width romacs-layer-frame-parameters)))
+
 (defun romacs-popup-room (kind)
   "The room a KIND menu floating over the root frame has for its text,
 \(COLUMNS . ROWS): the frame's text area below its top chrome and above
@@ -35,14 +41,19 @@
 `romacs-layer-margin' (above it `romacs-layer-float-gap'), in the
 frame's columns and lines."
   (let* ((root (romacs-chrome-root-frame))
-         (padding (if romacs-layer-glass
-                      (plist-get (alist-get kind romacs-popup-look) :padding)
-                    (alist-get 'child-frame-border-width romacs-layer-frame-parameters)))
+         (padding (romacs-popup--padding kind))
          (inset (* 2 (+ padding romacs-layer-margin))))
     (cons (max 1 (/ (- (frame-text-width root) inset) (frame-char-width root)))
           (max 1 (/ (- (romacs-chrome-bottom root) (romacs-chrome-top root)
                        (* 2 padding) romacs-layer-margin (romacs-layer-float-gap root))
                     (frame-char-height root))))))
+
+(defun romacs-popup-window-columns (kind window)
+  "The columns a KIND menu at WINDOW's bottom has for its text: the
+window's text area less the padding and `romacs-layer-margin' each side."
+  (pcase-let ((`(,left ,_ ,right ,_) (window-edges window t nil t)))
+    (/ (- right left (* 2 (+ (romacs-popup--padding kind) romacs-layer-margin)))
+       (frame-char-width (window-frame window)))))
 
 (defun romacs-popup-panel-columns ()
   "The columns a `panel' menu's text can fill (`romacs-popup-room'),
@@ -188,7 +199,7 @@ its MESSAGE (shown once, here, while the hints show)."
                  (mapcar (lambda (e) (concat (propertize (car e) 'face 'romacs-popup-key) " "
                                              (propertize (cdr e) 'face 'romacs-popup-description)))
                          (romacs-popup--hint-entries map))
-                 (max 10 (- (window-body-width window) 4)) (min romacs-popup-hints-max-lines romacs-layer-max-lines) #'romacs-layer--toast-width))
+                 (max 10 (1- (romacs-popup-window-columns 'hints window))) (min romacs-popup-hints-max-lines romacs-layer-max-lines) #'romacs-layer--toast-width))
          (buffer (romacs-popup--hints-buffer))
          (message (gethash map romacs-popup--hint-maps)))
     (with-current-buffer buffer
@@ -698,10 +709,16 @@ DIMENSIONS is (LINES . COLUMNS)."
 
 (defun romacs-popup-which-key-hide ()
   "Hide which-key's panel or card: which-key is done with the prefix."
-  (romacs-popup--card-hooks nil)
-  (setq romacs-popup--card nil)
-  (when (buffer-live-p which-key--buffer)
-    (romacs-popup-hide which-key--buffer)))
+  ;; which-key calls this before every command.  `romacs-popup--card' is
+  ;; set before the card's hooks are added and outlives them.
+  (when romacs-popup--card
+    (romacs-popup--card-hooks nil)
+    (setq romacs-popup--card nil))
+  (when-let* ((buffer which-key--buffer)
+              (frame (gethash buffer romacs-layer--frames))
+              ((frame-live-p frame))
+              ((frame-visible-p frame)))
+    (romacs-popup-hide buffer)))
 
 (defun romacs-popup-which-key-max-dimensions (_selected-window-width)
   "The most which-key's panel shows, as (LINES . COLUMNS)."

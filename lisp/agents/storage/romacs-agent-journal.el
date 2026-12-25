@@ -14,6 +14,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-record)
 (require 'romacs-agent-core)
+(require 'romacs-agent-round)
 (require 'romacs-agent-summary-cache)
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-transport)
@@ -155,11 +156,12 @@ Replay copies share a path with the recorded session and leave it alone."
         (romacs-agent--write-json file manifest)))))
 
 (defun romacs-agent--update-manifest (session &optional then)
-  "Write SESSION's title back to its manifest.
+  "Write SESSION's title and times back to its manifest.
 THEN, when given, is called once written."
   (romacs-agent--manifest-put
-   session (lambda () (list "title" (romacs-agent-title session)
-                            "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session)))))
+   session (lambda () (cl-list* "title" (romacs-agent-title session)
+                                "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session))
+                                (romacs-agent-round-fields session))))
   (when then (funcall then)))
 
 (defun romacs-agent--record-echo (session input)

@@ -431,13 +431,7 @@ Example:
 	(intflen (length "@interface"))
 	(implen  (length "@implementation"))
 	(prtlen  (length "@protocol"))
-	(func
-	 ;;
-	 ;; Does this emacs have buffer-substring-no-properties?
-	 ;;
-	 (if (fboundp 'buffer-substring-no-properties)
-	     'buffer-substring-no-properties
-	   'buffer-substring)))
+	(func 'buffer-substring-no-properties))
     (goto-char (point-max))
     ;;
     (while (re-search-backward cc-imenu-objc-generic-expression nil t)

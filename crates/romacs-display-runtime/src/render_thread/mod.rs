@@ -3,6 +3,7 @@
 //! Owns winit event loop, wgpu, GLib/WebKit. Runs at native `VSync`.
 
 mod app_handler;
+mod afterglow;
 mod asset_commands;
 mod bootstrap;
 mod external_frames;
@@ -28,6 +29,7 @@ pub(crate) mod frame_windows;
 mod gpu_startup;
 mod input;
 mod key_repeat;
+mod latin_letter;
 #[cfg(any(target_os = "macos", test))]
 mod modifier_sides;
 #[cfg(test)]

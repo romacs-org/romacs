@@ -9,7 +9,7 @@
 ;;; Code:
 
 (require 'ert)
-(require 'romacs-list-selection)
+(require 'romacs-list-select)
 (require 'romacs-list-rows-tests)
 
 (ert-deftest romacs-list-rows-a-selected-row-is-one-line ()

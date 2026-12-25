@@ -396,7 +396,7 @@ fn edge_modifiers(families: &EdgeFamilies, mask: u32, held: u8, code: KeyCode, p
 /// function key.
 pub(super) fn key_kind(key: FrontendKey) -> EventKind {
     match key {
-        FrontendKey::Keysym(0..=0xff | 0x0100_0000..=0x0110_ffff) | FrontendKey::Character(_) | FrontendKey::Event(_) => {
+        FrontendKey::Keysym(0..=0xff | 0x0100_0000..=0x0110_ffff) | FrontendKey::Character(_) | FrontendKey::Foreign { .. } | FrontendKey::Event(_) => {
             EventKind::Ordinary
         }
         FrontendKey::Keysym(_) => EventKind::Function,

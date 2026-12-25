@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 
@@ -714,11 +716,10 @@ journals what its harness writes."
                               (romacs-mcp--object "type" "mcpToolCall" "id" "y" "server" "romacs" "tool" "romacs_eval"
                                                   "arguments" (romacs-mcp--object "form" "1") "status" "inProgress")))))
         (should (equal (plist-get mcp :name) "mcp__romacs__romacs_eval")))
-      (should (string-match-p "Plan: ✓ read  → edit"
-                              (plist-get (car (events "turn/plan/updated" "explanation" :null
-                                                      "plan" (vector (romacs-mcp--object "step" "read" "status" "completed")
-                                                                     (romacs-mcp--object "step" "edit" "status" "inProgress"))))
-                                         :text)))
+      (should (equal (events "turn/plan/updated" "explanation" :null
+                             "plan" (vector (romacs-mcp--object "step" "read" "status" "completed")
+                                            (romacs-mcp--object "step" "edit" "status" "inProgress")))
+                     '((:type steps :steps ((:text "read" :status "done") (:text "edit" :status "doing")) :note nil))))
       (let ((usage (events "thread/tokenUsage/updated"
                            "tokenUsage" (romacs-mcp--object "last" (romacs-mcp--object "totalTokens" 1200)
                                                             "total" (romacs-mcp--object "totalTokens" 5000)

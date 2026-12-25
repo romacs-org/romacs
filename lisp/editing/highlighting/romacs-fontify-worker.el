@@ -119,7 +119,7 @@
 (defconst romacs-fontify--job-scan
   '(lambda (from to)
      ;; A deferred chunk would be found again for ever.
-     (let ((pos from) (jit-lock-defer-timer nil))
+     (let ((pos from) (jit-lock-defer-timer nil) (jit-lock-budget nil))
        (while (and pos (< pos to))
          (setq pos (text-property-not-all pos to 'fontified t))
          (when pos (jit-lock-function pos)))))

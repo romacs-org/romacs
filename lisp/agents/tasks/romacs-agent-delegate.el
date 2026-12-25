@@ -86,7 +86,7 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
          ;; Waiting on its watches alone, its turn is over: its result too.
          (cond ((and (equal status "completed") (nth 4 (car (romacs-agent-ends child)))
-                     (romacs-agent--worker-pending-p child) (<= (float-time) deadline)) nil)
+                     (romacs-agent--worker-pending-p child t) (<= (float-time) deadline)) nil)
                ((or (member status '("completed" "failed" "limited"))
                     (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((result (when (romacs-agent-tools--claim-end child seq parent)
@@ -100,12 +100,16 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
                 (let ((ack (romacs-agent-tools--ack child))) (puthash "waitTimedOut" t ack) (list ack))))))
      deadline)))
 
-(defun romacs-agent-tools--wake-waits (_session _event)
-  "A wait answers when its child's status changes: every session event
-asks the woken deferred requests again (`romacs-mcp-defer')."
-  (romacs-mcp-deferred-wake))
+(defun romacs-agent-tools--wake-waits (_session &optional event)
+  "A wait answers when its child's status changes or its last worker
+goes: a session's EVENT, or its worker rows changed, asks the woken
+deferred requests again (`romacs-mcp-defer').  A stream's increment
+changes neither (`romacs-agent--increments')."
+  (unless (memq (plist-get event :type) romacs-agent--increments)
+    (romacs-mcp-deferred-wake)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--wake-waits)
+(add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--wake-waits)
 
 (defun romacs-agent-tools--delegated (child arguments arrived prompted)
   "What romacs_delegate_task ARGUMENTS, arrived at ARRIVED, answer with
@@ -234,8 +238,8 @@ caller (`romacs-agent-colleagues-describe'), and no advice."
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
     (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
       (romacs-agent-tools--preview limit "text"))
-    (puthash "workerCount" (length (romacs-agent-summary-children-rows summary)) task)
-    (puthash "activeWorkers" (romacs-agent-task-read-workers-active summary) task)
+    (puthash "workerCount" (romacs-agent-summary-count summary :all) task)
+    (puthash "activeWorkers" (romacs-agent-summary-count summary :live) task)
     (romacs-agent-colleagues-describe task (romacs-agent-summary-id summary) (romacs-agent-tools--caller))
     (when (stringp result)
       (puthash "resultChars" (length result) task)
@@ -533,12 +537,15 @@ still has a socket."
 
 (defun romacs-agent-tools--cancel (arguments)
   "Cancel the task ARGUMENTS name and every task under it: all marked
-first, so none's end wakes a parent being cancelled, then each stopped."
+first, so none's end wakes a parent being cancelled, then each stopped.
+One cancelled before says so again with no time: it ended then."
   (romacs-mcp-check-instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
          (child (romacs-agent-tools--own (romacs-agent-tools--known (gethash "taskId" arguments))
                                          caller "cancel it"))
          (tree (romacs-agent-tools--subtree child))
+         (now (float-time))
+         (times (mapcar (lambda (task) (unless (romacs-agent-cancelled task) now)) tree))
          failure)
     (unless (eq child (romacs-agent-loaded (romacs-agent-id child)))
       (user-error "Task %s changed during cancellation. Try again" (romacs-agent-id child)))
@@ -550,9 +557,9 @@ first, so none's end wakes a parent being cancelled, then each stopped."
       (dolist (task tree)
         (attempt #'romacs-agent--clear-queue task)
         (attempt (lambda () (with-temp-file (expand-file-name "cancelled" (romacs-agent-dir task))))))
-      (dolist (task tree)
-        (attempt #'romacs-agent--raise task (list :type 'status :text "cancelled"))
-        (attempt #'romacs-agent-stop task)))
+      (cl-loop for task in tree for time in times
+               do (attempt #'romacs-agent--raise task (list :type 'status :text "cancelled" :time time))
+               (attempt #'romacs-agent-stop task)))
     (when failure (signal (car failure) (cdr failure)))
     (romacs-agent-tools--ack child)))
 

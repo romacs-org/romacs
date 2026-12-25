@@ -23,6 +23,7 @@
 (require 'vc-change)
 (require 'romacs-key-hint)
 (require 'romacs-truncate)
+(require 'romacs-quantity)
 
 (defgroup vc-blame nil
   "Who changed each line of a file, shown in its buffer."
@@ -95,7 +96,7 @@ author, age and summary, on the heading's background."
                        (if id
                            (concat "  " (propertize (romacs-truncate (or (plist-get chunk :author) "") vc-blame-author-width ?\s)
                                                     'face 'vc-blame-author)
-                                   " " (propertize (string-pad (vc-change-age time now) 4 nil t) 'face heat)
+                                   " " (propertize (string-pad (romacs-age time now) 4 nil t) 'face heat)
                                    "  " (propertize (or (plist-get chunk :summary) "") 'face 'vc-blame-summary))
                          "")
                        "\n")))

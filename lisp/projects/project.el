@@ -584,15 +584,10 @@ The directory names should be absolute.  Used in the VC-aware
 project backend implementation of `project-external-roots'.")
 
 (defvar project-vc-backend-markers-alist
-  `((Git . ".git")
+  '((Git . ".git")
     (Hg . ".hg")
     (Bzr . ".bzr")
-    ;; See the comment above `vc-svn-admin-directory' for why we're
-    ;; duplicating the definition.
-    (SVN . ,(if (and (memq system-type '(cygwin windows-nt ms-dos))
-                     (getenv "SVN_ASP_DOT_NET_HACK"))
-                "_svn"
-              ".svn"))
+    (SVN . ".svn")
     (DARCS . "_darcs")
     (Fossil . ".fslckout")
     (Got . ".got"))
@@ -816,8 +811,7 @@ in the `project-current' call, the timeout is determined by
            (gitver (vc-git--program-version))
            (dedup (and (version<= "2.31" gitver) '("--deduplicate")))
            (args (append '("-z" "-c" "--exclude-standard")
-                         (and (<= 31 emacs-major-version)
-                              (version<= "2.35" gitver)
+                         (and (version<= "2.35" gitver)
                               '("--sparse"))
                          (and include-untracked '("-o"))
                          dedup))
@@ -1083,11 +1077,6 @@ If TIMEOUT is nil, the cache is not invalidated."
 
 ;;;###autoload (define-key ctl-x-map "p" project-prefix-map)
 
-;; We can't have these place-specific maps inherit from
-;; project-prefix-map because project--other-place-command needs to
-;; know which map the key binding came from, as if it came from one of
-;; these maps, we don't want to set display-buffer-overriding-action
-
 (defvar project-other-window-map
   (let ((map (make-sparse-keymap)))
     (define-key map "\C-o" #'project-display-buffer)
@@ -1099,16 +1088,6 @@ If TIMEOUT is nil, the cache is not invalidated."
     (define-key map "\C-o" #'project-display-buffer-other-frame)
     map)
   "Keymap for project commands that display buffers in other frames.")
-
-(defun project--other-place-command (action &optional map)
-  (let* ((key (read-key-sequence-vector nil t))
-         (place-cmd (lookup-key map key))
-         (generic-cmd (lookup-key project-prefix-map key))
-         (switch-to-buffer-obey-display-actions t)
-         (display-buffer-overriding-action (unless place-cmd action)))
-    (if-let* ((cmd (or place-cmd generic-cmd)))
-        (call-interactively cmd)
-      (user-error "%s is undefined" (key-description key)))))
 
 (defun project--other-place-prefix (place &optional extra-keymap)
   (cl-assert (member place '(window frame tab)))
@@ -1130,11 +1109,7 @@ The following commands are available:
 \\{project-prefix-map}
 \\{project-other-window-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-pop-up-window)
-                                      (inhibit-same-window . t))
-                                    project-other-window-map)
-    (project--other-place-prefix 'window project-other-window-map)))
+  (project--other-place-prefix 'window project-other-window-map))
 
 ;;;###autoload (define-key ctl-x-4-map "p" #'project-other-window-command)
 
@@ -1147,10 +1122,7 @@ The following commands are available:
 \\{project-prefix-map}
 \\{project-other-frame-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-pop-up-frame))
-                                    project-other-frame-map)
-    (project--other-place-prefix 'frame project-other-frame-map)))
+  (project--other-place-prefix 'frame project-other-frame-map))
 
 ;;;###autoload (define-key ctl-x-5-map "p" #'project-other-frame-command)
 
@@ -1162,9 +1134,7 @@ The following commands are available:
 
 \\{project-prefix-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-in-new-tab)))
-    (project--other-place-prefix 'tab)))
+  (project--other-place-prefix 'tab))
 
 ;;;###autoload
 (when (bound-and-true-p tab-prefix-map)
@@ -2201,9 +2171,7 @@ Also see the `project-kill-buffers-display-buffer-list' variable."
 ;;; Project list
 
 (defcustom project-list-file
-  (locate-user-emacs-file (if (>= emacs-major-version 31)
-                              '("projects.eld" "projects")
-                            "projects"))
+  (locate-user-emacs-file '("projects.eld" "projects"))
   "File in which to save the list of known projects."
   :type 'file
   :version "31.1"

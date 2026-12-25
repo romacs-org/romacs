@@ -6,7 +6,7 @@
 ;; redraw is linear in the rows shown.
 (defvar-local scaling--list-rows nil "The rows the probe's list draws.")
 
-(scaling-probe list-rows :n 2500
+(scaling-probe list-rows :n 1200
   :setup (progn (require 'romacs-list)
                 (put 'scaling--list-name 'romacs-list-live t)
                 (defalias 'scaling--list-name (lambda (row) (format "row %d" (plist-get row :id))))

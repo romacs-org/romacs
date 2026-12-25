@@ -88,20 +88,6 @@
 (require 'text-property-search)
 (require 'map)
 
-(eval-and-compile
-  (when (version< emacs-version "28.0.60")
-    ;; etags.el in Emacs 26 and 27 uses EIEIO, and its location type
-    ;; inherits from `xref-location'.
-    (require 'eieio)
-
-    ;; Suppressing byte-compilation warnings (in Emacs 28+) about
-    ;; `defclass' not being defined, which happens because the
-    ;; `require' statement above is not evaluated either.
-    ;; FIXME: Use `with-suppressed-warnings' when we stop supporting Emacs 26.
-    (with-no-warnings
-      (defclass xref-location () ()
-        :documentation "(Obsolete) location represents a position in a file or buffer."))))
-
 (defgroup xref nil "Cross-referencing commands."
   :version "25.1"
   :group 'tools)
@@ -216,9 +202,7 @@ is not known."
 
 (defmacro xref--defstruct (name &rest fields)
   (declare (indent 1))
-  `(cl-defstruct ,(if (>= emacs-major-version 27)
-                      name
-                    (remq (assq :noinline name) name))
+  `(cl-defstruct ,name
      ,@fields))
 
 (xref--defstruct (xref-item
@@ -875,10 +859,7 @@ quit the *xref* buffer."
          (xref-current-item xref))
     (xref--set-arrow)
     (xref--show-location (xref-item-location xref) (if quit 'quit t))
-    (if (fboundp 'next-error-found)
-        (next-error-found buffer (current-buffer))
-      ;; Emacs < 27
-      (setq next-error-last-buffer buffer))))
+    (next-error-found buffer (current-buffer))))
 
 (defun xref-quit-and-goto-xref ()
   "Quit *xref* buffer, then jump to xref on current line."
@@ -1301,13 +1282,6 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
              (cdr pair)))
      alist)))
 
-(defun xref--ensure-default-directory (dd buffer)
-  ;; We might be in a let-binding which will restore the current value
-  ;; to a previous one (bug#53626).  So do this later.
-  (run-with-timer
-   0 nil
-   (lambda () (with-current-buffer buffer (setq default-directory dd)))))
-
 (defun xref--show-xref-buffer (fetcher alist)
   (cl-assert (functionp fetcher))
   (let* ((xrefs
@@ -1318,9 +1292,7 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
          (dd default-directory)
          buf)
     (with-current-buffer (get-buffer-create xref-buffer-name)
-      (if (fboundp 'set-buffer-local-toplevel-value)
-          (set-buffer-local-toplevel-value 'default-directory dd)
-        (xref--ensure-default-directory dd (current-buffer)))
+      (set-buffer-local-toplevel-value 'default-directory dd)
       (xref--xref-buffer-mode)
       (xref--show-common-initialize xref-alist fetcher alist)
       (setq mode-line-process (list xref-mode-line-matches))
@@ -1330,10 +1302,7 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
     buf))
 
 (defun xref--project-root (project)
-  (if (fboundp 'project-root)
-      (project-root project)
-    (with-no-warnings
-      (car (project-roots project)))))
+  (project-root project))
 
 (defun xref--show-common-initialize (xref-alist fetcher alist)
   (setq buffer-undo-list nil)
@@ -1447,9 +1416,7 @@ local keymap that binds `RET' to `xref-quit-and-goto-xref'."
       (setq xref-alist (xref--analyze xrefs))
 
       (with-current-buffer (get-buffer-create xref-buffer-name)
-        (if (fboundp 'set-buffer-local-toplevel-value)
-            (set-buffer-local-toplevel-value 'default-directory dd)
-          (xref--ensure-default-directory dd (current-buffer)))
+        (set-buffer-local-toplevel-value 'default-directory dd)
         (xref--transient-buffer-mode)
         (xref--show-common-initialize xref-alist fetcher alist)
         (pop-to-buffer (current-buffer)
@@ -1761,17 +1728,9 @@ The argument KIND is passed on to the latter function."
                (xref--prompt-p this-command))
            (let ((id
                   (completing-read
-                   ;; `format-prompt' is new in Emacs 28.1
-                   (if (fboundp 'format-prompt)
-                       (format-prompt (substring prompt 0 (string-match
-                                                           "[ :]+\\'" prompt))
-                                      def)
-                     (if def
-                         (format "%s (default %s): "
-                                 (substring prompt 0 (string-match
-                                                      "[ :]+\\'" prompt))
-                                 def)
-                       prompt))
+                   (format-prompt (substring prompt 0 (string-match
+                                                       "[ :]+\\'" prompt))
+                                  def)
                    (xref-backend-identifier-completion-table backend)
                    (xref-backend-identifier-completion-predicate backend kind)
                    nil nil
@@ -1994,15 +1953,7 @@ output of this command when the backend is etags."
                       (xref-backend-identifier-at-point
                        (xref-find-backend)))))
   (require 'apropos)
-  (let* ((newpat
-          (if (and (version< emacs-version "28.0.50")
-                   (memq (xref-find-backend) '(elisp etags)))
-              ;; Handle backends in older Emacs.
-              (xref-apropos-regexp pattern)
-            ;; Delegate pattern handling to the backend fully.
-            ;; The old way didn't work for "external" backends.
-            pattern)))
-    (xref--find-xrefs pattern 'apropos newpat nil)))
+  (xref--find-xrefs pattern 'apropos pattern nil))
 
 (defun xref-apropos-regexp (pattern)
   "Return a Romacs regexp from PATTERN similar to `apropos'."
@@ -2121,11 +2072,6 @@ If DELIMITED is `symbol', only select matches that span full symbols."
                                    local-dir)))
     (xref--convert-hits (xref--sort-hits hits) hits-regexp)))
 
-(define-obsolete-function-alias
-  'xref-collect-matches
-  #'xref-matches-in-directory
-  "27.1")
-
 (declare-function tramp-tramp-file-p "tramp")
 (declare-function tramp-file-local-name "tramp")
 
@@ -2134,22 +2080,15 @@ If DELIMITED is `symbol', only select matches that span full symbols."
 ;; Ripgrep gets jumbled output, though, even with --line-buffered.
 ;; But Grep seems to be stable. Even without --line-buffered.
 (defcustom xref-search-program-alist
-  (let ((xargs-max-chars
-         (and (memq system-type '(windows-nt ms-dos))
-              "-s 10000 ")))
-    `((grep
-       .
-       ;; '-s' because 'git ls-files' can output broken symlinks.
-       ,(concat "xargs -0 " xargs-max-chars "grep <C> --null -snHE -e <R>"))
-      (ripgrep
-       .
-       ;; '!*/' is there to filter out dirs (e.g. submodules).
-       ,(concat "xargs -0 "
-                xargs-max-chars
-                "rg <C> --null -nH --no-heading --no-messages -g '!*/' -e <R>"))
-      (ugrep
-       .
-       ,(concat "xargs -0 " xargs-max-chars "ugrep <C> --null -ns -e <R>"))))
+  '((grep
+     .
+     ;; '-s' because 'git ls-files' can output broken symlinks.
+     "xargs -0 grep <C> --null -snHE -e <R>")
+    (ripgrep
+     .
+     ;; '!*/' is there to filter out dirs (e.g. submodules).
+     "xargs -0 rg <C> --null -nH --no-heading --no-messages -g '!*/' -e <R>")
+    (ugrep . "xargs -0 ugrep <C> --null -ns -e <R>"))
   "Association list mapping program identifiers to command templates.
 
 Program identifier should be a symbol, named after the search program.
@@ -2185,9 +2124,7 @@ utility function used by commands like `dired-do-find-regexp' and
 
 (defmacro xref--with-connection-local-variables (&rest body)
   (declare (debug t))
-  (if (>= emacs-major-version 27)
-      `(with-connection-local-variables ,@body)
-    `(progn ,@body)))
+  `(with-connection-local-variables ,@body))
 
 ;;;###autoload
 (defun xref-matches-in-files (regexp files)

@@ -13,6 +13,8 @@
 (declare-function romacs-lint-sources "romacs-lint-snippet" (sources &optional context observations))
 (declare-function romacs-mcp-lint-pages "romacs-mcp-lint-pages" (report token wire-limit))
 (declare-function romacs-mcp-defer "romacs-mcp-peer" (poll &optional deadline cleanup))
+(declare-function romacs-mcp-deferred-retime "romacs-mcp-peer" (deadline))
+(declare-function romacs-mcp-deferred-wake "romacs-mcp-peer" ())
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
 (defvar romacs-mcp--output-limit)
 (defvar romacs-mcp-full-access)
@@ -116,16 +118,26 @@
   ;; A new file request after dispatch must observe intervening edits.
   (when (listp input) (remhash input romacs-mcp-lint--jobs))
   (let ((isolate-boot (if (eq isolate-boot 'bare) 'source isolate-boot)))
-    (setf (romacs-mcp-lint--job-future job)
-          (isolate-spawn 'romacs-mcp-lint--run input
-                         (romacs-mcp-lint--job-token job) romacs-mcp--output-limit
-                         :require '(romacs-mcp-lint romacs-mcp-lint-pages romacs-lint-snippet
-                                    romacs-agent-api romacs-agent-budget
-                                    romacs-agent-service-history romacs-syntax)))))
+    (isolate-on-done
+     (setf (romacs-mcp-lint--job-future job)
+           (isolate-spawn 'romacs-mcp-lint--run input
+                          (romacs-mcp-lint--job-token job) romacs-mcp--output-limit
+                          :require '(romacs-mcp-lint romacs-mcp-lint-pages romacs-lint-snippet
+                                     romacs-agent-api romacs-agent-budget
+                                     romacs-agent-service-history romacs-syntax)))
+     (lambda (_) (romacs-mcp-deferred-wake)))))
+
+(defconst romacs-mcp-lint--look-again 2
+  "Seconds until a request looks at its check again unless woken: a wake
+that went amiss costs that much, never the answer.")
 
 (defun romacs-mcp-lint--poll (job input)
   "Share JOB's encoded result, rechecking INPUT for each subscriber."
   (romacs-mcp-lint--check-access (listp input))
+  ;; Off the clock before it looks, so an end after the look wakes it.  A
+  ;; batch server stays on the clock: its polls are what pump the worker.
+  (unless noninteractive
+    (romacs-mcp-deferred-retime (+ (float-time) romacs-mcp-lint--look-again)))
   (let ((future (or (romacs-mcp-lint--job-future job)
                     (romacs-mcp-lint--start job input))))
     ;; Standalone batch servers may have no command loop pumping workers.

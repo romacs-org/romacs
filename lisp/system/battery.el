@@ -23,17 +23,14 @@
 
 ;;; Commentary:
 
-;; There is at present support for GNU/Linux, BSD, macOS, and Windows.
+;; There is at present support for GNU/Linux, BSD, and macOS.
 ;; This library supports:
 ;; - UPower (https://upower.freedesktop.org) via D-Bus API.
 ;; - The `/sys/class/power_supply/' files of Linux >= 2.6.39.
 ;; - The `/proc/acpi/' directory structure of Linux 2.4.20 and 2.6.
 ;; - The `/proc/apm' file format of Linux version 1.3.58 or newer.
-;; - The Haiku ACPI battery driver.
 ;; - BSD by using the `apm' program.
 ;; - Darwin (macOS) by using the `pmset' program.
-;; - Windows via the GetSystemPowerStatus API call.
-;; - Android via the BatteryManager APIs.
 
 ;;; Code:
 
@@ -108,12 +105,6 @@ Value does not include \".\" or \"..\"."
               (file-readable-p "/proc/")
               (file-readable-p "/proc/apm"))
          #'battery-linux-proc-apm)
-        ;; Now try the Android battery status function.
-        ;; Note that even though the Linux kernel APIs are sometimes
-        ;; available on Android, they are badly implemented by Android
-        ;; kernels, so avoid using those.
-        ((fboundp 'android-query-battery)
-         #'battery-android)
 	((and (eq system-type 'berkeley-unix)
 	      (file-executable-p "/usr/sbin/apm"))
 	 #'battery-bsd-apm)
@@ -122,13 +113,7 @@ Value does not include \".\" or \"..\"."
                 (with-temp-buffer
                   (and (eq (call-process "pmset" nil t nil "-g" "ps") 0)
                        (not (bobp))))))
-	 #'battery-pmset)
-        ((and (eq system-type 'haiku)
-              ;; TODO: Support the Haiku APM battery driver.
-              (file-directory-p "/dev/power/acpi_battery"))
-         #'battery-haiku-acpi-battery)
-	((fboundp 'w32-battery-status)
-	 #'w32-battery-status))
+	 #'battery-pmset))
   "Function for getting battery status information.
 The function has to return an alist of conversion definitions.
 Its cons cells are of the form
@@ -666,102 +651,6 @@ The following %-sequences are provided:
                      (_ "N/A"))))))
 
 
-;;; `/dev/power/acpi_battery' interface for Haiku.
-
-(defun battery--search-haiku-acpi-status ()
-  "Search forward for battery status in the current buffer.
-Return a property list once all relevant properties are found.
-The following properties may be inside the list:
-
-  - `:capacity' (the current capacity of the battery.)
-  - `:voltage' (the current voltage of the battery.)
-  - `:rate', (the current rate of charge or discharge.)
-  - `:state' (the current state of the battery.)
-  - `:design-capacity' (the design capacity of the battery.)
-  - `:design-voltage' (the design voltage of the battery.)
-  - `:last-full-charge' (the capacity at the last full charge of
-    the battery.)
-
-`:capacity' and `:design-capacity' are both represented in
-terms of milliamp-hours."
-  (let ((state-regexp "State \\([[:digit:]]+\\), Current Rate \\([[:digit:]]+\\), \
-Capacity \\([[:digit:]]+\\), Voltage \\([[:digit:]]+\\)")
-        (pu-regexp "Power Unit \\([[:digit:]]\\)+, Design Capacity \\([[:digit:]]+\\), \
-Last Full Charge \\([[:digit:]]+\\)")
-        (design-regexp "Design Voltage \\([[:digit:]]+\\)")
-        power-unit last-full-charge state rate capacity
-        voltage design-capacity design-voltage)
-    (when (re-search-forward state-regexp)
-      (setq state (string-to-number (match-string 1)))
-      (setq rate (string-to-number (match-string 2)))
-      (setq capacity (string-to-number (match-string 3)))
-      (setq voltage (/ (string-to-number (match-string 4)) 1000.0)))
-    (when (re-search-forward pu-regexp)
-      (setq power-unit (string-to-number (match-string 1)))
-      (setq design-capacity (string-to-number (match-string 2)))
-      (setq last-full-charge (string-to-number (match-string 3))))
-    (when (re-search-forward design-regexp)
-      (setq design-voltage (/ (string-to-number (match-string 1)) 1000.0)))
-    ;; Convert capacity fields to milliamp-hours if they're
-    ;; specified as miliwatt-hours.
-    (when (eq power-unit 0)
-      (setq capacity (/ capacity voltage))
-      (setq design-capacity (/ design-capacity design-voltage))
-      (setq last-full-charge (/ last-full-charge voltage)))
-    (list :capacity capacity :voltage voltage
-          :rate rate :state (cond
-                             ((not (zerop (logand state 2))) 'charging)
-                             ((not (zerop (logand state 1))) 'discharging)
-                             ((not (zerop (logand state 4))) 'critical)
-                             (t 'fully-charged))
-          :design-capacity design-capacity
-          :design-voltage design-voltage
-          :last-full-charge last-full-charge)))
-
-(defun battery-haiku-acpi-battery ()
-  "Get battery status from `/dev/power/acpi_battery'.
-This function only works on Haiku systems with an ACPI battery.
-
-The following %-sequences are provided:
-%c Current capacity (mAh)
-%r Current rate of charge or discharge
-%L AC line status (verbose)
-%B Battery status (verbose)
-%b Battery status: empty means high, `-' means low,
-   `!' means critical, and `+' means charging
-%p Battery load percentage"
-  (with-temp-buffer
-    (dolist (file (battery--files "/dev/power/acpi_battery"))
-      (insert-file-contents (expand-file-name file "/dev/power/acpi_battery")))
-    ;; I don't think Haiku actually supports multiple batteries yet,
-    ;; since the code in PowerStatus doesn't take care of that
-    ;; situation.
-    (let ((list (ignore-errors (battery--search-haiku-acpi-status))))
-      (if list
-          (list (cons ?c (format "%.0f" (plist-get list :capacity)))
-                (cons ?r (format "%.0f" (plist-get list :rate)))
-                (cons ?B (symbol-name (plist-get list :state)))
-                (cons ?b (let ((state (plist-get list :state)))
-                           (cond
-                            ((eq state 'charging) "+")
-                            ((and (eq state 'discharging)
-                                  (< (/ (plist-get list :capacity)
-                                        (plist-get list :last-full-charge))
-                                     0.15))
-                             "-")
-                            ((eq state 'critical) "!")
-                            (t ""))))
-                (cons ?L (if (not (eq (plist-get list :state) 'discharging))
-                             "on-line" "off-line"))
-                (cons ?p (format "%.0f"
-                                 (* 100 (/ (plist-get list :capacity)
-                                           (plist-get list :last-full-charge))))))
-        '((?c . "N/A")
-          (?r . "N/A")
-          (?B . "N/A")
-          (?b . "N/A")
-          (?p . "N/A"))))))
-
 
 ;;; UPower interface.
 
@@ -1124,86 +1013,6 @@ The following %-sequences are provided:
 	  (cons ?h (or hours "N/A"))
 	  (cons ?m (or minutes "N/A"))
 	  (cons ?t (or remaining-time "N/A")))))
-
-
-;;; `BatteryManager' interface for Android.
-
-(declare-function android-query-battery "androidfns.c")
-
-(defun battery-android ()
-  "Get battery status information using Android.
-
-The following %-sequences are provided:
-%c Current capacity (mAh)
-%r Current rate of charge or discharge (mA)
-%L AC line status (verbose).
-%B Battery status (verbose)
-%b Battery status, empty means high, `-' means low,
-  `+' means charging and `?' means unknown.
-%d Temperature (in degrees Celsius)
-%p Battery load percentage.
-%m Remaining time (to charge) in minutes.
-%h Remaining time (to charge) in hours.
-%t Remaining time (to charge) in the form `h:min'."
-  (when-let* ((status (android-query-battery)))
-    (let* ((percentage nil)
-           (capacity nil)
-           (sym-status nil)
-           (symbol nil)
-           (rate nil)
-           (remaining nil)
-           (hours nil)
-           (minutes nil)
-           (temperature nil))
-      ;; Figure out the percentage.
-      (setq percentage (number-to-string (car status)))
-      ;; Figure out the capacity
-      (setq capacity (number-to-string (/ (cadr status) 1000)))
-      ;; Figure out the battery status.
-      (let ((percentage (car status)))
-        (cl-ecase (nth 4 status)
-          (2 (setq sym-status "charging" symbol "+"))
-          (3 (setq sym-status "discharging"
-                   symbol (if (< percentage 15) "-" " ")))
-          (5 (setq sym-status "full" symbol " "))
-          (4 (setq sym-status "not charging"
-                   symbol (if (< percentage 15) "-" " ")))
-          (1 (setq sym-status "unknown" symbol "?"))))
-      ;; Figure out the rate of charge.
-      (setq rate (/ (nth 3 status) 1000))
-      ;; Figure out the remaining time.
-      (let* ((time (nth 5 status))
-             (mins (/ time (* 1000 60)))
-             (hours-left (/ mins 60))
-             (mins (mod mins 60)))
-        (unless (eq time -1)
-          (setq remaining (format "%d:%d" hours-left mins)
-                hours (number-to-string hours-left)
-                minutes (number-to-string mins))))
-      ;; Return the temperature, so long as its value is not downright
-      ;; absurd (as when the sensor is faulty or the battery controller
-      ;; driver does not provide temperature readouts).
-      (unless (or (< (nth 7 status) -1000)
-                  (> (nth 7 status) 1000))
-        (setq temperature (/ (nth 7 status) 10.0)))
-      ;; Return results.
-      (list (cons ?c capacity)
-            (cons ?p percentage)
-            (cons ?r rate)
-            (cons ?B sym-status)
-            (cons ?b symbol)
-            (cons ?m (or minutes "N/A"))
-            (cons ?h (or hours "N/A"))
-            (cons ?t (or remaining "N/A"))
-            (cons ?L (cl-case (nth 6 status)
-                       (0 "off-line")
-                       (1 "on-line")
-                       (2 "on-line (USB)")
-                       (4 "on-line (dock)")
-                       (8 "on-line (wireless)")
-                       (t "unknown")))
-            (cons ?t (/ (or (nth 7 status) 0) 10.0))
-            (cons ?d temperature)))))
 
 
 ;;; Private functions.

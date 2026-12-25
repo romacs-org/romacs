@@ -56,7 +56,7 @@ AFTER nil, it is on all there is, and has begun.  TEXT, a message begins there."
   (romacs-agent-log-ring-window--make :after after :cut after :first (1+ after) :started t))
 
 (defconst romacs-agent-log-ring--entries
-  '(input arrival tool approval plan done error compacted rolled-back)
+  '(input arrival tool approval plan steps done error compacted rolled-back)
   "The types of the events that begin an entry of a chat.")
 
 (defun romacs-agent-log-ring--split-held (held seq)

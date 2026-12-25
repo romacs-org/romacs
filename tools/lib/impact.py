@@ -22,7 +22,7 @@ The rule, by path:
       crate's sources a module reaches no less: any module can change what a
       test of another observes.
   crates/P/tests/FILE.rs
-      that file's tests, in its own target or its folded one (test_modules.py).
+      that file's tests, in the target that holds them (test_modules.py).
   crates/P/tests/support/S.rs
       the test files that name S (`#[path]', `include!'), directly or through
       another support file; every test of P when none does.
@@ -35,7 +35,7 @@ The rule, by path:
   assets/)
       every test of packages that name that file or a parent or scan its
       corpus, and of their dependents. Runtime Lisp goes to the Lisp tier too.
-  documentation (except test/gnu/ and ledger/*.org), tools/tests/,
+  documentation (except ledger/*.org), tools/tests/,
   standalone benchmark suites under crates/romacs-vm-gui/harness/{perfbench,bench,keypath}/
       nothing.
   anything else (the workspace's manifests, the toolchain, the test tools)
@@ -211,7 +211,7 @@ RUNTIME = ('lisp', 'etc')
 # The CEF release tools (tools/cef/) are checked by their Python tests alone
 # (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
-    r'^(?!test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
+    r'^(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
     r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
     r'|.*\.md$|(?!ledger/).*\.org$)')
 
@@ -223,13 +223,16 @@ DESKTOP_TEST = 'tools/tests/test_install_desktop.py'
 AGENTBENCH_TEST = 'crates/romacs-vm-gui/harness/agentbench/test_agentbench.py'
 AGENT_RUNNER_TEST = 'crates/romacs-vm-gui/harness/test_agent_runner.py'
 SCENE_HELPERS_TEST = 'crates/romacs-vm-gui/harness/test_scene_helpers.py'
+INSTALL_TESTS = ('tools/tests/test_install.py', 'tools/tests/test_install_cef.py',
+                 'tools/tests/test_install_lifecycle.py')
 PYTHON_ONLY = {
     AGENTBENCH_TEST: (AGENTBENCH_TEST,),
     AGENT_RUNNER_TEST: (AGENT_RUNNER_TEST,),
     SCENE_HELPERS_TEST: (SCENE_HELPERS_TEST,),
     'tools/install-desktop': (DESKTOP_TEST,),
     'assets/romacs.desktop': (DESKTOP_TEST,),
-    'tools/install.sh': ('tools/tests/test_install.py', 'tools/tests/test_cef_packaging.py'),
+    'tools/install.sh': (*INSTALL_TESTS, 'tools/tests/test_cef_packaging.py'),
+    'tools/tests/install_helpers.py': INSTALL_TESTS,
     'tools/check-macos': ('tools/tests/test_check_macos.py',),
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
@@ -253,6 +256,8 @@ QUICK_TOOLS = {
     'tools/lib/stage_usage.py': ('test_stage_usage', 'gate_test'),
     'tools/lib/cached_cc.py': ('test_cached_cc', 'gate_test'),
     'tools/lib/agents_md.py': ('test_agents_md',),
+    'tools/lib/ert_report.py': ('test_ert_report', 'test_module_ert'),
+    'tools/lib/romacs-real-ert-reporter.el': ('test_module_ert',),
     'tools/lib/ert_index.py': ('test_impact', 'test_module_ert'),
     'tools/lib/git_changes.py': ('test_gate_changed', 'test_dev_check', 'test_agents_md', 'test_impact'),
     'tools/lib/impact.py': ('test_impact', 'test_gate_changed', 'test_dev_check', 'test_gate_evidence', 'test_quick_selection'),
@@ -266,6 +271,7 @@ QUICK_LAYOUT = (
      'test_nonincremental_harnesses'),
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
+    (re.compile(r'^crates/romacs-vm(?:-gui)?/(?:Cargo\.toml|tests/all/standalone\.txt)$'), 'test_test_modules'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
     (re.compile(r'^tools/cef/'), 'test_cef_packaging'),
     (re.compile(r'^tools/(?:compat$|lib/compat_)'), 'test_compat'),
@@ -275,22 +281,16 @@ QUICK_LAYOUT = (
 QUICK_INVENTORIES = {
     'agents': re.compile(r'(?:^|/)AGENTS\.md$'),
     'epoch': re.compile(r'^etc/romacs-runtime-epoch\.d/'),
-    'gaps': re.compile(r'^(?:lisp/.*\.el$|ledger/defun-gaps/)'),
 }
 # Bootstrap Lisp whose text Rust unit tests read, and those tests, (PACKAGE,
 # TEST): forms cut out of the file by name, or its first screen. The edit loop
 # runs them for that file alone. Integration tests that only use the file as a
 # sample (isolates_gnu, compiled_lisp_world_key) wait for the gate.
-FRONTIERS = {
-    'bootstrap_descriptors': 'subr_cold_frontier_is_pinned',
-    'custom_bootstrap': 'custom_loads_and_files_frontier_is_pinned',
-    'ert_require_chain': 'ordered_real_ert_dependency_frontier',
-}
 BOOTSTRAP_READERS = {
     'lisp/elisp/subr.el': (
         ('romacs-vm', 'regexp::syntax::tests::standard_syntax_is_a_native_character_table'),
         ('romacs-vm-gui', 'startup::tests::session::loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock')),
-    # No unit test's: the frontiers alone.
+    # No unit test's: test_modules.FRONTIERS alone.
     'lisp/files/files.el': (),
 }
 
@@ -312,7 +312,6 @@ SOURCE_ERT = {source: tuple(f'test/romacs/lisp/{name}' for name in names) for so
     VM + 'prim/leaf/value_order.rs': ('value-order-tests.el',),
     VM + 'prims/fileio.rs': ('draft-files-tests.el',),
     VM + 'prims/filesave.rs': ('draft-files-tests.el',),
-    'test/gnu/tools/world-digest.el': ('world-digest-tests.el',),
     'doc/themes.org': ('romacs-theme-author-tests.el',),
 }.items()}
 
@@ -392,7 +391,7 @@ def related_suites(path, named, helpers, info, readers, refs):
 
 # What the map places by where a path was, though it is gone: compiled and
 # crate sources, and the data trees the tests read whole.
-GONE_IN_PLACE = re.compile(rf'{NATIVE.pattern}|{QUIET.pattern}|^crates/[^/]+/src/|^(?:etc|ledger|assets|test/gnu)/|^lisp/.*(?<!\.el)$')
+GONE_IN_PLACE = re.compile(rf'{NATIVE.pattern}|{QUIET.pattern}|^crates/[^/]+/src/|^(?:etc|ledger|assets)/|^lisp/.*(?<!\.el)$')
 
 
 def users_of(gone, root):
@@ -406,7 +405,7 @@ def users_of(gone, root):
     elif path.suffix == '.py':
         terms += [rf'^ *(import|from) +([[:alnum:]_, ]+, *)?{stem}($|[^[:alnum:]_])', rf"'{stem}'"]
     command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
-               '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger', 'test/gnu/baseline'))]
+               '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger'))]
     done = subprocess.run(command, cwd=root, capture_output=True, text=True)
     if done.returncode > 1:
         raise RuntimeError(f'git grep: {done.stderr.strip()}')
@@ -445,16 +444,11 @@ def settle_deleted(paths, root):
     return kept, deleted, unused
 
 
-# The GNU runner's own code. python_contract.rs runs the Python suites that judge it.
-GNU_RUNNER = re.compile(r'^test/gnu/(?:[^/]+\.py|harness/.+\.el)$')
-
-
 def quick_paths(paths):
     """Run host-dependent Python suites through the tests which supply their
-    binaries, and the GNU runner's own code through its contract tests too."""
+    binaries."""
     import python_tests
-    contract = {python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']} if any(map(GNU_RUNNER.match, paths)) else set()
-    return contract.union(python_tests.ELSEWHERE.get(path, path) for path in paths)
+    return {python_tests.ELSEWHERE.get(path, path) for path in paths}
 
 
 def python_files(paths, quick=False):
@@ -503,18 +497,16 @@ def workspace(metadata):
     return dirs, reach
 
 
-def test_file(binary):
+def test_file(binary, root):
     """Nextest filter for the tests of the test file BINARY, `PACKAGE::FILE`:
-    its own target and, in a package that has folded targets, its module in
-    the one that holds it (test_modules.py). A run builds one of the two.
-    Nextest refuses a filter naming a binary no package has, so a package
-    without them is not asked for one."""
+    its own target or, in a package of ROOT that folds its files, its module in
+    the target that holds it (test_modules.py). Nextest refuses a filter naming
+    a binary no package has, as a folded file's own would be."""
     package, file = binary.split('::')
-    alone = f'binary_id({binary})'
-    if package not in test_modules.PACKAGES:
-        return alone
+    if package not in test_modules.PACKAGES or file in test_modules.alone(root, package):
+        return f'binary_id({binary})'
     folded = ' | '.join(f'binary_id({package}::{target})' for target in test_modules.FOLDED[package])
-    return f'{alone} | (({folded}) & test(/^{file}::/))'
+    return f'(({folded}) & test(/^{file}::/))'
 
 
 def rust_sources(root, dirs):
@@ -536,6 +528,22 @@ def includers(support, sources, tests_dir):
                 if '/support/' in path:
                     wanted.add(path)
     return {p for p in found if '/support/' not in p and p.count('/') == tests_dir.count('/')}
+
+
+def cross_includers(support, sources, tests_dir, by_dir):
+    """Cross-crate Rust files outside TESTS_DIR that include SUPPORT via a path
+    naming `PACKAGE/tests/support/NAME.rs`: returns `(package, test_stem_or_None)` pairs."""
+    qualified = support.split('/', 1)[1] if '/' in support else support
+    found = set()
+    for path, text in sources.items():
+        if path.startswith(tests_dir) or qualified not in text:
+            continue
+        owner, owner_dir = owner_of(path, by_dir)
+        if not owner:
+            continue
+        test = re.fullmatch(r'tests/([^/]+)\.rs', path[len(owner_dir) + 1:])
+        found.add((owner, test.group(1) if test else None))
+    return found
 
 
 def harness_importers(changed, root, *, exclude=()):
@@ -570,10 +578,8 @@ def harness_rust_tests(changed, root):
                    for m in modules if f'{HARNESS_DIR}{m}.py' in python_tests.ELSEWHERE})
 
 
-# python_contract.rs exercises the GNU runner over its tree. The SVG extent
-# test walks these directories recursively. Neither lists the individual inputs.
+# The SVG extent test walks these directories recursively and lists no input.
 CORPUS_READERS = {
-    'romacs-gnu-tests': re.compile(r'^test/gnu/'),
     'romacs-imaging': re.compile(r'^(?:etc|assets|crates/romacs-display-runtime/icons)/.*\.svg$'),
 }
 
@@ -682,6 +688,12 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 users = includers(path, sources, f'{pdir}/tests/')
                 for user in sorted(users):
                     files.setdefault(f'{package}::{pathlib.PurePosixPath(user).stem}', f'includes {rest}')
+                cross = cross_includers(path, sources, f'{pdir}/tests/', by_dir)
+                for user_package, user_file in sorted(cross, key=lambda pair: (pair[0], pair[1] or '')):
+                    if user_file:
+                        files.setdefault(f'{user_package}::{user_file}', f'includes {path}')
+                    else:
+                        whole(user_package, f'includes {path}')
                 if not users:
                     whole(package, f'{rest}: no test file names it')
             elif rest == 'tests/all/standalone.txt' and package in test_modules.PACKAGES:
@@ -737,11 +749,11 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for name in HARNESSES:
             harnesses.setdefault(name, f'{EDITOR}: {packages[EDITOR]}')
     has_rust = bool(packages or files)
-    rules = ([test_file(binary) for binary in STRUCTURAL] if has_rust else []) + \
+    rules = ([test_file(binary, root) for binary in STRUCTURAL] if has_rust else []) + \
             [rule for crate, rule in sorted(CRATE_RULES.items()) if crate in packages]
     terms = [f'package({name})' for name in sorted(packages)] + \
-            [test_file(f) for f in sorted(files) if f.split('::')[0] not in packages] + rules
-    left = ' | '.join(test_file(test) for test in leave)
+            [test_file(f, root) for f in sorted(files) if f.split('::')[0] not in packages] + rules
+    left = ' | '.join(test_file(test, root) for test in leave)
     build = ({name for name in packages} | {f.split('::')[0] for f in files} |
              ({b.split('::')[0] for b in STRUCTURAL} if has_rust else set()))
     joined = ' | '.join(terms)
@@ -771,12 +783,12 @@ def runs(answer, root, leave=(), structural=None):
     for name in sorted(selected):
         package = name.split('::')[0]
         if package not in answer['packages']:
-            terms.setdefault(package, []).append(test_file(name))
+            terms.setdefault(package, []).append(test_file(name, root))
     for crate, rule in CRATE_RULES.items():
         if crate in answer['packages']:
             terms[crate].append(rule)
     for package in terms:
-        left = [test_file(name) for name in sorted(leave) if name.split('::')[0] == package]
+        left = [test_file(name, root) for name in sorted(leave) if name.split('::')[0] == package]
         if left and package in answer['packages']:
             terms[package] = [f'({" | ".join(terms[package])}) & not ({" | ".join(left)})']
     def flags(package):
@@ -829,8 +841,8 @@ def quick_files(root, package, targets, names, bootstrap=False):
         flags += ['--test', target]
         modules = f" & test(/^({'|'.join(held)})::/)" if held != [target] else ''
         terms.append(f'binary_id(={package}::{target}){modules}')
-    if bootstrap and package == 'romacs-vm':
-        for name, test in FRONTIERS.items():
+    if bootstrap:
+        for name, test in test_modules.FRONTIERS.get(package, {}).items():
             if name not in names:  # A directly selected file already runs in full.
                 flags += ['--test', name]
                 terms.append(f'binary_id(={package}::{name}) & test(={test})')

@@ -6,12 +6,13 @@ use std::ops::Range;
 
 use super::elements::{
     CheckboxState, Element, ElementKind, ListItem, ListKind, find_balanced, find_balanced_bracket,
-    find_subslice, headline_level, is_blank_line, is_table_line, is_table_rule, line_bounds,
-    parse_footnote_def_start, parse_list_item_start, skip_indent, starts_with_ignore_ascii_case,
-    trim_end_ws,
+    find_subslice, indent_column, is_blank_line, is_table_line, is_table_rule, line_bounds,
+    parse_affiliated_keyword, parse_footnote_def_start, parse_list_item_start, skip_indent,
+    starts_with_ignore_ascii_case, trim_end_ws,
 };
+use super::headline::headline_level;
 use super::scanner::{LineCtx, consume_blank_lines, parse_paragraph, plain_elem, scan_planning_timestamp};
-use super::scanner_cache::{ScanCache, skip_enclosed_block};
+use super::scanner_cache::{ScanCache, skip_block_or_drawer};
 use super::{OrgInterrupted, OrgPoll};
 
 pub(super) fn parse_table(ctx: &LineCtx<'_>, poll: &mut OrgPoll<'_>) -> Result<Element, OrgInterrupted> {
@@ -49,7 +50,7 @@ pub(super) fn parse_plain_list(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
     let Some((base_indent, mut kind, _)) = parse_list_item_start(ctx.line) else {
-        return parse_paragraph(ctx, poll);
+        return parse_paragraph(ctx, cache, poll);
     };
     let (mut items, mut cur) = (Vec::new(), ctx.pos);
     while cur < ctx.bytes.len() {
@@ -122,10 +123,10 @@ fn scan_list_item_body(
             cur = lnext;
             continue;
         }
-        if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() || skip_indent(l) <= indent {
+        if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() || indent_column(l) <= indent {
             break;
         }
-        let next = skip_enclosed_block(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
+        let next = skip_block_or_drawer(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
         (blank_run, last_non_blank, cur) = (0, next, next);
     }
     Ok((if blank_run >= 2 { last_non_blank } else { cur }, last_non_blank))
@@ -149,18 +150,17 @@ fn parse_checkbox(line: &[u8], c: usize, line_base: usize) -> Option<(Range<usiz
     Some(((line_base + c)..(line_base + c + 3), state))
 }
 
+/// Two blank lines, a headline or another definition end one, in a block too.
 pub(super) fn parse_footnote_def(
-    root_bytes: &[u8],
-    bytes: &[u8],
-    pos: usize,
-    base: usize,
-    cache: &mut ScanCache,
+    ctx: &LineCtx<'_>,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
-    let (first_end, first_next) = line_bounds(bytes, pos);
-    let label_rel = parse_footnote_def_start(&bytes[pos..first_end]).unwrap_or(0..0);
-    let label = (base + pos + label_rel.start)..(base + pos + label_rel.end);
-    let (mut cur, mut blank_run, mut content_end) = (first_next, 0usize, first_next);
+    let (bytes, start) = (ctx.bytes, ctx.base + ctx.pos);
+    let label_rel = parse_footnote_def_start(ctx.line).unwrap_or(0..0);
+    let label = (start + label_rel.start)..(start + label_rel.end);
+    let (mut cur, mut blank_run, mut content_end) = (ctx.next_pos, 0usize, ctx.next_pos);
+    // Where the contents above the affiliated keywords right above `cur` end.
+    let mut above_keywords = None;
     while cur < bytes.len() {
         poll.tick()?;
         let (lend, lnext) = line_bounds(bytes, cur);
@@ -168,17 +168,21 @@ pub(super) fn parse_footnote_def(
         if is_blank_line(l) {
             blank_run += 1;
             if blank_run >= 2 { break; }
-            cur = lnext;
+            (above_keywords, cur) = (None, lnext);
             continue;
         }
-        if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() { break; }
-        let next = skip_enclosed_block(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);
-        (blank_run, content_end, cur) = (0, next, next);
+        if headline_level(l).is_some() { break; }
+        if parse_footnote_def_start(l).is_some() {
+            // Those keywords belong to the next definition.
+            content_end = above_keywords.unwrap_or(content_end);
+            break;
+        }
+        above_keywords = parse_affiliated_keyword(l, 0).and(above_keywords.or(Some(content_end)));
+        (blank_run, content_end, cur) = (0, lnext, lnext);
     }
     let (end_rel, post_blank) = consume_blank_lines(bytes, content_end, poll)?;
-    let mut elem = plain_elem(ElementKind::FootnoteDefinition { label }, base + pos, base + end_rel, post_blank);
-    (elem.contents_begin, elem.contents_end) = (Some(base + pos + label_rel.end + 1), Some(base + content_end));
-    Ok(elem)
+    let contents = (ctx.pos + label_rel.end + 1, content_end);
+    Ok(ctx.elem(ElementKind::FootnoteDefinition { label }, end_rel, Some(contents), post_blank))
 }
 
 pub(super) fn parse_clock(ctx: &LineCtx<'_>, poll: &mut OrgPoll<'_>) -> Result<Element, OrgInterrupted> {

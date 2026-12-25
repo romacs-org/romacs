@@ -29,7 +29,8 @@
 MINIBUFFER-P BUFFER), FRAMES of (FRAME PARENT VISIBLE PARAMETERS
 FIRST-WINDOW), SELECTED the selected window.  BODY sees them as `ws',
 `fs' and `sel', and `msw' (the window a minibuffer was entered from),
-`focused' (frames given input focus) and `chosen' (windows selected)."
+`focused' (frames given input focus) and `chosen' (windows selected).
+A layer's frame is `child', its window then showing the layer's buffer."
   (declare (indent 3))
   `(let* ((ws (copy-tree ,windows)) (fs (copy-tree ,frames)) (sel ,selected) (msw nil) (focused nil) (chosen nil))
      (ignore msw focused chosen)
@@ -49,6 +50,12 @@ FIRST-WINDOW), SELECTED the selected window.  BODY sees them as `ws',
                 ((symbol-function 'frame-root-window) (lambda (&optional f) (nth 4 (assq f fs))))
                 ((symbol-function 'frame-first-window) (lambda (&optional f) (nth 4 (assq f fs))))
                 ((symbol-function 'get-mru-window) #'ignore)
+                ((symbol-function 'romacs-layer--frame)
+                 (lambda (buffer &rest _) (setf (nth 3 (assq (nth 4 (assq 'child fs)) ws)) buffer) 'child))
+                ((symbol-function 'romacs--line-height)
+                 (lambda (window part)
+                   (should (assq window ws)) (should (eq part 'spacing))
+                   (buffer-local-value 'line-spacing (window-buffer window))))
                 ((symbol-function 'selected-window) (lambda () sel))
                 ((symbol-function 'selected-frame) (lambda () (nth 1 (assq sel ws))))
                 ((symbol-function 'minibuffer-selected-window) (lambda () msw))
@@ -212,10 +219,8 @@ FIRST-WINDOW), SELECTED the selected window.  BODY sees them as `ws',
              (params nil) (shown nil) (hidden nil) (romacs-layer-show-functions nil)
              (romacs-floater-show-functions (list (lambda (frame kind) (push (list frame kind) shown))))
              (romacs-floater-hide-functions (list (lambda (frame buffer) (push (list frame buffer) hidden)))))
-        (setf (nth 3 (assq 'cw ws)) buffer)
         (puthash buffer 'child romacs-layer--frames)
-        (cl-letf (((symbol-function 'romacs-layer--frame) (lambda (&rest _) 'child))
-                  ((symbol-function 'romacs-layer--frame-of) (lambda (&rest _) 'child))
+        (cl-letf (((symbol-function 'romacs-layer--frame-of) (lambda (&rest _) 'child))
                   ((symbol-function 'modify-frame-parameters) (lambda (_f p) (setq params (append p params))))
                   ((symbol-function 'set-window-hscroll) #'ignore)
                   ((symbol-function 'romacs-layer--placement) (lambda (&rest _) '(10 20 200 40)))
@@ -241,8 +246,7 @@ FIRST-WINDOW), SELECTED the selected window.  BODY sees them as `ws',
              (romacs-layer--frames (make-hash-table :test 'eq))
              (romacs-floater-show-functions (list (lambda (&rest args) (push args shown)))))
         (puthash buffer 'child romacs-layer--frames)
-        (cl-letf (((symbol-function 'romacs-layer--frame) (lambda (&rest _) 'child))
-                  ((symbol-function 'modify-frame-parameters) #'ignore)
+        (cl-letf (((symbol-function 'modify-frame-parameters) #'ignore)
                   ((symbol-function 'set-window-hscroll) #'ignore)
                   ((symbol-function 'romacs-layer--placement) #'ignore))
           (should-not (romacs-popup-show 'cursor buffer :anchor '(w1 . 1) :columns 10 :lines 1))
@@ -336,8 +340,7 @@ Binds `size', `pos', `scanned' and `romacs-layer-show-functions'."
   (declare (indent 0))
   `(let ((size nil) (pos nil) (scanned 0) (romacs-layer-show-functions nil))
      (ignore size pos scanned)
-     (cl-letf* (((symbol-function 'romacs-layer--frame) (lambda (&rest _) 'child))
-                ((symbol-function 'romacs-layer--frame-of) (lambda (&rest _) 'child))
+     (cl-letf* (((symbol-function 'romacs-layer--frame-of) (lambda (&rest _) 'child))
                 ((symbol-function 'modify-frame-parameters)
                  (lambda (f p) (setf (nth 3 (assq f fs)) (append p (nth 3 (assq f fs))))))
                 ((symbol-function 'frame-native-width) (lambda (&rest _) 2000))

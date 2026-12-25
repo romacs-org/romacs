@@ -15,6 +15,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-room)
+(require 'romacs-agent-round)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
@@ -23,6 +24,7 @@
 (require 'romacs-agent-status)
 (require 'romacs-agent-index)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-manifest)
 
 (autoload 'romacs-agent-load-session "romacs-agent-fold")
 
@@ -315,47 +317,6 @@ through, a refusal of that login is kept no more
   (when-let* ((mode (plist-get event :permission-mode)))
     (romacs-agent--mode-seen session mode)))
 
-(defun romacs-agent--keep-harness-session (session)
-  "Write SESSION's harness conversation and segments to its manifest; a
-failed write is said, not signalled.  Non-nil unless it failed."
-  (condition-case err
-      (progn (when-let* ((native (romacs-agent-harness-session session)))
-               (romacs-agent--put-harness-session session native))
-             t)
-    (file-error (message "Could not keep the harness session for %s: %s"
-                         (romacs-agent-id session) (error-message-string err))
-                nil)))
-
-(defvar romacs-agent--manifest-owed (make-hash-table :test #'eq :weakness 'key)
-  "The sessions whose replay put off a manifest write
-\(`romacs-agent--manifest-later').")
-
-(defun romacs-agent--manifest-later (session)
-  "Whether SESSION replays (`romacs-agent--replaying-p'): its manifest is
-then written once, as it is when its replay ends
-\(`romacs-agent--manifest-caught-up'), not a record at a time."
-  (when (romacs-agent--replaying-p session)
-    (puthash session t romacs-agent--manifest-owed)))
-
-(defun romacs-agent--manifest-caught-up (session)
-  "Write what SESSION's replay put off of its manifest, its harness
-conversation, segments and title as the replay left them; each field
-only when it changed (`romacs-agent--manifest-put').  A failed write is
-said, and owed still: written at its next catching up."
-  (when (gethash session romacs-agent--manifest-owed)
-    (let* ((connection (romacs-agent-connection session))
-           (kept (romacs-agent--keep-harness-session session))
-           (titled (and (romacs-agent--same-attachment-p session connection)
-                        (condition-case err (progn (romacs-agent--update-manifest session) t)
-                          (file-error (message "Could not update the manifest for %s: %s"
-                                               (romacs-agent-id session) (error-message-string err))
-                                      nil)))))
-      (when (and kept titled (romacs-agent--same-attachment-p session connection))
-        (remhash session romacs-agent--manifest-owed)))))
-
-(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--manifest-caught-up)
-(add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--manifest-caught-up)
-
 (defun romacs-agent--selection (session)
   "SESSION's model, effort and instance now, as a plist."
   (let ((options (romacs-agent-options session)))
@@ -452,7 +413,7 @@ A new run can be the first evidence that the earlier supervisor died."
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
-        (open (romacs-agent--unfinished-run-p session)))
+        (cut (romacs-agent--cut-short-p session)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
@@ -463,7 +424,7 @@ A new run can be the first evidence that the earlier supervisor died."
                           (not (romacs-agent-renewing session))
                           (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
                           (romacs-agent--work-turn-p (romacs-agent-own-turn session))
-                          open))))
+                          cut))))
       (setf (romacs-agent-failed session) t
             (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
@@ -595,6 +556,10 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (when (memq (plist-get event :type) '(run exit unstarted))
     (setq event (cons :request-cutoff (cons (romacs-agent-requests session) event))))
   (romacs-agent--expire-contact session event)
+  (when (and (romacs-agent--ends-turn-p session event)
+             (romacs-agent-round-note
+              session event (or (eq session romacs-agent--journal-replay) (romacs-agent--replaying-p session))))
+    (romacs-agent--keep-round session))
   (romacs-agent--apply-event session event)
   (if (memq (plist-get event :type) romacs-agent--increments)
       (romacs-agent-summary--retime session)
@@ -611,7 +576,7 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
     (unless (string-empty-p line)
       (setf (romacs-agent-title session) (truncate-string-to-width line 60 nil nil t)
             (romacs-agent-title-auto session) 'prompt)
-      (unless (romacs-agent--manifest-later session) (romacs-agent--update-manifest session)))))
+      (romacs-agent--manifest-soon session))))
 
 (defun romacs-agent--apply-title-event (session event)
   "Apply a harness-supplied title in EVENT when SESSION's title is automatic."
@@ -624,7 +589,7 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
                        (eq (romacs-agent-title-auto session) 'harness))
             (setf (romacs-agent-title session) title
                   (romacs-agent-title-auto session) 'harness)
-            (unless (romacs-agent--manifest-later session) (romacs-agent--update-manifest session))))))))
+            (romacs-agent--manifest-soon session)))))))
 
 (defun romacs-agent-mark-seen (session)
   "SESSION's last turn end has been shown, in its manifest too."
@@ -704,7 +669,8 @@ Return the public events in their original order."
            do (romacs-agent--raise session (append event (list :seq seq :last (null rest) :time time)))))
 
 (defun romacs-agent--record-from-disk (session record)
-  "Fold RECORD from disk into SESSION without announcing old activity."
+  "Fold RECORD from disk into SESSION, or a copy, without announcing old
+activity.  Everything but a live connection's records is folded by this."
   (let ((romacs-agent--journal-replay session))
     (romacs-agent--record session record)))
 
@@ -737,7 +703,7 @@ The original session acknowledges held notes during catch-up."
           (romacs-agent--record-echo session input))
         (let* ((decoded (romacs-agent--record-events session record input))
                (events (romacs-agent--apply-record-events session decoded))
-               (time (gethash "t" record)))
+               (time (romacs-agent--time (gethash "t" record))))
           ;; Its bookkeeping (a request withdrawn) raises no event.
           (unless (romacs-agent--increments-only-p record cursor decoded)
             (romacs-agent--summary-stale (romacs-agent-id session)))
@@ -768,7 +734,7 @@ does: nothing of the live session's is written (its manifest), nor, as
 for any copy, let go (`romacs-agent--held-echoed')."
   (unless (romacs-agent--replay-copy-p copy)
     (error "Replay requires a copy of the session"))
-  (romacs-agent--record copy record))
+  (romacs-agent--record-from-disk copy record))
 
 (defconst romacs-agent--events-page 2000
   "The seqs of SQLite's records `romacs-agent-events' reads at a time: each
@@ -782,7 +748,7 @@ Records in SQLite are read a page of seqs at a time
 \(`romacs-agent--events-page')."
   (let* ((scratch (romacs-agent--scratch session)) (events nil)
          (romacs-agent-event-functions (list (lambda (_ event) (push event events))))
-         (fold (lambda (record) (romacs-agent--record scratch record))))
+         (fold (lambda (record) (romacs-agent--record-from-disk scratch record))))
     (if (not (romacs-agent-events-p session))
         (romacs-agent--read-journal session fold from end)
       ;; Its journal's records past them read at once.

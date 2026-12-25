@@ -21,7 +21,7 @@ fn probe(section: &str, after: impl Fn(&mut Vm, &str)) -> Vec<String> {
 
 thread_local! {
     /// Whether `session' gives a window-system frame under
-    /// `romacs-classic-chrome' (classic_chrome_is_todays_geometry).
+    /// `romacs-classic-chrome' (`classic_chrome_is_todays_geometry`).
     static CLASSIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -266,18 +266,30 @@ fn balance_windows_with_dividers_matches_gnu() {
 /// without the chrome. (The bitmap numbers of
 /// `defined_fringe_bitmaps_take_numbers_above_the_standard_ones` count
 /// the bitmaps GNU's fringe.el defines in this session, so it is not run.)
-#[test]
-fn classic_chrome_is_todays_geometry() {
-    CLASSIC.set(true);
-    a_window_system_frame_gives_windows_eight_pixel_fringes();
-    fringe_parameters_and_set_window_fringes_resize_the_body();
-    a_buffer_shown_in_a_window_gives_it_its_fringe_widths();
-    the_tab_bar_takes_the_top_line_of_the_frame();
-    snapshots_publish_the_fringes_and_their_indicators();
-    a_child_frame_keeps_its_columns_beside_its_fringes();
-    reused_snapshots_follow_bitmaps_and_margins();
-    the_total_lines_count_the_tab_bar();
-    CLASSIC.set(false);
+/// Each is a test of its own, whose process restores one world.
+mod classic_chrome_is_todays_geometry {
+    fn classic(test: fn()) {
+        super::CLASSIC.set(true);
+        test();
+        super::CLASSIC.set(false);
+    }
+
+    #[test]
+    fn a_window_system_frame_gives_windows_eight_pixel_fringes() { classic(super::a_window_system_frame_gives_windows_eight_pixel_fringes); }
+    #[test]
+    fn fringe_parameters_and_set_window_fringes_resize_the_body() { classic(super::fringe_parameters_and_set_window_fringes_resize_the_body); }
+    #[test]
+    fn a_buffer_shown_in_a_window_gives_it_its_fringe_widths() { classic(super::a_buffer_shown_in_a_window_gives_it_its_fringe_widths); }
+    #[test]
+    fn the_tab_bar_takes_the_top_line_of_the_frame() { classic(super::the_tab_bar_takes_the_top_line_of_the_frame); }
+    #[test]
+    fn snapshots_publish_the_fringes_and_their_indicators() { classic(super::snapshots_publish_the_fringes_and_their_indicators); }
+    #[test]
+    fn a_child_frame_keeps_its_columns_beside_its_fringes() { classic(super::a_child_frame_keeps_its_columns_beside_its_fringes); }
+    #[test]
+    fn reused_snapshots_follow_bitmaps_and_margins() { classic(super::reused_snapshots_follow_bitmaps_and_margins); }
+    #[test]
+    fn the_total_lines_count_the_tab_bar() { classic(super::the_total_lines_count_the_tab_bar); }
 }
 
 /// A divider's width and a buffer's `romacs-measure` keep every allocation
@@ -405,7 +417,13 @@ fn a_style_reaches_the_snapshot() {
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style nil)");
     assert_eq!(style(&mut vm), flat);
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25])");
-    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25] });
+    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25], ..flat });
+    // The eighth, what a selection leaves, is a word of its own.
+    assert!(flat.afterglow);
+    for (word, glows) in [("nil", false), ("glow", true)] {
+        eval(&mut vm, &format!("(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25 {word}])"));
+        assert_eq!(style(&mut vm).afterglow, glows, "{word}");
+    }
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [6 24])");
     assert_eq!(style(&mut vm), flat);
 }

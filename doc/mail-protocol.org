@@ -10,7 +10,9 @@ service, NDJSON).
 
 - =romacs-mail serve= is the daemon.  It listens on
   =$XDG_RUNTIME_DIR/romacs/services/mail.sock=, creating the directory with
-  mode 0700.  A second =serve= finds a live socket and exits 0.
+  mode 0700, or where =--socket PATH= says.  Without an absolute
+  =XDG_RUNTIME_DIR= it is =/tmp/romacs-UID/services/mail.sock=.  A second
+  =serve= finds a live socket and exits 0.
 - One daemon at a time writes and sends: it holds a lock on
   =<index>.lock= until its process ends, and a =serve= that finds the lock
   taken and no socket waits for it.

@@ -379,7 +379,7 @@ nil when WINDOW has none."
             (with-current-buffer list (hl-line-unhighlight))
             (select-window window)
             (with-current-buffer list
-              (romacs-list--focus window)
+              (run-hook-with-args 'window-selection-change-functions window)
               (should (overlay-buffer hl-line-overlay))
               (should (= (overlay-start hl-line-overlay) row))
               (should (eq (overlay-get hl-line-overlay 'window) window)))))

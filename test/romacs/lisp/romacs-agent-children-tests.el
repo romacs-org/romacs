@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-state))
 (require 'cl-lib)
 (require 'romacs-mcp)
 
@@ -46,10 +48,19 @@
     (child 'running) (child 'starting) (child 'waiting-approval)
     (child 'idle :failed t :done-seq 3)
     (child 'idle :turns 1 :done-seq 3 :seen-seq 3)
-    (should (equal (romacs-agent-children-tests--summary parent) "1 needs approval · 1 failed · 3 threads live"))
+    (should (equal (romacs-agent-children-tests--summary parent) "1 needs you · 1 failed · 3 threads live"))
     ;; What wants the user first, then what runs, then the rest.
     (should (equal (mapcar (lambda (row) (plist-get row :key)) (romacs-agent-children-rows parent))
                    '(approval failed working working idle)))))
+
+(ert-deftest romacs-agent-children-that-wait-on-you-are-one-count ()
+  "An approval and a question have one mark, so the header counts them once."
+  (romacs-agent-children-tests--with
+    (child 'waiting-approval) (child 'waiting-approval :driver-state (list :asks '("q") :questions '("q")))
+    (should (equal (mapcar (lambda (row) (plist-get row :key)) (progn (romacs-agent-ui--summarize-children parent)
+                                                                      (romacs-agent-children-rows parent)))
+                   '(approval question)))
+    (should (equal (romacs-agent-children-tests--summary parent) "2 need you · 2 threads live"))))
 
 (ert-deftest romacs-agent-children-faces-mean-the-state ()
   (romacs-agent-children-tests--with
@@ -57,7 +68,7 @@
     (romacs-agent-ui--summarize-children parent)
     (let ((summary (romacs-agent-children-summary parent)))
       (should (eq (get-text-property (string-search "threads" summary) 'face summary) 'romacs-agent-running))
-      (should (eq (get-text-property (string-search "approval" summary) 'face summary) 'romacs-agent-approval))
+      (should (eq (get-text-property (string-search "needs you" summary) 'face summary) 'romacs-agent-approval))
       (should (eq (get-text-property (string-search "failed" summary) 'face summary) 'romacs-agent-error)))))
 
 (ert-deftest romacs-agent-children-nothing-to-say ()
@@ -607,21 +618,24 @@
     (child 'running) (child 'waiting-approval)
     (let ((romacs-agent-glyphs t))
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t)))
-        (should (equal (romacs-agent-children-tests--summary parent) "✋1 🧵2"))
+        (should (equal (romacs-agent-children-tests--summary parent) "◆ 1 ≡ 2"))
         ;; Hovering lists them, what wants the user first.
-        (should (equal (get-text-property 0 'help-echo (romacs-agent-children-summary parent))
-                       "task 2: needs approval\ntask 1: working"))
-        (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "🛠️")))
+        (with-temp-buffer
+          (setq-local romacs-agent-log--session parent)
+          (set-window-buffer nil (current-buffer))
+          (should (equal (funcall (get-text-property 0 'help-echo (romacs-agent-children-summary parent)) (selected-window) nil 0)
+                         "task 2: needs approval\ntask 1: working")))
+        (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "●")))
       ;; Turned off, a summary made before says words at once.
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) t))
                 ((symbol-function 'romacs-agent-sessions) (lambda () (list parent))))
         (romacs-agent-ui--summarize-children parent)
         (customize-set-variable 'romacs-agent-glyphs nil)
-        (should (equal (substring-no-properties (romacs-agent-children-summary parent)) "1 needs approval · 2 threads live"))
+        (should (equal (substring-no-properties (romacs-agent-children-summary parent)) "1 needs you · 2 threads live"))
         (customize-set-variable 'romacs-agent-glyphs t))
       ;; A frame that cannot draw them gets the words.
       (cl-letf (((symbol-function 'char-displayable-p) #'ignore))
-        (should (equal (romacs-agent-children-tests--summary parent) "1 needs approval 2 threads live"))
+        (should (equal (romacs-agent-children-tests--summary parent) "1 needs you 2 threads live"))
         (should (equal (substring-no-properties (romacs-agent-ui--label (romacs-agent-ui--state-of (romacs-agent-ui--state-key parent)))) "Working"))))))
 
 (ert-deftest romacs-agent-children-a-command-is-no-subagent ()

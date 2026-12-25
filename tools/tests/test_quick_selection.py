@@ -11,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'tools/lib'))
 import impact  # noqa: E402
+import test_modules  # noqa: E402
 
 SUBR, FILES = 'lisp/elisp/subr.el', 'lisp/files/files.el'
 VM_SOURCE = 'crates/romacs-vm/src/gc.rs'
@@ -22,7 +23,10 @@ def metadata():
     for name in ('romacs-vm', 'romacs-vm-gui', 'romacs-vm-test-build'):
         home = ROOT / 'crates' / name
         targets = [{'name': name, 'kind': ['lib'], 'test': True}]
-        targets += [{'name': path.stem, 'kind': ['test'], 'test': True} for path in sorted((home / 'tests').glob('*.rs'))]
+        tests = test_modules.test_files(home / 'tests')
+        if name in test_modules.PACKAGES:
+            tests = [*test_modules.FOLDED[name], *test_modules.alone(ROOT, name), *test_modules.FRONTIERS.get(name, ())]
+        targets += [{'name': test, 'kind': ['test'], 'test': True} for test in tests]
         packages.append({'id': name, 'name': name, 'manifest_path': str(home / 'Cargo.toml'),
                          'dependencies': [], 'targets': targets})
     return {'workspace_root': str(ROOT), 'workspace_members': [p['id'] for p in packages], 'packages': packages}
@@ -46,7 +50,7 @@ class BootstrapReaders(unittest.TestCase):
             self.assertNotIn('all', flags)
 
     def test_frontier_filters_name_existing_tests(self):
-        for target, test in impact.FRONTIERS.items():
+        for target, test in test_modules.FRONTIERS['romacs-vm'].items():
             source = ROOT / 'crates/romacs-vm/tests' / (target + '.rs')
             self.assertRegex(source.read_text(), rf'(?m)^#\[test\]\n(?://.*\n)*fn {test}\(\)')
 
@@ -212,7 +216,7 @@ class Inventories(unittest.TestCase):
                          ["tools/tests/test_smells.py", "tools/tests/test_smells_functions.py"])
 
     def test_each_inventory_runs_for_what_it_reads(self):
-        for path, stages in ((SUBR, ['gaps']), ('ledger/defun-gaps/x', ['gaps']), ('AGENTS.md', ['agents']),
+        for path, stages in ((SUBR, []), ('AGENTS.md', ['agents']),
                              ('crates/romacs-vm/AGENTS.md', ['agents']), ('etc/romacs-runtime-epoch.d/2026-12-22-x', ['epoch']),
                              ('README.md', []), (VM_SOURCE, []), ('test/romacs/lisp/line-move-tests.el', [])):
             with self.subTest(path=path):
@@ -220,7 +224,8 @@ class Inventories(unittest.TestCase):
 
     def test_layout_suites_run_for_the_paths_they_judge(self):
         for path, suite in ((SUBR, 'lisp_layout'), ('lisp/bundled.json', 'lisp_layout'), ('ARCHITECTURE.md', 'architecture_map'),
-                            ('crates/romacs-new/Cargo.toml', 'architecture_map'), ('tools/new.py', 'tools_layout')):
+                            ('crates/romacs-new/Cargo.toml', 'architecture_map'),
+                            ('crates/romacs-vm/tests/all/standalone.txt', 'test_modules'), ('tools/new.py', 'tools_layout')):
             with self.subTest(path=path):
                 self.assertEqual(impact.python_files([path], quick=True), [f'tools/tests/test_{suite}.py'])
                 self.assertEqual(impact.python_files([path]), [], 'a landing keeps its own selection')

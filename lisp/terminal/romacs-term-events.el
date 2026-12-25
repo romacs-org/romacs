@@ -17,6 +17,7 @@
 ;;; Code:
 
 (require 'romacs-term)
+(require 'romacs-quantity)
 
 (declare-function romacs--term-drain-events "terminal.rs" ())
 (declare-function romacs--term-state "terminal.rs" (session))
@@ -296,7 +297,7 @@ screen, when none of it is accessible, or when its end precedes its start."
   (let ((bounds (romacs-term-last-output-bounds)))
     (unless bounds (signal 'user-error '("No command output")))
     (kill-new (buffer-substring-no-properties (car bounds) (cdr bounds)))
-    (message "Copied %d characters of output" (- (cdr bounds) (car bounds)))))
+    (message "Copied %s of output" (romacs-counted (- (cdr bounds) (car bounds)) "character"))))
 
 ;;;; Hyperlinks and resuming
 

@@ -17,6 +17,7 @@
 (require 'romacs-key-hint)
 (require 'romacs-ui-card)
 (require 'romacs-working)
+(require 'romacs-quantity)
 
 (declare-function romacs-agent-state "romacs-agent-core" (session))
 (declare-function romacs-agent-summary "romacs-agent-summary" (id &optional source window))
@@ -70,6 +71,8 @@ all reasoning; `hide' hides reasoning blocks completely."
   "The mark before a message the user sent.")
 (defface romacs-agent-log-thinking '((t :inherit (shadow italic)))
   "What the agent thinks.")
+(defface romacs-agent-log-thinking-mark '((t :inherit romacs-agent-log-thinking :slant normal))
+  "The mark before what the agent thinks: upright, as every icon is.")
 (defface romacs-agent-log-tool '((t :inherit shadow))
   "A tool call's row within a turn.")
 (defface romacs-agent-log-tool-failed '((t :inherit error))
@@ -124,7 +127,7 @@ each window's right edge.  What a window extends is drawn in the faces
 that extend alone: the rule's colour is inherited, not merged.")
 ;; Its faces derived once its dim faces are defined.
 (romacs-agent-log--derive)
-(defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t :weight bold))
+(defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t))
   "An approval or a question that waits on the user.")
 (defface romacs-agent-log-allowed '((t :inherit romacs-ui-success))
   "An answer that allowed.")
@@ -671,10 +674,10 @@ known to n and p."
 Offer to open the full text only when this view has that command."
   (let ((key (romacs-agent-log--open-key))
         (amount (cond ((and lines (> lines 0))
-                       (format " %d more line%s" lines (if (= lines 1) "" "s")))
-                      (size (format " %s in all" size)))))
-    (propertize (concat "..." amount
-                        (when key (concat (if amount " · " " ") key " shows all")))
+                       (concat " " (romacs-counted lines "more line")))
+                      (size (format " %s in all" size))
+                      (t " more"))))
+    (propertize (concat "..." amount (when key (concat " · " key " shows all")))
                 'face 'romacs-agent-log-note)))
 
 (defvar-local romacs-agent-log-navigation-predicate nil

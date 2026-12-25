@@ -12,6 +12,8 @@
 (require 'cl-lib)
 (require 'seq)
 (require 'romacs-agent-ui-marks)
+(require 'romacs-quantity)
+(require 'romacs-truncate)
 
 ;;; Bounded text
 
@@ -35,13 +37,8 @@ call costs the same however much it answered.  RET shows all of it.")
   "How long TEXT is, as a row says it: \"9.7M characters\"."
   (format "%s characters" (file-size-human-readable (length text) 'si)))
 
-(defun romacs-agent-rows--line (text)
-  "TEXT's first line that says something, trimmed: read from its start,
-no further than its first 4096 characters."
-  (let* ((text (or text ""))
-         (head (substring text 0 (min (length text) 4096)))
-         (from (if (string-match "\\`[ \t\n\r]*" head) (match-end 0) 0)))
-    (string-trim (substring head from (string-search "\n" head from)))))
+(defconst romacs-agent-rows--widest 240
+  "The most columns of a value a row is given: no row is drawn wider.")
 
 (defun romacs-agent-rows--lines (text)
   "How many lines TEXT spans, a string's, 0 for none; past
@@ -51,14 +48,11 @@ no further than its first 4096 characters."
       (insert (romacs-agent-rows-clip text))
       (max 1 (count-lines (point-min) (point-max))))))
 
-(defun romacs-agent-rows--plural (n word)
-  (format "%d %s%s" n word (if (= n 1) "" "s")))
-
 (defun romacs-agent-rows-extent (text)
   "How much TEXT holds, as a row says it: its lines, or its size past
 `romacs-agent-rows-read-limit'."
   (if (romacs-agent-rows-readable-p text)
-      (romacs-agent-rows--plural (romacs-agent-rows--lines text) "line")
+      (romacs-counted (romacs-agent-rows--lines text) "line")
     (romacs-agent-rows-size text)))
 
 (defun romacs-agent-rows-glimpse (text limit &optional width blanks)
@@ -123,8 +117,8 @@ past the bound COUNT is nil."
         ((vectorp value)
          (if (cl-every (lambda (item) (or (stringp item) (numberp item))) value)
              (mapconcat (lambda (item) (format "%s" item)) value ", ")
-           (format "%d items" (length value))))
-        ((hash-table-p value) (format "%d fields" (hash-table-count value)))))
+           (romacs-counted (length value) "item")))
+        ((hash-table-p value) (romacs-counted (hash-table-count value) "field"))))
 
 (defun romacs-agent-rows-words (output)
   "OUTPUT, a tool's answer, as words: a JSON object's keys and values a
@@ -145,18 +139,17 @@ state and its title, name or id, else how many fields it has."
   (let ((state (or (romacs-agent-rows--field record "status") (romacs-agent-rows--field record "state")))
         (what (seq-some (lambda (key) (romacs-agent-rows--field record key)) '("title" "name" "id"))))
     (if (or state what)
-        (string-join (delq nil (list state (and what (truncate-string-to-width (romacs-agent-rows--line what) 48 nil nil "…"))))
+        (string-join (delq nil (list state (and what (romacs-first-line what 48))))
                      " · ")
-      (romacs-agent-rows--plural (hash-table-count record) "field"))))
+      (romacs-counted (hash-table-count record) "field"))))
 
 (defun romacs-agent-rows--text-said (output)
   "What OUTPUT, a text, came to: its one line's first clause, without the
 tool's own name the row says already; else how many lines."
   (let ((count (romacs-agent-rows--lines output)))
-    (if (/= count 1) (romacs-agent-rows--plural count "line")
-      (let ((line (romacs-agent-rows--line output)))
-        (truncate-string-to-width (string-trim (car (split-string (substring line 0 (min (length line) 200)) " *[(;]")))
-                                  48 nil nil "…")))))
+    (if (/= count 1) (romacs-counted count "line")
+      (let ((line (romacs-first-line output)))
+        (romacs-truncate (string-trim (car (split-string (substring line 0 (min (length line) 200)) " *[(;]"))) 48)))))
 
 (defun romacs-agent-rows-outcome (output)
   "What OUTPUT, a call's answer, came to as a row says it after the call,
@@ -171,10 +164,10 @@ output."
            (error (romacs-agent-rows--field value "error"))
            (said (cond (error nil)
                        ((hash-table-p value) (romacs-agent-rows--record-said value))
-                       ((vectorp value) (romacs-agent-rows--plural (length value) "item"))
+                       ((vectorp value) (romacs-counted (length value) "item"))
                        ((or (not (stringp output)) (not (string-match-p "[^ \t\n\r]" output))) nil)
                        (t (romacs-agent-rows--text-said output)))))
-      (cond (error (concat (romacs-agent-rows--dim " · ") (propertize (romacs-agent-rows--line error) 'face 'romacs-agent-error)))
+      (cond (error (concat (romacs-agent-rows--dim " · ") (propertize (romacs-first-line error) 'face 'romacs-agent-error)))
             ((or (null said) (string-empty-p said)) "")
             (t (romacs-agent-rows--dim (concat " · " said)))))))
 

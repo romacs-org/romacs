@@ -349,6 +349,27 @@ turns, and its journal's file; a state root of its own."
            (should (gethash loaded romacs-agent--turns-partial))
            (should (= (romacs-agent-events-turns loaded) 200))))))))
 
+(ert-deftest romacs-agent-events-end-is-when-its-record-says ()
+  "A thread loaded with no supervisor, from its journal or SQLite, whole or
+from its last prompt on, ended when its last result was written: no earlier
+than was noted, and not now where no record says when."
+  (skip-unless (and (fboundp 'sqlite-available-p) (sqlite-available-p)))
+  (pcase-dolist (`(,turns ,import) '((3 nil) (3 t) (200 t)))
+    (pcase-dolist (`(,dated ,noted ,ended) '((t :null last) (t 1794700000.0 1794700000.0) (nil :null nil) (nil 5.0 5.0)))
+      (let ((romacs-agent-store--db nil))
+        (romacs-agent-events-tests--with-session
+         turns
+         (lambda (session journal)
+           (unless dated
+             (with-temp-file journal
+               (insert-file-contents journal)
+               (while (re-search-forward "\"t\":[0-9.]+,\\|,\"t\":[0-9.]+" nil t) (replace-match ""))))
+           (when import (should (romacs-agent-test-import session)))
+           (romacs-agent--manifest-put session "options" (romacs-mcp--object "parent" "lead") "endedAt" noted)
+           (clrhash romacs-agent--sessions)
+           (should (equal (list turns import dated (romacs-agent-ended-at (romacs-agent--load (romacs-agent-dir session))))
+                          (list turns import dated (if (eq ended 'last) (+ 1794600000.25 1 (* 3 turns)) ended))))))))))
+
 (defun romacs-agent-events-tests--sent-turn (n seq message)
   "Turn N's lines from SEQ, as `romacs-agent-events-tests--turn's, its
 prompt MESSAGE (a journal's romacsMessages entry), or none when nil, and

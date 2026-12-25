@@ -194,16 +194,18 @@ fn keymap_commands_manage_nested_windows_and_quit() {
     assert_eq!(*exit.expect_err("C-x C-c ended the session").downcast::<i32>().unwrap(), 0);
 }
 
-/// The WARM census and the GUI start with the same libraries in `loadup.el`.
+/// The WARM census and the boot chain start with the same libraries, but for
+/// Romacs's own, which the census leaves out.
 #[test]
 fn preload_chain_is_the_warm_census_chain() {
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/lisp-census")).unwrap();
     let start = script.find("BOOTSTRAP_CHAIN = [").expect("census chain") + "BOOTSTRAP_CHAIN = [".len();
     let list = &script[start..start + script[start..].find(']').unwrap()];
     let census: Vec<&str> = list.split(',').map(|s| s.trim().trim_matches('\'')).filter(|s| !s.is_empty()).collect();
-    let loadup = std::fs::read_to_string(source_lisp().join(tree_file("loadup"))).unwrap();
-    let (_, sites) = crate::loadup::load_sites(&loadup).unwrap();
-    let first: Vec<&str> = sites.iter().take(census.len()).map(|s| s.name.as_str()).collect();
+    let chain = std::fs::read_to_string(source_lisp().join(tree_file("romacs-loadup-bootstrap"))).unwrap();
+    let (_, sites) = crate::loadup::load_sites(&chain).unwrap();
+    let first: Vec<&str> = sites.iter().map(|s| s.name.trim_end_matches(".el"))
+        .filter(|name| !name.starts_with("romacs-")).take(census.len()).collect();
     assert_eq!((census.len(), first), (17, census));
 }
 

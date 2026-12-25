@@ -330,10 +330,6 @@ Prefer the enclosing string with fallback on sexp at point.
           (forward-sexp 1)
         (scan-error nil)))))
 
-(define-obsolete-function-alias 'end-of-sexp
-  'thing-at-point--end-of-sexp "25.1"
-  "This is an internal thingatpt function and should not be used.")
-
 (put 'sexp 'end-op 'thing-at-point--end-of-sexp)
 
 (defun thing-at-point--beginning-of-sexp ()
@@ -763,10 +759,6 @@ Signal an error if the entire string was not used."
     (if more-left
 	(error "Can't read whole string")
       (car read-data))))
-
-(define-obsolete-function-alias 'read-from-whole-string
-  'thing-at-point--read-from-whole-string "25.1"
-  "This is an internal thingatpt function and should not be used.")
 
 (defun form-at-point (&optional thing pred)
   (let* ((obj (thing-at-point (or thing 'sexp)))

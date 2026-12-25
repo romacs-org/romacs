@@ -17,7 +17,7 @@ import unittest
 spec = importlib.util.spec_from_file_location('census', _source := Path(__file__).resolve().parents[1] / 'lisp-census', loader=importlib.machinery.SourceFileLoader('census', str(_source)))
 census = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(census)
-BINARY = Path(os.environ.get('CENSUS_BIN') or Path(os.environ.get('CENSUS_TARGET_DIR', str(next(p for p in _PortablePath(__file__).resolve().parents if (p / 'ledger/parity-reference.toml').is_file()) / 'target'))) / 'release/romacs-vm-census')
+BINARY = Path(os.environ.get('CENSUS_BIN') or Path(os.environ.get('CENSUS_TARGET_DIR', str(next(p for p in _PortablePath(__file__).resolve().parents if (p / 'Cargo.toml').is_file()) / 'target'))) / 'release/romacs-vm-census')
 NOT_SPLIT = {'form_count': None, 'status': 'not_split'}
 
 
@@ -144,7 +144,7 @@ class DualCensusTests(unittest.TestCase):
 
 
 class ChainDefinitionTests(unittest.TestCase):
-    def test_chain_follows_gnu_loadup_order_and_every_link_exists(self):
+    def test_chain_follows_the_boot_chain_and_every_link_exists(self):
         chain = census.bootstrap_chain()
         paths = [p for p in chain if isinstance(p, Path)]
         library = lambda name: census.lisp_layout.library(census.ROOT, name)
@@ -153,29 +153,22 @@ class ChainDefinitionTests(unittest.TestCase):
         for path in paths:
             self.assertTrue(path.is_file(), path)
             self.assertEqual(path, library(path.stem), 'each link is its library on the load-path')
-        macroexp = chain.index(census.macroexp_bootstrap_form())
+        macroexp = chain.index(census.MACROEXP_BOOTSTRAP)
         self.assertEqual(chain[macroexp - 1], library('macroexp'))
         self.assertIn("(let ((macroexp--pending-eager-loads '(skip)))", chain[macroexp])
         self.assertRegex(chain[macroexp], r'\(load "(?:[\w-]+/)*pcase"\)')
         self.assertRegex(chain[macroexp], r'\(load "(?:[\w-]+/)*macroexp"\)')
-        gv = chain.index(census.gv_bootstrap_form())
+        gv = chain.index(census.GV_BOOTSTRAP)
         self.assertIn("(require 'gv)", chain[gv])
         self.assertEqual(chain[gv + 1], library('cl-preloaded'))
         self.assertLess(macroexp, gv)
         self.assertEqual(chain[-1], library('abbrev'))
         self.assertLess(names.index('window'), names.index('macroexp'))
         self.assertLess(names.index('files'), names.index('macroexp'))
-        loadup = census.loadup_source(census.ROOT)
-        positions = [census.load_site(loadup, name) for name in names]
-        self.assertEqual(positions, sorted(positions), 'chain must keep loadup.el order')
+        boot = library('romacs-loadup-bootstrap').read_text()
+        positions = [boot.index(f'\n(load "{name}.el"') for name in names]
+        self.assertEqual(positions, sorted(positions), 'the census must keep the boot chain\'s order')
 
-    def test_a_load_name_is_its_library_wherever_the_tree_keeps_it(self):
-        self.assertEqual(census.chain_file(census.ROOT, 'emacs-lisp/byte-run'), census.chain_file(census.ROOT, 'byte-run'))
-        source = '(load "subr")\n(load "emacs-lisp/subr-x")\n(load "lisp/emacs-lisp/subr")'
-        self.assertEqual(census.load_site(source, 'subr'), 0)
-        self.assertEqual(census.load_site(source, 'subr', 1), source.index('(load "lisp/emacs-lisp/subr")'))
-        with self.assertRaises(ValueError):
-            census.load_site(source, 'cus-face')
 
 if __name__ == '__main__':
     unittest.main()

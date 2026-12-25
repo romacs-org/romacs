@@ -11,7 +11,8 @@ use super::window::find_line_end_after_nl;
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_floor, read_byte_slice};
 use crate::buffer::PropertyEdit;
 use crate::buffer::bulk_runs::ByteCharMapper;
-use crate::org::elements::{line_bounds, parse_headline};
+use crate::org::elements::line_bounds;
+use crate::org::headline::parse_headline;
 use crate::org::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_in_polled};
 use crate::org::{self, OrgPoll};
 use crate::prim::{Fault, Leaf};
@@ -33,7 +34,7 @@ impl Leaf<'_> {
         let buffer = self.org_multibyte_buffer()?;
         let byte_pos = self.org_pos_to_byte(buffer, pos)?;
         let cfg = self.org_decode_config(config, false)?;
-        let syms = OrgSyms::resolve(self);
+        let syms = OrgSyms::resolve(self, buffer, Value::NIL);
         let elem = if element == Value::NIL {
             let e = self.org_element_at(pos, config)?;
             if e == Value::NIL || e == syms.fallback {
@@ -117,7 +118,7 @@ impl Leaf<'_> {
         slice: &[u8],
         org_cfg: &org::Config,
     ) -> R<bool> {
-        let mut seen = 0usize;
+        let (mut seen, mut paths) = (0usize, PlainPaths::default());
         for colon in memchr::memchr_iter(b':', slice) {
             seen += 1;
             if seen.is_multiple_of(POLL_STRIDE) {
@@ -130,6 +131,9 @@ impl Leaf<'_> {
                     continue;
                 }
                 let lt_start = colon - ltb.len();
+                if !paths.is_plain(slice, lt_start, colon + 1) {
+                    return Ok(true);
+                }
                 if self.live_syntax_class(buf_st, usize::from(ltb[0]))? != 2 {
                     return Ok(true);
                 }
@@ -175,7 +179,9 @@ impl Leaf<'_> {
             let Some(ce) = self.org_parray_int(elem, SLOT_CONTENTS_END) else {
                 return Ok(ContainerRange::NoObjects);
             };
-            return Ok(ContainerRange::Objects(mapper.byte_of_char(cb)..mapper.byte_of_char(ce)));
+            let (cb, ce) = (mapper.byte_of_char(cb), mapper.byte_of_char(ce));
+            let after = byte_pos > ce || (byte_pos == ce && ce < text.len_bytes());
+            return Ok(if after { ContainerRange::NoObjects } else { ContainerRange::Objects(cb..ce) });
         }
         if el_type == syms.headline {
             let Some(hb) = self.org_parray_int(elem, SLOT_BEGIN) else {
@@ -199,6 +205,30 @@ impl Leaf<'_> {
         Ok(ContainerRange::Fallback)
     }
 
+    /// The objects of `view` that `parent` may hold, or nothing where only Lisp
+    /// can tell: dollars around what may be LaTeX, escapes in a link's path.
+    fn org_scan_objects(
+        &mut self,
+        view: SliceView<'_>,
+        syms: &OrgSyms,
+        org_cfg: &org::Config,
+        parent: Value,
+        in_link: bool,
+        poll: &mut OrgPoll<'_>,
+    ) -> R<Option<Vec<Object>>> {
+        let has = |text: &[u8]| memchr::memmem::find(view.bytes, text).is_some();
+        if memchr::memchr_iter(b'$', view.bytes).nth(1).is_some() || (has(b"[[") && has(b"\\]")) {
+            return Ok(None);
+        }
+        let Ok(mut objs) = parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll) else {
+            return Err(self.org_handle_interrupted());
+        };
+        if let Some((holder, _)) = self.pair(parent) {
+            objs.retain(|obj| may_hold(syms, holder, &obj.kind));
+        }
+        Ok(Some(objs))
+    }
+
     fn org_find_object_at(
         &mut self,
         mut view: SliceView<'_>,
@@ -215,12 +245,22 @@ impl Leaf<'_> {
             if depth >= MAX_OBJECT_DEPTH {
                 return Ok(syms.fallback);
             }
-            let Ok(objs) = parse_objects_in_polled(view.bytes, view.base, &cfg.org, in_link, &mut poll) else {
-                return Err(self.org_handle_interrupted());
+            let Some(objs) = self.org_scan_objects(view, syms, &cfg.org, parent, in_link, &mut poll)? else {
+                return Ok(syms.fallback);
             };
             let mut chosen: Option<(Object, usize)> = None;
+            // Where a LaTeX macro ends, whose arguments hold no objects.
+            let mut macro_end = 0;
             for obj in objs {
-                let pb = trailing_hspaces(view, obj.end);
+                if matches!(obj.kind, ObjectKind::Entity { .. }) {
+                    macro_end = latex_macro_end(view.sub(&(obj.end..view.base + view.bytes.len()))) + obj.end;
+                    if target >= obj.begin && target <= macro_end {
+                        return Ok(syms.fallback);
+                    }
+                } else if obj.begin < macro_end {
+                    return Ok(syms.fallback);
+                }
+                let pb = object_post_blank(view, &obj);
                 if target >= obj.begin && target < obj.end + pb {
                     chosen = Some((obj, pb));
                     break;
@@ -402,8 +442,8 @@ impl Leaf<'_> {
         }
         let stop = self.vm.native_stop();
         let mut poll = OrgPoll::new(Some(&stop));
-        let Ok(objs) = parse_objects_in_polled(view.bytes, view.base, &cfg.org, in_link, &mut poll) else {
-            return Err(self.org_handle_interrupted());
+        let Some(objs) = self.org_scan_objects(view, syms, &cfg.org, parent, in_link, &mut poll)? else {
+            return Ok(None);
         };
         let mut items: Vec<Value> = Vec::with_capacity(objs.len() * 2 + 1);
         let (mut cursor, end_abs) = (view.base, view.base + view.bytes.len());
@@ -412,7 +452,7 @@ impl Leaf<'_> {
             if obj.begin > cursor {
                 items.push(self.org_plain_text(view.sub(&(cursor..obj.begin)), syms.k_parent, parent)?);
             }
-            let pb = trailing_hspaces(view, obj.end);
+            let pb = object_post_blank(view, obj);
             let Some(node) = self.org_build_object_node(view, mapper, syms, &cfg.org, obj, pb, parent)? else {
                 return Ok(None);
             };
@@ -466,6 +506,104 @@ fn object_inner_range(obj: &Object) -> Option<Range<usize>> {
         ObjectKind::RadioTarget { value } => Some(value.clone()),
         _ => None,
     }
+}
+
+/// Whether a `holder` node may hold an object of `kind` itself, per
+/// `org-element-object-restrictions`.  Otherwise it is plain text.
+fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
+    match kind {
+        ObjectKind::LineBreak => ![syms.headline, syms.table_cell, syms.radio_target].contains(&holder),
+        ObjectKind::StatisticsCookie { .. } => ![syms.table_cell, syms.radio_target].contains(&holder),
+        ObjectKind::Link { .. } | ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => holder != syms.radio_target,
+        _ => true,
+    }
+}
+
+/// Tells whether the native scanner surely ends a link where Lisp does.
+#[derive(Default)]
+struct PlainPaths {
+    /// The last plain path read: a type within it needs no second look.
+    known: Range<usize>,
+    /// Where the first `]]` from the last place asked about lies, or the end.
+    close: usize,
+}
+
+impl PlainPaths {
+    /// Whether the link in `text` with its type from `start` and its path from
+    /// `path` on is plain.  Colons come in order, so each byte is read once.
+    fn is_plain(&mut self, text: &[u8], start: usize, path: usize) -> bool {
+        if self.known.contains(&path) {
+            return self.known.end - path > 1;
+        }
+        let (before, rest) = (&text[..start], &text[path..]);
+        if before.ends_with(b"[[") && self.is_bracket_link(text, path) {
+            return true;
+        }
+        let angle = before.ends_with(b"<");
+        let close = match before {
+            _ if angle => Some(b'>'),
+            // A description ends with its link.
+            _ if before.ends_with(b"][") => Some(b']'),
+            _ => None,
+        };
+        let len = rest.iter().position(|b| b.is_ascii_whitespace() || Some(*b) == close).unwrap_or(rest.len());
+        if angle && rest.get(len) != Some(&b'>') {
+            // Lisp lets an angle link run over lines.
+            return false;
+        }
+        let is_end = |b: &u8| matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?' | b')');
+        let len = if angle { len } else { rest[..len].iter().rposition(|b| !is_end(b)).map_or(0, |last| last + 1) };
+        let plain = len > 1
+            && (rest[len - 1].is_ascii_alphanumeric() || rest[len - 1] == b'/')
+            && rest[..len].iter().all(|b| b.is_ascii_alphanumeric() || b"/.-_~?=&%#+@:,;!".contains(b));
+        if plain && !angle {
+            self.known = path..path + len;
+        }
+        plain
+    }
+
+    /// Whether the path from `path` on ends as `[[path]]` or `[[path][..]]`.
+    fn is_bracket_link(&mut self, text: &[u8], path: usize) -> bool {
+        let rest = &text[path..];
+        let len = rest.iter().position(|b| b.is_ascii_whitespace() || matches!(b, b'[' | b']')).unwrap_or(rest.len());
+        if rest[len..].starts_with(b"]]") {
+            return true;
+        }
+        if !rest[len..].starts_with(b"][") {
+            return false;
+        }
+        // A description has a character at least.
+        let from = path + len + 3;
+        if self.close < from {
+            self.close = text.get(from..).and_then(|after| memchr::memmem::find(after, b"]]")).map_or(text.len(), |at| from + at);
+        }
+        self.close < text.len()
+    }
+}
+
+/// How much of `rest`, after a macro's name, its arguments take: `*[..]{..}`.
+fn latex_macro_end(rest: &[u8]) -> usize {
+    let mut at = usize::from(rest.first() == Some(&b'*'));
+    while let Some(close) = match rest.get(at) {
+        Some(b'[') => Some(b']'),
+        Some(b'{') => Some(b'}'),
+        _ => None,
+    } {
+        let inner = rest[at + 1..].iter().position(|&b| match close {
+            b']' => matches!(b, b'[' | b']' | b'{' | b'}' | b'\n'),
+            _ => matches!(b, b'{' | b'}' | b'\n'),
+        });
+        match inner {
+            Some(len) if rest[at + 1 + len] == close => at += len + 2,
+            _ => break,
+        }
+    }
+    at
+}
+
+/// Blanks after `obj`.  A line break ends its line, so it has none.
+fn object_post_blank(view: SliceView<'_>, obj: &Object) -> usize {
+    if matches!(obj.kind, ObjectKind::LineBreak) { 0 } else { trailing_hspaces(view, obj.end) }
 }
 
 fn trailing_hspaces(view: SliceView<'_>, abs_pos: usize) -> usize {

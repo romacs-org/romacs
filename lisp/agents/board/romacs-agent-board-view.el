@@ -28,6 +28,7 @@
 (require 'romacs-agent-board-order)
 (require 'romacs-list)
 (require 'romacs-popup)
+(require 'romacs-quantity)
 
 ;;; Faces and options
 
@@ -366,7 +367,7 @@ Each row is a plist of :kind (`thread', `history' or `more'),
          (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
                    romacs-agent-board--more-sessions))
          (said (or (romacs-agent-board--at-work rows)
-                   (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
+                   (propertize (romacs-counted count "session") 'face 'romacs-popup-also))))
     ;; A narrow board has no room for it beside its name.
     (if (and (>= width 48) (romacs-agent-board--calm-p rows))
         (concat (propertize "nothing needs you · " 'face 'romacs-popup-also) said)
@@ -465,12 +466,15 @@ another machine's, listed for every view at once, always do."
 (defvar-local romacs-agent-board--drawn-look nil "Snapshot of `romacs-agent-board--look' at the last draw.")
 
 (defun romacs-agent-board--font-changed ()
-  "Measure and draw the board's text afresh on its next refresh."
+  "Measure and draw the board's text afresh, at once while it shows."
   (setq romacs-agent-board--small-width nil)
   (when-let* ((buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer (setq romacs-agent-board--drawn-look nil))))
+    (with-current-buffer buffer
+      (setq romacs-agent-board--drawn-look nil)
+      (when (romacs-agent-board--shown) (romacs-agent-board--draw-soon)))))
 
 (add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
+(add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-board--font-changed)
 
 (defun romacs-agent-board--look ()
   "What a line shows that its row does not hold: a change draws all anew."
@@ -478,7 +482,10 @@ another machine's, listed for every view at once, always do."
 
 (defun romacs-agent-board--look-snapshot ()
   "Copy `romacs-agent-board--look', whose glyphs may be edited in place."
-  (mapcar (lambda (part) (if (consp part) (cons (car part) (copy-sequence (cdr part))) part))
+  (mapcar (lambda (part)
+            (if (consp part)
+                (cons (car part) (if (stringp (cdr part)) (copy-sequence (cdr part)) (cdr part)))
+              part))
           (romacs-agent-board--look)))
 
 (defvar-local romacs-agent-board--wanted nil

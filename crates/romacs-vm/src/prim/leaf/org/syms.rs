@@ -3,12 +3,13 @@
 
 use std::ops::Range;
 
-use crate::org::elements::{is_blank_line, line_bounds};
+use crate::org::elements::{Element, ElementKind, Mode, is_blank_line, line_bounds};
 use crate::prim::Leaf;
 use crate::{Known, Value};
 
 pub(super) use super::super::org_tree::{
-    SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END, SLOT_PARENT,
+    SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END,
+    SLOT_GRANULARITY, SLOT_MODE, SLOT_PARENT,
     SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN, SLOT_ROBUST_END, SLOT_SECONDARY, SLOT_TRUE_LEVEL,
     STD_PROP_LEN as STD_LEN,
 };
@@ -32,9 +33,14 @@ impl<'a> SliceView<'a> {
     }
 }
 
-/// Interned Org AST symbol table resolved once per primitive call.
+/// Interned Org AST symbol table resolved once per primitive call, and what
+/// every node that call builds shares.
 #[derive(Clone, Copy)]
 pub(super) struct OrgSyms {
+    /// The buffer the nodes come from, their `:buffer`.
+    pub(super) buffer: Value,
+    /// The `:granularity` elements are read at.
+    pub(super) granularity: Value,
     pub(super) standard_properties: Value,
     pub(super) ast_nil: Value,
     pub(super) org_data: Value,
@@ -89,6 +95,8 @@ pub(super) struct OrgSyms {
     pub(super) k_parameters: Value,
     pub(super) k_switches: Value,
     pub(super) k_preserve_indent: Value,
+    pub(super) k_retain_labels: Value,
+    pub(super) k_use_labels: Value,
     pub(super) k_drawer_name: Value,
     pub(super) k_block_name: Value,
     pub(super) k_arguments: Value,
@@ -105,12 +113,16 @@ pub(super) struct OrgSyms {
     pub(super) sym_bracket: Value,
     pub(super) sym_angle: Value,
     pub(super) sym_plain: Value,
+    pub(super) sym_planning: Value,
+    pub(super) sym_top_comment: Value,
+    pub(super) sym_first_section: Value,
     pub(super) fallback: Value,
 }
 
 impl OrgSyms {
-    pub(super) fn resolve(cx: &mut Leaf<'_>) -> Self {
+    pub(super) fn resolve(cx: &mut Leaf<'_>, buffer: Value, granularity: Value) -> Self {
         Self {
+            buffer, granularity,
             standard_properties: cx.known_symbol(Known::StandardProperties), ast_nil: cx.known_symbol(Known::OrgElementAstNil),
             org_data: cx.known_symbol(Known::OrgData), headline: cx.intern("headline"),
             section: cx.known_symbol(Known::OrgSection), paragraph: cx.intern("paragraph"),
@@ -138,6 +150,7 @@ impl OrgSyms {
             k_key: cx.intern(":key"), k_value: cx.intern(":value"),
             k_language: cx.intern(":language"), k_parameters: cx.intern(":parameters"),
             k_switches: cx.intern(":switches"), k_preserve_indent: cx.intern(":preserve-indent"),
+            k_retain_labels: cx.intern(":retain-labels"), k_use_labels: cx.intern(":use-labels"),
             k_drawer_name: cx.intern(":drawer-name"), k_block_name: cx.intern(":block-name"),
             k_arguments: cx.intern(":arguments"), k_type: cx.intern(":type"),
             k_type_explicit_p: cx.intern(":type-explicit-p"),
@@ -146,7 +159,23 @@ impl OrgSyms {
             sym_done: cx.intern("done"), sym_org: cx.intern("org"),
             sym_standard: cx.intern("standard"), sym_rule: cx.intern("rule"),
             sym_bracket: cx.intern("bracket"), sym_angle: cx.intern("angle"),
-            sym_plain: cx.intern("plain"), fallback: cx.intern("fallback"),
+            sym_plain: cx.intern("plain"), sym_planning: cx.intern("planning"),
+            sym_top_comment: cx.intern("top-comment"), sym_first_section: cx.intern("first-section"),
+            fallback: cx.intern("fallback"),
+        }
+    }
+
+    /// The `:mode` Lisp notes on `elem`.
+    pub(super) fn mode(&self, elem: &Element) -> Value {
+        match (&elem.kind, elem.mode) {
+            (ElementKind::TableRow { .. }, _) => self.table_row,
+            (ElementKind::NodeProperty { .. }, _) => self.node_property,
+            (_, Mode::Body) => Value::NIL,
+            (_, Mode::Planning | Mode::PlanningApart) => self.sym_planning,
+            (_, Mode::PropertyDrawer) => self.property_drawer,
+            (_, Mode::TopComment) => self.sym_top_comment,
+            (_, Mode::FirstSection) => self.sym_first_section,
+            (_, Mode::Section) => self.section,
         }
     }
 }

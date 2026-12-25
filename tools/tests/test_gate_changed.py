@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / 'tools/tests'))
 import impact  # noqa: E402
 import test_impact  # noqa: E402
 GATE = runpy.run_path(str(ROOT / 'tools/gate'), run_name='gate')
-ONLY_STRUCTURAL = ' | '.join(impact.test_file(binary) for binary in impact.STRUCTURAL)
+ONLY_STRUCTURAL = ' | '.join(impact.test_file(binary, ROOT) for binary in impact.STRUCTURAL)
 
 
 class ChangedFilter(unittest.TestCase):
@@ -59,16 +59,16 @@ class ChangedFilter(unittest.TestCase):
         self.assertIn('package(romacs-vm)', selected)
         self.assertIn('package(romacs-vm-gui)', selected)
         # Then the path-gated tests no path of the change calls for are left out.
-        left = ' | '.join(impact.test_file(test) for test in sorted(impact.PATH_GATED))
+        left = ' | '.join(impact.test_file(test, self.repo) for test in sorted(impact.PATH_GATED))
         self.assertTrue(selected.endswith(f'{ONLY_STRUCTURAL}) & not ({left})'))
 
     def test_a_test_file_selects_its_binary_and_the_structural_rules(self):
         self.write('crates/romacs-vm/tests/quit_async.rs')
-        self.assertEqual(self.selected(), impact.test_file('romacs-vm::quit_async') + ' | ' + ONLY_STRUCTURAL)
+        self.assertEqual(self.selected(), impact.test_file('romacs-vm::quit_async', self.repo) + ' | ' + ONLY_STRUCTURAL)
 
     def test_host_backed_python_suite_selects_its_rust_runner(self):
         self.write('crates/romacs-vm-gui/harness/test_find_file_live.py')
-        self.assertIn(impact.test_file('romacs-vm-gui::find_file'), self.selected())
+        self.assertIn(impact.test_file('romacs-vm-gui::find_file', self.repo), self.selected())
 
     def test_docs_and_test_commands_select_no_rust_tests(self):
         self.write('doc/x.org', 'AGENTS.md', 'tools/tests/test_x.py',
@@ -105,7 +105,7 @@ class ChangedFilter(unittest.TestCase):
         self.write('crates/romacs-vm/tests/quit_async.rs')
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
-            self.assertIn('binary_id(romacs-vm::quit_async)', self.selected())
+            self.assertIn('test(/^quit_async::/)', self.selected())
         self.assertIn('not run: popup\n', printed.getvalue())
 
     def cache_run(self, home, **settings):
@@ -201,14 +201,14 @@ class ChangedFilter(unittest.TestCase):
         self.git('checkout', '-q', '-b', 'lane')
         self.write('crates/romacs-vm/tests/quit_async.rs')
         self.assertIsNone(self.selected())
-        self.assertIn('binary_id(romacs-vm::quit_async)', self.selected('trunk'))
+        self.assertIn('test(/^quit_async::/)', self.selected('trunk'))
 
     def test_a_clone_without_the_local_trunk_uses_origins(self):
         self.git('checkout', '-q', '-b', 'lane')
         self.git('update-ref', 'refs/remotes/origin/beta', 'beta')
         self.git('branch', '-q', '-D', 'beta')
         self.write('crates/romacs-vm/tests/quit_async.rs')
-        self.assertIn('binary_id(romacs-vm::quit_async)', self.selected())
+        self.assertIn('test(/^quit_async::/)', self.selected())
 
     def test_paths_select_as_the_same_change_in_a_repository_does(self):
         names = ['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm/tests/quit_async.rs', 'doc/x.org']

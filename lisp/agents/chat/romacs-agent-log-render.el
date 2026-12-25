@@ -27,6 +27,7 @@
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-log-rounds)
+(require 'romacs-agent-log-steps)
 (require 'romacs-agent-incoming)
 (require 'romacs-ui-card)
 
@@ -509,6 +510,7 @@ on RET."
 
 (defun romacs-agent-log-draw (session event)
   "Draw SESSION's EVENT in the current chat."
+  (romacs-agent-log-steps-turn event)
   (pcase (plist-get event :type)
     ('input (romacs-agent-log--prompt event))
     ('attachments (romacs-agent-log--attachments event))
@@ -529,6 +531,7 @@ on RET."
     ('attributed (romacs-agent-log--attributed event))
     ('answered (romacs-agent-log--answered event))
     ('plan (romacs-agent-log--plan session event))
+    ('steps (romacs-agent-log-steps-draw event))
     ('done (romacs-agent-log--done session event))
     ('error (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "error")) 'romacs-agent-log-denied))
     ('unstarted (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "never started"))
@@ -566,8 +569,9 @@ on RET."
   "Describe SESSION's current work beside the divider."
   (let ((state (romacs-agent-driver-state session)))
     (cond ((plist-get state :compaction) "Compacting context")
-          ((plist-get state :thinking) "Thinking")
-          (t (romacs-agent-log--quiet-context session)))))
+          ((plist-get state :thinking) (romacs-agent-log-steps-label "Thinking"))
+          ((romacs-agent-log--quiet-context session))
+          (t (romacs-agent-log-steps-label)))))
 
 (defun romacs-agent-log--doing (session)
   "What SESSION does now, as the separator says it: (STATE . WORDS).
@@ -701,8 +705,8 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
     (when romacs-agent-log--floating
       (romacs-agent-composer-refresh-header (current-buffer)))))
 
-(defun romacs-agent-log--activity-refresh ()
-  "Show the session's unsettled threads and active subagents above the divider."
+(defun romacs-agent-log--activity-refresh (&optional _window)
+  "Show the round's threads and the active subagents above the divider."
   (when romacs-agent-log--input
     (save-restriction
       (widen)
@@ -711,7 +715,9 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
         (romacs-agent-log--writing
           (romacs-agent-log-activity-set romacs-agent-log--session romacs-agent-log-row-width end)
           (set-marker romacs-agent-log--end end))
-        (when (romacs-agent-log-activity-bounds) (romacs-agent-log--tick-start))
+        (when (romacs-agent-log-activity-bounds)
+          (add-hook 'window-size-change-functions #'romacs-agent-log--activity-refresh nil t)
+          (romacs-agent-log--tick-start))
         (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
                    (not (eq (null prior) (null (romacs-agent-log-activity-bounds)))))
           (romacs-agent-log--separator t))))))

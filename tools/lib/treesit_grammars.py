@@ -2,8 +2,7 @@
 """The tree-sitter grammars Romacs ships (crates/romacs-grammars).
 
 Each grammar is the commit its GNU ts mode pins in
-`treesit-language-source-alist', linked into the executable
-(ledger/divergences VM2-TREESIT-BUNDLED).
+`treesit-language-source-alist', linked into the executable.
 
   check [--root ROOT]   Every source file Cargo compiles for a grammar is the
                         one crates/romacs-grammars/sources.json records for
@@ -38,13 +37,17 @@ SOURCE_DIRS = {
     'tsx': 'tsx/src',
     'typescript': 'typescript/src',
 }
-ENTRY = re.compile(r'^\s*"([a-z-]+)" (tree_sitter_[a-z_]+)::\w+, "([^"]+)" "([0-9a-f]{40})";', re.M)
+# The crate behind a module of our own, which gives its grammar another scanner.
+CORRECTED = {
+    'kotlin': 'tree_sitter_kotlin_ng',
+}
+ENTRY = re.compile(r'^\s*"([a-z-]+)" ([a-z_]+)::\w+, "([^"]+)" "([0-9a-f]{40})";', re.M)
 
 
 def table(root):
     """(language, crate, url, commit) of each entry of src/lib.rs's BUNDLED."""
     text = (root / CRATE / 'src/lib.rs').read_text()
-    return [(name, module.replace('_', '-'), url, commit) for name, module, url, commit in ENTRY.findall(text)]
+    return [(name, CORRECTED.get(module, module).replace('_', '-'), url, commit) for name, module, url, commit in ENTRY.findall(text)]
 
 
 def crate_dirs(root):

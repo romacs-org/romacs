@@ -476,7 +476,7 @@ If COMPILE, don't include a \"don't compile\" cookie."
        file 'loaddefs-generate
        :title (concat "automatically extracted " (or type "autoloads"))
        :commentary (and (equal (file-name-nondirectory file) "loaddefs.el")
-                        "tools/lisp-loaddefs makes this file, which stays in the repository because loadup.el loads it before anything could make it."))
+                        "tools/lisp-loaddefs makes this file, which stays in the repository because the boot chain loads it before anything could make it."))
       (when lp
         (insert "(add-to-list 'load-path (directory-file-name
                          (or (file-name-directory #$) (car load-path))))\n\n"))

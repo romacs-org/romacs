@@ -29,6 +29,7 @@
 (require 'romacs-agent-rollback)
 (require 'romacs-agent-renew)
 (require 'romacs-agent-handoff)
+(require 'romacs-quantity)
 
 (defvar romacs-complete-file-preview)
 
@@ -46,21 +47,41 @@
                                      "chat")
                                  'face 'bold)))
 
+(defvar romacs-agent-menu--ordered (make-hash-table :test #'eq :weakness 'key)
+  "Each list of worker rows' (SINCE . THREADS), those that have a row in the
+round that began SINCE, in their order.")
+
+(defun romacs-agent-menu--round-at ()
+  "When the chat's round began, if known."
+  (when-let* ((summary (romacs-agent-log--summary))) (romacs-agent-summary-round-at summary)))
+
 (defun romacs-agent-menu--worker-rows ()
-  "The chat's live delegated rows, in panel order, each naming its worker
-by :id."
-  (when-let* ((summary (romacs-agent-log--summary)))
-    (car (romacs-agent-log-activity-delegated-rows (romacs-agent-summary-children-rows summary)))))
+  "The threads the chat gives a row, those over its cap too, in the order it
+has them, each naming its worker by :id."
+  (when-let* ((summary (romacs-agent-log--summary)) (rows (romacs-agent-summary-children-rows summary)))
+    (let ((since (romacs-agent-menu--round-at)) (kept (gethash rows romacs-agent-menu--ordered)))
+      (unless (and kept (equal (car kept) since))
+        (setq kept (puthash rows (cons since (romacs-agent-log-threads-listed (romacs-agent-log-threads-of rows since))) romacs-agent-menu--ordered)))
+      (cdr kept))))
 
 (defun romacs-agent-menu--thread-rows ()
   "Every thread the chat delegated, settled ones too, in its rows' order,
 each with the state it shows (a settled one's, as it was left)."
   (when-let* ((summary (romacs-agent-log--summary)))
-    (mapcar (lambda (row) (if (eq (plist-get row :key) 'settled) (plist-put (copy-sequence row) :key (plist-get row :inactive)) row))
-            (seq-filter #'romacs-agent-log-activity--thread (romacs-agent-summary-children-rows summary)))))
+    (mapcar (lambda (row) (if (eq (plist-get row :key) 'settled) (plist-put (copy-sequence row) :key (romacs-agent-log-threads-key row)) row))
+            (seq-filter #'romacs-agent-log-threads-id (romacs-agent-summary-children-rows summary)))))
+
+(defun romacs-agent-menu--round-rows ()
+  "The threads of the chat's round: those with a row as the chat has them,
+then those that are done, the last first."
+  (let ((since (romacs-agent-menu--round-at)))
+    (append (romacs-agent-menu--worker-rows)
+            (sort (seq-filter (lambda (row) (and (romacs-agent-log-threads-ended-p row since) (not (romacs-agent-log-threads-failed-p row))))
+                              (romacs-agent-menu--thread-rows))
+                  (lambda (a b) (> (plist-get a :ended) (plist-get b :ended)))))))
 
 (defun romacs-agent-menu--workers ()
-  "The ids of the chat's live delegated sessions, in panel order."
+  "The ids of the threads the chat gives a row, in its order."
   (mapcar (lambda (row) (plist-get row :id)) (romacs-agent-menu--worker-rows)))
 
 (defvar-local romacs-agent-menu--shown nil
@@ -83,9 +104,9 @@ saying so when it settled since.")
                   'keymap-popup-preformatted t))))
 
 (defun romacs-agent-menu--open-worker (id)
-  "Open the chat of worker ID if it is still among the unsettled workers."
+  "Open the chat of worker ID if the chat still gives it a row."
   (let ((child (and (member id (romacs-agent-menu--workers)) (romacs-agent-get id))))
-    (if (and child (not (romacs-agent-settled-p child)))
+    (if (and child (romacs-agent-log-threads-listed-p (romacs-agent-ui--child-row child) (romacs-agent-menu--round-at)))
         (romacs-agent-show child)
       (user-error "%s is no longer in the Workers list" (if child (romacs-agent-title child) id)))))
 
@@ -99,22 +120,34 @@ saying so when it settled since.")
 (defun romacs-agent-menu--thread-line (row)
   "Thread ROW as a line to choose: its state's mark, its title, its state
 and its id, which makes the line its own whatever the titles."
-  (let ((state (assq (plist-get row :key) romacs-agent-log-activity--delegated-states))
-        (id (romacs-agent-log-activity--thread row)))
+  (let ((state (assq (romacs-agent-log-threads-key row) romacs-agent-log-threads-states))
+        (id (romacs-agent-log-threads-id row)))
     (concat (romacs-agent-glyph (nth 1 state)) " " (or (plist-get row :title) "Delegated thread") "  "
-            (propertize (or (romacs-agent-log-activity--delegated-label row) "Done") 'face 'shadow) "  "
+            (propertize (or (romacs-agent-log-threads-label row) "Done") 'face 'shadow) "  "
             (propertize (romacs-agent--short id) 'face 'shadow))))
+
+(defun romacs-agent-menu--choose-thread (rows)
+  "Open the chat of one of thread ROWS, chosen by its title and state."
+  (let* (;; Its id makes each line its own, whatever the titles.
+         (named (mapcar (lambda (row) (cons (romacs-agent-menu--thread-line row) (romacs-agent-log-threads-id row))) rows))
+         (id (cdr (assoc (romacs-agent--read-ordered "Thread: " (mapcar #'car named) nil nil t) named))))
+    (romacs-agent-show (or (romacs-agent-get id) (user-error "Thread %s is gone" id)))))
 
 (defun romacs-agent-menu-threads ()
   "Open the chat of a thread this chat delegated, live or not, chosen from
 all of them by its title and state."
   (interactive nil romacs-agent-log-mode)
-  (let* ((rows (or (romacs-agent-menu--thread-rows) (user-error "This chat delegated no threads")))
-         ;; Its id makes each line its own, whatever the titles.
-         (named (mapcar (lambda (row) (cons (romacs-agent-menu--thread-line row) (romacs-agent-log-activity--thread row)))
-                        rows))
-         (id (cdr (assoc (romacs-agent--read-ordered "Thread: " (mapcar #'car named) nil nil t) named))))
-    (romacs-agent-show (or (romacs-agent-get id) (user-error "Thread %s is gone" id)))))
+  (romacs-agent-menu--choose-thread
+   (or (romacs-agent-menu--thread-rows) (user-error "This chat delegated no threads"))))
+
+(defun romacs-agent-menu-round-threads ()
+  "Open the chat of a thread of this chat's round, chosen by its title and
+state: one that has not ended, or ended since you last wrote here."
+  (interactive nil romacs-agent-log-mode)
+  (romacs-agent-menu--choose-thread
+   (or (romacs-agent-menu--round-rows) (user-error "This round has no threads"))))
+
+(keymap-set romacs-agent-log-round-map "<remap> <romacs-agent-log-open>" #'romacs-agent-menu-round-threads)
 
 ;;; The session's commands, as the menu offers them
 
@@ -124,9 +157,7 @@ kill the chat (`romacs-agent-settle-recorded').  Say when its delegated
 tasks are still at work: their results wait for it."
   (interactive nil romacs-agent-log-mode)
   (let* ((summary (or (romacs-agent-log--summary) (user-error "This chat has no thread")))
-         (working (cl-some (lambda (child) (and (plist-get child :id)
-                                                (memq (plist-get child :key) romacs-agent-ui--live-keys)))
-                           (romacs-agent-summary-children-rows summary))))
+         (working (> (romacs-agent-summary-count summary :threads) 0)))
     (unless (romacs-agent-settle-recorded (romacs-agent-summary-id summary))
       (user-error "That thread is gone"))
     (kill-buffer (current-buffer))
@@ -503,7 +534,7 @@ you say so."
                      (run-at-time 0 nil
                                   (lambda ()
                                     (pcase outcome
-                                      (`(:done ,n) (message "Rolled back %d turn%s" n (if (= n 1) "" "s")))
+                                      (`(:done ,n) (message "Rolled back %s" (romacs-counted n "turn")))
                                       (`(:clobbered ,names)
                                        (if (yes-or-no-p (format "Changed meanwhile by something else: %s.  Restore them anyway? "
                                                                 (string-join names ", ")))
@@ -609,7 +640,7 @@ the session, the view."
   "8" ((lambda () (romacs-agent-menu--worker-label 7)) romacs-agent-menu-open-worker)
   "9" ((lambda () (romacs-agent-menu--worker-label 8)) romacs-agent-menu-open-worker)
   "t" ((lambda () (let ((n (length (romacs-agent-menu--thread-rows))))
-                    (and (> n 0) (format "All %d threads" n))))
+                    (and (> n 0) (if (= n 1) "The only thread" (format "All %d threads" n)))))
        romacs-agent-menu-threads)
   :row
   :group ("Session" :if #'romacs-agent-log--commands-p)

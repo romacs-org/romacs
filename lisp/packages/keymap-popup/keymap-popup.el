@@ -1448,7 +1448,10 @@ target.  Inapt-key handling is folded into the keep-pred via
                    (with-current-buffer (if (buffer-live-p source) source (current-buffer))
                      (keymap-popup--resolve-descriptions
                       candidates (plist-get active :keymap)))
-                 (plist-get active :descriptions))))
+                 (plist-get active :descriptions)))
+         (exit (plist-get active :exit-key))
+         (controls (delq nil (mapcar #'keymap-popup--key-events
+                                     (cl-list* exit "C-u" (keymap-popup--paging-keys exit t))))))
     ;; These keys are popup controls, regardless of their source bindings.
     ;; Do not advertise (or make clickable) an action they cannot execute.
     (keymap-popup--map-groups
@@ -1459,11 +1462,7 @@ target.  Inapt-key handling is folded into the keep-pred via
         (seq-remove
          (lambda (entry)
            (let ((events (keymap-popup--key-events (plist-get entry :key))))
-             (seq-some (lambda (key)
-                         (let ((control (keymap-popup--key-events key)))
-                           (and control
-                                (equal control (seq-take events (length control))))))
-                       (cl-list* (plist-get active :exit-key) "C-u" (keymap-popup--paging-keys (plist-get active :exit-key) t)))))
+             (seq-some (lambda (control) (equal control (seq-take events (length control)))) controls)))
          (plist-get group :entries)))))))
 
 (defun keymap-popup--inapt-key-p (buf key-str)
@@ -2661,6 +2660,16 @@ and dispatch still select the current native description and binding."
       row))
    descriptions))
 
+;; Romacs: the maps below may insert or send a letter of a layout that writes
+;; no Latin.  Where MAP binds the Latin letter of its key, the key is refused,
+;; and the Latin one tried; any other key stays theirs, as a Latin one does.
+(defun keymap-popup--letter-binding (map)
+  "The binding by which MAP, a popup's, refuses a key it takes as a Latin one."
+  (list 'menu-item "" #'undefined
+        :filter (lambda (command)
+                  (let ((latin (romacs-latin-key last-input-event)))
+                    (and latin (lookup-key map (vector latin)) command)))))
+
 (defun keymap-popup--build-wrapper-map (keymap descriptions buf exit-key)
   "Build wrapper keymap over KEYMAP with DESCRIPTIONS for BUF.
 EXIT-KEY and entry handlers layer over KEYMAP.  Shadowing entry
@@ -2672,6 +2681,8 @@ here at keypress time."
                       keymap descriptions buf)
                      (keymap-popup--core-overrides exit-key))))
     (set-keymap-parent map keymap)
+    (unless (command-remapping 'self-insert-command nil keymap)
+      (define-key map [remap self-insert-command] (keymap-popup--letter-binding map)))
     (pcase-dolist (`(,key . ,cmd) overrides)
       (keymap-set map key cmd))
     map))

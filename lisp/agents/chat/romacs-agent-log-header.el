@@ -20,6 +20,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-composer)
+(require 'romacs-quantity)
 
 (defun romacs-agent-ui--harness-icon (harness)
   (let* ((icon (or (plist-get (cdr (gethash harness romacs-agent--driver-table)) :icon) 'chip-working))
@@ -228,8 +229,9 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
 
 (defun romacs-agent-log--header (inputs pending elapsed history)
   "Render the chat header from INPUTS, PENDING requests and ELAPSED seconds.
-HISTORY says the chat shows a read-only transcript."
-  (concat (romacs-agent-ui--header-text inputs)
+HISTORY says the chat shows a read-only transcript.  What waits on the
+user is said once: its count stands for the state."
+  (concat (romacs-agent-ui--header-text (if (> pending 0) (plist-put (copy-sequence inputs) :state nil) inputs))
           (when (> pending 0)
             (propertize (format "  %s %d wait%s on you" (romacs-agent-glyph 'asks) pending (if (= pending 1) "s" ""))
                         'face 'romacs-agent-log-ask))
@@ -240,7 +242,7 @@ HISTORY says the chat shows a read-only transcript."
                                 'face 'romacs-agent-log-header-key)
                     " resumes"))
           (when elapsed
-            (concat (propertize (format "  %ds · " elapsed) 'face 'romacs-agent-log-note)
+            (concat (propertize (concat "  " (romacs-duration elapsed) " · ") 'face 'romacs-agent-log-note)
                     (romacs-key-hint "\\[romacs-agent-log-interrupt] stops" 'romacs-agent-log-note)))))
 
 (provide 'romacs-agent-log-header)

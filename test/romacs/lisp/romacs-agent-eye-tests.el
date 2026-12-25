@@ -111,18 +111,18 @@ them inherits."
         (should-not (string-search "**" text))))))
 
 (ert-deftest romacs-agent-eye-a-sender-is-cut-at-a-word ()
-  (should (equal (romacs-agent-log-rounds--words "lane chat (claude3): agents ADE showcase: visible work" 30)
+  (should (equal (romacs-truncate-words "lane chat (claude3): agents ADE showcase: visible work" 30)
                  (concat "lane chat (claude3): agents" (truncate-string-ellipsis))))
-  (should (equal (romacs-agent-log-rounds--words "short" 30) "short"))
-  (should (equal (romacs-agent-log-rounds--words "alpha C++ more text" (+ 9 (string-width (truncate-string-ellipsis))))
+  (should (equal (romacs-truncate-words "short" 30) "short"))
+  (should (equal (romacs-truncate-words "alpha C++ more text" (+ 9 (string-width (truncate-string-ellipsis))))
                  (concat "alpha C++" (truncate-string-ellipsis))))
   ;; A word that ends at the cut is kept whole.
-  (should (equal (romacs-agent-log-rounds--words "alpha beta more" (+ 10 (string-width (truncate-string-ellipsis))))
+  (should (equal (romacs-truncate-words "alpha beta more" (+ 10 (string-width (truncate-string-ellipsis))))
                  (concat "alpha beta" (truncate-string-ellipsis))))
-  (should (equal (romacs-agent-log-rounds--words "lane board-buffer (agent board as a buffer, glanceable + pretty)" 56)
+  (should (equal (romacs-truncate-words "lane board-buffer (agent board as a buffer, glanceable + pretty)" 56)
                  (concat "lane board-buffer (agent board as a buffer, glanceable" (truncate-string-ellipsis))))
   ;; One word longer than the room: cut inside it, as nothing else can.
-  (should (<= (string-width (romacs-agent-log-rounds--words (make-string 50 ?x) 30)) 30)))
+  (should (<= (string-width (romacs-truncate-words (make-string 50 ?x) 30)) 30)))
 
 (defun romacs-agent-eye-tests--rendered (text)
   "TEXT, Markdown, as it shows with its marks hidden."
@@ -283,7 +283,7 @@ them inherits."
     (draw :type 'thinking :text "First thought.\n\nSecond")
     (draw :type 'thinking :text " thought.\n\nThird.")
     (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end)
-                   "💭 First thought.\n\n💭 Second thought.\n\n💭 Third.\n"))))
+                   "∴ First thought.\n\n∴ Second thought.\n\n∴ Third.\n"))))
 
 (ert-deftest romacs-agent-eye-copy-keeps-the-prompt-mark ()
   (romacs-agent-eye-tests--chat

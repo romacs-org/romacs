@@ -23,12 +23,12 @@ impl Walk<'_> {
         };
         let slot = line.slot_at(byte);
         let (a, h, nominal, space) = self.metrics(slot);
-        let (ascent, height) = cell.rise;
+        let (ascent, height) = self.context.spacing.pad(cell.rise);
         let end = cell.end.min(line.len());
         let shown = Shown::Composed { end, advance: cell.width };
         let step = self.box_step(slot, end, true, state.box_open, &mut 0);
         Character { byte, ch, slot, shown, ascent, height, cell: nominal, space, step,
-                    opening: !state.box_open, mixed: (ascent, height) != (a, h) }
+                    opening: !state.box_open, mixed: cell.rise != (a, h) }
     }
 
     /// Stop at LIMIT for a window start or an already fitted row. The compact

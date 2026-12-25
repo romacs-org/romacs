@@ -175,6 +175,33 @@ fn yank_sends_the_kill_as_a_paste() {
     assert_eq!(got.last().unwrap(), &b"\x1b[200~a[201~bc\x1b[201~".to_vec(), "A_BRACKETED_PASTE_CANNOT_END_ITSELF: {got:?}");
 }
 
+/// A middle click in a terminal, from another window, selects it and pastes
+/// the primary selection as its shell asks; a program that takes the mouse
+/// gets the click.
+#[test]
+fn a_middle_click_pastes_the_primary_selection_to_the_shell() {
+    let (mut vm, state) = setup();
+    open(&mut vm);
+    state.borrow_mut().input.bracketed_paste = true;
+    vm.eval_source(r#"
+        (defalias 'gui-get-primary-selection (lambda () "one\ntwo"))
+        (put 'mouse-2 'event-kind 'mouse-click)
+        (setq term-window (selected-window))
+        (select-window (split-window))
+        (switch-to-buffer "elsewhere")
+        (defun middle-click ()
+          (let ((click (vector (list 'mouse-2 (list term-window 1 '(45 . 42) 0)))))
+            (call-interactively (key-binding click) nil click)))
+        (middle-click)
+    "#).unwrap();
+    assert_eq!(sent(&state), vec![b"\x1b[200~one\ntwo\x1b[201~".to_vec()]);
+    assert_eq!(printed(&mut vm, "(eq (selected-window) term-window)"), "t");
+    state.borrow_mut().input.mouse_mode = MOUSE_REPORT_CLICK | MOUSE_SGR;
+    vm.eval_source("(romacs-term--sequence-start)").unwrap();
+    assert_eq!(printed(&mut vm, "(list (key-binding [down-mouse-2]) (key-binding [mouse-2]))"),
+        "(romacs-term-mouse-down romacs-term-mouse-up)");
+}
+
 #[test]
 fn a_window_moved_off_the_cursor_is_an_emacs_buffer_until_typing() {
     let (mut vm,state)=setup(); open(&mut vm);

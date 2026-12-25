@@ -150,6 +150,55 @@ impl Mark {
     }
 }
 
+/// What the character before a gap was, as far as a mark may ask.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Behind(pub(crate) u8);
+
+impl Behind {
+    pub(crate) const NEWLINE: Self = Self(1);
+    pub(crate) const WORD: Self = Self(2);
+    pub(crate) const SYMBOL: Self = Self(4);
+
+    pub(crate) fn has(self, one: Self) -> bool {
+        self.0 & one.0 != 0
+    }
+}
+
+impl std::ops::BitOr for Behind {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+impl std::ops::BitAnd for Behind {
+    type Output = Self;
+    fn bitand(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+}
+
+impl Mark {
+    /// What it asks of the character before a gap.
+    pub(crate) fn asks_behind(self) -> Behind {
+        match self {
+            Self::LineStart => Behind::NEWLINE,
+            Self::WordBound | Self::NotWordBound | Self::WordStart | Self::WordEnd => Behind::WORD,
+            Self::SymbolStart | Self::SymbolEnd => Behind::SYMBOL,
+            Self::LineEnd | Self::TextStart | Self::TextEnd | Self::Placed => Behind::default(),
+        }
+    }
+
+    /// What it asks of the one after.
+    pub(crate) fn asks_ahead(self) -> Behind {
+        match self {
+            Self::LineStart => Behind::default(),
+            Self::LineEnd => Behind::NEWLINE,
+            other => other.asks_behind(),
+        }
+    }
+}
+
 /// The immutable input to one match: a pattern and a window whose `stop`
 /// lies in its text.
 #[derive(Clone, Copy)]
@@ -201,6 +250,18 @@ impl<'a> Subject<'a> {
             Mark::SymbolStart => d < self.stop && in_symbol(self.after(d)) && !in_symbol(self.before(d)),
             Mark::SymbolEnd => in_symbol(self.before(d)) && !in_symbol(self.after(d)),
         }
+    }
+
+    /// All a mark may ask of the character before D.
+    pub(crate) fn behind(&self, d: usize, asked: Behind) -> Behind {
+        let mut is = Behind::default();
+        if asked.has(Behind::NEWLINE) && d > 0 && self.text[d - 1] == b'\n' { is = is | Behind::NEWLINE; }
+        if asked.has(Behind::WORD | Behind::SYMBOL) {
+            let class = self.before(d);
+            if is_word(class) { is = is | Behind::WORD; }
+            if in_symbol(class) { is = is | Behind::SYMBOL; }
+        }
+        is & asked
     }
 
     fn word_bound(&self, d: usize) -> bool {

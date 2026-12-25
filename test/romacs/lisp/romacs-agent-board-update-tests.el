@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-test-stored))
 (require 'romacs-agent-board)
 (require 'romacs-agent-ui)
 (require 'romacs-agent-reap)
@@ -27,35 +29,38 @@
     (romacs-agent-ui--children-flush)))
 
 (defmacro romacs-agent-board-update-tests--with (&rest body)
+  "BODY in a board of sessions of its own, `drawn' the threads it drew, and a
+state root of its own: a board reads and settles what is on disk too."
   (declare (indent 0))
-  `(save-window-excursion
-     (with-temp-buffer
-       (let ((romacs-agent-board--name (buffer-name))
-             (dir (make-temp-file "board-update-" t))
-             (romacs-agent--sessions (make-hash-table :test #'equal))
-             (romacs-agent--children (make-hash-table :test #'equal))
-             (romacs-agent--summaries (make-hash-table :test #'equal))
-             (romacs-agent-ui--announced (make-hash-table :test #'eq))
-             (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
-             (romacs-agent-ui--children-timer nil)
-             ;; Every change drawn and sorted at once: romacs-agent-board-order-tests.el
-             ;; has rows that wait.
-             (romacs-agent-board-still-seconds 0)
-             (romacs-agent-board-finished-limit nil)
-             (romacs-agent-board--draw-seconds 0)
-             (romacs-agent-event-functions '(romacs-agent-board--listing-event romacs-agent-ui--on-event))
-             (romacs-agent-ui-changed-hook '(romacs-agent-board--local-refresh))
-             drawn)
-         (switch-to-buffer (current-buffer))
-         (romacs-agent-board-mode)
-         (let ((line romacs-list-line-function))
-           (setq-local romacs-list-line-function
-                       (lambda (row width)
-                         (when (memq (plist-get row :kind) '(thread history)) (push (plist-get row :id) drawn))
-                         (funcall line row width))))
-         (unwind-protect (let ((default-directory (file-name-as-directory dir))) ,@body)
-           (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
-           (delete-directory dir t))))))
+  `(romacs-agent-test-with-store
+     (save-window-excursion
+       (with-temp-buffer
+         (let ((romacs-agent-board--name (buffer-name))
+               (dir (make-temp-file "board-update-" t))
+               (romacs-agent--sessions (make-hash-table :test #'equal))
+               (romacs-agent--children (make-hash-table :test #'equal))
+               (romacs-agent--summaries (make-hash-table :test #'equal))
+               (romacs-agent-ui--announced (make-hash-table :test #'eq))
+               (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
+               (romacs-agent-ui--children-timer nil)
+               ;; Every change drawn and sorted at once: romacs-agent-board-order-tests.el
+               ;; has rows that wait.
+               (romacs-agent-board-still-seconds 0)
+               (romacs-agent-board-finished-limit nil)
+               (romacs-agent-board--draw-seconds 0)
+               (romacs-agent-event-functions '(romacs-agent-board--listing-event romacs-agent-ui--on-event))
+               (romacs-agent-ui-changed-hook '(romacs-agent-board--local-refresh))
+               drawn)
+           (switch-to-buffer (current-buffer))
+           (romacs-agent-board-mode)
+           (let ((line romacs-list-line-function))
+             (setq-local romacs-list-line-function
+                         (lambda (row width)
+                           (when (memq (plist-get row :kind) '(thread history)) (push (plist-get row :id) drawn))
+                           (funcall line row width))))
+           (unwind-protect (let ((default-directory (file-name-as-directory dir))) ,@body)
+             (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
+             (delete-directory dir t)))))))
 
 (defun romacs-agent-board-update-tests--finish (session)
   "Deliver a turn end through SESSION's harness."
@@ -68,6 +73,15 @@
                                         "result" (romacs-mcp--object "stopReason" "end_turn"))))))
     (romacs-agent--record session (romacs-mcp--object "seq" 4 "out" out))
     (romacs-agent-board-update-tests--flush)))
+
+(ert-deftest romacs-agent-board-update-a-new-mark-draws-the-board ()
+  "A board on screen takes a changed mark at once, no thread having moved."
+  (romacs-agent-board-update-tests--with
+    (romacs-agent-board-update-tests--add "a" 'claude 10)
+    (romacs-agent-board--redraw t)
+    (let ((romacs-agent-glyph-alist romacs-agent-glyph-alist))
+      (customize-set-variable 'romacs-agent-glyph-alist (cons '(claude . "C!") romacs-agent-glyph-alist))
+      (should (string-search "C! claude" (buffer-string))))))
 
 (ert-deftest romacs-agent-board-updates-only-the-seen-thread-across-ranks ()
   (dolist (harness '(codex claude agy))

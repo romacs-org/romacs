@@ -93,12 +93,6 @@ and unreadMessages, those that result predates."
       (puthash "unreadMessages" (vconcat (cdr read)) object))
     object))
 
-(defun romacs-agent-task-read-workers-active (summary)
-  "How many of the session SUMMARY says's workers still go on: their state
-key one of `romacs-agent-ui--live-keys'."
-  (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-ui--live-keys))
-               (romacs-agent-summary-children-rows summary)))
-
 ;;; Reading: a session's latest events, bounded
 
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
@@ -262,7 +256,7 @@ those, history in older segments is left out, and said to be."
 ;;; Items: events as T3 Code's timeline items
 
 (defconst romacs-agent-task-read--notices
-  '(status error unstarted compacted renewed exit gap seam large approval plan answered rolled-back)
+  '(status steps error unstarted compacted renewed exit gap seam large approval plan answered rolled-back)
   "The events the activity view lists as notices.")
 
 (cl-defstruct (romacs-agent-task-read--fold (:constructor romacs-agent-task-read--fold-make) (:copier nil))
@@ -335,11 +329,20 @@ gives that item its status and output."
          (let ((output (plist-get event :output)))
            (plist-put item :text (if (stringp output) output (and output (format "%s" output))))))))))
 
+(defun romacs-agent-task-read--steps (event)
+  "The step list EVENT gives, as text: its note, then a line a step."
+  (mapconcat #'identity
+             (append (ensure-list (plist-get event :note))
+                     (mapcar (lambda (step) (format "[%s] %s" (plist-get step :status) (plist-get step :text)))
+                             (plist-get event :steps)))
+             "\n"))
+
 (defun romacs-agent-task-read--notice (fold event)
   "Push EVENT onto FOLD as a notice, when the activity view lists its kind
 \(`romacs-agent-task-read--notices'): a state the chat notes, an error, a
 compaction, a renewal."
-  (let ((type (plist-get event :type)) (text (plist-get event :text)))
+  (let* ((type (plist-get event :type))
+         (text (if (eq type 'steps) (romacs-agent-task-read--steps event) (plist-get event :text))))
     (when (and (memq type romacs-agent-task-read--notices)
                (not (and (eq type 'status) (member text '("requesting" "selection armed")))))
       (romacs-agent-task-read--push

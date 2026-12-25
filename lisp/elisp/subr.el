@@ -1759,8 +1759,6 @@ keymap.")
                   (define-key map vec1 #'self-insert-command)
                   (setq from (1+ from))))))
       (funcall f #o040 #o0177)
-      (when (eq system-type 'ms-dos)      ;FIXME: Why?
-        (funcall f #o0200 #o0240))
       (funcall f #o0240 #o0400))
 
     (define-key map "\C-a" #'beginning-of-line)
@@ -2027,12 +2025,13 @@ pixels.  POSITION should be a list of the form returned by
 (defun posn-col-row (position &optional use-window)
   "Return the nominal column and row in POSITION, measured in characters.
 The column and row values are approximations calculated from the x
-and y coordinates in POSITION and the frame's default character width
-and default line height, including spacing.
+and y coordinates in POSITION, the frame's default character width
+and the height of a line of default text in the window POSITION
+indicates, with its zoom level and `line-spacing'.
 
 If USE-WINDOW is non-nil, use the typical width of a character in
-the window indicated by POSITION instead of the frame.  (This
-makes a difference is a window has a zoom level.)
+that window instead of the frame.  (This makes a difference if the
+window has a zoom level.)
 
 For a scroll-bar event, the result column is 0, and the row
 corresponds to the vertical position of the click in the scroll bar.
@@ -2055,24 +2054,8 @@ and `event-end' functions."
      ((eq area 'horizontal-scroll-bar)
       (cons (scroll-bar-scale pair (window-width window)) 0))
      (t
-      (if use-window
-          (cons (/ (car pair) (window-font-width window))
-                (/ (cdr pair) (window-font-height window)))
-        ;; FIXME: This should take line-spacing properties on
-        ;; newlines into account.
-        (let* ((spacing (when (display-graphic-p frame)
-                          (or (with-current-buffer
-                                  (window-buffer (frame-selected-window frame))
-                                (total-line-spacing))
-                              (total-line-spacing
-                               (frame-parameter frame 'line-spacing))))))
-	  (cond ((floatp spacing)
-	         (setq spacing (truncate (* spacing
-					    (frame-char-height frame)))))
-	        ((null spacing)
-	         (setq spacing 0)))
-	  (cons (/ (car pair) (frame-char-width frame))
-	        (/ (cdr pair) (+ (frame-char-height frame) spacing)))))))))
+      (cons (/ (car pair) (if use-window (window-font-width window) (frame-char-width frame)))
+            (/ (cdr pair) (if window (window-default-line-height window) (frame-char-height frame))))))))
 
 (defun posn-actual-col-row (position)
   "Return the window row number in POSITION and character number in that row.
@@ -2223,12 +2206,6 @@ among other things, holds dynamic variable bindings and `unwind-protect'
 activations.  To prevent runaway recursion, use `max-lisp-eval-depth'
 instead; it will indirectly limit the specpdl stack size as well.")
 (make-obsolete-variable 'max-specpdl-size nil "29.1")
-
-(make-obsolete-variable 'comp-enable-subr-trampolines
-                        'native-comp-enable-subr-trampolines
-                        "29.1")
-
-(defvaralias 'comp-enable-subr-trampolines 'native-comp-enable-subr-trampolines)
 
 (make-obsolete-variable 'native-comp-deferred-compilation
                         'native-comp-jit-compilation
@@ -3301,26 +3278,7 @@ This is to `put' what `defalias' is to `fset'."
         (setcdr ps (cons symbol (cdr ps))))))
   (put symbol prop val))
 
-(defvar comp-native-version-dir)
-(defvar native-comp-eln-load-path)
-(declare-function native-comp-function-p "data.c")
-(declare-function native-comp-unit-file "data.c")
-(declare-function subr-native-comp-unit "data.c")
-(declare-function comp-el-to-eln-rel-filename "comp.c")
-
-(defun locate-eln-file (eln-file)
-  "Locate a native-compiled ELN-FILE by searching its load path.
-This function looks in directories named by `native-comp-eln-load-path'."
-  (declare (important-return-value t))
-  (or (locate-file-internal (concat comp-native-version-dir "/" eln-file)
-		   native-comp-eln-load-path)
-      (locate-file-internal
-       ;; Preloaded *.eln files live in the preloaded/ subdirectory of
-       ;; the last entry in `native-comp-eln-load-path'.
-       (concat comp-native-version-dir "/preloaded/" eln-file)
-       (last native-comp-eln-load-path))))
-
-(defun symbol-file (symbol &optional type native-p)
+(defun symbol-file (symbol &optional type _native-p)
   "Return the name of the file that defined SYMBOL.
 The value is normally an absolute file name.  It can also be nil,
 if the definition is not associated with any file.  If SYMBOL
@@ -3332,13 +3290,8 @@ If TYPE is `defun', `defvar', or `defface', that specifies function
 definition, variable definition, or face definition only.
 Otherwise TYPE is assumed to be a symbol property.
 
-If NATIVE-P is non-nil, and SYMBOL was loaded from a .eln file,
-this function will return the absolute file name of that .eln file,
-if found.  Note that if the .eln file is older than its source .el
-file, Romacs won't load such an outdated .eln file, and this function
-will not return it.  If the .eln file couldn't be found, or is
-outdated, the function returns the corresponding .elc or .el file
-instead.
+A third argument is accepted and ignored: it asks for the .eln file of
+a native-compiled function, and Romacs has none.
 
 This function only works for symbols defined in Lisp files.  For
 symbols that are defined in C files, use `help-C-file-name'
@@ -3349,59 +3302,25 @@ instead."
 	   (autoloadp (symbol-function symbol)))
       (locate-library
        (nth 1 (symbol-function symbol)))
-    (if (and native-p (or (null type) (eq type 'defun))
-	     (symbolp symbol)
-	     (native-comp-available-p)
-	     ;; If it's a defun, we have a shortcut.
-	     (native-comp-function-p (symbol-function symbol)))
-	;; native-comp-unit-file returns unnormalized file names.
-	(expand-file-name (native-comp-unit-file (subr-native-comp-unit
-						  (symbol-function symbol))))
-      (let ((elc-file
-	     (catch 'found
-	       (pcase-dolist (`(,file . ,elems) load-history)
-		 (when (if type
-			   (if (eq type 'defvar)
-			       ;; Variables are present just as their
-			       ;; names.
-			       (member symbol elems)
-			     ;; Many other types are represented as
-			     ;; (TYPE . NAME).
-			     (or (member (cons type symbol) elems)
-				 (memq
-				  symbol
-				  (alist-get type
-					     (alist-get 'define-symbol-props
-							elems)))))
-			 ;; We accept all types, so look for variable def
-			 ;; and then for any other kind.
-			 (or (member symbol elems)
-			     (let ((match (rassq symbol elems)))
-			       (and match
-				    (not (eq 'require (car match)))))))
-		   (throw 'found file))))))
-	;; If they asked for the .eln file, try to find it.
-	(or (and elc-file
-		 native-p
-		 (native-comp-available-p)
-		 (let* ((sans-ext (file-name-sans-extension elc-file))
-			(el-file
-			 (and (fboundp 'zlib-available-p)
-			      (zlib-available-p)
-			      (concat sans-ext ".el.gz")))
-			(el-file-backup (concat sans-ext ".el")))
-		   (or (and el-file (file-exists-p el-file))
-		       (and (file-exists-p el-file-backup)
-			    (setq el-file el-file-backup))
-		       (setq el-file nil))
-		   (when (stringp el-file)
-		     (let ((eln-file (locate-eln-file
-				      (comp-el-to-eln-rel-filename el-file))))
-		       ;; Emacs will not load an outdated .eln file,
-		       ;; so we mimic this behavior here.
-		       (if (file-newer-than-file-p eln-file el-file)
-			   eln-file)))))
-	    elc-file)))))
+    (catch 'found
+      (pcase-dolist (`(,file . ,elems) load-history)
+	(when (if type
+		  (if (eq type 'defvar)
+		      ;; Variables are present just as their names.
+		      (member symbol elems)
+		    ;; Many other types are represented as (TYPE . NAME).
+		    (or (member (cons type symbol) elems)
+			(memq symbol
+			      (alist-get type
+					 (alist-get 'define-symbol-props
+						    elems)))))
+		;; We accept all types, so look for variable def
+		;; and then for any other kind.
+		(or (member symbol elems)
+		    (let ((match (rassq symbol elems)))
+		      (and match
+			   (not (eq 'require (car match)))))))
+	  (throw 'found file))))))
 
 (declare-function read-library-name "find-func" nil)
 
@@ -3457,8 +3376,6 @@ The process runs in `default-directory' if that is local (as
 determined by `unhandled-file-name-directory'), or \"~\"
 otherwise.  If you want to run a process in a remote directory
 use `start-file-process'."
-  (unless (fboundp 'make-process)
-    (error "Romacs was built without subprocess support"))
   (apply #'make-process
 	 (append (list :name name :buffer buffer)
 		 (if program
@@ -3786,7 +3703,7 @@ causes it to evaluate `help-form' and display the result."
           ;; Display the on screen keyboard if it exists.
           (frame-toggle-on-screen-keyboard (selected-frame) nil)
 	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (read-key prompt)))
+		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
 	  (and show-help (buffer-live-p (get-buffer helpbuf))
 	       (kill-buffer helpbuf))
 	  (cond
@@ -3932,6 +3849,7 @@ an error message."
     (discard-input)
     (minibuffer-message "Wrong answer")
     (sit-for 2)))
+(put 'read-char-from-minibuffer-insert-other 'romacs-refuses-key t)
 
 ;; Defined in textconv.c.
 (defvar overriding-text-conversion-style)
@@ -4080,6 +3998,7 @@ Also discard all previous input in the minibuffer."
     (discard-input)
     (minibuffer-message "Please answer y or n")
     (sit-for 2)))
+(put 'y-or-n-p-insert-other 'romacs-refuses-key t)
 
 (defvar y-or-n-p-use-read-key nil
   "Use `read-key' when reading answers to \"y or n\" questions by `y-or-n-p'.
@@ -4095,8 +4014,6 @@ confusing to some users.")
 (defvar from--tty-menu-p nil
   "Non-nil means the current command was invoked from a TTY menu.")
 
-(declare-function android-detect-keyboard "androidfns.c")
-
 (defvar use-dialog-box-override nil
   "Whether `use-dialog-box-p' should always return t.")
 
@@ -4107,10 +4024,6 @@ confusing to some users.")
            (or (consp last-nonmenu-event)   ; invoked by a mouse event
                (and (null last-nonmenu-event)
                     (consp last-input-event))
-               (and (featurep 'android)	; Prefer dialog boxes on
-                                        ; Android.
-                    (not (android-detect-keyboard))) ; If no keyboard is
-                                                     ; connected.
                from--tty-menu-p)            ; invoked via TTY menu
            use-dialog-box)))
 
@@ -4201,7 +4114,8 @@ like) while `y-or-n-p' is running)."
                                             (concat "Please answer y or n.  "
                                                     prompt))
                                           'face 'minibuffer-prompt)))))
-            (setq answer (lookup-key query-replace-map (vector key) t))
+            (setq key (romacs-key-or-latin key (lambda (key) (lookup-key query-replace-map (vector key) t)))
+                  answer (lookup-key query-replace-map (vector key) t))
             (cond
              ((memq answer '(skip act)) nil)
              ((eq answer 'recenter)
@@ -4650,7 +4564,6 @@ Note: :device is currently not supported on Windows."
       (play-sound-internal sound)
     (error "Romacs was built without sound support")))
 
-(declare-function w32-shell-dos-semantics "w32-fns" nil)
 
 (defun shell-quote-argument (argument &optional posix)
   "Quote ARGUMENT for passing as argument to an inferior shell.
@@ -4663,63 +4576,13 @@ If the optional POSIX argument is non-nil, ARGUMENT is quoted
 according to POSIX shell quoting rules, regardless of the
 system's shell."
   (declare (important-return-value t))
-  (cond
-   ((and (not posix) (eq system-type 'ms-dos))
-    ;; Quote using double quotes, but escape any existing quotes in
-    ;; the argument with backslashes.
-    (let ((result "")
-          (start 0)
-          end)
-      (if (or (null (string-match "[^\"]" argument))
-              (< (match-end 0) (length argument)))
-          (while (string-match "[\"]" argument start)
-            (setq end (match-beginning 0)
-                  result (concat result (substring argument start end)
-                                 "\\" (substring argument end (1+ end)))
-                  start (1+ end))))
-      (concat "\"" result (substring argument start) "\"")))
-
-   ((and (not posix) (eq system-type 'windows-nt) (w32-shell-dos-semantics))
-
-    ;; First, quote argument so that CommandLineToArgvW will
-    ;; understand it.  See
-    ;; https://msdn.microsoft.com/en-us/library/17w5ykft%28v=vs.85%29.aspx
-    ;; After we perform that level of quoting, escape shell
-    ;; metacharacters so that cmd won't mangle our argument.  If the
-    ;; argument contains no double quote characters, we can just
-    ;; surround it with double quotes.  Otherwise, we need to prefix
-    ;; each shell metacharacter with a caret.
-
-    (setq argument
-          ;; escape backslashes at end of string
-          (replace-regexp-in-string
-           "\\(\\\\*\\)$"
-           "\\1\\1"
-           ;; escape backslashes and quotes in string body
-           (replace-regexp-in-string
-            "\\(\\\\*\\)\""
-            "\\1\\1\\\\\""
-            argument)))
-
-    (if (string-match "[%!\"]" argument)
-        (concat
-         "^\""
-         (replace-regexp-in-string
-          "\\([%!()\"<>&|^]\\)"
-          "^\\1"
-          argument)
-         "^\"")
-      (concat "\"" argument "\"")))
-
-   (t
-    (if (equal argument "")
-        "''"
-      ;; Quote everything except POSIX filename characters.
-      ;; This should be safe enough even for really weird shells.
-      (string-replace
-       "\n" "'\n'"
-       (replace-regexp-in-string "[^-0-9a-zA-Z_./\n]" "\\\\\\&" argument))))
-   ))
+  (if (equal argument "")
+      "''"
+    ;; Quote everything except POSIX filename characters.
+    ;; This should be safe enough even for really weird shells.
+    (string-replace
+     "\n" "'\n'"
+     (replace-regexp-in-string "[^-0-9a-zA-Z_./\n]" "\\\\\\&" argument))))
 
 (defsubst string-to-list (string)
   "Return a list of characters in STRING."
@@ -7764,21 +7627,6 @@ which would presumably appear in this table under another prefix such as
 (when (hash-table-p (car (read-from-string
 			  (prin1-to-string (make-hash-table)))))
   (provide 'hashtable-print-readable))
-
-;; This is used in lisp/Makefile.in and in leim/Makefile.in to
-;; generate file names for autoloads, custom-deps, and finder-data.
-(defun unmsys--file-name (file)
-  "Produce the canonical file name for FILE from its MSYS form.
-
-On systems other than MS-Windows, just returns FILE.
-On MS-Windows, converts /d/foo/bar form of file names
-passed by MSYS Make into d:/foo/bar that Romacs can grok.
-
-This function is called from lisp/Makefile and leim/Makefile."
-  (when (and (eq system-type 'windows-nt)
-	     (string-match "\\`/[a-zA-Z]/" file))
-    (setq file (concat (substring file 1 2) ":" (substring file 2))))
-  file)
 
 (defun flatten-tree (tree)
   "Return a \"flattened\" copy of TREE.

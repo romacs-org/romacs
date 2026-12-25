@@ -173,10 +173,7 @@ since the row was drawn."
 
 (defun romacs-agent-board--live-workers-p (summary)
   "Whether SUMMARY has any delegated worker still live."
-  (cl-some (lambda (child)
-             (and (plist-get child :id)
-                  (memq (plist-get child :key) romacs-agent-ui--live-keys)))
-           (romacs-agent-summary-children-rows summary)))
+  (> (romacs-agent-summary-count summary :threads) 0))
 
 (defun romacs-agent-board-settle ()
   "Hide this thread in Settled or restore it.  Keep unfinished drafts open."

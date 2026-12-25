@@ -922,8 +922,6 @@ CODING is the symbol of the coding-system in which the file is encoded."
 
 ;;; Core code:
 
-(define-obsolete-function-alias 'bookmark-maybe-message #'message "27.1")
-
 (defvar-keymap bookmark-minibuffer-read-name-map
   :parent minibuffer-local-map
   "C-w" #'bookmark-yank-word)

@@ -223,48 +223,57 @@ fn a_quick_session_keeps_gnus_values() {
     ]);
 }
 
+const LIMITS: &str = "(list vc-log-show-limit (eval (car (get 'vc-log-show-limit 'standard-value)) t))";
+const LOG: &str = "(with-current-buffer (get-buffer-create \"*oob-log*\")
+    (log-view-mode)
+    (let ((inhibit-read-only t)) (insert \"arrived\\n\"))
+    (setq oob-log (make-process :name \"oob-log\" :buffer (current-buffer) :command '(\"sleep\" \"30\") :sentinel #'ignore))
+    (command-remapping 'keyboard-quit))";
+const STOPPED: &str = "(with-current-buffer \"*oob-log*\"
+    (call-interactively (command-remapping 'keyboard-quit))
+    (while (process-live-p oob-log) (accept-process-output oob-log 0.01))
+    (list (process-status oob-log) (buffer-string) (command-remapping 'keyboard-quit)))";
+// A process kept after it exits is not a log still arriving.
+const RETAINED: &str = "(with-current-buffer \"*oob-log*\"
+    (let ((delete-exited-processes nil))
+      (setq oob-log (make-process :name \"oob-done\" :buffer (current-buffer) :command '(\"true\") :sentinel #'ignore))
+      (while (process-live-p oob-log) (accept-process-output oob-log 0.01))
+      (prog1 (list (and (get-buffer-process (current-buffer)) t) (command-remapping 'keyboard-quit) (romacs-defaults-log-stop))
+        (delete-process oob-log))))";
+const LOADED: &str = "(progn (require 'vc) (list vc-log-show-limit (eval (car (get 'vc-log-show-limit 'standard-value)) t)))";
+
+/// What FORMS print in a session, in turn, started with -Q when QUICK.
+fn log_session(name: &'static str, quick: bool, forms: &'static [&'static str]) -> Vec<String> {
+    on_evaluator(move || {
+        let (mut vm, _) = session(name, quick);
+        forms.iter().map(|form| printed(&mut vm, form)).collect()
+    })
+}
+
 /// A VC log shows the whole history in an interactive session, and C-g
 /// stops one that is still arriving, keeping its text; -Q keeps GNU's limit
 /// and GNU's C-g.  vc.el is not loaded until the end, as in a session.
 #[test]
 fn logs_show_the_whole_history_and_c_g_stops_one_arriving() {
-    const LIMITS: &str = "(list vc-log-show-limit (eval (car (get 'vc-log-show-limit 'standard-value)) t))";
-    const LOG: &str = "(with-current-buffer (get-buffer-create \"*oob-log*\")
-        (log-view-mode)
-        (let ((inhibit-read-only t)) (insert \"arrived\\n\"))
-        (setq oob-log (make-process :name \"oob-log\" :buffer (current-buffer) :command '(\"sleep\" \"30\") :sentinel #'ignore))
-        (command-remapping 'keyboard-quit))";
-    const STOPPED: &str = "(with-current-buffer \"*oob-log*\"
-        (call-interactively (command-remapping 'keyboard-quit))
-        (while (process-live-p oob-log) (accept-process-output oob-log 0.01))
-        (list (process-status oob-log) (buffer-string) (command-remapping 'keyboard-quit)))";
-    // A process kept after it exits is not a log still arriving.
-    const RETAINED: &str = "(with-current-buffer \"*oob-log*\"
-        (let ((delete-exited-processes nil))
-          (setq oob-log (make-process :name \"oob-done\" :buffer (current-buffer) :command '(\"true\") :sentinel #'ignore))
-          (while (process-live-p oob-log) (accept-process-output oob-log 0.01))
-          (prog1 (list (and (get-buffer-process (current-buffer)) t) (command-remapping 'keyboard-quit) (romacs-defaults-log-stop))
-            (delete-process oob-log))))";
-    let loaded = format!("(progn (require 'vc) {LIMITS})");
-    let report = on_evaluator(move || {
-        let (mut vm, _) = session("log", false);
-        let on = [LIMITS, LOG, STOPPED, RETAINED, &loaded].map(|form| printed(&mut vm, form));
-        // A limit set before vc.el loads, here and with -Q; the switch
-        // leaves it, and gives an untouched option GNU's value.
-        let (mut vm, _) = session("log-set", false);
-        let set = ["(progn (setopt vc-log-show-limit 1000) nil)", "(progn (romacs-defaults-mode -1) nil)", &loaded]
-            .map(|form| printed(&mut vm, form));
-        let (mut vm, _) = session("log-off", false);
-        let off = ["(progn (romacs-defaults-mode -1) nil)", &loaded].map(|form| printed(&mut vm, form));
-        let (mut vm, _) = session("log-quick", true);
-        let quick = [LIMITS, LOG, "(progn (delete-process oob-log) nil)", "(progn (setopt vc-log-show-limit 7) nil)", &loaded]
-            .map(|form| printed(&mut vm, form));
-        (on, set, off, quick)
-    });
-    assert_eq!(report.0, ["(0 0)", "romacs-defaults-log-stop", "(signal \"arrived\\n\" nil)", "(t nil nil)", "(0 0)"]);
-    assert_eq!(report.1, ["nil", "nil", "(1000 500)"]);
-    assert_eq!(report.2, ["nil", "(500 500)"]);
-    assert_eq!(report.3, ["(500 500)", "nil", "nil", "nil", "(7 500)"]);
+    assert_eq!(log_session("log", false, &[LIMITS, LOG, STOPPED, RETAINED, LOADED]),
+               ["(0 0)", "romacs-defaults-log-stop", "(signal \"arrived\\n\" nil)", "(t nil nil)", "(0 0)"]);
+}
+
+/// A limit set before vc.el loads, here and with -Q; the switch leaves it,
+/// and gives an untouched option GNU's value.
+#[test]
+fn the_switch_leaves_a_log_limit_set_before_vc_loads() {
+    assert_eq!(log_session("log-set", false, &["(progn (setopt vc-log-show-limit 1000) nil)", "(progn (romacs-defaults-mode -1) nil)", LOADED]),
+               ["nil", "nil", "(1000 500)"]);
+}
+#[test]
+fn the_switch_gives_an_untouched_log_limit_gnus_value() {
+    assert_eq!(log_session("log-off", false, &["(progn (romacs-defaults-mode -1) nil)", LOADED]), ["nil", "(500 500)"]);
+}
+#[test]
+fn a_quick_session_keeps_gnus_log_limit_and_c_g() {
+    assert_eq!(log_session("log-quick", true, &[LIMITS, LOG, "(progn (delete-process oob-log) nil)", "(progn (setopt vc-log-show-limit 7) nil)", LOADED]),
+               ["(500 500)", "nil", "nil", "nil", "(7 500)"]);
 }
 
 /// Programming buffers number their lines relative to point, the current
@@ -298,31 +307,33 @@ fn programming_buffers_number_their_lines_relatively() {
     ]);
 }
 
+const WRAPS: &str = "(mapcar (lambda (mode)
+    (with-current-buffer (get-buffer-create (format \"w-%s\" mode)) (funcall mode)
+      (list mode truncate-lines word-wrap (and visual-line-mode t))))
+    '(text-mode org-mode emacs-lisp-mode tabulated-list-mode))";
+const GNU_WRAPS: &str = "((text-mode nil nil nil) (org-mode t nil nil) (emacs-lisp-mode nil nil nil) (tabulated-list-mode t nil nil))";
+
 /// Long lines wrap at words in text, Org and code buffers, while a list
 /// keeps truncating (VM2-WRAP-DEFAULT); the switch and -Q give GNU's back.
 #[test]
 fn long_lines_wrap_at_words_and_lists_truncate() {
-    let wraps = "(mapcar (lambda (mode)
-        (with-current-buffer (get-buffer-create (format \"w-%s\" mode)) (funcall mode)
-          (list mode truncate-lines word-wrap (and visual-line-mode t))))
-        '(text-mode org-mode emacs-lisp-mode tabulated-list-mode))";
     let report = on_evaluator(move || {
         let (mut vm, _home) = session("wrap", false);
         let mut report = vec![printed(&mut vm, "(list global-visual-line-mode truncate-partial-width-windows)")];
-        report.push(printed(&mut vm, wraps));
+        report.push(printed(&mut vm, WRAPS));
         vm.eval_source("(mapc #'kill-buffer (match-buffers \"\\\\`w-\")) (romacs-defaults-mode -1)").unwrap();
-        report.push(printed(&mut vm, wraps));
-        let (mut quick, _home) = session("wrap-quick", true);
-        report.push(printed(&mut quick, wraps));
+        report.push(printed(&mut vm, WRAPS));
         report
     });
-    let gnu = "((text-mode nil nil nil) (org-mode t nil nil) (emacs-lisp-mode nil nil nil) (tabulated-list-mode t nil nil))";
     assert_eq!(report, [
         "(t nil)",
         "((text-mode nil t t) (org-mode nil t t) (emacs-lisp-mode nil t t) (tabulated-list-mode t t nil))",
-        gnu,
-        gnu,
+        GNU_WRAPS,
     ]);
+}
+#[test]
+fn a_quick_session_wraps_as_gnu() {
+    assert_eq!(on_evaluator(|| printed(&mut session("wrap-quick", true).0, WRAPS)), GNU_WRAPS);
 }
 
 /// `use-package' forms show in a Lisp buffer's imenu under "Packages"
