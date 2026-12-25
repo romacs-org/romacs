@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-list-selection)
 (require 'romacs-list-rows-tests)
 
 (defun romacs-list-rows-pending-tests--turns (done)
