@@ -100,33 +100,32 @@ and META at the right."
                   (t (concat "  " (propertize state 'face 'romacs-ui-card-note))))
             (if meta (romacs-ui-card--meta meta) ""))))
 
-(cl-defun romacs-ui-card-look (look &key id outline column)
-  "The `romacs-block' of a card in LOOK: ID, OUTLINE and COLUMN as
+(cl-defun romacs-ui-card-look (look &key id outline)
+  "The `romacs-block' of a card in LOOK: ID and OUTLINE as
 `romacs-ui-card's.  A view gives it to a card's text to change its look."
   (let ((ink (romacs-ui-card--ink look)))
-    `(romacs-block ,@(and id (list :id id)) ,@(and column (list :left column :inset-right '(10)))
+    `(romacs-block ,@(and id (list :id id))
                    :face ,(romacs-ui-surface-face (if outline 'muted look)) :edge t
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
-                   :radius 8 :bleed ,(cons (if column 10 0) romacs-ui-card--bleed))))
+                   :radius 8 :bleed (0 . ,romacs-ui-card--bleed))))
 
-(cl-defun romacs-ui-card (body &key head footer look id outline column airy)
+(cl-defun romacs-ui-card (body &key head footer look id outline airy)
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
 `romacs-ui-surface-tones' or a face of `romacs-ui-who-faces', with a rail in
 its colour; plain without one.  HEAD (`romacs-ui-card-head') is its first
 line, FOOTER, muted, its last.  OUTLINE draws the edge alone, no surface
-nor rail: what goes out, beside what comes in.  COLUMN stands the box in
-from the left, its lines written from there by the caller.  ID names the
-box where its properties may be copied apart.  AIRY parts HEAD from the
-lines under it, and FOOTER, less, from those above it.  Ends in a newline; its
-caller leaves a blank line above and below."
+nor rail: what goes out, beside what comes in.  ID names the box where its
+properties may be copied apart.  AIRY parts HEAD from the lines under it,
+and FOOTER, less, from those above it.  Ends in a newline; its caller
+leaves a blank line above and below."
   (when airy
     (setq head (and head (concat head (romacs-ui-card--air 50))) footer (and footer (concat (romacs-ui-card--air 95) footer))))
   (let ((text (concat (string-join (delq nil (list head (and body (string-trim-right body "\n"))
                                                    (and footer (romacs-ui--muted footer 'romacs-ui-card-note))))
                                    "\n")
                       "\n")))
-    (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
-           (cdr (romacs-ui-card-look look :id id :outline outline :column column)))))
+    (apply #'romacs-ui-block (romacs-ui-card--padded text)
+           (cdr (romacs-ui-card-look look :id id :outline outline)))))
 
 (cl-defun romacs-ui-bubble (text &key look id column)
   "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as

@@ -105,12 +105,13 @@ them inherits."
                                                          "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...).")))
       (let ((text (substring-no-properties (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))))
         (should (string-search "← lane x  child\nDone: the fix landed.\n- next" text))
-        ;; Its Markdown faces: bold reads bold, and none is dimmed.
+        ;; Its Markdown faces: bold reads bold, dim as all that is not
+        ;; the agent's own words.
         (goto-char (point-min))
         (search-forward "Done:")
         (let ((faces (ensure-list (get-text-property (match-beginning 0) 'face))))
           (should (memq 'romacs-markdown-strong faces))
-          (should-not (memq 'romacs-agent-log-other faces)))
+          (should (memq 'romacs-agent-log-other faces)))
         (should-not (string-search "**" text))))))
 
 (ert-deftest romacs-agent-eye-a-sender-is-cut-at-a-word ()
@@ -228,7 +229,7 @@ them inherits."
           :at 50 :seq 7 :request 2
           :text "one [site](https://example.org)\ntwo")
     (let* ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end))
-           (indent "    ")
+           (indent "│ ")
            (mark-top (save-excursion (goto-char (point-min)) (search-forward "read") (copy-marker (match-beginning 0))))
            (mark-sub (save-excursion (goto-char (point-min)) (search-forward "two") (copy-marker (match-beginning 0)))))
       ;; Simulate rollback dimming on the subagent preview.

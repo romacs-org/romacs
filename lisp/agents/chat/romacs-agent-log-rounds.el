@@ -11,13 +11,11 @@
 ;;   large, as a heading;
 ;; - a message from elsewhere (another session's, a delegated task's
 ;;   result, a background task's notice) opens one too, but is not the
-;;   user: a card with a rail, in its sender's own hue, from its head, ←
-;;   and whom it is from, to its first lines;
+;;   user: a head, ← and whom it is from, in its sender's own hue, over its
+;;   first lines, dim;
 ;; - the agent's work keeps its rows; its reply is the text as it is.
 ;; A round opens after a blank line more than its parts have between
-;; them: air, not a rule.  A card is one `romacs-block' however long, never
-;; a face run on each of its lines, which every redraw of the chat would
-;; pay for.
+;; them: air, neither a rule nor a box.
 ;; When a round ends, the agent's words before its last are dimmed: its
 ;; answer stands out by what recedes, as in T3 Code's timeline (design:
 ;; the chat lane's rounds-design.md).
@@ -68,23 +66,24 @@ It stands a blank line further off than paragraphs do."
                         (romacs-ui-hue-assign (list sender) romacs-agent-log-rounds--hues romacs-ui-who-faces))))
 
 (defun romacs-agent-log-rounds--look (incoming)
-  "The look of INCOMING's card: its sender's hue, or what needs seeing to."
+  "The look of INCOMING's head: its sender's hue, or what needs seeing to."
   (let ((tone (cdr (assoc (plist-get incoming :state) romacs-agent-log-rounds--state-tones))))
     (if (memq tone '(error warning)) tone
       (romacs-agent-log-rounds--hue (or (plist-get incoming :from) "elsewhere")))))
 
-(defun romacs-agent-log-rounds--head (incoming look &optional time)
-  "INCOMING's head in LOOK: a mark, whom it is from, its state, and TIME."
+(defun romacs-agent-log-rounds--head (incoming &optional time)
+  "INCOMING's head: a mark, whom it is from, its state, and TIME."
   (let ((state (plist-get incoming :state)))
-    (romacs-ui-card-head
-     ;; A session's title is as long as a name.
-     (romacs-truncate-words (or (plist-get incoming :from) "elsewhere") 60)
-     :look look :icon (romacs-agent-glyph 'from)
-     :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones))
-     :meta (and time (format-time-string "%H:%M" time)))))
+    (concat (romacs-ui-card-head
+             ;; A session's title is as long as a name.
+             (romacs-truncate-words (or (plist-get incoming :from) "elsewhere") 60)
+             :look (romacs-agent-log-rounds--look incoming) :icon (romacs-agent-glyph 'from)
+             :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones)))
+            (and time (propertize (format-time-string "  %H:%M" time) 'face 'romacs-agent-log-note)))))
 
 (defun romacs-agent-log-rounds--quote (incoming width &optional depth)
-  "Quote the first nonempty lines of INCOMING at WIDTH as they read.
+  "Quote the first nonempty lines of INCOMING at WIDTH as they read, dim:
+not the agent's words.
 A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) for live refreshes."
   (let* ((body (string-trim (or (plist-get incoming :text) "")))
@@ -105,13 +104,14 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                    (if (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) width)) shown))
                        (concat "\n" (romacs-agent-log--omission more))
                      ""))))
+      (add-face-text-property 0 (length rendered) 'romacs-agent-log-other t rendered)
       (if has-links
           (propertize rendered 'romacs-agent-log-rounds-quote
                       (list body width romacs-markdown-link-descriptive (or depth 0)))
         rendered))))
 
 (defconst romacs-agent-log-rounds--quote-owned
-  '(face invisible display fontified composition romacs-agent-decor
+  '(face invisible display fontified composition romacs-block romacs-agent-decor
          romacs-agent-log-rounds-quote romacs-markdown-link-target
          romacs-agent-log-entry romacs-agent-log-round
          read-only front-sticky rear-nonsticky keymap)
@@ -148,14 +148,9 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                      (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
                                  (get-text-property at 'romacs-agent-log-dimmed)))
                      (depth (or (nth 3 info) 0))
-                     ;; The card's own box; those on it are its words'.
-                     (boxes (plist-get outer 'romacs-block))
-                     (card (if (eq (car boxes) 'romacs-block) boxes (car boxes)))
                      (fresh (romacs-agent-log-rounds--quote (list :text (nth 0 info)) (nth 1 info) depth)))
                 (cl-remf outer 'romacs-agent-log-dimmed)
-                (cl-remf outer 'romacs-block)
                 (add-text-properties 0 (length fresh) outer fresh)
-                (when card (setq fresh (romacs-ui-on-block fresh card)))
                 (setq fresh (romacs-agent-log--indent fresh depth))
                 (when dimmed
                   (add-face-text-property 0 (length fresh) 'romacs-agent-log-note nil fresh)
@@ -164,24 +159,16 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                 (romacs-agent-log-rounds--replace-quote at end fresh)
                 (setq at (+ at (length fresh)))))))))))
 
-(defun romacs-agent-log-rounds--card (body head look depth)
-  "BODY under HEAD on a card in LOOK, for a subagent's lines when DEPTH deep."
-  (let ((card (romacs-ui-card body :head head :look look :column (and depth (1- (length (romacs-agent-log--card-indent depth)))))))
-    (if depth (propertize card 'wrap-prefix (romacs-agent-log--card-indent depth)) card)))
-
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
 not the user's; its first lines dim, RET shows all.  Under a subagent's
 call it is that call's, in its lines; else it opens a round, the one
 before it ended."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
-               (look (romacs-agent-log-rounds--look incoming))
                ;; One blank line before it: an arrival before ends in its own.
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
-                             (romacs-agent-log-rounds--card
-                              (romacs-agent-log-rounds--quote incoming romacs-agent-log-message-width depth)
-                              (romacs-agent-log-rounds--head incoming look (plist-get event :at))
-                              look (and parent depth))
+                             (romacs-agent-log-rounds--head incoming (plist-get event :at)) "\n"
+                             (romacs-agent-log-rounds--quote incoming romacs-agent-log-message-width depth) "\n"
                              (if parent "" "\n"))))
     (unless parent
       (romacs-agent-log-rounds-end))

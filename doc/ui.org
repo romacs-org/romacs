@@ -683,10 +683,11 @@ A box inside another is drawn on it.  Leave a blank line above and below a
 card: it grows a few pixels into each, and stays inside its rows beside
 text.
 
-What a look says is the same everywhere.  The user's words are an accent
-bubble.  A message that came in is a card in its sender's hue, one that went
-out is an outline.  A question that waits is a warning card, a plan an
-accent one, code a plain one.
+What a look says is the same everywhere.  In a chat only the threads, code
+and what waits for the user stand on a card, the last on a warning one; a
+message that went out has an outline.  The rest is text: the user's words
+in the accent, a message that came in dim under a head in its sender's hue,
+a plan under an accent head.
 
 ** Blocks
 

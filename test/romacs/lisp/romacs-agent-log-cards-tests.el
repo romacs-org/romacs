@@ -89,42 +89,38 @@
       (should (= (how-many "allowed by you" (point-min) (point-max)) 1))
       (should (string-suffix-p "my draft" shown)))))
 
-(ert-deftest romacs-agent-log-cards-keep-code-boxed-when-links-change ()
-  ;; Showing links as written draws a card's words again: on the same card,
-  ;; the code in them alone on a box of its own.
+;; Defect: words drawn again took the box of the code they end with.
+(ert-deftest romacs-agent-log-cards-box-only-the-code-of-an-arrival ()
+  ;; Also once showing links as written draws its words again.
   (romacs-agent-log-cards-tests--with
     (draw :type 'input :text "x"
           :messages (list (list :from '(:name "peer") :kind "peer"
                                 :text "See [a](https://e.org).\n\n```sh\nls\n```\n")))
-    (cl-flet ((boxes (words)
+    (cl-flet ((boxed (words)
                 (goto-char (point-min))
                 (search-forward words)
-                (let ((block (get-text-property (match-beginning 0) 'romacs-block)))
-                  (if (eq (car block) 'romacs-block) 1 (length block)))))
-      (let ((before (list (boxes "See") (boxes "ls"))))
-        (romacs-markdown-toggle-link-display)
-        (unwind-protect
-            (progn (should (string-search "https://e.org" (shown)))
-                   (should (equal (list (boxes "See") (boxes "ls")) before))
-                   (should (equal before '(1 2))))
-          (romacs-markdown-toggle-link-display))
-        (should (equal (list (boxes "See") (boxes "ls")) before))))))
+                (and (get-text-property (match-beginning 0) 'romacs-block) t)))
+      (dolist (link '("a." "https://e.org" "a."))
+        (should (string-search link (shown)))
+        (should (equal (mapcar #'boxed '("peer" "See" "ls")) '(nil nil t)))
+        (romacs-markdown-toggle-link-display))
+      (romacs-markdown-toggle-link-display))))
 
 (ert-deftest romacs-agent-log-cards-say-who-and-what-went-wrong ()
   ;; A sender keeps its hue; only what needs seeing to takes a state's tone.
   (romacs-agent-log-cards-tests--with
-    (cl-flet ((face-of (words)
+    (cl-flet ((mark-over (words)
                 (goto-char (point-min))
                 (search-forward words)
-                (let ((block (get-text-property (match-beginning 0) 'romacs-block)))
-                  (plist-get (cdr (if (eq (car block) 'romacs-block) block (car block))) :face))))
+                (forward-line -1)
+                (get-text-property (point) 'face)))
       (draw :type 'input :text "m"
             :messages '((:kind "child" :from (:name "a") :text "one" :wake (:state "completed"))
                         (:kind "child" :from (:name "b") :text "two" :wake (:state "failed"))
                         (:kind "child" :from (:name "a") :text "three")))
-      (should (eq (face-of "one") (face-of "three")))
-      (should-not (eq (face-of "one") 'romacs-ui-surface-success))
-      (should (eq (face-of "two") 'romacs-ui-surface-error)))))
+      (should (equal (mark-over "one") (mark-over "three")))
+      (should (memq (gethash "a" romacs-agent-log-rounds--hues) (ensure-list (mark-over "one"))))
+      (should (memq 'romacs-ui-error (ensure-list (mark-over "two")))))))
 
 (ert-deftest romacs-agent-log-cards-show-what-was-sent ()
   ;; The words another session got, whichever harness's tool sent them.

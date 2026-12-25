@@ -420,10 +420,8 @@ answer is written."
 alone takes y, for that plan (`romacs-agent-proceed'), until it offers
 another or none (`romacs-agent-log--offer-moved')."
   (let ((text (concat (if (romacs-agent-log--blank-p) "" "\n")
-                      (romacs-ui-card (plist-get event :text)
-                                      ;; The accent is the user's own words' fill.
-                                      :head (romacs-ui-card-head "Plan" :look 'accent :icon (romacs-agent-glyph 'plan)))
-                      "\n"))
+                      (romacs-ui-card-head "Plan" :look 'accent :icon (romacs-agent-glyph 'plan))
+                      "\n" (string-trim-right (plist-get event :text) "\n") "\n\n"))
         (seq (plist-get event :seq)))
     (when (and seq (eql seq (romacs-agent-plan-offered session)))
       (when romacs-agent-log--offered (romacs-agent-log--retire-offer))
