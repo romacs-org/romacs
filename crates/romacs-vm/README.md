@@ -59,10 +59,9 @@ printf '%s\n' '(+ 20 22)' | "$vm" --source --dump-ir
 
 ## Check a change
 
-Read [the local rules](AGENTS.md). Use one integration target while editing,
-for example `cargo test --profile gate --locked --offline -p romacs-vm --test heap_boundary`.
-For a broader run use the [grouped targets](../../doc/testing.md#rust) to avoid
-building every test file twice.
+Read [the local rules](AGENTS.md). Run one integration test file while editing, for example
+`cargo test --profile gate --locked --offline -p romacs-vm --test all -- heap_boundary::`.
+For a broader run name the [grouped targets](../../doc/testing.md#rust).
 
 ```sh
 cargo nextest run --cargo-profile gate --locked --offline -p romacs-vm $(python3 tools/lib/test_modules.py targets romacs-vm)
