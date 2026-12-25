@@ -471,11 +471,11 @@ to read all."
     (question question "Asks you" romacs-agent-approval)
     (failed failure "Failed" romacs-agent-error)
     (subagents delegate "Working" romacs-agent-running)
-    (threads threads "Threads live" romacs-agent-running))
+    (threads threads "Threads live" romacs-agent-running "Thread live"))
   "What a session's header counts of its workers, as (KIND GLYPH WORD
-FACE), GLYPH its mark's role (`romacs-agent-glyph-alist'): what wants
-the user, then its harness's own subagents running, then its delegated
-threads still live.")
+FACE ONE), ONE the word for a single one if another, GLYPH its mark's
+role (`romacs-agent-glyph-alist'): what wants the user, then its
+harness's own subagents running, then its delegated threads still live.")
 
 (defun romacs-agent-ui--workers-told (window &rest _)
   "Up to twenty workers of the chat in WINDOW by title and state."
@@ -494,7 +494,7 @@ threads still live.")
 lists them (`romacs-agent-ui--workers-told')."
   (when-let* ((parts (cl-loop for kind in romacs-agent-ui--worker-kinds
                               for count = (romacs-agent-crew-count crew (car kind))
-                              when (> count 0) collect (romacs-agent-ui--count kind count)))
+                              when (> count 0) collect (romacs-agent-ui--count kind count (nth 4 kind))))
               (text (mapconcat #'identity parts (propertize (if romacs-agent-glyphs " " " · ") 'face 'romacs-agent-dim))))
     (add-text-properties 0 (length text) '(help-echo romacs-agent-ui--workers-told) text)
     text))

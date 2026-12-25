@@ -1,6 +1,7 @@
 ;;; romacs-agent-test-activity.el --- Full worker projection for tests -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(require 'romacs-agent-test-state)
 (require 'romacs-agent-log-activity)
 
 (defun romacs-agent-test-activity-lines (rows width &optional since)

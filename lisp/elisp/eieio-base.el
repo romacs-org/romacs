@@ -178,8 +178,6 @@ only one object ever exists."
   (declare (obsolete "inherit from `eieio-named' and use (setf (slot-value OBJ \\='object-name) NAME) instead" "25.1"))
   (cl-check-type name string)
   (setf (gethash obj eieio--object-names) name))
-(define-obsolete-function-alias
-  'object-set-name-string 'eieio-object-set-name-string "24.4")
 
 (with-suppressed-warnings ((obsolete eieio-object-set-name-string))
   (cl-defmethod eieio-object-set-name-string ((obj eieio-named) name)

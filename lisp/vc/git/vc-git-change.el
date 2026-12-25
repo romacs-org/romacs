@@ -12,78 +12,116 @@
 
 (require 'cl-lib)
 (require 'vc-git)
+(require 'vc-git-environment)
 
 (defconst vc-git--change-diff '("diff" "--no-ext-diff" "--no-color" "-M" "--src-prefix=a/" "--dst-prefix=b/")
   "The diff command every change runs, whatever the user's configuration.")
 
 (defun vc-git--drain (pipe)
-  "Read what is left of PIPE, a process's standard error, then close it."
+  "Read what is left of PIPE, a process's standard error."
   (let ((tries 40))
     (while (and (process-live-p pipe) (> tries 0) (accept-process-output pipe 0.05 nil t))
-      (cl-decf tries)))
-  (when (process-live-p pipe) (delete-process pipe)))
+      (cl-decf tries))))
+
+(defun vc-git--async-discard (processes buffers)
+  "Stop PROCESSES unheard and kill BUFFERS, each nil when never made.
+Deleting a process can run another git's sentinel, whose quit must not
+keep any of them."
+  (cond ((null processes)
+         (let ((kill-buffer-query-functions nil))
+           (mapc #'kill-buffer (seq-filter #'buffer-live-p buffers))))
+        ((null (car processes)) (vc-git--async-discard (cdr processes) buffers))
+        (t (unwind-protect
+               (progn (set-process-sentinel (car processes) #'ignore)
+                      (delete-process (car processes)))
+             (vc-git--async-discard (cdr processes) buffers)))))
+
+(defun vc-git--async-answer (process out err callback okstatus)
+  "Give CALLBACK what PROCESS, ended, left: its output OUT, or the error in ERR."
+  (if (and (eq (process-status process) 'exit)
+           (memq (process-exit-status process) (or okstatus '(0))))
+      (funcall callback out nil)
+    ;; Git says some failures, as "nothing to commit", on its output.
+    (funcall callback nil
+             (or (seq-some (lambda (buffer)
+                             (when (buffer-live-p buffer)
+                               (let ((text (string-trim (with-current-buffer buffer (buffer-string)))))
+                                 (unless (string-empty-p text) text))))
+                           (list err out))
+                 (format "git ended: %s %s" (process-status process) (process-exit-status process))))))
 
 (defun vc-git--async-done (process out err callback okstatus &optional pipe)
   "PROCESS ended: give CALLBACK its output OUT, or the error in ERR, its
 standard error's buffer, whole once PIPE, its standard error, is read."
-  (when pipe (vc-git--drain pipe))
-  (unwind-protect
-      (if (and (eq (process-status process) 'exit)
-               (memq (process-exit-status process) (or okstatus '(0))))
-          (funcall callback out nil)
-        ;; Git says some failures, as "nothing to commit", on its output.
-        (funcall callback nil
-                 (or (seq-some (lambda (buffer)
-                                 (when (buffer-live-p buffer)
-                                   (let ((text (string-trim (with-current-buffer buffer (buffer-string)))))
-                                     (unless (string-empty-p text) text))))
-                               (list err out))
-                     (format "git ended: %s %s" (process-status process) (process-exit-status process)))))
-    (let ((kill-buffer-query-functions nil))
-      (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))))
+  ;; Reading PIPE can run another git's sentinel, whose quit must not lose
+  ;; this one's answer.
+  (unwind-protect (when pipe (vc-git--drain pipe))
+    (unwind-protect (vc-git--async-answer process out err callback okstatus)
+      (vc-git--async-discard (list pipe) (list out err)))))
 
-(cl-defun vc-git--async (root args callback &key input okstatus (coding 'utf-8-unix) filter)
-  "Run git with ARGS in ROOT, INPUT on its standard input; return a stopper.
-INPUT is a string, or a buffer whose whole text, narrowed or not, is
-sent before this returns.  CALLBACK gets the output buffer and nil when
-git exits with a status in OKSTATUS (default 0), else nil and git's
-error; the buffer dies after.  Output is decoded with CODING.  With
-FILTER, a process filter, the output goes to it as it comes instead of
-to the buffer.  The returned function stops git.  When git cannot start
-or starting it is quit, this signals, nothing of it left behind."
+(defconst vc-git--query-environment
+  ;; Paths are paths, never pathspec patterns: `[id].tsx' is not `i.tsx'.
+  '("GIT_OPTIONAL_LOCKS=0" "GIT_LITERAL_PATHSPECS=1")
+  "What git runs with unless a caller says otherwise.")
+
+(defun vc-git--async-send (process input)
+  "Send INPUT, a string or a buffer's whole text, to PROCESS and end it there."
+  (if (bufferp input)
+      (with-current-buffer input
+        (save-restriction (widen) (process-send-region process (point-min) (point-max))))
+    (process-send-string process input))
+  (process-send-eof process))
+
+(cl-defun vc-git--async-process (root args callback &key input okstatus (coding 'utf-8-unix) filter joined
+                                      (environment vc-git--query-environment))
+  "Start git as `vc-git--async' does, with its arguments; return its process."
   (let* ((default-directory (file-name-as-directory root))
-         ;; Paths are paths, never pathspec patterns: `[id].tsx' is not `i.tsx'.
-         (process-environment (append '("GIT_OPTIONAL_LOCKS=0" "GIT_LITERAL_PATHSPECS=1") process-environment))
+         (process-environment (append environment vc-git-redirecting-variables process-environment))
          (out (generate-new-buffer " *vc-git-change*" t))
-         (err (generate-new-buffer " *vc-git-change-error*" t))
+         (err (unless joined (generate-new-buffer " *vc-git-change-error*" t)))
          (stderr nil) (process nil))
     (condition-case failure
         (progn
           ;; A pipe of its own, so no "Process ... finished" lands in its text.
-          (setq stderr (make-pipe-process :name "vc-git-change-error" :buffer err :noquery t
-                                          :coding coding :sentinel #'ignore)
-                process (make-process
+          (unless joined
+            (setq stderr (make-pipe-process :name "vc-git-change-error" :buffer err :noquery t
+                                            :coding coding :sentinel #'ignore)))
+          (setq process (make-process
                          :name "vc-git-change" :buffer out :stderr stderr :noquery t
                          :connection-type 'pipe :coding coding
                          :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
                          :sentinel (lambda (process _)
                                      (unless (process-live-p process)
                                        (vc-git--async-done process out err callback okstatus stderr)))))
+          (process-put process 'vc-git-stderr stderr)
           ;; Set before any output is read: none is until this returns.
           (when filter (set-process-filter process filter))
-          (when input
-            (if (bufferp input)
-                (with-current-buffer input
-                  (save-restriction (widen) (process-send-region process (point-min) (point-max))))
-              (process-send-string process input))
-            (process-send-eof process)))
+          (when input (vc-git--async-send process input))
+          process)
       (t
-       (dolist (p (list process stderr)) (when (processp p) (set-process-sentinel p #'ignore) (delete-process p)))
-       (let ((kill-buffer-query-functions nil)) (mapc #'kill-buffer (seq-filter #'buffer-live-p (list out err))))
-       (signal (car failure) (cdr failure))))
+       (vc-git--async-discard (list process stderr) (list out err))
+       (signal (car failure) (cdr failure))))))
+
+(defun vc-git--async (root args callback &rest options)
+  "Run git with ARGS in ROOT; return a function that stops it.
+CALLBACK gets the output buffer and nil when git exits with a status in
+:okstatus (default 0), else nil and git's error; the buffer dies after.
+When git cannot start or starting it is quit, this signals, nothing of
+it left behind.  OPTIONS are
+
+:input, a string, or a buffer whose whole text, narrowed or not, is sent
+on git's standard input before this returns;
+:coding, the output's coding system, UTF-8 by default;
+:filter, a process filter the output goes to instead of to the buffer;
+:joined, non-nil for the standard error in the output, in order;
+:environment, entries as in `process-environment' that win over it, in
+place of `vc-git--query-environment'.  Only there can a variable of
+`vc-git-redirecting-variables' be given: the inherited ones never count."
+  (let ((process (apply #'vc-git--async-process root args callback options)))
     (lambda ()
       (when (process-live-p process) (delete-process process))
-      (when (process-live-p stderr) (delete-process stderr)))))
+      (when-let* ((stderr (process-get process 'vc-git-stderr)))
+        (when (process-live-p stderr) (delete-process stderr))))))
 
 (defun vc-git--change-rank (endpoint)
   "How far from the commits ENDPOINT is: a revision 0, the index 1, the files 2."

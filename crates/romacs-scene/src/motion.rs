@@ -14,6 +14,7 @@
 use std::time::Duration;
 
 use romacs_display_protocol::motion_spec::MotionSpec;
+use romacs_motion::curve;
 
 use crate::node::{Color, Dim};
 use crate::prop::{Prop, Value};
@@ -291,9 +292,9 @@ pub fn progress(spec: MotionSpec, seconds: f32) -> f32 {
                 .map_or_else(|| tween.easing.apply(u), |bezier| bezier.apply(u))
         }
         MotionSpec::Spring(spring) => {
-            spring_progress(spring.omega.get(), spring.damping.get(), seconds)
+            curve::spring(spring.omega.get(), spring.damping.get(), seconds)
         }
-        MotionSpec::Deceleration(d) => 1.0 - (-d.friction.get() * seconds).exp(),
+        MotionSpec::Deceleration(d) => 1.0 - curve::decay(d.friction.get(), seconds),
         // Instant, and any variant added later: show the destination.
         _ => 1.0,
     }
@@ -309,7 +310,7 @@ fn finished(spec: MotionSpec, seconds: f32) -> bool {
                 && (spring.damping.get() >= 1.0 || rate(spec, seconds).abs() < SPRING_REST_EPSILON)
         }
         MotionSpec::Deceleration(d) => {
-            (-d.friction.get() * seconds).exp() < DECELERATION_REST_EPSILON
+            curve::decay(d.friction.get(), seconds) < DECELERATION_REST_EPSILON
         }
         _ => true,
     }
@@ -319,25 +320,4 @@ fn rate(spec: MotionSpec, seconds: f32) -> f32 {
     const H: f32 = 1e-4;
     let before = (seconds - H).max(0.0);
     (progress(spec, seconds + H) - progress(spec, before)) / (H + seconds - before)
-}
-
-/// A second-order spring's normalized displacement at `t`, from rest.
-fn spring_progress(omega: f32, zeta: f32, t: f32) -> f32 {
-    if t <= 0.0 {
-        return 0.0;
-    }
-    let error = if zeta < 1.0 {
-        let damped = omega * (1.0 - zeta * zeta).sqrt();
-        let envelope = (-zeta * omega * t).exp();
-        envelope * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin())
-    } else if (zeta - 1.0).abs() < f32::EPSILON {
-        (1.0 + omega * t) * (-omega * t).exp()
-    } else {
-        let root = omega * (zeta * zeta - 1.0).sqrt();
-        let fast = -zeta * omega + root;
-        let slow = -zeta * omega - root;
-        let a = slow / (slow - fast);
-        a * (fast * t).exp() + (1.0 - a) * (slow * t).exp()
-    };
-    1.0 - error
 }

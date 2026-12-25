@@ -23,6 +23,8 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-icons-roles)
 (require 'romacs-working)
+(require 'romacs-list-select)
+(require 'romacs-ui-card)
 
 (defface romacs-agent-log-subagent '((t :inherit font-lock-keyword-face :weight bold))
   "The name and animation of a running harness subagent in chat.
@@ -232,6 +234,18 @@ MODEL comes last, and only where all of it fits in what these leave."
   "The active view's (START . END) markers, or nil."
   (cdr romacs-agent-log-activity--view))
 
+;;; The thread at point
+
+(defun romacs-agent-log-activity--row-at-point (focused)
+  "The thread at point as `romacs-list-select-setup' asks for it, outlined
+only when FOCUSED.  Nil at once off the view, as in the composer."
+  (when-let* ((bounds (romacs-agent-log-activity-bounds))
+              ((<= (car bounds) (point) (cdr bounds)))
+              (start (pos-bol))
+              (id (get-text-property start 'romacs-agent-log-delegated-thread)))
+    (list start (1+ (pos-eol))
+          (romacs-ui-row-box (cons 'session id) (romacs-ui-selected-face) :edge focused))))
+
 (defun romacs-agent-log-activity--untrack ()
   "Remove the current buffer from tracked active-activity buffers."
   (remhash (current-buffer) romacs-agent-log-activity--buffers)
@@ -352,6 +366,7 @@ Dead or stale entries are pruned."
       (setq romacs-agent-log-activity--view (cons ewoc bounds)
             romacs-agent-log-activity--nodes (make-hash-table :test #'equal))
       (romacs-agent-log-activity--track)
+      (romacs-list-select-setup #'romacs-agent-log-activity--row-at-point)
       ewoc)))
 
 (defun romacs-agent-log-activity--group (row)
@@ -575,13 +590,14 @@ when EWOC deletes and reinserts that row."
     saved))
 
 (defun romacs-agent-log-activity--restore (saved)
-  "Restore SAVED positions touched by EWOC."
+  "Restore SAVED positions touched by EWOC, and show the threads at them."
   (dolist (entry saved)
     (let ((win (car entry))
           (start (romacs-agent-log-activity--resolve (nth 1 entry)))
           (pos (romacs-agent-log-activity--resolve (nth 2 entry))))
       (when (and start (/= start (window-start win))) (set-window-start win start t))
-      (when (and pos (/= pos (window-point win))) (set-window-point win pos)))))
+      (when (and pos (/= pos (window-point win))) (set-window-point win pos))))
+  (romacs-list-highlight))
 
 (defun romacs-agent-log-activity--card-width (width)
   "The columns the threads' card has in every window that shows this

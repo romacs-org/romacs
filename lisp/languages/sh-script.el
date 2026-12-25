@@ -943,6 +943,14 @@ Point is at the beginning of the next line."
             (put-text-property eol (1+ eol)
                                'syntax-table sh-here-doc-syntax)))))))
 
+(defun sh--mark-subshell (start)
+  "Have the subshell from START to point read as a whole, if of several lines.
+Not the string around it, or each part of that would be read from here."
+  (when (< start (line-beginning-position))
+    (put-text-property start (point) 'syntax-multiline t)
+    (add-hook 'syntax-propertize-extend-region-functions
+              #'syntax-propertize-multiline nil t)))
+
 (defun sh-font-lock-quoted-subshell (limit)
   "Search for a subshell embedded in a string.
 Find all the unescaped \" characters within said subshell, remembering that
@@ -951,7 +959,8 @@ subshells can nest."
     ;; bingo we have a $( or a ` inside a ""
     (let (;; `state' can be: double-quote, backquote, code.
           (state (if (eq (char-before) ?`) 'backquote 'code))
-          (startpos (point))
+          ;; Where the subshell we are in began, nil between two.
+          (start (point))
           ;; Stacked states in the context.
           (states '(double-quote)))
       (while (and state (progn (skip-chars-forward "^'\\\\\"`$()" limit)
@@ -991,12 +1000,13 @@ subshells can nest."
                  ('double-quote nil)
                  (_ (setq state (pop states)))))
           (_ (error "Internal error in sh-font-lock-quoted-subshell")))
-        (forward-char 1))
-      (when (< startpos (line-beginning-position))
-        (put-text-property startpos (point) 'syntax-multiline t)
-        (add-hook 'syntax-propertize-extend-region-functions
-                  #'syntax-propertize-multiline nil t))
-      )))
+        ;; An open '...' or a backslash may have led to LIMIT already.
+        (goto-char (min limit (1+ (point))))
+        (cond ((null states)
+               (when start (sh--mark-subshell start))
+               (setq start nil))
+              ((null start) (setq start (point)))))
+      (when start (sh--mark-subshell start)))))
 
 
 (defun sh-is-quoted-p (pos)
@@ -1067,9 +1077,31 @@ subshells can nest."
       sh-st-punc
     nil))
 
+(defun sh--to-subshell-in-string (escaped limit)
+  "Move from inside a \"...\" string to after the start of a subshell in it.
+ESCAPED means that point is behind a backslash.  Return nil if there is no
+subshell before LIMIT."
+  (when escaped (forward-char 1))
+  (let (next)
+    (while (progn
+             (skip-chars-forward "^\\\\\"`$" limit)
+             (setq next (and (< (point) limit) (char-after)))
+             (or (eq next ?\\)
+                 (and (eq next ?$) (not (eq (char-after (1+ (point))) ?\()))))
+      (goto-char (min limit (+ (point) (if (eq next ?$) 1 2)))))
+    (pcase next
+      (?` (forward-char 1) t)
+      (?$ (when (< (1+ (point)) limit) (forward-char 2) t)))))
+
 (defun sh-syntax-propertize-function (start end)
   (goto-char start)
   (sh-syntax-propertize-here-doc end)
+  (save-excursion
+    ;; A string open here had its opening quote read, but no subshell yet.
+    (let ((state (syntax-ppss)))
+      (when (and (eq ?\" (nth 3 state))
+                 (sh--to-subshell-in-string (nth 5 state) end))
+        (sh-font-lock-quoted-subshell end))))
   (funcall
    (syntax-propertize-rules
     (sh-here-doc-open-re
@@ -1098,7 +1130,7 @@ subshells can nest."
     (")" (0 (sh-font-lock-paren (match-beginning 0))))
     ;; Highlight (possibly nested) subshells inside "" quoted
     ;; regions correctly.
-    ("\"\\(?:[^\\\"]\\|\\\\.\\)*?\\(\\$(\\|`\\)"
+    ("\"\\(?:[^\\\"]\\|\\\\\\(?:.\\|\n\\)\\)*?\\(\\$(\\|`\\)"
      (1 (ignore
          (if (nth 8 (save-excursion (syntax-ppss (match-beginning 0))))
              (goto-char (1+ (match-beginning 0)))
@@ -1147,11 +1179,6 @@ This value is used for the `+' and `-' symbols in an indentation variable."
   "Enable lots of debug messages - if function `sh-debug' is enabled.")
 
 
-;; Uncomment this defun and comment the defmacro for debugging.
-;; (defun sh-debug (&rest args)
-;;   "For debugging:  display message ARGS if variable SH-DEBUG is non-nil."
-;;   (if sh-debug
-;;       (apply 'message args)))
 (defmacro sh-debug (&rest _args))
 
 (defconst sh-symbol-list
@@ -1710,9 +1737,6 @@ This adds rules for comments and assignments."
         (push (match-string 1) vars))
       vars)))
 
-;; (defun sh--var-completion-table (string pred action)
-;;   (complete-with-action action (sh--vars-before-point) string pred))
-
 (defun sh--cmd-completion-table-gen (string)
   (append (when (fboundp 'imenu--make-index-alist)
             (mapcar #'car
@@ -2113,39 +2137,6 @@ deeper than the initial line."
        `(column . ,(current-column))))
     ;; sh-indent-after-function: we don't handle it differently.
     ))
-
-;; (defconst sh-smie-csh-grammar
-;;   (smie-prec2->grammar
-;;    (smie-bnf->prec2
-;;     '((exp)              ;A constant, or a $var, or a sequence of them...
-;;       (elseifcmd (cmd)
-;;                  (cmd "else" "else-if" exp "then" elseifcmd))
-;;       (cmd ("switch" branches "endsw")
-;;            ("if" exp)
-;;            ("if" exp "then" cmd "endif")
-;;            ("if" exp "then" cmd "else" cmd "endif")
-;;            ("if" exp "then" elseifcmd "endif")
-;;            ;; ("if" exp "then" cmd "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" cmd "endif")
-;;            ;; ("if" exp "then" cmd "else" "if" exp "then" cmd
-;;            ;;                      "else" "if" exp "then" cmd "endif")
-;;            ("while" cmd "end")
-;;            ("foreach" cmd "end")
-;;            (cmd "|" cmd) (cmd "|&" cmd)
-;;            (cmd "&&" cmd) (cmd "||" cmd)
-;;            (cmd ";" cmd) (cmd "&" cmd))
-;;       ;; This is a lie, but (combined with the corresponding disambiguation
-;;       ;; rule) it makes it more clear that `case' and `default' are the key
-;;       ;; separators and the `:' is a secondary tokens.
-;;       (branches (branches "case" branches)
-;;                 (branches "default" branches)
-;;                 (exp ":" branches)))
-;;     '((assoc "else" "then" "endif"))
-;;     '((assoc "case" "default") (nonassoc ":"))
-;;     '((assoc ";;" ";&" ";;&"))
-;;     '((assoc ";" "&") (assoc "&&" "||") (assoc "|" "|&")))))
 
 ;;;; SMIE support for `rc'.
 

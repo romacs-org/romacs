@@ -8,6 +8,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-test-state)
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-agent)

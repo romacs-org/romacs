@@ -2594,8 +2594,6 @@ Security bug: your string can still be temporarily recovered with
 	    (message "Warning: text will be echoed")))
       (error "Buffer %s has no process" (current-buffer)))))
 
-(define-obsolete-function-alias 'send-invisible #'comint-send-invisible "27.1")
-
 (defvar comint--prompt-recursion-depth 0)
 
 (defun comint-watch-for-password-prompt (string)

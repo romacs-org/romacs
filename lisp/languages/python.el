@@ -3149,11 +3149,6 @@ banner and the initial prompt are received separately."
     (rx eos))
    output))
 
-(define-obsolete-function-alias
-  'python-comint-output-filter-function
-  #'ansi-color-filter-apply
-  "25.1")
-
 (defun python-comint-postoutput-scroll-to-bottom (output)
   "Faster version of `comint-postoutput-scroll-to-bottom'.
 Avoids `recenter' calls until OUTPUT is completely sent."
@@ -4704,11 +4699,6 @@ using that one instead of current buffer's process."
               :company-docsig
               (lambda (c) (nth 4 (assoc c cands)))))))))
 
-(define-obsolete-function-alias
-  'python-shell-completion-complete-at-point
-  #'python-shell-completion-at-point
-  "25.1")
-
 (defun python-shell-completion-complete-or-indent ()
   "Complete or indent depending on the context.
 If content before pointer is all whitespace, indent.
@@ -6116,10 +6106,6 @@ parent defun name."
                     (point)))
        (python-info-statement-ends-block-p)))
 
-(define-obsolete-function-alias
-  'python-info-closing-block
-  #'python-info-dedenter-opening-block-position "24.4")
-
 (defun python-info-dedenter-opening-block-position ()
   "Return the point of the closest block the current line closes.
 Returns nil if point is not on a dedenter statement or no opening
@@ -6196,10 +6182,6 @@ likely an invalid python file."
                   (throw 'exit nil)))))
           ;; sort by closer
           (nreverse opening-blocks))))))
-
-(define-obsolete-function-alias
-  'python-info-closing-block-message
-  #'python-info-dedenter-opening-block-message "24.4")
 
 (defun python-info-dedenter-opening-block-message  ()
   "Message the first line of the block the current statement closes."

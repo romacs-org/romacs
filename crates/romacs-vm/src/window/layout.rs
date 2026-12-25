@@ -97,7 +97,7 @@ impl Vm {
         self.reconcile_terminal_geometry()?;
         // Painted inside the internal border (frame.h:1796).
         let border = self.host_border(self.frame_of_id(frame)?);
-        let outcome = self.snapshot_leaves(ids, self.owner_turns.publish_busy).map(|mut leaves| {
+        let outcome = self.snapshot_leaves(ids).map(|mut leaves| {
             for placed in &mut leaves { placed.x += border; placed.y += border; }
             leaves
         });
@@ -221,17 +221,13 @@ impl Vm {
 
     /// The live windows IDS name, frozen and placed in their frame. Lisp
     /// run by one window's redisplay may delete a later one, or its own.
-    pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>, busy_badge: bool) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
+    pub(crate) fn snapshot_leaves(&mut self, ids: Vec<u64>) -> Result<Vec<romacs_layout_input::PlacedWindowSnapshot>> {
         let mut snapshots = vec![];
         for id in ids {
             let Some((v, (x, y, width, height))) = self.shown_leaf(id)? else { continue };
-            let buffer_id = if busy_badge {
-                let window = self.window(v)?;
-                let (buffer, mini) = (window.buffer, window.mini);
-                if mini { None } else { self.assign_busy_buffer_id(buffer) }
-            } else {
-                None
-            };
+            let window = self.window(v)?;
+            let (buffer, mini) = (window.buffer, window.mini);
+            let buffer_id = if mini { None } else { self.assign_busy_buffer_id(buffer) };
             match self.snapshot_window(v, width, height) {
                 Ok(snapshot) => snapshots.push(romacs_layout_input::PlacedWindowSnapshot { x, y, snapshot, buffer_id }),
                 Err(_) if self.live_window(id).is_none() => {}

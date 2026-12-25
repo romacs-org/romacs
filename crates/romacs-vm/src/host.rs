@@ -94,6 +94,8 @@ pub use inspect::{
 };
 #[cfg(test)]
 pub use inspect::{inspect_answer, inspect_enable, inspect_request, inspect_target};
+#[cfg(test)]
+pub(crate) use inspect::prune_pause as inspect_prune_pause;
 
 #[cfg(any(test, feature = "test-hooks"))]
 pub use isolate::test_block;

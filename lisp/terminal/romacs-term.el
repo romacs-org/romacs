@@ -94,7 +94,8 @@ changing this outside Customize.")
 (defvar-keymap romacs-term-mode-map
   :doc "Keys that take precedence over terminal input and survive keymap updates."
   "C-c C-c" #'romacs-term-interrupt "C-c C-k" #'romacs-term-interrupt
-  "C-c C-j" #'romacs-term-leave "C-q" #'romacs-term-send-next-key)
+  "C-c C-j" #'romacs-term-leave "C-q" #'romacs-term-send-next-key
+  "<mouse-2>" #'romacs-term-mouse-yank-primary)
 
 (defvar romacs-term-yank-map
   (let ((map (make-sparse-keymap)))
@@ -588,6 +589,12 @@ When EXITED is non-nil, treat the session as exited without re-querying."
   (let ((origin (romacs-term--input-origin)))
     (romacs-term--paste (current-kill (cond ((listp arg) 0) ((eq arg '-) -2) (t (1- arg))))
                         origin)))
+
+(defun romacs-term-mouse-yank-primary (_event)
+  "Send the primary selection to the terminal clicked on."
+  (interactive "@e" romacs-term-mode)
+  (let ((origin (romacs-term--input-origin)))
+    (romacs-term--paste (gui-get-primary-selection) origin)))
 
 (defun romacs-term-yank-pop ()
   "Choose a kill from the kill ring and send it to the terminal."

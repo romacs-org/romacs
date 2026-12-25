@@ -1210,20 +1210,35 @@ This function is the default `font-lock-fontify-region-function'."
                       ;; we've already seen.
                       font-lock-extend-region-functions)))
        (setq beg font-lock-beg end font-lock-end))
-     ;; Now do the fontification.
-     (font-lock-unfontify-region beg end)
-     (when (and font-lock-syntactic-keywords
-                (null syntax-propertize-function))
-       ;; Ensure the beginning of the file is properly syntactic-fontified.
-       (let ((start beg))
-         (when (< font-lock-syntactically-fontified start)
-           (setq start (max font-lock-syntactically-fontified (point-min)))
-           (setq font-lock-syntactically-fontified end))
-         (font-lock-fontify-syntactic-keywords-region start end)))
-     (unless font-lock-keywords-only
-       (font-lock-fontify-syntactically-region beg end loudly))
-     (font-lock-fontify-keywords-region beg end loudly)
+     (font-lock--propertize-by-deadline end)
+     (let ((syntax-propertize-deadline nil))
+       (font-lock--fontify-extended beg end loudly))
      `(jit-lock-bounds ,beg . ,end))))
+
+(defun font-lock--propertize-by-deadline (end)
+  "Propertize up to END if there is a deadline and fontification will ask it.
+When that is late nothing is fontified yet, so the faces there stay."
+  (when (and syntax-propertize-deadline
+             (not font-lock-keywords-only)
+             (eq font-lock-fontify-syntactically-function
+                 #'font-lock-default-fontify-syntactically))
+    (syntax-propertize end)))
+
+(defun font-lock--fontify-extended (beg end loudly)
+  "Fontify the text between BEG and END, both at safe places.
+LOUDLY is as in `font-lock-default-fontify-region'."
+  (font-lock-unfontify-region beg end)
+  (when (and font-lock-syntactic-keywords
+             (null syntax-propertize-function))
+    ;; Ensure the beginning of the file is properly syntactic-fontified.
+    (let ((start beg))
+      (when (< font-lock-syntactically-fontified start)
+        (setq start (max font-lock-syntactically-fontified (point-min)))
+        (setq font-lock-syntactically-fontified end))
+      (font-lock-fontify-syntactic-keywords-region start end)))
+  (unless font-lock-keywords-only
+    (font-lock-fontify-syntactically-region beg end loudly))
+  (font-lock-fontify-keywords-region beg end loudly))
 
 ;; The following must be rethought, since keywords can override fontification.
 ;;    ;; Now scan for keywords, but not if we are inside a comment now.
@@ -2208,108 +2223,6 @@ these are characters like comma, colon, and semi-colon."
   :version "29.1")
 
 ;; End of Color etc. support.
-
-;;; Menu support.
-
-;; This section of code is commented out because Emacs does not have real menu
-;; buttons.  (We can mimic them by putting "( ) " or "(X) " at the beginning of
-;; the menu entry text, but with Xt it looks both ugly and embarrassingly
-;; amateur.)  If/When Emacs gets real menus buttons, put in menu-bar.el after
-;; the entry for "Text Properties" something like:
-;;
-;; (define-key menu-bar-edit-menu [font-lock]
-;;   (cons "Syntax Highlighting" font-lock-menu))
-;;
-;; and remove a single ";" from the beginning of each line in the rest of this
-;; section.  Probably the mechanism for telling the menu code what are menu
-;; buttons and when they are on or off needs tweaking.  I have assumed that the
-;; mechanism is via `menu-toggle' and `menu-selected' symbol properties.  sm.
-
-;;;;;###autoload
-;;(progn
-;;  ;; Make the Font Lock menu.
-;;  (defvar-keymap font-lock-menu :name "Syntax Highlighting")
-;;  ;; Add the menu items in reverse order.
-;;  (define-key font-lock-menu [fontify-less]
-;;    '("Less In Current Buffer" . font-lock-fontify-less))
-;;  (define-key font-lock-menu [fontify-more]
-;;    '("More In Current Buffer" . font-lock-fontify-more))
-;;  (define-key font-lock-menu [font-lock-sep]
-;;    '("--"))
-;;  (define-key font-lock-menu [font-lock-mode]
-;;    '("In Current Buffer" . font-lock-mode))
-;;  (define-key font-lock-menu [global-font-lock-mode]
-;;    '("In All Buffers" . global-font-lock-mode)))
-;;
-;;;;;###autoload
-;;(progn
-;;  ;; We put the appropriate `menu-enable' etc. symbol property values on when
-;;  ;; font-lock.el is loaded, so we don't need to autoload the three variables.
-;;  (put 'global-font-lock-mode 'menu-toggle t)
-;;  (put 'font-lock-mode 'menu-toggle t)
-;;  (put 'font-lock-fontify-more 'menu-enable '(identity))
-;;  (put 'font-lock-fontify-less 'menu-enable '(identity)))
-;;
-;; ;; Put the appropriate symbol property values on now.  See above.
-;;(put 'global-font-lock-mode 'menu-selected 'global-font-lock-mode)
-;;(put 'font-lock-mode 'menu-selected 'font-lock-mode)
-;;(put 'font-lock-fontify-more 'menu-enable '(nth 2 font-lock-fontify-level))
-;;(put 'font-lock-fontify-less 'menu-enable '(nth 1 font-lock-fontify-level))
-;;
-;;(defvar font-lock-fontify-level nil)	; For less/more fontification.
-;;
-;;(defun font-lock-fontify-level (level)
-;;  (let ((font-lock-maximum-decoration level))
-;;    (when font-lock-mode
-;;      (font-lock-mode))
-;;    (font-lock-mode)
-;;    (when font-lock-verbose
-;;      (message "Fontifying %s... level %d" (buffer-name) level))))
-;;
-;;(defun font-lock-fontify-less ()
-;;  "Fontify the current buffer with less decoration.
-;;See `font-lock-maximum-decoration'."
-;;  (interactive)
-;;  ;; Check in case we get called interactively.
-;;  (if (nth 1 font-lock-fontify-level)
-;;      (font-lock-fontify-level (1- (car font-lock-fontify-level)))
-;;    (error "No less decoration")))
-;;
-;;(defun font-lock-fontify-more ()
-;;  "Fontify the current buffer with more decoration.
-;;See `font-lock-maximum-decoration'."
-;;  (interactive)
-;;  ;; Check in case we get called interactively.
-;;  (if (nth 2 font-lock-fontify-level)
-;;      (font-lock-fontify-level (1+ (car font-lock-fontify-level)))
-;;    (error "No more decoration")))
-;;
-;; ;; This should be called by `font-lock-set-defaults'.
-;;(defun font-lock-set-menu ()
-;;  ;; Activate less/more fontification entries if there are multiple levels for
-;;  ;; the current buffer.  Sets `font-lock-fontify-level' to be of the form
-;;  ;; (CURRENT-LEVEL IS-LOWER-LEVEL-P IS-HIGHER-LEVEL-P) for menu activation.
-;;  (let ((keywords (nth 0 font-lock-defaults))
-;;	(level (font-lock-value-in-major-mode font-lock-maximum-decoration)))
-;;    (make-local-variable 'font-lock-fontify-level)
-;;    (if (or (symbolp keywords) (= (length keywords) 1))
-;;	(font-lock-unset-menu)
-;;      (cond ((eq level t)
-;;	     (setq level (1- (length keywords))))
-;;	    ((or (null level) (zerop level))
-;;	     ;; The default level is usually, but not necessarily, level 1.
-;;	     (setq level (- (length keywords)
-;;			    (length (member (eval (car keywords))
-;;					    (mapcar #'eval (cdr keywords))))))))
-;;      (setq font-lock-fontify-level (list level (> level 1)
-;;					  (< level (1- (length keywords))))))))
-;;
-;; ;; This should be called by `font-lock-unset-defaults'.
-;;(defun font-lock-unset-menu ()
-;;  ;; Deactivate less/more fontification entries.
-;;  (setq font-lock-fontify-level nil))
-
-;; End of Menu support.
 
 ;;; Various regexp information shared by several modes.
 ;; ;; Information specific to a single mode should go in its load library.

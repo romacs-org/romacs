@@ -183,6 +183,23 @@
   "Return the enclosing string or comment reported by `syntax-ppss' at POS."
   (nth 8 (syntax-ppss pos)))
 
+(defun kotlin-ts-mode-tests--states ()
+  "The state at every position of this buffer, without its unreliable parts."
+  (cl-loop for pos from (point-min) to (point-max)
+           collect (let ((state (syntax-ppss pos)))
+                     (setf (nth 2 state) nil (nth 6 state) nil)
+                     (take 10 state))))
+
+(defun kotlin-ts-mode-tests--reads-as-fresh ()
+  "Check that this buffer has the states its text has in a new one."
+  (let ((text (buffer-substring-no-properties (point-min) (point-max))))
+    (should (equal (kotlin-ts-mode-tests--states)
+                   (with-temp-buffer
+                     (insert text)
+                     (kotlin-ts-mode)
+                     (syntax-propertize (point-max))
+                     (kotlin-ts-mode-tests--states))))))
+
 (ert-deftest kotlin-ts-mode-syntax-after-narrowed-raw-edit ()
   (dolist (case '(("fun f() {\n val s = \"\"\"before\n abc \" def\n ghi\n jkl\n \"\"\"\n val following = 0\n}\n"
                   "abc" "jkl" 0 "abc")
@@ -201,13 +218,7 @@
             (goto-char (kotlin-ts-mode-tests--position edit))
             (insert "x")
             (syntax-ppss (point-max)))
-          (let ((state (syntax-ppss
-                        (kotlin-ts-mode-tests--position "val following"))))
-            (should (= (nth 0 state) 1))
-            ;; A hidden, unpropertized opener leaves stale string state
-            ;; on widening, as in GNU's python-mode.
-            (should (eq (nth 3 state) (and start (not warm))))
-            (should-not (nth 4 state))))))))
+          (kotlin-ts-mode-tests--reads-as-fresh))))))
 
 (ert-deftest kotlin-ts-mode-syntax-after-edits-at-the-narrowing-edge ()
   (dolist (case '(("val x = \"\"\"body\"\"\"" "body\"\"\"" "\"")
@@ -226,15 +237,7 @@
           (goto-char (point-min))
           (insert edit)
           (syntax-ppss))
-        (should (eq (nth 3 (syntax-ppss
-                            (kotlin-ts-mode-tests--position "val following")))
-                    ?\"))
-        (let ((edited (buffer-substring-no-properties (point-min) (point-max))))
-          (with-temp-buffer
-            (insert edited)
-            (kotlin-ts-mode)
-            (should-not (nth 3 (syntax-ppss
-                                (kotlin-ts-mode-tests--position "val following"))))))))))
+        (kotlin-ts-mode-tests--reads-as-fresh)))))
 
 (defun kotlin-ts-mode-tests--edit-with-local-syntax (string)
   "Insert a character and check STRING state and the lexical search bounds."

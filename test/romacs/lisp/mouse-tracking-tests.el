@@ -93,4 +93,24 @@
         (should-not track-mouse)
         (should (equal unread-command-events '(?x)))))))
 
+(ert-deftest mouse-right-click-twice-copies-and-keeps-the-text ()
+  "No repeated right click deletes text, in the region or the secondary selection."
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "abcdefghijklm\n")
+      (dolist (command '(mouse-save-then-kill mouse-secondary-save-then-kill))
+        (goto-char 3)
+        (let ((click (list 'mouse-3 (list (selected-window) 8 '(56 . 5) 100)))
+              (kill-ring nil) (last-command nil))
+          (dotimes (_ 3)
+            (funcall command click)
+            (setq last-command command))
+          (should (equal (buffer-string) "abcdefghijklm\n"))
+          (should (equal (current-kill 0) "cdefg")))
+        (when (eq command 'mouse-save-then-kill)
+          (should (region-active-p))
+          (should-not deactivate-mark)
+          (should (equal (list (mark) (point)) '(3 8))))))))
+
 ;;; mouse-tracking-tests.el ends here

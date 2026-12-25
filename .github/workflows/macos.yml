@@ -56,14 +56,16 @@ jobs:
                     process_attributes_native:: scaling_fixes:: scanner:: sysname:: world_trace::)
           # The first failure ends the group, and its status the step.
           {
-            cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
-            cargo test --locked -p romacs-vm --test buffer_order &&
-            cargo test --locked -p romacs-vm --test inotify &&
+            cargo test --locked -p romacs-vm --test all -- --exact savejourney::filename_case_asks_the_filesystem &&
             cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
-              --skip line_events::a_quit_stops_between_runs_after_batching_starts &&
-            cargo test --locked -p romacs-vm --test o7m_frozen_code &&
-            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
-              --test live_image -- --test-threads=1
+              --skip line_events::a_quit_stops_between_runs_after_batching_starts || exit
+            for tests in buffer_order:: inotify:: o7m_frozen_code::; do
+              cargo test --locked -p romacs-vm --test gnu -- "$tests" || exit
+            done
+            for tests in isolates:: isolate_interrupt:: isolate_lifecycle::; do
+              cargo test --locked -p romacs-vm --test all -- "$tests" --test-threads=1 || exit
+            done
+            cargo test --locked -p romacs-vm --test live_image -- --test-threads=1
           } 2>&1 | tee "$log" || exit
           # A run of no tests passes, as does a filter that names none.
           if grep '^test result: ok\. 0 passed' "$log"; then exit 1; fi
@@ -162,10 +164,14 @@ jobs:
       # keyboard's modifiers cook by it, the request to quit, the Dock icon,
       # and Metal's blending. No Elisp ERT runs on macOS.
       - name: Check the GUI layer and test its macOS code
+        shell: bash
         run: |
           cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
-          cargo test --locked -p romacs-vm-gui --test world_build --test compiled_lisp_no_world --test compile_parent \
-            --test compiled_lisp_world_key --test isolates_gnu -- --test-threads=1
+          log="$RUNNER_TEMP/gui-tests.log"
+          for tests in world_build:: compiled_lisp_no_world:: compile_parent:: compiled_lisp_world_key:: isolates_gnu::; do
+            cargo test --locked -p romacs-vm-gui --test all -- "$tests" --test-threads=1 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          done
           cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
           cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \
             render_thread::modifier_sides:: render_thread::bootstrap::composite_alpha_tests:: \

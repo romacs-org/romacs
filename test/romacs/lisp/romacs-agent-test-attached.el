@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'romacs-agent-test-state)
 (require 'ert)
 (require 'romacs-agent)
 

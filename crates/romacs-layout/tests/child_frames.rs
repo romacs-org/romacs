@@ -54,7 +54,7 @@ fn a_child_frame_is_laid_out_apart_over_an_unchanged_root() {
 /// out again unchanged keeps its layout identity, which lets the host reuse
 /// its picture under a changing layer.
 #[test]
-fn a_layer_publishes_its_selection_band() {
+fn a_layer_shows_its_selected_row_in_a_box() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let (line, _) = support::set_geometry(&mut vm, 400, 300);
@@ -74,17 +74,26 @@ fn a_layer_publishes_its_selection_band() {
     assert_ne!(root.layout_identity, 0);
     assert_eq!(again.layout_identity, root.layout_identity, "an unchanged root is the same layout");
     let (children, _) = engine.layout_children(&snapshot, 3, None).unwrap();
-    let layer = children[0].layer;
-    let band = layer.selection.expect("row 1 is shown");
-    assert_eq!((band.y, band.height), (support::px(line), support::px(line)));
-    assert_eq!(band.color, romacs_display_protocol::Color::from_pixel(0xff_00_00));
+    let [band] = children[0].blocks[..] else { panic!("row 1 is shown") };
+    assert_eq!((band.bounds.y, band.bounds.height), (support::px(line), support::px(line)));
+    assert_eq!(band.fill, Some(romacs_display_protocol::Color::from_pixel(0xff_00_00)));
+    let selected = band.selected.expect("it is a selection");
+    assert_eq!((selected.row, selected.buffer, children[0].afterglow), (1, child.windows[0].buffer_id, true));
+    assert!(selected.buffer.is_some());
+    // Whether what it leaves glows is the style's of the moment, on windows
+    // laid out before too.
+    let mut still = snapshot.clone();
+    still.chrome.style.afterglow = false;
+    let still = std::rc::Rc::new(still);
+    assert!(!engine.layout_frame(&still, 4, None).unwrap().0.afterglow);
+    assert!(!engine.layout_children(&still, 4, None).unwrap().0[0].afterglow);
     // The window's whole width (no padding to inset into here), rounded;
     // the renderer draws it under the row's text.
-    assert_eq!((band.x, band.width, band.radius), (0.0, children[0].width, 4.0));
+    assert_eq!((band.bounds.x, band.bounds.width, band.radius), (0.0, children[0].width, 4.0));
     vm.eval_source("(modify-frame-parameters c '((romacs-layer-selection . 7)))").unwrap();
     let snapshot = vm.frame_snapshot(400, 300).unwrap();
-    let (children, _) = engine.layout_children(&snapshot, 4, None).unwrap();
-    assert_eq!(children[0].layer.selection, None, "no band past the rows shown");
+    let (children, _) = engine.layout_children(&snapshot, 5, None).unwrap();
+    assert!(children[0].blocks.is_empty(), "no box past the rows shown");
     // Glass: rounded and lit, its border padding (unpainted), its glow
     // `romacs-layer-glow''s foreground and its background, its text's,
     // `romacs-layer-glass''s.

@@ -17,6 +17,7 @@
 (require 'face-remap)
 (require 'org-macs)
 (require 'romacs-org-viewport)
+(require 'romacs-quantity)
 (declare-function romacs-org--heading-nav "org.rs" (op pos))
 (require 'romacs-ui)
 (require 'romacs-ui-faces)
@@ -219,7 +220,7 @@ BOL is nil before the first level-1 heading; END is the next one's start."
   "Attach a compact folded line-count pill before Org's fold boundary at EOL."
   (when (and hidden-lines (> hidden-lines 0))
     (let* ((pos (1- eol)) (base (romacs-org-chrome--folded-last-base pos eol))
-           (badge (concat "  " (propertize (format " +%d lines " hidden-lines) 'face 'romacs-org-chrome-fold-badge))))
+           (badge (concat "  " (propertize (format " +%s " (romacs-counted hidden-lines "line")) 'face 'romacs-org-chrome-fold-badge))))
       (romacs-org-chrome--overlay pos eol 'heading 15 'display (concat base badge)))))
 
 (defun romacs-org-chrome--space-overlay (beg end width-px)

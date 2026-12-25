@@ -388,18 +388,6 @@ a sane initial value."
   :version "25.1"
   :type '(repeat symbol))
 
-(defcustom package-native-compile nil
-  "Non-nil means to natively compile packages as part of their installation.
-This controls ahead-of-time compilation of packages when they are
-installed.  If this option is nil, packages will be natively
-compiled when they are loaded for the first time.
-
-This option does not have any effect if Romacs was not built with
-native compilation support."
-  :type '(boolean)
-  :risky t
-  :version "28.1")
-
 (defcustom package-menu-async t
   "If non-nil, package-menu will use async operations when possible.
 Currently, only the refreshing of archive contents supports
@@ -955,8 +943,6 @@ installed package."
         ;; E.g. for multi-package installs, we should first install all packages
         ;; and then compile them.
         (package--compile new-desc)
-        (when package-native-compile
-          (package--native-compile-async new-desc))
         ;; After compilation, load again any files loaded by
         ;; `activate-1', so that we use the byte-compiled definitions.
         (package--reload-previously-loaded new-desc))
@@ -1047,14 +1033,6 @@ This assumes that `pkg-desc' has already been activated with
         (warning-minimum-level :error)
         (load-path load-path))
     (byte-recompile-directory (package-desc-dir pkg-desc) 0 t)))
-
-(defun package--native-compile-async (pkg-desc)
-  "Native compile installed package PKG-DESC asynchronously.
-This assumes that `pkg-desc' has already been activated with
-`package-activate-1'."
-  (when (native-comp-available-p)
-    (let ((warning-minimum-level :error))
-      (native-compile-async (package-desc-dir pkg-desc) t))))
 
 ;;;; Inferring package from current buffer
 (defun package-read-from-string (str)
@@ -2381,23 +2359,14 @@ installed), maybe you need to \\[package-refresh-contents]")
           (when (assq name (package-desc-reqs desc))
             (throw 'is-dependency t)))))))
 
-(declare-function comp-el-to-eln-filename "comp.c")
 (defvar package-vc-repository-store)
 (defun package--delete-directory (dir)
-  "Delete PKG-DESC directory DIR recursively.
-Clean-up the corresponding .eln files if Romacs is native
-compiled, and remove the DIR from `load-path'."
+  "Delete package directory DIR recursively and remove it from `load-path'."
   (when (and (file-exists-p (expand-file-name "dir" dir))
              (boundp 'Info-directory-list))
     (cl-callf2 delete dir Info-directory-list))
   (setq load-path (cl-remove-if (lambda (s) (file-in-directory-p s dir))
                                 load-path))
-  (when (featurep 'native-compile)
-    (cl-loop
-     for file in (directory-files-recursively dir
-                                              ;; Exclude lockfiles
-                                              (rx bos (or (and "." (not "#")) (not ".")) (* nonl) ".el" eos))
-     do (comp-clean-up-stale-eln (comp-el-to-eln-filename file))))
   (if (file-symlink-p (directory-file-name dir))
       (delete-file (directory-file-name dir))
     (delete-directory dir t)))
@@ -3774,7 +3743,6 @@ function.  The args ARG and NOCONFIRM, passed from
   (setq package-menu--old-archive-contents package-archive-contents)
   (setq package-menu--new-package-list nil)
   (package-refresh-contents package-menu-async))
-(define-obsolete-function-alias 'package-menu-refresh 'revert-buffer "27.1")
 
 (defun package-menu--overlay-line (face)
   "Highlight whole line with face FACE."
@@ -4441,9 +4409,6 @@ keywords, type them separated by commas."
     (package-menu--filter-by (lambda (pkg-desc)
                         (package--has-keyword-p pkg-desc keyword))
                       (concat "keyword:" (string-join keyword ",")))))
-
-(define-obsolete-function-alias
-  'package-menu-filter #'package-menu-filter-by-keyword "27.1")
 
 (defun package-menu-filter-by-name-or-description (name-or-description)
   "Filter the \"*Packages*\" buffer by the regexp NAME-OR-DESCRIPTION.

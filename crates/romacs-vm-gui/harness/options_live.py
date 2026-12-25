@@ -165,7 +165,7 @@ class Journey:
 
     def package(self):
         self.eval(f'(setq package-archives (list (cons "local" {lisp(str(self.archive) + "/")})) '
-                  'package-check-signature nil package-native-compile nil)')
+                  'package-check-signature nil)')
         self.command('package-refresh-contents')
         self.until(lambda: self.eval("(and (require 'package) (assq 'optest-pkg package-archive-contents) t)") == 't',
               30, 'the archive read')

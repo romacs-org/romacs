@@ -18,13 +18,11 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-pools)
 (require 'romacs-agent-usage)
+(require 'romacs-quantity)
 
 (defun romacs-agent-limits--in (seconds)
-  "SECONDS from now, compactly: 2d4h, 2d, 1h12m, 1h, 9m."
-  (let* ((s (max 0 (round seconds))) (d (/ s 86400)) (h (/ (% s 86400) 3600)) (m (/ (% s 3600) 60)))
-    (cond ((> d 0) (if (> h 0) (format "%dd%dh" d h) (format "%dd" d)))
-          ((> h 0) (if (> m 0) (format "%dh%02dm" h m) (format "%dh" h)))
-          (t (format "%dm" m)))))
+  "SECONDS from now in whole minutes, one at least: 2d4h, 1h12m, 9m."
+  (romacs-duration (* 60 (max 1 (floor seconds 60)))))
 
 (defun romacs-agent-limits--reset (resets now)
   "When RESETS (seconds since the epoch) is, from NOW: its local time and

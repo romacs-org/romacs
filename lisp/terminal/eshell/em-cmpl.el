@@ -514,7 +514,5 @@ to writing a completion function."
 			   (all-completions filename obarray #'functionp))
 		      completions)))))))))
 
-(define-obsolete-function-alias 'eshell-pcomplete #'completion-at-point "27.1")
-
 (provide 'em-cmpl)
 ;;; em-cmpl.el ends here

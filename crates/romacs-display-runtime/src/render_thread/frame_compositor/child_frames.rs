@@ -10,6 +10,7 @@ impl GuiFrameRenderState {
     pub(in crate::render_thread) fn remove_child_frame(&mut self, frame_id: u64) -> bool {
         let removed_ids = self.compositor.child_frames.subtree_frame_ids(frame_id);
         self.compositor.hidden_child_frames.insert(frame_id);
+        for &id in &removed_ids { self.compositor.afterglow.forget(id); }
         let removed = self.compositor.child_frames.remove_frame(frame_id);
         tracing::info!(frame_id, removed, "child_frame_lifecycle: compositor_remove");
         if removed {

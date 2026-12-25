@@ -289,8 +289,6 @@ where it was when you previously visited the same file."
 
 (make-variable-buffer-local 'save-place-mode)
 
-(define-obsolete-function-alias 'toggle-save-place
-  #'save-place-local-mode "25.1")
 ;;;###autoload
 (define-minor-mode save-place-local-mode
   "Toggle whether to save your place in this file between sessions.

@@ -65,7 +65,8 @@ const FLAGS: usize = 13; // RECORD_THEN_FAIL | ARG_FROM_TTY
 const POSITION_ARGS: usize = 14;
 const STREAM: usize = 15; // the input stream the command variables were saved from
 const SECRETS: usize = 16; // romacs--secret-answers at entry
-const WIDTH: usize = 17;
+const WINDOW: usize = 17; // the window `@' selects
+const WIDTH: usize = 18;
 const RECORD_THEN_FAIL: usize = 1;
 const ARG_FROM_TTY: usize = 2;
 
@@ -380,8 +381,10 @@ fn prefix_codes_in(cx: &mut Leaf<'_>, mut saved: Vec<Value>, spec: &[u8]) -> Nex
                 let keys = keys(cx, &saved)?;
                 let event = keys.get(saved[NEXT_EVENT].saved_index()).copied().unwrap_or(Value::NIL);
                 let window = cx.pair(event).and_then(|(_, w)| cx.pair(w)).and_then(|(w, _)| cx.pair(w)).map(|(w, _)| w);
-                if window.is_some_and(|w| cx.kind(w) == Kind::Window) {
-                    return Err(unsupported("@ with a window event"));
+                if let Some(window) = window.filter(|&w| cx.kind(w) == Kind::Window) {
+                    saved[WINDOW] = window;
+                    saved[POS] = Value::expect_fixnum(pos + 1);
+                    return leave_for_window(cx, saved);
                 }
             }
             b'^' => {
@@ -422,6 +425,23 @@ fn shift_selection_idle(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
 fn inhibit_mouse_event_check(cx: &mut Leaf<'_>) -> std::result::Result<bool, Fault> {
     let symbol = cx.known_symbol(Known::InhibitMouseEventCheck);
     Ok(cx.variable_value(symbol)?.unwrap_or(Value::NIL) != Value::NIL)
+}
+
+/// `@' of an event in a window: let the buffer left clean up
+/// (`mouse-leave-buffer-hook'), then select it, unless it is a minibuffer
+/// no one reads in.
+fn leave_for_window(cx: &mut Leaf<'_>, saved: Vec<Value>) -> Next {
+    let window = saved[WINDOW];
+    if cx.windows().window_minibuffer_p(window)? != Value::NIL && cx.windows().active_minibuffer_window()? != window {
+        return Err(Fault::Error("Attempt to select inactive minibuffer window".into()));
+    }
+    let hook = cx.intern("mouse-leave-buffer-hook");
+    Ok(Step::Call { f: cx.known_symbol(Known::RunHooks), args: vec![hook], then: select_event_window, saved })
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "a continuation, a `Then`, answers a `Next`")]
+fn select_event_window(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
+    Ok(Step::Call { f: cx.known_symbol(Known::SelectWindow), args: vec![saved[WINDOW]], then: resume_prefix, saved: saved.to_vec() })
 }
 
 fn resume_prefix(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
