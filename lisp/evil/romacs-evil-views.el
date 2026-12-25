@@ -213,6 +213,7 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
     (romacs-services-mode . romacs-evil-views-bottom-map)
     (romacs-remote-mode . romacs-evil-views-bottom-map)
     (romacs-authenticator-mode . romacs-evil-views-bottom-map)
+    (romacs-pass-menu-mode . romacs-evil-views-bottom-map)
     (library-ui-mode . romacs-evil-views-library-map)
     (library-ui-parts-mode . romacs-evil-views-bottom-map)
     (romacs-term-attention-mode . romacs-evil-views-term-attention-map)

@@ -16,9 +16,9 @@
         (romacs-restart-command nil)
         (romacs--restart-flags '("--loadup" "--geometry" "900x640" "-Q")))
     (setenv "ROMACS_RESTART_COMMAND" nil)
-    (should (equal (cdr (car (romacs-restart--command))) romacs--restart-flags))
+    (should (equal (cdr (car (romacs-restart-successor-command))) romacs--restart-flags))
     (let ((romacs-restart-command '("/tmp/other" "--live")))
-      (should (equal (romacs-restart--command) '(("/tmp/other" "--live") . t))))))
+      (should (equal (romacs-restart-successor-command) '(("/tmp/other" "--live") . t))))))
 
 (ert-deftest warm-restart-launch-darwin-checkpoint-owner ()
   (let ((system-type 'darwin))

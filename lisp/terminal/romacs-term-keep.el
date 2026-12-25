@@ -32,7 +32,7 @@
 (defvar warm-restart-passive)
 (defvar warm-restart-activate-functions)
 (defvar warm-restart-blocker-functions)
-(declare-function romacs-restart--command "warm-restart-launch" ())
+(declare-function romacs-restart-successor-command "warm-restart-launch" ())
 (declare-function romacs-checkpoint-restart-under-way-p "romacs-checkpoint" ())
 
 (defvar-local romacs-term-handle nil
@@ -303,7 +303,7 @@ or tell the user the keeper is `unreachable'."
   "Return the helper version range (LOW . HIGH) supported by the restart target.
 A terminal's own directory may be a remote host's: the program is not."
   (let ((program (with-current-buffer (window-buffer (selected-window))
-                   (car (car (romacs-restart--command))))))
+                   (caar (romacs-restart-successor-command)))))
     (warm-restart-locally (romacs-term--program-versions program))))
 
 (defun romacs-term--program-versions (program)
