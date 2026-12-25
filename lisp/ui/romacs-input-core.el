@@ -186,8 +186,9 @@ COLUMNS, from 1 to LIMIT."
                   &key min-columns max-columns (side-inset 16) (bottom-inset 22)
                   (top-inset 12) (header-lines 0) window)
   "Compute window-clamped floating input geometry for TEXT over WINDOW.
-Returns a plist (:columns COLS :lines TOTAL :body BODY :header HEADER
-:fits FITS :too-small SMALL).  Fits both width and height inside
+Returns a plist (:columns COLS :width WIDTH :lines TOTAL :body BODY
+:header HEADER :fits FITS :too-small SMALL).  WIDTH is in pixels: all the
+room there is, or that of MAX-COLUMNS.  Fits both width and height inside
 WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
   (let* ((cw (max 1 char-width))
          (ch (max 1 char-height))
@@ -199,16 +200,17 @@ WINDOW-WIDTH x WINDOW-HEIGHT minus insets and BORDER before counting rows."
          (room-body (max 0 (- avail-rows hdr)))
          (too-small (or (< room-body 1) (< avail-w (* 8 cw))))
          (cols (let ((base (if max-columns (min max-columns win-cols) win-cols)))
-                 (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base)))))
+                 (max 1 (if min-columns (min (max 1 win-cols) (max min-columns base)) base))))
+         (width (if (= cols win-cols) avail-w (* cols cw))))
     (if too-small
-        (list :columns cols :lines 1 :body 1 :header 0 :fits nil :too-small t)
+        (list :columns cols :width width :lines 1 :body 1 :header 0 :fits nil :too-small t)
       (let* ((eff-max (max 1 (min max-lines room-body)))
              (eff-min (min (max 1 min-lines) eff-max))
              (wrap-cols (max 1 (- cols 3)))
              (limit (1+ eff-max))
              (wrapped (romacs-input--text-rows (or text "") wrap-cols limit window))
              (body (max eff-min (min eff-max wrapped))))
-        (list :columns cols :lines (+ hdr body) :body body :header hdr
+        (list :columns cols :width width :lines (+ hdr body) :body body :header hdr
               :fits (<= wrapped eff-max) :too-small nil)))))
 
 (defun romacs-input--accent-keys (hint)

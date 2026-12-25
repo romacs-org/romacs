@@ -276,7 +276,7 @@ LINES is SPACING pixels taller than the frame's."
          (cw (frame-char-width root)) (ch (frame-char-height root))
          (inset (frame-internal-border-width root))
          (frame-width (- (frame-text-width root) (* 2 border)))
-         (width (and columns (min (* columns cw) frame-width)))
+         (width (and columns (min (round (* columns cw)) frame-width)))
          (height (and lines (* lines (+ ch (or spacing 0)))))
          (outer-height (and height (+ height (* 2 border)))))
     (pcase position
@@ -332,8 +332,8 @@ POSITION is `bottom', `float' (centred, a margin above the bottom),
 `center', `point', (drawer left|right), (at WINDOW POS),
 \(window-bottom WINDOW ...) or (window-bottom-center WINDOW ...),
 `romacs-layer-position' by default; nil, showing nothing, when POS is
-not shown in WINDOW.  COLUMNS and LINES size it, by default to BUFFER's
-text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
+not shown in WINDOW.  COLUMNS, whole or not, and LINES size it, by default
+to BUFFER's text, at most MAX-LINES lines, by default `romacs-layer-max-lines'.
 ROOT overrides the parent top-level frame; window-bearing positions derive
 it from their window automatically.  PARAMETERS are applied before border
 measurement, placement, sizing, and visibility; unless they set it, the

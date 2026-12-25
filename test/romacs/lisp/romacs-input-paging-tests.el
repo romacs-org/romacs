@@ -1,4 +1,4 @@
-;;; romacs-input-paging-tests.el --- Paging a buffer under its floating input  -*- lexical-binding: t; -*-
+;;; romacs-input-paging-tests.el --- A floating input over the page it belongs to  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
 (require 'cl-lib)
@@ -53,6 +53,31 @@
                   (setq-default next-screen-context-lines 2)
                   (romacs-input-destroy session)
                   (kill-buffer input)))))
+        (delete-frame frame)))))
+
+;; Defect: whole columns only, so the input ended up to a column short of the cards above it.
+(ert-deftest romacs-input-is-as-wide-as-its-page ()
+  (let* ((placed nil) (romacs-layer-glass nil)
+         (frame (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 60) (height . 24))))
+         (window (frame-root-window frame))
+         (input (generate-new-buffer " *wide input*"))
+         (session (romacs-input-create :owner (current-buffer) :buffer input :side-inset 0 :top-inset 0 :bottom-inset 0)))
+    (cl-letf (((symbol-function 'romacs-input-active-p) (lambda (&optional _) t))
+              ((symbol-function 'romacs-input-window-for) (lambda (&rest _) window))
+              ((symbol-function 'frame-char-width) (lambda (&optional _) 7))
+              ((symbol-function 'romacs-layer-show)
+               (lambda (_ &rest look)
+                 (setq placed (romacs-layer--placement (plist-get look :position) (plist-get look :columns)
+                                                       (plist-get look :lines) 1 (plist-get look :root)))
+                 nil)))
+      (unwind-protect
+          (pcase-let ((`(,left ,_ ,right ,_) (window-edges window t nil t)))
+            (should-not (zerop (% (- right left 2) 7)))
+            (romacs-input-fit session window t)
+            (should (= (nth 0 placed) left))
+            (should (= (+ left (nth 2 placed) 2) right)))
+        (romacs-input-destroy session)
+        (kill-buffer input)
         (delete-frame frame)))))
 
 (provide 'romacs-input-paging-tests)

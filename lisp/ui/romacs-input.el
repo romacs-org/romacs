@@ -404,7 +404,8 @@ BUFFER defaults to the current buffer."
       (setf (romacs-input-session-last-rim session) rim)
       (let ((frame (romacs-layer-show
                     buf :position (romacs-input--position-spec session win) :root root
-                    :columns (plist-get geom :columns) :lines (plist-get geom :lines)
+                    :columns (/ (plist-get geom :width) (float (frame-char-width root)))
+                    :lines (plist-get geom :lines)
                     :max-lines (max 1 (plist-get geom :lines))
                     :parameters (romacs-input--frame-parameters rim))))
         (setf (romacs-input-session-frame session) frame)
