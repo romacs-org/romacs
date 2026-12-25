@@ -60,7 +60,7 @@ pub(super) fn evaluate(
     let size = if options.live {
         lisp::initialize(&mut vm, &session, carry, store_problem.as_deref(), evaluator.size)
     } else {
-        vm.eval_source(if options.g1 { include_str!("../g1.el") } else { SCENE })?;
+        vm.eval_source(SCENE)?;
         Ok(evaluator.size)
     };
     // User init can edit files and read from the display before the
@@ -132,7 +132,7 @@ impl<'a> Session<'a> {
         let live = self.options.live;
         let host = self.host;
         let mut live_presentation = presentation::Presentation::default();
-        let initial = frame(vm, self.options.g1, width, height)?;
+        let initial = frame(vm, width, height)?;
         (width, height) = (initial.snapshot.width, initial.snapshot.height);
         startup::mark_phase("initial-frame");
         let mut paint_timings = None;

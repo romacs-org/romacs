@@ -184,7 +184,7 @@ impl data::Object {
             | Self::BoolVector(_)
             | Self::Bytes(..)
             | Self::Sqlite(_) | Self::Backing(_) | Self::FileChunks(_)
-            | Self::Free | Self::SyntaxTable(_) => {}
+            | Self::Free => {}
         }
     }
 }

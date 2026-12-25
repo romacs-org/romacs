@@ -11,7 +11,8 @@ use super::window::find_line_end_after_nl;
 use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_floor, read_byte_slice};
 use crate::buffer::PropertyEdit;
 use crate::buffer::bulk_runs::ByteCharMapper;
-use crate::org::elements::{line_bounds, parse_headline};
+use crate::org::elements::line_bounds;
+use crate::org::headline::parse_headline;
 use crate::org::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_in_polled};
 use crate::org::{self, OrgPoll};
 use crate::prim::{Fault, Leaf};
@@ -33,7 +34,7 @@ impl Leaf<'_> {
         let buffer = self.org_multibyte_buffer()?;
         let byte_pos = self.org_pos_to_byte(buffer, pos)?;
         let cfg = self.org_decode_config(config, false)?;
-        let syms = OrgSyms::resolve(self);
+        let syms = OrgSyms::resolve(self, buffer, Value::NIL);
         let elem = if element == Value::NIL {
             let e = self.org_element_at(pos, config)?;
             if e == Value::NIL || e == syms.fallback {
@@ -117,7 +118,7 @@ impl Leaf<'_> {
         slice: &[u8],
         org_cfg: &org::Config,
     ) -> R<bool> {
-        let mut seen = 0usize;
+        let (mut seen, mut paths) = (0usize, PlainPaths::default());
         for colon in memchr::memchr_iter(b':', slice) {
             seen += 1;
             if seen.is_multiple_of(POLL_STRIDE) {
@@ -130,7 +131,7 @@ impl Leaf<'_> {
                     continue;
                 }
                 let lt_start = colon - ltb.len();
-                if !is_plain_path(&slice[..lt_start], &slice[colon + 1..]) {
+                if !paths.is_plain(slice, lt_start, colon + 1) {
                     return Ok(true);
                 }
                 if self.live_syntax_class(buf_st, usize::from(ltb[0]))? != 2 {
@@ -518,23 +519,66 @@ fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
     }
 }
 
-/// Whether the native scanner surely ends the link where Lisp does, given the
-/// text `before` its type and `after` its colon.
-fn is_plain_path(before: &[u8], after: &[u8]) -> bool {
-    let word = &after[..after.iter().position(u8::is_ascii_whitespace).unwrap_or(after.len())];
-    if (before.ends_with(b"[[") || before.ends_with(b"][")) && word.contains(&b']') {
-        return true;
+/// Tells whether the native scanner surely ends a link where Lisp does.
+#[derive(Default)]
+struct PlainPaths {
+    /// The last plain path read: a type within it needs no second look.
+    known: Range<usize>,
+    /// Where the first `]]` from the last place asked about lies, or the end.
+    close: usize,
+}
+
+impl PlainPaths {
+    /// Whether the link in `text` with its type from `start` and its path from
+    /// `path` on is plain.  Colons come in order, so each byte is read once.
+    fn is_plain(&mut self, text: &[u8], start: usize, path: usize) -> bool {
+        if self.known.contains(&path) {
+            return self.known.end - path > 1;
+        }
+        let (before, rest) = (&text[..start], &text[path..]);
+        if before.ends_with(b"[[") && self.is_bracket_link(text, path) {
+            return true;
+        }
+        let angle = before.ends_with(b"<");
+        let close = match before {
+            _ if angle => Some(b'>'),
+            // A description ends with its link.
+            _ if before.ends_with(b"][") => Some(b']'),
+            _ => None,
+        };
+        let len = rest.iter().position(|b| b.is_ascii_whitespace() || Some(*b) == close).unwrap_or(rest.len());
+        if angle && rest.get(len) != Some(&b'>') {
+            // Lisp lets an angle link run over lines.
+            return false;
+        }
+        let is_end = |b: &u8| matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?' | b')');
+        let len = if angle { len } else { rest[..len].iter().rposition(|b| !is_end(b)).map_or(0, |last| last + 1) };
+        let plain = len > 1
+            && (rest[len - 1].is_ascii_alphanumeric() || rest[len - 1] == b'/')
+            && rest[..len].iter().all(|b| b.is_ascii_alphanumeric() || b"/.-_~?=&%#+@:,;!".contains(b));
+        if plain && !angle {
+            self.known = path..path + len;
+        }
+        plain
     }
-    let is_end = |b: &u8| matches!(b, b'.' | b',' | b';' | b':' | b'!' | b'?' | b')');
-    let path = match word.iter().position(|&b| b == b'>') {
-        Some(close) if before.ends_with(b"<") => &word[..close],
-        // Lisp lets an angle link run over lines.
-        None if before.ends_with(b"<") => return false,
-        _ => &word[..word.iter().rposition(|b| !is_end(b)).map_or(0, |last| last + 1)],
-    };
-    path.len() > 1
-        && path.last().is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'/')
-        && path.iter().all(|b| b.is_ascii_alphanumeric() || b"/.-_~?=&%#+@:,;!".contains(b))
+
+    /// Whether the path from `path` on ends as `[[path]]` or `[[path][..]]`.
+    fn is_bracket_link(&mut self, text: &[u8], path: usize) -> bool {
+        let rest = &text[path..];
+        let len = rest.iter().position(|b| b.is_ascii_whitespace() || matches!(b, b'[' | b']')).unwrap_or(rest.len());
+        if rest[len..].starts_with(b"]]") {
+            return true;
+        }
+        if !rest[len..].starts_with(b"][") {
+            return false;
+        }
+        // A description has a character at least.
+        let from = path + len + 3;
+        if self.close < from {
+            self.close = text.get(from..).and_then(|after| memchr::memmem::find(after, b"]]")).map_or(text.len(), |at| from + at);
+        }
+        self.close < text.len()
+    }
 }
 
 /// How much of `rest`, after a macro's name, its arguments take: `*[..]{..}`.

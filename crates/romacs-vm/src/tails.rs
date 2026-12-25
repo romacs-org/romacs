@@ -73,7 +73,7 @@ pub(crate) fn reports_subr_arity(p: Primitive) -> bool {
     matches!(
         p,
         Op::Car | Op::Cdr | Op::Cons | Op::Length | Op::Nreverse | Op::Null | Op::Stringp | Op::Eq | Op::Memq | Op::Nth | Op::DeepEqual
-            | Op::FormatModeLine | Op::Featurep | Op::Provide | Op::Consp | Op::CarSafe | Op::Symbolp
+            | Op::FormatModeLine | Op::Featurep | Op::Consp | Op::CarSafe | Op::Symbolp
             | Op::Apply | Op::Throw | Op::Signal
     )
 }

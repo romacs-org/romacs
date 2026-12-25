@@ -6,23 +6,17 @@
 //! thousands of messages, which threading then merges.  Only `<...>` ids
 //! outside comments and quoted strings count here.
 
-/// Message ids in a `References` value: every `<local@domain>` outside
-/// comments and quoted strings.  A value with no brackets that is a single
-/// `local@domain` token counts as that id.
+/// Message ids in a `References` or `In-Reply-To` value.  As notmuch reads
+/// it, every `<...>` counts, prose around it (`<id>; from ...`, `Your message
+/// of "..." <id>`) aside, but none in a comment or quoted string; and an
+/// address the prose names (`Name <addr>'s message`, `Message from Name
+/// <addr> of "..." <id>`) is the parent's author, not an id, though notmuch
+/// takes it as one.  A value with no brackets that is a single `local@domain`
+/// token counts as that id.
 #[must_use]
 pub fn references(raw: &str) -> Vec<String> {
     let (ids, rest) = bracketed(raw);
     if ids.is_empty() { bare(&rest) } else { ids }
-}
-
-/// Message ids in an `In-Reply-To` value.  As notmuch reads it, every
-/// `<...>` counts, prose around it (`<id>; from ...`, `Your message of
-/// "..." <id>`) aside; but an address the prose names (`Name <addr>'s
-/// message`, `Message from Name <addr> of "..." <id>`) is the parent's
-/// author, not an id, though notmuch takes it as one.
-#[must_use]
-pub fn in_reply_to(raw: &str) -> Vec<String> {
-    references(raw)
 }
 
 /// `ids` without those that are addresses of `addresses` (the message's
@@ -116,23 +110,23 @@ mod tests {
     fn plain_lists() {
         assert_eq!(references("<a@x.example.org> <b@y.example.org>"), ["a@x.example.org", "b@y.example.org"]);
         assert_eq!(references("<a@x.example.org>\r\n\t<b@y.example.org>"), ["a@x.example.org", "b@y.example.org"]);
-        assert_eq!(in_reply_to(" <a@x.example.org> "), ["a@x.example.org"]);
-        assert_eq!(in_reply_to("a@x.example.org"), ["a@x.example.org"]);
-        assert_eq!(in_reply_to("<a@x.example.org>, <b@x.example.org>"), ["a@x.example.org", "b@x.example.org"]);
+        assert_eq!(references(" <a@x.example.org> "), ["a@x.example.org"]);
+        assert_eq!(references("a@x.example.org"), ["a@x.example.org"]);
+        assert_eq!(references("<a@x.example.org>, <b@x.example.org>"), ["a@x.example.org", "b@x.example.org"]);
     }
 
     #[test]
     fn free_text_is_not_ids() {
-        assert!(in_reply_to("Ann Example's message of \"Wed, 24 Jul 2024 19:45:23 +0300\"").is_empty());
-        assert!(in_reply_to("Ann Example <ann@example.org>'s message of \"Wed, 24 Jul 2024\"").is_empty());
-        assert!(in_reply_to("Ann Example <ann@example.org>’s message").is_empty());
+        assert!(references("Ann Example's message of \"Wed, 24 Jul 2024 19:45:23 +0300\"").is_empty());
+        assert!(references("Ann Example <ann@example.org>'s message of \"Wed, 24 Jul 2024\"").is_empty());
+        assert!(references("Ann Example <ann@example.org>’s message").is_empty());
         assert!(references("message of Wed").is_empty());
         assert_eq!(
             references("<a@x.example.org> (message from Ann Example <ann@example.org> on Tue,\r\n\t28 Nov 2017)"),
             ["a@x.example.org"]
         );
         assert_eq!(
-            in_reply_to("<a@x.example.org> (Ann Example's message of \"Mon, 01 Apr 2019\")"),
+            references("<a@x.example.org> (Ann Example's message of \"Mon, 01 Apr 2019\")"),
             ["a@x.example.org"]
         );
         assert!(references("<no-at-sign> <>").is_empty());
@@ -140,23 +134,23 @@ mod tests {
 
     #[test]
     fn ids_notmuch_keeps() {
-        assert_eq!(in_reply_to("<a@x.example.org>; from Ann on Wed"), ["a@x.example.org"]);
+        assert_eq!(references("<a@x.example.org>; from Ann on Wed"), ["a@x.example.org"]);
         assert_eq!(
-            in_reply_to("Message from Ann Example <ann@example.org>\r\n\tof \"Wed, 21 Mar 2007.\" <a@x.example.org>"),
+            references("Message from Ann Example <ann@example.org>\r\n\tof \"Wed, 21 Mar 2007.\" <a@x.example.org>"),
             ["a@x.example.org"]
         );
         assert_eq!(
-            in_reply_to("\"Message from Ann Example\" <ann@example.org> \"of Thu.\" <a@x.example.org>"),
+            references("\"Message from Ann Example\" <ann@example.org> \"of Thu.\" <a@x.example.org>"),
             ["a@x.example.org"]
         );
-        assert_eq!(in_reply_to("<a@x.example.org>, from <list@example.org>"), ["a@x.example.org"]);
-        assert_eq!(in_reply_to("Your message of \"Wed, 24 Jul\" <a@x.example.org>"), ["a@x.example.org"]);
+        assert_eq!(references("<a@x.example.org>, from <list@example.org>"), ["a@x.example.org"]);
+        assert_eq!(references("Your message of \"Wed, 24 Jul\" <a@x.example.org>"), ["a@x.example.org"]);
         assert_eq!(references("<local@> <b@y.example.org>"), ["local@", "b@y.example.org"]);
         assert_eq!(references("<<a@x.example.org>>"), ["a@x.example.org"]);
-        assert!(in_reply_to("local@").is_empty());
+        assert!(references("local@").is_empty());
         let to = vec!["ann@example.org".to_owned()];
         assert_eq!(
-            without_addresses(in_reply_to("<a@x.example.org> <Ann@Example.org>"), &to),
+            without_addresses(references("<a@x.example.org> <Ann@Example.org>"), &to),
             ["a@x.example.org"]
         );
     }

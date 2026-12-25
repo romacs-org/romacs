@@ -212,14 +212,13 @@ pub(super) fn overlay_cut(a: Option<Rect>, b: Option<Rect>, scale: f32, size: (u
 
 impl WgpuRenderer {
     /// Draw OVERLAYS over VIEW (SIZE device pixels): those of a frame drawn
-    /// at OFFSET (logical) in the root, cut to CLIP (logical, root), at
-    /// ALPHA.
+    /// at OFFSET (logical) in the root, cut to CLIP (logical, root).
     pub fn render_motion_overlays(
         &mut self,
         view: &wgpu::TextureView,
         size: (u32, u32),
         overlays: &[MotionOverlay],
-        (offset, clip, alpha): ((f32, f32), Option<Rect>, f32),
+        (offset, clip): ((f32, f32), Option<Rect>),
     ) {
         let scale = self.scale_factor;
         let screen = [px::of(size.0), px::of(size.1)];
@@ -242,7 +241,7 @@ impl WgpuRenderer {
                 None => None,
             };
             let layers = Self::mask_layers(paint);
-            self.draw_mask_layers(view, (screen, alpha), &layers, mask.as_ref(), scissor);
+            self.draw_mask_layers(view, screen, &layers, mask.as_ref(), scissor);
         }
     }
 
@@ -259,7 +258,7 @@ impl WgpuRenderer {
         clip: romacs_display_protocol::RootSurfaceRect,
     ) {
         let cut = Rect::new(clip.x(), clip.y(), clip.width(), clip.height());
-        self.render_motion_overlays(view, size, &child.motion_overlays, (offset, Some(cut), 1.0));
+        self.render_motion_overlays(view, size, &child.motion_overlays, (offset, Some(cut)));
     }
 
     fn mask_layers(paint: OverlayPaint) -> MaskLayers {

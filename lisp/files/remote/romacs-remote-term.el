@@ -117,9 +117,9 @@ It is looked for beside the running Romacs, then on `exec-path'."
   "Build (PROGRAM . ARGS) for a terminal running SHELL in remote DIRECTORY.
 With BRIDGE, the local `romacs-remote' executable, the command runs its
 `pty-bridge' on the persistent PTY TARGET names, the arguments
-\\=(\"--name\" NAME) or (\"--id\" ID), and the bridge execs the plain
-session instead when the remote cannot hold one.  Without BRIDGE, the
-command is the plain session."
+\\=(\"--name\" NAME) or (\"--id\" ID).  When the remote's cannot be
+reached the bridge says why, then execs the plain session for a NAME and
+fails for an ID.  Without BRIDGE, the command is the plain session."
   (let ((plain (romacs-remote--term-command shell directory)))
     (if bridge
         (append (list bridge "pty-bridge" directory) target

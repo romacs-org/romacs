@@ -273,7 +273,7 @@ pub(super) fn cached_primitive(
     e.set_reg(pc.a(), value);
     if e.vm.mutator.deferred_writes.is_empty() { dispatch_hot(e, Hot::After(pc)) } else { drain_after(e, pc) }
 }
-/// A call of a primitive that runs Lisp (`load`, `eval`, ...), as a lend;
+/// A call of a primitive that runs Lisp (`load`, `require`, ...), as a lend;
 /// the call resumes after it (`loader_body`).
 #[cold]
 pub(super) fn primitive(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, argc: usize) -> Value {
@@ -302,11 +302,11 @@ pub(super) fn primitive(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: us
     orchestrate(e, (pc, Box::new((p, base + start, argc))), loader_body, continue_at)
 }
 
-// eval, load, require, macroexpand, autoload-do-load and the host read run
-// Lisp with this frame suspended (`call_suspended`). The work, and the copy of
-// ARGS it owns, live in `reentrant_step`, so this handler keeps its sibling-call
-// dispatch: a frame kept here per call grew the native stack with every `eval`
-// a Lisp loop made (eval-buffer's readevalloop, one per top-level form).
+// load, require, macroexpand, autoload-do-load and the host read run Lisp
+// with this frame suspended. The work, and the copy of ARGS it owns, live
+// in `loader_body`, so the handler keeps its sibling-call dispatch: a frame
+// kept here per call grew the native stack with every `eval` a Lisp loop made
+// (eval-buffer's readevalloop, one per top-level form).
 /// Run a native Lisp caller with this frame suspended and its arguments rooted.
 #[inline(never)]
 fn loader_body<'x, 'b>(mut m: Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, (pc, call): (Pc<'x>, Box<(Primitive, usize, usize)>)) -> Continue<'x> {

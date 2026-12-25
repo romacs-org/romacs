@@ -1,4 +1,4 @@
-use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
+use crate::thread_comm::ClipboardCommand;
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
 use std::thread::JoinHandle;
@@ -26,38 +26,34 @@ const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
 
 trait ClipboardBackend: Send {
-    fn set_text(&mut self, selection: ClipboardSelection, text: Option<&str>)
-    -> Result<(), String>;
+    fn set_text(&mut self, text: Option<&str>) -> Result<(), String>;
 
-    /// SELECTION's text, by DEADLINE wherever the platform's own read can be
+    /// The clipboard's text, by DEADLINE wherever the platform's own read can be
     /// bounded: the worker is serial, so a longer wait expires the requests
     /// behind it.
     fn text(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String>;
 
-    /// The types SELECTION's owner offers, by DEADLINE.  Never reads content.
+    /// The types the clipboard's owner offers, by DEADLINE.  Never reads content.
     fn offer(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<ClipboardOffer, String> {
-        let (ClipboardSelection::Clipboard, _) = (selection, deadline);
+        let _ = deadline;
         Err(IMAGES_UNSUPPORTED.to_owned())
     }
 
-    /// REQUEST's image bytes from SELECTION's owner, by DEADLINE.  Bytes are
+    /// REQUEST's image bytes from the clipboard's owner, by DEADLINE.  Bytes are
     /// the owner's own, except where a platform must convert (`AppKit` TIFF
     /// for a PNG request).
     fn read_image(
         &mut self,
-        selection: ClipboardSelection,
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        let (ClipboardSelection::Clipboard, _, _) = (selection, request, deadline);
+        let _ = (request, deadline);
         Err(IMAGES_UNSUPPORTED.to_owned())
     }
 }
@@ -208,49 +204,48 @@ fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: &Receiver<Servic
 fn execute_command(backend: &mut dyn ClipboardBackend, command: ClipboardCommand) -> (u64, crate::thread_comm::Reply) {
     use crate::thread_comm::Reply;
     match command {
-        ClipboardCommand::SetText { selection, text, request, .. } => {
-            let result = backend.set_text(selection, text.as_deref());
+        ClipboardCommand::SetText { text, request, .. } => {
+            let result = backend.set_text(text.as_deref());
             if let Err(err) = &result {
-                tracing::warn!(?selection, "clipboard set failed: {err}");
+                tracing::warn!("clipboard set failed: {err}");
             }
             (request, Reply::Done(result))
         }
-        ClipboardCommand::GetText { selection, expires_at, request } => {
-            let result = read_text(backend, selection, expires_at);
+        ClipboardCommand::GetText { expires_at, request } => {
+            let result = read_text(backend, expires_at);
             if let Err(err) = &result {
-                tracing::warn!(?selection, "clipboard read failed: {err}");
+                tracing::warn!("clipboard read failed: {err}");
             }
             (request, Reply::Text(result))
         }
-        ClipboardCommand::Offers { selection, expires_at, request } => {
+        ClipboardCommand::Offers { expires_at, request } => {
             let result = backend
-                .offer(selection, expires_at)
+                .offer(expires_at)
                 .map(ClipboardOffer::into_mimes);
             if let Err(err) = &result {
-                tracing::warn!(?selection, "clipboard offer probe failed: {err}");
+                tracing::warn!("clipboard offer probe failed: {err}");
             }
             (request, Reply::Offers(result))
         }
-        ClipboardCommand::ReadImage { selection, mime, max_bytes, expires_at, request } => {
+        ClipboardCommand::ReadImage { mime, max_bytes, expires_at, request } => {
             let result = ImageRequest::new(&mime, max_bytes)
-                .and_then(|image| backend.read_image(selection, &image, expires_at))
+                .and_then(|image| backend.read_image(&image, expires_at))
                 .and_then(ImageRead::into_bytes);
             if let Err(err) = &result {
-                tracing::warn!(?selection, mime, "clipboard image read failed: {err}");
+                tracing::warn!(mime, "clipboard image read failed: {err}");
             }
             (request, Reply::Image(result))
         }
     }
 }
 
-/// SELECTION's text on BACKEND, or `None` when it holds none.  The two
+/// The clipboard's text on BACKEND, or `None` when it holds none.  The two
 /// absence reasons stay inside the runtime (see `text_policy`).
 fn read_text(
     backend: &mut dyn ClipboardBackend,
-    selection: ClipboardSelection,
     deadline: Instant,
 ) -> Result<Option<String>, String> {
-    let text = backend.text(selection, deadline)?.into_option();
+    let text = backend.text(deadline)?.into_option();
     // CLOCK: a read cut off by its deadline did not show that there is no text.
     if text.is_none() && Instant::now() >= deadline {
         return Err("clipboard text read timed out".to_owned());
@@ -338,8 +333,7 @@ impl ArboardClipboard {
 /// arboard's portable calls address the system clipboard, which is
 /// `LinuxClipboardKind::Clipboard` on Linux.
 impl ClipboardBackend for ArboardClipboard {
-    fn set_text(&mut self, selection: ClipboardSelection, text: Option<&str>) -> Result<(), String> {
-        let ClipboardSelection::Clipboard = selection;
+    fn set_text(&mut self, text: Option<&str>) -> Result<(), String> {
         match text {
             Some(text) => self.clipboard.set_text(text.to_owned()),
             None => self.clipboard.clear(),
@@ -349,21 +343,18 @@ impl ClipboardBackend for ArboardClipboard {
 
     fn text(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
         // arboard takes no deadline; on X11 it gives up on its own.
-        let (ClipboardSelection::Clipboard, _) = (selection, deadline);
+        let _ = deadline;
         Self::text_result(self.clipboard.get_text())
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn offer(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<ClipboardOffer, String> {
-        let ClipboardSelection::Clipboard = selection;
         std::cfg_select! {
             target_os = "linux" => { self.with_x11(|reader| reader.offer(deadline)) }
             _ => {
@@ -378,11 +369,9 @@ impl ClipboardBackend for ArboardClipboard {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn read_image(
         &mut self,
-        selection: ClipboardSelection,
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        let ClipboardSelection::Clipboard = selection;
         std::cfg_select! {
             target_os = "linux" => { self.with_x11(|reader| reader.read_image(request, deadline)) }
             _ => {
@@ -467,7 +456,6 @@ impl WaylandClipboard {
 impl ClipboardBackend for WaylandClipboard {
     fn set_text(
         &mut self,
-        selection: ClipboardSelection,
         text: Option<&str>,
     ) -> Result<(), String> {
         let Some(text) = text else {
@@ -476,9 +464,7 @@ impl ClipboardBackend for WaylandClipboard {
                     .to_owned(),
             );
         };
-        match selection {
-            ClipboardSelection::Clipboard => self.clipboard.get().store(text.to_owned()),
-        }
+        self.clipboard.get().store(text.to_owned());
         // smithay-clipboard queues ownership requests to its protocol worker;
         // success here means accepted by that API, not compositor confirmation.
         Ok(())
@@ -486,26 +472,20 @@ impl ClipboardBackend for WaylandClipboard {
 
     fn text(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<text_policy::TextRead, String> {
         // Hyprland delivers the selection only to winit's data device, so
         // smithay's device can report an absence while the compositor holds a
-        // selection.  Which selections may then consult the data-control
-        // fallback is `text_policy::wayland_read`'s business.  smithay's own
+        // selection; the data-control reader answers then.  smithay's own
         // read takes no deadline.
-        let native = match selection {
-            ClipboardSelection::Clipboard => self.clipboard.get().load(),
-        };
-        text_policy::wayland_read(selection, native, || self.data_control_text(deadline))
+        let native = self.clipboard.get().load();
+        text_policy::text_or_fallback(native, || self.data_control_text(deadline))
     }
 
     fn offer(
         &mut self,
-        selection: ClipboardSelection,
         deadline: Instant,
     ) -> Result<ClipboardOffer, String> {
-        let ClipboardSelection::Clipboard = selection;
         // smithay-clipboard reads text only.  The data-control probe is one
         // compositor roundtrip with no owner transfer; without data-control
         // only wl-paste can see the offer.
@@ -517,11 +497,9 @@ impl ClipboardBackend for WaylandClipboard {
 
     fn read_image(
         &mut self,
-        selection: ClipboardSelection,
         request: &ImageRequest,
         deadline: Instant,
     ) -> Result<ImageRead, String> {
-        let ClipboardSelection::Clipboard = selection;
         match self.data_control_reader() {
             Some(reader) => reader.read_image(request, deadline),
             None => self.wl_paste.read_image(request, deadline),

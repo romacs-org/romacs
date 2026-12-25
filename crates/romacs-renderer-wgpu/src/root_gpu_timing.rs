@@ -1,6 +1,5 @@
-//! GPU timestamp queries around render passes: the root glyph pass's
-//! bounded pool here, and the scene pass's per-target timings on the same
-//! [`TimestampQueries`], independent of the optional video crate.
+//! GPU timestamp queries around the root glyph pass, from a bounded pool,
+//! independent of the optional video crate.
 //!
 //! GPU ticks are NOT `CLOCK_MONOTONIC`. Emit a duration and the raw ticks in a
 //! separately labelled structured log; never forge local-clock stage stamps.
@@ -9,67 +8,55 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 
 const SLOT_COUNT: usize = 8;
 
-/// Begin/end timestamp pairs for up to `pairs` passes, with the buffers that
-/// resolve them and read them back.
-pub(crate) struct TimestampQueries {
+/// A begin and an end tick.
+const TIMESTAMP_BYTES: u64 = 16;
+
+/// One pass's begin and end timestamps, with the buffers that resolve them
+/// and read them back.
+pub(crate) struct Pending {
     queries: wgpu::QuerySet,
     resolved: wgpu::Buffer,
-    pub(crate) readback: wgpu::Buffer,
+    readback: wgpu::Buffer,
 }
 
-impl TimestampQueries {
-    pub(crate) fn new(device: &wgpu::Device, label: &str, pairs: u32) -> Self {
-        let bytes = u64::from(pairs) * 16;
-        let buffer = |what: &str, usage| {
+impl Pending {
+    fn new(device: &wgpu::Device) -> Self {
+        let buffer = |label, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(&format!("{label} {what}")),
-                size: bytes,
+                label: Some(label),
+                size: TIMESTAMP_BYTES,
                 usage,
                 mapped_at_creation: false,
             })
         };
         Self {
             queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some(label),
+                label: Some("S0 root glyph timestamps"),
                 ty: wgpu::QueryType::Timestamp,
-                count: pairs * 2,
+                count: 2,
             }),
             resolved: buffer(
-                "resolve",
+                "S0 root glyph timestamps resolve",
                 wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             ),
             readback: buffer(
-                "readback",
+                "S0 root glyph timestamps readback",
                 wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             ),
         }
     }
 
-    /// The writes that time pass `index`.
-    pub(crate) fn writes(&self, index: u32) -> wgpu::RenderPassTimestampWrites<'_> {
+    pub(crate) fn writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
         wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
-            beginning_of_pass_write_index: Some(index * 2),
-            end_of_pass_write_index: Some(index * 2 + 1),
+            beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: Some(1),
         }
     }
 
-    /// Copy the first `pairs` pairs into the readback buffer.
-    pub(crate) fn resolve(&self, encoder: &mut wgpu::CommandEncoder, pairs: u32) {
-        encoder.resolve_query_set(&self.queries, 0..pairs * 2, &self.resolved, 0);
-        encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.readback, 0, u64::from(pairs) * 16);
-    }
-}
-
-pub(crate) struct Pending(TimestampQueries);
-
-impl Pending {
-    pub(crate) fn writes(&self) -> wgpu::RenderPassTimestampWrites<'_> {
-        self.0.writes(0)
-    }
-
     pub(crate) fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.0.resolve(encoder, 1);
+        encoder.resolve_query_set(&self.queries, 0..2, &self.resolved, 0);
+        encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.readback, 0, TIMESTAMP_BYTES);
     }
 }
 
@@ -92,7 +79,7 @@ impl RootGpuTimer {
         let (return_to, returned) = mpsc::sync_channel(SLOT_COUNT);
         let available = if active {
             (0..SLOT_COUNT)
-                .map(|_| Pending(TimestampQueries::new(device, "S0 root glyph timestamps", 1)))
+                .map(|_| Pending::new(device))
                 .collect()
         } else {
             Vec::new()
@@ -129,12 +116,12 @@ impl RootGpuTimer {
     ) {
         let return_to = self.return_to.clone();
         let period_ns = queue.get_timestamp_period();
-        let readback = pending.0.readback.clone();
+        let readback = pending.readback.clone();
         readback
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
                 if result.is_ok() {
-                    if let Ok(mapped) = pending.0.readback.slice(..).get_mapped_range() {
+                    if let Ok(mapped) = pending.readback.slice(..).get_mapped_range() {
                         let ticks: &[u64] = bytemuck::cast_slice(&mapped);
                         if let Some(duration_ns) = duration_ns(ticks[0], ticks[1], period_ns) {
                             tracing::warn!(
@@ -155,7 +142,7 @@ impl RootGpuTimer {
                             );
                         }
                     }
-                    pending.0.readback.unmap();
+                    pending.readback.unmap();
                     let _ = return_to.try_send(pending);
                 } else {
                     // Do not recycle a failed mapping into a future query.
@@ -176,7 +163,7 @@ impl RootGpuTimer {
     clippy::cast_sign_loss,
     reason = "GPU tick periods are fractional nanoseconds. Round the checked, finite nonnegative duration once."
 )]
-pub(crate) fn duration_ns(start: u64, end: u64, period_ns: f32) -> Option<u64> {
+fn duration_ns(start: u64, end: u64, period_ns: f32) -> Option<u64> {
     let duration = end.checked_sub(start)? as f64 * f64::from(period_ns);
     (period_ns > 0.0 && duration.is_finite() && duration < u64::MAX as f64)
         .then(|| duration.round() as u64)

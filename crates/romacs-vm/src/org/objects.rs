@@ -553,9 +553,11 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
                     j += 1;
                 }
                 let at_eol = j == self.bytes.len() || self.bytes[j] == b'\n' || self.bytes[j..].starts_with(b"\r\n");
-                // The newline belongs to the line break.
-                let end = line_bounds(self.bytes, j).1;
-                Ok(at_eol.then(|| (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + end }, end)))
+                Ok(at_eol.then(|| {
+                    // The newline belongs to the line break.
+                    let end = line_bounds(self.bytes, j).1;
+                    (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + end }, end)
+                }))
             }
             b'(' => Ok(self.find_subslice_cached(i + 2, b"\\)", FAIL_PAREN_LATEX)?.map(|rel| {
                 let end = i + 4 + rel;

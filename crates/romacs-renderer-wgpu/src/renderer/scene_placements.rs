@@ -39,7 +39,7 @@ impl WgpuRenderer {
     ) -> Result<SceneStats, String> {
         let target = list.targets.last().ok_or("scene draw list has no targets")?;
         let (pass, installed) = self.scene_placements.passes.entry(id).or_insert_with(|| {
-            (ScenePass::new(&self.device, &self.queue, atlas.bind_group_layout()), None)
+            (ScenePass::new(&self.device, atlas.bind_group_layout()), None)
         });
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Scene placement"),

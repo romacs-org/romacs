@@ -427,7 +427,7 @@ struct Lookup<T> {
 }
 
 pub(super) fn is_hash_primitive(p: Primitive) -> bool {
-    (Primitive::MakeHashTable as usize..=Primitive::HashValueAt as usize).contains(&(p as usize))
+    (Primitive::MakeHashTable as usize..=Primitive::DefineHashTableTest as usize).contains(&(p as usize))
 }
 
 impl Vm {
@@ -605,10 +605,7 @@ impl Vm {
     pub(crate) fn completion_hash_find(&mut self, table: Value, key: Value) -> std::result::Result<Option<(Value, Value)>, prim::Fault> {
         let found = self.table_lookup(table, key, |t, slot| (t.keys[slot], t.values[slot])).map_err(|fault| match fault {
             HashFault::Wrong(predicate, value) => prim::Fault::Wrong(predicate, value),
-            HashFault::Error(message, value) => match value {
-                Some(value) if message == "circular-list" => prim::Fault::Circular(value),
-                _ => prim::Fault::Error(message.into()),
-            },
+            HashFault::Error(message, _) => prim::Fault::Error(message.into()),
             HashFault::Internal(message) => prim::Fault::Error(message),
             HashFault::Arity(_, _) | HashFault::Stopped => unreachable!(),
         })?;

@@ -2,7 +2,7 @@
 use super::{Kind, Value};
 
 fn is_array(kind: Kind) -> bool {
-    matches!(kind, Kind::Vector | Kind::BoolVector | Kind::CharTable | Kind::SyntaxTable | Kind::String | Kind::Bytes)
+    matches!(kind, Kind::Vector | Kind::BoolVector | Kind::CharTable | Kind::String | Kind::Bytes)
 }
 
 fn is_number(kind: Kind) -> bool {
@@ -21,7 +21,7 @@ fn vectorp(cx, object: Value) -> Value {
 
 defsubr! { name = "vector-or-char-table-p", gnu = "data.c:444", effect = Pure,
 fn vector_or_char_table_p(cx, object: Value) -> Value {
-    Value::from_bool(matches!(cx.kind(object), Kind::Vector | Kind::CharTable | Kind::SyntaxTable))
+    Value::from_bool(matches!(cx.kind(object), Kind::Vector | Kind::CharTable))
 }}
 
 defsubr! { name = "arrayp", gnu = "data.c:463", effect = Pure,
