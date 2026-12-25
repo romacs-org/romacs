@@ -12,6 +12,7 @@ mod handoff;
 pub(crate) mod headline;
 pub(crate) mod index;
 mod index_scan;
+pub(crate) mod list_rows;
 pub(crate) mod objects;
 mod objects_scan;
 mod planning;
@@ -33,7 +34,7 @@ pub(crate) use index::{ChunkReader, HeadingInfo, Index};
 pub(crate) use index_scan::find_line_start;
 pub(crate) use presentation::PresentationSpan;
 #[cfg(test)]
-pub(crate) use elements::{CheckboxState, ElementKind, GreaterBlockKind, IndexedBlockKind, ListKind};
+pub(crate) use elements::{ElementKind, GreaterBlockKind, IndexedBlockKind, ListKind};
 #[cfg(test)]
 pub(crate) use fontify::fontify_runs;
 #[cfg(test)]

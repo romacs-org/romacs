@@ -17,8 +17,9 @@ use super::elements::{
 };
 use super::headline::{headline_level, parse_headline};
 use super::handoff::{has_returned_blank, needs_lisp};
+use super::list_rows::{descend_list, parse_plain_list};
 use super::scanner_cache::{ScanCache, find_block_close, find_latex_close, skip_enclosed_block};
-use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_plain_list, parse_table};
+use super::scanner_lists::{parse_babel_call, parse_clock, parse_footnote_def, parse_table};
 use super::{Config, OrgInterrupted, OrgPoll};
 
 pub(super) struct LineCtx<'a> {
@@ -231,6 +232,12 @@ fn descend_element(
             }
             ElementKind::DynamicBlock { .. } | ElementKind::Drawer { .. } => {
                 let Some(next) = descend_container(&mut elem, target, root_bytes, root_base, cfg, cache, poll, chain)? else {
+                    return Ok(());
+                };
+                elem = next;
+            }
+            ElementKind::PlainList { .. } => {
+                let Some(next) = descend_list(elem, target, root_bytes, root_base, cfg, cache, poll, chain)? else {
                     return Ok(());
                 };
                 elem = next;
@@ -665,23 +672,33 @@ pub(super) fn parse_paragraph(
     cache: &mut ScanCache,
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
-    let mut cur = ctx.next_pos;
-    while cur < ctx.bytes.len() {
+    let text_end = paragraph_end(ctx.root_bytes, ctx.next_pos..ctx.bytes.len(), cache, poll)?;
+    let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, text_end, poll)?;
+    Ok(ctx.elem(ElementKind::Paragraph, end_rel, Some((ctx.pos, text_end)), post_blank))
+}
+
+/// Where the text of a paragraph ends whose second line would start `rest`.
+pub(super) fn paragraph_end(
+    root_bytes: &[u8],
+    rest: Range<usize>,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<usize, OrgInterrupted> {
+    let mut cur = rest.start;
+    while cur < rest.end {
         poll.tick()?;
-        let (lend, lnext) = line_bounds(ctx.bytes, cur);
-        let line = &ctx.bytes[cur..lend];
-        if ends_paragraph(ctx.root_bytes, line, lnext, ctx.bytes.len(), cache, poll)? {
+        let (lend, lnext) = line_bounds(&root_bytes[..rest.end], cur);
+        if ends_paragraph(root_bytes, &root_bytes[cur..lend], lnext, rest.end, cache, poll)? {
             break;
         }
         cur = lnext;
     }
-    let (end_rel, post_blank) = consume_blank_lines(ctx.bytes, cur, poll)?;
-    Ok(ctx.elem(ElementKind::Paragraph, end_rel, Some((ctx.pos, cur)), post_blank))
+    Ok(cur)
 }
 
 /// Whether `line` ends the paragraph above it.  A line that opens a block,
 /// drawer or environment does only if its close is in `root_bytes[lnext..end_limit]`.
-pub(super) fn ends_paragraph(
+fn ends_paragraph(
     root_bytes: &[u8],
     line: &[u8],
     lnext: usize,

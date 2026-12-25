@@ -13,6 +13,7 @@ use super::elements::{
 };
 use super::headline::headline_level;
 use super::handoff::has_colonless_end;
+use super::list_rows::ListRows;
 use super::{OrgInterrupted, OrgPoll};
 
 /// Max lines scanned directly before building the O(N) whole-slice block-end index.
@@ -97,6 +98,8 @@ pub(crate) struct ScanCache {
     missing_latex_ends: Missing,
     missing_latex: FxHashMap<Vec<u8>, Missing>,
     block_ends: Option<BlockEndIndex>,
+    /// The rows of the list whose item is being read.
+    pub(super) item_rows: Option<ListRows>,
     lisp_only: bool,
     colonless_end: Option<bool>,
 }

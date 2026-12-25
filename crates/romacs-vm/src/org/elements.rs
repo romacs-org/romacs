@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::headline::HeadlineData;
+use super::list_rows::ListRows;
 
 /// Kind of multi-line block/drawer tracked in the structural index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
@@ -41,14 +42,6 @@ pub(crate) enum ListKind {
     Descriptive,
 }
 
-/// Checkbox marker state inside a list item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CheckboxState {
-    Off,
-    On,
-    Trans,
-}
-
 /// Affiliated keyword attached to the immediately following element.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AffiliatedKeyword {
@@ -65,20 +58,6 @@ pub(crate) struct PlanningData {
     pub(crate) scheduled: Option<(Range<usize>, Range<usize>)>,
     pub(crate) deadline: Option<(Range<usize>, Range<usize>)>,
     pub(crate) closed: Option<(Range<usize>, Range<usize>)>,
-}
-
-/// Single item inside a [`ElementKind::PlainList`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ListItem {
-    pub(crate) begin: usize,
-    pub(crate) end: usize,
-    pub(crate) indent: usize,
-    pub(crate) bullet: Range<usize>,
-    pub(crate) counter_set: Option<Range<usize>>,
-    pub(crate) checkbox: Option<(Range<usize>, CheckboxState)>,
-    pub(crate) tag: Option<Range<usize>>,
-    pub(crate) contents_begin: Option<usize>,
-    pub(crate) contents_end: Option<usize>,
 }
 
 /// Parsed Org element AST node (all positions are absolute buffer byte offsets).
@@ -179,7 +158,14 @@ pub(crate) enum ElementKind {
     },
     PlainList {
         kind: ListKind,
-        items: Vec<ListItem>,
+        rows: ListRows,
+        /// The row of its first item.
+        first: usize,
+    },
+    Item {
+        rows: ListRows,
+        index: usize,
+        pre_blank: usize,
     },
     FootnoteDefinition {
         label: Range<usize>,
