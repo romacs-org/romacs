@@ -6,10 +6,13 @@
 ;;; Commentary:
 ;; A turn's text read back as what came from elsewhere: a delegated
 ;; task's wakes (`romacs-agent-tools--wakes-parse') and other sessions'
-;; <romacs-message> envelopes (`romacs-agent-incoming-of').  Text alone,
-;; as a harness's journal keeps it: pure functions, no session state.
+;; <romacs-message> envelopes and Romacs's own notices
+;; (`romacs-agent-incoming-of').  Text alone, as a harness's journal
+;; keeps it: pure functions, no session state.
 
 ;;; Code:
+
+(require 'cl-lib)
 
 (defconst romacs-agent-tools--wake-head
   "Delegated task \\([0-9a-f-]\\{36\\}\\) (\\(.*\\)) \\[\\(completed\\|failed\\|waiting\\|sent\\)\\(?:, \\([0-9]+\\) chars\\)?\\(?:, re \\(m-[0-9a-f-]+\\)\\)?\\]:\n"
@@ -94,20 +97,48 @@ order; nil otherwise."
         (setq ok (string-match-p "\\`[ \t\n]*\\'" (substring text at)) at (length text))))
     (and ok found (nreverse found))))
 
+(defconst romacs-agent--notices
+  `((,(concat "\\`Unit \\(\\S-+?\\)\\(?:\\.service\\)? ended: \\(.*\\) (romacs_task_watch)\\."
+              "\\(?:\\'\\|\nLast lines of .*:\n\\)")
+     ,(lambda (text) (list :from (match-string 1 text) :state "ended"
+                           :text (string-trim (concat (match-string 2 text) "\n" (substring text (match-end 0)))))))
+    ("\\`New under .* in \\(.+\\) (romacs_task_watch):\n"
+     ,(lambda (text) (list :from (file-name-nondirectory (match-string 1 text)) :state "changed"
+                           :text (substring text (match-end 0)))))
+    ("\\`Romacs restart [0-9T]+-[0-9]+ verified: .*, up in \\([0-9.]+\\) s\nRecord: .*\\'"
+     ,(lambda (text) (list :from "Romacs" :state "restarted" :full text
+                           :text (format "The new build is running, up in %s s." (match-string 1 text)))))
+    ("\\`Romacs restart \\(?:[0-9T]+-[0-9]+\\(?: rolled back to .*?\\)?\\|did not start, this session goes on\\): "
+     ,(lambda (text) (list :from "Romacs" :state "failed" :full text
+                           :text (concat "The restart failed: " (substring text (match-end 0))))))
+    ("\\`Romacs restarted into \\(?:\\(?1:the build at /.+\\)\\|\\(?1:.+\\) (/.+)\\)\\'"
+     ,(lambda (text) (list :from "Romacs" :state "restarted" :full text
+                           :text (format "Running %s." (match-string 1 text))))))
+  "What Romacs itself tells an agent as a turn: how each notice begins,
+and a function reading it, matched, as `romacs-agent-incoming-of' says
+\(:full, all of it, where :text says less).  A session's journal keeps
+only the words, so they are known by them.")
+
+(defun romacs-agent--notice-of (text)
+  "TEXT as one of `romacs-agent--notices', or nil."
+  (cl-loop for (begins read) in romacs-agent--notices
+           when (string-match begins text) return (funcall read text)))
+
 (defun romacs-agent-incoming-of (text)
   "TEXT, written to an agent as a user's turn, read as what came from
 elsewhere: other sessions' messages (whole <romacs-message> envelopes,
 `romacs-agent--message-envelope', each with the line saying how to
-answer it) or a delegated task's wakes.  A list of plists of :from
-\(whom it came from), :state (the message's kind, or the task's state)
-and :text (its body), one per message or wake; nil for anything else,
-the user's own words among them."
+answer it), a delegated task's wakes or a notice of Romacs's own.  A
+list of plists of :from (whom it came from), :state (the message's kind,
+or the task's state) and :text (its body), one per message or wake; nil
+for anything else, the user's own words among them."
   (cond ((not (stringp text)) nil)
         ((string-match-p "\\`[ \t\n]*<romacs-message[ >]" text) (romacs-agent--envelopes text))
         ((string-prefix-p "Delegated task " text)
          (mapcar (lambda (wake) (list :from (plist-get wake :title) :state (plist-get wake :state)
                                       :text (plist-get wake :result)))
-                 (romacs-agent-tools--wakes-parse text)))))
+                 (romacs-agent-tools--wakes-parse text)))
+        (t (and-let* ((notice (romacs-agent--notice-of text))) (list notice)))))
 
 (defun romacs-agent-tools--wake-parse (text)
   "TEXT read back as one wake (`romacs-agent-tools--wakes-parse'), or nil."
