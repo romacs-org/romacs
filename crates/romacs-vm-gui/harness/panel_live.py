@@ -11,6 +11,8 @@ button was or went down.
   picker    a click chooses its row; a slip, another button, a wheel and a
             click outside choose nothing and leave the prompt; in the typed
             text one puts point there and a drag selects
+  prompt    in a prompt's text a click puts point there, also once a picker was
+            there before it or is there below it
   behind    text typed before a click that is none has its choices shown
   line      in an input line a click puts point there, a second one selects
             the word, whatever the global map binds, and a drag selects
@@ -73,6 +75,7 @@ SETUP = r"""(progn
   (puthash (romacs-agent-id panel-chat) panel-chat romacs-agent--sessions)
   (global-set-key [f5] (lambda () (interactive)
     (push (completing-read "Pick: " (mapcar (lambda (n) (format "item-%02d" n)) (number-sequence 1 60)) nil t) panel-ran)))
+  (global-set-key [f1] (lambda () (interactive) (let ((enable-recursive-minibuffers t)) (read-string "Who: "))))
   (global-set-key [f6] (lambda () (interactive)
     (romacs-agent-ask-open panel-chat "ask" '(("Which way?" :options ("Tail" "Virtual") :no-other t)) nil
                            (lambda (chosen &rest _) (push chosen panel-ran)))))
@@ -106,6 +109,8 @@ SETUP = r"""(progn
   t)"""
 LEFT, RIGHT, MIDDLE = 0x110, 0x111, 0x112
 PROMPT = 'prompt'
+PROMPTED = """(with-current-buffer (window-buffer (active-minibuffer-window))
+  (list (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))"""
 
 
 class Panels:
@@ -216,11 +221,9 @@ def picker(p):
     p.key('F5')
     p.shows(name)
     p.server.keys('tem')
-    text = """(with-current-buffer (window-buffer (active-minibuffer-window))
-      (list (minibuffer-contents-no-properties) (- (point) (minibuffer-prompt-end))))"""
-    until(lambda: p.server.eval(text) == '("tem" 3)', 10, 'the text typed')
+    until(lambda: p.server.eval(PROMPTED) == '("tem" 3)', 10, 'the text typed')
     p.drag(p.at(PROMPT, 'em'))
-    until(lambda: p.server.eval(text) == '("tem" 1)', 10, 'point where the prompt was clicked')
+    until(lambda: p.server.eval(PROMPTED) == '("tem" 1)', 10, 'point where the prompt was clicked')
     if (chosen := p.selected(p.at(PROMPT, 'tem'), p.at(PROMPT, 'm'), '(active-minibuffer-window)')) != '"te"':
         raise AssertionError(f'a drag in the prompt selected {chosen}')
     p.server.eval('(with-current-buffer (window-buffer (active-minibuffer-window)) (delete-minibuffer-contents))')
@@ -245,6 +248,27 @@ def picker(p):
         raise AssertionError(f'the wheel left {scrolled}')
     p.drag(p.at(name, 'item-03'))
     return p.hidden(name) and p.ran() == '("item-03")'
+
+
+def prompt(p):
+    """After a picker C-g ended, after one RET did, and in one."""
+    for left in (('-M', 'ctrl', '-k', 'g', '-m', 'ctrl'), ('-k', 'Return'), None):
+        p.key('F5')
+        p.shows('romacs-complete')
+        if left:
+            p.server.keys(*left)
+            p.hidden('romacs-complete')
+        p.key('F1')
+        until(lambda: p.server.eval(PROMPTED) == '("" 0)', 10, 'the prompt')
+        p.server.keys('some name')
+        until(lambda: p.server.eval(PROMPTED) == '("some name" 9)', 10, 'the text typed')
+        time.sleep(0.3)
+        p.drag(p.at(PROMPT, 'name'))
+        if (typed := p.server.eval(PROMPTED)) != '("some name" 5)':
+            raise AssertionError(f'a click in the prompt after {left} left {typed}')
+        p.key('Return')
+    p.server.keys('-M', 'ctrl', '-k', 'g', '-m', 'ctrl')
+    return p.hidden('romacs-complete')
 
 
 def behind(p):
@@ -498,7 +522,7 @@ def menu(p):
     return p.server.eval('(with-current-buffer "work" (= (- (region-end) (region-beginning)) (buffer-size)))') == 't'
 
 
-STEPS = (picker, behind, line, question, page, stale, calendar, board, message, composer, card, menu)
+STEPS = (picker, prompt, behind, line, question, page, stale, calendar, board, message, composer, card, menu)
 
 
 def journey(args, out):

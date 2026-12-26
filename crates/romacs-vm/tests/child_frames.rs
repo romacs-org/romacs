@@ -484,12 +484,9 @@ fn leaving_a_minibuffer_without_its_shown_caller_selects_a_root_window() {
     assert_eq!(printed(&mut vm, "(list (frame-visible-p c) (eq (selected-window) b) (window-minibuffer-p (selected-window)))"), "(nil t nil)");
 }
 
-/// A press on a panel is read with whether the panel's window would show
-/// other text by now than the screen does: a command may have drawn other
-/// rows there since, and nothing painted them yet. The release after it
-/// asks nothing.
-#[test]
-fn a_press_on_rows_changed_since_the_redisplay_says_so() {
+/// Whether a panel's text is another by now, as the reader's Lisp hears it of
+/// ACTION on PANEL, read after CHANGE.
+fn read_as_replaced(vm: &mut Vm, panel: u64, change: &str, action: romacs_vm::PointerAction) -> String {
     use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, PointerAction, PointerEvent, PointerPanel, WindowEnd};
     struct Click(u64, PointerAction);
     impl HostInput for Click {
@@ -500,19 +497,27 @@ fn a_press_on_rows_changed_since_the_redisplay_says_so() {
             Ok(HostEvent::Key(CommandEvent::Pointer(PointerEvent { panel, x: 1, y: 1, modifiers: String::new(), action: self.1 })))
         }
     }
+    vm.eval_source("(defalias 'romacs--pointer-event (lambda (pointer) (setq seen (nth 8 pointer)) ?x))").unwrap();
+    vm.eval_source(change).unwrap();
+    vm.set_host_input(Some(Box::new(Click(panel, action))));
+    vm.eval_source("(progn (setq seen 'unread) (read-event) seen)").unwrap().display().unwrap()
+}
+
+/// A press on a panel is read with whether the panel's window would show
+/// other text by now than the screen does: a command may have drawn other
+/// rows there since, and nothing painted them yet. The release after it
+/// asks nothing.
+#[test]
+fn a_press_on_rows_changed_since_the_redisplay_says_so() {
+    use romacs_vm::PointerAction;
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.set_frame_geometry(800, 600, 20, 10).unwrap();
     vm.eval_source("(progn (setq rows (get-buffer-create \"rows\")) (with-current-buffer rows (insert \"one\ntwo\")) \
                     (setq panel (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 10) (height . 2)))) \
-                    (set-window-buffer (frame-root-window panel) rows) \
-                    (defalias 'romacs--pointer-event (lambda (pointer) (setq seen (nth 8 pointer)) ?x)))").unwrap();
+                    (set-window-buffer (frame-root-window panel) rows))").unwrap();
     let panel = vm.frame_snapshot(800, 600).unwrap().children[0].id;
-    let mut replaced = |change: &str, action| {
-        vm.eval_source(change).unwrap();
-        vm.set_host_input(Some(Box::new(Click(panel, action))));
-        vm.eval_source("(progn (setq seen 'unread) (read-event) seen)").unwrap().display().unwrap()
-    };
+    let mut replaced = |change: &str, action| read_as_replaced(&mut vm, panel, change, action);
     let (press, release) = (PointerAction::Press(1), PointerAction::Release { button: 1, travel: 0 });
     assert_eq!(replaced("(set-window-point (frame-root-window panel) 5)", press), "nil");
     // Scrolled by part of a row and not painted since.
@@ -520,4 +525,23 @@ fn a_press_on_rows_changed_since_the_redisplay_says_so() {
     assert_eq!(replaced("(set-window-vscroll (frame-root-window panel) 0 t)", press), "nil");
     assert_eq!(replaced("(with-current-buffer rows (goto-char 1) (insert \"new\n\"))", press), "t");
     assert_eq!(replaced("nil", release), "nil");
+}
+
+/// A picker's panel left to a plain prompt: its rows' window has no lines
+/// there, and what it last showed says nothing of a press.
+#[test]
+fn a_press_is_on_no_rows_a_panel_no_longer_has() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    vm.eval_source("(progn (setq rows (get-buffer-create \"rows\")) (with-current-buffer rows (insert \"one\ntwo\")) \
+                    (setq panel (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,(minibuffer-window)) (width . 10) (height . 3)))) \
+                    (set-window-buffer (frame-root-window panel) rows) (romacs--host-minibuffer panel))").unwrap();
+    let shown = |vm: &mut Vm| vm.frame_snapshot(800, 600).unwrap().children[0].windows.len();
+    assert_eq!(shown(&mut vm), 2, "the rows and the prompt");
+    let panel = vm.frame_snapshot(800, 600).unwrap().children[0].id;
+    let left = "(progn (with-current-buffer rows (erase-buffer)) (set-frame-height panel 1))";
+    assert_eq!(read_as_replaced(&mut vm, panel, left, romacs_vm::PointerAction::Press(1)), "t", "not painted since");
+    assert_eq!(shown(&mut vm), 1, "the prompt alone");
+    assert_eq!(read_as_replaced(&mut vm, panel, "nil", romacs_vm::PointerAction::Press(1)), "nil");
 }
