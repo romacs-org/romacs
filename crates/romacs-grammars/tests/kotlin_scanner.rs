@@ -1,5 +1,5 @@
-//! Kotlin's scanner returns at the end of any text: upstream's never did
-//! where only an annotation came last, and nothing can end such a call.
+//! Kotlin's scanner returns at the end of any text, where upstream's never did
+//! if only an annotation came last, and reads a text once.
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -7,19 +7,24 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 const MEMORY: u64 = 2 << 30;
 
-/// The kind of the root TEXT parses to, unless the parse never ends.
-fn root(text: &'static str) -> Option<String> {
+fn kotlin() -> tree_sitter::Parser {
     let kotlin = romacs_grammars::BUNDLED
         .iter()
         .find(|grammar| grammar.name == "kotlin")
         .expect("Kotlin");
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&kotlin.language.into())
+        .expect("its ABI");
+    parser
+}
+
+/// The kind of the root TEXT parses to, unless the parse never ends.
+fn root(text: &'static str) -> Option<String> {
     let (sender, receiver) = mpsc::channel();
     // A thread the scanner keeps ends with the process.
     std::thread::spawn(move || {
-        let mut parser = tree_sitter::Parser::new();
-        parser
-            .set_language(&kotlin.language.into())
-            .expect("its ABI");
+        let mut parser = kotlin();
         let _ = sender.send(
             parser
                 .parse(text, None)
@@ -61,4 +66,34 @@ fn a_text_can_end_inside_anything_the_scanner_skips() {
     ] {
         assert_eq!(root(text).as_deref(), Some("source_file"), "{text:?}");
     }
+}
+
+/// The bytes the parser asks for to parse LINES lines that each have two
+/// readings.  The tree has no error, but one of the readings meets one.
+fn bytes_read(lines: usize) -> usize {
+    let text = "    if (a < 5) b(c.size + a)\n".repeat(lines);
+    let text = format!("fun f() {{\n{text}}}\n");
+    let mut parser = kotlin();
+    let mut read = 0;
+    let tree = parser.parse_with_options(
+        &mut |byte, _| {
+            let rest = &text.as_bytes()[byte.min(text.len())..];
+            let chunk = &rest[..rest.len().min(256)];
+            read += chunk.len();
+            chunk
+        },
+        None,
+        None,
+    );
+    assert!(!tree.expect("a tree").root_node().has_error());
+    read
+}
+
+/// Upstream's scanner takes the rest of the text for a string's wherever the
+/// parser recovers from an error, so its time grew with the square of the
+/// text.
+#[test]
+fn a_reading_with_an_error_does_not_scan_the_rest_of_the_text() {
+    let (short, long) = (bytes_read(200), bytes_read(800));
+    assert!(long < 5 * short, "{short} bytes read, then {long}");
 }

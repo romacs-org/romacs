@@ -77,7 +77,20 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect time-less-p "(x) (time-less-p x nil)")
             (effect format-time-string "(x) (format-time-string \"%H:%M\" x)")
             (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
+            (effect json-parse-string "(x y) (json-parse-string x :null-object nil :object-type y)")
+            (effect json-parse-string "(x y) (apply #'json-parse-string x y)")
+            (effect current-buffer "(x) (secure-hash x (current-buffer))")
+            (effect last-coding-system-used "(x) (secure-hash 'sha256 'iv-auto x)")
+            (effect last-coding-system-used "(x) (apply #'secure-hash x)")
             (match string-match "(x) (string-match \"a\" x)")
+            (syntax string-match-p "(x) (string-match-p \"\\\\_<a\" x)")
+            (syntax string-match-p "(x) (string-match-p (if x \"a\" (concat x \"[^][:space:]]\")) x)")
+            (syntax replace-regexp-in-string "(x) (replace-regexp-in-string trial-word \"\" x)")
+            (syntax string-match-p "(x) (string-match-p (concat \"^\" trial-word) x)")
+            (syntax string-match-p "(x) (string-match-p trial-verb x)")
+            (syntax string-match-p "(x) (string-match-p trial-line x)")
+            (syntax string-match-p "(x) (let ((y (list \"a\"))) (nconc y (list \"\\\\w\")) (string-match-p (string-join y) x))")
+            (syntax split-string "(x) (let ((by \"[]a]\\\\\\\\\\\\S-\")) (split-string x by))")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
             (argument setcdr "(x) (dolist (cell x) (setcdr cell nil))")
@@ -87,6 +100,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument aset "(x) (setf (trial-item-width x) 3)")
             (argument mapcan "(x) (mapcan #'cdr x)")
             (argument plist-put "(x) (plist-put x :width 3)")
+            (argument subst-char-in-string "(x) (subst-char-in-string ?a ?b x t)")
+            (argument subst-char-in-string "(x y) (subst-char-in-string ?a ?b x y)")
+            (argument aset "(x) (let ((y (subst-char-in-string ?a ?b x))) (aset y 0 ?c) y)")
             ;; What a fresh value holds may still be the caller's.
             (argument nreverse "(x) (nreverse (cons 1 x))")
             (argument nreverse "(x) (nreverse (gethash 1 (make-hash-table) x))")
@@ -94,6 +110,15 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument nreverse "(x) (let ((y (list 1 nil))) (setcar (cdr y) x) (nreverse (cadr y)))")
             (argument nreverse "(x) (let* ((y (list nil)) (z y)) (setcar z x) (nreverse (car y)))")
             (shared aset "(x) (let ((y (copy-tree x nil))) (setf (trial-item-width y) 3) y)")
+            (shared setcar "(x) (dolist (group (seq-group-by #'car x)) (setcar (cadr group) 1))")
+            (argument setcar "(x) (let ((y (make-hash-table))) (puthash 1 x y) (maphash (lambda (_ z) (setcar z 1)) y))")
+            (argument setcar "(x) (let ((y (make-hash-table))) (setcar (puthash 1 x y) 1) y)")
+            ;; What is stored in a value, all that hold the value hold too.
+            (argument nreverse "(x) (let ((y (make-hash-table)) (z (list 1))) (puthash 1 z y) (setcdr (gethash 1 y) x) (nreverse z))")
+            (argument nreverse "(x) (let ((y (make-hash-table))) (setcdr (puthash 1 (list 1) y) x) (maphash (lambda (_ z) (nreverse (cdr z))) y))")
+            (argument nreverse "(x) (let* ((y (make-hash-table)) (z (list 1))) (setcdr (gethash 1 y z) x) (nreverse (cdr z)))")
+            (argument nreverse "(x) (let ((y (list 1 2))) (plist-put y 1 x) (nreverse (plist-get y 1)))")
+            (shared setcar "(x) (let ((y (make-hash-table))) (puthash x 1 y) (setcar (car (hash-table-keys y)) 1))")
             (argument match-data "(x) (save-match-data (match-data t x))")
             (argument romacs--timer-delete "(x) (romacs--timer-delete 1 x nil)")
             (argument romacs--timer-insert "(x) (romacs--timer-insert 1 nil x nil)")
@@ -104,7 +129,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect trial--table "(x) (gethash x trial--table)")
             (effect intern "(x) (intern (concat \"trial-\" x))")
             (effect prin1-to-string "(x) (prin1-to-string x)")
+            ;; A handler for the name may run any Lisp.
             (effect file-name-nondirectory "(x) (file-name-nondirectory x)")
+            (effect expand-file-name "(x) (expand-file-name x \"/a\")")
             (effect make-hash-table "(x) (make-hash-table :test x)")
             (effect float-time "(x) (mapcar #'float-time x)")
             (effect get-buffer "(x) (funcall (car (list #'get-buffer)) x)")
@@ -112,11 +139,15 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (signal user-error "(x) (or x (user-error \"No x\"))")
             (signal error "(x) (or x (apply #'error x))")
             (signal signal "(x) (or x (funcall 'signal 'error x))")
+            ;; Where the machine has it from before it keeps a history.
+            (effect symbol-function "(x) (func-arity x)")
             (unresolved funcall "(x) (funcall (alist-get 'a trial-kinds) x)")
             (unresolved trial-kind "(x) (trial-kind x)")))
          (found (apply #'romacs-lint-pure-tests--core
                        "(defvar trial-width 3)" "(defcustom trial-option \"-\" \"Glyph.\")" "(defvar trial--table (make-hash-table))"
                        "(defconst trial-words '(1 2))" "(defconst trial-kinds '((a . car)))"
+                       "(defconst trial-word (rx (+ word)))" "(defconst trial-verb (regexp-opt '(\"do\") 'words))"
+                       "(defconst trial-line (let ((type \"\\\\w+\")) (concat \"^\" type \"$\")))"
                        "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
                        ;; Of two methods the first is judged too.
                        "(cl-defmethod trial-kind ((x integer)) (- x (float-time)))" "(cl-defmethod trial-kind ((x string)) x)"
@@ -136,6 +167,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
   (should-not
    (romacs-lint-pure-tests--core
     "(defconst trial-kinds '((a . 1)))"
+    "(defconst trial-sign (regexp-opt '(\"\\\\b\" \"+\")))"
     "(cl-defstruct (trial-item (:copier trial-item-copy)) width name)"
     "(defun trial-seen (xs) (let ((seen (make-hash-table)) out)
        (dolist (x xs (nreverse out)) (unless (gethash x seen) (puthash x t seen) (push x out)))))"
@@ -157,6 +189,22 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-asserted (x) (cl-assert (consp x)) (pcase-exhaustive x (`(,a) (condition-case nil (car a) (error a)))))"
     "(defun trial-bold (x) (let ((s (concat x \"!\"))) (put-text-property 0 1 'face 'bold s) s))"
     "(defun trial-matched (x) (save-match-data (and (string-match \"a\\\\(b\\\\)\" x) (match-string 1 x))))"
+    ;; A backslash and a w, sets of characters that look like more, and a class of its own.
+    "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
+    "(defun trial-quoted (x) (string-match-p (concat (regexp-quote \"\\\\begin\") trial-sign) x))"
+    "(defun trial-any (x) (let ((any \"a\")) (dolist (y x) (setq any (concat any \"\\\\|\" y))) (string-match-p any (car x))))"
+    "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-joined (xs) (mapcan #'cdr (seq-group-by #'car xs)))"
+    "(defun trial-by-key (xs) (let ((seen (make-hash-table)) out)
+       (dolist (x xs) (push x (gethash (car x) seen)))
+       (maphash (lambda (key each) (push (cons key (nreverse each)) out)) seen) out))"
+    "(defun trial-tables (xs) (let ((all (make-hash-table)))
+       (dolist (x xs all) (puthash x 1 (or (gethash (car x) all) (puthash (car x) (make-hash-table) all))))))"
+    "(defun trial-put (x) (let ((y (make-hash-table))) (setcdr (puthash 1 (cons 1 x) y) 2) y))"
+    "(defun trial-path (x) (if (directory-name-p x) x (file-name-concat x \"a\")))"
+    "(defun trial-dashed (x) (subst-char-in-string ?_ ?- x))"
+    "(defun trial-digest (x) (secure-hash 'sha256 (concat \"a\" x) 0 8))"
+    "(defun trial-address (x) (format-network-address x t))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"
@@ -180,6 +228,18 @@ fix: pass what it gives in as an argument, or return what to do and let the call
        (add-text-properties 0 1 '(face bold) (car cell)) (setcar (cdr cell) 3) (nconc cell (list 2))))"
     ";; SMELL(signal): only the program's own tables come here."
     "(defun trial-invariant (x) (or x (error \"No x\")))")))
+
+(ert-deftest romacs-lint-pure-tests-many-stores ()
+  "Four times the stores in one value take no more than four times the steps."
+  (dolist (store '("(setcar y x)" "(puthash x x z)" "(plist-put y x x)" "(push x (cdr y))"))
+    (cl-flet ((steps (count)
+                (let ((steps 0) (step (symbol-function 'romacs-lint-fresh--branches)))
+                  (cl-letf (((symbol-function 'romacs-lint-fresh--branches) (lambda (form) (cl-incf steps) (funcall step form))))
+                    (should-not (romacs-lint-pure-tests--core
+                                 (format "(defun trial-many (x) (let ((y (list 1)) (z (make-hash-table))) %s (list y z)))"
+                                         (string-join (make-list count store) "\n")))))
+                  steps)))
+      (ert-info (store) (should (<= 1 (steps 16) (steps 64) (* 4 (steps 16))))))))
 
 (ert-deftest romacs-lint-pure-tests-other-files ()
   "A core may call another core with a pure function; of an undeclared file nothing is known."
