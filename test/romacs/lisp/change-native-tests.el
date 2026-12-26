@@ -231,4 +231,35 @@
         (kill-buffer a)
         (if (buffer-live-p b) (kill-buffer b))))))
 
+;; Every hook of a change runs in its buffer, whichever the one before left
+;; current: the first-change and before hooks, the overlays', and after.
+(ert-deftest change-native-each-hook-runs-in-the-changes-buffer ()
+  (let ((text (generate-new-buffer " *change-native-hooks*")) (other (generate-new-buffer " *change-native-other*"))
+        (log nil))
+    (unwind-protect
+        (progn
+          (dolist (buffer (list text other))
+            (with-current-buffer buffer
+              (insert "abcdef")
+              (set-buffer-modified-p nil)
+              (let ((overlay (make-overlay 1 6)))
+                (dolist (hook '(modification-hooks insert-in-front-hooks insert-behind-hooks))
+                  (overlay-put overlay hook
+                               (list (lambda (overlay after &rest _)
+                                       (push (list 'overlay after (overlay-buffer overlay) (current-buffer)) log)
+                                       (set-buffer other))))))
+              (dolist (hook '(first-change-hook before-change-functions after-change-functions))
+                (dolist (n '(2 1))
+                  (add-hook hook (lambda (&rest _) (push (list hook n buffer (current-buffer)) log) (set-buffer other))
+                            nil t)))))
+          (with-current-buffer text (delete-region 2 4))
+          (should (equal (nreverse log)
+                         (mapcar (lambda (call) (append call (list text text)))
+                                 '((first-change-hook 1) (first-change-hook 2)
+                                   (before-change-functions 1) (before-change-functions 2) (overlay nil)
+                                   (after-change-functions 1) (after-change-functions 2) (overlay t)))))
+          (should (equal (with-current-buffer other (buffer-string)) "abcdef")))
+      (kill-buffer text)
+      (kill-buffer other))))
+
 ;;; change-native-tests.el ends here

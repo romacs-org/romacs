@@ -302,9 +302,11 @@ fn signal(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<V
 // bound by the caller (`romacs--bound-change', for a watched binding).
 // Registers:
 //   [S-PHASE, S-BEG, S-END, S-PRESERVE, BEG-HOLD, END-HOLD, PRESERVE-HOLD,
-//    RESET, ARGS-BEG, ARGS-END, S-OVERLAYS, PAIRS, S-FUNCTIONS, CURRENT, WALK..]
+//    RESET, ARGS-BEG, ARGS-END, S-OVERLAYS, PAIRS, S-FUNCTIONS, CURRENT,
+//    S-BUFFER, WALK..]
 // PAIRS are the overlay hooks not yet started, S-FUNCTIONS the rest of the
 // one running and CURRENT its overlay (`overlay_next' takes them after PAIRS).
+// Each hook is called in S-BUFFER, whichever the one before left current.
 const S_PHASE: usize = 0;
 const S_BEG: usize = 1;
 const BEG_HOLD: usize = 4;
@@ -312,7 +314,8 @@ const RESET: usize = 7;
 const ARGS: usize = 8;
 const S_OVERLAYS: usize = 10;
 const PAIRS: usize = 11;
-const S_WALK: usize = 14;
+const S_BUFFER: usize = 14;
+const S_WALK: usize = 15;
 const S_WIDTH: usize = S_WALK + hook_walk::WIDTH;
 
 const FIRST: i64 = 0;
@@ -331,6 +334,7 @@ fn signal_before_change(cx, beg: Value, end: Value, preserve: Value, first: Valu
     let mut saved = vec![Value::NIL; S_WIDTH];
     saved[S_PHASE] = Value::expect_fixnum(if first == Value::NIL { BEFORE } else { FIRST });
     saved[S_BEG..BEG_HOLD].copy_from_slice(&[beg, end, preserve]);
+    saved[S_BUFFER] = cx.current_buffer()?;
     if first == Value::NIL { saved[S_WALK..].copy_from_slice(walk); }
     let next = signal_run(cx, saved);
     unbound_if_done(cx, next)
@@ -409,8 +413,17 @@ fn signal_run(cx: &mut Leaf<'_>, mut saved: Vec<Value>) -> Next {
     }
 }
 
+/// Back in BUFFER after a hook that may have left another current; an error
+/// when it killed BUFFER, whose hook variable then needs no reset at RESET.
+fn back_in(cx: &mut Leaf<'_>, buffer: Value, reset: Value) -> Answer<()> {
+    let back = cx.return_to_buffer(buffer);
+    if back.is_err() && let Some(at) = reset.index_value() { cx.disarm_reset(at); }
+    back
+}
+
 fn signal_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
+    back_in(cx, saved[S_BUFFER], saved[RESET])?;
     if saved[S_PHASE].integer_value() != Some(OVERLAY) {
         hook_walk::past(cx, &mut saved[S_WALK..]);
     }
@@ -460,9 +473,7 @@ fn before_change(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value
         if let Some(at) = saved[RESET].index_value() { cx.disarm_reset(at); }
     }
     saved[S_PHASE] = Value::expect_fixnum(OVERLAY);
-    // With their buffer killed, BEG and END are no place in the current one.
-    let live = saved[BEG_HOLD].index_value().is_none_or(|at| cx.hold_is_live(at));
-    if live && cx.has_overlays()? {
+    if cx.has_overlays()? {
         let (beg, end) = (fetch(cx, saved, 0)?, fetch(cx, saved, 1)?);
         let pairs: Vec<Value> = cx.overlay_change_hooks(position(beg)?, position(end)?)?.into_iter()
             .map(|(prop, ov)| cx.cons(prop, ov)).collect();
@@ -621,8 +632,9 @@ fn after_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 //
 // Arguments: (BEG END LENGTH BEHIND IN-FRONT OVERLAYS BOUND). Registers:
 //   [T-PHASE, T-BEG, T-END, T-LENGTH, T-BEHIND, T-IN-FRONT, T-RESET,
-//    T-PAIRS, T-FUNCTIONS, T-CURRENT, WALK.., RESULT]
-// RESULT is the value the activation returns once the hooks have run.
+//    T-PAIRS, T-FUNCTIONS, T-CURRENT, WALK.., RESULT, T-BUFFER]
+// RESULT is the value the activation returns once the hooks have run, each
+// in T-BUFFER while it lives.
 const T_PHASE: usize = 0;
 const T_BEG: usize = 1;
 const T_RESET: usize = 6;
@@ -630,7 +642,8 @@ const T_PAIRS: usize = 7;
 const T_FUNCTIONS: usize = 8;
 const T_WALK: usize = 10;
 const T_RESULT: usize = T_WALK + hook_walk::WIDTH;
-const T_WIDTH: usize = T_RESULT + 1;
+const T_BUFFER: usize = T_RESULT + 1;
+const T_WIDTH: usize = T_BUFFER + 1;
 
 const T_HOOK: i64 = 0;
 const T_OVERLAY: i64 = 1;
@@ -655,7 +668,7 @@ fn signalled_after(cx: &mut Leaf<'_>, args: &[Value], result: Value) -> Next {
     let mut saved = cx.step_vec(&[Value::NIL; T_WIDTH]);
     saved[T_PHASE] = Value::expect_fixnum(T_HOOK);
     saved[T_BEG..T_RESET].copy_from_slice(&args[..5]);
-    (saved[T_PAIRS], saved[T_RESULT]) = (args[5], result);
+    (saved[T_PAIRS], saved[T_RESULT], saved[T_BUFFER]) = (args[5], result, cx.current_buffer()?);
     let hook = cx.known_symbol(Known::AfterChangeFunctions);
     if let Some(w) = hook_walk::start(cx, hook)? {
         saved[T_WALK..T_RESULT].copy_from_slice(&w);
@@ -695,7 +708,9 @@ fn after_hooks(cx: &mut Leaf<'_>, mut saved: Vec<Value>) -> Next {
 
 fn hooks_called(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
     let mut saved = cx.step_vec(saved);
-    if saved[T_PHASE].integer_value() == Some(T_HOOK) {
+    if back_in(cx, saved[T_BUFFER], saved[T_RESET]).is_err() {
+        saved[T_PHASE] = Value::expect_fixnum(T_DONE);
+    } else if saved[T_PHASE].integer_value() == Some(T_HOOK) {
         hook_walk::past(cx, &mut saved[T_WALK..T_RESULT]);
     }
     after_hooks(cx, saved)

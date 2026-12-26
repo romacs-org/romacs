@@ -29,7 +29,6 @@ impl Leaf<'_> {
         if self.vm.buffer_cell() != buffer { self.vm.set_buffer_cell(buffer); }
         Ok(())
     }
-    pub(crate) fn hold_is_live(&self, at: usize) -> bool { self.vm.hold_is_live(at) }
     pub(crate) fn held_position(&self, at: usize) -> std::result::Result<i64, Fault> {
         self.vm.held_position(at).map_err(Fault::Error)
     }
