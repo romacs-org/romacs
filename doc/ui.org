@@ -945,6 +945,13 @@ strokes take too long to draw at the text's size shows its text instead.
 - Leave a film for what is happening now.  What waits, failed or is done is
   still text.
 
+To see what moves, call =M-x romacs-motion-report=.  It lists the films in the
+visible text of the frame, how many columns show each and whether it plays or
+rests.  It then counts for a second in how many frames films, text animations,
+layers and the rest moved, in all windows.  Press =g= to look again.  Lisp and
+agents get the same from =romacs-motion-facts=.  To make a film of your own,
+use =define-film= as above.
+
 A film need not be drawn by hand: its frames are a list any Lisp makes.  This
 one is a glider of Conway's Game of Life that crosses four columns, on a ring
 twelve cells wide and six high, where it is back after 48 generations:

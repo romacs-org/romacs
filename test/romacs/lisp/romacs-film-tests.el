@@ -76,3 +76,37 @@
     (should (equal (buffer-substring-no-properties (- (point) 2) (point)) "⠤⠤"))
     (should-not (text-property-not-all (- (point) 3) (point) 'romacs-film nil))
     (should (eq (get-text-property 2 'romacs-film) 'wave))))
+
+(ert-deftest romacs-motion-facts-has-only-the-marks-in-view ()
+  (define-film 'romacs-film-tests-seen :columns 1 :frames '((60 "f") (60 "0")))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((mark (lambda (text film &rest props) (insert (apply #'propertize text 'romacs-film film props) "\n"))))
+        (funcall mark "--" 'romacs-film-tests-seen)
+        (funcall mark "---" 'romacs-film-tests-seen)
+        (funcall mark "--" 'folded 'invisible t)
+        (let ((end (point)))
+          (funcall mark "--" 'below)
+          (set-window-start nil (point-min))
+          ;; Batch lays no window out: its end is the buffer's, and nothing shows.
+          (cl-letf (((symbol-function 'window-end) (lambda (&rest _) end))
+                    ((symbol-function 'pos-visible-in-window-p) #'always))
+            (should (equal (mapcar (lambda (film) (list (plist-get film :buffer) (plist-get film :film) (plist-get film :columns)))
+                                   (plist-get (romacs-motion-facts) :films))
+                           `((,(current-buffer) romacs-film-tests-seen 5))))))))))
+
+(ert-deftest romacs-motion-report-counts-one-second-and-not-the-session ()
+  (with-temp-buffer
+    (romacs-motion-report-mode)
+    (cl-letf* ((counts '((films . 900) (layers . 40) (busy . 7)))
+               ((symbol-function 'romacs--moved-frames) (lambda () counts))
+               (before (romacs-motion-facts)))
+      (romacs-motion-report--write before)
+      (setq counts '((films . 915) (layers . 40) (busy . 8)))
+      (romacs-motion-report--count before)
+      (should (string-match-p "films +15 frames\n +busy +1 frame\n" (buffer-string)))
+      (should-not (string-match-p "layers" (buffer-string)))
+      (romacs-motion-report--write (romacs-motion-facts))
+      (romacs-motion-report--count (romacs-motion-facts))
+      (should (string-match-p "Nothing moved" (buffer-string))))))

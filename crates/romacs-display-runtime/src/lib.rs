@@ -55,6 +55,13 @@ pub fn frame_metrics_snapshot() -> FrameSchedSnapshot {
     render_thread::frame_stats::snapshot()
 }
 
+/// The frames each mover (text, films, faces, glow, layers, busy) moved in, in
+/// all windows since the process started, by its name, from any thread.
+#[must_use]
+pub fn moved_frames() -> Vec<(&'static str, u64)> {
+    render_thread::frame_stats::moved_frames()
+}
+
 /// The paints other processes (the browser among them) made that were
 /// imported into their surfaces' textures and dropped since the process
 /// started, (IMPORTED, DROPPED), from any thread.
