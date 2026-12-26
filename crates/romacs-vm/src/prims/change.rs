@@ -160,14 +160,11 @@ fn before_run(cx: &mut Leaf<'_>, saved: &mut Vec<Value>) -> Answer<Option<Step>>
 /// A Lisp call of the before entry has returned VALUE.
 fn before_called(cx: &mut Leaf<'_>, value: Value, saved: &[Value]) -> Next {
     let mut saved = saved.to_vec();
-    match saved[PHASE].integer_value() {
-        Some(SIGNALLED) => {
-            let (preserve, overlays) = cx.pair(value).unwrap_or((value, Value::NIL));
-            if saved[PRESERVE] != Value::NIL { saved[PRESERVE] = preserve; }
-            saved[OVERLAYS] = overlays;
-            saved[PHASE] = Value::expect_fixnum(DONE);
-        }
-        _ => {}
+    if saved[PHASE].integer_value() == Some(SIGNALLED) {
+        let (preserve, overlays) = cx.pair(value).unwrap_or((value, Value::NIL));
+        if saved[PRESERVE] != Value::NIL { saved[PRESERVE] = preserve; }
+        saved[OVERLAYS] = overlays;
+        saved[PHASE] = Value::expect_fixnum(DONE);
     }
     if let Some(step) = before_run(cx, &mut saved)? {
         return Ok(step);
