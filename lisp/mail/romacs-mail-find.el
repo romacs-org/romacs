@@ -122,9 +122,8 @@ at the first blank outside double quotes."
     (or end (length suffix))))
 
 (defun romacs-mail-find--matching (text candidates)
-  "CANDIDATES holding TEXT anywhere, case folded, in their order."
-  (let ((case-fold-search t) (re (regexp-quote text)))
-    (seq-filter (lambda (c) (string-match-p re c)) candidates)))
+  "CANDIDATES holding TEXT anywhere, whatever its case or accents, in their order."
+  (seq-filter (lambda (c) (romacs-search-folded text c)) candidates))
 
 (defun romacs-mail-find--candidates (field people tags folders)
   "Completions of query term FIELD, PEOPLE the daemon's for its text.
