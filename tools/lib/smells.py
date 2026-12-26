@@ -110,6 +110,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_scope  # noqa: E402
 import git_changes  # noqa: E402
 import lisp_functions  # noqa: E402
 import lisp_layout  # noqa: E402
@@ -384,8 +385,10 @@ def run_clippy(root):
     full dev-profile tree inside the worktree's own target: one subdirectory
     per checkout, named by its path. Cargo names a path crate's artifacts by
     its path inside the workspace, so two checkouts sharing one directory
-    would compile against each other's sources."""
-    env = dict(os.environ)
+    would compile against each other's sources.
+
+    tools/lib/build_scope.py caps its memory and compiler jobs."""
+    command, env = build_scope.scoped(CLIPPY, os.environ)
     if env.get('ROMACS_CLIPPY_TARGET_DIR'):
         tree = clippy_tree(env['ROMACS_CLIPPY_TARGET_DIR'], root)
         tree.parent.mkdir(parents=True, exist_ok=True)
@@ -394,9 +397,9 @@ def run_clippy(root):
             tree.mkdir(exist_ok=True)
             record_owner(tree, root)
             env['CARGO_TARGET_DIR'] = str(tree)
-            done = subprocess.run(CLIPPY, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
+            done = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
     else:
-        done = subprocess.run(CLIPPY, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
+        done = subprocess.run(command, cwd=root, stdout=subprocess.PIPE, text=True, env=env)
     if done.returncode:
         raise ValueError(f'`{" ".join(CLIPPY)}` failed with {done.returncode}; a failed build counts nothing')
     return done.stdout.splitlines()
