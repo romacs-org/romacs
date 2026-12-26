@@ -2061,7 +2061,7 @@ clean Cc, and point on a dedicated blank reply line."
       (should (eq (key-binding "s") #'romacs-mail-search))
       (should (string-match-p "^s new search · [?] help · j saved search · m compose"
                               (substring-no-properties (romacs-key-hints romacs-mail-home--hints))))
-      (should (string-search "Sent  j s" (buffer-string)))))
+      (should (string-match-p "^Sent +j s" (buffer-string)))))
   (let* ((opened nil)
          (romacs-mail-saved-searches '((:name "Bad" :query "tag:x" :key "ab")
                                        (:name "Inbox" :query "tag:inbox" :key "i")
