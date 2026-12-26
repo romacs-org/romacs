@@ -406,11 +406,6 @@ grey of an unselected window's header line."
   "Theme-derived palette chip face 5."
   :group 'romacs-mail)
 
-(defface romacs-mail-avatar
-  '((t :inherit romacs-layer-glass :weight bold :box (:line-width (-1 . -1) :style flat-button)))
-  "Base face for softened sender initial pills."
-  :group 'romacs-mail)
-
 (defconst romacs-mail--tag-faces
   '(("inbox" . romacs-mail-tag-inbox)
     ("unread" . romacs-mail-tag-unread)
@@ -496,17 +491,22 @@ else the one they prefer."
 
 ;;; Matches
 
+(defun romacs-mail-places (term text &optional most)
+  "The places TERM is in TEXT, whatever its case or accents, as (BEG . END).
+The first MOST of them when given; none for a TERM that is nothing but accents."
+  (let ((start 0) (places nil) place)
+    (while (and (not (eql most 0)) (setq place (romacs-search-folded term text start))
+                (< (car place) (cdr place)))
+      (push place places)
+      (setq start (cdr place) most (and most (1- most))))
+    (nreverse places)))
+
 (defun romacs-mail-highlight (text terms)
-  "TEXT with each place one of TERMS is in it, case folded, in `romacs-mail-match'."
-  (if (null terms)
-      text
-    (let ((text (copy-sequence text)) (case-fold-search t))
-      (dolist (term terms)
-        (let ((start 0))
-          (while (string-match (regexp-quote term) text start)
-            (add-face-text-property (match-beginning 0) (match-end 0) 'romacs-mail-match nil text)
-            (setq start (max (1+ start) (match-end 0))))))
-      text)))
+  "TEXT with each place one of TERMS is in it in `romacs-mail-match'."
+  (let ((text (if terms (copy-sequence text) text)))
+    (dolist (term terms text)
+      (pcase-dolist (`(,beg . ,end) (romacs-mail-places term text))
+        (add-face-text-property beg end 'romacs-mail-match nil text)))))
 
 ;;; Theme changes
 

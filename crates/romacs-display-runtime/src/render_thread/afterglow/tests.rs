@@ -14,6 +14,7 @@ const WINDOW: DisplayWindowId = DisplayWindowId::new(1);
 const HIGH: f32 = 20.0;
 
 struct List {
+    watched: bool,
     rows: Vec<Arc<DisplayRow>>,
     glow: Afterglow,
     now: EventTime,
@@ -32,7 +33,7 @@ fn row(ch: u32, selected: bool) -> Arc<DisplayRow> {
 }
 
 impl List {
-    fn new() -> Self { Self { rows: (0..40).map(|n| row(65 + n, false)).collect(), glow: Afterglow::default(), now: observe_platform_now() } }
+    fn new() -> Self { Self { watched: true, rows: (0..40).map(|n| row(65 + n, false)).collect(), glow: Afterglow::default(), now: observe_platform_now() } }
 
     /// The frame that shows the list from row FIRST on, with BOXES.
     fn frame(&self, first: usize, boxes: Vec<TextBlock>) -> FrameGlyphBuffer {
@@ -57,7 +58,7 @@ impl List {
         self.glow.note_drawn(|_| true);
     }
 
-    fn commit(&mut self, first: usize, boxes: Vec<TextBlock>) { self.glow.observe(&self.frame(first, boxes), self.now); }
+    fn commit(&mut self, first: usize, boxes: Vec<TextBlock>) { self.glow.observe(&self.frame(first, boxes), self.now, self.watched); }
 
     fn after(&mut self, ms: u64) { self.now = self.now.plus(Duration::from_millis(ms)); }
 
@@ -172,10 +173,10 @@ fn a_row_that_says_another_number_or_cluster_does_not_glow() {
             // The rows are new to each frame: they are known by what they say.
             list.rows = std::iter::repeat_n(Arc::new(was.clone()), 40).collect();
             let shown = |list: &List, selected| { let mut frame = list.frame(0, vec![]); frame.blocks = vec![selection(0, selected)].into(); frame };
-            list.glow.observe(&shown(&list, 0), list.now);
+            list.glow.observe(&shown(&list, 0), list.now, true);
             list.glow.note_drawn(|_| true);
             list.rows = std::iter::repeat_n(is, 40).collect();
-            list.glow.observe(&shown(&list, 1), list.now);
+            list.glow.observe(&shown(&list, 1), list.now, true);
             assert_eq!(list.glowing().is_some(), glows, "{what}");
         }
     }
@@ -216,7 +217,7 @@ fn a_style_without_a_glow_ends_it() {
     list.select(0, 1);
     let mut still = list.frame(0, vec![selection(0, 1)]);
     still.afterglow = false;
-    list.glow.observe(&still, list.now);
+    list.glow.observe(&still, list.now, true);
     assert_eq!(list.glowing(), None);
 }
 
@@ -224,18 +225,18 @@ fn a_style_without_a_glow_ends_it() {
 /// again a box leaves no row that was not on screen. Out of focus it was.
 #[test]
 fn nothing_glows_unseen() {
-    let hide: [fn(&mut Afterglow); 3] = [|glow| glow.focus(false), |glow| glow.occlude(true), |glow| glow.note_drawn(|_| false)];
+    let hide: [fn(&mut Afterglow); 2] = [Afterglow::douse, |glow| glow.note_drawn(|_| false)];
     for (at, hide) in hide.iter().enumerate() {
         let mut list = List::new();
         list.select(0, 0);
         list.select(0, 1);
         hide(&mut list.glow);
+        list.watched = false;
         assert_eq!(list.at(), None, "{at}");
         list.commit(0, vec![selection(0, 2)]);
         assert_eq!(list.at(), None, "{at}: nor for a step");
         if at == 0 { list.glow.note_drawn(|_| true); }
-        list.glow.occlude(false);
-        list.glow.focus(true);
+        list.watched = true;
         list.select(0, 3);
         assert_eq!(list.at(), (at == 0).then_some(Px(40.0)), "{at}");
     }

@@ -219,8 +219,6 @@ pub enum Mouse {
     /// The wheel turned by DX, DY CSS pixels; positive DY scrolls up, as
     /// CEF takes it.
     Wheel { dx: i32, dy: i32 },
-    /// The pointer left the view.
-    Leave,
 }
 
 impl Mouse {
@@ -230,7 +228,6 @@ impl Mouse {
             Mouse::Down { button, clicks } => w.u8(1).u8(button.code()).u8(clicks),
             Mouse::Up { button, clicks } => w.u8(2).u8(button.code()).u8(clicks),
             Mouse::Wheel { dx, dy } => w.u8(3).u32(dx.cast_unsigned()).u32(dy.cast_unsigned()),
-            Mouse::Leave => w.u8(4),
         }
     }
     fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
@@ -239,7 +236,6 @@ impl Mouse {
             1 => Mouse::Down { button: Button::of(r.u8()?)?, clicks: r.u8()? },
             2 => Mouse::Up { button: Button::of(r.u8()?)?, clicks: r.u8()? },
             3 => Mouse::Wheel { dx: r.u32()?.cast_signed(), dy: r.u32()?.cast_signed() },
-            4 => Mouse::Leave,
             _ => return Err(Error::Truncated),
         })
     }

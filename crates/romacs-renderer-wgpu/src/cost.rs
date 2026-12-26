@@ -40,13 +40,16 @@ pub const ROW_BOX_PICKS: &str = "render.row-box-picks";
 /// Pictures of films written to the glyph atlas: at most one a frame for each
 /// film and size, however many characters show it.
 pub const FILM_WRITES: &str = "render.film-writes";
+/// Films made ready for a size, or found too dear for it: once for each while
+/// the atlas keeps it, however many characters show it.
+pub const FILMS_READIED: &str = "render.films-readied";
 /// Bytes written to the GPU: vertex arenas and glyph atlas pages.
 pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 /// Instructions inside `Queue::submit`: wgpu's own and the driver's.
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
 /// Every count above.
-pub const COUNTS: [&str; 14] = [
+pub const COUNTS: [&str; 15] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,
@@ -59,6 +62,7 @@ pub const COUNTS: [&str; 14] = [
     FONT_IDENTITIES,
     ROW_BOX_PICKS,
     FILM_WRITES,
+    FILMS_READIED,
     BYTES_UPLOADED,
     SUBMIT_INSTRUCTIONS,
 ];

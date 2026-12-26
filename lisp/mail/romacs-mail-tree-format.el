@@ -115,11 +115,12 @@ the lane right of the parent's, whose rail runs down to the last of them."
         (when (> (aref kids i) 1) (setq open (logior open (ash 1 lane))))))
     places))
 
-(defun romacs-mail-tree--path (places index)
-  "Return the (UP . ROW) steps of PLACES from row INDEX up to its root:
-ROW replies under UP."
+(defun romacs-mail-tree--path (places index from)
+  "Return the (UP . ROW) steps of PLACES from row INDEX up toward its root:
+ROW replies under UP.  They stop at the first from above row FROM: those
+further up light nothing from there down."
   (let ((steps nil) up)
-    (while (setq up (and index (romacs-mail-tree-place-up (aref places index))))
+    (while (setq up (and (>= index from) (romacs-mail-tree-place-up (aref places index))))
       (push (cons up index) steps)
       (setq index up))
     steps))

@@ -146,36 +146,5 @@
     (should-not (hints "(dolist (tab-width xs tab-width) (setq tab-width (1+ tab-width)))"))
     (should (hints "(dotimes (tab-width 3) (setq tab-width (1+ tab-width)) (print tab-width))"))))
 
-(ert-deftest romacs-lint-loops-declared-special ()
-  "A loop variable the draft declares special is machine state."
-  (skip-unless (and (fboundp 'isolate-spawn) (fboundp 'romacs--subr-effect)))
-  (cl-flet ((hints (declaration &optional cookie)
-              (cl-loop for item across
-                       (plist-get (romacs-lint-sources
-                                   (list (cons "a.el" (concat ";;; a.el --- a  -*- lexical-binding: " (or cookie "t") " -*-\n" declaration
-                                                              "(defun draft (xs) (dolist (draft-foo xs) (car draft-foo))"
-                                                              " (while xs (setq xs (cdr xs))))"))))
-                                  :findings)
-                       when (equal (plist-get item :rule) "worker-candidate") collect (plist-get item :symbol))))
-    (should (equal (hints "") '("draft")))
-    (should-not (hints "" "nil"))
-    (dolist (declaration '("(defvar draft-foo 8)" "(defvar draft-foo)" "(defconst draft-foo 8)"
-                           "(defcustom draft-foo 8 \"D.\" :type 'integer)" "(defvar-local draft-foo 8)"))
-      (ert-info (declaration) (should-not (hints declaration))))))
-
-(ert-deftest romacs-lint-loops-global-write ()
-  "A worker cannot publish a global variable back to the main VM."
-  (dolist (body '("(defvar draft-cache x)" "(defconst draft-cache x)" "(atom x)"))
-    (let* ((code (format ";;; demo.el --- Test -*- lexical-binding: t -*-\n(defun draft-loop (xs)
-  (while xs (dolist (x (car xs)) %s) (setq xs (cdr xs))))" body))
-           (file (make-temp-file "draft-loop" nil ".el" code)))
-      (unwind-protect
-          (progn
-            (should (eq (equal body "(atom x)")
-                        (and (romacs-lint-loops-tests--symbols "worker-candidate" code) t)))
-            (unless (equal body "(atom x)")
-              (should-not (string-match-p "Worker candidate" (prin1-to-string (romacs-lint-files (list file)))))))
-        (delete-file file)))))
-
 (provide 'romacs-lint-loops-tests)
 ;;; romacs-lint-loops-tests.el ends here

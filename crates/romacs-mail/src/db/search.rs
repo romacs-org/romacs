@@ -1,9 +1,9 @@
-//! Search compilation execution, result materialization, thread count, and page reads.
+//! Search execution, result materialization, thread count, and page reads.
 
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of, messages_of};
+use crate::query::compiler::{THREAD_OF, direct_search, first_message_of, messages_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -44,18 +44,6 @@ pub fn drop_search_result(conn: &Connection, search_id: i64) -> Result<(), MailE
     Ok(())
 }
 
-/// Convert `SqlParam` slice into owned `rusqlite::types::Value` vec.
-#[must_use]
-pub fn params_to_values(params: &[SqlParam]) -> Vec<Value> {
-    params
-        .iter()
-        .map(|p| match p {
-            SqlParam::Int(n) => Value::Integer(*n),
-            SqlParam::Text(s) => Value::Text(s.clone()),
-        })
-        .collect()
-}
-
 /// Convert JSON argument array from `SearchReply` into `rusqlite::types::Value` vec.
 #[must_use]
 pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
@@ -80,36 +68,19 @@ pub fn json_args_to_values(args: &[serde_json::Value]) -> Vec<Value> {
 /// Returns `MailError::Query` or `MailError::Db` on failure.
 pub fn execute_search(
     conn: &mut Connection,
-    fast: Option<&FastIndex>,
+    fast: &FastIndex,
     query: &str,
     clock: Clock,
     search_id: i64,
     limit: Option<usize>,
 ) -> Result<SearchReply, MailError> {
-    let compiled = compile_search(query, clock.now, clock.utc_offset)?;
-    if let CompiledSearch::Direct(reply) = compiled {
+    let expr = parse_for(conn, query, clock)?;
+    if let Some(reply) = direct_search(&expr) {
         return Ok(reply);
     }
-    let expr = parse_for(conn, query, clock)?;
-    let mut seen = None;
-    let total = match (fast, compiled) {
-        (Some(fi), _) => {
-            let messages = eval::matching(fi, conn, &expr, clock, true)?;
-            let (threads, total) = fi.newest_threads(&messages, limit);
-            insert_threads(conn, search_id, &threads)?;
-            seen = (threads.len() == total).then(|| fi.seen(&messages));
-            (limit.is_some()).then(|| i64::try_from(total).unwrap_or(i64::MAX))
-        }
-        (None, CompiledSearch::FtsFast { fts_match, excl_mask }) => {
-            materialize_fts_sql(conn, search_id, &fts_match, excl_mask)?;
-            None
-        }
-        (None, CompiledSearch::Materialize { msg_where, args }) => {
-            materialize_search(conn, search_id, &msg_where, &args)?;
-            None
-        }
-        (None, CompiledSearch::Direct(_)) => None,
-    };
+    let messages = eval::matching(fast, conn, &expr, clock, true)?;
+    let (threads, total) = fast.newest_threads(&messages, limit);
+    insert_threads(conn, search_id, &threads)?;
     Ok(SearchReply {
         mail: first_message_of("search_result_rows"),
         mails: messages_of("search_result_rows"),
@@ -118,8 +89,8 @@ pub fn execute_search(
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],
         search: Some(search_id),
-        total,
-        seen,
+        total: limit.map(|_| i64::try_from(total).unwrap_or(i64::MAX)),
+        seen: (threads.len() == total).then(|| fast.seen(&messages)),
         terms: expr.text_terms(),
     })
 }
@@ -147,83 +118,22 @@ fn insert_threads(conn: &mut Connection, search_id: i64, threads: &[(i64, i64)])
     Ok(())
 }
 
-fn materialize_fts_sql(
-    conn: &mut Connection,
-    search_id: i64,
-    fts_match: &str,
-    excl_mask: u8,
-) -> Result<(), MailError> {
-    let tx = conn.transaction()?;
-    tx.execute("DELETE FROM search_results WHERE search_id = ?1", [search_id])?;
-    let sql = "INSERT INTO search_results (search_id, newest, id)
-               SELECT ?1, t.newest, t.id
-               FROM (SELECT DISTINCT m.thread_id
-                     FROM fts JOIN messages m ON m.id = fts.rowid
-                     WHERE fts MATCH ?2 AND (m.excluded_mask & ?3) = 0) matched
-               JOIN threads t ON t.id = matched.thread_id
-               ORDER BY t.newest DESC, t.id ASC";
-    tx.execute(sql, rusqlite::params![search_id, fts_match, i64::from(excl_mask)])?;
-    tx.commit()?;
-    Ok(())
-}
-
-fn materialize_search(
-    conn: &mut Connection,
-    search_id: i64,
-    msg_where: &str,
-    args: &[SqlParam],
-) -> Result<(), MailError> {
-    let tx = conn.transaction()?;
-    tx.execute("DELETE FROM search_results WHERE search_id = ?1", [search_id])?;
-
-    let sql = format!(
-        "INSERT INTO search_results (search_id, newest, id)
-         SELECT ?, t.newest, t.id
-         FROM (SELECT DISTINCT m.thread_id FROM messages m WHERE {msg_where}) matched
-         JOIN threads t ON t.id = matched.thread_id
-         ORDER BY t.newest DESC, t.id ASC"
-    );
-    let mut vals = Vec::with_capacity(args.len() + 1);
-    vals.push(Value::Integer(search_id));
-    vals.extend(params_to_values(args));
-    tx.execute(&sql, rusqlite::params_from_iter(vals))?;
-    tx.commit()?;
-    Ok(())
-}
-
 /// Count threads matching `query` (read-only).
 ///
 /// # Errors
 /// Returns `MailError::Query` or `MailError::Db` on failure.
 pub fn execute_count(
     conn: &Connection,
-    fast: Option<&FastIndex>,
+    fast: &FastIndex,
     query: &str,
     clock: Clock,
 ) -> Result<i64, MailError> {
-    let compiled = compile_search(query, clock.now, clock.utc_offset)?;
-    if let CompiledSearch::Direct(reply) = &compiled {
-        return count_direct(conn, reply);
-    }
     let expr = parse_for(conn, query, clock)?;
-    if let Some(fi) = fast {
-        let messages = eval::matching(fi, conn, &expr, clock, true)?;
-        return Ok(i64::try_from(fi.threads_of(&messages).count()).unwrap_or(i64::MAX));
+    if let Some(reply) = direct_search(&expr) {
+        return count_direct(conn, &reply);
     }
-    match compiled {
-        CompiledSearch::FtsFast { fts_match, excl_mask } => Ok(conn.query_row(
-            "SELECT COUNT(DISTINCT m.thread_id)
-             FROM fts JOIN messages m ON m.id = fts.rowid
-             WHERE fts MATCH ?1 AND (m.excluded_mask & ?2) = 0",
-            rusqlite::params![fts_match, i64::from(excl_mask)],
-            |r| r.get(0),
-        )?),
-        CompiledSearch::Materialize { msg_where, args } => {
-            let sql = format!("SELECT COUNT(DISTINCT m.thread_id) FROM messages m WHERE {msg_where}");
-            Ok(conn.query_row(&sql, rusqlite::params_from_iter(params_to_values(&args)), |r| r.get(0))?)
-        }
-        CompiledSearch::Direct(_) => Ok(0),
-    }
+    let messages = eval::matching(fast, conn, &expr, clock, true)?;
+    Ok(i64::try_from(fast.threads_of(&messages).count()).unwrap_or(i64::MAX))
 }
 
 fn count_direct(conn: &Connection, reply: &SearchReply) -> Result<i64, MailError> {

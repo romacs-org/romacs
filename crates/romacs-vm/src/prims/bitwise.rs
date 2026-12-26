@@ -100,7 +100,7 @@ defsubr! { name = "logxor", gnu = "data.c:3518", effect = Reads,
     }
 }
 
-defsubr! { name = "lognot", gnu = "data.c:3684", effect = Reads,
+defsubr! { name = "lognot", gnu = "data.c:3684", effect = Pure,
     fn lognot(cx, number: Value) {
         if number.tag_is(1) { return Ok(Value((!number.0) ^ 3)); }
         let n = cx.bignum_ref(number).ok_or_else(|| Fault::Wrong("integerp", number))?;
@@ -143,7 +143,7 @@ pub(crate) fn fixnum_ash(value: Value, count: Value) -> Option<Value> {
 /// GNU integer-width's default (bignum.c): results wider than this overflow.
 pub(super) const INTEGER_WIDTH: u64 = 65536;
 
-defsubr! { name = "ash", gnu = "data.c:3555", effect = Reads,
+defsubr! { name = "ash", gnu = "data.c:3555", effect = Pure,
     fn ash(cx, value: Value, count: Value) {
         if let Some(v) = fixnum_ash(value, count) { return Ok(v); }
         let n = cx.int_ref(value).ok_or_else(|| Fault::Wrong("integerp", value))?;

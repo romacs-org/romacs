@@ -107,7 +107,11 @@ pub(super) fn parse_plain_list(
             None => (ListRows::new(scan_rows(ctx, cache, poll)?), 0),
         },
     };
-    let end = siblings(&rows, first).last().map_or(begin, |i| rows[i].end);
+    let mut end = begin;
+    for i in siblings(&rows, first) {
+        poll.tick()?;
+        end = rows[i].end;
+    }
     if !is_nested && let Some(next) = row_at(&rows, end) {
         cache.rows_below = Some(RowsBelow { rows: rows.from(next), limit });
     }
@@ -303,8 +307,12 @@ pub(super) fn descend_list(
     let item = match &elem.kind {
         ElementKind::PlainList { rows, first, .. } if holds(&elem) && elem.contents_begin != Some(target) => {
             let limit = elem.contents_end.unwrap_or(elem.end);
-            let index = siblings(rows, *first).take_while(|&i| rows[i].begin <= target).last();
-            index.map(|i| (item_element(bytes, base, rows, i, limit), rows.clone()))
+            let mut index = *first;
+            for i in siblings(rows, *first).take_while(|&i| rows[i].begin <= target) {
+                poll.tick()?;
+                index = i;
+            }
+            Some((item_element(bytes, base, rows, index, limit), rows.clone()))
         }
         _ => None,
     };
@@ -315,6 +323,33 @@ pub(super) fn descend_list(
     let Some((begin, end)) = body else { return Ok(None) };
     let children = parse_item_body(bytes, base, (begin - base)..(end - base), rows, cfg, cache, poll)?;
     Ok(children.into_iter().find(|e| target >= e.begin && (target < e.end || (at_eob && target == e.end))))
+}
+
+/// The elements right in `elem`: a list's items, or what an item, drawer or block holds.
+pub(crate) fn child_elements(
+    elem: &Element,
+    bytes: &[u8],
+    base: usize,
+    cfg: &Config,
+    cache: &mut ScanCache,
+    poll: &mut OrgPoll<'_>,
+) -> Result<Vec<Element>, OrgInterrupted> {
+    let Some((begin, limit)) = elem.contents_begin.zip(elem.contents_end).filter(|(begin, end)| begin < end) else {
+        return Ok(Vec::new());
+    };
+    let range = (begin - base)..(limit - base);
+    match &elem.kind {
+        ElementKind::PlainList { rows, first, .. } => {
+            let mut items = Vec::new();
+            for index in siblings(rows, *first) {
+                poll.tick()?;
+                items.push(item_element(bytes, base, rows, index, limit));
+            }
+            Ok(items)
+        }
+        ElementKind::Item { rows, .. } => parse_item_body(bytes, base, range, rows.clone(), cfg, cache, poll),
+        _ => parse_elements_in_range(bytes, base, range, RangeStart::Body, cfg, cache, poll),
+    }
 }
 
 /// Where the text of the paragraph at `range.start` ends, if one must start there:

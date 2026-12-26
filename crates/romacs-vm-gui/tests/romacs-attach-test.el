@@ -104,7 +104,8 @@ total limits, the conversion badge."
 
 (ert-deftest romacs-attach-the-tray-string-is-cached-and-batches-plan-once ()
   "nil without items; one plan for a batch of 20; the same string between
-changes; a change makes a new one."
+changes; a change makes a new one.  With none selected it says how many
+there are and what is refused, and names the only one."
   (with-temp-buffer
     (insert "composer")
     (let* ((plans 0)
@@ -119,13 +120,14 @@ changes; a change makes a new one."
       (should (= (length romacs-attach-items) 20))
       (let ((string (romacs-attach-tray-string)))
         (should (string-suffix-p "\n" string))
-        (should (string-match-p "plain\\.png" string))
+        (should (string-suffix-p "20 images\n" (string-replace "\u00a0" " " string)))
         (should (string-match-p "at most 3 attachments" (string-replace "\u00a0" " " string)))
         (should (eq string (romacs-attach-tray-string)))
         (should (equal (get-text-property 0 'romacs-attach-id string) (plist-get (car romacs-attach-items) :id)))
         (should (eq (overlay-get (plist-get romacs-attach--tray :overlay) 'before-string) string))
         (romacs-attach-set-items (seq-take romacs-attach-items 1))
-        (should-not (eq string (romacs-attach-tray-string))))
+        (should-not (eq string (romacs-attach-tray-string)))
+        (should (string-search "plain.png" (romacs-attach-tray-string))))
       (romacs-attach-set-items nil)
       (should-not (romacs-attach-tray-string)))))
 

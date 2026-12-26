@@ -213,10 +213,9 @@ fn turn_left(cx: &mut Leaf<'_>, _: Value, _: &[Value]) -> Next {
 }
 
 // keyboard.c handle_user_signal's debugger entry, for a host whose loop found the signal
-// (`Vm::run_debug_event'): the quit that enters it, raised here.
+// (`Vm::run_debug_event'): taken here, inside the catch, as at any safepoint.
 defsubr! { name = "romacs--debug-event", gnu = "romacs:keyboard", effect = Global,
 fn debug_event(cx) {
-    cx.debug_event();
     cx.maybe_quit()?;
     Ok(Value::NIL)
 }}

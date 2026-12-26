@@ -3,12 +3,12 @@
 //! ledger/divergences VM2-WIDTH1.
 use super::Value;
 
-defsubr! { name = "char-width", gnu = "character.c:262", effect = Reads,
+defsubr! { name = "char-width", gnu = "character.c:262", effect = Settings,
 fn char_width(cx, ch: Value) {
     cx.quittable(|cx| cx.char_width(super::str::character(ch)?))
 }}
 
-defsubr! { name = "string-width", gnu = "character.c:466", effect = Reads,
+defsubr! { name = "string-width", gnu = "character.c:466", effect = Settings,
 fn string_width(cx, string: Value; optional from: Value, to: Value) {
     // CHECK_STRING, then validate_subarray (fns.c).
     let size = cx.string_shape(string)?.0;
