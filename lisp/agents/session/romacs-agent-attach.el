@@ -450,24 +450,35 @@ giving way to the next."
            (romacs-agent--reattach-later session)
            nil)))
 
+(defun romacs-agent--dial (session name sentinel request &rest properties)
+  "Connect to SESSION's host as NAME, with SENTINEL, and send it REQUEST.
+PROPERTIES are the connection's.  A host that dies before it is asked is
+one never reached: a `file-error', as from the connection itself."
+  (let ((process (make-network-process
+                  :name (format "%s-%s" name (romacs-agent--key (romacs-agent-id session)))
+                  :family 'local :service (romacs-agent-host-socket session)
+                  :coding 'no-conversion :noquery t :filter #'romacs-agent--filter :sentinel sentinel)))
+    (cl-loop for (key value) on `(romacs-agent ,session ,@properties) by #'cddr do (process-put process key value))
+    (romacs-agent--frame process)
+    (condition-case err (process-send-string process (concat (json-serialize request) "\n"))
+      (error
+       (delete-process process)
+       ;; A write to a peer that is gone signals a plain `error', no other does.
+       (signal (if (eq (car err) 'error) 'file-error (car err)) (cdr err))))
+    process))
+
 (defun romacs-agent--connect (session tries steal &optional note-retry)
   "Connect to SESSION's supervisor and ask to attach, TRIES more times
 while it does not yet listen; the connection it replaces is let go."
   (condition-case nil
       (let ((old (romacs-agent-connection session))
-            (process (romacs-agent--frame (make-network-process
-                      :name (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session)))
-                      :family 'local :service (romacs-agent-host-socket session)
-                      :coding 'no-conversion :noquery t
-                      :filter #'romacs-agent--filter :sentinel #'romacs-agent--sentinel))))
-        (process-put process 'romacs-agent session)
-        (process-put process 'note-retry note-retry)
+            (process (romacs-agent--dial
+                      session "romacs-agent" #'romacs-agent--sentinel
+                      (romacs-mcp--object "attach" (romacs-mcp--object "from" (romacs-agent--attach-from session)
+                                                                       "storageWarnings" t "steal" (if steal t :false)))
+                      'note-retry note-retry)))
+        ;; SESSION's only once asked: one that fails is no attachment ended.
         (setf (romacs-agent-connection session) process (romacs-agent-caught-up session) nil)
-        (process-send-string
-         process (concat (json-serialize
-                          (romacs-mcp--object "attach" (romacs-mcp--object "from" (romacs-agent--attach-from session)
-                                                                           "storageWarnings" t "steal" (if steal t :false))))
-                         "\n"))
         (when (and (processp old) (process-live-p old)) (delete-process old))
         process)
     (file-error (romacs-agent--connect-failed session tries steal note-retry))))
@@ -651,19 +662,12 @@ while it does not yet listen; given up, its notes stay held."
   (let ((id (romacs-agent-id session)))
     (when (eq (gethash id romacs-agent--note-hosts) t)
       (condition-case nil
-          (let ((host (romacs-agent--frame
-                       (make-network-process
-                        :name (format "romacs-agent-notes-%s" (romacs-agent--key id))
-                        :family 'local :service (romacs-agent-host-socket session)
-                        :coding 'no-conversion :noquery t
-                        :filter #'romacs-agent--filter :sentinel #'romacs-agent--notes-sentinel))))
-            (process-put host 'romacs-agent session)
-            (process-put host 'notes-only t)
-            (puthash id host romacs-agent--note-hosts)
-            (process-send-string
-             host (concat (json-serialize (romacs-mcp--object "attach" (romacs-mcp--object "from" (max 1 (romacs-agent-seq session))
-                                                                                          "storageWarnings" t "steal" :false)))
-                          "\n")))
+          (puthash id (romacs-agent--dial
+                       session "romacs-agent-notes" #'romacs-agent--notes-sentinel
+                       (romacs-mcp--object "attach" (romacs-mcp--object "from" (max 1 (romacs-agent-seq session))
+                                                                        "storageWarnings" t "steal" :false))
+                       'notes-only t)
+                   romacs-agent--note-hosts)
         (file-error
          (if (> tries 0) (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries))
            (remhash id romacs-agent--note-hosts)

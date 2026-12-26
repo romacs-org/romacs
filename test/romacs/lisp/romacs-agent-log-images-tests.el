@@ -49,7 +49,7 @@ reads none)."
       (should (equal (get-text-property 5 'display (car shown)) (romacs-agent-log-images--label "shot.png")))
       (should-not (get-text-property (string-search "[image](/" text 10) 'display (car shown)))
       (let* ((rows (split-string (cdr shown) "\n"))
-             (slices (mapcar (lambda (row) (get-text-property 2 'display row)) rows)))
+             (slices (mapcar (lambda (row) (get-text-property 0 'display row)) rows)))
         (should (= (length rows) (min romacs-agent-log-image-lines (max 1 (floor 48 (default-line-height))))))
         (should (cl-every (lambda (slice) (eq (car (car slice)) 'slice)) slices))
         (should (equal (plist-get (cdr (cadr (car slices))) :file) shot))))

@@ -83,8 +83,11 @@ them inherits."
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
       (should (invisible-p (point)))
       (should-not (invisible-p (+ 2 (point))))
-      (forward-line)
-      (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt (get-text-property (point) 'face)))
+      ;; One box from its mark through its last newline, and no further.
+      (let ((box (get-text-property (point) 'romacs-block)))
+        (should (plist-get (cdr box) :pad))
+        (should (= (next-single-property-change (point) 'romacs-block) (pos-bol 3)))
+        (should-not (get-text-property (1- (point)) 'romacs-block)))
       (should (equal (string-trim (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))
                      "first line\nsecond line")))))
 

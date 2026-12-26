@@ -210,6 +210,7 @@ impl Leaf<'_> {
             return Err(self.ts_message("treesit-range-invalid", "Something went wrong when setting ranges", &[ranges]));
         }
         let mut core = self.ts_parser(parser)?.core.borrow_mut();
+        core.drop_lent();
         core.need_reparse = true;
         core.refused = None;
         // A reparse on its thread read the old ranges.

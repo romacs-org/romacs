@@ -1,5 +1,6 @@
 //! Kotlin's grammar with the scanner of `kotlin/scanner.c`, which ends where
-//! the crate's own never returns.
+//! the crate's own never returns, and reads string content in strings only,
+//! where the crate's reads the rest of the text at each error.
 use std::ptr;
 use std::sync::Once;
 use std::sync::atomic::{AtomicPtr, Ordering};
