@@ -92,15 +92,16 @@ class Cargo(unittest.TestCase):
 class Capped(unittest.TestCase):
     """The check runs under the memory cap and compiler job count of tools/lib/build_scope.py."""
 
-    def main(self, code=0, available=True, **environ):
-        """main's exit status, what it said, and the command and environment it checked with."""
+    def main(self, code=0, available=True, launch=None, **environ):
+        """main's exit status, what it said, and the command and environment it checked with.
+        The check exits with CODE, or its launch raises LAUNCH."""
         done = subprocess.CompletedProcess([], code)
         with tempfile.TemporaryDirectory() as cache, contextlib.redirect_stderr(io.StringIO()) as said, \
                 patch.dict(os.environ, {'PATH': os.environ['PATH'], 'ROMACS_MACOS_STD_DIR': cache, **environ}, clear=True), \
                 patch.object(check, 'installed', return_value=True), patch.object(check, 'fetch_dependencies'), \
                 (patch.object(check.build_scope, 'scope_available', return_value=available) if available is not None
                  else contextlib.nullcontext()), \
-                patch.object(check.subprocess, 'run', return_value=done) as run:
+                patch.object(check.subprocess, 'run', return_value=done, side_effect=launch) as run:
             status = check.main(['romacs-browser'])
         return status, said.getvalue(), *((run.call_args.args[0], run.call_args.kwargs['env']) if run.called else (None, None))
 
@@ -119,10 +120,18 @@ class Capped(unittest.TestCase):
         self.assertEqual((command, env['CARGO_BUILD_JOBS']), (check.command(['romacs-browser']), '2'))
 
     def test_only_a_check_that_ended_itself_finds_type_errors(self):
-        for code, expected in ((0, 0), (1, 1), (101, 1), (-9, 2), (137, 2)):
+        for code, expected in ((0, 0), (101, 1), (-9, 2), (137, 2)):
             with self.subTest(code):
                 status, said, *_ = self.main(code)
                 self.assertEqual((status, 'ROMACS_CLIPPY_MEM' in said), (expected, expected == 2))
+
+    def test_a_check_that_never_started_is_no_type_error(self):
+        # systemd-run exits 1 when the user manager went away after the probe.
+        for failure in ({'code': 1}, {'launch': FileNotFoundError('systemd-run')}):
+            with self.subTest(failure):
+                status, said, *_ = self.main(**failure)
+                self.assertEqual(status, 2)
+                self.assertRegex(said, 'did not run|systemd-run')
 
     def test_a_mistyped_cap_is_no_type_error(self):
         status, said, command, _ = self.main(ROMACS_CLIPPY_MEM='lots')
