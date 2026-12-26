@@ -63,11 +63,15 @@ ellipsis when WIDTH leaves room for more than that."
 (defconst romacs-truncate--separators "\\(?:[ \t]+[^[:alnum:] \t]+\\)*[ \t:,;·]*"
   "What an ellipsis does not follow.  A sign that ends a word, as in C++, stays.")
 
+(defconst romacs-truncate--last-word "[[:blank:]\n\f\r\u200b]+[^[:blank:]\n\f\r\u200b]*\\'"
+  "The blanks before a text's last word, and it.  `[:space:]' is what the
+current buffer's syntax table says, a newline ends a comment in a program.")
+
 (defun romacs-truncate--word-end (head next half)
   "Where the last whole word of HEAD ends, NEXT the character after HEAD.
 HEAD's end, inside a word, if none ends past HALF its columns."
   (let ((space (and (not (memq next '(?\s ?\t ?\n)))
-                    (string-match-p "[[:space:]]+[^[:space:]]*\\'" head))))
+                    (string-match-p romacs-truncate--last-word head))))
     (if (and space (> (string-width (substring head 0 space)) half)) space (length head))))
 
 ;;;###autoload

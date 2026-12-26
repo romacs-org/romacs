@@ -79,6 +79,13 @@
     (should-not (text-properties-at 3 (romacs-truncate-words "abcdef" 4)))
     (should (eq (get-text-property 3 'face (romacs-truncate-words (concat "a" (propertize "bcdef" 'face 'bold)) 4)) 'bold))))
 
+(ert-deftest romacs-truncate-words-ends-one-alike-in-every-buffer ()
+  "A newline is no whitespace to the syntax table of a program."
+  (let ((truncate-string-ellipsis "…") (text "wonderful day\nsomething"))
+    (dolist (table (list (standard-syntax-table) emacs-lisp-mode-syntax-table))
+      (with-syntax-table table
+        (should (equal (romacs-truncate-words text 20) "wonderful day…"))))))
+
 (ert-deftest romacs-truncate-counts-the-columns-of-the-current-buffer ()
   "A tab, a control, a raw byte and a character shown as others have those
 `string-width' counts, from either end."
