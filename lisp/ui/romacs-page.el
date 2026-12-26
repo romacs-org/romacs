@@ -125,7 +125,7 @@ room is in pixels, and a zoomed text needs more.")
   "TITLE, and NOTE, which ends the line, at the right edge, less GROWTH.
 One that is too long comes a space after it, and wraps."
   (if (equal note "\n") (concat title note)
-    (concat title " " (propertize "· " 'display `(space :align-to (- right (,(string-width note) . romacs-page--unit) ,@(and growth (list growth))))) note)))
+    (concat title " " (apply #'romacs-ui-at-right note 'romacs-page--unit (and growth (list growth))))))
 
 (defun romacs-page--live (text item)
   "TEXT, what of ITEM can be opened, with what the mouse is told."
@@ -197,7 +197,7 @@ A line that is too long costs each key more: it ends after some."
 (defun romacs-page--field (items key)
   "The first of ITEMS as the field of the section KEY, the others as quiet
 lines under it."
-  (let* ((l (romacs-ui-space 'l)) (item (car items)) (icon (or (romacs-icon 'search 'romacs-ui-accent) "/")))
+  (let* ((l (romacs-ui-space 'l)) (item (car items)))
     (cl-flet ((quiet (item)
                 (romacs-ui-block
                  (romacs-page--live (romacs-page--styled (concat (romacs-page--state item) (romacs-page--title item) "\n") 'romacs-ui-caption)
@@ -205,7 +205,7 @@ lines under it."
                  :id (list 'quiet key) :pad (list l (romacs-ui-space 's) l 0))))
       (cons (romacs-ui-field
              (propertize (romacs-page--live
-                          (concat icon "  "
+                          (concat (romacs-ui-field-mark)
                                   (romacs-page--with-note (romacs-page--styled (romacs-page--title item) 'romacs-ui-muted)
                                                           (concat (romacs-page--note item) "\n")))
                           item)
@@ -468,7 +468,7 @@ else the last, or nil on a page without any.  It is stored nowhere."
     (when window (goto-char (window-point window)))
     (when-let* ((at (romacs-page-selected))) (get-text-property at 'romacs-page-item))))
 
-(defun romacs-page--selection (focused)
+(defun romacs-page--selection (focused &optional _window)
   "The selected item as `romacs-list-select-setup' asks for it, a row outlined
 when FOCUSED.  A chip always is, else by a quiet line: it lies on the page
 itself, whose colour its fill has in a light theme."

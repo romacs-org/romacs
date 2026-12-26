@@ -346,7 +346,7 @@ nothing, after a command, another window's selection, a scroll or a draw."
       (insert "words\n" (propertize "one\n" 'row 1) (propertize "two\n" 'row 2) "more\n")
       (let ((one (selected-window)) (two (split-window)))
         (romacs-list-select-setup
-         (lambda (focused)
+         (lambda (focused _window)
            (when-let* ((row (get-text-property (point) 'row)))
              (list (pos-bol) (1+ (pos-eol)) (list 'romacs-block :id row :face (if focused 'highlight 'shadow))))))
         (set-window-point two (point-min))
@@ -388,7 +388,7 @@ buffer drawn anew while nothing shows it has none."
       (insert (propertize "one\n" 'row 1) (propertize "two\n" 'row 2))
       (goto-char (point-min))
       (romacs-list-select-setup
-       (lambda (_) (when-let* ((row (get-text-property (point) 'row))) (list (pos-bol) (1+ (pos-eol)) (list 'romacs-block :id row)))))
+       (lambda (_focused _window) (when-let* ((row (get-text-property (point) 'row))) (list (pos-bol) (1+ (pos-eol)) (list 'romacs-block :id row)))))
       (let ((view (current-buffer)) (other (selected-window)))
         (cl-flet ((boxes () (with-current-buffer view (length (romacs-list-tests--boxes)))))
           (switch-to-buffer "*scratch*")
@@ -411,7 +411,7 @@ buffer drawn anew while nothing shows it has none."
     (switch-to-buffer (current-buffer))
     (romacs-list-mode)
     (setq-local romacs-list-multiline t
-                romacs-list-selection-box (lambda (row) (list 'romacs-block :id (plist-get row :id)))
+                romacs-list-selection-box (lambda (row _window) (list 'romacs-block :id (plist-get row :id)))
                 romacs-list-banner t
                 romacs-list-line-function (lambda (row _w)
                                             (format "%s\n  sub-%s" (plist-get row :id) (plist-get row :id))))

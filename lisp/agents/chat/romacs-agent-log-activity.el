@@ -305,7 +305,7 @@ a thread's row, a hidden draft's pill."
   (add-hook 'post-command-hook #'romacs-agent-log-activity--rest nil t)
   (add-hook 'window-selection-change-functions #'romacs-agent-log-activity--show-cursor nil t))
 
-(defun romacs-agent-log-activity--row-at-point (focused)
+(defun romacs-agent-log-activity--row-at-point (focused &optional _window)
   "The thread at point as `romacs-list-select-setup' asks for it, outlined
 only when FOCUSED."
   (when-let* ((id (romacs-agent-log-activity--at-point)))
