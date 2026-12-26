@@ -8,11 +8,11 @@ use std::borrow::Cow;
 use crate::list_index::fzf::{Index, Source};
 use super::{Fault, Leaf, Value};
 use super::orderless::elements;
-use romacs_core::fzf::{self, Corpus, Mode, Scratch};
+use romacs_core::fzf::{self, Corpus, Scratch};
 
-// The CANDIDATES QUERY matches, best first: higher score, shorter, then
-// in their order.  Each is matched as the corresponding element of NAMES
-// when given.
+// The CANDIDATES QUERY matches, whatever its accents and theirs, best first:
+// higher score, matched as typed, shorter, then in their order.  Each is
+// matched as the corresponding element of NAMES when given.
 defsubr! { name = "romacs--fzf-filter", gnu = "romacs:fzf", effect = Reads,
 fn romacs_fzf_filter(cx, candidates: Value, query: Value, case: Value, parallel: Value; optional names: Value) {
     ranked_list(cx, candidates, names, query, case, parallel, Unmatched::Drop)
@@ -50,7 +50,7 @@ fn filter(cx: &mut Leaf<'_>, heads: [Value; 2], query: Value, case: Value, paral
         None if parallel == Value::NIL => None,
         None => return Err(Fault::Wrong("integerp", parallel)),
     };
-    let (query, mut fold) = cx.fzf_query(query, case, Mode::Fuzzy)?;
+    let (query, mut fold) = cx.fzf_accentless_query(query, case)?;
     let key = Leaf::fzf_case_key(fold.as_ref());
     let mut index = candidates(cx, heads, key, stale, |cx, names| {
         let mut corpus = Corpus::default();
@@ -157,7 +157,7 @@ fn superseded(cx: &mut Leaf<'_>) -> Fault {
 // copies when COPY.
 defsubr! { name = "romacs--fzf-highlight", gnu = "romacs:fzf", effect = Reads,
 fn romacs_fzf_highlight(cx, strings: Value, query: Value, case: Value, face: Value; optional copy: Value, names: Value) {
-    let (query, mut fold) = cx.fzf_query(query, case, Mode::Fuzzy)?;
+    let (query, mut fold) = cx.fzf_accentless_query(query, case)?;
     let strings = elements(cx, strings)?;
     let names = names_for(cx, &strings, names)?;
     let mut scratch = Scratch::default();
@@ -172,7 +172,7 @@ fn romacs_fzf_highlight(cx, strings: Value, query: Value, case: Value, face: Val
         cx.fzf_decode(&mut corpus, &mut fold, name)?;
         if let Some((_, positions)) = fzf::match_item(&mut scratch, &query, corpus.item(0), true) {
             let shown: Vec<u32> = cx.string_view(string)?.chars().collect();
-            let mut positions = carried(&corpus.original, &shown, positions);
+            let mut positions = carried(&corpus.original, &shown, corpus.written_positions(0, positions));
             positions.sort_unstable();
             positions.dedup();
             for (start, end) in runs(&positions) {

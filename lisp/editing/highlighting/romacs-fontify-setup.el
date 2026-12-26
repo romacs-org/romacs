@@ -8,8 +8,7 @@
 ;; Fingerprinting and fast setup validation shared by the session and its
 ;; fontification workers (`romacs-fontify.el').  `romacs-fontify--fingerprint'
 ;; is a self-contained lambda form so a worker isolate without this library
-;; computes the exact same digest as the owner buffer, including normalized
-;; tree-sitter queries, feature flags, levels, range settings, syntactic
+;; computes the exact same digest as the owner buffer, including syntactic
 ;; fontifiers, Org TODO faces, and Markdown face maps.
 
 ;;; Code:
@@ -29,14 +28,6 @@
 (defvar romacs-markdown-faces)
 (defvar syntax-ppss-table)
 (defvar syntax-propertize-function)
-(defvar treesit--font-lock-query-expand-range)
-(defvar treesit-font-lock-feature-list)
-(defvar treesit-font-lock-level)
-(defvar treesit-font-lock-settings)
-(defvar treesit-range-settings)
-
-(declare-function treesit--compute-font-lock-level "treesit" (level))
-
 ;; A lambda form, not a symbol: the worker's world does not hold this
 ;; module (ledger/divergences VM2-ISOLATE-GLOBALS).
 
@@ -57,43 +48,6 @@
                                (setq c (1+ c)))
                              entries))))
             (syn-fn (bound-and-true-p font-lock-fontify-syntactically-function))
-            (ts-settings (bound-and-true-p treesit-font-lock-settings))
-            (ts-ranges (bound-and-true-p treesit-range-settings))
-            (ts-active (or ts-settings ts-ranges
-                           (eq syn-fn 'treesit-font-lock-fontify-region)
-                           (eq font-lock-fontify-region-function
-                               'treesit-font-lock-fontify-region)))
-            (ts-data
-             (when ts-active
-               (let ((compiled-p (fboundp 'treesit-compiled-query-p))
-                     (lvl (bound-and-true-p treesit-font-lock-level)))
-                 (list
-                  (mapcar (lambda (s)
-                            (if (consp s)
-                                (let ((q (car s)) (lang (nth 5 s)))
-                                  (list (if (and compiled-p (treesit-compiled-query-p q))
-                                            (cons (treesit-query-language q)
-                                                  (treesit-query-source q))
-                                          (cons lang q))
-                                        (nth 1 s) (nth 2 s) (nth 3 s) (nth 4 s) lang))
-                              s))
-                          ts-settings)
-                  (bound-and-true-p treesit-font-lock-feature-list)
-                  (cond ((or (numberp lvl) (eq lvl t)) lvl)
-                        ((and (consp lvl) (fboundp 'treesit--compute-font-lock-level))
-                         (treesit--compute-font-lock-level lvl))
-                        (t lvl))
-                  (mapcar (lambda (r)
-                            (if (consp r)
-                                (let ((q (car r)))
-                                  (cons (if (and compiled-p (treesit-compiled-query-p q))
-                                            (cons (treesit-query-language q)
-                                                  (treesit-query-source q))
-                                          q)
-                                        (cdr r)))
-                              r))
-                          ts-ranges)
-                  (bound-and-true-p treesit--font-lock-query-expand-range)))))
             (org-data
              (when (and (derived-mode-p 'org-mode)
                         (fboundp 'org-romacs-engine-fontify-settings))
@@ -119,11 +73,10 @@
                (funcall syntax (syntax-table))
                (funcall syntax font-lock-syntax-table)
                (funcall syntax (bound-and-true-p syntax-ppss-table))
-               ts-data org-data md-data)))))
+               org-data md-data)))))
   "A digest of what decides a buffer's Font Lock results: its keywords, as
 written, the functions that find and fontify regions, syntactic fontifiers,
-the syntax of the first 256 characters, normalized tree-sitter rules and
-ranges, and Org/Markdown face settings.  A form, so the worker computes it
+the syntax of the first 256 characters, and Org/Markdown face settings.  A form, so the worker computes it
 as the session does.")
 
 (defun romacs-fontify-fingerprint ()
@@ -149,15 +102,10 @@ as the session does.")
 
 (defun romacs-fontify--options ()
   "Mutable settings that can change faces without replacing keywords."
-  (append
-   (when (or (bound-and-true-p treesit-font-lock-settings)
-             (bound-and-true-p treesit-range-settings))
-     '(treesit-font-lock-settings treesit-font-lock-feature-list
-       treesit-font-lock-level treesit-range-settings treesit--font-lock-query-expand-range))
-   (when (derived-mode-p 'romacs-markdown-mode) '(romacs-markdown-faces line-prefix))))
+  (when (derived-mode-p 'romacs-markdown-mode) '(romacs-markdown-faces line-prefix)))
 
 (defun romacs-fontify--option-values ()
-  "Local comparison values with compiled queries kept as objects."
+  "The values of `romacs-fontify--options' here, and Org's."
   (let ((values (mapcar (lambda (var) (and (boundp var) (symbol-value var)))
                         (romacs-fontify--options))))
     (if (and (derived-mode-p 'org-mode) (fboundp 'org-romacs-engine-fontify-settings))

@@ -91,7 +91,7 @@ impl Leaf<'_> {
             match value.integer_value() {
                 Some(n) => { decimal(n, &mut digits); ascii(corpus, fold, &digits); }
                 // A cell of another type has no text to match.
-                None if self.vm.str_view(value).is_some() => self.fzf_extend(corpus, fold, value)?,
+                None if self.vm.str_view(value).is_some() => { self.fzf_extend(corpus, fold, value)?; }
                 None => {}
             }
         }
