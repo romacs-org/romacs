@@ -140,6 +140,12 @@ fn logo(moving: bool, epoch: u64) -> TextAnimation {
                     kind: TextAnimationKind::Logo { cell_aspect: 0.5, epoch, colours: LogoColours::default() } }
 }
 
+fn shown_scene() -> PageScene {
+    let mut scene = PageScene::new();
+    scene.shown = page_scenes::landing::geometry(romacs_logo::View { cols: 110, rows: 36, cell_aspect: 0.45 }, kurbo::Size::new(9.0, 20.0), false);
+    scene
+}
+
 #[test]
 fn motion_is_capped_and_never_caught_up() {
     let mut animations = TextAnimations::default();
@@ -554,9 +560,7 @@ fn an_unanswered_redraw_is_asked_for_again_on_exposure() {
 fn each_root_keeps_its_own_clock_on_its_own_monitor() {
     let mut landing = Root::new(1, 120);
     landing.compositor.text_animations.replace(vec![(1, logo(true, 0))]);
-    let mut page = PageScene::new();
-    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
-    landing.compositor.text_animations.running.get_mut(&1).unwrap().scene = Some(page);
+    landing.compositor.text_animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
     let mut beacon = Root::new(2, 240);
     let mark = overlaid(3, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
     beacon.compositor.text_animations.replace(vec![(1, mark)]);
@@ -833,9 +837,7 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
     launch.fps = 0;
     animations.replace(vec![(0, launch)]);
     assert_eq!(animations.motion(), Motion::default(), "no GPU placement, no frame demand");
-    let mut scene = PageScene::new();
-    scene.shown = Some(kurbo::Rect::new(0.0, 0.0, 200.0, 180.0));
-    animations.running.get_mut(&0).unwrap().scene = Some(scene);
+    animations.running.get_mut(&0).unwrap().scene = Some(shown_scene());
     assert_eq!(animations.motion(), Motion::looping(LOOP_RATE));
     animations.occlude(true);
     assert_eq!(animations.motion(), Motion::default());
@@ -852,9 +854,7 @@ fn the_launch_logo_has_no_fallback_clock_and_retires_at_handoff() {
 fn a_failed_scene_keeps_the_rate_of_its_cells() {
     let mut animations = TextAnimations { dynamic: true, ..Default::default() };
     animations.replace(vec![(1, logo(true, 0))]);
-    let mut page = PageScene::new();
-    page.shown = Some(kurbo::Rect::new(0.0, 0.0, 100.0, 80.0));
-    animations.running.get_mut(&1).unwrap().scene = Some(page);
+    animations.running.get_mut(&1).unwrap().scene = Some(shown_scene());
     assert_eq!(animations.motion(), Motion::one_shot());
     animations.running.get_mut(&1).unwrap().scene.as_mut().unwrap().failed = true;
     assert_eq!(animations.motion(), Motion::looping(25));

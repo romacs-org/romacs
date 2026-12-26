@@ -1,4 +1,4 @@
-use super::{Fault, Known, Leaf, Value, Vm, data};
+use super::{Fault, Known, Leaf, Value, data};
 use crate::prim::Out;
 use crate::data::Object;
 
@@ -123,10 +123,9 @@ impl Leaf<'_> {
         // or with LIVE an active one, of depth 1 to the current level.
         // Before the first read made the list, *Minibuf-0* is the buffer
         // the mini-window shows.
-        let variable = |vm: &Vm, name: &str| vm.names.get(name).map_or(Value::NIL, |&slot| vm.var(slot));
-        let level = variable(self.vm, "romacs--minibuf-level").integer_value().unwrap_or(0);
+        let level = self.vm.minibuffer_level();
         let mut depth = None;
-        let list = variable(self.vm, "romacs--minibuffer-list");
+        let list = self.vm.names.get("romacs--minibuffer-list").map_or(Value::NIL, |&slot| self.vm.var(slot));
         let (mut tail, mut at) = (list, 0);
         while let Some((made, rest)) = self.pair(tail) {
             if made == buffer { depth = Some(at); break; }

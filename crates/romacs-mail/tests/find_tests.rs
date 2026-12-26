@@ -10,7 +10,7 @@ use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::message_id;
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::search::{execute_count, execute_search};
-use crate::apply_tags;
+use crate::support::apply_tags;
 use romacs_mail::db::thread_text;
 use romacs_mail::model::MailConfig;
 use romacs_mail::query::parser::parse_query;

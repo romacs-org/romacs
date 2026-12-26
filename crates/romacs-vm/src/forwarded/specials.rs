@@ -70,7 +70,7 @@ pub(crate) static C_SPECIALS: &[CVariable] = &[
     CVariable { name: "ctags-program-name", gnu: "callproc.c:2167", kind: Kind::Lisp(Init::Str("ctags")) },
     CVariable { name: "cursor-in-echo-area", gnu: "dispnew.c:7538", kind: Kind::Bool(false) },
     // The signal path's debugger (`debugger_wanted` in threaded/signal_handlers.rs
-    // and `romacs--call-debugger-p` in lisp/vm/prelude.el). loadup.el sets
+    // and `romacs--claim-debugger` in lisp/vm/prelude.el). loadup.el sets
     // `debugger' to `debug' once the full debugger can load.
     CVariable { name: "deactivate-mark", gnu: "keyboard.c:14030", kind: Kind::Lisp(Init::Nil) },
     CVariable { name: "debug-ignored-errors", gnu: "eval.c:4497", kind: Kind::Lisp(Init::Nil) },

@@ -14,7 +14,6 @@ impl RenderApp {
         romacs_display_protocol::meter::spent(super::frame_cost::SCENES, || {
             self.prepare_page_scenes(frame);
             self.process_shader_surfaces();
-            self.render_page_scenes(frame);
         });
         self.synchronize_image_residency();
         self.evict_images();

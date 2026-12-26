@@ -1,7 +1,7 @@
 //! Window buffer assignment, selection, buffer history, horizontal scroll,
 //! minibuffer lookup, and window-list / cycling queries.
 use crate::quit::Steps;
-use super::{Out, SELECTED, Window, Windows, internal};
+use super::{Out, SELECTED, Windows, internal};
 use crate::{Result, Value, Vm, data::Object, known::Known, prim::Fault};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -294,18 +294,15 @@ impl Windows<'_> {
             items.get(3) == Some(&buffer)
                 || items.get(1).and_then(|&quint| vm.cons_pair(quint).ok()).is_some_and(|(car, _)| car == buffer)
         };
-        let parameter = |w: &Window, key: Value| w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
-        let (restore, restore_prev) = { let w = self.get(v)?; (parameter(w, names[0]), parameter(w, names[1])) };
-        let set = |w: &mut Window, key: Value, value: Value| {
-            if let Some((_, slot)) = w.parameters.iter_mut().find(|(k, _)| *k == key) { *slot = value; }
-            else { w.parameters.insert(0, (key, value)); }
-        };
-        if mentions(self.vm, restore_prev) { set(self.get_mut(v)?, names[1], Value::NIL); }
-        let restore_prev = { let w = self.get(v)?; parameter(w, names[1]) };
+        let [restore, mut restore_prev] = { let w = self.get(v)?; names.map(|name| w.parameter(name).unwrap_or(Value::NIL)) };
+        if mentions(self.vm, restore_prev) {
+            restore_prev = Value::NIL;
+            self.get_mut(v)?.set_parameter(names[1], restore_prev);
+        }
         if mentions(self.vm, restore) {
             let w = self.get_mut(v)?;
-            set(w, names[0], restore_prev);
-            set(w, names[1], Value::NIL);
+            w.set_parameter(names[0], restore_prev);
+            w.set_parameter(names[1], Value::NIL);
         }
         Ok(())
     }
@@ -379,7 +376,7 @@ impl Windows<'_> {
         if let Some(at) = windows.iter().position(|&w| w == selected) {
             windows.rotate_left(at);
         }
-        let active = self.minibuffer_active();
+        let active = self.vm.minibuffer_level() > 0;
         Ok(windows.into_iter().find(|&w| self.counted_buffer(w, active) == Some(buffer)).unwrap_or(Value::NIL))
     }
 
@@ -391,12 +388,8 @@ impl Windows<'_> {
         for frame in self.vm.frames() {
             if self.vm.frame(frame).map_err(internal)?.visible { self.frame_windows(frame, &mut windows)?; }
         }
-        let active = self.minibuffer_active();
+        let active = self.vm.minibuffer_level() > 0;
         Ok(windows.into_iter().filter_map(|w| self.counted_buffer(w, active)).collect())
-    }
-
-    fn minibuffer_active(&self) -> bool {
-        self.vm.names.get("romacs--minibuf-level").is_some_and(|&i| self.vm.var(i).integer_value().is_some_and(|depth| depth > 0))
     }
 
     fn counted_buffer(&self, w: Value, active: bool) -> Option<Value> {
@@ -438,11 +431,6 @@ impl Windows<'_> {
         Ok(result)
     }
 
-    pub(super) fn minibuf_level(&mut self) -> i64 {
-        let slot = self.vm.known_slot(Known::RomacsMinibufLevel);
-        self.vm.variable_value(slot).ok().and_then(Value::integer_value).unwrap_or(0)
-    }
-
     fn minibuffer_list(&mut self) -> Value {
         let slot = self.vm.slot("romacs--minibuffer-list");
         self.vm.variable_value(slot).unwrap_or(Value::NIL)
@@ -451,7 +439,7 @@ impl Windows<'_> {
     /// GNU `this_minibuffer_depth`: switching frames does not transfer a
     /// prompt. The displayed buffer must belong to an active depth.
     fn shows_active_prompt(&mut self, mini: Value) -> std::result::Result<bool, Fault> {
-        let depth = self.minibuf_level();
+        let depth = self.vm.minibuffer_level_here();
         if depth <= 0 || !self.get(mini)?.live() { return Ok(false); }
         let buffer = self.get(mini)?.buffer;
         let mut tail = self.minibuffer_list();
@@ -468,7 +456,7 @@ impl Windows<'_> {
     /// minibuf.c:215: find the window showing the innermost prompt's buffer.
     pub(crate) fn active_minibuffer_window(&mut self) -> Out {
         self.vm.ensure_windows().map_err(internal)?;
-        let depth = self.minibuf_level();
+        let depth = self.vm.minibuffer_level_here();
         if depth <= 0 {
             return Ok(Value::NIL);
         }

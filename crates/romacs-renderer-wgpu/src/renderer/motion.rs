@@ -1,6 +1,7 @@
 //! The text animations a GPU draws over their blocks
 //! (`romacs_display_protocol::text_animation::MotionOverlay`): the Romacs
-//! mark fitted to its block, a rule's light sweep, a flash and a beacon.
+//! mark fitted to its block, a rule's light sweep, a flash, a beacon and the
+//! landing's wordmark.
 //!
 //! Each overlay is drawn after the glyphs of its frame (the root frame, or a
 //! child frame over the root), in device pixels snapped to whole ones, cut to
@@ -12,10 +13,11 @@ use romacs_display_protocol::px;
 use super::geometry::{add_rect, add_rounded_rect};
 use super::WgpuRenderer;
 use super::scissor::SurfaceScissor;
+use super::wordmark::{Rest, word_quads};
 use super::svg_mask::{MAX_TEXTURE_EDGE, MaskLayers, mark_vertices, outline, tile};
 use crate::vertex::GlyphVertex;
 use romacs_display_protocol::text_animation::{
-    MarkSample, MotionOverlay, beacon_pulse, flash_alpha, sweep_head,
+    MarkSample, MotionOverlay, beacon_pulse, flash_alpha, letters, sweep_head,
 };
 use romacs_display_protocol::text_animation::TextAnimationKind;
 use romacs_display_protocol::{Color, Rect};
@@ -34,13 +36,22 @@ const BEACON_DOT: f32 = 7.0;
 const BEACON_REACH: f32 = 2.0;
 
 /// What one overlay paints, in device pixels: rounded boxes (rect, radius,
-/// colour), plain rects, and the mark's quads over a mask of its extent.
+/// colour), plain rects, and the quads of a mask.
 #[derive(Debug, Default)]
 pub(super) struct OverlayPaint {
     pub(super) boxes: Vec<(Rect, f32, Color)>,
     pub(super) rects: Vec<(Rect, Color)>,
     pub(super) mark: Vec<GlyphVertex>,
-    pub(super) mask: Option<(u32, u32)>,
+    pub(super) mask: Option<Mask>,
+}
+
+/// The mask an overlay's quads sample.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Mask {
+    /// The mark's, this many device pixels in extent.
+    Mark((u32, u32)),
+    /// The wordmark's, resting there.
+    Word(Rest),
 }
 
 impl OverlayPaint {
@@ -96,7 +107,7 @@ fn mark_paint(block: Rect, sample: MarkSample, colour: [u8; 3], accent: [u8; 3])
         let glint = linear(accent, sample.glint);
         vertices.extend(tile(turned, 0.0, turned.height, 0.0, [glint.r, glint.g, glint.b, glint.a]));
     }
-    OverlayPaint { mark: vertices, mask: Some((px::extent(mark.width), px::extent(mark.height))), ..Default::default() }
+    OverlayPaint { mark: vertices, mask: Some(Mask::Mark((px::extent(mark.width), px::extent(mark.height)))), ..Default::default() }
 }
 
 /// The light's strength at slice K of the sweep: a soft glow about its
@@ -157,6 +168,14 @@ fn beacon_paint(block: Rect, scale: f32, colour: [u8; 3], pulse: f32) -> Overlay
     OverlayPaint { boxes, ..Default::default() }
 }
 
+/// The wordmark in WORD, device pixels not rounded, in COLOUR, each letter
+/// ARRIVED that far.
+fn word_paint(word: Rect, scale: f32, colour: [u8; 3], arrived: [f32; 6]) -> OverlayPaint {
+    let ink = linear(colour, 1.0);
+    let (mark, rest) = word_quads(word, [ink.r, ink.g, ink.b], arrived, scale);
+    OverlayPaint { mark, mask: Some(Mask::Word(rest)), ..Default::default() }
+}
+
 /// What OVERLAY paints moved by OFFSET (logical) at SCALE: its still form
 /// where it is still, else its form `moved` seconds in.
 pub(super) fn overlay_paint(overlay: &MotionOverlay, offset: (f32, f32), scale: f32) -> OverlayPaint {
@@ -177,7 +196,12 @@ pub(super) fn overlay_paint(overlay: &MotionOverlay, offset: (f32, f32), scale: 
             flash_paint(block, scale, colour, if still { 0.0 } else { flash_alpha(moved, duration_ms) })
         }
         TextAnimationKind::Beacon { colour, .. } => beacon_paint(block, scale, colour, if still { 0.0 } else { beacon_pulse(moved) }),
-        _ => OverlayPaint::default(),
+        TextAnimationKind::Logo { colours, .. } | TextAnimationKind::LaunchLogo { colours } => {
+            let r = overlay.rect;
+            let word = Rect::new((r.x + offset.0) * scale, (r.y + offset.1) * scale, r.width * scale, r.height * scale);
+            word_paint(word, scale, colours.word, if still { [1.0; 6] } else { letters(moved) })
+        }
+        TextAnimationKind::Working { .. } => OverlayPaint::default(),
     }
 }
 
@@ -235,12 +259,13 @@ impl WgpuRenderer {
                 continue;
             }
             let mask = match paint.mask {
-                Some(extent) => match self.mark_mask(extent) {
-                    Some(mask) => Some(mask),
-                    None => continue,
-                },
+                Some(Mask::Mark(extent)) => self.mark_mask(extent),
+                Some(Mask::Word(rest)) => self.word_mask(rest),
                 None => None,
             };
+            if paint.mask.is_some() && mask.is_none() {
+                continue;
+            }
             let layers = Self::mask_layers(paint);
             self.draw_mask_layers(view, screen, &layers, mask.as_ref(), scissor);
         }

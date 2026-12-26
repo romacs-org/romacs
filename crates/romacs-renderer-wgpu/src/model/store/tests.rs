@@ -118,13 +118,18 @@ fn kinds(events: &[(u32, ModelEvent)]) -> Vec<String> {
         .collect()
 }
 
+/// Whether the next draw has a model to draw.
+fn dirty(store: &ModelStore) -> bool {
+    store.entries.values().any(Entry::needs_render)
+}
+
 #[test]
 fn an_idle_load_becomes_ready_and_current_once_presented() {
     let mut host = FakeHost::default();
     let mut store = loaded_store(&mut host);
     assert_eq!(store.status(5), Some(ModelStatus::Ready));
     assert_eq!(kinds(&store.take_events()), ["ready"]);
-    assert!(store.has_dirty());
+    assert!(dirty(&store));
     shown(&mut store, &mut host);
     assert_eq!(kinds(&store.take_events()), ["R{true,1,0}"]);
     assert_eq!(host.draws[0].logical, (64, 32));
@@ -242,7 +247,7 @@ fn a_refused_resize_keeps_the_texture_and_settles() {
         Some(&mut host),
     );
     assert_eq!(kinds(&store.take_events()), ["Error{Some(8)}", "R{true,1,8}"]);
-    assert!(!store.has_dirty());
+    assert!(!dirty(&store));
 }
 
 /// §6.2 trace 6: an invalid highlight replacing a visible one.
@@ -371,11 +376,11 @@ fn renderer_loss_then_a_new_renderer_reuploads() {
     let mut store = loaded_store(&mut host);
     shown(&mut store, &mut host);
     store.renderer_lost();
-    assert!(!store.has_dirty());
+    assert!(!dirty(&store));
     let mut fresh = FakeHost::default();
     store.upload_pending(&mut fresh);
     assert_eq!(fresh.log, ["upload 5"]);
-    assert!(store.has_dirty());
+    assert!(dirty(&store));
     // Ready is reported once, not again on re-upload.
     assert_eq!(
         kinds(&store.take_events())
@@ -598,7 +603,7 @@ fn display_requests_apply_or_refuse_whole() {
         ],
         "refusals and an unchanged display keep the picture current"
     );
-    assert!(!store.has_dirty());
+    assert!(!dirty(&store));
     store.update(5, 5, ModelChange::Display(Vec::new()), Some(&mut host));
     shown(&mut store, &mut host);
     assert!(

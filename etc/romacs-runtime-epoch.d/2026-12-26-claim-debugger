@@ -1,0 +1,1 @@
+romacs--claim-debugger is what the signal path calls to decide on the debugger and note the event, before named as a predicate.

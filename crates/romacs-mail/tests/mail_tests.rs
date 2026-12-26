@@ -10,7 +10,7 @@ use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::eval::Clock;
 use romacs_mail::db::search::{execute_count, execute_search, read_thread_page};
 use romacs_mail::db::show::{extract_message_part, show_thread};
-use crate::{apply_tags, loaded};
+use crate::support::{apply_tags, loaded};
 use romacs_mail::db::tag::TagEdit;
 use romacs_mail::maildir::{
     IgnoreSet, discover_maildir_dirs, plan_flag_rename, resolve_sent_folder, stage_delivery,

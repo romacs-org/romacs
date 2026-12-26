@@ -630,7 +630,7 @@ fn a_search_finds_the_thread_of_a_name() {
     mail.conn.execute_batch("INSERT INTO tags SELECT id, 'held' FROM messages").expect("tag");
     rebuild_all_threads_in(&mail.conn).expect("threads");
     let thread: i64 = mail.conn.query_row("SELECT thread_id FROM messages WHERE message_id = 'start@x'", [], |r| r.get(0)).expect("thread");
-    let index = crate::loaded(&mail.conn);
+    let index = crate::support::loaded(&mail.conn);
     for query in ["*", "tag:held", "from:bob"] {
         let clock = Clock { now: 1_796_300_000, utc_offset: 0 };
         let found = execute_search(&mut mail.conn, &index, query, clock, 1, None).expect("search");
