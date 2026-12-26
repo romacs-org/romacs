@@ -347,9 +347,11 @@ impl Vm {
                     return Ok(Step::Done(self.splice_native_bar(band, state, element.precision, element.props)?));
                 }
                 self.display_state.mode_line_evals += 1;
+                let element_form = if self.sets_aside() { Some(self.eval_element(&expr)?) } else { None };
+                if element_form.is_some_and(|e| self.is_set_aside(e)) { return Ok(Step::Done(0)); }
                 // REENTRY(eval_datum_raw, rooted): forms hold rooted objects; window and buffer are #: slots (display.rs)
-                let (value, quit) = self.host_lisp(|vm| vm.eval_datum_raw(&expr));
-                if quit { self.log_eval_quit(&expr); }
+                let (value, ended) = self.host_lisp(|vm| vm.eval_datum_raw(&expr));
+                if ended.quit { self.eval_quit(&expr, ended.stuck); }
                 let spec = match value {
                     Ok(v) => self.mode_line_form(v),
                     Err(e) => { self.display_diagnostic(format!(":eval: {e}")); Form::Sym("nil".into()) }

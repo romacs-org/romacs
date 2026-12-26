@@ -49,6 +49,8 @@ pub(crate) const PRELUDES: &[&str] = &[
     // (`run-window-configuration-change-hook`, `window-old-buffer`, ...),
     // which redisplay runs (host_input.rs) and any session may call.
     "vm/window-change.el",
+    // What the user's C-g ended in a redisplay, which then does without it.
+    "vm/set-aside.el",
     // The Lisp halves of native primitives. Installing them here also
     // captures their definitions in prepared worlds.
     "vm/insdel.el",

@@ -63,12 +63,15 @@ impl Vm {
     /// The calls at POS: SLOT (`fontification-functions`) bound to nil and
     /// `inhibit-redisplay` to t around them. A lone function or lambda is
     /// called; a list's members are, and its `t` calls the default value's,
-    /// read under the binding as GNU reads it.
+    /// read under the binding as GNU reads it. One a C-g found stuck is set
+    /// aside once SLOT names the functions again.
     fn fontify_at(&mut self, slot: usize, pos: i64) -> Result<()> {
         let functions = self.variable_value(slot)?;
         let inhibit = self.slot("inhibit-redisplay");
-        let frame = self.root_frame(&[functions, Value::NIL, Value::NIL]);
+        let frame = self.root_frame(&[functions, Value::NIL, Value::NIL, Value::NIL]);
         let outcome = self.fontify_bound(&frame, slot, inhibit, pos);
+        let stuck = self.rooted(&frame, 3);
+        if stuck != Value::NIL { self.set_aside(stuck); }
         self.drop_frame(frame);
         outcome
     }
@@ -92,7 +95,8 @@ impl Vm {
     }
 
     /// FRAME holds the functions in 0; 1 and 2 are scratch for the
-    /// default value's list and the function being called.
+    /// default value's list and the function being called, and 3 is for the
+    /// one a C-g found stuck.
     fn fontify_members(&mut self, frame: &RootFrame, slot: usize, pos: i64) -> Result<()> {
         let functions = self.rooted(frame, 0);
         let lambda = self.intern("lambda");
@@ -129,9 +133,10 @@ impl Vm {
     /// one. An escape already pending survives, as `safe_call` keeps it.
     fn fontify_call(&mut self, frame: &RootFrame, pos: i64) -> Result<()> {
         let position = Value::integer(pos)?;
+        if self.is_set_aside(self.rooted(frame, 2)) { return Ok(()); }
         let pending = (self.mutator.propagated_escape.take(), std::mem::take(&mut self.mutator.propagated_escape_hooked), self.mutator.propagated_eval_depth.take());
         // REENTRY(reader_call, rooted): the function stays in FRAME, read back to log a signal
-        let (result, quit) = self.host_lisp(|vm| vm.reader_call(vm.rooted(frame, 2), &[position]));
+        let (result, ended) = self.host_lisp(|vm| vm.reader_call(vm.rooted(frame, 2), &[position]));
         let escape = std::mem::replace(&mut self.mutator.propagated_escape, pending.0);
         (self.mutator.propagated_escape_hooked, self.mutator.propagated_eval_depth) = (pending.1, pending.2);
         let Err(error) = result else { return Ok(()) };
@@ -143,7 +148,8 @@ impl Vm {
         let function = self.rooted(frame, 2);
         // REENTRY(call_prepared_source_raw, rooted): its arguments are passed on; FRAME holds the walk's own
         let _ = self.call_prepared_source_raw(LOG, &[function, position, condition, data]);
-        if quit { return Err("Quit".into()); }
+        if ended.stuck { self.set_rooted(frame, 3, self.rooted(frame, 2)); }
+        if ended.quit { return Err("Quit".into()); }
         Ok(())
     }
 }

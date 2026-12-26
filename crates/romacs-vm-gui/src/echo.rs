@@ -56,7 +56,7 @@ const LISP: &str = r#"(progn
     (romacs--echo-tell text))
   (defun romacs--echo-tell (text)
     (and (boundp 'romacs-echo-area-functions) romacs-echo-area-functions
-         (condition-case nil (romacs--host-lisp #'run-hook-with-args 'romacs-echo-area-functions text)
+         (condition-case nil (run-hook-wrapped 'romacs-echo-area-functions (lambda (f) (romacs--host-lisp f text) nil))
            (error nil)
            (quit (let ((inhibit-message t)) (message "Quit in romacs-echo-area-functions"))))))
   (defun romacs--echo-begin ()

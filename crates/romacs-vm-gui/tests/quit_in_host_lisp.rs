@@ -130,3 +130,17 @@ fn a_second_c_g_ends_a_fontification_function_that_runs_away() {
     let Some(ended) = quit_by_keys("fontification") else { return };
     assert_eq!(ended, ("runs away\nended early\nruns again\nusable\n".into(), Some(0)));
 }
+
+/// One that had run for over a second is stuck: the display does without it
+/// until its mode is turned off and on.
+#[test]
+fn a_stuck_header_line_is_set_aside_until_turned_on_again() {
+    let Some(ended) = quit_by_keys("stuck-header-line") else { return };
+    assert_eq!(ended, ("runs away\nended early\nset aside, usable\nruns again\n".into(), Some(0)));
+}
+
+#[test]
+fn a_stuck_fontification_function_is_set_aside_until_turned_on_again() {
+    let Some(ended) = quit_by_keys("stuck-fontification") else { return };
+    assert_eq!(ended, ("runs away\nended early\nset aside, usable\nruns again\n".into(), Some(0)));
+}

@@ -69,16 +69,20 @@
 
 (defvar quit-test-ran nil "Whether `quit-test-run-away' ran.")
 
+(defvar quit-test-silence 0
+  "How many seconds `quit-test-run-away' runs before it says so.")
+
 (defun quit-test-run-away (&optional start)
   "Run for ten seconds at the first call, and say how that ended.
 Say so at the second.  START, a position, is text to call fontified."
   (cond ((not quit-test-ran)
          (setq quit-test-ran t)
-         (quit-test-say "runs away")
          (let ((end (+ (float-time) 10))
                (how "ended early"))
            (unwind-protect
-               (progn (while (< (float-time) end))
+               (progn (while (< (float-time) (+ end -10 quit-test-silence)))
+                      (quit-test-say "runs away")
+                      (while (< (float-time) end))
                       (setq how "ran on"))
              (quit-test-say how))))
         ((eq quit-test-ran t)
@@ -88,9 +92,15 @@ Say so at the second.  START, a position, is text to call fontified."
   "")
 
 (defun quit-test-usable (turn start)
-  "Say that the session is usable, its window still at START.
-Then TURN the case's mode off and on, and leave."
-  (quit-test-say (if (= (window-start) start) "usable" "start lost, usable"))
+  "Say that the session is usable, and what it said and shows.
+The window should still start at START.  Then TURN the case's mode off and
+on, and leave."
+  (quit-test-say
+   (concat (with-current-buffer (messages-buffer)
+             (if (= 0 (how-many "turn its mode off and on" (point-min) (point-max)))
+                 "" "set aside, "))
+           (if (= (window-start) start) "" "start lost, ")
+           "usable"))
   (funcall turn nil)
   (run-with-timer 0.5 nil turn t)
   (run-with-timer 1 nil #'kill-emacs 0))
@@ -141,6 +151,12 @@ F7 then says whether the session is usable.  No quit enters the debugger."
      (run-with-timer 2 nil #'quit-test-count))
     ("header-line" (quit-test-shown #'quit-test-header-line))
     ("fontification" (quit-test-shown #'quit-test-fontification))
+    ("stuck-header-line"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-header-line))
+    ("stuck-fontification"
+     (setq quit-test-silence 1.2)
+     (quit-test-shown #'quit-test-fontification))
     ("shutdown"
      (setq quit-test-hook 'kill-emacs-hook)
      (add-hook 'kill-emacs-hook (lambda () (quit-test-say "next function")) t)
