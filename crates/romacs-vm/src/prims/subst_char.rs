@@ -11,13 +11,13 @@ use super::{Leaf, Next, Step, Value};
 defsubr! { name = "subst-char-in-region", gnu = "editfns.c:2294", effect = Global,
 fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: Value; optional noundo: Value) -> Next {
     // Quittable before the change starts, as the rescan after the hooks is.
-    let (hits, stop) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
+    let (hits, limit) = cx.quittable(|cx| cx.subst_char_hits(start, end, fromchar, tochar))?;
     let Some(&pos) = hits.first() else { return Ok(Step::Done(Value::NIL)) };
-    let mut prepared = cx.prepare_change(pos, stop)?;
+    let mut prepared = cx.prepare_change(pos, limit)?;
     // NOUNDO turns undo off around the change: no undo-auto call.
     if noundo != Value::NIL { prepared.drop_undo_notice(); }
-    let caller = [start, end, fromchar, tochar, noundo, Value::expect_fixnum(pos), Value::expect_fixnum(stop)];
-    match change::before(cx, pos, stop, None, &prepared, Resume::SubstEdit, &caller)? {
+    let caller = [start, end, fromchar, tochar, noundo, Value::expect_fixnum(pos), Value::expect_fixnum(limit)];
+    match change::before(cx, pos, limit, None, &prepared, Resume::SubstEdit, &caller)? {
         Entered::Called(step) => Ok(step),
         Entered::Done(_, overlays) => substitute(cx, &caller, &hits, overlays),
     }
@@ -25,7 +25,7 @@ fn subst_char_in_region(cx, start: Value, end: Value, fromchar: Value, tochar: V
 
 /// The before entry's continuation, [PRESERVE, OVERLAYS, REGISTERS..]:
 /// scanned again, as GNU restarts, before the change is counted, so a quit
-/// in the scan leaves the buffer, and `deactivate-mark', as they were.
+/// in the scan leaves the buffer, and `deactivate-mark`, as they were.
 pub(super) fn rescan(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
     let caller = &resumed[2..];
     let (hits, _) = cx.quittable(|cx| cx.subst_char_hits(caller[0], caller[1], caller[2], caller[3]))?;
