@@ -78,6 +78,10 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (effect format-time-string "(x) (format-time-string \"%H:%M\" x)")
             (effect json-parse-string "(x) (json-parse-string x :object-type 'alist)")
             (match string-match "(x) (string-match \"a\" x)")
+            (syntax string-match-p "(x) (string-match-p \"\\\\_<a\" x)")
+            (syntax string-match-p "(x) (string-match-p (if x \"a\" (concat x \"[^][:space:]]\")) x)")
+            (syntax replace-regexp-in-string "(x) (replace-regexp-in-string trial-word \"\" x)")
+            (syntax split-string "(x) (let ((by \"[]a]\\\\\\\\\\\\S-\")) (split-string x by))")
             (argument nconc "(x) (nconc x (list 1))")
             (argument puthash "(x) (let ((y (or x (make-hash-table)))) (puthash 1 2 y) y)")
             (argument setcdr "(x) (dolist (cell x) (setcdr cell nil))")
@@ -117,7 +121,7 @@ fix: pass what it gives in as an argument, or return what to do and let the call
          (found (apply #'romacs-lint-pure-tests--core
                        "(defvar trial-width 3)" "(defcustom trial-option \"-\" \"Glyph.\")" "(defvar trial--table (make-hash-table))"
                        "(defconst trial-words '(1 2))" "(defconst trial-kinds '((a . car)))"
-                       "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
+                       "(defconst trial-word (rx (+ word)))" "(cl-defstruct trial-item width)" "(cl-defgeneric trial-kind (x))"
                        ;; Of two methods the first is judged too.
                        "(cl-defmethod trial-kind ((x integer)) (- x (float-time)))" "(cl-defmethod trial-kind ((x string)) x)"
                        (cl-loop for (_ _ code) in planted for i from 0
@@ -157,6 +161,8 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     "(defun trial-asserted (x) (cl-assert (consp x)) (pcase-exhaustive x (`(,a) (condition-case nil (car a) (error a)))))"
     "(defun trial-bold (x) (let ((s (concat x \"!\"))) (put-text-property 0 1 'face 'bold s) s))"
     "(defun trial-matched (x) (save-match-data (and (string-match \"a\\\\(b\\\\)\" x) (match-string 1 x))))"
+    ;; A backslash and a w, sets of characters that look like more, and a class of its own.
+    "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-exactly (x) (let ((case-fold-search nil)) (string-match-p \"a\" x)))"
     "(defun trial-replaced (x) (replace-regexp-in-string \"a\" \"b\" (string-trim x)))"
     "(defun trial-kind (x) (or (plist-get x :kind) (alist-get x trial-kinds)))"

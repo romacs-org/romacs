@@ -15,6 +15,7 @@
 ;;
 ;;   purity-effect      reaches the machine: a variable, a buffer, the clock
 ;;   purity-match       uses the match data, which every match writes
+;;   purity-syntax      matches by the current buffer's syntax or category table
 ;;   purity-argument    changes a value it was given
 ;;   purity-shared      changes a value nobody can tell is its own
 ;;   purity-signal      signals, where a core returns the refusal
@@ -36,6 +37,7 @@
 ;; - an error that a macro makes, as `pcase-exhaustive' does: it is an assertion;
 ;; - a time that is nil when the program runs, which is the clock's;
 ;; - `case-fold-search', which every match reads;
+;; - a regexp that no string in the code spells, as `regexp-opt' makes for words;
 ;; - a marker lost as its file is renamed, moved or split;
 ;; - an object given to JSON as `:null-object' or `:false-object', in its value;
 ;; - a value that `plist-put' stores in a local plist, changed through the plist;
@@ -111,6 +113,11 @@ In a list, it is changed.")
   "Functions that do no more than call these arguments, by position.
 Of a primitive whose class says that it calls, it is the first unless this
 says so.")
+
+(defconst romacs-lint-pure--regexps
+  '((string-match 0) (string-match-p 0) (replace-regexp-in-string 0) (split-string 1 3) (string-trim 1 2)
+    (string-trim-left 1) (string-trim-right 1))
+  "Which arguments of a function of text are regexps.")
 
 (defun romacs-lint-pure--told-p (name arguments scope)
   "Whether ARGUMENTS in SCOPE give NAME all that it would ask the machine for.
@@ -418,6 +425,24 @@ A library that is not followed says so by the names of its parameters."
                     when (memq parameter '(pred func function predicate cl-pred cl-func cl-function))
                     collect argument)))))))
 
+(defun romacs-lint-pure--by-table (regexp)
+  "The first part of REGEXP that a syntax or category table decides, or nil."
+  (cl-loop with at = 0
+           ;; An escape, or a set of characters with the classes in it.
+           while (string-match "\\\\[_sScC]?[^z-a]\\|\\[^?]?\\(?:\\[:[a-z]+:]\\|[^]]\\)*]" regexp at)
+           for part = (match-string 0 regexp) do (setq at (match-end 0))
+           when (if (eq (aref part 0) ?\\) (memq (aref part 1) '(?_ ?< ?> ?b ?B ?w ?W ?s ?S ?c ?C))
+                  (string-match-p "\\[:\\(?:punct\\|space\\|word\\):]" part 1))
+           return part))
+
+(defun romacs-lint-pure--spelled (form scope run)
+  "The strings in FORM in SCOPE, a regexp, or in the constant it names, for RUN."
+  (cl-remove-if-not #'stringp
+                    (flatten-tree
+                     (pcase (and (symbolp form) (not (assq form scope)) (romacs-lint-pure--defined form 'defvar run))
+                       (`(,_ ,_ ,_ defconst ,_ ,value . ,_) (macroexpand-all value))
+                       (_ form)))))
+
 ;; A cause is (KIND WORDS NAME...): what is wrong, and the calls that lead to
 ;; the function or variable WORDS says it of, which is the last.  WORDS that are
 ;; a symbol are the parameter or variable changed.  One more KIND is no fault:
@@ -436,6 +461,14 @@ A library that is not followed says so by the names of its parameters."
       (`(purity-match . ,_) (list (list 'purity-effect "works on the current buffer" name)))
       (`(,kind . ,words)
        (unless (or object (romacs-lint-pure--told-p name arguments scope)) (list (list kind words name)))))))
+
+(defun romacs-lint-pure--syntax-causes (name arguments scope run)
+  "The cause in that NAME matches a regexp of ARGUMENTS by a table of the buffer.
+SCOPE is that of the call, for RUN."
+  (cl-loop for at in (alist-get name romacs-lint-pure--regexps)
+           append (cl-loop for (form . inner) in (romacs-lint-fresh--values (nth at arguments) scope (romacs-lint-pure--run-code run))
+                           for part = (cl-some #'romacs-lint-pure--by-table (romacs-lint-pure--spelled form inner run))
+                           when part collect (list 'purity-syntax (format "matches `%s' by the current buffer's table" part) name))))
 
 (defun romacs-lint-pure--value-causes (name value place scope function run)
   "The causes in that NAME changes what is at PLACE in VALUE in SCOPE.
@@ -496,6 +529,7 @@ NAMES are the functions it is told to call.  FUNCTION, of RUN, calls it."
                                (romacs-lint-pure--called name arguments run)))
                (names (mapcan #'cdr called)))
     (cons (append (romacs-lint-pure--name-cause name arguments scope run)
+                  (romacs-lint-pure--syntax-causes name arguments scope run)
                   (mapcan #'car called)
                   (cl-loop for named in names append (romacs-lint-pure--name-cause named nil scope run))
                   (romacs-lint-pure--change-causes name names arguments scope function run))
@@ -537,7 +571,7 @@ What it signals and the matches it makes are its own affair."
       (cl-flet ((facts (way) (romacs-lint-pure--facts (romacs-lint-pure--function (car way) run) run)))
         (while (and ways (not found))
           (setq found (cl-loop for way in ways
-                               for (kind words . path) = (cl-find-if (lambda (cause) (memq (car cause) '(purity-effect purity-shared purity-unresolved)))
+                               for (kind words . path) = (cl-find-if (lambda (cause) (memq (car cause) '(purity-effect purity-syntax purity-shared purity-unresolved)))
                                                                      (car (facts way)))
                                when kind return `(,kind ,words ,@(reverse way) ,@path))
                 ways (cl-loop for way in ways
@@ -550,6 +584,7 @@ What it signals and the matches it makes are its own affair."
 (defconst romacs-lint-pure--fixes
   '((purity-effect . "pass what it gives in as an argument, or return what to do and let the caller do it")
     (purity-match . "use `string-match-p', or `save-match-data' around the match and what reads it")
+    (purity-syntax . "spell out the characters, or have the caller match, under a syntax table that it chooses")
     (purity-argument . "return a new value, or work on a copy")
     (variable . "work on a copy, or return what to change; for a memo write `;; SMELL(memo): VARIABLE, REASON' above the function")
     (purity-shared . "make the value in this function, or work on a copy (vectors, by `copy-tree' with a second argument)")
