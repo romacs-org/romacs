@@ -181,6 +181,8 @@ romacs-vm = { path = ".", features = ["test-hooks"] }
 romacs-layout = { path = "../romacs-layout" }
 # Exercise raw queries with the same ABI tables as the editor.
 romacs-grammars = { path = "../romacs-grammars" }
+# A grammar that parses some texts for ever, which ours has corrected.
+tree-sitter-kotlin-ng = "=1.1.0"
 # Programs the compiler must refuse (tests/compile_boundaries.rs, tests/primitive_gc_boundary.rs).
 romacs-compile-fail = { path = "../romacs-compile-fail" }
 # The derive the compile-fail proofs of the snapshot contract use, which names this crate.
