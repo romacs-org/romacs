@@ -394,7 +394,7 @@ ITEM was left is in its :place alone, and what TEXT means is for who shows
 it.  One that is not well formed is a user error, looked up or not.  This
 opens, reads and keeps nothing."
   (pcase-let ((`(,id . ,fields) (library-link-parts link)) (case-fold-search nil))
-    (unless (and id (or (null fields) (string-match-p library--fields-regexp fields)))
+    (unless (and id (not (string-match-p "[\n\r]" link)) (or (null fields) (string-match-p library--fields-regexp fields)))
       (user-error "Not a link to an item of the Library: %s" link))
     (when-let* ((item (car (library--items "WHERE id = ?" id))))
       (cons item (library--read-fields (or fields ""))))))
