@@ -11,6 +11,7 @@ use romacs_display_protocol::busy_logo::BusyMark;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::frame_time::{EventTime, observe_platform_now};
 use romacs_display_protocol::{Color, DeviceScale, DisplayFrameId, SurfaceState};
+use std::collections::HashSet;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
@@ -104,7 +105,7 @@ impl Window {
                 let demand = FrameDemand { invalidation: Invalidation::Repaint, cadence: Cadence::NextPresentation, reason: DemandReason::Redisplay };
                 self.asked |= self.coordinator.submit_demand(ID, demand, self.now) == PacingAction::RequestRedraw;
             }
-            let motion = self.render.motion(true);
+            let motion = self.render.motion(true, &HashSet::new());
             self.asked |= self.coordinator.pace_motion(ID, motion, self.refresh.is_some(), || self.hz, self.now) == PacingAction::RequestRedraw;
             let service = self.coordinator.service_deadlines(self.now);
             self.asked |= !service.redraw.is_empty();
@@ -357,10 +358,10 @@ fn a_frame_names_what_moved_in_it() {
     let start = window.now;
     window.busy(start, true);
     window.draw();
-    assert!(window.render.movers(start.plus(MS * 900), true).is_empty(), "the mark between bursts");
+    assert!(window.render.movers(start.plus(MS * 900), true, &HashSet::new()).is_empty(), "the mark between bursts");
     window.popup();
-    assert_eq!(window.render.movers(start.plus(MS * 900), true), Mover::Layers);
-    assert_eq!(window.render.movers(start.plus(MS * 1600), true), Mover::Layers | Mover::Busy);
+    assert_eq!(window.render.movers(start.plus(MS * 900), true, &HashSet::new()), Mover::Layers);
+    assert_eq!(window.render.movers(start.plus(MS * 1600), true, &HashSet::new()), Mover::Layers | Mover::Busy);
 }
 
 /// Text that changes face eases where the user looks, and lands at once in a

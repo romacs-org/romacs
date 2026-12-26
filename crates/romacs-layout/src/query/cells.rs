@@ -60,7 +60,7 @@ impl Pass<'_, '_> {
     /// narrower than the first glyph still draws that glyph.
     fn columns(&self, len: usize, context: &Context, kept: &mut Kept) -> Option<(usize, f32, f32)> {
         if self.ctx.line_numbers.is_some() || self.default.boxed().is_some()
-            || context.mode != Mode::Window || context.shift != 0.0 || context.x0 != 0.0
+            || context.mode != Mode::Window || context.shift != 0.0 || context.x0 != 0.0 || !context.room.sides.is_none()
         { return None; }
         let cell = self.default.uniform_ascii(kept.faces, kept.fonts)?;
         let mut pen = cell;
@@ -110,7 +110,7 @@ impl Pass<'_, '_> {
     /// newline costs at least one row even if it is the entire line.
     pub(super) fn project(&self, start: usize, limit: usize, rows: usize, kept: &mut Kept) -> Result<Option<std::ops::Range<usize>>, String> {
         // An empty tail would bypass the check of the first line.
-        if start >= limit || rows == 0 || self.ctx.width == 0
+        if start >= limit || rows == 0 || self.ctx.width == 0 || !self.view.rooms().is_empty()
             || self.ctx.hscroll.rows != 0 || self.ctx.hscroll.point_row != 0
         { return Ok(None); }
         let head = super::line_start(self.view, start);

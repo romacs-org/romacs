@@ -338,6 +338,8 @@ impl Vm {
                 return Ok(true);
             }
             Some(Plain::First) => {
+                // The faces an earlier frame's view tree gave stand.
+                if !self.unfontified_rows(root, text_height)? { return Ok(true); }
                 let Some(view) = self.treesit_view_tree(root, buffer_slot, text_height)? else {
                     self.treesit_stopgap(root, text_height, "romacs-treesit--stopgap")?;
                     return Ok(true);
@@ -438,16 +440,19 @@ impl Vm {
         if switched || (after.1, after.2) != (before.1, before.2) { return Ok(Ahead::Not); }
         Ok(Ahead::Done { start, end, state: after })
     }
+    /// Whether a row the window in ROOT shows is still to be fontified.
+    fn unfontified_rows(&mut self, root: usize, text_height: u32) -> Result<bool> {
+        let window = self.var(root);
+        let Some((start, end)) = self.displayed_range(window, text_height)? else { return Ok(false) };
+        let next = crate::prim::Leaf::new(self).fontify_next(window, text_count(start), text_count(end), false);
+        Ok(matches!(next, Ok(Some(_))))
+    }
     /// The view tree the window in ROOT fontifies from while its buffer's
-    /// first whole parse runs (`treesit::view`): none when the rows it
-    /// shows are fontified already, or its parsers can take none.
+    /// first whole parse runs (`treesit::view`): none when its parsers can
+    /// take none.
     fn treesit_view_tree(&mut self, root: usize, buffer_slot: usize, text_height: u32) -> Result<Option<crate::treesit::view::View>> {
         let window = self.var(root);
         let Some((start, end)) = self.displayed_range(window, text_height)? else { return Ok(None) };
-        let next = crate::prim::Leaf::new(self).fontify_next(window, text_count(start), text_count(end), false);
-        if !matches!(next, Ok(Some(_))) {
-            return Ok(None);
-        }
         let buffer = self.var(buffer_slot);
         let Ok(b) = self.shown_text(buffer) else { return Ok(None) };
         let (from, to) = (b.byte_of_char(CharOffset(start - 1))?.0, b.byte_of_char(CharOffset(end - 1))?.0);

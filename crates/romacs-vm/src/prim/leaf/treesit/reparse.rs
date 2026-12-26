@@ -29,7 +29,7 @@ impl Leaf<'_> {
                 return None;
             }
             let c = other_core.borrow();
-            let tree = c.tree.as_ref().filter(|tree| (!first || tree.parsed_from_scratch()) && !c.need_reparse && c.visible == core.visible
+            let tree = c.whole().filter(|tree| (!first || tree.parsed_from_scratch()) && !c.need_reparse && c.visible == core.visible
                 && c.linecols.is_some() == core.linecols.is_some())?;
             let o = self.ts_parser(*other).ok().filter(|o| o.buffer == p.buffer)?;
             let n = o.native.borrow();
@@ -117,12 +117,12 @@ impl Leaf<'_> {
         let (core, base, native) = (p.core.clone(), self.ts_base(p.buffer), p.native.clone());
         // With no parse thread to wait for, the native parser owns the
         // input poll. It keeps an inhibited press pending at its source.
-        if core.borrow().ahead.is_none() && (core.borrow().tree.is_some() || self.ts_registry(base)?.early.is_none()) {
+        if core.borrow().ahead.is_none() && (core.borrow().whole().is_some() || self.ts_registry(base)?.early.is_none()) {
             return self.vm.worker_quit().map_or(Ok(()), Err);
         }
         let slice = crate::quit::QUIT_SLICE;
         loop {
-            let (first, length) = { let c = core.borrow(); (c.tree.is_none(), c.visible.1 - c.visible.0) };
+            let (first, length) = { let c = core.borrow(); (c.whole().is_none(), c.visible.1 - c.visible.0) };
             // HOST(pure): waits on a thread of this process, no outside peer (rule 5)
             let ahead = core.borrow_mut().ahead.as_mut().is_none_or(|ahead| ahead.wait(slice));
             // Only an early parse this parser can take is worth its wait.
@@ -200,6 +200,8 @@ impl Leaf<'_> {
         self.ts_sync_visible(parser)?;
         let core = self.ts_parser(parser)?.core.clone();
         if !core.borrow().need_reparse { return Ok(None); }
+        // Of another region than the frame's: the parser's own first parse.
+        core.borrow_mut().drop_lent();
         let refused = { let mut c = core.borrow_mut(); let region = c.visible; c.refusal(region) };
         if let Some(refused) = refused { return Err(self.ts_refused(parser, refused)); }
         self.ts_parser_mut(parser).within_reparse = true;
@@ -216,7 +218,7 @@ impl Leaf<'_> {
         // A copy of the old tree to parse from and compare with (its subtrees
         // shared, its included ranges copied), and the
         // core keeps its own until the new one replaces it.
-        let (old, visible) = { let c = core.borrow(); (c.tree.as_ref().map(native::Tree::duplicate), c.visible) };
+        let (old, visible) = { let c = core.borrow(); (c.whole().map(native::Tree::duplicate), c.visible) };
         let ahead = core.borrow_mut().ahead.take();
         let mut new = self.ts_reparse_tree(parser, buffer, visible, old.as_ref(), ahead)?;
         // A large edit's reparse (a yank) tells nothing of what a typed
@@ -243,7 +245,7 @@ impl Leaf<'_> {
     /// buffer's early parse, landed: parsing it here ends the same way.
     fn ts_landed_refusal(&mut self, parser: Value, buffer: Value, core: &Rc<RefCell<ts::Core>>) -> R<Option<ts::bound::Refused>> {
         if !self.lifecycle_live_p(buffer) { return Ok(None); }
-        let (refused, first, visible) = { let mut c = core.borrow_mut(); let region = c.visible; (c.refusal(region), c.tree.is_none(), region) };
+        let (refused, first, visible) = { let mut c = core.borrow_mut(); let region = c.visible; (c.refusal(region), c.whole().is_none(), region) };
         if refused.is_some() || !first { return Ok(refused); }
         let base = self.ts_base(buffer);
         let Some(early) = self.ts_registry(base)?.early.as_ref().filter(|early| early.visible == visible) else { return Ok(None) };

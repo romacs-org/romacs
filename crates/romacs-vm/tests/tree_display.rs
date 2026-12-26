@@ -92,7 +92,7 @@ fn a_ruled_space_is_a_stretch_carrying_its_rule() {
     let cols = |n: i64| StretchWidth::Width { width: n * 10, zero_ok: true };
     assert_eq!(rules, vec![
         (cols(4), Some(RuleStyle::Hairline)),
-        (StretchWidth::AlignTo(300), Some(RuleStyle::Double)),
+        (StretchWidth::AlignTo(300, romacs_layout_input::AlignEdge::Left), Some(RuleStyle::Double)),
         (cols(2), Some(RuleStyle::Hairline)),
         (cols(2), Some(RuleStyle::Dashed)),
         (cols(2), Some(RuleStyle::Accent)),

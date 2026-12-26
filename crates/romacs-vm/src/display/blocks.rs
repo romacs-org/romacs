@@ -2,16 +2,19 @@
 //! property, a `(romacs-block . PLIST)` or a list of them from the
 //! outermost in. Pieces of text side by side show in one box while they
 //! agree on its `:id`, or without one on the value itself. A box measures
-//! nothing, so the text's rows are what they are without it.
+//! nothing, so the text's rows are what they are without it, but for the
+//! room its `:pad` keeps free around whole lines (`room.rs`).
 use super::{Result, ShownText, Value, Vm, mini_window, shown_text::display_in};
 use crate::coordinates::ByteOffset;
 use crate::properties::Key;
 use romacs_display_protocol::px;
-use romacs_layout_input::{Block, Extent, FaceHandle};
+use romacs_layout_input::{Block, BoxRoom, Extent, FaceHandle, Sides};
 use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
+mod room;
+use room::seen;
 mod selected;
 
 /// How many boxes can nest.
@@ -20,7 +23,7 @@ const RADIUS: f32 = 8.0;
 /// The most pixels a size can be; more is malformed.
 const LARGEST: f64 = 1.0e6;
 /// What a block's plist can hold.
-const MEMBERS: [&str; 12] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule", ":motion"];
+const MEMBERS: [&str; 13] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule", ":pad", ":motion"];
 type Members = [Option<Value>; MEMBERS.len()];
 
 /// What one level of a property value asks for: its own value, its `:id`
@@ -49,7 +52,26 @@ struct Reader {
     buffer: Value,
     deciding: Vec<Key>,
     mask: u64,
+    part: Part,
     levels: FxHashMap<u64, Vec<Level>>,
+}
+
+/// What of the boxes is read. The highest value on a character paints, an
+/// overlay's in place of the text's. The highest that says anything of room
+/// keeps it, so an overlay without a `:pad` moves no text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part { Paint, Room, Both }
+
+impl Part {
+    /// LOOK as this part has it, if it does.
+    fn of(self, look: &Block) -> Option<Block> {
+        let paints = look.face.is_some() || look.rail.is_some() || look.rule.is_some();
+        match self {
+            Self::Both => Some(look.clone()),
+            Self::Paint => paints.then(|| Block { room: BoxRoom::default(), ..look.clone() }),
+            Self::Room => (look.room != BoxRoom::default()).then(|| Block { face: None, rail: None, rule: None, edge: false, columns: vec![], ..look.clone() }),
+        }
+    }
 }
 
 impl Vm {
@@ -58,27 +80,48 @@ impl Vm {
         let key = Key::ROMACS_BLOCK.symbol();
         let range = shown.range.clone();
         if range.is_empty() || self.char_property_absent(buffer, key, range.clone()) { return Ok(()); }
-        let mut deciding = self.deciding_keys(key)?;
-        let mask = self.keys_overlay_mask(buffer, &deciding);
-        // Of the text's runs, only those of a key it has end a piece.
-        let runs = self.text(buffer)?.prop_store().props();
-        deciding.retain(|&key| runs.has_prop_key(crate::store_val::store_key(key)));
-        let mut reader = Reader { window, buffer, deciding, mask, levels: FxHashMap::default() };
+        let mut reader = self.block_reader(window, buffer)?;
+        // With no overlay the box that is drawn is the one that keeps room.
+        if reader.mask == 0 && self.boxes_keep_room(window, buffer)? { reader.part = Part::Both; }
+        let mut found = self.pieces(&mut reader, shown)?;
+        self.selections(&mut reader, &mut found, shown)?;
+        if reader.mask != 0 && self.keeps_room(window, buffer, &seen(shown))? {
+            reader.part = Part::Room;
+            found.extend(self.pieces(&mut reader, shown)?);
+        }
+        shown.blocks = self.shown_blocks(&reader, found, shown)?;
+        Ok(())
+    }
+
+    /// Give SHOWN, text that a question asks about, its blocks that keep room:
+    /// the others move nothing.
+    pub(super) fn row_rooms(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<()> {
+        if self.boxless(buffer) || !self.keeps_room(window, buffer, &seen(shown))? { return Ok(()); }
+        let mut reader = self.block_reader(window, buffer)?;
+        reader.part = Part::Room;
+        let found = self.pieces(&mut reader, shown)?;
+        shown.blocks = self.shown_blocks(&reader, found, shown)?;
+        Ok(())
+    }
+
+    /// The boxes on SHOWN's text, of the part that READER reads.
+    fn pieces(&mut self, reader: &mut Reader, shown: &mut ShownText) -> Result<Vec<Open>> {
+        let range = shown.range.clone();
         let mut found: Vec<Open> = vec![];
         let mut open: Vec<Joined> = vec![];
-        for level in self.levels_before(&mut reader, range.start, shown)? { open.push((level, None)); }
+        for level in self.levels_before(reader, range.start, shown)? { open.push((level, None)); }
         let mut segment = 0;
         let mut at = next_shown(shown, &mut segment, range.start);
         let mut steps = 0usize;
         while at < range.end {
             if steps.is_multiple_of(1024) { self.native_poll_text()?; }
             steps += 1;
-            let levels = self.block_levels(&mut reader, at, shown)?;
-            let next = self.block_boundary(&reader, at, range.end)?;
+            let levels = self.block_levels(reader, at, shown)?;
+            let next = self.block_boundary(reader, at, range.end)?;
             open = levels.into_iter().enumerate().map(|(depth, level)| {
                 let before = open.get(depth).filter(|(last, _)| self.one_block(last, &level));
                 let block = before.and_then(|(_, block)| *block).or_else(|| {
-                    let mut look = level.look.clone()?;
+                    let mut look = reader.part.of(level.look.as_ref()?)?;
                     look.open[0] = before.is_some();
                     // One within a line lies over those of whole lines, a
                     // selected row's and its glow among them.
@@ -91,10 +134,17 @@ impl Vm {
             }).collect();
             at = next_shown(shown, &mut segment, next);
         }
-        self.leave_open(&mut reader, &open, &mut found, range.end, shown)?;
-        self.selections(&mut reader, &mut found, shown)?;
-        shown.blocks = self.shown_blocks(&reader, found, shown)?;
-        Ok(())
+        self.leave_open(reader, &open, &mut found, range.end, shown)?;
+        Ok(found)
+    }
+
+    fn block_reader(&mut self, window: Value, buffer: Value) -> Result<Reader> {
+        let mut deciding = self.deciding_keys(Key::ROMACS_BLOCK.symbol())?;
+        let mask = self.keys_overlay_mask(buffer, &deciding);
+        // Of the text's runs, only those of a key it has end a piece.
+        let runs = self.text(buffer)?.prop_store().props();
+        deciding.retain(|&key| runs.has_prop_key(crate::store_val::store_key(key)));
+        Ok(Reader { window, buffer, deciding, mask, part: Part::Paint, levels: FxHashMap::default() })
     }
 
     /// The levels of the last character before AT that is not hidden, for
@@ -131,6 +181,9 @@ impl Vm {
     /// in the first character from there that is not hidden.
     fn leave_open(&mut self, reader: &mut Reader, open: &[Joined], found: &mut [Open], at: usize, shown: &mut ShownText) -> Result<()> {
         if open.is_empty() { return Ok(()); }
+        // The last line shown ends with its newline, shown or not.
+        let text = self.shown_text(reader.buffer)?;
+        let at = at + usize::from(!text.newline_at(at - 1) && text.newline_at(at));
         let Some(at) = self.seen_from(reader, at)? else { return Ok(()) };
         let after = self.block_levels(reader, at, shown)?;
         for ((last, block), level) in open.iter().zip(&after) {
@@ -153,20 +206,32 @@ impl Vm {
         a.value == b.value || (a.id != Value::NIL && b.id != Value::NIL && self.equal_text(a.id, b.id).unwrap_or(false))
     }
 
-    /// The levels the character at AT asks for, each value read once, but
-    /// for a selection over it (`selections`).
-    fn block_levels(&mut self, reader: &mut Reader, at: usize, shown: &mut ShownText) -> Result<Vec<Level>> {
-        let (value, _) = self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), |value| !self.selects(value))?;
-        if value == Value::NIL { return Ok(vec![]); }
-        if let Some(levels) = reader.levels.get(&value.0) { return Ok(levels.clone()); }
-        self.note_read(value);
-        let specs = match self.cons_pair_if(value) {
+    /// The value the character at AT has for the part READER reads, but for a
+    /// selection over it (`selections`).
+    fn block_value(&self, reader: &Reader, at: usize) -> Result<Value> {
+        let counts = |value| if reader.part == Part::Room { self.asks_room(value) } else { !self.selects(value) };
+        Ok(self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), counts)?.0)
+    }
+
+    /// The boxes VALUE lists, from the outermost in.
+    fn block_specs(&self, value: Value) -> Vec<Value> {
+        let mut specs = match self.cons_pair_if(value) {
             Some((car, _)) if car == Key::ROMACS_BLOCK.symbol() => vec![value],
             Some(_) => self.list_values(value).unwrap_or_default(),
             None => vec![],
         };
+        specs.truncate(NESTED);
+        specs
+    }
+
+    /// The levels the character at AT asks for, each value read once.
+    fn block_levels(&mut self, reader: &mut Reader, at: usize, shown: &mut ShownText) -> Result<Vec<Level>> {
+        let value = self.block_value(reader, at)?;
+        if value == Value::NIL { return Ok(vec![]); }
+        if let Some(levels) = reader.levels.get(&value.0) { return Ok(levels.clone()); }
+        self.note_read(value);
         let mut levels = vec![];
-        for spec in specs.into_iter().take(NESTED) { levels.push(self.block_level(spec, shown)); }
+        for spec in self.block_specs(value) { levels.push(self.block_level(spec, shown)); }
         reader.levels.insert(value.0, levels.clone());
         Ok(levels)
     }
@@ -176,7 +241,11 @@ impl Vm {
         let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == Key::ROMACS_BLOCK.symbol()).and_then(|(_, plist)| self.list_values(plist).ok());
         let members = self.block_members(plist.as_deref().unwrap_or_default());
         let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
-        if let Some(look) = &mut look { look.selected = self.selected_row(&members); }
+        if let Some(block) = &mut look {
+            block.selected = self.selected_row(&members);
+            // A selection keeps no room: a row must not move as it is selected.
+            if block.selected.is_some() { look = Part::Paint.of(block); }
+        }
         Level { value: spec, id: members[0].unwrap_or(Value::NIL), look }
     }
 
@@ -194,9 +263,9 @@ impl Vm {
         given.map(|value| value.filter(|&value| value != Value::NIL))
     }
 
-    /// The box MEMBERS describe; none when one is malformed or nothing in
-    /// it paints.
-    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, _]: &Members, shown: &mut ShownText) -> Option<Block> {
+    /// The box MEMBERS describe; none when one is malformed, or it neither
+    /// paints nor keeps room.
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, pad, _]: &Members, shown: &mut ShownText) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
@@ -206,14 +275,16 @@ impl Vm {
         let radius = radius.map_or(Some(RADIUS), |v| self.block_size(v))?;
         let bleed = match bleed {
             None => (0.0, [0.0; 2]),
-            Some(v) => { let (h, v) = self.cons_pair_if(v)?; (self.block_reach(h)?, self.block_reaches(v)?) }
+            Some(v) => { let (h, v) = self.cons_pair_if(v).unwrap_or((v, v)); (self.block_reach(h)?, self.block_reaches(v)?) }
         };
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
+        let pad = pad.map_or(Some(Sides::default()), |pad| self.block_sides(pad))?;
+        let room = BoxRoom { pad, ..BoxRoom::default() };
         let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
-        (face.is_some() || rail.is_some() || rule.is_some()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2], selected: None,
+        (face.is_some() || rail.is_some() || rule.is_some() || room != BoxRoom::default()).then_some(Block {
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, room, columns, rule, open: [false; 2], selected: None,
         })
     }
 
