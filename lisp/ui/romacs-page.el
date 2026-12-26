@@ -286,16 +286,17 @@ in their places."
 
 (defun romacs-page--rewrite (beg end texts)
   "Have BEG to END say TEXTS (`romacs-page--write'), or, when a quit or an
-error stops that, what they said before."
-  (let ((old (buffer-substring beg end)) (end (copy-marker end t)) (done nil))
-    (unwind-protect (prog1 (romacs-page--write beg end texts) (setq done t))
-      (unless done
-        ;; What is told of changes may be what failed.
-        (let ((inhibit-quit t) (inhibit-modification-hooks t))
-          (delete-region beg end)
-          (goto-char beg)
-          (insert old)))
-      (set-marker end nil))))
+error stops that, what they said before.  What was written is undone alone:
+markers and overlays in the rest stay where they are."
+  (let ((edits (prepare-change-group)) (done nil)
+        ;; None of them may be forgotten, however many there are.
+        (undo-limit most-positive-fixnum) (undo-strong-limit most-positive-fixnum) (undo-outer-limit nil))
+    (unwind-protect
+        (progn (activate-change-group edits)
+               (prog1 (romacs-page--write beg end texts) (setq done t)))
+      ;; What is told of changes may be what failed.
+      (let ((inhibit-quit t) (inhibit-modification-hooks t))
+        (if done (accept-change-group edits) (cancel-change-group edits))))))
 
 (defvar-local romacs-page--starts nil
   "Where sections were found last, ((KEY . MARKER) ...): a hint, as the text

@@ -122,6 +122,24 @@
           (mapc #'romacs-page-replace next)
           (should (equal (romacs-page-selected-name) '(days 3))))))))
 
+;; Defect: what was put back put back whole, so that nothing in it is where it was.
+(ert-deftest romacs-page-a-write-that-stops-leaves-the-rest-alone ()
+  (romacs-page-tests--with (romacs-page-tests--page (apply #'romacs-page-tests--chips (mapcar #'number-to-string (number-sequence 1 9))))
+    (let* ((at (lambda (name) (romacs-page--find (list 'trees name)))) (whole (buffer-string)) (writes 0)
+           (mark (copy-marker (+ 2 (funcall at "5")))) (over (make-overlay (funcall at "8") (romacs-page--end (funcall at "8"))))
+           (stops (lambda (&rest _) (when (= (cl-incf writes) 3) (signal 'quit nil))))
+           (places (lambda () (list (marker-position mark) (overlay-start over) (overlay-end over) (point-min) (point-max)))))
+      (narrow-to-region (funcall at "4") (romacs-page--end (funcall at "5")))
+      (let ((before (funcall places)))
+        (add-hook 'after-change-functions stops nil t)
+        (should (eq 'quit (condition-case nil (romacs-page-replace (romacs-page-tests--chips "1" "x" "3" "y" "5" "8")) (quit 'quit))))
+        (remove-hook 'after-change-functions stops t)
+        (should (= writes 3))
+        (should (equal (funcall places) before))
+        (should (eq buffer-undo-list t))
+        (widen)
+        (should (equal-including-properties whole (buffer-string)))))))
+
 ;; Defects: the part in view taken for all of a section, which is then there
 ;; twice; an item out of view that cannot be written.
 (ert-deftest romacs-page-is-written-whole-while-narrowed ()
