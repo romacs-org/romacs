@@ -160,15 +160,14 @@ class Panels:
         time.sleep(0.2)
 
     def choose(self, name, row):
-        """Click ROW of the panel NAME until it is chosen.  New rows are in
-        Lisp before they are on the screen, and a click on the old ones,
-        still shown, is none."""
-        for _ in range(3):
-            self.drag(self.at(name, row))
-            time.sleep(0.5)
-            if (ran := self.ran()) != 'nil':
-                break
-        if ran != f'("{row}")':
+        """Click ROW of the panel NAME, once: it is chosen.  Its rows are new
+        ones, in Lisp before they are on the screen, and a click on the old
+        ones, still shown, is none."""
+        self.server.eval('(progn (redisplay t) t)')
+        time.sleep(0.3)
+        self.drag(self.at(name, row))
+        time.sleep(0.5)
+        if (ran := self.ran()) != f'("{row}")':
             raise AssertionError(f'a click on {row} chose {ran}')
 
     def selected(self, start, end, window):

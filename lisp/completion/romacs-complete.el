@@ -167,31 +167,35 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
                       (test-completion str table pred)) -1)
                 (t 0))))))
 
-(defvar romacs-complete--late nil
-  "The timer of an update that input put off, or nil.")
+(defvar-local romacs-complete--late nil
+  "In a reader's minibuffer, the timer of its update that input put off.")
 
-(defun romacs-complete--update-late (minibuffer)
-  "Show MINIBUFFER's candidates once no more input comes.  The input that
+(defun romacs-complete--update-late ()
+  "Show this reader's candidates once no more input comes.  The input that
 put them off need not run a command, whose hook shows them: a click that
-is nobody's does not."
-  (setq romacs-complete--late
-        (run-with-idle-timer
-         0.1 nil (lambda ()
-                   (setq romacs-complete--late nil)
+is nobody's does not.  A reader opened in this one is waited for."
+  (let ((minibuffer (current-buffer)))
+    (setq romacs-complete--late
+          (run-with-idle-timer
+           0.1 t (lambda ()
                    (when-let* ((window (active-minibuffer-window)) ((eq (window-buffer window) minibuffer)))
-                     (with-selected-window window (romacs-complete--exhibit)))))))
+                     (with-selected-window window (romacs-complete--exhibit))))))))
+
+(defun romacs-complete--late-off ()
+  "Drop this reader's update that input put off: it is made or its reader ends."
+  (when romacs-complete--late
+    (cancel-timer romacs-complete--late)
+    (setq romacs-complete--late nil)))
 
 (defun romacs-complete--update (&optional interruptible)
   "Update state, optionally INTERRUPTIBLE: when input waits, later."
   (let* ((pt (max 0 (- (point) (minibuffer-prompt-end))))
          (str (minibuffer-contents-no-properties))
          (input (cons str pt)))
-    (when romacs-complete--late
-      (cancel-timer romacs-complete--late)
-      (setq romacs-complete--late nil))
+    (romacs-complete--late-off)
     (cond
      ((equal romacs-complete--input input))
-     ((and interruptible (input-pending-p)) (romacs-complete--update-late (current-buffer)))
+     ((and interruptible (input-pending-p)) (romacs-complete--update-late))
      (t
       ;; Romacs: no redisplay before the candidates are computed (vertico
       ;; shows the input first, gh:minad/vertico#89): a redisplay here
@@ -212,7 +216,7 @@ is nobody's does not."
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
          (dolist (s state) (set (car s) (cdr s))))
-        (_ (romacs-complete--update-late (current-buffer))))))))
+        (_ (romacs-complete--update-late)))))))
 
 (defun romacs-complete--debug (&rest _)
   "Debugger used by `romacs-complete--protect'."
@@ -551,6 +555,7 @@ Exit with current input if prefix ARG is given."
 (defun romacs-complete--detach ()
   "Return the current minibuffer to its reader without ending the read."
   (remove-hook 'after-change-functions #'romacs-complete--prompt-edited t)
+  (romacs-complete--late-off)
   (when romacs-complete--count-ov
     (remove-hook 'pre-command-hook #'romacs-complete--prepare t)
     (remove-hook 'post-command-hook #'romacs-complete--exhibit t)
@@ -614,6 +619,7 @@ one records no prompt width."
 (defun romacs-complete--minibuffer-exit ()
   "Release this prompt's candidates before its caller can park.
 Restore the outer panel before its minibuffer becomes current again."
+  (romacs-complete--late-off)
   (let ((depth (minibuffer-depth)))
     (romacs-complete--release-candidates depth)
     (romacs-complete--preview-clear)

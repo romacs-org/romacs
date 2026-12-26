@@ -226,6 +226,28 @@
         (romacs-complete--update)
         (should (equal (romacs-complete--candidate) "apple"))))))
 
+(ert-deftest romacs-complete-an-update-put-off-is-its-reader-s ()
+  "Typed ahead of, a picker shows its candidates later: a picker opened in
+it leaves that be, and none comes once the picker is over."
+  (let* ((romacs-complete-map (copy-keymap romacs-complete-map))
+         (executing-kbd-macro t) (enable-recursive-minibuffers t) idle
+         (unread-command-events (append "a" [f7] "b\C-g\C-g" nil))
+         kept)
+    (cl-flet ((late () (seq-remove (lambda (timer) (or (memq timer idle) (eq (timer--function timer) 'completions--background-update)))
+                                   timer-idle-list))
+              (pick (prompt) (condition-case nil (completing-read prompt '("ab" "bc")) (quit nil))))
+      (define-key romacs-complete-map [f7]
+        (lambda () (interactive)
+          (let ((mine (late))) (pick "Inner: ") (setq kept (and mine (equal (late) mine))))))
+      (unwind-protect
+          (cl-letf (((symbol-function 'frame-creation-function) #'romacs--create-frame))
+            (romacs-complete-mode 1)
+            (setq idle (copy-sequence timer-idle-list))
+            (pick "Outer: ")
+            (should kept)
+            (should-not (late)))
+        (romacs-complete-mode -1)))))
+
 (defun romacs-complete-tests--nested-read (setup)
   "Run SETUP at each depth and return from the inner and outer prompts."
   (let ((executing-kbd-macro t)
