@@ -179,8 +179,6 @@ fn unibyte_buffer_queries_mirror_before_reading() {
             (list (vertical-motion 1) (point) (> (cdr (buffer-text-pixel-size u)) 0))))"#), "(1 4 t)");
 }
 
-/// `window-text-pixel-size` clamps its width cap at 0 when a zero-width
-/// window has no right fringe.
 /// A height limit takes the rows that fill it whole: lines joined into one
 /// row, their newlines shown as something else, are not cut at one of them.
 #[test]
@@ -195,6 +193,8 @@ fn a_height_limit_measures_all_of_a_row_of_joined_lines() {
     }
 }
 
+/// `window-text-pixel-size` clamps its width cap at 0 when a zero-width
+/// window has no right fringe.
 #[test]
 fn window_text_pixel_size_clamps_negative_width_at_zero() {
     let mut h = hosted();
