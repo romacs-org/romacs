@@ -107,7 +107,8 @@ Of an item with files to play `parts' keeps each: library-parts.el.")
   "The open database."
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))
     (make-directory (file-name-directory (expand-file-name library-database)) t)
-    (let ((database (sqlite-open library-database)))
+    (let ((database (or (sqlite-open library-database)
+                        (error "Cannot open the Library's database %s" (abbreviate-file-name library-database)))))
       ;; No `busy_timeout': who waits for another's lock here is the session.
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
@@ -383,6 +384,12 @@ and more to come.  QUERY is `library-query''s."
           (t (let ((plain (library--rows-of "items" nil nil)))
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
+
+(defun library-row-key (query id)
+  "The key of the item ID's row among those `library-rows' has of QUERY, or
+nil when QUERY does not find it."
+  (pcase-let ((`(,where . ,values) (library--and (list "id = ?" id) (library-query-where query))))
+    (car (apply #'library--select (concat "SELECT words, path FROM items WHERE " where) values))))
 
 (defun library-count-stored (query)
   "How many items QUERY finds if that is counted already, else nil.

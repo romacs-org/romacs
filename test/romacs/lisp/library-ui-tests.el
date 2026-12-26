@@ -21,6 +21,9 @@
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
 
+(defvar desktop-buffer-major-mode)
+(defvar desktop-buffer-mode-handlers)
+(defvar desktop-save-buffer)
 (defvar manual-program)
 (defvar romacs-complete-position)
 
@@ -126,6 +129,139 @@ Idle timers run in no batch session by themselves."
            for box = (overlay-get overlay 'romacs-block)
            unless (or (null box) (eq (car-safe (plist-get (cdr-safe box) :id)) 'library-row))
            collect (overlay-get overlay 'window)))
+
+;;;; Across a restart
+
+(defun library-ui-tests--restart (&optional saved)
+  "Save the screen, or have SAVED be what was, kill it, and return it restored
+and unseen."
+  (let ((name (buffer-name)) (saved (or saved (read (prin1-to-string (funcall desktop-save-buffer nil)))))
+        (desktop-buffer-major-mode major-mode))
+    (switch-to-buffer "*scratch*")
+    (kill-buffer name)
+    (funcall (alist-get 'library-ui-mode desktop-buffer-mode-handlers) nil name saved)))
+
+(defun library-ui-tests--show (screen)
+  "Show SCREEN in the selected window, as redisplay notices it."
+  (switch-to-buffer screen)
+  (romacs--run-window-change-functions)
+  (library-ui-tests--settle))
+
+(ert-deftest library-ui-restart-comes-back-to-the-item-once-shown ()
+  (library-ui-tests--with (append '(("demo:last" "Yarrow" :type film :opened 300.0)
+                                    ("demo:zinc" "Zinc" :type film :opened 200.0))
+                                  (library-ui-tests--books 99))
+    (library-ui-tests--keys "<right>")
+    (rename-buffer "*Shelf*")
+    (let ((home (library-ui-tests--restart)) (reads 0))
+      (library-ui "type:book")
+      (library-ui-tests--keys "C-u 6 0 n")
+      (should (equal (library-ui-tests--selected) "Book 061"))
+      (let* ((search (library-ui-tests--restart)) (count (lambda (&rest _) (cl-incf reads))))
+        (advice-add 'library--database :before count)
+        (unwind-protect
+            (dolist (screen (list home search))
+              (with-current-buffer screen
+                (library-ui--header)
+                (run-hooks 'library-refresh-hook)
+                (funcall romacs-list-redraw-function)
+                (library-ui-refresh)
+                (should (equal (car (funcall desktop-save-buffer nil)) (and (eq screen search) "type:book")))))
+          (advice-remove 'library--database count))
+        (should (= reads 0))
+        (library-ui-tests--show home)
+        (should (equal (library-ui-tests--selected) "Zinc"))
+        ;; At once, however many rows are before it: they are not all drawn.
+        (switch-to-buffer search)
+        (romacs--run-window-change-functions)
+        (should (equal (plist-get (library-ui-results-item) :title) "Book 061"))
+        (library-ui-tests--settle)
+        (should (equal (library-ui-tests--selected) "Book 061"))
+        (should (equal (library-ui-tests--result-count) '(99)))
+        ;; It is there still, but the search does not find it.
+        (setq search (library-ui-tests--restart))
+        (sqlite-execute (library--database) "UPDATE items SET type = 'film' WHERE path = 'demo:book-061'")
+        (switch-to-buffer search)
+        (romacs--run-window-change-functions)
+        ;; At once: a key, or more rows, take point to the first from off any.
+        (should (equal (plist-get (library-ui-results-item) :title) "Book 001"))
+        ;; What is no id is none.
+        (library-ui-tests--show (library-ui-tests--restart '("type:book" "bogus")))
+        (should (equal (library-ui-tests--selected) "Book 001"))))))
+
+(ert-deftest library-ui-restart-keeps-the-last-settled-search ()
+  "What was typed at the restart is not, and a quit as it is read loses nothing."
+  (library-ui-tests--with (library-ui-tests--books 9 :tags '("tide"))
+    (library-ui-tests--keys "/ tag:tide RET" "n n")
+    (let ((settled (funcall desktop-save-buffer nil)) (screen (current-buffer)) (typing nil)
+          (enable-recursive-minibuffers t))
+      (minibuffer-with-setup-hook
+          (lambda () (add-hook 'post-command-hook
+                               (lambda () (push (with-current-buffer screen (funcall desktop-save-buffer nil)) typing))
+                               95 t))
+        ;; Another search of the same screen from within one is not the end of that.
+        (library-ui-tests--keys "/ x C-x o / RET C-x o y C-g" "/ C-a C-k type:film RET"))
+      (should (equal (delete-dups typing) (list settled)))
+      (should (equal (funcall desktop-save-buffer nil) '("type:film")))
+      (library-ui-tests--keys "/ C-a C-k tag:tide RET" "n n")
+      (setq screen (library-ui-tests--restart))
+      (cl-letf (((symbol-function 'library-rows) (lambda (_) (signal 'quit nil))))
+        (switch-to-buffer screen)
+        (condition-case nil (romacs--run-window-change-functions) (quit nil))
+        (library-ui-tests--settle))
+      (should (equal (funcall desktop-save-buffer nil) settled))
+      ;; Searching, or its command, reads it again.
+      (library-ui-tests--keys "/ RET")
+      (should (equal (library-ui-tests--selected) "Book 003"))
+      (setq screen (library-ui-tests--restart))
+      (library-ui)
+      (library-ui-tests--settle)
+      (should (eq (current-buffer) screen))
+      (should (equal (library-ui-tests--selected) "Book 003"))
+      ;; Where it could not be read, it is kept until something else is drawn.
+      (setq screen (library-ui-tests--restart))
+      (let* ((down t) (database (symbol-function 'library--database)))
+        (cl-letf (((symbol-function 'library--database) (lambda ()
+                                                               (when down
+                                                                 (when (eq down 'once) (setq down nil))
+                                                                 (error "No database"))
+                                                               (funcall database))))
+          (library-ui-tests--show screen)
+          (dolist (keys '("/ C-g" "/ C-a C-k type:film RET" "^"))
+            (ignore-errors (library-ui-tests--keys keys))
+            (ert-info (keys) (should (equal (funcall desktop-save-buffer nil) settled))))
+          ;; It was locked a moment: the search opens, over what is not read.
+          (setq screen (library-ui-tests--restart (cons "type:" (cdr settled))))
+          (library-ui-tests--show screen)
+          (setq down 'once)
+          (library-ui-tests--keys "/ C-a C-k x C-g")
+          (should (equal (library-ui-tests--selected) "Book 003"))
+          (should (string-search "type: ignored" (buffer-string)))
+          ;; An item marked elsewhere once it can be read, while there are no rows
+          ;; of what is typed.
+          (library-ui "tag:tide")
+          (rename-buffer "*Shelf*")
+          (split-window-below)
+          (library-ui)
+          (setq down t screen (library-ui-tests--restart (cons "book" (cdr settled))))
+          (library-ui-tests--show screen)
+          (minibuffer-with-setup-hook
+              (lambda () (add-hook 'post-command-hook (lambda () (when (equal (minibuffer-contents) "x") (setq down nil))) 95 t))
+            (library-ui-tests--keys "/ C-a C-k x C-x o C-x o d C-x o C-g"))
+          (delete-other-windows)
+          (should (equal (library-ui-tests--selected) "Book 003"))
+          (library-ui-tests--keys "/ C-a C-k tag:tide RET" "n n")
+          (setq down t screen (library-ui-tests--restart))
+          (library-ui-tests--show screen)
+          (setq down 'once)
+          (library-ui-tests--keys "/ C-a C-k type:film RET")
+          (should (equal (funcall desktop-save-buffer nil) '("type:film")))
+          (library-ui-tests--keys "/ C-a C-k tag:tide RET" "n n")))
+      ;; What is chosen since is what is kept, and shown.
+      (setq screen (library-ui-tests--restart))
+      (library-ui "type:film")
+      (library-ui-tests--show screen)
+      (should (equal (funcall desktop-save-buffer nil) '("type:film"))))))
 
 ;;;; What a command acts on
 
