@@ -33,6 +33,9 @@
 ;; file fills is a `defconst'.  To fill one with `with-memoization' a function
 ;; says so: `;; SMELL(memo): VARIABLE, REASON'.
 ;;
+;; What `mapc' and its like pass to a function counts as shared, even of a list
+;; made here: walk that with `dolist'.
+;;
 ;; Not seen:
 ;; - advice, what a macro does as it expands, and what runs as the file loads;
 ;; - a constant's table that another file changes;
@@ -178,10 +181,14 @@ may signal, and MEMO is the variable whose table it may fill."
   "Walk each form of BODY in SCOPE of FUNCTION for RUN."
   (dolist (form body) (romacs-lint-pure--walk form scope function run)))
 
-(defun romacs-lint-pure--walk-lambda (form scope function run)
-  "Walk FORM, (function (lambda ...)), in SCOPE of FUNCTION for RUN."
+(defun romacs-lint-pure--walk-lambda (form scope function run &optional values)
+  "Walk FORM, (function (lambda ...)), in SCOPE of FUNCTION for RUN.
+VALUES are forms for what its parameters are given, nil for an unknown one."
   (pcase-let* ((`(,_ (,_ ,arglist . ,body)) form)
                (inner (romacs-lint-pure--bound (romacs-lint-pure--parameters arglist) scope)))
+    (cl-loop for value in values for (_ . cell) in inner
+             when value do (setf (romacs-lint-fresh-cell-parameter cell) nil
+                                 (romacs-lint-fresh-cell-values cell) (list (cons value scope))))
     (puthash form inner (romacs-lint-fresh-code-scopes (romacs-lint-pure--run-code run)))
     (romacs-lint-pure--walk-body body inner function run)))
 
@@ -251,7 +258,11 @@ may signal, and MEMO is the variable whose table it may fill."
        (cond ((not (special-form-p head)) (push (list head arguments scope) (romacs-lint-pure--function-calls function)))
              ((memq head '(save-excursion save-restriction save-current-buffer))
               (romacs-lint-pure--note function head "works on the current buffer")))
-       (walk arguments)))))
+       (pcase form
+         (`(maphash ,(and lambda `(function (lambda (,_ ,_) . ,_))) ,table)
+          (romacs-lint-pure--walk-lambda lambda scope function run `(nil (gethash nil ,table)))
+          (walk (list table)))
+         (_ (walk arguments)))))))
 
 ;;;; The functions there are
 

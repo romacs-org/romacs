@@ -50,7 +50,7 @@ function returns by (NAME . PLACE), and OPEN those still being found."
 (defconst romacs-lint-fresh--tails
   '((cdr . 0) (cdr-safe . 0) (cddr . 0) (nthcdr . 1) (last . 0) (memq . 1) (member . 1) (memql . 1)
     (nreverse . 0) (delq . 1) (delete . 1) (remq . 1) (ntake . 1) (cl-remove . 1)
-    (cl-remove-if . 1) (cl-remove-if-not . 1) (cl-remove-duplicates . 0) (identity . 0))
+    (cl-remove-if . 1) (cl-remove-if-not . 1) (cl-remove-duplicates . 0) (identity . 0) (puthash . 1))
   "Functions whose value is that argument, or a tail of it.")
 
 (defconst romacs-lint-fresh--parts
@@ -150,10 +150,13 @@ OF gives the step to an argument at a place.  CODE is as in
        ((eq head 'append) (all (if held arguments (last arguments)) place))
        ;; Nobody notes whose a key is.
        ((eq head 'hash-table-keys) (and held (list t)))
+       ;; The groups are new, what is in them is not.
+       ((eq head 'seq-group-by) (and (> place 3) (list t)))
        ((eq head 'vconcat) (and held (all arguments place)))
        ((eq head 'nconc) (all arguments place))
        ((eq head 'sort) (and (or held (= (length arguments) 2)) (funcall of (car arguments) (max 1 place))))
        ((assq head romacs-lint-fresh--copies) (and held (funcall of (argument romacs-lint-fresh--copies) place)))
+       ((memq head '(identity puthash)) (funcall of (argument romacs-lint-fresh--tails) place))
        ((assq head romacs-lint-fresh--tails) (funcall of (argument romacs-lint-fresh--tails) (max 1 place)))
        ((eq head 'plist-put) (append (funcall of (car arguments) (max 1 place)) (and held (funcall of (nth 2 arguments) held))))
        ((assq head romacs-lint-fresh--parts)

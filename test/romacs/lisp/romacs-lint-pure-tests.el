@@ -106,6 +106,9 @@ fix: pass what it gives in as an argument, or return what to do and let the call
             (argument nreverse "(x) (let ((y (list 1 nil))) (setcar (cdr y) x) (nreverse (cadr y)))")
             (argument nreverse "(x) (let* ((y (list nil)) (z y)) (setcar z x) (nreverse (car y)))")
             (shared aset "(x) (let ((y (copy-tree x nil))) (setf (trial-item-width y) 3) y)")
+            (shared setcar "(x) (dolist (group (seq-group-by #'car x)) (setcar (cadr group) 1))")
+            (argument setcar "(x) (let ((y (make-hash-table))) (puthash 1 x y) (maphash (lambda (_ z) (setcar z 1)) y))")
+            (argument setcar "(x) (let ((y (make-hash-table))) (setcar (puthash 1 x y) 1) y)")
             (shared setcar "(x) (let ((y (make-hash-table))) (puthash x 1 y) (setcar (car (hash-table-keys y)) 1))")
             (argument match-data "(x) (save-match-data (match-data t x))")
             (argument romacs--timer-delete "(x) (romacs--timer-delete 1 x nil)")
@@ -177,6 +180,13 @@ fix: pass what it gives in as an argument, or return what to do and let the call
     ;; A backslash and a w, sets of characters that look like more, and a class of its own.
     "(defun trial-spelled (x) (split-string x \"\\\\\\\\w\\\\|[]\\\\w]\\\\|[^]\\\\b]\\\\|[[:alpha:]\\\\s-]\\\\|[:space:]\\\\|\\\\(?:a\\\\)\"))"
     "(defun trial-parsed (x) (list (json-parse-string x :null-object nil) (json-parse-string x :object-type 'hash-table)))"
+    "(defun trial-joined (xs) (mapcan #'cdr (seq-group-by #'car xs)))"
+    "(defun trial-by-key (xs) (let ((seen (make-hash-table)) out)
+       (dolist (x xs) (push x (gethash (car x) seen)))
+       (maphash (lambda (key each) (push (cons key (nreverse each)) out)) seen) out))"
+    "(defun trial-tables (xs) (let ((all (make-hash-table)))
+       (dolist (x xs all) (puthash x 1 (or (gethash (car x) all) (puthash (car x) (make-hash-table) all))))))"
+    "(defun trial-put (x) (let ((y (make-hash-table))) (setcdr (puthash 1 (cons 1 x) y) 2) y))"
     "(defun trial-path (x) (if (directory-name-p x) x (file-name-concat x \"a\")))"
     "(defun trial-dashed (x) (subst-char-in-string ?_ ?- x))"
     "(defun trial-digest (x) (secure-hash 'sha256 (concat \"a\" x) 0 8))"
