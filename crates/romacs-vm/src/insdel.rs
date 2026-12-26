@@ -60,6 +60,11 @@ impl Prepared {
         matches!(self.undo, Undo::Notify)
     }
 
+    /// The change keeps no undo after all, so undo-auto is not told of it.
+    pub(crate) fn drop_undo_notice(&mut self) {
+        if self.undo_notice_due() { self.undo = Undo::Recording; }
+    }
+
     pub(crate) fn runs_before(&self) -> bool {
         self.undo_notice_due() || !matches!(self.before, Before::Quiet)
     }
