@@ -1,5 +1,5 @@
 //! Owned command boundary. Lisp-visible state stays in ordinary traced slots.
-use super::{Builder, Form, Primitive, Result, Value, Vm, data, threaded};
+use super::{Builder, Form, FunctionRequest, Primitive, Result, Value, Vm, data, threaded};
 use crate::repr::{call, quote, sym};
 use crate::brand::{Gc, Mx};
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,7 +292,7 @@ impl Vm {
         // One slot value, registered and in the closure's slot 5, as GNU's
         // closure holds it once. [SPEC MODES] is a fresh vector for each
         // closure, as make-interpreted-closure's Fvector makes it.
-        // The closure's key covers the spec and modes (`closure_key_extra').
+        // The closure's key covers the spec and modes (`FunctionRequest').
         let key_extra = vec![spec.clone(), modes.clone().unwrap_or_else(|| sym("nil"))];
         let spec_reg = builder.constant(self.literal(&spec)?);
         let spec_reg = match modes {
@@ -302,13 +302,9 @@ impl Vm {
             }
             None => spec_reg,
         };
-        let saved_captures = std::mem::replace(&mut self.mutator.keep_captures, exposed);
-        self.mutator.closure_key_extra = key_extra;
-        let parts = self.lambda(builder, params, executable)
-            .and_then(|closure| Ok((closure, self.expr(builder, &thunk)?)));
-        self.mutator.closure_key_extra.clear();
-        self.mutator.keep_captures = saved_captures;
-        let (closure, thunk) = parts?;
+        let request = FunctionRequest { keep_captures: exposed, key_extra: &key_extra, ..FunctionRequest::default() };
+        let closure = self.lambda(builder, params, executable, request)?;
+        let thunk = self.expr(builder, &thunk)?;
         let register = crate::prim::subr_named("#:vm2-set-interactive-form").expect("registration subr");
         let result = builder.native_call(register, &[closure, spec_reg, thunk]);
         let result = if exposed { self.expose_closure(builder, params, executable, result)? } else { result };

@@ -1,5 +1,5 @@
 //! Request-owned code uses stable slots. Explicit compile handles remain pinned.
-use super::{Arc, Binding, Form, Function, LocalSpecials, Name, NameMap, Node, Result, Value, Vm, functions::Functions};
+use super::{Arc, Binding, Form, Function, FunctionRequest, LocalSpecials, Name, NameMap, Node, Result, Value, Vm, functions::Functions};
 
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(super) struct RequestCode {
@@ -227,7 +227,9 @@ impl Vm {
         Ok((entry?, compiled))
     }
 
-    pub(super) fn compile_eval_request(
+    /// `compile_request` of FORM in the lexical environment OUTER, where
+    /// SPECIALS are locally special, and the captures its entry closes over.
+    pub(super) fn compile_request_in(
         &mut self, form: &Form, outer: &NameMap<Name, Binding>, specials: LocalSpecials,
     ) -> Result<(usize, Vec<Name>)> {
         self.request_compilation(|vm| vm.compile_entry(Node::F(form), outer, specials)).0
@@ -245,7 +247,7 @@ impl Vm {
     /// Expander Lisp reads the source dialect, even if a different buffer
     /// or a dynamically bound caller caused this body to be compiled.
     fn with_source_dialect<T>(&mut self, build: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let lexical = !self.mutator.dynamic_scope;
+        let lexical = !self.mutator.regime.dynamic_scope;
         if lexical && self.buffer_cell() == Value::NIL {
             return build(self);
         }
@@ -276,12 +278,13 @@ impl Vm {
         body: &[crate::node::Node<'_>],
         outer: &NameMap<Name, Binding>,
         local_specials: &LocalSpecials,
+        request: FunctionRequest<'_>,
     ) -> Result<(usize, Vec<Name>)> {
         // Watchers on lexical-binding can run before the builder opens
         // and after it closes. Keep the borrowed lazy body fixed throughout.
         self.mutator.gc_holds += 1;
         let (result, compiled) = self.request_compilation(|vm| {
-            vm.with_source_dialect(|vm| vm.function(args, body, outer, local_specials))
+            vm.with_source_dialect(|vm| vm.function(args, body, outer, local_specials, request))
         });
         self.mutator.gc_holds -= 1;
         // The body is live with the function that held it, including any
