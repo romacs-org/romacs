@@ -14,6 +14,7 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-live)
+(require 'romacs-live-effects)
 (require 'romacs-live-restart)
 
 ;; The fixtures' variables, defined as each test loads its files.
@@ -122,7 +123,10 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
                                  (romacs-live-tests--file "rlt-km"
                                      "(defvar rlt-km-map (let ((m (make-sparse-keymap))) (define-key m \"b\" #'forward-char) m))"
                                      "(defvar rlt-km-child-map (let ((m (make-sparse-keymap))) (set-keymap-parent m rlt-km-map) m))"))
-        (let ((report (romacs-live-tests--update fx)))
+        (let* ((romacs-live-keymap-defaults-function
+                (lambda (_files _library variables callback)
+                  (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))
+               (report (romacs-live-tests--update fx)))
           (should-not (plist-get report :refusals))
           (should (eq rlt-km-map old))
           (should (eq rlt-km-child-map child))
@@ -208,6 +212,55 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (eq (lookup-key rlt-uk-map "b") #'forward-char))
       (should (equal (plist-get row :user) (list [?u]))))))
 
+;; Edited where the session loaded it from, its old keys are not on disk.
+(ert-deftest romacs-live-a-file-edited-in-place-keeps-keys-it-cannot-tell ()
+  (romacs-live-tests--with fx nil
+    (let* ((file (expand-file-name "rlt-ik.el" (plist-get fx :top)))
+           (write (lambda (keys) (romacs-live-tests--write
+                                  file (romacs-live-tests--file "rlt-ik" (format "(defvar rlt-ik-map (let ((m (make-sparse-keymap)))
+  (define-key m \"f\" '(menu-item \"F\" undo :filter ignore)) %s m))" keys)))))
+           (romacs-live-keymap-defaults-function
+            (lambda (_files library variables callback)
+              (let ((load-history load-history)) (cl-progv variables nil (load library nil t)
+                (funcall callback (mapcar (lambda (var) (cons var (romacs-live-forms-keymap-flat (symbol-value var)))) variables))))))
+           report row)
+      (funcall write "(define-key m \"a\" #'ignore) (define-key m \"r\" #'ignore)")
+      (load file nil t)
+      (define-key (symbol-value 'rlt-ik-map) "u" #'undo)
+      (funcall write "(define-key m \"b\" #'forward-char) (define-key m \"r\" #'forward-char)")
+      (romacs-live-start (list :kind 'files :files (list file)) (lambda (r) (setq report r)))
+      (setq row (car (plist-get (car (plist-get report :rows)) :keymaps)))
+      (should (equal (mapcar (lambda (key) (lookup-key (symbol-value 'rlt-ik-map) key)) '("a" "b" "r" "u"))
+                     '(ignore forward-char forward-char undo)))
+      (should (equal (sort (mapcar #'key-description (plist-get row :user)) #'string<) '("a" "u")))
+      (should (equal (plist-get row :conflicts) '([?r]))))))
+
+(ert-deftest romacs-live-a-worker-that-refused-the-world-is-asked-again ()
+  ;; The refusal makes the session forget the world: the next has its source.
+  (let ((asked 0) (noninteractive nil) (answers nil))
+    (cl-letf (((symbol-function 'isolate-main-p) #'always)
+              ((symbol-function 'isolate-spawn) (lambda (&rest _) (cl-incf asked)))
+              ((symbol-function 'isolate-on-done) (lambda (future function) (funcall function future)))
+              ((symbol-function 'isolate-await)
+               (lambda (future &rest _) (if (= future 1) (signal 'isolate-world-unavailable '("stale" nil)) '((map ([?a] . ignore)))))))
+      (romacs-live--worker-keymap-defaults nil "lib" '(map) (lambda (defaults) (push defaults answers))))
+    (should (equal answers '(((map ([?a] . ignore))))))))
+
+;; A quit while they are unbound: the first is unbound, the second is not.
+(ert-deftest romacs-live-a-quit-before-the-load-leaves-every-keymap-bound ()
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-kq.el" . ,(romacs-live-tests--file "rlt-kq" "(defvar rlt-kq-a-map (make-sparse-keymap))"
+                                                      "(defvar rlt-kq-b-map (make-sparse-keymap))")))
+    (require 'rlt-kq)
+    (let ((maps (mapcar #'symbol-value '(rlt-kq-a-map rlt-kq-b-map)))
+          (quit (lambda (_ _ operation _) (when (eq operation 'makunbound) (signal 'quit nil)))))
+      (romacs-live-tests--edit fx "lisp/rlt-kq.el" (romacs-live-tests--file "rlt-kq" "(defvar rlt-kq-a-map (make-sparse-keymap))"
+                                                                         "(defvar rlt-kq-b-map (make-sparse-keymap))" "(defvar rlt-kq-c 1)"))
+      (add-variable-watcher 'rlt-kq-b-map quit)
+      (unwind-protect (should (equal (plist-get (romacs-live-tests--update fx) :failed) "lisp/rlt-kq.el"))
+        (remove-variable-watcher 'rlt-kq-b-map quit))
+      (should (cl-every #'eq maps (mapcar (lambda (map) (and (boundp map) (symbol-value map))) '(rlt-kq-a-map rlt-kq-b-map)))))))
+
 (ert-deftest romacs-live-forms-a-librarys-keys-are-its-own ()
   ;; The worker's world holds the library and a second file that fills its
   ;; map: the second file's keys are not the library's.
@@ -223,6 +276,60 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (makunbound 'rlt-uk-map)
       (setq features (delq 'rlt-uk features))
       (delete-directory directory t))))
+
+(ert-deftest romacs-live-a-map-another-file-defines-stays ()
+  ;; `define-derived-mode' says its mode's map again in the file it is in: a
+  ;; chat's map is made and filled by the file below it, and the mode's own
+  ;; binds more keys in it.  Unbound with that file's, the load found none
+  ;; and stopped, or the mode made an empty one.
+  (let ((core (romacs-live-tests--file "rlt-own-core"
+                  "(defvar rlt-own-mode-map (let ((m (make-sparse-keymap))) (define-key m \"a\" #'ignore) m))"))
+        (mode (lambda (key)
+                (romacs-live-tests--file "rlt-own" "(require 'rlt-own-core)" "(defvar rlt-own-mode-map)"
+                    (format "(define-key rlt-own-mode-map %S #'forward-char)" key)
+                    "(define-derived-mode rlt-own-mode fundamental-mode \"O\")"))))
+    (romacs-live-tests--with fx `(("lisp/rlt-own-core.el" . ,core) ("lisp/rlt-own.el" . ,(funcall mode "b")))
+      (require 'rlt-own)
+      (let ((map (symbol-value 'rlt-own-mode-map)))
+        (romacs-live-tests--edit fx "lisp/rlt-own.el" (funcall mode "c"))
+        (let ((report (romacs-live-tests--update fx)))
+          (should-not (plist-get report :failed))
+          (should (eq (symbol-value 'rlt-own-mode-map) map))
+          (should (eq (lookup-key map "a") #'ignore))
+          (should (eq (lookup-key map "c") #'forward-char)))
+        ;; The file that makes it still replaces its keys, and no other's.
+        (romacs-live-tests--edit fx "lisp/rlt-own-core.el" (string-replace "\"a\"" "\"d\"" core))
+        (let ((romacs-live-keymap-defaults-function
+               (lambda (_files _library variables callback)
+                 (should (equal variables '(rlt-own-mode-map)))
+                 (funcall callback (list (list 'rlt-own-mode-map (cons [?a] 'ignore)))))))
+          (should-not (plist-get (romacs-live-tests--update fx) :failed)))
+        (should (eq (symbol-value 'rlt-own-mode-map) map))
+        (should (eq (lookup-key map "d") #'ignore))
+        (should (eq (lookup-key map "c") #'forward-char))
+        (should-not (lookup-key map "a"))))))
+
+(ert-deftest romacs-live-a-dependent-keeps-the-users-keys-in-a-shared-map ()
+  ;; A file that loads again for a macro is planned without its forms: its
+  ;; map, which another file's mode names too, was not known for its own
+  ;; when the library's keys were asked for, and the user's key was lost.
+  (let ((macro "(defmacro rlt-dk-key () %S)"))
+    (romacs-live-tests--with fx
+        `(("lisp/rlt-dk-macs.el" . ,(romacs-live-tests--file "rlt-dk-macs" (format macro "a")))
+          ("lisp/rlt-dk-core.el" . ,(romacs-live-tests--file "rlt-dk-core" "(require 'rlt-dk-macs)"
+                                        "(defvar rlt-dk-mode-map (let ((m (make-sparse-keymap))) (define-key m (rlt-dk-key) #'ignore) (define-key m \"t\" #'ignore) m))"))
+          ("lisp/rlt-dk.el" . ,(romacs-live-tests--file "rlt-dk" "(require 'rlt-dk-core)"
+                                   "(define-derived-mode rlt-dk-mode fundamental-mode \"K\")")))
+      (require 'rlt-dk)
+      (let ((map (symbol-value 'rlt-dk-mode-map)))
+        (define-key map "t" #'undo)
+        (romacs-live-tests--edit fx "lisp/rlt-dk-macs.el" (romacs-live-tests--file "rlt-dk-macs" (format macro "b")))
+        (let ((romacs-live-keymap-defaults-function
+               (lambda (_files _library variables callback)
+                 (funcall callback (mapcar (lambda (var) (list var (cons [?a] 'ignore) (cons [?t] 'ignore))) variables)))))
+          (should-not (plist-get (romacs-live-tests--update fx) :failed)))
+        (should (eq (lookup-key map "b") #'ignore))
+        (should (eq (lookup-key map "t") #'undo))))))
 
 ;;;; Options, variables, faces
 
@@ -629,12 +736,12 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (delete-file (expand-file-name path (plist-get fx :src)))
       (let* ((source (list :kind 'worktree :directory (plist-get fx :src)))
              (survey (romacs-live-survey (romacs-live--request source)))
-             (plan (romacs-live-plan survey (romacs-live--loaded nil))))
+             (plan (romacs-live--plan-now survey)))
         (should (eq (plist-get (car (plist-get plan :records)) :action) 'unstage))
         (require 'rlt-late)
-        (let ((fresh (romacs-live-plan survey (romacs-live--loaded nil))))
+        (let ((fresh (romacs-live--plan-now survey)))
           (should (eq (plist-get (car (plist-get fresh :records)) :action) 'deleted)))
-        (let ((report (romacs-live-apply plan)))
+        (let ((report (romacs-live-tests--update fx)))
           (should (eq (plist-get (romacs-live-tests--row report path) :action) 'deleted))
           (should (string-match-p "romacs-session-reset" (romacs-live-summary report)))
           (should (= (funcall 'rlt-late-f) 2))
@@ -759,16 +866,14 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
       (should (= (funcall 'rlt-xb-f) 2)))))
 
 (ert-deftest romacs-live-a-file-loaded-after-the-survey-is-checked ()
-  ;; Staged by the plan, loaded before the apply: its layout is checked then.
+  ;; Staged by one plan, loaded before the next: its layout is checked then.
   (romacs-live-tests--with fx
       `(("lisp/rlt-lt.el" . ,(romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a)")))
     (romacs-live-tests--edit fx "lisp/rlt-lt.el" (romacs-live-tests--file "rlt-lt" "(cl-defstruct rlt-lt-rec a b)"))
-    (let* ((roots (romacs-live--lisp-roots (plist-get (romacs-live-build) :root)))
-           (plan (romacs-live-plan (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))
-                                   (romacs-live--loaded roots))))
-      (should (eq (plist-get (car (plist-get plan :records)) :action) 'stage))
+    (let ((survey (romacs-live-survey (romacs-live--request (list :kind 'worktree :directory (plist-get fx :src))))))
+      (should (eq (plist-get (car (plist-get (romacs-live--plan-now survey) :records)) :action) 'stage))
       (require 'rlt-lt)
-      (let ((report (romacs-live-apply plan)))
+      (let ((report (romacs-live--plan-now survey)))
         (should (string-match-p "rlt-lt-rec changes its layout" (car (plist-get report :refusals))))
         (should-not (memq 'b (mapcar #'car (cdr (cl-struct-slot-info 'rlt-lt-rec)))))))))
 
@@ -876,6 +981,18 @@ and a build of that commit: a plist `:top', `:src', `:build', `:commit'."
                                  "(put 'rlt-sd--defstruct 'romacs-live-definer 'cl-defstruct)"
                                  "(rlt-sd--defstruct rlt-sd-rec a b c)"))
     (should (string-match-p "rlt-sd-rec changes its layout" (car (plist-get (romacs-live-tests--update fx) :refusals))))))
+
+(ert-deftest romacs-live-a-definer-another-loaded-file-declares-is-checked ()
+  ;; The declaring file is not in the update: the session's word counts.
+  (romacs-live-tests--with fx
+      `(("lisp/rlt-od.el" . ,(romacs-live-tests--file "rlt-od"
+                                 "(defmacro rlt-od--defstruct (name &rest slots) `(cl-defstruct ,name ,@slots))"
+                                 "(put 'rlt-od--defstruct 'romacs-live-definer 'cl-defstruct)"))
+        ("lisp/rlt-ou.el" . ,(romacs-live-tests--file "rlt-ou" "(require 'rlt-od)" "(rlt-od--defstruct rlt-ou-rec a b)")))
+    (require 'rlt-ou)
+    (romacs-live-tests--edit fx "lisp/rlt-ou.el"
+                             (romacs-live-tests--file "rlt-ou" "(require 'rlt-od)" "(rlt-od--defstruct rlt-ou-rec a b c)"))
+    (should (string-match-p "rlt-ou-rec changes its layout" (car (plist-get (romacs-live-tests--update fx) :refusals))))))
 
 (ert-deftest romacs-live-an-after-load-load-keeps-the-files-history ()
   ;; A hook that loads another library as the file loads puts its entry
@@ -1250,9 +1367,9 @@ build's own PATHS, as a restart onto a newer build does."
       (delete-directory installed t))))
 
 (ert-deftest romacs-live-a-prune-keeps-what-a-session-or-image-needs ()
-  ;; Five blobs, four of them unused for ten days: those a restart's
-  ;; image and a claimed one name stay, the ledger's stays, the recent
-  ;; one stays, the other goes.
+  ;; Six blobs, five of them unused for ten days: those a restart's image
+  ;; and a claimed one name stay, the ledger's two stay, the copy that
+  ;; failed and the one the session runs, the recent one stays, the other goes.
   (let* ((top (file-name-as-directory (make-temp-file "romacs-live-prune-" t)))
          ;; A quote in the store's path: an image prints it escaped.
          (romacs-live-directory (expand-file-name "the \"live\" store/" top))
@@ -1260,10 +1377,11 @@ build's own PATHS, as a restart onto a newer build does."
          (process-environment (cons (concat "XDG_STATE_HOME=" (expand-file-name "state" top)) process-environment))
          (blob (lambda (c) (make-string 40 c)))
          (old (time-subtract nil (days-to-time 10)))
-         (romacs-live-ledger (list :entries (list (list :path "lisp/l.el" :new (funcall blob ?d))))))
+         (romacs-live-ledger (list :entries (list (list :path "lisp/l.el" :dir (expand-file-name (funcall blob ?d) romacs-live-directory)
+                                                             :applied (expand-file-name (concat (funcall blob ?f) "/sub/l.el") romacs-live-directory))))))
     (unwind-protect
         (progn
-          (dolist (c '(?a ?b ?c ?d ?e))
+          (dolist (c '(?a ?b ?c ?d ?e ?f))
             (let ((dir (expand-file-name (funcall blob c) romacs-live-directory)))
               (make-directory dir t)
               (write-region "x" nil (expand-file-name "x.el" dir) nil 'silent)
@@ -1283,7 +1401,8 @@ build's own PATHS, as a restart onto a newer build does."
             (should (file-directory-p (expand-file-name (funcall blob ?b) romacs-live-directory)))
             (should (file-directory-p (expand-file-name (funcall blob ?c) romacs-live-directory)))
             (should (file-directory-p (expand-file-name (funcall blob ?d) romacs-live-directory)))
-            (should (file-directory-p (expand-file-name (funcall blob ?e) romacs-live-directory)))))
+            (should (file-directory-p (expand-file-name (funcall blob ?e) romacs-live-directory)))
+            (should (file-directory-p (expand-file-name (funcall blob ?f) romacs-live-directory)))))
       (delete-directory top t))))
 
 (ert-deftest romacs-live-forms-diff-names-each-definition ()

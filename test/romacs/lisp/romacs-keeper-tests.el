@@ -382,7 +382,7 @@
             (sleep-for 0.05)))
         (should-not (romacs-keeper-test--row handle))))))
 
-(ert-deftest keeper-old-protocol-blocks-reattach-claim-and-failed-release-retains-handle ()
+(ert-deftest keeper-old-protocol-blocks-reattach-claim ()
   (require 'romacs-term)
   (require 'romacs-term-keep)
   (let ((romacs-keeper-enabled t))
@@ -448,22 +448,9 @@
                           (romacs-term--claim-and-adopt kept-handle (list :session 0)))
                         (should (plist-get (romacs-keeper-test--row kept-handle) :kept))
                         (setq romacs-term-handle nil romacs-term-session nil)))
-                  (ignore-errors (romacs-keeper-close kept-handle 9))))
-              ;; Case 4: if keeper release errors during attach failure, retain handle
-              ;; and desktop-save-buffer and report the cleanup failure.
-              (romacs-keeper-claim handle)
-              (with-temp-buffer
-                (setq romacs-term-handle handle
-                      romacs-term-keep--spawned nil
-                      desktop-save-buffer #'romacs-term--desktop-save)
-                (cl-letf (((symbol-function 'romacs-keeper-release)
-                           (lambda (_h) (error "keeper refused release"))))
-                  (romacs-term-keep--on-attach-failed "handshake timed out"))
-                (should (eql romacs-term-handle handle))
-                (should (eq desktop-save-buffer #'romacs-term--desktop-save))
-                (should (string-match-p "keeper refused release" (buffer-string)))))
+                  (ignore-errors (romacs-keeper-close kept-handle 9)))))
           (ignore-errors (romacs-keeper-close handle 9)))))
-    ;; Case 5: protection recorded for handle 1 in keeper A must NOT clear :kept
+    ;; Case 4: protection recorded for handle 1 in keeper A must NOT clear :kept
     ;; on an explicitly kept handle 1 in a different keeper B.
     (let ((romacs-term-keep--protected nil))
       (romacs-keeper-test--with
@@ -494,6 +481,111 @@
                   (should (plist-get (romacs-keeper-test--row handle) :kept))
                   (setq romacs-term-handle nil romacs-term-session nil)))
             (ignore-errors (romacs-keeper-close handle 9))))))))
+
+;; A keeper that refuses the release leaves the shell to nobody: neither
+;; killing the buffer that failed nor the sweep after a restart closes it.
+(ert-deftest keeper-a-refused-release-leaves-the-shell-running ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-term-keep--protected nil)
+           (handle (plist-get (romacs-keeper-spawn "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
+                                                   :environment '("PATH=/usr/bin:/bin"))
+                              :handle))
+           (buffer (generate-new-buffer "*refused*")))
+      (with-current-buffer buffer
+        (romacs-term--prepare default-directory)
+        (romacs-term-keep--hold handle)
+        (cl-letf (((symbol-function 'romacs-keeper-release)
+                   (lambda (_h) (error "keeper refused release"))))
+          (romacs-term-keep--on-attach-failed "handshake timed out"))
+        (should (string-match-p "keeper refused release" (buffer-string))))
+      (kill-buffer buffer)
+      (should (equal (plist-get (romacs-keeper-test--row handle) :status) '(running)))
+      (romacs-keeper-release handle)
+      (should (eql (romacs-keeper-close-orphans) 0))
+      (romacs-keeper-close handle 9))))
+
+;; An orphan its owner gave no name gets a plain one, and those after it
+;; come back too.
+(ert-deftest keeper-a-nameless-orphan-comes-back ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-keeper-enabled t) (session 0) (buffers nil)
+           (handles (mapcar (lambda (metadata)
+                              (let ((handle (plist-get (romacs-keeper-spawn
+                                                        "terminal" romacs-term-keep-protocol-version '("/bin/sh" "-c" "sleep 30")
+                                                        :environment '("PATH=/usr/bin:/bin") :metadata metadata)
+                                                       :handle)))
+                                (romacs-keeper-release handle)
+                                handle))
+                            '("" nil "*named*"))))
+      (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) (cl-incf session)))
+                ((symbol-function 'romacs--term-close) #'ignore)
+                ((symbol-function 'romacs--term-running-p) #'ignore)
+                ((symbol-function 'romacs-term--bound) #'ignore))
+        (unwind-protect
+            (progn
+              (setq buffers (romacs-term-adopt-orphans))
+              (should (equal (mapcar (lambda (buffer) (buffer-local-value 'romacs-term-handle buffer)) buffers)
+                             handles)))
+          (mapc #'kill-buffer buffers))))))
+
+;; After a crash every shell left running comes back in a buffer of its
+;; own: two of one name, one whose helper was stopped and continued, and
+;; for one this build cannot read, the reason.
+(ert-deftest keeper-every-orphan-terminal-comes-back-or-says-why ()
+  (require 'romacs-term)
+  (require 'romacs-term-keep)
+  (romacs-keeper-test--with
+    (let* ((romacs-keeper-enabled t) (session 0) (buffers nil)
+           (orphan (lambda (version)
+                     (let ((handle (plist-get (romacs-keeper-spawn "terminal" version '("/bin/sh" "-c" "sleep 30")
+                                                                   :environment '("PATH=/usr/bin:/bin") :metadata "*twin*")
+                                              :handle)))
+                       (romacs-keeper-release handle)
+                       handle)))
+           (handles (list (funcall orphan romacs-term-keep-protocol-version)
+                          (funcall orphan romacs-term-keep-protocol-version)))
+           (unread (funcall orphan (1+ romacs-term-keep-protocol-version))))
+      (dolist (step '((19 . stopped) (18 . continued)))
+        (romacs-keeper-signal (car handles) (car step))
+        (let ((deadline (+ (float-time) 10)))
+          (while (not (eq (car (plist-get (romacs-keeper-test--row (car handles)) :status)) (cdr step)))
+            (when (> (float-time) deadline) (error "The helper is not %s" (cdr step)))
+            (sleep-for 0.02))))
+      (cl-letf (((symbol-function 'romacs--term-adopt) (lambda (&rest _) (cl-incf session)))
+                ((symbol-function 'romacs--term-close) #'ignore)
+                ((symbol-function 'romacs--term-running-p) #'ignore)
+                ((symbol-function 'romacs-term--bound) #'ignore))
+        (unwind-protect
+            (progn
+              (setq buffers (romacs-term-adopt-orphans))
+              (should (equal (mapcar (lambda (buffer) (buffer-local-value 'romacs-term-handle buffer)) buffers)
+                             (append handles '(nil))))
+              (should (string-match-p "protocol version" (with-current-buffer (nth 2 buffers) (buffer-string))))
+              (dolist (handle (cons unread handles))
+                (should-not (memq (car (plist-get (romacs-keeper-test--row handle) :status)) '(exited signaled)))))
+          (mapc #'kill-buffer buffers)
+          (romacs-keeper-close unread 9))))))
+
+(ert-deftest keeper-reattach-verdicts ()
+  (require 'romacs-term-keep)
+  (let ((row (lambda (version &rest status) (list :handle 1 :version version :status status)))
+        (now romacs-term-keep-protocol-version))
+    (pcase-dolist (`(,action ,why . ,arguments)
+                   `((unreachable "no socket" nil nil "no socket")
+                     (forget "is gone" nil nil nil)
+                     (forget "no longer holds" nil t nil)
+                     (close "(exited 3)" ,(funcall row now 'exited 3) t nil)
+                     (close "(signaled 9)" ,(funcall row 0 'signaled 9) t nil)
+                     (forget "version 0" ,(funcall row 0 'running) t nil)
+                     (adopt "" ,(funcall row now 'running) t nil)
+                     (adopt "" ,(funcall row now 'continued) t nil)))
+      (let ((verdict (apply #'romacs-term-keep--verdict arguments)))
+        (should (eq (car verdict) action))
+        (should (string-search why (or (cdr verdict) "")))))))
 
 (ert-deftest keeper-planned-restart-leaves-terminal-adoption-to-the-image ()
   (require 'romacs-term-keep)

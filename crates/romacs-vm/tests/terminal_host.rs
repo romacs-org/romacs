@@ -708,6 +708,30 @@ fn the_pty_excludes_the_bottom_divider() {
     assert_eq!(state.borrow().resized.len(), before, "MINI_WINDOW_GROWTH_MUST_NOT_RESIZE_THE_PTY");
 }
 
+/// A host whose display shows any number of top-level frames.
+struct Frames;
+impl romacs_vm::HostInput for Frames {
+    fn input_pending(&mut self) -> bool { false }
+    fn redisplay(&mut self, _: romacs_vm::HostFrame) -> Result<Vec<romacs_vm::WindowEnd>, String> { Ok(vec![]) }
+    fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<romacs_vm::HostEvent, String> { Err("no input".into()) }
+    fn top_level_frames(&mut self) -> bool { true }
+}
+
+/// A frame made with another's minibuffer has no line of its own for one:
+/// its terminal takes the whole body.
+#[test]
+fn a_terminal_fills_a_frame_that_borrows_its_minibuffer() {
+    let (mut vm, state) = setup();
+    vm.set_display_host(Some(Box::new(Pgtk)));
+    assert!(vm.open_display());
+    vm.set_host_input(Some(Box::new(Frames)));
+    vm.eval_source("(select-frame (romacs--create-frame (list (cons 'minibuffer (minibuffer-window))))) (set-window-buffer (selected-window) terminal-buffer)").unwrap();
+    publish(&mut vm);
+    let body = eval(&mut vm, "(list (window-body-width) (window-body-height))");
+    let (columns, rows) = *state.borrow().resized.last().unwrap();
+    assert_eq!(format!("({columns} {rows})"), body, "THE_PTY_FILLS_THE_BODY");
+}
+
 #[test]
 fn split_delete_and_host_resize_follow_the_controlling_window() {
     let (mut vm, state) = setup();

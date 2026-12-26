@@ -14,6 +14,8 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'romacs-remote-io)
+(require 'romacs-remote-process)
 
 (declare-function romacs--remote-file-p "remote.rs" (filename))
 (declare-function romacs--remote-parse "remote.rs" (filename))
@@ -39,22 +41,6 @@
 (declare-function romacs--remote-ping "remote.rs" (filename))
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-system-processes "remote.rs" (dir))
-(declare-function romacs-remote--insert-file-contents "romacs-remote-io" (filename &optional visit beg end replace))
-(declare-function romacs-remote--visited-attributes "romacs-remote-io" (file))
-(declare-function romacs-remote--write-region "romacs-remote-io" (start end filename &optional append visit lockname mustbenew))
-(declare-function romacs-remote--insert-directory "romacs-remote-io" (filename switches &optional wildcard full-directory-p))
-(declare-function romacs-remote--copy-file "romacs-remote-io" (file newname &optional ok-if-already-exists keep-time preserve-uid-gid preserve-permissions))
-(declare-function romacs-remote--copy-directory "romacs-remote-io" (directory newname &optional keep-time parents copy-contents))
-(declare-function romacs-remote--rename-file "romacs-remote-io" (file newname &optional ok-if-already-exists))
-(declare-function romacs-remote--file-local-copy "romacs-remote-io" (filename))
-(declare-function romacs-remote--load "romacs-remote-io" (file &optional noerror nomessage nosuffix must-suffix))
-(declare-function romacs-remote--process-file "romacs-remote-process" (program &optional infile buffer display &rest args))
-(declare-function romacs-remote--make-process "romacs-remote-process" (&rest args))
-(declare-function romacs-remote--start-file-process "romacs-remote-process" (name buffer program &rest program-args))
-(declare-function romacs-remote--shell-command "romacs-remote-process" (command &optional output-buffer error-buffer))
-(declare-function romacs-remote--watch-add "romacs-remote-process" (file flags callback))
-(declare-function romacs-remote--watch-rm "romacs-remote-process" (descriptor))
-(declare-function romacs-remote--watch-valid-p "romacs-remote-process" (descriptor))
 
 (defgroup romacs-remote nil
   "Native multiplexed remote machine editing and execution."
@@ -87,7 +73,6 @@
   "Return non-nil when FILENAME is a remote file name."
   (and romacs-remote-mode
        (stringp filename)
-       (fboundp 'romacs--remote-file-p)
        (romacs--remote-file-p filename)))
 
 (defun romacs-remote-parse (filename)
@@ -452,8 +437,6 @@ the answers to them all come with the list.")
                  (cons romacs-remote-file-name-regexp #'romacs-remote-file-name-handler)))
   (put #'romacs-remote-file-name-handler 'safe-magic t))
 
-(require 'romacs-remote-io)
-(require 'romacs-remote-process)
 (romacs-remote-register-handler)
 
 (provide 'romacs-remote)

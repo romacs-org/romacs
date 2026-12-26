@@ -10,7 +10,12 @@
 mod disk_tempdir;
 #[path = "support/installed.rs"]
 mod installed;
+#[cfg(target_os = "linux")]
+#[path = "support/stopped_worker.rs"]
+mod stopped_worker;
 use disk_tempdir::disk_tempdir;
+#[cfg(target_os = "linux")]
+use stopped_worker::StoppedWorker;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -151,6 +156,26 @@ fn a_worker_killed_from_outside_has_its_reported_child_reached() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     panic!("orphan {child} survived the worker's death: {out}");
+}
+
+// SIGSTOP and /proc.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_retired_worker_that_does_not_run_ends_with_its_session() {
+    let scratch = std::env::temp_dir().join(format!("romacs-isolates-gnu-{}-stopped", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let worker = StoppedWorker::guard(&scratch);
+    // No pipe: a worker left behind would hold its end open.
+    let status = Command::new(installed::romacs()).args(["--batch", "-Q", "-l"]).arg(stopped_worker::fixture())
+        .args(["--eval", "(kill-emacs 7)"])
+        .current_dir(&scratch).env("HOME", &scratch)
+        .env("XDG_CACHE_HOME", scratch.join("cache")).env("XDG_CONFIG_HOME", scratch.join("config"))
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null())
+        .status().expect("batch session");
+    assert_eq!(status.code(), Some(7));
+    worker.assert_ended();
+    std::fs::remove_dir_all(&scratch).unwrap();
 }
 
 #[test]

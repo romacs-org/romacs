@@ -656,6 +656,15 @@ impl GuiFrameWindowManager {
             .and_then(move |id| self.windows.get_mut(&FrameKey::Adopted(id)))
     }
 
+    /// The largest device scale a native window has, 0 without one: what
+    /// the surfaces windows share are drawn at.
+    pub(super) fn max_scale(&self) -> f32 {
+        self.windows.values()
+            .filter(|window| window.window().is_some())
+            .map(|window| px::narrow(window.scale_factor()))
+            .fold(0.0, f32::max)
+    }
+
     pub(super) fn for_each_top_level_window(&self, mut f: impl FnMut(&GuiFrameWindowState)) {
         for window_state in self.windows.values() {
             f(window_state);

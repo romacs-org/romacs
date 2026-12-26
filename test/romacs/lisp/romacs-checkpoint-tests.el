@@ -918,8 +918,10 @@ kept: (CLAIM . IMAGE)."
         (should-not (romacs-checkpoint-restart-under-way-p))
         (let ((command-line-args '("romacs" "--restore" "x.image")))
           (should (romacs-checkpoint-restart-under-way-p)))
-        (let ((timer (run-at-time 3600 nil #'warm-restart--restore-later "x.image")))
-          (unwind-protect (should (romacs-checkpoint-restart-under-way-p)) (cancel-timer timer)))
+        (let ((warm-restart--operation 'restore)) (should (romacs-checkpoint-restart-under-way-p)))
+        ;; A restart that only waits to begin restores nothing here.
+        (let ((timer (run-at-time 3600 nil #'warm-restart--request-check nil)))
+          (unwind-protect (should-not (romacs-checkpoint-restart-under-way-p)) (cancel-timer timer)))
         (let ((romacs-server-name "probe"))
           (should-not (romacs-checkpoint-restart-under-way-p))
           ;; The record of an image claimed already is no restart's.
