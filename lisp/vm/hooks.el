@@ -59,6 +59,11 @@ message while `num-nonmacro-input-events' was EVENTS.")
 \(INHIBIT-MESSAGE . MESSAGE-LOG-MAX).  Lisp that a wait of the function
 runs, a timer's or a filter's, speaks as if outside it.")
 
+(defun romacs--pre-redisplay-said ()
+  "The functions that left a message since the last input event."
+  (and (eql (car romacs--pre-redisplay-said) num-nonmacro-input-events)
+       (cdr romacs--pre-redisplay-said)))
+
 (defun romacs--pre-redisplay-call (function argument)
   "Call FUNCTION with ARGUMENT as xdisp.c's safe_call does: an error or a
 quit ends it alone, with a message.  Value: nil, for `run-hook-wrapped'.
@@ -66,10 +71,7 @@ A message is itself a change to display, so one left at every redisplay
 would ask for the next without end.  Once FUNCTION has left one, its own
 or its error's, later ones are neither shown nor logged until the next
 input event."
-  (let* ((said (if (eql (car romacs--pre-redisplay-said) num-nonmacro-input-events)
-                   romacs--pre-redisplay-said
-                 (list num-nonmacro-input-events)))
-         (held (memq function (cdr said)))
+  (let* ((held (memq function (romacs--pre-redisplay-said)))
          (shown (current-message))
          (romacs--message-hold
           (or romacs--message-hold (and held (cons inhibit-message message-log-max))))
@@ -80,7 +82,10 @@ input event."
       ((debug error) (message "Error during redisplay in %S: %S" function err))
       (quit (message "Quit during redisplay in %S" function)))
     (unless (or held (eq shown (current-message)))
-      (setq romacs--pre-redisplay-said (cons (car said) (cons function (cdr said))))))
+      ;; Read again: a redisplay inside the call adds its own.
+      (setq romacs--pre-redisplay-said
+            (cons num-nonmacro-input-events
+                  (cons function (romacs--pre-redisplay-said))))))
   nil)
 
 (defun romacs--pre-redisplay (windows)
