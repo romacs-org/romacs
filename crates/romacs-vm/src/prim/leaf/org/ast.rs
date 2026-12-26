@@ -5,6 +5,7 @@
 use std::ops::Range;
 
 use super::headline::HeadlineSpec;
+use super::lists::SharedStructure;
 use super::syms::{
     OrgSyms, SLOT_BEGIN, SLOT_BUFFER, SLOT_CONTENTS_BEGIN, SLOT_CONTENTS_END, SLOT_DEFERRED, SLOT_END,
     SLOT_GRANULARITY, SLOT_MODE, SLOT_PARENT, SLOT_POST_AFFILIATED, SLOT_POST_BLANK, SLOT_ROBUST_BEGIN,
@@ -13,7 +14,7 @@ use super::syms::{
 use super::window::{
     bounded_section_window, find_first_non_blank, has_comma_escape, read_section_window_and_first_nb, strip_line_prefix,
 };
-use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
+use super::{OrgPrimConfig, POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
     Element, ElementKind, GreaterBlockKind, Mode, is_blank_line, is_comment_line, is_drawer_end, line_bounds,
@@ -110,8 +111,8 @@ impl Leaf<'_> {
         ))
     }
 
-    /// Materialize an element AST node, returning `Ok(None)` when the construct
-    /// needs the full Elisp parser (`fallback`).
+    /// Materialize the childless node of `elem`, returning `Ok(None)` when the
+    /// construct needs the full Elisp parser (`fallback`).
     pub(super) fn org_build_element_node(
         &mut self,
         view: SliceView<'_>,
@@ -119,10 +120,13 @@ impl Leaf<'_> {
         syms: &OrgSyms,
         elem: &Element,
         parent: Value,
-        children: Value,
+        shared: &mut SharedStructure,
     ) -> R<Option<Value>> {
         if !elem.affiliated.is_empty() {
             return Ok(None);
+        }
+        if matches!(elem.kind, ElementKind::PlainList { .. } | ElementKind::Item { .. }) {
+            return self.org_build_list_node(view, mapper, syms, elem, parent, shared);
         }
         let mut p = elem_parray(mapper, syms, elem, parent)?;
         let is_verse = matches!(elem.kind, ElementKind::GreaterBlock { kind: GreaterBlockKind::Verse, .. });
@@ -133,20 +137,18 @@ impl Leaf<'_> {
             (p[SLOT_ROBUST_BEGIN], p[SLOT_ROBUST_END]) = (p[SLOT_CONTENTS_BEGIN], p[SLOT_CONTENTS_END]);
         }
         let node = match &elem.kind {
-            ElementKind::Section => self.org_make_node(syms, syms.section, p, &[], children),
-            ElementKind::Paragraph => self.org_make_node(syms, syms.paragraph, p, &[], children),
+            ElementKind::Section => self.org_make_node(syms, syms.section, p, &[], Value::NIL),
+            ElementKind::Paragraph => self.org_make_node(syms, syms.paragraph, p, &[], Value::NIL),
             ElementKind::HorizontalRule => self.org_make_node(syms, syms.horizontal_rule, p, &[], Value::NIL),
-            ElementKind::PropertyDrawer { .. } => {
-                self.org_make_node(syms, syms.property_drawer, p, &[], children)
-            }
+            ElementKind::PropertyDrawer { .. } => self.org_make_node(syms, syms.property_drawer, p, &[], Value::NIL),
             ElementKind::NodeProperty { key, value } => {
                 let k = self.make_string(view.sub(key).to_vec(), true);
                 let v = self.make_string(view.sub(value).to_vec(), true);
                 self.org_make_node(syms, syms.node_property, p, &[(syms.k_key, k), (syms.k_value, v)], Value::NIL)
             }
-            ElementKind::Drawer { name } => {
-                self.org_build_drawer(view, mapper, syms, elem, name, p, children)?
-            }
+            ElementKind::Drawer { name } => self.org_build_drawer(view, mapper, syms, elem, name, p)?,
+            // Lisp upcases all letters.
+            ElementKind::Keyword { key, .. } if !view.sub(key).is_ascii() => return Ok(None),
             ElementKind::Keyword { key, value } => {
                 let k_up: Vec<u8> = view.sub(key).iter().map(u8::to_ascii_uppercase).collect();
                 let k = self.make_string(k_up, true);
@@ -162,17 +164,14 @@ impl Leaf<'_> {
                 self.org_make_node(syms, syms.fixed_width, p, &[(syms.k_value, v)], Value::NIL)
             }
             ElementKind::Table { tblfm, .. } if tblfm.is_empty() => {
-                self.org_make_node(syms, syms.table, p, &[(syms.k_type, syms.sym_org)], children)
+                self.org_make_node(syms, syms.table, p, &[(syms.k_type, syms.sym_org)], Value::NIL)
             }
-            ElementKind::TableRow { is_rule } => {
-                self.org_build_table_row(view, mapper, syms, elem, *is_rule, p, children)?
-            }
-            _ => return self.org_build_block_element(view, mapper, syms, elem, p, children),
+            ElementKind::TableRow { is_rule } => self.org_build_table_row(view, mapper, syms, elem, *is_rule, p)?,
+            _ => return self.org_build_block_element(view, mapper, syms, elem, p),
         };
         Ok(Some(node))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Internal table-row builder threads view, mapper, symbols, and parray")]
     fn org_build_table_row(
         &mut self,
         view: SliceView<'_>,
@@ -181,7 +180,6 @@ impl Leaf<'_> {
         elem: &Element,
         is_rule: bool,
         mut p: [Value; STD_LEN],
-        children: Value,
     ) -> R<Value> {
         if !is_rule {
             let line = view.sub(&(elem.begin..elem.end));
@@ -193,10 +191,9 @@ impl Leaf<'_> {
             }
         }
         let t = if is_rule { syms.sym_rule } else { syms.sym_standard };
-        Ok(self.org_make_node(syms, syms.table_row, p, &[(syms.k_type, t)], children))
+        Ok(self.org_make_node(syms, syms.table_row, p, &[(syms.k_type, t)], Value::NIL))
     }
 
-    #[expect(clippy::too_many_arguments, reason = "Internal drawer builder threads view, mapper, symbols, and parray")]
     fn org_build_drawer(
         &mut self,
         view: SliceView<'_>,
@@ -205,7 +202,6 @@ impl Leaf<'_> {
         elem: &Element,
         name: &Range<usize>,
         mut p: [Value; STD_LEN],
-        children: Value,
     ) -> R<Value> {
         let mut pre_blank = 0usize;
         if let Some((cb, ce)) = elem.contents_begin.zip(elem.contents_end) {
@@ -227,7 +223,7 @@ impl Leaf<'_> {
         }
         let n = self.make_string(view.sub(name).to_vec(), true);
         let pb = Value::integer(i64::try_from(pre_blank).unwrap_or(0)).map_err(Fault::Error)?;
-        Ok(self.org_make_node(syms, syms.drawer, p, &[(syms.k_drawer_name, n), (syms.k_pre_blank, pb)], children))
+        Ok(self.org_make_node(syms, syms.drawer, p, &[(syms.k_drawer_name, n), (syms.k_pre_blank, pb)], Value::NIL))
     }
 
     /// Materialize a source or example block without switches.  Lisp reads the
@@ -272,7 +268,6 @@ impl Leaf<'_> {
         syms: &OrgSyms,
         elem: &Element,
         p: [Value; STD_LEN],
-        children: Value,
     ) -> R<Option<Value>> {
         Ok(match &elem.kind {
             ElementKind::SrcBlock { .. } | ElementKind::ExampleBlock { .. } => {
@@ -280,8 +275,11 @@ impl Leaf<'_> {
             }
             ElementKind::ExportBlock { value, .. } if has_comma_escape(view.sub(value)) => None,
             ElementKind::ExportBlock { backend, value } => {
-                let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
-                let bk_v = self.make_string(bk, true);
+                let backend = backend.as_ref().map(|range| view.sub(range).to_ascii_uppercase());
+                if backend.as_ref().is_some_and(|backend| !backend.is_ascii()) {
+                    return Ok(None);
+                }
+                let bk_v = backend.map_or(Value::NIL, |backend| self.make_string(backend, true));
                 let val_v = self.org_buffer_value(view, mapper, syms, elem.begin, value, syms.sym_unescape_substring)?;
                 Some(self.org_make_node(syms, syms.export_block, p, &[(syms.k_type, bk_v), (syms.k_value, val_v)], Value::NIL))
             }
@@ -292,19 +290,19 @@ impl Leaf<'_> {
             ElementKind::GreaterBlock { kind, .. } if *kind != GreaterBlockKind::Verse && opens_blank(view, elem) => None,
             ElementKind::DynamicBlock { .. } if opens_blank(view, elem) => None,
             ElementKind::GreaterBlock { kind, name, parameters } => Some(match kind {
-                GreaterBlockKind::Quote => self.org_make_node(syms, syms.quote_block, p, &[], children),
-                GreaterBlockKind::Center => self.org_make_node(syms, syms.center_block, p, &[], children),
-                GreaterBlockKind::Verse => self.org_make_node(syms, syms.verse_block, p, &[], children),
+                GreaterBlockKind::Quote => self.org_make_node(syms, syms.quote_block, p, &[], Value::NIL),
+                GreaterBlockKind::Center => self.org_make_node(syms, syms.center_block, p, &[], Value::NIL),
+                GreaterBlockKind::Verse => self.org_make_node(syms, syms.verse_block, p, &[], Value::NIL),
                 GreaterBlockKind::Special => {
                     let t = self.make_string(view.sub(name).to_vec(), true);
                     let params = opt_str(self, view, parameters.as_ref());
-                    self.org_make_node(syms, syms.special_block, p, &[(syms.k_type, t), (syms.k_parameters, params)], children)
+                    self.org_make_node(syms, syms.special_block, p, &[(syms.k_type, t), (syms.k_parameters, params)], Value::NIL)
                 }
             }),
             ElementKind::DynamicBlock { name, arguments } => {
                 let n = self.make_string(view.sub(name).to_vec(), true);
                 let a = opt_str(self, view, arguments.as_ref());
-                Some(self.org_make_node(syms, syms.dynamic_block, p, &[(syms.k_block_name, n), (syms.k_arguments, a)], children))
+                Some(self.org_make_node(syms, syms.dynamic_block, p, &[(syms.k_block_name, n), (syms.k_arguments, a)], Value::NIL))
             }
             _ => None,
         })
@@ -467,7 +465,7 @@ impl Leaf<'_> {
         let below_heading = self.pair(parent).is_some_and(|(kind, _)| kind == syms.headline);
         let mode = if below_heading { Mode::Section } else { Mode::FirstSection };
         let sec_elem = section_element(sec_range, mode);
-        let Some(sec_node) = self.org_build_element_node(view, mapper, syms, &sec_elem, parent, Value::NIL)? else {
+        let Some(sec_node) = self.org_build_element_node(view, mapper, syms, &sec_elem, parent, &mut None)? else {
             return Ok(syms.fallback);
         };
         let stop = self.vm.native_stop();
@@ -485,20 +483,27 @@ impl Leaf<'_> {
         {
             chain.pop();
         }
-        let (mut cur_parent, mut structure) = (sec_node, None);
+        let (mut cur_parent, mut shared) = (sec_node, None);
         for elem in &chain {
-            let built = match elem.kind {
-                ElementKind::PlainList { .. } | ElementKind::Item { .. } => {
-                    self.org_build_list_node(view, mapper, syms, elem, cur_parent, &mut structure)?
-                }
-                _ => self.org_build_element_node(view, mapper, syms, elem, cur_parent, Value::NIL)?,
-            };
+            let built = self.org_build_element_node(view, mapper, syms, elem, cur_parent, &mut shared)?;
             let Some(node) = built else {
                 return Ok(syms.fallback);
             };
             cur_parent = node;
         }
         Ok(cur_parent)
+    }
+
+    /// The Lisp list of `nodes`, however many.
+    pub(super) fn org_node_list(&mut self, nodes: Vec<Value>) -> R<Value> {
+        let mut list = Value::NIL;
+        for (at, node) in nodes.into_iter().rev().enumerate() {
+            if at % POLL_STRIDE == POLL_STRIDE - 1 {
+                self.vm.native_poll()?;
+            }
+            list = self.cons(node, list);
+        }
+        Ok(list)
     }
 
     pub(super) fn org_set_node_children(&mut self, node: Value, children: Value) -> R<()> {

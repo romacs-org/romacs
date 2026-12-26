@@ -33,6 +33,30 @@ impl<'a> SliceView<'a> {
     }
 }
 
+/// The names in list and item nodes.
+#[derive(Clone, Copy)]
+pub(super) struct ListSyms {
+    pub(super) plain_list: Value,
+    pub(super) item: Value,
+    pub(super) bullet: Value,
+    pub(super) checkbox: Value,
+    pub(super) counter: Value,
+    pub(super) tag: Value,
+}
+
+impl ListSyms {
+    fn new(cx: &mut Leaf<'_>) -> Self {
+        Self {
+            plain_list: cx.intern("plain-list"),
+            item: cx.intern("item"),
+            bullet: cx.intern(":bullet"),
+            checkbox: cx.intern(":checkbox"),
+            counter: cx.intern(":counter"),
+            tag: cx.intern(":tag"),
+        }
+    }
+}
+
 /// Interned Org AST symbol table resolved once per primitive call, and what
 /// every node that call builds shares.
 #[derive(Clone, Copy)]
@@ -68,6 +92,7 @@ pub(super) struct OrgSyms {
     pub(super) table: Value,
     pub(super) table_row: Value,
     pub(super) table_cell: Value,
+    pub(super) list: ListSyms,
     pub(super) bold: Value,
     pub(super) italic: Value,
     pub(super) underline: Value,
@@ -142,7 +167,8 @@ impl OrgSyms {
             keyword: cx.intern("keyword"), comment: cx.intern("comment"),
             fixed_width: cx.intern("fixed-width"), horizontal_rule: cx.intern("horizontal-rule"),
             table: cx.intern("table"), table_row: cx.known_symbol(Known::OrgTableRow),
-            table_cell: cx.intern("table-cell"), bold: cx.intern("bold"),
+            table_cell: cx.intern("table-cell"), list: ListSyms::new(cx),
+            bold: cx.intern("bold"),
             italic: cx.intern("italic"), underline: cx.intern("underline"),
             code: cx.intern("code"), verbatim: cx.intern("verbatim"),
             strike_through: cx.intern("strike-through"), link: cx.intern("link"),
