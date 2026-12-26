@@ -151,6 +151,14 @@ of button events."
   :group 'mouse
   :type 'boolean)
 
+(defcustom mouse-wheel-scroll-pixels t
+  "Whether text follows the fingers on a touchpad pixel by pixel.
+If nil, a touchpad scrolls by whole lines, as a mouse's wheel does.
+A wheel turned with a modifier, or over a window whose
+`mwheel-scroll-up-function' is its own, goes by lines too."
+  :group 'mouse
+  :type 'boolean)
+
 (defcustom mouse-wheel-follow-mouse t
   "Whether the mouse wheel should scroll the window that the mouse is over.
 This affects both the commands for scrolling and changing the
@@ -270,6 +278,29 @@ active window."
            ;; We presume here `button' is never nil.
            (eq ,butsym ,custom-var)))))
 
+(defun mwheel--takes-pixels-p ()
+  "Non-nil if a touchpad scrolls the current buffer's window by pixels."
+  (and mouse-wheel-scroll-pixels
+       (eq mwheel-scroll-up-function 'scroll-up)
+       (eq mwheel-scroll-down-function 'scroll-down)))
+
+(defun mwheel--scroll-pixels (pixels)
+  "Move the selected window's text by PIXELS, down when they are positive.
+Signal at the end of the text it cannot go past."
+  (and (/= pixels 0)
+       (zerop (romacs-scroll-pixels (- pixels)))
+       (signal (if (> pixels 0) 'beginning-of-buffer 'end-of-buffer) nil)))
+
+(defun mwheel--inhibit-click ()
+  "Ignore a click of the wheel for `mouse-wheel-inhibit-click-time'."
+  (when (and mouse-wheel-click-event mouse-wheel-inhibit-click-time)
+    (if mwheel-inhibit-click-event-timer
+        (cancel-timer mwheel-inhibit-click-event-timer)
+      (add-hook 'pre-command-hook 'mwheel-filter-click-events))
+    (setq mwheel-inhibit-click-event-timer
+          (run-with-timer mouse-wheel-inhibit-click-time nil
+                          'mwheel-inhibit-click-timeout))))
+
 (defun mwheel-scroll (event &optional arg)
   "Scroll up or down according to the EVENT.
 This should be bound only to mouse buttons 4, 5, 6, and 7 on
@@ -307,7 +338,8 @@ value of ARG, and the command uses it in subsequent scrolls."
     (condition-case nil
         (unwind-protect
 	    (let ((button (event-basic-type event)))
-              (cond ((and (eq amt 'hscroll) (mwheel--is-dir-p down button))
+              (cond ((nth 4 event) (mwheel--scroll-pixels (cdr (nth 4 event))))
+                    ((and (eq amt 'hscroll) (mwheel--is-dir-p down button))
                      (when (and (natnump arg) (> arg 0))
                        (setq mouse-wheel-scroll-amount-horizontal arg))
                      (funcall (if mouse-wheel-flip-direction
@@ -374,16 +406,10 @@ value of ARG, and the command uses it in subsequent scrolls."
        (message (error-message-string '(end-of-buffer)))
        (setq saw-error t)))
 
-    (when (and (not saw-error)
-               mouse-wheel-click-event mouse-wheel-inhibit-click-time)
-      (if mwheel-inhibit-click-event-timer
-          (cancel-timer mwheel-inhibit-click-event-timer)
-        (add-hook 'pre-command-hook 'mwheel-filter-click-events))
-      (setq mwheel-inhibit-click-event-timer
-            (run-with-timer mouse-wheel-inhibit-click-time nil
-                            'mwheel-inhibit-click-timeout)))))
+    (unless saw-error (mwheel--inhibit-click))))
 
 (put 'mwheel-scroll 'scroll-command t)
+(put 'mwheel-scroll 'romacs-takes-pixels #'mwheel--takes-pixels-p)
 
 (defun mouse-wheel-text-scale (event)
   "Adjust font size of the default face according to EVENT.

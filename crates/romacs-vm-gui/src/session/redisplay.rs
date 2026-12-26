@@ -31,6 +31,7 @@ impl CommandLoop<'_> {
         // A frame left work for the next: built at once when nothing in
         // flight will wake the loop (a kept frame that matched the last).
         if vm.deferred_parse_done() && self.view.presentation.owe() { return Ok(None); }
+        if !self.view.presentation.due() { self.finger.release(&mut queue(host), false); }
         if queue(host).is_empty() && sender.input().is_empty() && !vm.unread_pending() {
             return self.idle(vm, retired);
         }

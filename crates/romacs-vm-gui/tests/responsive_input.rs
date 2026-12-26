@@ -268,6 +268,13 @@ fn start_x11(root: &Path) -> Option<(DisplaySession, Keys)> {
     Some((session, Keys::X11(Box::new(keys))))
 }
 
+/// How long MODE's editor may take to boot from source and write `ready`: a
+/// worker mode's boots its worker from source too before that.
+fn setup_limit(mode: &str) -> Duration {
+    let worker = mode == "worker-order" || mode.starts_with("journey-eval");
+    Duration::from_secs(if worker { 60 } else { 25 })
+}
+
 struct Session {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -316,7 +323,7 @@ impl Session {
         }
         let child = cmd.spawn().expect("spawn romacs-vm-gui");
         let mut session = Self { _dir: dir, root, display, keys, editor: Guard(child), log, width: 0 };
-        session.width = session.wait_file("ready", Duration::from_secs(25)).trim().parse().expect("frame width");
+        session.width = session.wait_file("ready", setup_limit(mode)).trim().parse().expect("frame width");
         Some(session)
     }
 

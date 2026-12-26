@@ -25,6 +25,18 @@ fn scroll(cx: &mut Leaf<'_>, arg: Value, direction: i64) -> Out {
     cx.quittable(|cx| cx.scroll_window(whole, n))
 }
 
+// The finger of a touchpad, by pixels: up the text by PIXELS in WINDOW, the
+// selected one by default, down when they are negative.  The pixels it
+// moved, fewer than asked for at an end of the text and 0 there.  With
+// NOFORCE redisplay may start the window elsewhere to show point.
+defsubr! { name = "romacs-scroll-pixels", gnu = "romacs:display", effect = Global,
+fn romacs_scroll_pixels(cx, pixels: Value; optional window: Value, noforce: Value) {
+    let pixels = pixels.integer_value().ok_or_else(|| Fault::Wrong("fixnump", pixels))?;
+    let window = cx.windows().live(window)?;
+    let moved = cx.quittable(|cx| cx.scroll_window_pixels(window, pixels, noforce != Value::NIL))?;
+    Value::integer(moved).map_err(Fault::Error)
+}}
+
 defsubr! { name = "move-to-window-line", gnu = "window.c:7502", effect = Global,
 fn move_to_window_line(cx, arg: Value) {
     let target = (arg != Value::NIL).then(|| super::callint::prefix_numeric(cx, arg).integer_value().unwrap_or(0));

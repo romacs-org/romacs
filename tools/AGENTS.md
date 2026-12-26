@@ -48,9 +48,9 @@ Checks and runners for branches and builds.
 - `make quick` omits dependent crates but checks VM source rules and
   the Rust tests of bootstrap and startup Lisp. A standalone tool
   in `PYTHON_ONLY` reaches its Python suite in the small gate and dev-check.
-- `tools/dev-check` runs selected tests except `SLOW_RULES`. For everything it runs
-  structural and non-incremental tests and exits 2 pending a full gate. On clean HEAD
-  `--gate-run DIR` can verify a full gate in place of the Rust stage (see `doc/testing.md`).
+- `tools/dev-check` runs `SOURCE_RULES` as its source-rules lint stage, `--no-tests` or not, then
+  selected tests except `SLOW_RULES`. For everything it runs structural and non-incremental tests and
+  exits 2 pending a full gate, which `--gate-run DIR` can supply on clean HEAD (see `doc/testing.md`).
 - `tools/lib/nonincremental_tests.txt` lists Nextest cases that need non-incremental codegen.
 - `tools/lib/nonincremental_harnesses.txt` lists live harnesses with instruction budgets.
   `tools/gate` does not run them. Run them on a `CARGO_INCREMENTAL=0` editor build.

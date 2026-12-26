@@ -376,6 +376,10 @@ class Select(unittest.TestCase):
         self.assertEqual(impact.python_files(['tools/romacs-lint'], quick=True), ['tools/tests/test_romacs_lint.py'])
         self.assertTrue(self.select('tools/romacs-lint')['everything'])
 
+    def test_a_change_to_the_build_cap_runs_the_suites_of_its_callers(self):
+        self.assertEqual(impact.python_files(['tools/lib/build_scope.py'], quick=True), [
+            'tools/tests/test_check_macos.py', 'tools/tests/test_dev_check.py', 'tools/tests/test_smells.py'])
+
     def test_a_change_to_git_queries_runs_their_callers_in_the_edit_loop(self):
         paths = ['tools/lib/git_changes.py']
         self.assertEqual(impact.python_files(paths, quick=True), [
@@ -398,6 +402,15 @@ class Select(unittest.TestCase):
                          ['tools/tests/test_ert_report.py', 'tools/tests/test_module_ert.py'])
         self.assertEqual(impact.python_files(['tools/lib/romacs-real-ert-reporter.el'], quick=True),
                          ['tools/tests/test_module_ert.py'])
+
+    def test_the_source_rules_are_reached_by_every_crate_they_read(self):
+        lint = (ROOT / 'crates/romacs-vm-test-build/tests/host_boundary_lint.rs').read_text()
+        crates = re.findall(r'"(crates/[^"]+)"', lint.partition('const CRATES')[2].partition('];')[0])
+        self.assertIn('crates/romacs-vm', crates)
+        for crate in [*crates, 'crates/romacs-vm-test-build']:
+            self.assertTrue(impact.source_rules_needed([f'{crate}/src/lib.rs']), crate)
+        self.assertFalse(impact.source_rules_needed(['crates/romacs-vm/AGENTS.md', 'crates/romacs-vm-gui/src/main.rs',
+                                                     'lisp/vm/x.el', 'doc/testing.md']))
 
     def test_every_mapped_suite_exists(self):
         named = {f'tools/tests/{name}.py' for names in impact.QUICK_TOOLS.values() for name in names}

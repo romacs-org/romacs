@@ -1419,6 +1419,15 @@ connected the way a machine is, and the one the board shows."
       (should (equal (car (romacs-agent-service-tests--history
                            client id (romacs-agent-rpc-object "upto" 19 "turns" 10)))
                      live))
+      ;; With no end given, to its last record, as asked beside an open.
+      (dolist (params '(("turns" 10) ("after" 10) ("after" 19)))
+        (should (equal (romacs-agent-service-tests--history client id (apply #'romacs-agent-rpc-object params))
+                       (romacs-agent-service-tests--history
+                        client id (apply #'romacs-agent-rpc-object "upto" 19 params)))))
+      (let ((answer nil))
+        (romacs-agent-client-history client id (romacs-agent-rpc-object "turns" 1) (lambda (r) (setq answer r)))
+        (should (wait answer))
+        (should (equal (gethash "seq" (nth 1 answer)) 19)))
       ;; The last turn alone.
       (should (equal (car (romacs-agent-service-tests--history client id (romacs-agent-rpc-object "upto" 19 "turns" 1)))
                      (seq-filter (lambda (unit) (>= (car unit) 14)) live)))
@@ -2513,6 +2522,7 @@ connected the way a machine is, and the one the board shows."
                 (should (equal (car (romacs-agent-service-tests--history
                                      client id (romacs-agent-rpc-object "upto" 19 "turns" 10)))
                                live))
+                (should (equal (car (romacs-agent-service-tests--history client id (romacs-agent-rpc-object "turns" 10))) live))
                 ;; Last turn reports `from' for earlier paging.
                 (let ((answer nil))
                   (romacs-agent-client-history client id (romacs-agent-rpc-object "upto" 19 "turns" 1)
@@ -2647,6 +2657,8 @@ connected the way a machine is, and the one the board shows."
                     (let ((whole (car (romacs-agent-service-tests--history
                                        client id (romacs-agent-rpc-object "upto" 500 "turns" 3)))))
                       (should whole)
+                      (should (equal whole (car (romacs-agent-service-tests--history
+                                                 client id (romacs-agent-rpc-object "turns" 3)))))
                       (dolist (journal (list "" (romacs-agent-service-tests--line
                                                  500 "note" (romacs-mcp--object "type" "plan" "on" t))))
                         (write-region journal nil (expand-file-name "journal.jsonl" dir) nil 'silent)
@@ -2713,6 +2725,10 @@ connected the way a machine is, and the one the board shows."
                     (should (string-search "prompt 1" joined))
                     (should (string-search "question 2" joined))
                     (should-not (string-search "prompt 2" joined)))
+                  (dolist (params '(("turns" 3) ("after" 503)))
+                    (should (equal (romacs-agent-service-tests--history client id (apply #'romacs-agent-rpc-object params))
+                                   (romacs-agent-service-tests--history
+                                    client id (apply #'romacs-agent-rpc-object "upto" 506 params)))))
                   ;; Catch-up covered by the ring replays only records > after.
                   (let ((res (romacs-agent-service-tests--history client id (romacs-agent-rpc-object "upto" 506 "after" 503))))
                     (should-not (cdr res))

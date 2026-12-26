@@ -13,6 +13,7 @@ use crate::data::Object;
 use crate::coordinates::{ByteOffset, CharOffset, text_count};
 use romacs_display_protocol::px;
 use crate::layout_view::QueryOpts;
+use crate::text::Newlines;
 use crate::window::TextArea;
 use romacs_layout_input::{Query, Reply};
 
@@ -168,7 +169,8 @@ impl Leaf<'_> {
     }
 
     /// Lay out BUFFER's bytes FROM..TO in WINDOW via `Query::RowsBetween`,
-    /// polling quit across chunks on plain buffers. None without a layout host.
+    /// polling quit across chunks. No more of them than fills `Y_LIMIT` is
+    /// converted. None without a layout host.
     fn measure_span_rows(
         &mut self,
         window: Value,
@@ -184,13 +186,31 @@ impl Leaf<'_> {
             if vm.plain_measurement(window, buffer, from..to)? {
                 return measure_plain_span(vm, window, buffer, from, to, opts, y_limit);
             }
-            let shown = vm.shown_query_width(window, buffer, from..to, None, width)?;
-            let end = if to == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(to) };
-            let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
-            let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
-            vm.native_poll_text()?;
-            let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
-            Ok(Some((rows, span.widest, shown.has_line_prefix(end))))
+            let mut lines = y_limit.map(|limit| vm.rows_held(window, px::extent(limit))).transpose()?.map(|rows| rows.saturating_add(2));
+            loop {
+                let cut = match lines {
+                    None => to,
+                    Some(lines) => {
+                        let found = vm.shown_text(buffer)?.newlines_after(from, to, lines);
+                        found.last.filter(|_| found.count == lines).map_or(to, |newline| newline + 1)
+                    }
+                };
+                let cut = vm.visible_line_end(window, buffer, cut, to)?;
+                let shown = vm.shown_query_width(window, buffer, from..cut, None, width)?;
+                let end = if cut == shown.range.end { shown.text.utf8.len() } else { shown.display_byte(cut) };
+                let q = Query::RowsBetween { row_start: false, from: shown.display_byte(from), to: end, y_limit };
+                let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
+                vm.native_poll_text()?;
+                let filled = span.rows.iter().take_while(|row| row.start < end).last().map_or(0.0, |row| row.y + row.height);
+                // A row goes on past a newline shown as something else.
+                let whole = shown.text.utf8[..end].ends_with('\n');
+                if cut < to && (!whole || y_limit.is_some_and(|limit| filled < limit)) {
+                    lines = lines.map(|lines| lines.saturating_mul(2));
+                    continue;
+                }
+                let rows = span.rows.iter().map(|r| (shown.buffer_byte(r.start), r.y, r.height)).collect();
+                return Ok(Some((rows, span.widest, cut == to && shown.has_line_prefix(end))));
+            }
         }).map_err(|e| self.vm.rows_fault(e))
     }
 
@@ -260,6 +280,9 @@ impl Leaf<'_> {
     pub(crate) fn scroll_window(&mut self, whole: bool, n: i64) -> super::super::Out {
         self.vm.scroll_window(whole, n)?;
         Ok(Value::NIL)
+    }
+    pub(crate) fn scroll_window_pixels(&mut self, window: Value, pixels: i64, noforce: bool) -> std::result::Result<i64, Fault> {
+        self.vm.scroll_window_pixels(window, pixels, noforce)
     }
     pub(crate) fn move_to_window_line(&mut self, target: Option<i64>) -> super::super::Out {
         let moved = self.vm.move_to_window_line(target).map_err(|e| self.vm.rows_fault(e))?;

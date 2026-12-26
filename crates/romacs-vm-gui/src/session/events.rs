@@ -107,6 +107,7 @@ impl CommandLoop<'_> {
         let live = self.session.options.live;
         // Limit this pass to input already here, including keys taken by reads.
         romacs_vm_gui::watchdog::input_taken();
+        self.finger.release(&mut queue(host), live && self.view.presentation.due());
         prompt::take_arrivals(&mut host.borrow_mut(), sender.input(), Some(sender.input_cutoff()));
         if vm.parked_prompt().is_none() { host.borrow_mut().asks(None); }
         let mut unread_budget = presentation::UNREAD_PER_PASS;
@@ -118,6 +119,7 @@ impl CommandLoop<'_> {
                 shared.reserve_prompt(root);
                 if shared.prompt_quits(|id| vm.quit_prompt_wait(id)) { return Ok(Batch::Parked); }
             }
+            self.finger.hold(&mut queue(host), live && self.view.presentation.due());
             // Drop the queue borrow before Lisp or a nested read can use it.
             let input = presentation::next_pass_input(vm, live, &mut queue(host), &mut unread_budget);
             let end = match input {
@@ -125,7 +127,10 @@ impl CommandLoop<'_> {
                     vm.timer_stop_idle();
                     self.command(vm, Dispatch::Start(None), None, Instant::now())?
                 }
-                PassInput::Host(event) => self.event(vm, event)?,
+                PassInput::Host(mut event) => {
+                    self.finger.taken(&mut event);
+                    self.event(vm, event)?
+                }
                 PassInput::Yield => return Ok(Batch::Yield(unread_budget)),
             };
             if let Some(end) = end { return Ok(Batch::End(end)); }

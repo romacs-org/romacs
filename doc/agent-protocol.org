@@ -526,7 +526,11 @@ paging ever holds live delivery back.
 - *History* is pulled separately (see Pages):
   - the last turns up to and including H, for a fresh open;
   - for a reopen after a disconnect, the records with =OLD < seq ≤ H=
-    (=agents/session.history {after: OLD, upto: H}=).
+    (=agents/session.history {after: OLD, upto: H}=);
+  - for either in one round trip, the open and a history with no =upto=
+    sent together.  Its reply's cursor is H, short of it when the reply was
+    full (see Pages), or past it when a record came between the two: that
+    one is live as well, so the client then asks again with =upto: H=.
 
   Live notifications start after H, so history and live delivery meet
   without a gap or an overlap.
@@ -541,8 +545,9 @@ paging ever holds live delivery back.
   cannot be lost.
 
 ** Pages
-- *Method.*  =agents/session.history {id, upto, after?, turns?, records?}=,
-  its bounds =after < seq ≤ upto=:
+- *Method.*  =agents/session.history {id, upto?, after?, turns?, records?}=,
+  its bounds =after < seq ≤ upto=, =upto= the session's last record unless
+  given (a service that needs it answers =bad-params=):
   - without =after=, the last =turns= turns (3 by default, 50 at most)
     ending at =upto=, from where a chat of them begins
     (=romacs-agent-tail-start=): no more than =records= records (20,000,
