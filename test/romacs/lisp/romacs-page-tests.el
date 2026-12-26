@@ -140,6 +140,38 @@
         (widen)
         (should (equal-including-properties whole (buffer-string)))))))
 
+;; Defects: a page left in pieces for good, and one that keeps an undo list,
+;; when repeated quits stop what puts it back; what was right taken from the
+;; pieces then.
+(ert-deftest romacs-page-is-mended-after-a-quit-as-it-is-put-back ()
+  (let* ((trees (apply #'romacs-page-tests--chips (mapcar #'number-to-string (number-sequence 1 9)))) (rows (romacs-page-tests--rows '(1 . "17") '(2)))
+         (undo (symbol-function 'primitive-undo)) (writes 0) (last 0)
+         (stops (lambda (&rest _) (when (= (cl-incf writes) last) (signal 'quit nil))))
+         ;; A forced quit: some of it is undone, whatever `inhibit-quit' says.
+         (tear (lambda (section)
+                 (setq writes 0)
+                 (add-hook 'after-change-functions stops nil t)
+                 (cl-letf (((symbol-function 'primitive-undo) (lambda (n list) (funcall undo n (take 2 list)) (signal 'quit nil))))
+                   (should (eq 'quit (condition-case nil (romacs-page-replace section) (quit 'quit)))))
+                 (remove-hook 'after-change-functions stops t)
+                 (should (eq buffer-undo-list t)))))
+    (romacs-page-tests--with (romacs-page-tests--page rows trees)
+      (let ((whole (buffer-string)))
+        (romacs-page-goto 'trees "9")
+        ;; The second time as it is mended.
+        (dolist (at '(5 2))
+          (setq last at)
+          (funcall tear (romacs-page-tests--chips "1" "x" "3" "y" "5" "z" "9"))
+          (should-not (equal (buffer-string) whole)))
+        (romacs-page-replace (romacs-page-tests--rows '(1 . "19") '(2)))
+        (should (equal (romacs-page-selected-name) '(trees "9")))
+        (let ((text (buffer-string)))
+          (with-temp-buffer
+            (romacs-page-show (romacs-page-tests--page (romacs-page-tests--rows '(1 . "19") '(2)) trees))
+            (should (equal-including-properties text (buffer-string)))))
+        (romacs-page-replace rows)
+        (should (equal-including-properties whole (buffer-string)))))))
+
 ;; Defects: the part in view taken for all of a section, which is then there
 ;; twice; an item out of view that cannot be written.
 (ert-deftest romacs-page-is-written-whole-while-narrowed ()

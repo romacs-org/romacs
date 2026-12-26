@@ -284,19 +284,34 @@ in their places."
       (set-marker end nil)
       (point))))
 
+(defvar-local romacs-page--torn nil
+  "What was not put back, (BEG END . TEXT), as a second quit stopped even that,
+or nil: markers around what should say TEXT.")
+
 (defun romacs-page--rewrite (beg end texts)
   "Have BEG to END say TEXTS (`romacs-page--write'), or, when a quit or an
 error stops that, what they said before.  What was written is undone alone:
 markers and overlays in the rest stay where they are."
-  (let ((edits (prepare-change-group)) (done nil)
-        ;; None of them may be forgotten, however many there are.
-        (undo-limit most-positive-fixnum) (undo-strong-limit most-positive-fixnum) (undo-outer-limit nil))
-    (unwind-protect
-        (progn (activate-change-group edits)
-               (prog1 (romacs-page--write beg end texts) (setq done t)))
+  (let* ((torn (cons (copy-marker beg) (cons (copy-marker end t) (buffer-substring beg end)))) (done nil)
+         ;; The edits of this write alone, and all: none may be forgotten.
+         (buffer-undo-list nil) (edits (prepare-change-group))
+         (undo-limit most-positive-fixnum) (undo-strong-limit most-positive-fixnum) (undo-outer-limit nil))
+    (unwind-protect (prog1 (romacs-page--write beg end texts) (setq done t))
       ;; What is told of changes may be what failed.
-      (let ((inhibit-quit t) (inhibit-modification-hooks t))
-        (if done (accept-change-group edits) (cancel-change-group edits))))))
+      (let ((inhibit-quit t) (inhibit-modification-hooks t) (before romacs-page--torn))
+        (unless done
+          ;; A forced quit does not heed `inhibit-quit'.
+          (unless before (setq romacs-page--torn torn))
+          (cancel-change-group edits)
+          (setq romacs-page--torn before))
+        (set-marker (car torn) nil)
+        (set-marker (cadr torn) nil)))))
+
+(defun romacs-page--items-of (text)
+  "TEXT, of whole items, as the texts of each."
+  (let ((at 0))
+    (cl-loop while (< at (length text))
+             collect (substring text at (setq at (or (next-single-property-change at 'romacs-page-item text) (length text)))))))
 
 (defvar-local romacs-page--starts nil
   "Where sections were found last, ((KEY . MARKER) ...): a hint, as the text
@@ -360,12 +375,22 @@ their items.  Those that are outside of BEG to END move as text does."
             (when start (set-window-start window (romacs-page--back start (window-start window) beg end) t)))
           (set-buffer-modified-p nil))))))
 
+(defun romacs-page--mend ()
+  "Put back what a second quit left torn."
+  (pcase romacs-page--torn
+    (`(,beg ,end . ,text)
+     (romacs-page--change-at (marker-position beg) (marker-position end) (romacs-page--items-of text))
+     (set-marker beg nil)
+     (set-marker end nil)
+     (setq romacs-page--torn nil))))
+
 (defun romacs-page--change (texts &optional key)
   "Have the section KEY, or the whole page without one, say TEXTS.
 A page that is narrowed is written all the same, and stays so."
   (unwind-protect
       (save-restriction
         (widen)
+        (romacs-page--mend)
         (if-let* ((at (if key (romacs-page--section key) (cons (point-min) (point-max)))))
             (romacs-page--change-at (car at) (cdr at) texts)
           (when texts (error "The page has no section %S" key))))
