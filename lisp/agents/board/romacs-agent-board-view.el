@@ -155,23 +155,33 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
     labels))
 
 (defun romacs-agent-board--text (summary)
-  "What a filter's words match in SUMMARY: title, project, provider, model."
-  (downcase (string-join (delq nil (list (romacs-agent-summary-title summary)
-                                         (romacs-agent-summary-cwd summary)
-                                         (romacs-agent-summary-provider summary)
-                                         (romacs-agent-summary-model summary)))
-                         " ")))
+  "What a filter's words match in SUMMARY: title, project, provider, model.
+Folded by `romacs-search-fold', as the recorded sessions' index has it."
+  (romacs-search-fold
+   (string-join (delq nil (list (romacs-agent-summary-title summary)
+                                (romacs-agent-summary-cwd summary)
+                                (romacs-agent-summary-provider summary)
+                                (romacs-agent-summary-model summary)))
+                " ")))
+
+(defun romacs-agent-board--search-words (words)
+  "What the filter's WORDS look for: (parent . ID) for `parent:ID' as typed,
+else the word folded as `romacs-agent-board--text' has its text."
+  (mapcar (lambda (word)
+            (if (string-prefix-p "parent:" word)
+                (cons 'parent (string-remove-prefix "parent:" word))
+              (romacs-search-fold word)))
+          words))
 
 (defun romacs-agent-board--text-matches-p (text words &optional parent)
-  "Whether lower-case TEXT and PARENT match all filter terms in WORDS."
+  "Whether folded TEXT and PARENT match all WORDS.
+WORDS are of `romacs-agent-board--search-words'."
   (cl-every (lambda (word)
-              (if (string-prefix-p "parent:" word)
-                  (equal parent (substring word (length "parent:")))
-                (string-search (downcase word) text)))
+              (if (consp word) (equal parent (cdr word)) (string-search word text)))
             words))
 
 (defun romacs-agent-board--matches-p (summary words)
-  "Whether SUMMARY matches all filter terms in WORDS."
+  "Whether SUMMARY matches all WORDS of `romacs-agent-board--search-words'."
   (or (null words)
       (romacs-agent-board--text-matches-p (romacs-agent-board--text summary) words
                                           (romacs-agent-summary-parent summary))))
@@ -205,8 +215,8 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
               (< x y))))))
 
 (defun romacs-agent-board--parent-filter-p (words)
-  "Whether filter WORDS include an explicit `parent:ID' drill-down."
-  (and (cl-some (lambda (word) (string-prefix-p "parent:" word)) words) t))
+  "Whether WORDS of `romacs-agent-board--search-words' select a parent."
+  (and (cl-some #'consp words) t))
 
 (defun romacs-agent-board--child-keys (session children keys)
   "Unsettled state KEYS of SESSION's direct delegated CHILDREN."
@@ -243,15 +253,16 @@ label.  Another machine's are not looked for here."
           :children (romacs-agent-board--child-keys session children keys))))
 
 (defun romacs-agent-board--history-text (item cwd)
-  "Lower-case searchable text for transcript ITEM in project CWD."
-  (downcase (string-join (delq nil (list (plist-get item :title) cwd
-                                         (when-let* ((h (plist-get item :harness))) (format "%s" h))))
-                         " ")))
+  "Folded searchable text for transcript ITEM in project CWD."
+  (romacs-search-fold
+   (string-join (delq nil (list (plist-get item :title) cwd
+                                (when-let* ((h (plist-get item :harness))) (format "%s" h))))
+                " ")))
 
-(defun romacs-agent-board--history-rows (history view projects now)
-  "Project newest-first HISTORY for VIEW using PROJECTS at NOW."
-  (let* ((words (plist-get view :words))
-         (only (plist-get view :project))
+(defun romacs-agent-board--history-rows (history words view projects now)
+  "Project newest-first HISTORY for VIEW using PROJECTS at NOW.
+WORDS are VIEW's, by `romacs-agent-board--search-words'."
+  (let* ((only (plist-get view :project))
          (items (seq-filter (lambda (item)
                               (or (null words)
                                   (romacs-agent-board--text-matches-p
@@ -294,7 +305,7 @@ label.  Another machine's are not looked for here."
   "Project a prepared LISTING into flat rows for VIEW."
   (pcase-let* ((`(,sessions ,children ,asks ,roots ,history ,projects ,keys) listing)
                (now (float-time))
-               (words (plist-get view :words))
+               (words (romacs-agent-board--search-words (plist-get view :words)))
                (settled-view (and (plist-get view :settled) t))
                (only (plist-get view :project))
                (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
@@ -305,7 +316,7 @@ label.  Another machine's are not looked for here."
                                            (romacs-agent-board--matches-p session words))
                                  collect (romacs-agent-board--thread-row session children asks projects now keys))))
     (append threads
-            (when settled-view (romacs-agent-board--history-rows history view projects now)))))
+            (when settled-view (romacs-agent-board--history-rows history words view projects now)))))
 
 (defun romacs-agent-board-rows (sessions history view)
   "The board's flat rows for SESSIONS and HISTORY in VIEW.

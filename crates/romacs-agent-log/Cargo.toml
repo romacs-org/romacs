@@ -9,6 +9,7 @@ description = "Agent harnesses' own logs and the recorded sessions, read without
 
 [dependencies]
 memchr.workspace = true
+romacs-core = { path = "../romacs-core" }
 romacs-json = { path = "../romacs-json" }
 rustix.workspace = true
 serde.workspace = true

@@ -113,6 +113,11 @@ so on the user's state root a test would reach their real ones."
     (should (equal (romacs-agent-board-tests--ids (rows :words '("opus" "theme"))) '("b")))
     (should-not (rows :words '("docs")))
     (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead" "docs"))) '("w")))
+    ;; Only `parent:' as typed selects: in another case it is text.
+    (mk "t" "ΦΩΣ parent:lead" 'idle 45)
+    (should (equal (romacs-agent-board-tests--ids (rows :words '("Parent:lead"))) '("t")))
+    (mk "g" "Διόρθωση ΣΦΑΛΜΆΤΩΝ" 'idle 50)
+    (should (equal (romacs-agent-board-tests--ids (rows :words '("διορθωση" "σφαλμάτων"))) '("g")))
     (should-not (rows :words '("nothing")))))
 
 (ert-deftest romacs-agent-board-lists-transcripts-flat ()
@@ -192,9 +197,13 @@ so on the user's state root a test would reach their real ones."
 (ert-deftest romacs-agent-board-a-filter-matches-history-and-threads ()
   (romacs-agent-board-tests--with
     (mk "a" "parser" 'idle 10)
-    (let ((history (list (list :path "/h/x" :title "theme notes" :cwd "/p/three" :mtime now))))
-      (should (equal (romacs-agent-board-tests--ids (rows :history history :words '("theme") :settled t))
+    (let ((history (list (list :path "/h/x" :title "theme Σημειώσεις" :cwd "/p/three" :mtime now))))
+      (should (equal (romacs-agent-board-tests--ids (rows :history history :words '("σημειωσεισ") :settled t))
                      '("/h/x")))
+      (let ((history (cons (list :path "/h/t" :title "ΦΩΣ parent:a" :cwd "/p/three" :mtime now) history)))
+        (should (equal (romacs-agent-board-tests--ids (rows :history history :words '("Parent:a" "φως") :settled t))
+                       '("/h/t")))
+        (should-not (rows :history history :words '("parent:a") :settled t)))
       (should-not (rows :history history :words '("theme")))
       (should-not (rows :history history :words '("nothing") :settled t)))))
 
