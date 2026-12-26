@@ -54,5 +54,46 @@ one not reached: no error leaves the attempt, and its turn ends once."
          (should-not (gethash id romacs-agent--note-hosts))
          (should (= again 1)))))))
 
+(ert-deftest romacs-agent-dead-peer-resumed-ring-exits-before-replay ()
+  "An accepted follow-up survives a ring exit reported only by status."
+  (romacs-agent-dead-host-tests--with
+   'claude (format "while read -r line; do case $line in *'\"go\"'*) echo '%s';; esac; done"
+                   (cdar romacs-agent-dead-host-tests--done))
+   (lambda (run)
+     (romacs-agent-dead-host-tests--resuming
+      run
+      (lambda (session)
+        (romacs-agent-dead-host-tests--prompt run 'claude)
+        (romacs-agent-dead-host-tests--wait "answer" (lambda () (romacs-agent-dead-host-tests--wakes run)))
+        (setf (romacs-agent-dead-host-tests--wakes run) nil)
+        (romacs-agent-stop session 'reaped)
+        (delete-process (romacs-agent-dead-host-tests--host run))
+        (romacs-agent-dead-host-tests--settle)
+        (with-temp-file romacs-agent-claude-program (insert "#!/bin/sh\nread -r line\nexit 1\n"))
+        ;; Lose the reply to attach, leaving the real sentinel and status file.
+        (cl-letf* ((parent (romacs-agent-get (plist-get (romacs-agent-options session) :parent)))
+                   (frame (symbol-function 'romacs-agent--frame))
+                   ((symbol-function 'romacs-agent--frame)
+                    (lambda (conn) (prog1 (funcall frame conn) (set-process-filter conn #'ignore)))))
+          (should (equal "queued" (gethash "delivery" (romacs-agent-tools--message-to parent session "one more" "auto"))))
+          (romacs-agent-dead-host-tests--wait "connection" (lambda () (process-live-p (romacs-agent-connection session))))
+          (romacs-agent--line session (romacs-mcp--object "type" "finish")))
+        (romacs-agent-dead-host-tests--wait "exit" (lambda () (eq (romacs-agent-state session) 'ended)))
+        (romacs-agent-dead-host-tests--settle)
+        (should (romacs-agent--ring-host-p session))
+        (should (romacs-agent-failed session))
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("one more")))
+        (should (= (romacs-agent-dead-host-tests--told run) 1))
+        (should (string-search "harness exited" (car (romacs-agent-dead-host-tests--wakes run))))
+        (let ((seq (gethash "seq" (romacs-agent--read-status session))))
+          (should (= seq (romacs-agent-done-seq session)))
+          (romacs-agent--record session (romacs-mcp--object "seq" seq "exit" 1))
+          (romacs-agent--caught-up-p session))
+        (should (= (romacs-agent-dead-host-tests--exits run) 1))
+        (setq session (romacs-agent-dead-host-tests--load run))
+        (romacs-agent-dead-host-tests--settle)
+        (should (= (romacs-agent-dead-host-tests--told run) 1))
+        (should (equal (mapcar #'romacs-agent-item-text (romacs-agent-queue session)) '("one more"))))))))
+
 (provide 'romacs-agent-dead-peer-tests)
 ;;; romacs-agent-dead-peer-tests.el ends here

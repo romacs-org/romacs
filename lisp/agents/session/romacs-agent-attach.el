@@ -495,11 +495,9 @@ while it does not yet listen; the connection it replaces is let go."
     (romacs-agent--ensure-host session)))
 
 (defun romacs-agent--caught-up-p (session)
-  "Replay what SESSION's last supervisor journaled since it started, unseen
-here; non-nil when that ends with the harness's exit.  While a launch of
-SESSION waits for its supervisor, only an exit after a `run' note past
-what it had seen as it launched counts: an earlier run's exit is no end
-of the one launched.
+  "Replay SESSION's unseen records and return non-nil if its harness exited.
+While awaiting a launch, require a new run and exit in the journal
+or final status past the sequence seen at launch.
 What the replay folded is kept, so the next start reads on from there."
   ;; Begun by this editor, it has read none: on from what it was sent.
   (unless (romacs-agent-journal-start session) (romacs-agent--read-on-from-seen session))
@@ -522,8 +520,10 @@ What the replay folded is kept, so the next start reads on from there."
         (when-let* ((status (and (or partial (not ended)) (romacs-agent--read-status session)))
                     ((romacs-agent--exited-after-p status (and launching seen))))
           (when (and partial (romacs-agent--result-ahead session status)) (romacs-agent--fold-unseen session))
-          (romacs-agent--apply-status session status partial)
-          (setf (romacs-agent-state session) (romacs-agent--ended-state session) ended t)))
+          (unless (and launching (romacs-agent--fold-launch-exit session status seen))
+            (romacs-agent--apply-status session status partial)
+            (setf (romacs-agent-state session) (romacs-agent--ended-state session)))
+          (setq ended t)))
       (when ended (romacs-agent--finish-attachment session) t))))
 
 (defun romacs-agent--run-ended (session)
