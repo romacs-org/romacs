@@ -21,6 +21,7 @@
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
 (declare-function romacs-mail-name-rows "romacs-mail" (result))
 (declare-function romacs-mail-find-view-buffer "romacs-mail-bridge" (thread &optional message))
+(declare-function romacs-mail-open-message-buffer "romacs-mail-bridge" (msg decrypt wanted-p))
 (declare-function romacs-mail-open-thread-buffer "romacs-mail-bridge" (thread &optional query keep-unread))
 
 (declare-function romacs-mail-attachment-file "romacs-mail-commands" (name dest))
@@ -43,14 +44,13 @@
     (`("message" ,name) (list :message name))
     (_ (user-error "Specify thread or message (or open a mail view first)"))))
 
-(defun romacs-agent-mail--show-read-ui (thread message query)
-  "Open THREAD or MESSAGE in a mail view beside the user, not marking it read."
+(defun romacs-agent-mail--show-thread (thread query)
+  "Open THREAD beside the user with QUERY, leaving unread mail unread."
   (require 'romacs-mail-bridge)
-  (when thread
-    (let ((buf (or (romacs-mail-find-view-buffer thread message)
-                   (romacs-mail-open-thread-buffer thread query t))))
-      (when (buffer-live-p buf)
-        (romacs-display-buffer-beside buf)))))
+  (let ((buf (or (romacs-mail-find-view-buffer thread)
+                 (romacs-mail-open-thread-buffer thread query t))))
+    (when (buffer-live-p buf)
+      (romacs-display-buffer-beside buf))))
 
 (defun romacs-agent-mail--row-unread-p (row)
   "Return non-nil when message or tree ROW carries the `unread' tag."
@@ -163,32 +163,43 @@ ROWS, and call ON-READY."
                                   tid rows res map nil unread-only offset limit))))))))
      reject)))
 
-(defun romacs-agent-mail--read-messages (tid mid opts resolve reject)
-  "Handle `mail_read' in `messages' mode for TID or MID with OPTS plist."
+(defun romacs-agent-mail--message-reply (tid msgs matches opts show-p)
+  "Format MSGS for TID with MATCHES and OPTS.  SHOW-P requests one reply beside the user."
+  (pcase-let* ((offset (plist-get opts :offset))
+               (limit (plist-get opts :limit))
+               (`(,slice . ,total) (romacs-agent-mail--slice-messages
+                                   msgs (plist-get opts :unread-only) matches offset limit))
+               (cap (max 1 (or (plist-get opts :max-body) (if (= (length slice) 1) 32000 8000))))
+               (decrypt (plist-get opts :decrypt))
+               (messages (romacs-agent-mail--format-message-slice slice cap decrypt)))
+    (when (and show-p slice (null (cdr msgs)))
+      (require 'romacs-mail-bridge)
+      (when-let* ((buf (romacs-mail-open-message-buffer (car slice) decrypt show-p)))
+        (romacs-display-buffer-beside buf)))
+    (romacs-mcp--object
+     "mode" "messages" "thread" (or tid :null)
+     "total" total "offset" offset "limit" limit
+     "next_offset" (if (< (+ offset (length slice)) total) (+ offset (length slice)) :null)
+     "messages" messages)))
+
+(defun romacs-agent-mail--read-messages (tid mid opts resolve reject waiting-p)
+  "Read TID or MID with OPTS, showing MID only while WAITING-P holds."
   (let ((params (if mid
                     (romacs-agent-rpc-object "message" mid)
                   (romacs-agent-rpc-object "thread" tid)))
+        (windows (and mid (plist-get opts :show) (mapcar #'window-buffer (window-list))))
         (words (plist-get opts :words)))
     (romacs-agent-mail--rpc
      "show" params
      (lambda (res)
        (let ((msgs (append (or (gethash "messages" res) []) nil)))
-         (cl-flet ((answer (matches)
-                     (pcase-let* ((offset (plist-get opts :offset))
-                                  (limit (plist-get opts :limit))
-                                  (`(,slice . ,total)
-                                   (romacs-agent-mail--slice-messages
-                                    msgs (plist-get opts :unread-only) matches offset limit))
-                                  (cap (max 1 (or (plist-get opts :max-body)
-                                                    (if (= (length slice) 1) 32000 8000)))))
-                       (funcall resolve
-                                (romacs-mcp--object
-                                 "mode" "messages" "thread" (or tid :null)
-                                 "total" total "offset" offset "limit" limit
-                                 "next_offset" (if (< (+ offset (length slice)) total)
-                                                   (+ offset (length slice)) :null)
-                                 "messages" (romacs-agent-mail--format-message-slice
-                                             slice cap (plist-get opts :decrypt)))))))
+         (cl-labels ((show-p ()
+                       ;; A late reply must not replace a newer view.
+                       (and (funcall waiting-p) (equal windows (mapcar #'window-buffer (window-list)))))
+                     (answer (matches)
+                       (when (funcall waiting-p)
+                         (funcall resolve (romacs-agent-mail--message-reply
+                                           tid msgs matches opts (and windows #'show-p))))))
            (if (and words tid)
                (romacs-agent-mail--rpc
                 "filter" (romacs-agent-rpc-object "thread" tid "words" (vconcat words))
@@ -196,34 +207,35 @@ ROWS, and call ON-READY."
                   (answer (romacs-agent-mail--by-name (gethash "matches" fres))))
                 reject)
              (answer nil)))))
-     reject)))
+     reject waiting-p)))
 
 (defun romacs-agent-mail--read (arguments)
   "Read messages or reply tree of a mail thread or single message."
   (require 'romacs-mail)
   (let* ((mode (or (romacs-mcp-arg arguments "mode") "messages"))
          (filter (romacs-mcp-arg arguments "filter"))
-         (opts (list :words (and (stringp filter) (split-string filter nil t))
+         (show (eq (romacs-agent-mail--bool-arg arguments "show") t))
+         (opts (list :show show :words (and (stringp filter) (split-string filter nil t))
                      :unread-only (eq (romacs-agent-mail--bool-arg arguments "unread_only") t)
                      :decrypt (not (eq (romacs-agent-mail--bool-arg arguments "decrypt") :false))
                      :limit (max 1 (min 100 (or (romacs-mcp-arg arguments "limit") 20)))
                      :offset (max 0 (or (romacs-mcp-arg arguments "offset") 0))
-                     :max-body (romacs-mcp-arg arguments "max_body_chars")))
-         (show (eq (romacs-agent-mail--bool-arg arguments "show") t)))
+                     :max-body (romacs-mcp-arg arguments "max_body_chars"))))
     (unless (member mode '("messages" "tree"))
       (user-error "mode must be \"messages\" or \"tree\""))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
-     (lambda (resolve reject)
+     (lambda (resolve reject waiting-p)
        (let* ((target (romacs-agent-mail--resolve-read-target arguments))
               (tid (plist-get target :thread))
               (mid (plist-get target :message)))
-         (when show (romacs-agent-mail--show-read-ui tid mid (romacs-mcp-arg arguments "query")))
+         (when (and show tid) (romacs-agent-mail--show-thread tid (romacs-mcp-arg arguments "query")))
          (if (equal mode "tree")
              (if tid
                  (romacs-agent-mail--read-tree tid arguments opts resolve reject)
                (funcall reject "tree mode requires a thread"))
-           (romacs-agent-mail--read-messages tid mid opts resolve reject)))))))
+           (romacs-agent-mail--read-messages tid mid opts resolve reject waiting-p))))
+     nil #'identity)))
 
 ;;;; mail_attachment
 
