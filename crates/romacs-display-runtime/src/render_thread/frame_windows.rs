@@ -24,7 +24,7 @@ mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
 pub(super) use native::{SHOWS_BEHIND, enable_text_input};
-pub(crate) use render_state::{GuiFrameRenderState, ImePreedit};
+pub(crate) use render_state::{GuiFrameRenderState, ImePreedit, OverlayState};
 pub(super) use render_state::newly_active_presentation;
 
 /// Give WINDOW a one-unit minimum size and resize increment.
@@ -654,6 +654,15 @@ impl GuiFrameWindowManager {
             .get(&winit_id)
             .copied()
             .and_then(move |id| self.windows.get_mut(&FrameKey::Adopted(id)))
+    }
+
+    /// The largest device scale a native window has, 0 without one: what
+    /// the surfaces windows share are drawn at.
+    pub(super) fn max_scale(&self) -> f32 {
+        self.windows.values()
+            .filter(|window| window.window().is_some())
+            .map(|window| px::narrow(window.scale_factor()))
+            .fold(0.0, f32::max)
     }
 
     pub(super) fn for_each_top_level_window(&self, mut f: impl FnMut(&GuiFrameWindowState)) {

@@ -17,6 +17,7 @@
 (eval-when-compile (require 'cl-lib))
 (require 'seq)
 (require 'subr-x)
+(require 'romacs-quantity)
 (require 'romacs-attach-core)
 (require 'romacs-attach-storage)
 (require 'romacs-attach-preview)
@@ -57,13 +58,13 @@ place ITEM had.
 Their owned files are deleted when the mode ends.")
 
 ;;;###autoload
-(cl-defun romacs-attach-tray-setup (&key consumer anchor redisplay)
+(cl-defun romacs-attach-tray-setup (&key consumer anchor redisplay tells-keys)
   "Make the current buffer a tray host for CONSUMER (a symbol, or a
 function returning (SYMBOL . CONTEXT)).  With REDISPLAY, a function, the
 host draws `romacs-attach-tray-string' itself and REDISPLAY runs when it
-changes; else the tray shows before ANCHOR, a marker.  Nothing is
+changes, and with TELLS-KEYS it shows edit mode's keys (`romacs-attach-edit-keys'); else the tray shows before ANCHOR, a marker.  Nothing is
 installed until the first item arrives."
-  (setq romacs-attach--tray (list :consumer consumer :anchor anchor :redisplay redisplay))
+  (setq romacs-attach--tray (list :consumer consumer :anchor anchor :redisplay redisplay :tells-keys tells-keys))
   (add-hook 'kill-buffer-hook #'romacs-attach--killed nil t))
 
 (defun romacs-attach--killed ()
@@ -110,49 +111,75 @@ cached until its items or plan change; nil without items."
           (plist-put romacs-attach--tray :string string)
           string))))
 
-(defun romacs-attach--current ()
-  "The index of the chip a tray tells of: the selected one, else the last."
-  (or (romacs-attach--index) (1- (length romacs-attach-items))))
+(defvar-local romacs-attach--pointed nil
+  "The id of the chip the host's point is on, or nil.")
 
-(defun romacs-attach--chips (limit &optional height)
+(defun romacs-attach-point-to (id)
+  "Light chip ID, the one the host's point is on, or none when nil."
+  (unless (equal id romacs-attach--pointed)
+    (setq romacs-attach--pointed id)
+    (when romacs-attach-items (romacs-attach--redraw))))
+
+(defun romacs-attach--index-of (id)
+  "The index of chip ID in the tray, or nil."
+  (and id (seq-position romacs-attach-items id (lambda (item id) (equal (plist-get item :id) id)))))
+
+(defun romacs-attach--current ()
+  "The index of the chip a tray tells of: the selected one, else the one
+point is on, else the last."
+  (or (romacs-attach--index) (romacs-attach--index-of romacs-attach--pointed)
+      (1- (length romacs-attach-items))))
+
+(defun romacs-attach--lit-p (entry)
+  "Whether plan ENTRY's chip is the one selected, or while none is the one
+point is on."
+  (romacs-attach-selected-p (plist-get (car entry) :id)))
+
+(defun romacs-attach--chips (limit chip gap)
   "The tray's chips, at most LIMIT with the current one among them, the
-others counted; thumbnails HEIGHT pixels tall (`romacs-attach--chip')."
+others counted: each as CHIP makes it of its plan entry, its number and
+whether it is lit, GAP between them."
   (pcase-let* ((current (plist-get (nth (romacs-attach--current) romacs-attach-items) :id))
                (`(,shown ,before ,after)
                 (romacs-attach--shown (plist-get romacs-attach--tray :plan) current limit)))
-    (concat (and (> before 0) (propertize (format "+%d  " before) 'face 'romacs-attach-badge))
+    (concat (and (> before 0) (propertize (format "+%d%s" before gap) 'face 'romacs-attach-badge))
             (string-join
-             (seq-map-indexed
-              (lambda (entry i)
-                (romacs-attach--chip entry (+ before i 1)
-                                     (equal (plist-get (car entry) :id) romacs-attach--selected) height))
-              shown)
-             "  ")
-            (and (> after 0) (propertize (format "  +%d" after) 'face 'romacs-attach-badge)))))
+             (seq-map-indexed (lambda (entry i) (funcall chip entry (+ before i 1) (romacs-attach--lit-p entry))) shown)
+             gap)
+            (and (> after 0) (propertize (format "%s+%d" gap after) 'face 'romacs-attach-badge)))))
 
 (defun romacs-attach--told (columns)
-  "The current chip in words of at most COLUMNS (`romacs-attach--detail')."
-  (let ((index (romacs-attach--current)))
-    (romacs-attach--detail (nth index romacs-attach-items) (1+ index) columns)))
+  "The lit chip, or the only one, in words of at most COLUMNS
+\(`romacs-attach--detail'); how many there are while none of them is lit."
+  (if (or (romacs-attach--index) (romacs-attach--index-of romacs-attach--pointed) (not (cdr romacs-attach-items)))
+      (romacs-attach--detail (nth (romacs-attach--current) romacs-attach-items) columns)
+    (let ((count (romacs-counted (length romacs-attach-items)
+                                 (if (seq-every-p (lambda (item) (string-prefix-p "image/" (or (plist-get item :mime) "")))
+                                                  romacs-attach-items)
+                                     "image" "file"))))
+      (if (> (string-width count) columns) "" (romacs-attach--glued (propertize count 'face 'romacs-attach-badge))))))
 
 (defun romacs-attach--render-tray ()
   "The tray as lines: at most `romacs-attach-tray-max-chips' chips, and the
 current one in words."
-  (concat (romacs-attach--chips romacs-attach-tray-max-chips) "  "
+  (concat (romacs-attach--chips romacs-attach-tray-max-chips #'romacs-attach--chip "  ") "  "
           (romacs-attach--told (* 2 romacs-attach-label-width)) "\n"))
 
 (defun romacs-attach-tray-row (columns height)
   "The tray as one row of COLUMNS, HEIGHT pixels tall: the chips that fit
-beside the current one in words at its right end, the others counted."
+beside `romacs-attach--told' at its right end, the others counted."
   (let* ((cell (string-pixel-width "0"))
          (limit (min (length romacs-attach-items) romacs-attach-tray-max-chips))
-         (chips (romacs-attach--chips limit height))
-         ;; Chips of images look alike: the current one's name always shows.
+         (row (lambda ()
+                (romacs-attach--chips
+                 limit (lambda (entry number lit) (romacs-attach--card-chip entry number lit height)) "   ")))
+         (chips (funcall row))
+         ;; Chips of images look alike: the words for them always have room.
          (room (- columns (min 24 (/ columns 3))))
          (width nil))
     (while (and (> (setq width (ceiling (string-pixel-width chips) cell)) room) (> limit 1))
       (setq limit (1- limit)
-            chips (romacs-attach--chips limit height)))
+            chips (funcall row)))
     (let ((told (romacs-attach--told (- columns width 2))))
       (if (string-empty-p told) chips
         ;; The last column is the truncation glyph's.
@@ -207,8 +234,7 @@ calls COMMIT and leaves the tray as it was."
 
 (defun romacs-attach--index ()
   "The selected chip's index in the tray."
-  (seq-position romacs-attach-items romacs-attach--selected
-                (lambda (item id) (equal (plist-get item :id) id))))
+  (romacs-attach--index-of romacs-attach--selected))
 
 (defun romacs-attach--select (id)
   "Select chip ID and redraw."
@@ -285,6 +311,7 @@ are now: what changed since stays."
   "<left>" #'romacs-attach-edit-previous
   "M-f" #'romacs-attach-edit-move-right "M-b" #'romacs-attach-edit-move-left
   "d" #'romacs-attach-edit-remove "C-d" #'romacs-attach-edit-remove "DEL" #'romacs-attach-edit-remove
+  "<delete>" #'romacs-attach-edit-remove
   "u" #'romacs-attach-edit-undo "C-/" #'romacs-attach-edit-undo
   "c" #'romacs-attach-edit-caption
   "RET" #'romacs-attach-edit-view "SPC" #'romacs-attach-edit-view "v" #'romacs-attach-edit-view
@@ -303,6 +330,37 @@ one of them opened (a caption's prompt)."
 (defvar romacs-attach--edit-exit nil
   "The function that ends edit mode's transient map while edit mode lasts,
 else nil.")
+
+(defvar romacs-popup-hints-inhibit)
+
+(defun romacs-attach--with-edit-map (keep exit)
+  "Set edit mode's transient map while KEEP says so, then call EXIT.  Its
+keys pop up as hints unless the host tells them."
+  (let ((romacs-popup-hints-inhibit (or (plist-get romacs-attach--tray :tells-keys)
+                                        (bound-and-true-p romacs-popup-hints-inhibit))))
+    (set-transient-map romacs-attach-edit-map keep exit)))
+
+(defun romacs-attach--edit-key (command)
+  "The shortest key of COMMAND in edit mode."
+  (car (sort (mapcar #'key-description (where-is-internal command romacs-attach-edit-map))
+             (lambda (a b) (< (length a) (length b))))))
+
+(defun romacs-attach-selected-p (id)
+  "Whether chip ID is the one lit: selected, or while none is, at point."
+  (and id (equal id (or romacs-attach--selected romacs-attach--pointed))))
+
+(defun romacs-attach-editing-p ()
+  "Whether the keys go to this tray's chips."
+  (and romacs-attach--selected t))
+
+(defun romacs-attach-edit-keys ()
+  "Edit mode's main keys, a list of (KEY . LABEL), while a chip is selected."
+  (when romacs-attach--selected
+    (mapcar (pcase-lambda (`(,commands . ,label))
+              (cons (mapconcat #'romacs-attach--edit-key (ensure-list commands) "/") label))
+            '(((romacs-attach-edit-next romacs-attach-edit-previous) . "select") (romacs-attach-edit-remove . "remove")
+              (romacs-attach-edit-caption . "caption") (romacs-attach-edit-view . "view")
+              (romacs-attach-edit-quit . "done")))))
 
 (defun romacs-attach--read-caption ()
   "Read the selected chip's caption with edit mode's map set aside, so the
@@ -328,7 +386,7 @@ runs as usual.  Removed owned files are deleted when it ends."
     (romacs-attach--select (or id (plist-get (car (last romacs-attach-items)) :id)))
     ;; The viewer opened from a chip keeps the mode while it shows.
     (setq romacs-attach--edit-exit
-          (set-transient-map romacs-attach-edit-map
+          (romacs-attach--with-edit-map
                              (romacs-attach--in-maps '(romacs-attach-edit-map romacs-attach-view-map)
                                                      #'romacs-attach-edit-quit)
                              (lambda ()

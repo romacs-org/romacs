@@ -222,6 +222,14 @@ PROC, then run and \"open\" (its handshake waited for the connection)."
       (romacs--proc-set proc 'status 'run)
       (romacs--exec-sentinel proc "open\n")))))
 
+(defun romacs--process-encode (proc string)
+  "STRING, or nil, as the bytes PROC's encoding sends.  A multibyte one
+settles PROC's end-of-line format first, as a send does."
+  (if (not (multibyte-string-p string)) string
+    (let ((coding (romacs--complement-process-encoding-system (romacs--proc-get proc 'encode))))
+      (romacs--proc-set proc 'encode coding)
+      (encode-coding-string string coding t))))
+
 (defun romacs--send-process (proc string)
   "send_process: encode STRING as PROC's encoding requires, and write it.
 While the channel is full, wait at most 20 ms, until PROC can take
@@ -232,14 +240,9 @@ channel holds is written only by a send (`romacs--proc-send'): a send
 that quits leaves the rest for the next send to PROC, and the send's own
 wait, given PROC as SEND-PROC, ends once PROC can take more."
   (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
-  (let ((bytes string))
-    (if (multibyte-string-p string)
-        (let ((coding (romacs--complement-process-encoding-system (romacs--proc-get proc 'encode))))
-          (romacs--proc-set proc 'encode coding)
-          (setq bytes (encode-coding-string string coding t))))
-    (if (not (romacs--proc-send proc bytes))
-        (while (not (romacs--proc-send proc nil))
-          (romacs--wait-reading-process-output 0.02 nil 0 nil proc)))))
+  (if (not (romacs--proc-send proc (romacs--process-encode proc string)))
+      (while (not (romacs--proc-send proc nil))
+        (romacs--wait-reading-process-output 0.02 nil 0 nil proc))))
 
 ;; GNU process.c `Fprocess_send_string'.
 (defun process-send-string (process string)
@@ -261,19 +264,12 @@ and bounds what a slow peer leaves unread with `romacs-process-unsent-bytes'
 any send: call it on an accepted or connected one."
   (let ((proc (romacs--get-process process)))
     (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
-    (romacs--proc-send proc (if (and string (multibyte-string-p string))
-                                (let ((coding (romacs--complement-process-encoding-system (romacs--proc-get proc 'encode))))
-                                  (romacs--proc-set proc 'encode coding)
-                                  (encode-coding-string string coding t))
-                              string)
-                      t)))
+    (romacs--proc-send proc (romacs--process-encode proc string) t)))
 
 ;; GNU process.c `Fprocess_send_region'.
 (defun process-send-region (process start end)
   "Send current contents of region as input to PROCESS."
-  (let ((proc (romacs--get-process process)))
-    (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
-    (romacs--send-process proc (buffer-substring-no-properties start end)))
+  (romacs--send-process (romacs--get-process process) (buffer-substring-no-properties start end))
   nil)
 
 ;; GNU process.c `Fprocess_send_eof'.
@@ -370,15 +366,6 @@ CONTEXT through `command-error-function', then the pause."
         (funcall command-error-function err context nil)))
   (if (> process-error-pause-time 0) (sleep-for process-error-pause-time)))
 
-(defun romacs--process-call (function args context)
-  "internal_condition_case_1 around FUNCTION: an error is reported, unless
-`debug-on-error' lets it through."
-  (if debug-on-error
-      (apply function args)
-    (condition-case err
-        (apply function args)
-      (error (romacs--process-error (if (consp err) err (cons 'error err)) context)))))
-
 (defun romacs--keep-deactivate-mark (buffer value)
   "Set `deactivate-mark' back to VALUE after a callback called in BUFFER.
 It is buffer-local: when the callback killed BUFFER, another is current,
@@ -421,52 +408,40 @@ again, so a wait inside a filter or a sentinel is bounded by nothing.")
   "Whether no filter or sentinel call is left (`romacs--process-dispatches')."
   (and romacs--process-dispatches (<= romacs--process-dispatches 0)))
 
-(defun romacs--process-dispatch (function args context)
-  "Call FUNCTION on ARGS as a filter or sentinel (`romacs--process-call'),
-one of `romacs--process-dispatches', with no bound inside it."
+(defun romacs--process-callback (proc function argument context)
+  "Call FUNCTION, PROC's filter or sentinel, on PROC and ARGUMENT, with the
+caller's match data preserved, as one of `romacs--process-dispatches',
+with no bound inside it.  An error is reported with CONTEXT
+\(`romacs--process-error'), unless `debug-on-error' lets it through."
   (when romacs--process-dispatches
     (setq romacs--process-dispatches (1- romacs--process-dispatches)))
-  (let ((romacs--process-dispatches nil))
-    (romacs--process-call function args context)))
+  ;; Not `save-match-data': subr.el defines it after this file.
+  (let ((match-data (match-data)))
+    (unwind-protect
+        (let ((inhibit-quit t)
+              (last-nonmenu-event t)
+              (romacs--process-dispatches nil)
+              (romacs--filtering proc))
+          (if debug-on-error
+              (funcall function proc argument)
+            (condition-case err
+                (funcall function proc argument)
+              (error (romacs--process-error (if (consp err) err (cons 'error err)) context)))))
+      (set-match-data match-data t))))
 
 (defun romacs--dispose-process-output (proc text)
-  "read_and_dispose_of_process_output: call PROC's filter on TEXT with the
-caller's match data preserved, as one of `romacs--process-dispatches'.
-TEXT is a string, or a framed process's list of frames
-(`set-process-framing').  An error is reported as `romacs--process-call'
-reports it."
+  "read_and_dispose_of_process_output: call PROC's filter on TEXT
+\(`romacs--process-callback'), a string, or a framed process's list of
+frames (`set-process-framing')."
   (if (if (stringp text) (> (string-bytes text) 0) text)
-      (progn
-        (when romacs--process-dispatches
-          (setq romacs--process-dispatches (1- romacs--process-dispatches)))
-        ;; Not `save-match-data': subr.el defines it after this file.
-        (let ((match-data (match-data)))
-          (unwind-protect
-              (let ((inhibit-quit t)
-                    (last-nonmenu-event t)
-                    (romacs--process-dispatches nil)
-                    (romacs--filtering proc))
-                (if debug-on-error
-                    (funcall (process-filter proc) proc text)
-                  (condition-case err
-                      (funcall (process-filter proc) proc text)
-                    (error (romacs--process-error (if (consp err) err (cons 'error err))
-                                                  "error in process filter: ")))))
-            (set-match-data match-data t))))))
+      (romacs--process-callback proc (process-filter proc) text "error in process filter: ")))
 
 (defun romacs--exec-sentinel (proc reason)
   "exec_sentinel: call PROC's sentinel with REASON."
-  (let ((buffer (current-buffer))
-        (odeactivate deactivate-mark)
-        (match-data (match-data)))
+  (let ((buffer (current-buffer)) (odeactivate deactivate-mark))
     (unwind-protect
         (save-current-buffer
-          (let ((inhibit-quit t)
-                (last-nonmenu-event t)
-                (romacs--filtering proc))
-            (romacs--process-dispatch (process-sentinel proc) (list proc reason)
-                                      "error in process sentinel: ")))
-      (set-match-data match-data t)
+          (romacs--process-callback proc (process-sentinel proc) reason "error in process sentinel: "))
       (romacs--keep-deactivate-mark buffer odeactivate))))
 
 (defun romacs--status-notify (deleting wait-proc)

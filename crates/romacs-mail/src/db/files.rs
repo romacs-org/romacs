@@ -1,6 +1,7 @@
 //! Reading message files: a file's head, and many files at once, as a
 //! cold page cache waits on the disk once per file.
 
+use crate::folder::{FolderRole, folder_role};
 use crate::maildir::{MaildirSubdir, is_archive_export_folder};
 use crate::model::MailError;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -79,7 +80,7 @@ pub fn only_in_archive_export_folders(conn: &Connection, msg_id: i64) -> Result<
     Ok(!folders.is_empty() && folders.iter().all(|f| is_archive_export_folder(f)))
 }
 
-/// Return true when `msg_id` has managed copies, all in `Spam` or `Junk`.
+/// Return true when `msg_id` has managed copies, all in spam folders.
 /// Standalone archive exports do not participate in server-side moves.
 ///
 /// # Errors
@@ -93,8 +94,7 @@ pub fn only_in_spam_folders(conn: &Connection, msg_id: i64) -> Result<bool, Mail
         if is_archive_export_folder(&folder) {
             continue;
         }
-        let leaf = folder.rsplit('/').next().unwrap_or(&folder);
-        if !leaf.eq_ignore_ascii_case("spam") && !leaf.eq_ignore_ascii_case("junk") {
+        if folder_role(&folder) != FolderRole::Spam {
             return Ok(false);
         }
         found = true;

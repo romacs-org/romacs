@@ -102,7 +102,7 @@ impl Display {
         for root in &mut self.roots {
             let motion = root.compositor.motion(None, true);
             root.due = std::mem::take(&mut root.asked);
-            root.due |= self.coordinator.pace_motion(root.id, motion, || root.hz, self.now) == PacingAction::RequestRedraw;
+            root.due |= self.coordinator.pace_motion(root.id, motion, false, || root.hz, self.now) == PacingAction::RequestRedraw;
         }
         let service = self.coordinator.service_deadlines(self.now);
         for root in &mut self.roots { root.due |= service.redraw.contains(&root.id); }

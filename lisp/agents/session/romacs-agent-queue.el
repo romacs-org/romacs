@@ -15,13 +15,12 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-delivery)
 (require 'romacs-agent-store)
+(require 'romacs-agent-sent)
 (require 'romacs-agent-journal-file)
 
 ;;; Queue items, admission and dispatch
 
-;; A message for a harness is an item of its queue, written by one
-;; dispatcher when one predicate says it may be (romacs#308): whether a
-;; message may go is never decided where it is sent.
+;; Dispatch alone decides when a queued message may go (romacs#308).
 
 (defvar romacs-agent--queue-quiet nil
   "Non-nil while a queue is rebuilt whole: its views are told once, after.")
@@ -188,6 +187,7 @@ take their single row off the queue before launching."
              (waiting (cl-find key (romacs-agent-queue session) :key #'romacs-agent-item-id :test #'equal)))
         (remhash key rows)
         (when (and waiting (not (memq (romacs-agent-item-held waiting) '(sending written))))
+          (when (romacs-agent-item-messages waiting) (romacs-agent-sent-record session waiting 'delivered))
           (romacs-agent--dequeue session waiting t))))
     (romacs-agent--unkeep-items session confirmed))
   (when-let* ((id (gethash "romacsQueued" input))

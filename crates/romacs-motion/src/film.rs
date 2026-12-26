@@ -1,11 +1,12 @@
 //! A film: drawings a few text columns wide, each held for a while, in a loop.
 
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::time::Duration;
 
 use rustc_hash::FxHasher;
 
+use crate::stroke::{MAX_POINTS, Stroke};
 use crate::{Change, Grid};
 
 /// The limits a definition is held to: a film that would be dear to play
@@ -33,6 +34,11 @@ pub struct Frame {
     pub samples: Vec<u8>,
 }
 
+/// One drawing in strokes, a later one over those before it, and how long it
+/// is held.
+#[derive(Clone, Debug)]
+pub struct Sketch { pub hold: Duration, pub strokes: Vec<Stroke> }
+
 /// Why a film is not made.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
@@ -44,6 +50,8 @@ pub enum Refusal {
     Frames(usize),
     #[error("a film has at most {MAX_SAMPLES} samples in all its frames, not {0}")]
     Samples(usize),
+    #[error("a film's strokes have at most {MAX_POINTS} points in all its frames, not {0}")]
+    Points(usize),
     #[error("frame {frame} is held {} ms, not {} to {}", hold.as_millis(), HOLD.start.as_millis(), HOLD.end.as_millis())]
     Hold { frame: usize, hold: Duration },
     #[error("frame {frame} has {found} samples, not {expected}")]
@@ -60,6 +68,14 @@ struct Run {
     changes: u16,
 }
 
+/// A film's pictures, one for each run.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, romacs_snapshot::Snapshot)]
+pub(crate) enum Art {
+    /// So many samples in a column, and each picture's one after another.
+    Samples(Cell, Vec<u8>),
+    Strokes(Vec<Vec<Stroke>>),
+}
+
 /// A film, which never changes: defined again, it is another. Films are
 /// ordered and compared by `id` first, which their content gives, then by
 /// content: two with one id by chance are still two.
@@ -67,10 +83,8 @@ struct Run {
 pub struct Film {
     id: u64,
     columns: u32,
-    cell: Cell,
     runs: Vec<Run>,
-    /// The runs' pictures, one after another.
-    samples: Vec<u8>,
+    art: Art,
     still: usize,
 }
 
@@ -81,23 +95,41 @@ impl Film {
     /// # Errors
     /// The first limit the film does not keep.
     pub fn new(columns: u32, cell: Cell, frames: &[Frame], still: usize) -> Result<Self, Refusal> {
-        check(columns, cell, frames, still)?;
-        let mut film = Self { id: 0, columns, cell, runs: vec![], samples: vec![], still: 0 };
-        for (at, frame) in frames.iter().enumerate() {
-            match film.runs.last_mut() {
-                Some(run) if film.samples.ends_with(&frame.samples) => run.hold += frame.hold,
-                _ => {
-                    film.runs.push(Run { hold: frame.hold, changes: 0 });
-                    film.samples.extend(&frame.samples);
-                }
-            }
-            if at == still { film.still = film.runs.len() - 1; }
-        }
+        let holds: Vec<_> = frames.iter().map(|frame| frame.hold).collect();
+        check(columns, &holds, still)?;
+        check_samples(columns, cell, frames)?;
+        let kept = kept(frames.len(), |a, b| frames[a].samples == frames[b].samples);
+        let samples = kept.iter().flat_map(|&at| &frames[at].samples).copied().collect();
+        Ok(Self::made(columns, Art::Samples(cell, samples), &holds, &kept, still))
+    }
+
+    /// The film of SKETCHES, COLUMNS text columns wide, that rests on sketch
+    /// STILL where nothing moves. It is drawn for the pixels of the cells
+    /// that show it, so its edges are as sharp in text of any size.
+    ///
+    /// # Errors
+    /// The first limit the film does not keep.
+    pub fn sketched(columns: u32, sketches: Vec<Sketch>, still: usize) -> Result<Self, Refusal> {
+        let holds: Vec<_> = sketches.iter().map(|sketch| sketch.hold).collect();
+        check(columns, &holds, still)?;
+        let points = sketches.iter().flat_map(|sketch| &sketch.strokes).map(Stroke::points).sum();
+        if points > MAX_POINTS { return Err(Refusal::Points(points)); }
+        let kept = kept(sketches.len(), |a, b| sketches[a].strokes == sketches[b].strokes);
+        let pictures = sketches.into_iter().enumerate().filter(|(at, _)| kept.contains(at)).map(|(_, sketch)| sketch.strokes).collect();
+        Ok(Self::made(columns, Art::Strokes(pictures), &holds, &kept, still))
+    }
+
+    /// The film of ART, its pictures the KEPT of the frames HOLDS holds.
+    fn made(columns: u32, art: Art, holds: &[Duration], kept: &[usize], still: usize) -> Self {
+        let ends = kept[1..].iter().copied().chain([holds.len()]);
+        let runs = kept.iter().zip(ends).map(|(&from, to)| Run { hold: holds[from..to].iter().sum(), changes: 0 }).collect();
+        let still = kept.partition_point(|&at| at <= still) - 1;
+        let mut film = Self { id: 0, columns, runs, art, still };
         for run in 0..film.runs.len() {
             film.runs[run].changes = film.differing(run, (run + 1) % film.runs.len());
         }
         film.id = film.content_id();
-        Ok(film)
+        film
     }
 
     #[must_use]
@@ -108,9 +140,6 @@ impl Film {
     #[must_use]
     #[expect(clippy::cast_possible_truncation, reason = "less than the columns, a u32")]
     pub fn column(&self, nth: usize) -> u32 { (nth % self.columns as usize) as u32 }
-    /// The samples of a column.
-    #[must_use]
-    pub fn cell(&self) -> Cell { self.cell }
     /// How many pictures there are. A picture's number is below it.
     #[must_use]
     pub fn pictures(&self) -> usize { self.runs.len() }
@@ -118,11 +147,7 @@ impl Film {
     #[must_use]
     pub fn still(&self) -> usize { self.still }
 
-    /// The samples of PICTURE, rows from the top.
-    pub(crate) fn picture(&self, picture: usize) -> &[u8] {
-        let size = self.samples.len() / self.runs.len();
-        &self.samples[picture * size..][..size]
-    }
+    pub(crate) fn art(&self) -> &Art { &self.art }
 
     /// The picture at TICK of GRID, and the ticks after it at which a column
     /// of VISIBLE, a bit each, is drawn otherwise: none if never.
@@ -150,34 +175,56 @@ impl Film {
 
     /// The columns pictures A and B draw differently.
     fn differing(&self, a: usize, b: usize) -> u16 {
-        let width = self.cell.width as usize;
-        let (a, b) = (self.picture(a).chunks_exact(width), self.picture(b).chunks_exact(width));
-        a.zip(b).enumerate().filter(|(_, (a, b))| a != b).fold(0, |bits, (at, _)| bits | 1 << (at % self.columns as usize))
+        let bits = |columns: &mut dyn Iterator<Item = usize>| columns.fold(0, |bits, at| bits | 1 << at);
+        match &self.art {
+            Art::Samples(cell, samples) => {
+                let columns = self.columns as usize;
+                let rows = |at| picture(samples, self.runs.len(), at).chunks_exact(cell.width as usize);
+                bits(&mut rows(a).zip(rows(b)).enumerate().filter(|(_, (a, b))| a != b).map(|(at, _)| at % columns))
+            }
+            Art::Strokes(pictures) => bits(&mut (0..self.columns).filter(|&column| {
+                let there = |at: usize| pictures[at].iter().filter(move |stroke| stroke.reaches(column));
+                !there(a).eq(there(b))
+            }).map(|column| column as usize)),
+        }
     }
 
     fn content_id(&self) -> u64 {
         let mut hash = FxHasher::default();
-        for size in [self.columns, self.cell.width, self.cell.height] { hash.write_u32(size); }
+        hash.write_u32(self.columns);
         for run in &self.runs { hash.write_u128(run.hold.as_nanos()); }
         hash.write_usize(self.still);
-        hash.write(&self.samples);
+        self.art.hash(&mut hash);
         hash.finish()
     }
 }
 
-fn check(columns: u32, cell: Cell, frames: &[Frame], still: usize) -> Result<(), Refusal> {
+/// The samples of the AT-th of so many PICTURES, rows from the top.
+pub(crate) fn picture(samples: &[u8], pictures: usize, at: usize) -> &[u8] {
+    let size = samples.len() / pictures;
+    &samples[at * size..][..size]
+}
+
+/// The first of each run of FRAMES that are the SAME.
+fn kept(frames: usize, same: impl Fn(usize, usize) -> bool) -> Vec<usize> {
+    (0..frames).filter(|&at| at == 0 || !same(at - 1, at)).collect()
+}
+
+fn check(columns: u32, holds: &[Duration], still: usize) -> Result<(), Refusal> {
+    if !(1..=COLUMNS).contains(&columns) { return Err(Refusal::Columns(columns)); }
+    if holds.is_empty() || holds.len() > MAX_FRAMES { return Err(Refusal::Frames(holds.len())); }
+    if still >= holds.len() { return Err(Refusal::Still { still, frames: holds.len() }); }
+    let bad = holds.iter().position(|hold| *hold < HOLD.start || *hold > HOLD.end);
+    bad.map_or(Ok(()), |frame| Err(Refusal::Hold { frame, hold: holds[frame] }))
+}
+
+fn check_samples(columns: u32, cell: Cell, frames: &[Frame]) -> Result<(), Refusal> {
     let within = |size: u32, most: u32| (1..=most).contains(&size);
-    if !within(columns, COLUMNS) { return Err(Refusal::Columns(columns)); }
-    if frames.is_empty() || frames.len() > MAX_FRAMES { return Err(Refusal::Frames(frames.len())); }
     if !within(cell.width, MAX_CELL.width) || !within(cell.height, MAX_CELL.height) { return Err(Refusal::Cell(cell)); }
     let expected = (columns * cell.width * cell.height) as usize;
     if expected * frames.len() > MAX_SAMPLES { return Err(Refusal::Samples(expected * frames.len())); }
-    if still >= frames.len() { return Err(Refusal::Still { still, frames: frames.len() }); }
-    for (at, frame) in frames.iter().enumerate() {
-        if frame.hold < HOLD.start || frame.hold > HOLD.end { return Err(Refusal::Hold { frame: at, hold: frame.hold }); }
-        if frame.samples.len() != expected { return Err(Refusal::Drawing { frame: at, expected, found: frame.samples.len() }); }
-    }
-    Ok(())
+    let bad = frames.iter().position(|frame| frame.samples.len() != expected);
+    bad.map_or(Ok(()), |frame| Err(Refusal::Drawing { frame, expected, found: frames[frame].samples.len() }))
 }
 
 #[cfg(test)]
@@ -193,6 +240,11 @@ pub(crate) mod tests {
         Film::new(u32::try_from(frames[0].1.len()).unwrap(), Cell { width: 1, height: 1 }, &drawn, 0).unwrap()
     }
 
+    pub(crate) fn drawn(film: &Film, at: usize) -> &[u8] {
+        let Art::Samples(_, samples) = film.art() else { panic!("a film of strokes") };
+        picture(samples, film.pictures(), at)
+    }
+
     /// Every tick over several loops: the named change is the first tick
     /// that draws a visible column otherwise, whatever equal frames, equal
     /// ends or changes in hidden columns lie between; the slow one is the
@@ -206,7 +258,7 @@ pub(crate) mod tests {
             for grid in [grid(60, 33), grid(165, 33), grid(75, 33), grid(10, 33)] {
                 for visible in [0b01_u16, 0b10, 0b11] {
                     let seen = |tick| {
-                        let picture = film.picture(film.at(grid, tick, visible).0);
+                        let picture = drawn(film, film.at(grid, tick, visible).0);
                         (0..2).filter(|column| visible >> column & 1 == 1).map(|column| picture[column]).collect::<Vec<_>>()
                     };
                     for tick in 0..200 {
@@ -252,6 +304,6 @@ pub(crate) mod tests {
     fn equal_neighbours_are_one_picture_and_the_still_follows() {
         let frame = |sample| Frame { hold: Duration::from_millis(30), samples: vec![sample] };
         let film = Film::new(1, Cell { width: 1, height: 1 }, &[frame(1), frame(1), frame(2), frame(2)], 3).unwrap();
-        assert_eq!((film.pictures(), film.still(), film.picture(film.still())), (2, 1, &[2][..]));
+        assert_eq!((film.pictures(), film.still(), drawn(&film, film.still())), (2, 1, &[2][..]));
     }
 }

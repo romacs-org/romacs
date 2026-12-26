@@ -479,7 +479,7 @@ string, an overlay."
       (with-temp-buffer
         (use-local-map (make-sparse-keymap))
         (keymap-set (current-local-map) "C-c 6" #'romacs-agent-composer-switch)
-        (let* ((chip (romacs-agent-composer--chip (romacs-agent-ui-chip-of chat)))
+        (let* ((chip (romacs-agent-ui-chip-copy (romacs-agent-ui-chip-of chat) "\\[romacs-agent-composer-switch]"))
                (hint (get-text-property 0 'help-echo chip)))
           (should (string-search "C-c 6" hint))
           (should-not (string-search "C-c 5" hint))))
@@ -635,7 +635,7 @@ string, an overlay."
           (should (equal (shown) (list kind kind (pcase kind ('edits 'romacs-agent-mode-edits)
                                                    ('auto 'romacs-agent-mode-auto))))))
         (setf (romacs-agent-permission-mode session) said)
-        (should (equal (shown) '(bypass bypass romacs-agent-mode-bypass)))
+        (should (equal (shown) '(bypass bypass romacs-input-header)))
         ;; Planning keeps the mode to go back to.
         (setf (romacs-agent-options session) (append '(:plan t) (romacs-agent-options session)))
         (should (equal (shown) '(plan plan romacs-agent-composer-mode-plan)))))))

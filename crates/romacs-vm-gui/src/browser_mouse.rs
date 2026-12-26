@@ -18,7 +18,6 @@ fn action(action: BrowserPointer) -> Mouse {
         BrowserPointer::Down { button: b, clicks } => Mouse::Down { button: button(b), clicks },
         BrowserPointer::Up { button: b, clicks } => Mouse::Up { button: button(b), clicks },
         BrowserPointer::Wheel { dx, dy } => Mouse::Wheel { dx, dy },
-        BrowserPointer::Leave => Mouse::Leave,
     }
 }
 

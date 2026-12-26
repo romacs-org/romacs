@@ -595,6 +595,7 @@ Then call DONE, if given, with the error or nil."
               romacs-mail-home--counts (make-hash-table :test #'equal)
               truncate-lines t
               hl-line-face 'romacs-list-row
+              romacs-mail-context-function (lambda () (list :kind "home" :buffer (buffer-name)))
               revert-buffer-function (lambda (&rest _) (romacs-mail-home-refresh)))
   (hl-line-mode 1)
   (add-hook 'window-buffer-change-functions #'romacs-mail-home--freshen nil t)

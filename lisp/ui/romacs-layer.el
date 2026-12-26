@@ -69,6 +69,10 @@ border PADDING pixels (default 10) unpainted, painted in FACE (default
     `((romacs-layer-radius) (romacs-layer-shadow) (romacs-layer-face)
       (child-frame-border-width . ,(alist-get 'child-frame-border-width romacs-layer-frame-parameters)))))
 
+(defun romacs-layer-rim-parameters (face)
+  "Frame parameters that draw a glass layer's edge and glow in FACE."
+  `((romacs-layer-outline-face . ,face) (romacs-layer-glow-face . ,face)))
+
 (defvar romacs-layer--frames (make-hash-table :test 'eq)
   "BUFFER -> FRAME: the child frame showing each layer's buffer.  A
 buffer's `kill-buffer-hook' deletes its layer and its entry.")

@@ -270,7 +270,7 @@ mod arity_registry {
         for (i, pair) in ts.windows(2).enumerate() {
             if pair[0].text != "defsubr" || pair[1].text != "!" { continue; }
             let row = declaration(path, &ts, i, "", "");
-            let quiet = matches!(row.effect.as_str(), "Pure" | "Reads")
+            let quiet = matches!(row.effect.as_str(), "Pure" | "Settings" | "Reads")
                 || crate::prim::SITE_WRITERS.contains(&row.name.as_str());
             if !quiet { continue; }
 

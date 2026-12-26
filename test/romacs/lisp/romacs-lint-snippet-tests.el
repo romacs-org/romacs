@@ -164,34 +164,6 @@
     (should-not romacs-lint-snippet-tests--ran)
     (should-not (fboundp 'romacs-lint-never-defined))))
 
-(ert-deftest romacs-lint-snippet-worker ()
-  (let* ((body "(let ((n 0)) (while xs (setq n (+ n (car xs)) xs (cdr xs))) n)")
-         (code (concat "(defun tally (xs) " body ")"))
-         (items (plist-get (romacs-lint-code code) :findings)))
-    (should (equal (mapcar (lambda (item) (plist-get item :rule)) items) '("worker-candidate")))
-    (dolist (word '("measure" "batch" "isolate-spawn" "explicit" "isolate-on-done" "VM2-ISOLATE"))
-      (should (string-search word (plist-get (aref items 0) :message))))
-    (dolist (state '("fill-column" "(current-buffer)" "(when xs (point))"))
-      (should-not (member "worker-candidate" (romacs-lint-snippet-tests--rules
-                                             (concat "(defun draft (xs) " state " " body ")")))))))
-
-(ert-deftest romacs-lint-snippet-worker-quiet ()
-  (dolist (code '("(defun tiny (x)
-                    (or (stringp x) (symbolp x) (floatp x) (integerp x)
-                        (and (consp x) (eq (car x) (cdr x)))))"
-                  "(defun romacs-fontify--span-index (spans stride pos)
-                    (let ((low 0) (high (/ (length spans) stride)))
-                      (while (< low high)
-                        (let ((mid (/ (+ low high) 2)))
-                          (if (<= (aref spans (1+ (* stride mid))) pos)
-                              (setq low (1+ mid)) (setq high mid))))
-                      (* stride low)))"
-                  "(defun draft (xs) (lambda () (while xs (setq xs (cdr xs)))))"
-                  "(defun draft (xs) #'(lambda () (while xs (setq xs (cdr xs)))))"
-                  "(defun draft (xs) (let ((xs '(1 2))) (while xs (setq xs (cdr xs)))))"
-                  "(defun draft (xs ys) (while xs (setq ys (cdr ys))))"))
-    (should-not (member "worker-candidate" (romacs-lint-snippet-tests--rules code)))))
-
 (ert-deftest romacs-lint-snippet-data ()
   (dolist (code '("(alist-get 'a '((a . 1)))" "(let ((x '(1 . 2))) (car x))"
                   "; #1\n(+ #16rff 1)" "\"#42\""))

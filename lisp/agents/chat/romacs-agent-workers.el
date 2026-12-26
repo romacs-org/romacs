@@ -179,13 +179,17 @@ whose row runs it.  A task's event finds its row by it, not by a scan.")
     (remhash task (romacs-agent-ui--task-tools session))))
 
 (defun romacs-agent-ui--progress-row (row event)
-  "Keep EVENT's plain activity on ROW and draw any tool like a chat call."
+  "Keep EVENT's plain activity on ROW and draw any tool like a chat call.
+:heard is when the worker last told of itself, which a message sent to it
+\(:sent) does not."
   (let* ((name (plist-get event :name))
          (input (plist-get event :input))
          (text (and name (hash-table-p input)
                     (romacs-agent-log--call-row (romacs-agent-rows-name name) input))))
     (setq row (plist-put row :activity-row text))
     (setq row (plist-put row :activity (plist-get event :activity)))
+    (unless (plist-get event :sent)
+      (setq row (plist-put row :heard (or (plist-get event :time) (plist-get row :heard)))))
     (plist-put row :time (or (plist-get event :time) (plist-get row :time)))))
 
 (defun romacs-agent-ui--task-row (row event)
@@ -200,7 +204,7 @@ harness's own report of it."
        (when (plist-get event :subagent)
          (setq row (plist-put (plist-put row :subagent t) :hidden nil)))
        (unless (equal (plist-get row :state) "running")
-         (setq row (plist-put row :activity-row nil))
+         (setq row (plist-put (plist-put row :activity-row nil) :heard nil))
          (setq row (plist-put (plist-put (plist-put (plist-put row :activity nil) :started (plist-get event :time))
                                          :since (plist-get event :seq))
                               :inferred nil)))
@@ -336,7 +340,10 @@ a switch of harness), which the run before it may have left unjournaled."
     ((or 'task 'task-end) (romacs-agent-ui--track-task session event))
     ('input (romacs-agent-ui--end-subagents session t nil nil))
     ('done (romacs-agent-ui--end-subagents session nil nil (plist-get event :time)))
-    (_ (when (romacs-agent-ui--harness-gone-p event)
+    (_ (when (or (romacs-agent-ui--harness-gone-p event)
+                 ;; A supervisor that died between turns records no end.
+                 (and (equal (plist-get event :text) "supervisor not reachable") (romacs-agent-ui-running-workers session)
+                      (romacs-agent-ui--stopped-p session)))
          (romacs-agent-ui--end-subagents session nil t (plist-get event :time))))))
 
 (add-hook 'romacs-agent-replay-worker-functions #'romacs-agent-ui-track-workers)
@@ -374,17 +381,19 @@ how they ended (`romacs-agent-ui--task-row')."
 
 (defun romacs-agent-ui--stopped-p (session)
   "Whether SESSION's harness surely runs no more: nothing attaches it, and
-it ended, never started, or was stopped here (`romacs-agent-stopped')."
+it ended, never started, was stopped here (`romacs-agent-stopped'), or its
+supervisor died, with the machine perhaps (`romacs-agent--host-dead-p')."
   (and (not (process-live-p (romacs-agent-connection session)))
        (or (memq (romacs-agent-state session) '(ended unstarted))
-           (romacs-agent-stopped session))))
+           (romacs-agent-stopped session)
+           (romacs-agent--host-dead-p session))))
 
 (defun romacs-agent-ui--restore-workers (session _manifest)
   "Refresh the worker rows of SESSION, now that its saved state is loaded.
 Its harness gone (`romacs-agent-ui--stopped-p'), what it still ran ended
 with it.  One a supervisor still runs keeps its workers."
   (let ((romacs-agent-ui--live-change nil))
-    (when (and (romacs-agent-subagents session) (romacs-agent-ui--stopped-p session))
+    (when (and (romacs-agent-ui-running-workers session) (romacs-agent-ui--stopped-p session))
       (romacs-agent-ui--end-subagents session nil t nil))
     (romacs-agent-ui--children-changed session 'baseline)
     (romacs-agent-ui--parent-changed session)))

@@ -266,15 +266,16 @@ an array of strings: the schema's anyOf is the handler's to check."
 (defun romacs-agent-tools--list-filter (arguments)
   "A predicate on summaries for romacs_task_list's ARGUMENTS: status, a
 status or state key or a list of them (`romacs-agent-tools--list-statuses'),
-and titleContains, a part of the title or of the objective in any case."
+and titleContains, a part of the title or of the objective, whatever its
+case and accents."
   (let* ((wanted (romacs-agent-tools--list-statuses (gethash "status" arguments)))
-         (part (let ((part (gethash "titleContains" arguments))) (and (stringp part) (downcase part)))))
+         (part (let ((part (gethash "titleContains" arguments))) (and (stringp part) (romacs-search-fold part)))))
     (lambda (summary)
       (and (or (null wanted)
                (member (romacs-agent-tools--status summary) wanted)
                (member (symbol-name (or (romacs-agent-summary-state-key summary) 'idle)) wanted))
            (or (null part)
-               (seq-some (lambda (text) (and text (string-search part (downcase text))))
+               (seq-some (lambda (text) (and text (string-search part (romacs-search-fold text))))
                          (list (romacs-agent-summary-title summary) (romacs-agent-summary-objective summary))))))))
 
 (defun romacs-agent-tools--list-tasks (arguments upto)

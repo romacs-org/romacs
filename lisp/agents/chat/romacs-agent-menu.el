@@ -672,6 +672,7 @@ the session, the view."
 (keymap-set romacs-agent-log-mode-map "C-c C-r" #'romacs-agent-chat-rename)
 (keymap-set romacs-agent-log-mode-map "C-c C-e" #'romacs-agent-chat-effort)
 (keymap-set romacs-agent-ui-chip-map "<header-line> <mouse-1>" #'romacs-agent-ui-chip-click)
+(keymap-set romacs-agent-ui-chip-map "<mode-line> <mouse-1>" #'romacs-agent-ui-chip-click)
 (keymap-set romacs-agent-log-mode-map "C-c C-m" #'romacs-agent-chat-switch)
 
 (provide 'romacs-agent-menu)

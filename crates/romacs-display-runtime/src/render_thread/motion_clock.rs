@@ -1,5 +1,5 @@
-//! The one clock of a native window's motion: its text animations, what it plays
-//! and its face transitions.
+//! The one clock of a native window's motion: everything that moves in it
+//! (`frame_compositor::Mover`).
 //!
 //! Each says when it next changes what it shows ([`Motion`]). The earliest,
 //! on the window's one time grid (`romacs_motion::Grid`), is its next motion frame
@@ -22,6 +22,8 @@ use romacs_motion::{Change, Grid};
 pub(super) const LOOP_RATE: u32 = 33;
 /// Most a motion that ends asks for.
 const ONE_SHOT_RATE: u32 = 60;
+/// A rate above every display's: a frame at each refresh.
+const EVERY_REFRESH: NonZeroU32 = NonZeroU32::MAX;
 
 /// What some motion asks of its window's clock: nothing by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -51,6 +53,11 @@ impl Motion {
         Self { rate: NonZeroU32::new(ONE_SHOT_RATE), ..Self::default() }
     }
 
+    /// A frame at every refresh, whatever the display.
+    pub(super) fn every_refresh() -> Self {
+        Self { rate: Some(EVERY_REFRESH), ..Self::default() }
+    }
+
     /// One CHANGE, at ticks of the window's grid at `LOOP_RATE`.
     pub(super) fn changing(change: Change<EventTime>) -> Self {
         Self { change: Some(change), ..Self::default() }
@@ -59,6 +66,11 @@ impl Motion {
     /// The same, holding still UNTIL then.
     pub(super) fn holding(self, until: EventTime) -> Self {
         Self { rate: None, hold: self.rate.map(|rate| Hold { until, rate }), ..self }
+    }
+
+    /// Whether a frame drawn AT moves it: what holds still past then does not.
+    pub(super) fn moves_by(self, at: EventTime) -> bool {
+        self.rate.is_some() || self.hold.is_some_and(|hold| hold.until <= at) || self.change.is_some_and(|change| change.next <= at)
     }
 
     /// Both motions, drawn by the same frames.
@@ -138,11 +150,13 @@ impl MotionClock {
     }
 
     /// When MOTION next needs a frame on an HZ display: the tick after the
-    /// last frame's, the one after a hold ends, or a change's own, and later
-    /// for loops where frames come late. It stays the same until another frame
-    /// is drawn.
-    pub(super) fn due(&mut self, motion: Motion, hz: NonZeroU32) -> Option<EventTime> {
+    /// last frame's, the one after a hold ends, or a change's own, and later for
+    /// loops where frames come late. What moves at every refresh asks at once
+    /// where the window HOLDS a redraw to the display's own: a timer that wakes
+    /// late would lose one. It stays the same until another frame is drawn.
+    pub(super) fn due(&mut self, motion: Motion, holds: bool, hz: NonZeroU32) -> Option<EventTime> {
         let (start, last) = self.start.zip(self.last)?;
+        if holds && motion.rate == Some(EVERY_REFRESH) { return Some(last); }
         let next = |after: EventTime, cap| {
             let grid = Grid::new(hz, cap);
             start.plus(grid.start(grid.tick(after.saturating_since(start)) + 1))

@@ -90,20 +90,19 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(child));
     let start = observe_platform_now();
-    render.compositor.child_frames.advance_reveals(start);
+    render.compositor.child_frames.begin_pending(start);
     let dismissed = start.plus(Duration::from_millis(200));
-    assert!(!render.compositor.child_frames.advance_reveals(dismissed), "shown whole");
     let draw_at = drawer(root);
     draw_at(&mut renderer, &mut render, dismissed);
     assert!(render.remove_child_frame(43));
-    assert!(render.compositor.child_frames.advance_reveals(dismissed), "its ghost fades");
+    render.compositor.child_frames.begin_pending(dismissed);
     let data = draw_at(&mut renderer, &mut render, dismissed.plus(Duration::from_millis(10)));
     assert!(render.child_opacity_src.is_some(), "a ghost composites through the opacity picture");
     let blue = (0..H).map(|y| px(&data, 48, y)[2]).max().unwrap_or(0);
     assert!(blue > 60 && blue < 245, "its overlay drew, faded: {blue}");
     let ended = dismissed.plus(Duration::from_millis(100));
-    assert!(!render.compositor.child_frames.advance_reveals(ended));
     let data = draw_at(&mut renderer, &mut render, ended);
+    assert!(!render.compositor.child_frames.animating(), "the frame without it ends it");
     assert!((0..H).all(|y| (0..W).all(|x| px(&data, x, y)[..3] == [0, 0, 0])), "nothing of it is left");
 }
 
@@ -172,14 +171,13 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(card));
     let start = observe_platform_now();
-    render.compositor.child_frames.advance_reveals(start);
+    render.compositor.child_frames.begin_pending(start);
     let draw_at = drawer(root);
     let scans = call_count::of("animation.visible-windows");
     draw_at(&mut renderer, &mut render, start);
     assert_eq!(call_count::of("animation.visible-windows"), scans + 1, "only the root is visible");
     assert_eq!(render.compositor.text_animations.drawn(1), Some(Drawn::Hidden));
     let dismissed = start.plus(Duration::from_millis(200));
-    render.compositor.child_frames.advance_reveals(dismissed);
     draw_at(&mut renderer, &mut render, dismissed);
     assert!(matches!(render.compositor.text_animations.drawn(1), Some(Drawn::Overlay(_))));
     let live = render.compositor.child_frames.frames[&43].last_drawn.as_ref().and_then(|drawn| drawn.frame.clone()).expect("its mark painted over a copy");
@@ -187,7 +185,7 @@ fn a_dismissed_childs_ghost_keeps_its_animations_frozen_mark() {
     // Hiding the badge stops its animation and dismisses its card.
     render.compositor.text_animations.replace(Vec::new());
     assert!(render.remove_child_frame(43));
-    assert!(render.compositor.child_frames.advance_reveals(dismissed));
+    render.compositor.child_frames.begin_pending(dismissed);
     let fading = dismissed.plus(Duration::from_millis(10));
     draw_at(&mut renderer, &mut render, fading);
     let sample = FrameSample::new(fading, Duration::ZERO);
@@ -216,9 +214,8 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     render.compositor.child_frames.set_motion(true);
     assert!(render.update_child_frame(away));
     let start = observe_platform_now();
-    render.compositor.child_frames.advance_reveals(start);
+    render.compositor.child_frames.begin_pending(start);
     let shown = start.plus(Duration::from_millis(200));
-    render.compositor.child_frames.advance_reveals(shown);
     assert!(render.compositor.child_frames.frames[&43].clip_in_root != romacs_display_protocol::PresentedClip::Empty);
     let draw_at = drawer(root.clone());
     draw_at(&mut renderer, &mut render, shown);
@@ -234,8 +231,7 @@ fn only_a_child_drawn_on_the_target_by_a_pass_that_succeeds_is_recorded() {
     let mut over = picture(45, 42, 32.0);
     crate::render_thread::place_frame(&mut over, DisplayFrameId::new(45), DisplayFrameId::new(42), 40.0, 8.0, 2, 0.0, Color::BLACK, 1.0);
     assert!(render.update_child_frame(over));
-    render.compositor.child_frames.advance_reveals(shown);
-    render.compositor.child_frames.advance_reveals(shown.plus(Duration::from_millis(200)));
+    render.compositor.child_frames.begin_pending(start);
     render.compositor.child_frames.frames.get_mut(&45).unwrap().applied_frame_alpha = 0.5;
     render.child_opacity_src = None;
     renderer.set_frame_sample(romacs_display_protocol::frame_time::FrameSample::new(shown, Duration::ZERO));

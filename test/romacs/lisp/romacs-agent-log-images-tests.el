@@ -88,7 +88,7 @@ reads none)."
         (should (eq (car romacs-agent-log-images--composer) overlay)))
       (romacs-agent-log-images-composer (list (append mark '(2))))
       (should (equal (overlay-get (car romacs-agent-log-images--composer) 'display)
-                     (romacs-agent-log-images--label "2")))
+                     (romacs-agent-log-images--mark-text 2)))
       (should (equal (overlays-in (point-min) (point-max)) romacs-agent-log-images--composer))
       (should (equal (buffer-string) "[image](/s.png) why"))
       (romacs-agent-log-images-composer nil)

@@ -15,8 +15,8 @@ use romacs_vm::Vm;
 /// shows a text, or nothing, in the minibuffer window's buffer, never
 /// selecting that window and restoring the current buffer and its point,
 /// and leaves a buffer that holds that text and its faces already as it is;
-/// then it runs `romacs-echo-area-functions` with the text (a failing
-/// function leaves the echo area as it is).
+/// then it runs `romacs-echo-area-functions` with the text (a function
+/// that fails or quits leaves the echo area as it is).
 /// `romacs--echo-shown` is the message it was current for, so a later one
 /// is new to the display whoever left it, the same text sent again too:
 /// `romacs--echo-sync` shows it
@@ -56,7 +56,7 @@ const LISP: &str = r#"(progn
     (romacs--echo-tell text))
   (defun romacs--echo-tell (text)
     (and (boundp 'romacs-echo-area-functions) romacs-echo-area-functions
-         (condition-case nil (run-hook-with-args 'romacs-echo-area-functions text) (error nil))))
+         (condition-case nil (run-hook-with-args 'romacs-echo-area-functions text) ((error quit) nil))))
   (defun romacs--echo-begin ()
     (setq romacs--echo-start romacs--echo-shown romacs--echo-starting t))
   (defun romacs--echo-replace (message)
@@ -128,6 +128,15 @@ pub fn show(vm: &mut Vm, message: &str) -> Result<(), String> {
     let text = crate::startup::lisp_string(message);
     vm.set_echo_area_message(Some(message));
     display(vm, &format!("(romacs--echo-display {text})"))
+}
+
+/// Say TEXT as Lisp's `message` does: `*Messages*` keeps it, and the next
+/// sync shows it, but never over a prompt's own text as [`show`] would.
+///
+/// # Errors
+/// Propagates Lisp errors displaying the message.
+pub fn say(vm: &mut Vm, text: &str) -> Result<(), String> {
+    vm.eval_source(&format!("(message \"%s\" {})", crate::startup::lisp_string(text))).map(drop)
 }
 
 /// Show the message the command left (`message`, or printing to `t`), as
@@ -241,6 +250,35 @@ mod tests {
             vm.eval_source("(setq romacs--minibuf-level 0)").unwrap();
             show_current_message(&mut vm).unwrap();
             assert_eq!(text(&mut vm).unwrap(), "");
+        });
+    }
+
+    /// What ended the timers beside a prompt is logged, and the prompt stays.
+    /// It is due once the prompt has gone, and not before: the host's loop
+    /// never blocks while a message is due.
+    #[test]
+    fn a_message_said_beside_a_prompt_is_kept_and_leaves_the_prompt() {
+        crate::evaluator::on_evaluator(|| {
+            let mut vm = gnu_echo_read();
+            install(&mut vm).unwrap();
+            vm.eval_source(r#"(setq romacs--minibuf-level 1)
+                (with-current-buffer (window-buffer (minibuffer-window)) (erase-buffer) (insert "M-x "))"#).unwrap();
+            say(&mut vm, "Timer: (quit)").unwrap();
+            sync_current_message(&mut vm).unwrap();
+            assert_eq!(text(&mut vm).unwrap(), "M-x ");
+            let logged = "(with-current-buffer (messages-buffer) (goto-char (point-max)) (and (search-backward \"Timer: (quit)\\n\" nil t) t))";
+            assert_eq!(vm.eval_source(logged).unwrap().display().unwrap(), "t");
+            vm.eval_source("(setq timer-list nil timer-idle-list nil)").unwrap();
+            for round in 0..3 {
+                let idle = vm.idle_round(false).unwrap().expect("no quit");
+                assert!(!idle.ran && !idle.message, "round {round}: {idle:?}");
+                assert_eq!(text(&mut vm).unwrap(), "M-x ");
+            }
+            vm.eval_source("(setq romacs--minibuf-level 0)").unwrap();
+            assert!(vm.idle_round(false).unwrap().expect("no quit").message, "due after the prompt");
+            sync_current_message(&mut vm).unwrap();
+            assert_eq!(text(&mut vm).unwrap(), "Timer: (quit)");
+            assert!(!vm.idle_round(false).unwrap().expect("no quit").message, "shown once");
         });
     }
 

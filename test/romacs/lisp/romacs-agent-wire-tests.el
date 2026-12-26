@@ -156,6 +156,17 @@ raised: each sent field as it held it, the last of them marked :last."
       (should (= (with-temp-buffer (insert drawn) (how-many "completed" (point-min) (point-max))) 1))
       (should (equal (romacs-agent-wire-tests--draw raised) drawn)))))
 
+(ert-deftest romacs-agent-wire-a-message-to-a-worker-is-none-of-its-own ()
+  "A client counts what a worker tells of itself, not what it was sent."
+  (cl-flet ((heard (event)
+              (let ((session (romacs-agent--make :id "w" :harness 'codex :state 'running)))
+                (dolist (event (cons '(:type task :id "t" :state started :background t :subagent t :time 1.0)
+                                     (romacs-agent-wire-tests--sent (list event))))
+                  (romacs-agent-ui-track-workers session event))
+                (plist-get (romacs-agent-ui-worker session "t") :heard))))
+    (should-not (heard '(:type task :id "t" :state progress :subagent t :sent t :activity "Message sent" :seq 2 :time 9.0)))
+    (should (equal (heard '(:type task :id "t" :state progress :subagent t :activity "Reads" :seq 2 :time 9.0)) 9.0))))
+
 (ert-deftest romacs-agent-wire-claude-vector ()
   (romacs-agent-wire-tests--check 'claude romacs-agent-wire-tests--claude))
 

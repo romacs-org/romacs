@@ -83,9 +83,7 @@ was seen in this window: then it is from now on."
 
 (defun romacs-mail-point--menu-only-p ()
   "Whether the command that ends may have worked a menu alone."
-  (when-let* ((menu romacs-mail-point--menu))
-    (unless (cdr menu) (setq romacs-mail-point--menu nil))
-    (equal (car menu) (romacs-mail-point-name))))
+  (and romacs-mail-point--menu (equal (car romacs-mail-point--menu) (romacs-mail-point-name))))
 
 (defun romacs-mail-point-await (request)
   "Let the answer to REQUEST take the place of the mail seen here, once."
@@ -120,6 +118,8 @@ answer the view shows now.  No other draw changes what was seen."
 Each command ends with this; Lisp that moves point and then acts calls it."
   (romacs-mail-point-drawn)
   (let ((menu-only (romacs-mail-point--menu-only-p)))
+    ;; This command closed it.
+    (unless (cdr romacs-mail-point--menu) (setq romacs-mail-point--menu nil))
     (when-let* ((window (romacs-mail-point--window))
                 ;; The command an argument is for is still to come.
                 ((null prefix-arg))

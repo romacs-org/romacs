@@ -11,11 +11,12 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded, unbounded};
 use romacs_remote_proto::frame::{
     Codec, FrameError, read_frame, read_handshake, write_frame_with_hint, write_handshake,
 };
-use romacs_remote_proto::msg::{ErrorCode, Event, Frame, HelloOk, Request, Response, RpcError};
+use romacs_remote_proto::msg::{ErrorCode, Event, Frame, HelloOk, Request, Response, RpcError, WatchEventKind};
 
 use super::cache::RemoteCache;
 use super::link::Link;
 use super::procs::Procs;
+use super::watching::Watching;
 use crate::lock;
 
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -85,6 +86,7 @@ impl Calls {
 pub(super) struct Live {
     calls: Calls,
     pub(super) procs: Procs,
+    pub(super) watching: Watching,
     link: Arc<Link>,
 }
 
@@ -138,7 +140,7 @@ impl RemoteConn {
             codec,
             next_id: AtomicU64::new(1),
             tx,
-            live: Arc::new(Live { calls: Calls::new(), procs: Procs::default(), link }),
+            live: Arc::new(Live { calls: Calls::new(), procs: Procs::default(), watching: Watching::default(), link }),
             cache: Arc::new(Mutex::new(RemoteCache::new(cache_ttl))),
             last_rtt_us: AtomicU64::new(rtt_us),
             rpcs_sent: AtomicU64::new(0),
@@ -174,7 +176,8 @@ impl RemoteConn {
         })
     }
 
-    /// Route what the agent sends until the link ends, then close the connection.
+    /// Route what the agent sends until the link ends, then close the
+    /// connection and tell its watches' users, after all else they are told.
     fn spawn_reader<R>(&self, mut reader: BufReader<R>, event_sink: EventSink) -> Result<(), RpcError>
     where
         R: Read + Send + 'static,
@@ -188,6 +191,9 @@ impl RemoteConn {
                     Frame::Event(Event::CacheInvalidate { paths }) => lock(&cache).pushed_changes(&paths),
                     Frame::Event(Event::CacheUnwatched { dirs }) => lock(&cache).pushed_unwatched(&dirs),
                     Frame::Event(ev) => {
+                        if let Event::WatchEvent { watch_id, kind: WatchEventKind::Stopped, .. } = ev {
+                            live.watching.remove(watch_id);
+                        }
                         if let Some(ev) = live.procs.deliver(ev) {
                             event_sink(ev);
                         }
@@ -196,6 +202,7 @@ impl RemoteConn {
                 }
             }
             live.close();
+            live.watching.end().for_each(|stopped| event_sink(stopped));
         })
     }
 

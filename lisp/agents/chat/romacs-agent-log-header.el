@@ -265,7 +265,7 @@ so a redisplay runs no Lisp for it; made only when what it reads changed."
         (when (and romacs-agent-log--floating
                    (not (and (eq chip romacs-agent-ui--chip)
                              (eq (plist-get (car inputs) :mode) (plist-get (car made) :mode)))))
-          (romacs-agent-composer-refresh-header (current-buffer)))))))
+          (romacs-agent-composer-refresh-foot (current-buffer)))))))
 
 (defun romacs-agent-log--header (inputs pending elapsed history)
   "Render the chat header from INPUTS, PENDING requests and ELAPSED seconds.

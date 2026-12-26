@@ -18,7 +18,7 @@
 (defconst romacs-agent--runtime-note
   "You are running inside Romacs, a programmable computing environment with Emacs Lisp as its glue.
 - romacs_* tools act on the user's live environment.  Use romacs_help to discover available capabilities.
-- Write replies in Markdown.  Link files by absolute path.
+- Write replies in Markdown.  Link files by full path, with ~/ for the home directory: [name](~/dir/name).
 - Set romacs_task_objective to what you work on, and update it when that changes.
 - If work overlaps, find its lead by objective with romacs_task_list (independent, active, titleContains).  Message it \
 directly with romacs_task_send.  A delegated task tells its parent instead.

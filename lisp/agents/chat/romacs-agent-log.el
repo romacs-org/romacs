@@ -722,32 +722,32 @@ it out."
                           :filter ,(lambda (command)
                                      (and (not (romacs-agent-log--navigating-p)) (romacs-agent-log--option (1+ i)) command)))))
 
-(dolist (binding
-         `(("RET" . romacs-agent-log-send)
-           ("DEL" . romacs-agent-log-attach-delete-backward)
-           ("<remap> <self-insert-command>" . (menu-item "" romacs-agent-log-type
-                                                         :filter ,(lambda (cmd) (and romacs-agent-log--floating cmd))))
-           ("<remap> <yank>" . romacs-agent-log-yank-to-composer)
-           ("C-j" . newline)
-           ("S-<return>" . newline)
-           ("C-c C-c" . romacs-agent-log-interrupt)
-           ("C-c C-i" . romacs-agent-log-interrupt)
-           ("C-c C-k" . romacs-agent-log-interrupt-and-send)
-           ("C-c C-q" . romacs-agent-log-queue)
-           ("C-c C-s" . romacs-agent-log-steer)
-           ("C-c C-y" . romacs-agent-log-allow)
-           ("C-c C-d" . romacs-agent-log-deny)
-           ("C-c !" . romacs-agent-log-allow-always)
-           ("C-c C-p" . romacs-agent-log-next-ask)
-           ("C-c C-j" . romacs-agent-log-composer)
-           ("C-c C-l" . romacs-agent-log-link)
-           ("C-c C-b" . romacs-agents)
-           ("C-c C-t" . romacs-agents)
-           ("C-c ?" . romacs-mode-menu)
-           ("C-c C-/" . describe-mode)
-           ("M-p" . romacs-agent-log-history-previous)
-           ("M-n" . romacs-agent-log-history-next)))
-  (keymap-set romacs-agent-log-mode-map (car binding) (cdr binding)))
+(defvar-keymap romacs-agent-log-mode-map
+  :doc "Keys of an agent chat; the composer edits as any buffer does.
+The session's commands are the menu's (romacs-agent-menu.el), here
+under C-c as well."
+  "RET" #'romacs-agent-log-send
+  "DEL" #'romacs-agent-log-attach-delete-backward
+  "<remap> <self-insert-command>" `(menu-item "" romacs-agent-log-type
+                                          :filter ,(lambda (cmd) (and romacs-agent-log--floating cmd)))
+  "<remap> <yank>" #'romacs-agent-log-yank-to-composer
+  "C-j" #'newline "S-<return>" #'newline
+  "C-c C-c" #'romacs-agent-log-interrupt
+  "C-c C-i" #'romacs-agent-log-interrupt
+  "C-c C-k" #'romacs-agent-log-interrupt-and-send
+  "C-c C-q" #'romacs-agent-log-queue
+  "C-c C-s" #'romacs-agent-log-steer
+  "C-c C-y" #'romacs-agent-log-allow
+  "C-c C-d" #'romacs-agent-log-deny
+  "C-c !" #'romacs-agent-log-allow-always
+  "C-c C-p" #'romacs-agent-log-next-ask
+  "C-c C-j" #'romacs-agent-log-composer
+  "C-c C-l" #'romacs-agent-log-link
+  "C-c C-b" #'romacs-agents "C-c C-t" #'romacs-agents
+  "C-c ?" #'romacs-mode-menu
+  "C-c C-/" #'describe-mode
+  "M-p" #'romacs-agent-log-history-previous
+  "M-n" #'romacs-agent-log-history-next)
 
 (declare-function romacs-mode-menu-register "romacs-mode-menu" (mode target))
 

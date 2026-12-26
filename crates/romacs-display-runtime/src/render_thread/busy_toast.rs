@@ -1,14 +1,14 @@
 //! Show the evaluator's busy mark after one long command. A key arms the
-//! initial check. The evaluator's completion wakes a visible mark, and the
-//! frame coordinator wakes the render thread for burst frames and visible seconds.
+//! initial check. The evaluator's completion wakes a visible mark. The loop
+//! owns the visible seconds, as each asks the evaluator what is busy still,
+//! and the window's clock the bursts (`OverlayState::busy_asks`).
 
 use romacs_display_protocol::px;
-use super::frame_sched::{
-    Cadence, DemandReason, FrameCoordinator, FrameDemand, Invalidation, NativeWindowId, PacingAction, frame_interval,
-};
-use super::frame_windows::GuiFrameWindowState;
+use super::frame_windows::{GuiFrameWindowState, OverlayState};
+use super::motion_clock::Motion;
 use romacs_display_protocol::busy_logo::{BusyLogoSample, BusyMark};
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
+use romacs_motion::Change;
 use romacs_renderer_wgpu::WgpuRenderer;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -133,84 +133,48 @@ fn mark_fits(window: &GuiFrameWindowState, mark: &BusyMark) -> bool {
         })
 }
 
-fn demand(cadence: Cadence) -> FrameDemand {
-    FrameDemand {
-        invalidation: Invalidation::CompositeOnly,
-        cadence,
-        reason: DemandReason::BusyLogo,
+impl OverlayState {
+    /// Show MARKS at NOW as a mark that began at SINCE, none for none, its
+    /// bursts where it MOVES; whether the picture on the screen is then
+    /// another: a second passed, or a burst was cut short.
+    pub(super) fn show_busy(&mut self, since: Option<EventTime>, marks: Vec<BusyMark>, moves: bool, now: EventTime) -> bool {
+        let tick = since.is_some() && self.busy_second.is_some_and(|at| now >= at);
+        self.busy_second = next_second(&marks, now);
+        self.busy_marks = marks;
+        self.busy_motion = moves;
+        let changed = std::mem::replace(&mut self.busy_since, since) != since;
+        if changed { (self.busy_change, self.busy_glitched) = (None, false); }
+        let cut = !moves && std::mem::take(&mut self.busy_glitched);
+        changed || tick || cut
+    }
+
+    /// The burst step of the mark that began at SINCE in SAMPLE's frame, none
+    /// where it is still, and when that changes, for `busy_asks`.
+    pub(super) fn draw_step(&mut self, since: EventTime, sample: FrameSample) -> Option<u64> {
+        let phase = BusyLogoSample::at(sample.since_at_presentation(since));
+        let step = phase.glitch.filter(|_| self.busy_motion);
+        self.busy_glitched = step.is_some();
+        self.busy_change = Some(sample.frame_time().plus(phase.next));
+        step
+    }
+
+    /// What the mark's bursts ask of the window's clock. It is told by what
+    /// the last frame drew, so a burst's end is asked for however late.
+    pub(super) fn busy_asks(&self) -> Motion {
+        let change = self.busy_change.filter(|_| self.busy_motion && self.busy_since.is_some());
+        change.map_or_else(Motion::default, |next| Motion::changing(Change { next, slow: next }))
     }
 }
 
-fn next_burst_frame(
-    coordinator: &mut FrameCoordinator,
-    id: NativeWindowId,
-    start: EventTime,
-    now: EventTime,
-    last_was_glitched: bool,
-    motion: bool,
-    interval: impl FnOnce() -> Duration,
-) -> PacingAction {
-    if !motion {
-        coordinator.retract(id, DemandReason::BusyLogo);
-        return if last_was_glitched {
-            coordinator.submit_demand(id, demand(Cadence::NextPresentation), now)
-        } else {
-            PacingAction::Sleep
-        };
-    }
-    if coordinator.request_pending(id) || coordinator.has_deadline(id, DemandReason::BusyLogo) {
-        return PacingAction::Sleep;
-    }
-    let sample = FrameSample::new(now, interval());
-    let phase = BusyLogoSample::at(sample.since_at_presentation(start));
-    if last_was_glitched && phase.glitch.is_none() {
-        coordinator.retract(id, DemandReason::BusyLogo);
-        return coordinator.submit_demand(id, demand(Cadence::NextPresentation), now);
-    }
-    coordinator.submit_demand(id, demand(Cadence::At(now.plus(phase.next))), now)
-}
-
-fn reconcile_window(
-    coordinator: &mut FrameCoordinator,
-    id: NativeWindowId,
-    window: &mut GuiFrameWindowState,
-    toast: &BusyToast,
-    now: EventTime,
-    motion: bool,
-) {
-    let drawable = coordinator.is_eligible(id) && drawable(window);
+/// Bring WINDOW's mark to TOAST at NOW, its bursts where MOTION is allowed.
+fn reconcile_window(eligible: bool, window: &mut GuiFrameWindowState, toast: &BusyToast, now: EventTime, motion: bool) {
+    let drawable = eligible && drawable(window);
     let mut visible = std::mem::take(&mut window.render.overlays.busy_marks);
     let moved = update_visible(&mut visible, &toast.marks, |mark| drawable && mark_fits(window, mark));
-    let desired = toast.shown_since.filter(|_| !visible.is_empty());
-    let overlays = &mut window.render.overlays;
-    overlays.busy_motion = motion;
-    let tick = overlays.busy_second.is_some_and(|at| now >= at);
-    overlays.busy_second = next_second(&visible, now);
-    overlays.busy_marks = visible;
-    let changed = std::mem::replace(&mut overlays.busy_since, desired) != desired;
-    let action = if changed || moved || (desired.is_some() && tick) {
-        coordinator.retract(id, DemandReason::BusyLogo);
-        overlays.busy_glitched = false;
-        if drawable {
-            coordinator.submit_demand(id, demand(Cadence::NextPresentation), now)
-        } else {
-            PacingAction::Sleep
-        }
-    } else if let Some(start) = desired {
-        next_burst_frame(
-            coordinator,
-            id,
-            start,
-            now,
-            overlays.busy_glitched,
-            motion,
-            || frame_interval(super::RenderApp::window_max_rate(window)),
-        )
-    } else {
-        PacingAction::Sleep
-    };
-    if action == PacingAction::RequestRedraw {
-        window.request_redraw();
+    let since = toast.shown_since.filter(|_| !visible.is_empty());
+    let bursts = window.render.compositor.plays(motion);
+    if (window.render.overlays.show_busy(since, visible, bursts, now) || moved) && drawable {
+        window.render.mark_dirty();
     }
 }
 
@@ -247,14 +211,7 @@ impl super::RenderApp {
         let motion = self.render_policy.allows_dynamic_effects()
             && !self.requested_visual_config.motion.reduced;
         for (key, window) in &mut self.frame_windows.windows {
-            reconcile_window(
-                &mut self.frame_coordinator,
-                key.native_id(),
-                window,
-                &self.busy_toast,
-                now,
-                motion,
-            );
+            reconcile_window(self.frame_coordinator.is_eligible(key.native_id()), window, &self.busy_toast, now, motion);
         }
     }
 
@@ -270,7 +227,6 @@ impl super::RenderApp {
 
 #[cfg(test)]
 mod tests {
-    use super::super::frame_sched::{FrameTick, LoopWake};
     use super::*;
 
     fn mark(owner: u64, since: EventTime) -> BusyMark {
@@ -453,86 +409,5 @@ mod tests {
         assert_eq!(toast.shown_since, Some(exposed));
         toast.update(exposed, false, false, || panic!("occluded"));
         assert_eq!((toast.shown_since, toast.check), (None, None));
-    }
-
-    #[test]
-    fn busy_logo_requests_only_burst_frames_and_the_clean_end_frame() {
-        let start = romacs_display_protocol::frame_time::observe_platform_now();
-        let id = NativeWindowId(1);
-        let mut coordinator = FrameCoordinator::new();
-        let mut now = start;
-        let mut times = Vec::new();
-        let mut glitched = false;
-        for _ in 0..64 {
-            let immediate =
-                next_burst_frame(&mut coordinator, id, start, now, glitched, true, || {
-                    Duration::ZERO
-                });
-            let service = coordinator.service_deadlines(now);
-            if immediate == PacingAction::RequestRedraw || service.redraw.contains(&id) {
-                let elapsed = now.saturating_since(start);
-                glitched = BusyLogoSample::at(elapsed).glitch.is_some();
-                times.push((elapsed, glitched));
-                coordinator.begin_frame(
-                    id,
-                    FrameTick { frame_time: now, estimated_interval: ms(16) },
-                );
-                if times.len() == 11 {
-                    break;
-                }
-            }
-            if let LoopWake::At(deadline) = service.wake {
-                now = deadline.event_time();
-            }
-        }
-        assert_eq!(times.len(), 11);
-        assert_eq!(times[0], (ms(1600), true));
-        assert!(
-            times[..9]
-                .iter()
-                .all(|(at, active)| *active && *at < ms(1750))
-        );
-        assert_eq!(times[9], (ms(1750), false));
-        assert_eq!(times[10], (ms(3200), true));
-    }
-
-    #[test]
-    fn busy_logo_only_reads_cadence_when_it_needs_a_deadline() {
-        let start = romacs_display_protocol::frame_time::observe_platform_now();
-        let id = NativeWindowId(1);
-        let mut coordinator = FrameCoordinator::new();
-        next_burst_frame(&mut coordinator, id, start, start, false, true, || ms(16));
-        next_burst_frame(&mut coordinator, id, start, start, false, true, || {
-            panic!("hold already armed")
-        });
-        let now = start.plus(ms(1600));
-        assert_eq!(coordinator.service_deadlines(now).redraw, vec![id]);
-        next_burst_frame(&mut coordinator, id, start, now, false, true, || {
-            panic!("redraw pending")
-        });
-    }
-
-    #[test]
-    fn busy_logo_reduced_motion_retracts_bursts_without_polling_the_monitor() {
-        let start = romacs_display_protocol::frame_time::observe_platform_now();
-        let id = NativeWindowId(1);
-        let mut coordinator = FrameCoordinator::new();
-        next_burst_frame(&mut coordinator, id, start, start, false, true, || ms(16));
-        assert_eq!(
-            next_burst_frame(&mut coordinator, id, start, start, false, false, || panic!(
-                "motion off"
-            )),
-            PacingAction::Sleep
-        );
-        assert_eq!(
-            coordinator.service_deadlines(start.plus(ms(3200))).wake,
-            LoopWake::Idle
-        );
-        assert_eq!(
-            next_burst_frame(&mut coordinator, id, start, start, true, false, || panic!(
-                "only clear the last glitch"
-            )),
-            PacingAction::RequestRedraw
-        );
     }
 }

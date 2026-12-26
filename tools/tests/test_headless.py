@@ -33,6 +33,23 @@ class XDisplayTests(unittest.TestCase):
 
 
 class HeadlessPureTests(unittest.TestCase):
+    def test_mesa_is_the_newest_built_against_labwcs_glibc(self):
+        with tempfile.TemporaryDirectory() as root:
+            store = Path(root).resolve()
+
+            def linked(path, glibc):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b'\x7fELF\0/nix/store/' + glibc + b'/lib/ld-linux-x86-64.so.2\0')
+
+            old, new = b'l' * 32 + b'-glibc-2.42-84', b'q' * 32 + b'-glibc-2.44-94'
+            linked(store / 'a-labwc-0.20.2/bin/labwc', old)
+            for name, glibc in (('z-mesa-26.1.0', old), ('c-mesa-26.2.2', old), ('d-mesa-26.3.3', new)):
+                linked(store / name / 'lib/libEGL_mesa.so.0', glibc)
+                vendor = store / name / 'share/glvnd/egl_vendor.d/50_mesa.json'
+                vendor.parent.mkdir(parents=True)
+                vendor.touch()
+            self.assertEqual(hl.resolve_nix_mesa(store / 'a-labwc-0.20.2/bin', {}, store), store / 'c-mesa-26.2.2')
+
     def test_validate_session_id_and_theme(self):
         self.assertEqual(hl.validate_session_id('ui-1.test_a'), 'ui-1.test_a')
         for bad in ('', '-dash', '../escape', 'has space', 'a' * 33, 'x;echo'):

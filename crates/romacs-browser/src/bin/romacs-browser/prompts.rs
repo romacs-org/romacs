@@ -99,10 +99,11 @@ fn resolve(callback: Callback, ok: bool, values: &[String]) {
     match callback {
         Callback::Script(callback) => callback.cont(i32::from(ok), text(0).as_ref()),
         Callback::Unload { callback, page } => {
-            callback.cont(i32::from(ok), None);
+            // First, as CEF says within its answer that loading stopped.
             if !ok {
                 state::with(|helper| helper.step(page, |entry| entry.loads.give_up()));
             }
+            callback.cont(i32::from(ok), None);
         }
         Callback::File(callback) if ok => {
             let mut paths = CefStringList::new();

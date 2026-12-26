@@ -48,9 +48,8 @@ fn a_window_holds_the_first_matches_and_counts_the_rest() {
     assert_eq!(ask(&store, &[], Group::Settled, 2, &[]), is("done2 done1", 1));
     assert_eq!(open(&[], 9, &["title", "open1"]), is("open1", 0));
     assert_eq!(open(&[], 2, &["TITLE"]), is("open4 open3", 3));
-    // In any case, as Lisp's `downcase' has it: a sigma within a word is not
-    // the one that ends it.
-    for (word, found) in [("κόσμος", "greek"), ("ΚΌΣΜΟΣ", "greek"), ("κόσμοσ", "")] {
+    // Whatever its case or accents, theirs typed or not.
+    for (word, found) in [("κοσμος", "greek"), ("ΚΌΣΜΟΣ", "greek"), ("νε\u{301}ος", "greek"), ("κοσμημα", "")] {
         assert_eq!(open(&[], 9, &[word, "claude"]).0, found);
     }
     // A selector is one as typed.
@@ -130,14 +129,6 @@ fn a_project_s_sessions_are_told_by_its_directories_whole_names() {
     assert_eq!(of("/work/proj", 9, "s1"), is("s1", 0));
     assert_eq!(of("/", 9, "title"), is("", 0));
     assert_eq!(of("/work/proj /work", 9, "title"), is("s0 s1 s3", 0));
-}
-
-/// As `downcase`: Unicode's rule has no word end before a dot and a letter.
-#[test]
-fn a_capital_sigma_is_lowered_by_the_word_it_ends() {
-    for (text, lowered) in [("ΦΆΚΕΛΟΣ.old", "φάκελος.old"), ("ΟΣ_Σ ΣΟΣ", "ος_σ σος"), ("ΣΣ1 ΑΣ", "σσ1 ας"), ("PLAIN Ä", "plain ä")] {
-        assert_eq!(lower(text), lowered);
-    }
 }
 
 /// A settled thread comes with what is open under it: all but the settled,

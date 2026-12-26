@@ -67,17 +67,15 @@ struct Seen {
 pub(crate) struct Afterglow {
     /// The windows of each frame that show a selection, by frame id.
     frames: FxHashMap<u64, Vec<Seen>>,
-    unfocused: bool,
-    occluded: bool,
 }
 
 impl Afterglow {
     /// Note the selections of FRAME, committed at NOW, and what each leaves
-    /// glowing.
-    pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: EventTime) {
+    /// glowing where the window is WATCHED.
+    pub(crate) fn observe(&mut self, frame: &FrameGlyphBuffer, now: EventTime, watched: bool) {
         let id = frame.frame_placement.frame().get();
         let mut last = self.frames.remove(&id).unwrap_or_default();
-        let glows = frame.afterglow && !self.unfocused && !self.occluded;
+        let glows = frame.afterglow && watched;
         let seen: Vec<Seen> = alone(frame).map(|&block| {
             let lines = lines_of(frame, block.window);
             let drawn = last.iter_mut().find(|last| last.now.block.window == block.window).and_then(|last| last.drawn.take());
@@ -122,18 +120,12 @@ impl Afterglow {
     /// No glow, and none from what was shown: motion was turned off.
     pub(crate) fn settle(&mut self) { self.frames.clear(); }
 
-    pub(crate) fn focus(&mut self, focused: bool) {
-        self.unfocused = !focused;
-        if focused { return; }
+    /// Every glow ends, and what is on the screen still leaves one later.
+    pub(crate) fn douse(&mut self) {
         for seen in self.frames.values_mut().flatten() {
             seen.now.glow = None;
             if let Some(drawn) = &mut seen.drawn { drawn.glow = None; }
         }
-    }
-
-    pub(crate) fn occlude(&mut self, occluded: bool) {
-        self.occluded = occluded;
-        if occluded { self.note_drawn(|_| false); }
     }
 }
 

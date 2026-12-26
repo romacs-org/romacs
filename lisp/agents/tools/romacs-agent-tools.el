@@ -478,6 +478,17 @@ when records leave the window (historyCut) or the history source changes."
  #'romacs-agent-tools--read
  (romacs-mcp--object "readOnlyHint" t))
 
+(romacs-mcp-register-instance-tool
+    "romacs_task_messages"
+  "Explicit sends and replies in the last seven days, newest first. Defaults to external (independent chats). \
+Filter by session (full session ID, either endpoint), kind (external, parent, child, sibling, all), since (Unix seconds), or contains (literal). \
+Pass nextCursor as cursor with the same filters. Limit 1–10. Continue clipped text with messageId and nextTextOffset as textOffset. \
+Best effort from activation. incomplete flags gaps seen this run. lastObserved is no receipt. \
+A missing reply link does not establish first contact. For delegation, results and chat history use romacs_task_read."
+  '(("session" . "string") ("kind" . "string") ("since" . "number") ("contains" . "string")
+    ("cursor" . "string") ("limit" . "integer") ("messageId" . "string") ("textOffset" . "integer"))
+  nil #'romacs-agent-messages (romacs-mcp--object "readOnlyHint" t))
+
 (romacs-mcp-register-tool
  "romacs_task_send"
  "Delivery: mode auto (default) starts an idle task, steers a running steerable turn at its next tool \
@@ -529,7 +540,7 @@ other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
-says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. \
+says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case and with or without accents. \
 work: each worktree it changes, its branch and changedFiles since it left the trunk. sharedWithYou: where its changes \
 meet yours: deletedThere, deletedHere (moved ones too), sameFiles. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \

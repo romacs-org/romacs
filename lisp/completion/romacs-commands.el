@@ -46,6 +46,7 @@ obsolete, with no current name or for an older major version."
 (defvar romacs-commands--reported-command-errors (make-hash-table :test #'eq)
   "Symbols whose errors from `commandp' M-x has already reported.")
 
+;; SMELL(impure-predicate): romacs-commands--reported-command-errors, so M-x says an error once
 (defun romacs-commands--command-p (symbol)
   "Return whether SYMBOL is a command, reporting a lookup error once."
   (condition-case err

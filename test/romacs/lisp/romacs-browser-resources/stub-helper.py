@@ -32,8 +32,8 @@ profile is temporary, and STUB-SLOW takes two seconds to be ready.
 With STUB-LOG there, holding a file's name, it appends to that file a
 line for each open, resize, hidden, focus, watched and mouse request: `open PAGE
 WIDTH HEIGHT SCALE', `resize PAGE WIDTH HEIGHT SCALE', `hidden PAGE 0|1',
-`focus PAGE 0|1', `watched PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up, wheel
-or leave); and for each prompt's answer and each download action, `answer
+`focus PAGE 0|1', `watched PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up or
+wheel); and for each prompt's answer and each download action, `answer
 PROMPT 0|1 VALUE...' and `download ID ACTION'.
 """
 import json
@@ -62,7 +62,7 @@ DOWNLOAD_ACTIONS = {0: 'cancel', 1: 'pause', 2: 'resume'}
 PROMPTS = [0]
 LOAD_FINISHED, LOAD_FAILED, CRASHED = 0, 1, 2
 RELOAD = 2
-MOUSE_ACTIONS = {0: 'move', 1: 'down', 2: 'up', 3: 'wheel', 4: 'leave'}
+MOUSE_ACTIONS = {0: 'move', 1: 'down', 2: 'up', 3: 'wheel'}
 
 
 def u8(v): return struct.pack('<B', v)

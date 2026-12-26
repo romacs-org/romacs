@@ -87,7 +87,8 @@ impl CommandLoop<'_> {
             match outcome {
                 Ok(Some(outcome)) => report_command(outcome, self.session.last_presentation())?,
                 Ok(None) => {}
-                Err(error) => echo::show(vm, &error)?,
+                // A timer's that slept, perhaps beside a prompt.
+                Err(error) => echo::say(vm, &error)?,
             }
             self.trigger.after_lisp(vm, true, &mut self.view.presentation, &self.previous, sender, host)?;
             if closed && close_window(vm, host, self.view.lend())? {

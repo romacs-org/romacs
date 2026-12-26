@@ -17,6 +17,34 @@ use romacs_display_protocol::types::Point;
 use romacs_renderer_wgpu::WgpuGlyphAtlas;
 
 mod child_frames;
+#[cfg(test)]
+mod motion_test;
+
+/// What can move in a window, each by a rule of its own for when it next
+/// looks different (`Motion`).
+#[derive(Debug, enumset::EnumSetType, strum::EnumCount, strum::VariantNames)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum Mover {
+    /// Text animations: marks, sweeps, flashes, the landing.
+    Text,
+    Films,
+    /// Text easing into another face.
+    Faces,
+    /// The afterglow of a selection.
+    Glow,
+    /// Child frames revealing and their ghosts fading.
+    Layers,
+    /// The busy mark's bursts.
+    Busy,
+}
+
+/// Whether nobody looks at a window. Films, face changes, glows and the busy
+/// mark then rest. The text animations keep their own, as they stop midway.
+#[derive(Default)]
+struct Unwatched {
+    unfocused: bool,
+    occluded: bool,
+}
 
 /// Glyph composition and rendering state for a frame window.
 pub(crate) struct FrameCompositor {
@@ -33,6 +61,7 @@ pub(crate) struct FrameCompositor {
     pub(in crate::render_thread) afterglow: super::afterglow::Afterglow,
     /// What the current frame plays.
     pub(in crate::render_thread) playing: super::playing::Playing,
+    unwatched: Unwatched,
     /// Unique generation of the composed editor scene. Frame replacement and
     /// renderer-owned terminal replacement both advance it, so face
     /// aggregation cannot observe stale state.
@@ -64,25 +93,45 @@ impl FrameCompositor {
     /// face transitions and glows, as the window loses or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
         self.text_animations.focus(focused);
-        self.face_transitions.focus(focused);
-        self.afterglow.focus(focused);
-        self.playing.focus(focused);
+        self.unwatched.unfocused = !focused;
+        if !focused {
+            self.face_transitions.settle();
+            self.afterglow.douse();
+        }
     }
 
     /// The same, as the window is occluded or exposed.
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
         self.text_animations.occlude(occluded);
-        self.face_transitions.occlude(occluded);
-        self.afterglow.occlude(occluded);
-        self.playing.occlude(occluded);
+        self.unwatched.occluded = occluded;
+        if occluded {
+            self.face_transitions.settle();
+            self.afterglow.note_drawn(|_| false);
+        }
     }
 
-    /// What the text animations, the pointer at POINTER, the face
-    /// transitions, the glows and, where `PLAYS_MOVE`, what plays ask of the
-    /// window's clock.
+    /// Whether the window has the focus and shows, as far as it was told.
+    pub(in crate::render_thread) fn watched(&self) -> bool { !self.unwatched.unfocused && !self.unwatched.occluded }
+
+    /// Whether what plays moves here, where the display ALLOWS it.
+    pub(in crate::render_thread) fn plays(&self, allows: bool) -> bool { allows && self.watched() }
+
+    /// What each mover the compositor holds asks of the window's clock, films
+    /// only where `PLAYS_MOVE`.
+    pub(in crate::render_thread) fn motions(&self, plays_move: bool) -> [(Mover, Motion); 5] {
+        [
+            (Mover::Text, self.text_animations.motion()),
+            (Mover::Films, if self.plays(plays_move) { self.playing.motion() } else { Motion::default() }),
+            (Mover::Faces, self.face_transitions.motion()),
+            (Mover::Glow, self.afterglow.motion()),
+            (Mover::Layers, self.child_frames.motion()),
+        ]
+    }
+
+    /// All of them together, the pointer at POINTER.
     pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, plays_move: bool) -> Motion {
         self.text_animations.point(pointer);
-        self.text_animations.motion().and(self.face_transitions.motion()).and(self.afterglow.motion()).and(self.playing.motion(plays_move))
+        self.motions(plays_move).into_iter().fold(Motion::default(), |all, (_, motion)| all.and(motion))
     }
 
     /// A compositor holding no scene yet.
@@ -97,6 +146,7 @@ impl FrameCompositor {
             face_transitions: super::face_transitions::FaceTransitions::default(),
             afterglow: super::afterglow::Afterglow::default(),
             playing: super::playing::Playing::default(),
+            unwatched: Unwatched::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
             hidden_child_frames: HashSet::new(),

@@ -400,7 +400,8 @@ where the thread it was on is gone."
       (should (equal cursor-type '(bar . 2))))))
 
 (ert-deftest romacs-agent-log-activity-unwinds-every-thread-that-falls-silent ()
-  "Rows redrawn in one tick, one under the other, all come to what they are."
+  "Rows redrawn in one tick, one under the other, all come to what they are.
+Their marks take the first step as their words change."
   (let ((now 3.0) (romacs-working--turning nil) (romacs-working--turner nil) (romacs-agent-log--ticker nil))
     (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now)))
               ((symbol-function 'romacs-animate-motion-p) (lambda () t)))
@@ -408,16 +409,124 @@ where the thread it was on is gone."
         (cl-flet ((wound ()
                     (mapcar (lambda (worker)
                               (get (get-text-property (romacs-agent-log-activity-tests--mark worker) 'romacs-film)
-                                   'romacs-working-wound))
-                            '((session . "aaa") (session . "bbb")))))
-          (should (equal (wound) '(3 3)))
+                                   'romacs-working-stage))
+                            '((session . "aaa") (session . "bbb"))))
+                  (quiet () (how-many "Quiet" (point-min) (point-max))))
+          (should (equal (list (wound) (quiet)) '((4 4) 0)))
           (setq now 40.0)
           (romacs-agent-log--tick)
-          (should (equal (wound) '(3 3)))
+          (should (equal (list (wound) (quiet)) '((3 3) 2)))
           (dolist (to '((2 2) (1 1) (0 0)))
             (romacs-working--turn-all)
             (should (equal (wound) to)))
           (should-not romacs-working--turner))))))
+
+(ert-deftest romacs-agent-log-activity-works-until-its-end-is-told ()
+  "Most workers of a harness never tell what they do: their marks turn and
+their words say so for as long as they run.  Only one that told and then
+fell silent is quiet."
+  (let ((now 100.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now))))
+      (romacs-agent-log-activity-tests--siblings
+        (cl-flet ((says (tool)
+                    (let ((at (romacs-agent-log-activity-tests--mark tool)))
+                      (list (get (get-text-property at 'romacs-film) 'romacs-working-stage)
+                            (string-remove-prefix "⠤⠤ " (buffer-substring-no-properties at (save-excursion (goto-char at) (pos-eol))))))))
+          (deliver '(:type task :state started :background t :id "command" :title "Build" :time 100))
+          (deliver '(:type task :state started :background t :subagent t :id "still" :title "Sub" :time 100))
+          (deliver '(:type task :state started :background t :subagent t :id "told" :title "Told" :time 100))
+          (deliver '(:type task :state progress :subagent t :id "told" :time 101))
+          (setq now 131.0)
+          (romacs-agent-log--tick)
+          (should (equal (mapcar #'says '("command" "still" "told")) '((4 "Build Working") (4 "Sub Working") (0 "Told Quiet"))))
+          ;; A message sent to it says nothing of what it does.
+          (deliver '(:type task :state progress :subagent t :sent t :id "still" :activity "Message sent" :time 131))
+          (setq now 1000.0)
+          (romacs-agent-log--tick)
+          (should (equal (says "still") '(4 "Sub Message sent"))))))))
+
+(ert-deftest romacs-agent-log-activity-menu-says-what-the-chat-says ()
+  "A thread that fell silent, or was heard since, has one word and one mark in
+the chat's card and in its actions menu, whose rows are its summary's data."
+  (let ((now 3.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now)))
+              ((symbol-function 'romacs-animate-motion-p) #'ignore))
+      (romacs-agent-log-activity-tests--siblings
+        (setq romacs-agent-log--session-id "L")
+        (cl-flet ((says ()
+                    (romacs-agent-log--tick)
+                    (cl-loop for child in '("aaa" "bbb") for nth from 0
+                             for card = (save-excursion (goto-char (romacs-agent-log-activity-tests--mark (cons 'session child)))
+                                                        (buffer-substring (point) (pos-eol)))
+                             collect (mapcar (lambda (line) (list (romacs-working-mark-silent-p line)
+                                                                  (and (string-match "Quiet\\|Working" line) (match-string 0 line))))
+                                             (list card (romacs-agent-menu--worker-label nth))))))
+          (should (equal (says) '(((nil "Working") (nil "Working")) ((nil "Working") (nil "Working")))))
+          (setq now 90.0)
+          (romacs-agent--raise b '(:type delta :message "m" :text "more" :time 89.0))
+          (should (equal (says) '(((t "Quiet") (t "Quiet")) ((nil "Working") (nil "Working")))))
+          ;; Of one this process has not loaded, its row says when.
+          (remhash "aaa" romacs-agent--sessions)
+          (should (equal (car (says)) '((t "Quiet") (t "Quiet")))))))))
+
+(ert-deftest romacs-agent-log-activity-reads-what-claude-tells-of-its-tasks ()
+  "A command of Claude Code's in the background says nothing until its end, and
+works all along; a task that said what it did, and then no more, is quiet."
+  (let ((now 100.0))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now))))
+      (romacs-agent-log-activity-tests--chat
+        (setf (romacs-agent-harness session) 'claude)
+        (cl-flet ((claude (time subtype &rest fields)
+                    (apply #'deliver
+                           (mapcar (lambda (event) (append event (list :time time)))
+                                   (romacs-agent--decode-driver-record
+                                    session 'out (apply #'romacs-mcp--object "type" "system" "subtype" subtype fields)))))
+                  (says ()
+                    (romacs-agent-log--tick)
+                    (mapcar (lambda (tool)
+                              (let ((at (romacs-agent-log-activity-tests--mark tool)))
+                                (romacs-working-mark-silent-p (buffer-substring at (1+ at)))))
+                            '("t1" "t2"))))
+          (claude 100 "task_started" "task_id" "b1" "tool_use_id" "t1" "description" "make" "task_type" "local_bash" "is_backgrounded" t)
+          (claude 100 "task_started" "task_id" "a1" "tool_use_id" "t2" "description" "Look" "task_type" "local_agent" "is_backgrounded" t)
+          (claude 101 "task_progress" "task_id" "a1" "tool_use_id" "t2" "description" "Reading")
+          (setq now 120.0)
+          (should (equal (says) '(nil nil)))
+          (setq now 1000.0)
+          (should (equal (says) '(nil t)))
+          (claude 1000 "task_progress" "task_id" "a1" "tool_use_id" "t2" "description" "Reading")
+          (should (equal (says) '(nil nil))))))))
+
+(ert-deftest romacs-agent-log-activity-shows-what-is-heard ()
+  "A mark is brighter for a moment as its worker tells of itself, and then
+not at once again; nothing heard, or heard long ago, leaves it as it is."
+  (let ((now 10.0) (romacs-working--heard nil))
+    (cl-letf (((symbol-function 'float-time) (lambda (&optional time) (or time now)))
+              ((symbol-function 'romacs-animate-motion-p) (lambda () t)))
+      (romacs-agent-log-activity-tests--siblings
+        (cl-flet ((faces () (mapcar (lambda (child) (get-text-property (romacs-agent-log-activity-tests--mark (cons 'session child)) 'face))
+                                    '("aaa" "bbb")))
+                  (hear (at) (setf (romacs-agent-last-time a) at now at) (romacs-agent-log--tick))
+                  (settle () (setq now (+ now romacs-working--news-time)) (romacs-working--unhear)))
+          (let ((plain '(romacs-working-running romacs-working-running)) (told '(romacs-working-news romacs-working-running)))
+            (hear 10.0)
+            (should (equal (faces) told))
+            (settle)
+            (should (equal (faces) plain))
+            (hear 12.0)
+            (should (equal (faces) plain))
+            (hear 13.0)
+            (should (equal (faces) told))
+            (settle)
+            ;; What nobody saw is not what it last showed.
+            (cl-letf (((symbol-function 'romacs-animate-seen-p) #'ignore)) (hear 16.0))
+            (should (equal (faces) plain))
+            (hear 17.0)
+            (should (equal (faces) told))
+            (settle)
+            (setq now 21.0)
+            (romacs-agent-log--tick)
+            (should (equal (faces) plain))))))))
 
 (ert-deftest romacs-agent-log-activity-moves-while-something-is-heard ()
   (let ((now 100.0) (timers nil))
@@ -453,7 +562,7 @@ where the thread it was on is gone."
             ;; What streams wakes no parent: the tick looks.
             (romacs-agent--raise b '(:type delta :text "b" :time 129))
             (should (tick 130))
-            (should (equal (moving) '(nil nil t)))
+            (should (equal (moving) '(t nil t)))
             (should (= (window-start) (romacs-agent-log-activity-tests--mark "s"))))
           (deliver '(:type task :state progress :id "s" :time 131 :activity "Review"))
           (should (equal (moving) '(t nil t)))
@@ -463,14 +572,16 @@ where the thread it was on is gone."
           (setf (romacs-agent-state session) 'idle)
           (should (tick 170))
           (should (equal (moving) '(t nil nil)))
-          (deliver '(:type task-end :state completed :id "s" :time 170))
+          (should (tick 180))
+          (should (equal (moving) '(nil nil nil)))
+          (deliver '(:type task-end :state completed :id "s" :time 180))
           (dolist (child (list a b))
             (setf (romacs-agent-state child) 'waiting-approval)
             (romacs-agent-ui--track-children child '(:type approval))
             (flush))
           ;; Waiting is no work: no mark, and the clock ends with it.
           (should-not (text-property-not-all (point-min) (point-max) 'romacs-film nil))
-          (should-not (tick 171)))))))
+          (should-not (tick 181)))))))
 
 (provide 'romacs-agent-log-activity-tests)
 ;;; romacs-agent-log-activity-tests.el ends here

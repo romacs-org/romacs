@@ -32,7 +32,7 @@ use std::time::Duration;
 use romacs_browser_proto::{self as proto, Request, Viewport};
 use romacs_keeper::spawn::Child;
 use romacs_record::{Decoder, channel};
-use romacs_vm::{BrowserEvent, BrowserGo, BrowserHost, BrowserKey, BrowserOpen, BrowserPageState, BrowserStatus, BrowserTicket};
+use romacs_vm::{BrowserCallError, BrowserEvent, BrowserGo, BrowserHost, BrowserKey, BrowserOpen, BrowserPageState, BrowserStatus, BrowserTicket};
 
 use crate::browser_link::{self, Link, Owned, Retired, lock, wire};
 pub use crate::browser_link::Shutdown;
@@ -588,15 +588,15 @@ impl BrowserHost for Service {
         self.next_request = id;
         let request = Request::Call { page, request: id, method: method.to_owned(), params: params.to_owned() };
         wire(&request)?;
-        self.shared.mirror().expect_reply(id, page, theirs)?;
-        if let Err(error) = self.send(&request) {
+        let to_send = self.shared.mirror().expect_reply(id, page, theirs)?;
+        if to_send && let Err(error) = self.send(&request) {
             self.shared.mirror().cancel(id);
             return Err(error);
         }
         Ok(BrowserTicket { id, ready })
     }
 
-    fn take_reply(&mut self, id: u64) -> Option<Result<String, String>> { self.shared.mirror().take_reply(id) }
+    fn take_reply(&mut self, id: u64) -> Option<Result<String, BrowserCallError>> { self.shared.mirror().take_reply(id) }
 
     fn cancel(&mut self, id: u64) { self.shared.mirror().cancel(id); }
 

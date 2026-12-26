@@ -312,6 +312,7 @@ pub(super) const BUILTINS: &[(&str, &[&str], &str)] = &[
         &["remote-file-error", "file-error", "error"],
         "Remote file error",
     ),
+    ("romacs-browser-asking", &["romacs-browser-asking", "error"], "Browser page waits for an answer to its question"),
     ("scan-error", &["scan-error", "error"], "Scan error"),
     (
         "search-failed",
