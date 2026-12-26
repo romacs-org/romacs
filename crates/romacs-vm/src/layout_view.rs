@@ -102,6 +102,7 @@ type Seen = rustc_hash::FxHashMap<u64, Vec<(Vec<Value>, FaceHandle)>>;
 struct Answer {
     reply: Option<Reply>,
     /// The spans whose prefixes could show an image.
+    // CELL(Plain)
     prefixes: Option<RefCell<Vec<Range<usize>>>>,
     /// The faces it lacked, and those it met.
     faces: Option<(Vec<Vec<Value>>, Seen)>,
