@@ -93,18 +93,21 @@ Alist of NAME (string without leading `/') to a plist:
     (orderless-filter query table)))
 
 (defun romacs-agent-complete--filter (rows trigger query)
-  "Prefer prefixes in ROWS, then match QUERY in order for TRIGGER."
+  "Prefer prefixes in ROWS, then match QUERY in order for TRIGGER.
+Titles that hold QUERY only without its accents come last."
   (if (or (eq trigger ?@) (string-empty-p query))
       rows
     (let ((matches (romacs-agent-complete-flex query (mapcar #'car rows)))
-          prefixes others)
+          prefixes others folded)
       (dolist (row rows)
-        (cond ((string-prefix-p query (substring (car row) 1) t) (push row prefixes))
-              ((or (member (car row) matches)
-                   (and (eq trigger ?#) (not (nth 2 row))
-                        (string-search (downcase query) (downcase (cadr row)))))
-               (push row others))))
-      (nconc (nreverse prefixes) (nreverse others)))))
+        (let ((title (and (eq trigger ?#) (not (nth 2 row)) (cadr row))))
+          (cond ((string-prefix-p query (substring (car row) 1) t) (push row prefixes))
+                ((or (member (car row) matches)
+                     (and title (string-search (downcase query) (downcase title))))
+                 (push row others))
+                ((and title (string-search (romacs-search-fold query) (romacs-search-fold title)))
+                 (push row folded)))))
+      (nconc (nreverse prefixes) (nreverse others) (nreverse folded)))))
 
 (defun romacs-agent-complete--rank (candidates trigger query)
   "Rank CANDIDATES for TRIGGER and QUERY, preferring exact matches."

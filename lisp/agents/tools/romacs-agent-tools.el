@@ -540,7 +540,7 @@ other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
-says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. \
+says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case and with or without accents. \
 work: each worktree it changes, its branch and changedFiles since it left the trunk. sharedWithYou: where its changes \
 meet yours: deletedThere, deletedHere (moved ones too), sameFiles. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \
