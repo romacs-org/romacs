@@ -46,14 +46,20 @@ and writes it to memory from another thread.")
   "The generation of a live image a worker could not adopt
 \(`romacs--isolate-forget-world'): no worker starts from it again.")
 
+(defun romacs--live-image-held (generation)
+  "The features the last live image holds, whose GENERATION is given.
+They are noted once an image: those of the pass asked for last, as no
+pass is asked for while one runs."
+  (unless (eql generation (car romacs--live-image-features))
+    (setq romacs--live-image-features (cons generation romacs--live-image-asked-features)))
+  (cdr romacs--live-image-features))
+
 (defun romacs--live-image-last ()
   "The session's last live image, as `romacs--live-image-state' says it
 under :last: its :at, :generation and :pass; nil before the first.  Its
-features are noted in `romacs--live-image-features': those of the pass
-asked for last, as no pass is asked for while one runs."
+features are noted (`romacs--live-image-held')."
   (let ((last (plist-get (romacs--live-image-state) :last)))
-    (when (and last (not (eql (car romacs--live-image-features) (plist-get last :generation))))
-      (setq romacs--live-image-features (cons (plist-get last :generation) romacs--live-image-asked-features)))
+    (when last (romacs--live-image-held (plist-get last :generation)))
     last))
 
 (defun romacs--live-image-ask ()
@@ -73,56 +79,32 @@ last live image: the session booted from a world, an image was written
 \(`romacs--live-image-generation'), no worker refused it, and it holds
 every feature REQUIRE names.  Nil otherwise: the worker starts from the
 world.  Every spawn asks, so it reads no file and makes no list but once
-an image, its features noted (`romacs--live-image-features')."
+an image (`romacs--live-image-held')."
   (let ((generation (and (eq isolate-boot 'world) isolate-world (romacs--live-image-generation))))
     (when (and generation (not (eql generation romacs--live-image-refused)))
-      (unless (eql generation (car romacs--live-image-features))
-        (setq romacs--live-image-features (cons generation romacs--live-image-asked-features)))
-      (let ((held (cdr romacs--live-image-features)))
+      (let ((held (romacs--live-image-held generation)))
         (catch 'lacks
           (dolist (feature require t)
             (unless (memq feature held) (throw 'lacks nil))))))))
 
-(declare-function auto-revert-notify-rm-watch "autorevert" ())
-
 (defun romacs--live-image-adopted ()
   "In a worker restored from a live image: drop what the session's
-process held and this one does not, once.  Its timers, which would run
-here again; its exit hooks, which would save the session's files and stop
-its servers from here; its buffers' auto-save files, which `kill-emacs'
-or `do-auto-save' here would write over with the image's text; its
-workers; its file watches; and its agent service, whose
-sockets are the session's.  Its processes left the process list as the
-image was restored, no sentinel run (`Vm::live_reinit')."
+process held and this one does not, once, before any of it runs here.
+Its timers, which would run here again; its exit hooks, which would save
+the session's files and stop its servers from here; its buffers'
+auto-save files, which `kill-emacs' or `do-auto-save' here would write
+over with the image's text; its workers; its file watches; and its agent
+service, whose sockets are the session's.  What a library keeps is
+dropped by a function of its own, called here when it is loaded.  Its
+processes left the process list as the image was restored, no sentinel
+run (`Vm::live_reinit')."
   (setq timer-list nil timer-idle-list nil kill-emacs-hook nil)
   (dolist (buffer (buffer-list))
-    (with-current-buffer buffer
-      (setq buffer-auto-save-file-name nil)
-      (when (and (boundp 'auto-revert-notify-watch-descriptor)
-                 (symbol-value 'auto-revert-notify-watch-descriptor))
-        (set 'auto-revert-notify-watch-descriptor nil)
-        (when (boundp 'auto-revert-notify-modified-p)
-          (set 'auto-revert-notify-modified-p nil))
-        (when (boundp 'auto-revert--lockout-timer)
-          (set 'auto-revert--lockout-timer nil))
-        (remove-hook 'kill-buffer-hook #'auto-revert-notify-rm-watch t))))
-  (setq romacs--isolates nil romacs--isolate-inbox nil romacs--isolate-waiting nil
-        romacs--isolate-deferred nil romacs--isolate-forks nil)
-  (clrhash romacs--isolate-zygotes)
-  (clrhash romacs--isolate-zygote-images)
-  (setq romacs--inotify-watch-list nil)
-  (when (boundp 'romacs--special-events)
-    (set 'romacs--special-events
-         (delq nil (mapcar (lambda (ev)
-                             (unless (eq (car-safe ev) 'file-notify) ev))
-                           (symbol-value 'romacs--special-events)))))
-  (dolist (table '(file-notify-descriptors auto-revert--buffer-by-watch-descriptor))
-    (when (and (boundp table) (hash-table-p (symbol-value table)))
-      (clrhash (symbol-value table))))
-  (dolist (variable '(file-notify--pending-rename auto-revert--polled
-                      auto-revert--queue-timer auto-revert-remaining-buffers
-                      romacs-agent-service--listeners romacs-agent-service--peers))
-    (when (boundp variable) (set variable nil))))
+    (with-current-buffer buffer (setq buffer-auto-save-file-name nil)))
+  (romacs--isolate-disown)
+  (romacs--inotify-disown)
+  (dolist (disown '(auto-revert--disown file-notify--disown romacs-agent-service-disown))
+    (when (fboundp disown) (funcall disown))))
 
 (provide 'live-image)
 

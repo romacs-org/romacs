@@ -11,6 +11,6 @@ mod names_tests;
 mod refusal_tests;
 mod retire_tests;
 mod safety_tests;
+mod support;
 mod sync_clash_tests;
-mod tagging;
 mod threading_tests;

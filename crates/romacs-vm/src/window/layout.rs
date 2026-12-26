@@ -24,6 +24,16 @@ impl Window {
         (self.x, self.y, self.width, self.height) = (rect.x, rect.y, rect.width, rect.height);
         self.viewport.current = false;
     }
+
+    /// Its width where HORIZONTAL, else its height.
+    pub(super) fn extent(&self, horizontal: bool) -> u32 {
+        self.rect().extent(SplitAxis::from_horizontal(horizontal))
+    }
+
+    /// Its left edge where HORIZONTAL, else its top.
+    pub(super) fn origin(&self, horizontal: bool) -> u32 {
+        self.rect().origin(SplitAxis::from_horizontal(horizontal))
+    }
 }
 
 impl Vm {
@@ -443,7 +453,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         let (mini, buffer) = (w.mini, w.buffer);
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if mini || parameter == none { return Ok(Value::NIL); }
         let format = if parameter == Value::NIL { self.value_in_buffer(slot, buffer)? } else { parameter };
         Ok(if format == Value::UNBOUND { Value::NIL } else { format })
@@ -461,7 +471,7 @@ impl Vm {
         let (key, none) = (Value::reference(slot + 1, 7), self.known_symbol(Known::None));
         let w = self.window(window)?;
         if w.mini || !w.live() { return Ok(None); }
-        let parameter = w.parameters.iter().find(|(k, _)| *k == key).map_or(Value::NIL, |(_, v)| *v);
+        let parameter = w.parameter(key).unwrap_or(Value::NIL);
         if parameter == none { return Ok(None); }
         if parameter != Value::NIL { return Ok(Some(parameter)); }
         let format = self.value_in_buffer(slot, w.buffer)?;
@@ -630,8 +640,7 @@ impl Vm {
     fn resize_root_along(&mut self, frame: u64, delta: i64, horizontal: bool) -> Result<()> {
         const RESIZE: &str = "(lambda (root delta horizontal ignore) (and (fboundp 'window--resize-root-window) (progn (window--resize-root-window root delta horizontal ignore t) t)))";
         let w = self.window(self.root_window_of_id(frame)?)?;
-        let size = i64::from(if horizontal { w.width } else { w.height }) + delta;
-        let edge = if horizontal { w.x } else { w.y };
+        let (size, edge) = (i64::from(w.extent(horizontal)) + delta, w.origin(horizontal));
         let (Ok(size), false, false) = (u32::try_from(size), delta == 0, w.live()) else { return Ok(()) };
         let axis = Value::from_bool(horizontal);
         for ignore in [Value::NIL, Value::TRUE] {
