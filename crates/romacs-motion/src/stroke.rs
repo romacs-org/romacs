@@ -361,7 +361,7 @@ mod tests {
     /// swings out between its points.
     #[test]
     fn a_curve_inks_no_column_it_is_not_said_to_reach() {
-        let turns = [[4.0, 1.35, 1.35, 4.0], [0.5, 3.0, 3.0, 0.5], [2.0, 2.1, 6.9, 7.0], [3.2, 1.2, 4.8, 3.0]];
+        let turns = [[8.0, 1.6, 1.7, 8.0], [0.5, 3.0, 3.0, 0.5], [2.0, 2.1, 6.9, 7.0], [3.2, 1.2, 4.8, 3.0]];
         for turn in turns {
             for breadth in [0.0, 0.2, 0.9] {
                 let curve = stroke(0.0, &turn.map(|x| [x, 0.0, breadth, 1.0]));
