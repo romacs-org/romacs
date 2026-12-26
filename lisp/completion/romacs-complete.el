@@ -167,12 +167,32 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
                       (test-completion str table pred)) -1)
                 (t 0))))))
 
+(defvar romacs-complete--late nil
+  "The timer of an update that input put off, or nil.")
+
+(defun romacs-complete--update-late (minibuffer)
+  "Show MINIBUFFER's candidates once no more input comes.  The input that
+put them off need not run a command, whose hook shows them: a click that
+is nobody's does not."
+  (setq romacs-complete--late
+        (run-with-idle-timer
+         0.1 nil (lambda ()
+                   (setq romacs-complete--late nil)
+                   (when-let* ((window (active-minibuffer-window)) ((eq (window-buffer window) minibuffer)))
+                     (with-selected-window window (romacs-complete--exhibit)))))))
+
 (defun romacs-complete--update (&optional interruptible)
-  "Update state, optionally INTERRUPTIBLE."
+  "Update state, optionally INTERRUPTIBLE: when input waits, later."
   (let* ((pt (max 0 (- (point) (minibuffer-prompt-end))))
          (str (minibuffer-contents-no-properties))
          (input (cons str pt)))
-    (unless (or (and interruptible (input-pending-p)) (equal romacs-complete--input input))
+    (when romacs-complete--late
+      (cancel-timer romacs-complete--late)
+      (setq romacs-complete--late nil))
+    (cond
+     ((equal romacs-complete--input input))
+     ((and interruptible (input-pending-p)) (romacs-complete--update-late (current-buffer)))
+     (t
       ;; Romacs: no redisplay before the candidates are computed (vertico
       ;; shows the input first, gh:minad/vertico#89): a redisplay here
       ;; paints and waits for the frame, which costs a key more than the
@@ -191,7 +211,8 @@ For FILE completion filter ignored names first and prefer FIELD's directory."
                    (while-no-input (romacs-complete--compute input)))))
         ('nil (abort-recursive-edit))
         ((and state (pred consp))
-         (dolist (s state) (set (car s) (cdr s))))))))
+         (dolist (s state) (set (car s) (cdr s))))
+        (_ (romacs-complete--update-late (current-buffer))))))))
 
 (defun romacs-complete--debug (&rest _)
   "Debugger used by `romacs-complete--protect'."
