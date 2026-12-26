@@ -169,7 +169,7 @@ text if it was at or after the marker."
           (start (if (markerp stream) (marker-position stream))))
       (if start (goto-char start))
       (if (equal text "")
-          (romacs--after-change (current-buffer) (point) (point) 0)
+          (romacs--signal-change (point) (point) 0)
         (funcall insert text))
       (when start
         (set-marker stream (point))
@@ -263,7 +263,7 @@ deferred changes' combined region, in their buffer, and forget them."
             (setq changes (cdr changes)))
           (let ((combine-after-change-calls combine-after-change-calls)
                 (start (1+ beg)) (stop (- z end)))
-            (romacs--after-change buffer start stop (- stop start growth))))))
+            (romacs--signal-change start stop (- stop start growth))))))
     nil))
 
 (defun romacs--self-insert (n c)
@@ -450,11 +450,11 @@ replacement inherits no properties, and INHERIT moves the match data."
       skip-comparison)
      (t
       (undo-boundary)
-      (let ((before (unless inhibit-modification-hooks (romacs--prepare-change beg end))))
+      (let* ((signals (not inhibit-modification-hooks))
+             (overlays (if signals (romacs--prepare-change beg end))))
         (romacs--apply-replace-runs runs source inherit)
-        (when before
-          (romacs--after-change (current-buffer) beg (+ beg new-length) old-length
-                                nil nil (cdr before))
+        (when signals
+          (romacs--signal-change beg (+ beg new-length) old-length nil nil overlays)
           (when (and (not (buffer-modified-p)) (stringp buffer-file-truename))
             (unlock-file buffer-file-truename))))
       t))))

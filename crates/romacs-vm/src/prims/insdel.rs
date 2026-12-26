@@ -465,76 +465,43 @@ fn validate_region_pair(cx, beg: Value, end: Value) {
     Ok(cx.cons(Value::expect_fixnum(from), Value::expect_fixnum(to)))
 }}
 
-// prepare_to_modify_buffer for BEG..END with no position to preserve: its
-// checks, then its hooks when any can run. The value is the before hooks'
-// (PRESERVE . OVERLAYS), whose overlays signal_after_change runs again.
+// prepare_to_modify_buffer for BEG..END, for a change Lisp makes: its checks
+// and its before entry. The value is the overlay hooks found, for
+// `romacs--signal-change'.
 defsubr! { name = "romacs--prepare-change", gnu = "insdel.c:2196", effect = Global,
 fn prepare_change(cx, beg: Value, end: Value) -> Next {
-    let from = beg.integer_value().ok_or_else(|| Fault::Wrong("fixnump", beg))?;
-    let to = end.integer_value().ok_or_else(|| Fault::Wrong("fixnump", end))?;
+    let (from, to) = (position(beg)?, position(end)?);
     let prepared = cx.prepare_change(from, to)?;
-    if !prepared.runs_before() {
-        cx.change_deactivates_mark(prepared.inhibited)?;
-        return Ok(Step::Done(cx.cons(Value::NIL, Value::NIL)));
-    }
-    if half_missing(cx)? {
-        return install_half(cx, |cx, _, args| {
-            Ok(lisp_operation(cx, "romacs--prepare-change", args, super::RETURNED))
-        }, vec![beg, end]);
-    }
-    let buffer = cx.current_buffer()?;
-    let hooks = cx.list(&prepared.modification_hooks);
-    let args = cx.step_vec(&[buffer, beg, end, hooks, Value::from_bool(prepared.undo_notice_due()), Value::NIL]);
-    let saved = cx.step_vec(&[Value::from_bool(prepared.inhibited)]);
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: change_prepared, saved })
+    change::before_then(cx, from, to, None, &prepared, Resume::Overlays, &[])
 }}
 
-fn change_prepared(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    cx.change_deactivates_mark(saved[0] != Value::NIL)?;
-    Ok(Step::Done(before))
-}
+pub(super) fn overlays_found(_: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next { Ok(Step::Done(resumed[1])) }
+
+// signal_after_change for BEG..END in place of LENGTH characters, a change
+// Lisp made: BEHIND and IN-FRONT the insert hooks its insertion met and
+// OVERLAYS the overlay hooks its before entry found.
+defsubr! { name = "romacs--signal-change", gnu = "insdel.c:2381", effect = Global,
+fn signal_change(cx, beg: Value, end: Value, length: Value; optional behind: Value, in_front: Value, overlays: Value) -> Next {
+    match change::after(cx, position(beg)?, position(end)?, position(length)?, behind, in_front, overlays, Resume::Nil, &[])? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(..) => Ok(Step::Done(Value::NIL)),
+    }
+}}
 
 // Registers of a replacement between its steps:
-//   [FROM, LENGTH, SOURCE, ADJUST, INHIBITED, BEHIND, IN-FRONT]
+//   [LENGTH, SOURCE, ADJUST, BEHIND, IN-FRONT]
 // SOURCE is a string or [BUFFER BEG END]; ADJUST moves the match data
-// with the change. The before hooks return FROM where they moved it, and
-// the replaced text is LENGTH characters from there.
-const REPLACE_WIDTH: usize = 7;
-
+// with the change. The before entry relocates FROM, and the replaced text
+// is LENGTH characters from there.
+//
 // replace_range (insdel.c:1463) with its hooks, inheriting no properties.
 defsubr! { name = "romacs--replace-range", gnu = "insdel.c:1463", effect = Global,
 fn replace_range(cx, from: Value, to: Value, source: Value, adjust: Value) -> Next {
-    let start = from.integer_value().ok_or_else(|| Fault::Wrong("fixnump", from))?;
-    let end = to.integer_value().ok_or_else(|| Fault::Wrong("fixnump", to))?;
+    let (start, end) = (position(from)?, position(to)?);
     let prepared = cx.prepare_change(start, end)?;
-    let insert_hooks = prepared.behind != Value::NIL || prepared.in_front != Value::NIL;
-    if (prepared.runs_before() || cx.after_change_runs(false, insert_hooks)?) && half_missing(cx)? {
-        return install_half(cx, |cx, _, args| {
-            Ok(lisp_operation(cx, "romacs--replace-range", args, super::RETURNED))
-        }, vec![from, to, source, adjust]);
-    }
-    let mut saved = vec![Value::NIL; REPLACE_WIDTH];
-    saved.copy_from_slice(&[from, Value::expect_fixnum(end - start), source, adjust, Value::from_bool(prepared.inhibited), prepared.behind, prepared.in_front]);
-    if !prepared.runs_before() { return replace_edit(cx, start, &saved, Value::NIL); }
-    let buffer = cx.current_buffer()?;
-    let hooks = cx.list(&prepared.modification_hooks);
-    let args = cx.step_vec(&[buffer, from, to, hooks, Value::from_bool(prepared.undo_notice_due()), from]);
-    Ok(Step::Call { f: cx.intern("romacs--before-change"), args, then: replace_prepared, saved })
+    let caller = [Value::expect_fixnum(end - start), source, adjust, prepared.behind, prepared.in_front];
+    change::before_then(cx, start, end, Some(start), &prepared, Resume::ReplaceEdit, &caller)
 }}
-
-fn replace_prepared(cx: &mut Leaf<'_>, before: Value, saved: &[Value]) -> Next {
-    let (from, overlays) = preserved(cx, before)?;
-    replace_edit(cx, from, saved, overlays)
-}
-
-/// The position `romacs--before-change` was given to preserve, where the
-/// hooks moved it, and the overlay hooks it found. A hook can kill the
-/// buffer that held the position.
-pub(crate) fn preserved(cx: &Leaf<'_>, before: Value) -> std::result::Result<(i64, Value), Fault> {
-    let (position, overlays) = cx.pair(before).expect("romacs--before-change value");
-    let position = position.integer_value().ok_or_else(|| Fault::Error("Marker does not point anywhere".into()))?;
-    Ok((position, overlays))
-}
 
 /// The text a replacement inserts: SOURCE itself, or BUFFER's BEG..END.
 fn replacement_text(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<Value, Fault> {
@@ -544,19 +511,18 @@ fn replacement_text(cx: &mut Leaf<'_>, source: Value) -> std::result::Result<Val
     cx.buffer_region_text(buffer, position(beg)?, position(end)?)
 }
 
-fn replace_edit(cx: &mut Leaf<'_>, from: i64, saved: &[Value], overlays: Value) -> Next {
-    let to = from + saved[1].integer_value().expect("replaced length");
-    cx.change_deactivates_mark(saved[4] != Value::NIL)?;
-    let text = replacement_text(cx, saved[2])?;
+/// The before entry's continuation: [PRESERVE, OVERLAYS, REGISTERS..].
+pub(super) fn replace_edit(cx: &mut Leaf<'_>, _: Value, resumed: &[Value]) -> Next {
+    let (from, overlays) = (position(resumed[0])?, resumed[1]);
+    let to = from + position(resumed[2])?;
+    let text = replacement_text(cx, resumed[3])?;
     let Some((from, to, inserted)) = cx.replace_change(from, to, text)? else { return Ok(Step::Done(Value::NIL)) };
-    if saved[3] != Value::NIL { cx.update_search_regs(from, to, from + inserted); }
-    let (behind, in_front) = (saved[5], saved[6]);
-    if !cx.after_change_runs(overlays != Value::NIL, behind != Value::NIL || in_front != Value::NIL)? {
-        return Ok(Step::Done(Value::NIL));
+    let end = from + inserted;
+    if resumed[4] != Value::NIL { cx.update_search_regs(from, to, end); }
+    match change::after(cx, from, end, to - from, resumed[5], resumed[6], overlays, Resume::Nil, &[])? {
+        Entered::Called(step) => Ok(step),
+        Entered::Done(..) => Ok(Step::Done(Value::NIL)),
     }
-    let buffer = cx.current_buffer()?;
-    let args = cx.step_vec(&[buffer, Value::expect_fixnum(from), Value::expect_fixnum(from + inserted), Value::expect_fixnum(to - from), behind, in_front, overlays]);
-    Ok(Step::Call { f: cx.intern("romacs--after-change"), args, then: super::RETURN_NIL, saved: vec![] })
 }
 
 /// Character codes as GNU compares them: a unibyte string's bytes above
