@@ -53,8 +53,7 @@ the chat's end; nil when none is elsewhere.  A chat still to be drawn says
 what it was restored with."
   (if (not (eq romacs-agent-log--filled t)) romacs-agent-log-place--carried
     (let ((places (mapcar (lambda (window)
-                            (unless (or (>= (window-point window) romacs-agent-log--end)
-                                        (pos-visible-in-window-p romacs-agent-log--end window))
+                            (unless (romacs-agent-log-foot-at-end-p window)
                               (cons (romacs-agent-log-place--at (window-start window))
                                     (romacs-agent-log-place--at (window-point window)))))
                           (get-buffer-window-list nil nil t))))

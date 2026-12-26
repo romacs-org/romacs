@@ -72,4 +72,31 @@
         (should (equal (cons what (blank-rows)) (cons what 1)))))))
 
 (provide 'romacs-agent-log-foot-tests)
+;; A reader who scrolled up and types is back at the end; a draft a program
+;; puts there while they read is not theirs.
+(ert-deftest romacs-agent-log-foot-typing-goes-back-to-the-end ()
+  (let ((config (current-window-configuration))
+        (chat (generate-new-buffer " *foot-typed*")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-composer-active-p) (lambda () t))
+                  ((symbol-function 'romacs-agent-composer-fit) #'ignore))
+          (delete-other-windows)
+          (switch-to-buffer chat)
+          (romacs-agent-log-mode)
+          (let ((inhibit-read-only t)) (dotimes (_ 200) (insert "said\n")))
+          (setq romacs-agent-log--session (romacs-agent--make :id "typed" :harness 'claude :state 'idle)
+                romacs-agent-log--floating t
+                romacs-agent-log--end (copy-marker (point)) romacs-agent-log--input (copy-marker (point)))
+          (romacs-agent-log--separator t)
+          (let ((window (selected-window)) (composer (romacs-agent-composer-buffer chat)))
+            (goto-char 1)
+            (with-current-buffer composer (insert "put"))
+            (should (= (window-point window) 1))
+            (select-window (split-window))
+            (switch-to-buffer composer)
+            (insert "x")
+            (should (= (window-point window) (with-current-buffer chat (point-max))))))
+      (set-window-configuration config)
+      (kill-buffer chat))))
+
 ;;; romacs-agent-log-foot-tests.el ends here

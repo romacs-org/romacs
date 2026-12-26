@@ -10,6 +10,12 @@
 ;; text stays the same, only that row's height does not, so a window that
 ;; shows no end of it never moves, and the chat's other windows end in a
 ;; plain row.
+;;
+;; A window follows the chat's end while its point is there.  A reader who
+;; scrolls up, however little, takes point off it, and what the chat says
+;; meanwhile leaves the window alone.  Scrolling down until all of the end
+;; shows, a key typed in the composer and the commands that go there put
+;; point back.
 
 ;;; Code:
 
@@ -67,9 +73,29 @@ A `window-size-change-functions' hook."
   (when (and romacs-agent-log--floating (romacs-agent-log-foot--ended-p window))
     (romacs-agent-log-foot--put-end window)))
 
+(defun romacs-agent-log-foot-scrolled (window &optional _start)
+  "WINDOW starts elsewhere: as the chat grows its end stays down, and a
+reader who scrolls leaves that end or is back there.
+A `window-scroll-functions' hook."
+  (when romacs-agent-log--floating
+    (cond ((= (window-point window) (point-max)) (romacs-agent-log-foot-settle window))
+          ((not (and (symbolp this-command) (get this-command 'scroll-command))))
+          ((pos-visible-in-window-p (point-max) window) (set-window-point window (point-max)))
+          ;; What the chat says next goes before the rows that end its page,
+          ;; or before its last newline, and takes a point after it along.
+          ((when-let* ((last (max (point-min) (1- romacs-agent-log--end)))
+                       ((> (window-point window) last))
+                       ((pos-visible-in-window-p last window)))
+             (set-window-point window last))))))
+
+(defun romacs-agent-log-foot-at-end-p (window)
+  "Whether WINDOW shows the chat's end, or point is below what it says."
+  (or (>= (window-point window) (or romacs-agent-log--input (point-max)))
+      (pos-visible-in-window-p (point-max) window)))
+
 (defun romacs-agent-log-foot-setup ()
   "Keep the end of the current chat down as it grows and its windows do."
-  (add-hook 'window-scroll-functions #'romacs-agent-log-foot-settle nil t)
+  (add-hook 'window-scroll-functions #'romacs-agent-log-foot-scrolled nil t)
   ;; Once `romacs-agent-log-fit' gave the text its new width.
   (add-hook 'window-size-change-functions #'romacs-agent-log-foot-resized t t))
 
@@ -93,7 +119,7 @@ A `window-size-change-functions' hook."
   "Those of WINDOWS that show this chat's end."
   (seq-filter (lambda (window)
                 (and (window-live-p window) (eq (window-buffer window) (current-buffer))
-                     (pos-visible-in-window-p (point-max) window)))
+                     (romacs-agent-log-foot-at-end-p window)))
               (delete-dups windows)))
 
 (defun romacs-agent-log-foot-cover (window pixels)
