@@ -177,7 +177,7 @@ with no window change."
       (when (or (frame-visible-p frame) (not (frame-parent frame)))
         (dolist (window (window-list frame 'nomini))
           (push (window-buffer window) buffers))
-        (setq buffers (nconc (romacs--window-old-buffers frame) buffers))))))
+        (setq buffers (nconc (romacs-window-old-buffers frame) buffers))))))
 
 (defun romacs-animate--focused-p ()
   "Whether the selected frame has focus, or no focus change reached it yet."

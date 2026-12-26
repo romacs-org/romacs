@@ -115,13 +115,15 @@ BAR says that it has a line for how far it was read."
   "The text properties of the stop ID (`library-ui--stop')."
   (text-properties-at 0 (library-ui--stop "x" id help)))
 
-(defun library-ui-home--cards (items width)
-  "ITEMS on cards, side by side where WIDTH has room."
-  (let ((card (cdr (romacs-ui-cards-layout (length items) width)))
+(defun library-ui-home--cards (items width uneven)
+  "ITEMS on cards, side by side where WIDTH has room.
+Not in UNEVEN windows: a card's right edge is as far from the window's in
+each, and in a wider one the cards would run into each other."
+  (let ((card (cdr (romacs-ui-cards-layout (length items) width nil nil nil nil (and uneven 1))))
         (bar (seq-some #'library-progress items)))
     (library-ui--roomy
      (romacs-ui-cards (mapcar (lambda (item) (library-ui-home--card item card bar)) items)
-                      :width width :id 'continue))))
+                      :width width :max-columns (if uneven 1 3) :id 'continue))))
 
 ;;;; Columns
 
@@ -175,6 +177,13 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
                              :id (list 'library-section title) :pad '(0 24 0 8))
             (mapconcat (lambda (line) (concat line "\n")) lines ""))))
 
+(defun library-ui-home--more (count shown id help)
+  "COUNT, as a section's note, and the stop ID to the ones past SHOWN of it."
+  (concat (library-ui--count count)
+          (if (<= count shown) ""
+            (concat "  " (library-ui-home--entry
+                          (format "+%s more" (library-ui--count (- count shown))) id help)))))
+
 (defun library-ui-home--listed (title note cells columns width)
   "CELLS in COLUMNS of WIDTH under TITLE and NOTE."
   (if (null cells) ""
@@ -188,16 +197,20 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
            manuals)
    columns width))
 
+(defconst library-ui-home--source-rows 4 "The most rows of sources Home shows.")
+
 (defun library-ui-home--sources (facts columns width)
-  "The sources in FACTS in COLUMNS of WIDTH, none when called as the types are."
+  "The first sources in FACTS in COLUMNS of WIDTH, none when called as the
+types are."
   (let ((sources (plist-get facts :sources))
         (names (cl-loop for (type . _) in (plist-get facts :types)
                         nconc (list (library-type-get type :label)
-                                    (library-type-get type :plural)))))
+                                    (library-type-get type :plural))))
+        (shown (take (* columns library-ui-home--source-rows) (plist-get facts :sources))))
     (if (seq-every-p (pcase-lambda (`(,name . ,_)) (member-ignore-case name names)) sources) ""
       (library-ui-home--listed
-       "Sources" (number-to-string (length sources))
-       (library-ui-home--counted sources 'source (library-ui-home--column-width columns width)
+       "Sources" (library-ui-home--more (length sources) (length shown) '(sources) "Search all sources")
+       (library-ui-home--counted shown 'source (library-ui-home--column-width columns width)
                                  "Show what is in %s")
        columns width))))
 
@@ -223,8 +236,9 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
                                  (and tag (library-query-term "tag" tag)) "…"))
                  " ")))
 
-(defun library-ui-home--top (facts width)
-  "The search line of Home, the types in FACTS and what was read last."
+(defun library-ui-home--top (facts width uneven)
+  "The search line of Home, the types in FACTS and what was read last.
+UNEVEN is `library-ui-home-text''s."
   (let ((items (plist-get facts :items)))
     (concat (library-ui-search-line width (library-ui--muted (library-ui-home--example facts)) nil
                                     (and (library-refreshing-p) "looking at your folders…"))
@@ -232,7 +246,7 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
             (if items
                 (library-ui-home--section
                  "Continue" (number-to-string (length items))
-                 (string-trim-right (library-ui-home--cards items width) "\n"))
+                 (string-trim-right (library-ui-home--cards items width uneven) "\n"))
               ""))))
 
 (defconst library-ui-home--subject-rows 8
@@ -241,25 +255,21 @@ Each is the stop (FIELD . NAME), and HELP what `format' makes of NAME."
 (defun library-ui-home--subjects (facts columns rows width)
   "As many tags of FACTS as ROWS lines of COLUMNS in WIDTH hold."
   (let* ((count (plist-get facts :tag-count))
-         (shown (take (* columns rows) (plist-get facts :tags))) (more (- count (length shown))))
+         (shown (take (* columns rows) (plist-get facts :tags))))
     (library-ui-home--listed
-     "Subjects"
-     (concat (library-ui--count count)
-             (if (> more 0)
-                 (concat "  " (library-ui-home--entry (format "+%s more" (library-ui--count more))
-                                                      '(tags) "Search all subjects"))
-               ""))
+     "Subjects" (library-ui-home--more count (length shown) '(tags) "Search all subjects")
      (library-ui-home--counted shown 'tag (library-ui-home--column-width columns width)
                                "Show what is tagged %s")
      columns width)))
 
-(defun library-ui-home-text (facts width height)
-  "Home, of FACTS, `library-ui-home-read''s, for a window WIDTH by HEIGHT."
+(defun library-ui-home-text (facts width height &optional uneven)
+  "Home, of FACTS, `library-ui-home-read''s, for a window WIDTH by HEIGHT.
+UNEVEN says that wider ones show it as well (`library-ui-uneven-p')."
   (pcase-let* (((map :total :tags :manuals) facts)
                (columns (library-ui-home--columns-for (max (length tags) (length manuals)) width))
                (sources (library-ui-home--sources facts columns width))
                (top (if (= total 0) (concat "\n" (library-ui-home--empty))
-                      (library-ui-home--top facts width)))
+                      (library-ui-home--top facts width uneven)))
                (grid (library-ui-home--manual-lines manuals columns width))
                ;; What the rest leaves, but some at least: the search line and
                ;; each of the four headings have about a line of room.

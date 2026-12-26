@@ -157,7 +157,7 @@ the room in it.")
   "The pixel of WINDOW's text that a layer of a card of LINES starts at."
   (- (window-body-height window t) library-ui-preview--air
      ;; A line over the card, for the box's edge and a gap.
-     (* (1+ lines) (frame-char-height (window-frame window)))))
+     (* (1+ lines) (window-default-line-height window))))
 
 (defun library-ui-preview-fits-p (window)
   "Whether the layer leaves WINDOW a whole row, the one at point, to show."
@@ -207,18 +207,19 @@ WINDOW's point and of no other row a part, as they are displayed now."
 (defun library-ui-preview--breathe ()
   "Share the room the card in the current buffer leaves in its place, over
 and under it.  No line is lower than one of text."
-  (let* ((line (frame-char-height)) (inhibit-read-only t)
-         (slack (- (car (last library-ui-preview--put-at)) (* library-ui-preview--lines line)
-                   (* 2 library-ui--room))))
+  (pcase-let* ((`(,height ,line) (last library-ui-preview--put-at 2)) (inhibit-read-only t)
+               (slack (- height (* library-ui-preview--lines line) (* 2 library-ui--room)))
+               ;; In lines without the spacing, which comes after this one too.
+               (over (- (* (1+ library-ui--spacing) (/ slack 2.0 line)) library-ui--spacing)))
     (put-text-property (point-min) (1+ (point-min)) 'display
-                       `(space :width (1) :height ,(max 1.0 (/ slack 2.0 line)) :ascent 58))))
+                       `(space :width (1) :height ,(max 1.0 over) :ascent 58))))
 
 (defun library-ui-preview--put (window lines top)
   "Put the layer, of a card of LINES, over WINDOW from TOP to its foot."
   (pcase-let* ((`(,left ,edge . ,_) (window-edges window t nil t))
                (width (window-body-width window t))
                (height (- (window-body-height window t) top library-ui-preview--edge))
-               (place (list window left edge top width height)))
+               (place (list window left edge top width height (window-default-line-height window))))
     (unless (equal place (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))
       (with-current-buffer library-ui-preview--layer
         (setq library-ui-preview--put-at place)
@@ -236,6 +237,11 @@ and under it.  No line is lower than one of text."
 on the card and in the place there that they have under a few rows."
   (unless (buffer-live-p library-ui-preview--layer)
     (setq library-ui-preview--layer (generate-new-buffer " *library-preview*")))
+  (let ((zoom (library-ui-zoom)))
+    ;; Its lines are as high as the screen's.
+    (with-current-buffer library-ui-preview--layer
+      (setq-local line-spacing library-ui--spacing)
+      (unless (= zoom (library-ui-zoom)) (text-scale-set zoom))))
   (with-current-buffer library-ui-preview--layer
     (let ((inhibit-read-only t))
       (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)
