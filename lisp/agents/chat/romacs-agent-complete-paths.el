@@ -77,7 +77,8 @@
   (if (equal path "region") "./region" path))
 
 (defun romacs-agent-complete-paths--buffers (dir suffix seen exclude)
-  "Build recent buffer rows relative to DIR with SUFFIX, recording SEEN paths."
+  "Build recent buffer rows with SUFFIX, recording SEEN paths.
+A file's is relative to DIR, or outside it from `~/'."
   (let (region modified files others)
     (dolist (buffer (seq-take (buffer-list) 100))
       (unless (or (memq buffer exclude)
@@ -86,7 +87,7 @@
           (let* ((file (buffer-file-name))
                  (path (cond ((null file) (romacs-agent-complete-paths--label (buffer-name)))
                              ((string-prefix-p dir file) (romacs-agent-complete-paths--label (substring file (length dir))))
-                             (t file)))
+                             (t (abbreviate-file-name file))))
                  (live (or (not file) (buffer-modified-p))))
             (when (and (not region) (string-empty-p suffix) (use-region-p))
               (setq region (list "@region" (concat "selection in " (buffer-name))
