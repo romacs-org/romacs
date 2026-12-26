@@ -475,10 +475,19 @@ impl Vm {
             _ => None,
         })
     }
+    /// The region of BUFFER its frames ask a parser's tree of: Font Lock
+    /// widens before it asks, unless told not to, and any other asker takes
+    /// what is accessible.
+    pub(super) fn treesit_frame_view(&mut self, buffer: Value) -> crate::Result<Option<(i64, i64)>> {
+        let (mode, narrow) = (self.slot("font-lock-mode"), self.slot("font-lock-dont-widen"));
+        if self.value_in_buffer_or_nil(mode, buffer)? == Value::NIL || self.value_in_buffer_or_nil(narrow, buffer)? != Value::NIL {
+            return self.treesit_view(buffer);
+        }
+        Ok(self.treesit_text_of(buffer)?.map(|text| (1, i64::try_from(text.len_bytes()).unwrap_or(i64::MAX).saturating_add(1))))
+    }
     /// For a treeless PARSER of BUFFER's text: whether PARSER is BUFFER's own,
     /// and whether a twin among CORES has a tree, by `ts_twin_tree`'s match
-    /// against the region PARSER's query parses, its buffer's accessible
-    /// region now. PARSER's query copies a fresh one, or parses as it always
+    /// against the region a frame's query parses (`treesit_frame_view`). PARSER's query copies a fresh one, or parses as it always
     /// has after an edit left it behind: neither is worth a thread before
     /// that query.
     fn treesit_first_state(&mut self, buffer: Value, parser: Value,
@@ -490,7 +499,7 @@ impl Vm {
             },
             _ => return Ok((false, false)),
         };
-        let Some(visible) = self.treesit_view(own)? else { return Ok((false, false)) };
+        let Some(visible) = self.treesit_frame_view(own)? else { return Ok((false, false)) };
         let owned = own == buffer;
         let length = u32::try_from(visible.1 - visible.0).unwrap_or(u32::MAX);
         let language = { let n = native.borrow(); n.sees_all(length).then(|| n.language()).flatten() };
@@ -531,9 +540,9 @@ impl Vm {
             },
             _ => return Ok(false),
         };
-        // A parser without a tree follows no edit: its view is its buffer's
-        // accessible region now (treesit_sync_visible_region).
-        let Some(region) = self.treesit_view(own)? else { return Ok(false) };
+        // A parser without a tree follows no edit: its view is what a frame
+        // asks for now.
+        let Some(region) = self.treesit_frame_view(own)? else { return Ok(false) };
         let Some(text) = self.treesit_text_of(buffer)? else { return Ok(false) };
         let behind = core.borrow_mut().ahead.take();
         let mut c = core.borrow_mut();

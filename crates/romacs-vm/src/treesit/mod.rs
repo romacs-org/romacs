@@ -68,6 +68,9 @@ pub(crate) const EMPTY_LINECOL: Linecol = Linecol { line: 0, col: 0, bytepos: 0 
 /// as GNU's insdel calls do.
 pub(crate) struct Core {
     pub tree: Option<Tree>,
+    /// Whether `tree` is a view tree, lent for a frame (`view`), and not the
+    /// parser's own.
+    pub lent: bool,
     pub need_reparse: bool,
     /// The text as it stands has no tree of this region (as `visible`):
     /// nothing parses that again until it or the parser's ranges change.
@@ -182,7 +185,7 @@ impl Core {
     }
 
     pub(crate) fn new(visible: (i64, i64), linecols: Option<(Linecol, Linecol)>) -> Self {
-        Self { tree: None, need_reparse: true, refused: None, visible, linecols, ahead: None, waiting_slot: false }
+        Self { tree: None, lent: false, need_reparse: true, refused: None, visible, linecols, ahead: None, waiting_slot: false }
     }
     /// Whether a parse is due and may have a tree.
     pub(crate) fn due(&self) -> bool {

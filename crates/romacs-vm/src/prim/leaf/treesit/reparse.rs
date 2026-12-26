@@ -200,6 +200,8 @@ impl Leaf<'_> {
         self.ts_sync_visible(parser)?;
         let core = self.ts_parser(parser)?.core.clone();
         if !core.borrow().need_reparse { return Ok(None); }
+        // Of another region than the frame's: the parser's own first parse.
+        { let mut c = core.borrow_mut(); if std::mem::take(&mut c.lent) { c.tree = None; } }
         let refused = { let mut c = core.borrow_mut(); let region = c.visible; c.refusal(region) };
         if let Some(refused) = refused { return Err(self.ts_refused(parser, refused)); }
         self.ts_parser_mut(parser).within_reparse = true;

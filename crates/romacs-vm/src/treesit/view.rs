@@ -124,11 +124,11 @@ fn line_end(text: &FrozenText, at: usize, limit: usize) -> usize {
 }
 
 impl Vm {
-    /// Lend BUFFER's parsers that have no tree yet, and see its whole
-    /// accessible text, a tree of the view of bytes START..END (0-based) of
-    /// it: what a window showing them fontifies from. None when no parser
-    /// of BUFFER can take one: a buffer sharing its text, one with a tree
-    /// already, or parsers of included ranges only.
+    /// Lend BUFFER's parsers that have no tree yet, and no ranges set, a
+    /// tree of the view of bytes START..END (0-based) of the text a frame
+    /// asks for: what a window showing them fontifies from. None when no
+    /// parser of BUFFER can take one: a buffer sharing its text, one with a
+    /// tree already, or parsers of included ranges only.
     pub(crate) fn treesit_view_begin(&mut self, buffer: Value, start: usize, end: usize) -> crate::Result<Option<View>> {
         if self.treesit_shared(buffer)? {
             return Ok(None);
@@ -145,14 +145,13 @@ impl Vm {
         let frozen = text.frozen();
         // As it is now: what a parser without a tree saw last follows no
         // edit, and a tree of another region is parsed again when asked for.
-        let Some(visible) = self.treesit_view(buffer)? else { return Ok(None) };
-        let Ok(length) = u32::try_from(visible.1 - visible.0) else { return Ok(None) };
+        let Some(visible) = self.treesit_frame_view(buffer)? else { return Ok(None) };
         let (mut lent, mut given_up) = (Vec::new(), false);
         for (parser, core) in parsers {
             let Some(data::Object::Treesit(object)) = self.object_if(parser) else { continue };
             let super::Object::Parser(p) = &**object else { continue };
             // A killed indirect buffer's parser stays with the text.
-            if p.buffer != buffer || !p.native.borrow().sees_all(length) { continue; }
+            if p.buffer != buffer || p.last_set_ranges != Value::NIL { continue; }
             let Some(language) = p.native.borrow().language() else { continue };
             let region = super::input::offsets(visible);
             let shown = (start.max(region.0), end.min(region.1));
@@ -165,7 +164,7 @@ impl Vm {
                 }
             };
             let mut c = core.borrow_mut();
-            (c.tree, c.visible, c.need_reparse) = (Some(tree), visible, false);
+            (c.tree, c.lent, c.visible, c.need_reparse) = (Some(tree), true, visible, false);
             drop(c);
             lent.push(core);
         }
@@ -179,12 +178,12 @@ impl Vm {
         Ok(Some(View { cores: lent }))
     }
 
-    /// Take back what VIEW lent: each parser has no tree again.
+    /// Take back what VIEW lent: each parser has no tree again, but for one
+    /// that got its own meanwhile, as Lisp that asks for another region does.
     pub(crate) fn treesit_view_end(view: View) {
         for core in view.cores {
             let mut c = core.borrow_mut();
-            c.tree = None;
-            c.need_reparse = true;
+            if std::mem::take(&mut c.lent) { (c.tree, c.need_reparse) = (None, true); }
         }
     }
 
@@ -269,6 +268,18 @@ mod tests {
             assert_eq!(vm.eval_source(whole).unwrap().display().unwrap(), "t", "{name}: the whole tree");
             assert_eq!(asked(&mut vm, root), (None, 0), "{name}: it has its tree");
         }
+    }
+
+    /// Lisp that asks for another region than the view's gets the parser's
+    /// own tree of it, which outlives the frame.
+    #[test]
+    fn a_tree_parsed_during_a_view_stays() {
+        let mut vm = super::super::bound_tests::kotlin_vm();
+        let text = "fun f(a: Int): Int {\n    return a + 1\n}\n".repeat(20);
+        vm.eval_source(&format!("(progn (insert {text:?}) (narrow-to-region 41 400) (setq view-parser (treesit-parser-create 'kotlin)))")).unwrap();
+        let widened = "(save-restriction (widen) (let ((root (treesit-parser-root-node view-parser))) (= (treesit-node-end root) (point-max))))";
+        assert_eq!(asked(&mut vm, widened), (Some("t".into()), 2));
+        assert_eq!(asked(&mut vm, widened), (None, 0), "it has its tree");
     }
 
     /// A text an indirect buffer shares takes no view; once that buffer is
